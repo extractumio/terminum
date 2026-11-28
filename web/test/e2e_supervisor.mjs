@@ -425,8 +425,15 @@ async function screen(page, suffix, phone) {
   await page.locator("#sv-spending summary").first().click();
   await page.locator("#sv-spending summary").last().click();
   await panel.getByText("Failures stop without a change.").waitFor();
-  await page.getByText("16,000 of 100,000 tokens used", { exact: false }).waitFor();
-  await page.getByText("$10.25 of $20.00 used", { exact: false }).waitFor();
+  // the screen formats in the reader's locale (supervisorscreen.js): "US$10.25" where macOS says en_RU or en_GB
+  const [tokens, spent] = await page.evaluate(() => {
+    const numbers = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
+    const currency = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
+    return [`${numbers.format(16000)} of ${numbers.format(100000)} tokens used`,
+      `${currency.format(10.25)} of ${currency.format(20)} used`];
+  });
+  await page.getByText(tokens, { exact: false }).waitFor();
+  await page.getByText(spent, { exact: false }).waitFor();
   check("AC-213 AC-236 AC-237 AC-238 the screen shows the problem, its checked never rule, protected yardstick and both spends",
     await panel.getByText("Failures stop without a change.").isVisible()
     && await panel.getByText("Never: Lose user data.", { exact: false }).isVisible()
@@ -434,8 +441,8 @@ async function screen(page, suffix, phone) {
     && await panel.getByText("fixture-1", { exact: false }).isVisible()
     && await panel.getByRole("link", { name: "API-2" }).isVisible()
     && await panel.locator("img").count() === 0
-    && await page.getByText("16,000 of 100,000 tokens used", { exact: false }).isVisible()
-    && await page.getByText("$10.25 of $20.00 used", { exact: false }).isVisible()
+    && await page.getByText(tokens, { exact: false }).isVisible()
+    && await page.getByText(spent, { exact: false }).isVisible()
     && await page.getByText("Auto-Dispatcher is set to exclude Supervisor tasks.").isVisible()
     && !/\bnull\b/.test(await page.locator("#sv-spending").textContent() + await panel.textContent()));
   await shot(page, `supervisor-register-${suffix}`);
