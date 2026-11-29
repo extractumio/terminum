@@ -35,7 +35,9 @@ def main():
     args = sys.argv[1:]
     cli = args[0]
     opt = lambda name, default: args[args.index(name) + 1] if name in args else default
-    kind, start, session = opt("--kind", "claude"), opt("--start", ""), opt("--resume", opt("resume", f"fake-{os.getpid()}"))
+    kind, start, session = opt("--kind", "claude"), opt("--start", ""), opt("--resume", f"fake-{os.getpid()}")
+    if kind == "codex" and args[-2:-1] == ["resume"]:
+        session = args[-1]
     typed, pasting, pastes, late, held = "", False, 0, start == "slow", ""
 
     def hook(event, **more):
