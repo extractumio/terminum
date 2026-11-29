@@ -15,14 +15,14 @@ pub const LANGUAGE_MOST: usize = 40;
 /// A cause that can be removed, as agents are told it (terminum-dispatcher.md AC-157): its task waits for a human,
 /// never DONE or FAILED. A macro, so the prompts' constants (`concat!`) and the answers (`format!`) share its words.
 macro_rules! removable {
-    () => { "(another task or a prerequisite not done, a check that fails for another task's reason or cannot run here, missing access)" };
+    () => { "(such as missing access or a check that requires a person)" };
 }
 pub(crate) use removable;
 
 /// When that cause is another task (terminum-dispatcher.md AC-210): Dispatcher waits for it, no human. A
 /// macro, as `removable!`.
 macro_rules! waits_for_task {
-    () => { "If what holds it is another task that must be DONE first, call execute_tool(\"wait_for_task\", {id, on, why}) instead, then end your turn: Dispatcher goes on with it in this conversation once that task is DONE, and no human is asked." };
+    () => { "If another task must finish first, including a TODO task with no session, call execute_tool(\"wait_for_task\", {id, on, why}) and end your turn. Project Auto-Dispatch starts eligible prerequisites. Dispatcher resumes this conversation after DONE. A worker needs no manager RUN tool for this handoff." };
 }
 pub(crate) use waits_for_task;
 

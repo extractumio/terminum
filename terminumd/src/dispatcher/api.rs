@@ -24,7 +24,7 @@ use crate::tasks::store::HUMAN;
 
 #[path = "api_offer.rs"]
 mod offer;
-pub(super) use offer::wait_if_full;
+pub(super) use offer::{no_room, wait_if_full};
 #[path = "api_supervisor.rs"]
 mod supervisor;
 #[path = "api_manager.rs"]
@@ -71,6 +71,8 @@ pub(super) struct Press {
     /// the project that picked this task by order, checked again when the press takes a slot
     #[serde(skip)]
     order_project: Option<String>,
+    #[serde(skip)]
+    prerequisite: Option<super::prerequisite::Pick>,
     /// the project's manager pressed, by its tool (terminum-agents.md AC-179): the user it writes as. Kept with a
     /// wait so its start says the same; never taken from a page's request
     #[serde(default)]
@@ -221,6 +223,11 @@ pub(super) async fn press_auto(app: &Shared, id: &str, agent: &str, order_projec
         order_project: order_project.map(str::to_string), ..Default::default() }).await
 }
 
+pub(super) async fn press_prerequisite(app: &Shared, pick: super::prerequisite::Pick) -> Result<Value, String> {
+    let id = pick.task.id.clone();
+    pressed(app, &id, Press { agent: Some(pick.task.agent.clone()), prerequisite: Some(pick), auto: true, fresh: true, how: How::Auto, ..Default::default() }).await
+}
+
 /// A red batch's integration task pressed on its project's integration agent (terminum-integration.md AC-194):
 /// Dispatcher's own start; with no room it waits in the agent's queue.
 pub(crate) async fn press_integration(app: &Shared, id: &str, agent: &str) -> Result<Value, String> {
@@ -289,7 +296,7 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
         let prepared = w.and_then(|way| {
             // A grouped Run and a Run on any of its tasks must not prepare overlapping prompts.
             let keys = tasks.iter().map(|t| format!("task:{}", t.key)).chain(way.run_id().map(|id| format!("run:{id}")));
-            let held = keys.map(|key| super::Held::take(&a, |d| &d.pressing, &key).ok_or("A Run is already being prepared.")).collect::<Result<Vec<_>, _>>()?;
+            let held = keys.map(|key| super::Held::take(&a, |d| &d.pressing, &key).ok_or(super::prerequisite::PREPARING)).collect::<Result<Vec<_>, _>>()?;
             let again = continuation(tx, &way, &tasks, &kept, said.as_deref())?;
             Ok((way, again, held))
         });
@@ -413,6 +420,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
     let next = store(app, move |tx| {
         let now: Vec<Task> = all.iter().map(|t| ops::get(tx, &t.id)).collect::<Result<_, _>>()?;
         kept.manager_allows(tx, &now[0].id)?;
+        if let Some(pick) = &kept.prerequisite && !pick.admits(tx, &now, ops::now())? { return Ok(None); }
         supervisor::check_family(tx, &kept, &now)?;
         if let Some(card) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(card))); }
         let release_actor = kept.hold_release.as_ref().map(|r| r.check(tx, &now)).transpose()?;
@@ -461,6 +469,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         let run = runs::add(tx, &Run::of(&ag, host, f, project, Some(prompt)), &keys, kept.started_as(release_actor.as_deref()), at)?;
         if let [task] = keys.as_slice() { crate::supervisor::review::bind_run(tx, task, &run, at)?; }
         recent::stage(tx, &run, &recent::through(tx, &now)?)?;
+        if let Some(pick) = &kept.prerequisite { pick.record(tx, at)?; }
         supervisor::record(tx, &kept, &now, &run, estimate)?;
         hold::admitted(tx, &kept, &now, release_actor.as_deref(), &run)?;
         if !kept.auto && kept.how != How::Integration {
@@ -486,7 +495,6 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
 #[cfg(test)]
 #[path = "api_wait_tests.rs"]
 mod wait_tests;
-
 #[cfg(test)]
 #[path = "api_manager_tests.rs"]
 mod manager_tests;

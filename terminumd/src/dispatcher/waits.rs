@@ -218,7 +218,7 @@ pub fn words(agent: &str, why: &str) -> String {
 }
 
 /// Each wait and the tasks it carries (AC-158, AC-169). A wait for other tasks (AC-210) holds its primary alone.
-fn members() -> String {
+pub(crate) fn members() -> String {
     let also = crate::tasks::slugs::key_named("j.value");
     format!("WITH chosen AS (SELECT w.task press, w.task, w.after IS NULL for_room FROM run_waits w
             UNION SELECT w.task, t.id, 1 FROM run_waits w JOIN tasks p ON p.id = w.task

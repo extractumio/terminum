@@ -51,7 +51,7 @@ fn queue_offer(full: &pool::Full) -> Value {
 /// What stands in the way of a press for `task` on `agent`: a slot's limit, or a wait before it that has room and
 /// goes first (AC-158). `alone`: the press runs `task` alone: one of a schedule's may take its kept slot
 /// (terminum-schedules.md AC-161).
-fn no_room(tx: &rusqlite::Transaction, slots: &pool::Slots, agent: &Agent, project: &str, (task, alone): (&Task, bool), but: Option<&str>) -> Result<Option<pool::Full>, String> {
+pub(in crate::dispatcher) fn no_room(tx: &rusqlite::Transaction, slots: &pool::Slots, agent: &Agent, project: &str, (task, alone): (&Task, bool), but: Option<&str>) -> Result<Option<pool::Full>, String> {
     // Auto-Dispatcher's round takes no slot and waits behind none (AC-170)
     if alone && crate::tasks::auto::round_of(tx, &task.key)?.is_some() {
         return Ok(None);

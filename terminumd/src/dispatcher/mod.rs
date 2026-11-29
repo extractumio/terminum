@@ -15,6 +15,7 @@ pub mod api;
 mod goes_on;
 pub(crate) mod letgo;
 mod press;
+mod prerequisite;
 mod recent;
 mod carry;
 mod places;
