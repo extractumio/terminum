@@ -79,7 +79,7 @@ pub(super) fn started_prompt(tasks: &[Task], language: &str, supervisor: bool) -
 
 /// Why `agent` starts nothing for Auto-Dispatcher now: past its week's or month's limit (AC-143's limits stop what no
 /// human pressed; a human's RUN is never refused by them). `spent`: each agent's week and month (usage::of_agents).
-fn over_limit(spent: &HashMap<String, (i64, i64)>, agent: &Agent) -> Option<String> {
+pub(super) fn over_limit(spent: &HashMap<String, (i64, i64)>, agent: &Agent) -> Option<String> {
     let (week, month) = spent.get(&agent.id).copied().unwrap_or_default();
     let over = |used: i64, limit: Option<f64>| limit.is_some_and(|m| used as f64 >= m * 1e6);
     if over(week, agent.week_limit) {
@@ -101,6 +101,7 @@ pub(super) enum Due {
     Round { id: String, picker: String },
     /// by priority and saved order, no agent picking: the tasks to start, each with its agent, their slots of the day taken
     Start(Vec<Candidate>),
+    Prerequisite(super::prerequisite::Pick),
 }
 
 /// The candidates a round would be given and the slots it may fill: the least of the project's free slots, the
@@ -191,18 +192,18 @@ pub(super) fn decide(tx: &rusqlite::Transaction, project: &str, now: i64) -> Res
     if let Some(why) = auto::tripped(tx, project, s.on_at)? {
         return off(tx, why);
     }
+    if auto::open_elsewhere(tx, project)? { return Ok(Due::Nothing); }
+    if let Some(pick) = super::prerequisite::pick(tx, project, &s, None, now)? {
+        return Ok(Due::Prerequisite(pick));
+    }
     if s.by_order() {
-        // a round of another project still counts on the slots it was given
-        return Ok(if auto::open_elsewhere(tx, project)? { Due::Nothing } else { Some(in_order(tx, project, &s, now)?).filter(|l| !l.is_empty()).map_or(Due::Nothing, Due::Start) });
+        return Ok(Some(in_order(tx, project, &s, now)?).filter(|l| !l.is_empty()).map_or(Due::Nothing, Due::Start));
     }
     let Some(picker) = s.agent.as_deref().map(|a| agents::in_project(tx, a, project)).transpose()?.flatten() else {
         return off(tx, "its agent is no longer in the pool.".to_string());
     };
     // the agent that picks is held to its limits as those it starts are
     if over_limit(&super::usage::of_agents(tx, now)?, &picker).is_some() {
-        return Ok(Due::Nothing);
-    }
-    if auto::open_elsewhere(tx, project)? {
         return Ok(Due::Nothing);
     }
     let (free, n) = offer(tx, project, &s, now)?;
@@ -243,10 +244,7 @@ pub async fn due(app: &Shared) {
         let decided = decided.map(|(result, cards)| { crate::supervisor::breakers::notify(app, cards); result });
         match decided {
             Ok((Due::Nothing, _)) => {}
-            Ok((Due::Off(why), name)) => {
-                super::acts::note(app, format!("Auto-Dispatcher turned itself off for {name}: {why}"));
-                crate::page::projects::tell(app);
-            }
+            Ok((Due::Off(why), name)) => turned_off(app, &name, &why),
             Ok((Due::Round { id, picker }, _)) => {
                 if let Err(why) = super::api::press_auto(app, &id, &picker, None).await {
                     // a round that could not start fails, unless it ended meanwhile: the next walk's breaker says so
@@ -254,6 +252,15 @@ pub async fn due(app: &Shared) {
                     let _ = store(app, move |tx| if super::plan::finished(&ops::get(tx, &task)?.status) { Ok(()) } else { super::move_one(tx, &task, "FAILED", &words) }).await;
                 }
                 crate::tasks::api::told(app, &id);
+            }
+            Ok((Due::Prerequisite(pick), name)) => {
+                if let Err(error) = super::api::press_prerequisite(app, pick.clone()).await {
+                    match store(app, move |tx| pick.failed(tx, &error, ops::now())).await {
+                        Ok(Some(why)) => turned_off(app, &name, &why),
+                        Ok(None) => {}
+                        Err(e) => tracing::warn!(event = "dispatcher.auto", error = %e),
+                    }
+                }
             }
             Ok((Due::Start(tasks), name)) => {
                 let mut stopped = false;
@@ -263,8 +270,7 @@ pub async fn due(app: &Shared) {
                         let key = c.key.clone();
                         let _ = store(app, move |tx| auto::not_started(tx, &key, None)).await;
                     } else if let Some(why) = start_in_order(app, &project, &c).await {
-                        super::acts::note(app, format!("Auto-Dispatcher turned itself off for {name}: {why}"));
-                        crate::page::projects::tell(app);
+                        turned_off(app, &name, &why);
                         stopped = true;
                     }
                 }
@@ -272,6 +278,11 @@ pub async fn due(app: &Shared) {
             Err(e) => tracing::warn!(event = "dispatcher.auto", error = %e),
         }
     }
+}
+
+fn turned_off(app: &Shared, name: &str, why: &str) {
+    super::acts::note(app, format!("Auto-Dispatcher turned itself off for {name}: {why}"));
+    crate::page::projects::tell(app);
 }
 
 /// Starts one task picked by priority and saved order, as RUN's route would, never queued. No room now: its slot of the day

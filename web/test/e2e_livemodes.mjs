@@ -23,3 +23,5 @@ export const MAIN_ALONE = process.argv.includes("main");             // while wo
 export const BACKGROUND_ALONE = process.argv.includes("background");
 export const ARCHIVED_ALONE = process.argv.includes("archived");     // archived tasks, their hooks and tools
 export const RAISE_ALONE = process.argv.includes("raise");           // AC-92: a session in no project raised in its tmux group
+
+export const PREREQUISITE_ALONE = process.argv.includes("prerequisite");

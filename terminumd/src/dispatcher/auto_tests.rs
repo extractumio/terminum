@@ -484,3 +484,6 @@ fn ac170_its_words_are_terminums_own_with_ids_and_carry_no_task_text() {
         Ok(())
     }).unwrap();
 }
+
+#[path = "prerequisite_tests.rs"]
+mod prerequisite;

@@ -72,7 +72,13 @@ pub(super) fn wait(tx: &Transaction, who: &Who, args: &Value, at: i64) -> Result
     }
     crate::dispatcher::after::keep(tx, &run, &me, id, &blockers, at)?;
     let them: Vec<&str> = blockers.iter().map(|b| b.id.as_str()).collect();
-    let words = format!("{id} waits for {}: Dispatcher goes on with it in this conversation once {} {} DONE; nobody needs to be asked. End your turn now, with no more tool calls: Dispatcher closes this session.",
+    let idle: Vec<&str> = blockers.iter().filter(|b| b.status == "TODO" && b.session.is_none()).map(|b| b.id.as_str()).collect();
+    let dispatch = if idle.is_empty() { String::new() } else if super::auto::setting(tx, &t.project)?.on {
+        format!("Project Auto-Dispatch checks {} for an eligible start. ", idle.join(", "))
+    } else {
+        format!("Project Auto-Dispatch is off. This wait tracks {} but cannot start it. ", idle.join(", "))
+    };
+    let words = format!("{id} waits for {}: Dispatcher goes on with it in this conversation once {} {} DONE; nobody needs to be asked. {dispatch}End your turn now, with no more tool calls: Dispatcher closes this session.",
                         them.join(", "), if them.len() == 1 { "it" } else { "they" }, is_are(them.len()));
     Ok((words, vec![t.id]))
 }

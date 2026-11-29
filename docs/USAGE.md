@@ -326,8 +326,8 @@ A task moves only by running.
   `create_report`, and the task is DONE as any; a schedule's result becomes one by itself. See
   "The Inbox" below.
 - **A wait for another task** comes with `wait_for_task` (a prerequisite whose change it needs;
-  work that only overlaps another task's just integrates): the task joins that task's Blocked by,
-  waits in TODO ("waits for TERM-9") and its session closes; once TERM-9 is DONE Dispatcher goes on
+  work that only overlaps another task's just integrates): the prerequisite joins the waiting task's Blocked by. Project Auto-Dispatch starts an eligible TODO
+  prerequisite in either picking mode. With Auto-Dispatch off, a wait tracks work started elsewhere. The waiting task stays in TODO ("waits for TERM-9") and its session closes; once TERM-9 is DONE Dispatcher goes on
   with it in the same conversation, no one asked. Only a task it waited for that ends FAILED,
   archived or deleted comes to you.
 - **The result** comes in fixed sections (Outcome, Done, Checked, Not done, Needs a human, New

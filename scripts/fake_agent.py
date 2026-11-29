@@ -36,6 +36,8 @@ def main():
     cli = args[0]
     opt = lambda name, default: args[args.index(name) + 1] if name in args else default
     kind, start, session = opt("--kind", "claude"), opt("--start", ""), opt("--resume", f"fake-{os.getpid()}")
+    if kind == "codex" and args[-2:-1] == ["resume"]:
+        session = args[-1]
     typed, pasting, pastes, late, held = "", False, 0, start == "slow", ""
 
     def hook(event, **more):
@@ -322,6 +324,9 @@ def main():
             elif "TOKENS" in prompt:
                 usage_hook({"input_tokens": 1200, "output_tokens": 34, "cache_read_input_tokens": 5})
                 hook("PreToolUse", tool_name="Bash", tool_input={"command": "sleep"})   # then at work: its session stays to be read
+            elif "--finish-dependency" in args and (prompt.startswith("Auto-Dispatcher,") or "Dispatcher resumed this conversation." in prompt):
+                finish(tasks[0])
+                hook("Stop", last_assistant_message="done")
             elif "WORKS" in prompt or prompt.startswith("Auto-Dispatcher, which a human turned on"):
                 hook("PreToolUse", tool_name="Bash", tool_input={"command": "sleep"})   # a long tool: no Stop
             elif "MONITOR" in prompt:

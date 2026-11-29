@@ -6,7 +6,7 @@
 // works by the real hooks and tools: `node web/test/e2e_live.mjs auto chromium`.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardKit, startOf } from "./boardkit.mjs";
+import { boardKit, lastRunOf, startOf } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
 
 const FAKE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/fake_agent.py");
@@ -220,4 +220,30 @@ export async function liveAuto(page, live) {
   // and their panes end with the suite: a window a later check opens without a target would land in their session
   const own = () => paneIds().filter((id) => !before.has(id));
   check("the suite leaves no pane of the sessions it started", await until(() => { for (const id of own()) live.tmux("kill-pane", "-t", id); return own().length === 0; }), own().join());
+}
+
+// AC-210: one human RUN, one worker slot, and an unstarted P1 blocking its cleanup.
+export async function livePrerequisite(page, live) {
+  const { j, cli } = boardKit(page, live);
+  const project = (await j("/api/task-projects", "POST", { name: "Prerequisites", dir: live.work })).id;
+  const task = async (title) => (await j("/api/tasks", "POST", { project, title, severity: "P1" })).id;
+  const card = (id) => j(`/api/tasks/${id}`);
+  const fix = await task("Remove duplicates"), parent = await task("DEPENDENCY cleanup");
+  const agent = (await j("/api/task-agents", "POST", { project, name: "Dependency worker", kind: "codex",
+    command: `python3 -I ${FAKE} ${cli} --kind codex --wait-on ${fix} --finish-dependency`, at_once: 1 })).id;
+  await j(`/api/tasks/${parent}/run`, "POST", { agent });
+  check("AC-210 worker registers its wait with no human question", await until(async () =>
+    (await card(parent)).history.some((e) => e.text?.includes(`It waits for ${fix}`)), 20000));
+  const original = lastRunOf(live.app, parent, "r.agent_session").agent_session;
+  check("AC-210 Auto-Dispatch off leaves the prerequisite in TODO", Boolean(original) && (await card(fix)).status === "TODO");
+  await j(`/api/task-projects/${project}/auto`, "PUT", { on: true, agent, default: agent, mode: "agent", wait_minutes: 0 });
+  check("AC-210 Dispatcher finishes the blocker and resumes cleanup on the same slot", await until(async () =>
+    (await card(parent)).status === "DONE", 45000), (await card(parent)).status);
+  const child = await card(fix), cleanup = await card(parent);
+  check("AC-210 exactly one automatic prerequisite start with its parent recorded", child.status === "DONE"
+    && startOf(live.app, fix) === "dispatcher auto"
+    && child.history.filter((e) => e.text === `Auto-Dispatcher started this prerequisite because ${parent} waits for it.`).length === 1);
+  check("AC-210 same parent conversation and no WAIT FOR HUMAN", original === lastRunOf(live.app, parent, "r.agent_session").agent_session
+    && !cleanup.history.some((e) => e.kind === "move" && e.text?.includes("WAIT FOR HUMAN")));
+  await j(`/api/task-projects/${project}/auto`, "PUT", { on: false });
 }
