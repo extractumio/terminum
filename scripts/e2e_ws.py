@@ -120,6 +120,19 @@ def wait_host(ws, test, timeout=5, name="devbox"):
     return wait_layout(ws, lambda groups: (g := host_group(groups, name)) is not None and test(g), timeout)
 
 
+def start_absent(ws, wid, listed, run, home, said):
+    """The [+] of the group `wid` of an attached session that does not run (terminum.md AC-89),
+    one second after any other new (sessions.rs NEW_EVERY): `listed(groups)` its group once it has
+    rows, `run` the tmux it is on, `home` the folder it starts in."""
+    time.sleep(1.1)
+    ws.send({"t": "new", "group": wid})
+    made = ws.until(lambda m: m["t"] == "created" or m["t"] == "error" and "sid" not in m, 8)   # not the shown pane's news
+    rows = wait_layout(ws, lambda gs: (x := listed(gs)) and x["items"], 10)
+    session = wid.rsplit("/", 1)[1]
+    cwd = run("display", "-p", "-t", f"={session}:", "#{pane_current_path}").strip()
+    check(said, made and made["t"] == "created" and rows and cwd and os.path.realpath(cwd) == os.path.realpath(home), [made, cwd, home])
+
+
 class WS:
     """A page's WebSocket: JSON messages in and out."""
 
@@ -217,8 +230,9 @@ def unix_request(path, method, url, body=None):
 class Terminumd:
     """A private terminumd: temporary TM_HOME and TM_APP_DIR, its own port and tmux socket."""
 
-    def __init__(self, port, tmux_socket, env=None):
-        self.port, self.tmux_socket = port, tmux_socket
+    def __init__(self, port, tmux_socket, env=None, settings=None):
+        """`settings`: more of its settings.json than the default below."""
+        self.port, self.tmux_socket, self.settings = port, tmux_socket, settings or {}
         self.root = tempfile.mkdtemp(prefix="tme-", dir=short_tmp())   # short: Unix socket paths end at 104 bytes
         self.home, self.app = os.path.join(self.root, "h"), os.path.join(self.root, "a")
         self.env = {**os.environ, "TM_HOME": self.home, "TM_APP_DIR": self.app, "TM_PORT": str(port),
@@ -245,7 +259,7 @@ class Terminumd:
         if not os.path.exists(settings):   # no usage command: the user's own claude and codex never run for a test (AC-168)
             os.makedirs(self.home, exist_ok=True)
             with open(settings, "w") as f:
-                json.dump({"dispatcher": {"usageCommands": {"claude": "", "codex": ""}}}, f)
+                json.dump({"dispatcher": {"usageCommands": {"claude": "", "codex": ""}}, **self.settings}, f)
         log = open(self.console_path, "a")
         self.proc = subprocess.Popen([BIN], env=self.env, stdout=log, stderr=log)
         for _ in range(100):

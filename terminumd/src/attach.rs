@@ -147,7 +147,7 @@ pub async fn ensure(app: &Shared, server: &Arc<Server>) -> (Vec<Value>, bool) {
     };
     *server.status.lock() = status;
     let why = why.unwrap_or_else(|| format!("not running on {}: attached when it starts", server.label()));
-    (only.iter().filter(|s| !up.contains(s)).map(|s| layout::absent_group(server, s, &why, true)).collect(), sure)
+    (only.iter().filter(|s| !up.contains(s)).map(|s| layout::absent_group(server, s, &why)).collect(), sure)
 }
 
 /// A host's attached sessions (AC-89) after its list read: clients for those that run (from
@@ -173,15 +173,20 @@ pub fn ensure_host(server: &Arc<Server>, seen: &[(String, String)]) -> (Vec<Valu
         t.2 = now;
     }
     let why = format!("not running on {}'s tmux: attached when it starts", server.name);
-    let absent = only.iter().filter(|s| !up.iter().any(|(n, _)| n == *s)).map(|s| layout::absent_group(server, s, &why, true)).collect();
+    let absent = only.iter().filter(|s| !up.iter().any(|(n, _)| n == *s)).map(|s| layout::absent_group(server, s, &why)).collect();
     let others = seen.iter().filter(|(n, _)| n != HOST_SESSION && !only.contains(n)).count();
     (absent, others)
 }
 
-/// A host's attached sessions while the host is not attached: they show with its state.
+/// A host's attached sessions while the host is not attached: they show with its state, with
+/// no [+] while there is no tmux to start them in.
 pub fn host_waiting(server: &Server, why: &str) -> Vec<Value> {
     let only = server.only.lock().clone().unwrap_or_default();   // released first: a group's fields read it again
-    only.iter().map(|s| layout::absent_group(server, s, why, false)).collect()
+    only.iter().map(|s| {
+        let mut g = layout::absent_group(server, s, why);
+        g["new"] = Value::Null;
+        g
+    }).collect()
 }
 
 /// One change of the attached sessions at a time: `add` checks the list and saves it under it,
