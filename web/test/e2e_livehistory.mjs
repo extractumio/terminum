@@ -133,9 +133,13 @@ export async function liveHistory(page, opts) {
   const keys = await page.$$eval("#results .msg.open :is(.macts, .mfind) :is(a, button)", (k) => k.map((x) => x.textContent).join("|"));
   check("AC-151 an opened row's keys: its session, its tasks, its context, and the list narrowed to them", keys === "Open in session|Open T-0007|Open T-0008|Open T-0009|Context|Copy|This session|T-0007|T-0008|T-0009"
     && await page.getAttribute('#results .msg.open .macts a:text-is("Open T-0008")', "href") === "/kanban/T-0008", keys);
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copiedWords = text; }; });
   await page.click('#results .msg.open .macts button:text-is("Copy")');
-  const copied = async () => page.evaluate(() => { const t = document.getElementById("toast"); return t && !t.hidden ? t.textContent : ""; });
-  check("AC-151 an opened row's Copy copies its words and says so", await until(async () => /^Cop(ied|ying is blocked)/.test(await copied()), 3000), await copied());
+  const copied = () => page.evaluate(() => ({ words: window.copiedWords, said: document.getElementById("toast")?.textContent ?? "" }));
+  check("AC-151 an opened row's Copy copies its words and says so", await until(async () => {
+    const { words, said } = await copied();
+    return words === "T-0007: the board task for Dispatcher" && said.startsWith("Copied");
+  }, 3000), JSON.stringify(await copied()));
   await page.click('#results .msg.open .mfind button:text-is("T-0008")');
   check("AC-151 Show only a task: the messages sent for it, in the address, a chip", await until(async () => JSON.stringify(await rows(page)) === JSON.stringify(["T-0007: the board task for Dispatcher"]), 6000)
     && new URL(page.url()).searchParams.get("task") === "T-0008" && await page.textContent("#hchips .hchip") === "Task T-0008", `${JSON.stringify(await rows(page))} | ${page.url()}`);
