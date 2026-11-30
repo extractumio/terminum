@@ -178,10 +178,15 @@ pub fn ensure_host(server: &Arc<Server>, seen: &[(String, String)]) -> (Vec<Valu
     (absent, others)
 }
 
-/// A host's attached sessions while the host is not attached: they show with its state.
+/// A host's attached sessions while the host is not attached: they show with its state, with
+/// no [+] while there is no tmux to start them in.
 pub fn host_waiting(server: &Server, why: &str) -> Vec<Value> {
     let only = server.only.lock().clone().unwrap_or_default();   // released first: a group's fields read it again
-    only.iter().map(|s| layout::absent_group(server, s, why)).collect()
+    only.iter().map(|s| {
+        let mut g = layout::absent_group(server, s, why);
+        g["new"] = Value::Null;
+        g
+    }).collect()
 }
 
 /// One change of the attached sessions at a time: `add` checks the list and saves it under it,

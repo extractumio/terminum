@@ -412,7 +412,11 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     t.append(count);
     const acts = el("span", "acts");
     h.append(t, acts);
-    if (g.new && g.wid && onGroupNew) acts.append(newButton(g.label, g.session ?? g.label, () => onGroupNew(g, sessionsOf(left).at(-1))));
+    if (g.new && g.wid && onGroupNew) {
+      const start = `Start session ${g.label} on ${g.host ? `${g.host}'s` : "your"} tmux`;   // the user's own that does not run (AC-89)
+      acts.append(g.state === "absent" ? iconButton("new", "plus", start, start, () => onGroupNew(g))
+        : newButton(g.label, g.session ?? g.label, () => onGroupNew(g, sessionsOf(left).at(-1))));
+    }
     if (g.attach && onCopy) {                    // attach from another terminal (tmux -L … / ssh -t …)
       acts.append(iconButton("attach", "copy", `Copy the command that attaches to ${g.session ?? g.label}`, `Copy: ${g.attach}`, () => onCopy(g.attach), 13));
     }

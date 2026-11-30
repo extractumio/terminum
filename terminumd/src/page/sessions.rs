@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use super::client::{error, reply, request_error};
 use super::Page;
 use crate::app::Shared;
-use crate::tmux::server::HOST_SESSION;
+use crate::restore_srv::Exec;
+use crate::tmux::server::{Link, HOST_SESSION};
 use crate::tmux::{args, Server};
 
 /// One change to a session's window order at a time (a drag's, a raise's: AC-07, AC-92), so each
@@ -119,6 +120,12 @@ pub(super) fn about(app: &Shared, msg: &Value) -> Option<(Arc<Server>, String)> 
 
 async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>, String)>, wid: &str) -> Result<(), String> {
     let (server, session) = group(app, wid).ok_or("That session is gone.")?;
+    let asked_on = at.map(|(key, ..)| key.as_str());
+    // the list's group that drew this [+]: an attached session that does not run starts (AC-89)
+    let start = app.layout.read().as_array().is_some_and(|gs| gs.iter().any(|g| g["wid"] == wid && g["state"] == "absent" && !g["new"].is_null()));
+    if start {
+        return start_users(app, page, asked_on, &server, &session).await;
+    }
     // after the window of the pane shown when it was asked, in its folder, when it is in this session (AC-132)
     let shown = at.filter(|(_, s, _)| s.id() == server.id()).map(|(_, _, pane)| pane.clone());
     let place = match &shown {
@@ -135,7 +142,23 @@ async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>,
         None => format!("-t {}", args::quote(&format!("={session}:"))),
     };
     let pane = open_window(&server, &target, &dir).await?;
-    created(app, page, at.map(|(key, ..)| key.as_str()), &server, &pane, note, None).await;
+    created(app, page, asked_on, &server, &pane, note, None).await;
+    Ok(())
+}
+
+/// The [+] of an attached session of the user's own tmux that does not run (AC-89): the user's
+/// press starts it by its name in the home folder, on this Mac by tmux with the user's own config
+/// (their tmux too when it does not run), on a host in the tmux its link is on; it attaches as it
+/// appears; a list that was late gets tmux's own refusal.
+async fn start_users(app: &Shared, page: &Page, asked_on: Option<&str>, server: &Arc<Server>, session: &str) -> Result<(), String> {
+    let name = args::check_session_name(session)?;
+    let home = home_of(server);
+    let words = ["new-session", "-d", "-E", "-s", &name, "-c", &home, "-P", "-F", "#{pane_id}"];
+    let made = match &server.link {
+        Link::Local { tmux, socket, .. } => Exec::Local { tmux, socket, conf: None }.run(&words).await,
+        _ => Exec::Ctl(server).run(&words).await,
+    }.map_err(|e| format!("No new session: {}", said(&e)))?;
+    created(app, page, asked_on, server, &made, None, None).await;
     Ok(())
 }
 

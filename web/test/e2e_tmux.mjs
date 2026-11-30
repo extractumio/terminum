@@ -243,10 +243,18 @@ export async function webTmux(browser, name) {
         && JSON.stringify(body(last("addtmux"))) === JSON.stringify({ t: "addtmux", server: "local:default", sessions: ["work", "later"] })
         && await page.isHidden("#addtmux"), JSON.stringify({ asked, ticks, waiting, sent: last("addtmux") }));
     const own = group("later", [], { wid: "local:default/later", attached: "default", where: "tmux", server: "local:default",
-      state: "absent", why: "not running on your tmux: attached when it starts" });
-    f.say({ t: "layout", groups: [...LAYOUT, own] });
+      state: "absent", why: "not running on your tmux: attached when it starts", new: "Start session" });
+    const hostWaits = group("api", [], { wid: "box/api", attached: "default", where: "tmux", host: "box", server: "box:default", state: "absent", why: "reconnecting (4 s)", new: null });
+    f.say({ t: "layout", groups: [...LAYOUT, own, hostWaits] });
     await pause(page);
     const absent = await page.textContent('#sessions .grp[data-wid="local:default/later"] .gstate');
+    const start = await page.getAttribute('#sessions .grp[data-wid="local:default/later"] h2 .new', "title");
+    const noStart = await page.locator('#sessions .grp[data-wid="box/api"] h2 .new').count();
+    await headClick(page, '#sessions .grp[data-wid="local:default/later"]', ".new");
+    await pause(page, 100);
+    check("AC-89 a session of the user's tmux that does not run: its group's [+] starts it; none while its host is not attached",
+      start === "Start session later on your tmux" && noStart === 0 && JSON.stringify(last("new")) === JSON.stringify({ t: "new", group: "local:default/later" }),
+      JSON.stringify({ start, noStart, sent: last("new") }));
     await headClick(page, '#sessions .grp[data-wid="local:default/later"]', '.hostbtn');
     const detach = await page.evaluate(() => [...document.querySelectorAll("#hostmenu button")].map((b) => b.textContent));
     await page.click('#hostmenu button[data-action="detach"]');

@@ -169,11 +169,12 @@ fn attached_fields(g: &mut Value, server: &Server) {
     g["session"] = Value::Null;
 }
 
-/// The group of an attached session that does not run (AC-89): it attaches when it appears.
+/// The group of an attached session that does not run (AC-89): it attaches when it appears; its
+/// [+] starts it.
 pub fn absent_group(server: &Server, session: &str, why: &str) -> Value {
     let host = (!server.is_local()).then(|| server.name.clone());
     let mut g = json!({"kind": "tmux", "label": session, "session": null, "attach": attach_command(server, session), "host": host,
-        "server": server.id(), "wid": format!("{}/{session}", server.group_prefix()), "new": null, "pool": null, "items": [],
+        "server": server.id(), "wid": format!("{}/{session}", server.group_prefix()), "new": "Start session", "pool": null, "items": [],
         "state": "absent", "why": why});
     attached_fields(&mut g, server);
     g
