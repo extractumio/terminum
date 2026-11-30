@@ -21,6 +21,8 @@ const UNUSED_SECONDS: i64 = 7 * 24 * 3600;
 const ORPHAN_SECONDS: u64 = 3600;
 /// What a purge sets its bytes aside as until its row is gone: `<id>.deleting`.
 const DELETING: &str = "deleting";
+/// A file no task and no report holds: free to attach, swept when unused (AC-265).
+macro_rules! unattached { () => { "task IS NULL AND report IS NULL" } }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct File {
@@ -132,7 +134,7 @@ pub const FILE_GONE: &str = "A file of this window is gone: add it again";
 pub fn attach(tx: &Transaction, ids: &[String], task: &str, event: Option<&str>) -> Result<(), String> {
     let key = ops::key_of(tx, task)?;
     for id in ids {
-        let done = tx.execute("UPDATE files SET task = ?1, event = ?2 WHERE id = ?3 AND task IS NULL AND report IS NULL", (&key, event, id)).map_err(sql)?;
+        let done = tx.execute(concat!("UPDATE files SET task = ?1, event = ?2 WHERE id = ?3 AND ", unattached!()), (&key, event, id)).map_err(sql)?;
         if done == 0 {
             return Err(FILE_GONE.into());
         }
@@ -143,7 +145,7 @@ pub fn attach(tx: &Transaction, ids: &[String], task: &str, event: Option<&str>)
 /// A file kept for no task yet (a window's or + Session's upload): its row and where its bytes are.
 pub fn unattached(tx: &Transaction, dir: &Path, id: &str) -> Result<(File, PathBuf), String> {
     let path = path_of(dir, id)?;
-    let file = tx.query_row("SELECT id, name, bytes, mime FROM files WHERE id = ?1 AND task IS NULL AND report IS NULL", [id], |r| File::of_row(r, 0)).optional().map_err(sql)?;
+    let file = tx.query_row(concat!("SELECT id, name, bytes, mime FROM files WHERE id = ?1 AND ", unattached!()), [id], |r| File::of_row(r, 0)).optional().map_err(sql)?;
     file.map(|f| (f, path)).ok_or_else(|| "No such file".into())
 }
 
@@ -184,7 +186,7 @@ pub(crate) fn drop_bytes(dir: &Path, ids: &[String]) {
 
 /// A file kept for no task or report yet joins report `key` (terminum-reports.md AC-266).
 pub(crate) fn attach_to_report(tx: &Transaction, id: &str, key: &str) -> Result<(), String> {
-    let done = tx.execute("UPDATE files SET report = ?1 WHERE id = ?2 AND task IS NULL AND report IS NULL", (key, id)).map_err(sql)?;
+    let done = tx.execute(concat!("UPDATE files SET report = ?1 WHERE id = ?2 AND ", unattached!()), (key, id)).map_err(sql)?;
     if done == 0 { Err(FILE_GONE.into()) } else { Ok(()) }
 }
 
@@ -262,9 +264,7 @@ pub fn delete(store: &Store, dir: &Path, id: &str, author: &str, at: i64) -> Res
 /// Files of windows never saved, older than 7 days, go, a report's never (terminum-reports.md AC-265); how many.
 pub fn sweep(store: &Store, dir: &Path, at: i64) -> Result<usize, String> {
     let gone: Vec<String> = store.with(|tx| {
-        let ids: Vec<String> = rows(tx, "SELECT id FROM files WHERE task IS NULL AND report IS NULL AND at < ?1", [at - UNUSED_SECONDS], |r| r.get(0))?;
-        tx.execute("DELETE FROM files WHERE task IS NULL AND report IS NULL AND at < ?1", [at - UNUSED_SECONDS]).map_err(sql)?;
-        Ok(ids)
+        rows(tx, concat!("DELETE FROM files WHERE ", unattached!(), " AND at < ?1 RETURNING id"), [at - UNUSED_SECONDS], |r| r.get(0))
     })?;
     for id in &gone {
         let _ = std::fs::remove_file(path_of(dir, id)?);

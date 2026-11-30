@@ -114,12 +114,13 @@ pub fn create(tx: &Transaction, new: New, at: i64) -> Result<(String, String, St
     let key = crate::auth::crypto::random_hex::<16>();
     let line = line_due(tx, &new, at)?;
     // a critical report alerts once: by the incident it opens or joins, else by its own line (AC-276)
+    // its line goes up only through alert(): line_due holds only for such a report
     let supervised = new.critical && new.incident.is_none();
     let kind = if new.kind.is_empty() { kind::REPORT } else { new.kind };
     tx.execute("INSERT INTO reports (id, project, number, slug, title, summary, body, critical, author, role, session_key, task, schedule, run,
-            incident, follows, line, created_at, updated_at, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18, ?19)",
+            incident, follows, line, created_at, updated_at, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0, ?17, ?17, ?18)",
         rusqlite::params![key, new.project, number, slug, title, summary, body, new.critical, new.author, new.role, new.session, new.task,
-            new.schedule, new.run, new.incident, new.follows, line && !supervised, at, kind]).map_err(sql)?;
+            new.schedule, new.run, new.incident, new.follows, at, kind]).map_err(sql)?;
     // a line of its task's history, never a comment: the task's result stays its agent's last comment
     if let Some(task) = &new.task {
         ops::log(tx, task, &new.author, "report", &format!("Report {slug}: {title}"), Some(&serde_json::json!({"report": slug})), at)?;
