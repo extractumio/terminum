@@ -473,7 +473,7 @@ Scenario: AC-122 failure — not Dispatcher's
 
 ### AC-209 — A new comment reaches the working agent [MUST / P0]
 
-A comment kept by SAVE, or written by any agent but the session's own, reaches the agent working on the task, so it can correct its work; a comment's words still never go into a pane.
+The maintainer's decision: a comment kept by SAVE, or written by any agent but the session's own, reaches the agent working on the task, so it can correct its work; a comment's words still never go into a pane.
 
 ```gherkin
 Scenario: AC-209 happy path — a human's SAVE reaches the working agent
@@ -1535,7 +1535,7 @@ Scenario: AC-157 failure — not its task
 
 ### AC-285 — Answering a waiting task [MUST / P0]
 
-One way answers every task its agent asked on, whoever started the session and whether it lives; terminum types into a live session the human opened only AC-285's fixed words, never the human's text.
+The maintainer's decision: one way to answer every task its agent asked on, whoever started the session and whether it lives; terminum may type into a live session the human opened only AC-285's fixed words, never the human's text.
 
 ```gherkin
 Scenario: AC-285 happy path — the keys
