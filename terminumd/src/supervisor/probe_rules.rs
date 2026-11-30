@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Comparison, DAY, Evidence, Measurements, Query, Reading, Threshold, catalog, percentile, percentile_of_others,
+use super::{Comparison, DAY, Evidence, Measurements, Query, Reading, Threshold, catalog, percentile, ranked_history,
     impact::Source, probe_arch::{Architecture, source_file}, probe_gate::Gate, probe_git::Releases, probes};
 
 pub(super) const GIT_MISSING: &str = "Git release tags are unavailable.";
@@ -127,10 +127,7 @@ pub(super) fn hotspots(q: &Query<'_, '_>) -> Result<Measurements, String> {
     // so a project whose fixes are known only inside the current window still fires on its top few percent.
     let mut scores = periods.iter().flatten().filter_map(|(path, stats)| score(path, *stats)).collect::<Vec<_>>();
     scores.sort_unstable_by(f64::total_cmp);
-    let baseline = |value| match q.detector.threshold {
-        Threshold::Baseline { percentile: p, .. } => percentile_of_others(&scores, value, p).into_iter().collect(),
-        _ => Vec::new(),
-    };
+    let baseline = |value| ranked_history(&q.detector.threshold, &scores, value);
     let [_, recent] = periods;
     let mut readings = recent.into_iter().filter_map(|(path, stats)| score(path, stats).map(|value| (path, value)))
         .map(|(path, value)| Reading::new("file", path, "churn_size_fix_count", value, evidence(id), Source::Unsized(CODE)).history(baseline(value)))
@@ -160,10 +157,7 @@ pub(super) fn bug_clusters(q: &Query<'_, '_>) -> Result<Measurements, String> {
     }
     let mut counts = periods.iter().flat_map(|period| period.values().map(|commits| commits.len() as f64)).collect::<Vec<_>>();
     counts.sort_unstable_by(f64::total_cmp);
-    let baseline = |value| match q.detector.threshold {
-        Threshold::Baseline { percentile: p, .. } => percentile_of_others(&counts, value, p).into_iter().collect(),
-        _ => Vec::new(),
-    };
+    let baseline = |value| ranked_history(&q.detector.threshold, &counts, value);
     let [_, recent] = periods;
     Ok(Measurements {
         readings: recent.into_iter().map(|(folder, commits)| {

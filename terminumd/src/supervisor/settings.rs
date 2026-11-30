@@ -238,12 +238,6 @@ impl Settings {
             .filter(|mute| at < mute.until).map(|mute| mute.mode.unwrap_or(Mode::Off))
     }
 
-    #[cfg(test)]
-    pub(super) fn expired_since(&self, rule: Rule, previous: i64, at: i64) -> bool {
-        self.detectors.get(rule.id()).and_then(|change| change.mute.as_ref())
-            .is_some_and(|mute| previous < mute.until && mute.until <= at)
-    }
-
     pub(super) fn decision_band(&self) -> (u32, f64) {
         (self.guardrails.decisions_minimum, self.guardrails.decisions_standard_errors)
     }

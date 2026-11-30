@@ -89,18 +89,18 @@ fn token_count(n: f64) -> u64 {
 }
 
 fn judgment_for(tx: &Transaction, project: &str, budgets: &settings::Budgets, uses: &HashMap<String, Usage>, at: i64) -> Result<Judgment, String> {
-    let rounds = rows(tx, "SELECT run, reserved_class, coalesce(token_cap, 0), ended_at, first_usage_at, final_usage_at, delayed_usage
+    let rounds = rows(tx, "SELECT run, reserved_class, coalesce(token_cap, 0), ended_at, first_usage_at, final_usage_at, delayed_usage, 1 AS tracked
         FROM supervisor_rounds WHERE project = ?1 AND (ended_at IS NULL OR ended_at > ?2 OR run IN
           (SELECT u.run FROM usage u JOIN runs r ON r.id = u.run WHERE r.project = ?1 AND u.at > ?2))
         UNION ALL
         SELECT q.run, 0, q.cap, CASE WHEN r.state IN ('ending','gone','closed','left') OR NOT EXISTS (SELECT 1 FROM run_tasks m WHERE m.run = q.run AND m.result = 0)
-            THEN r.last_walk END, NULL, NULL, NULL
+            THEN r.last_walk END, NULL, NULL, 0, 0
         FROM supervisor_review_runs q JOIN runs r ON r.id = q.run WHERE q.project = ?1
         AND (r.state NOT IN ('gone','closed','left') OR r.last_walk > ?2 OR EXISTS (
             SELECT 1 FROM usage u WHERE u.run = q.run AND u.at > ?2))",
         (project, at - WEEK), |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?,
             r.get::<_, i64>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<i64>>(4)?,
-            r.get::<_, Option<i64>>(5)?, r.get::<_, Option<bool>>(6)?)))?;
+            r.get::<_, Option<i64>>(5)?, r.get::<_, bool>(6)?, r.get::<_, bool>(7)?)))?;
     let floor = budgets.judgment_floor_tokens;
     let weekly_project = uses.values().map(|u| u.tokens).sum::<f64>();
     let limit = token_count(weekly_project * budgets.judgment_percent / 100.).max(floor)
@@ -109,18 +109,19 @@ fn judgment_for(tx: &Transaction, project: &str, budgets: &settings::Budgets, us
     let day_limit = budgets.daily_token_ceiling.unwrap_or(limit);
     let (mut week, mut day, mut routine, mut held, mut held_today) = (0_u64, 0_u64, 0_u64, 0_u64, 0_u64);
     let (mut sampled_runs, mut missing_rounds, mut partial_rounds, mut delayed_rounds) = (0, 0, 0, 0);
-    for (run, reserved, cap, ended, first, final_read, delayed) in rounds {
+    // tracked: a round, whose hooks read its usage; else a review run, known only by its usage rows
+    for (run, reserved, cap, ended, first, final_read, delayed, tracked) in rounds {
         let observed = uses.get(&run);
         let sampled = first.is_some() || observed.is_some();
         sampled_runs += usize::from(sampled);
-        if delayed.is_some() && ended.is_some() {
+        if tracked && ended.is_some() {
             missing_rounds += usize::from(!sampled);
             partial_rounds += usize::from(sampled && final_read.is_none());
         }
-        delayed_rounds += usize::from(delayed == Some(true));
+        delayed_rounds += usize::from(delayed);
         let spent = observed.map_or(0, |u| token_count(u.tokens));
         let daily = observed.map_or(0, |u| token_count(u.daily));
-        let incomplete = if delayed.is_some() { final_read.is_none() } else { observed.is_none() };
+        let incomplete = if tracked { final_read.is_none() } else { observed.is_none() };
         let awaiting_usage = incomplete && ended.is_some_and(|t| t > at - WEEK);
         let remaining = if ended.is_none() || awaiting_usage { (cap as u64).saturating_sub(spent) } else { 0 };
         if ended.is_none_or(|t| t > at - DAY) {

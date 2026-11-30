@@ -9,7 +9,7 @@ use crate::app::Shared;
 use crate::dispatcher::{runs::STILL, waits};
 use crate::tasks::ops::{rows, sql};
 
-use super::{Comparison, DAY, Evidence, Measurements, Query, Reading, Rule, Threshold, impact::Source, percentile, percentile_of_others};
+use super::{Comparison, DAY, Evidence, Measurements, Query, Reading, Rule, impact::Source, percentile, ranked_history};
 
 pub(super) const CADENCE: i64 = 15 * 60;
 const QUEUE: &str = "queue_waits";
@@ -243,10 +243,7 @@ pub(super) fn counters(q: &Query<'_, '_>) -> Result<Measurements, String> {
         histories.entry(event).or_default().push(*count);
     }
     histories.values_mut().for_each(|counts| counts.sort_unstable_by(f64::total_cmp));
-    let baseline = |event: &str, count| match (q.detector.threshold, histories.get(event)) {
-        (Threshold::Baseline { percentile: p, .. }, Some(counts)) => percentile_of_others(counts, count, p).into_iter().collect(),
-        _ => Vec::new(),
-    };
+    let baseline = |event: &str, count| histories.get(event).map_or_else(Vec::new, |counts| ranked_history(&q.detector.threshold, counts, count));
     let mut out = Measurements::default();
     for (agent, session, event, count, id, _) in days.iter().filter(|day| day.5) {
         let metric = match event.as_str() {

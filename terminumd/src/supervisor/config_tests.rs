@@ -179,7 +179,7 @@ fn ac254_mute_authority_and_expiry() {
         let old = settings::read(tx, PROJECT)?.settings;
         assert_eq!(old.mode(RULE), Mode::Live);
         assert_eq!(old.delivery(RULE, until - 1), Some(Mode::Digest));
-        assert!(old.expired_since(RULE, until - 1, until));
+        assert!(settings::recall_due(tx, PROJECT, until - 1, until)?.1, "the mute expired in that beat");
         assert_eq!(old.delivery(RULE, until), None);
         let mute = old.detectors[NAME].mute.as_ref().unwrap();
         assert_eq!(mute.owner.as_deref(), Some(ROUND));

@@ -150,17 +150,24 @@ pub(super) async fn collect(dir: &Path, at: i64, landings: Vec<Integrated>) -> R
     let shallow = match shallow.trim() {
         "true" => true, "false" => false, _ => return Err(Failure::Invalid),
     };
-    let mut contains = HashMap::<&str, Vec<u64>>::new();
-    let graph;
-    if !commits.is_empty() && !tags.is_empty() {
-        // Visit descendants before their parents. Each commit carries the bitset of
-        // release tags that reach it, so a task filters that set by its creation time.
-        let width = tags.len().div_ceil(64);
+    // the walk is CPU work over up to MAX_GRAPH lines: off the async workers
+    let graph = if commits.is_empty() || tags.is_empty() { None } else {
         let limit = format!("--max-count={}", MAX_GRAPH + 1);
         let mut args = vec!["rev-list", "--topo-order", "--parents", &limit];
         args.extend(tags.iter().map(|tag| tag.sha.as_str()));
         args.push("--");
-        graph = git(dir, &args).await?;
+        Some(git(dir, &args).await?)
+    };
+    tokio::task::spawn_blocking(move || releases(tags, commits, graph.as_deref(), shallow)).await.map_err(|_| Failure::Invalid)?
+}
+
+/// Each task's first release tag after its creation, from `graph` (rev-list --topo-order --parents of the tags).
+fn releases(tags: Vec<Tag>, commits: Vec<Commit>, graph: Option<&str>, shallow: bool) -> Result<Releases, Failure> {
+    let mut contains = HashMap::<&str, Vec<u64>>::new();
+    if let Some(graph) = graph {
+        // Visit descendants before their parents. Each commit carries the bitset of
+        // release tags that reach it, so a task filters that set by its creation time.
+        let width = tags.len().div_ceil(64);
         for (index, tag) in tags.iter().enumerate() {
             let bits = contains.entry(&tag.sha).or_insert_with(|| vec![0; width]);
             bits[index / 64] |= 1 << (index % 64);

@@ -356,8 +356,7 @@ fn fresh(tx: &Transaction, project: &str, source: &Source, dir: Option<&Path>, a
 }
 
 pub(super) fn read<T: DeserializeOwned>(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<Option<(i64, T)>, String> {
-    let sources = if cfg!(test) && name.starts_with("custom:") { scope(tx, project)?.sources }
-        else { standard_sources(tx, project)? };
+    let sources = standard_sources(tx, project)?;
     let Some(source) = sources.iter().find(|s| s.name() == name) else { return Ok(None); };
     let dir = local_project_dir(tx, project)?;
     fresh(tx, project, source, dir.as_deref(), at)?.map(|sample| {
