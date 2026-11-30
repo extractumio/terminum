@@ -118,7 +118,7 @@ function openRow(row, it, text, only) {
   const box = el("div", "ctx");
   box.hidden = true;
   const ctx = Object.assign(button("textkey", "Context", () => context(box, it, ctx)), { title: "The messages sent before and after it in that pane" });
-  const copy = button("textkey", "Copy", async () => toast((await copyText({ text: it.text })).said));
+  const copy = button("textkey", "Copy", async () => toast((await copyText(it.text)).said));
   acts.append(go, ...(it.tasks ?? []).map((id) => Object.assign(el("a", "textkey", `Open ${id}`), { href: taskUrl(id), title: "Its task on the board" })), ctx, copy);
   const find = el("div", "mfind");
   const session = Object.assign(button("textkey", "This session", () => only({ pane: it.key })), { title: "Every message sent in this session" });
