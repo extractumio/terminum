@@ -473,7 +473,7 @@ Scenario: AC-122 failure — not Dispatcher's
 
 ### AC-209 — A new comment reaches the working agent [MUST / P0]
 
-The maintainer's decision: a comment kept by SAVE, or written by any agent but the session's own, reaches the agent working on the task, so it can correct its work; a comment's words still never go into a pane.
+A comment kept by SAVE, or written by any agent but the session's own, reaches the agent working on the task, so it can correct its work; a comment's words still never go into a pane.
 
 ```gherkin
 Scenario: AC-209 happy path — a human's SAVE reaches the working agent
@@ -1535,7 +1535,7 @@ Scenario: AC-157 failure — not its task
 
 ### AC-285 — Answering a waiting task [MUST / P0]
 
-The maintainer's decision: one way to answer every task its agent asked on, whoever started the session and whether it lives; terminum may type into a live session the human opened only AC-285's fixed words, never the human's text.
+One way answers every task its agent asked on, whoever started the session and whether it lives; terminum types into a live session the human opened only AC-285's fixed words, never the human's text.
 
 ```gherkin
 Scenario: AC-285 happy path — the keys
@@ -1674,6 +1674,7 @@ Scenario: AC-210 happy path — the prerequisite has no session
   Then Dispatcher starts it through the automatic RUN gate, in either picking mode, without a picking round or another human RUN
   And its history names the waiting task, one start counts against the daily cap, and the parent resumes its conversation after DONE
   And a cancelled wait, a project switch turned off, an unfinished dependency of the prerequisite or a task held by another press cannot authorize that start
+  And it is taken before any round or ordered start; when its press fails it turns Auto-Dispatch off: "it could not start prerequisite API-9: <why>"; a Run already being prepared turns nothing off
   And with Auto-Dispatch off the worker can still wait for work started elsewhere
 
 Scenario: AC-210 edge — several, and the words that reach the agent
@@ -1923,6 +1924,7 @@ Scenario: AC-170 happy path — what it takes
   Then a candidate is a TODO task of api, P0 or P1, that no session, run, wait, schedule or round holds
   And made, moved or edited at least 10 minutes ago: one still being written is left; a comment, a new place among the cards or a subtask does not start the wait anew
   And a subtask is no candidate while its main task is not DONE, and a main task goes with its subtasks, each of them in TODO and free (AC-185)
+  And a task with a task in its Blocked by, or in a subtask's, that is not DONE is no candidate (the task itself and its own subtasks aside); a DONE blocker, archived or not, holds nothing back
   And a task it started before is no candidate until a human moves or edits it: one its agent put back in TODO is not run again
   And a task a round was given and left, having ended DONE with a slot unfilled, is no candidate for a day, unless a human moves or edits it or it is turned on anew: the next round is given the tasks below, and an agent's own edit does not bring it back
   And a round that filled its slots left the rest for want of room: they are candidates again
@@ -2282,6 +2284,7 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 | AC | Gap | Evidence |
 |---|---|---|
 | AC-210 | A run of several tasks (AC-138, AC-185) cannot wait for another task while another of its tasks is open: such a task still asks a human. An idle session whose agent asked a human and whose task a human then moved to TODO closes too, as one waiting for tasks. | `terminumd/src/tasks/waitfor.rs`, `terminumd/src/dispatcher/plan.rs` |
+| AC-285 | Continue with Recommended into a live session the human opened types the fixed words and records the option, but keeps no comment "Go ahead with the recommended answer(s)." on the task. | `terminumd/src/dispatcher/answer.rs` (`typed`) |
 | AC-122 | A human prompt in a fully finished multi-task run selects no task (TERM-233). | `terminumd/src/dispatcher/hooks.rs` |
 | AC-123 | An agent's move_task to DONE keeps no result: a task goes DONE without one that way (TERM-85). | `terminumd/src/tasks/tools.rs` |
 | AC-138 | Several tasks are chosen with a pointer's ⌘ or Ctrl: a phone or the keyboard runs one at a time. Clearing one task's budget takes the limit off the run. | `web/static/kanban.js`, `terminumd/src/dispatcher/runs.rs` |

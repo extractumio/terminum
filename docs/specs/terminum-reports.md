@@ -181,12 +181,12 @@ Scenario: AC-267 happy path — above the Sessions
   Then its session list starts with the Inbox, a panel of its own as the Sessions' is, the board's gap between them: its head "Inbox" with "2" unread, above the Sessions' first group
   And its rows, newest first but critical unread ones first: R_TERM-8 red-marked, R_TERM-7 bold, R_TERM-6 plain; each with an envelope at its left, closed while unread and open once read, its title and age ("3 h"), on a second line its type (a tag: its word on a fill of its meaning's hue, ok green, attention amber, failed and incident red, digest and report muted, the word in the theme's text color made to read on every such fill, 4.5:1 on a dark or a light background) and its summary cut by an ellipsis (left out when it only repeats the type), on a third "From <sender> · <ID>"
   And the sender is terminumd's word: "Routine <its name>", "Supervisor" (an incident's, a digest, a round's), the task's ID, or its author's name, then the agent that wrote it when that is another name: "From Routine Nightly deps check · Opus · R_TERM-7"
+  And at most 8 rows show, then "Show all (23)" opens the rest in the same list, paged by 100 from terminumd
 
 Scenario: AC-267 happy path — not on the session page
   When the user opens the session page
   Then its session list has no Inbox: the Sessions stand first
   And a session row that made unread reports wears its envelope, which opens the newest on the board (AC-273)
-  And at most 8 rows show, then "Show all (23)" opens the rest in the same list, paged by 100 from terminumd
 
 Scenario: AC-267 happy path — the board's project choice
   Given the board shows project Terminum
@@ -422,6 +422,7 @@ Scenario: AC-276 happy path — an incident, one alert
   When the owner acknowledges the incident (AC-226)
   Then R_API-8 is read; a snooze leaves it unread, so the incident's repeats come back
   And when the owner reads R_API-8 first, the incident is acknowledged by them, both recorded with who and when, and its other reports stay unread
+  And an accepted reply to R_API-8 (AC-270) acknowledges the incident as reading it does; a refused reply acknowledges nothing
 
 Scenario: AC-276 edge — the Supervisor off, or no incident to alert
   Given API's Supervisor not enabled, or the owner ruled reports.critical wrong (AC-226), or its breaker is open (AC-255)
@@ -513,7 +514,11 @@ sequenceDiagram
 
 ## 7. Current behavior and gaps
 
-No known gaps.
+| AC | Open gap |
+|---|---|
+| AC-265 | The follows refusal names "this project", not the project's name: "R_TERM-70 is no report of this project." |
+| AC-269 | A row of the Deleted view says how long ago it was deleted, not the day it goes for good. |
+| AC-273 | Find searches only the reports the Inbox has loaded (the newest 100 and older pages the user opened); the list route takes no search words. |
 
 ## 8. Recommendation and ownership
 
@@ -541,7 +546,7 @@ The ID is `R_<prefix>-<number>`, the number taken from the project's `next_seq` 
 **Routes**, each write with the exact Host, Origin and Content-Type checks of every write (`SECURITY.md`):
 
 ```text
-GET    /api/reports?project=<id>&deleted=1&from=<n>&session=<key>&limit=<n> → {"reports": [{"id": "R_TERM-7", "number", "project", "project_name", "project_color", "title", "summary", "critical", "read", "source": {"task": "S_TERM-41", "schedule": "SCH-1", "incident": null, "name": "Nightly deps check", "sender": "routine", "label": "Routine Nightly deps check · Opus"}, "kind": "attention", "author_name", "role", "session", "created_at", "updated_at", "deleted_at"}], "unread": {"projects": {"<project>": n}, "schedules": {"SCH-1": n}, "sessions": {"<key>": n}}, "more": true, "next": 100}
+GET    /api/reports?project=<id>&deleted=1&from=<n>&limit=<n> → {"reports": [{"id": "R_TERM-7", "number", "project", "project_name", "project_color", "title", "summary", "critical", "read", "source": {"task": "S_TERM-41", "schedule": "SCH-1", "incident": null, "name": "Nightly deps check", "sender": "routine", "label": "Routine Nightly deps check · Opus"}, "kind": "attention", "author_name", "role", "session", "created_at", "updated_at", "deleted_at"}], "unread": {"projects": {"<project>": n}}, "more": true, "next": 100}
 GET    /api/reports/{id} → the same, with "body", "notes": [{"id", "at", "author_name", "author_kind", "kind", "text"}], "files": [{"id", "name", "bytes", "mime"}], "follows", "follow_ups": []
 POST   /api/reports/{id}/read      POST /api/reports/{id}/unread
 DELETE /api/reports/{id}           POST /api/reports/{id}/restore
@@ -549,7 +554,7 @@ POST   /api/reports/{id}/reply {text} → {"task": "S_TERM-41"} or 400 with why 
 POST   /api/reports/{id}/seen {key}   (the AC-117 line closed)
 ```
 
-The list's answer carries the unread counts by project, by schedule and by session, so neither a routine's card nor a session row asks again. Every page hears the tasks' marks (`taskmarks`, `terminum-kanban.md` AC-113) with `"reports": {"rev", "unread"}`: `rev` moves with any change of a report (made, changed, read, deleted, a line closed), and the Inbox reads `GET /api/reports` again then; also when its page becomes visible and every 30 s while it is, for what the Supervisor makes without a task's change. A critical report's line joins the marks' `lines` with `"report": true`; its × posts `…/seen`.
+The list's answer carries the unread counts by project; each session's unread report IDs, newest first, go with the tasks' marks, and each schedule's last report and unread count with the schedules, so neither a session row nor a routine's card asks again. Every page hears the tasks' marks (`taskmarks`, `terminum-kanban.md` AC-113) with `"reports": {"rev", "unread", "sessions": {"<key>": ["R_TERM-7"]}}`: `rev` moves with any change of a report (made, changed, read, deleted, a line closed), and the Inbox reads `GET /api/reports` again then; also when its page becomes visible and every 30 s while it is, for what the Supervisor makes without a task's change. A critical report's line joins the marks' `lines` with `"report": true`; its × posts `…/seen`.
 
 **Tools** (`terminum mcp`, `terminum tool`): `create_report {task?, title, summary, body, critical?, follows?}`, `append_to_report {id, text}`, `attach_report_file {id, path | name + text}`, `get_report {id}`, `list_reports {unread?, limit?}`, manager and Supervisor only: `update_report {id, title?, summary?, body?, critical?}`, `delete_report {id}`. Roles by `terminum-agents.md` AC-174 and `terminum-supervisor.md` AC-231.
 
