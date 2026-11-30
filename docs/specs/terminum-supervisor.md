@@ -151,7 +151,7 @@ Scenario: AC-212 edge — ordinary launches do not indicate priority churn
   And ordinary launches count only toward operations, with Supervisor investigations, Talks and review runs excluded
   And missing launch attribution or an unlinked human stop makes the run comparison unavailable
   And the priority-reversal baseline requires task events in the preceding window
-  And the former launch and release signals clear while their yardsticks follow confirmed stopped runs
+  And a stored owner.priority_churn signal that counts launches or releases clears, while its fix's yardstick counts confirmed stopped runs
 
 Scenario: AC-212 edge — a busy session is not a loop
   Given one session runs many different Bash commands and another runs the same command again and again
@@ -606,6 +606,11 @@ Scenario: AC-224 failure — critical cause recurs or clears
   Given a signal updates an active incident, or the guarded measurement returns to normal
   When code writes the change
   Then it records the changed level or all-clear on the existing incident and opens no duplicate thread
+
+Scenario: AC-224 edge — an age that only grew
+  Given API-7's p0_waiting signal holds an incident at level 3 and its detector runs again every 30 seconds
+  When only the measured age has grown, with evidence, level, threshold and urgency unchanged
+  Then the incident's timeline gains no event and no outcome is recorded
 ```
 
 ### AC-225 — Incident visibility [MUST / P0]
@@ -970,7 +975,8 @@ Scenario: AC-237 edge — degraded operation
 Scenario: AC-237 failure — round or finding fails
   Given a Claude or Codex round has a token ceiling
   When a runtime reading crosses the ceiling
-  Then the governor records the overrun once and stops further round work
+  Then the governor records the overrun once, raises self.budget and stops further round work
+  And a round that reached its ceiling before a finding fails with "The Supervisor round reached its token limit before a finding." and raises self.round_failed
   And a finding already checked keeps its outcome even when the first reading arrives after the finding
 
 Scenario: AC-237 edge — partial, missing and final usage
@@ -1085,6 +1091,18 @@ Scenario Outline: AC-241 happy path — fixed first line and existing notice
     | a drift signal | the drift |
     | a known register problem applies | the problem |
     | a hold stops its run | the hold |
+
+Scenario: AC-241 happy path — an applied hold comments with its undo
+  Given API's signal has a linked task API-41
+  When any of its holds applies
+  Then API-41's one comment for that signal opens "Supervisor held this work: …" and names each hold in effect there with "Undo hold <id>: <undo>"
+  And its notice goes to the linked agent even when the comment already existed
+  And a repeat of the signal adds no comment
+
+Scenario: AC-241 edge — a shadow hold
+  Given a hold of API's signal is only recorded in shadow
+  When the nudge rule runs
+  Then no task gets a comment for it
 
 Scenario: AC-241 edge — repeat or idle agent
   Given there is already a comment on this task for that signal and its agent has no new hook activity
@@ -1442,6 +1460,12 @@ Scenario: AC-256 edge — verdicts supplement outcomes
   Given the weekly batch contains few verdicts and several fixes are still watching
   When the scorecard renders
   Then it shows verdict usefulness with its interval and n, uses the code-measured stayed-resolved ratio as the main score and labels incomplete observations
+
+Scenario: AC-256 edge — time to detect needs dated evidence
+  Given one signal cites an event or task and another cites only its evaluation window
+  When the scorecard measures time to detect
+  Then the first counts from its earliest cited event or task date to its raise, and the second is left out of the sample
+  And with no dated signal and no watchdog observation the screen reads "No dated evidence · n=0"
 
 Scenario: AC-256 failure — causation or missing samples
   Given several aspects changed concurrently and a metric has no denominator
@@ -2003,7 +2027,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-221 — `ac221_switch_attaches_two_projects` in `scripts/e2e_supervisor_settings.py` covers switch-only attachment, project-specific calibration and unavailable inputs. `ac221_attach_short_history_and_hold_shadow` covers the seven-day boundary and charter exception. `ac221_attach_replays_distinct_verdicts_seeds_problems_and_retires_disabled_rule` covers the collector's replay qualification, register seeds and fast off/on edits. `ac221_integration_switch_rescans_the_attachment_and_a_quiet_beat_keeps_it` covers what makes the collector scan again. `ac212_ac221_hotspot_baseline_ranks_the_projects_fixed_files` and `ac212_ac221_loop_baseline_ranks_the_projects_session_days` cover a baseline without an earlier window. `ac213_an_edited_migration_breaks_a_never_only_when_the_owner_tied_it` records a live breach on the signal that hold shadow reads.
 - [x] AC-222 — `webSupervisor` in `web/test/e2e_supervisor.mjs` and `liveSupervisor` in `web/test/e2e_livesupervisor.mjs` cover the settings tab, switch, project pool, draft after refusal, portable settings, line test and surface preview.
 - [x] AC-223 — `webSupervisor` covers the scoreboard, holds, scorecard, investigation and paged literal evidence at desktop and phone widths in Chromium and WebKit. `liveSupervisor` verifies the two-project collector and screen.
-- [x] AC-224 — `ac224_incident_grouping_and_clear` and `ac224_distinct_fingerprints_share_subject_and_clear_independently` cover grouping, level changes, missing input and recovery. `liveIncidents` covers an actual collector outage and recovery. `e2e_supervisor.py` checks delivery failure. `e2e_supervisor_target.py` checks in a private terminumd, its red target's Bug task and re-run notice seeded in the store, that a red not yet run again stays quiet, a confirmed one tied to a never line opens one level 3 incident, and its Bug task's end gives the all-clear on it.
+- [x] AC-224 — `ac224_incident_grouping_and_clear` and `ac224_distinct_fingerprints_share_subject_and_clear_independently` cover grouping, level changes, missing input and recovery; `ac213_a_waiting_p0_task_reaches_the_owner_and_resolves_when_it_leaves_todo` checks that an age that only grew adds no timeline event. `liveIncidents` covers an actual collector outage and recovery. `e2e_supervisor.py` checks delivery failure. `e2e_supervisor_target.py` checks in a private terminumd, its red target's Bug task and re-run notice seeded in the store, that a red not yet run again stays quiet, a confirmed one tied to a never line opens one level 3 incident, and its Bug task's end gives the all-clear on it.
 - [x] AC-225 — `liveIncidents` in `web/test/e2e_liveincidents.mjs` drills a level 3 signal with two signed-in browsers and standalone Files, the pinned card and its timeline. Hold labels and action keys are exercised under AC-245. `ac225_an_interim_hold_says_its_deadline_on_the_incident_and_the_line` and `webSupervisor` cover an interim hold's deadline in the feed, the line, the card and the screen.
 - [x] AC-226 — `ac226_owner_keys_are_audited_once_and_do_not_clear_the_cause` and `liveIncidents` cover snooze, acknowledgment, the recorded actor and time, and refusal without sign-in.
 - [x] AC-227 — `ac227_bounded_channel_stdin_and_exit` and `ac227_templates_exclude_case_prose_and_use_only_a_validated_origin` cover execution and the four templates. `scripts/e2e_supervisor.py` exercises signed-in configuration, the watchdog's notice and its all-clear. `e2e_supervisor_comms.py` covers the thread that queues the answer notice.
@@ -2043,4 +2067,4 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-261 — `ac261_git_release_metrics_and_owner_split` checks commit ancestry, tags, the owner split and allocation. `ac261_only_an_own_verify_records_its_outcome` distinguishes Verify from Prepare. `e2e_supervisor_probes.py` checks the live scoreboard with integration on and off.
 - [x] AC-262 — `ac262_outside_fields_and_deduplication` checks the closed reader projection, reference validation and duplicate suppression. `ac262_outside_indicator_uses_its_probe_and_guard` checks guard verdicts and probe replacement. `ac262_outside_task_needs_a_human_move_before_a_round` checks Auto-Dispatcher's round. `e2e_supervisor_probes.py` checks live collection and `webSupervisor` checks the settings and scoreboard in the browser.
 - [x] AC-263 — `e2e_supervisor_projects.py` checks all templates, two private attachments, different baselines, owner edits, shared quiet hours and notices ordered by level, after the collector's rescan of the incidents' threads has left their signals raised. `webSupervisor` and `liveSupervisor` cover the editable draft and saved targets. `ac247_ac263_alert_verdict_scopes_a_grouped_notice_and_orders_the_shared_line` covers a downgraded notice. `ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class` checks the exact engine task and refuses project samples. `e2e_supervisor_rounds.py` and `e2e_supervisor_projects.py` refuse a cross-project case read and a state import.
-- [ ] AC-284 — `cargo test supervisor::charter`, `cargo test roles::setup`; `webSupervisor` in `web/test/e2e_supervisor.mjs` covers the draft's mark
+- [x] AC-284 — `cargo test supervisor::charter`, `cargo test roles::setup`; `webSupervisor` in `web/test/e2e_supervisor.mjs` covers the draft's mark

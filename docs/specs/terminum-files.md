@@ -60,11 +60,11 @@ Open questions:
 
 | ID | Priority | Case |
 |---|---|---|
-| AC-51 | [MUST / P0] | The tree re-roots at the shown pane's folder within 1 s of a `cd` there, on this Mac or on an enabled host, and says why when the folder is unavailable. |
+| AC-51 | [MUST / P0] | The tree re-roots at the shown pane's folder within 1 s of a `cd` there, on this Mac or on an enabled host, and says why when the folder is unavailable; a folder the user opened in its place stays until Back (AC-275). |
 | AC-52 | [MUST / P0] | The user expands a folder with 500,000 entries and scrolls it smoothly; first rows within 2.5 s; the panel never freezes. |
 | AC-53 | [MUST / P0] | The user reads a text file in a viewer tab with syntax highlighting by file name; binary, huge and gone files say so. |
 | AC-54 | [MUST / P0] | Markdown opens rendered with typography and switches to highlighted source with one click; raw HTML in it is inert. |
-| AC-55 | [MUST / P0] | Per pane, the expanded folders, selection, scroll and open tabs come back after switching panes or reloading; tree state clears on `cd`. |
+| AC-55 | [MUST / P0] | Per pane, the expanded folders, selection, scroll and open tabs come back after switching panes or reloading; tree state clears on `cd`, but not while a chosen folder is shown (AC-275). |
 | AC-56 | [SHOULD / P1] | The user edits a text file and saves with ⌘S; unsaved tabs are marked; a save over a file changed on disk is refused with a clear choice; saves are atomic and keep metadata. |
 | AC-57 | [SHOULD / P1] | The user creates an empty file or a folder in the selected folder with the name typed inline. |
 | AC-58 | [SHOULD / P1] | The user renames a file or folder inline; open tabs follow the new path. |
@@ -94,6 +94,7 @@ Open questions:
 ```gherkin
 Scenario: AC-51 happy path — cd re-roots the tree
   Given the page shows pane %3 (zsh) and Files is open
+  And no chosen folder is shown (AC-275)
   When the user runs "cd /Users/alex/work/api" in %3
   Then within 1 s (every frame of the shown pane reads #{pane_current_path}; a change is sent to the page as `files`, whatever made it: Enter, a hot key, a script) the panel header shows the badge "TMUX" and "~/work/api", and the tree lists that folder
   And a remote pane shows "REMOTE devbox" and the host's folder once its helper is enabled (`terminum-remote.md` AC-82)

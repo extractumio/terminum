@@ -2,9 +2,9 @@
 // AC-222 project preferences. The unchanged parts of the server pack travel with a revisioned save.
 import { el } from "./listparts.js";
 import { TYPES } from "./taskattrs.js";
-import { button, fillSelect } from "./kanbanutil.js";
+import { alertLine, button, fillSelect } from "./kanbanutil.js";
 import { detectors } from "./supervisordetectors.js";
-import { actions, check, editor, feedback, fieldError, grid, hint, literal, dateValue, number, part, row, section, select, stack, text, tick, timeOf } from "./supervisorfields.js";
+import { actions, check, editor, fieldError, grid, hint, literal, dateValue, number, part, row, section, select, stack, text, tick, timeOf } from "./supervisorfields.js";
 
 const LEVELS = [["observer", "Observer"], ["advisor", "Advisor"], ["operator", "Operator"]];
 const TIERS = [["small", "Small"], ["medium", "Medium"], ["strong", "Strong"], ["independent", "Independent"]];
@@ -218,7 +218,7 @@ export function preferences(view, agents, { request, run }) {
   const fileLimit = edit.field("Git source file line limit", number(saved.probes.git_file_line_cap, { min: 1, step: 1 }), (v, out) => {
     out.probes.git_file_line_cap = v;
   }, (field) => field.value === "" ? null : field.valueAsNumber);
-  const previewError = feedback();
+  const previewError = alertLine();
   const previewResult = el("p", "msay");
   previewResult.setAttribute("role", "status");
   for (const input of surfaceInputs.values()) {

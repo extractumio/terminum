@@ -58,12 +58,11 @@ pub(super) struct Submission {
     replay: Receipt,
 }
 
-#[derive(PartialEq)]
-enum Class { Tune, Extend, Owner, Engine }
+enum Class { Tune, Extend, Owner, Engine(EngineRequirement) }
 
 impl Class {
     fn label(&self) -> &'static str {
-        match self { Self::Tune => "tune", Self::Extend => "extend", Self::Owner => "owner", Self::Engine => "engine" }
+        match self { Self::Tune => "tune", Self::Extend => "extend", Self::Owner => "owner", Self::Engine(_) => "engine" }
     }
 }
 
@@ -152,7 +151,7 @@ fn prepare(tx: &Transaction, project: &str, author: &str, change: &Proposal, as_
             Class::Owner
         }
         Change::OwnerReview { .. } => Class::Owner,
-        Change::Engine { .. } => Class::Engine,
+        Change::Engine { requirement } => Class::Engine(*requirement),
     };
     let next = match change.action {
         Change::OwnerReview { .. } | Change::Engine { .. } => before.clone(),
@@ -265,22 +264,18 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id",
         (project, p.rule.id(), class, author, at, generation, p.revision, proposal,
             signals::encode(&p.receipt)?, signals::encode(&p.before)?, signals::encode(&p.next)?), |r| r.get(0)).map_err(sql)?;
-    let mut task = None;
-    match p.class {
+    let task = match p.class {
         Class::Tune | Class::Extend => {
             let revision = apply(tx, project, p.rule, p.next, p.revision, at)?;
             applied(tx, id, revision, at)?;
+            None
         }
-        Class::Engine => {
-            let Change::Engine { requirement } = change.action else { unreachable!() };
-            if let Some(board) = settings::read(tx, project)?.settings.engine_board {
-                task = Some(super::config_engine::create(tx, &board, p.rule, requirement, id, at)?);
-            } else {
-                task = Some(card(tx, project, id, &change, &p.receipt, at)?);
-            }
-        }
-        Class::Owner => { task = Some(card(tx, project, id, &change, &p.receipt, at)?); }
-    }
+        Class::Engine(requirement) => Some(match settings::read(tx, project)?.settings.engine_board {
+            Some(board) => super::config_engine::create(tx, &board, p.rule, requirement, id, at)?,
+            None => card(tx, project, id, &change, &p.receipt, at)?,
+        }),
+        Class::Owner => Some(card(tx, project, id, &change, &p.receipt, at)?),
+    };
     Ok(Submitted { change: id, class: class.into(), task })
 }
 

@@ -149,6 +149,14 @@ pub(super) fn percentile_of_others(values: &[f64], own: f64, p: u8) -> Option<f6
     values.get(if at < own_at { at } else { at + 1 }).copied()
 }
 
+/// AC-221: a baseline detector's history for `own`, ranked against the other sorted values; any other threshold has none.
+pub(super) fn ranked_history(threshold: &super::Threshold, sorted: &[f64], own: f64) -> Vec<f64> {
+    match threshold {
+        super::Threshold::Baseline { percentile: p, .. } => percentile_of_others(sorted, own, *p).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Compare weekly values at their own scale. The median is robust against one outlier.
 pub(super) fn absolute_noise(series: &[Option<f64>]) -> f64 {
     let mut steps: Vec<_> = series.windows(2).filter_map(|p| Some((p[1]? - p[0]?).abs())).collect();

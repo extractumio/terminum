@@ -146,7 +146,8 @@ makes schedules, and pastes into and closes the project's other sessions. It als
 project's ID letters, language, task template, agents at once and memory limits, and, while the
 Supervisor is off and its charter is empty or the manager's own unsaved draft, writes that charter
 (AC-283, `terminum-supervisor.md` AC-284); Auto-Dispatcher, integration, the folder, the
-Supervisor's switch, level and tiers stay yours.
+Supervisor's switch, level and tiers stay yours. It also writes, changes and deletes its project's reports in your Inbox
+(`terminum-reports.md` AC-266).
 
 - **So** a charter drafted from the repository's files, which anyone with a commit may have written,
   is marked in the Supervisor tab until you Save it: read it before Enabled.
@@ -189,7 +190,8 @@ input, session closure, transcript and attachment access, pool and schedule mana
 token operations and protected settings. The critical line delivers incidents at every
 level. Round and Talk registration and the evidence, budget and hold tools follow their
 own acceptance cases (`terminum-supervisor.md` AC-231, AC-232, AC-234, AC-235, AC-237–239,
-AC-244, AC-245, AC-258).
+AC-244, AC-245, AC-258). Its report tools follow the level too: an Observer reads reports, an Advisor also
+makes them and adds to them, an Operator also changes and deletes them (`terminum-reports.md` AC-280).
 
 - **Rounds and Talk**: Dispatcher writes a fixed case-file ID prompt to the marked round
   pane, through its existing typing gate. Talk requires the human's press and pastes its

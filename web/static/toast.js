@@ -15,7 +15,7 @@ function top() {
   const from = term?.offsetParent ? term.offsetTop : bar?.offsetParent ? bar.offsetTop + bar.offsetHeight : null;
   if (from === null) return "";
   const over = ["markbar", "paused"].map($).filter((e) => e && !e.hidden && e.offsetParent);   // the board has neither
-  const said = underBanners(0) - $("main").getBoundingClientRect().top + 8;   // what is said over the terminal
+  const said = underBanners(0) - ($("main")?.getBoundingClientRect().top ?? 0) + 8;   // what is said over the terminal; a page without #main (the Message history) from its top
   return `${Math.max(from + GAP, said, ...over.map((e) => e.offsetTop + e.offsetHeight + 8))}px`;
 }
 

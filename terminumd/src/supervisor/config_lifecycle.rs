@@ -10,6 +10,15 @@ use crate::tasks::ops::{rows, sql};
 
 use super::{Mode, Rule, WEEK, settings::Settings};
 
+/// SQL: signal `s`'s detector delivers at time `at` (a parameter): not put on weekly by its lifecycle, not muted then;
+/// `mode` and `quieted` say the same in Rust.
+pub(super) fn delivering_sql(s: &str, at: &str) -> String {
+    format!("NOT EXISTS (SELECT 1 FROM supervisor_detector_lifecycle l
+            WHERE l.project = {s}.project AND l.detector = {s}.detector AND l.weekly_at IS NOT NULL)
+        AND coalesce((SELECT json_extract(w.pack, '$.detectors.\"' || {s}.detector || '\".mute.until')
+            FROM supervisor_settings w WHERE w.project = {s}.project), 0) <= {at}")
+}
+
 pub(super) fn protected(tx: &Transaction, project: &str, rule: Rule, settings: &Settings) -> Result<bool, String> {
     // A detector the owner tied to a never line keeps the owner's coverage: only the owner turns it down (AC-213).
     if !rule.configurable() || settings.never_tied(rule).is_some() { return Ok(true); }

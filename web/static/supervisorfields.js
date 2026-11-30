@@ -8,6 +8,8 @@ export const hint = (text) => el("p", "colempty", text);
 export const grid = (...nodes) => part("div", "fieldgrid", ...nodes);
 export const stack = (...nodes) => part("div", "sv-stack", ...nodes);
 export const actions = (...nodes) => part("div", "sv-actions", ...nodes);
+/** One `dt`/`dd` pair of an `sv-readings` list. */
+export const reading = (label, value) => part("div", "sv-reading", el("dt", null, label), el("dd", null, value));
 // A response level as terminumd's word; its number only in a tooltip, since bare numbers read as P0–P3
 // severities, which run the other way (terminum-supervisor.md §9, AC-213).
 export const levelText = (item) => `${item.level_word} level`;
@@ -114,9 +116,3 @@ export function editor() {
   return { field, raw: (read) => reads.push(read), read: (draft) => { for (const read of reads) read(draft); return draft; } };
 }
 
-export function feedback() {
-  const node = el("p");
-  node.setAttribute("role", "alert");
-  node.hidden = true;
-  return node;
-}

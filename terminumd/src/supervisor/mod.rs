@@ -139,7 +139,7 @@ pub(crate) use replay::replay;
 #[cfg(test)]
 pub(crate) use evaluation::evaluate;
 use evaluation::{EvaluationInputs, evaluate_snapshot, measure_detector, collect_findings};
-use impact::{percentile, percentile_of_others};
+use impact::{percentile, ranked_history};
 
 pub(crate) fn task_created(tx: &rusqlite::Transaction, author: &str, task: &crate::tasks::ops::Task,
     words: &str, at: i64) -> Result<(), String>

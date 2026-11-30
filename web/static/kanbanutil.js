@@ -413,13 +413,13 @@ function wireFrame(frame) {
 }
 
 /** A report's ID in rendered words, outside code and links, a key that opens it (terminum-reports.md AC-273). */
-const REPORT_ID = /\bR_[A-Z][A-Z0-9]{0,7}-\d+\b/;
+const REPORT_ID = /\b(R_[A-Z][A-Z0-9]{0,7}-\d+)\b/;
 function linkReports(box) {
   const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest("a, code, pre, button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
   const found = [];
   for (let n = walk.nextNode(); n; n = walk.nextNode()) if (REPORT_ID.test(n.data)) found.push(n);
   for (const n of found) {
-    const parts = n.data.split(/(R_[A-Z][A-Z0-9]{0,7}-\d+)/);
+    const parts = n.data.split(REPORT_ID);
     n.replaceWith(...parts.map((p, i) => (i % 2 ? button("linklike", p, () => openReport(p)) : p)));
   }
 }

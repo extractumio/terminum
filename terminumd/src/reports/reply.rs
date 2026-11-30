@@ -76,10 +76,9 @@ async fn reply(State(app): State<Shared>, Path(id): Path<String>, Json(body): Js
     let text = body.text.trim().to_string();
     let wanted = id.clone();
     let found = store(&app, move |tx| {
-        let key = record::key_of(tx, &wanted)?;
-        let slug: String = tx.query_row("SELECT slug FROM reports WHERE id = ?1", [&key], |r| r.get(0)).map_err(sql)?;
-        let to = target(tx, &key)?;
-        Ok((key, slug, to))
+        let head = record::head(tx, &wanted)?;
+        let to = target(tx, &head.key)?;
+        Ok((head.key, head.id, to))
     }).await;
     let (key, slug, task) = match found {
         Ok((key, slug, Ok(task))) if !text.is_empty() => (key, slug, task),

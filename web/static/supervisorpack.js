@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-220 and AC-222: portable preferences and explicit approval of a single, fully displayed command.
 import { el } from "./listparts.js";
-import { button, downloadBlob, showError } from "./kanbanutil.js";
-import { actions, check, feedback, grid, hint, literal, row, section, stack, text, tick } from "./supervisorfields.js";
+import { alertLine, button, downloadBlob, showError } from "./kanbanutil.js";
+import { actions, check, grid, hint, literal, row, section, stack, text, tick } from "./supervisorfields.js";
 
 const named = (id) => encodeURIComponent(id);
 
 export function probeCommands({ request, run }) {
   const id = literal(text("")), command = literal(text("", "area")), rows = el("div", "sv-stack");
-  const addError = feedback();
+  const addError = alertLine();
   const add = button("textkey", "Review new probe command", () => run(addError, async () => {
     const probe = id.value.trim();
     if (!probe) throw new Error("Enter a probe ID.");
@@ -20,7 +20,7 @@ export function probeCommands({ request, run }) {
   }));
 
   function pending(probe) {
-    const error = feedback(), preview = el("div", "sv-stack");
+    const error = alertLine(), preview = el("div", "sv-stack");
     const route = `/probe-candidates/${named(probe)}`;
     const review = button("textkey", "View command", () => run(error, async () => {
       const candidate = await request(`${route}/preview`, "POST", {});
@@ -43,7 +43,7 @@ export function probeCommands({ request, run }) {
 
   function draw(view) {
     const confirmed = view.confirmed_probes.map((probe) => {
-      const error = feedback();
+      const error = alertLine();
       const remove = button("textkey", "Remove command", () => run(error, async () => {
         draw(await request(`/probe-commands/${named(probe)}`, "DELETE"));
         return add;
@@ -61,7 +61,7 @@ export function probeCommands({ request, run }) {
 export function portableSettings({ request, run, revision, imported }) {
   const commands = check(false), secrets = check(false), file = text("", "file");
   file.accept = ".json,.txt,application/json,text/plain";
-  const exportError = feedback(), importError = feedback();
+  const exportError = alertLine(), importError = alertLine();
   const output = button("textkey", "Export settings", () => run(exportError, async () => {
     const pack = await request("/export", "POST", { include_commands: commands.checked, include_secrets: secrets.checked }, true);
     downloadBlob(new Blob([pack], { type: "text/plain;charset=utf-8" }), "supervisor-settings.json");

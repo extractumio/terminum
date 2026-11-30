@@ -74,7 +74,11 @@ async fn ac260_probe_valid_invalid_timeout() {
     let record = signals(&f.store, PROJECT).unwrap().pop().unwrap();
     assert_eq!((record.detector.as_str(), record.subject_id.as_str()), ("self.probe_failed", "custom:workspaces"));
     assert!(matches!(&record.evidence[..], [Evidence::SupervisorProbes(_)]));
-    assert!(f.store.snapshot(SCHEMA, |tx| Ok(read::<Vec<serde_json::Value>>(tx, PROJECT, "custom:workspaces", NOW + 2)?.is_none())).unwrap());
+    let fresh_custom = |tx: &Transaction| {
+        let source = scope(tx, PROJECT)?.sources.into_iter().find(|s| s.name() == "custom:workspaces").unwrap();
+        fresh(tx, PROJECT, &source, local_project_dir(tx, PROJECT)?.as_deref(), NOW + 2)
+    };
+    assert!(f.store.snapshot(SCHEMA, |tx| Ok(fresh_custom(tx)?.is_none())).unwrap(), "a failed run leaves no fresh sample");
 
     let gate = job(&f, GATE, NOW + 2);
     let unavailable = collect(&gate.source, gate.dir.as_deref(), NOW + 2, vec![]).await;

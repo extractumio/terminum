@@ -129,6 +129,7 @@ fn check_room<'a>(settings: &'a settings::Settings, signal: &Signal) -> Result<&
 
 pub(crate) fn waiting(tx: &Transaction, at: i64, key: Option<&str>) -> Result<Vec<(String, String)>, String> {
     let week = at.div_euclid(super::WEEK);
+    let delivering = super::config_lifecycle::delivering_sql("s", "?3");
     let mut eligible = rows(tx, &format!("WITH eligible AS (
         SELECT s.project, s.fingerprint, s.first_seen,
             max(json_extract(s.scores, '$.impact'), json_extract(s.scores, '$.blast'),
@@ -139,10 +140,7 @@ pub(crate) fn waiting(tx: &Transaction, at: i64, key: Option<&str>) -> Result<Ve
         WHERE p.enabled = 1 AND (?2 IS NULL OR s.fingerprint = ?2) AND NOT EXISTS (
             SELECT 1 FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint AND r.ended_at IS NULL)
         AND (q.owner_requested = 1 OR (
-            NOT EXISTS (SELECT 1 FROM supervisor_detector_lifecycle l
-                WHERE l.project = s.project AND l.detector = s.detector AND l.weekly_at IS NOT NULL)
-            AND coalesce((SELECT json_extract(w.pack, '$.detectors.\"' || s.detector || '\".mute.until')
-                FROM supervisor_settings w WHERE w.project = s.project), 0) <= ?3
+            {delivering}
             AND s.state IN ('new', 'raised', 'recurred', 'held') AND s.detector NOT IN ('self.round_failed','self.budget','self.fights')
             AND NOT EXISTS (SELECT 1 FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint
                 AND (r.signal_revision = s.revision OR (level = 1 AND r.finding IS NOT NULL
