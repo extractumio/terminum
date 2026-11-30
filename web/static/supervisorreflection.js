@@ -2,7 +2,7 @@
 import { $, alertLine, api, showError, stamp } from "./kanbanutil.js";
 import { el, textKey } from "./listparts.js";
 import { taskUrl } from "./tasklink.js";
-import { part, stack } from "./supervisorfields.js";
+import { part, reading, stack } from "./supervisorfields.js";
 
 const triggerNames = {
   breaker_opened: "Breaker opened",
@@ -18,10 +18,6 @@ const triggerNames = {
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const dollars = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumSignificantDigits: 3 });
-
-function reading(label, value) {
-  return part("div", "sv-reading", el("dt", null, label), el("dd", null, value));
-}
 
 function panel(label, content) {
   return part("details", "sv-panel", el("summary", "sv-touch", label), content);

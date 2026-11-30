@@ -12,6 +12,7 @@ import { longPress } from "./rowmenu.js";
 import { taskUrl } from "./tasklink.js";
 import { age, openReport, reportUrl } from "./reportlink.js";
 import { onTaskMarks } from "./nav.js";
+import { copyText } from "./touchcopy.js";
 
 const SHOWN = 8;                                   // rows before "Show all"
 const FOLDED = "inbox.folded";
@@ -154,8 +155,9 @@ export async function remove(id, whereSaid = say) {
 }
 
 /** Report `id`'s address on the clipboard, said by `whereSaid`. */
-export function copyLink(id, whereSaid = say) {
-  navigator.clipboard?.writeText(new URL(reportUrl(id), location.href).href).then(() => whereSaid("Link copied"), (e) => whereSaid(e.message));
+export async function copyLink(id, whereSaid = say) {
+  const { said, api: copied } = await copyText(new URL(reportUrl(id), location.href).href);
+  whereSaid(copied ? "Link copied" : said);
 }
 
 /** What went wrong, in the Inbox's own line (the page's toast lets clicks through and may stand elsewhere). */
