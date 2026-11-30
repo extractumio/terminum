@@ -6,7 +6,8 @@ scripts/fake_ssh.py (a private tmux server stands for the host's). Checks: the h
 sessions counted and offered, attach by id over one more ssh connection, keys and screens,
 sized on opening and given back when the page is hidden, a client that keeps ending started
 again with back-off, the host's link dropping and coming back, its orphaned control clients
-ended then, windows given their size back (reclaim, detach, host removed).
+ended then, windows given their size back (reclaim, detach, host removed), the start of a
+session that does not run.
 
     python3 scripts/e2e_hostattach.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -258,6 +259,19 @@ def main():
         ws.send({"t": "detachtmux", "server": "devbox:default", "session": "api"})
         groups = wait_layout(ws, lambda gs: not att(gs, "api"), 5)
         check("AC-89 detaching forgets a host's session and leaves it running", groups is not None and "api" in remote("ls"), remote("ls"))
+
+        # a session of the host's tmux that does not run: its group's [+] starts it there over the host's link
+        unix_request(t.sock, "POST", "/tmux/attach", {"session": "fresh", "host": "devbox"})
+        groups = wait_layout(ws, lambda gs: (x := att(gs, "fresh")) and x["state"] == "absent", 8)
+        check("AC-89 a host's session that does not run offers to start it", (att(groups, "fresh") or {}).get("new") == "Start session", att(groups, "fresh"))
+        time.sleep(1.1)                                    # one new a second (sessions.rs NEW_EVERY)
+        ws.send({"t": "new", "group": "devbox/fresh"})
+        made = ws.until(lambda m: m["t"] == "created" or m["t"] == "error" and "sid" not in m, 8)
+        listed = wait_layout(ws, lambda gs: (x := att(gs, "fresh")) and x["items"], 10)
+        cwd = remote("display", "-p", "-t", "=fresh:", "#{pane_current_path}").strip()
+        far_home = remote("show-environment", "-g", "HOME").strip().partition("=")[2]   # "~" is the host tmux's home
+        check("AC-89 its [+] starts it on the host's tmux in the host's home folder, and it attaches",
+              made and made["t"] == "created" and listed and cwd and os.path.realpath(cwd) == os.path.realpath(far_home), [made, cwd, far_home])
 
         # removing the host gives the user's windows their size back, sessions go on
         ws.send({"t": "sub", "id": pane})

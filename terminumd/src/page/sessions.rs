@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use super::client::{error, reply, request_error};
 use super::Page;
 use crate::app::Shared;
-use crate::tmux::server::HOST_SESSION;
+use crate::restore_srv::Exec;
+use crate::tmux::server::{Link, HOST_SESSION};
 use crate::tmux::{args, Server};
 
 /// One change to a session's window order at a time (a drag's, a raise's: AC-07, AC-92), so each
@@ -119,6 +120,9 @@ pub(super) fn about(app: &Shared, msg: &Value) -> Option<(Arc<Server>, String)> 
 
 async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>, String)>, wid: &str) -> Result<(), String> {
     let (server, session) = group(app, wid).ok_or("That session is gone.")?;
+    if server.users(&session) && !runs(&server, &session).await {
+        return start_users(app, page, at.map(|(key, ..)| key.as_str()), &server, &session).await;
+    }
     // after the window of the pane shown when it was asked, in its folder, when it is in this session (AC-132)
     let shown = at.filter(|(_, s, _)| s.id() == server.id()).map(|(_, _, pane)| pane.clone());
     let place = match &shown {
@@ -136,6 +140,32 @@ async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>,
     };
     let pane = open_window(&server, &target, &dir).await?;
     created(app, page, at.map(|(key, ..)| key.as_str()), &server, &pane, note, None).await;
+    Ok(())
+}
+
+/// Whether `session` runs on `server`: on this Mac asked by a process of its own (the user's tmux
+/// may not run, so no control client asks it), on a host by its link.
+async fn runs(server: &Server, session: &str) -> bool {
+    if server.is_local() {
+        matches!(server.local_sessions().await, Ok(Some(l)) if l.iter().any(|s| s == session))
+    } else {
+        server.run(format!("has-session -t {}", args::quote(&format!("={session}")))).await.is_ok()
+    }
+}
+
+/// The [+] of an attached session of the user's own tmux that does not run (AC-89): the user's
+/// press starts it by its name in the home folder, on this Mac by tmux with the user's own config
+/// (their tmux too when it does not run), on a host in the tmux its link is on; it attaches as it
+/// appears.
+async fn start_users(app: &Shared, page: &Page, asked_on: Option<&str>, server: &Arc<Server>, session: &str) -> Result<(), String> {
+    let name = args::check_session_name(session)?;
+    let home = home_of(server);
+    let words = ["new-session", "-d", "-E", "-s", &name, "-c", &home, "-P", "-F", "#{pane_id}"];
+    let made = match &server.link {
+        Link::Local { tmux, socket, .. } => Exec::Local { tmux, socket, conf: None }.run(&words).await,
+        _ => Exec::Ctl(server).run(&words).await,
+    }.map_err(|e| format!("No new session: {}", said(&e)))?;
+    created(app, page, asked_on, server, made.lines().next().unwrap_or(""), None, None).await;
     Ok(())
 }
 

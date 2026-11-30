@@ -3,7 +3,8 @@
 """Sessions of the user's own tmux attached by name (terminum.md AC-89), at the page's
 protocol, against a private terminumd. "The user's own tmux" is a second private server
 (`-L tm-test-own`), never the user's: attach, a session that does not run yet, sized on
-opening as any pane, two servers with the same window ids, a new window there, detach.
+opening as any pane, two servers with the same window ids, a new window there, detach, the
+start of one that does not run.
 
     python3 scripts/e2e_attach.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -12,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,10 +33,24 @@ def size_of(run, pane):
     return run("display", "-p", "-t", pane, "#{window_width}x#{window_height} #{window-size}")
 
 
+def start_fresh(ws, own, home, said):
+    """The [+] of group "fresh" (AC-89), one second after any other new (sessions.rs NEW_EVERY)."""
+    time.sleep(1.1)
+    ws.send({"t": "new", "group": f"local:{OWN}/fresh"})
+    made = ws.until(lambda m: m["t"] == "created" or m["t"] == "error" and "sid" not in m, 5)   # not the shown pane's news
+    listed = wait_layout(ws, lambda gs: (x := group(gs, "fresh")) and x["items"], 8)
+    cwd = own("display", "-p", "-t", "=fresh:", "#{pane_current_path}").strip()
+    check(said, made and made["t"] == "created" and listed and os.path.realpath(cwd) == os.path.realpath(home), [made, cwd])
+
+
 def main():
     work = tempfile.mkdtemp(prefix="tma-", dir=short_tmp())
     own("-f", "/dev/null", "new-session", "-d", "-s", "work", "-c", work, "-x", "90", "-y", "30")
-    t = Terminumd(PORT, SOCKET, env={"DISPLAY": ":tm-test"})
+    # its home: the user's tmux it starts (AC-89's [+]) reads the user's config from there, never the real one
+    t = Terminumd(PORT, SOCKET, env={"DISPLAY": ":tm-test", "HOME": work})
+    os.makedirs(t.home)
+    with open(os.path.join(t.home, "settings.json"), "w") as f:   # no restore (AC-15): the user's tmux killed stays gone
+        json.dump({"dispatcher": {"usageCommands": {"claude": "", "codex": ""}}, "restore": False}, f)
     try:
         t.start()
         ws = t.page()
@@ -129,6 +145,16 @@ def main():
         check("AC-33 a session detached keeps its bookmark, not orphaned (its pane still runs)", len(marks) == 1 and not marks[0].get("orphaned"), marks)
         check("AC-89 detaching forgets the session and leaves it running", not group(groups, "work") and "work" in own("ls"), own("ls"))
         check("AC-89 its windows get tmux's own size back (no window-size manual left)", "manual" not in size_of(own, "work:"), size_of(own, "work:"))
+
+        # a session that does not run: its group's [+] starts it, on the user's tmux running and on none
+        ws.send({"t": "addtmux", "server": f"local:{OWN}", "sessions": ["fresh"]})
+        groups = wait_layout(ws, lambda gs: (x := group(gs, "fresh")) and x["state"] == "absent")
+        check("AC-89 the group of a session that does not run offers to start it", (group(groups, "fresh") or {}).get("new") == "Start session", group(groups, "fresh"))
+        start_fresh(ws, own, work, "AC-89 its [+] starts it by its name in the home folder, and it attaches")
+        own("kill-server")
+        groups = wait_layout(ws, lambda gs: (x := group(gs, "fresh")) and x["state"] == "absent" and "is not running (" in x["why"], 8)
+        check("AC-89 the user's tmux gone: its groups say so and offer the start", (group(groups, "fresh") or {}).get("new") == "Start session", group(groups, "fresh"))
+        start_fresh(ws, own, work, "AC-89 its [+] starts the user's tmux when it does not run, with the session")
     finally:
         end_tmux(OWN)   # first: what terminumd made in it runs with its folder (cleanup's AC-102 check)
         t.cleanup()
