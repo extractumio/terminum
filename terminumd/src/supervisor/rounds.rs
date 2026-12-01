@@ -80,30 +80,30 @@ fn active_id(tx: &Transaction, key: &str) -> Result<Option<String>, String> {
         |r| r.get(0)).optional().map_err(sql)
 }
 
-// The case captures the level and observation being judged. Rows added since then
-// can change the revision while the same fix still addresses the same episode.
-const COVERED_BY_FIX: &str = "SELECT 'Investigation ' || r.id || ' judged this signal. Fix ' || coalesce(t.slug, t.id) || ' is open.'
-    FROM supervisor_rounds r JOIN supervisor_problem_signals y USING (fingerprint)
-    JOIN supervisor_problem_tasks f ON f.problem = y.problem JOIN tasks t ON t.id = f.task
-    WHERE r.fingerprint = s.fingerprint AND r.finding IS NOT NULL AND t.project = s.project
-      AND t.archived_at IS NULL AND t.status IN ('TODO', 'IN PROGRESS', 'WAIT FOR HUMAN', 'INTEGRATION')
-      AND json_extract(r.case_file, '$.signal.last_seen') >= s.episode_raised_at
-      AND json_extract(r.case_file, '$.signal.level') >= max(json_extract(s.scores, '$.impact'),
-          json_extract(s.scores, '$.blast'), json_extract(s.scores, '$.reversibility'))";
-
-// A finding judged this episode at this level or above: later evidence alone, often the
-// Supervisor's own cards and runs, starts no automatic round (AC-233), unless a fix of its
-// cause was moved to DONE or archived after that finding while the signal still holds
-// (never for flow.stuck: one round per signal).
-const JUDGED_EPISODE: &str = "r.finding IS NOT NULL
+// A round's finding judged the signal's current episode at its current level or above: the
+// case captures the level and observation judged; rows added since can change the revision.
+macro_rules! judged_at_level { () => { "r.finding IS NOT NULL
     AND json_extract(r.case_file, '$.signal.last_seen') >= s.episode_raised_at
     AND json_extract(r.case_file, '$.signal.level') >= max(json_extract(s.scores, '$.impact'),
-        json_extract(s.scores, '$.blast'), json_extract(s.scores, '$.reversibility'))
+        json_extract(s.scores, '$.blast'), json_extract(s.scores, '$.reversibility'))" } }
+
+// The same fix still addresses the same episode.
+const COVERED_BY_FIX: &str = concat!("SELECT 'Investigation ' || r.id || ' judged this signal. Fix ' || coalesce(t.slug, t.id) || ' is open.'
+    FROM supervisor_rounds r JOIN supervisor_problem_signals y USING (fingerprint)
+    JOIN supervisor_problem_tasks f ON f.problem = y.problem JOIN tasks t ON t.id = f.task
+    WHERE r.fingerprint = s.fingerprint AND t.project = s.project
+      AND t.archived_at IS NULL AND t.status IN ('TODO', 'IN PROGRESS', 'WAIT FOR HUMAN', 'INTEGRATION')
+      AND ", judged_at_level!());
+
+// Later evidence alone, often the Supervisor's own cards and runs, starts no automatic round
+// (AC-233), unless a fix of its cause was moved to DONE or archived after that finding while
+// the signal still holds (never for flow.stuck: one round per signal).
+const JUDGED_EPISODE: &str = concat!(judged_at_level!(), "
     AND (s.detector = 'flow.stuck' OR NOT EXISTS (SELECT 1 FROM supervisor_problem_signals y
         JOIN supervisor_problem_tasks f ON f.problem = y.problem JOIN tasks t ON t.id = f.task
         WHERE y.fingerprint = s.fingerprint AND t.project = s.project AND (t.archived_at > r.found_at
-          OR (t.status = 'DONE' AND (SELECT max(e.at) FROM events e WHERE e.task = t.id AND e.kind = 'move'
-              AND json_extract(e.data, '$.to') = 'DONE') > r.found_at))))";
+          OR (t.status = 'DONE' AND EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.kind = 'move'
+              AND e.at > r.found_at AND json_extract(e.data, '$.to') = 'DONE')))))");
 
 pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, String> {
     let latest: Option<(String, bool, bool, bool, Option<String>)> = tx.query_row(
@@ -124,10 +124,11 @@ pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, Stri
         let covered: Option<String> = tx.query_row(&format!("SELECT ({COVERED_BY_FIX} ORDER BY r.rowid DESC, t.number LIMIT 1)
             FROM supervisor_signals s WHERE s.fingerprint = ?1"), [key], |r| r.get(0)).map_err(sql)?;
         if covered.is_some() { return Ok(covered); }
-        let judged: Option<String> = tx.query_row(&format!("SELECT (SELECT 'Investigation ' || r.id
+        let judged: Option<String> = tx.query_row(&format!("SELECT 'Investigation ' || r.id
             || ' judged this episode at this level; new evidence alone starts no round.'
-            FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint AND {JUDGED_EPISODE}
-            ORDER BY r.rowid DESC LIMIT 1) FROM supervisor_signals s WHERE s.fingerprint = ?1"), [key], |r| r.get(0)).map_err(sql)?;
+            FROM supervisor_rounds r JOIN supervisor_signals s USING (fingerprint)
+            WHERE s.fingerprint = ?1 AND {JUDGED_EPISODE} ORDER BY r.rowid DESC LIMIT 1"), [key], |r| r.get(0))
+            .optional().map_err(sql)?;
         if judged.is_some() { return Ok(judged); }
     }
     if let Some((_, Some(reason))) = waiting { return Ok(Some(reason)); }

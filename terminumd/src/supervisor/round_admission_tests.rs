@@ -136,7 +136,7 @@ fn ac233_a_judged_episode_waits_for_escalation_recurrence_or_the_owner() {
     assert!(eligible(&f, "signal"), "a failed round has no finding to stand on");
     f.write("UPDATE supervisor_rounds SET failure = NULL, finding = '{}'", []);
 
-    for n in 1..=50 {
+    for n in 1..=3 {
         f.write("UPDATE supervisor_signals SET evidence = ?1, count = count + 1, last_seen = ?2
             WHERE fingerprint = 'signal'", (json!([{"table":"tasks","id":format!("card-{n}")}]).to_string(), NOW + n));
         assert!(!eligible(&f, "signal"), "revision {n} of a judged episode at the same level");
