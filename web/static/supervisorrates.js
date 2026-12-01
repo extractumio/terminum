@@ -1,19 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-import { $, alertLine, api, showError, stamp } from "./kanbanutil.js";
-import { el, textKey } from "./listparts.js";
-import { taskUrl } from "./tasklink.js";
+// AC-249: each pool agent's measured rates by task type, on the Supervisor screen.
+import { $ } from "./kanbanutil.js";
+import { el } from "./listparts.js";
 import { part, reading, stack } from "./supervisorfields.js";
-
-const triggerNames = {
-  breaker_opened: "Breaker opened",
-  human_override: "Owner override",
-  fix_recurred: "Fixed problem recurred",
-  miss: "Missed evidence",
-  alert_wrong: "Alert marked wrong",
-  budget_exceeded: "Budget exceeded",
-  decision_rate: "Decision rate outside its band",
-  incident_postmortem: "Incident ended",
-};
 
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
@@ -48,56 +37,4 @@ export function drawAgentRates(rates) {
         reading("Cost per run", summary(row.cost, dollars)),
       ))))));
   $("sv-agent-rates").replaceChildren(...(agents.length ? agents : [el("p", "msay", "No pool agents.")]));
-}
-
-function timeline(path, id) {
-  const contents = stack(), control = panel("Case timeline", contents);
-  const error = alertLine();
-  contents.append(error);
-  const read = async () => {
-    if (!control.open) return;
-    control.removeEventListener("toggle", read);
-    const status = el("p", "msay", "Loading the case timeline…");
-    status.setAttribute("role", "status");
-    contents.append(status);
-    try {
-      const { case: saved } = await api(`${path}/rounds/${encodeURIComponent(id)}`);
-      contents.append(part("ol", null, ...saved.timeline.map((row) =>
-        part("li", null, `${stamp(row.at)} · ${row.kind.replaceAll("_", " ")} · ${row.ref}`,
-          el("p", "msay", JSON.stringify(row.data))))));
-    } catch (e) {
-      showError(error, e.message);
-      control.addEventListener("toggle", read);
-    } finally { status.remove(); }
-  };
-  control.addEventListener("toggle", read);
-  return control;
-}
-
-function reflection(entry, path) {
-  const heading = `${entry.triggers.map((key) => triggerNames[key] ?? key).join(" · ")} · ${stamp(entry.at)}`;
-  const result = entry.result;
-  const content = stack();
-  if (!result) {
-    content.append(el("p", "msay", entry.failure ?? entry.waiting ?? (entry.case ? "In progress." : "Waiting for an independent agent.")));
-  } else {
-    content.append(part("dl", "sv-readings", reading("Missed evidence", result.missed),
-      reading("Noise", result.noise), reading("Wrong decisions", result.wrong)));
-    for (const proposal of result.proposals) {
-      content.append(part("dl", "sv-readings", reading(`Proposed change · settings revision ${result.settings_revision}`, proposal.change),
-        reading("Replay proposal", proposal.replay), reading("Timeline events", proposal.evidence.join(", "))));
-    }
-  }
-  if (entry.routing_card) {
-    const link = el("a", "textkey", `Routing decision ${entry.routing_card}`);
-    link.href = taskUrl(entry.routing_card);
-    textKey(link);
-    content.append(link);
-  }
-  if (entry.case) content.append(timeline(path, entry.case));
-  return panel(heading, content);
-}
-
-export function drawReflections(entries, path) {
-  $("sv-reflections").replaceChildren(...(entries.length ? entries.map((entry) => reflection(entry, path)) : [el("p", "msay", "No reflections recorded.")]));
 }

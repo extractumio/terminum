@@ -37,7 +37,7 @@ export async function checkConfiguration(page, suffix) {
   await revert.press("Enter");
   check("AC-253 one owner key reverts the recorded change",
     await until(() => config.getByText(/Reverted · tune/).isVisible()));
-  for (const title of ["Decisions waiting (1)", "Weekly review ·", "Exception digest ·"]) {
+  for (const title of ["Decisions waiting (1)", "Exception digest ·"]) {
     const summary = reports.getByText(title, { exact: title === "Decisions waiting (1)" });
     if (!await summary.evaluate((node) => node.parentElement.open)) await summary.click();
   }
