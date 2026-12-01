@@ -59,14 +59,12 @@ class Stages(test_land.Repos, unittest.TestCase):
     def test_newer_gits_words_for_a_held_ref_name_its_lock(self):  # AC-198, TERM-1289
         # git 2.49's batched fetch says "reference already exists" where older git says "cannot lock ref": the Linux CI's git
         tree = self.ready()
-        lock = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=tree)) / "refs/remotes/origin/main.lock"
+        lock = worktree.common_dir(tree) / "refs/remotes/origin/main.lock"
         said = "error: fetching ref refs/remotes/origin/main failed: reference already exists"
         self.assertEqual(worktree.held_named(said, tree), said, "no lock left: git's words alone")
         lock.write_text("")
-        try:
-            self.assertIn("refs/remotes/origin/main.lock held", worktree.held_named(said, tree))
-        finally:
-            lock.unlink()
+        self.addCleanup(lock.unlink)
+        self.assertIn("refs/remotes/origin/main.lock held", worktree.held_named(said, tree))
         self.assertEqual(worktree.held_named("fatal: unable to access", tree), "fatal: unable to access")
 
     def test_prepare_leaves_a_conflict_in_the_tree_exit_2(self):  # AC-198
