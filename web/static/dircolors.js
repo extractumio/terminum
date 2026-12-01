@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// A folder's color (AC-01): every working folder of the list gets a pastel hue of its own. The
-// folders not inside one another share the hue circle evenly, so they lie as far apart as their
-// count allows; a folder inside another listed folder takes a hue near its parent's, nearer the
-// deeper it lies, between its siblings'. "~" and "/" are nobody's parent: everything is in them.
+// A folder's color and a host's (AC-01; the host's below). Every working folder of the list gets a
+// pastel hue of its own. The folders not inside one another share the hue circle evenly, so they
+// lie as far apart as their count allows; a folder inside another listed folder takes a hue near
+// its parent's, nearer the deeper it lies, between its siblings'. "~" and "/" are nobody's parent.
 // The lightness and chroma are the page's (--dir-l, --dir-c: style.css), the hue is the folder's.
 
 import { subOf } from "./follow.js";
@@ -43,5 +43,28 @@ export function folderHues(keys) {
   };
   const gap = 360 / Math.max(roots.length, 1);
   roots.forEach((r, i) => place(r, START + i * gap, gap));
+  return hues;
+}
+
+// A host's color (AC-01): saturated, as a terminal's ANSI colors, the hues at least 30° from those
+// a row says other things in (This Mac's blue --local 255°, danger 28°, Claude Code's and a
+// bookmark's orange 56°, 66°, waiting 75°: tokens.css, style.css); ordered so a taken hue's next is
+// far from it. The lightness and chroma are the page's (--host-l, --host-c: tokens.css).
+export const HOST_HUES = [185, 305, 115, 350, 215, 150];
+
+/** FNV-1a, its high half folded into the low bits (alone they see only each character's low bits):
+ *  the same number for a name on every device. */
+const hash = (s) => { let h = 0x811c9dc5; for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 0x01000193) >>> 0; return (h ^ (h >>> 16)) >>> 0; };
+
+/** Map of host name → hue for every distinct name in `names`: each its name's hue, or the next free
+ *  one when a host before it (by name) took that; all taken, its name's own. */
+export function hostHues(names) {
+  const hues = new Map(), taken = new Set();
+  for (const n of [...new Set(names.filter(Boolean))].sort()) {
+    let i = hash(n) % HOST_HUES.length;
+    for (let k = 0; k < HOST_HUES.length && taken.has(i); k++) i = (i + 1) % HOST_HUES.length;
+    taken.add(i);
+    hues.set(n, HOST_HUES[i]);
+  }
   return hues;
 }

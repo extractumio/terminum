@@ -64,7 +64,8 @@
   --scrim: color-mix(in srgb, #000 45%, transparent);   /* behind a modal: a dialog, a pane from a floating button */
 
   /* ---- fixed hues by meaning (§2.2); text in a hue is mixed with --t-fg so it reads on a light theme ---- */
-  --local: #4f9dff; --remote: #a98bff; --host-label: cornflowerblue;
+  --local: #4f9dff; --host-label: cornflowerblue;   /* --host-label: a host the list has not colored, a local group's session pill */
+  --host-l: .80; --host-c: .14;   /* a host's own color (nav.js hostColor gives the hue): saturated, as a terminal's ANSI colors */
   --said-human: cornflowerblue; --said-agent: #6fa8a1; --said-system: #8e96b5;   /* who wrote a task's comment: its bar (taskwin.css) */
   --danger: #ff6b5e; --danger-fill: #b3372e; --danger-ink: #ffffff; --ok: #5cc285; --ok-fill: #2f7d4f; --warn-fill: #9a6a12; --waiting: #ffb020; --waiting-ink: #1f1300;
   --label-share: 40%;   /* a label's fill: its hue's share over --t-bg; its words --label-ink (contrast.js labelInk) */
@@ -134,7 +135,7 @@
 }
 /* a light theme (app.js sets .light): shadows lift rather than stain, folder hues darken; the
    material's light shows only where it is brighter than the surface, its shade is softer */
-:root.light { --link: #2f6fdf; --shadow-a: 18%; --dir-l: .62; --dir-c: .11;
+:root.light { --link: #2f6fdf; --shadow-a: 18%; --dir-l: .62; --dir-c: .11; --host-l: .46;
   /* --muted (3.2-3.6:1) and danger 80% (3.1:1) fall under 4.5:1 for small text on a light theme */
   --muted-text: color-mix(in srgb, var(--t-fg) 75%, var(--t-bg)); --danger-text: color-mix(in srgb, var(--danger) 45%, var(--t-fg));
   --m-hi: rgb(255 255 255 / .7); --m-lo: rgb(0 0 0 / .1); --m-hi-ctl: rgb(255 255 255 / .8); --m-lo-ctl: rgb(0 0 0 / .16);
