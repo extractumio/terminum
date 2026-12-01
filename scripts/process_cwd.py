@@ -46,12 +46,19 @@ def linux_directories():
             continue
         except PermissionError:
             try:
-                if entry.stat().st_uid != os.getuid():
-                    continue  # another user's protected process cannot belong to this run
-            except FileNotFoundError:
+                if entry.stat().st_uid != os.getuid() or privileged(entry):
+                    continue  # another user's, or a setuid or setgid program's: protected from this user
+            except (FileNotFoundError, ProcessLookupError):
                 continue
             raise
     return found
+
+
+def privileged(entry):
+    """Whether /proc's `entry` runs a setuid or setgid program (tmux's utempter, ssh-agent): an effective, saved or
+    file-system id other than its real one, which keeps its cwd from its own user as from another user."""
+    ids = [line.split()[1:] for line in (entry / "status").read_text().splitlines() if line.startswith(("Uid:", "Gid:"))]
+    return len(ids) == 2 and any(len(set(row)) != 1 for row in ids)
 
 
 def lsof(*selection, empty_ok=False):

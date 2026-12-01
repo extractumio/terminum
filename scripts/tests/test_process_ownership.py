@@ -190,15 +190,20 @@ class Ownership(unittest.TestCase):
 
     def test_linux_disappearance_and_other_users_are_distinct_from_query_failure(self):
         folder = Path("/tmp/private").resolve()
-        cases = [(FileNotFoundError(), os.getuid(), False), (ProcessLookupError(), os.getuid(), False),
-                 (PermissionError(), os.getuid() + 1, False), (PermissionError(), os.getuid(), True),
-                 (OSError("query failed"), os.getuid(), True)]
-        for error, uid, fails in cases:
-            with self.subTest(error=type(error), uid=uid), \
+        plain = "Name:\tworker\nUid:\t501\t501\t501\t501\nGid:\t20\t20\t20\t20\n"
+        # a setgid program (tmux's utempter, ssh-agent): its own user cannot read its cwd, as another user's (TERM-1289)
+        setgid = plain.replace("Gid:\t20\t20\t20\t20", "Gid:\t20\t5\t5\t5")
+        cases = [(FileNotFoundError(), os.getuid(), plain, False), (ProcessLookupError(), os.getuid(), plain, False),
+                 (PermissionError(), os.getuid() + 1, plain, False), (PermissionError(), os.getuid(), plain, True),
+                 (PermissionError(), os.getuid(), setgid, False), (PermissionError(), os.getuid(), "Name:\tworker\n", True),
+                 (OSError("query failed"), os.getuid(), plain, True)]
+        for error, uid, status, fails in cases:
+            with self.subTest(error=type(error), uid=uid, status=status), \
                     mock.patch.object(worktree.Path, "resolve", return_value=folder), \
                     mock.patch.object(worktree.Path, "exists", return_value=True), \
                     mock.patch.object(worktree.Path, "iterdir", return_value=[Path("/proc/42")]), \
                     mock.patch.object(worktree.os, "readlink", side_effect=error), \
+                    mock.patch.object(worktree.Path, "read_text", return_value=status), \
                     mock.patch.object(worktree.Path, "stat", return_value=SimpleNamespace(st_uid=uid)):
                 if fails:
                     with self.assertRaises(process_cwd.InspectionError):
