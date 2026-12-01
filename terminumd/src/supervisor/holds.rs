@@ -170,7 +170,7 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
         return Err("Name a task for a run or queue-entry hold only.".into());
     }
     if signal.scores.confidence < super::STRONG && !shadow {
-        return Err("This signal needs verification before a hold can apply.".into());
+        return Err("This signal's confidence is below 0.7: investigate it before a hold can apply.".into());
     }
     let task = request.task.as_deref().map(|id| scoped_task(tx, project, id)).transpose()?;
     let target = task.as_ref().map_or("", |t| t.key.as_str());

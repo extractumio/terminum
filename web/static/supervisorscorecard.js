@@ -35,8 +35,8 @@ export function drawScorecard(s) {
   const target = $("sv-scorecard");
   if (!s) { target.replaceChildren(); return; }
   const { resolved, decisions, misses, overrides, refusals, rounds, owner_load: load } = s;
-  const spend = (sample, unit, value, per, missing = 0) =>
-    `${sample ? value : "Unavailable"} · ${plural(sample, `measured ${unit}`)}${missing ? ` · ${missing} without complete pricing` : ""}${per ? ` · ${per} per resolution (n=${s.weekly_resolved})` : ""}`;
+  const spend = (sample, unit, value, per) =>
+    `${sample ? value : "Unavailable"} · ${plural(sample, `measured ${unit}`)}${per ? ` · ${per} per resolution (n=${s.weekly_resolved})` : ""}`;
   const coverage = misses.timely == null ? "" :
     ` · ${misses.timely} timely · ${misses.suppressed} suppressed · ${misses.absent} without prior evidence` +
     (misses.unverified ? ` · ${misses.unverified} with unverified prior evidence` : "");

@@ -7,6 +7,7 @@ WHERE deleted_at IS NULL AND id IN (SELECT schedule FROM supervisor_reviews
     UNION SELECT schedule FROM supervisor_audit_schedules);
 
 DROP VIEW supervisor_scheduled_reviews;
+DROP VIEW supervisor_blocked_fixes;
 DROP TABLE supervisor_reviews;
 DROP TABLE supervisor_review_runs;
 DROP TABLE supervisor_audits;

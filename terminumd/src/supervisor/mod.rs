@@ -84,6 +84,8 @@ pub(crate) mod surfaces;
 pub(crate) mod design_gates;
 pub(crate) mod verify_review;
 mod spend;
+#[cfg(test)]
+mod agent_rates_tests;
 mod rate_intervals;
 pub(crate) mod governor;
 pub(crate) mod register;

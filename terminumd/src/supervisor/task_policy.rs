@@ -80,10 +80,15 @@ pub(crate) fn rank(tx: &Transaction, project: &str, key: &str, at: i64) -> Resul
     }).transpose().map(Option::flatten)
 }
 
-/// Whether `task` (its key) is a task the Supervisor made for a register problem (AC-238).
+/// Whether `task` (its key) is a task the Supervisor made for a register problem (AC-238), as the
+/// supervisor_auto_marks view tells it.
 pub(crate) fn fix_task(tx: &Transaction, task: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_problem_tasks f JOIN supervisor_task_marks m USING (task) WHERE f.task = ?1)",
-        [task], |r| r.get(0)).map_err(sql)
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_problem_tasks WHERE task = ?1)", [task], |r| r.get(0)).map_err(sql)
+}
+
+/// Why nothing but a human or the project's manager starts a fix task.
+pub(crate) fn fix_task_words(id: &str) -> String {
+    format!("{id} is the Supervisor's fix task: a human or the project's manager starts it.")
 }
 
 pub(crate) fn check_marked(tx: &Transaction, task: &Task, allow: bool) -> Result<bool, String> {
@@ -107,9 +112,7 @@ pub(super) fn mark_outside(tx: &Transaction, task: &Task) -> Result<(), String> 
 pub(crate) fn check_start(tx: &Transaction, tasks: &[Task], at: i64) -> Result<(), String> {
     for task in tasks {
         check(tx, task, at)?;
-        if fix_task(tx, &task.key)? {
-            return Err(format!("{} is the Supervisor's fix task: a human or the project's manager starts it.", task.id));
-        }
+        if fix_task(tx, &task.key)? { return Err(fix_task_words(&task.id)); }
         if !check_marked(tx, task, true)? {
             return Err(format!("A human must move {} before the Supervisor can start it.", task.id));
         }

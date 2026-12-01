@@ -125,7 +125,7 @@ pub(super) fn unblock(tx: &Transaction, task: &Task, project: &str, blocker: Opt
 }
 
 pub(super) fn escalate(tx: &Transaction, gate: &Gate, task: &Task, why: &str, at: i64) -> Result<(), String> {
-    let signoff = gate.tier == 3 && gate.brief.is_some() && approved(tx, &gate.key, "architecture", 3)?;
+    let signoff = gate.tier == 3 && gate.brief.is_some() && approved(tx, &gate.key, 3)?;
     if gate.status == "escalated" && (!signoff || gate.question.is_some()) { return Ok(()); }
     let card = card(tx, gate, task, at)?;
     let by = author(tx, &gate.project)?;
@@ -155,7 +155,7 @@ pub(super) fn close(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Resu
 }
 
 pub(super) fn missing(tx: &Transaction, gate: &Gate, tier: u8) -> Result<Option<&'static str>, String> {
-    let architecture = approved(tx, &gate.key, "architecture", tier)?;
+    let architecture = approved(tx, &gate.key, tier)?;
     if tier == 3 && gate.brief.is_none() { return Ok(Some("a design note, migration and rollback plan")); }
     if !architecture { return Ok(Some("an architecture review with compatibility and rejected advice")); }
     if tier == 2 { return Ok(None); }
@@ -166,9 +166,9 @@ pub(super) fn missing(tx: &Transaction, gate: &Gate, tier: u8) -> Result<Option<
     Ok((!owner).then_some("the owner's sign-off on the decision card"))
 }
 
-pub(super) fn approved(tx: &Transaction, key: &str, role: &str, tier: u8) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_design_records WHERE task = ?1 AND role = ?2 AND tier >= ?3 AND verdict = 'approved')",
-        (key, role, tier), |r| r.get(0)).map_err(sql)
+pub(super) fn approved(tx: &Transaction, key: &str, tier: u8) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_design_records WHERE task = ?1 AND role = 'architecture' AND tier >= ?2 AND verdict = 'approved')",
+        (key, tier), |r| r.get(0)).map_err(sql)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -351,7 +351,7 @@ pub(crate) fn advance(tx: &Transaction, at: i64) -> Result<Vec<String>, String> 
             "unblock" => unblock(tx, &task, &gate.project, gate.blocker.as_deref(), at)?,
             "owner" => escalate(tx, &gate, &task, "The architecture review approved the recorded design.", at)?,
             "changes" => escalate(tx, &gate, &task, "The architecture review requested changes. Read the verdict on the task.", at)?,
-            "late" => escalate(tx, &gate, &task, "No architecture review was recorded within 20 minutes: record an architecture review.", at)?,
+            "late" => escalate(tx, &gate, &task, &format!("No architecture review was recorded within {} minutes: record an architecture review.", TIME_LIMIT / 60), at)?,
             _ => return Err("Unknown design gate transition.".into()),
         }
         changed.push(id);

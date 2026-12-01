@@ -38,7 +38,7 @@ const FINAL_READING_WAIT: i64 = 60;
 
 /// The open rounds at `at`; one is finished 5 seconds after its finding, once its final reading came or the wait passed.
 fn open_rounds(tx: &rusqlite::Transaction, at: i64) -> Result<Vec<Active>, String> {
-    rows(tx, "SELECT r.run, r.deadline <= ?1,
+    rows(tx, "SELECT r.run, r.deadline <= ?1 AND r.finding IS NULL,
         NOT EXISTS (SELECT 1 FROM project_supervisor p WHERE p.project = r.project
             AND p.enabled = 1 AND p.generation = r.generation),
         coalesce(r.found_at <= ?1 - 5 AND (r.final_usage_at IS NOT NULL OR r.found_at <= ?1 - ?2), false),
@@ -53,8 +53,8 @@ fn open_rounds(tx: &rusqlite::Transaction, at: i64) -> Result<Vec<Active>, Strin
 async fn beat(app: &Shared) -> Result<(), String> {
     let ended = end_due(app).await;
     let admitted = admit_waiting(app).await;
-    let gates = gates(app).await;
-    ended.and(admitted).and(gates)
+    let advanced = gates(app).await;
+    ended.and(admitted).and(advanced)
 }
 
 async fn gates(app: &Shared) -> Result<(), String> {

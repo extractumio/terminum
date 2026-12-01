@@ -325,7 +325,7 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
         Err(Down) => text_result(DOWN, true),
         Ok((200, Some(a))) if a.get("text").is_some_and(Value::is_string) => {
             let text = a["text"].as_str().unwrap_or("");
-            if a["error"] != true || matches!(a["role"].as_str(), Some("supervisor" | "reflection")) {
+            if a["error"] != true || matches!(a["role"].as_str(), Some("supervisor")) {
                 text_result(text, a["error"] == true)
             } else {
                 refusal(tool, text, env)

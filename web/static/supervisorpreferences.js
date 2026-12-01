@@ -174,7 +174,7 @@ export function preferences(view, agents, { request, run }) {
   const tiers = TIERS.map(([key, title]) => edit.field(`${title} tier`, select(choices, saved.tiers[key] ?? ""),
     (v, out) => { out.tiers[key] = v || null; }));
   // AC-237: a round's one limit, the owner's
-  const minutes = number(saved.round_minutes ?? 30, { min: 5, max: 240, step: 1 });
+  const minutes = number(saved.round_minutes, { min: 5, max: 240, step: 1 });
   minutes.required = true;
   const roundMinutes = edit.field("Round time limit, minutes", minutes, (v, out) => { out.round_minutes = Number(v); });
   const indicators = INDICATORS.map(([key, label]) => edit.field(label, check(saved.charter.indicators[key]),

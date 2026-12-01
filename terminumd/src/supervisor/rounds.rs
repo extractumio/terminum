@@ -87,13 +87,11 @@ pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, Stri
     if let Some((id, true, _, _, _)) = &latest {
         return Ok(Some(format!("Investigation {id} is open.")));
     }
-    let waiting: Option<(bool, Option<String>)> = tx.query_row("SELECT owner_requested, reason
-        FROM supervisor_round_requests WHERE fingerprint = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional().map_err(sql)?;
-    if let Some((true, reason)) = &waiting {
-        return Ok(Some(reason.clone().unwrap_or_else(|| "Investigation requested.".into())));
+    let waiting: Option<Option<String>> = tx.query_row("SELECT reason FROM supervisor_round_requests WHERE fingerprint = ?1",
+        [key], |r| r.get(0)).optional().map_err(sql)?;
+    if let Some(reason) = waiting {
+        return Ok(Some(reason.unwrap_or_else(|| "Investigation requested.".into())));
     }
-    if let Some((_, Some(reason))) = waiting { return Ok(Some(reason)); }
     Ok(latest.filter(|(_, _, _, same, _)| *same).map(|(id, _, found, _, why)| match why {
         Some(why) => format!("Investigation {id} ended: {why}"),
         None if found => format!("Investigation {id} recorded its finding."),
@@ -110,7 +108,7 @@ fn tier_agent<'a>(settings: &'a settings::Settings, signal: &Signal) -> Result<&
 pub(crate) fn waiting(tx: &Transaction, key: Option<&str>) -> Result<Vec<(String, String)>, String> {
     rows(tx, "SELECT s.project, s.fingerprint FROM supervisor_round_requests q
         JOIN supervisor_signals s USING (fingerprint) JOIN project_supervisor p ON p.project = s.project
-        WHERE q.owner_requested = 1 AND p.enabled = 1 AND (?1 IS NULL OR s.fingerprint = ?1) AND NOT EXISTS (
+        WHERE p.enabled = 1 AND (?1 IS NULL OR s.fingerprint = ?1) AND NOT EXISTS (
             SELECT 1 FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint AND r.ended_at IS NULL)
         ORDER BY q.rowid", [key], |r| Ok((r.get(0)?, r.get(1)?)))
 }
@@ -193,10 +191,11 @@ fn task_data(tx: &Transaction, signal: &Signal) -> Result<Vec<Value>, String> {
 pub(crate) fn save(tx: &Transaction, run: &str, candidate: Candidate, at: i64, clock_scale: i64) -> Result<String, String> {
     let Candidate { mut signal, key, generation, revision, project, memory, .. } = candidate;
     let id = format!("case_{run}");
-    let seconds = settings::read(tx, &project)?.settings.round_minutes.seconds();
-    let (mut case, incident) = investigation_case(tx, &mut signal, memory, at)?;
+    let saved = settings::read(tx, &project)?.settings;
+    let seconds = saved.round_minutes.seconds();
+    let (mut case, incident) = investigation_case(tx, &saved, &mut signal, memory, at)?;
     let deadline = at + (seconds / clock_scale).max(1);
-    for (field, value) in [("id", json!(id)), ("deadline", json!(deadline)), ("budget_seconds", json!(seconds))] {
+    for (field, value) in [("id", json!(id)), ("deadline", json!(deadline)), ("time_limit_seconds", json!(seconds))] {
         case[field] = value;
     }
     tx.execute("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline, incident)
@@ -211,8 +210,7 @@ const STUCK_QUESTION: &str = "Nobody works on this IN PROGRESS task. Read its hi
     data: is its remaining step a human's (a check, a decision, access)? If so, call hand_to_human with that question, \
     citing the agent's words; either way record your finding.";
 
-fn investigation_case(tx: &Transaction, signal: &mut Signal, memory: Option<Value>, at: i64) -> Result<(Value, Option<i64>), String> {
-    let saved = settings::read(tx, &signal.project)?.settings;
+fn investigation_case(tx: &Transaction, saved: &settings::Settings, signal: &mut Signal, memory: Option<Value>, at: i64) -> Result<(Value, Option<i64>), String> {
     let charter = saved.investigation_charter().map(|lines| excerpt(lines.join("\n")));
     let problem = register::case_context(tx, &signal.project, &signal.fingerprint, at)?;
     let role = crate::roles::Role::Supervisor(Some(settings::level(tx, &signal.project)?));

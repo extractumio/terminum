@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::tasks::{auto, ops::{self, NewTask, rows, sql}, store::HUMAN};
 
-use super::{DAY, WEEK, engine_tests::{Fixture, NOW, OTHER, PROJECT}, register, settings, task_policy};
+use super::{DAY, WEEK, engine_tests::{Fixture, NOW, OTHER, PROJECT}, fix_tasks, register, settings, task_policy};
 
 /// The project's Supervisor on, with `pack` saved as its settings.
 pub(super) fn enabled(f: &Fixture, pack: serde_json::Value) {
@@ -86,7 +86,7 @@ fn ac236_register_rank_ruling_and_recurrence() {
 }
 
 #[test]
-fn ac236_a_round_proposal_needs_a_checked_finding() {
+fn ac236_ac238_a_round_proposal_needs_a_checked_finding() {
     let f = Fixture::new("checked-fix");
     enabled(&f, json!({}));
     f.task("baseline", Some("Feature"), "P2", "DONE", NOW - DAY);
@@ -99,11 +99,12 @@ fn ac236_a_round_proposal_needs_a_checked_finding() {
         let id = register::open(tx, PROJECT, draft("Proposed fix", &["high"]), NOW)?;
         register::require_finding(tx, id, Some("round-run"))?;
         assert!(!register::get(tx, PROJECT, id, NOW)?.action_ready);
+        assert!(fix_tasks::advance(tx, PROJECT, NOW)?.is_empty(), "no fix task before a checked finding");
         tx.execute("UPDATE supervisor_rounds SET finding = '{}', found_at = ?1 WHERE run = 'round-run'",
             [NOW + 1]).map_err(sql)?;
-        register::advance(tx, PROJECT, NOW + 2)?;
-        assert!(register::get(tx, PROJECT, id, NOW + 2)?.action_ready, "the checked finding readies its proposal");
-        assert_eq!(count(tx, "tasks")?, 1, "and the Supervisor makes no task of it: the owner does");
+        let made = fix_tasks::advance(tx, PROJECT, NOW + 2)?;
+        assert_eq!(made.len(), 1, "the checked finding makes its fix task (AC-238)");
+        assert!(!task_policy::check_marked(tx, &ops::get(tx, &made[0])?, true)?, "which never starts by itself");
         Ok(())
     }).unwrap();
 }

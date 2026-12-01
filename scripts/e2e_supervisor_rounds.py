@@ -129,7 +129,7 @@ def main():
               and token not in json.dumps(memory) and "outside the memory" not in json.dumps(memory)
               and "Release fixture" not in json.dumps(memory), memory)
         check("AC-237 the round carries the project's 30-minute time limit and no token cap",
-              retrieved["case"]["kind"] == "investigation" and retrieved["case"]["budget_seconds"] == 1800
+              retrieved["case"]["kind"] == "investigation" and retrieved["case"]["time_limit_seconds"] == 1800
               and "budget_tokens" not in retrieved["case"] and "verification_hold" not in retrieved["case"], retrieved["case"])
         attempts = [item for item in logged() if item.get("tool") == "record_finding"]
         check("AC-235 a wrong number, a missing row and a foreign row signal their refusal",

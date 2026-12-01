@@ -111,19 +111,16 @@ pub struct Opening<'a> {
 
 /// Opens the window, links it and says so: its key.
 pub async fn open(app: &Shared, o: Opening<'_>) -> Result<String, String> {
-    open_pane(app, o, Launch::Immediate).await
+    open_pane(app, o, false).await
 }
 
 /// AC-234: no unmarked program runs while the store and tmux are recording the pane.
 pub(super) async fn open_supervisor(app: &Shared, o: Opening<'_>) -> Result<String, String> {
-    open_pane(app, o, Launch::Round).await
+    open_pane(app, o, true).await
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Launch { Immediate, Round }
-
-async fn open_pane(app: &Shared, o: Opening<'_>, launch: Launch) -> Result<String, String> {
-    let staged = launch != Launch::Immediate;
+/// `staged`: a Supervisor round's pane, marked before its program starts (AC-234); else the program starts at once.
+async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String, String> {
     let (pane, place) = open_window(app, o.server, o.project, o.folder, o.command, staged).await?;
     if !staged {
         crate::inputs::wrote(app, crate::inputs::Who::dispatcher("dispatcher.start", o.run, o.tasks, o.agent), "launch", o.server, &pane, o.command, None, o.project);
@@ -141,7 +138,7 @@ async fn open_pane(app: &Shared, o: Opening<'_>, launch: Launch) -> Result<Strin
         for task in &tasks {
             ops::link(tx, DISPATCHER, task, Some(&k), ops::now())?;
         }
-        if launch == Launch::Round {
+        if staged {
             crate::supervisor::rounds::mark(tx, &run, &k)?;
             a.dispatcher.track_pane(&k, &run, &round_project);
             a.dispatcher.remember_round(tx, &k, &run)?;

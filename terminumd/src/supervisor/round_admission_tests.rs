@@ -20,8 +20,6 @@ fn ac233_no_signal_starts_a_round_without_the_owners_press() {
     f.write("UPDATE supervisor_signals SET detector = 'flow.stuck' WHERE fingerprint = 'low'", []);
     let waits = || f.store.with(|tx| waiting(tx, None)).unwrap();
     assert!(waits().is_empty(), "no level, detector or recurrence starts a round by itself");
-    f.write("INSERT INTO supervisor_round_requests (fingerprint, owner_requested, reason) VALUES ('card', 0, 'old')", []);
-    assert!(waits().is_empty(), "a request the owner did not make is never admitted");
     request(&f, "low");
     assert_eq!(waits(), [(PROJECT.to_string(), "low".to_string())]);
     f.agent("agent");

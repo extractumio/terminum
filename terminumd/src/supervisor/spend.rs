@@ -382,7 +382,7 @@ pub(super) fn scorecard(q: &Query<'_, '_>) -> Result<Measurements, String> {
     bands(q, true, integration, &metrics)
 }
 
-pub(super) fn review_rates(tx: &rusqlite::Transaction, project: &str, window: super::Window) -> Result<Vec<serde_json::Value>, String> {
+pub(super) fn agent_rates(tx: &rusqlite::Transaction, project: &str, window: super::Window) -> Result<Vec<serde_json::Value>, String> {
     use serde_json::json;
     use super::rate_intervals as rate;
     let detector = super::Detector::for_rule(super::Rule::AgentScorecard);

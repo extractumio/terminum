@@ -438,6 +438,9 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         if kept.auto && kept.supervisor.is_none() && kept.how == How::Auto {
             let setting = crate::tasks::auto::setting(tx, &now[0].project)?;
             for task in &now {
+                if crate::supervisor::task_policy::fix_task(tx, &task.key)? {
+                    return Err(crate::supervisor::task_policy::fix_task_words(&task.id));
+                }
                 if !crate::supervisor::task_policy::check_marked(tx, task, setting.supervisor_tasks)? {
                     return Err(format!("{} is excluded by Auto-Dispatcher's Supervisor task setting.", task.id));
                 }

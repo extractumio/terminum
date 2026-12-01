@@ -7,6 +7,7 @@ use super::*;
 fn ac233_ac237_ac238_the_upgrade_ends_self_started_rounds_and_keeps_fix_tasks_from_starting() {
     let path = crate::testutil::fresh_dir("store-schema69").join("kanban.sqlite");
     let mut db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "foreign_keys", "ON").unwrap();
     upgrade(&mut db, &path, &MIGRATIONS[..68]).unwrap();
     db.execute_batch(r#"
         INSERT INTO users (id, name, kind, role) VALUES ('supervisor:default', 'Supervisor', 'agent', 'agent');

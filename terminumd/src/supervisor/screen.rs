@@ -132,7 +132,7 @@ async fn screen(State(app): State<Shared>, Path(id): Path<String>, Query(query):
             signals: page,
             probes,
             breakers: super::breakers::list(tx, &id)?, outcomes: super::outcomes::scores(tx, &id)?,
-            agent_rates: super::spend::review_rates(tx, &id, super::Window::week(at))?,
+            agent_rates: super::spend::agent_rates(tx, &id, super::Window::week(at))?,
             problems: register::ranked(tx, &id, at, true)?, spending,
             marked_tasks_eligible: crate::tasks::auto::setting(tx, &id)?.supervisor_tasks,
             decisions: super::decisions::cards(tx, &id)?, digest: super::digest::latest(tx, &id)?,

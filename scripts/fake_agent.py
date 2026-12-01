@@ -12,8 +12,7 @@ quits`: ends after receiving its first paste, without echoing or taking it; `--s
 none`: never a box; `--start fast`: exits at once with 7; `--start slow`: its first paste shows 3 s late, as a busy
 machine's does, and a prompt pasted twice is not worked on. `--title`: an idle OSC title after Stop to
 identify the stand-in after terminumd restarts; `--prompts <file>`: each prompt it takes, a line; `--stop-after <file>`: hold Stop until the file exists and write
-<file>.sent after attempting the hook, so the test can place it during downtime. `--round-tokens <n>`: a Supervisor
-case round ends its turn with a transcript of n input tokens, the round's spend."""
+<file>.sent after attempting the hook, so the test can place it during downtime."""
 import json
 import os
 import re
@@ -236,12 +235,7 @@ def main():
                     typed = "draft during wait"
                     box()
             if opt("--round-log", "") and (case := re.fullmatch(r"Supervisor case (case_[a-f0-9]+)\..*", prompt)):
-                tokens = opt("--round-tokens", "")
-                if tokens:
-                    usage_hook({"input_tokens": int(tokens) // 2}, "PreToolUse")
                 investigate(case[1])
-                if tokens:
-                    usage_hook({"input_tokens": int(tokens)})
             elif opt("--round-log", "") and (case := re.fullmatch(r"Supervisor incident case (case_[a-f0-9]+)\..*", prompt)):
                 talk(case[1])
                 hook("Stop", last_assistant_message="An incident conversation is open.")

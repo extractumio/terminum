@@ -277,35 +277,3 @@ fn ac247_rule_breaker_and_reopen_key() {
 }
 
 
-#[test]
-fn ac247_auto_dispatch_filters_broken_families_before_the_candidate_limit() {
-    let f = Fixture::new("breaker-auto");
-    signal(&f, "rule", Rule::FailedRepeat, 2);
-    f.agent("auto-agent");
-    f.write("INSERT INTO project_supervisor (project,enabled,generation,enabled_at) VALUES (?1,1,1,?2)", (PROJECT, NOW));
-    f.write("UPDATE projects SET auto_on = 1, auto_mode = 'order', auto_default = 'auto-agent',
-        auto_severities = ?2, auto_wait_minutes = 1 WHERE id = ?1", (PROJECT, json!(["P0","P1"]).to_string()));
-    f.task("family", None, "P0", "TODO", NOW - 1000);
-    f.task("broken-child", None, "P0", "TODO", NOW - 1000);
-    f.task("healthy", None, "P1", "TODO", NOW - 1000);
-    f.write("UPDATE tasks SET parent = 'family' WHERE id = 'broken-child'", []);
-    f.write("UPDATE tasks SET slug = 'TASK-' || number", []);
-    f.store.with(|tx| {
-        let s = signals::get(tx, PROJECT, "rule")?;
-        record(tx, &s, Kind::Fix, "broken-child", "broken-child", "", NOW - 999)?;
-        for source in ["error-1", "error-2"] {
-            record(tx, &s, Kind::Hold, source, "", "", NOW - 2)?;
-            super::judge(tx, PROJECT, &find(tx, PROJECT, Kind::Hold, source)?.unwrap(), 0, NOW,
-                (Verdict::Wrong, "Owner released unchanged work."))?;
-        }
-        let setting = crate::tasks::auto::setting(tx, PROJECT)?;
-        let free = || crate::tasks::auto::candidates(tx, PROJECT, &setting, NOW + 1, None);
-        assert_eq!(free()?.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["healthy"]);
-        let blocked = crate::tasks::auto::breaker_candidates(tx, PROJECT, &setting, NOW + 1)?;
-        assert_eq!(blocked.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["family"]);
-        tx.execute("UPDATE project_supervisor SET enabled = 0 WHERE project = ?1", [PROJECT]).map_err(sql)?;
-        assert_eq!(free()?.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["family", "healthy"]);
-        assert!(breakers::open_id(tx, PROJECT, &s.detector, s.response)?.is_some());
-        Ok(())
-    }).unwrap();
-}

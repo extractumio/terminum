@@ -86,7 +86,13 @@ struct Save {
     settings: Settings,
 }
 
-async fn save(State(app): State<Shared>, Path(id): Path<String>, Json(body): Json<Save>) -> Response {
+/// A page loaded before an upgrade may still send removed settings: they are dropped, any other unknown field refused.
+async fn save(State(app): State<Shared>, Path(id): Path<String>, Json(mut raw): Json<Value>) -> Response {
+    if let Some(sent) = raw.get_mut("settings") { settings::drop_removed(sent); }
+    let body: Save = match serde_json::from_value(raw) {
+        Ok(body) => body,
+        Err(e) => return answer(Err::<Value, String>(format!("Invalid Supervisor settings: {e}"))),
+    };
     let result = store(&app, move |tx| {
         check_project(tx, &id)?;
         let saved = settings::write(tx, &id, body.revision, body.settings, false)?;

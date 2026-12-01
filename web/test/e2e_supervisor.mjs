@@ -409,6 +409,7 @@ async function screen(page, suffix, phone) {
   // the screen formats in the reader's locale (supervisorscreen.js)
   const tokens = await page.evaluate(() => `${new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 }).format(16000)} tokens over 4 rounds`);
   await page.getByText(tokens, { exact: false }).waitFor();
+  await page.getByText("Fix tasks never start by themselves", { exact: false }).waitFor();
   check("AC-237 a round's use is shown with incomplete and delayed readings, and no limit",
     await page.getByText("1 without a reading · 2 with partial usage", { exact: false }).isVisible()
     && !/limit|reserved|ceiling/i.test(await page.locator("#sv-spending").textContent()));

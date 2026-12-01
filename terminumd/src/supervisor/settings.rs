@@ -329,9 +329,15 @@ pub(super) fn read(tx: &Transaction, project: &str) -> Result<Saved, String> {
     let Some((revision, json)) = saved else {
         return Ok(Saved { revision: 0, settings: Settings::default() });
     };
-    let mut pack: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid saved Supervisor settings.")?;
-    drop_removed(&mut pack);
-    let mut settings: Settings = serde_json::from_value(pack).map_err(|_| "Invalid saved Supervisor settings.")?;
+    // schema69 stripped removed fields from stored packs; an older terminumd can write them again.
+    let mut settings: Settings = match serde_json::from_str(&json) {
+        Ok(settings) => settings,
+        Err(_) => {
+            let mut pack: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid saved Supervisor settings.")?;
+            drop_removed(&mut pack);
+            serde_json::from_value(pack).map_err(|_| "Invalid saved Supervisor settings.")?
+        }
+    };
     settings.tiers.retain_project(tx, project, false)?;
     if settings.engine_board.as_deref().is_some_and(|id| crate::tasks::ops::check_project(tx, id).is_err()) {
         settings.engine_board = None;
