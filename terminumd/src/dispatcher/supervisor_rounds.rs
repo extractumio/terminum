@@ -32,17 +32,27 @@ struct Active {
     failed: bool,
 }
 
+/// AC-237: a round with a checked finding keeps its pane until its turn-end reading arrives, at most this long
+/// (test clock aside): Codex reports no usage at an MCP tool call, so killing it earlier loses the round's spend.
+const FINAL_READING_WAIT: i64 = 60;
+
+/// The open rounds at `at`; one is finished 5 seconds after its finding, once its final reading came or the wait passed.
+fn open_rounds(tx: &rusqlite::Transaction, at: i64) -> Result<Vec<Active>, String> {
+    rows(tx, "SELECT r.run, r.deadline <= ?1,
+        NOT EXISTS (SELECT 1 FROM project_supervisor p WHERE p.project = r.project
+            AND p.enabled = 1 AND p.generation = r.generation),
+        coalesce(r.found_at <= ?1 - 5 AND (r.final_usage_at IS NOT NULL OR r.found_at <= ?1 - ?2), false),
+        r.failure IS NOT NULL OR r.budget_overrun_at IS NOT NULL
+        FROM supervisor_rounds r WHERE r.ended_at IS NULL", (at, FINAL_READING_WAIT / scale()),
+        |row| Ok(Active { run: row.get(0)?, expired: row.get(1)?, disabled: row.get(2)?,
+            finished: row.get(3)?, failed: row.get(4)? }))
+}
+
 async fn beat(app: &Shared) -> Result<(), String> {
     let a = app.clone();
     let (active, waiting, designs_due) = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| {
         let at = now();
-        let active = rows(tx, "SELECT r.run, r.deadline <= ?1,
-            NOT EXISTS (SELECT 1 FROM project_supervisor p WHERE p.project = r.project
-                AND p.enabled = 1 AND p.generation = r.generation),
-            coalesce(r.found_at <= ?1 - 5, false), r.failure IS NOT NULL OR r.budget_overrun_at IS NOT NULL
-            FROM supervisor_rounds r WHERE r.ended_at IS NULL", [at],
-            |row| Ok(Active { run: row.get(0)?, expired: row.get(1)?, disabled: row.get(2)?,
-                finished: row.get(3)?, failed: row.get(4)? }))?;
+        let active = open_rounds(tx, at)?;
         Ok((active, rounds::waiting(tx, at, None)?, crate::supervisor::design_reviews::due(tx, at)?))
     })).await?;
     if designs_due {
@@ -219,4 +229,45 @@ async fn check(app: &Shared, active: Active, panes: &[String]) -> Result<(), Str
     if let Some(task) = held { crate::supervisor::holds_api::interim_changed(app, &task); }
     app.dispatcher.soon.notify_one();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::dispatcher::{round_usage, runs::{How, Started}};
+    use crate::tasks::store::Store;
+
+    /// A Codex round says no usage at its MCP tool calls: its pane stays open after the finding until the turn-end
+    /// reading, which is charged, or the wait runs out.
+    #[test]
+    fn ac237_a_codex_round_stays_open_for_its_final_reading_and_is_charged() {
+        let path = crate::testutil::fresh_dir("round-final-reading").join("kanban.sqlite");
+        let at = 2_000_000;
+        Store::open(path).with(|tx| {
+            tx.execute("INSERT INTO project_supervisor(project,enabled,generation,enabled_at) VALUES('default',1,1,?1)", [at]).map_err(sql)?;
+            for case in ["read", "silent"] {
+                let like = Run { kind: "codex".into(), project: "default".into(), agent_id: "fixture".into(), ..Run::default() };
+                let run = runs::add(tx, &like, &[], Started::of(How::Supervisor), at)?;
+                tx.execute("UPDATE runs SET pane_key=?2, agent_session='session' WHERE id=?1", (&run, case)).map_err(sql)?;
+                tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline,token_cap,finding,found_at)
+                    VALUES (?1,?2,'default',1,?1,1,'{}',?3,1000,'{}',?4)", (case, &run, at + 600, at)).map_err(sql)?;
+            }
+            let receipt: String = tx.query_row("SELECT usage_receipt FROM supervisor_rounds WHERE id='read'", [], |r| r.get(0)).map_err(sql)?;
+            let finished = |tx: &rusqlite::Transaction, at| open_rounds(tx, at)
+                .map(|all| all.into_iter().filter(|r| r.finished).count());
+            assert_eq!(finished(tx, at + 5)?, 0, "no reading yet: both stay open past the 5 seconds");
+            let stop = json!({"round_reading": receipt, "session": "session", "agent": "codex", "sample_event": "Stop",
+                "tokens": {"model": "gpt-6-sol", "input": 400, "output": 20, "cache_read": 0}});
+            assert!(round_usage::record(tx, "read", &stop, at + 12)?);
+            assert_eq!(finished(tx, at + 12)?, 1, "its final reading came: it ends");
+            tx.execute("UPDATE supervisor_rounds SET ended_at=?1 WHERE id='read'", [at + 12]).map_err(sql)?;
+            let judged = crate::supervisor::governor::spending(tx, "default", at + 12)?.judgment;
+            assert_eq!((judged.tokens, judged.held_tokens), (420, 1000), "the ended Codex round is charged in full; the open silent one keeps its reservation");
+            assert_eq!(finished(tx, at + FINAL_READING_WAIT - 1)?, 0);
+            assert_eq!(finished(tx, at + FINAL_READING_WAIT)?, 1, "a reading that never comes holds the pane no longer than the wait");
+            Ok(())
+        }).unwrap();
+    }
 }
