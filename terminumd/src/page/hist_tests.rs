@@ -190,7 +190,9 @@ async fn at_tmuxs_limit_top_rows_drawn_over_in_place_keep_the_count() {
 /// gives the rows that were at those numbers in the frame, never rows that scrolled since.
 #[tokio::test]
 async fn rows_read_for_search_while_output_goes_on_keep_their_numbers() {
-    let script = "i=0; while :; do i=$((i+1)); echo N$i; done";
+    // at most about 10,000 rows a second: unthrottled, a fast machine fills the million rows of history in seconds,
+    // and at 90% of it tmux's count no longer numbers rows (rows_at's trim path, its own test above)
+    let script = "i=0; while :; do i=$((i+1)); echo N$i; case $i in *00) sleep 0.01;; esac; done";
     let Some(s) = Tmux::start("hist-find", (80, 10), "sleep 60") else { return };
     s.read(&["set-option", "-g", "history-limit", "1000000"]);
     s.read(&["new-window", "-t", "main", &format!("sh -c '{script}'")]);

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_land  # noqa: E402
 from test_land import git  # noqa: E402
 import land_stages as stages  # noqa: E402
+import worktree  # noqa: E402
 L = stages.land
 
 QUIET = dict(say=lambda _: None)
@@ -54,6 +55,17 @@ class Stages(test_land.Repos, unittest.TestCase):
         self.assertIn("git fetch origin:", str(stop.exception))
         self.assertIn("lock", str(stop.exception))
         self.assertEqual(git("rev-parse", "HEAD", cwd=tree), before, "nothing merged")
+
+    def test_newer_gits_words_for_a_held_ref_name_its_lock(self):  # AC-198, TERM-1289
+        # git 2.49's batched fetch says "reference already exists" where older git says "cannot lock ref": the Linux CI's git
+        tree = self.ready()
+        lock = worktree.common_dir(tree) / "refs/remotes/origin/main.lock"
+        said = "error: fetching ref refs/remotes/origin/main failed: reference already exists"
+        self.assertEqual(worktree.held_named(said, tree), said, "no lock left: git's words alone")
+        lock.write_text("")
+        self.addCleanup(lock.unlink)
+        self.assertIn("refs/remotes/origin/main.lock held", worktree.held_named(said, tree))
+        self.assertEqual(worktree.held_named("fatal: unable to access", tree), "fatal: unable to access")
 
     def test_prepare_leaves_a_conflict_in_the_tree_exit_2(self):  # AC-198
         tree = self.tree("one")

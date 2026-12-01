@@ -142,13 +142,15 @@ def ours(cwd):
 
 
 LOCK_WAIT_MS = 5000
+# newer git (2.49's batched fetch) says a ref whose lock another fetch holds "already exists", not "cannot lock ref"
+HELD = re.compile(r"fetching ref (\S+) failed: reference already exists")
 
 
 def fetched(cwd, timeout):
     """`git fetch origin`: None, or the failure's words. It never asks, ends by SIGTERM at `timeout`
     (a kill could leave a ref's lock), waits up to LOCK_WAIT_MS for a ref or packed-refs a parallel fetch of
     the same repository holds (its trees, the integration queue's), and tries again once when it still could not
-    lock one or the other fetch moved it meanwhile ("cannot lock ref ...: is at X but expected Y")."""
+    lock one ("cannot lock ref", newer git's "reference already exists") or the other fetch moved it meanwhile."""
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")  # C: the lock's words below
     if "GIT_SSH_COMMAND" not in env and git("config", "core.sshCommand", cwd=cwd, check=False).returncode != 0:
         env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o ConnectTimeout=5"
@@ -170,9 +172,17 @@ def fetched(cwd, timeout):
             return f"no answer in {timeout} s"
         if fetch.returncode == 0:
             return None
-        if "cannot lock ref" not in words:
+        if "cannot lock ref" not in words and not HELD.search(words):
             break
-    return words or "git fetch failed"
+    return held_named(words, cwd) or "git fetch failed"
+
+
+def held_named(words, cwd):
+    """git's words, naming the lock newer git leaves out while `<ref>.lock` is still there."""
+    refs = HELD.findall(words)
+    common = common_dir(cwd) if refs else None
+    locks = [f"{ref}.lock" for ref in refs if (common / f"{ref}.lock").exists()]
+    return words + (f" ({', '.join(locks)} held: a fetch that runs, or one killed that left it)" if locks else "")
 
 
 def exclude(primary):

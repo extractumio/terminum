@@ -431,3 +431,14 @@ fn ac194_a_batch_s_integration_task_moves_with_its_batch_only() {
     let i = w.s.with(|tx| bs::slug(tx, bt.task.as_deref().unwrap())).unwrap();
     assert_eq!(w.s.with(|tx| ops::move_to(tx, HUMAN, &i, "DONE", 200)).unwrap_err(), format!("{i} is batch 1's integration task: it ends with its batch."));
 }
+
+/// A ref a parallel fetch holds, in older and newer git's words, is tried once more; other failures are not (AC-191,
+/// TERM-1289: git 2.53 on the Linux CI says "reference already exists").
+#[test]
+fn a_held_ref_is_known_in_older_and_newer_gits_words() {
+    assert!(ref_held("error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists."));
+    assert!(ref_held("error: cannot lock ref 'refs/remotes/origin/main': is at 1111 but expected 2222"));
+    assert!(ref_held("error: fetching ref refs/remotes/origin/main failed: reference already exists"));
+    assert!(!ref_held("fatal: unable to access 'https://example.invalid/': Could not resolve host"));
+    assert!(!ref_held("error: reference already exists"));
+}
