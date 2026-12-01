@@ -7,7 +7,7 @@ fn open(name: &str) -> Store {
 }
 
 fn opus() -> Given {
-    Given { project: DEFAULT_PROJECT.into(), name: "Opus reviewer".into(), kind: "claude".into(), command: "claude --model opus".into(), effort: String::new(), at_once: 1, week_limit: None, month_limit: None }
+    Given { project: DEFAULT_PROJECT.into(), name: "Opus reviewer".into(), kind: "claude".into(), command: "claude --model opus".into(), effort: String::new(), at_once: 1, week_limit: None, month_limit: None, host: String::new() }
 }
 
 fn project(tx: &Transaction, id: &str) -> Result<(), String> {
@@ -254,4 +254,14 @@ fn ac161_an_agent_keeps_its_schedules_slots_and_is_not_deleted_under_them() {
         assert_eq!(remove(tx, &id).unwrap_err(), "Opus reviewer runs schedules SCH-1, SCH-2, SCH-3: give them another agent first.");
         Ok(())
     }).unwrap();
+}
+
+#[test]
+fn ac291_an_agents_host_is_one_its_project_maps() {
+    let mapped: std::collections::HashMap<String, String> = [("devbox".to_string(), "api".to_string())].into();
+    let given = |host: &str| checked(&json!({"project": "api", "name": "Fixer", "kind": "claude", "command": "claude", "host": host})).unwrap();
+    assert_eq!(given("").host_fits("api", &mapped), Ok(()), "none: the project's place");
+    assert_eq!(given("devbox").host_fits("api", &mapped), Ok(()));
+    assert_eq!(given("devbox").host_fits("web", &mapped), Err("devbox is not this project's host: set its project in the host's menu first.".into()));
+    assert_eq!(given("other").host_fits("api", &mapped), Err("other is not this project's host: set its project in the host's menu first.".into()));
 }

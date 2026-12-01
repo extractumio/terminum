@@ -55,3 +55,23 @@ async fn ac290_refused_a_relative_folder_a_gone_project_and_an_unknown_host() {
     assert_eq!(of(&app, "devbox"), Place::default(), "nothing kept on a refusal");
     std::fs::remove_dir_all(root).ok();
 }
+
+/// A pool agent of `project` on `host`, as the store would give it.
+fn agent_on(project: &str, host: Option<&str>) -> crate::tasks::agents::Agent {
+    crate::tasks::agents::Agent { id: "a1".into(), project: project.into(), name: "Fixer".into(), kind: "claude".into(), command: "claude".into(),
+        effort: String::new(), color: 0, at_once: 1, week_limit: None, month_limit: None, line: "claude".into(), host: host.map(str::to_string) }
+}
+
+#[tokio::test]
+async fn ac291_a_pool_agent_on_a_host_starts_in_its_folder_while_the_host_is_its_projects() {
+    let (root, app, api) = with_host("place-agent");
+    let on_host = agent_on(&api, Some("devbox"));
+    assert_eq!(crate::dispatcher::agent_place(&app, &agent_on(&api, None), &api), Ok(None), "no host: the project's place");
+    assert_eq!(crate::dispatcher::agent_place(&app, &on_host, &api), Err("Fixer starts on devbox, which is not this project's host: set its project in the host's menu, or choose another server for Fixer.".into()));
+    set(&app, "devbox", "", &api).unwrap();
+    assert_eq!(crate::dispatcher::agent_place(&app, &on_host, &api), Err("devbox has no folder: set it in the host's menu.".into()));
+    set(&app, "devbox", "~/api", &api).unwrap();
+    assert_eq!(crate::dispatcher::agent_place(&app, &on_host, &api), Ok(Some(("devbox".into(), "~/api".into()))));
+    assert_eq!(mapped(&app).get("devbox"), Some(&api), "the hosts an agent of api may name");
+    std::fs::remove_dir_all(root).ok();
+}

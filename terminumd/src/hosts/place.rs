@@ -67,6 +67,12 @@ pub fn set(app: &Shared, name: &str, dir: &str, project: &str) -> Result<(), Str
     })
 }
 
+/// Each host's project, as their records say: the hosts a pool agent of that project may start on (AC-291).
+pub fn mapped(app: &Shared) -> std::collections::HashMap<String, String> {
+    let names: Vec<String> = app.looks.settings.read().hosts.keys().cloned().collect();
+    names.into_iter().filter_map(|h| Some(of(app, &h).project).filter(|p| !p.is_empty()).map(|p| (h, p))).collect()
+}
+
 /// The fields a host's group carries to the page, its project's name with them.
 pub fn shown(app: &Shared, name: &str) -> Value {
     let p = of(app, name);

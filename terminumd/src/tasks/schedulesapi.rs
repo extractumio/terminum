@@ -84,16 +84,19 @@ async fn run_now(State(app): State<Shared>, Path(id): Path<String>) -> Response 
 /// What a schedule's window shows as it is typed (AC-160): its next three runs, the prompt, the agent's line and
 /// where it runs, or the field's words.
 async fn preview(State(app): State<Shared>, Json(body): Json<Value>) -> Response {
+    let a = app.clone();
     answer(store(&app, move |tx| {
         let now = ops::now();
         let given = Given::of(tx, &body, now)?;
         let s = given.as_schedule();
         let next = s.when()?.upcoming(now, 3);
-        let line = super::agents::in_project(tx, &s.agent, &s.project)?.map(|a| a.line).unwrap_or_default();
+        let agent = super::agents::in_project(tx, &s.agent, &s.project)?;
+        let line = agent.as_ref().map(|a| a.line.clone()).unwrap_or_default();
+        let at = agent.as_ref().map_or(Ok(None), |ag| crate::dispatcher::agent_place(&a, ag, &s.project));
         let next_words: Vec<String> = next.iter().map(|at| super::cron::when_words(*at)).collect();
         use crate::dispatcher::fire::{prompt, Initiator};
         Ok(json!({"next": next, "next_words": next_words, "words": s.words(), "prompt": prompt(&s, "<its new task>", &s.title, &s.body, false, Initiator::Due), "line": line,
-            "place": schedules::place_words(tx, &s.project)?}))
+            "place": schedules::place_words(tx, &s.project, at)?}))
     }).await)
 }
 

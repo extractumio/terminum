@@ -79,16 +79,34 @@ pub(super) fn project_named(app: &Shared, project: &str) -> Option<(String, Stri
     app.projects.lock().list().iter().find(|p| p.id == project).map(|p| (p.id.clone(), p.name.clone()))
 }
 
+/// The host and folder pool agent `a` of `project` starts in when it names a host (AC-291): that host's folder, while
+/// the host is still that project's; none: its project's place.
+pub(crate) fn agent_place(app: &Shared, a: &Agent, project: &str) -> Result<Option<(String, String)>, String> {
+    let Some(h) = a.host.as_deref() else { return Ok(None) };
+    let place = crate::hosts::place::of(app, h);
+    if place.project != project {
+        return Err(format!("{} starts on {h}, which is not this project's host: set its project in the host's menu, or choose another server for {}.", a.name, a.name));
+    }
+    if place.dir.is_empty() {
+        return Err(format!("{h} has no folder: set it in the host's menu."));
+    }
+    Ok(Some((h.to_string(), place.dir)))
+}
+
 /// Where `agent` would start in `project`, and what refuses it before any slot is asked (AC-140): no folder, no such
 /// agent, a host's link down, a folder or hooks not there.
 pub(super) async fn place(app: &Shared, project: &str, agent: Option<String>) -> Result<(Agent, Option<String>, String, Arc<Server>), String> {
-    let project = project.to_string();
+    let pid = project.to_string();
     let (a, host, dir) = store(app, move |tx| {
-        let (name, host, dir) = ops::project_place(tx, &project)?;
+        let (name, host, dir) = ops::project_place(tx, &pid)?;
         no_folder(&name, &dir)?;
-        let a = agent.as_deref().map(|id| agents::chosen(tx, id, &project)).transpose()?.ok_or("No agents yet: add one first.")?;
+        let a = agent.as_deref().map(|id| agents::chosen(tx, id, &pid)).transpose()?.ok_or("No agents yet: add one first.")?;
         Ok((a, host, dir))
     }).await?;
+    let (host, dir) = match agent_place(app, &a, project)? {
+        Some((h, d)) => (Some(h), d),
+        None => (host, dir),
+    };
     let server = server_of(app, host.as_deref())?;
     if let Some(host) = &host {
         let state = crate::hosts::link::agents_state(app, host);
