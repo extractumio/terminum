@@ -238,16 +238,21 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
         return Err("Observer cannot submit Supervisor configuration changes.".into());
     }
     let proposal = signals::encode(&change)?;
+    let engine_board = match change.action {
+        Change::Engine { .. } => settings::read(tx, project)?.settings.engine_board,
+        _ => None,
+    };
+    if matches!(change.action, Change::Engine { .. })
+        && let Some(open) = open_engine_request(tx, project, &proposal, engine_board.as_deref().unwrap_or(project))?
+    {
+        return Ok(open);
+    }
     if let Some(existing) = tx.query_row("SELECT c.id, c.class, t.slug FROM supervisor_config_changes c
         LEFT JOIN tasks t ON t.id = c.task WHERE c.project = ?1 AND c.author = ?2 AND c.generation = ?3
         AND c.proposal = ?4 AND c.revision = ?5 AND c.decision IS NULL",
-        (project, author, generation, &proposal, p.revision),
-        |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?))).optional().map_err(sql)?
+        (project, author, generation, &proposal, p.revision), submitted).optional().map_err(sql)?
     {
-        return Ok(Submitted { change: existing.0, class: existing.1, task: existing.2 });
-    }
-    if matches!(change.action, Change::Engine { .. }) && let Some(open) = open_engine_request(tx, project, &proposal)? {
-        return Ok(open);
+        return Ok(existing);
     }
     let n: i64 = tx.query_row("SELECT count(*) FROM supervisor_config_changes WHERE project = ?1 AND author = ?2",
         (project, author), |r| r.get(0)).map_err(sql)?;
@@ -273,7 +278,7 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
             applied(tx, id, revision, at)?;
             None
         }
-        Class::Engine(requirement) => Some(match settings::read(tx, project)?.settings.engine_board {
+        Class::Engine(requirement) => Some(match engine_board {
             Some(board) => super::config_engine::create(tx, &board, p.rule, requirement, id, at)?,
             None => card(tx, project, id, &change, &p.receipt, at)?,
         }),
@@ -282,14 +287,17 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
     Ok(Submitted { change: id, class: class.into(), task })
 }
 
-/// One engine request per detector and kind while its task is open on the board it goes to now,
+fn submitted(r: &rusqlite::Row) -> rusqlite::Result<Submitted> {
+    Ok(Submitted { change: r.get(0)?, class: r.get(1)?, task: r.get(2)? })
+}
+
+/// One engine request per detector and kind while its task is open on `board`, where engine requests go now,
 /// whichever round or settings revision filed it.
-fn open_engine_request(tx: &Transaction, project: &str, proposal: &str) -> Result<Option<Submitted>, String> {
-    let board = settings::read(tx, project)?.settings.engine_board.unwrap_or_else(|| project.into());
+fn open_engine_request(tx: &Transaction, project: &str, proposal: &str, board: &str) -> Result<Option<Submitted>, String> {
     tx.query_row("SELECT c.id, c.class, t.slug FROM supervisor_config_changes c JOIN tasks t ON t.id = c.task
         WHERE c.project = ?1 AND c.proposal = ?2 AND t.project = ?3 AND t.archived_at IS NULL
-        AND t.status NOT IN ('DONE', 'FAILED') ORDER BY c.id LIMIT 1", (project, proposal, &board),
-        |r| Ok(Submitted { change: r.get(0)?, class: r.get(1)?, task: r.get(2)? })).optional().map_err(sql)
+        AND t.status NOT IN ('DONE', 'FAILED') ORDER BY c.id LIMIT 1", (project, proposal, board),
+        submitted).optional().map_err(sql)
 }
 
 fn apply(tx: &Transaction, project: &str, rule: Rule, next: Option<RuleSettings>, revision: i64, at: i64) -> Result<i64, String> {

@@ -28,17 +28,29 @@ fn with_failures(name: &str, failures: usize) -> Fixture {
 }
 
 fn preview(tx: &Transaction, change: &Value, at: i64) -> Result<Value, String> {
-    config::preview(tx, PROJECT, ROUND, serde_json::from_value(change.clone()).unwrap(), at)
+    preview_in(tx, ROUND, change, at)
+}
+
+fn preview_in(tx: &Transaction, round: &str, change: &Value, at: i64) -> Result<Value, String> {
+    config::preview(tx, PROJECT, round, serde_json::from_value(change.clone()).unwrap(), at)
 }
 
 fn submission(tx: &Transaction, change: &Value, replay: &Value, at: i64) -> Result<config::Submitted, String> {
+    submission_in(tx, ROUND, change, replay, at)
+}
+
+fn submission_in(tx: &Transaction, round: &str, change: &Value, replay: &Value, at: i64) -> Result<config::Submitted, String> {
     let input = serde_json::from_value(json!({"change": change, "replay": replay})).unwrap();
-    let verified = config::verify(tx, PROJECT, ROUND, input, at)?;
-    config::submit(tx, PROJECT, ROUND, verified, at)
+    let verified = config::verify(tx, PROJECT, round, input, at)?;
+    config::submit(tx, PROJECT, round, verified, at)
 }
 
 fn tune(threshold: f64) -> Value {
     json!({"detector": NAME, "action":{"operation":"tune","threshold":{"absolute":threshold}}})
+}
+
+fn engine(requirement: &str) -> Value {
+    json!({"detector": NAME, "action":{"operation":"engine","requirement":requirement}})
 }
 
 fn choose(tx: &Transaction, id: i64, task: &str, choice: &str, at: i64) -> Result<(), String> {
@@ -145,7 +157,7 @@ fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
         config::revert(tx, PROJECT, promotion, NOW + 3)?;
         config::revert(tx, PROJECT, applied.change, NOW + 4)?;
         assert_eq!(settings::read(tx, PROJECT)?.settings.mode(RULE), Mode::Off);
-        let engine = json!({"detector":NAME,"action":{"operation":"engine","requirement":"query"}});
+        let engine = engine("query");
         let evidence = preview(tx, &engine, NOW + 5)?;
         assert_eq!(evidence["class"], "engine");
         let pending = submission(tx, &engine, &evidence["replay"], NOW + 5)?;
@@ -227,12 +239,9 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
         let mut saved = settings::read(tx, PROJECT)?;
         saved.settings.engine_board = Some(OTHER.into());
         settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW - 1)?;
-        let engine = |requirement: &str| json!({"detector":NAME,"action":{"operation":"engine","requirement":requirement}});
         let file = |tx: &Transaction, round: &str, change: &Value, at: i64| -> Result<String, String> {
-            let replay = config::preview(tx, PROJECT, round, serde_json::from_value(change.clone()).unwrap(), at)?["replay"].clone();
-            let input = serde_json::from_value(json!({"change": change, "replay": replay})).unwrap();
-            let verified = config::verify(tx, PROJECT, round, input, at)?;
-            Ok(config::submit(tx, PROJECT, round, verified, at)?.task.unwrap())
+            let replay = &preview_in(tx, round, change, at)?["replay"];
+            Ok(submission_in(tx, round, change, replay, at)?.task.unwrap())
         };
         let query = engine("query");
         let first = file(tx, "round-1", &query, NOW)?;
