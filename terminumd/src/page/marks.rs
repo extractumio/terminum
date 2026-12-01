@@ -92,7 +92,7 @@ fn new_mark(app: &Shared, page: &Page, msg: &Value) -> Result<bm::Item, bm::Mark
     let (text, note, n) = bm::mark_of(msg)?;
     let item = find_item(&app.layout.read(), &key).cloned();
     let Some(item) = item else { return Err(bm::MarkError(bm::CLOSED.into())) };
-    let project = app.projects.lock().of(&key).map(|p| p.id.clone());   // its project's, else its session's
+    let project = crate::hosts::place::project_of_key(app, &key).map(|p| p.0);   // its project's, or its host's (AC-290), else its session's
     let new = NewMark {
         key: Some(key),
         created: None,

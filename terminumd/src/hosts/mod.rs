@@ -12,6 +12,7 @@ pub mod bounded;
 pub mod consent;
 mod hold;
 pub mod link;
+pub mod place;
 pub mod recipe;
 mod silent;
 pub mod tunnel;

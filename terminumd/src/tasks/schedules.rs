@@ -311,13 +311,15 @@ fn check_slot(tx: &Transaction, given: &Given, id: Option<&str>, review: bool) -
     Ok(())
 }
 
-/// Where a schedule of `project` runs and what its agent reaches there, for its window (AC-160).
-pub fn place_words(tx: &Transaction, project: &str) -> Result<String, String> {
+/// Where a schedule of `project` runs and what its agent reaches there, for its window (AC-160): `place` makes the
+/// project's (host, folder) its agent's own, or says why it cannot start (terminum-dispatcher.md AC-291).
+pub fn place_words(tx: &Transaction, project: &str, place: impl FnOnce((Option<String>, String)) -> Result<(Option<String>, String), String>) -> Result<String, String> {
     let (name, host, dir) = ops::project_place(tx, project)?;
     // what its firing would be refused with (terminum-dispatcher.md AC-140)
-    if let Err(none) = ops::no_folder(&name, &dir) {
-        return Ok(none);
-    }
+    let (host, dir) = match ops::no_folder(&name, &dir).and_then(|()| place((host, dir))) {
+        Ok(p) => p,
+        Err(none) => return Ok(none),
+    };
     let at = match host {
         Some(h) => format!("{h}: {dir}"),
         None => dir,

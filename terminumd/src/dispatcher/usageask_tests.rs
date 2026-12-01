@@ -111,6 +111,15 @@ async fn ac168_a_failing_command_says_why() {
     assert_eq!(codex, "it ended without an answer");
 }
 
+/// AC-292: a host's command missing there is said with the host's name, on that host's reading alone.
+#[tokio::test]
+async fn ac292_a_command_missing_on_a_host_names_the_host() {
+    let mut cmd = tokio::process::Command::new("/bin/sh");
+    cmd.arg("-c").arg("exit 127");
+    let why = asked("claude", cmd, Duration::from_secs(10), "devbox's login PATH").await.unwrap_err();
+    assert_eq!(why, "its program was not found on devbox's login PATH: set dispatcher.usageCommands with its full path");
+}
+
 #[tokio::test]
 async fn ac168_codex_s_input_closing_before_the_request_says_why() {
     // AC-168: force the other ordering of the exit-only stand-in and the request's write.

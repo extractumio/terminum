@@ -350,7 +350,7 @@ async fn describe(app: crate::app::Shared, server: Arc<Server>, pane: String, ke
     let secret = if fields.is_empty() { Some(text::NO_ANSWER.to_string()) } else { text::not_kept(program.as_deref().unwrap_or(""), &line) };
     // the projects' lock is held across their file's save: off the async workers
     let a = app.clone();
-    let (project, project_name) = crate::http::off(move || Ok(a.projects.lock().of(&key).map(|p| (Some(p.id.clone()), Some(p.name.clone()))).unwrap_or_default())).await.unwrap_or_default();
+    let (project, project_name) = crate::http::off(move || Ok(crate::hosts::place::project_of_key(&a, &key).map(|(id, name)| (Some(id), Some(name))).unwrap_or_default())).await.unwrap_or_default();
     Place { machine: Some(machine(&server)), session: field(2), window: field(3), program, cwd: field(4), project, project_name, secret }
 }
 

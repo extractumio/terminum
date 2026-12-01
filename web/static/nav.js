@@ -413,6 +413,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     if (g.session) t.append(el("span", "tsess", g.session));      // a tmux group: its session's name; the rows name the host
     else if (g.host && g.host !== g.label) t.append(el("span", "host", g.host));
     if (g.where) t.append(el("span", "where", g.where));
+    if (g.place?.name) t.append(el("span", "where", `→ ${g.place.name}`));   // the project its sessions reach (terminum-remote.md AC-290)
     // its sessions: the rows it lists (a project's are counted there), not the panes and quick shells under them
     const count = sessionCount(sessionsOf(left).length);
     if (closed && items.some((it) => it.id === current)) count.classList.add("on");   // the shown session is inside

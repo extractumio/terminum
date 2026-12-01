@@ -218,7 +218,7 @@ $("attachfab").addEventListener("click", pickFile);
 $("attachfab").addEventListener("mousedown", (e) => e.preventDefault());   // the terminal keeps the keys
 files.bindDrop($("term"));
 
-const tools = navTools({ send, store, onCreated: (m) => { if (!m.stay) pick(m.id); }, current: () => (st.sid && findItem(st.groups, st.sid)) || null, groups: () => st.groups,
+const tools = navTools({ send, store, onCreated: (m) => { if (!m.stay) pick(m.id); }, current: () => (st.sid && findItem(st.groups, st.sid)) || null, groups: () => st.groups, projects: () => st.projects,
   onResize: () => view.keepBottom(applyFit), onRenamed: () => (computer.matches ? focusTerminal() : document.activeElement?.blur()) });
 dockGrip({ store, cellWidth: () => view.charRatio() * view.chosenSize(), onResize: () => view.keepBottom(applyFit) });   // docked Files' width (AC-70)
 const menu = paneMenu({ send, pick: (id) => pick(id), signOut: () => conn.signOut(), copy: (text) => input.copySelection(text) });

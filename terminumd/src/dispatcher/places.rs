@@ -82,11 +82,13 @@ pub(super) fn project_named(app: &Shared, project: &str) -> Option<(String, Stri
 /// Where `agent` would start in `project`, and what refuses it before any slot is asked (AC-140): no folder, no such
 /// agent, a host's link down, a folder or hooks not there.
 pub(super) async fn place(app: &Shared, project: &str, agent: Option<String>) -> Result<(Agent, Option<String>, String, Arc<Server>), String> {
-    let project = project.to_string();
+    let (pid, places) = (project.to_string(), crate::hosts::place::all(app));
     let (a, host, dir) = store(app, move |tx| {
-        let (name, host, dir) = ops::project_place(tx, &project)?;
+        let (name, host, dir) = ops::project_place(tx, &pid)?;
         no_folder(&name, &dir)?;
-        let a = agent.as_deref().map(|id| agents::chosen(tx, id, &project)).transpose()?.ok_or("No agents yet: add one first.")?;
+        let a = agent.as_deref().map(|id| agents::chosen(tx, id, &pid)).transpose()?.ok_or("No agents yet: add one first.")?;
+        // its own host's folder, else the project's place (AC-291)
+        let (host, dir) = crate::hosts::place::agent_place(&places, &a, &pid, (host, dir))?;
         Ok((a, host, dir))
     }).await?;
     let server = server_of(app, host.as_deref())?;

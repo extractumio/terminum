@@ -32,7 +32,7 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
   const drawnGroups = () => ordered(st.groups, store.get("groupOrder", []));
   const item = (id) => findItem(st.groups, id)?.item ?? null;
   const clone = (it) => send({ t: "clone", id: it.id });
-  const tools = listTools({ send, store, groups: () => st.groups });
+  const tools = listTools({ send, store, groups: () => st.groups, projects: () => st.projects });
   const orderList = listOrderer(st, () => arranged(drawnGroups(), st.projects, st.listOrder).map((p) => p.id), send, () => draw(true));
   const menus = rowMenus({ list, send, item, projects: () => st.projects, clone, orderList, lastLines: () => lastLines, copy, say,
     groups: () => st.groups,

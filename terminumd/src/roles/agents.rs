@@ -34,6 +34,8 @@ fn body(boss: &Boss, args: &Value, was: Option<&agents::Agent>) -> Result<Value,
         "command": text(args, "command", was.map(|a| a.command.as_str())), "effort": text(args, "effort", was.map(|a| a.effort.as_str())),
         "at_once": number(args, "at_once", 1..=MOST_AT_ONCE)?.or(was.map(|a| a.at_once)),
         "week_limit": limit(args, "week_limit", was.and_then(|a| a.week_limit))?, "month_limit": limit(args, "month_limit", was.and_then(|a| a.month_limit))?,
+        // where it starts is the human's choice alone (terminum-dispatcher.md AC-291): kept, never set here
+        "host": was.and_then(|a| a.host.clone()),
     }))
 }
 

@@ -37,8 +37,10 @@ export function runWindow({ addAgent, noFolder, done }) {
     $("runnone").hidden = !words;
     $("rungo").textContent = close ? `Close ${close.tasks}'s session and run` : full ? "Add to queue" : "Run";
     $("runqueue").hidden = !close;
-    $("runserver").textContent = offer.host ?? THIS_MAC;
-    $("runfolder").textContent = offer.dir;
+    // the chosen agent's own place: its host's folder, or the project's (terminum-dispatcher.md AC-291)
+    const at = chosen()?.place ?? offer;
+    $("runserver").textContent = at.host ?? THIS_MAC;
+    $("runfolder").textContent = at.refused ?? at.dir;
     $("runcommand").textContent = chosen()?.line ?? "";
   }
 

@@ -121,11 +121,15 @@ pub async fn agent_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::se
 async fn task_tool(app: &Shared, caller: &Caller, tool: String, args: Value) -> Json<Value> {
     let row = crate::page::marks::find_item(&app.layout.read(), &caller.key).cloned().unwrap_or_default();
     let (host, dir) = crate::page::marks::project_of(&row);
+    // a pane that reaches its project by its host alone is a worker that never queues integration (terminum-remote.md AC-290)
+    if matches!(tool.as_str(), "integrate" | "withdraw_integration") && crate::hosts::place::by_host_only(app, &caller.key) {
+        return answer("Integration is queued only from a session in the project: add this session to it, or integrate from this Mac.", true);
+    }
     let who = crate::tasks::tools::Who {
         key: caller.key.clone(),
         agent: caller.agent.clone(),
         title: row["title"].as_str().filter(|t| !t.is_empty()).unwrap_or("session").to_string(),
-        project: app.projects.lock().of(&caller.key).map(|p| p.id.clone()),
+        project: crate::hosts::place::project_of_key(app, &caller.key).map(|p| p.0),
         dir: if host.is_none() { dir } else { None },
         supervisor: false,
         // the pane's own conversation, never a subagent's (terminum-dispatcher.md AC-285)

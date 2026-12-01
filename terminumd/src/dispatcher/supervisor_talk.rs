@@ -12,6 +12,9 @@ use super::{firstprompt, places, pool, runs::{self, Run}, store};
 pub(crate) async fn open(app: &Shared, incident: i64) -> Result<Value, String> {
     let (project, chosen) = store(app, move |tx| talk::chosen(tx, incident)).await?;
     let (agent, host, folder, server) = places::place(app, &project, Some(chosen)).await?;
+    if host.is_some() {   // the project's or the agent's own (terminum-dispatcher.md AC-291)
+        return Err("Supervisor investigations need a local pool agent for pane identity checks.".into());
+    }
     let (scoped, located, pool_agent) = (project.clone(), folder.clone(), agent.clone());
     let (run, case) = store(app, move |tx| {
         let (project, agent) = talk::chosen(tx, incident)?;

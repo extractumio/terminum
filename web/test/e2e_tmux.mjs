@@ -298,7 +298,7 @@ export async function webTmux(browser, name) {
     await pause(page);
     const none = await page.isHidden('#sessions .grp[data-wid="box/terminum"] h2 .import');
     check("AC-89 later: the host's import icon (with the count) and its menu item open Attach tmux sessions on it; no icon when nothing else runs",
-      icon === "Attach tmux sessions running on box (2)" && byIcon.open && byIcon.on === "box:default" && boxMenu.join() === "Retry now,Off,Attach tmux sessions…,Coding agents' progress on box…,Remove"
+      icon === "Attach tmux sessions running on box (2)" && byIcon.open && byIcon.on === "box:default" && boxMenu.join() === "Retry now,Off,Attach tmux sessions…,Folder and project…,Coding agents' progress on box…,Remove"
         && byMenu === "box:default" && none, JSON.stringify({ icon, byIcon, boxMenu, byMenu, none }));
     if (phone) await page.click("#drawerclose");
 

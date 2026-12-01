@@ -399,14 +399,16 @@ pub(super) fn budget_told(id: &str, own: Option<i64>, run: &Run) -> String {
 }
 
 /// One task's ended run moved to `agent`, another of its kind: its conversation goes on there, with that agent's
-/// command and slot, in the run's own folder and host (AC-138, AC-157). A live agent, another kind or no
-/// conversation: none; the press starts anew.
+/// command and slot, in the run's own folder and host (AC-138, AC-157). A live agent, another kind, another machine
+/// or no conversation: none; the press starts anew.
 pub(super) fn moved_to(tx: &rusqlite::Transaction, tasks: &[Task], last: Option<&Run>, agent: Option<&str>, fresh: bool) -> Result<Option<Run>, String> {
     let (Some(r), Some(id)) = (last, agent) else { return Ok(None) };
     if fresh || tasks.len() > 1 || r.agent_id == id || !(r.is_over() || r.state == Phase::Gone) || r.agent_session.is_none() {
         return Ok(None);
     }
-    Ok(crate::tasks::agents::in_project(tx, id, &tasks[0].project)?.filter(|a| a.kind == r.kind).map(|a| on_agent(r.clone(), a)))
+    // an agent of another machine starts anew there: a conversation goes on only where it was (AC-291)
+    let project_host = crate::tasks::ops::project_place(tx, &tasks[0].project)?.1;
+    Ok(crate::tasks::agents::in_project(tx, id, &tasks[0].project)?.filter(|a| a.kind == r.kind && a.host.clone().or_else(|| project_host.clone()) == r.host).map(|a| on_agent(r.clone(), a)))
 }
 
 /// The run a press goes on from, its agent as the pool has it now: the operator's change of its command holds for

@@ -184,6 +184,21 @@
   <p id="batchesnone" class="docmeta" hidden>No batch yet.</p>
   <button id="batchesmore" class="textkey" type="button" hidden>Older batches</button>
 </dialog>
+<!-- A host's folder and project (terminum-remote.md AC-290): its group's menu, hostplace.js -->
+<dialog id="hostplacebox" data-size="ask" class="box dlg" aria-labelledby="hostplacetitle">
+  <form method="dialog">
+    <div class="dhead"><h2 id="hostplacetitle"></h2><button class="icon x" type="button" title="Close (Esc)" aria-label="Close"><svg class="lu" viewBox="0 0 24 24" aria-hidden="true" style="--s:16px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+    <p>Its [+] opens a window in the folder. With a project, that window joins it, and every session on the host reaches the project's tasks.</p>
+    <label class="fieldrow">Folder <input id="hostplacedir" class="field" type="text" maxlength="1000" placeholder="~/work/api" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label class="fieldrow">Project <select id="hostplaceproject" class="field"></select></label>
+    <p id="hostplaceerr" role="alert"></p>
+    <div class="actions">
+      <button id="hostplacecancel" type="button">Cancel</button>
+      <button id="hostplaceok" value="ok" type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="agentsbox" data-size="ask" class="box dlg" aria-labelledby="agentstitle">
   <form method="dialog">
     <div class="dhead"><h2 id="agentstitle"></h2><button class="icon x" type="button" title="Close (Esc)" aria-label="Close"><svg class="lu" viewBox="0 0 24 24" aria-hidden="true" style="--s:16px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
@@ -280,7 +295,11 @@
     <div class="dhead"><h2 id="agenthead">Add agent</h2><button class="icon x" type="button" title="Close (Esc)" aria-label="Close"><svg class="lu" viewBox="0 0 24 24" aria-hidden="true" style="--s:16px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
     <div id="agentview" hidden></div>
     <div id="agentqueue" class="agqueuebox" hidden></div>
-    <label class="fieldrow">Project <select id="agentproject" class="field"></select></label>
+    <div class="fieldgrid">
+      <label class="fieldrow">Project <select id="agentproject" class="field"></select></label>
+      <label class="fieldrow">Server <select id="agenthost" class="field" aria-describedby="agenthosthint"></select></label>
+    </div>
+    <p id="agenthosthint" class="hint">A host starts it in the host's folder; set a host's folder and project in its menu in the session list.</p>
     <div class="fieldgrid">
       <label class="fieldrow">Name <input id="agentname" class="field" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label class="fieldrow">Kind <select id="agentkind" class="field"><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>

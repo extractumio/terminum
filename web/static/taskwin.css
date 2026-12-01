@@ -171,9 +171,9 @@ button.stbox { cursor: pointer; border: 0; }
 .tpitem { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--icon-key-list); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); text-align: left; color: var(--t-fg); }
 @media (hover: hover) { .tpitem:hover { background: var(--surface-2); } }
 .tptitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#convertbox form { display: flex; flex-direction: column; gap: var(--sp-3); }
+#convertbox form, #hostplacebox form { display: flex; flex-direction: column; gap: var(--sp-3); }
 .sublist .subname { color: var(--t-fg); text-decoration: none; font-size: var(--fs-body); }
 @media (hover: hover) { .sublist .subname:hover { text-decoration: underline; } }
 .tpwhy { padding: var(--sp-2); color: var(--danger-text); }
-#convertbox .fieldrow { font-size: inherit; }
-#convertbox :is(input, select) { font: inherit; }   /* the session page's windows: the terminal's type, as its other fields */
+#convertbox .fieldrow, #hostplacebox .fieldrow { font-size: inherit; }
+#convertbox :is(input, select), #hostplacebox :is(input, select) { font: inherit; }   /* the session page's windows: the terminal's type, as its other fields */

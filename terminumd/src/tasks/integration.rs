@@ -171,12 +171,18 @@ pub fn read(tx: &Transaction, project: &str) -> Result<Settings, String> {
     })).optional().map_err(sql).map(Option::unwrap_or_default)
 }
 
+/// Why an agent on a host cannot be a batch's integration agent: its worktree is on this Mac (terminum-dispatcher.md AC-291).
+pub(crate) const AGENT_ON_THIS_MAC: &str = "a batch's integration runs on this Mac: choose an agent with no host.";
+
 /// Kept as given, its agent one of the project's own pool with room for its kept slot (AC-194).
 pub fn keep(tx: &Transaction, project: &str, s: &Settings) -> Result<(), String> {
     ops::check_project(tx, project)?;
     check_fields(s)?;
     if let Some(id) = &s.agent {
         let agent = super::agents::chosen(tx, id, project)?;
+        if agent.host.is_some() {
+            return Err(format!("{}: {}", agent.name, AGENT_ON_THIS_MAC));
+        }
         if s.on {
             let kept = schedules::kept_on(tx, id, None)?;
             let (words, total) = schedules::kept_words(&agent.name, &kept, true, schedules::supervises(tx, id)?);

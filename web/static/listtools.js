@@ -2,17 +2,18 @@
 // What the session list's widget holds, on the session page and the board (terminum-kanban.md AC-135):
 // its width, "New session", "Add host" and "Attach tmux sessions" (addtmux.js), "New session" also as
 // [+] in its head (its form then under the head), a host group's menu (retry, off, on, remove, attach
-// its tmux sessions) and an attached session's (detach).
+// its tmux sessions, its folder and project) and an attached session's (detach).
 import { Requests } from "./requests.js";
 import { addTmux } from "./addtmux.js";
 import { hostAgents } from "./hostagents.js";
+import { hostPlace } from "./hostplace.js";
 import { inside, placeModal } from "./fabpane.js";
 import { askConfirm } from "./dialogs.js";
 
 const $ = (id) => document.getElementById(id);
 
 /** Wires them; `groups()`: the layout's; `onResize()` after the width changed. */
-export function listTools({ send, store, groups, onResize = () => {}, onCreated = () => {} }) {
+export function listTools({ send, store, groups, projects = () => [], onResize = () => {}, onCreated = () => {} }) {
   // The session list's width, dragged at its border (wide screens), remembered per browser.
   const NAV_MIN = 200, NAV_MAX = 640;
   function setNavWidth(px, save) {
@@ -75,6 +76,7 @@ export function listTools({ send, store, groups, onResize = () => {}, onCreated 
   $("newsessbtn").onclick = () => openForm("newsess");
   $("addhostbtn").onclick = () => openForm("addhost");
   const agents = hostAgents(send);
+  const place = hostPlace({ send, projects });
   const tmux = addTmux({ send, groups, openForm, closeForm, submit: (msg) => submit("addtmux", msg, () => tmux.added()) });
   $("addtmuxbtn").onclick = () => { if ($("addtmux").hidden) tmux.open(); else closeForm("addtmux"); };
   for (const f of FORMS) {
@@ -142,6 +144,7 @@ export function listTools({ send, store, groups, onResize = () => {}, onCreated 
     if (g.attached) box.replaceChildren(item("Detach from terminum", "detach", () => send({ t: "detachtmux", server: g.server, session: g.label })));
     else box.replaceChildren(act("Retry now", "retry"), g.state === "off" ? act("On", "on") : act("Off", "off"),
       ...(g.state === "attached" ? [item("Attach tmux sessions…", "import", () => tmux.open(`${g.host}:default`))] : []),
+      ...place.item(g, hideHostMenu),
       ...agents.item(g, hideHostMenu),
       act("Remove", "remove", `Remove ${g.host}? Its tmux sessions on the host keep running; terminum stops showing them.`));
     const r = button.getBoundingClientRect();

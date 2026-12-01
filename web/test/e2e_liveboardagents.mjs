@@ -28,7 +28,7 @@ export async function liveBoardAgents(page, opts) {
 
   await page.click("#addagent");
   await page.waitForSelector("#agentbox[open]");
-  check("AC-137 the window asks its project, the one shown, and no server or folder", await page.inputValue("#agentproject") === project && !(await page.$("#agenthost")) && !(await page.$("#agentdir")));
+  check("AC-137 the window asks its project, the one shown, its server the project's place (AC-291), and no folder", await page.inputValue("#agentproject") === project && await page.inputValue("#agenthost") === "" && !(await page.$("#agentdir")));
   check("AC-137 its kind fills in name and command", await page.inputValue("#agentname") === "Claude Code" && await page.inputValue("#agentcommand") === "claude");
   await page.selectOption("#agentkind", "codex");
   check("AC-137 another kind changes them", await page.inputValue("#agentname") === "Codex" && await page.inputValue("#agentcommand") === "codex");
@@ -74,7 +74,7 @@ export async function liveBoardAgents(page, opts) {
   const hover = () => page.getAttribute(row, "title");
   check("AC-137 its rectangle says its kind; hovering, its command", await page.isVisible(`${row} .agmark img`) && /Claude Code/.test(await page.textContent(row)) && (await hover()).includes(COMMAND), await hover());
   const stored = (await j("/api/tasks/meta")).agents.find((a) => a.name === "Opus reviewer");
-  check("AC-137 its command is kept as written, and it knows its project and no place", stored?.command === COMMAND && stored.kind === "claude" && !("host" in stored) && !("dir" in stored) && stored.project === project, JSON.stringify(stored));
+  check("AC-137 its command is kept as written, and it knows its project, no host (AC-291) and no folder", stored?.command === COMMAND && stored.kind === "claude" && stored.host == null && !("dir" in stored) && stored.project === project, JSON.stringify(stored));
   if (shots) await page.screenshot({ path: path.join(shots, "agents-column.png") });
 
   // every page hears

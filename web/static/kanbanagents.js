@@ -32,12 +32,14 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
   box.append(list, side);
   // Agent Pool's rail folds it (terminum-kanban.md AC-203), open by default
   const railed = rail($("agentbar"), box, { key: "tm.board.poolfolded", open: true, add: () => open() });
-  const field = { project: $("agentproject"), name: $("agentname"), kind: $("agentkind"), effort: $("agenteffort"), command: $("agentcommand"), at_once: $("agentatonce"), week_limit: $("agentweek"), month_limit: $("agentmonth") };
+  const field = { project: $("agentproject"), name: $("agentname"), kind: $("agentkind"), effort: $("agenteffort"), command: $("agentcommand"), at_once: $("agentatonce"), week_limit: $("agentweek"), month_limit: $("agentmonth"), host: $("agenthost") };
   const dialog = $("agentbox"), error = $("agenterror");
   asTyped(field.command);
   let editing = null, snapshot = "";
 
   const slots = (a) => counted().agents[a.id] ?? [];
+  /** Its kind's windows on the machine it starts on: a host's account for a host's agent (terminum-dispatcher.md AC-292). */
+  const readingOf = (a) => (a.host ? readings().hosts?.[a.host] : readings())?.[a.kind];
   /** The agents of the projects shown, all of them when none is chosen. */
   const shownAgents = () => { const shown = chosen(); return getMeta().agents.filter((a) => !shown.length || shown.includes(a.project)); };
   /** More than one project's agents stand together: each card says whose it is. */
@@ -80,7 +82,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
     if (a.at_once > 1 || kept.length) dots.append(el("small", "agcount", `${used}/${a.at_once}`));
     const queued = queueOf(a);
     if (queued.length) dots.append(queueKey(a, queued, () => open(a, true)));
-    txt.append(line, metaLine([agentName(a.kind), ...(a.effort ? [a.effort] : []), ...of], false), stripes(a.kind, readings()[a.kind], Date.now() / 1000), dots);
+    txt.append(line, metaLine([agentName(a.kind), ...(a.effort ? [a.effort] : []), ...(a.host ? [`on ${a.host}`] : []), ...of], false), stripes(a.kind, readingOf(a), Date.now() / 1000), dots);
     b.append(bar, txt);
     b.title = [a.name, ...of, `${used} of ${a.at_once} at once`, ...new Set(kept), a.line].join(" · ");
     return b;
@@ -173,7 +175,14 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
     fillEfforts(field.effort.value);
   });
   // a new one's name is free in the project chosen for it
+  /** Where it may start (terminum-dispatcher.md AC-291): its project's place, or a host whose project it is. */
+  function fillHosts(value) {
+    const mapped = Object.entries(getMeta().host_projects ?? {}).filter(([, p]) => p === field.project.value).map(([h]) => h);
+    if (value && !mapped.includes(value)) mapped.push(value);   // kept as it is, terminumd says what is wrong at a start
+    fillSelect(field.host, [["", "The project's place"], ...mapped.map((h) => [h, h])], value || "");
+  }
   field.project.addEventListener("change", () => {
+    fillHosts("");
     if (kindNamed()) field.name.value = freeName(field.kind.value, field.project.value);
   });
 
@@ -199,6 +208,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
     const v = a ?? { kind: "claude", name: freeName("claude", home), command: "claude", effort: "", at_once: 1, week_limit: null, month_limit: null };
     for (const k of ["kind", "name", "command", "at_once", "week_limit", "month_limit"]) field[k].value = v[k] ?? "";
     fillEfforts(v.effort);
+    fillHosts(v.host ?? "");
     showView(a);
     say("");
     queue.show(a, a ? queueOf(a) : [], true);
@@ -253,7 +263,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
       dialog.close();
       go(arg);
     };
-    view.replaceChildren(agentView(a, readings()[a.kind], slots(a), {
+    view.replaceChildren(agentView(a, readingOf(a), slots(a), {
       projectName, doing: (s) => WORDS[doing(s)], letGo,
       openTask: leave(openTask), openSession: leave(openSession) }));
   }

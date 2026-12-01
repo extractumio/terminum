@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Each agent kind's usage command (`terminum-dispatcher.md` AC-168): a line the user may change in settings.json
-//! (`dispatcher.usageCommands`), run on this Mac to read the kind's subscription windows without a model call:
+//! (`dispatcher.usageCommands`), run on this Mac, and over ssh on each host a pool agent names (AC-292), to read the
+//! kind's subscription windows without a model call:
 //! when terminumd starts or the line changes, every RUNNING_EVERY while a run of that kind has an open task or its
 //! last ask failed, as soon as one of its tasks ends, else every IDLE_EVERY; only for kinds the pool has. Its numbers
 //! alone are kept, as a session's are, in the store's `meta` table.
@@ -36,7 +37,8 @@ const KEY: &str = "subscriptions";
 /// What is known of asking each kind; a restart asks anew.
 #[derive(Default)]
 pub struct Asking {
-    kinds: Mutex<BTreeMap<String, Kind>>,
+    /// by (host, kind), "" for this Mac (AC-292)
+    kinds: Mutex<BTreeMap<(String, String), Kind>>,
     /// the store's readings were read: none is saved before, so none read is lost
     loaded: AtomicBool,
 }
@@ -86,8 +88,8 @@ impl Kind {
     }
 }
 
-/// A kind's ask under way: its end, a panic too, frees the kind.
-struct Busy(Shared, String);
+/// A kind's ask under way on a machine: its end, a panic too, frees it.
+struct Busy(Shared, (String, String));
 
 impl Drop for Busy {
     fn drop(&mut self) {
@@ -109,39 +111,49 @@ fn load_once(tx: &Transaction, loaded: &AtomicBool, readings: &Readings) -> Resu
     Ok(())
 }
 
-/// Each walk's beat: asks every kind that is due, each in a task of its own; the walk does not wait for them.
+/// Each walk's beat: asks every kind that is due, on this Mac and on each host a pool agent names (AC-292), each in a
+/// task of its own; the walk does not wait for them.
 pub async fn beat(app: &Shared) {
     let a = app.clone();
-    let Ok((kinds, live)) = store(app, move |tx| {
+    let Ok((pairs, live)) = store(app, move |tx| {
         load_once(tx, &a.dispatcher.asking.loaded, &a.dispatcher.subscriptions)?;
-        let kinds = ops::rows(tx, "SELECT DISTINCT kind FROM agents", [], |r| r.get::<_, String>(0))?;
-        let open = format!("SELECT r.id, r.kind, (SELECT count(*) FROM run_tasks m JOIN tasks x ON x.id = m.task WHERE m.run = r.id AND x.status NOT IN ('DONE', 'FAILED'))
+        let pairs = ops::rows(tx, "SELECT DISTINCT coalesce(host, ''), kind FROM agents", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let open = format!("SELECT r.id, coalesce(r.host, ''), r.kind, (SELECT count(*) FROM run_tasks m JOIN tasks x ON x.id = m.task WHERE m.run = r.id AND x.status NOT IN ('DONE', 'FAILED'))
                             FROM runs r WHERE {}", runs::STILL);
-        Ok((kinds, ops::rows(tx, &open, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as usize)))?))
+        Ok((pairs, ops::rows(tx, &open, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)? as usize)))?))
     }).await else { return };
     let now = ops::now();
-    for kind in kinds {
-        let open: HashMap<String, usize> = live.iter().filter(|(_, k, _)| *k == kind).map(|(run, _, n)| (run.clone(), *n)).collect();
+    for (host, kind) in pairs {
+        // a host's: only while its link is up, by the recipe terminumd holds it with
+        let recipe = if host.is_empty() { None } else {
+            let Some(r) = crate::hosts::recipe_of(app, &host).filter(|_| app.tmux.host(&host).is_some_and(|s| s.connected())) else { continue };
+            Some(r)
+        };
+        let open: HashMap<String, usize> = live.iter().filter(|(_, h, k, _)| *h == host && *k == kind).map(|(run, _, _, n)| (run.clone(), *n)).collect();
         let line = app.looks.settings.read().usage_commands.get(&kind).filter(|l| !l.is_empty()).cloned();
-        let failed = app.dispatcher.subscriptions.has_failed(&kind);
-        if !app.dispatcher.asking.kinds.lock().entry(kind.clone()).or_default().step(open, line.as_deref(), failed, now) {
+        let failed = app.dispatcher.subscriptions.has_failed(&host, &kind);
+        let slot = (host.clone(), kind.clone());
+        if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), failed, now) {
             continue;
         }
-        let (busy, line) = (Busy(app.clone(), kind.clone()), line.unwrap_or_default());
+        let (busy, line) = (Busy(app.clone(), slot), line.unwrap_or_default());
         tokio::spawn(async move {
             let app = busy.0.clone();
-            let got = ask(&kind, &line, &crate::config::app_dir().join("usage"), MOST_TIME).await;
+            let got = match &recipe {
+                None => ask(&kind, &line, &crate::config::app_dir().join("usage"), MOST_TIME).await,
+                Some(r) => ask_on(r, &host, &kind, &line, MOST_TIME).await,
+            };
             drop(busy);
             let at = ops::now();
             match got {
                 Ok(windows) => {
-                    if app.dispatcher.subscriptions.heard(&kind, windows, at, Via::Usage) {
+                    if app.dispatcher.subscriptions.heard(&host, &kind, windows, at, Via::Usage) {
                         told(&app);
                     }
                 }
                 Err(why) => {
-                    tracing::warn!(event = "dispatcher.usage", kind = %kind, error = %why);
-                    app.dispatcher.subscriptions.failed(&kind, why, at);
+                    tracing::warn!(event = "dispatcher.usage", kind = %kind, host = %host, error = %why);
+                    app.dispatcher.subscriptions.failed(&host, &kind, why, at);
                     tell(&app);   // a failure is not kept: nothing to save
                 }
             }
@@ -192,12 +204,26 @@ fn path() -> String {
 /// group ended once it answered or after `most`; its windows, or why there are none.
 pub async fn ask(kind: &str, line: &str, dir: &std::path::Path, most: Duration) -> Result<Vec<Window>, String> {
     tokio::fs::create_dir_all(dir).await.map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let codex = kind == "codex";
     let mut cmd = tokio::process::Command::new("/bin/sh");
-    cmd.arg("-c").arg(line).current_dir(dir).env("PATH", path()).env_remove("TMUX").env_remove("TMUX_PANE")
-        .stdin(if codex { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped())
+    cmd.arg("-c").arg(line).current_dir(dir).env("PATH", path()).env_remove("TMUX").env_remove("TMUX_PANE");
+    asked(kind, cmd, most, "terminumd's PATH").await
+}
+
+/// The same on `host`, over its `recipe` (AC-292): ssh starts the line in the user's login shell there, in
+/// ~/.terminum/usage, so it reads that machine's account; ssh's end ends it (its input closes, its output's reader goes).
+pub async fn ask_on(recipe: &[String], host: &str, kind: &str, line: &str, most: Duration) -> Result<Vec<Window>, String> {
+    let mut cmd = crate::hosts::ssh_command(crate::hosts::ssh_bin(), recipe, &["-o", "ControlPath=none"]);
+    let script = format!("mkdir -p ~/.terminum/usage && cd ~/.terminum/usage && exec \"${{SHELL:-/bin/sh}}\" -lc {}", crate::tmux::layout::sh(line));
+    crate::hosts::recipe::with_command(&mut cmd, recipe, &script);
+    asked(kind, cmd, most, &format!("{host}'s login PATH")).await
+}
+
+/// Runs `cmd`, a kind's usage command, to its answer: `on` names where its program is looked for.
+async fn asked(kind: &str, mut cmd: tokio::process::Command, most: Duration, on: &str) -> Result<Vec<Window>, String> {
+    let codex = kind == "codex";
+    cmd.stdin(if codex { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped())
         .process_group(0).kill_on_drop(true);
-    let mut child = cmd.spawn().map_err(|e| format!("cannot start /bin/sh: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("cannot start its command: {e}"))?;
     let group = child.id().map(|p| p as libc::pid_t);
     // its error output read all along, its start kept: a full pipe would stop it before it answers
     let mut stderr = child.stderr.take().expect("piped");
@@ -227,7 +253,7 @@ pub async fn ask(kind: &str, line: &str, dir: &std::path::Path, most: Duration) 
     let errors = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
     match got {
         Ok(Ok(w)) => Ok(w),
-        Ok(Err(why)) => Err(failed(status.and_then(|s| s.code()), &errors, why)),
+        Ok(Err(why)) => Err(failed(status.and_then(|s| s.code()), &errors, why, on)),
         Err(_) => Err(format!("no answer in {} s", most.as_secs_f64())),
     }
 }
@@ -262,9 +288,9 @@ async fn end(child: &mut Child, group: Option<libc::pid_t>) {
 }
 
 /// Why a usage command gave no windows: its exit and its error output's first line when it failed, else `why`.
-fn failed(code: Option<i32>, errors: &str, why: String) -> String {
+fn failed(code: Option<i32>, errors: &str, why: String, on: &str) -> String {
     match (code, usageread::first_line(errors, 160)) {
-        (Some(127), _) => "its program was not found on terminumd's PATH: set dispatcher.usageCommands with its full path".into(),
+        (Some(127), _) => format!("its program was not found on {on}: set dispatcher.usageCommands with its full path"),
         (Some(code), Some(line)) if code != 0 => format!("it ended with exit {code}: {line}"),
         (Some(code), None) if code != 0 => format!("it ended with exit {code}"),
         _ => why,

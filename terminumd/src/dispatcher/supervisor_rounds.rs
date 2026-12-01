@@ -96,6 +96,9 @@ async fn admit(app: &Shared, project: &str, key: &str) -> Result<(), String> {
             return Err("Supervisor investigations need a local pool agent for pane identity checks.".into());
         }
         let agent = crate::tasks::agents::chosen(tx, &candidate.agent, &p)?;
+        if agent.host.is_some() {   // an agent on a host (terminum-dispatcher.md AC-291) is no local one
+            return Err("Supervisor investigations need a local pool agent for pane identity checks.".into());
+        }
         if let Some(full) = pool::Slots::read(tx)?.check_in(tx, &agent, &p, Some(pool::Slot::Supervisor), None)? {
             return Err(full.words);
         }
