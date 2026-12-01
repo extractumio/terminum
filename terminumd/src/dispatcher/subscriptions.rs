@@ -88,21 +88,41 @@ struct Entry {
     failed: Option<(i64, String)>,
 }
 
-/// What is known of each kind's windows.
+/// What is known of each kind's windows, by machine: `(host, kind)`, "" for this Mac (AC-168, AC-292).
 #[derive(Default)]
-pub struct Readings(Mutex<BTreeMap<String, Entry>>);
+pub struct Readings(Mutex<BTreeMap<(String, String), Entry>>);
 
 /// A reading as pages and the store have it.
 fn row(at: i64, windows: &[Window], via: Via) -> Value {
     json!({"at": at, "windows": windows, "via": via})
 }
 
+/// `{kind: …}` for this Mac's, with `hosts: {host: {kind: …}}` for each host's: the shape the store and pages keep.
+fn nested(rows: impl Iterator<Item = ((String, String), Value)>) -> Value {
+    let mut out = json!({});
+    for ((host, kind), v) in rows {
+        if host.is_empty() {
+            out[kind.as_str()] = v;
+        } else {
+            if !out["hosts"].is_object() {
+                out["hosts"] = json!({});
+            }
+            if !out["hosts"][host.as_str()].is_object() {
+                out["hosts"][host.as_str()] = json!({});
+            }
+            out["hosts"][host.as_str()][kind.as_str()] = v;
+        }
+    }
+    out
+}
+
 impl Readings {
-    /// A reading of `kind` came at `at` from `via`: it replaces the last when its numbers differ or the last is
-    /// `FRESH` old. Whether it did: pages are told then. A usage command's reading also ends its failure, which is news.
-    pub fn heard(&self, kind: &str, windows: Vec<Window>, at: i64, via: Via) -> bool {
+    /// A reading of `kind` on `host` ("" for this Mac) came at `at` from `via`: it replaces the last when its numbers
+    /// differ or the last is `FRESH` old. Whether it did: pages are told then. A usage command's reading also ends its
+    /// failure, which is news.
+    pub fn heard(&self, host: &str, kind: &str, windows: Vec<Window>, at: i64, via: Via) -> bool {
         let mut all = self.0.lock();
-        let e = all.entry(kind.to_string()).or_default();
+        let e = all.entry((host.to_string(), kind.to_string())).or_default();
         let cleared = via == Via::Usage && e.failed.take().is_some();
         if e.reading.as_ref().is_some_and(|(was_at, was, _)| *was == windows && at - was_at < FRESH) {
             return cleared;
@@ -111,38 +131,39 @@ impl Readings {
         true
     }
 
-    /// `kind`'s usage command failed at `at`, for `why`: the last reading stands, and its window says why.
-    pub fn failed(&self, kind: &str, why: String, at: i64) {
-        self.0.lock().entry(kind.to_string()).or_default().failed = Some((at, why));
+    /// `kind`'s usage command on `host` failed at `at`, for `why`: the last reading stands, and its window says why.
+    pub fn failed(&self, host: &str, kind: &str, why: String, at: i64) {
+        self.0.lock().entry((host.to_string(), kind.to_string())).or_default().failed = Some((at, why));
     }
 
-    /// Whether `kind`'s usage command failed last.
-    pub fn has_failed(&self, kind: &str) -> bool {
-        self.0.lock().get(kind).is_some_and(|e| e.failed.is_some())
+    /// Whether `kind`'s usage command on `host` failed last.
+    pub fn has_failed(&self, host: &str, kind: &str) -> bool {
+        self.0.lock().get(&(host.to_string(), kind.to_string())).is_some_and(|e| e.failed.is_some())
     }
 
-    /// One kind's last validated windows, for consumers inside terminumd.
+    /// One kind's last validated windows on this Mac, for consumers inside terminumd.
     pub(crate) fn latest(&self, kind: &str) -> Option<(i64, Vec<Window>)> {
         let all = self.0.lock();
-        let (at, windows, _) = all.get(kind)?.reading.as_ref()?;
+        let (at, windows, _) = all.get(&(String::new(), kind.to_string()))?.reading.as_ref()?;
         Some((*at, windows.clone()))
     }
 
-    /// The readings as the store keeps them, by kind `{at, windows, via}`: failures are not kept.
+    /// The readings as the store keeps them, by kind `{at, windows, via}`, a host's under `hosts`: failures are not kept.
     pub fn kept(&self) -> Value {
         let all = self.0.lock();
-        all.iter().filter_map(|(k, e)| e.reading.as_ref().map(|(at, w, via)| (k.clone(), row(*at, w, *via)))).collect::<serde_json::Map<_, _>>().into()
+        nested(all.iter().filter_map(|(k, e)| e.reading.as_ref().map(|(at, w, via)| (k.clone(), row(*at, w, *via)))))
     }
 
-    /// As pages show them: `kept`, with `{failed: {at, why}}` where a usage command failed.
+    /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed.
     pub fn shown(&self) -> Value {
-        let mut out = self.kept();
-        for (k, e) in self.0.lock().iter() {
+        let all = self.0.lock();
+        nested(all.iter().filter(|(_, e)| e.reading.is_some() || e.failed.is_some()).map(|(k, e)| {
+            let mut v = e.reading.as_ref().map_or_else(|| json!({}), |(at, w, via)| row(*at, w, *via));
             if let Some((at, why)) = &e.failed {
-                out[k.as_str()]["failed"] = json!({"at": at, "why": why});
+                v["failed"] = json!({"at": at, "why": why});
             }
-        }
-        out
+            (k.clone(), v)
+        }))
     }
 
     /// The readings the store kept (`kept`), each judged as an event's: one out of range, or of a kind terminum
@@ -150,10 +171,14 @@ impl Readings {
     pub fn load(&self, kept: &Value) {
         let Some(all) = kept.as_object() else { return };
         let mut entries = self.0.lock();
-        for (kind, r) in all.iter().filter(|(k, _)| crate::tmux::hookstate::agent(k).is_some()) {
-            let (Some(at), Some(windows)) = (r["at"].as_i64().filter(|a| *a > 0), of_event(r)) else { continue };
-            let via = if r["via"] == "usage" { Via::Usage } else { Via::Session };
-            entries.entry(kind.clone()).or_default().reading.get_or_insert((at, windows, via));
+        let hosts = all.get("hosts").and_then(Value::as_object).into_iter().flatten()
+            .filter_map(|(h, kinds)| kinds.as_object().map(|k| (h.clone(), k)));
+        for (host, kinds) in std::iter::once((String::new(), all)).chain(hosts) {
+            for (kind, r) in kinds.iter().filter(|(k, _)| crate::tmux::hookstate::agent(k).is_some()) {
+                let (Some(at), Some(windows)) = (r["at"].as_i64().filter(|a| *a > 0), of_event(r)) else { continue };
+                let via = if r["via"] == "usage" { Via::Usage } else { Via::Session };
+                entries.entry((host.clone(), kind.clone())).or_default().reading.get_or_insert((at, windows, via));
+            }
         }
     }
 }
@@ -207,9 +232,9 @@ mod tests {
     #[test]
     fn ac168_the_same_numbers_move_its_time_only_when_old() {
         let (r, w) = (Readings::default(), vec![Window { minutes: WEEK, used: 1.0, resets_at: None }]);
-        assert!(r.heard("claude", w.clone(), 1000, Via::Session));
-        assert!(!r.heard("claude", w.clone(), 1000 + FRESH - 1, Via::Session));
-        assert!(r.heard("claude", w, 1000 + FRESH, Via::Session), "an old reading's time moves: its stripes do not fade while it is said");
+        assert!(r.heard("", "claude", w.clone(), 1000, Via::Session));
+        assert!(!r.heard("", "claude", w.clone(), 1000 + FRESH - 1, Via::Session));
+        assert!(r.heard("", "claude", w, 1000 + FRESH, Via::Session), "an old reading's time moves: its stripes do not fade while it is said");
         assert_eq!(r.shown()["claude"]["at"], 1000 + FRESH);
     }
 
@@ -231,26 +256,45 @@ mod tests {
     #[test]
     fn ac168_the_last_reading_of_each_kind_stands() {
         let r = Readings::default();
-        assert!(r.heard("claude", vec![Window { minutes: 300, used: 10.0, resets_at: None }], 100, Via::Session), "the first: news");
-        assert!(r.heard("codex", vec![Window { minutes: 10080, used: 21.0, resets_at: Some(5) }], 110, Via::Usage));
-        assert!(!r.heard("codex", vec![Window { minutes: 10080, used: 21.0, resets_at: Some(5) }], 115, Via::Usage), "the same numbers soon after: no news");
-        assert!(r.heard("claude", vec![Window { minutes: 300, used: 12.0, resets_at: None }], 120, Via::Session));
+        assert!(r.heard("", "claude", vec![Window { minutes: 300, used: 10.0, resets_at: None }], 100, Via::Session), "the first: news");
+        assert!(r.heard("", "codex", vec![Window { minutes: 10080, used: 21.0, resets_at: Some(5) }], 110, Via::Usage));
+        assert!(!r.heard("", "codex", vec![Window { minutes: 10080, used: 21.0, resets_at: Some(5) }], 115, Via::Usage), "the same numbers soon after: no news");
+        assert!(r.heard("", "claude", vec![Window { minutes: 300, used: 12.0, resets_at: None }], 120, Via::Session));
         assert_eq!(r.shown(), json!({"claude": {"at": 120, "windows": [{"minutes": 300, "used": 12.0, "resets_at": null}], "via": "session"},
                                      "codex": {"at": 110, "windows": [{"minutes": 10080, "used": 21.0, "resets_at": 5}], "via": "usage"}}));
     }
 
     #[test]
+    fn ac292_each_machine_keeps_its_own_reading_and_the_store_brings_them_back() {
+        let r = Readings::default();
+        let w = |used: f64| vec![Window { minutes: 300, used, resets_at: None }];
+        assert!(r.heard("", "claude", w(10.0), 100, Via::Session));
+        assert!(r.heard("devbox", "claude", w(70.0), 100, Via::Session), "another machine's account: news of its own");
+        r.failed("devbox", "codex", "codex: not found".into(), 120);
+        assert!(r.has_failed("devbox", "codex") && !r.has_failed("", "codex"), "a host's failure is its own");
+        assert_eq!(r.latest("claude").map(|(_, w)| w[0].used), Some(10.0), "inside terminumd: this Mac's");
+        let shown = r.shown();
+        assert_eq!(shown["claude"]["windows"][0]["used"], 10.0);
+        assert_eq!(shown["hosts"]["devbox"]["claude"]["windows"][0]["used"], 70.0);
+        assert_eq!(shown["hosts"]["devbox"]["codex"]["failed"]["why"], "codex: not found");
+        let again = Readings::default();
+        again.load(&r.kept());
+        assert_eq!(again.kept(), r.kept(), "both machines' readings come back; failures are not kept");
+        assert!(again.kept()["hosts"]["devbox"].get("codex").is_none());
+    }
+
+    #[test]
     fn ac168_a_failed_usage_command_is_said_and_the_last_reading_stands() {
         let (r, w) = (Readings::default(), vec![Window { minutes: WEEK, used: 52.0, resets_at: None }]);
-        assert!(!r.has_failed("codex"));
-        r.failed("codex", "codex: not found".into(), 50);
+        assert!(!r.has_failed("", "codex"));
+        r.failed("", "codex", "codex: not found".into(), 50);
         assert_eq!(r.shown(), json!({"codex": {"failed": {"at": 50, "why": "codex: not found"}}}), "never a made-up 0%");
-        assert!(r.has_failed("codex"));
-        assert!(r.heard("claude", w.clone(), 100, Via::Usage));
-        r.failed("claude", "timed out".into(), 200);
+        assert!(r.has_failed("", "codex"));
+        assert!(r.heard("", "claude", w.clone(), 100, Via::Usage));
+        r.failed("", "claude", "timed out".into(), 200);
         assert_eq!(r.shown()["claude"]["windows"][0]["used"], 52.0, "the last reading stands");
         assert_eq!(r.shown()["claude"]["failed"]["why"], "timed out");
-        assert!(r.heard("claude", w, 210, Via::Usage), "the same numbers that clear a failure are news");
+        assert!(r.heard("", "claude", w, 210, Via::Usage), "the same numbers that clear a failure are news");
         assert!(r.shown()["claude"]["failed"].is_null());
         assert_eq!(r.kept().get("codex"), None, "a failure is not kept");
     }
@@ -258,7 +302,7 @@ mod tests {
     #[test]
     fn ac168_the_store_brings_back_the_last_readings() {
         let r = Readings::default();
-        r.heard("claude", vec![Window { minutes: WEEK, used: 52.0, resets_at: Some(1795000000) }], 100, Via::Usage);
+        r.heard("", "claude", vec![Window { minutes: WEEK, used: 52.0, resets_at: Some(1795000000) }], 100, Via::Usage);
         let again = Readings::default();
         again.load(&r.kept());
         assert_eq!(again.shown(), r.shown());

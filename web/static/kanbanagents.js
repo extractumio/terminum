@@ -38,6 +38,8 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
   let editing = null, snapshot = "";
 
   const slots = (a) => counted().agents[a.id] ?? [];
+  /** Its kind's windows on the machine it starts on: a host's account for a host's agent (terminum-dispatcher.md AC-292). */
+  const readingOf = (a) => (a.host ? readings().hosts?.[a.host] : readings())?.[a.kind];
   /** The agents of the projects shown, all of them when none is chosen. */
   const shownAgents = () => { const shown = chosen(); return getMeta().agents.filter((a) => !shown.length || shown.includes(a.project)); };
   /** More than one project's agents stand together: each card says whose it is. */
@@ -80,7 +82,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
     if (a.at_once > 1 || kept.length) dots.append(el("small", "agcount", `${used}/${a.at_once}`));
     const queued = queueOf(a);
     if (queued.length) dots.append(queueKey(a, queued, () => open(a, true)));
-    txt.append(line, metaLine([agentName(a.kind), ...(a.effort ? [a.effort] : []), ...(a.host ? [`on ${a.host}`] : []), ...of], false), stripes(a.kind, readings()[a.kind], Date.now() / 1000), dots);
+    txt.append(line, metaLine([agentName(a.kind), ...(a.effort ? [a.effort] : []), ...(a.host ? [`on ${a.host}`] : []), ...of], false), stripes(a.kind, readingOf(a), Date.now() / 1000), dots);
     b.append(bar, txt);
     b.title = [a.name, ...of, `${used} of ${a.at_once} at once`, ...new Set(kept), a.line].join(" · ");
     return b;
@@ -261,7 +263,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
       dialog.close();
       go(arg);
     };
-    view.replaceChildren(agentView(a, readings()[a.kind], slots(a), {
+    view.replaceChildren(agentView(a, readingOf(a), slots(a), {
       projectName, doing: (s) => WORDS[doing(s)], letGo,
       openTask: leave(openTask), openSession: leave(openSession) }));
   }

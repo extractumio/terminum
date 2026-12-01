@@ -131,7 +131,9 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     if ev["event"] == "Limits" {
         if let (Some(kind), Some(windows)) = (ev["agent"].as_str().filter(|a| crate::tmux::hookstate::agent(a).is_some()), crate::dispatcher::subscriptions::of_event(&ev)) {
             // new numbers, or the same once old, reach the board at once (AC-168)
-            if app.dispatcher.subscriptions.heard(kind, windows, crate::tasks::ops::now(), crate::dispatcher::subscriptions::Via::Session) {
+            // filed under its pane's machine: a host's session reads that host's account (AC-292)
+            let host = if server.is_local() { "" } else { server.name.as_str() };
+            if app.dispatcher.subscriptions.heard(host, kind, windows, crate::tasks::ops::now(), crate::dispatcher::subscriptions::Via::Session) {
                 crate::dispatcher::usageask::told(&app);
             }
         }
