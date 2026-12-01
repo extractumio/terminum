@@ -157,7 +157,7 @@ Scenario: AC-01 edge — a remote host's session
   Then its group reads "devbox" (its session on the host is always "terminum") and every row names the host, both in the host's own color, and its folders are the host's
 Scenario: AC-01 edge — each host its own color
   Given hosts "devbox" and "buildbox" are attached, and "buildbox" has "work" of its tmux attached by name (AC-89)
-  Then each host has a saturated color of its own, as a terminal's ANSI colors: its group's name, its "tmux" and "terminum" marks, the group of each of its attached sessions and every row naming it (in a project too, and the shown pane's header) are in it; this Mac's sessions keep blue
+  Then each host has a calm color of its own, clearer than a project's pastel, never glaring: its group's name, its "tmux" and "terminum" marks, the group of each of its attached sessions and every row naming it (in a project too, and the shown pane's header) are in it; this Mac's sessions keep blue
   And the color comes from the host's name in one of six hues, none near this Mac's blue nor the orange, red and amber a row says other things in: every page and device gives a host the same one, two hosts get two while six are not taken, and a host keeps its color while the hosts listed stay the same
   And on a light theme the same hues are darker, so the names keep 4.5:1 against the list
 Scenario: AC-01 edge — the first start
