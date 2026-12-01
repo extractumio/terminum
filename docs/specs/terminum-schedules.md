@@ -344,7 +344,7 @@ Scenario: AC-163 happy path — its cards
   And a title longer than its card takes two lines, then is cut, whole in its tooltip
   And a card shows SCH-1, its severity, its title, its cadence in words ("Every day at 03:00"), its next run ("next Tue 03:00") or "paused" with why, its agent in its color, and its last task as a box of its ID in its status's color, "waits for you" when that one is WAIT FOR HUMAN, "skipped N" since it last made one, and why its last task did not start
   And beside it its last report's ID and age, a press opening it, and how many of its reports are unread (terminum-reports.md AC-272)
-  And every card of the pool and of the section stands whole, however long the columns under them: the columns take the room that is left, at least 45% of the window's height, and only then do the pool and the section scroll
+  And every card of the pool and of the section, and the pool's + Session dock (terminum-dispatcher.md AC-204), stands whole at its own height, never cut by a fixed one, however long the columns under them: the columns take the room that is left, at least 45% of the window's height; where the window is too short for all, what stands under the board's head scrolls as one
   When the user presses the box
   Then that task's window opens
   When the user presses the card elsewhere

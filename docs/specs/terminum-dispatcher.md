@@ -1261,7 +1261,7 @@ Scenario: AC-204 happy path — the composer
   Then each agent's card has a "+ Session" key in its last row, its state said to assistive tech
   When the user presses it on Opus reviewer
   Then a dock opens under the pool's cards (not a dialog: the board's cards stay draggable onto it), headed "+ Session on" and the agent's dot and name, its text box in focus; another card's key moves it to that agent, the text kept
-  And the box grows with its text, then scrolls; it gives way before the dock's head and keys do: however long the text and however little room the columns leave, the dock shows its head, at least three lines of the box and its keys, the pool's cards keeping at most 40% of the pool's room meanwhile
+  And the box grows with its text, at least three lines, up to 30% of the window's height, then scrolls; the dock stands whole under the pool's cards, its head, box, file chips and keys inside it, however long the text: where the window is too short, what stands under the board's head scrolls as one (terminum-schedules.md AC-163)
   And the box takes typing, copy, cut, paste and undo as a text field does; a pasted image, a pasted or dropped file, and Add files… keep the file with terminumd, a chip each with its ×; Start waits while one is on its way
   When the user drags TERM-12 and TERM-15 from the board onto the box
   Then "TERM-12 TERM-15 " stands at the caret (the box's end without focus), a space before when it follows a word; neither task runs or moves; the agent reads each by get_task

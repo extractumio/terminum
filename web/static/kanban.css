@@ -64,11 +64,11 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 #agentbar { flex: none; padding: var(--sp-2) var(--gutter) 0; min-width: 0; }
 /* agents and routines fill each row, wrapping with their available width (AC-138, AC-163) */
 .tracks { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
-/* many agents or schedules scroll in their own bar: the columns keep the room (AC-138, terminum-schedules.md AC-163) */
-#agentbar .tracks, .schedtracks { max-height: 30dvh; overflow-y: auto; scrollbar-width: thin; }
-/* whatever stands over them (waiting agents, the pool, the section), the columns keep at least this: the rest gives way and scrolls */
+/* under the head one scroll: the pool, the routines and the dock whole at their own height, never cut by a fixed one;
+   the columns the room left, at least 45% of the window's height (terminum-schedules.md AC-163) */
+#boardscroll { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: thin; }
 .board-page #board { min-height: 45dvh; }
-.board-page :is(#asks, #agentbar, #schedbar) { flex-shrink: 1; min-height: 0; overflow-y: auto; }
+.board-page #asks { flex-shrink: 1; min-height: 0; overflow-y: auto; }
 /* equal columns at least 240 px wide: a short last row keeps the others' width; none: the add tile and the empty line in a row */
 .tracks > .trackitems { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--sp-2); min-width: 0; }
 .tracks > .trackitems:not(:has(> .item)) { display: flex; }
