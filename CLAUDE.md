@@ -45,7 +45,7 @@ page: plain JavaScript, ES modules, !bundler
 | Manager, worker | a tool caller's role, terminumd's word at each call (`terminum-agents.md` AC-174): manager: the session a human's + Session started, or a session the human opened in a project, for that project, or a manager's token; worker: every other session; a manager's tools are !found, !run by a worker |
 | Supervisor | per-project role: finds problems, sizes their impact, proposes or drives fixes, measures whether they stay fixed; caller: a round's or Talk's session, neither manager nor worker, its level's tools alone (`terminum-supervisor.md` AC-231) |
 | Signal | a detector's finding with its evidence, measure and fingerprint; repeats update one record |
-| Round | a Supervisor session: a kept case file, a bounded budget, a typed result |
+| Round | a Supervisor session the owner's Investigate press starts: a kept case file, a time limit, a typed result |
 | Incident | a critical finding's card: timeline, owner actions; its subject's later signals and updates join it |
 | Hold | a reversible Supervisor action: stop a run, pause dispatch or integration, or take a task out of integration; names its undo |
 | Spec | `docs/specs/`: `terminum.md` (core), `terminum-lifecycle.md`, `terminum-terminal.md`, `terminum-agents.md`, `terminum-kanban.md`, `terminum-dispatcher.md`, `terminum-schedules.md`, `terminum-integration.md`, `terminum-supervisor.md`, `terminum-files.md`, `terminum-remote.md`: cases `AC-nn` (unique across them), BDD scenarios, design, limits, the test proving each case |

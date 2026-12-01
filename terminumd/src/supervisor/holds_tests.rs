@@ -145,7 +145,6 @@ fn ac245_grouped_run_retains_its_open_members_and_failed_release_stays_held() {
 
 #[test]
 fn ac245_cleared_signal_leaves_the_project_incident_open_until_release() {
-    // AC-248: a level 2 hold is an override, not a level 3 post-mortem.
     let f = Fixture::new("holds-incident");
     let at = ops::now();
     arm(&f, Rule::FailedRepeat, at);

@@ -1150,7 +1150,7 @@ Scenario: AC-291 failure — the host is not the project's
   Then its server stays as the human set it: no tool sets it
   When Fixer is chosen as the project's integration agent, or a batch's integration task would start on it
   Then it is refused, "Fixer: a batch's integration runs on this Mac: choose an agent with no host.": its worktree is this Mac's (terminum-integration.md AC-194)
-  And a Supervisor round, Talk or the quarterly audit on Fixer is refused as on a project whose place is a host: they need a local pool agent (terminum-supervisor.md)
+  And a Supervisor round or Talk on Fixer is refused as on a project whose place is a host: they need a local pool agent (terminum-supervisor.md)
 ```
 
 ### AC-141 — Slots [MUST / P0]
