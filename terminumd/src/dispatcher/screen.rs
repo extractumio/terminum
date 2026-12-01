@@ -58,6 +58,12 @@ fn claude(rows: &[Row]) -> Screen {
     if is_question(rows) { Screen::Asks } else { Screen::Unknown }
 }
 
+/// Codex's start starfield (Codex 0.172, AS-125) read as blanks: its one-dot Braille cells are no one's words.
+fn unstar(r: &Row) -> Row {
+    let blank = |s: &str| s.chars().map(|c| if ('\u{2800}'..='\u{28ff}').contains(&c) && (c as u32 & 0xff).count_ones() == 1 { ' ' } else { c }).collect();
+    Row { text: blank(&r.text), strong: blank(&r.strong) }
+}
+
 /// Codex's composer: `› ` and, empty, its placeholder in dim.
 fn codex(rows: &[Row]) -> Screen {
     const PLACEHOLDER: &str = "Ask Codex to do anything";
@@ -87,7 +93,7 @@ pub fn read(kind: &str, raw: &[String]) -> Screen {
     let rows: Vec<Row> = raw.iter().map(|r| row_of(r)).collect();
     match kind {
         "claude" => claude(&rows),
-        "codex" => codex(&rows),
+        "codex" => codex(&rows.iter().map(unstar).collect::<Vec<_>>()),
         _ => Screen::Unknown,
     }
 }
