@@ -25,46 +25,24 @@ pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i6
     after_its_subtasks(tx, &t)?;
     let raw = arg(args, "result")?;
     let result = rules::clean(raw);
-    let review = crate::supervisor::review::of_task(tx, &t.key)?;
-    let mut kept = None;
-    if let Some((project, audit)) = &review {
-        crate::supervisor::review::require(tx, &who.key, project, &t.id)?;
-        if *audit {
-            let (_, run, _) = crate::supervisor::audit::marked(tx, &who.key)?
-                .ok_or("The quarterly audit is inactive.")?;
-            crate::supervisor::audit::check_start(tx, &run)?;
-            crate::supervisor::audit::complete(tx, project, &t, me, raw, at)?;
-        } else {
-            kept = crate::supervisor::review::complete(tx, &t, project, me, &result, at)?;
-            if kept.is_none() {
-                return Ok(("Use the nine Supervisor review sections in the order shown in the task prompt.".into(), Vec::new()));
-            }
-        }
-    } else {
-        ops::comment(tx, me, id, &result, at)?;
-        // A malformed result stays a comment and leaves the task in place (AC-123).
-        let form = closeout::form_of(tx, &t.key)?;
-        let lacks = closeout::missing(&result, form);
-        if !lacks.is_empty() {
-            return Ok((closeout::missing_words(id, &t.status, &lacks), vec![id.to_string()]));
-        }
-        if form == closeout::SECTIONS.as_slice() && closeout::not_done(&result) {
-            return Ok((closeout::not_done_words(id, &t.status), vec![id.to_string()]));
-        }
+    ops::comment(tx, me, id, &result, at)?;
+    // A malformed result stays a comment and leaves the task in place (AC-123).
+    let form = closeout::form_of(tx, &t.key)?;
+    let lacks = closeout::missing(&result, form);
+    if !lacks.is_empty() {
+        return Ok((closeout::missing_words(id, &t.status, &lacks), vec![id.to_string()]));
+    }
+    if form == closeout::SECTIONS.as_slice() && closeout::not_done(&result) {
+        return Ok((closeout::not_done_words(id, &t.status), vec![id.to_string()]));
     }
     let changed = vec![id.to_string()];
     ops::move_to(tx, me, id, "DONE", at)?;
-    // a weekly review's report is the review as kept, its decisions linked (terminum-reports.md AC-279)
-    let made = match &kept {
-        Some(review) => crate::reports::sources::weekly_review(tx, &t, &review.document, review.decisions, me, at)?,
-        None => crate::reports::sources::routine_result(tx, &t, &result, me, at)?,
-    };
+    let made = crate::reports::sources::routine_result(tx, &t, &result, me, at)?;
     let mut said = vec![match made {
         Some(report) => format!("{id} is DONE; its result went to the human's Inbox as {report}."),
         None => format!("{id} is DONE, with your result."),
     }];
     crate::dispatcher::runs::finished(tx, &t.key)?;
-    if review.is_some() { return Ok((said.join(" "), changed)); }
     // what it leaves is on the board by terminum's word, and what it names and is not there is said (AC-166)
     said.extend(closeout::made_line(tx, &t)?);
     let unknown = closeout::unknown_ids(tx, &result)?;

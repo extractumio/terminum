@@ -10,11 +10,11 @@
 
 An owner running many agents can see individual failures, waits and costs on the board and Dashboard. The Supervisor uses that evidence to detect recurring problems, measure their impact, drive fixes within the owner's authority and check whether the signals stay resolved.
 
-For example, project API repeatedly returns changes from integration. The replay sizes the problem in task-days and ranks it against other issues. Once enabled, the Supervisor keeps measuring it, links a fix to the evidence and watches the same threshold after the fix lands. The owner sees the ranking, both kinds of spend and the outcome.
+For example, project API repeatedly returns changes from integration. The replay sizes the problem in task-days and ranks it against other issues. Once enabled, the Supervisor keeps measuring it, links a fix to the evidence and watches the same threshold after the fix lands. The owner sees the ranking, the fix task and the outcome.
 
 ## 2. Scope and non-goals
 
-One Supervisor per project, with four lenses: delivery flow, architecture, product outcomes and how the owner and agents work. Detectors, triage, paging, budgets and outcome checks run in code. Short rounds buy judgment when the evidence needs interpretation. The board, Dashboard, Dispatcher, Auto-Dispatcher and integration queue retain their responsibilities.
+One Supervisor per project, with four lenses: delivery flow, architecture, product outcomes and how the owner and agents work. Detectors, triage, paging and outcome checks run in code. A round, an agent's judgment on one signal or incident, starts only when the owner presses Investigate or Talk; the Supervisor starts no agent run by itself. The board, Dashboard, Dispatcher, Auto-Dispatcher and integration queue retain their responsibilities.
 
 The Supervisor delegates fixes. Its tools carry no release, publishing or shell authority and no transcript access, and it keeps no standing model session; a round's agent keeps its pool command's own permissions (terminum-dispatcher.md AC-156). Telegram and replies through external channels belong to a separate notification feature. Project data stays within its project, with the owner-configured outbound line described in §9.
 
@@ -59,38 +59,34 @@ Open questions: none. §9 defines the defaults.
 | AC-230 | [SHOULD / P1] | A question records its options, recommendation, chosen option and kind, and accepts a free-text answer. |
 | AC-231 | [MUST / P0] | A distinct project-scoped Supervisor caller can execute only the tools allowed at its level. |
 | AC-232 | [MUST / P0] | The owner alone sets the Supervisor level; code delivers incidents at all levels. |
-| AC-233 | [MUST / P0] | Code starts at most one eligible investigation per fingerprint through Dispatcher's gate; the owner can also request one. |
-| AC-234 | [MUST / P0] | A budgeted round uses a kept slot, a durable case file, a fixed ID prompt and typed tool results. |
+| AC-233 | [MUST / P0] | Only the owner's Investigate press requests a round, at most one open per fingerprint, admitted through Dispatcher's gate. |
+| AC-234 | [MUST / P0] | A round uses a kept slot, a durable case file, a fixed ID prompt and typed tool results. |
 | AC-235 | [MUST / P0] | Code resolves every evidence ID and recomputes every number before accepting a finding. |
 | AC-236 | [MUST / P0] | The register ranks evidence-backed problems using measured impact and a code-owned yardstick. |
-| AC-237 | [MUST / P0] | Code governs round spend and signals stopped spending, failed rounds and refused findings. |
-| AC-238 | [MUST / P0] | Only high-impact fixes get tasks, ranked under a spend ceiling with a charter breach exception. |
+| AC-237 | [MUST / P0] | A round ends at the project's round time limit, its one limit; its use is shown, and failed rounds and refused findings signal. |
+| AC-238 | [MUST / P0] | Only high-impact problems get fix tasks, P0 for a charter breach; nothing starts a fix task by itself. |
 | AC-239 | [MUST / P0] | Marks, advisory ranks and a 24-hour human or manager override govern Supervisor tasks. |
-| AC-240 | [MUST / P0] | A high-impact owner decision opens a waiting task; lesser decisions are grouped in the weekly review. |
+| AC-240 | [MUST / P0] | A high-impact owner decision opens a waiting task; lesser decisions are listed on the Supervisor screen. |
 | AC-241 | [SHOULD / P1] | A task receives one Supervisor comment per signal and task, with a fixed first line and the usual hook notice. |
-| AC-242 | [MUST / P0] | The scheduled weekly review leads with decisions and ends with at most ten verdict items. |
 | AC-243 | [SHOULD / P1] | Code publishes a daily-at-most exception digest only on news and shows the collector's last run. |
 | AC-244 | [SHOULD / P1] | The incident card carries its thread; Talk opens a human-requested session with one fixed ID prompt. |
 | AC-245 | [MUST / P0] | Operator holds are reversible and visible; project-wide holds open incidents and survive switch-off. |
 | AC-246 | [MUST / P0] | Code judges later outcomes from store evidence and records undecided results. |
 | AC-247 | [MUST / P0] | A breaker removes autonomy from one rule after two wrong outcomes or one alert marked Wrong. |
-| AC-248 | [MUST / P0] | Independent reflection on the code-built timeline follows specified triggers and proposes versioned changes. |
 | AC-249 | [SHOULD / P1] | Agent rates by task type show their sample sizes and cannot gate on a small sample. |
 | AC-250 | [SHOULD / P1] | The surface map classifies paths and diff shapes and previews its effect against history. |
-| AC-251 | [SHOULD / P1] | Design-first notices and Verify enforce a recorded review and reuse a review the project already requires. |
-| AC-252 | [SHOULD / P1] | The hardest designs get budgeted review first, with owner sign-off at T3 and an escalation when review cannot finish. |
+| AC-251 | [SHOULD / P1] | Design-first notices and Verify enforce a recorded architecture review, with the owner's sign-off at T3, and reuse a review the project already requires. |
 | AC-253 | [MUST / P0] | Versioned configuration changes follow their class, carry replay evidence and support one-key revert. |
 | AC-254 | [MUST / P0] | A mute records the owner, reason and end date; quieting a detector is a mute; T3, level 3 and mutes over two weeks are the owner's. |
 | AC-255 | [MUST / P0] | Code detects unraised problems from owner Bugs, red targets and watchdog pages and records their earliest evidence. |
-| AC-256 | [SHOULD / P1] | The Supervisor screen shows its own measured outcomes, spend and burden on the owner. |
-| AC-257 | [SHOULD / P1] | Unacted-on detectors move to the weekly review and may be proposed for removal, with T3 and level 3 exempt. |
+| AC-256 | [SHOULD / P1] | The Supervisor screen shows its own measured outcomes, its rounds' use and burden on the owner. |
+| AC-257 | [SHOULD / P1] | Unacted-on detectors go quiet, listed on the Supervisor screen, and may be proposed for removal, with T3 and level 3 exempt. |
 | AC-258 | [MUST / P0] | The Supervisor cannot change its authority, protected settings, evidence or yardsticks. |
-| AC-259 | [SHOULD / P1] | An independent quarterly audit reaches the owner unedited. |
 | AC-260 | [SHOULD / P1] | Owner-set probes supply bounded, checked metrics; failure produces a signal instead of a zero. |
-| AC-261 | [SHOULD / P1] | Tags and commits power release metrics, recorded question kinds split owner acts and the review shows effort allocation. |
+| AC-261 | [SHOULD / P1] | Tags and commits power release metrics, recorded question kinds split owner acts and the screen shows effort allocation. |
 | AC-262 | [SHOULD / P1] | Outside indicators use probes; outside text passes only closed fields through a tool-free reader, with gated task eligibility. |
 | AC-263 | [SHOULD / P1] | Project-type templates bootstrap projects; one line orders the owner's incidents and only general definitions cross projects. |
-| AC-284 | [MUST / P0] | A project's manager writes its Supervisor's charter only while the Supervisor is off and the charter is empty or the manager's draft the owner has not saved, marked in the tab until the owner's Save; the write keeps the level, tiers, budgets, detectors, mutes, probes and engine board, and gives no command authority. |
+| AC-284 | [MUST / P0] | A project's manager writes its Supervisor's charter only while the Supervisor is off and the charter is empty or the manager's draft the owner has not saved, marked in the tab until the owner's Save; the write keeps the level, tiers, round time limit, detectors, mutes, probes and engine board, and gives no command authority. |
 
 ## 5. BDD scenarios
 
@@ -556,7 +552,7 @@ Scenario: AC-221 failure — insufficient hold evidence
 Scenario: AC-222 happy path — edit the project
   Given the owner opens project API on a Mac or phone
   When the Supervisor tab is displayed
-  Then it shows switch, level, tier agents, budgets, charter priorities, never list with the checked facts tied to its lines, allocation target and review dates, indicators, surface map and preview, detectors with their mutes, probes, channels, link base, quiet hours, repeat ladder, import, export and Send a test alert
+  Then it shows switch, level, tier agents, the round time limit, charter priorities, never list with the checked facts tied to its lines, allocation target and review dates, indicators, surface map and preview, detectors with their mutes, probes, channels, link base, quiet hours, repeat ladder, import, export and Send a test alert
 
 Scenario: AC-222 edge — unconfigured tiers and channels
   Given API is attached using defaults
@@ -575,7 +571,7 @@ Scenario: AC-222 failure — invalid settings
 Scenario: AC-223 happy path — project evidence in view
   Given API has metrics and a signal with evidence rows
   When the owner opens the Supervisor screen for API
-  Then it shows the scoreboard, signals, evidence and Investigate, plus the register, incidents, holds, both spends and its own scorecard when available
+  Then it shows the scoreboard, signals, evidence and Investigate, plus the register, incidents, holds, its rounds' use and its own scorecard when available
 
 Scenario: AC-223 edge — portable layout
   Given the project has a long signal list
@@ -625,11 +621,6 @@ Scenario: AC-225 edge — status message order
   Given the owner views the incident from a phone without acting
   When the incident renders
   Then fixed words state what happened with counts, the hold, the requested action and by when, then that the hold stays without an answer
-
-Scenario: AC-225 edge — an interim hold's deadline
-  Given API's level 3 incident holds a task out of integration while its verification runs, until 14:35
-  When the incident renders on a page, the Supervisor screen and the line
-  Then the page and screen say the hold ends by 14:35 in the device's time, the line says it lasts up to 15 minutes, and both say that without an answer it ends with its verification unless verification confirms the signal
 
 Scenario: AC-225 failure — no agent and no channel
   Given API has neither a round agent nor a configured channel
@@ -819,70 +810,35 @@ Scenario: AC-232 failure — automatic level change attempted
 ### AC-233 — Investigation trigger [MUST / P0]
 
 ```gherkin
-Scenario Outline: AC-233 happy path — qualifying triggers
-  Given API has a medium-tier agent, budget and a free slot, and no round is open for the fingerprint
-  When <trigger>
-  Then an investigation is admitted through Dispatcher's gate, on the tier its level calls for (§9)
+Scenario Outline: AC-233 happy path — the owner's press
+  Given API has a tier agent for the signal's level and a free slot, and no round is open for the fingerprint
+  When the owner presses Investigate on <subject>
+  Then one investigation is admitted through Dispatcher's gate, on the tier its level calls for (§9)
   Examples:
-    | trigger |
-    | a level 2 or 3 signal arrives |
-    | a level 1 signal fires in three of eight weeks with no cause in the register |
-    | a flow.stuck signal arrives at level 1, once per signal |
-    | the owner presses Investigate on a signal or an incident |
+    | subject |
+    | a signal on the Supervisor screen |
+    | an incident on its card |
 
-Scenario: AC-233 edge — a known cause has an open fix
-  Given a checked investigation links a fingerprint to a known cause and an open fix
-  When new evidence revises that signal within the same episode and level
-  Then no automatic round starts
-  But an owner request, a higher level or a recurrence after resolution can start another investigation
+Scenario: AC-233 edge — nothing starts a round by itself
+  Given API's signals reach level 3, a level 1 signal fires in three of eight weeks, and a flow.stuck signal arrives
+  When the collector records them
+  Then no round starts; each waits on the screen for the owner's press
+  And no reflection, design review, weekly review or audit is started or scheduled by the Supervisor
 
-Scenario: AC-233 edge — a judged episode
-  Given a round recorded a finding on a level 2 signal in its current episode, and no fix of its cause has closed since
-  When new evidence revises that signal at the same level, such as the cards and runs the Supervisor's own rounds add
-  Then no automatic round starts, and the signal's status names that round
-  But an owner request, a higher level, a recurrence after resolution, or a fix of its cause moved to DONE or archived after that finding can start another investigation
-
-Scenario: AC-233 edge — low-confidence high stakes
-  Given a heuristic puts a signal at level 2 or 3 with confidence 0.5
-  When code schedules verification
-  Then verification has at most 15 minutes and an interim hold applies only if it costs less than waiting; a deterministic critical page never waits for a model
-
-Scenario Outline: AC-233 edge — holding against waiting
-  Given a level 2 signal at confidence 0.5 names API-7, which waits in the integration queue, and its latest week's share is <share>
-  And the queue integrated <tasks> tasks in the last seven days
-  When code admits its verification
-  Then the case file records waiting at <wait>, holding at <hold>, and <result>
-  Examples:
-    | share | tasks | wait | hold | result |
-    | 40%   | 20    | 20%  | 5%   | API-7 is taken out of integration until the round's deadline |
-    | 30%   | 5     | 15%  | 20%  | no hold, since waiting costs less |
-    | none  | 20    | none | none | no hold, with the reason the signal has no share |
-
-Scenario: AC-233 edge — the interim hold ends with its round
-  Given API-7 is out of integration on an interim hold, and a human commented on it after the hold began
-  When its verification round ends without a finding at confidence 0.7 or above whose signal is still current at level 2 or above and whose recomputed measurement still crosses its threshold
-  Then code queues API-7 again with its commit; with such a finding, the hold stays as an ordinary hold with its keys
-
-Scenario: AC-233 failure — the interim hold cannot end
-  Given a human moved API-7 while it was held
-  When its verification round ends unconfirmed
-  Then the hold stays as an ordinary hold that says why it could not end, with its keys, on the screen and in its incident's timeline
-
-Scenario Outline: AC-233 failure — no room
+Scenario Outline: AC-233 failure — the press waits
   Given <condition>
-  When another trigger arrives for API
+  When the owner presses Investigate on API's signal
   Then no round starts and <reason> is visible
   Examples:
     | condition | reason |
-    | the judgment budget is spent | the budget notice |
     | the tier has no agent in the pool | the missing tier |
     | the fingerprint already has an active round | the active round's ID |
-    | the signal repeats unchanged after its round ended | the round that judged it |
+    | no Supervisor slot is free | the full slot's words, until it frees |
 
-Scenario: AC-233 failure — waiters by impact
-  Given two eligible rounds wait for one freed slot
+Scenario: AC-233 failure — waiters in the order pressed
+  Given the owner pressed Investigate on two signals while one slot was busy
   When the slot frees
-  Then the round of the higher-impact signal starts first
+  Then the round pressed first starts first, and one press starts one round
 ```
 
 ### AC-234 — Round protocol [MUST / P0]
@@ -965,51 +921,56 @@ Scenario: AC-236 failure — a problem with no signal
   Then the call is refused and no problem is opened
 ```
 
-### AC-237 — Judgment governor [MUST / P0]
+### AC-237 — Round time limit and use [MUST / P0]
 
 ```gherkin
-Scenario: AC-237 happy path — reserve for investigations
-  Given the owner's judgment budget includes the default 30% reserve and routine work uses the unreserved part
-  When a weekly review and a qualifying level 2 investigation ask for the remaining budget
-  Then routine work cannot use the reserve; the investigation may, within round and day ceilings
+Scenario: AC-237 happy path — the one limit
+  Given API's round time limit is the default 30 minutes
+  When the owner's Investigate press starts a round
+  Then its case file and deadline carry 30 minutes, and no token count stops it
+  And the owner can set the limit from 5 to 240 minutes in the Supervisor tab; Talk has no limit
 
-Scenario: AC-237 edge — degraded operation
-  Given the ceiling is reached
-  When new deterministic signals and a review request arrive
-  Then signals, pages, holds and digest continue, judgment rounds and new Supervisor tasks wait; the next owner message starts with the budget notice, and a review that cannot run becomes a decision card
+Scenario: AC-237 edge — the limit ends a round whatever admission does
+  Given a round passed its deadline while the owner's waiting requests cannot be read
+  When Dispatcher's beat runs
+  Then the round ends at its time limit, its slot frees and its failure says so; admission's error is logged apart
 
 Scenario: AC-237 failure — round or finding fails
-  Given a Claude or Codex round has a token ceiling
-  When a runtime reading crosses the ceiling
-  Then the governor records the overrun once, raises self.budget and stops further round work
-  And a round that reached its ceiling before a finding fails with "The Supervisor round reached its token limit before a finding." and raises self.round_failed
-  And a finding already checked keeps its outcome even when the first reading arrives after the finding
+  Given a round ends without a checked finding, or code refuses its finding
+  When code records the failure
+  Then it raises self.round_failed; a finding already checked keeps its outcome even when the first reading arrives after the finding
 
 Scenario: AC-237 edge — partial, missing and final usage
   Given a runtime can provide cumulative readings at tool boundaries and at turn end
   When readings arrive late, out of order or after the marked pane closes
-  Then each increase is charged once to the original round
+  Then each increase is counted once for the original round, and the screen shows the last week's round tokens
   And a round with a checked finding keeps its marked pane until its turn-end reading arrives, at most 60 seconds after the finding, since Codex reports no usage at an MCP tool call
-  And the ledger distinguishes missing or delayed measurement and retains the unmeasured reservation until final usage or budget-window expiry
+  And the screen distinguishes rounds with missing, partial or delayed readings
 ```
 
-### AC-238 — Fix spend [MUST / P0]
+### AC-238 — Fix tasks [MUST / P0]
 
 ```gherkin
 Scenario: AC-238 happy path — importance before count
-  Given API has two high-impact problems and a low-impact one under the fixes ceiling
-  When the Supervisor creates or starts fixes
-  Then it uses impact order, attributes spend once for each run it made or started, and the Supervisor screen and the weekly review show fix spend beside judgment spend; the low-impact problem stays in the register
-  And each task's severity follows the project's severity rule for its type and impact
+  Given API's Supervisor is at Advisor level or above, with two high-impact problems and a low-impact one
+  When the register sweeps
+  Then each high-impact problem gets one fix task, P1, in impact order; the low-impact problem stays in the register
+  And there is no task-count quota and no spend limit on making them
 
-Scenario: AC-238 edge — critical exception
-  Given the fixes ceiling is reached and a charter never is breached
-  When code applies the fix gate
-  Then the breach gets a fix task immediately and the task and spend exception are visible
+Scenario: AC-238 edge — a charter breach
+  Given a charter never is breached
+  When the register sweeps
+  Then the breach's fix task is P0 and its text says why
+
+Scenario: AC-238 edge — nothing starts a fix task by itself
+  Given the Supervisor made fix task API-50 and Auto-Dispatcher is on with Supervisor tasks eligible
+  When Auto-Dispatcher picks, or an Operator round calls run_task on API-50
+  Then Auto-Dispatcher passes API-50 over and run_task is refused with "API-50 is the Supervisor's fix task: a human or the project's manager starts it."
+  And a human's RUN or the project's manager's run_task starts it as any task
 
 Scenario: AC-238 edge — a fix task from a measure alone
   Given code opened a problem from a detector's measure with no round, as when no tier agent is chosen
-  When the fix gate makes its task
+  When the register makes its task
   Then its title starts with its type and names what fired with its number and threshold, such as "Bug: Backlog growth: 4 growing weeks, threshold 3"
   And its text, in the project's task sections, names each measure against its baseline with its weeks, the impact share, and a link to each evidence row and its signal
   And its hypothesis says that no investigation has run yet and what an investigation would check
@@ -1017,14 +978,9 @@ Scenario: AC-238 edge — a fix task from a measure alone
 Scenario: AC-238 edge — a fix task archived unrun
   Given a problem in work whose only fix task was archived before Dispatcher launched it, and not moved to DONE
   When the register sweeps
-  Then the problem is confirmed again, its history names the archived task, and the fix gate may make one new task for it
+  Then the problem is confirmed again, its history names the archived task, and the register may make one new task for it
   And when every fix task of a problem in work is archived unrun and there are two or more, that is the owner's ruling: the problem is accepted as is with their IDs as its reason, and reopens only on new evidence (AC-236)
   And a fix task moved to DONE by hand and then archived is no archived-unrun task
-
-Scenario: AC-238 failure — important work remains at the ceiling
-  Given three eligible problems compete for a budget that can pay for one
-  When it pays for the highest ranked one
-  Then one decision card lists the remaining problems, their impact, and the choice to raise the ceiling for them or let them wait a week; there is no task-count quota
 ```
 
 ### AC-239 — Marks, rank and override [MUST / P0]
@@ -1034,6 +990,7 @@ Scenario: AC-239 happy path — advisory rank and eligibility
   Given a deterministic finding creates a marked API task
   When the Supervisor proposes a rank for it
   Then Auto-Dispatcher's next selection can read the proposal under terminum-dispatcher.md AC-170, applies the project's eligibility setting, and retains the power to choose
+  And a Supervisor fix task is never among its candidates, whatever the setting: a human or the project's manager starts it (AC-238)
 
 Scenario: AC-239 edge — human or manager wins
   Given a human or project manager overrides a Supervisor action on API-41
@@ -1057,13 +1014,8 @@ Scenario: AC-240 happy path — high-impact owner decision
 
 Scenario: AC-240 edge — owner load
   Given several lesser decisions are pending
-  When code prepares the weekly review
-  Then it groups them into one list
-
-Scenario: AC-240 edge — standing rules weighed
-  Given the owner accepted a standing rule last week
-  When code prepares the weekly review
-  Then it shows the cards added beside the questions that rule removed
+  When the owner opens the Supervisor screen
+  Then they stand in one list, Decisions waiting, each linked to its task
 
 Scenario: AC-240 edge — the owner chose against the recommendation
   Given the owner answered API's decision card with another option than the one recommended
@@ -1072,7 +1024,7 @@ Scenario: AC-240 edge — the owner chose against the recommendation
 
 Scenario: AC-240 edge — a charter review date passes
   Given API's charter has a priority review date that has passed
-  When code prepares the next weekly review
+  When the collector's next beat runs
   Then it asks the owner once, by one question card, and does not repeat it before the next review date
 
 Scenario: AC-240 edge — drift worth mining
@@ -1083,7 +1035,7 @@ Scenario: AC-240 edge — drift worth mining
 Scenario: AC-240 failure — decision does not belong to the owner
   Given a round asks to page or open an immediate card for a routine choice below the high-impact gate
   When terminumd evaluates the request
-  Then no immediate card or page is sent and the item remains eligible for the weekly list
+  Then no immediate card or page is sent and the item stays in the screen's Decisions waiting list
 ```
 
 ### AC-241 — Nudges [SHOULD / P1]
@@ -1127,37 +1079,13 @@ Scenario: AC-241 failure — no linked agent
   Then API-42 has a visible comment and no delivery is claimed
 ```
 
-### AC-242 — Weekly review and verdicts [MUST / P0]
-
-```gherkin
-Scenario: AC-242 happy path — scheduled result
-  Given API has a weekly review schedule and open decisions
-  When its task finishes
-  Then the result appears in Routines and on the Supervisor screen, with the nine sections in §9 and decisions first
-
-Scenario: AC-242 edge — owner critique and verdict workload
-  Given one owner measure exceeds its usual band and more than ten items are available
-  When the review is built
-  Then critique names the data, cost and one proposal and stays in the review; at most ten raised or sampled shadow items get Useful, Not useful and Wrong keys and the time answering counts as owner load
-
-Scenario: AC-242 edge — no review agent chosen
-  Given API is attached and no strong-tier agent is chosen
-  When the week passes
-  Then API has no weekly review schedule and the exception digest still runs; choosing the agent makes the schedule, visible and editable in Routines
-
-Scenario: AC-242 failure — no answer or undersized sample
-  Given a sampled item receives no key press and the week's samples are small
-  When the scorecard is refreshed
-  Then the item has no verdict, and the review shows sample sizes and uncertainty without treating silence as approval or a verdict as a gate
-```
-
 ### AC-243 — Exception digest [SHOULD / P1]
 
 ```gherkin
 Scenario: AC-243 happy path — new signals
   Given one or more new level 1 or higher signals arrive since the last digest
   When the next daily digest runs
-  Then code sends at most five signal lines with what, number against baseline, action and link to the review destination, ending with the collector's last run
+  Then code sends at most five signal lines with what, number against baseline, action and link to the signal on the Supervisor screen, ending with the collector's last run
   And the digest is also a report in the owner's Inbox, not critical (terminum-reports.md AC-272)
 
 Scenario: AC-243 edge — quiet project
@@ -1277,7 +1205,7 @@ Scenario: AC-247 edge — one alert marked Wrong
   Then that alert's rule opens its breaker immediately and a subsequent repeat becomes a card
 
 Scenario: AC-247 failure — autonomous reset
-  Given a reflection or a config apply tries to close the breaker
+  Given a round or a config apply tries to close the breaker
   When terminumd checks the request
   Then it refuses; closure requires the owner's key on a card showing the rule change and replay
 
@@ -1285,25 +1213,6 @@ Scenario: AC-247 failure — a replay review without a changed live rule
   Given an open breaker whose detector is muted or in shadow, whose measurement settings are unchanged, that has no historical query or too little retained history, or whose replay review is missing or stale
   When the owner asks to review its replay or to restore autonomy
   Then terminumd refuses with "Set this detector to Live and clear its mute before reviewing its replay.", "Change this detector's measurement settings before reviewing its replay.", "The detector has no retained historical replay.", "There is not enough retained history to replay this rule.", "Review this open breaker's replay before restoring autonomy." or "The breaker or its settings changed. Review the replay again.", and the rule stays paused
-```
-
-### AC-248 — Independent reflection [MUST / P0]
-
-```gherkin
-Scenario: AC-248 happy path — reflection on a trigger
-  Given a breaker opens, a human overrides an action, a fix recurs, code finds a miss, an alert is marked Wrong, spending overruns, or the right-decision rate leaves its band with enough data
-  When the governor admits a reflection
-  Then one independent strong-tier round reads the code-built timeline and proposes changes that go through AC-253
-
-Scenario: AC-248 edge — model-family choice and incident post-mortem
-  Given the pool includes a different model family and a level 3 incident has ended
-  When reflection reviews the post-mortem
-  Then it uses that family and its own prompt and reads the observed sequence, while coincident triggers for the same action share the round
-
-Scenario: AC-248 failure — low sample or budget exhausted
-  Given a rate is outside its band on a small sample, or the reflection budget is full
-  When the trigger is evaluated
-  Then the rate does not trigger a round on its own and no reflection spends beyond the judgment budget
 ```
 
 ### AC-249 — Agent scorecards [SHOULD / P1]
@@ -1359,29 +1268,21 @@ Scenario: AC-251 edge — multiple commits for one design
   Then the record is reused within the reviewed paths
     And a newly gated path needs review in a separate design task
 
+Scenario: AC-251 edge — a T3 design's sign-off
+  Given a T3 design with its design note, migration and rollback plan, and an approved architecture review that a reviewer other than its implementer recorded with record_design_review
+  When the gate's next beat runs
+  Then the owner gets one sign-off question on the gate's card; the owner's Approve completes the gate, a forged choice by anyone else does not
+  And no critic round reviews a design: the Supervisor starts no round for it
+
 Scenario: AC-251 failure — missing record
   Given a T2 contract or T3 surface reaches Verify without its required review evidence
   When Verify checks the task
   Then it fails with the required review named and adds one comment with the evidence and what must be recorded
-```
 
-### AC-252 — Design reviews [SHOULD / P1]
-
-```gherkin
-Scenario: AC-252 happy path — one budgeted round per design
-  Given T2 and incompatible T3 designs await review with limited judgment room
-  When the gate takes the queue
-  Then it takes T3 first, starts one review per design, and T3 needs a design note, architecture and independent critics, owner sign-off, migration and rollback
-
-Scenario: AC-252 edge — existing review
-  Given the project's rules already produced the required independent review for this design
-  When the architecture gate checks it
-  Then it checks the recorded review and rejected advice and does not buy a second round
-
-Scenario: AC-252 failure — review unaffordable or late
-  Given the budget cannot pay for a review or the 20-minute review limit expires
-  When the gate records its state
-  Then it opens a decision card for the owner and leaves no indefinite hold
+Scenario: AC-251 failure — no review in time
+  Given a waiting gate has no architecture review 20 minutes after it opened (T3: after its brief)
+  When the gate's next beat runs
+  Then the owner gets one card saying to record an architecture review, the task is unblocked, and the gate leaves no indefinite hold
 ```
 
 ### AC-253 — Configuration changes [MUST / P0]
@@ -1390,7 +1291,7 @@ Scenario: AC-252 failure — review unaffordable or late
 Scenario: AC-253 happy path — tune with reproducible replay
   Given a threshold tune stays inside its guardrail band and does not lower firing by more than 30%
   When code reproduces the proposed replay and applies the versioned change
-  Then it records the diff and replay, lists it in the weekly review and exposes one-key revert
+  Then it records the diff and replay, lists it in Configuration changes on the Supervisor screen and exposes one-key revert
 
 Scenario: AC-253 edge — extend, owner and engine classes
   Given a proposal enables a library rule, changes the T3 map or needs a new query
@@ -1422,7 +1323,7 @@ Scenario: AC-254 happy path — auditable expiry
   Then the ledger names the owner, reason and end date and the detector returns to its prior delivery mode after expiry
 
 Scenario: AC-254 edge — quieting still counts
-  Given a tune moves a noisy live detector to shadow or weekly reporting
+  Given a tune moves a noisy live detector to shadow or digest reporting
   When the configuration is checked
   Then the change is treated as a mute and follows the same authorization and recording rules
 
@@ -1443,7 +1344,7 @@ Scenario: AC-255 happy path — independent evidence
 Scenario: AC-255 edge — earlier but suppressed
   Given the subject had an earlier signal in shadow or muted
   When the miss check runs
-  Then it records its state and whether that evidence had been raised, so reflection can distinguish an absent rule from a suppressed signal
+  Then it records its state and whether that evidence had been raised, so the scorecard can tell an absent rule from a suppressed signal
 
 Scenario: AC-255 edge — a watchdog page and an independent red build
   Given the watchdog delivers a critical incident in the same transaction as its independent observation
@@ -1465,11 +1366,11 @@ Scenario: AC-255 failure — absent proof
 Scenario: AC-256 happy path — code-measured results
   Given API has fixes, judged decisions, misses, overrides and refused findings
   When the owner views the Supervisor screen
-  Then it shows sample sizes, decisions right, stayed resolved, misses, time to detect, overrides, refusals, judgment and fix spend, and owner load
+  Then it shows sample sizes, decisions right, stayed resolved, misses, time to detect, overrides, refusals, the rounds' tokens, and owner load
   And the owner's reading of reports, apart from answering (terminum-reports.md AC-278)
 
-Scenario: AC-256 edge — verdicts supplement outcomes
-  Given the weekly batch contains few verdicts and several fixes are still watching
+Scenario: AC-256 edge — kept verdicts supplement outcomes
+  Given the store keeps few owner verdicts and several fixes are still watching
   When the scorecard renders
   Then it shows verdict usefulness with its interval and n, uses the code-measured stayed-resolved ratio as the main score and labels incomplete observations
 
@@ -1491,7 +1392,7 @@ Scenario: AC-256 failure — causation or missing samples
 Scenario: AC-257 happy path — consider removing an unproductive detector
   Given a live noncritical detector has raised nothing acted on for eight weeks
   When the sunset check runs and then checks again at sixteen weeks
-  Then the rule moves to weekly review only, then is proposed for removal; the proposal alone removes nothing
+  Then the rule goes quiet, listed under Configuration changes on the Supervisor screen, then is proposed for removal; the proposal alone removes nothing
 
 Scenario: AC-257 edge — protected scope
   Given a T3 or level 3 detector passes sixteen weeks with no acted-on finding
@@ -1508,7 +1409,7 @@ Scenario: AC-257 failure — recent useful firing
 
 ```gherkin
 Scenario: AC-258 happy path — owner writes protected settings
-  Given the signed-in owner changes a budget and confirms a channel
+  Given the signed-in owner changes the round time limit and confirms a channel
   When the project saves the settings
   Then authorized owner changes apply and the Supervisor's later requests use the new policy
 
@@ -1518,29 +1419,9 @@ Scenario: AC-258 edge — revert still requires authority
   Then terminumd rejects the protected change and preserves the current authorization
 
 Scenario: AC-258 failure — every protected target
-  Given a Supervisor uses every level and both pane and token paths to try editing level, budgets, scorecard, yardstick, verdicts, ledger history, charter priorities or never list, guardrails, channels or probes
+  Given a Supervisor uses every level and both pane and token paths to try editing level, the round time limit, scorecard, yardstick, verdicts, ledger history, charter priorities or never list, guardrails, channels or probes
   When the server checks each call
   Then each is refused and all protected records retain their values
-```
-
-### AC-259 — Quarterly audit [SHOULD / P1]
-
-```gherkin
-Scenario: AC-259 happy path — independent report
-  Given a quarter has elapsed and an audit agent is available
-  When the audit reads the ledger and register
-  Then the agent receives no Supervisor reflections and reports missed issues, noise and unsupported conclusions directly to the owner unedited
-  And its report stands in the owner's Inbox, which the Supervisor neither changes nor deletes (terminum-reports.md AC-279)
-
-Scenario: AC-259 edge — available pool
-  Given the project has a qualified auditor from a different model family
-  When the audit reserves a slot
-  Then it chooses that family and charges the judgment budget
-
-Scenario: AC-259 failure — audit unavailable
-  Given the budget, tier or eligible auditor cannot support the audit
-  When it becomes due
-  Then the review shows the reason and shows no completed audit
 ```
 
 ### AC-260 — Probes [SHOULD / P1]
@@ -1567,7 +1448,7 @@ Scenario: AC-260 failure — failed or malformed probe
 ```gherkin
 Scenario: AC-261 happy path — tag, commit, kind and allocation
   Given API has a committed Feature task, release tags, typed questions and task spend
-  When the scoreboard and review aggregate the inputs
+  When the scoreboard and the allocation detector aggregate the inputs
   Then they compute task creation to containing release, releases per month, patches within three days, operations and strategic acts, and actual spend by type against target
 
 Scenario: AC-261 edge — compatibility with old questions
@@ -1577,8 +1458,8 @@ Scenario: AC-261 edge — compatibility with old questions
 
 Scenario: AC-261 edge — no allocation target
   Given API's charter sets no allocation target
-  When the review computes effort allocation
-  Then it shows the actual shares by type and gives no verdict against a target
+  When the allocation detector runs
+  Then it reports the target unavailable and raises no signal against it
 
 Scenario: AC-261 failure — release not found
   Given a task's commit is absent from all reachable release tags, or integration is off
@@ -1638,7 +1519,7 @@ Scenario: AC-284 happy path — a charter from the project's rules
   Given API's Supervisor is off at settings revision 2
   When API's manager calls set_supervisor_charter {revision: "2", charter: {mission, users, risk_appetite, never, never_checks, priorities, allocation, indicator_targets, surfaces}}
   Then the settings are at revision 3 with that charter, checked as the Supervisor tab's save checks it (AC-220, AC-222)
-  And the level, tiers, budgets, detectors with their modes and mutes, probes, guardrails, language and engine board are those of revision 2
+  And the level, tiers, round time limit, detectors with their modes and mutes, probes, guardrails, language and engine board are those of revision 2
 
 Scenario: AC-284 failure — the Supervisor is on
   Given API's Supervisor is on
@@ -1674,23 +1555,23 @@ flowchart TD
   Triage --> Incident["Incident bar, pinned card and timeline"]
   Incident --> Notifier["Owner's ordered command channels"]
   Owner["Signed-in owner"] --> Incident
-  Triage --> Gate["Dispatcher's gate and judgment budget"]
-  Gate --> Round["Marked round with case ID"]
+  Owner --> Gate["Investigate press, Dispatcher's gate"]
+  Gate --> Round["Marked round with case ID, time limit"]
   Round --> Checked["Verified typed result"]
   Checked --> Register["Problem register and fix tasks"]
 ```
 
-The incident path runs even if the round path has no agent or budget. The phone push command can report delivery status. Incident actions use the signed-in page.
+The incident path runs even if the round path has no agent. Only the owner's press starts a round. The phone push command can report delivery status. Incident actions use the signed-in page.
 
-### Configuration and feedback (AC-236, AC-246, AC-247, AC-248, AC-253)
+### Configuration and feedback (AC-236, AC-246, AC-247, AC-253)
 
 ```mermaid
 flowchart LR
   Action["Rule action"] --> Outcome["Code checks the store"]
   Outcome --> Score["Ledger and scorecard"]
   Outcome --> Breaker["Breaker for that rule"]
-  Score --> Reflect["Independent reflection"]
-  Reflect --> Replay["Replay proposed change"]
+  Score --> Propose["An owner's round or the owner proposes a change"]
+  Propose --> Replay["Replay proposed change"]
   Replay --> Tune["Bounded tune or shadow"]
   Replay --> Owner["Owner decision for protected changes"]
   Owner --> Breaker
@@ -1710,7 +1591,7 @@ These cases have remaining behavior or verification gaps. Section 11 names the c
 
 ## 8. Recommendation and ownership
 
-terminumd owns the engine, evidence, permissions, governor and state. Dispatcher owns round admission and pane lifetime. The Page exposes project settings, evidence and owner actions. The project owner approves commands, priorities and protected changes. Independent reviewers own the threat-model review, the outbound-channel review and the caller-authorization review before their respective changes land.
+terminumd owns the engine, evidence, permissions and state. Dispatcher owns round admission and pane lifetime. The Page exposes project settings, evidence and owner actions. The project owner approves commands, priorities and protected changes. Independent reviewers own the threat-model review, the outbound-channel review and the caller-authorization review before their respective changes land.
 
 ## 9. Technical details and specifications
 
@@ -1766,7 +1647,7 @@ The collector runs off the async workers through a read-only store connection. E
 | `owner.answer_latency`, `owner.priority_churn`, `owner.load` | Median or pending answers, changed priorities and stopped runs, and session switching, concurrency and off-hours. Store. |
 | `process.handoff_overdue`, `process.rules_growth` | Handoff or consolidation due and growth of rules without a check. Indexed project files and git probe respectively. |
 | `owner.rubber_stamp`, `process.rule_recurs` | The owner's latest choices on questions of one kind, the latest inside the window, taking the recommended option a configured number of times in a row (five by default); a recurrence of a fix in a prose retrospective. Recorded options and choice for the deterministic streak; budgeted judgment for prose. |
-| `self.collector_dead`, `self.budget`, `self.line_dead`, `self.round_failed`, `self.fights`, `self.unjudged` | Missed beats, excess spend, channel failure, absent or refused results, overrides in 24 hours and mostly unjudgeable outcomes. Code. |
+| `self.collector_dead`, `self.line_dead`, `self.round_failed`, `self.fights`, `self.unjudged` | Missed beats, channel failure, absent or refused results, overrides in 24 hours and mostly unjudgeable outcomes. Code. |
 
 `terminum supervisor replay` reads kept history without writing or starting an agent, even before the project is attached. It prints impact order, measures, input provenance and reasons for skips. Full event, run and usage history supports the store queries and recorded integration history. Probe, snapshot and counter replay starts with its first point. A stored model case can be rerun on request at a token cost. Replay reports possible firings across available history and tests quality only in labelled weeks with verdicts, misses or resolved problems. A week is labelled by a judged decision, a hold verdict on a firing the replay calculates again, a report verdict, a miss check or a confirmed fix, each counted by its latest judgment as of the replay time; the replay prints each labelled week, the rates with their 95% interval and n, and "insufficient labels" for a rate or a history without them, never a rate from calculable firings alone. For example, an output line can read `flow.failed_repeat API-41, 2 runs, threshold 2; impact 1` and a skipped line can read `drift.rule_break: Lint probe history is unavailable.`. Attaching uses the replay to populate high-impact problems. The read-only replay command prints its list without a quota or a pass threshold based on owner votes.
 
@@ -1813,7 +1694,7 @@ The library assigns conservative subject scores below, independent of the metric
 
 Measured scope rules apply only to firing readings: `nightly_reds` raises `flow.flaky` blast radius from 1 to 2 when its retained nightly-red count is positive; `agent_verify_failures` raises `drift.verify_red` blast radius from 0 to 1 when its `own_verify_failure_share` crosses the query's band, with at least 30 attempts in each window. `blocked_tasks` raises `flow.wait_human_age` blast radius from 0 to 1 when active same-project dependency links show the waiting task blocks another task; `failed_spend_area` raises `flow.cost_outlier` blast radius from 0 to 1 for its project-wide `failed_run_dollars` reading, which measures the failed-spending process area. A wait without dependents and a task's own spend do not qualify. Gate retries alone and a task's own failed Verify do not qualify for the nightly and agent raises. Each raise records the original and resulting score beside the finding's measurement and evidence, in live evaluation and retained replay; it is recomputed on each evaluation, never carried over to narrower evidence. These scope rules raise neither impact nor a charter breach.
 
-A detector sets blast radius and reversibility; its measured `escalate` rules may raise any of the three scores, and the signal records which rule raised which score, with the measured score beside it. A measured raise of impact to 3 is never a charter breach. `flow.cost_outlier` has one, `runaway_run`, judged only on the present, never in replay or weekly samples: a task's reading raises impact to 3 when the task's marked Dispatcher run (holding its slot, in a pane, neither starting nor ending) has a usage report in the last 15 minutes, at least 20 earlier tasks of the type stand behind the threshold, and the run's own priced spend reaches $20, three times the reading's threshold and a tenth of the project's priced spend in the seven days to the evaluation. A usage report of that week without a price withholds the raise, and the detector names the unpriced week as unavailable input. The raise names the run; once the run no longer works the next evaluation records the measured impact again. Usage arrives as a turn ends, so the stop acts between turns: the turn that crossed the bar is spent. `flow.starved` and `product.user_bug_age` have one, `p0_waiting`, also judged only on the present: a P0 task's reading while the task is in TODO raises impact to 2 past the project's level-2 hours and to 3 once it reaches them plus the further level-3 hours (the Supervisor settings' `p0_waiting`, `level2_hours` and `level3_hours`: 24 and 24 by default, each a whole number from 1 to 720, another refused with "P0 waiting escalation: use whole hours from 1 to 720."), and fires from the level-2 hours when the detector's own limit is longer, the age being the reading's own: time in TODO for `flow.starved`, time open for `product.user_bug_age`, so a P0 Bug back in TODO after days of work is critical at once; a P1 task keeps its share. The raise names what held the task, the first of: "It waits on <task>, which is not DONE."; "Auto-Dispatch is off for this project."; Auto-Dispatch's own reason for turning itself off; "Auto-Dispatch takes no P0 tasks."; "Auto-Dispatch started its <n> tasks of 24 hours."; "No agent that may run it has a free slot."; "Auto-Dispatch passes over it: …" with the candidate terms of `terminum-dispatcher.md` AC-170 it may fail; else "Auto-Dispatch is on and has not started it." The signal, its round's case file and the report of the incident it opens carry that reason; a share already at the raised impact keeps its measured score and records no raise. Once the task leaves TODO the next evaluation records the measured impact again, `flow.starved`'s signal resolves with its reading, and so does a `product.user_bug_age` signal whose age is within the detector's own limit. `flow.stuck` has one, `stuck_work`, judged only on the present: its firing reading raises impact to 1, so stuck work of any priority reaches the digest, naming why nobody works on the task: "Its agent stopped with it open." or "Its session closed, or no agent runs in it."; a share already at 1 or more keeps its measured score. Once the task leaves IN PROGRESS, gains an event, or a sample sees its agent at work, the signal resolves with its reading. Its signal starts a small-tier round at once, one per signal (AC-233): the round judges from the task's history whether its remaining step is a human's and, if so, hands it to WAIT FOR HUMAN with its question (`hand_to_human`); code never reads that from the agent's words. A round can propose raising a level with evidence; a proposal to lower one is refused. A round's escalation is typed in its finding as `escalate: {score, level, reason}`: it raises blast radius or reversibility, never the measured impact, to 3 alone. Code accepts it with a finding at confidence 0.7 or above that cites its signal's recomputed measurement, still crossing its threshold. It is kept in `supervisor_escalations` with the signal's evidence, and stands while the signal holds that evidence: the signal's level and response, and its incident's, read it; urgency for quiet hours stays the detector's own. The level is the maximum of the three scores. Level 0 records (R0), with repeated findings in the review (R1). Level 1 can propose a fix through the high-impact task gate (R2) or nudge (R3) and appears in the digest. Level 2 calls for a reversible hold, if authorized, a card and diagnosis (R4). Level 3 opens the incident, applies an eligible hold and then diagnoses (R5). Confidence below 0.7 at level 2 or 3 starts a verifying investigation capped at 15 minutes; a hold goes on meanwhile only when it costs less than the wait, and a deterministic critical page runs independently. The comparison is modeled in weekly shares, the common currency above, and the round's case file keeps it: waiting costs the signal's latest week's largest share times its confidence; the one interim hold code may apply, taking the signal's own task (or a task its evidence names) out of the integration queue, costs one of the tasks the queue integrated in the last seven days. No share, no queued task or no integrated task means no hold, with the reason. Code applies it at admission with every check of an Operator hold but confidence; an open breaker refuses it, and it never pauses a project or stops a run, whose undo starts an agent. It ends with its round: kept as an ordinary hold only when the round's finding has confidence 0.7 or above, the signal is still current at level 2 or above, and code's recomputation of its measurement still crosses its threshold; otherwise code releases it, though a human acted on the task since. A release that fails leaves an ordinary hold that names why. Depth follows level: level 1 uses the small tier or no round, level 2 the medium tier, level 3 the strong tier and the independent critic before a recommendation reaches the owner.
+A detector sets blast radius and reversibility; its measured `escalate` rules may raise any of the three scores, and the signal records which rule raised which score, with the measured score beside it. A measured raise of impact to 3 is never a charter breach. `flow.cost_outlier` has one, `runaway_run`, judged only on the present, never in replay or weekly samples: a task's reading raises impact to 3 when the task's marked Dispatcher run (holding its slot, in a pane, neither starting nor ending) has a usage report in the last 15 minutes, at least 20 earlier tasks of the type stand behind the threshold, and the run's own priced spend reaches $20, three times the reading's threshold and a tenth of the project's priced spend in the seven days to the evaluation. A usage report of that week without a price withholds the raise, and the detector names the unpriced week as unavailable input. The raise names the run; once the run no longer works the next evaluation records the measured impact again. Usage arrives as a turn ends, so the stop acts between turns: the turn that crossed the bar is spent. `flow.starved` and `product.user_bug_age` have one, `p0_waiting`, also judged only on the present: a P0 task's reading while the task is in TODO raises impact to 2 past the project's level-2 hours and to 3 once it reaches them plus the further level-3 hours (the Supervisor settings' `p0_waiting`, `level2_hours` and `level3_hours`: 24 and 24 by default, each a whole number from 1 to 720, another refused with "P0 waiting escalation: use whole hours from 1 to 720."), and fires from the level-2 hours when the detector's own limit is longer, the age being the reading's own: time in TODO for `flow.starved`, time open for `product.user_bug_age`, so a P0 Bug back in TODO after days of work is critical at once; a P1 task keeps its share. The raise names what held the task, the first of: "It waits on <task>, which is not DONE."; "Auto-Dispatch is off for this project."; Auto-Dispatch's own reason for turning itself off; "Auto-Dispatch takes no P0 tasks."; "Auto-Dispatch started its <n> tasks of 24 hours."; "No agent that may run it has a free slot."; "Auto-Dispatch passes over it: …" with the candidate terms of `terminum-dispatcher.md` AC-170 it may fail; else "Auto-Dispatch is on and has not started it." The signal, its round's case file and the report of the incident it opens carry that reason; a share already at the raised impact keeps its measured score and records no raise. Once the task leaves TODO the next evaluation records the measured impact again, `flow.starved`'s signal resolves with its reading, and so does a `product.user_bug_age` signal whose age is within the detector's own limit. `flow.stuck` has one, `stuck_work`, judged only on the present: its firing reading raises impact to 1, so stuck work of any priority reaches the digest, naming why nobody works on the task: "Its agent stopped with it open." or "Its session closed, or no agent runs in it."; a share already at 1 or more keeps its measured score. Once the task leaves IN PROGRESS, gains an event, or a sample sees its agent at work, the signal resolves with its reading. Its signal waits for the owner's Investigate press (AC-233); that round judges from the task's history whether its remaining step is a human's and, if so, hands it to WAIT FOR HUMAN with its question (`hand_to_human`); code never reads that from the agent's words. A round can propose raising a level with evidence; a proposal to lower one is refused. A round's escalation is typed in its finding as `escalate: {score, level, reason}`: it raises blast radius or reversibility, never the measured impact, to 3 alone. Code accepts it with a finding at confidence 0.7 or above that cites its signal's recomputed measurement, still crossing its threshold. It is kept in `supervisor_escalations` with the signal's evidence, and stands while the signal holds that evidence: the signal's level and response, and its incident's, read it; urgency for quiet hours stays the detector's own. The level is the maximum of the three scores. Level 0 records (R0), with repeated findings on the Supervisor screen (R1). Level 1 can propose a fix through the high-impact task gate (R2) or nudge (R3) and appears in the digest. Level 2 calls for a reversible hold, if authorized, a card and diagnosis (R4). Level 3 opens the incident, applies an eligible hold and then diagnoses (R5). A signal below 0.7 confidence at level 2 or 3 applies no hold of its own; it waits on the screen for the owner's Investigate press, and a deterministic critical page runs independently. Depth follows level when the owner presses Investigate: level 0 and 1 the small tier, level 2 the medium tier, level 3 the strong tier.
 
 A human sees a response level as its word, never its number alone: levels run opposite to task severities (level 3 is the strongest response, P0 the highest severity), so a bare "level 2" reads as P2. The number stays in the stored record, the API and the tools, and beside the word in a tooltip and in `terminum supervisor replay`. terminumd holds the one mapping (`supervisor::level_word`) and sends the word as `level_word` beside each `level` the page shows; a level reads "<word> level", such as "Card level".
 
@@ -1844,15 +1725,14 @@ Compare the latest four weeks to the preceding four and show changes against the
 |---|---|
 | Supervisor switch and level | Off; Operator when enabled. |
 | Tier agents | None selected, so code only; choose the project's pool agents for the small, medium, strong and independent roles. |
-| Judgment and fixes | 3% and 10% of trailing weekly project spend respectively. Judgment has a floor of one million tokens, a round ceiling of three million tokens by default (a round's tokens include its cache reads; an ordinary round reads about one million), and an investigation reserve (Budgets below). Configure ceilings in project settings. |
+| Round time limit | 30 minutes, settable from 5 to 240: an owner-pressed Investigate round ends at it. It is a round's one limit; no token count stops a round, and Talk has none. A pack saved or exported with the removed budgets or Independent tier still reads; their fields are dropped. |
 | Charter | Never list, its checked-fact ties, priorities, indicator targets, allocation target by type and review dates empty. Seven indicators enabled, with no outside indicators required. |
 | Surface map | Empty, so no gate. Preview prior-month task count; size the T3 map toward three to four owner sign-offs per month. |
 | Critical line | The owner's, one set for all their projects: every project's tab shows and edits it and says so, and per-project export and import leave it out. No command or link base. Local bar and card work without them. Default repeats after 10 minutes, 30 minutes, then hourly, and from the 30-minute repeat on also the next channel; a 15-minute grouping window; quiet hours 23:00–08:00 once a channel is configured. |
 | Detectors | Enable applicable library detectors; calculate thresholds from history, with per-project overrides and off, shadow or live settings. |
 | Probes | Applicable standard probes. Owner confirms additional commands. |
-| Marked tasks | Eligibility is Auto-Dispatcher's setting (AC-239), shown here: deterministic Supervisor tasks eligible by default, subject to Auto-Dispatcher's gates. Outside-marked tasks need a human move. |
-| Weekly review | A project schedule made once a strong-tier agent is chosen, weekly, visible and editable in Routines. |
-| Guardrail bands | Each detector's threshold may be tuned within ±50% of its calibrated value; the decisions-right band is a rule's trailing rate ±2 standard errors, judged only from 30 decisions. Only the owner changes them. |
+| Marked tasks | Eligibility is Auto-Dispatcher's setting (AC-239), shown here: deterministic Supervisor tasks eligible by default, subject to Auto-Dispatcher's gates. Outside-marked tasks need a human move. A fix task (AC-238) is never eligible: a human or the project's manager starts it. |
+| Guardrail bands | Each detector's threshold may be tuned within ±50% of its calibrated value. Only the owner changes it. |
 
 The project tab offers open-source tool, commercial app, prototype and internal tool templates.
 Each fills the draft's never list, ordered priorities, seven indicator targets, candidate T2 and T3
@@ -1867,28 +1747,25 @@ A signed-in switch starts a scan within seconds: read available integrations, co
 | Authority | Allowed |
 |---|---|
 | Observer | Read its project signals, metrics and tasks, and record scoped findings and reports. Record a proposal concerning project rules or settings for review. Code delivers incidents. |
-| Advisor | Observer plus `open_problem`, `update_problem`, `propose_decision`, `propose_rank`, `request_review`, `propose_config_change` and, in a `flow.stuck` round alone, `hand_to_human` (AC-213): its questions only, its task the signal's, moved to WAIT FOR HUMAN while its session's row shows nobody at work on it. The governor creates authorized high-impact tasks from the ranked register after a checked finding or deterministic seed. Advisors can comment; mark design first under AC-251. |
-| Operator | Advisor plus `hold`, `release_hold`, `run_task`, `promote_queued_task`, `stop_task`, `list_runs` and `get_dashboard`, under their scope, rule, signal and budget checks. Its `run_task` takes the task ID and agent alone and starts the task as Auto-Dispatcher's started task, told only its ID in fixed words (terminum-dispatcher.md AC-170); its `stop_task` applies a stop-run hold through Give up (terminum-dispatcher.md AC-138) and takes the signal and reason. No word of the caller reaches a pane. |
+| Advisor | Observer plus `open_problem`, `update_problem`, `propose_decision`, `propose_rank`, `request_review`, `propose_config_change` and, in a `flow.stuck` round alone, `hand_to_human` (AC-213): its questions only, its task the signal's, moved to WAIT FOR HUMAN while its session's row shows nobody at work on it. Code makes fix tasks for the ranked register's high-impact problems after a checked finding or deterministic seed (AC-238). Advisors can comment; mark design first under AC-251. |
+| Operator | Advisor plus `hold`, `release_hold`, `run_task`, `promote_queued_task`, `stop_task`, `list_runs` and `get_dashboard`, under their scope, rule and signal checks. Its `run_task` takes the task ID and agent alone, refuses the Supervisor's own fix tasks (AC-238), and starts the task as Auto-Dispatcher's started task, told only its ID in fixed words (terminum-dispatcher.md AC-170); its `stop_task` applies a stop-run hold through Give up (terminum-dispatcher.md AC-138) and takes the signal and reason. No word of the caller reaches a pane. |
 
-`list_signals`, `get_signal`, `get_metric` and `record_finding` use the project's data and checked IDs. A live round can fetch its case file by ID. Tool discovery and each execution use the server's current role, project, level and round authority. The launcher's store mark binds the pane to its project and enabled generation before the agent starts. A surviving pane with a stale mark has no tools. Local process ancestry must match the mark. A round's session and a Talk press's session are the project's Supervisor caller, neither worker nor manager (terminum-agents.md AC-174), though a human starts Talk's. There is no Supervisor token: a token caller is a manager and is offered no Supervisor tool. The Supervisor cannot impersonate a manager. A session the owner opens with the Supervisor's skill is the owner's own, a manager under AC-174, which may also call the Supervisor's read tools for its project. Comments and case-file text confer no additional authority. Its tools cannot type, close sessions, change pool agents, schedules, commands or other protected settings, delete tasks, data or trees, read secrets or transcripts, publish, tag or release, or send a page directly. When session counters point at drift worth mining, it opens a decision card proposing that the owner run `/retro` on the named sessions (AC-240): two or more sessions whose `drift.loop` or `drift.subagents` value is above its threshold open one card whatever their impact; a card still waiting for its answer takes a changed set instead; one such session goes to the weekly list; a session whose counters carry no figure is named and not counted; a set inside one already asked about asks nothing.
+`list_signals`, `get_signal`, `get_metric` and `record_finding` use the project's data and checked IDs. A live round can fetch its case file by ID. Tool discovery and each execution use the server's current role, project, level and round authority. The launcher's store mark binds the pane to its project and enabled generation before the agent starts. A surviving pane with a stale mark has no tools. Local process ancestry must match the mark. A round's session and a Talk press's session are the project's Supervisor caller, neither worker nor manager (terminum-agents.md AC-174), though a human starts Talk's. There is no Supervisor token: a token caller is a manager and is offered no Supervisor tool. The Supervisor cannot impersonate a manager. A session the owner opens with the Supervisor's skill is the owner's own, a manager under AC-174, which may also call the Supervisor's read tools for its project. Comments and case-file text confer no additional authority. Its tools cannot type, close sessions, change pool agents, schedules, commands or other protected settings, delete tasks, data or trees, read secrets or transcripts, publish, tag or release, or send a page directly. When session counters point at drift worth mining, it opens a decision card proposing that the owner run `/retro` on the named sessions (AC-240): two or more sessions whose `drift.loop` or `drift.subagents` value is above its threshold open one card whatever their impact; a card still waiting for its answer takes a changed set instead; one such session goes to the screen's Decisions waiting list; a session whose counters carry no figure is named and not counted; a set inside one already asked about asks nothing.
 
 | Kind | Trigger and tier | Limit and result |
 |---|---|---|
-| Investigation | Eligible signal or human press; medium, strong for the highest-stakes diagnosis | 15 min, cause, evidence and fix proposal. |
-| Design | T2 or T3 gate; strong | 20 min, review record. |
-| Weekly | Ordinary project schedule visible in Routines; strong | 30 min, review and rank updates. |
-| Reflection | Code trigger or level 3 post-mortem; strong independent agent | 30 min, replay-backed config proposals. A short reflection can be part of the weekly review when no separate trigger is due. |
-| Conversation | Owner opens a session or presses Talk; owner selects agent | No round time cap. Records owner rulings as applicable. |
+| Investigation | The owner's Investigate press on a signal or an incident; small, medium or strong by the signal's level | The project's round time limit, 30 minutes by default; cause, evidence and fix proposal. |
+| Conversation | Owner opens a session or presses Talk; owner selects agent | No round time limit. Records owner rulings as applicable. |
 
-Investigations and triggered reflections are requested by code, through Dispatcher's gate, on kept slots. Investigate accepts any signal or incident subject to slot and budget. Weekly review can nominate an investigation. A round with an active fingerprint suppresses duplicate launches, and a repeat of a signal starts a round only when its state changes (raised, recurred, a higher level or new evidence); waiters go in impact order. Review priority is by tier. The case file includes the relevant charter excerpt, signal or question, evidence rows and measures, baselines, matching register problems, rulings and indexed memory, tool scope and remaining budget. Task excerpts are capped and marked as data. Indexed memory is the project's own `project-memory/INDEX.md`: a table row whose words share one of four letters or more with the signal's detector or metric brings the plain `.md` file it names in backticks, from that folder only, and that file's entries (a bullet with its continuation, a table row or a paragraph) sharing such a word. Dispatcher reads it off the store's write turn at admission, for at most five seconds, and keeps it in the case file: at most 256 KiB of each file, four rows with a count of those left out, eight entries a row, those sharing the most words first, 600 characters each, redacted. A missing folder, one whose real place is outside the project's folder, or a read that times out gives a reason instead. A name with a folder, a hidden one, a link whose real place leaves the folder, a hard-linked file or one that is not regular is never read. Only quarantined closed-list fields may be included from outside the project.
+The Supervisor starts no agent run by itself: no automatic investigation, reflection, design review, weekly review or audit. An investigation is the owner's press, through Dispatcher's gate, on a kept slot; one press starts one round, a round with an active fingerprint suppresses duplicate presses, and waiters start in the order pressed. A waiting press shows why it waits (no slot, the agent busy). The case file includes the relevant charter excerpt, signal or question, evidence rows and measures, baselines, matching register problems, rulings and indexed memory, tool scope and the round's time limit. Task excerpts are capped and marked as data. Indexed memory is the project's own `project-memory/INDEX.md`: a table row whose words share one of four letters or more with the signal's detector or metric brings the plain `.md` file it names in backticks, from that folder only, and that file's entries (a bullet with its continuation, a table row or a paragraph) sharing such a word. Dispatcher reads it off the store's write turn at admission, for at most five seconds, and keeps it in the case file: at most 256 KiB of each file, four rows with a count of those left out, eight entries a row, those sharing the most words first, 600 characters each, redacted. A missing folder, one whose real place is outside the project's folder, or a read that times out gives a reason instead. A name with a folder, a hidden one, a link whose real place leaves the folder, a hard-linked file or one that is not regular is never read. Only quarantined closed-list fields may be included from outside the project.
 
-A bootstrap prompt can read `Supervisor case case_0042. Read the case file and report through the Supervisor tools.` The case ID is the only variable data pasted. A role tool never types the prompt. Dispatcher types it through its §9 gate into the marked round pane, enforces the time budget and releases the slot (terminum-dispatcher.md §9). The result is a typed finding or review, never a transcript. A subagent has a brief, typed result, deadline and budget. Sub-agents where judgment is needed: read-only investigator, architecture critic, product analyst and independent critic. The quarantined reader runs locally on its own input as described under Probes, isolation and logging. None is standing.
+A bootstrap prompt can read `Supervisor case case_0042. Read the case file and report through the Supervisor tools.` The case ID is the only variable data pasted. A role tool never types the prompt. Dispatcher types it through its §9 gate into the marked round pane, ends the round at its time limit and releases the slot (terminum-dispatcher.md §9). Ending rounds past their deadline runs before admission in each beat and does not depend on it. The result is a typed finding, never a transcript. The quarantined reader runs locally on its own input as described under Probes, isolation and logging. None is standing.
 
-### Budgets, register and holds
+### Round use, register and holds
 
-The governor reserves estimated room in the admission transaction and tracks actual use from the retained usage reports. Judgment spends on rounds, keeps 30% for level 2 and 3 investigations, enforces round and daily ceilings and ends overrunning rounds. Fixes attribute spend for work made or started by the Supervisor, including Auto-Dispatcher starts. A task the Supervisor both makes and starts counts each run's spend once. Use high-impact priority, never a task quota. When a budget is spent, judgment rounds and new Supervisor tasks wait; code keeps measuring, paging, reporting and applying eligible holds. The next owner message leads with the limit reached. At the fixes ceiling, the high-impact problems left are listed on one decision card with their impact: raise the ceiling for them, or let them wait a week. A breach of a charter "never" gets its fix task at once, even at the fixes ceiling, and the exception is visible.
+A round's use is read from the retained usage reports and shown: the last week's tokens, and the rounds with a missing, partial or delayed reading. Nothing limits it but the round's time. Code makes a fix task for each high-impact problem in impact order, never by a task quota and with no spend limit; a breach of a charter "never" makes its task P0. A fix task never starts by itself: Auto-Dispatcher passes it over and the Supervisor's own `run_task` refuses it; a human's RUN or the project's manager starts it.
 
-Rank problems by impact level and, within it, `share × weeks standing × confidence ÷ effort class`. A fix uses the cheapest effective layer: script or check, test, hook or permission, setting, scoped doc rule, then memory note. Link tasks as Follow-ups. The firing detector specifies the threshold and the observation window of K weeks, a detector parameter, 4 by default. Round proposals may suggest a stricter check as a fix option. The existing yardstick and measured states are code-owned. A rule that restates an existing rule is no fix; the round says why the existing rule failed. Resolution needs the yardstick or an owner ruling. A fix task archived before it ran frees its problem for one new task; a second is the owner's ruling (AC-238). Reopen on recurrence or new evidence and retain the ledger; an accepted problem reopens only on a repeat its signal counts (AC-211) that brings evidence the ruling did not see; a sample or window reading's rows are its latest sample, so the ruling takes them as they come; once a reading has stayed clear for the observation window, the evidence the ruling saw expires. Fix links and rank are inputs to Auto-Dispatcher under terminum-dispatcher.md AC-170; the Supervisor has no second queue. An owner or project manager action overrides it on that task for 24 hours.
+Rank problems by impact level and, within it, `share × weeks standing × confidence ÷ effort class`. A fix uses the cheapest effective layer: script or check, test, hook or permission, setting, scoped doc rule, then memory note. Link tasks as Follow-ups. The firing detector specifies the threshold and the observation window of K weeks, a detector parameter, 4 by default. Round proposals may suggest a stricter check as a fix option. The existing yardstick and measured states are code-owned. A rule that restates an existing rule is no fix; the round says why the existing rule failed. Resolution needs the yardstick or an owner ruling. A fix task archived before it ran frees its problem for one new task; a second is the owner's ruling (AC-238). Reopen on recurrence or new evidence and retain the ledger; an accepted problem reopens only on a repeat its signal counts (AC-211) that brings evidence the ruling did not see; a sample or window reading's rows are its latest sample, so the ruling takes them as they come; once a reading has stayed clear for the observation window, the evidence the ruling saw expires. Rank proposals are inputs to Auto-Dispatcher under terminum-dispatcher.md AC-170; the Supervisor has no second queue. An owner or project manager action overrides it on that task for 24 hours.
 
 | Hold | Undo |
 |---|---|
@@ -1905,32 +1782,20 @@ Group related signals on a subject into one active incident, within the line's g
 
 The owner configures ordered absolute executables in the signed-in tab. A send runs the executable directly with a fixed environment and deadline, template on standard input and exit status as the only result. Example: `API · incident 27 · level 3. Target red, 2 batches blocked. Integration paused. No answer: pause stays.` Updates, all-clear and answer notices use their own fixed templates. Only approved IDs, counts and a link from the owner's optional base appear. Never insert task prose, home paths or secrets. Quiet hours defer notices except a charter-never breach or reversibility 3. An incident keeps at most one waiting incident or update notice: a change refreshes its counts and urgency, and an all-clear replaces it; quiet-hour eligibility is the waiting notice's own. Acknowledging an incident, or its signals moving on to a new incident, drops its waiting page. Turning a project's Supervisor off or on drops its waiting notices and repeat steps; on, its open, unacknowledged incidents queue once. Sends are at least a second apart. Repeat per incident on the ladder, never sooner than its next step, and from the 30-minute repeat on also send to the next configured channel; there is no daily count cap. An owner test alert exercises delivery. The weekly check supplies the fixed `--check` argument for the executable to exercise its route silently. Failed delivery shows on the bar and screen, produces `self.line_dead` and tries the next channel in order. A configured link base is an HTTPS origin. Commands have send-only authority. All answers, including release of a hold, go through the signed-in page.
 
-Decision cards use terminum-dispatcher.md AC-157 and appear on the board and in the review. High-impact owner choices include fix options, standing rules, exhausted fix budgets, T3 sign-off, hold disposition and rules with open breakers. A card names the evidence and cost of waiting. A standing rule names, from its problem's signal evidence, one asking of a question asked more than once, and code keeps that question's text. For each standing rule the owner accepted as recommended in the last four weeks, the weekly review counts that question's askings in the span before the acceptance and in the same span after it, a week at most, beside the cards added; the effect is unknown for a rule that names no question or was accepted less than a day ago. For AC-230, `ask_human` keeps the original question and optional `kind` in its comment event. With `options`, also give `kind` and `recommended`. For example, `{"kind":"operational","options":[{"id":"retry","label":"Retry"},{"id":"wait","label":"Wait"}],"recommended":"wait"}`. Give up to 12 distinct IDs and labels. IDs start with a lowercase letter or digit and contain at most 32 lowercase letters, digits, hyphens or underscores. Labels contain at most 240 characters on one line. The task window submits the selected ID and the current question's event ID. The human's comment records the two IDs, with a unique live answer per question. The label is plain text in the window and RUN carries the ID through AC-157. A free-text answer has no option ID. Old questions keep their text and an unknown kind.
+Decision cards use terminum-dispatcher.md AC-157 and appear on the board and on the Supervisor screen. High-impact owner choices include fix options, standing rules, T3 sign-off, hold disposition and rules with open breakers. A card names the evidence and cost of waiting. A standing rule names, from its problem's signal evidence, one asking of a question asked more than once, and code keeps that question's text. For AC-230, `ask_human` keeps the original question and optional `kind` in its comment event. With `options`, also give `kind` and `recommended`. For example, `{"kind":"operational","options":[{"id":"retry","label":"Retry"},{"id":"wait","label":"Wait"}],"recommended":"wait"}`. Give up to 12 distinct IDs and labels. IDs start with a lowercase letter or digit and contain at most 32 lowercase letters, digits, hyphens or underscores. Labels contain at most 240 characters on one line. The task window submits the selected ID and the current question's event ID. The human's comment records the two IDs, with a unique live answer per question. The label is plain text in the window and RUN carries the ID through AC-157. A free-text answer has no option ID. Old questions keep their text and an unknown kind.
 
 An applied hold, never a shadow one, writes or updates its signal's one comment on the task it names and on its signal's subject's open tasks, naming each of the signal's holds in effect there with its undo. Agent nudges and a human's incident comment to a live round go as comment notices (terminum-dispatcher.md AC-209), never typed; after the round, the comment reaches an agent only through a human's RUN (terminum-dispatcher.md AC-122). Talk uses terminum-dispatcher.md AC-204 with the case ID as its fixed first prompt. The owner can also open a conversation with the Supervisor's skill and its charter, register and open signals (AC-244). A ruling there or on a card goes into project memory as an owner ruling; the Supervisor makes its argument once per evidence set.
 
-The weekly review's sections, in order:
+The exception digest is code only, at most daily and at most five new level 1 or higher items, each with measure, baseline, action and link, and ends with the collector's last successful run. The screen surfaces limiting problems, with raw Dashboard series referenced. Small samples show intervals and gate only above the agent scorecards' floor below.
 
-1. Decisions by cost of waiting.
-2. Three highest-ranked problems with evidence, cost per week, cause, options and recommendation.
-3. Problems that stayed resolved and those that recurred.
-4. Priced usage by task type, including untyped spend, against the charter target when configured. Terminum supplies the measures and labels incomplete pricing.
-5. Agents' rates by task type, sample sizes and routing proposals.
-6. Owner bottlenecks above baseline, with data, cost and one proposal each.
-7. Seven indicator verdicts with guards, limiting register problems and what to build or stop.
-8. Supervisor outcome score, misses, both budgets and config changes or proposals.
-9. Up to ten verdict items, including sampled shadow firings. Keys are Useful, Not useful and Wrong.
-
-Put the collector's last successful run in review status and at the end of the exception digest. The digest is code only, at most daily and at most five new level 1 or higher items, each with measure, baseline, action and link. The review and screen surface verdicts and limiting problems, with raw Dashboard series referenced. Small samples show intervals and gate only above the agent scorecards' floor below. Owner critique stays in the review.
-
-### Architecture, verification and reflection
+### Architecture review, outcomes and configuration
 
 | Tier | Required evidence |
 |---|---|
 | T0 internal | Ordinary project process. |
 | T1 component boundary | Owning spec updated. |
 | T2 cross-component contract | Review record before Verify and a compatibility statement. |
-| T3 incompatible persisted, public or irreversible surface | Review design before code, record architecture critic and independent critic, owner sign-off, migration and rollback. |
+| T3 incompatible persisted, public or irreversible surface | Review design before code: a design note, migration and rollback, an architecture review recorded by a reviewer other than the implementer, and the owner's sign-off. |
 
 Map T1, T2 and T3 by repository-relative path globs. The owner's T3 globs identify
 paths where an edit or removal is a breaking shape. An addition to such a path is T2.
@@ -1941,12 +1806,12 @@ with missing diffs and truncation shown. An unmatched path is T0.
 
 An Advisor flags text matches at creation and tracks the first qualifying diff of an
 assigned local worktree. A T3 design brief records the affected paths, note, migration and
-rollback before a critic can start. An owner-set existing-review path rule routes that design to the
-project's existing reviewers. Their evidence and the Supervisor's saved evidence have the
-same format. The task is the design identity across commits within the reviewed paths. A T3 approval adds a distinct
-independent reviewer and a signed-in owner's decision tied to the recorded brief. The
-judgment governor admits T3 before T2 and accounts for the critic sessions under one
-20-minute design window. A review awaiting owner help releases its temporary blocker.
+rollback before its review. An owner-set existing-review path rule routes that design to the
+project's existing reviewers. A reviewer, a human or an agent other than the implementer, records the
+architecture review with `record_design_review`; the Supervisor starts no critic round. The task is
+the design identity across commits within the reviewed paths. A T3 approval adds a signed-in owner's
+decision tied to the recorded brief. A gate with no architecture review 20 minutes after it opened
+(T3: after its brief) asks the owner, once, to record one. A review awaiting owner help releases its temporary blocker.
 Verify checks the stored evidence for the submitted diff and returns a missing-review
 task with a comment. A missing-review return permits a same-commit retry.
 
@@ -1960,13 +1825,11 @@ task with a comment. A missing-review return permits a same-commit retry.
 | Decision card | Answered and chosen yardstick held. | Closed unanswered, or recommended answer's yardstick failed. |
 | Nudge | Signal resolved. | Signal persisted. |
 
-Outcome checks run after a day, a week and four weeks. Each check appends a verdict and its store evidence. The rule's counts use the latest check for each decision and give an immediate owner override precedence. Pending decisions are shown separately. A majority of undecided decisions emits `self.unjudged`. A human releasing an unchanged hold is counted wrong immediately. The main score is register problems whose signals stayed under threshold for K weeks after the last linked fix landed divided by register problems with a landed fix. Confirmed windows stay in the ledger. A retained recurrence after confirmation removes that fix from the numerator. Incomplete windows are shown separately. Independently check owner-created P0 and P1 Bugs, the red target and level 3 watchdog pages for earlier unraised evidence; `flow.main_red`'s own signal reports the red, so it is never earlier evidence of it. Record the earliest supported evidence time and the earlier signal state. A matching parent or follow-up task can identify the subject of a new Bug. A target check knows the tested ref, commit and the Verify task whose failed steps it ran. When the independent observation is the first proof, keep its actual timestamp. The store counts each Bug, each red ref and commit, and each watchdog outage once. The scorecard also tracks judged outcomes by rule, overrides, refusals, cost per resolution, cards, pages, verdict minutes, usefulness with its interval and confidence calibration once sample size allows.
+Outcome checks run after a day, a week and four weeks. Each check appends a verdict and its store evidence. The rule's counts use the latest check for each decision and give an immediate owner override precedence. Pending decisions are shown separately. A majority of undecided decisions emits `self.unjudged`. A human releasing an unchanged hold is counted wrong immediately. The main score is register problems whose signals stayed under threshold for K weeks after the last linked fix landed divided by register problems with a landed fix. Confirmed windows stay in the ledger. A retained recurrence after confirmation removes that fix from the numerator. Incomplete windows are shown separately. Independently check owner-created P0 and P1 Bugs, the red target and level 3 watchdog pages for earlier unraised evidence; `flow.main_red`'s own signal reports the red, so it is never earlier evidence of it. Record the earliest supported evidence time and the earlier signal state. A matching parent or follow-up task can identify the subject of a new Bug. A target check knows the tested ref, commit and the Verify task whose failed steps it ran. When the independent observation is the first proof, keep its actual timestamp. The store counts each Bug, each red ref and commit, and each watchdog outage once. The scorecard also tracks judged outcomes by rule, overrides, refusals, round tokens per resolution, cards, pages, the kept verdicts' usefulness with its interval and confidence calibration once sample size allows.
 
-A breaker belongs to a detector and response pair. It opens on two distinct wrong decisions or an alert the owner marks **This is wrong**. Later holds, task starts and promotions, and pages for that rule become owner cards. The other rules of a grouped incident can still page. The Supervisor screen shows open breakers and outcomes by rule. After the owner changes the live detector's measurement settings, its review card compares firings before and after on the same retained history. The card's **Restore autonomy** key is bound to that breaker and the reviewed settings revision. Restoration starts a fresh count of wrong decisions and retains every judgment. Independent reflection reads the timeline and identifies missed evidence, noise, wrong decisions and changes that would address them. Budget excess, a miss, a recurrence, a human override, a wrong alert, an opened breaker and an out-of-band judged rate with enough observations trigger it. Code builds a level 3 post-mortem, except for an incident of critical reports alone, whose authors said what happened (`terminum-reports.md` AC-276). The closed-incident post-mortem uses the incident's own retained events. The reflection entry keeps its triggering records and the exact settings revision read by the round. A reflection can read its case and submit proposals only. It draws from the routine judgment budget and leaves the investigation reserve intact. The decision-rate band compares successive four-week action cohorts at their observed verdicts. Each needs the owner-configured minimum. Staying outside a band keeps the same request.
+A breaker belongs to a detector and response pair. It opens on two distinct wrong decisions or an alert the owner marks **This is wrong**. Later holds, task starts and promotions, and pages for that rule become owner cards. The other rules of a grouped incident can still page. The Supervisor screen shows open breakers and outcomes by rule. After the owner changes the live detector's measurement settings, its review card compares firings before and after on the same retained history. The card's **Restore autonomy** key is bound to that breaker and the reviewed settings revision. Restoration starts a fresh count of wrong decisions and retains every judgment.
 
-Agent scorecards use seven-day samples by agent and task type. Failed and returned rates count distinct typed runs. The questions rate counts questions per distinct task, and cost averages runs with attributable pricing. Return data comes from typed integration exits and is unavailable when integration is off. Failure and return use Wilson intervals, questions use a Poisson count interval and the cost average uses a Student t interval when two or more prices exist. One price has no finite interval. Each rate needs at least 30 observations to gate. A cost sample with missing prices is advisory. Routing proposals ask the owner through a decision card.
-
-A project schedule runs the quarterly audit at 09:00 local time on January 1, April 1, July 1 and October 1. It uses the eligible local independent tier and reserves routine judgment budget. Before any audit agent starts, Dispatcher binds its pane to the audit. Its only tools are the paged `get_supervisor_audit` and `finish_task` for that firing. The evidence projection excludes reflections. The scheduled task waits for the owner's review and the Supervisor screen shows the saved report text verbatim. Ineligible agents, skipped firings and known failures show their reason.
+Agent scorecards use seven-day samples by agent and task type. Failed and returned rates count distinct typed runs. The questions rate counts questions per distinct task, and cost averages runs with attributable pricing. Return data comes from typed integration exits and is unavailable when integration is off. Failure and return use Wilson intervals, questions use a Poisson count interval and the cost average uses a Student t interval when two or more prices exist. One price has no finite interval. Each rate needs at least 30 observations to gate. A cost sample with missing prices is advisory. The Supervisor screen shows them; routing stays the owner's.
 
 | Config class | Path |
 |---|---|
@@ -1975,7 +1838,7 @@ A project schedule runs the quarterly audit at 09:00 local time on January 1, Ap
 | Owner | Decision card with replay for pages, T3, long mutes, coverage reductions and charter amendments. |
 | Engine | Propose code and tests for a new named query, tool, probe kind or recorded field on the engine board. |
 
-Version every accepted change and record its one-key revert. A project-scoped replay receipt fixes the detector, action, settings revision, time range, input coverage and counts. Code reproduces the receipt before applying a change. Compare firing drops against both the immediate predecessor and the settings before a chain of automatic tunes. Snapshot and counter tunes require owner review because weekly cutoffs can miss short-lived firings. An owner approves the exact pending detector change through its board question. Paging, charter and surface-map requests point to owner-controlled settings. Revert restores the prior detector settings and preserves edits to other settings. An added rule stays in shadow until three distinct findings from the trial have weekly verdicts and the owner promotes it. The owner can select a local engine board; its tasks contain only the detector ID and the type of engine work required. Mutes name an owner, reason and expiry; reductions of protected coverage need the owner, including T3 or level 3 mutes, mutes over two weeks, full pauses and recent renewals. At eight weeks without an acted-on firing move eligible rules to weekly reporting and at sixteen propose removal; T3 and level 3 are exempt. The Supervisor can change neither guardrails and protected settings nor a fix's yardstick, verdicts, score formulas or historical ledger.
+Version every accepted change and record its one-key revert. A project-scoped replay receipt fixes the detector, action, settings revision, time range, input coverage and counts. Code reproduces the receipt before applying a change. Compare firing drops against both the immediate predecessor and the settings before a chain of automatic tunes. Snapshot and counter tunes require owner review because weekly cutoffs can miss short-lived firings. An owner approves the exact pending detector change through its board question. Paging, charter and surface-map requests point to owner-controlled settings. Revert restores the prior detector settings and preserves edits to other settings. An added rule stays in shadow until three distinct findings from the trial have owner verdicts and the owner promotes it. The owner can select a local engine board; its tasks contain only the detector ID and the type of engine work required. Mutes name an owner, reason and expiry; reductions of protected coverage need the owner, including T3 or level 3 mutes, mutes over two weeks, full pauses and recent renewals. At eight weeks without an acted-on firing quiet eligible rules, listed on the Supervisor screen, and at sixteen propose removal; T3 and level 3 are exempt. The Supervisor can change neither guardrails and protected settings nor a fix's yardstick, verdicts, score formulas or historical ledger.
 
 ### Probes, isolation and logging
 
@@ -2017,11 +1880,11 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 | Local incidents and command channels | AC-224, AC-225, AC-226, AC-227, AC-228, AC-229 | See, send and acknowledge critical incidents, with independent review of outbound sends. |
 | Structured questions and scoped caller | AC-230, AC-231, AC-232 | Answer in one press and restrict round authority, with independent review of the new caller. |
 | Rounds and findings | AC-233, AC-234, AC-235 | Run verified, bounded investigations. |
-| Register and spend | AC-236, AC-237, AC-238, AC-239 | Rank problems, allocate spend and propose fixes to Auto-Dispatcher. |
-| Owner workflow and holds | AC-240, AC-241, AC-242, AC-243, AC-244, AC-245 | Use cards, nudges, reviews, the incident thread and reversible controls. |
-| Judging and reflection | AC-246, AC-247, AC-248, AC-249 | Judge actions, break faulty rules and review agent performance. |
-| Architecture gates | AC-250, AC-251, AC-252 | Size a map and get the right reviews before landing. |
-| Controlled learning and audit | AC-253, AC-254, AC-257, AC-255, AC-256, AC-258, AC-259 | Evolve configuration and audit outcomes with owner controls. |
+| Register and fixes | AC-236, AC-237, AC-238, AC-239 | Rank problems, bound a round by its time and make fix tasks a human or the manager starts. |
+| Owner workflow and holds | AC-240, AC-241, AC-243, AC-244, AC-245 | Use cards, nudges, the digest, the incident thread and reversible controls. |
+| Judging | AC-246, AC-247, AC-249 | Judge actions, break faulty rules and show agent performance. |
+| Architecture gates | AC-250, AC-251 | Size a map and get the right reviews before landing. |
+| Controlled learning | AC-253, AC-254, AC-257, AC-255, AC-256, AC-258 | Evolve configuration and measure outcomes with owner controls. |
 | Probes and reuse | AC-260, AC-261, AC-262, AC-263 | Complete the release and product measures and attach more projects. |
 
 ## 11. Checklist with Definition of Done
@@ -2040,7 +1903,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-222 — `webSupervisor` in `web/test/e2e_supervisor.mjs` and `liveSupervisor` in `web/test/e2e_livesupervisor.mjs` cover the settings tab, switch, project pool, draft after refusal, portable settings, line test and surface preview.
 - [x] AC-223 — `webSupervisor` covers the scoreboard, holds, scorecard, investigation and paged literal evidence at desktop and phone widths in Chromium and WebKit. `liveSupervisor` verifies the two-project collector and screen.
 - [x] AC-224 — `ac224_incident_grouping_and_clear` and `ac224_distinct_fingerprints_share_subject_and_clear_independently` cover grouping, level changes, missing input and recovery; `ac213_a_waiting_p0_task_reaches_the_owner_and_resolves_when_it_leaves_todo` checks that an age that only grew adds no timeline event. `liveIncidents` covers an actual collector outage and recovery. `e2e_supervisor.py` checks delivery failure. `e2e_supervisor_target.py` checks in a private terminumd, its red target's Bug task and re-run notice seeded in the store, that a red not yet run again stays quiet, a confirmed one tied to a never line opens one level 3 incident, and its Bug task's end gives the all-clear on it.
-- [x] AC-225 — `liveIncidents` in `web/test/e2e_liveincidents.mjs` drills a level 3 signal with two signed-in browsers and standalone Files, the pinned card and its timeline. Hold labels and action keys are exercised under AC-245. `ac225_an_interim_hold_says_its_deadline_on_the_incident_and_the_line` and `webSupervisor` cover an interim hold's deadline in the feed, the line, the card and the screen.
+- [x] AC-225 — `liveIncidents` in `web/test/e2e_liveincidents.mjs` drills a level 3 signal with two signed-in browsers and standalone Files, the pinned card and its timeline. Hold labels and action keys are exercised under AC-245.
 - [x] AC-226 — `ac226_owner_keys_are_audited_once_and_do_not_clear_the_cause` and `liveIncidents` cover snooze, acknowledgment, the recorded actor and time, and refusal without sign-in.
 - [x] AC-227 — `ac227_bounded_channel_stdin_and_exit` and `ac227_templates_exclude_case_prose_and_use_only_a_validated_origin` cover execution and the four templates. `scripts/e2e_supervisor.py` exercises signed-in configuration, the watchdog's notice and its all-clear. `e2e_supervisor_comms.py` covers the thread that queues the answer notice.
 - [x] AC-228 — `ac228_repeat_escalation_snooze_and_acknowledgment`, `ac228_acknowledged_incident_updates_keep_the_cool_down` and `ac228_quiet_hours_defer_ordinary_notices_and_keep_all_incidents` exercise the ladder, update cool-down and quiet hours. `ac228_an_incident_that_cleared_during_quiet_hours_sends_one_all_clear`, `ac228_a_waiting_notice_takes_quiet_hours_eligibility_from_its_own_latest_state`, `ac228_a_waiting_page_goes_only_while_the_owner_still_needs_it` and `ac228_a_supervisor_turned_back_on_pages_its_open_incidents_once` cover the stale backlog after quiet hours and after the Supervisor is turned back on.
@@ -2048,33 +1911,29 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-230 — `cargo test ac230` covers the old store, validation and answer records. `node web/test/e2e_all.mjs webQuestionChoices` checks wide and touch windows in Chromium and WebKit. `web/test/e2e_livedispatcher.mjs` checks the live answer and continuation.
 - [x] AC-231 — `ac231_supervisor_tools_pane_and_token` in `scripts/e2e_roles.py` checks every existing catalog tool at all three levels, pane identity, project scope and the fixed Dispatcher prompt. `ac231_supervisor_marks_follow_only_restored_panes`, `ac231_ac232_each_level_allows_exactly_its_list_of_the_catalog` and `ac231_an_unknown_local_peer_is_refused_while_a_supervisor_pane_is_marked` cover restored identity, the precise allowlists and an unknown caller. `e2e_supervisor_rounds.py` and `e2e_supervisor_comms.py` exercise the launchers' real pane marks.
 - [x] AC-232 — `scripts/e2e_roles.py` checks the owner changing a live pane's level, and `scripts/e2e_supervisor_settings.py` checks that importing preferences preserves it. `ac232_owner_sets_level_and_all_levels_page` delivers charter-breach notices to a private command at every level.
-- [x] AC-233 — `e2e_supervisor_rounds.py` covers automatic admission, the confidence gate, budget denial, deduplication and the owner's press. `ac233_waiters_use_distinct_weeks_and_impact` covers recurring signals and wait order. The checked-cause regression covers evidence revisions, escalation, recurrence, owner requests and an archived fix; `ac233_a_judged_episode_waits_for_escalation_recurrence_or_the_owner` covers a judged episode without a fix. `supervisor::interim_tests` covers the comparison's three outcomes, the interim hold's deadline, its end after a human's comment, a failed end, a strong finding that code's recomputation does not confirm, and one it confirms, which keeps the hold.
+- [x] AC-233 — `supervisor::rounds::admission_tests` (`ac233_no_signal_starts_a_round_without_the_owners_press`, `ac233_the_waiting_reason_is_written_for_the_owners_request_only`) and `ac233_ac237_ac238_the_upgrade_ends_self_started_rounds_and_keeps_fix_tasks_from_starting` cover owner-only admission, one round per fingerprint, the waiting reason and the upgrade. `e2e_supervisor_rounds.py` checks that a raised signal starts no round, then the signed press, deduplication and the incident press in private tmux; `e2e_supervisor_comms.py` that no review or audit is scheduled.
 - [x] AC-234 — `e2e_supervisor_rounds.py` checks exact case access, bounded data, the project's matching indexed memory with a secret redacted and an escaping link unread, the fixed prompt, a scoped mark before the first tool call, typed results, deadlines and cleanup in private tmux. `supervisor::case_memory::tests` cover matching, ranked caps, redaction, refused names, links and hard links, and a memory folder linked out of the project.
 - [x] AC-235 — `e2e_supervisor_rounds.py` refuses a wrong number and an unresolved row, records the refusal signal, counting each refusal, and keeps the finding after the named query and evidence pass; `ac235_each_refusal_counts` proves the count.
 - [x] AC-236 — `ac236_register_rank_ruling_and_recurrence` covers measured ranking, owner rulings, scoped evidence and protected yardsticks. `ac236_a_retaken_probe_sample_keeps_an_accepted_problem_accepted` and `ac236_a_window_input_keeps_an_accepted_spend_problem_accepted` keep an accepted problem accepted across the real collector's retaken samples and new usage rows; `ac236_a_hovering_level_reading_keeps_an_accepted_problem_until_its_window_clears` keeps it accepted while a probe reading resolves and returns, and reopens it on a return after a clear window; `ac236_a_new_failed_run_reopens_an_accepted_problem` reopens it on a new failed run, and `ac236_a_repeat_counted_while_its_signal_is_held_reopens_once_it_is_active` on a repeat counted while its signal was held. The Supervisor browser check exercises the register and ruling form.
-- [x] AC-237 — `dispatcher::round_usage` checks missing, partial, final, delayed and duplicate readings against the round that requested them. `ac237_a_codex_round_stays_open_for_its_final_reading_and_is_charged` keeps a Codex round's pane open after its finding until its turn-end reading, charges it, and ends a round without one at the wait. The private budget and reflection launch tests exercise Claude and Codex hooks. `ac237_judgment_reserve_and_caps` covers the investigation reserve, shared day and round caps, and overrun signals; `ac237_an_ordinary_round_stays_under_the_default_cap` the default round ceiling. `ac237_exhausted_judgment_holds_back_a_due_fix_until_the_owner_raises_the_ceiling` checks that a due fix task waits at the ceiling, and `ac237_ac245_code_still_holds_a_level_three_run_once_judgment_is_exhausted` that a code hold does not. `scripts/e2e_supervisor_budget.py` spends the ceiling with a real round's usage in a private terminumd, then checks the waiting investigation, continued collection, the critical page that starts with the budget notice, the digest, the due weekly review's decision card and the next review listing that card.
-- [ ] AC-238 — `ac238_fix_budget_and_critical_exception` covers admission order, the single decision card, a seeded charter exception and attribution by run; `ac238_at_the_fixes_ceiling_only_a_checked_breach_gets_its_fix` covers a live breach's P0 fix at the ceiling beside a level 3 by reversibility that waits on the card. `ac236_ac238_an_automatic_fix_task_names_its_measure_weeks_share_and_evidence` covers the title, measures, weeks, share, evidence links and hypothesis of a task made from a measure alone. `ac238_a_fix_task_archived_unrun_frees_its_problem_for_one_new_task` covers the return to confirmed, the one new task, the second archive's acceptance and a task done by hand or one that ran; `ac238_a_measure_alone_problem_that_claims_a_cause_is_rewritten` gives a measure-alone problem whose hypothesis claims a cause the words above.
+- [x] AC-237 — `ac237_a_round_ends_at_the_projects_time_limit_and_carries_no_token_cap` covers the 30-minute default, the owner's setting and its bounds; `ac237_a_round_past_its_time_limit_ends_though_admission_fails` ends a round with admission's input unreadable; `ac220_a_pack_with_removed_settings_still_reads` reads an older pack. `dispatcher::round_usage` checks missing, partial, final, delayed and duplicate readings against the round that requested them, and that no size of use fails a round. `ac237_a_codex_round_stays_open_for_its_final_reading_and_is_charged` keeps a Codex round's pane open after its finding until its turn-end reading. `e2e_supervisor_rounds.py` ends a real round at its time limit and frees its slot; `webSupervisor` shows the use with no limit.
+- [ ] AC-238 — `ac238_a_fix_task_never_starts_by_itself` checks that Auto-Dispatcher passes a fix task over while another Supervisor card stays eligible, and that run_task refuses it; `ac238_a_checked_breach_s_fix_is_p0_and_an_ordinary_level_three_fix_p1` covers severities with no budget; `ac238_a_fix_task_archived_unrun_frees_its_problem_for_one_new_task` the archive rule; `ac236_ac238_a_round_proposal_needs_a_checked_finding` that a round's proposal makes its task only after a checked finding, and that the task is not eligible. Open: §7.
 - [x] AC-239 — `ac239_marked_task_policy_and_override` covers marked eligibility, advisory ranks and the timed override. The role end-to-end check exercises the Supervisor tools on a private board.
-- [x] AC-240 — `ac240_decision_card_routing` verifies the finding and impact gates, a deferred routine choice and deduplication. `ac242_review_schedule_and_charter_due_once` covers the charter review date. `ac240_two_drifting_sessions_open_a_retro_card` opens one `/retro` card for two impact 0 sessions above threshold, names a session without figures as not counted, leaves one under its threshold out, asks nothing for a set inside one asked about and puts a third session on the waiting card. `ac240_one_drifting_session_waits_for_the_weekly_list` defers a single session to that week's list. `ac240_standing_rule_weighed_by_its_recurring_question` refuses a rule without a recurring question from its evidence, measures the question's askings before and after acceptance in both directions, leaves out a rule accepted with another option, and reports an unknown effect for a fresh rule and one naming no question.
+- [x] AC-240 — `ac240_decision_card_routing` verifies the finding and impact gates, a deferred routine choice and deduplication. `ac240_charter_due_asks_once` covers the charter review date. `ac240_two_drifting_sessions_open_a_retro_card` opens one `/retro` card for two impact 0 sessions above threshold, names a session without figures as not counted, leaves one under its threshold out, asks nothing for a set inside one asked about and puts a third session on the waiting card. `ac240_one_drifting_session_waits_for_the_weekly_list` defers a single session to that week's list. `ac240_standing_rule_weighed_by_its_recurring_question` refuses a rule without a recurring question from its evidence, measures the question's askings before and after acceptance in both directions, leaves out a rule accepted with another option, and reports an unknown effect for a fresh rule and one naming no question.
 - [x] AC-241 — `ac241_nudge_updates_one_comment` checks a level 0 refusal, a visible comment without a linked agent, and an in-place update. `ac241_a_hold_comments_once_with_its_undo_and_a_retry_or_repeat_adds_none` checks a hold as the only trigger, its fixed first line and undo on a stopped task, and no second comment on a refused retry or the signal's repeat; `ac241_a_shadow_hold_comments_nothing` checks a shadow hold; `ac241_a_hold_s_comment_waits_for_its_linked_agent` checks the notice waiting for the linked agent's next hook. AC-209 covers ordinary hook delivery.
-- [x] AC-242 — `scripts/e2e_supervisor_comms.py` runs a Routines task on a fake agent and checks the nine sections, project scope, ten-item cap and three recorded verdicts. `webSupervisor` exercises the review keys and `ac256_supervisor_scorecard_denominators` checks usefulness and owner load.
 - [x] AC-243 — `ac243_digest_only_when_new` checks the daily cap, quiet day, five-item bound and retained stale heartbeat. `scripts/e2e_supervisor_comms.py` checks the quiet and live APIs.
 - [ ] AC-244 — `scripts/e2e_supervisor_comms.py` checks the signed-in Talk press, the retained case prompt in private tmux, the hook notice and answer on the incident task. The manager skill path remains open.
 - [x] AC-245 — `ac245_hold_undo_and_switch_off` in `scripts/e2e_roles.py` covers the four holds and their undo, audit, project incidents, shadow and switch-off. The same drill checks role refusals. `supervisor::holds_tests` covers grouped runs, retry after a failed launch, incident closure and a seeded runaway raise stopped without a round; `supervisor::runaway_tests` covers the stop of only the raised run and no stop for a level 3 without the raise. `scripts/e2e_supervisor_runaway.py` drives the real detector over a private project: Auto-Dispatcher's run of the fake agent is raised to level 3, a shadow stop leaves it working, an eligible stop gives it up without a round, and after the owner's RUN the unchanged work is not stopped again. `webSupervisor` exercises the hold and incident controls in Chromium and WebKit.
 - [x] AC-246 — `supervisor::outcomes::tests` checks each decision type, three scheduled horizons and `self.unjudged`. `scripts/e2e_supervisor_outcomes.py` exercises the real collector with due decisions in a private store. `ac246_run_counts_each_typed_integration_return_of_its_episode` judges a run wrong on its episode's typed red, conflict or out exit, written by the queue's own writer, and ignore landed exits, earlier attempts and later ones.
 - [x] AC-247 — `ac247_two_unchanged_owner_releases_divert_only_that_rules_hold` checks hold isolation. `supervisor::outcomes::tests` checks distinct decisions, grouped alerts and replay. `scripts/e2e_supervisor_outcomes.py` checks the signed-in owner key and socket refusal. `webSupervisor` exercises the incident and replay controls in Chromium and WebKit. `liveSupervisor` repeats the owner workflow against a private terminumd.
-- [x] AC-248 — `supervisor::reflection_tests` checks trigger identity, lease generations and the decision band. `scripts/e2e_supervisor_reflection.py` runs each retained trigger through Dispatcher, private tmux and the proposal-only MCP role. `webSupervisor` shows the retained proposal.
-- [x] AC-249 — `ac249_agent_rates_and_sample_floor` checks measured run, task and price samples. `scripts/e2e_supervisor_reflection.py` checks the owner routing card with missing return data. `webSupervisor` displays a small sample and its interval.
+- [x] AC-249 — `ac249_agent_rates_and_sample_floor` checks measured run, task and price samples. `webSupervisor` displays a small sample and its interval.
 - [x] AC-250 — `ac250_surface_map_preview_and_diff` covers a multi-task batch, a new and an edited migration, missing diffs and an empty map. `webSupervisor` exercises unsaved preview and errors.
-- [x] AC-251 — `ac251_design_first_and_verify_requires_review_record` covers the mark, blocker, absent-record comment and repeated Verify with a review. `scripts/e2e_supervisor_design.py` checks the private integration queue and same-commit retry.
-- [x] AC-252 — `ac252_review_priority_budget_escalation_and_timeout` and `ac252_t3_needs_distinct_reviewers_and_the_owners_choice` cover priority, reuse, budget, time and sign-off. `scripts/e2e_supervisor_design.py` exercises the marked critic pane.
-- [x] AC-253 — `supervisor::config_tests` checks reproducible replay, versioned tune, coverage and breaker routing, shadow promotion, engine routing, one open engine request per detector and kind, and one-key revert. `e2e_supervisor_reflection.py` exercises the tools through a marked round. `webSupervisor` exercises the owner key in Chromium and WebKit.
+- [x] AC-251 — `ac251_design_first_and_verify_requires_review_record` covers the mark, blocker, absent-record comment and repeated Verify with a review; `ac251_a_gate_without_an_architecture_review_escalates_at_its_deadline` and `ac251_t3_needs_an_architecture_review_and_the_owners_choice` cover the late card, sign-off and no round. `scripts/e2e_supervisor_design.py` checks the private integration queue, no round, and the same-commit retry after a recorded review.
+- [x] AC-253 — `supervisor::config_tests` checks reproducible replay, versioned tune, coverage and breaker routing, shadow promotion, engine routing, one open engine request per detector and kind, and one-key revert. `webSupervisor` exercises the owner key in Chromium and WebKit.
 - [x] AC-254 — `ac254_mute_authority_and_expiry` checks the reason, owner, escalation and expiration. `ac254_collector_resumes_at_mute_expiry_without_new_events` checks the detector resumes at the boundary on a private store.
 - [x] AC-255 — `ac255_miss_from_owner_and_target_events` checks typed subject matching, shadow and muted evidence, missing proof and source deduplication; `ac255_the_red_target_s_own_signal_is_not_earlier_evidence_of_it` checks matching Verify evidence and unrelated signals on the same task. The watchdog test checks the delivering transaction and the upgrade test checks retained observations.
 - [x] AC-256 — `ac256_supervisor_scorecard_denominators` checks the seeded ledger, all metrics and the retention of measured results. `webSupervisor` checks samples and uncertainty on the screen.
 - [x] AC-257 — `ac257_sunset_age_and_exemptions` checks the eight- and sixteen-week boundaries, acted-on findings and protected scope. `webSupervisor` shows the removal proposal.
 - [x] AC-258 — `ac258_protected_state_denials` checks each level from its marked pane and with a manager token presented from that pane. Typed argument checks preserve the detector yardstick.
-- [x] AC-259 — `ac259_quarterly_audit_unedited_result` checks cadence, independence, budget and exact publication. `scripts/e2e_supervisor_reflection.py` exercises the real scheduled run and its tool scope.
 - [x] AC-260 — `ac260_probe_valid_invalid_timeout` checks approval, bounds, failures and discarded stale results. `ac260_standard_architecture_and_gate_detectors` checks real Git and gate inputs. `e2e_supervisor_probes.py` exercises the signed-in routes and independent collector.
 - [x] AC-261 — `ac261_git_release_metrics_and_owner_split` checks commit ancestry, tags, the owner split and allocation. `ac261_only_an_own_verify_records_its_outcome` distinguishes Verify from Prepare. `e2e_supervisor_probes.py` checks the live scoreboard with integration on and off.
 - [x] AC-262 — `ac262_outside_fields_and_deduplication` checks the closed reader projection, reference validation and duplicate suppression. `ac262_outside_indicator_uses_its_probe_and_guard` checks guard verdicts and probe replacement. `ac262_outside_task_needs_a_human_move_before_a_round` checks Auto-Dispatcher's round. `e2e_supervisor_probes.py` checks live collection and `webSupervisor` checks the settings and scoreboard in the browser.

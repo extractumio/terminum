@@ -188,7 +188,7 @@ fn ac211_window_inputs_are_not_repeats() {
     assert!(spend.evidence.len() >= 2, "the later usage row joined the evidence");
     assert_eq!(counts("task_dollars"), [(NOW + 10, 1)], "a growing spend total is one occurrence");
 
-    let diagnose = |evidence: &[Evidence], used, at| f.store.with(|tx| signals::diagnostic(tx, PROJECT, "self.budget",
+    let diagnose = |evidence: &[Evidence], used, at| f.store.with(|tx| signals::diagnostic(tx, PROJECT, "self.fights",
         ("round", "round-1", "judgment_round_tokens"), evidence, (used, 100.), at)).unwrap();
     diagnose(&[], 120., NOW);
     diagnose(&[], 150., NOW + 15);
@@ -296,7 +296,7 @@ fn ac217_persisting_signals_write_only_what_changed() {
     let d = Fixture::detector("repeated_failures");
     let pass = |at| evaluate(&f.store, PROJECT, at, std::slice::from_ref(&d)).unwrap().record(&f.store).unwrap();
     let mut big: Vec<_> = (0..4000).map(|i| Evidence::Events(format!("event-{i:032}"))).collect();
-    let diagnose = |evidence: &[Evidence], at| f.store.with(|tx| signals::diagnostic(tx, PROJECT, "self.budget",
+    let diagnose = |evidence: &[Evidence], at| f.store.with(|tx| signals::diagnostic(tx, PROJECT, "self.fights",
         ("round", "round-1", "judgment_round_tokens"), evidence, (150., 100.), at)).unwrap();
     let stored = || f.store.snapshot(SCHEMA, |tx| crate::tasks::ops::rows(tx, "SELECT subject_id, count, revision, evidence,
         last_seen FROM supervisor_signals ORDER BY subject_id", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?,

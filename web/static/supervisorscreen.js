@@ -8,7 +8,7 @@ import { el } from "./listparts.js";
 import { boardUrl, taskUrl } from "./tasklink.js";
 import { drawScorecard } from "./supervisorscorecard.js";
 import { drawRuleOutcomes } from "./supervisoroutcomes.js";
-import { drawAgentRates, drawReflections } from "./supervisorreflection.js";
+import { drawAgentRates } from "./supervisorrates.js";
 import { reportCards } from "./supervisorreports.js";
 import { incidentHistory } from "./supervisorincidents.js";
 import { onIncidents } from "./incidents.js";
@@ -101,29 +101,21 @@ function signal(record, enabled) {
   return panel;
 }
 
-const currency = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
 const shown = (...nodes) => stack(...nodes.filter(Boolean));
 const problemState = (state) => state === "accepted" ? "Accepted as is" : state.replaceAll("_", " ");
 
-function spending({ judgment, fixes }, eligible) {
+// AC-237, AC-238: what the owner's rounds used, never a limit; fix tasks wait for a human or the manager.
+function spending(rounds, eligible) {
   return [
-    folding("Judgment · last 7 days", () => stack(
-      note(`${numbers.format(judgment.tokens)} of ${numbers.format(judgment.limit_tokens)} tokens used · ${numbers.format(judgment.held_tokens)} reserved`),
-      ...(judgment.missing_rounds || judgment.partial_rounds || judgment.delayed_rounds ? [
-        note(`Ended rounds awaiting usage: ${judgment.missing_rounds} without a reading · ${judgment.partial_rounds} with partial usage. First reading after finding or closure: ${judgment.delayed_rounds}.`),
-      ] : []),
-      note(`Last 24 hours: ${numbers.format(judgment.day_tokens)} of ${numbers.format(judgment.day_limit_tokens)} tokens`),
-      note(`Per round: up to ${numbers.format(judgment.round_limit_tokens)} tokens`),
-      note(judgment.investigation_left === 0 || judgment.round_limit_tokens === 0
-        ? "Judgment limit reached. Code-only work continues."
-        : `${numbers.format(judgment.routine_left)} tokens left for routine work · ${numbers.format(judgment.investigation_left)} for Card and Incident level investigations`))),
-    folding("Fixes · last 7 days", () => shown(
-      note(`${currency.format(fixes.dollars)} of ${currency.format(fixes.limit_dollars)} used · ${currency.format(fixes.held_dollars)} reserved`),
-      note(`Estimated cost per run: ${currency.format(fixes.estimated_dollars_per_run)}`),
-      fixes.unpriced_runs ? note(`Actual cost unavailable for ${fixes.unpriced_runs} ${fixes.unpriced_runs === 1 ? "run" : "runs"}.`) : null,
-      fixes.exception_dollars ? note(`Charter exceptions: ${currency.format(fixes.exception_dollars)}`) : null,
-      note(eligible ? "Supervisor tasks are eligible for Auto-Dispatcher." : "Auto-Dispatcher is set to exclude Supervisor tasks."))),
+    folding("Rounds · last 7 days", () => shown(
+      note(`${numbers.format(rounds.tokens)} tokens over ${rounds.sampled_runs} ${rounds.sampled_runs === 1 ? "round" : "rounds"} with a reading`),
+      rounds.missing_rounds || rounds.partial_rounds || rounds.delayed_rounds
+        ? note(`Ended rounds awaiting usage: ${rounds.missing_rounds} without a reading · ${rounds.partial_rounds} with partial usage. First reading after finding or closure: ${rounds.delayed_rounds}.`)
+        : null)),
+    folding("Supervisor tasks", () => stack(
+      note("Fix tasks never start by themselves: a human or the project's manager starts them."),
+      note(eligible ? "Other Supervisor tasks are eligible for Auto-Dispatcher." : "Auto-Dispatcher is set to exclude Supervisor tasks."))),
   ];
 }
 
@@ -173,7 +165,7 @@ function problem(p) {
       part("ul", "sv-evidence", ...p.fix_options.map(f => el("li", null, `${f.layer} · ${f.action}`)))) : null,
     p.tasks.length ? stack(el("h3", null, "Fix tasks"),
       part("ul", "sv-evidence", ...p.tasks.map(id => part("li", null, reference(id))))) : null,
-    p.exception ? note("Verified charter breach. Its fix is exempt from the spending limit.") : null,
+    p.exception ? note("Verified charter breach. Its fix task is P0.") : null,
     p.breaches?.length ? part("ul", "sv-evidence", ...p.breaches.map(breachLine)) : null,
     p.action_ready === false && p.state !== "resolved" && p.state !== "accepted" ? note("Proposed fixes need a checked finding.") : null,
     p.new_evidence ? note(p.new_evidence) : null,
@@ -200,8 +192,7 @@ function heldAction(hold) {
   return part("article", "incident-card",
     el("h3", "incident-title", hold.task ? `${hold.label} · ${hold.task}` : hold.label),
     note(hold.reason),
-    ...[hold.until && note(`Interim: ends by ${stamp(hold.until)} with its verification, unless verification confirms the signal.`),
-      hold.end_failed && note(`Could not end with its verification: ${hold.end_failed}`)].filter(Boolean),
+    ...(hold.end_failed ? [note(hold.end_failed)] : []),
     keys, error);
 }
 
@@ -241,7 +232,6 @@ async function readScreen() {
     drawHolds(data.holds ?? []);
     drawScorecard(data.scorecard);
     drawRuleOutcomes(data, path, readScreen);
-    drawReflections(data.reflections ?? [], path);
     drawAgentRates(data.agent_rates ?? []);
     $("sv-reports").replaceChildren(...reportCards(data, path, readScreen));
     if (data.spending) $("sv-spending").replaceChildren(...spending(data.spending, data.marked_tasks_eligible));

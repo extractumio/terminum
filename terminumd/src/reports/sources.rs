@@ -52,17 +52,6 @@ pub fn routine_result(tx: &Transaction, t: &Task, result: &str, author: &str, at
     routine_report(tx, t, result, summary_of(result), author, at)
 }
 
-/// The Supervisor's weekly review finished: its report is the review as kept, whose decisions stay questions on
-/// their tasks, each linked from it (AC-279). The report's ID.
-pub fn weekly_review(tx: &Transaction, t: &Task, document: &str, decisions: usize, author: &str, at: i64) -> Result<Option<String>, String> {
-    let summary = match decisions {
-        0 => "No decision is waiting for you.".to_string(),
-        1 => "1 decision is waiting for you.".to_string(),
-        n => format!("{n} decisions are waiting for you."),
-    };
-    routine_report(tx, t, document, summary, author, at)
-}
-
 fn routine_report(tx: &Transaction, t: &Task, body: &str, summary: String, author: &str, at: i64) -> Result<Option<String>, String> {
     let Some(s) = crate::tasks::schedules::of_task(tx, &t.key)? else { return Ok(None) };
     let run = crate::dispatcher::runs::last_of(tx, &t.key)?.map(|r| r.id);

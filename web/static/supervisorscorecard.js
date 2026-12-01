@@ -4,7 +4,6 @@ import { el, plural } from "./listparts.js";
 import { levelText, levelTip, part, reading, stack } from "./supervisorfields.js";
 
 const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const money = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
 const percent = value => `${decimal.format(value * 100)}%`;
 const text = value => value == null ? "Unavailable" : decimal.format(value);
 const rate = ({ count, rate: { sample, value, interval_95 } }) => value == null
@@ -35,9 +34,9 @@ function missDetails(misses) {
 export function drawScorecard(s) {
   const target = $("sv-scorecard");
   if (!s) { target.replaceChildren(); return; }
-  const { resolved, decisions, misses, overrides, refusals, judgment, fixes, owner_load: load } = s;
-  const spend = (sample, unit, value, per, missing = 0) =>
-    `${sample ? value : "Unavailable"} · ${plural(sample, `measured ${unit}`)}${missing ? ` · ${missing} without complete pricing` : ""}${per ? ` · ${per} per resolution (n=${s.weekly_resolved})` : ""}`;
+  const { resolved, decisions, misses, overrides, refusals, rounds, owner_load: load } = s;
+  const spend = (sample, unit, value, per) =>
+    `${sample ? value : "Unavailable"} · ${plural(sample, `measured ${unit}`)}${per ? ` · ${per} per resolution (n=${s.weekly_resolved})` : ""}`;
   const coverage = misses.timely == null ? "" :
     ` · ${misses.timely} timely · ${misses.suppressed} suppressed · ${misses.absent} without prior evidence` +
     (misses.unverified ? ` · ${misses.unverified} with unverified prior evidence` : "");
@@ -49,10 +48,8 @@ export function drawScorecard(s) {
       reading("Overridden within 24 hours", rate(overrides)),
       reading("Findings refused", `${refusals.count} refused · ${plural(refusals.sample, "submission")}`),
       reading("Owner verdicts marked useful", rate(s.usefulness)),
-      reading("Judgment spend · last 7 days", spend(judgment.sample, "run", `${text(judgment.tokens)} tokens`,
-        judgment.per_resolution == null ? null : `${text(judgment.per_resolution)} tokens`)),
-      reading("Fix spend · last 7 days", spend(fixes.sample, "run", money.format(fixes.dollars),
-        fixes.per_resolution == null ? null : money.format(fixes.per_resolution), fixes.unpriced)),
+      reading("Round spend · last 7 days", spend(rounds.sample, "round", `${text(rounds.tokens)} tokens`,
+        rounds.per_resolution == null ? null : `${text(rounds.per_resolution)} tokens`)),
       reading("Owner load · last 7 days",
         `${plural(load.cards, "card")} · ${plural(load.pages, "page", "pages")} delivered · ${plural(load.presses, "verdict press", "verdict presses")} · ${text(load.verdict_minutes)} verdict minutes (${load.timed} timed)`)),
     el("p", "msay", "Stayed resolved measures recurrence after a fix landed. Rates below 30 observations are advisory."),

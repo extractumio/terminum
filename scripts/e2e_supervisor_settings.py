@@ -97,7 +97,7 @@ def ac220_export_redaction_and_import_confirmation(fixture, api_path, web_path):
     check("AC-220 defaults are available before a project is configured",
           view["revision"] == 0 and settings["level"] == "operator"
           and all(agent is None for agent in settings["tiers"].values())
-          and settings["budgets"]["judgment_percent"] == 3 and settings["budgets"]["fixes_percent"] == 10
+          and settings["round_minutes"] == 30 and "budgets" not in settings and set(settings["tiers"]) == {"small", "medium", "strong"}
           and all(settings["charter"]["indicators"].values()) and view["detector_defaults"])
     r(api_path + "/import", "POST", {"revision": 0, "file": json.dumps({
         "version": 1, "settings": {}, "probe_commands": {"..": "true"},

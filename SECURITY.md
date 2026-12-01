@@ -192,13 +192,14 @@ Only the signed-in owner's settings can change the level. Project imports preser
 Tokens keep their own roles.
 
 Observer can list and read its project's tasks. Advisor can also add comments and ask on
-a task linked to its pane; a round never creates a task, terminumd's governor does. Operator can also list runs, read the
+a task linked to its pane; a round never creates a task, the register does (`terminum-supervisor.md` AC-238). Operator can also list runs, read the
 project dashboard, promote a queued task, give up a run and start a free task on a
 named project agent. Dispatcher supplies the start prompt from the task IDs and fixed
 words. Give up frees the slot and leaves the window. Every level refuses terminal
 input, session closure, transcript and attachment access, pool and schedule management,
 token operations and protected settings. The critical line delivers incidents at every
-level. Round and Talk registration and the evidence, budget and hold tools follow their
+level. The Supervisor starts no agent run by itself: a round is the owner's Investigate press, ended at the
+project's round time limit, and Talk the owner's press. Round and Talk registration and the evidence and hold tools follow their
 own acceptance cases (`terminum-supervisor.md` AC-231, AC-232, AC-234, AC-235, AC-237–239,
 AC-244, AC-245, AC-258). Its report tools follow the level too: an Observer reads reports, an Advisor also
 makes them and adds to them, an Operator also changes and deletes them (`terminum-reports.md` AC-280).

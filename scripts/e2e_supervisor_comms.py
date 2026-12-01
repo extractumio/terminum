@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""AC-242–244 and terminum-reports.md AC-279: Routines, verdicts, the exception digest and the incident thread in private tmux."""
+"""AC-233, AC-243, AC-244: no schedule of its own, the exception digest, Talk and the incident thread in private tmux."""
 from contextlib import closing
 import json
 from pathlib import Path
@@ -47,7 +47,7 @@ def main():
                     {"project": project, "name": title, "kind": "claude", "at_once": 1, "command": command})["id"]
 
     def enable(path, project, agent=None):
-        settings = {"level": "advisor", "budgets": {"judgment_floor_tokens": 400000, "round_token_ceiling": 2000}}
+        settings = {"level": "advisor"}
         if agent:
             settings["tiers"] = dict(strong=agent, small=agent)
         call(path + "/settings", "PUT", {"revision": 0, "settings": settings})
@@ -71,43 +71,13 @@ def main():
     try:
         t.start()
         secret = t.signin()
-        project, path = create_project("Weekly review")
         quiet, quiet_path = create_project("Quiet project")
-        check("AC-242 without a strong agent there is no review schedule", enable(quiet_path, quiet) == [])
-        check("AC-243 a quiet project has no exception digest", call(quiet_path + "/screen")["digest"] is None)
-        agent = make_agent(project, "Weekly agent")
-        [schedule] = enable(path, project, agent)
-        check("AC-242 a strong agent with one slot has one weekly Routines schedule",
-              schedule["title"] == "Supervisor weekly review" and schedule["cron"] and not schedule["paused"])
-        at = int(time.time())
-        for n in range(14):
-            seed(project, f"signal-{n}", 1, "shadow" if n >= 10 else "raised", at)
-        task = call(f"/api/schedules/{schedule['id']}/run", "POST", {})["task"]
-        result = wait_line("review")
-        context = json.loads(result["review"]["content"][0]["text"])
-        report = wait_for(lambda: call(path + "/screen")["review"], bool, 12, every=.15)
-        headings = ["Decisions waiting for you", "Top three register problems", "Resolved and recurred",
-                    "Effort allocation", "Agent performance", "Owner bottlenecks", "Indicator verdicts",
-                    "Supervisor outcomes and budgets", "Verdict batch"]
-        order = [report["result"].find(name) for name in headings]
-        check("AC-242 the scheduled agent reads its own measured context and publishes the nine sections",
-              context["task"] == report["task"] == task and context["project"] == project
-              and len(context["indicators"]) == 7 and min(order) == 3 and order == sorted(set(order))
-              and result["refused"]["isError"] and not result["finished"]["isError"])
-        inbox = [r for r in call("/api/reports")["reports"] if r["source"]["task"] == task]
-        kept = call(f"/api/reports/{inbox[0]['id']}") if inbox else {}
-        check("AC-279 the weekly review reaches the owner as one report: the review as kept, its decisions counted",
-              len(inbox) == 1 and kept["body"] == report["result"]
-              and kept["summary"].endswith("waiting for you.") and call(f"/api/tasks/{task}")["status"] == "DONE", inbox)
-        check("AC-242 the verdict batch is capped and unanswered items have no verdict",
-              len(report["items"]) == 10 and all(x["verdict"] is None for x in report["items"])
-              and sum(int(x["fingerprint"].split("-")[-1]) >= 10 for x in report["items"]) == 3)
-        for key, verdict in zip((x["fingerprint"] for x in report["items"]), ("useful", "not_useful", "wrong")):
-            press = dict(task=task, fingerprint=key, verdict=verdict)
-            assert call(path + "/verdicts", "POST", press)["verdict"] == verdict
-            assert request(quiet_path + "/verdicts", "POST", press)[0] == 400
-        check("AC-242 each verdict key records an owner press",
-              call(path + "/screen")["review"]["verdict_presses"] == 3)
+        check("AC-243 a quiet project has no exception digest", enable(quiet_path, quiet) == []
+              and call(quiet_path + "/screen")["digest"] is None)
+        project, path = create_project("Strong agent")
+        agent = make_agent(project, "Strong agent")
+        check("AC-233 a Supervisor with a strong agent schedules no review or audit of its own",
+              enable(path, project, agent) == [] and "review" not in call(path + "/screen"))
 
         incident_project, incident_path = create_project("Incident project")
         talk_agent = make_agent(incident_project, "Incident agent", ["--round-mode", "thread", "--thread-barrier", str(barrier)])

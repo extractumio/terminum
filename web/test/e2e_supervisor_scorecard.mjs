@@ -43,7 +43,7 @@ export async function checkOutsideSave(panel, settings) {
 export const SMALL_RATE = { sample: 12, value: .25, interval_95: [.09, .53], can_gate: false, missing: null };
 export const MISSING_RATE = { sample: 0, value: null, interval_95: null, can_gate: false, missing: "Project integration is off." };
 
-export function scorecardFixture(DATE, LITERAL) {
+export function scorecardFixture(DATE) {
   return {
     scorecard: {
       resolved: { count: 3, watching: 1, recurred: 0, rate: SMALL_RATE },
@@ -51,28 +51,20 @@ export function scorecardFixture(DATE, LITERAL) {
       misses: { count: 1, sample: 3, timely: 1, suppressed: 1, absent: 0, unverified: 1, recent: [{ source: "owner_bug", subject: "API-12",
         first_evidence_at: DATE, signal_state: "shadow" }] },
       overrides: { count: 0, rate: MISSING_RATE }, refusals: { count: 1, sample: 2 },
-      usefulness: { count: 3, rate: SMALL_RATE }, judgment: { tokens: 600, sample: 3, per_resolution: 600 },
-      fixes: { dollars: 2, sample: 1, unpriced: 1, per_resolution: null }, weekly_resolved: 1,
+      usefulness: { count: 3, rate: SMALL_RATE }, rounds: { tokens: 600, sample: 3, per_resolution: 600 }, weekly_resolved: 1,
       owner_load: { cards: 2, pages: 1, presses: 1, timed: 1, verdict_minutes: 2.5 },
     },
-    audit: { latest: { at: DATE, task: "S_API-9", report: `  Audit evidence\n\n  ${LITERAL}\n` },
-      status: "No eligible slot for the latest audit.", last_due: DATE + 90 * 86400 },
     outside_indicators: [{ name: "Downloads", probe: "store", verdict: "worse", guard: "Guard metric · failures",
       metrics: [{ name: "downloads", unit: "count", verdict: "better", missing: null, before: 10, current: 20, noise: 0 },
         { name: "failures", unit: "count", verdict: "worse", missing: null, before: 1, current: 3, noise: 0 }] }],
   };
 }
 
-export async function checkScorecard(page, reports, suffix, LITERAL) {
+export async function checkScorecard(page, reports, suffix) {
   await shot(page, `supervisor-reports-${suffix}`);
-  await reports.getByText("Quarterly audit ·", { exact: false }).click();
-  const quarterly = reports.locator("pre");
-  check("AC-259 the audit shows its exact text and the latest firing's failure",
-    await quarterly.textContent() === `  Audit evidence\n\n  ${LITERAL}\n`
-    && await reports.getByText("No eligible slot", { exact: false }).isVisible()
-    && await reports.locator("img").count() === 0
+  check("AC-256 the reports show no quarterly audit and stay within the page",
+    await reports.getByText("Quarterly audit", { exact: false }).count() === 0
     && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await shot(page, `supervisor-audit-${suffix}`);
   const scorecard = page.locator("#sv-scorecard");
   check("AC-255 the scorecard distinguishes delivery, suppression and missing proof",
     await scorecard.getByText("1 timely · 1 suppressed · 0 without prior evidence · 1 with unverified prior evidence", { exact: false }).isVisible());

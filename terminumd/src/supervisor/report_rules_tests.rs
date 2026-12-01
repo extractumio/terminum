@@ -173,9 +173,6 @@ fn ac276_a_report_alerts_once_whatever_happens_to_it_later() {
     f.store.with(|tx| record::stamp(tx, &second, Stamp::Read, None)).unwrap();
     f.live(Rule::ReportCritical, NOW + 3900).record(&f.store).unwrap();
     assert_eq!(open_incidents(&f), 0, "unread again after its incident closed: no second alert");
-    let postmortems: i64 = f.store.with(|tx| tx.query_row("SELECT count(*) FROM supervisor_reflections WHERE triggers LIKE '%incident_postmortem%'",
-        [], |r| r.get(0)).map_err(sql)).unwrap();
-    assert_eq!(postmortems, 0, "a critical report's incident gets no postmortem round: its author said what happened");
 
     // a Supervisor round's own critical report never feeds an incident
     let own = f.store.with(|tx| record::create(tx, New { project: PROJECT.into(), title: "Round".into(), summary: "s".into(), body: "b".into(),

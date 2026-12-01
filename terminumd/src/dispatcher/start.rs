@@ -111,23 +111,16 @@ pub struct Opening<'a> {
 
 /// Opens the window, links it and says so: its key.
 pub async fn open(app: &Shared, o: Opening<'_>) -> Result<String, String> {
-    let id = o.run.to_owned();
-    let launch = if !o.tasks.is_empty() && store(app, move |tx| crate::supervisor::audit::is_run(tx, &id)).await? {
-        Launch::Audit
-    } else { Launch::Immediate };
-    open_pane(app, o, launch).await
+    open_pane(app, o, false).await
 }
 
 /// AC-234: no unmarked program runs while the store and tmux are recording the pane.
 pub(super) async fn open_supervisor(app: &Shared, o: Opening<'_>) -> Result<String, String> {
-    open_pane(app, o, Launch::Round).await
+    open_pane(app, o, true).await
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Launch { Immediate, Round, Audit }
-
-async fn open_pane(app: &Shared, o: Opening<'_>, launch: Launch) -> Result<String, String> {
-    let staged = launch != Launch::Immediate;
+/// `staged`: a Supervisor round's pane, marked before its program starts (AC-234); else the program starts at once.
+async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String, String> {
     let (pane, place) = open_window(app, o.server, o.project, o.folder, o.command, staged).await?;
     if !staged {
         crate::inputs::wrote(app, crate::inputs::Who::dispatcher("dispatcher.start", o.run, o.tasks, o.agent), "launch", o.server, &pane, o.command, None, o.project);
@@ -145,7 +138,7 @@ async fn open_pane(app: &Shared, o: Opening<'_>, launch: Launch) -> Result<Strin
         for task in &tasks {
             ops::link(tx, DISPATCHER, task, Some(&k), ops::now())?;
         }
-        if launch == Launch::Round {
+        if staged {
             crate::supervisor::rounds::mark(tx, &run, &k)?;
             a.dispatcher.track_pane(&k, &run, &round_project);
             a.dispatcher.remember_round(tx, &k, &run)?;
@@ -172,10 +165,7 @@ async fn open_pane(app: &Shared, o: Opening<'_>, launch: Launch) -> Result<Strin
     }
     if staged {
         let run = o.run.to_owned();
-        let allowed = store(app, move |tx| match launch {
-            Launch::Audit => crate::supervisor::audit::check_start(tx, &run),
-            _ => crate::supervisor::rounds::check_first_prompt(tx, &run),
-        }).await;
+        let allowed = store(app, move |tx| crate::supervisor::rounds::check_first_prompt(tx, &run)).await;
         let line = format!("respawn-pane -k -t {pane} {}", window_command(o.folder, o.command, &tmux_of(o.server), true));
         let started = match allowed {
             Ok(()) => marked_command(o.server, &pane, o.run, &line).await,
@@ -317,7 +307,6 @@ async fn type_prompt(app: &Shared, r: &Run, server: &Server, pane: &str, prompt:
         app.hooks.session(&server.key(pane)).map(|(_, s)| s).filter(|s| hooks::good_id(s))
     };
     let wrote = store(app, move |tx| {
-        if crate::supervisor::audit::is_run(tx, &id)? { crate::supervisor::audit::check_start(tx, &id)?; }
         runs::change(tx, &id, |now| {
             if now.is_starting() {
                 now.state = Phase::Typed;

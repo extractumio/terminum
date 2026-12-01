@@ -212,7 +212,7 @@ fn kept_slot(tx: &Transaction, agent: &str, task: &str) -> Result<Option<Slot>, 
     if integration.is_some() {
         return Ok(Some(Slot::Integration));
     }
-    Ok(schedules::of_task(tx, task)?.filter(|s| (s.active() || s.supervisor_review) && s.agent == agent).map(|s| if s.supervisor_review { Slot::Supervisor } else { Slot::Schedule }))
+    Ok(schedules::of_task(tx, task)?.filter(|s| s.active() && s.agent == agent).map(|_| Slot::Schedule))
 }
 
 /// The runs standing in kept slots, of the runs `ids`: of each agent's runs of one task of its schedules not paused,
@@ -225,7 +225,6 @@ fn in_kept(tx: &Transaction, ids: &[&str], kept: &BTreeMap<String, Kept>) -> Res
     let ids = runs::listed_keys(ids);
     let scheduled: Vec<(String, String)> = rows(tx, "SELECT DISTINCT r.id, r.agent_id, r.rowid FROM runs r JOIN run_tasks rt ON rt.run = r.id JOIN schedule_fires f ON f.task = rt.task JOIN schedules s ON s.id = f.schedule
                  WHERE r.id IN (SELECT value FROM json_each(?1)) AND s.agent_id = r.agent_id AND s.paused = 0 AND s.deleted_at IS NULL
-                   AND NOT EXISTS (SELECT 1 FROM supervisor_scheduled_reviews v WHERE v.schedule = s.id)
                    AND (SELECT count(*) FROM run_tasks x WHERE x.run = r.id) = 1 ORDER BY r.rowid",
             [&ids], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let integrating: Vec<(String, String)> = rows(tx, "SELECT DISTINCT r.id, r.agent_id, r.rowid FROM runs r JOIN run_tasks rt ON rt.run = r.id JOIN integration_batches b ON b.task = rt.task
@@ -234,8 +233,7 @@ fn in_kept(tx: &Transaction, ids: &[&str], kept: &BTreeMap<String, Kept>) -> Res
     let supervising = rows(tx, "SELECT r.id, r.agent_id FROM runs r
         WHERE r.id IN (SELECT value FROM json_each(?1)) AND (
           EXISTS (SELECT 1 FROM supervisor_rounds q WHERE q.run = r.id AND q.ended_at IS NULL)
-          OR EXISTS (SELECT 1 FROM supervisor_talks t WHERE t.run = r.id)
-          OR EXISTS (SELECT 1 FROM supervisor_review_runs v WHERE v.run = r.id))
+          OR EXISTS (SELECT 1 FROM supervisor_talks t WHERE t.run = r.id))
         ORDER BY r.rowid",
         [&ids], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let mut out = HashMap::new();

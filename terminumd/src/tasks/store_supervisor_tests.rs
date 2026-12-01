@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! terminum-supervisor.md AC-233, AC-237, AC-238: the upgrade that ends the Supervisor's own runs.
+
+use super::*;
+
+#[test]
+fn ac233_ac237_ac238_the_upgrade_ends_self_started_rounds_and_keeps_fix_tasks_from_starting() {
+    let path = crate::testutil::fresh_dir("store-schema69").join("kanban.sqlite");
+    let mut db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "foreign_keys", "ON").unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..68]).unwrap();
+    db.execute_batch(r#"
+        INSERT INTO users (id, name, kind, role) VALUES ('supervisor:default', 'Supervisor', 'agent', 'agent');
+        INSERT INTO agents (id, name, kind, command, color, project) VALUES ('a', 'a', 'codex', '', 0, 'default');
+        INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body) VALUES
+            ('fix', 1, 'default', 'TODO', 'P1', 1, 'human', 1, 'Fix', ''), ('card', 2, 'default', 'TODO', 'P1', 2, 'human', 1, 'Card', '');
+        INSERT INTO schedules (id, number, project, title, body, severity, agent_id, cron, budget_seconds, last_due, author, created_at, updated_at)
+            VALUES ('review', 1, 'default', 'Supervisor weekly review', '', 'P2', 'a', '0 9 * * 1', 600, 1, 'human', 1, 1),
+                   ('own', 2, 'default', 'Nightly', '', 'P2', 'a', '0 3 * * *', 600, 1, 'human', 1, 1);
+        INSERT INTO supervisor_reviews (project, schedule) VALUES ('default', 'review');
+        INSERT INTO supervisor_settings (project, revision, pack) VALUES ('default', 2,
+            '{"level":"advisor","tiers":{"small":"a","independent":"a"},"budgets":{"judgment_percent":3},"guardrails":{"threshold_percent":50,"decisions_minimum":30}}');
+        INSERT INTO supervisor_signals (fingerprint, project, detector, subject_kind, subject_id, metric, evidence, measure, scores,
+            first_seen, last_seen, count, state) VALUES
+            ('auto', 'default', 'flow.stuck', 'task', 'fix', 'm', '[]', '{}', '{}', 1, 1, 1, 'new'),
+            ('pressed', 'default', 'flow.stuck', 'task', 'card', 'm', '[]', '{}', '{}', 1, 1, 1, 'new'),
+            ('spend', 'default', 'self.budget', 'project', 'default', 'judgment_tokens', '[]', '{}', '{}', 1, 1, 1, 'raised');
+        INSERT INTO supervisor_round_requests (fingerprint, owner_requested, reason) VALUES ('auto', 0, 'waits'), ('pressed', 1, NULL);
+        INSERT INTO supervisor_problems (id, project, title, lens, hypothesis, disproof, options, confidence, effort, state, opened_at)
+            VALUES (1, 'default', 'P', 'flow', '', '', '[]', 1, 1, 'fix_in_work', 1);
+        INSERT INTO supervisor_problem_tasks VALUES (1, 'fix');
+        INSERT INTO supervisor_task_marks (task, project, estimate) VALUES ('fix', 'default', 0), ('card', 'default', 0);
+        INSERT INTO supervisor_holds (project, kind, target, fingerprint, detector, response, level, reason, actor, applied_at, shadow, until)
+            VALUES ('default', 'pause_integration', '', 'pressed', 'flow.stuck', 'R4', 2, 'Interim.', 'system', 1, 0, 100);
+    "#).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS).unwrap();
+    let one = |sql: &str| db.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(one("SELECT group_concat(id) FROM schedules WHERE deleted_at IS NULL"), "own", "the review schedule is gone, the owner's stays");
+    assert_eq!(one("SELECT group_concat(fingerprint) FROM supervisor_round_requests"), "pressed", "only the owner's press waits");
+    assert_eq!(one("SELECT state FROM supervisor_signals WHERE fingerprint = 'spend'"), "resolved");
+    let pack: serde_json::Value = serde_json::from_str(&one("SELECT pack FROM supervisor_settings")).unwrap();
+    assert_eq!(pack, serde_json::json!({"level":"advisor","tiers":{"small":"a"},"guardrails":{"threshold_percent":50}}));
+    let (until, why): (Option<i64>, String) = db.query_row("SELECT until, end_failed FROM supervisor_holds", [],
+        |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert!(until.is_none() && why.contains("Keep or release"), "an interim hold stays, for a key to release: {why}");
+    assert_eq!(one("SELECT group_concat(task || '=' || eligible) FROM (SELECT * FROM supervisor_auto_marks ORDER BY task)"),
+        "card=1,fix=0", "a fix task never starts by itself");
+    for gone in ["supervisor_reviews", "supervisor_reflections", "supervisor_budget_cards", "supervisor_scheduled_reviews"] {
+        let left: i64 = db.query_row("SELECT count(*) FROM sqlite_schema WHERE name = ?1", [gone], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "{gone}");
+    }
+}

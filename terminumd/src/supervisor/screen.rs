@@ -63,9 +63,7 @@ struct Screen {
     breakers: Vec<super::breakers::Open>,
     outcomes: Vec<super::outcomes::Score>,
     scorecard: serde_json::Value,
-    audit: serde_json::Value,
     agent_rates: Vec<serde_json::Value>,
-    reflections: Vec<serde_json::Value>,
     indicators: Vec<Indicator>,
     outside_indicators: Vec<outside_indicators::Indicator>,
     probes: Vec<super::probes::Status>,
@@ -76,8 +74,6 @@ struct Screen {
     config_changes: Vec<super::config_changes::Entry>,
     sunset: Vec<super::config_lifecycle::Status>,
     digest: Option<super::digest::Digest>,
-    review: Option<super::review::Published>,
-    review_setup_error: Option<String>,
     #[serde(flatten)]
     signals: SignalPage,
 }
@@ -126,26 +122,23 @@ async fn screen(State(app): State<Shared>, Path(id): Path<String>, Query(query):
             let signal = signals::get(tx, &id, &key)?;
             page.signals.insert(0, ShownSignal { signal, investigation: rounds::status(tx, &key)? });
         }
-        let review_setup_error = tx.query_row("SELECT (SELECT review_setup_error FROM project_supervisor WHERE project = ?1)",
-            [&id], |r| r.get(0)).map_err(crate::tasks::ops::sql)?;
         let spending = governor::spending(tx, &id, at)?;
         let saved = settings::read(tx, &id)?.settings;
         let probes = if page.investigations_enabled { super::probes::statuses(tx, &id, at)? } else { Vec::new() };
         Ok(Screen { project_name, scorecard: super::measures::read(tx, &id, at, &spending)?,
-            audit: super::audit::shown(tx, &id)?, holds: super::holds::list(tx, &id)?,
+            holds: super::holds::list(tx, &id)?,
             indicators: indicators(tx, &id, at, &saved)?,
             outside_indicators: outside_indicators::read(tx, &id, at, &saved.charter.outside_indicators)?,
             signals: page,
             probes,
             breakers: super::breakers::list(tx, &id)?, outcomes: super::outcomes::scores(tx, &id)?,
-            agent_rates: super::spend::review_rates(tx, &id, super::review_data::window(at))?,
-            reflections: super::reflection::shown(tx, &id)?,
+            agent_rates: super::spend::agent_rates(tx, &id, super::Window::week(at))?,
             problems: register::ranked(tx, &id, at, true)?, spending,
             marked_tasks_eligible: crate::tasks::auto::setting(tx, &id)?.supervisor_tasks,
             decisions: super::decisions::cards(tx, &id)?, digest: super::digest::latest(tx, &id)?,
             config_changes: super::config_changes::list(tx, &id, 0)?,
             sunset: super::config_lifecycle::status(tx, &id)?,
-            review: super::review::latest(tx, &id)?, review_setup_error })
+        })
 
     })).await)
 }

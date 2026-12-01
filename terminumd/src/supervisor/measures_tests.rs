@@ -96,7 +96,6 @@ fn ac255_miss_from_owner_and_target_events() {
         assert_eq!(card["misses"]["absent"], 3);
         assert_eq!(card["misses"]["suppressed"], 2);
         assert_eq!(card["misses"]["timely"], 1);
-        assert_eq!(super::reflection::shown(tx, PROJECT)?.len(), 5);
         Ok(())
     }).unwrap();
 }
@@ -144,12 +143,9 @@ fn ac256_supervisor_scorecard_denominators() {
     f.write("INSERT INTO supervisor_verdicts (task,fingerprint,at,verdict,active_seconds)
         VALUES ('review','fixed',?1,'useful',30)", [as_of - 2]);
     f.write("INSERT INTO supervisor_task_marks (task,project,estimate) VALUES ('fix',?1,0)", [PROJECT]);
-    f.write("INSERT INTO supervisor_review_runs (run,project,cap,generation) VALUES ('judgment-run',?1,100,1)", [PROJECT]);
     f.write("INSERT INTO supervisor_rounds (id,run,project,generation,fingerprint,signal_revision,case_file,deadline,
         finding,refused,ended_at) VALUES ('round','judgment-run',?1,1,'fixed',1,?2,?3,?4,2,?3)",
         (PROJECT, r#"{"kind":"investigation"}"#, as_of - 10, r#"{"confidence":0.8}"#));
-    // The investigation represents this run in spend, so it must be counted once.
-    f.write("DELETE FROM supervisor_review_runs WHERE run = 'judgment-run'", []);
     f.write("INSERT INTO supervisor_actions (id,project,detector,response,kind,source,fingerprint,target,at)
         VALUES (1,?1,'flow.failed_repeat','R2','cause','judgment-run','fixed','fixed',?2),
                (2,?1,'flow.failed_repeat','R2','fix','made-fix','fixed','fix',?2),
@@ -177,10 +173,9 @@ fn ac256_supervisor_scorecard_denominators() {
         assert_eq!(m["usefulness"]["rate"]["value"], 1.0);
         assert_eq!(m["calibration"][0]["sample"], 1);
         assert!(m["calibration"][0]["rate"].is_null());
-        assert_eq!(m["judgment"]["tokens"], 66);
-        assert_eq!(m["judgment"]["sample"], 1);
-        assert!(m["fixes"]["dollars"].as_f64().unwrap() > 0.);
-        assert_eq!(m["fixes"]["sample"], 1);
+        assert_eq!(m["rounds"]["tokens"], 66);
+        assert_eq!(m["rounds"]["sample"], 1);
+        assert!(m.get("fixes").is_none(), "no fix spend is measured: nothing spends it by itself");
         assert_eq!(m["weekly_resolved"], 1);
         assert_eq!(m["owner_load"], json!({"cards":1,"pages":1,"presses":1,"timed":1,"verdict_minutes":0.5}));
         let future = as_of + 3601;
@@ -198,11 +193,11 @@ fn ac258_protected_state_denials() {
     use crate::roles::Role;
     use crate::supervisor::{Level, config_changes, register};
 
-    let names = ["set_supervisor_level", "set_supervisor_budgets", "set_scorecard", "set_yardstick",
+    let names = ["set_supervisor_level", "set_round_minutes", "set_scorecard", "set_yardstick",
         "record_owner_verdict", "edit_ledger", "set_charter", "set_guardrails", "set_channels",
         "set_probes", "revert_config_change"];
     let protected = [
-        ("level", json!("operator")), ("budgets", json!({"judgment_ceiling":1})),
+        ("level", json!("operator")), ("round_minutes", json!(240)),
         ("scorecard", json!({"window":1})), ("yardstick", json!({"weeks":1})),
         ("verdicts", json!([])), ("ledger", json!([])), ("never", json!([])), ("priorities", json!([])),
         ("guardrails", json!({"threshold_percent":99})), ("channels", json!([])), ("probes", json!({})),

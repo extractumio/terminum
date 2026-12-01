@@ -455,20 +455,3 @@ pub(super) fn list(tx: &Transaction, project: &str, after: i64) -> Result<Vec<En
     Ok(entries)
 }
 
-pub(super) fn weekly(tx: &Transaction, project: &str, at: i64) -> Result<String, String> {
-    let mut lines = list(tx, project, at - super::WEEK)?.into_iter().map(|entry| {
-        let status = if entry.reverted { "reverted" } else { entry.decision.as_deref().unwrap_or("awaiting a decision") };
-        format!("- Change {} · {} · {} · {}. {}", entry.id, entry.detector, entry.class, status, entry.replay)
-    }).collect::<Vec<_>>();
-    lines.extend(super::config_lifecycle::status(tx, project)?.into_iter().map(|entry| {
-        let status = if entry.removal { "proposed for removal" } else { "weekly review only" };
-        format!("- {} · {status}.", entry.detector)
-    }));
-    Ok(lines.join("\n"))
-}
-
-pub(super) fn for_reflection(tx: &Transaction, project: &str, run: &str, id: i64) -> Result<(String, String), String> {
-    tx.query_row("SELECT proposal, replay FROM supervisor_config_changes WHERE project = ?1 AND author = ?2 AND id = ?3",
-        (project, run, id), |r| Ok((r.get(0)?, signals::decode::<Receipt>(r, 1)?.summary())))
-        .optional().map_err(sql)?.ok_or("Cite a configuration change submitted by this reflection.".into())
-}
