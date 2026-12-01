@@ -134,7 +134,7 @@ async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>,
         None => None,
     };
     // a host's folder, when the human set one, wins over the shown pane's (terminum-remote.md AC-290)
-    let host = (!server.is_local()).then(|| crate::hosts::place::of(app, &server.name)).unwrap_or_default();
+    let host = if server.is_local() { Default::default() } else { crate::hosts::place::of(app, &server.name) };
     let (dir, note) = match (&place, &shown) {
         _ if !host.dir.is_empty() => (host_folder(app, &server, &host.dir).await?, None),
         (Some(_), Some(pane)) => folder_of(&server, pane).await,
