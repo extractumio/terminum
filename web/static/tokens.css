@@ -135,7 +135,7 @@
 }
 /* a light theme (app.js sets .light): shadows lift rather than stain, folder hues darken; the
    material's light shows only where it is brighter than the surface, its shade is softer */
-:root.light { --link: #2f6fdf; --shadow-a: 18%; --dir-l: .62; --dir-c: .11; --host-l: .50; --host-c: .14;
+:root.light { --link: #2f6fdf; --shadow-a: 18%; --dir-l: .62; --dir-c: .11; --host-l: .46;
   /* --muted (3.2-3.6:1) and danger 80% (3.1:1) fall under 4.5:1 for small text on a light theme */
   --muted-text: color-mix(in srgb, var(--t-fg) 75%, var(--t-bg)); --danger-text: color-mix(in srgb, var(--danger) 45%, var(--t-fg));
   --m-hi: rgb(255 255 255 / .7); --m-lo: rgb(0 0 0 / .1); --m-hi-ctl: rgb(255 255 255 / .8); --m-lo-ctl: rgb(0 0 0 / .16);

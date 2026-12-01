@@ -158,7 +158,7 @@ Scenario: AC-01 edge — a remote host's session
 Scenario: AC-01 edge — each host its own color
   Given hosts "devbox" and "buildbox" are attached, and "buildbox" has "work" of its tmux attached by name (AC-89)
   Then each host has a saturated color of its own, as a terminal's ANSI colors: its group's name, its "tmux" and "terminum" marks, the group of each of its attached sessions and every row naming it (in a project too, and the shown pane's header) are in it; this Mac's sessions keep blue
-  And the color comes from the host's name in one of eight hues, none near this Mac's blue: every page and device gives a host the same one, two hosts get two while eight are not taken, and a host keeps its color while the hosts listed stay the same
+  And the color comes from the host's name in one of six hues, none near this Mac's blue nor the orange, red and amber a row says other things in: every page and device gives a host the same one, two hosts get two while six are not taken, and a host keeps its color while the hosts listed stay the same
   And on a light theme the same hues are darker, so the names keep 4.5:1 against the list
 Scenario: AC-01 edge — the first start
   Given no tmux server on the "terminum" socket
@@ -1632,7 +1632,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 
 ## 11. Checklist with Definition of Done
 
-- [x] AC-01 — web/test/e2e_tmux.mjs, `cargo test manager::tests` (a problem goes on the fast path back), web/test/e2e_rows.mjs, web/test/e2e_header.mjs, web/test/e2e_live.mjs, web/test/dircolors.test.mjs, scripts/e2e_core.py, terminumd/src/tmux/titles_tests.rs
+- [x] AC-01 — web/test/e2e_tmux.mjs, web/test/e2e_look.mjs, `cargo test manager::tests` (a problem goes on the fast path back), web/test/e2e_rows.mjs, web/test/e2e_header.mjs, web/test/e2e_live.mjs, web/test/dircolors.test.mjs, scripts/e2e_core.py, terminumd/src/tmux/titles_tests.rs
 - [x] AC-02 — `cargo test page::hist::request_tests`, `web/test/e2e_requests.mjs`, `node web/test/e2e_live.mjs requests`, web/test/e2e_tmux.mjs, web/test/e2e_live.mjs, web/test/e2e_livejitter.mjs, web/test/e2e_livelimit.mjs, web/test/e2e_openend.mjs, scripts/e2e_core.py, terminumd/src/page/hist_tests.rs
 - [x] AC-03 — terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
 - [x] AC-04 — web/test/e2e_screen.mjs, web/test/e2e_switch.mjs, web/test/e2e_resize.mjs, web/test/e2e_livesplit.mjs, web/test/switchgate.test.mjs, scripts/e2e_sizing.py, terminumd/src/screen/rows_tests.rs

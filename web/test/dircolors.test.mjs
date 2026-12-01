@@ -49,10 +49,12 @@ test("AC-01 each host its own hue, from its name, the same whatever order the li
   for (const v of h.values()) assert.ok(HOST_HUES.includes(v));
 });
 
-test("AC-01 hosts take distinct hues until all eight are taken, none near this Mac's blue", () => {
-  const names = Array.from({ length: 8 }, (_, i) => `host${i}`);
-  assert.equal(new Set(hostHues(names).values()).size, 8);
-  assert.equal(hostHues([...names, "host8"]).size, 9);
-  for (const v of HOST_HUES) assert.ok(gap(v, 255) >= 40, `hue ${v} too near the local blue`);
+test("AC-01 hosts take distinct hues until all are taken, none near the hues a row says other things in", () => {
+  const names = Array.from({ length: HOST_HUES.length }, (_, i) => `host${i}`);
+  assert.equal(new Set(hostHues(names).values()).size, HOST_HUES.length);
+  assert.equal(hostHues([...names, "one more"]).size, HOST_HUES.length + 1);
+  // this Mac's blue, danger, Claude Code's and a bookmark's orange, waiting
+  for (const v of HOST_HUES) for (const meant of [255, 28, 56, 66, 75]) assert.ok(gap(v, meant) >= 30, `hue ${v} too near ${meant}`);
+  for (let i = 0; i < HOST_HUES.length; i++) for (let j = 0; j < i; j++) assert.ok(gap(HOST_HUES[i], HOST_HUES[j]) >= 30, `hues ${HOST_HUES[i]}, ${HOST_HUES[j]} too near`);
   assert.equal(hostHues([]).size, 0);
 });
