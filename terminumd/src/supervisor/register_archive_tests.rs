@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! AC-238: a fix task archived before it ran frees its problem for one new task, and a second is the owner's ruling;
-//! a measure-alone problem that still claims a cause gets the words code writes from its measure.
+//! nothing starts a fix task by itself. AC-236: a measure-alone problem that still claims a cause gets the words code
+//! writes from its measure.
 
 use rusqlite::Transaction;
 use serde_json::json;
@@ -12,7 +13,7 @@ use super::register_tests::{enabled, seeded};
 
 fn funded(name: &str) -> Fixture {
     let f = Fixture::new(name);
-    enabled(&f, json!({"fixes_ceiling": 10.0}));
+    enabled(&f, json!({}));
     f.task("baseline", Some("Feature"), "P2", "DONE", NOW - DAY);
     f.run("baseline", "baseline-run", "agent", NOW - DAY);
     f.cost("baseline-run", NOW - DAY, 100_000);
@@ -69,7 +70,7 @@ fn ac238_a_fix_task_archived_unrun_frees_its_problem_for_one_new_task() {
 }
 
 #[test]
-fn ac238_a_measure_alone_problem_that_claims_a_cause_is_rewritten() {
+fn ac236_a_measure_alone_problem_that_claims_a_cause_is_rewritten() {
     let f = funded("old-seed");
     backlog(&f, "old");
     backlog(&f, "round");
@@ -96,6 +97,32 @@ fn ac238_a_measure_alone_problem_that_claims_a_cause_is_rewritten() {
         assert_eq!(kept.title, "growing weeks: project", "a problem that waits for a round's finding keeps its words");
         register::advance(tx, PROJECT, NOW + 2)?;
         assert_eq!(history(tx, old)?.iter().filter(|(_, d)| d.starts_with("Its text is rewritten")).count(), 1, "once");
+        Ok(())
+    }).unwrap();
+}
+
+/// AC-238: the Supervisor still makes a problem's fix task, but nothing starts it by itself: Auto-Dispatcher passes it
+/// over and the Supervisor's own run_task refuses it, while another Supervisor card stays eligible.
+#[test]
+fn ac238_a_fix_task_never_starts_by_itself() {
+    let f = funded("fix-not-started");
+    f.agent("agent");
+    backlog(&f, "fixed");
+    f.store.with(|tx| {
+        let made = fix_tasks::advance(tx, PROJECT, NOW)?;
+        assert_eq!(made.len(), 1, "the fix task is made");
+        let fix = ops::get(tx, &made[0])?;
+        let card = ops::create(tx, HUMAN, ops::NewTask { title: "Supervisor card".into(), severity: Some("P1".into()),
+            project: Some(PROJECT.into()), ..Default::default() }, NOW)?;
+        super::task_policy::mark_card(tx, &card)?;
+        tx.execute("UPDATE tasks SET agent = 'agent' WHERE id IN (?1, ?2)", (&fix.key, &card.key)).map_err(sql)?;
+        let setting = crate::tasks::auto::setting(tx, PROJECT)?.with(&json!({"wait_minutes":0, "supervisor_tasks":true}))?;
+        let picked: Vec<String> = crate::tasks::auto::candidates(tx, PROJECT, &setting, NOW + DAY, None)?
+            .into_iter().map(|c| c.id).collect();
+        assert!(picked.contains(&card.id) && !picked.contains(&fix.id), "{picked:?}");
+        assert!(!super::task_policy::check_marked(tx, &fix, true)?, "an automatic press is refused too");
+        let refused = super::task_policy::check_start(tx, std::slice::from_ref(&fix), NOW).unwrap_err();
+        assert!(refused.contains("a human or the project's manager starts it"), "{refused}");
         Ok(())
     }).unwrap();
 }

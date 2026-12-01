@@ -212,7 +212,6 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
             let same = session.zip(counted.as_deref()).map(|(s, c)| s == c);
             let at = ops::now();
             super::usage::heard(tx, &r.id, &r.agent_id, &models, at, same)?;
-            crate::supervisor::governor::judge_usage(tx, &r.id, at)?;
             Ok((true, session.map(|s| (r.id, s.to_owned()))))
         }).await?;
         if let Some((id, session)) = counted {

@@ -362,21 +362,6 @@ fn ac278_the_owner_s_reading_is_measured_apart_from_answering() {
     }).unwrap();
 }
 
-/// terminum-reports.md AC-279: the quarterly audit's report reaches the owner unedited, a manager's change aside.
-#[test]
-fn ac279_the_supervisor_neither_changes_nor_deletes_the_audit_s_report() {
-    let (s, dir) = fresh("reports-audit");
-    let task = running(&s, "Quarterly audit", KEY);
-    let id = call(&s, &dir, KEY, "create_report", report("Audit")).unwrap().split_whitespace().next().unwrap().to_string();
-    s.with(|tx| crate::supervisor::audit::complete(tx, "api", &ops::get(tx, &task)?, HUMAN, "the audit", 3)).unwrap();
-    let supervisor = Who { supervisor: true, ..who("tmux:local:terminum:%5") };
-    let refused = format!("{id} is the quarterly audit's report: it reaches the owner unedited.");
-    for (tool, args) in [("update_report", json!({"id": id, "title": "Softer"})), ("delete_report", json!({"id": id}))] {
-        assert_eq!(super::tools::run(&s, &dir, &supervisor, tool, &args).unwrap_err(), refused, "{tool}");
-    }
-    assert!(call(&s, &dir, MANAGER, "update_report", json!({"id": id, "title": "Renamed"})).is_ok(), "the owner's side may");
-}
-
 /// terminum-reports.md AC-276 (its edge as built: the Supervisor off) and AC-277 (owner waits are questions alone):
 /// a critical report alerts by its own line, and no report ever stands in WAIT FOR HUMAN.
 #[test]

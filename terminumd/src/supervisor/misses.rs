@@ -2,11 +2,10 @@
 //! AC-255: freeze what was known when an independent source reported a problem.
 
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde_json::json;
 
 use crate::tasks::{ops::{Task, rows, sql}, store::HUMAN};
 
-use super::{reflection, rounds};
+use super::rounds;
 
 pub(crate) fn owner_bug(tx: &Transaction, author: &str, task: &Task, at: i64) -> Result<(), String> {
     if author != HUMAN || task.kind.as_deref() != Some("Bug") || !matches!(task.severity.as_str(), "P0" | "P1") {
@@ -84,13 +83,8 @@ fn observe(tx: &Transaction, project: &str, source: &str, (kind, subject): (&str
 
         None => (None, None, independent_at, None, (source == "watchdog").then_some(3)),
     };
-    let inserted = tx.execute("INSERT OR IGNORE INTO supervisor_miss_checks
+    tx.execute("INSERT OR IGNORE INTO supervisor_miss_checks
         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![project, source, kind, subject, occurrence, at, first, signal, state, raised, level]).map_err(sql)?;
-    if inserted != 0 && raised.is_none() {
-        reflection::enqueue(tx, project, ("miss", &format!("{source}/{subject}/{occurrence}"), signal.as_deref()), "miss",
-            &json!({"source":source,"subject_kind":kind,"subject_id":subject,"first_evidence_at":first,
-                "observed_at":at,"signal_state":state,"raised":false}), at)?;
-    }
     Ok(())
 }

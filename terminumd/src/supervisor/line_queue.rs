@@ -33,9 +33,8 @@ pub(super) struct Notice {
     pub level: u8,
     pub signals: i64,
     pub channels: usize,
-    pub(super) budget: Option<&'static str>,
-    /// Each hold in force, and whether it is an interim verification hold (AC-233).
-    pub(super) holds: Vec<(super::holds::Kind, bool)>,
+    /// Each hold in force.
+    pub(super) holds: Vec<super::holds::Kind>,
 }
 
 impl Notice {
@@ -50,14 +49,10 @@ impl Notice {
         };
         if !self.holds.is_empty() && matches!(self.kind, Kind::Opened | Kind::Updated | Kind::Repeat) {
             use std::fmt::Write;
-            for (hold, interim) in &self.holds {
-                let _ = match interim {
-                    true => writeln!(text, "{} while its verification runs, for up to {} minutes.", hold.label(), super::rounds::TIME_LIMIT / 60),
-                    false => writeln!(text, "{}.", hold.label()),
-                };
+            for hold in &self.holds {
+                let _ = writeln!(text, "{}.", hold.label());
             }
-            let end = if self.holds.iter().all(|(_, interim)| *interim) { super::holds::INTERIM_END } else { "Without an answer the hold stays." };
-            let _ = writeln!(text, "Keep or release in Terminum. {end}");
+            let _ = writeln!(text, "Keep or release in Terminum. Without an answer the hold stays.");
         }
         // Only generated project IDs are eligible for the outbound deep link.
         if let Some(base) = link_base
@@ -68,7 +63,7 @@ impl Notice {
             use std::fmt::Write;
             let _ = writeln!(text, "{base}/supervisor/?project={}&incident={incident}#incident-{incident}", self.project);
         }
-        match self.budget { Some(budget) => format!("{budget}\n{text}"), None => text }
+        text
     }
 }
 
@@ -204,19 +199,12 @@ pub(super) fn claim(tx: &Transaction, settings: &Settings, at: i64, quiet: bool)
         FROM ready {ALERT_MEMBERS}
         GROUP BY ready.pending, ready.incident
     ) SELECT pending, incident, project, kind, priority, signals, escalated, alerts
-      , (SELECT s.metric FROM supervisor_signals s WHERE s.project = ranked.project AND s.detector = 'self.budget'
-            AND s.state = 'raised' AND s.metric IN ('judgment_tokens','fix_dollars')
-          ORDER BY s.metric = 'judgment_tokens' DESC LIMIT 1)
       FROM ranked ORDER BY priority DESC, incident, pending LIMIT 1"), (at, quiet, first), |r| {
         let kind = Kind::read(&r.get::<_, String>(3)?);
         let escalated: bool = r.get(6)?;
         let notice = Notice { incident: r.get(1)?, project: r.get(2)?, kind,
             level: r.get(4)?, signals: r.get(5)?, channels: if kind == Kind::Repeat && escalated { 2 } else { 1 },
-            budget: match r.get::<_, Option<String>>(8)?.as_deref() {
-                Some("judgment_tokens") => Some(super::governor::JUDGMENT_NOTICE),
-                Some("fix_dollars") => Some(super::governor::FIX_NOTICE),
-                _ => None,
-            }, holds: Vec::new() };
+            holds: Vec::new() };
         Ok((r.get::<_, Option<i64>>(0)?, notice, escalated, r.get::<_, Option<String>>(7)?))
     }).optional().map_err(sql)?;
     let Some((pending, mut notice, escalated, alerts)) = selected else { return Ok(Claim::Empty) };
@@ -228,11 +216,11 @@ pub(super) fn claim(tx: &Transaction, settings: &Settings, at: i64, quiet: bool)
         stop_repeats(tx, id)?;
         return Ok(Claim::Discarded);
     }
-    notice.holds = crate::tasks::ops::rows(tx, "SELECT h.kind, h.until IS NOT NULL FROM supervisor_holds h
+    notice.holds = crate::tasks::ops::rows(tx, "SELECT h.kind FROM supervisor_holds h
         WHERE h.incident = ?1 AND h.shadow = 0 AND h.released_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM supervisor_breakers b WHERE b.project = h.project
             AND b.detector = h.detector AND b.response = h.response AND b.closed_at IS NULL) ORDER BY h.id", [id],
-        |r| Ok((super::holds::Kind::read(&r.get::<_, String>(0)?), r.get(1)?)))?;
+        |r| Ok(super::holds::Kind::read(&r.get::<_, String>(0)?)))?;
     match notice.kind {
         // The row's last_at is every open incident's update cool-down, acknowledged or not;
         // the repeat branch above skips acknowledged incidents.

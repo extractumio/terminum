@@ -9,11 +9,6 @@ pub(crate) mod misses;
 mod measures;
 #[cfg(test)]
 mod measures_tests;
-pub(crate) mod audit;
-pub(crate) mod reflection;
-mod reflection_timeline;
-#[cfg(test)]
-mod reflection_tests;
 mod outcome_evidence;
 mod attribution;
 mod breach;
@@ -29,11 +24,6 @@ mod config_api;
 mod config_tests;
 mod nudges;
 mod digest;
-pub(crate) mod review;
-mod review_data;
-pub(crate) mod interim;
-#[cfg(test)]
-mod interim_tests;
 #[cfg(test)]
 mod escalations_tests;
 mod impact;
@@ -92,9 +82,10 @@ mod settings_api;
 mod templates;
 pub(crate) mod surfaces;
 pub(crate) mod design_gates;
-pub(crate) mod design_reviews;
 pub(crate) mod verify_review;
 mod spend;
+#[cfg(test)]
+mod agent_rates_tests;
 mod rate_intervals;
 pub(crate) mod governor;
 pub(crate) mod register;

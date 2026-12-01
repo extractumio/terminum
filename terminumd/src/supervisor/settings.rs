@@ -24,7 +24,6 @@ pub(super) struct Tiers {
     small: Option<String>,
     medium: Option<String>,
     strong: Option<String>,
-    independent: Option<String>,
 }
 
 impl Tiers {
@@ -36,24 +35,8 @@ impl Tiers {
         }
     }
 
-    pub(super) fn reflection_agent(&self, tx: &Transaction, project: &str) -> Result<String, String> {
-        let pool = crate::tasks::agents::of_project(tx, project)?;
-        let own = [self.small.as_deref(), self.medium.as_deref(), self.strong.as_deref()];
-        let independent = |id: &str| !own.contains(&Some(id));
-        let agent = pool.iter().find(|a| Some(a.id.as_str()) == self.independent.as_deref() && independent(&a.id))
-            .ok_or("Choose an independent pool agent that does not run the Supervisor's other tiers.")?;
-        let supervisor = own.into_iter().rev().flatten().find_map(|id| pool.iter().find(|a| a.id == id));
-        if let Some(supervisor) = supervisor
-            && agent.kind == supervisor.kind
-            && pool.iter().any(|a| independent(&a.id) && a.kind != supervisor.kind)
-        {
-            return Err("Choose an independent pool agent from a different model family.".into());
-        }
-        Ok(agent.id.clone())
-    }
-
-    pub(super) fn choices(&self) -> [Option<&str>; 4] {
-        [self.small.as_deref(), self.medium.as_deref(), self.strong.as_deref(), self.independent.as_deref()]
+    pub(super) fn choices(&self) -> [Option<&str>; 3] {
+        [self.small.as_deref(), self.medium.as_deref(), self.strong.as_deref()]
     }
 
     pub fn is_empty(&self) -> bool {
@@ -63,9 +46,7 @@ impl Tiers {
     // A deleted agent never grants round authority to a replacement with the same name.
     fn retain_project(&mut self, tx: &Transaction, project: &str, reject: bool) -> Result<(), String> {
         let mut has = tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM agents WHERE id = ?1 AND project = ?2)").map_err(sql)?;
-        for (tier, slot) in [("Small", &mut self.small), ("Medium", &mut self.medium),
-            ("Strong", &mut self.strong), ("Independent", &mut self.independent)]
-        {
+        for (tier, slot) in [("Small", &mut self.small), ("Medium", &mut self.medium), ("Strong", &mut self.strong)] {
             if let Some(id) = slot.as_deref()
                 && !has.query_row((id, project), |r| r.get::<_, bool>(0)).map_err(sql)?
             {
@@ -79,38 +60,25 @@ impl Tiers {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(super) struct Budgets {
-    pub judgment_percent: f64,
-    pub fixes_percent: f64,
-    pub judgment_floor_tokens: u64,
-    pub investigation_reserve_percent: f64,
-    pub judgment_ceiling: Option<f64>,
-    pub fixes_ceiling: Option<f64>,
-    pub daily_token_ceiling: Option<u64>,
-    pub round_token_ceiling: Option<u64>,
+/// An owner-pressed round's time limit in minutes (AC-237): the one limit a round has.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(super) struct RoundMinutes(pub u32);
+
+impl Default for RoundMinutes {
+    fn default() -> Self { Self(30) }
 }
 
-impl Default for Budgets {
-    fn default() -> Self {
-        Self { judgment_percent: 3., fixes_percent: 10., judgment_floor_tokens: 1_000_000,
-            investigation_reserve_percent: 30., judgment_ceiling: None, fixes_ceiling: None,
-            daily_token_ceiling: None, round_token_ceiling: None }
-    }
+impl RoundMinutes {
+    pub(super) fn seconds(self) -> i64 { i64::from(self.0) * 60 }
 }
 
-impl Budgets {
-    fn investigation_room(&self) -> bool {
-        self.daily_token_ceiling != Some(0) && self.round_token_ceiling != Some(0)
-            && self.judgment_ceiling != Some(0.)
-    }
-
-    fn valid(&self) -> bool {
-        [self.judgment_percent, self.fixes_percent, self.investigation_reserve_percent]
-            .into_iter().all(|v| (0.0..=100.0).contains(&v))
-            && [self.judgment_ceiling, self.fixes_ceiling]
-                .into_iter().flatten().all(|v| v.is_finite() && v >= 0.)
+/// Drops the fields of removed settings from a stored or imported pack, so an older pack still reads.
+pub(super) fn drop_removed(pack: &mut serde_json::Value) {
+    let Some(pack) = pack.as_object_mut() else { return };
+    pack.remove("budgets");
+    for (part, field) in [("tiers", "independent"), ("guardrails", "decisions_minimum"), ("guardrails", "decisions_standard_errors")] {
+        if let Some(part) = pack.get_mut(part).and_then(serde_json::Value::as_object_mut) { part.remove(field); }
     }
 }
 
@@ -177,13 +145,11 @@ impl Default for Probes {
 #[serde(default, deny_unknown_fields)]
 struct Guardrails {
     threshold_percent: f64,
-    decisions_standard_errors: f64,
-    decisions_minimum: u32,
 }
 
 impl Default for Guardrails {
     fn default() -> Self {
-        Self { threshold_percent: 50., decisions_standard_errors: 2., decisions_minimum: 30 }
+        Self { threshold_percent: 50. }
     }
 }
 
@@ -214,7 +180,7 @@ pub(super) struct Mute {
 pub(super) struct Settings {
     pub(super) level: Level,
     pub tiers: Tiers,
-    pub budgets: Budgets,
+    pub round_minutes: RoundMinutes,
     pub charter: Charter,
     pub detectors: BTreeMap<String, RuleSettings>,
     probes: Probes,
@@ -236,14 +202,6 @@ impl Settings {
     pub(super) fn delivery(&self, rule: Rule, at: i64) -> Option<Mode> {
         self.detectors.get(rule.id()).and_then(|change| change.mute.as_ref())
             .filter(|mute| at < mute.until).map(|mute| mute.mode.unwrap_or(Mode::Off))
-    }
-
-    pub(super) fn decision_band(&self) -> (u32, f64) {
-        (self.guardrails.decisions_minimum, self.guardrails.decisions_standard_errors)
-    }
-
-    pub(super) fn investigation_room(&self) -> bool {
-        self.budgets.investigation_room()
     }
 
     pub(super) fn investigation_charter(&self) -> [&[String]; 2] {
@@ -312,14 +270,10 @@ impl Settings {
         }
         self.charter.surfaces.validate()?;
         self.p0_waiting.validate()?;
-        if !self.budgets.valid() {
-            return Err("Invalid Supervisor budget.".into());
+        if !(5..=240).contains(&self.round_minutes.0) {
+            return Err("Give a round time limit of 5 to 240 minutes.".into());
         }
-        if !(0.0..=100.0).contains(&self.guardrails.threshold_percent)
-            || !self.guardrails.decisions_standard_errors.is_finite()
-            || self.guardrails.decisions_standard_errors <= 0.
-            || self.guardrails.decisions_minimum < 30
-        {
+        if !(0.0..=100.0).contains(&self.guardrails.threshold_percent) {
             return Err("Invalid Supervisor guardrail.".into());
         }
         if !self.detector(Rule::Allocation).valid() {
@@ -375,7 +329,15 @@ pub(super) fn read(tx: &Transaction, project: &str) -> Result<Saved, String> {
     let Some((revision, json)) = saved else {
         return Ok(Saved { revision: 0, settings: Settings::default() });
     };
-    let mut settings: Settings = serde_json::from_str(&json).map_err(|_| "Invalid saved Supervisor settings.")?;
+    // schema69 stripped removed fields from stored packs; an older terminumd can write them again.
+    let mut settings: Settings = match serde_json::from_str(&json) {
+        Ok(settings) => settings,
+        Err(_) => {
+            let mut pack: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid saved Supervisor settings.")?;
+            drop_removed(&mut pack);
+            serde_json::from_value(pack).map_err(|_| "Invalid saved Supervisor settings.")?
+        }
+    };
     settings.tiers.retain_project(tx, project, false)?;
     if settings.engine_board.as_deref().is_some_and(|id| crate::tasks::ops::check_project(tx, id).is_err()) {
         settings.engine_board = None;

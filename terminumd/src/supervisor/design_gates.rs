@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-251: design-first notices and durable review evidence on the task.
+//! AC-251: design-first notices, durable review evidence on the task, and the gates' code-only lifecycle.
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use crate::tasks::{attrs, comments, ops::{self, NewTask, Task, sql}, store::HUMAN};
+use crate::tasks::{attrs, comments, ops::{self, NewTask, Task, rows, sql}, store::HUMAN};
 use super::{settings, surfaces::{Match, Tier}};
 
 pub(crate) const RECORD: &str = "record_design_review";
 pub(crate) const BRIEF: &str = "request_design_review";
+/// How long a waiting gate waits for its architecture review before it asks the owner.
 pub(super) const TIME_LIMIT: i64 = 20 * 60;
 
 pub(super) struct Gate {
@@ -66,7 +67,6 @@ pub(super) fn observe(tx: &Transaction, task: &Task, hit: Match, from_diff: bool
             opened = CASE WHEN excluded.tier > tier THEN excluded.opened ELSE opened END,
             deadline = CASE WHEN excluded.tier > tier THEN excluded.deadline ELSE deadline END,
             scope = CASE WHEN excluded.tier >= tier AND ?9 THEN excluded.scope ELSE scope END,
-            architecture_round = CASE WHEN excluded.tier > tier THEN NULL ELSE architecture_round END,
             status = CASE WHEN excluded.tier > tier THEN 'waiting' ELSE status END
         WHERE project = excluded.project AND (excluded.tier > tier OR (?9 AND excluded.tier = tier AND
             (evidence IS NOT excluded.evidence OR scope <> excluded.scope OR existing_review IS NOT excluded.existing_review)))",
@@ -125,12 +125,12 @@ pub(super) fn unblock(tx: &Transaction, task: &Task, project: &str, blocker: Opt
 }
 
 pub(super) fn escalate(tx: &Transaction, gate: &Gate, task: &Task, why: &str, at: i64) -> Result<(), String> {
-    let signoff = gate.tier == 3 && t3_critics_approved(tx, gate)?;
+    let signoff = gate.tier == 3 && gate.brief.is_some() && approved(tx, &gate.key, 3)?;
     if gate.status == "escalated" && (!signoff || gate.question.is_some()) { return Ok(()); }
     let card = card(tx, gate, task, at)?;
     let by = author(tx, &gate.project)?;
     let words = if signoff {
-        format!("Why you are needed:\nT3 design {} needs your sign-off.\n\nRecommended:\n1. Read the design and both review records on {}. Approve if the migration and rollback are acceptable, or request changes.\n\nDetails:\n{why} {}", task.id, task.id, gate.evidence)
+        format!("Why you are needed:\nT3 design {} needs your sign-off.\n\nRecommended:\n1. Read the design and its architecture review on {}. Approve if the migration and rollback are acceptable, or request changes.\n\nDetails:\n{why} {}", task.id, task.id, gate.evidence)
     } else {
         format!("Why you are needed:\nThe T{} design review for {} needs your help.\n\nRecommended:\n1. Arrange the project's review and have the reviewers leave their records on {}.\n\nDetails:\n{why} {}", gate.tier, task.id, task.id, gate.evidence)
     };
@@ -154,18 +154,11 @@ pub(super) fn close(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Resu
     Ok(())
 }
 
-fn t3_critics_approved(tx: &Transaction, gate: &Gate) -> Result<bool, String> {
-    if gate.brief.is_none() { return Ok(false); }
-    tx.query_row("SELECT count(DISTINCT author) = 2 FROM supervisor_design_records
-        WHERE task = ?1 AND tier = 3 AND verdict = 'approved'", [&gate.key], |r| r.get(0)).map_err(sql)
-}
-
 pub(super) fn missing(tx: &Transaction, gate: &Gate, tier: u8) -> Result<Option<&'static str>, String> {
-    let architecture = approved(tx, &gate.key, "architecture", tier)?;
+    let architecture = approved(tx, &gate.key, tier)?;
     if tier == 3 && gate.brief.is_none() { return Ok(Some("a design note, migration and rollback plan")); }
     if !architecture { return Ok(Some("an architecture review with compatibility and rejected advice")); }
     if tier == 2 { return Ok(None); }
-    if !t3_critics_approved(tx, gate)? { return Ok(Some("an independent critic's approval")); }
     let owner: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM events WHERE task = ?1
         AND kind = 'comment' AND author = ?2 AND json_extract(data, '$.choice.question') = ?3
         AND json_extract(data, '$.choice.option') = 'approve')", (&gate.blocker, HUMAN, &gate.question),
@@ -173,9 +166,9 @@ pub(super) fn missing(tx: &Transaction, gate: &Gate, tier: u8) -> Result<Option<
     Ok((!owner).then_some("the owner's sign-off on the decision card"))
 }
 
-pub(super) fn approved(tx: &Transaction, key: &str, role: &str, tier: u8) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_design_records WHERE task = ?1 AND role = ?2 AND tier >= ?3 AND verdict = 'approved')",
-        (key, role, tier), |r| r.get(0)).map_err(sql)
+pub(super) fn approved(tx: &Transaction, key: &str, tier: u8) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_design_records WHERE task = ?1 AND role = 'architecture' AND tier >= ?2 AND verdict = 'approved')",
+        (key, tier), |r| r.get(0)).map_err(sql)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -248,7 +241,7 @@ pub(super) struct Record {
 
 pub(super) fn covers(tx: &Transaction, gate: &Gate, tier: u8, paths: &[String]) -> Result<bool, String> {
     let stored = ops::rows(tx, "SELECT scope FROM supervisor_design_records WHERE task = ?1
-        AND tier >= ?2 AND verdict = 'approved' AND (role = 'architecture' OR ?2 = 3)",
+        AND tier >= ?2 AND verdict = 'approved' AND role = 'architecture'",
         (&gate.key, tier), |r| r.get::<_, String>(0))?;
     for raw in stored {
         let allowed: BTreeSet<String> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
@@ -259,18 +252,14 @@ pub(super) fn covers(tx: &Transaction, gate: &Gate, tier: u8, paths: &[String]) 
 
 pub(super) fn record(tx: &Transaction, task: &Task, by: &str, mut draft: Record, at: i64) -> Result<(), String> {
     let gate = get(tx, &task.key)?.filter(|gate| gate.project == task.project).ok_or("The Supervisor has not marked this task for review.")?;
-    if !matches!(draft.role.as_str(), "architecture" | "independent") || (draft.role == "independent" && gate.tier != 3) {
-        return Err("Choose architecture or, for T3, independent.".into());
-    }
+    if draft.role != "architecture" { return Err("Choose the architecture role.".into()); }
     if !matches!(draft.verdict.as_str(), "approved" | "changes_requested") {
         return Err("Choose verdict approved or changes_requested.".into());
     }
     if gate.question.is_some() || gate.status == "closed" {
         return Err("This review is complete. Open a new task for a different design.".into());
     }
-    let other: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_design_records
-        WHERE task = ?1 AND role <> ?2 AND author = ?3)", (&task.key, &draft.role, by), |r| r.get(0)).map_err(sql)?;
-    if other || task.owner == by { return Err("Use a different reviewer from the implementer and the other critic.".into()); }
+    if task.owner == by { return Err("Use a reviewer other than the implementer.".into()); }
     if draft.verdict == "approved" && gate.tier == 3 && gate.brief.is_none() {
         return Err("Record the T3 design note, migration and rollback plan first.".into());
     }
@@ -318,4 +307,54 @@ pub(crate) fn task_tool(tx: &Transaction, task: &Task, who: &crate::tasks::tools
     let by = crate::tasks::tools::author(tx, who)?;
     record(tx, task, &by, draft, at)?;
     Ok("Design review recorded on the task.".into())
+}
+
+// What each open gate needs next: closed with its task, released when the gates went off, complete on an approved
+// architecture review (T3: and the owner's approval of the recorded design), or asked of the owner.
+const DUE: &str = "WITH gates AS (
+    SELECT g.task, t.slug, CASE
+        WHEN t.status IN ('DONE','FAILED') OR t.archived_at IS NOT NULL OR t.project <> g.project THEN 'retire'
+        WHEN NOT coalesce(p.enabled, 0) OR json_extract(s.pack, '$.level') = 'observer'
+            OR (coalesce(json_array_length(s.pack, '$.charter.surfaces.t2'), 0) = 0
+            AND coalesce(json_array_length(s.pack, '$.charter.surfaces.t3'), 0) = 0) THEN
+            CASE WHEN EXISTS (SELECT 1 FROM task_links l WHERE l.task = g.task
+                AND l.other = g.blocker AND l.kind = 'blocked_by') THEN 'unblock' END
+        WHEN g.tier = 2 AND a.verdict = 'approved' THEN 'complete'
+        WHEN g.tier = 3 AND g.brief IS NOT NULL AND a.verdict = 'approved' THEN
+            CASE WHEN g.owner_question IS NULL THEN 'owner'
+                WHEN EXISTS (SELECT 1 FROM events e WHERE e.task = g.blocker AND e.author = 'human'
+                    AND e.kind = 'comment' AND json_extract(e.data, '$.choice.question') = g.owner_question
+                    AND json_extract(e.data, '$.choice.option') = 'approve') THEN 'complete' END
+        WHEN g.status = 'waiting' AND a.verdict = 'changes_requested' THEN 'changes'
+        WHEN g.status = 'waiting' AND g.deadline > 0 AND g.deadline <= ?1 THEN 'late'
+        END AS action, g.tier, g.opened
+    FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task
+    LEFT JOIN project_supervisor p ON p.project = g.project
+    LEFT JOIN supervisor_settings s ON s.project = g.project
+    LEFT JOIN supervisor_design_records a ON a.task = g.task AND a.role = 'architecture' AND a.tier >= g.tier
+    WHERE g.status <> 'closed')
+    SELECT task, slug, action FROM gates WHERE action IS NOT NULL ORDER BY tier DESC, opened LIMIT 128";
+
+pub(crate) fn due(tx: &Transaction, at: i64) -> Result<bool, String> {
+    tx.prepare_cached(DUE).map_err(sql)?.exists([at]).map_err(sql)
+}
+
+/// Moves each due gate on; answers the tasks it changed.
+pub(crate) fn advance(tx: &Transaction, at: i64) -> Result<Vec<String>, String> {
+    let keys = rows(tx, DUE, [at], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+    let mut changed = Vec::new();
+    for (key, id, action) in keys {
+        let gate = get(tx, &key)?.ok_or("Missing design gate.")?;
+        let task = ops::get(tx, &id)?;
+        match action.as_str() {
+            "retire" | "complete" => close(tx, &gate, &task, at)?,
+            "unblock" => unblock(tx, &task, &gate.project, gate.blocker.as_deref(), at)?,
+            "owner" => escalate(tx, &gate, &task, "The architecture review approved the recorded design.", at)?,
+            "changes" => escalate(tx, &gate, &task, "The architecture review requested changes. Read the verdict on the task.", at)?,
+            "late" => escalate(tx, &gate, &task, &format!("No architecture review was recorded within {} minutes: record an architecture review.", TIME_LIMIT / 60), at)?,
+            _ => return Err("Unknown design gate transition.".into()),
+        }
+        changed.push(id);
+    }
+    Ok(changed)
 }

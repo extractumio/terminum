@@ -35,8 +35,7 @@ fn setup(tag: &str, detector: &str) -> Setup {
     f.run("stuck", "round-run", "small", at - 60);
     f.write("DELETE FROM run_tasks WHERE run = 'round-run'", []);
     f.write("UPDATE supervisor_signals SET detector = ?1 WHERE fingerprint = ?2", (detector, &fingerprint));
-    let eligible = f.store.with(|tx| rounds::waiting(tx, at, None)).unwrap();
-    assert_eq!(eligible.len(), usize::from(detector == "flow.stuck"), "a level 1 flow.stuck signal starts a round at once (AC-233)");
+    assert!(f.store.with(|tx| rounds::waiting(tx, None)).unwrap().is_empty(), "a signal starts no round by itself (AC-233)");
     f.write("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline)
         SELECT 'case_round-run', 'round-run', ?1, 1, ?2, revision, '{}', ?3 FROM supervisor_signals WHERE fingerprint = ?2",
         (PROJECT, &fingerprint, at + 900));
@@ -99,6 +98,6 @@ async fn ac233_a_stuck_signal_gets_one_round_while_its_task_stays_stuck() {
     s.f.write("INSERT INTO supervisor_points (project, metric, subject, at, value) VALUES (?1, ?2, 'stuck', ?3, ?4)",
         (PROJECT, UNWORKED, at + 840, STOPPED));
     s.f.live(Rule::Stuck, at + 900).record(&s.f.store).unwrap();
-    assert!(s.f.store.with(|tx| rounds::waiting(tx, at + 900, None)).unwrap().is_empty(),
+    assert!(s.f.store.with(|tx| rounds::waiting(tx, None)).unwrap().is_empty(),
         "a round that ended without a finding is not started again by the next sample");
 }

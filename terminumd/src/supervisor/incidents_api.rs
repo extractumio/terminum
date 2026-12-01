@@ -52,7 +52,7 @@ pub(super) struct Incident {
 struct IncidentAlert { id: i64, detector: String, metric: String, response: String, wrong: bool }
 
 #[derive(Debug, Serialize)]
-struct IncidentHold { id: i64, label: &'static str, until: Option<i64> }
+struct IncidentHold { id: i64, label: &'static str }
 
 const SUMMARY: &str = "SELECT i.id, i.project, p.name, m.level,
       i.opened_at, i.closed_at, i.acknowledged_at, i.snoozed_until,
@@ -63,7 +63,7 @@ const SUMMARY: &str = "SELECT i.id, i.project, p.name, m.level,
       (SELECT group_concat('Channel ' || channel || ': ' || failure, ' ' ORDER BY channel)
         FROM supervisor_line_failures WHERE i.subject_kind = 'critical_line' AND i.closed_at IS NULL),
       (SELECT t.slug FROM tasks t WHERE t.id = i.task AND t.project = i.project),
-      (SELECT json_group_array(json_array(h.id, h.kind, h.until) ORDER BY h.id)
+      (SELECT json_group_array(json_array(h.id, h.kind) ORDER BY h.id)
         FROM supervisor_holds h WHERE h.incident = i.id AND h.shadow = 0 AND h.released_at IS NULL),
       (SELECT json_group_array(json_array(id, detector, metric, response, wrong)) FROM (
         SELECT a.id, a.detector, e.metric, a.response,
@@ -103,20 +103,17 @@ fn incident(row: &Row<'_>) -> rusqlite::Result<Incident> {
         (Some(_), None) => "All-clear. ".into(),
         (None, None) => String::new(),
     };
-    let raw: Vec<(i64, String, Option<i64>)> = super::signals::decode(row, 16)?;
-    let holds: Vec<_> = raw.into_iter().map(|(id, kind, until)| IncidentHold {
-        id, label: super::holds::Kind::read(&kind).label(), until,
+    let raw: Vec<(i64, String)> = super::signals::decode(row, 16)?;
+    let holds: Vec<_> = raw.into_iter().map(|(id, kind)| IncidentHold {
+        id, label: super::holds::Kind::read(&kind).label(),
     }).collect();
     let raw: Vec<(i64, String, String, String, u8)> = super::signals::decode(row, 17)?;
     let alerts = raw.into_iter().map(|(id, detector, metric, response, wrong)|
         IncidentAlert { id, detector, metric, response, wrong: wrong != 0 }).collect();
     let reports = super::signals::decode(row, 18)?;
     let held = if holds.is_empty() { "No hold in effect.".into() } else {
-        holds.iter().map(|h| if h.until.is_some() { format!("{} while its verification runs.", h.label) }
-            else { format!("{}.", h.label) }).collect::<Vec<_>>().join(" ")
+        holds.iter().map(|h| format!("{}.", h.label)).collect::<Vec<_>>().join(" ")
     };
-    // AC-225: the page shows each interim hold's deadline in local time; this sentence says what follows it.
-    let interim_only = !holds.is_empty() && holds.iter().all(|h| h.until.is_some());
     let level = row.get(3)?;
     Ok(Incident {
         id: row.get(0)?, project: row.get(1)?, project_name: row.get(2)?, level, level_word: super::impact::level_word(level),
@@ -124,9 +121,7 @@ fn incident(row: &Row<'_>) -> rusqlite::Result<Incident> {
         happened: format!("{status}{measured} {count} {} recorded.{detail}", if count == 1 { "signal" } else { "signals" }),
         task: row.get(15)?,
         held, needed: if !holds.is_empty() { "Keep or release the hold." } else if acknowledged_at.is_some() { "Acknowledged." } else { "Acknowledge when seen." },
-        no_answer: if holds.is_empty() { "No automatic action without an answer." }
-            else if interim_only { super::holds::INTERIM_END }
-            else { "Without an answer the hold stays." },
+        no_answer: if holds.is_empty() { "No automatic action without an answer." } else { "Without an answer the hold stays." },
         holds, alerts, reports,
     })
 }

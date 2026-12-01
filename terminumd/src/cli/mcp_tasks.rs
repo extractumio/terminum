@@ -56,7 +56,7 @@ const TOOLS: [Tool; 29] = [
     Tool { name: "dispatch_task", read_only: false, description: "Auto-Dispatcher's round only: starts one of the round's candidate tasks on its agent. why: its RICE score, the area it changes and its reason, one line.", fields: &[ID, ("why", false, 600)] },
     Tool { name: crate::supervisor::design_gates::BRIEF, read_only: false, description: "Give a gated task's design note, migration, and rollback before implementation. T3 also requires exact repository-relative paths, one per line.",
         fields: &[ID, ("design_note", true, 1600), ("migration", true, 1600), ("rollback", true, 1600), ("paths", false, 1600)] },
-    Tool { name: crate::supervisor::design_gates::RECORD, read_only: false, description: "Record your own design review on a task. Role is architecture or independent. Verdict is approved or changes_requested. Rejected advice uses one advice | reason pair per line, or None.",
+    Tool { name: crate::supervisor::design_gates::RECORD, read_only: false, description: "Record your own architecture review of a task's design. Role is architecture. Verdict is approved or changes_requested. Rejected advice uses one advice | reason pair per line, or None.",
         fields: &[ID, ("role", true, 12), ("verdict", true, 18), ("compatibility", true, 1600), ("rejected_advice", true, 1600)] },
     // terminum-reports.md AC-266: the Inbox's reports, apart from tasks
     Tool { name: "create_report", read_only: false, description: concat!("Gives the human a report to read in their Inbox: title, summary (one line), body in Markdown; task: the task it is for (default: this session's one task); critical \"yes\" alerts the human (a critical failure only); follows: the report it answers. ", crate::reports::tools::words!()),

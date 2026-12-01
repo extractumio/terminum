@@ -589,8 +589,8 @@ integration. Release cadence and quick patches only need tags. Cadence is normal
 an average calendar month. A patch counts as quick when it follows the preceding
 release within 72 hours. The time to DONE remains available from task history.
 The owner-work indicator uses the recorded question kind and reports older unclassified
-answers. The weekly review shows priced usage by task type and untyped spend, with
-target shares when configured.
+answers. The `product.allocation` detector compares priced usage by task type, untyped
+spend included, with the target shares when configured.
 
 In **Indicators**, use **Add outside indicator** to name an approved custom probe,
 its metric and its guard metric. Set the favorable direction for each metric. The
@@ -629,13 +629,12 @@ tasks and identifies how many lack a recorded diff. The map starts empty.
 For a design-first task, use `request_design_review` with the task ID, design note,
 migration, rollback plan and affected paths, one exact path per line for T3. Put those path patterns in **Paths with an existing review process**
 so the Supervisor can use the existing reviewers. Each reviewer uses `record_design_review`
-from their own session to leave their verdict, compatibility statement and rejected advice
-with reasons. T3 uses separate architecture and independent reviewers and an owner sign-off
-on its decision card. The review record follows the task's commits within the reviewed paths. Open a new task
-if the design expands to other gated paths.
-The strong and independent tier agents share the judgment budget for this work.
-If the round cannot start within the budget or finish within 20 minutes, its linked
-blocker is released and a decision card asks the owner to arrange the review.
+from their own session, a human or an agent other than the implementer, to leave the
+architecture verdict, compatibility statement and rejected advice with reasons. T3 also
+needs your sign-off on its decision card. The review record follows the task's commits within
+the reviewed paths. Open a new task if the design expands to other gated paths.
+The Supervisor starts no review round. With no architecture review 20 minutes after the gate
+opened (T3: after its brief), its linked blocker is released and a card asks you to record one.
 
 To enforce the saved map during integration, put `terminum integration verify-review`
 in the project's **Verify** command. Put it first and join further commands with `&&`.
@@ -648,23 +647,22 @@ for its guard, any target you saved and missing inputs. The measured verdict use
 guard. Open a signal for the measurement, threshold and
 evidence. Use **More signals** to see older results and **Refresh** to see the
 latest investigation status. Press **Investigate now** on a signal or incident to
-request a round. Its configured tier agent needs a kept slot and room in the judgment budget.
+request a round. Its configured tier agent needs a kept slot; a waiting press says why it waits.
 
 A signal's response level, from 0 to 3, shows as its word: Record, Digest, Card or Incident
 level, the number in a tooltip. Level 3 is the strongest response, the reverse of task severities,
 where P0 is the highest (`docs/specs/terminum-supervisor.md` §9).
 
-Code also requests a round for a Card or Incident level signal, or a Digest level signal that fired
-in at least three of the past eight weeks and has no checked cause. One round can
-run per fingerprint. Unchanged repeats keep the earlier verdict. When several rounds
-wait for the same slot, higher-impact signals go first.
+Only your press starts a round: the Supervisor starts no agent by itself, whatever a signal's
+level. One round can run per fingerprint, and one press starts one round. When several
+presses wait for the same slot, the first pressed goes first.
 
 Investigations use the small, medium and strong tiers for Digest, Card and Incident levels.
 A manually requested Record level investigation uses the small tier. Choose local
 pool agents in **Tiers**. Dispatcher starts the agent with fixed words and a case
-ID and ends it when it returns a checked finding or reaches 15 minutes. Card
-or Incident level signals below 0.7 confidence use the time to verify the signal. Critical
-alerts go out independently. Task and comment excerpts appear in capped data fields
+ID and ends it when it returns a checked finding or reaches the project's **Round time limit**,
+30 minutes unless you set another, from 5 to 240, in the Supervisor tab. It is a round's one
+limit: no token count stops it. Critical alerts go out independently. Task and comment excerpts appear in capped data fields
 in the retained case. So does the project's matching memory: keep `project-memory/INDEX.md`
 in the project's folder, really there rather than linked from elsewhere, a table whose rows
 each name a Markdown file of that folder in backticks (which rows match: terminum-supervisor.md §9, "Caller, rounds and case files").
@@ -678,39 +676,29 @@ in force. Advisor and Operator rounds can use `open_problem`, `update_problem` a
 `propose_rank`. Their proposed fixes wait for a checked finding. The round can lengthen
 the observation window.
 
-**Budgets** shows judgment tokens and fix dollars used and reserved in the last seven
-days. Judgment has a daily and per-round token cap and reserves room for Card and Incident
-level investigations. Token caps act when the agent reports usage. When a limit stops new
-rounds, code keeps collecting signals and sending incident notices.
+**Spend** shows the tokens your rounds used in the last seven days, and the rounds whose
+usage reading is missing, partial or delayed. No limit applies to it.
 
-The Supervisor funds the highest-impact eligible fixes first. At the fixes ceiling,
-one card in **WAIT FOR HUMAN** lists the unfunded problems. Choose to let them wait
-a week, or raise the ceiling in the project's Supervisor settings. A verified charter
-breach is exempt. Tasks made by the Supervisor carry a **Supervisor** mark. The project's
-**Auto-Dispatch** tab controls whether they can start automatically. The picker's
-round can read advisory ranks. A human or manager action on a task takes precedence
-over Supervisor actions for 24 hours.
+At Advisor level and above, the Supervisor makes a fix task for each high-impact problem,
+highest impact first, P0 for a verified charter breach and P1 otherwise. A fix task never
+starts by itself: Auto-Dispatcher passes it over and the Supervisor's own `run_task` refuses
+it. Run it yourself, or have the project's manager run it. Other tasks made by the Supervisor
+carry a **Supervisor** mark; the project's **Auto-Dispatch** tab controls whether they can
+start automatically. The picker's round can read advisory ranks. A human or manager action on
+a task takes precedence over Supervisor actions for 24 hours.
 
-#### Decisions, weekly review and incident conversations
+#### Decisions and incident conversations
 
 **Decisions and reports** on the Supervisor screen links the decision cards.
 A checked, high-impact choice that belongs to you opens a **WAIT FOR HUMAN** card
 with options, evidence and the cost of waiting. Lesser decisions appear together
-in the weekly review. A drift notice, known problem or hold adds one comment per
+in **Decisions waiting** on the Supervisor screen. A drift notice, known problem or hold adds one comment per
 signal and task. The linked agent hears about the comment at its next usual hook.
-
-Choose a **Strong** tier agent on an enabled project to create its weekly review
-in **Routines**. Its initial cadence is Monday at 09:00 in the scheduler's local
-time, with a 30-minute budget. Edit its timing and prompt in Routines. The usual
-report task, the Supervisor screen and your Inbox show the review with decisions first;
-in the Inbox it is one report, each waiting decision a link to its task, where you answer.
-**Useful**, **Not useful** and **Wrong** record a verdict on a sampled item. A
-review offers at most ten items, and leaving one alone records no verdict.
 
 The **Exception digest** on the same screen appears only with new live or
 digest-mode signals at Digest level or higher. It shows at most five measurements,
 actions and links, followed by the collector's last successful run. It needs no
-review agent.
+agent.
 
 Open an incident's **Thread** to comment on its task. A live investigation hears
 the ordinary comment notice and can answer in the thread. Use **Talk** on the
@@ -789,28 +777,18 @@ Open the breaker in **Rule outcomes**, choose **Review rule change** and compare
 the replay before and after. **Restore autonomy** applies to that review and
 settings revision. Rules without measurable retained replay stay paused.
 
-#### Independent reflections and pool agent scorecards
-
-Choose an **Independent** agent in the project's Supervisor settings. It must
-differ from the other tier agents. Choose a different model family if the pool
-has one available. A breaker, owner override, recurrence after a fix, recorded
-miss, wrong alert, budget overrun, decision-rate excursion or closed Incident level
-incident can request an independent round. A reflection waits for its slot and
-judgment budget. The case keeps the timeline built from the store. **Independent
-reflections** shows the latest requests, results and suggested changes. The
-proposals identify the settings revision they reviewed. Open **Case timeline** to
-read the numbered events cited by a proposal.
+#### Pool agent scorecards
 
 **Pool agent scorecards** shows the last seven days for each agent by task
 type. Failed and returned runs use runs, questions use distinct tasks and
 cost uses priced runs. An interval and a sample size accompany each measured
 rate. Fewer than 30 observations are advisory only. Return data is unavailable
-when integration is off. A routing proposal opens a decision card for the owner.
+when integration is off. Routing stays your choice.
 
-#### Supervisor scorecard and quarterly audit
+#### Supervisor scorecard
 
 **Supervisor scorecard** shows decisions judged right, fixes that stayed resolved,
-misses, detection times, overrides, refused findings and owner usefulness verdicts.
+misses, detection times, overrides, refused findings and kept owner usefulness verdicts.
 Each number shows its sample. Shares include a 95% interval and samples below 30
 are advisory. A fix counts as stayed resolved once the signals meet the recorded
 yardsticks for the full window after landing. The score tracks recurrence after
@@ -821,22 +799,15 @@ Incident level collector watchdog pages for earlier signals on the same subject.
 Bug, a parent or follow-up link can identify the existing work it reports. The
 scorecard keeps the earliest supported time and whether the evidence was already
 raised, in shadow or muted. Observations start when this version receives those
-events. Judgment and fix spend, cards, delivered pages and verdict activity cover
-the last seven days. Verdict minutes count time with the review open in a visible
-tab, up to 30 minutes per press, and show how many presses supplied timing.
+events. Round tokens, cards and delivered pages cover the last seven days.
 
-The chosen **Independent** agent runs the project's **Supervisor quarterly audit**
-on the first day of January, April, July and October at 09:00 in the Mac’s local time.
-It uses routine judgment budget. Its tools page through the project’s ledger,
-signals, misses and register. The signed-in Supervisor screen and the scheduled
-task show the auditor’s full report. The screen shows the reason when a firing
-cannot run. The audit sees no earlier reflections. Only the owner can change
+Only the owner can change
 the Supervisor's authority and protected settings. Code owns the score formulas,
 existing yardsticks and historical ledger.
 
 #### Supervisor configuration changes
 
-Advisor, Operator and independent reflection rounds can call
+Advisor and Operator rounds can call
 `replay_config_change` with a detector ID and a typed action. Pass the returned
 replay unchanged to `propose_config_change`. Terminum reruns it before accepting
 the change. The replay shows firing counts over retained inputs and identifies
@@ -851,16 +822,16 @@ Changes to protected detectors, open breakers and larger coverage reductions wai
 for an owner decision. Use **Apply this change** on a detector decision card.
 Paging, charter and surface-map requests direct you to the owner controls. A newly
 enabled detector records shadow findings. Once three distinct findings from the
-trial have verdicts in the weekly review, use **Promote to Live**. An engine
+trial have owner verdicts, use **Promote to Live**. An engine
 request goes to the **Engine project** selected in Supervisor settings. With no
 destination selected, the request waits for the owner in the source project.
 
-A mute records its owner, reason and expiration. Temporary shadow and weekly-only
+A mute records its owner, reason and expiration. Temporary shadow and digest-only
 delivery use the same mute rules. A full pause, protected detector, mute over
 two weeks or recent renewal needs owner approval. When the mute expires, the
 detector resumes its prior delivery. A live detector with no acted-on findings
-for eight weeks appears only in the weekly review. After sixteen weeks the review
-proposes removal for the owner to consider. T3 and Incident level detectors are exempt.
+for eight weeks goes quiet and is listed under **Configuration changes**. After sixteen weeks
+the list proposes removal for the owner to consider. T3 and Incident level detectors are exempt.
 
 #### Signed-in Supervisor API
 
@@ -874,10 +845,9 @@ JSON object and use the versioned change shown on the Supervisor screen.
 | PUT the base route with `{"enabled": true}` or `{"enabled": false}` | Change the switch for this project and return its active holds. |
 | GET or PUT `/line` | Read or save the owner-wide channel paths, HTTPS origin, quiet hours and ladder. PUT requires the current revision. |
 | POST `/line/test` | Run the saved channel at the zero-based `channel` index with the current `revision`. |
-| GET `/screen` | Active holds, decisions, review, digest, scoreboard indicators, pool agent scorecards, the Supervisor scorecard, quarterly audit status and report, the newest reflections and the newest page of signals. |
+| GET `/screen` | Active holds, decisions, digest, scoreboard indicators, pool agent scorecards, the Supervisor scorecard, the rounds' use and the newest page of signals. |
 | GET `/holds` | This project's active holds and their undo keys. |
 | POST `/holds/<id>/release` | Use the held action's undo as the owner. |
-| POST `/verdicts` | Record `verdict` on the `fingerprint` in the weekly review `task`. Values are `useful`, `not_useful` and `wrong`. The optional `active_seconds` records visible review time up to 1800 seconds. |
 | GET `/signals?after=<cursor>` | The next page of signals for the same project. |
 | POST `/signals/<fingerprint>/investigate` | Request an investigation of the signal. |
 | GET `/rounds/<case>` | Read the retained case, result or failure, refusal count and end time. |
