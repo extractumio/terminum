@@ -58,9 +58,18 @@ fn claude(rows: &[Row]) -> Screen {
     if is_question(rows) { Screen::Asks } else { Screen::Unknown }
 }
 
-/// Codex's composer: `› ` and, empty, its placeholder in dim.
+/// A one-dot Braille cell: Codex 0.172's starfield, drawn at full strength over its box's blank cells while it
+/// starts, when the terminal said its background (OSC 11): no one's words.
+fn is_star(c: char) -> bool {
+    let dot = (c as u32).wrapping_sub(0x2800);
+    dot < 0x100 && dot.is_power_of_two()
+}
+
+/// Codex's composer: `› ` and, empty, its placeholder in dim; its starfield's cells read as blanks.
 fn codex(rows: &[Row]) -> Screen {
     const PLACEHOLDER: &str = "Ask Codex to do anything";
+    let blank = |s: &str| s.chars().map(|c| if is_star(c) { ' ' } else { c }).collect();
+    let rows: &[Row] = &rows.iter().map(|r| Row { text: blank(&r.text), strong: blank(&r.strong) }).collect::<Vec<_>>();
     if is_question(rows) {
         return Screen::Asks;
     }

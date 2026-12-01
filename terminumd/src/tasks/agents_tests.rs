@@ -113,7 +113,7 @@ fn ac137_a_deleted_project_s_agents_stand_in_default() {
 }
 
 const CLAUDE_INLINE: &str = r#"--settings '{"tui":"default","env":{"CLAUDE_CODE_NO_FLICKER":"0"}}'"#;
-const CODEX_INLINE: &str = "-c tui.alternate_screen=never -c check_for_update_on_startup=false";
+const CODEX_INLINE: &str = "-c tui.alternate_screen=never -c check_for_update_on_startup=false -c tui.animations=false";
 
 /// terminum-dispatcher.md AC-156 "inline and in its own process", §9.
 #[test]

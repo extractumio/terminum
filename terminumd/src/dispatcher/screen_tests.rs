@@ -104,6 +104,34 @@ fn ac138_interrupt_waits_for_the_foreground_turn_but_not_background_agents() {
     assert!(!interrupt_ready("codex", &codex_working));
 }
 
+/// Codex 0.172's box mid-starfield, as `capture-pane -e` gave it with a terminal background known (TERM-1291):
+/// one-dot Braille cells in grey at full strength around and inside the box, the placeholder in dim.
+fn codex_starfield(inner: &str) -> Vec<String> {
+    let star = |grey: u8, c: char| format!("\u{1b}[38;2;{grey};{grey};{grey}m{c}\u{1b}[39m");
+    rows(&format!(
+        "  \u{1b}[1m\u{1b}[38;2;243;139;168mTip:\u{1b}[0m Use /worktree to start a conversation in a separate Git worktree.\n\
+         \u{1b}[38;2;114;114;114m\u{1b}[48;2;57;57;57m\u{2801}\u{1b}[39m   {}         {}          {}\n\
+         \u{1b}[1m\u{1b}[39m\u{203a}\u{1b}[0m\u{1b}[38;2;91;91;91m\u{1b}[48;2;57;57;57m\u{2801}{inner}\u{1b}[0m\u{1b}[48;2;57;57;57m   {}       {}  {}\n\
+         \u{20}       {}        {}  {}{}  {}\n\
+         \u{1b}[49m  \u{1b}[38;2;246;226;183mGPT-6.2-Astra default\u{1b}[39m\n\
+         \u{20} \u{1b}[1m\u{2190}\u{1b}[0m for agents \u{b7} \u{1b}[1m?\u{1b}[0m for shortcuts",
+        star(108, '\u{2808}'), star(109, '\u{2804}'), star(121, '\u{2880}'),
+        star(133, '\u{2808}'), star(141, '\u{2802}'), star(139, '\u{2801}'),
+        star(103, '\u{2810}'), star(72, '\u{2820}'), star(130, '\u{2804}'), star(136, '\u{2802}'), star(65, '\u{2840}'),
+    ))
+}
+
+#[test]
+fn ac204_codex_starfield_is_no_one_s_words() {
+    let empty = codex_starfield("\u{1b}[2m\u{1b}[39mAsk Codex to do anything");
+    assert_eq!(read("codex", &empty), Screen::Empty, "its placeholder in dim among stars: the first prompt goes in");
+    assert!(interrupt_ready("codex", &empty), "a row of stars above the box is no working status");
+    let pasted = codex_starfield("\u{1b}[39mReply with the single word OK.");
+    assert_eq!(read("codex", &pasted), Screen::Holds("Reply with the single word OK.".into()), "a draft among stars is the draft alone");
+    assert!(shows(&read("codex", &pasted), "Reply with the single word OK. Do nothing else."), "a paste shows while the stars still move");
+    assert_eq!(read("codex", &rows("\u{1b}[1m\u{203a}\u{1b}[0m \u{28ff}\u{2803}")), Screen::Holds("\u{28ff}\u{2803}".into()), "Braille of more dots is words");
+}
+
 #[test]
 fn as125_codex_the_same_words_typed_are_a_draft() {
     let screen = rows("\u{1b}[1m›\u{1b}[0m Ask Codex to do anything\n\n  ? for shortcuts");

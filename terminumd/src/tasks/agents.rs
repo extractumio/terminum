@@ -60,11 +60,13 @@ const SEPARATORS: [char; 4] = [';', '|', '&', '#'];
 /// inline TUI, which the gate reads, and, for Codex, its own process. A Codex attached to its shared app-server runs
 /// its MCP servers and hooks there, without the pane's `TMUX_PANE`: no terminum tools, no hook; any `-c` keeps it in
 /// its own process, and Codex takes `-c` again after an alias's. Codex's startup menu of a new version stands
-/// before its box, where no one answers it: off. Claude Code keeps only its last `--settings`: a command that
+/// before its box, where no one answers it: off. Its animations too: Codex 0.172 draws a starfield over its box
+/// while it starts once tmux answers its background's question (tmux 3.8 does for a control client), and the gate
+/// would wait it out. Claude Code keeps only its last `--settings`: a command that
 /// names one keeps it whole, and its settings choose the TUI.
 pub(crate) fn inline_words(kind: &str, command: &str) -> &'static str {
     match kind {
-        "codex" => " -c tui.alternate_screen=never -c check_for_update_on_startup=false",
+        "codex" => " -c tui.alternate_screen=never -c check_for_update_on_startup=false -c tui.animations=false",
         _ if names_settings(command) => "",
         _ => r#" --settings '{"tui":"default","env":{"CLAUDE_CODE_NO_FLICKER":"0"}}'"#,
     }
