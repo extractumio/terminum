@@ -17,7 +17,7 @@ pub(crate) const ADVISOR: &[&str] = &["open_problem", "update_problem", "propose
 pub(crate) const HAND_TO_HUMAN: &str = "hand_to_human";
 
 pub(crate) fn known(tool: &str) -> bool {
-    NAMES.contains(&tool) || ADVISOR.contains(&tool) || matches!(tool, super::reflection::TOOL | super::design_gates::RECORD)
+    NAMES.contains(&tool) || ADVISOR.contains(&tool)
 }
 
 #[derive(Deserialize)]
@@ -194,24 +194,6 @@ pub(crate) async fn run(app: &Shared, key: String, project: String, tool: String
     if matches!(tool.as_str(), config_changes::PREVIEW | config_changes::PROPOSE) {
         return configuration(app, key, project, tool, value).await;
     }
-    if tool == super::design_gates::RECORD {
-        let task = store(app, move |tx| {
-            let run = run_of(tx, &key, &project, &tool)?;
-            super::design_reviews::submitted(tx, &project, &run, value, now())
-        }).await?;
-        crate::tasks::api::told(app, &task);
-        return Ok("Design review recorded on the task.".into());
-    }
-    if tool == super::reflection::TOOL {
-        let card = store(app, move |tx| {
-            let run = run_of(tx, &key, &project, &tool)?;
-            let case = case_file(tx, &run)?;
-            super::reflection::complete(tx, &project, &run, &case, value, now())
-        }).await?;
-        if let Some(card) = card { crate::tasks::api::told(app, &card); }
-        app.supervisor.wake();
-        return Ok("Reflection recorded with its configuration proposals.".into());
-    }
     if tool == "post_incident_answer" {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -354,9 +336,6 @@ fn accept(tx: &Transaction, project: &str, case: &Value, value: Value) -> Result
     }
     let own = |claim: &Claim| case["signal"]["fingerprint"] == claim.signal;
     let cites_own = finding.measurements.iter().any(own);
-    if case["kind"] == "verification" && !cites_own {
-        return Err("A verification must cite the recomputed measurement for its signal.".into());
-    }
     if let Some(request) = &finding.escalate {
         let signal = signals::get(tx, project, case["signal"]["fingerprint"].as_str().unwrap_or_default())?;
         request.check(&signal, finding.confidence)?;

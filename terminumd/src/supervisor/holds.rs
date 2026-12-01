@@ -14,8 +14,6 @@ use super::{Evidence, Level, Mode, Rule, Signal, attach::{self, HoldState}, inci
 
 pub(crate) const TOOLS: &[&str] = &["hold", "release_hold"];
 const PAUSED_DISPATCH: &str = "Paused by the Supervisor.";
-/// What follows an interim verification hold without an answer (AC-225), on every surface.
-pub(super) const INTERIM_END: &str = "Without an answer the hold ends with its verification, unless verification confirms the signal.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -83,16 +81,14 @@ pub(crate) struct Hold {
     pub(super) incident: Option<i64>,
     released_by: Option<String>,
     released_at: Option<i64>,
-    /// An interim verification hold's deadline: it ends with its round unless code confirms its signal (AC-233).
-    pub until: Option<i64>,
-    /// Why an interim hold could not end with its round; it then stays until a key releases it.
+    /// Why a hold that was to end by itself stays until a key releases it.
     pub end_failed: Option<String>,
     #[serde(skip)]
     undo_data: Option<String>,
 }
 
 const SELECT: &str = "SELECT h.id, h.kind, t.slug, h.fingerprint, h.detector, h.response, h.level,
-    h.reason, h.actor, h.applied_at, h.shadow, h.incident, h.released_by, h.released_at, h.undo_data, h.until, h.end_failed
+    h.reason, h.actor, h.applied_at, h.shadow, h.incident, h.released_by, h.released_at, h.undo_data, h.end_failed
     FROM supervisor_holds h LEFT JOIN tasks t ON t.id = h.target AND t.project = h.project";
 
 fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Hold> {
@@ -100,7 +96,7 @@ fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Hold> {
     Ok(Hold { id: r.get(0)?, kind, label: kind.label(), undo: kind.undo(), task: r.get(2)?,
         signal: r.get(3)?, detector: r.get(4)?, response: r.get(5)?, level: r.get(6)?, reason: r.get(7)?,
         actor: r.get(8)?, applied_at: r.get(9)?, shadow: r.get(10)?, incident: r.get(11)?,
-        released_by: r.get(12)?, released_at: r.get(13)?, undo_data: r.get(14)?, until: r.get(15)?, end_failed: r.get(16)? })
+        released_by: r.get(12)?, released_at: r.get(13)?, undo_data: r.get(14)?, end_failed: r.get(15)? })
 }
 
 pub(super) fn list(tx: &Transaction, project: &str) -> Result<Vec<Hold>, String> {
@@ -163,19 +159,6 @@ pub(super) struct Applied {
 }
 
 pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &str, at: i64) -> Result<Disposition, String> {
-    apply_as(tx, project, request, actor, at, false)
-}
-
-/// AC-233: code's interim hold while a low-confidence signal is verified. It needs no confidence, and an open
-/// breaker refuses it rather than making a decision card for a hold that ends with its round.
-pub(super) fn apply_interim(tx: &Transaction, project: &str, request: Request, at: i64) -> Result<Applied, String> {
-    match apply_as(tx, project, request, "system", at, true)? {
-        Disposition::Applied(applied) => Ok(applied),
-        Disposition::Card(_) => unreachable!("an interim hold refuses an open breaker before diverting"),
-    }
-}
-
-fn apply_as(tx: &Transaction, project: &str, request: Request, actor: &str, at: i64, interim: bool) -> Result<Disposition, String> {
     let signal = signals::get(tx, project, &request.signal)?;
     let shadow = state(tx, &signal, at)? == HoldState::Shadow;
     let reason = request.reason.trim();
@@ -186,7 +169,7 @@ fn apply_as(tx: &Transaction, project: &str, request: Request, actor: &str, at: 
     if request.task.is_some() == kind.project_wide() {
         return Err("Name a task for a run or queue-entry hold only.".into());
     }
-    if signal.scores.confidence < super::STRONG && !shadow && !interim {
+    if signal.scores.confidence < super::STRONG && !shadow {
         return Err("This signal needs verification before a hold can apply.".into());
     }
     let task = request.task.as_deref().map(|id| scoped_task(tx, project, id)).transpose()?;
@@ -215,9 +198,6 @@ fn apply_as(tx: &Transaction, project: &str, request: Request, actor: &str, at: 
         WHERE fingerprint = ?1 AND kind = ?2 AND target = ?3 AND released_by = ?4 AND released_at > ?5)",
         (&signal.fingerprint, kind.name(), target, HUMAN, at - super::DAY), |r| r.get(0)).map_err(sql)?;
     if blocked { return Err("The owner released this hold. The Supervisor waits 24 hours.".into()); }
-    if interim && super::breakers::open_id(tx, project, &signal.detector, signal.response)?.is_some() {
-        return Err("The rule's breaker is open.".into());
-    }
     if let Some(card) = super::breakers::divert(tx, &signal, kind.name(), target, reason, at)? {
         return Ok(Disposition::Card(card));
     }
@@ -342,8 +322,7 @@ pub(super) fn release(tx: &Transaction, project: &str, hold: &Hold, actor: &str,
             let (event, entry) = serde_json::from_str(hold.undo_data.as_deref().ok_or("The previous queue entry is missing.")?)
                 .map_err(|e| format!("The previous queue entry is not readable: {e}"))?;
             let task = scoped_task(tx, project, hold.task.as_deref().ok_or("The held task is gone.")?)?;
-            // An interim hold's end undoes code's own action: a human's recent touch does not keep it.
-            if actor != HUMAN && hold.until.is_none() { super::task_policy::check(tx, &task, at)?; }
+            if actor != HUMAN { super::task_policy::check(tx, &task, at)?; }
             queue::restore_entry(tx, &task, event, entry, at)?;
         }
         Kind::StopRun => return Err("Use RUN to release a stopped run.".into()),
@@ -357,15 +336,12 @@ fn record_release(tx: &Transaction, id: i64, actor: &str, at: i64) -> Result<(),
     if let Some((project, kind, target)) = before
         && actor == HUMAN
         && let Some(action) = super::outcomes::find(tx, &project, super::outcomes::Kind::Hold, &id.to_string())?
+        && !action.baseline.is_empty()
+        && super::outcome_evidence::hold_target(tx, &project, &kind, &target)?.as_deref() == Some(&action.baseline)
+        && !super::outcome_evidence::changed_approach(tx, id)?
     {
-        if !action.baseline.is_empty()
-            && super::outcome_evidence::hold_target(tx, &project, &kind, &target)?.as_deref() == Some(&action.baseline)
-            && !super::outcome_evidence::changed_approach(tx, id)?
-        {
-            super::outcomes::judge(tx, &project, &action, 0, at,
-                (super::outcomes::Verdict::Wrong, "The owner released the unchanged subject."))?;
-        }
-        super::reflection::action(tx, &project, &action, "human_override", at)?;
+        super::outcomes::judge(tx, &project, &action, 0, at,
+            (super::outcomes::Verdict::Wrong, "The owner released the unchanged subject."))?;
     }
     let released = tx.query_row("UPDATE supervisor_holds SET released_by = ?2, released_at = ?3, replacement_run = pending_run,
         pending_run = NULL, pending_by = NULL WHERE id = ?1 AND released_at IS NULL RETURNING incident, target",

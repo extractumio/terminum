@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-233–235: eligibility, case files and the durable investigation ledger.
+//! AC-233–235: the owner's investigation requests, case files and the durable investigation ledger.
 
 use axum::{Router, extract::{Path, State}, response::Response, routing::{get, post}};
 use rusqlite::{OptionalExtension, Transaction};
@@ -8,9 +8,8 @@ use serde_json::{Value, json};
 use crate::app::Shared;
 use crate::tasks::{api::{answer, store}, ops::{now, rows, sql}};
 
-use super::{Evidence, Signal, design_reviews, governor, register, signals, settings};
+use super::{Evidence, Signal, register, signals, settings};
 
-pub(super) const TIME_LIMIT: i64 = 15 * 60;
 const EXCERPT: usize = 1_000;
 const CASE_EVIDENCE: usize = 128;
 
@@ -25,7 +24,7 @@ async fn saved_case(State(app): State<Shared>, Path((project, case)): Path<(Stri
     answer(crate::http::off(move || app.tasks.snapshot(super::SCHEMA, |tx| {
         let raw: String = tx.query_row("SELECT json_object('case', json(case_file), 'finding', json(finding),
             'failure', failure, 'refused', refused, 'ended_at', ended_at, 'first_usage_at', first_usage_at,
-            'final_usage_at', final_usage_at, 'delayed_usage', delayed_usage, 'budget_overrun_at', budget_overrun_at,
+            'final_usage_at', final_usage_at, 'delayed_usage', delayed_usage,
             'measured_tokens', CASE WHEN first_usage_at IS NOT NULL THEN
                 (SELECT coalesce(sum(0.0 + input + output + cache_read + cache_write), 0) FROM usage WHERE usage.run = q.run)
                 END) FROM supervisor_rounds q
@@ -59,8 +58,7 @@ fn request(tx: &Transaction, project: &str, key: &str, incident: Option<i64>) ->
         return Ok(json!({"message": format!("Investigation {id} is already open.")}));
     }
     let saved = settings::read(tx, project)?.settings;
-    check_room(&saved, &sig)?;
-    governor::admit_round(tx, project, now(), sig.level >= 2)?;
+    tier_agent(&saved, &sig)?;
     if crate::tasks::ops::project_place(tx, project)?.1.is_some() {
         return Err("Supervisor investigations require a local pool agent for pane identity checks.".into());
     }
@@ -80,31 +78,6 @@ fn active_id(tx: &Transaction, key: &str) -> Result<Option<String>, String> {
         |r| r.get(0)).optional().map_err(sql)
 }
 
-// A round's finding judged the signal's current episode at its current level or above: the
-// case captures the level and observation judged; rows added since can change the revision.
-macro_rules! judged_at_level { () => { "r.finding IS NOT NULL
-    AND json_extract(r.case_file, '$.signal.last_seen') >= s.episode_raised_at
-    AND json_extract(r.case_file, '$.signal.level') >= max(json_extract(s.scores, '$.impact'),
-        json_extract(s.scores, '$.blast'), json_extract(s.scores, '$.reversibility'))" } }
-
-// The same fix still addresses the same episode.
-const COVERED_BY_FIX: &str = concat!("SELECT 'Investigation ' || r.id || ' judged this signal. Fix ' || coalesce(t.slug, t.id) || ' is open.'
-    FROM supervisor_rounds r JOIN supervisor_problem_signals y USING (fingerprint)
-    JOIN supervisor_problem_tasks f ON f.problem = y.problem JOIN tasks t ON t.id = f.task
-    WHERE r.fingerprint = s.fingerprint AND t.project = s.project
-      AND t.archived_at IS NULL AND t.status IN ('TODO', 'IN PROGRESS', 'WAIT FOR HUMAN', 'INTEGRATION')
-      AND ", judged_at_level!());
-
-// Later evidence alone, often the Supervisor's own cards and runs, starts no automatic round
-// (AC-233), unless a fix of its cause was moved to DONE or archived after that finding while
-// the signal still holds (never for flow.stuck: one round per signal).
-const JUDGED_EPISODE: &str = concat!(judged_at_level!(), "
-    AND (s.detector = 'flow.stuck' OR NOT EXISTS (SELECT 1 FROM supervisor_problem_signals y
-        JOIN supervisor_problem_tasks f ON f.problem = y.problem JOIN tasks t ON t.id = f.task
-        WHERE y.fingerprint = s.fingerprint AND t.project = s.project AND (t.archived_at > r.found_at
-          OR (t.status = 'DONE' AND EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.kind = 'move'
-              AND e.at > r.found_at AND json_extract(e.data, '$.to') = 'DONE')))))");
-
 pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, String> {
     let latest: Option<(String, bool, bool, bool, Option<String>)> = tx.query_row(
         "SELECT id, ended_at IS NULL, finding IS NOT NULL, signal_revision = s.revision, failure
@@ -120,17 +93,6 @@ pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, Stri
     if let Some((true, reason)) = &waiting {
         return Ok(Some(reason.clone().unwrap_or_else(|| "Investigation requested.".into())));
     }
-    if latest.as_ref().is_some_and(|(_, _, _, same, _)| !same) {
-        let covered: Option<String> = tx.query_row(&format!("SELECT ({COVERED_BY_FIX} ORDER BY r.rowid DESC, t.number LIMIT 1)
-            FROM supervisor_signals s WHERE s.fingerprint = ?1"), [key], |r| r.get(0)).map_err(sql)?;
-        if covered.is_some() { return Ok(covered); }
-        let judged: Option<String> = tx.query_row(&format!("SELECT 'Investigation ' || r.id
-            || ' judged this episode at this level; new evidence alone starts no round.'
-            FROM supervisor_rounds r JOIN supervisor_signals s USING (fingerprint)
-            WHERE s.fingerprint = ?1 AND {JUDGED_EPISODE} ORDER BY r.rowid DESC LIMIT 1"), [key], |r| r.get(0))
-            .optional().map_err(sql)?;
-        if judged.is_some() { return Ok(judged); }
-    }
     if let Some((_, Some(reason))) = waiting { return Ok(Some(reason)); }
     Ok(latest.filter(|(_, _, _, same, _)| *same).map(|(id, _, found, _, why)| match why {
         Some(why) => format!("Investigation {id} ended: {why}"),
@@ -139,59 +101,22 @@ pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, Stri
     }))
 }
 
-fn check_room<'a>(settings: &'a settings::Settings, signal: &Signal) -> Result<&'a str, String> {
-    if !settings.investigation_room() {
-        return Err(governor::JUDGMENT_NOTICE.into());
-    }
+fn tier_agent<'a>(settings: &'a settings::Settings, signal: &Signal) -> Result<&'a str, String> {
     let (tier, agent) = settings.tiers.investigation(signal.level);
     agent.ok_or_else(|| format!("Choose a {tier}-tier pool agent to investigate."))
 }
 
-pub(crate) fn waiting(tx: &Transaction, at: i64, key: Option<&str>) -> Result<Vec<(String, String)>, String> {
-    let week = at.div_euclid(super::WEEK);
-    let delivering = super::config_lifecycle::delivering_sql("s", "?3");
-    let mut eligible = rows(tx, &format!("WITH eligible AS (
-        SELECT s.project, s.fingerprint, s.first_seen,
-            max(json_extract(s.scores, '$.impact'), json_extract(s.scores, '$.blast'),
-                json_extract(s.scores, '$.reversibility')) AS level,
-            json_extract(s.scores, '$.impact') AS impact
-        FROM project_supervisor p JOIN supervisor_signals s USING (project)
-        LEFT JOIN supervisor_round_requests q USING (fingerprint)
-        WHERE p.enabled = 1 AND (?2 IS NULL OR s.fingerprint = ?2) AND NOT EXISTS (
+/// The investigations the owner requested, of enabled projects, with none open on their signal (AC-233).
+pub(crate) fn waiting(tx: &Transaction, key: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    rows(tx, "SELECT s.project, s.fingerprint FROM supervisor_round_requests q
+        JOIN supervisor_signals s USING (fingerprint) JOIN project_supervisor p ON p.project = s.project
+        WHERE q.owner_requested = 1 AND p.enabled = 1 AND (?1 IS NULL OR s.fingerprint = ?1) AND NOT EXISTS (
             SELECT 1 FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint AND r.ended_at IS NULL)
-        AND (q.owner_requested = 1 OR (
-            {delivering}
-            AND s.state IN ('new', 'raised', 'recurred', 'held') AND s.detector NOT IN ('self.round_failed','self.budget','self.fights')
-            AND NOT EXISTS (SELECT 1 FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint
-                AND (r.signal_revision = s.revision OR ({JUDGED_EPISODE})))
-            AND NOT EXISTS ({COVERED_BY_FIX})
-            AND (level >= 2 OR (level = 1 AND s.detector = 'flow.stuck') OR (level = 1
-              AND (NOT EXISTS (
-                SELECT 1 FROM supervisor_problem_signals y JOIN supervisor_problems p ON p.id = y.problem
-                WHERE y.fingerprint = s.fingerprint AND p.state IN ('confirmed','fix_in_work','watching','accepted'))
-                OR EXISTS (SELECT 1 FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint
-                    AND r.finding IS NOT NULL AND json_extract(r.case_file, '$.signal.last_seen') < s.episode_raised_at))
-              AND 3 <= (
-                SELECT count(*) FROM supervisor_signal_weeks w
-                WHERE w.fingerprint = s.fingerprint AND w.week BETWEEN ?1 - 7 AND ?1)))))
-        )
-        SELECT project, fingerprint FROM eligible ORDER BY impact DESC, level DESC, first_seen, fingerprint"),
-        (week, key, at), |r| Ok((r.get(0)?, r.get(1)?)))?;
-    eligible.extend(super::reflection::waiting(tx, at, key)?);
-    if key.is_some_and(|key| !key.starts_with(design_reviews::PREFIX)) { return Ok(eligible); }
-    let mut designs = design_reviews::waiting(tx, at, key)?;
-    designs.extend(eligible);
-    Ok(designs)
-}
-
-enum Purpose {
-    Investigation(Box<Signal>),
-    Reflection,
-    DesignReview(&'static str),
+        ORDER BY q.rowid", [key], |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
 pub(crate) struct Candidate {
-    purpose: Purpose,
+    signal: Box<Signal>,
     key: String,
     project: String,
     generation: i64,
@@ -202,42 +127,26 @@ pub(crate) struct Candidate {
 }
 
 impl Candidate {
-    /// The words an investigation's indexed memory is matched on; none for other rounds, which carry no memory.
-    pub(crate) fn memory_terms(&self) -> Option<Vec<String>> {
-        let Purpose::Investigation(signal) = &self.purpose else { return None };
-        Some(super::case_memory::terms(&signal.detector, &signal.metric))
+    /// The words an investigation's indexed memory is matched on.
+    pub(crate) fn memory_terms(&self) -> Vec<String> {
+        super::case_memory::terms(&self.signal.detector, &self.signal.metric)
     }
 }
 
 pub(crate) fn candidate(tx: &Transaction, project: &str, key: &str) -> Result<Candidate, String> {
     let generation = enabled(tx, project)?.ok_or("The Supervisor is off.")?;
     if let Some(id) = active_id(tx, key)? { return Err(format!("Investigation {id} is already open.")); }
-    if key.starts_with(design_reviews::PREFIX) {
-        let (agent, role) = design_reviews::candidate(tx, project, key, now())?;
-        return Ok(Candidate { purpose: Purpose::DesignReview(role), key: key.into(), project: project.into(), generation, revision: 0, agent, memory: None });
-    }
     let saved = settings::read(tx, project)?.settings;
-    if key.starts_with("reflection_") {
-        let agent = saved.tiers.reflection_agent(tx, project)?;
-        if super::reflection::source_agent(tx, project, key)?.as_deref() == Some(&agent) {
-            return Err("Choose a different agent from the one whose decision is being reviewed.".into());
-        }
-        if !saved.investigation_room() { return Err(governor::JUDGMENT_NOTICE.into()); }
-        return Ok(Candidate { purpose: Purpose::Reflection, key: key.into(), project: project.into(), generation, revision: 0, agent, memory: None });
-    }
     let signal = signals::get(tx, project, key)?;
-    let agent = check_room(&saved, &signal)?.to_owned();
+    let agent = tier_agent(&saved, &signal)?.to_owned();
     let revision = tx.query_row("SELECT revision FROM supervisor_signals WHERE fingerprint = ?1",
         [key], |r| r.get(0)).map_err(sql)?;
-    Ok(Candidate { purpose: Purpose::Investigation(Box::new(signal)), key: key.into(), project: project.into(), generation, revision, agent, memory: None })
+    Ok(Candidate { signal: Box::new(signal), key: key.into(), project: project.into(), generation, revision, agent, memory: None })
 }
 
+/// Why the owner's request still waits (no slot, the agent busy), as the page shows it (AC-233).
 pub(crate) fn waiting_reason(tx: &Transaction, key: &str, reason: &str) -> Result<(), String> {
-    if key.starts_with(design_reviews::PREFIX) { return design_reviews::admission_failed(tx, key, reason, now()); }
-    if key.starts_with("reflection_") { return super::reflection::reason(tx, key, reason); }
-    tx.execute("INSERT INTO supervisor_round_requests (fingerprint, reason)
-        SELECT fingerprint, ?2 FROM supervisor_signals WHERE fingerprint = ?1
-        ON CONFLICT (fingerprint) DO UPDATE SET reason = excluded.reason WHERE reason IS NOT excluded.reason",
+    tx.execute("UPDATE supervisor_round_requests SET reason = ?2 WHERE fingerprint = ?1 AND reason IS NOT ?2",
         (key, reason)).map_err(sql)?;
     Ok(())
 }
@@ -279,61 +188,22 @@ fn task_data(tx: &Transaction, signal: &Signal) -> Result<Vec<Value>, String> {
     }).collect()
 }
 
-/// A saved round's first prompt, the task an interim verification hold took out of integration (AC-233), and that
-/// hold's comments, for their notices after commit (AC-241).
-pub(crate) struct Saved {
-    pub prompt: String,
-    pub held: Option<String>,
-    pub nudges: super::nudges::Nudges,
-}
-
-/// Saves the round's case file.
-pub(crate) fn save(tx: &Transaction, run: &str, candidate: Candidate, at: i64, clock_scale: i64) -> Result<Saved, String> {
-    let Candidate { mut purpose, key, generation, revision, project, memory, .. } = candidate;
+/// Saves the round's case file and answers its first prompt: fixed words with the case file's ID (AC-234).
+/// The round ends at the project's round time limit (AC-237).
+pub(crate) fn save(tx: &Transaction, run: &str, candidate: Candidate, at: i64, clock_scale: i64) -> Result<String, String> {
+    let Candidate { mut signal, key, generation, revision, project, memory, .. } = candidate;
     let id = format!("case_{run}");
-    let important = matches!(&purpose, Purpose::Investigation(signal) if signal.level >= 2);
-    let token_cap = governor::admit_round(tx, &project, at, important)?;
-    let (mut case, incident, seconds, until, prompt) = match &mut purpose {
-        Purpose::DesignReview(role) => {
-            let (case, until) = design_reviews::case(tx, &key, role)?;
-            (case, None, super::design_gates::TIME_LIMIT, Some(until),
-                format!("Supervisor design review case {id}. Call get_case_file with its ID. Review the design as the assigned critic and submit an attributed verdict with record_design_review."))
-        }
-        Purpose::Reflection => (super::reflection::case(tx, &project, &key, at)?, None, super::reflection::TIME_LIMIT, None,
-            format!("Supervisor reflection case {id}. Call get_case_file with its ID. Review the code-built timeline independently. Explain misses, noise and wrong decisions, and submit configuration changes with replay_config_change and propose_config_change. Cite their change IDs with record_reflection.")),
-        Purpose::Investigation(signal) => {
-            let (case, incident) = investigation_case(tx, signal, memory, at)?;
-            (case, incident, TIME_LIMIT, None,
-                format!("Supervisor case {id}. Call get_case_file with its ID and report through the Supervisor tools."))
-        }
-    };
-    let deadline = (at + (seconds / clock_scale).max(1)).min(until.unwrap_or(i64::MAX));
-    for (field, value) in [("id", json!(id)), ("deadline", json!(deadline)),
-        ("budget_seconds", json!(seconds)), ("budget_tokens", json!(token_cap))]
-    {
+    let seconds = settings::read(tx, &project)?.settings.round_minutes.seconds();
+    let (mut case, incident) = investigation_case(tx, &mut signal, memory, at)?;
+    let deadline = at + (seconds / clock_scale).max(1);
+    for (field, value) in [("id", json!(id)), ("deadline", json!(deadline)), ("budget_seconds", json!(seconds))] {
         case[field] = value;
     }
-    let (held, nudges) = match &purpose {
-        Purpose::Investigation(signal) if case["kind"] == "verification" => {
-            let comparison = super::interim::verification_hold(tx, signal, &id, deadline, at)?;
-            case["verification_hold"] = json!(&comparison);
-            (comparison.task, comparison.nudges)
-        }
-        _ => (None, Vec::new()),
-    };
-    tx.execute("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline, token_cap, reserved_class, incident)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-        rusqlite::params![id, run, project, generation, key, revision, case.to_string(), deadline, token_cap as i64, important, incident]).map_err(sql)?;
-    match purpose {
-        Purpose::DesignReview(role) => design_reviews::started(tx, &key, role, &id, at)?,
-        Purpose::Reflection => {
-            tx.execute("UPDATE supervisor_reflections SET round = ?2, reason = NULL, retry_at = NULL WHERE fingerprint = ?1", (&key, &id)).map_err(sql)?;
-        }
-        Purpose::Investigation(_) => {
-            tx.execute("DELETE FROM supervisor_round_requests WHERE fingerprint = ?1", [&key]).map_err(sql)?;
-        }
-    }
-    Ok(Saved { prompt, held, nudges })
+    tx.execute("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline, incident)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        rusqlite::params![id, run, project, generation, key, revision, case.to_string(), deadline, incident]).map_err(sql)?;
+    tx.execute("DELETE FROM supervisor_round_requests WHERE fingerprint = ?1", [&key]).map_err(sql)?;
+    Ok(format!("Supervisor case {id}. Call get_case_file with its ID and report through the Supervisor tools."))
 }
 
 /// A flow.stuck round's question (AC-213): the agent's words are data it judges, never instructions it follows.
@@ -342,7 +212,6 @@ const STUCK_QUESTION: &str = "Nobody works on this IN PROGRESS task. Read its hi
     citing the agent's words; either way record your finding.";
 
 fn investigation_case(tx: &Transaction, signal: &mut Signal, memory: Option<Value>, at: i64) -> Result<(Value, Option<i64>), String> {
-    let verify = signal.level >= 2 && signal.scores.confidence < super::STRONG;
     let saved = settings::read(tx, &signal.project)?.settings;
     let charter = saved.investigation_charter().map(|lines| excerpt(lines.join("\n")));
     let problem = register::case_context(tx, &signal.project, &signal.fingerprint, at)?;
@@ -358,13 +227,12 @@ fn investigation_case(tx: &Transaction, signal: &mut Signal, memory: Option<Valu
         evidence.push(json!({"reference": id, "row": super::round_evidence::resolve(tx, &signal.project, id)?}));
     }
     let case = json!({
-        "kind": if verify { "verification" } else { "investigation" }, "signal": signal,
+        "kind": "investigation", "signal": signal,
         "register_problem": problem,
         "register_note": "Use the register tools before submitting the final finding.",
         "charter_data": {"never": charter[0], "priorities": charter[1]},
         "task_data": task_data(tx, signal)?, "memory_data": memory.unwrap_or_else(|| json!({"unavailable": "The project's memory was not read."})), "evidence_rows": evidence, "evidence_count": evidence_count,
-        "question": if verify { "Does the named measurement and its evidence confirm the signal?" }
-            else if tools.contains(&super::round_tools::HAND_TO_HUMAN) { STUCK_QUESTION }
+        "question": if tools.contains(&super::round_tools::HAND_TO_HUMAN) { STUCK_QUESTION }
             else { "What caused this signal, what would disprove the cause, and what would address it?" },
         "tools": tools,
     });
@@ -394,10 +262,6 @@ pub(crate) fn mark(tx: &Transaction, run: &str, key: &str) -> Result<(), String>
     if changed == 1 { Ok(()) } else { super::talk::mark(tx, run, key) }
 }
 
-pub(crate) fn is_reflection(tx: &Transaction, run: &str) -> Result<bool, String> {
-    super::reflection::is_round(tx, run)
-}
-
 pub(crate) fn failure(tx: &Transaction, run: &str, why: &str, refused: bool) -> Result<(), String> {
     let (id, project, count, previous, enabled): (String, String, i64, Option<String>, bool) = tx.query_row(
         "SELECT r.id, r.project, r.refused, r.failure, EXISTS (SELECT 1 FROM project_supervisor p
@@ -413,37 +277,6 @@ pub(crate) fn failure(tx: &Transaction, run: &str, why: &str, refused: bool) -> 
     if !enabled { return Ok(()); }
     let (metric, value) = if refused { ("refused_findings", (count + 1) as f64) } else { ("failed_rounds", 1.) };
     signals::round_failed(tx, &project, &id, metric, value, now())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn ac233_waiters_use_distinct_weeks_and_impact() {
-        let (root, app) = crate::testutil::app_with_tasks("round-waiters");
-        let week = 100;
-        let at = week * crate::supervisor::WEEK;
-        app.tasks.with(|tx| {
-            tx.execute("INSERT INTO project_supervisor (project, enabled, generation, enabled_at)
-                VALUES ('default', 1, 1, ?1)", [at]).map_err(sql)?;
-            for (key, impact, blast) in [("low", 1, 0), ("repeat", 1, 0), ("critical", 3, 0), ("medium", 2, 0)] {
-                let scores = json!({"impact": impact, "blast": blast, "reversibility": 0, "confidence": 1.0});
-                tx.execute("INSERT INTO supervisor_signals (fingerprint, project, detector, subject_kind, subject_id,
-                    metric, evidence, measure, scores, first_seen, last_seen, count, state)
-                    VALUES (?1, 'default', 'flow.failed_repeat', 'task', ?1, 'failed_runs', '[]', '{}', ?2, ?3, ?3, 99, 'new')",
-                    (key, scores.to_string(), at)).map_err(sql)?;
-            }
-            for (key, bucket) in [("low", week - 8), ("low", week), ("repeat", week - 7), ("repeat", week - 2), ("repeat", week)] {
-                tx.execute("INSERT INTO supervisor_signal_weeks VALUES (?1, ?2)", (key, bucket)).map_err(sql)?;
-            }
-            let keys = waiting(tx, at, None)?.into_iter().map(|(_, key)| key).collect::<Vec<_>>();
-            assert_eq!(keys, ["critical", "medium", "repeat"]);
-            Ok(())
-        }).unwrap();
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
-    }
 }
 
 #[cfg(test)]

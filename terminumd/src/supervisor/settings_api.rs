@@ -90,13 +90,9 @@ async fn save(State(app): State<Shared>, Path(id): Path<String>, Json(body): Jso
     let result = store(&app, move |tx| {
         check_project(tx, &id)?;
         let saved = settings::write(tx, &id, body.revision, body.settings, false)?;
-        super::review::sync_on_enable(tx, &id, crate::tasks::ops::now())?;
         view(tx, &id, saved)
     }).await;
-    if result.is_ok() {
-        crate::tasks::schedulesapi::heard(&app);
-        app.supervisor.wake();
-    }
+    if result.is_ok() { app.supervisor.wake(); }
     answer(result)
 }
 
@@ -199,7 +195,9 @@ fn read_pack(file: &str) -> Result<Pack<Settings>, String> {
     if file.len() > MAX_FILE {
         return Err("The Supervisor settings file is larger than 768 KiB.".into());
     }
-    let pack: Pack<Settings> = serde_json::from_str(file)
+    let mut raw: Value = serde_json::from_str(file).map_err(|_| "The file is not a valid Supervisor settings pack.")?;
+    if let Some(saved) = raw.get_mut("settings") { settings::drop_removed(saved); }
+    let pack: Pack<Settings> = serde_json::from_value(raw)
         .map_err(|_| "The file is not a valid Supervisor settings pack.")?;
     if pack.version != VERSION {
         return Err("This Supervisor settings file version is unsupported.".into());

@@ -43,13 +43,6 @@ pub(crate) fn record_recent(tx: &Transaction, project: &str, at: i64) -> Result<
             OR EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.author = 'supervisor:' || ?1))",
         (project, at - DAY), |r| r.get::<_, String>(0))?;
     for id in touched { record_override(tx, &ops::get(tx, &id)?, at)?; }
-    for (id, fingerprint, event, at) in ops::rows(tx, "SELECT action, fingerprint, event, at
-        FROM supervisor_task_overrides WHERE project = ?1 AND at > ?2 AND at <= ?3",
-        (project, at - DAY, at), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))?
-    {
-        super::reflection::enqueue(tx, project, ("action", &id.to_string(), Some(&fingerprint)),
-            "human_override", &serde_json::json!({"event":event,"actor":"human"}), at)?;
-    }
     tx.execute("UPDATE supervisor_signals SET state = 'resolved' WHERE project = ?1
         AND detector = 'self.fights' AND state = 'raised' AND last_seen <= ?2", (project, at - DAY)).map_err(sql)?;
     Ok(())
@@ -87,6 +80,12 @@ pub(crate) fn rank(tx: &Transaction, project: &str, key: &str, at: i64) -> Resul
     }).transpose().map(Option::flatten)
 }
 
+/// Whether `task` (its key) is a task the Supervisor made for a register problem (AC-238).
+pub(crate) fn fix_task(tx: &Transaction, task: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_problem_tasks f JOIN supervisor_task_marks m USING (task) WHERE f.task = ?1)",
+        [task], |r| r.get(0)).map_err(sql)
+}
+
 pub(crate) fn check_marked(tx: &Transaction, task: &Task, allow: bool) -> Result<bool, String> {
     tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM supervisor_auto_marks m WHERE m.task = ?1 AND NOT (?2 AND m.eligible))",
         (&task.key, allow), |r| r.get(0)).map_err(sql)
@@ -101,4 +100,25 @@ pub(super) fn mark_card(tx: &Transaction, task: &Task) -> Result<(), String> {
 pub(super) fn mark_outside(tx: &Transaction, task: &Task) -> Result<(), String> {
     tx.execute("INSERT INTO supervisor_task_marks (task, project, estimate, outside) VALUES (?1, ?2, 0, 1)",
         (&task.key, &task.project)).map(drop).map_err(sql)
+}
+
+/// AC-231: a Supervisor's run_task starts only a task its own rules allow, linked to an active high-impact problem,
+/// never its own fix task, which a human or the project's manager starts (AC-238).
+pub(crate) fn check_start(tx: &Transaction, tasks: &[Task], at: i64) -> Result<(), String> {
+    for task in tasks {
+        check(tx, task, at)?;
+        if fix_task(tx, &task.key)? {
+            return Err(format!("{} is the Supervisor's fix task: a human or the project's manager starts it.", task.id));
+        }
+        if !check_marked(tx, task, true)? {
+            return Err(format!("A human must move {} before the Supervisor can start it.", task.id));
+        }
+        let mut impact = 0;
+        for id in super::register::active_for_task(tx, &task.project, &task.key)? {
+            let p = super::register::get(tx, &task.project, id, at)?;
+            if p.active() && p.action_ready { impact = impact.max(p.impact); }
+        }
+        if impact < 2 { return Err(format!("{} has no active high-impact Supervisor problem.", task.id)); }
+    }
+    Ok(())
 }

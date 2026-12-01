@@ -42,23 +42,46 @@ fn open_rounds(tx: &rusqlite::Transaction, at: i64) -> Result<Vec<Active>, Strin
         NOT EXISTS (SELECT 1 FROM project_supervisor p WHERE p.project = r.project
             AND p.enabled = 1 AND p.generation = r.generation),
         coalesce(r.found_at <= ?1 - 5 AND (r.final_usage_at IS NOT NULL OR r.found_at <= ?1 - ?2), false),
-        r.failure IS NOT NULL OR r.budget_overrun_at IS NOT NULL
+        r.failure IS NOT NULL
         FROM supervisor_rounds r WHERE r.ended_at IS NULL", (at, FINAL_READING_WAIT / scale()),
         |row| Ok(Active { run: row.get(0)?, expired: row.get(1)?, disabled: row.get(2)?,
             finished: row.get(3)?, failed: row.get(4)? }))
 }
 
+/// Ends the rounds that are due to end, then admits the owner's requests and moves the design gates on. The
+/// deadline is a round's one limit (AC-237): it is read in its own snapshot, so no admission error can hold it.
 async fn beat(app: &Shared) -> Result<(), String> {
+    let ended = end_due(app).await;
+    let admitted = admit_waiting(app).await;
+    let gates = gates(app).await;
+    ended.and(admitted).and(gates)
+}
+
+async fn gates(app: &Shared) -> Result<(), String> {
     let a = app.clone();
-    let (active, waiting, designs_due) = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| {
-        let at = now();
-        let active = open_rounds(tx, at)?;
-        Ok((active, rounds::waiting(tx, at, None)?, crate::supervisor::design_reviews::due(tx, at)?))
-    })).await?;
-    if designs_due {
-        let changed = store(app, |tx| crate::supervisor::design_reviews::advance(tx, now())).await?;
+    let due = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx|
+        crate::supervisor::design_gates::due(tx, now()))).await?;
+    if due {
+        let changed = store(app, |tx| crate::supervisor::design_gates::advance(tx, now())).await?;
         for id in changed { crate::tasks::api::told(app, &id); }
     }
+    Ok(())
+}
+
+async fn admit_waiting(app: &Shared) -> Result<(), String> {
+    let a = app.clone();
+    let waiting = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| rounds::waiting(tx, None))).await?;
+    for (project, key) in waiting {
+        if let Err(why) = admit(app, &project, &key).await {
+            store(app, move |tx| rounds::waiting_reason(tx, &key, &why)).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn end_due(app: &Shared) -> Result<(), String> {
+    let a = app.clone();
+    let active = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| open_rounds(tx, now()))).await?;
     // A launch can link its pane and finish between two awaits. Exclude launches before reading tmux,
     // so a round that just finished opening cannot be paired with an older list.
     let active: Vec<_> = {
@@ -79,11 +102,6 @@ async fn beat(app: &Shared) -> Result<(), String> {
             }
             drop(hold);
         });
-    }
-    for (project, key) in waiting {
-        if let Err(why) = admit(app, &project, &key).await {
-            store(app, move |tx| rounds::waiting_reason(tx, &key, &why)).await?;
-        }
     }
     Ok(())
 }
@@ -108,25 +126,20 @@ async fn admit(app: &Shared, project: &str, key: &str) -> Result<(), String> {
     let (agent, host, folder, server) = places::place(app, project, Some(desired)).await?;
     // AC-234: the project's own memory, read off the store's write turn and bounded in time, so a stuck file
     // never holds the rounds' beat; admission below checks the folder is unchanged.
-    let memory = match terms {
-        Some(terms) => {
-            let dir = crate::tasks::integration::local_dir(&folder);
-            let read = off(move || Ok(crate::supervisor::case_memory::snapshot(&dir, &terms)));
-            Some(tokio::time::timeout(MEMORY_READ, read).await
-                .unwrap_or_else(|_| Ok(serde_json::json!({"unavailable": "Reading the project's memory timed out."})))?)
-        }
-        None => None,
-    };
+    let dir = crate::tasks::integration::local_dir(&folder);
+    let read = off(move || Ok(crate::supervisor::case_memory::snapshot(&dir, &terms)));
+    let memory = Some(tokio::time::timeout(MEMORY_READ, read).await
+        .unwrap_or_else(|_| Ok(serde_json::json!({"unavailable": "Reading the project's memory timed out."})))?);
     let like = Run::of(&agent, host, folder.clone(), project.to_owned(), None);
     let key = key.to_owned();
-    let (run, saved) = store(app, move |tx| {
+    let (run, prompt) = store(app, move |tx| {
         let at = now();
         let mut candidate = rounds::candidate(tx, &like.project, &key)?;
         candidate.memory = memory;
         let (_, current_host, current_folder) = ops::project_place(tx, &like.project)?;
         if candidate.agent != agent.id || current_host.is_some() || current_folder != like.folder
             || crate::tasks::agents::in_project(tx, &agent.id, &like.project)?.is_none_or(|current| current.line != agent.line || current.at_once != agent.at_once || current.kind != agent.kind)
-            || rounds::waiting(tx, at, Some(&key))?.is_empty()
+            || rounds::waiting(tx, Some(&key))?.is_empty()
         {
             return Err("The investigation changed during admission.".into());
         }
@@ -134,12 +147,9 @@ async fn admit(app: &Shared, project: &str, key: &str) -> Result<(), String> {
             return Err(full.words);
         }
         let id = runs::add(tx, &like, &[], runs::Started::of(runs::How::Supervisor), at)?;
-        let saved = rounds::save(tx, &id, candidate, at, scale())?;
-        Ok((id, saved))
+        let prompt = rounds::save(tx, &id, candidate, at, scale())?;
+        Ok((id, prompt))
     }).await?;
-    let rounds::Saved { prompt, held, nudges } = saved;
-    crate::supervisor::holds_api::nudged(app, &nudges);
-    if let Some(task) = held { crate::supervisor::holds_api::interim_changed(app, &task); }
     let hold = Held::take(app, |d| &d.starting, &run).ok_or("Its start is already watched.")?;
     let (a, project) = (app.clone(), project.to_owned());
     tokio::spawn(async move {
@@ -171,7 +181,7 @@ async fn check(app: &Shared, active: Active, panes: &[String]) -> Result<(), Str
     let mut why = if active.disabled {
         Some("The Supervisor was disabled.")
     } else if active.expired && !active.finished {
-        Some("The investigation reached its deadline without a checked finding.")
+        Some("The investigation reached its time limit without a checked finding.")
     } else if run.is_starting() && !active.failed {
         Some("Dispatcher restarted before the round took its prompt.")
     } else {
@@ -215,7 +225,7 @@ async fn check(app: &Shared, active: Active, panes: &[String]) -> Result<(), Str
     } else if why.is_none() && !active.finished && !active.failed {
         why = Some("The round's marked pane is gone.");
     }
-    let held = store(app, move |tx| {
+    store(app, move |tx| {
         let found: bool = tx.query_row("SELECT finding IS NOT NULL FROM supervisor_rounds WHERE run = ?1",
             [&id], |r| r.get(0)).map_err(sql)?;
         if let Some(why) = why.filter(|_| !found) {
@@ -227,9 +237,8 @@ async fn check(app: &Shared, active: Active, panes: &[String]) -> Result<(), Str
         }
         runs::change(tx, &id, |r| r.state = Phase::Closed)?;
         tx.execute("UPDATE supervisor_rounds SET ended_at = ?2 WHERE run = ?1", (&id, now())).map_err(sql)?;
-        crate::supervisor::interim::round_ended(tx, &id, now())
+        Ok(())
     }).await?;
-    if let Some(task) = held { crate::supervisor::holds_api::interim_changed(app, &task); }
     app.dispatcher.soon.notify_one();
     Ok(())
 }
@@ -238,9 +247,44 @@ async fn check(app: &Shared, active: Active, panes: &[String]) -> Result<(), Str
 mod tests {
     use serde_json::json;
 
+    use rusqlite::OptionalExtension;
+
     use super::*;
     use crate::dispatcher::{round_usage, runs::{How, Started}};
     use crate::tasks::store::Store;
+
+    /// AC-237: the time limit is a round's one bound, so ending a round never waits on admission: with the owner's
+    /// requests unreadable, a round past its deadline still ends.
+    #[tokio::test]
+    async fn ac237_a_round_past_its_time_limit_ends_though_admission_fails() {
+        let Some(tm) = crate::testutil::Tmux::start("round-expiry", (80, 24), "/bin/sh") else { return };
+        let link = crate::tmux::server::Link::Local { tmux: crate::config::find_program("tmux", "TM_TMUX").unwrap(),
+            socket: tm.socket.clone(), conf: "/dev/null".into() };
+        let (root, mut app) = crate::testutil::app_linked("round-expiry", link);
+        std::sync::Arc::get_mut(&mut app).unwrap().tasks = std::sync::Arc::new(Store::open(root.join("kanban.sqlite")));
+        app.tmux.local.sync_clients(&["main".into()]).unwrap();
+        let at = now();
+        let run = app.tasks.with(|tx| {
+            tx.execute("INSERT INTO project_supervisor(project,enabled,generation,enabled_at) VALUES('default',1,1,?1)", [at]).map_err(sql)?;
+            let like = Run { kind: "codex".into(), project: "default".into(), agent_id: "fixture".into(), ..Run::default() };
+            let run = runs::add(tx, &like, &[], Started::of(How::Supervisor), at - 60)?;
+            tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline)
+                VALUES ('late',?1,'default',1,'late',1,'{}',?2)", (&run, at - 1)).map_err(sql)?;
+            tx.execute_batch("DROP TABLE supervisor_round_requests").map_err(sql)?;
+            Ok(run)
+        }).unwrap();
+        assert!(beat(&app).await.is_err(), "admission cannot read the owner's requests");
+        let mut ended = None;
+        for _ in 0..50 {
+            ended = app.tasks.with(|tx| tx.query_row("SELECT failure FROM supervisor_rounds WHERE run = ?1 AND ended_at IS NOT NULL",
+                [&run], |r| r.get::<_, Option<String>>(0)).optional().map_err(sql)).unwrap();
+            if ended.is_some() { break; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(ended.flatten().is_some_and(|why| why.contains("time limit")), "the round ended at its time limit");
+        drop(app);
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     /// A Codex round says no usage at its MCP tool calls: its pane stays open after the finding until the turn-end
     /// reading, which is charged, or the wait runs out.
@@ -254,8 +298,8 @@ mod tests {
                 let like = Run { kind: "codex".into(), project: "default".into(), agent_id: "fixture".into(), ..Run::default() };
                 let run = runs::add(tx, &like, &[], Started::of(How::Supervisor), at)?;
                 tx.execute("UPDATE runs SET pane_key=?2, agent_session='session' WHERE id=?1", (&run, case)).map_err(sql)?;
-                tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline,token_cap,finding,found_at)
-                    VALUES (?1,?2,'default',1,?1,1,'{}',?3,1000,'{}',?4)", (case, &run, at + 600, at)).map_err(sql)?;
+                tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline,finding,found_at)
+                    VALUES (?1,?2,'default',1,?1,1,'{}',?3,'{}',?4)", (case, &run, at + 600, at)).map_err(sql)?;
             }
             let receipt: String = tx.query_row("SELECT usage_receipt FROM supervisor_rounds WHERE id='read'", [], |r| r.get(0)).map_err(sql)?;
             let finished = |tx: &rusqlite::Transaction, at| open_rounds(tx, at)
@@ -266,8 +310,7 @@ mod tests {
             assert!(round_usage::record(tx, "read", &stop, at + 12)?);
             assert_eq!(finished(tx, at + 12)?, 1, "its final reading came: it ends");
             tx.execute("UPDATE supervisor_rounds SET ended_at=?1 WHERE id='read'", [at + 12]).map_err(sql)?;
-            let judged = crate::supervisor::governor::spending(tx, "default", at + 12)?.judgment;
-            assert_eq!((judged.tokens, judged.held_tokens), (420, 1000), "the ended Codex round is charged in full; the open silent one keeps its reservation");
+            assert_eq!(crate::supervisor::governor::spending(tx, "default", at + 12)?.tokens, 420, "the ended Codex round is counted in full");
             assert_eq!(finished(tx, at + FINAL_READING_WAIT - 1)?, 0);
             assert_eq!(finished(tx, at + FINAL_READING_WAIT)?, 1, "a reading that never comes holds the pane no longer than the wait");
             Ok(())

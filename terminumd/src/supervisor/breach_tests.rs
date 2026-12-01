@@ -14,7 +14,7 @@ const NEVER: &str = "Lose user data.";
 pub(in crate::supervisor) fn attached(f: &Fixture, checks: serde_json::Value) {
     f.write("UPDATE projects SET dir = ?1 WHERE id = ?2", (f.path.parent().unwrap().to_str().unwrap(), PROJECT));
     f.write("INSERT INTO project_supervisor (project, enabled, generation, enabled_at) VALUES (?1, 1, 1, ?2)", (PROJECT, NOW - 2 * DAY));
-    let pack = json!({"budgets":{"fixes_ceiling":0.0}, "charter":{"never":[NEVER, "Break a release."], "never_checks":checks}});
+    let pack = json!({"charter":{"never":[NEVER, "Break a release."], "never_checks":checks}});
     f.save_settings(pack).unwrap();
 }
 
@@ -66,7 +66,7 @@ fn ac213_an_edited_migration_breaks_a_never_only_when_the_owner_tied_it() {
 }
 
 #[test]
-fn ac238_at_the_fixes_ceiling_only_a_checked_breach_gets_its_fix() {
+fn ac238_a_checked_breach_s_fix_is_p0_and_an_ordinary_level_three_fix_p1() {
     let f = Fixture::new("breach-ceiling");
     attached(&f, json!({"arch.migration_edited": NEVER}));
     reversible(&f);
@@ -74,7 +74,8 @@ fn ac238_at_the_fixes_ceiling_only_a_checked_breach_gets_its_fix() {
         register::advance(tx, PROJECT, NOW)?;
         let changed = fix_tasks::advance(tx, PROJECT, NOW)?;
         assert_eq!(changed.len(), 1);
-        assert_eq!(ops::get(tx, &changed[0])?.status, "WAIT FOR HUMAN", "level 3 from reversibility waits on the budget card");
+        let ordinary = ops::get(tx, &changed[0])?;
+        assert_eq!((ordinary.status.as_str(), ordinary.severity.as_str()), ("TODO", "P1"), "no budget holds a fix back");
         let ranked = register::ranked(tx, PROJECT, NOW, false)?;
         assert!(!ranked[0].exception && ranked[0].breaches.is_empty());
         Ok(())
@@ -89,7 +90,7 @@ fn ac238_at_the_fixes_ceiling_only_a_checked_breach_gets_its_fix() {
         let task = ops::get(tx, &changed[0])?;
         assert_eq!(task.severity, "P0");
         let text = ops::text_of(tx, &task.id)?;
-        assert!(text.contains("exempt from the spend limit") && text.contains(NEVER) && text.contains("detector `arch.migration_edited`"), "{text}");
+        assert!(text.contains("this fix is P0") && text.contains(NEVER) && text.contains("detector `arch.migration_edited`"), "{text}");
         let marks: Vec<bool> = rows(tx, "SELECT exception FROM supervisor_task_marks WHERE task = ?1", [&task.key], |r| r.get(0))?;
         assert_eq!(marks, [true]);
         let breach = register::ranked(tx, PROJECT, NOW + 1, false)?.into_iter().find(|p| p.exception).unwrap();
@@ -97,7 +98,7 @@ fn ac238_at_the_fixes_ceiling_only_a_checked_breach_gets_its_fix() {
             (1, NEVER, "arch.migration_edited"));
         let reversible: i64 = tx.query_row("SELECT count(*) FROM supervisor_problem_tasks t JOIN supervisor_problem_signals y
             USING (problem) WHERE y.fingerprint = 'reversible'", [], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(reversible, 0, "the ordinary level 3 problem still waits");
+        assert_eq!(reversible, 1, "the ordinary level 3 problem keeps its one task");
         Ok(())
     }).unwrap();
 }

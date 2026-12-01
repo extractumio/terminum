@@ -81,7 +81,6 @@ pub(crate) fn routes() -> Router<Shared> {
         .merge(super::incidents_api::routes())
         .merge(super::rounds::routes())
         .merge(super::line_api::routes())
-        .merge(super::review::routes())
 }
 
 async fn shown(State(app): State<Shared>, Path(id): Path<String>) -> Response {
@@ -107,7 +106,6 @@ async fn set(State(app): State<Shared>, Path(id): Path<String>, Json(switch): Js
         let _scope = runtime.scopes.lock();
         if let Some(generation) = set_enabled(&app.tasks, &id, switch.enabled, now())? {
             runtime.sensors.set(&id, generation, switch.enabled);
-            crate::tasks::schedulesapi::heard(&app);
             runtime.wake();
         }
         let holds = app.tasks.snapshot(SCHEMA, |tx| super::holds::list(tx, &id))?;
@@ -131,7 +129,6 @@ pub(super) fn set_enabled(store: &Store, project: &str, on: bool, at: i64) -> Re
                 WHERE project = ?1 AND enabled = 1 RETURNING generation", [project], |r| r.get(0)).optional().map_err(sql)
         }?;
         if generation.is_some() {
-            super::review::sync_on_enable(tx, project, at)?;
             super::line_queue::restart(tx, project, on)?;
         }
         Ok(generation)
@@ -172,24 +169,6 @@ impl Runtime {
 }
 
 pub(crate) async fn collect(app: Shared) {
-    let migrated = app.clone();
-    match off(move || {
-        let projects = migrated.tasks.snapshot(SCHEMA, enabled)?;
-        if projects.is_empty() { return Ok(false); }
-        migrated.tasks.with(|tx| {
-            let mut changed = false;
-            for project in projects {
-                if rounds::enabled(tx, &project.id)? == Some(project.generation) {
-                    changed |= super::review::sync_on_enable(tx, &project.id, now())?;
-                }
-            }
-            Ok(changed)
-        })
-    }).await {
-        Ok(true) => crate::tasks::schedulesapi::heard(&app),
-        Ok(false) => (),
-        Err(error) => tracing::warn!(event = "supervisor.review_schedules", %error),
-    }
     let mut clock = interval(Duration::from_secs(BEAT as u64));
     clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
@@ -320,6 +299,7 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
             let mut changed = super::fix_tasks::advance(tx, &project.id, at)?;
             if evaluated.is_some() { super::measures::observe_resolutions(tx, &project.id, at)?; }
             changed.extend(super::decisions::advance(tx, &project.id, at)?);
+            super::decisions::charter_due(tx, &project.id, at)?;
             if evaluated.is_some() { changed.extend(super::decisions::retro(tx, &project.id, at)?); }
             changed.extend(super::thread::backfill(tx, &project.id, at)?);
             let nudges = evaluated.map(|tick| super::nudges::collected(tx, &project.id, tick, at)).transpose()?.unwrap_or_default();
@@ -353,9 +333,6 @@ fn commit(store: &Store, project: &Project, batch: Batch, pending: &Pending<'_>,
             return Ok((false, false, Vec::new()));
         }
         super::outcomes::check(tx, &project.id, at)?;
-        if batch.sampled {
-            super::outcomes::check_bands(tx, &project.id, project.generation, at)?;
-        }
         let before = incidents::revision(tx)?;
         let mut holds = Vec::new();
         if let Some(signals) = signals {

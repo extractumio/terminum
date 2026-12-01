@@ -214,10 +214,7 @@ pub fn run_with(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &V
 }
 
 fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, open_most: i64, noted: &mut Option<(String, String)>) -> Result<(String, Vec<String>), String> {
-    let auto_round = store.with(|tx| {
-        crate::supervisor::review::check_caller(tx, &who.key, tool, args["id"].as_str())?;
-        super::auto::round_in_pane(tx, &who.key)
-    })?;
+    let auto_round = store.with(|tx| super::auto::round_in_pane(tx, &who.key))?;
     if let Some((_, own)) = auto_round && (!A_ROUNDS.contains(&tool) || (tool == "finish_task" && args["id"].as_str() != Some(&own.id))) {
         return Err(format!("Auto-Dispatcher's round reads tasks, starts them with dispatch_task and finishes its own, {}: {tool} is not its.", own.id));
     }

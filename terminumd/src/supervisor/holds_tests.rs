@@ -69,13 +69,12 @@ fn ac245_code_can_hold_a_level_three_run_without_a_round() {
 }
 
 #[test]
-fn ac237_ac245_code_still_holds_a_level_three_run_once_judgment_is_exhausted() {
+fn ac245_code_holds_a_level_three_run() {
     let f = Fixture::new("holds-exhausted");
     let at = ops::now();
     arm(&f, Rule::CostOutlier, at);
     f.store.with(|tx| {
-        let settings = serde_json::from_value(json!({"level":"operator",
-            "budgets":{"judgment_floor_tokens":100,"judgment_ceiling":100}})).unwrap();
+        let settings = serde_json::from_value(json!({"level":"operator"})).unwrap();
         super::settings::write(tx, PROJECT, 0, settings, false).map(drop)
     }).unwrap();
     // the collector scanned these settings, as a hold requires
@@ -84,12 +83,11 @@ fn ac237_ac245_code_still_holds_a_level_three_run_once_judgment_is_exhausted() {
     f.task("judged", Some("Feature"), "P2", "DONE", at - 120);
     f.run("judged", "round-run", "agent", at - 40);
     f.write("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file,
-        deadline, token_cap, ended_at) VALUES ('case', 'round-run', ?1, 1, 'spent', 1, '{}', ?2, 100, ?2)", (PROJECT, at - 30));
+        deadline, ended_at) VALUES ('case', 'round-run', ?1, 1, 'spent', 1, '{}', ?2, ?2)", (PROJECT, at - 30));
     f.cost("round-run", at - 30, 100);
     signal(&f, Rule::CostOutlier, Some("lead"), 3, at);
     f.store.with(|tx| {
-        assert_eq!(super::governor::admit_round(tx, PROJECT, at, true).unwrap_err(), super::governor::JUDGMENT_NOTICE);
-        let stopped = applied(holds::automatic(tx, PROJECT, "hold-signal", at)?.expect("the budget never gates a code hold"));
+        let stopped = applied(holds::automatic(tx, PROJECT, "hold-signal", at)?.expect("a code hold"));
         assert!(!stopped.shadow);
         assert_eq!(stopped.run.unwrap().state, runs::Phase::Left);
         Ok(())
@@ -162,9 +160,6 @@ fn ac245_cleared_signal_leaves_the_project_incident_open_until_release() {
         assert_eq!(incidents_api::pending(tx)?[0].closed_at, None);
         holds::board_release(tx, PROJECT, Kind::PauseDispatch, "", HUMAN, at + 2)?;
         assert_eq!(incidents_api::pending(tx)?[0].closed_at, Some(at + 2));
-        let requests = super::reflection::shown(tx, PROJECT)?;
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0]["triggers"], serde_json::json!(["human_override"]));
         Ok(incident)
     }).unwrap();
     f.store.snapshot(SCHEMA, |tx| {
@@ -215,9 +210,6 @@ fn ac247_two_unchanged_owner_releases_divert_only_that_rules_hold() {
         assert!(!tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_outcomes WHERE action = ?1 AND days = 0)",
             [action.id], |r| r.get::<_, bool>(0)).map_err(sql)?, "changed work is not an immediate wrong");
         assert_eq!(super::settings::level(tx, PROJECT)?, super::Level::Operator);
-        let requests = super::reflection::shown(tx, PROJECT)?;
-        assert_eq!(requests.len(), 3);
-        assert!(requests.iter().any(|r| r["triggers"] == serde_json::json!(["breaker_opened", "human_override"])));
         Ok(())
     }).unwrap();
 }

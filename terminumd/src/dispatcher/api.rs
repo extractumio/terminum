@@ -427,7 +427,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         supervisor::check_family(tx, &kept, &now)?;
         if let Some(card) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(card))); }
         let release_actor = kept.hold_release.as_ref().map(|r| r.check(tx, &now)).transpose()?;
-        let mut estimate = supervisor::check(tx, &kept, &now)?;
+        supervisor::check(tx, &kept, &now)?;
         if !kept.order_allows(tx, &now[0].project)? {
             return Ok(None);
         }
@@ -442,7 +442,6 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
                     return Err(format!("{} is excluded by Auto-Dispatcher's Supervisor task setting.", task.id));
                 }
             }
-            estimate = crate::supervisor::fix_tasks::auto_reservation(tx, &now, ops::now())?;
         }
         let goes = kept.first_words(tx, &now)?;
         // the one check that counts: in the transaction that takes the slots; a press that closed a holder
@@ -470,10 +469,9 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         super::waits::remove(tx, &keys[0])?;
         let at = ops::now();
         let run = runs::add(tx, &Run::of(&ag, host, f, project, Some(prompt)), &keys, kept.started_as(release_actor.as_deref()), at)?;
-        if let [task] = keys.as_slice() { crate::supervisor::review::bind_run(tx, task, &run, at)?; }
         recent::stage(tx, &run, &recent::through(tx, &now)?)?;
         if let Some(pick) = &kept.prerequisite { pick.record(tx, at)?; }
-        supervisor::record(tx, &kept, &now, &run, estimate)?;
+        supervisor::record(tx, &kept, &now, &run)?;
         hold::admitted(tx, &kept, &now, release_actor.as_deref(), &run)?;
         if !kept.auto && kept.how != How::Integration {
             for task in &now {

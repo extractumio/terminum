@@ -9,8 +9,8 @@ use crate::integrate::git;
 use crate::tasks::{ops::{self, NewTask, Task, sql}, store::HUMAN};
 
 use super::{
-    DAY, design_gates as gates, design_reviews as reviews, engine_tests::{Fixture, NOW, PROJECT},
-    governor, settings, surfaces::{self, Match, Surfaces, Tier}, verify_review,
+    DAY, design_gates as gates, engine_tests::{Fixture, NOW, PROJECT},
+    settings, surfaces::{self, Match, Surfaces, Tier}, verify_review,
 };
 
 fn config(f: &Fixture, extra: Value) {
@@ -147,54 +147,51 @@ fn ac251_design_first_and_verify_requires_review_record() {
     }).unwrap();
 }
 
+/// AC-251: no critic round reviews a design; a gate with no architecture review by its deadline asks the owner.
 #[test]
-fn ac252_review_priority_budget_escalation_and_timeout() {
-    let f = Fixture::new("review-priority");
+fn ac251_a_gate_without_an_architecture_review_escalates_at_its_deadline() {
+    let f = Fixture::new("review-late");
     f.agent("strong");
-    config(&f, json!({"tiers":{"strong":"strong"},"budgets":{"judgment_ceiling":0},"charter":{"surfaces":{"t2":["api/**"]}}}));
+    config(&f, json!({"tiers":{"strong":"strong"},"charter":{"surfaces":{"t2":["api/**"]}}}));
     f.store.with(|tx| {
         let contract = task(tx, "Change a contract", NOW)?;
         gates::observe(tx, &contract, hit(Tier::T2, false), true, NOW)?;
-        let design = task(tx, "Change saved data", NOW + 1)?;
-        gates::observe(tx, &design, hit(Tier::T3, false), true, NOW + 1)?;
-        gates::brief(tx, &design, HUMAN, brief(), NOW + 2)?;
         let reused = task(tx, "Use the existing reviewer", NOW)?;
         gates::observe(tx, &reused, hit(Tier::T2, true), true, NOW)?;
-        let keys = reviews::waiting(tx, NOW + 2, None)?;
-        let design_key = format!("design_{}", design.key);
-        assert_eq!(keys.iter().map(|(_, key)| key.as_str()).collect::<Vec<_>>(), [design_key.as_str()]);
-        let why = governor::admit_round(tx, PROJECT, NOW + 2, false).unwrap_err();
-        assert_eq!(why, governor::JUDGMENT_NOTICE);
-        reviews::admission_failed(tx, &design_key, &why, NOW + 2)?;
-        reviews::admission_failed(tx, &design_key, &why, NOW + 3)?;
-        let gate = gates::get(tx, &design.key)?.unwrap();
-        assert_eq!(gate.status, "escalated");
-        let card: (String, i64) = tx.query_row("SELECT status, (SELECT count(*) FROM events WHERE task = t.id AND json_extract(data, '$.questions') = 1)
-            FROM tasks t WHERE t.id = ?1", [&gate.blocker], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
-        assert_eq!(card, ("WAIT FOR HUMAN".into(), 1));
-        assert_eq!(crate::tasks::attrs::lists_of(tx, &design.key)?["blocked_by"], json!([]));
-        assert_eq!(gates::get(tx, &contract.key)?.unwrap().status, "waiting");
-        reviews::advance(tx, NOW + gates::TIME_LIMIT)?;
-        assert_eq!(gates::get(tx, &contract.key)?.unwrap().status, "escalated");
-        assert_eq!(gates::get(tx, &reused.key)?.unwrap().status, "escalated");
+        assert!(!gates::due(tx, NOW + gates::TIME_LIMIT - 1)?, "nothing is due before the deadline");
+        assert!(gates::advance(tx, NOW + gates::TIME_LIMIT - 1)?.is_empty());
+        let changed = gates::advance(tx, NOW + gates::TIME_LIMIT)?;
+        assert_eq!(changed.len(), 2);
+        for t in [&contract, &reused] {
+            let gate = gates::get(tx, &t.key)?.unwrap();
+            assert_eq!(gate.status, "escalated");
+            let (status, text): (String, String) = tx.query_row("SELECT t.status, (SELECT text FROM events
+                WHERE task = t.id AND json_extract(data, '$.questions') = 1 ORDER BY at DESC LIMIT 1)
+                FROM tasks t WHERE t.id = ?1", [&gate.blocker], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+            assert_eq!(status, "WAIT FOR HUMAN");
+            assert!(text.contains("record an architecture review"), "{text}");
+        }
+        assert!(gates::advance(tx, NOW + gates::TIME_LIMIT + 1)?.is_empty(), "asked once");
+        let rounds: i64 = tx.query_row("SELECT count(*) FROM supervisor_rounds", [], |r| r.get(0)).map_err(sql)?;
+        assert_eq!(rounds, 0, "the Supervisor starts no round for a design");
         Ok(())
     }).unwrap();
 }
 
+/// AC-251: a T3 design completes on an approved architecture review and the owner's approval.
 #[test]
-fn ac252_t3_needs_distinct_reviewers_and_the_owners_choice() {
+fn ac251_t3_needs_an_architecture_review_and_the_owners_choice() {
     let f = Fixture::new("review-owner");
-    for agent in ["architect", "independent"] { f.agent(agent); }
+    f.agent("architect");
     config(&f, json!({"charter":{"surfaces":{"t3":["api/**"]}}}));
     f.store.with(|tx| {
         let t = task(tx, "Evolve the data format", NOW)?;
         gates::observe(tx, &t, hit(Tier::T3, true), true, NOW)?;
         gates::brief(tx, &t, HUMAN, brief(), NOW)?;
         let architecture = ops::pool_user_id("architect");
+        assert!(gates::record(tx, &t, &architecture, review("independent"), NOW).is_err(), "one role: architecture");
         gates::record(tx, &t, &architecture, review("architecture"), NOW)?;
-        assert!(gates::record(tx, &t, &architecture, review("independent"), NOW).is_err());
-        gates::record(tx, &t, &ops::pool_user_id("independent"), review("independent"), NOW)?;
-        reviews::advance(tx, NOW + 1)?;
+        gates::advance(tx, NOW + 1)?;
         let gate = gates::get(tx, &t.key)?.unwrap();
         assert!(gates::missing(tx, &gate, 3)?.unwrap().contains("owner's sign-off"));
         let card = gate.blocker.as_ref().unwrap();
@@ -204,7 +201,7 @@ fn ac252_t3_needs_distinct_reviewers_and_the_owners_choice() {
         tx.execute("DELETE FROM events WHERE id = ?1", [forged]).map_err(sql)?;
         ops::log(tx, card, HUMAN, "comment", "Selected option: approve.", Some(&answer), NOW + 2)?;
         assert!(gates::missing(tx, &gate, 3)?.is_none());
-        reviews::advance(tx, NOW + 3)?;
+        gates::advance(tx, NOW + 3)?;
         let changed = Match { paths: vec!["api/other.sql".into()], ..hit(Tier::T3, true) };
         assert!(verify_review::check_evidence(tx, &t, Some(changed), "scope", NOW + 4)?.unwrap().contains("expanded design"));
         assert_eq!(gates::get(tx, &t.key)?.unwrap().status, "closed");

@@ -52,7 +52,7 @@ pub(super) fn record(tx: &Transaction, key: &str, ev: &Value, at: i64) -> Result
     let Some(models) = usage::by_model(&ev["tokens"]).filter(|m| !m.is_empty()) else { return Ok(false) };
     let Some(grew) = usage::heard_round(tx, &run, &agent, models, at, kind == "codex")? else { return Ok(false) };
     let final_read = matches!(ev["sample_event"].as_str(), Some("Stop" | "SessionEnd"));
-    let changed = tx.execute("UPDATE supervisor_rounds SET delayed_usage = delayed_usage OR
+    tx.execute("UPDATE supervisor_rounds SET delayed_usage = delayed_usage OR
         (first_usage_at IS NULL AND (found_at IS NOT NULL OR ended_at IS NOT NULL)),
         first_usage_at = coalesce(first_usage_at, ?2),
         final_usage_at = CASE WHEN ?3 AND (found_at IS NOT NULL OR ended_at IS NOT NULL OR failure IS NOT NULL)
@@ -60,7 +60,6 @@ pub(super) fn record(tx: &Transaction, key: &str, ev: &Value, at: i64) -> Result
             WHEN ?4 THEN NULL ELSE final_usage_at END WHERE run = ?1 AND (first_usage_at IS NULL OR ?4 OR
             (?3 AND final_usage_at IS NULL AND (found_at IS NOT NULL OR ended_at IS NOT NULL OR failure IS NOT NULL)))",
         (&run, at, final_read, grew)).map_err(sql)?;
-    if changed != 0 { crate::supervisor::governor::judge_usage(tx, &run, at)?; }
     Ok(true)
 }
 
@@ -121,14 +120,14 @@ mod tests {
             let like = Run { kind:"codex".into(), project:"default".into(), agent_id:"fixture".into(), ..Run::default() };
             let run = runs::add(tx, &like, &[], runs::Started::of(runs::How::Supervisor), at)?;
             tx.execute("UPDATE runs SET pane_key='pane', agent_session='session' WHERE id=?1", [&run]).map_err(sql)?;
-            tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline,token_cap)
-                VALUES ('case',?1,'default',1,'fixture',1,'{}',?2,100)", (&run, at + 100)).map_err(sql)?;
+            tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline)
+                VALUES ('case',?1,'default',1,'fixture',1,'{}',?2)", (&run, at + 100)).map_err(sql)?;
             let receipt: String = tx.query_row("SELECT usage_receipt FROM supervisor_rounds WHERE run=?1", [&run], |r| r.get(0)).map_err(sql)?;
             Ok((run, receipt))
         }).unwrap();
         let sample = |event, n, model| json!({"round_reading":receipt,"session":"session","agent":"codex","sample_event":event,
             "tokens":{"model":model,"input":n,"output":0,"cache_read":0}});
-        let spent = |tx: &Transaction| governor::spending(tx, "default", at + 4).map(|s| s.judgment);
+        let spent = |tx: &Transaction| governor::spending(tx, "default", at + 4);
         Store::open(path.clone()).with(|tx| {
             let partial = sample("PreToolUse", 30, "model-a");
             record(tx, "another-pane", &partial, at)?;
@@ -141,30 +140,30 @@ mod tests {
             tx.execute("UPDATE supervisor_rounds SET finding='{}', found_at=?1, ended_at=?1 WHERE run=?2", (at, &run)).map_err(sql)?;
             tx.execute("UPDATE runs SET state='closed' WHERE id=?1", [&run]).map_err(sql)?;
             let missing = spent(tx)?;
-            assert_eq!((missing.missing_rounds, missing.held_tokens), (1, 100));
+            assert_eq!(missing.missing_rounds, 1);
             record(tx, "pane", &partial, at)?;
             let partial = spent(tx)?;
-            assert_eq!((partial.tokens, partial.held_tokens, partial.partial_rounds, partial.delayed_rounds), (30, 70, 1, 1));
+            assert_eq!((partial.tokens, partial.partial_rounds, partial.delayed_rounds), (30, 1, 1));
             Ok(())
         }).unwrap();
         Store::open(path).with(|tx| {
             for n in [130, 130, 20] { record(tx, "pane", &sample("SessionEnd", n, "model-b"), at + 2)?; }
             let done = spent(tx)?;
-            assert_eq!((done.tokens, done.held_tokens, done.missing_rounds, done.partial_rounds), (130, 0, 0, 0));
-            let (success, overrun, charged, failures): (bool, i64, i64, i64) = tx.query_row(
-                "SELECT finding IS NOT NULL AND failure IS NULL, budget_overrun_at, (SELECT count(*) FROM usage WHERE run=?1),
+            assert_eq!((done.tokens, done.missing_rounds, done.partial_rounds), (130, 0, 0));
+            let (success, charged, failures): (bool, i64, i64) = tx.query_row(
+                "SELECT finding IS NOT NULL AND failure IS NULL, (SELECT count(*) FROM usage WHERE run=?1),
                     (SELECT count(*) FROM supervisor_signals WHERE detector='self.round_failed') FROM supervisor_rounds WHERE run=?1",
-                [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(sql)?;
-            assert_eq!((success, overrun, charged, failures), (true, at + 2, 2, 0));
+                [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql)?;
+            assert_eq!((success, charged, failures), (true, 2, 0), "no token limit: a round past any size still succeeds");
             let amounts: Vec<(String, i64)> = rows(tx, "SELECT model, sum(input) FROM usage WHERE run=?1 GROUP BY model ORDER BY model",
                 [&run], |r| Ok((r.get(0)?, r.get(1)?)))?;
             assert_eq!(amounts, [("model-a".into(), 30), ("model-b".into(), 100)]);
-            // A second, silent round reporting an explicit zero releases its own reservation.
+            // A second, silent round reporting an explicit zero counts as sampled.
             let like = Run { kind:"claude".into(), project:"default".into(), ..Run::default() };
             let silent = runs::add(tx, &like, &[], runs::Started::of(runs::How::Supervisor), at)?;
             tx.execute("UPDATE runs SET pane_key='closed-pane', agent_session='session' WHERE id=?1", [&silent]).map_err(sql)?;
-            tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline,token_cap,ended_at)
-                VALUES ('silent',?1,'default',1,'silent',1,'{}',?2,60,?3)", (&silent, at+100, at)).map_err(sql)?;
+            tx.execute("INSERT INTO supervisor_rounds(id,run,project,generation,fingerprint,signal_revision,case_file,deadline,ended_at)
+                VALUES ('silent',?1,'default',1,'silent',1,'{}',?2,?3)", (&silent, at+100, at)).map_err(sql)?;
             let receipt: String = tx.query_row("SELECT usage_receipt FROM supervisor_rounds WHERE run=?1", [&silent], |r| r.get(0)).map_err(sql)?;
             let mut zero = sample("SessionEnd", 0, "model");
             zero["agent"] = json!("claude");
@@ -172,10 +171,10 @@ mod tests {
             let mut unknown = zero.clone();
             unknown["tokens"] = Value::Null;
             record(tx, "closed-pane", &unknown, at+3)?;
-            assert_eq!(spent(tx)?.held_tokens, 60);
+            assert_eq!(spent(tx)?.missing_rounds, 1);
             record(tx, "closed-pane", &zero, at+4)?;
             let complete = spent(tx)?;
-            assert_eq!((complete.sampled_runs, complete.missing_rounds, complete.held_tokens, complete.tokens), (2,0,0,130));
+            assert_eq!((complete.sampled_runs, complete.missing_rounds, complete.tokens), (2,0,130));
             Ok(())
         }).unwrap();
     }

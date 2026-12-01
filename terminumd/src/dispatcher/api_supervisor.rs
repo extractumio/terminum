@@ -29,8 +29,8 @@ pub(crate) async fn press_by_supervisor(app: &Shared, id: &str, agent: &str, cal
 }
 
 /// Rechecked when the press is prepared and in the transaction that reserves the slot.
-pub(super) fn check(tx: &Transaction, press: &Press, tasks: &[Task]) -> Result<Option<f64>, String> {
-    let Some(caller) = &press.supervisor else { return Ok(None) };
+pub(super) fn check(tx: &Transaction, press: &Press, tasks: &[Task]) -> Result<(), String> {
+    let Some(caller) = &press.supervisor else { return Ok(()) };
     supervisor::require(tx, &caller.key, &caller.project, "run_task")?;
     let agent = press.agent.as_deref().ok_or("The Supervisor must name a pool agent.")?;
     if agents::in_project(tx, agent, &caller.project)?.is_none() {
@@ -52,7 +52,7 @@ pub(super) fn check(tx: &Transaction, press: &Press, tasks: &[Task]) -> Result<O
         }
     }
     supervisor::author(tx, &caller.project)?;
-    crate::supervisor::fix_tasks::check_start(tx, tasks, ops::now()).map(Some)
+    crate::supervisor::task_policy::check_start(tx, tasks, ops::now())
 }
 
 /// Admission can follow asynchronous work, so it checks the group again.
@@ -65,10 +65,7 @@ pub(super) fn check_family(tx: &Transaction, press: &Press, tasks: &[Task]) -> R
     Ok(())
 }
 
-pub(super) fn record(tx: &Transaction, press: &Press, tasks: &[Task], run: &str, estimate: Option<f64>) -> Result<(), String> {
-    if let Some(estimate) = estimate {
-        tx.execute("INSERT INTO supervisor_fix_runs VALUES (?1, ?2)", (run, estimate)).map_err(ops::sql)?;
-    }
+pub(super) fn record(tx: &Transaction, press: &Press, tasks: &[Task], run: &str) -> Result<(), String> {
     if press.auto && press.how == How::Auto {
         let pane = press.supervisor.as_ref().map(|caller| caller.key.as_str());
         for task in tasks {
