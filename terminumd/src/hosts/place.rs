@@ -67,10 +67,11 @@ pub fn set(app: &Shared, name: &str, dir: &str, project: &str) -> Result<(), Str
     })
 }
 
-/// The fields a host's group carries to the page.
+/// The fields a host's group carries to the page, its project's name with them.
 pub fn shown(app: &Shared, name: &str) -> Value {
     let p = of(app, name);
-    json!({"dir": p.dir, "project": p.project})
+    let named = app.projects.lock().list().iter().find(|x| x.id == p.project).map(|x| x.name.clone());
+    json!({"dir": p.dir, "project": p.project, "name": named})
 }
 
 #[cfg(test)]

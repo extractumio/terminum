@@ -412,7 +412,7 @@ pub async fn admin(app: &Shared, page: &Arc<Page>, msg: &Value) {
         }
         "hostaction" => crate::hosts::action(app, &s("name"), &s("action")).await,
         // a host's folder and project (terminum-remote.md AC-290)
-        "hostplace" => crate::hosts::place::set(app, &s("name"), &s("dir"), &s("project")).map(|()| crate::page::projects::tell(app)),
+        "hostplace" => crate::hosts::place::set(app, &s("name"), &s("dir"), &s("project")).map(|()| reply(page, msg, json!({"t": "hostplaced", "name": s("name")}))),
         // AC-89: a place is its server's id (`local:<socket>`, `<host>:default`)
         "addtmux" => {
             let names = crate::config::strings(&msg["sessions"]);
