@@ -203,8 +203,7 @@ pub(super) fn operations(q: &Query<'_, '_>) -> Result<Measurements, String> {
 
 // Incident Talk uses the same launch origin as an ordinary + Session.
 const OWNER_START: &str = "r.started_by = 'human' AND r.started_how IN ('run','drop','new','session')
-    AND NOT EXISTS (SELECT 1 FROM supervisor_talks t WHERE t.run = r.id)
-    AND NOT EXISTS (SELECT 1 FROM supervisor_review_runs v WHERE v.run = r.id)";
+    AND NOT EXISTS (SELECT 1 FROM supervisor_talks t WHERE t.run = r.id)";
 
 fn owner_starts(tx: &rusqlite::Transaction, project: &str, from: i64, until: i64) -> Result<Vec<(Evidence, i64)>, String> {
     rows(tx, &format!("SELECT r.id, min(i.at) / 1000 FROM runs r JOIN inputs i ON i.run = r.id AND {LAUNCH}

@@ -263,20 +263,19 @@ fn ac212_priority_churn_requires_a_human_start_and_give_up_on_the_same_run() {
         f.run("work", &format!("ordinary-{n}"), "agent", NOW - 90);
     }
     for (run, by, how) in [("round", "human", "supervisor"), ("talk", "human", "session"),
-        ("manual-session", "human", "session"), ("review", "human", "run"), ("schedule", "dispatcher", "schedule")] {
+        ("manual-session", "human", "session"), ("schedule", "dispatcher", "schedule")] {
         f.run("work", run, "agent", NOW - 90);
         f.write("UPDATE runs SET started_by = ?2, started_how = ?3 WHERE id = ?1", (run, by, how));
     }
     f.write("INSERT INTO supervisor_incidents (id,project,subject_kind,subject_id,opened_at,last_firing_at)
         VALUES (1,?1,'project',?1,?2,?2)", (PROJECT, NOW - DAY));
     f.write("INSERT INTO supervisor_talks VALUES ('talk',1,?1,1,'{}')", [PROJECT]);
-    f.write("INSERT INTO supervisor_review_runs (run, project, cap, generation) VALUES ('review',?1,10,1)", [PROJECT]);
     let operations = f.store.with(|tx| Ok(super::people::owner_actions(tx, PROJECT, NOW - DAY, NOW)?
         .into_iter().filter(|(kind, _, _)| matches!(kind, super::people::OwnerAction::Run))
         .map(|(_, id, _)| id).collect::<Vec<_>>())).unwrap();
     assert_eq!(operations.len(), 13);
     assert!(operations.contains(&Evidence::Runs("manual-session".into())));
-    for excluded in ["round", "talk", "review", "schedule"] {
+    for excluded in ["round", "talk", "schedule"] {
         assert!(!operations.contains(&Evidence::Runs(excluded.into())));
         f.event("work", NOW - 80, "dispatcher", "gave_up", "", Some(json!({"run": excluded})));
     }

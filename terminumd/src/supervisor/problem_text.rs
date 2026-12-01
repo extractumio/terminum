@@ -139,7 +139,7 @@ pub(super) fn task(tx: &Transaction, project: &str, p: &Problem) -> Result<Strin
     });
     let mut exception = String::new();
     if p.exception {
-        exception += "A verified charter rule was breached. This fix is exempt from the spend limit.";
+        exception += "A verified charter rule was breached: this fix is P0.";
         if !p.breaches.is_empty() { exception += " The charter's never rule and the checked fact that broke it:"; }
         for b in &p.breaches {
             exception += &format!("\n- \"{}\": detector `{}`, [signal]({})", b.never, b.detector, signal_link(project, &b.fingerprint));

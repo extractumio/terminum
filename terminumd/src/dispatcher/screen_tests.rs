@@ -104,6 +104,24 @@ fn ac138_interrupt_waits_for_the_foreground_turn_but_not_background_agents() {
     assert!(!interrupt_ready("codex", &codex_working));
 }
 
+/// Codex 0.172's box mid-starfield, as `capture-pane -e` gave it with a terminal background known (TERM-1291):
+/// one-dot Braille cells in grey at full strength above, inside and below the box, the placeholder in dim.
+fn codex_starfield(inner: &str) -> Vec<String> {
+    const STAR: &str = "\u{1b}[38;2;108;108;108m\u{2808}\u{1b}[39m";
+    rows(&format!("\u{1b}[48;2;57;57;57m      {STAR}\n\u{1b}[1m\u{203a}\u{1b}[0m{STAR}{inner}\u{1b}[0m   {STAR}\n        {STAR}\n\u{1b}[49m  \u{1b}[1m?\u{1b}[0m for shortcuts"))
+}
+
+#[test]
+fn ac204_codex_starfield_is_no_one_s_words() {
+    let empty = codex_starfield("\u{1b}[2m\u{1b}[39mAsk Codex to do anything");
+    assert_eq!(read("codex", &empty), Screen::Empty, "its placeholder in dim among stars: the first prompt goes in");
+    assert!(interrupt_ready("codex", &empty), "a row of stars above the box is no working status");
+    let pasted = codex_starfield("\u{1b}[39mReply with the single word OK.");
+    assert_eq!(read("codex", &pasted), Screen::Holds("Reply with the single word OK.".into()), "a draft among stars is the draft alone");
+    assert!(shows(&read("codex", &pasted), "Reply with the single word OK. Do nothing else."), "a paste shows while the stars still move");
+    assert_eq!(read("codex", &rows("\u{1b}[1m\u{203a}\u{1b}[0m \u{28ff}\u{2803}")), Screen::Holds("\u{28ff}\u{2803}".into()), "Braille of more dots is words");
+}
+
 #[test]
 fn as125_codex_the_same_words_typed_are_a_draft() {
     let screen = rows("\u{1b}[1m›\u{1b}[0m Ask Codex to do anything\n\n  ? for shortcuts");

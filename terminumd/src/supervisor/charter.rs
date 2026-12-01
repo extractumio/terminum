@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::settings::{self, Charter};
 
 /// The tiers in `Tiers::choices`' order, as the Supervisor tab names them.
-pub(crate) const TIERS: [&str; 4] = ["small", "medium", "strong", "independent"];
+pub(crate) const TIERS: [&str; 3] = ["small", "medium", "strong"];
 
 /// What a manager's write answers while the collector runs: the owner alone changes a live yardstick.
 pub(crate) const ON: &str = "The Supervisor is on: only the owner changes its charter, in the Supervisor tab.";

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""AC-251 and AC-252: real Verify, a marked review pane, then a same-commit retry."""
+"""AC-251: real Verify returns an unreviewed contract; a recorded architecture review lets the same commit land."""
+from contextlib import closing
 import json
-import os
 from pathlib import Path
 import shlex
+import sqlite3
 import subprocess
 import tempfile
 
-from e2e_integration import HERE, World, tmux
+from e2e_integration import World, tmux
 from e2e_ws import check, summary, wait_for
 from testrun import short_tmp
 
@@ -30,15 +31,8 @@ def main():
             call(f"{path}/integration", "PUT", {
                 "on": True, "verify": shlex.join([w.cli, "integration", "verify-review"]),
             })
-            log = Path(work, "review.jsonl")
-            reviewer = call("/api/task-agents", "POST", {
-                "project": w.project, "name": "Architect fixture", "kind": "claude", "at_once": 1,
-                "command": shlex.join(["python3", "-I", str(Path(HERE, "fake_agent.py")), w.cli,
-                                       "--kind", "claude", "--round-log", str(log)]),
-            })["id"]
             settings = call(f"{supervisor}/settings")
             pack = settings["settings"]
-            pack["tiers"]["strong"] = reviewer
             pack["charter"]["surfaces"]["t2"] = ["contract.txt"]
             call(f"{supervisor}/settings", "PUT", {"revision": settings["revision"], "settings": pack})
             call(supervisor, "PUT", {"enabled": True})
@@ -47,12 +41,15 @@ def main():
             red = wait_for(lambda: w.history(task), lambda history: "returned: red check" in history, 45, last=True)
             check("AC-251 the CLI returns the unreviewed contract and leaves a review comment",
                   "T2 Verify needs an architecture review" in red and "status 73" in red, red)
-            review = wait_for(lambda: w.history(task), lambda history: "Design review (architecture): approved." in history, 40, last=True)
-            check("AC-252 the assigned critic leaves an attributed verdict on the affected task",
-                  "Design review (architecture): approved." in review and "Clients still use it." in review, review)
-            records = [json.loads(line) for line in log.read_text().splitlines()]
-            approved = [entry for entry in records if entry.get("tool") == "record_design_review" and not entry.get("isError")]
-            check("AC-252 one marked critic round writes the review", len(approved) == 1, approved)
+            with closing(sqlite3.connect(Path(w.t.app, "kanban.sqlite"))) as db, db:
+                rounds = db.execute("SELECT count(*) FROM supervisor_rounds").fetchone()[0]
+                check("AC-251 the Supervisor starts no review round of its own", rounds == 0, rounds)
+                # the architecture review a reviewer records with record_design_review (cargo test design_gates)
+                db.execute("""INSERT INTO supervisor_design_records (task, role, author, tier, scope, verdict, record, at)
+                    SELECT g.task, 'architecture', 'human', g.tier, g.scope, 'approved', ?2, unixepoch()
+                    FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task WHERE t.slug = ?1""",
+                           (task, json.dumps({"role": "architecture", "verdict": "approved",
+                                              "compatibility": "Clients still use it.", "rejected_advice": "None"})))
             current = w.get(task)
             if not current.get("session"):
                 call(f"/api/tasks/{task}/run", "POST", {"agent": w.agent})

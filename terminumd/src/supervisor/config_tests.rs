@@ -75,22 +75,16 @@ fn ac253_config_classes_replay_and_revert() {
 
         let applied = submission(tx, &change, &evidence["replay"], NOW)?;
         assert_eq!(settings::read(tx, PROJECT)?.settings.detector(RULE).threshold, Threshold::Absolute(2.5));
-        assert!(config::weekly(tx, PROJECT, NOW)?.contains("1 → 1 firings"));
-        let (recorded, replay) = config::for_reflection(tx, PROJECT, ROUND, applied.change)?;
-        assert!(recorded.contains(NAME));
-        assert!(replay.contains("weekly cutoffs"));
-        assert!(config::for_reflection(tx, PROJECT, "different-round", applied.change).is_err());
 
         let mut owner = settings::read(tx, PROJECT)?;
-        owner.settings.budgets.round_token_ceiling = Some(100);
+        owner.settings.round_minutes = settings::RoundMinutes(45);
         settings::write_at(tx, PROJECT, owner.revision, owner.settings, NOW + 1)?;
         assert!(config::revert(tx, OTHER, applied.change, NOW + 1).is_err());
         config::revert(tx, PROJECT, applied.change, NOW + 2)?;
         config::revert(tx, PROJECT, applied.change, NOW + 3)?;
         let after = settings::read(tx, PROJECT)?;
         assert_eq!(after.settings.detector(RULE).threshold, Threshold::Absolute(2.0));
-        assert_eq!(after.settings.budgets.round_token_ceiling, Some(100));
-        assert!(config::weekly(tx, PROJECT, NOW + 3)?.contains("reverted"));
+        assert_eq!(after.settings.round_minutes.0, 45, "a revert keeps the owner's later settings");
         Ok(())
     }).unwrap();
 }
@@ -247,7 +241,7 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
         let first = file(tx, "round-1", &query, NOW)?;
         assert_eq!(file(tx, "round-2", &query, NOW + 1)?, first, "a later round reuses the open task");
         let mut owner = settings::read(tx, PROJECT)?;
-        owner.settings.budgets.round_token_ceiling = Some(100);
+        owner.settings.round_minutes = settings::RoundMinutes(45);
         settings::write_at(tx, PROJECT, owner.revision, owner.settings, NOW + 2)?;
         assert_eq!(file(tx, "round-3", &query, NOW + 3)?, first, "a new settings revision reuses it too");
         let field = file(tx, "round-3", &engine("recorded_field"), NOW + 3)?;

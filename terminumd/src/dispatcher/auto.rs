@@ -121,15 +121,6 @@ fn room_for(tx: &rusqlite::Transaction, project: &str, s: &Setting, now: i64) ->
     let mut free = Vec::new();
     let left = (s.day_most - auto::started_in_day(tx, project, now)?).max(0);
     let project_room = slots.free_in(tx, project)?.unwrap_or(i64::MAX);
-    if left > 0 && project_room > 0 && crate::supervisor::action_tasks::has_breaker(tx, project)? {
-        for c in auto::breaker_candidates(tx, project, s, now)? {
-            let a = agents::in_project(tx, &c.agent, project)?.ok_or("its agent is gone")?;
-            if slots.free_of(&a) > 0 && over_limit(&spent, &a).is_none() {
-                let tasks = super::press::members(tx, &c.id, &[])?;
-                crate::supervisor::action_tasks::divert_group(tx, &tasks, None, now)?;
-            }
-        }
-    }
     for c in auto::candidates(tx, project, s, now, None)? {
         if !room.contains_key(&c.agent) {
             let a = agents::in_project(tx, &c.agent, project)?.ok_or("its agent is gone")?;

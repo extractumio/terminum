@@ -150,7 +150,6 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64, spending: &Spending
             "signal_state":r.get::<_, Option<String>>(5)?})))?;
     let (refused, findings): (i64, i64) = tx.query_row("SELECT coalesce(sum(refused),0),
         coalesce(sum(refused),0) + count(finding) FROM supervisor_rounds q WHERE project = ?1
-        AND NOT EXISTS (SELECT 1 FROM supervisor_reflections f WHERE f.round = q.id)
         AND json_extract(case_file,'$.kind') IN ('investigation','verification')", [project],
         |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     let (useful, rated): (i64, i64) = tx.query_row(&format!("SELECT count(*) FILTER (WHERE v.verdict = 'useful'), count(*)
@@ -171,8 +170,6 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64, spending: &Spending
         JOIN supervisor_fix_observations f ON f.problem = p.id
         WHERE p.project = ?1 AND f.confirmed_at BETWEEN ?2 AND ?3 AND {}", stayed_resolved("?3")),
         (project, at - WEEK + 1, at), |r| r.get(0)).map_err(sql)?;
-    let judgment = &spending.judgment;
-    let fixes = &spending.fixes;
     let per = |value: f64| (weekly_resolved > 0).then(|| value / weekly_resolved as f64);
     Ok(json!({
         "decisions":judged,"by_rule":by_rule,
@@ -183,9 +180,7 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64, spending: &Spending
         "refusals":{"count":refused,"sample":findings},
         "usefulness":{"count":useful,"rate":share(useful, rated)},
         "calibration":calibration,
-        "judgment":{"tokens":judgment.tokens,"sample":judgment.sampled_runs,"per_resolution":per(judgment.tokens as f64)},
-        "fixes":{"dollars":fixes.dollars,"sample":fixes.priced_runs,"unpriced":fixes.unpriced_runs,
-            "per_resolution":(fixes.unpriced_runs == 0).then(|| per(fixes.dollars)).flatten()},
+        "rounds":{"tokens":spending.tokens,"sample":spending.sampled_runs,"per_resolution":per(spending.tokens as f64)},
         "weekly_resolved":weekly_resolved,
         "owner_load":{"cards":cards,"pages":pages,"presses":presses,"timed":timed,"verdict_minutes":(timed > 0).then_some(minutes)}
     }))

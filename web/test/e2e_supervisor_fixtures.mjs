@@ -6,8 +6,7 @@ export const DATE = 1_790_000_000;
 export const COMMAND = "printf '%s\\n' 'test fixture only'\ntrue";
 export const LITERAL = "<img src=x onerror='window.fixtureRan=1'>" + "long-".repeat(25);
 export const SETTINGS = {
-  level: "operator", tiers: { small: null, medium: null, strong: null, independent: null },
-  budgets: { judgment_percent: 3, fixes_percent: 10, judgment_floor_tokens: 1_000_000, investigation_reserve_percent: 30 },
+  level: "operator", tiers: { small: null, medium: null, strong: null }, round_minutes: 30,
   charter: { drafted_by_manager: true, mission: "", users: [], risk_appetite: "", never: [], priorities: [], allocation: {}, surfaces: { t2: [], t3: [] },
     indicators: { involvement: true, stability: true, lead_time: true, releases: true, backlog: true, cognitive_load: true, operations: true },
     outside_indicators: {} },
@@ -29,8 +28,4 @@ export const PROBLEM = { id: 42, title: "Repeated failures", state: "confirmed",
   yardstick: [{ detector: RULE, fingerprint: "fixture-1", threshold: 8, weeks: 4 }],
   fix_options: [{ layer: "test", action: "Exercise retries." }], tasks: ["API-2"], action_ready: true,
   exception: true, breaches: [{ never: "Lose user data.", detector: "arch.migration_edited", fingerprint: "fixture-2" }] };
-export const SPENDING = {
-  judgment: { tokens: 16000, held_tokens: 0, limit_tokens: 100000, day_tokens: 6000,
-    missing_rounds: 1, partial_rounds: 2, delayed_rounds: 3, day_limit_tokens: 20000, round_limit_tokens: 4000, investigation_left: 14000, routine_left: 0 },
-  fixes: { dollars: 10.25, held_dollars: 8, limit_dollars: 20, estimated_dollars_per_run: 8, unpriced_runs: 1 },
-};
+export const SPENDING = { tokens: 16000, sampled_runs: 4, missing_rounds: 1, partial_rounds: 2, delayed_rounds: 3 };

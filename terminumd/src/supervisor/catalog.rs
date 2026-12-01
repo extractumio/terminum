@@ -183,7 +183,6 @@ pub(super) const UNAVAILABLE: &[(&str, &str)] = &[
     ("process.handoff_overdue", "Indexed handoff observations are unavailable."),
     ("process.rules_growth", "Git probe history is unavailable."),
     ("process.rule_recurs", "Recorded rule judgments are unavailable."),
-    ("self.budget", "Supervisor budget history is unavailable."),
     ("self.line_dead", LINE_UNAVAILABLE),
     ("self.fights", "Supervisor override history is unavailable."),
     ("self.unjudged", "Supervisor verdict history is unavailable."),

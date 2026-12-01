@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// AC-240, AC-242, AC-243: the project's decisions, scheduled review and code digest.
+// AC-240, AC-243, AC-253, AC-257: the project's decisions, configuration changes and code digest.
 import { oneAtATime } from "./dialogs.js";
 import { alertLine, api, button, renderInto, showError, stamp } from "./kanbanutil.js";
 import { el } from "./listparts.js";
 import { taskUrl } from "./tasklink.js";
 import { actions, part, stack } from "./supervisorfields.js";
 
-let activeFrom = document.hidden ? null : performance.now(), activeTotal = 0;
-const activeTime = () => activeTotal + (activeFrom == null ? 0 : performance.now() - activeFrom);
-document.addEventListener("visibilitychange", () => {
-  activeTotal = activeTime();
-  activeFrom = document.hidden ? null : performance.now();
-});
-
-const VERDICTS = [["useful", "Useful"], ["not_useful", "Not useful"], ["wrong", "Wrong"]];
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
 
 function taskLink(task, words) {
@@ -31,51 +23,6 @@ function decisionList(decisions) {
     return part("li", "sv-stack", title, preview);
   });
   return part("details", "sv-panel", el("summary", "sv-touch", `Decisions waiting (${items.length})`), part("ol", "sv-stack sv-evidence", ...items));
-}
-
-function verdictItem(review, item, path, elapsed) {
-  const keys = actions();
-  const subject = el("p", null, `${item.metric} · ${item.detector}`);
-  keys.setAttribute("role", "group");
-  keys.setAttribute("aria-label", `Verdict for ${item.metric}`);
-  const error = alertLine();
-  const paint = (verdict) => [...keys.children].forEach((key) => key.setAttribute("aria-pressed", String(key.value === verdict)));
-  const press = oneAtATime(keys, async (verdict) => {
-    showError(error, "");
-    try {
-      const saved = await api(`${path}/verdicts`, {
-        method: "POST", body: { task: review.batch_task ?? review.task, fingerprint: item.fingerprint, verdict, active_seconds: elapsed() },
-      });
-      paint(saved.verdict);
-    } catch (e) { showError(error, e.message); }
-  });
-  for (const [value, words] of VERDICTS) {
-    const key = button("textkey", words, () => press(value));
-    key.value = value;
-    keys.append(key);
-  }
-  paint(item.verdict);
-  return part("li", "sv-stack", subject, keys, error);
-}
-
-function weekly(review, path) {
-  if (!review) return el("p", "msay", "No weekly review published.");
-  const report = el("div", "markdown wrap");
-  renderInto(report, review.result, { comment: true });
-  let started = null;
-  const elapsed = () => {
-    if (started == null) return null;
-    const now = activeTime(), seconds = Math.round((now - started) / 1000);
-    started = now;
-    return Math.min(1800, seconds);
-  };
-  const batch = review.items.length
-    ? part("ol", "sv-stack sv-evidence", ...review.items.map((item) => verdictItem(review, item, path, elapsed)))
-    : el("p", "msay", "No items to rate in this review.");
-  const panel = part("details", "sv-panel", el("summary", "sv-touch", `Weekly review · ${stamp(review.at)}`),
-    stack(actions(taskLink(review.task, `Open ${review.task} in Routines`)), report, batch));
-  panel.addEventListener("toggle", () => { started = panel.open ? activeTime() : null; });
-  return panel;
 }
 
 function exceptionDigest(digest) {
@@ -120,7 +67,7 @@ function configuration(data, path, refresh) {
       ...configDiff(change).map((line) => el("p", "wrap", line)), el("p", "wrap", change.replay), keys, error);
   });
   for (const { detector, removal } of sunset) {
-    items.push(el("li", null, `${detector} · ${removal ? "Proposed for removal" : "Weekly review only"}`));
+    items.push(el("li", null, `${detector} · ${removal ? "Proposed for removal" : "Quiet: listed here only"}`));
   }
   const panel = part("details", "sv-panel", el("summary", "sv-touch", "Configuration changes"),
     part("ul", "sv-stack sv-evidence", ...items));
@@ -129,18 +76,6 @@ function configuration(data, path, refresh) {
   return panel;
 }
 
-function auditReport(audit) {
-  if (!audit) return null;
-  const { latest, status, last_due } = audit;
-  const summary = latest ? `Quarterly audit · ${stamp(latest.at)}` : "Quarterly audit";
-  const note = status && el("p", "msay", last_due && latest?.at < last_due ? `${stamp(last_due)} · ${status}` : status);
-  const report = latest && stack(actions(taskLink(latest.task, `Open ${latest.task} in Routines`)),
-    el("pre", "sv-command", latest.report));
-  return part("details", "sv-panel", el("summary", "sv-touch", summary), stack(...[note, report].filter(Boolean)));
-}
-
 export function reportCards(data, path, refresh) {
-  const setup = data.review_setup_error && el("p", "merr", data.review_setup_error);
-  if (setup) setup.setAttribute("role", "alert");
-  return [decisionList(data.decisions ?? []), setup, weekly(data.review, path), auditReport(data.audit), configuration(data, path, refresh), exceptionDigest(data.digest)].filter(Boolean);
+  return [decisionList(data.decisions ?? []), configuration(data, path, refresh), exceptionDigest(data.digest)].filter(Boolean);
 }

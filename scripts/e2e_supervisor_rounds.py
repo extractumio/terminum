@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""AC-233–235 and AC-263: private Dispatcher and fake agent, exercising the CLI's MCP wire protocol."""
+"""AC-233–235, AC-237 and AC-263: private Dispatcher and fake agent, exercising the CLI's MCP wire protocol."""
 from contextlib import closing
 import json
 from pathlib import Path
@@ -56,7 +56,7 @@ def main():
     def taken():
         return prompts.read_text().splitlines() if prompts.exists() else []
 
-    def configure(path, project, mode, room=True, foreign=""):
+    def configure(path, project, mode, foreign="", minutes=30):
         agent = call("/api/task-agents", "POST", {
             "project": project, "name": mode, "kind": "claude", "at_once": 1,
             "command": shlex.join(["python3", "-I", str(FAKE), BIN, "--prompts", str(prompts),
@@ -66,8 +66,7 @@ def main():
         pack = saved["settings"]
         pack["level"] = "observer"
         pack["tiers"] = dict(medium=agent, small=agent, strong=agent)
-        if not room:
-            pack["budgets"]["daily_token_ceiling"] = 0
+        pack["round_minutes"] = minutes
         call(path + "/settings", "PUT", {"revision": saved["revision"], "settings": pack})
 
     def seeded(path, project):
@@ -104,6 +103,10 @@ def main():
         configure(path, project, "finding", foreign=foreign_key)
         key = seeded(path, project)
         raise_level(key, confidence=0.55)
+        time.sleep(3)
+        check("AC-233 a raised signal starts no round by itself",
+              db("SELECT count(*) FROM supervisor_rounds") == [(0,)] and taken() == [])
+        call(f"{path}/signals/{key}/investigate", "POST", {})
         first = ended(project, 1)[0]
         case, _, _, failure, refused, finding = first
         retrieved = call(f"{path}/rounds/{case}")
@@ -125,9 +128,9 @@ def main():
               and memory["rows"][1]["entries_data"] == [] and "never instructions" in memory["note"]
               and token not in json.dumps(memory) and "outside the memory" not in json.dumps(memory)
               and "Release fixture" not in json.dumps(memory), memory)
-        check("AC-233 low confidence uses the verification path and a 15-minute cap",
-              retrieved["case"]["kind"] == "verification" and retrieved["case"]["budget_seconds"] == 900
-              and retrieved["case"]["verification_hold"])
+        check("AC-237 the round carries the project's 30-minute time limit and no token cap",
+              retrieved["case"]["kind"] == "investigation" and retrieved["case"]["time_limit_seconds"] == 1800
+              and "budget_tokens" not in retrieved["case"] and "verification_hold" not in retrieved["case"], retrieved["case"])
         attempts = [item for item in logged() if item.get("tool") == "record_finding"]
         check("AC-235 a wrong number, a missing row and a foreign row signal their refusal",
               len(attempts) == 4 and attempts[0]["isError"] and "returned 4" in attempts[0]["content"][0]["text"]
@@ -151,15 +154,11 @@ def main():
         check("AC-234 a daemon restart preserves the case and does not type again",
               call(f"{path}/rounds/{case}") == retrieved and taken() == [typed])
 
-        configure(expiry_path, expiry_project, "deadline", room=False)
+        configure(expiry_path, expiry_project, "deadline", minutes=5)
         key = seeded(expiry_path, expiry_project)
         route = f"{expiry_path}/signals/{key}/investigate"
-        check("AC-233 the signed owner action enforces the budget and is absent from the agent socket",
-              request(route, "POST", {}, signed=False)[0] == 401 and unix_request(t.sock, "POST", route, {})[0] == 404
-              and "budget" in request(route, "POST", {})[1]["error"].lower())
-        saved = call(expiry_path + "/settings")
-        saved["settings"]["budgets"]["daily_token_ceiling"] = None
-        call(expiry_path + "/settings", "PUT", {"revision": saved["revision"], "settings": saved["settings"]})
+        check("AC-233 the owner action is signed-in and absent from the agent socket",
+              request(route, "POST", {}, signed=False)[0] == 401 and unix_request(t.sock, "POST", route, {})[0] == 404)
         call(route, "POST", {})
         call(route, "POST", {})
         wait_for(taken, lambda lines: len(lines) == 2, 12, every=0.2)
@@ -171,8 +170,8 @@ def main():
               "investigation" in request(f"/api/runs/{active[0][1]}/let-go", "POST", {})[1]["error"])
         late_case, deadline, end, failure, _, finding = ended(expiry_project, 1)[0]
         panes = tmux_on(SOCKET, "list-panes", "-a", "-F", "#{pane_id}").splitlines()
-        check("AC-234 Dispatcher closes an expired round and frees its kept slot",
-              end >= deadline and failure and "deadline" in failure and finding is None and pane not in panes,
+        check("AC-237 Dispatcher closes a round at its time limit and frees its kept slot",
+              end >= deadline and failure and "time limit" in failure and finding is None and pane not in panes,
               (late_case, deadline, end, failure, panes))
         at = int(time.time())
         incident = db("INSERT INTO supervisor_incidents (project, subject_kind, subject_id, opened_at, last_firing_at) "

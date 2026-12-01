@@ -42,7 +42,7 @@ fn ac283_the_setup_read_names_each_gap_and_who_closes_it() {
     assert_eq!(shown["supervisor"]["revision"], 0);
     let all = gaps(&s);
     for (gap, who) in [("the pool is empty", "you: create_agent"), ("no routines", "you: create_schedule"),
-        ("the Supervisor's charter is empty", "you: set_supervisor_charter"), ("Supervisor tiers unset: small, medium, strong, independent", "Supervisor tab"),
+        ("the Supervisor's charter is empty", "you: set_supervisor_charter"), ("Supervisor tiers unset: small, medium, strong", "Supervisor tab"),
         ("the Supervisor is off", "Supervisor tab: Level, then Enabled"), ("Auto-Dispatcher is off", "Auto-Dispatch tab")] {
         assert!(all.iter().any(|g| g.starts_with(gap) && g.contains(who)), "{gap} by {who} in {all:?}");
     }

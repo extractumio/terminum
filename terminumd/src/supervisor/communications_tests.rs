@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-240, AC-241, AC-242 and AC-243 through the retained store.
+//! AC-240, AC-241 and AC-243 through the retained store.
 
 use rusqlite::Transaction;
 use serde_json::json;
-use crate::tasks::{ops::{self, sql}, schedules};
-use super::{DAY, WEEK, decisions, digest, review_data, engine_tests::{Fixture, NOW, OTHER, PROJECT}, nudges, register, review, settings};
+use crate::tasks::ops::{self, sql};
+use super::{DAY, WEEK, decisions, digest, engine_tests::{Fixture, NOW, OTHER, PROJECT}, nudges, register};
 
 fn enabled(f: &Fixture, at: i64) {
     f.write("INSERT INTO project_supervisor (project, enabled, generation, enabled_at, last_ok)
@@ -115,25 +115,17 @@ fn ac243_digest_only_when_new() {
 }
 
 #[test]
-fn ac242_review_schedule_and_charter_due_once() {
-    let f = Fixture::new("weekly-schedule");
+fn ac240_charter_due_asks_once() {
+    let f = Fixture::new("charter-due");
     enabled(&f, NOW);
-    f.agent("strong-agent");
-    f.write("UPDATE agents SET at_once = 1 WHERE id = 'strong-agent'", []);
     f.store.with(|tx| {
-        let pack = serde_json::from_value(json!({"tiers":{"strong":"strong-agent"},"charter":{"priority_review_at":NOW}})).unwrap();
-        assert!(!review::sync(tx, PROJECT, NOW)?);
-        settings::write(tx, PROJECT, 0, pack, false)?;
-        assert!(review::sync(tx, PROJECT, NOW)?);
-        assert!(!review::sync(tx, PROJECT, NOW + 1)?);
-        let list = schedules::all(tx)?;
-        assert_eq!(list.len(), 1);
-        assert!(list[0].supervisor_review && list[0].active());
-        assert_eq!(schedules::kept_by_agent(tx)?["strong-agent"].total(), 1);
+        decisions::charter_due(tx, PROJECT, NOW)?;
+        let pack = serde_json::from_value(json!({"charter":{"priority_review_at":NOW}})).unwrap();
+        super::settings::write(tx, PROJECT, 0, pack, false)?;
         decisions::charter_due(tx, PROJECT, NOW)?;
         decisions::charter_due(tx, PROJECT, NOW + WEEK)?;
         let count: i64 = tx.query_row("SELECT count(*) FROM supervisor_charter_questions", [], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(count, 1);
+        assert_eq!(count, 1, "a passed review date is asked about once");
         Ok(())
     }).unwrap();
 }
@@ -180,8 +172,6 @@ fn ac240_two_drifting_sessions_open_a_retro_card() {
         assert!(text.contains("3 sessions exceeded") && text.contains("`claude/s4`"), "{text}");
         let cards: i64 = tx.query_row("SELECT count(*) FROM tasks WHERE title = 'Review repeated session drift'", [], |r| r.get(0)).map_err(sql)?;
         assert_eq!(cards, 1);
-        assert!(review_data::decisions(tx, PROJECT, NOW + 1)?.contains(&format!("- [{card}](/kanban/{card}) · Review repeated session drift")), "linked: the question stays on its task (terminum-reports.md AC-279)");
-        assert!(review_data::waiting(tx, PROJECT, NOW + 1)?.1 >= 1, "the report's summary counts it");
         assert!(decisions::retro(tx, OTHER, NOW)?.is_none());
         Ok(())
     }).unwrap();
@@ -197,10 +187,6 @@ fn ac240_one_drifting_session_waits_for_the_weekly_list() {
         assert!(decisions::retro(tx, PROJECT, NOW)?.is_none(), "a session without figures does not make a pair");
         let deferred: i64 = tx.query_row("SELECT count(*) FROM supervisor_drift_questions WHERE task IS NULL", [], |r| r.get(0)).map_err(sql)?;
         assert_eq!(deferred, 1);
-        let review = review_data::decisions(tx, PROJECT, NOW + 1)?;
-        assert!(review.contains("- Session drift\n  Why you are needed:\n  One session exceeded"), "{review}");
-        assert!(review.contains("Not counted, their counters carry no figure: `claude/s2`"));
-        assert!(!review_data::decisions(tx, PROJECT, NOW + WEEK + 1)?.contains("Session drift"), "the list is the week's");
         Ok(())
     }).unwrap();
 }
@@ -242,26 +228,6 @@ fn ac240_standing_rule_weighed_by_its_recurring_question() {
     f.store.with(|tx| {
         let recurring: String = tx.query_row("SELECT recurring FROM supervisor_decisions", [], |r| r.get(0)).map_err(sql)?;
         assert_eq!(recurring, "Which port should the test use?", "code keeps the question's text, not the round's words");
-        let soon = review_data::decisions(tx, PROJECT, NOW + 3600)?;
-        assert!(soon.contains(&format!("{card}: standing rule on register problem")) && soon.contains("Effect unknown: accepted less than a day ago."), "{soon}");
-        let week = review_data::decisions(tx, PROJECT, NOW + 1 + WEEK)?;
-        assert!(week.contains("asked 4 times in the 7.0 days before you accepted it and 1 in the same span after: 3 fewer."), "{week}");
-        assert!(week.contains("Askings of the recurring questions of the standing rules below: 3 fewer."), "{week}");
-        tx.execute("UPDATE supervisor_decisions SET recurring = NULL", []).map_err(sql)?;
-        let unnamed = review_data::decisions(tx, PROJECT, NOW + 1 + WEEK)?;
-        assert!(unnamed.contains("Effect unknown: it names no recurring question."), "{unnamed}");
-        assert!(unnamed.contains("The effect of the standing rules below is unknown."), "{unnamed}");
-        assert!(review_data::decisions(tx, PROJECT, NOW + 1 + 5 * WEEK)?.contains("No standing rule was accepted in the last four weeks."));
-        tx.execute("UPDATE supervisor_decisions SET recurring = ?1", [&recurring]).map_err(sql)?;
-        Ok(())
-    }).unwrap();
-    for day in 3..8 { asked(NOW + day * DAY); }
-    f.store.with(|tx| {
-        let more = review_data::decisions(tx, PROJECT, NOW + 1 + WEEK)?;
-        assert!(more.contains("4 times in the 7.0 days before you accepted it and 6 in the same span after: 2 more."), "{more}");
-        assert!(more.contains("standing rules below: 2 more."), "{more}");
-        tx.execute("UPDATE events SET data = json_set(data, '$.choice.option', 'second') WHERE json_extract(data, '$.choice.option') = 'first'", []).map_err(sql)?;
-        assert!(review_data::decisions(tx, PROJECT, NOW + 1 + WEEK)?.contains("No standing rule was accepted"), "another option accepts no rule");
         Ok(())
     }).unwrap();
 }

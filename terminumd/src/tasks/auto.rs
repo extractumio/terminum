@@ -335,15 +335,11 @@ pub fn candidates(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
     candidates_for(tx, project, s, now, only, Selection::Board)
 }
 
-pub(crate) fn breaker_candidates(tx: &Transaction, project: &str, s: &Setting, now: i64) -> Result<Vec<Candidate>, String> {
-    candidates_for(tx, project, s, now, None, Selection::Breaker)
-}
-
 pub(crate) fn prerequisites(tx: &Transaction, project: &str, s: &Setting, at: i64, only: Option<&str>) -> Result<Vec<Candidate>, String> {
     candidates_for(tx, project, s, at, only, Selection::Prerequisite)
 }
 
-enum Selection { Board, Breaker, Prerequisite }
+enum Selection { Board, Prerequisite }
 
 fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: Option<&str>,
     selection: Selection) -> Result<Vec<Candidate>, String>
@@ -353,12 +349,11 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
     let found: Vec<Candidate> = rows(tx, &format!("WITH queued AS MATERIALIZED ({queued}),
                  needed AS MATERIALIZED (SELECT j.value AS task, min(p.slug) AS waiter FROM run_waits w
                    JOIN tasks p ON p.id = w.task AND p.project = w.project AND p.status = w.status AND p.archived_at IS NULL,
-                   json_each(w.after) j WHERE ?10 AND w.after IS NOT NULL AND w.project = ?1 GROUP BY j.value),
+                   json_each(w.after) j WHERE ?9 AND w.after IS NOT NULL AND w.project = ?1 GROUP BY j.value),
                  passed AS MATERIALIZED (SELECT g.value AS slug, max(r.at) AS at FROM auto_rounds r JOIN tasks rt ON rt.id = r.task, json_each(r.candidates) g
                    WHERE r.project = ?1 AND r.at >= ?7 AND rt.status = 'DONE' AND (SELECT count(*) FROM auto_starts f WHERE f.round = r.task) < r.slots GROUP BY g.value),
                  blocked_marks AS MATERIALIZED (SELECT m.task FROM supervisor_auto_marks m JOIN tasks t ON t.id = m.task
                    WHERE t.project = ?1 AND NOT (?8 AND m.eligible)),
-                 broken_fixes AS MATERIALIZED (SELECT task FROM supervisor_blocked_fixes WHERE project = ?1),
                  to_do AS (SELECT id, parent, status, severity, session_key FROM tasks WHERE parent IS NOT NULL AND archived_at IS NULL AND status <> 'DONE'),
                  c AS (SELECT t.slug, t.id, t.severity, t.rank, a.id AS agent, n.waiter,
                    COALESCE((SELECT max(e.at) FROM events e WHERE e.task IN (SELECT t.id UNION ALL SELECT k.id FROM to_do k WHERE k.parent = t.id)
@@ -366,12 +361,10 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                    COALESCE((SELECT max(e.at) FROM events e JOIN users u ON u.id = e.author WHERE e.task IN (SELECT t.id UNION ALL SELECT k.id FROM to_do k WHERE k.parent = t.id)
                      AND u.kind = 'human' AND e.kind IN ('move', 'edit')), 0) AS by_human
                  FROM tasks t JOIN agents a ON a.id = COALESCE(t.agent, ?2) AND a.project = t.project LEFT JOIN needed n ON n.task = t.id
-                 WHERE (NOT ?10 OR n.task IS NOT NULL) AND t.project = ?1 AND t.status = 'TODO' AND t.archived_at IS NULL AND t.session_key IS NULL AND (?3 IS NULL OR t.slug = ?3)
+                 WHERE (NOT ?9 OR n.task IS NOT NULL) AND t.project = ?1 AND t.status = 'TODO' AND t.archived_at IS NULL AND t.session_key IS NULL AND (?3 IS NULL OR t.slug = ?3)
                    AND (t.severity IN (SELECT value FROM json_each(?5))
                      OR EXISTS (SELECT 1 FROM to_do k WHERE k.parent = t.id AND k.severity IN (SELECT value FROM json_each(?5))))
                    AND t.id NOT IN (SELECT task FROM blocked_marks)
-                   AND (t.id IN (SELECT task FROM broken_fixes) OR EXISTS (
-                     SELECT 1 FROM to_do k JOIN broken_fixes f ON f.task = k.id WHERE k.parent = t.id)) = ?9
                    AND NOT EXISTS (SELECT 1 FROM task_links l JOIN tasks blocker ON blocker.id = l.other
                      WHERE l.kind = 'blocked_by' AND (l.task = t.id OR l.task IN (SELECT k.id FROM to_do k WHERE k.parent = t.id))
                        AND blocker.status <> 'DONE'
@@ -386,7 +379,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                    AND NOT EXISTS (SELECT 1 FROM auto_starts s WHERE s.task = c.id AND s.at > c.by_human)
                    AND NOT EXISTS (SELECT 1 FROM passed p WHERE p.slug = c.slug AND p.at >= c.by_human)
                  ORDER BY c.severity, c.rank LIMIT ?4"),
-        (project, &s.default, only, (CANDIDATES_MOST * 2) as i64, json!(s.severities).to_string(), now - s.wait * 60 / scale, if s.by_order() { i64::MAX } else { (now - PASSED / scale + 1).max(s.on_at) }, s.supervisor_tasks, matches!(selection, Selection::Breaker), matches!(selection, Selection::Prerequisite)),
+        (project, &s.default, only, (CANDIDATES_MOST * 2) as i64, json!(s.severities).to_string(), now - s.wait * 60 / scale, if s.by_order() { i64::MAX } else { (now - PASSED / scale + 1).max(s.on_at) }, s.supervisor_tasks, matches!(selection, Selection::Prerequisite)),
         |r| Ok(Candidate { id: r.get(0)?, key: r.get(1)?, agent: r.get(2)?, changed: r.get(3)?, waiter: r.get(4)? }))?;
     let mut out = Vec::new();
     for c in found {

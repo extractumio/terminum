@@ -57,7 +57,7 @@ pub(super) fn pending(tx: &Transaction, project: &str) -> Result<Vec<Decision>, 
         |r| Ok(Decision { id: r.get(0)?, problem: r.get(1)?, question: r.get(2)?, task: r.get(3)?, cost: r.get(4)? }))
 }
 
-/// Deferred choices appear together within the weekly review.
+/// The decision cards waiting for the owner, listed together on the Supervisor screen (AC-240).
 pub(super) fn cards(tx: &Transaction, project: &str) -> Result<Vec<Decision>, String> {
     Ok(pending(tx, project)?.into_iter().filter(|decision| decision.task.is_some()).collect())
 }

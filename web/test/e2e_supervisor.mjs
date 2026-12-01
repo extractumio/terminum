@@ -22,7 +22,7 @@ async function fixture(page, theme) {
   let ruling = null, held = true, stopped = true, wrong = false, breaker = false;
   const alerted = () => ({ ...INCIDENT, revision: 2 + Number(wrong),
     alerts: [{ id: 11, detector: RULE, metric: "reasonless_failures", response: "R5", wrong }] });
-  const incident = () => held ? { ...alerted(), held: "Integration queue paused.", holds: [{ id: HOLD.id, label: HOLD.label, until: DATE }],
+  const incident = () => held ? { ...alerted(), held: "Integration queue paused.", holds: [{ id: HOLD.id, label: HOLD.label }],
     needed: "Keep or release the hold.", no_answer: "Without an answer the hold stays." }
     : alerted();
   await page.route("**/api/supervisor/incidents/42", (route) => {
@@ -37,7 +37,7 @@ async function fixture(page, theme) {
     }
     return json(route, { rows: [], next: null });
   });
-  const activeHolds = () => [held && { ...HOLD, until: DATE }, stopped && { ...HOLD, id: 8, label: "Run stopped", task: "API-2", undo: "RUN" }].filter(Boolean);
+  const activeHolds = () => [held && HOLD, stopped && { ...HOLD, id: 8, label: "Run stopped", task: "API-2", undo: "RUN" }].filter(Boolean);
   let enabled = false, refusal = true, saved = structuredClone(SETTINGS), revision = 0, candidate = false, approved = false, commandViewed = false;
   const calls = [];
   let line = { revision: 0, settings: { channels: [], link_base: null, quiet: [1380, 480], ladder: [10, 30, 60] } };
@@ -64,7 +64,6 @@ async function fixture(page, theme) {
       ruling = body.reason;
       return json(route, { ok: true });
     }
-    if (suffix === "/verdicts" && method === "POST") return json(route, { verdict: body.verdict });
     if (suffix === "/holds") return json(route, activeHolds());
     if (suffix === "/holds/8/release" && method === "POST") {
       if (stopped === true) { stopped = "retry"; return json(route, { error: "The queue is busy. Try its board key again." }, 400); }
@@ -85,19 +84,14 @@ async function fixture(page, theme) {
     } });
     if (configuration.reverts(suffix, method)) return json(route, { change: 7 });
     if (suffix === "/screen") return json(route, { project_name: "API service",
-      ...scorecardFixture(DATE, LITERAL),
+      ...scorecardFixture(DATE),
       agent_rates: [{ task_type: "Debt", agent: "mine", agent_name: "API agent",
         failure: SMALL_RATE, return: MISSING_RATE, questions: SMALL_RATE, cost: SMALL_RATE }],
-      reflections: [{ at: DATE, case: "case_fixture", routing_card: "API-41", triggers: ["breaker_opened", "alert_wrong"],
-        result: { missed: "One missed event.", noise: "One repeated alert.", wrong: "One judged action.",
-          settings_revision: 4, proposals: [{ change: LITERAL, replay: "Compare the fixture timeline.", evidence: [1] }] } }],
       ...configuration.screen(),
       outcomes: [{ detector: RULE, response: "R5", right: 0, wrong: Number(wrong), undecided: 2, pending: 0 }],
       breakers: breaker ? [{ id: 5, detector: RULE, response: "R5", opened_at: DATE, cards: ["API-41"] }] : [], indicators: [SCORE], holds: activeHolds(),
       investigations_enabled: true, spending: SPENDING, marked_tasks_eligible: false, probes: [{ source: "gate_record", state: "source unavailable" }],
       decisions: [{ id: 1, task: "API-41", problem: 42, question: "Choose a fix based on the recorded evidence." }],
-      review: { task: "API-42", at: DATE, result: "## Decisions waiting for you\n\nRead the pending card.",
-        items: [{ fingerprint: "0", detector: RULE, metric: SIGNAL.metric, verdict: null }] },
       digest: { at: DATE, last_ok: DATE - 10, entries: [{ ...SIGNAL, fingerprint: "0", action: "Raised for review" }] },
       problems: [{ ...PROBLEM, ...(ruling ? { state: "accepted", ruling } : {}) }],
       signals: Array.from({ length: 50 }, (_, i) => ({ ...SIGNAL, fingerprint: String(i), metric: i ? `Signal ${i}` : SIGNAL.metric })), next: "49" });
@@ -166,11 +160,12 @@ async function settingsTab(page, { calls, refuseSave }, suffix, phone) {
     && await page.isVisible("#supervisorok") && await page.isHidden("#projectok"));
   check("AC-245 the off tab lists the holds that remain in force",
     await panel.getByText("The Supervisor is off. Holds still in effect: Integration queue paused · Run stopped · API-2.", { exact: true }).isVisible());
-  await openGroup(page, "Tier agents and budgets");
+  await openGroup(page, "Tier agents and rounds");
   const small = panel.getByLabel("Small tier");
-  check("AC-222 a tier starts empty and offers only this project's pool",
+  check("AC-222 AC-237 a tier starts empty and offers only this project's pool; a round's time limit is 30 minutes",
     await small.inputValue() === "" && await small.locator("option").allTextContents().then((v) => v.join(",") === "None,API agent")
-    && await panel.getByLabel("Fixes, % of weekly spend").inputValue() === "10");
+    && await panel.getByLabel("Round time limit, minutes").inputValue() === "30"
+    && await panel.getByLabel("Independent tier").count() === 0);
   await small.selectOption("mine");
   await openGroup(page, "Critical line");
   const line = panel.locator('[data-section="Critical line"]');
@@ -300,9 +295,6 @@ async function screen(page, suffix, phone) {
     await hold.getByText(LITERAL, { exact: true }).isVisible() && await hold.locator("img").count() === 0
     && await hold.getByRole("link", { name: /Signal/ }).getAttribute("href") === "?project=api&signal=0#signal-0"
     && await release.isVisible() && await integrationHold.getByRole("button", { name: "Resume integration" }).isVisible());
-  check("AC-225 an interim hold says by when it ends on the incident card and in the screen's hold list",
-    (await incidentHold.textContent()).includes(`Hold ${HOLD.id} ends by `)
-    && await integrationHold.getByText(/^Interim: ends by .+ with its verification/).isVisible());
   check("AC-276 the incident card links the report it alerts for, to the board's reading pane",
     await incidentHold.getByRole("link", { name: "R_API-8", exact: true }).getAttribute("href") === "/kanban/?report=R_API-8");
   if (phone) {
@@ -349,41 +341,28 @@ async function screen(page, suffix, phone) {
     await until(() => page.getByText("No open breakers.").isVisible())
     && await page.locator("#sv-outcomes").getByText(/1 wrong/).isVisible());
   await shot(page, `supervisor-screen-${suffix}`);
-  const reflection = page.locator("#sv-reflections > details > summary");
-  await reflection.focus();
-  await reflection.press("Enter");
-  await page.getByText("Case timeline", { exact: true }).click();
-  await page.locator("#sv-reflections ol li").getByText(/"detector":/).waitFor();
-  await page.locator("#sv-agent-rates summary").click();
-  check("AC-248 proposals are shown as text with a link to the routing decision",
-    await page.locator("#sv-reflections").getByText(LITERAL, { exact: true }).isVisible()
-    && await page.getByRole("link", { name: "Routing decision API-41" }).isVisible()
-    && !await page.evaluate(() => window.fixtureRan));
+  const rates = page.locator("#sv-agent-rates summary").first();
+  await rates.focus();
+  await rates.press("Enter");
   check("AC-249 a small sample displays its interval, denominator and advisory status",
     (await page.locator("#sv-agent-rates").textContent()).includes("25% · n = 12 · 95% interval 9%–53% · Advisory only")
     && await page.locator("#sv-agent-rates").getByText("Project integration is off. · n = 0").isVisible());
-  check("AC-248 AC-249 the expanded panels fit the viewport and remain reachable",
-    await reflection.evaluate((node) => document.documentElement.scrollWidth <= innerWidth && node.matches(":focus-visible, :not(:focus)"))
-    && (!phone || await reflection.evaluate((node) => node.getBoundingClientRect().height >= 44)));
-  await shot(page, `supervisor-reflection-${suffix}`);
+  check("AC-249 the expanded panel fits the viewport and remains reachable",
+    await rates.evaluate((node) => document.documentElement.scrollWidth <= innerWidth && node.matches(":focus-visible, :not(:focus)"))
+    && (!phone || await rates.evaluate((node) => node.getBoundingClientRect().height >= 44))
+    && await page.locator("#sv-reflections").count() === 0);
+  await shot(page, `supervisor-rates-${suffix}`);
   const reports = page.locator("#sv-reports");
   await reports.getByText("Decisions waiting (1)", { exact: true }).click();
-  await reports.getByText("Weekly review ·", { exact: false }).click();
   await reports.getByText("Exception digest ·", { exact: false }).click();
-  await reports.getByRole("heading", { name: "Decisions waiting for you" }).waitFor();
+  await reports.getByText("Collector last ran", { exact: false }).waitFor();
   await checkConfiguration(page, suffix);
-  const useful = reports.getByRole("button", { name: "Useful", exact: true });
-  await useful.click();
-  check("AC-240 AC-242 AC-243 the Supervisor screen links decisions and reports and records a verdict",
-    await until(async () => await useful.getAttribute("aria-pressed") === "true")
-    && await reports.getByRole("link", { name: "API-41" }).getAttribute("href") === "/kanban/API-41"
-    && await reports.getByRole("link", { name: "Open API-42 in Routines" }).isVisible()
+  check("AC-240 AC-243 the Supervisor screen links decisions and the digest, and shows no weekly review",
+    await reports.getByRole("link", { name: "API-41" }).getAttribute("href") === "/kanban/API-41"
     && await reports.getByText("Collector last ran", { exact: false }).isVisible()
     && await reports.getByRole("link", { name: "Findings" }).getAttribute("href") === "/supervisor/?project=api&signal=0#signal-0"
-    && await reports.getByRole("button", { name: "Not useful" }).isEnabled()
-    && await reports.getByRole("button", { name: "Wrong" }).isEnabled());
-  if (phone) check("AC-242 verdict keys fit a finger on a phone", await useful.evaluate((key) => key.getBoundingClientRect().height >= 40));
-  await checkScorecard(page, reports, suffix, LITERAL);
+    && await reports.getByText("Weekly review", { exact: false }).count() === 0);
+  await checkScorecard(page, reports, suffix);
   await page.locator("#sv-score summary").filter({ hasText: "Release cadence" }).click();
   check("AC-263 a target is visible with the measured indicator", await until(() => page.getByText(`Target · ${SCORE.target}`).isVisible()));
   await shot(page, `supervisor-probes-${suffix}`);
@@ -427,18 +406,14 @@ async function screen(page, suffix, phone) {
   await page.locator("#sv-spending summary").first().click();
   await page.locator("#sv-spending summary").last().click();
   await panel.getByText("Failures stop without a change.").waitFor();
-  // the screen formats in the reader's locale (supervisorscreen.js): "US$10.25" where macOS says en_RU or en_GB
-  const [tokens, spent] = await page.evaluate(() => {
-    const numbers = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
-    const currency = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
-    return [`${numbers.format(16000)} of ${numbers.format(100000)} tokens used`,
-      `${currency.format(10.25)} of ${currency.format(20)} used`];
-  });
+  // the screen formats in the reader's locale (supervisorscreen.js)
+  const tokens = await page.evaluate(() => `${new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 }).format(16000)} tokens over 4 rounds`);
   await page.getByText(tokens, { exact: false }).waitFor();
-  check("AC-237 incomplete and delayed usage appear beside the reservation",
-    await page.getByText("1 without a reading · 2 with partial usage", { exact: false }).isVisible());
-  await page.getByText(spent, { exact: false }).waitFor();
-  check("AC-213 AC-236 AC-237 AC-238 the screen shows the problem, its checked never rule, protected yardstick and both spends",
+  await page.getByText("Fix tasks never start by themselves", { exact: false }).waitFor();
+  check("AC-237 a round's use is shown with incomplete and delayed readings, and no limit",
+    await page.getByText("1 without a reading · 2 with partial usage", { exact: false }).isVisible()
+    && !/limit|reserved|ceiling/i.test(await page.locator("#sv-spending").textContent()));
+  check("AC-213 AC-236 AC-237 AC-238 the screen shows the problem, its checked never rule, protected yardstick, round use and fix tasks' start",
     await panel.getByText("Failures stop without a change.").isVisible()
     && await panel.getByText("Never: Lose user data.", { exact: false }).isVisible()
     && await panel.getByRole("link", { name: "Signal · arch.migration_edited" }).isVisible()
@@ -446,7 +421,7 @@ async function screen(page, suffix, phone) {
     && await panel.getByRole("link", { name: "API-2" }).isVisible()
     && await panel.locator("img").count() === 0
     && await page.getByText(tokens, { exact: false }).isVisible()
-    && await page.getByText(spent, { exact: false }).isVisible()
+    && await page.getByText("Fix tasks never start by themselves: a human or the project's manager starts them.").isVisible()
     && await page.getByText("Auto-Dispatcher is set to exclude Supervisor tasks.").isVisible()
     && !/\bnull\b/.test(await page.locator("#sv-spending").textContent() + await panel.textContent()));
   await shot(page, `supervisor-register-${suffix}`);

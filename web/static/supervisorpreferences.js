@@ -7,19 +7,9 @@ import { detectors } from "./supervisordetectors.js";
 import { actions, check, editor, fieldError, grid, hint, literal, dateValue, number, part, row, section, select, stack, text, tick, timeOf } from "./supervisorfields.js";
 
 const LEVELS = [["observer", "Observer"], ["advisor", "Advisor"], ["operator", "Operator"]];
-const TIERS = [["small", "Small"], ["medium", "Medium"], ["strong", "Strong"], ["independent", "Independent"]];
+const TIERS = [["small", "Small"], ["medium", "Medium"], ["strong", "Strong"]];
 const INDICATORS = [["involvement", "Features per owner hour"], ["stability", "Stability"], ["lead_time", "Lead time"],
   ["releases", "Release cadence"], ["backlog", "Backlog"], ["cognitive_load", "Cognitive load"], ["operations", "Operational and strategic work"]];
-const BUDGETS = [
-  ["judgment_percent", "Judgment, % of weekly spend", { max: 100 }],
-  ["fixes_percent", "Fixes, % of weekly spend", { max: 100 }],
-  ["judgment_floor_tokens", "Judgment floor, tokens", { step: 1 }],
-  ["investigation_reserve_percent", "Investigation reserve, %", { max: 100 }],
-  ["judgment_ceiling", "Judgment ceiling, tokens per week", { step: 1 }, true],
-  ["fixes_ceiling", "Fixes ceiling, USD per week", {}, true],
-  ["daily_token_ceiling", "Daily ceiling, tokens", { step: 1 }, true],
-  ["round_token_ceiling", "Round ceiling, tokens", { step: 1 }, true],
-];
 const lines = (value) => value.split("\n").map((line) => line.trim()).filter(Boolean);
 
 function allocation(edit, draft) {
@@ -128,7 +118,7 @@ function neverChecks(edit, saved, checks, never) {
     if (JSON.stringify(next) !== JSON.stringify(tied)) out.charter.never_checks = next;
   });
   return choices.length ? [el("h3", null, "Checked never rules"),
-    hint("A fact tied to a never rule makes its signal a charter breach: impact 3, and its fix is exempt from the spending limit."),
+    hint("A fact tied to a never rule makes its signal a charter breach: impact 3, and its fix task is P0."),
     ...choices.map(({ field }) => field)] : [];
 }
 
@@ -183,11 +173,10 @@ export function preferences(view, agents, { request, run }) {
   const engine = edit.field("Engine project", select(boards, saved.engine_board ?? ""), (v, out) => { out.engine_board = v || null; });
   const tiers = TIERS.map(([key, title]) => edit.field(`${title} tier`, select(choices, saved.tiers[key] ?? ""),
     (v, out) => { out.tiers[key] = v || null; }));
-  const budgets = BUDGETS.map(([key, label, bounds, optional]) => {
-    const field = number(saved.budgets[key], { ...bounds, placeholder: optional ? "No ceiling" : undefined });
-    field.required = !optional;
-    return edit.field(label, field, (v, out) => { out.budgets[key] = v ? Number(v) : null; });
-  });
+  // AC-237: a round's one limit, the owner's
+  const minutes = number(saved.round_minutes, { min: 5, max: 240, step: 1 });
+  minutes.required = true;
+  const roundMinutes = edit.field("Round time limit, minutes", minutes, (v, out) => { out.round_minutes = Number(v); });
   const indicators = INDICATORS.map(([key, label]) => edit.field(label, check(saved.charter.indicators[key]),
     (v, out) => { out.charter.indicators[key] = v; }));
   const targetInputs = new Map();
@@ -261,8 +250,8 @@ export function preferences(view, agents, { request, run }) {
   }) : null;
 
   const node = stack(...(template ? [template] : []), grid(level, engine),
-    section("Tier agents and budgets", hint("With no tier agents selected, the Supervisor runs on code alone."),
-    grid(...tiers), el("h3", null, "Budgets"), hint("Budgets set the limits for judgment rounds and fixes when the Supervisor admits work."), grid(...budgets)),
+    section("Tier agents and rounds", hint("With no tier agents selected, the Supervisor runs on code alone. A round starts only when you press Investigate or Talk."),
+    grid(...tiers), hint("An Investigate round ends at this limit; Talk has none."), grid(roundMinutes)),
   charterSection, indicatorSection, surfaceSection, detectors(edit, saved, view.detector_defaults), probeSection,
   section("Feedback probes", hint("Use an approved custom probe and the HTTPS prefix for its numbered references."),
     feedbackProbes(edit, saved.probes.feedback ?? {})));

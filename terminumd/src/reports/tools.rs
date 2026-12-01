@@ -53,15 +53,9 @@ fn in_project(tx: &Transaction, who: &Who, id: &str) -> Result<record::Head, Str
     Ok(h)
 }
 
-/// A report of the caller's project it may change or delete: the quarterly audit's reaches the owner unedited,
-/// so the Supervisor neither changes nor deletes it (terminum-reports.md AC-279, terminum-supervisor.md AC-259).
-fn editable(tx: &Transaction, who: &Who, args: &Value, rank: &str) -> Result<record::Head, String> {
-    let h = in_project(tx, who, arg(args, "id")?)?;
-    match &h.task {
-        Some(task) if rank == role::SUPERVISOR && crate::supervisor::audit::is_report_task(tx, task)? =>
-            Err(format!("{} is the quarterly audit's report: it reaches the owner unedited.", h.id)),
-        _ => Ok(h),
-    }
+/// A report of the caller's project it may change or delete.
+fn editable(tx: &Transaction, who: &Who, args: &Value) -> Result<record::Head, String> {
+    in_project(tx, who, arg(args, "id")?)
 }
 
 /// A worker writes only to a report of its own task or session (AC-266).
@@ -126,9 +120,9 @@ pub fn run(store: &Store, dir: &Path, who: &Who, tool: &str, args: &Value) -> Re
                 let f = Filter { project: Some(project_of(who)), limit: Some(limit), unread_only: args["unread"] == "yes", ..Filter::default() };
                 Ok((format!("{DATA}\n{}", inbox::list(tx, &f)?["reports"]), Vec::new()))
             }
-            "update_report" => update(tx, &editable(tx, who, args, rank)?, who, args, at),
+            "update_report" => update(tx, &editable(tx, who, args)?, who, args, at),
             "delete_report" => {
-                let h = editable(tx, who, args, rank)?;
+                let h = editable(tx, who, args)?;
                 record::stamp(tx, &h.key, record::Stamp::Deleted, Some(at))?;
                 record::note(tx, &h.key, &author(tx, who)?, "change", "deleted it", at)?;
                 Ok((format!("{} is deleted: the human can restore it from the Inbox for 30 days.", h.id), Vec::new()))
