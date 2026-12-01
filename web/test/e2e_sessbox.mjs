@@ -48,16 +48,16 @@ const free = (d) => d.marks.every((m) => m === "+ Session|null|null");
 /** Whether the pool's cards and the dock stand whole (no box cut by its own height or by #agentbar's), the dock's parts
  *  inside its box, and Start in the window once the board's scroll brings it there. */
 const whole = (page) => page.evaluate(() => {
-  const r = (e) => e.getBoundingClientRect(), bar = document.getElementById("agentbar"), d = document.getElementById("sesscompose"), dr = r(d);
+  const r = (e) => e.getBoundingClientRect(), bar = document.getElementById("agentbar"), br = r(bar), d = document.getElementById("sesscompose"), dr = r(d);
   const inside = (e, o) => { const k = r(e); return k.height > 0 && k.top >= o.top - 1 && k.bottom <= o.bottom + 1; };
   const cut = (e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== "visible";
   const parts = [...d.querySelectorAll(".sesshead, .xbox, #sessfiles li, .sessfoot")].filter((e) => e.offsetWidth);
-  const cards = [...bar.querySelectorAll(".agentcard")];
-  document.getElementById("sessstart").scrollIntoView({ block: "nearest" });
-  const start = r(document.getElementById("sessstart")), box = r(document.getElementById("sesstext"));
+  const cards = [...bar.querySelectorAll(".agentcard")], box = r(document.getElementById("sesstext"));
+  const whole = !cut(bar) && !cut(d) && inside(d, br) && parts.every((e) => inside(e, dr)) && cards.every((c) => !cut(c) && inside(c, br));
   const line = parseFloat(getComputedStyle(document.getElementById("sesstext")).lineHeight) || 16;
-  return { whole: !cut(bar) && !cut(d) && inside(d, r(bar)) && parts.every((e) => inside(e, dr)) && cards.every((c) => !cut(c) && inside(c, r(bar))),
-    lines: Math.floor(box.height / line), reached: start.top >= 0 && start.bottom <= innerHeight, parts: parts.length };
+  document.getElementById("sessstart").scrollIntoView({ block: "nearest" });   // measured above before it moves anything
+  const start = r(document.getElementById("sessstart"));
+  return { whole, lines: Math.floor(box.height / line), reached: start.top >= 0 && start.bottom <= innerHeight, parts: parts.length };
 });
 
 /** Start pressed with the answer held: the dock folds at once, that agent's key says it is starting, every key inert. */
