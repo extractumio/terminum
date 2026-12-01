@@ -91,6 +91,18 @@ const COVERED_BY_FIX: &str = "SELECT 'Investigation ' || r.id || ' judged this s
       AND json_extract(r.case_file, '$.signal.level') >= max(json_extract(s.scores, '$.impact'),
           json_extract(s.scores, '$.blast'), json_extract(s.scores, '$.reversibility'))";
 
+// A finding judged this episode at this level or above: later evidence alone, often the
+// Supervisor's own cards and runs, starts no automatic round (AC-233), unless a fix of its
+// cause closed after that finding while the signal still holds.
+const JUDGED_EPISODE: &str = "r.finding IS NOT NULL
+    AND json_extract(r.case_file, '$.signal.last_seen') >= s.episode_raised_at
+    AND json_extract(r.case_file, '$.signal.level') >= max(json_extract(s.scores, '$.impact'),
+        json_extract(s.scores, '$.blast'), json_extract(s.scores, '$.reversibility'))
+    AND NOT EXISTS (SELECT 1 FROM supervisor_problem_signals y
+        JOIN supervisor_problem_tasks f ON f.problem = y.problem JOIN tasks t ON t.id = f.task
+        WHERE y.fingerprint = s.fingerprint
+          AND (t.archived_at > r.found_at OR (t.status = 'DONE' AND t.updated_at > r.found_at)))";
+
 pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, String> {
     let latest: Option<(String, bool, bool, bool, Option<String>)> = tx.query_row(
         "SELECT id, ended_at IS NULL, finding IS NOT NULL, signal_revision = s.revision, failure
@@ -110,6 +122,11 @@ pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, Stri
         let covered: Option<String> = tx.query_row(&format!("SELECT ({COVERED_BY_FIX} ORDER BY r.rowid DESC, t.number LIMIT 1)
             FROM supervisor_signals s WHERE s.fingerprint = ?1"), [key], |r| r.get(0)).map_err(sql)?;
         if covered.is_some() { return Ok(covered); }
+        let judged: Option<String> = tx.query_row(&format!("SELECT (SELECT 'Investigation ' || r.id
+            || ' judged this episode at this level; new evidence alone starts no round.'
+            FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint AND {JUDGED_EPISODE}
+            ORDER BY r.rowid DESC LIMIT 1) FROM supervisor_signals s WHERE s.fingerprint = ?1"), [key], |r| r.get(0)).map_err(sql)?;
+        if judged.is_some() { return Ok(judged); }
     }
     if let Some((_, Some(reason))) = waiting { return Ok(Some(reason)); }
     Ok(latest.filter(|(_, _, _, same, _)| *same).map(|(id, _, found, _, why)| match why {
@@ -143,8 +160,7 @@ pub(crate) fn waiting(tx: &Transaction, at: i64, key: Option<&str>) -> Result<Ve
             {delivering}
             AND s.state IN ('new', 'raised', 'recurred', 'held') AND s.detector NOT IN ('self.round_failed','self.budget','self.fights')
             AND NOT EXISTS (SELECT 1 FROM supervisor_rounds r WHERE r.fingerprint = s.fingerprint
-                AND (r.signal_revision = s.revision OR (level = 1 AND r.finding IS NOT NULL
-                    AND json_extract(r.case_file, '$.signal.last_seen') >= s.episode_raised_at)))
+                AND (r.signal_revision = s.revision OR ({JUDGED_EPISODE})))
             AND NOT EXISTS ({COVERED_BY_FIX})
             AND (level >= 2 OR (level = 1 AND s.detector = 'flow.stuck') OR (level = 1
               AND (NOT EXISTS (

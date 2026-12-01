@@ -64,7 +64,7 @@ fn ac233_a_checked_cause_with_an_open_fix_waits_for_escalation_or_recurrence() {
     assert!(!eligible(&f, "signal"), "the new episode also gets just one round while the fix is open");
     f.write("UPDATE tasks SET archived_at = ?1 WHERE id = 'fix'", [NOW + 32]);
     assert!(eligible(&f, "signal"), "an archived fix cannot cover a live signal");
-    f.write("UPDATE tasks SET archived_at = NULL, status = 'DONE' WHERE id = 'fix'", []);
+    f.write("UPDATE tasks SET archived_at = NULL, status = 'DONE', updated_at = ?1 WHERE id = 'fix'", [NOW + 33]);
     assert!(eligible(&f, "signal"), "a completed fix cannot cover an ongoing failure");
     f.write("UPDATE tasks SET status = 'IN PROGRESS' WHERE id = 'fix'", []);
     f.write("UPDATE supervisor_rounds SET case_file = '{}'", []);
@@ -111,4 +111,45 @@ fn ac233_lower_level_recurrence_obeys_its_trigger_and_runs_once_per_episode() {
             assert!(!eligible(&f, "signal"), "a recurrence still needs three of eight weeks");
         }
     }
+}
+
+#[test]
+fn ac233_a_judged_episode_waits_for_escalation_recurrence_or_the_owner() {
+    let f = Fixture::new("judged-episode");
+    register_tests::enabled(&f, json!({}));
+    register_tests::signal(&f, "signal", PROJECT, 2, 0.25, false);
+    f.write("UPDATE supervisor_signals SET detector = 'flow.backlog_growth', subject_kind = 'project', metric = 'created_minus_closed',
+        episode_raised_at = ?1 WHERE fingerprint = 'signal'", [NOW]);
+    f.task("fix", Some("Bug"), "P2", "TODO", NOW);
+    f.agent("agent");
+    assert!(eligible(&f, "signal"), "a level 2 signal that arrives qualifies");
+    finished_round(&f, "initial", NOW);
+    f.write("UPDATE supervisor_rounds SET failure = 'fixture launch failure', finding = NULL", []);
+    f.write("UPDATE supervisor_signals SET evidence = ?1 WHERE fingerprint = 'signal'", [json!([{"table":"tasks","id":"retry"}]).to_string()]);
+    assert!(eligible(&f, "signal"), "a failed round has no finding to stand on");
+    f.write("UPDATE supervisor_rounds SET failure = NULL, finding = '{}'", []);
+
+    for n in 1..=50 {
+        f.write("UPDATE supervisor_signals SET evidence = ?1, count = count + 1, last_seen = ?2
+            WHERE fingerprint = 'signal'", (json!([{"table":"tasks","id":format!("card-{n}")}]).to_string(), NOW + n));
+        assert!(!eligible(&f, "signal"), "revision {n} of a judged episode at the same level");
+    }
+    let status = || f.store.with(|tx| super::status(tx, "signal")).unwrap().unwrap();
+    assert!(status().starts_with("Investigation initial judged this episode"), "{}", status());
+
+    f.write("INSERT INTO supervisor_round_requests (fingerprint, owner_requested) VALUES ('signal', 1)", []);
+    assert!(eligible(&f, "signal"), "the owner's press still qualifies");
+    f.write("DELETE FROM supervisor_round_requests", []);
+
+    f.write("UPDATE supervisor_signals SET scores = json_set(scores, '$.impact', 3), last_seen = ?1
+        WHERE fingerprint = 'signal'", [NOW + 60]);
+    assert!(eligible(&f, "signal"), "a higher level qualifies");
+    finished_round(&f, "escalation", NOW + 61);
+    f.write("UPDATE supervisor_signals SET evidence = '[]', last_seen = ?1 WHERE fingerprint = 'signal'", [NOW + 62]);
+    assert!(!eligible(&f, "signal"), "the higher level gets one round too");
+
+    f.write("UPDATE supervisor_signals SET state = 'resolved' WHERE fingerprint = 'signal'", []);
+    f.write("UPDATE supervisor_signals SET state = 'recurred', last_seen = ?1, episode_raised_at = ?1
+        WHERE fingerprint = 'signal'", [NOW + 70]);
+    assert!(eligible(&f, "signal"), "a new episode qualifies");
 }
