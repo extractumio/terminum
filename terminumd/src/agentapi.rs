@@ -122,7 +122,7 @@ async fn task_tool(app: &Shared, caller: &Caller, tool: String, args: Value) -> 
     let row = crate::page::marks::find_item(&app.layout.read(), &caller.key).cloned().unwrap_or_default();
     let (host, dir) = crate::page::marks::project_of(&row);
     // a pane that reaches its project by its host alone is a worker that never queues integration (terminum-remote.md AC-290)
-    if (tool.starts_with("integrat") || tool == "withdraw_integration") && crate::hosts::place::by_host_only(app, &caller.key) {
+    if matches!(tool.as_str(), "integrate" | "withdraw_integration") && crate::hosts::place::by_host_only(app, &caller.key) {
         return answer("Integration is queued only from a session in the project: add this session to it, or integrate from this Mac.", true);
     }
     let who = crate::tasks::tools::Who {

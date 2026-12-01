@@ -152,13 +152,21 @@ async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>,
     Ok(())
 }
 
-/// A host's folder for its [+]: refused when tmux would not take it or the host says it is not there (AC-290).
+/// A host's folder for its [+], from its home (terminum-remote.md AC-290).
 async fn host_folder(app: &Shared, server: &Server, dir: &str) -> Result<String, String> {
+    folder_there(app, server, dir).await?;
+    Ok(crate::tasks::folder::folder_in(&server.home_folder().await.unwrap_or_else(|| home_of(server)), dir))
+}
+
+/// Refused when tmux would not take `dir`, or `server`'s machine says it is not there; a host that does not answer
+/// gets the window: tmux says what it can (AC-92, AC-290).
+async fn folder_there(app: &Shared, server: &Server, dir: &str) -> Result<(), String> {
     args::check_text(dir)?;
-    match crate::dispatcher::procs::is_folder(app, server, dir).await {
-        Some(false) => Err(format!("The folder {dir} does not exist on {}.", server.name)),
-        _ => Ok(crate::tasks::folder::folder_in(&server.home_folder().await.unwrap_or_else(|| home_of(server)), dir)),
+    if crate::dispatcher::procs::is_folder(app, server, dir).await == Some(false) {
+        let on = if server.is_local() { String::new() } else { format!(" on {}", server.name) };
+        return Err(format!("The folder {dir} does not exist{on}."));
     }
+    Ok(())
 }
 
 /// Pane `key` joins project `pid`, after `after` (AC-92); every page told.
@@ -233,12 +241,7 @@ async fn project_window(app: &Shared, page: &Page, asked_on: Option<&str>, proje
     if dir.is_empty() {
         return Err("This project has no folder yet.".into());
     }
-    args::check_text(&dir)?;
-    // a host that does not answer gets the window: tmux says what it can
-    if crate::dispatcher::procs::is_folder(app, &server, &dir).await == Some(false) {
-        let on = if server.is_local() { String::new() } else { format!(" on {}", server.name) };
-        return Err(format!("The folder {dir} does not exist{on}."));
-    }
+    folder_there(app, &server, &dir).await?;
     let session = if server.is_local() { args::project_session(&name)? } else { HOST_SESSION.to_string() };
     let exists = server.run(format!("has-session -t {}", args::quote(&format!("={session}")))).await.is_ok();
     let line = if exists {

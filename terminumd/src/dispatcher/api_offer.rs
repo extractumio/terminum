@@ -12,7 +12,7 @@ use crate::tasks::{agents::{self, Agent}, ops};
 /// take them is refused here, so the window never offers another under its name. `no_folder`: nothing can start (AC-140).
 pub(super) async fn offer(State(app): State<Shared>, Path(id): Path<String>, axum::extract::Query(asked): Query<Asked>) -> Response {
     let pane = linked_panes(&app, &id, &also_of(&asked.also)).await;
-    let a_app = app.clone();
+    let places = crate::hosts::place::all(&app);   // before the store's transaction: the projects' lock is held across their save
     answer(store(&app, move |tx| {
         let (tasks, w, moved_from) = ways(tx, &id, &also_of(&asked.also), asked.agent.as_deref(), false, &pane)?;
         let w = w?;
@@ -26,9 +26,8 @@ pub(super) async fn offer(State(app): State<Shared>, Path(id): Path<String>, axu
             // one with no room is offered all the same, with its queue (AC-169): what the press would find
             let mut v = json!(a);
             // where it starts: its host's folder, or the project's place (AC-291); why not, when it cannot
-            v["place"] = match super::super::places::agent_place(&a_app, a, &t.project) {
-                Ok(Some((h, d))) => json!({"host": h, "dir": d}),
-                Ok(None) => json!({"host": host, "dir": dir}),
+            v["place"] = match crate::hosts::place::agent_place(&places, a, &t.project, (host.clone(), dir.clone())) {
+                Ok((h, d)) => json!({"host": h, "dir": d}),
                 Err(e) => json!({"host": a.host, "dir": "", "refused": e}),
             };
             v["full"] = json!(no_room(tx, &slots, a, &t.project, (t, tasks.len() == 1), None)?.as_ref().map(queue_offer));

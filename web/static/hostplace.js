@@ -3,6 +3,8 @@
 // where the host's [+] opens a window; the project is the board its sessions reach, which a window of its [+] joins.
 
 import { request } from "./requests.js";
+import { oneAtATime } from "./dialogs.js";
+import { fillSelect } from "./kanbanutil.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -24,32 +26,23 @@ export function hostPlace({ send, projects }) {
     const place = g.place || {};
     $("hostplacetitle").textContent = `${g.host}: folder and project`;
     $("hostplacedir").value = place.dir || "";
-    const pick = $("hostplaceproject");
-    const none = new Option("None", "");
-    pick.replaceChildren(none, ...projects().map((p) => new Option(p.name, p.id)));
-    pick.value = projects().some((p) => p.id === place.project) ? place.project : "";
+    fillSelect($("hostplaceproject"), [["", "None"], ...projects().map((p) => [p.id, p.name])], place.project ?? "");
     $("hostplaceerr").textContent = "";
-    $("hostplaceok").disabled = false;
     $("hostplacebox").showModal();
     $("hostplacedir").focus();
   }
 
   $("hostplacecancel").onclick = () => $("hostplacebox").close();
   // terminumd's refusal shows in the dialog; kept, the dialog closes and the list's next layout carries it
-  $("hostplaceok").onclick = async (e) => {
-    e.preventDefault();
-    if (!host) return;
-    const ok = $("hostplaceok");
-    ok.disabled = true;
+  const save = oneAtATime($("hostplacebox"), async (name) => {
     try {
-      await request(send, { t: "hostplace", name: host, dir: $("hostplacedir").value.trim(), project: $("hostplaceproject").value });
-      $("hostplacebox").close();
+      await request(send, { t: "hostplace", name, dir: $("hostplacedir").value.trim(), project: $("hostplaceproject").value });
+      if (host === name) $("hostplacebox").close();
     } catch (err) {
       $("hostplaceerr").textContent = err.message;
-    } finally {
-      ok.disabled = false;
     }
-  };
+  });
+  $("hostplaceok").onclick = (e) => { e.preventDefault(); if (host) save(host); };
 
   return { item };
 }

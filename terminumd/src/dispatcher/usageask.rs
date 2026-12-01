@@ -37,7 +37,8 @@ const KEY: &str = "subscriptions";
 /// What is known of asking each kind; a restart asks anew.
 #[derive(Default)]
 pub struct Asking {
-    kinds: Mutex<BTreeMap<String, Kind>>,
+    /// by (host, kind), "" for this Mac (AC-292)
+    kinds: Mutex<BTreeMap<(String, String), Kind>>,
     /// the store's readings were read: none is saved before, so none read is lost
     loaded: AtomicBool,
 }
@@ -87,8 +88,8 @@ impl Kind {
     }
 }
 
-/// A kind's ask under way: its end, a panic too, frees the kind.
-struct Busy(Shared, String);
+/// A kind's ask under way on a machine: its end, a panic too, frees it.
+struct Busy(Shared, (String, String));
 
 impl Drop for Busy {
     fn drop(&mut self) {
@@ -125,15 +126,13 @@ pub async fn beat(app: &Shared) {
     for (host, kind) in pairs {
         // a host's: only while its link is up, by the recipe terminumd holds it with
         let recipe = if host.is_empty() { None } else {
-            match crate::hosts::recipe_of(app, &host).filter(|_| app.tmux.host(&host).is_some_and(|s| s.connected())) {
-                Some(r) => Some(r),
-                None => continue,
-            }
+            let Some(r) = crate::hosts::recipe_of(app, &host).filter(|_| app.tmux.host(&host).is_some_and(|s| s.connected())) else { continue };
+            Some(r)
         };
         let open: HashMap<String, usize> = live.iter().filter(|(_, h, k, _)| *h == host && *k == kind).map(|(run, _, _, n)| (run.clone(), *n)).collect();
         let line = app.looks.settings.read().usage_commands.get(&kind).filter(|l| !l.is_empty()).cloned();
         let failed = app.dispatcher.subscriptions.has_failed(&host, &kind);
-        let slot = if host.is_empty() { kind.clone() } else { format!("{kind}@{host}") };
+        let slot = (host.clone(), kind.clone());
         if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), failed, now) {
             continue;
         }

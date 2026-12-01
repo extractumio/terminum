@@ -17,7 +17,10 @@ const AWAITING: &str = "No quarterly audit has been published.";
 fn agent(tx: &Transaction, project: &str) -> Result<String, String> {
     rounds::enabled(tx, project)?.ok_or(OFF)?;
     if ops::project_place(tx, project)?.1.is_some() { return Err("The quarterly audit needs a local independent pool agent.".into()); }
-    settings::read(tx, project)?.settings.tiers.reflection_agent(tx, project)
+    let id = settings::read(tx, project)?.settings.tiers.reflection_agent(tx, project)?;
+    // an agent on a host (terminum-dispatcher.md AC-291) is no local one
+    if crate::tasks::agents::in_project(tx, &id, project)?.is_some_and(|a| a.host.is_some()) { return Err("The quarterly audit needs a local independent pool agent.".into()); }
+    Ok(id)
 }
 
 pub(super) fn sync(tx: &Transaction, project: &str, at: i64) -> Result<bool, String> {

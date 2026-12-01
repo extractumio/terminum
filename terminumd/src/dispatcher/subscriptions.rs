@@ -101,17 +101,8 @@ fn row(at: i64, windows: &[Window], via: Via) -> Value {
 fn nested(rows: impl Iterator<Item = ((String, String), Value)>) -> Value {
     let mut out = json!({});
     for ((host, kind), v) in rows {
-        if host.is_empty() {
-            out[kind.as_str()] = v;
-        } else {
-            if !out["hosts"].is_object() {
-                out["hosts"] = json!({});
-            }
-            if !out["hosts"][host.as_str()].is_object() {
-                out["hosts"][host.as_str()] = json!({});
-            }
-            out["hosts"][host.as_str()][kind.as_str()] = v;
-        }
+        // an index into null makes the object it names
+        if host.is_empty() { out[kind.as_str()] = v } else { out["hosts"][host.as_str()][kind.as_str()] = v }
     }
     out
 }
@@ -157,7 +148,7 @@ impl Readings {
     /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed.
     pub fn shown(&self) -> Value {
         let all = self.0.lock();
-        nested(all.iter().filter(|(_, e)| e.reading.is_some() || e.failed.is_some()).map(|(k, e)| {
+        nested(all.iter().map(|(k, e)| {
             let mut v = e.reading.as_ref().map_or_else(|| json!({}), |(at, w, via)| row(*at, w, *via));
             if let Some((at, why)) = &e.failed {
                 v["failed"] = json!({"at": at, "why": why});

@@ -7,7 +7,7 @@ fn open(name: &str) -> Store {
 }
 
 fn opus() -> Given {
-    Given { project: DEFAULT_PROJECT.into(), name: "Opus reviewer".into(), kind: "claude".into(), command: "claude --model opus".into(), effort: String::new(), at_once: 1, week_limit: None, month_limit: None, host: String::new() }
+    Given { project: DEFAULT_PROJECT.into(), name: "Opus reviewer".into(), kind: "claude".into(), command: "claude --model opus".into(), effort: String::new(), at_once: 1, week_limit: None, month_limit: None, host: None }
 }
 
 fn project(tx: &Transaction, id: &str) -> Result<(), String> {

@@ -406,6 +406,9 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
     let t = &tasks[0];
     let (all, said, attached, closing) = (tasks.to_vec(), comment, kept.files.clone(), kept.close.is_some());
     let (a, host, dir, server) = place(app, &t.project, kept.agent.clone()).await?;
+    if kept.how == How::Integration && host.is_some() {   // its worktree is this Mac's (terminum-dispatcher.md AC-291)
+        return Err(format!("{}: {}", a.name, crate::tasks::integration::AGENT_ON_THIS_MAC));
+    }
     // a batch's integration task runs in a worktree of its own at the candidate, never the project's folder (AC-194)
     let dir = if kept.how == How::Integration {
         let key = t.key.clone();

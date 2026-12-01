@@ -99,8 +99,8 @@ pub(crate) struct Given {
     at_once: i64,
     week_limit: Option<f64>,
     month_limit: Option<f64>,
-    /// the host it starts on (AC-291); empty: its project's place
-    host: String,
+    /// the host it starts on (AC-291); none: its project's place
+    host: Option<String>,
 }
 
 /// A limit as a page sends it: none, or a number; anything else is -1, refused by `check`.
@@ -112,7 +112,7 @@ impl Given {
     fn of(body: &Value) -> Given {
         let text = |k: &str| body[k].as_str().unwrap_or_default().trim().to_string();
         Given { project: text("project"), name: text("name"), kind: text("kind"), command: text("command"), effort: text("effort"), at_once: if body["at_once"].is_null() { 1 } else { body["at_once"].as_i64().unwrap_or(-1) },
-                week_limit: limit_of(&body["week_limit"]), month_limit: limit_of(&body["month_limit"]), host: text("host") }
+                week_limit: limit_of(&body["week_limit"]), month_limit: limit_of(&body["month_limit"]), host: Some(text("host")).filter(|h| !h.is_empty()) }
     }
 
     /// What needs no store: refused with the words the window shows.
@@ -160,14 +160,9 @@ impl Given {
         Ok(())
     }
 
-    /// The host as kept: none for empty.
-    fn host_kept(&self) -> Option<&str> {
-        Some(self.host.as_str()).filter(|h| !h.is_empty())
-    }
-
     /// Its host is one mapped to `project` (`mapped`: each host's project, as their records say), or none (AC-291).
     pub(crate) fn host_fits(&self, project: &str, mapped: &std::collections::HashMap<String, String>) -> Result<(), String> {
-        match self.host_kept() {
+        match self.host.as_deref() {
             Some(h) if mapped.get(h).map(String::as_str) != Some(project) => Err(format!("{h} is not this project's host: set its project in the host's menu first.")),
             _ => Ok(()),
         }
@@ -277,7 +272,7 @@ pub(crate) fn add(tx: &Transaction, given: &Given) -> Result<String, String> {
     // the next color after its project's last: agents far apart, and no two alike for a palette's length
     let color: i64 = tx.query_row("SELECT COALESCE(MAX(color) + 1, 0) FROM agents WHERE project = ?1", [&given.project], |r| r.get(0)).map_err(sql)?;
     tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once, week_limit, month_limit, host) VALUES (?1, ?10, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11)",
-               rusqlite::params![id, given.name, given.kind, given.command, given.effort, color, given.at_once, given.week_limit, given.month_limit, given.project, given.host_kept()]).map_err(sql)?;
+               rusqlite::params![id, given.name, given.kind, given.command, given.effort, color, given.at_once, given.week_limit, given.month_limit, given.project, given.host]).map_err(sql)?;
     Ok(id)
 }
 
@@ -292,7 +287,7 @@ pub(crate) fn change(tx: &Transaction, id: &str, given: &Given) -> Result<(), St
     }
     rename_user(tx, id, &given.name)?;
     tx.execute("UPDATE agents SET name = ?2, kind = ?3, command = ?4, effort = ?5, at_once = ?6, week_limit = ?7, month_limit = ?8, host = ?9 WHERE id = ?1",
-               rusqlite::params![id, given.name, given.kind, given.command, given.effort, given.at_once, given.week_limit, given.month_limit, given.host_kept()]).map(drop).map_err(sql)
+               rusqlite::params![id, given.name, given.kind, given.command, given.effort, given.at_once, given.week_limit, given.month_limit, given.host]).map(drop).map_err(sql)
 }
 
 pub(crate) fn remove(tx: &Transaction, id: &str) -> Result<(), String> {
@@ -324,7 +319,8 @@ pub(crate) fn checked(body: &Value) -> Result<Given, String> {
 }
 
 async fn new_agent(State(app): State<Shared>, Json(body): Json<Value>) -> Response {
-    let given = match checked(&body).and_then(|g| g.host_fits(&g.project, &crate::hosts::place::mapped(&app)).map(|()| g)) {
+    let mapped = if body["host"].as_str().is_some_and(|h| !h.trim().is_empty()) { crate::hosts::place::mapped(&app) } else { Default::default() };
+    let given = match checked(&body).and_then(|g| g.host_fits(&g.project, &mapped).map(|()| g)) {
         Ok(g) => g,
         Err(e) => return answer::<()>(Err(e)),
     };
@@ -337,9 +333,10 @@ async fn change_agent(State(app): State<Shared>, Path(id): Path<String>, Json(bo
         Ok(g) => g,
         Err(e) => return answer::<()>(Err(e)),
     };
-    let mapped = crate::hosts::place::mapped(&app);
+    let mapped = if given.host.is_some() { crate::hosts::place::mapped(&app) } else { Default::default() };
     let done = store(&app, move |tx| {
-        if let Some(was) = by_id(tx, &id)? {
+        // a host is judged as it is chosen; one kept as it was is judged at a start (AC-291)
+        if let Some(was) = by_id(tx, &id)?.filter(|was| was.host != given.host) {
             given.host_fits(&was.project, &mapped)?;
         }
         change(tx, &id, &given).map(|()| json!({"ok": true}))

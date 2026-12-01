@@ -67,12 +67,13 @@ fn agent_on(project: &str, host: Option<&str>) -> crate::tasks::agents::Agent {
 async fn ac291_a_pool_agent_on_a_host_starts_in_its_folder_while_the_host_is_its_projects() {
     let (root, app, api) = with_host("place-agent");
     let on_host = agent_on(&api, Some("devbox"));
-    assert_eq!(crate::dispatcher::agent_place(&app, &agent_on(&api, None), &api), Ok(None), "no host: the project's place");
-    assert_eq!(crate::dispatcher::agent_place(&app, &on_host, &api), Err("Fixer starts on devbox, which is not this project's host: set its project in the host's menu, or choose another server for Fixer.".into()));
+    let at = |a: &crate::tasks::agents::Agent| agent_place(&all(&app), a, &api, (None, "/Users/alex/api".into()));
+    assert_eq!(at(&agent_on(&api, None)), Ok((None, "/Users/alex/api".into())), "no host: the project's place");
+    assert_eq!(at(&on_host), Err("Fixer starts on devbox, which is not this project's host: set its project in the host's menu, or choose another server for Fixer.".into()));
     set(&app, "devbox", "", &api).unwrap();
-    assert_eq!(crate::dispatcher::agent_place(&app, &on_host, &api), Err("devbox has no folder: set it in the host's menu.".into()));
+    assert_eq!(at(&on_host), Err("devbox has no folder: set it in the host's menu.".into()));
     set(&app, "devbox", "~/api", &api).unwrap();
-    assert_eq!(crate::dispatcher::agent_place(&app, &on_host, &api), Ok(Some(("devbox".into(), "~/api".into()))));
+    assert_eq!(at(&on_host), Ok((Some("devbox".into()), "~/api".into())));
     assert_eq!(mapped(&app).get("devbox"), Some(&api), "the hosts an agent of api may name");
     std::fs::remove_dir_all(root).ok();
 }

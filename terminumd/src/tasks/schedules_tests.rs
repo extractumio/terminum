@@ -178,12 +178,12 @@ fn ac160_where_it_runs_and_what_its_agent_reaches() {
     open("sched-place").with(|tx| {
         tx.execute("INSERT INTO projects (id, name, color, dir, place) VALUES ('b', 'Billing', 0, '/srv/billing', 0), ('r', 'Remote', 1, '~/api', 1), ('n', 'Nowhere', 2, '', 2)", []).map_err(sql)?;
         tx.execute("UPDATE projects SET host = 'devbox.example' WHERE id = 'r'", []).map_err(sql)?;
-        assert_eq!(place_words(tx, "b", Ok(None))?, "/srv/billing, with the board of Billing");
-        assert_eq!(place_words(tx, "n", Ok(None))?, "Nowhere has no folder: set it in its window.", "as its firing would be refused");
-        assert_eq!(place_words(tx, "r", Ok(None))?, "devbox.example: ~/api, with the board of Remote");
-        assert_eq!(place_words(tx, "b", Ok(Some(("devbox.example".into(), "~/billing".into()))))?, "devbox.example: ~/billing, with the board of Billing", "an agent on a host: its host's folder (AC-291)");
-        assert_eq!(place_words(tx, "b", Err("devbox.example has no folder: set it in the host's menu.".into()))?, "devbox.example has no folder: set it in the host's menu.");
-        assert_eq!(place_words(tx, crate::tasks::store::DEFAULT_PROJECT, Ok(None))?, "~, in no project: the agent reaches only this run's own task, no board. Choose a project for work on its board or folder.");
+        assert_eq!(place_words(tx, "b", Ok)?, "/srv/billing, with the board of Billing");
+        assert_eq!(place_words(tx, "n", Ok)?, "Nowhere has no folder: set it in its window.", "as its firing would be refused");
+        assert_eq!(place_words(tx, "r", Ok)?, "devbox.example: ~/api, with the board of Remote");
+        assert_eq!(place_words(tx, "b", |_| Ok((Some("devbox.example".into()), "~/billing".into())))?, "devbox.example: ~/billing, with the board of Billing", "an agent on a host: its host's folder (AC-291)");
+        assert_eq!(place_words(tx, "b", |_| Err("devbox.example has no folder: set it in the host's menu.".into()))?, "devbox.example has no folder: set it in the host's menu.");
+        assert_eq!(place_words(tx, crate::tasks::store::DEFAULT_PROJECT, Ok)?, "~, in no project: the agent reaches only this run's own task, no board. Choose a project for work on its board or folder.");
         Ok(())
     }).unwrap();
 }
