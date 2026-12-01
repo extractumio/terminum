@@ -39,13 +39,19 @@ pub(super) fn target_now(p: &Place) -> Result<String, String> {
     // a fetch beside it (an After's, a Prepare's) holding a ref is waited for, as worktree.py's fetched() waits
     let fetch = || git::run(&p.repo, &["-c", "core.filesRefLockTimeout=5000", "-c", "core.packedRefsTimeout=5000", "fetch", "--quiet", remote]);
     let mut fetched = fetch();
-    // one that moved the ref meanwhile ("is at X but expected Y"): tried once more after a second
-    if matches!(&fetched, Err(e) if e.contains("cannot lock ref")) {
+    // still held, or moved meanwhile ("is at X but expected Y"): tried once more after a second
+    if matches!(&fetched, Err(e) if ref_held(e)) {
         std::thread::sleep(std::time::Duration::from_secs(1));
         fetched = fetch();
     }
     fetched.map_err(|e| format!("{remote} could not be fetched: {e}"))?;
     git::run(&p.repo, &["rev-parse", &format!("refs/remotes/{remote}/{branch}")]).map_err(|_| format!("{}: no such branch at {remote}.", p.s.target))
+}
+
+/// Whether git could not update a ref a parallel fetch held, in older git's words or newer git's (2.53: "fetching ref
+/// <ref> failed: reference already exists"), as worktree.py's fetched() reads them.
+pub(super) fn ref_held(said: &str) -> bool {
+    said.contains("cannot lock ref") || (said.contains("fetching ref ") && said.contains(" failed: reference already exists"))
 }
 
 /// One step.
