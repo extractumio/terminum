@@ -65,7 +65,14 @@ fn ac233_a_checked_cause_with_an_open_fix_waits_for_escalation_or_recurrence() {
     f.write("UPDATE tasks SET archived_at = ?1 WHERE id = 'fix'", [NOW + 32]);
     assert!(eligible(&f, "signal"), "an archived fix cannot cover a live signal");
     f.write("UPDATE tasks SET archived_at = NULL, status = 'DONE', updated_at = ?1 WHERE id = 'fix'", [NOW + 33]);
+    assert!(!eligible(&f, "signal"), "a touch is no move to DONE");
+    f.event("fix", NOW + 33, "human", "move", "", Some(json!({"to": "DONE"})));
     assert!(eligible(&f, "signal"), "a completed fix cannot cover an ongoing failure");
+    finished_round(&f, "after-fix", NOW + 34);
+    f.write("UPDATE tasks SET updated_at = ?1 WHERE id = 'fix'", [NOW + 40]);
+    f.write("UPDATE supervisor_signals SET evidence = ?1, last_seen = ?2 WHERE fingerprint = 'signal'",
+        (json!([{"table":"tasks","id":"comment"}]).to_string(), NOW + 41));
+    assert!(!eligible(&f, "signal"), "a comment on the DONE fix after the new finding starts no round");
     f.write("UPDATE tasks SET status = 'IN PROGRESS' WHERE id = 'fix'", []);
     f.write("UPDATE supervisor_rounds SET case_file = '{}'", []);
     assert!(eligible(&f, "signal"), "without a retained level and episode the cause needs checking");

@@ -840,7 +840,7 @@ Scenario: AC-233 edge — a judged episode
   Given a round recorded a finding on a level 2 signal in its current episode, and no fix of its cause has closed since
   When new evidence revises that signal at the same level, such as the cards and runs the Supervisor's own rounds add
   Then no automatic round starts, and the signal's status names that round
-  But an owner request, a higher level, a recurrence after resolution, or a fix of its cause done or archived after that finding can start another investigation
+  But an owner request, a higher level, a recurrence after resolution, or a fix of its cause moved to DONE or archived after that finding can start another investigation
 
 Scenario: AC-233 edge — low-confidence high stakes
   Given a heuristic puts a signal at level 2 or 3 with confidence 0.5

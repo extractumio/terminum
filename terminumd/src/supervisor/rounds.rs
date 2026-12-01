@@ -93,15 +93,17 @@ const COVERED_BY_FIX: &str = "SELECT 'Investigation ' || r.id || ' judged this s
 
 // A finding judged this episode at this level or above: later evidence alone, often the
 // Supervisor's own cards and runs, starts no automatic round (AC-233), unless a fix of its
-// cause closed after that finding while the signal still holds.
+// cause was moved to DONE or archived after that finding while the signal still holds
+// (never for flow.stuck: one round per signal).
 const JUDGED_EPISODE: &str = "r.finding IS NOT NULL
     AND json_extract(r.case_file, '$.signal.last_seen') >= s.episode_raised_at
     AND json_extract(r.case_file, '$.signal.level') >= max(json_extract(s.scores, '$.impact'),
         json_extract(s.scores, '$.blast'), json_extract(s.scores, '$.reversibility'))
-    AND NOT EXISTS (SELECT 1 FROM supervisor_problem_signals y
+    AND (s.detector = 'flow.stuck' OR NOT EXISTS (SELECT 1 FROM supervisor_problem_signals y
         JOIN supervisor_problem_tasks f ON f.problem = y.problem JOIN tasks t ON t.id = f.task
-        WHERE y.fingerprint = s.fingerprint
-          AND (t.archived_at > r.found_at OR (t.status = 'DONE' AND t.updated_at > r.found_at)))";
+        WHERE y.fingerprint = s.fingerprint AND t.project = s.project AND (t.archived_at > r.found_at
+          OR (t.status = 'DONE' AND (SELECT max(e.at) FROM events e WHERE e.task = t.id AND e.kind = 'move'
+              AND json_extract(e.data, '$.to') = 'DONE') > r.found_at))))";
 
 pub(super) fn status(tx: &Transaction, key: &str) -> Result<Option<String>, String> {
     let latest: Option<(String, bool, bool, bool, Option<String>)> = tx.query_row(
