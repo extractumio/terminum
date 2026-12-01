@@ -133,7 +133,10 @@ async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>,
             .and_then(|l| l.split_once('\t').map(|(s, w)| (s.to_string(), w.to_string()))).filter(|(s, _)| *s == session),
         None => None,
     };
+    // a host's folder, when the human set one, wins over the shown pane's (terminum-remote.md AC-290)
+    let host = (!server.is_local()).then(|| crate::hosts::place::of(app, &server.name)).unwrap_or_default();
     let (dir, note) = match (&place, &shown) {
+        _ if !host.dir.is_empty() => (host_folder(app, &server, &host.dir).await?, None),
         (Some(_), Some(pane)) => folder_of(&server, pane).await,
         _ => (home_of(&server), None),
     };
@@ -142,8 +145,30 @@ async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>,
         None => format!("-t {}", args::quote(&format!("={session}:"))),
     };
     let pane = open_window(&server, &target, &dir).await?;
+    if !host.project.is_empty() {
+        join(app, page, &server.key(&pane), &host.project, None).await;   // a session the human opened: its project's manager (AC-174)
+    }
     created(app, page, asked_on, &server, &pane, note, None).await;
     Ok(())
+}
+
+/// A host's folder for its [+]: refused when tmux would not take it or the host says it is not there (AC-290).
+async fn host_folder(app: &Shared, server: &Server, dir: &str) -> Result<String, String> {
+    args::check_text(dir)?;
+    match crate::dispatcher::procs::is_folder(app, server, dir).await {
+        Some(false) => Err(format!("The folder {dir} does not exist on {}.", server.name)),
+        _ => Ok(crate::tasks::folder::folder_in(&server.home_folder().await.unwrap_or_else(|| home_of(server)), dir)),
+    }
+}
+
+/// Pane `key` joins project `pid`, after `after` (AC-92); every page told.
+async fn join(app: &Shared, page: &Page, key: &str, pid: &str, after: Option<&str>) {
+    let (key, pid, after, a) = (key.to_string(), pid.to_string(), after.map(str::to_string), app.clone());
+    let r = tokio::task::spawn_blocking(move || a.projects.lock().add_to(&key, &pid, after.as_deref())).await;
+    if let Ok(Err(e)) = r {
+        error(page, e, None);
+    }
+    super::projects::tell(app);
 }
 
 /// The [+] of an attached session of the user's own tmux that does not run (AC-89): the user's
@@ -185,12 +210,7 @@ async fn clone_window(app: &Shared, page: &Page, asked_on: Option<&str>, id: &st
     };
     let new = open_window(&server, &format!("-a -t {window}"), &dir).await?;
     if let Some((pid, _)) = joins {
-        let (key, after, a) = (server.key(&new), id.to_string(), app.clone());
-        let r = tokio::task::spawn_blocking(move || a.projects.lock().add_to(&key, &pid, Some(&after))).await;
-        if let Ok(Err(e)) = r {
-            error(page, e, None);
-        }
-        super::projects::tell(app);
+        join(app, page, &server.key(&new), &pid, Some(id)).await;
     }
     created(app, page, asked_on, &server, &new, note, None).await;
     Ok(())
@@ -391,6 +411,8 @@ pub async fn admin(app: &Shared, page: &Arc<Page>, msg: &Value) {
             return;
         }
         "hostaction" => crate::hosts::action(app, &s("name"), &s("action")).await,
+        // a host's folder and project (terminum-remote.md AC-290)
+        "hostplace" => crate::hosts::place::set(app, &s("name"), &s("dir"), &s("project")).map(|()| crate::page::projects::tell(app)),
         // AC-89: a place is its server's id (`local:<socket>`, `<host>:default`)
         "addtmux" => {
             let names = crate::config::strings(&msg["sessions"]);

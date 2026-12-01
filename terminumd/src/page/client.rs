@@ -117,7 +117,7 @@ pub async fn handle(app: &Shared, page: &Arc<Page>, msg: Value) {
             let (app, page) = (app.clone(), page.clone());
             tokio::spawn(async move { super::sessions::admin(&app, &page, &msg).await });
         }
-        "restore" | "addtmux" | "detachtmux" | "tmuxsessions" => action(app, page, msg, |a, p, m, _| async move { super::sessions::admin(&a, &p, &m).await }),
+        "restore" | "addtmux" | "detachtmux" | "tmuxsessions" | "hostplace" => action(app, page, msg, |a, p, m, _| async move { super::sessions::admin(&a, &p, &m).await }),
         "updatechoice" if !page.web => {
             if let Err(e) = crate::release::choose(app, &s("action"), msg["tag"].as_str()) {
                 error(page, e, None);

@@ -31,8 +31,8 @@ pub async fn keep(app: &Shared, host: &str, path: &str, key: &str, text: &str, i
     let (a, text) = (app.clone(), m.text.clone());
     // the projects' lock is held across their file's save: off the async workers, as the store
     let kept = crate::http::off(move || {
-        if let Some(p) = a.projects.lock().of(&m.pane) {
-            (m.project, m.project_name) = (Some(p.id.clone()), Some(p.name.clone()));
+        if let Some((id, name)) = crate::hosts::place::project_of_key(&a, &m.pane) {   // a member's, else its host's (AC-290)
+            (m.project, m.project_name) = (Some(id), Some(name));
         }
         a.tasks.with(|tx| {
             m.tasks = Some(crate::tasks::marks::of_session(tx, &m.pane)?.join(",")).filter(|t| !t.is_empty());

@@ -154,6 +154,7 @@ async fn read_server(app: &Shared, server: Arc<Server>) -> Got {
                 if let Some(g) = gs.iter_mut().find(|g| g["attached"].is_null()) {
                     g["others"] = json!(others);
                     g["agents"] = json!(crate::hosts::link::agents_state(app, &server.name));
+                    g["place"] = crate::hosts::place::shown(app, &server.name);   // its folder and project (AC-290)
                 }
                 gs.extend(absent);
             }
