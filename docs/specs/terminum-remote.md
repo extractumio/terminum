@@ -582,7 +582,7 @@ Agents' link (AC-99): a process on the host (the user, or root) can, only for th
 
 The files agent writes only under that user's `$HOME` and `/tmp` (its Roots) and exits when its ssh ends; its answers are untrusted, capped and timed.
 
-A host's project (AC-290) is the human's consent that every process of that host's user that reaches the link's socket reads the project's tasks, comments, files and reports, and makes, takes, comments, asks about and finishes its tasks, as a worker; it never queues integration and is never a manager, which needs a session the human added to the project or opened by [+]. Only the page's dialog sets it, never an agent's tool.
+A host's project (AC-290) is the human's consent that every process of that host's user that reaches the link's socket reads the project's tasks, comments, files and reports, and makes, takes, comments, asks about and finishes its tasks, as a worker; it never queues integration. A manager needs a session the human added to the project or opened by [+]; on a host such a manager is known by the pane its call names alone (terminum-agents.md AC-178), so that same process can act as it, `send_to_session` into the project's panes on this Mac included. Only the page's dialog sets a host's project, never an agent's tool.
 
 Adding a host is the consent to set it up (AC-83, AC-99). Left: a page signed in from another device can add one too, so the password also decides which machines terminum writes to; an agent on a host reaches its project's tasks through the host's link, so a broken host can read them and write comments its project's other agents read, which they are told are data (`terminum-kanban.md` AC-120).
 

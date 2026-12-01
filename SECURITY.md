@@ -92,7 +92,10 @@ Three things hold everywhere below:
   that host starts there (`terminum-dispatcher.md` AC-291), and the usage command in
   `dispatcher.usageCommands` runs there over ssh, in your login shell (AC-292). **Left**: a broken
   host reads the whole project and writes comments its other agents read, which they are told are
-  data.
+  data; and a window the host's [+] opened is the project's manager, whose tools any process of
+  that host's user can call by naming its pane (as for a host pane you add to a project), including
+  `send_to_session` into the project's panes on this Mac: map only a host you trust as much as
+  this Mac.
 - **The pools of agents**: an agent's command is one line you wrote, run in your login shell, kept
   and shown as written: **keep a secret in your shell's environment, never in the command.**
   **Left**: a process of yours can change the store, so RUN's dialog shows the command in full
