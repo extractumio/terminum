@@ -12,7 +12,7 @@ import { age, openReport } from "./reportlink.js";
 
 /** `getMeta()`: projects and agents; `chosen()`: the projects shown, none for all; `openTask(id)`. */
 export function scheduledSection({ getMeta, chosen, openTask }) {
-  const list = el("div", "agentlist trackitems schedlist"), box = el("div", "tracks schedtracks schedsection");
+  const list = el("div", "agentlist trackitems schedlist"), box = el("div", "tracks schedsection");
   box.id = "schedgrid";
   const add = iconButton("addtile", "plus", "Add routine", "Add a routine: a task that runs on a cadence on one agent", () => win.open(), 16);
   add.id = "newschedule";

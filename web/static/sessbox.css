@@ -10,8 +10,6 @@
 @media (pointer: coarse) { .agsess { height: 32px; } }   /* with the card's own press round it: 44 px of finger room */
 #agentbar > .rail { grid-row: span 2; }
 #agentbar > .sessdock, #agentbar > .sessdone { grid-column: 2; }
-/* open: the pool's cards keep at most 40 % of the section, the dock the rest, its box giving way to its head and keys */
-#agentbar:has(> .sessdock:not([hidden])) { grid-template-rows: fit-content(40%) minmax(0, 1fr); }
 .sessdock { display: flex; flex-direction: column; gap: var(--sp-2); max-width: 984px; margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-lg); background: var(--surface-1); }
 .sessdock > .xbox { min-height: 3.5rem; }   /* the box's floor, three lines: a field sized by its text has its text's height as its own floor */

@@ -45,6 +45,20 @@ const dock = (page) => page.evaluate(() => { const d = document.getElementById("
     done: document.getElementById("sessdone").offsetWidth ? document.getElementById("sessdone").textContent : "", link: document.querySelector("#sessdone a")?.getAttribute("href") ?? "",
     onLink: !!document.activeElement?.matches("#sessdone a") }; });
 const free = (d) => d.marks.every((m) => m === "+ Session|null|null");
+/** Whether the pool's cards and the dock stand whole (no box cut by its own height or by #agentbar's), the dock's parts
+ *  inside its box, and Start in the window once the board's scroll brings it there. */
+const whole = (page) => page.evaluate(() => {
+  const r = (e) => e.getBoundingClientRect(), bar = document.getElementById("agentbar"), br = r(bar), d = document.getElementById("sesscompose"), dr = r(d);
+  const inside = (e, o) => { const k = r(e); return k.height > 0 && k.top >= o.top - 1 && k.bottom <= o.bottom + 1; };
+  const cut = (e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== "visible";
+  const parts = [...d.querySelectorAll(".sesshead, .xbox, #sessfiles li, .sessfoot")].filter((e) => e.offsetWidth);
+  const cards = [...bar.querySelectorAll(".agentcard")], box = r(document.getElementById("sesstext"));
+  const whole = !cut(bar) && !cut(d) && inside(d, br) && parts.every((e) => inside(e, dr)) && cards.every((c) => !cut(c) && inside(c, br));
+  const line = parseFloat(getComputedStyle(document.getElementById("sesstext")).lineHeight) || 16;
+  document.getElementById("sessstart").scrollIntoView({ block: "nearest" });   // measured above before it moves anything
+  const start = r(document.getElementById("sessstart"));
+  return { whole, lines: Math.floor(box.height / line), reached: start.top >= 0 && start.bottom <= innerHeight, parts: parts.length };
+});
 
 /** Start pressed with the answer held: the dock folds at once, that agent's key says it is starting, every key inert. */
 async function folds(f, at, agentAt, how) {
@@ -88,16 +102,13 @@ export async function webSessBox(browser, name) {
   const placed = await page.evaluate(() => { const c = document.querySelector("#agentbar .agentcard").getBoundingClientRect(), k = document.getElementById("sesscompose").getBoundingClientRect(); return k.top >= c.bottom; });
   check(`AC-204 ${at} a card's + Session opens the dock under the pool's cards, for that agent, its box in focus, its key expanded`,
     d.open && placed && d.agent === "Opus reviewer" && d.focus === "sesstext" && JSON.stringify(d.keys) === '["true","false"]' && !(await page.isVisible("#agentbox[open]")), JSON.stringify(d));
-  // a long draft in a short window: the box gives way, the dock's head and keys stay in the pool's view
-  for (const height of [900, 640]) {
+  // a long draft in a short window: nothing cut by a fixed height; what stands under the head scrolls as one (terminum-schedules.md AC-163)
+  for (const height of [900, 640, 480]) {
     await page.setViewportSize({ width: 1400, height });
     await page.fill("#sesstext", Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of a long first prompt.`).join("\n"));
-    const room = await page.evaluate(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), bar = r("agentbar"), box = r("sesstext");
-      const line = parseFloat(getComputedStyle(document.getElementById("sesstext")).lineHeight) || 16;
-      return { seen: ["sesshead", "sessstart", "sessadd"].every((id) => { const k = r(id); return k.top >= bar.top - 1 && k.bottom <= bar.bottom + 1; }),
-        lines: Math.floor(box.height / line), scrolled: document.getElementById("agentbar").scrollTop }; });
-    check(`AC-204 (${name} 1400×${height}) a 60-line draft: the dock's head, Add files… and Start stay in view, the box at least three lines, the pool unscrolled`,
-      room.seen && room.lines >= 3 && room.scrolled === 0, JSON.stringify(room));
+    const room = await whole(page);
+    check(`AC-204 AC-163 (${name} 1400×${height}) a 60-line draft: the pool's cards and the dock whole, its head, box and keys inside it, the box at least three lines; scrolled to, Start in the window`,
+      room.whole && room.lines >= 3 && room.reached, JSON.stringify(room));
   }
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.fill("#sesstext", "");
@@ -120,6 +131,8 @@ export async function webSessBox(browser, name) {
   await page.setInputFiles("#sessfile", { name: "dump.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 159, 255]) });
   check(`AC-204 ${at} a pasted image and an added binary file each become a chip, the text left as typed`,
     await until(async () => (await dock(page)).files.length === 2) && JSON.stringify(f.uploads) === '["shot.png","dump.bin"]' && (await dock(page)).text === "Fix what", JSON.stringify(await dock(page)));
+  const chips = await whole(page);
+  check(`AC-204 ${at} the two chips and the keys stand inside the dock's box, nothing cut`, chips.whole && chips.parts === 5, JSON.stringify(chips));
   await page.focus("#sesstext");
   await page.keyboard.press("End");
   await dropTwo(page);
