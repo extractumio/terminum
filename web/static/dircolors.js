@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// A folder's color (AC-01): every working folder of the list gets a pastel hue of its own. The
-// folders not inside one another share the hue circle evenly, so they lie as far apart as their
-// count allows; a folder inside another listed folder takes a hue near its parent's, nearer the
-// deeper it lies, between its siblings'. "~" and "/" are nobody's parent: everything is in them.
+// A folder's color and a host's (AC-01; the host's below). Every working folder of the list gets a
+// pastel hue of its own. The folders not inside one another share the hue circle evenly, so they
+// lie as far apart as their count allows; a folder inside another listed folder takes a hue near
+// its parent's, nearer the deeper it lies, between its siblings'. "~" and "/" are nobody's parent.
 // The lightness and chroma are the page's (--dir-l, --dir-c: style.css), the hue is the folder's.
 
 import { subOf } from "./follow.js";

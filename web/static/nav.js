@@ -55,7 +55,7 @@ export function stateIcon(state, size) {
 let hues = new Map();                  // each folder's hue (AC-01): the last list's, for a row drawn without one too (a card's, terminum-kanban.md AC-134)
 let hostHue = new Map();               // each host's hue (AC-01): the last list's, for the shown pane's header too
 /** A host's color (AC-01), null for a host the list has not shown. */
-export const hostColor = (host) => hostHue.has(host) ? `oklch(var(--host-l) var(--host-c) ${hostHue.get(host)})` : null;
+const hostColor = (host) => { const h = hostHue.get(host); return h == null ? null : hueColor(h, "host"); };
 // a coding agent's own mark (their owners' trademarks, outside terminum's licenses: NOTICE)
 const MARKS = { claude: ["agents/claude.svg", "Claude Code"], codex: ["agents/codex.svg", "Codex"] };
 // a program shown by its mark alone, by its name as tmux has it (no coding agent's input box: its own full screen)
@@ -87,7 +87,7 @@ export function folderBar(item, shown = false, busy = false, project = null) {
   const key = folderKey(item), hue = key && hues.get(key);
   if (busy) d.style.animationDelay = `-${Math.round(performance.now()) % 1400}ms`;   // one breath, however often its row is drawn anew (style.css pulse-bar)
   if (project) d.style.setProperty("--dot", projectColor(project));   // a project's rows: its color, not the folder's (AC-92)
-  else if (hue != null) d.style.setProperty("--dot", `oklch(var(--dir-l) var(--dir-c) ${hue.toFixed(1)})`);
+  else if (hue != null) d.style.setProperty("--dot", hueColor(hue.toFixed(1), "dir"));
   d.title = (key ? `Folder ${key.split("\n")[1]}` : "No folder") + (busy ? (item.state === "working" ? ", working" : ", its background work runs") : "");
   return d;
 }
@@ -127,7 +127,7 @@ export function metaLine(parts, hostFirst) {
     if (i) s.append(el("span", "sep", "·"));
     const cls = i === 0 && hostFirst ? "host" : i === parts.length - 1 ? "last" : i === prog && /^[\w.+-]+$/.test(p) ? "prog" : "";
     const part = el("span", [cls, AGENT_WORDS[p]].filter(Boolean).join(" "), p);
-    if (cls === "host" && hostColor(p)) part.style.setProperty("--hostc", hostColor(p));
+    if (cls === "host") part.style.setProperty("--hostc", hostColor(p));   // null: none, the list's fallback
     s.append(part);
   });
   return s;
@@ -400,7 +400,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     const sec = el("section", `grp tinted ${g.kind}` + (g.host ? " hostgrp" : "") + (gs && gs !== "attached" ? ` ${gs}` : ""));
     above = groupHue(tinted++, above, below);
     sec.style.setProperty("--proj", hueColor(above));
-    if (hostColor(g.host)) sec.style.setProperty("--hostc", hostColor(g.host));
+    if (g.host) sec.style.setProperty("--hostc", hostColor(g.host));
     if (g.wid) sec.dataset.wid = g.wid;
     sec.dataset.part = id;
     const h = el("h2");

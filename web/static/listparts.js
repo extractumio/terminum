@@ -51,7 +51,7 @@ export function iconButton(cls, name, label, title, onClick, size = 14) {
 
 // Projects' colors (AC-92): ten hues far apart, in pastel (tokens.css), so two projects never read as one
 export const PROJECT_HUES = [25, 145, 265, 85, 205, 325, 55, 175, 295, 115];
-export const hueColor = (h) => `oklch(var(--proj-l) var(--proj-c) ${h})`;
+export const hueColor = (h, of = "proj") => `oklch(var(--${of}-l) var(--${of}-c) ${h})`;   // of: proj, dir, host (tokens.css)
 export const projectHue = (p) => PROJECT_HUES[(p.color ?? 0) % PROJECT_HUES.length];
 export const projectColor = (p) => hueColor(projectHue(p));
 /** Default has no color of its own; its sessions keep their folders'. */

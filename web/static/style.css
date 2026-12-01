@@ -72,7 +72,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 .gkind.isproject::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--name, var(--proj)); }
 .grp h2 .label { min-width: 4ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the session pill (.tsess) gives way first */
 .grp h2 .tsess { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500;
-  color: var(--hostc, var(--host-label)); background: color-mix(in srgb, var(--hostc, var(--host-label)) 15%, transparent); border-radius: var(--r-sm); padding: 1px 8px; }
+  --c: var(--hostc, var(--host-label)); color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); border-radius: var(--r-sm); padding: 1px 8px; }
 .grp h2 .where { color: var(--muted); font-weight: 400; }
 .grp h2 :is(.where, .host) { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* they give way before the count moves */
 .grp h2 .count { flex: none; margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -136,7 +136,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 @media (pointer: coarse) { #curscreenwhy { height: 40px; } #curscreenwhy::after { content: ""; position: absolute; inset: 0 -8px; } }   /* 28×40 for a finger, within the gaps: the title keeps its room and its tap */
 @media (hover: hover) { #curscreenwhy:hover { filter: brightness(1.25); } }
 #main:has(#term.fullscreen.agenttui) #curscreenwhy { display: grid; }
-.host { color: var(--hostc, var(--remote)); font-weight: 500; }   /* --hostc: the host's own (nav.js hostColor) */
+.host { color: var(--hostc, var(--host-label)); font-weight: 500; }   /* --hostc: the host's own (nav.js hostColor) */
 .s .ag-claude { color: color-mix(in srgb, #f0b48a 60%, var(--t-fg)); }     /* pale orange, readable on a light theme too */
 .s .ag-codex { color: color-mix(in srgb, #c9b8ff 60%, var(--t-fg)); }      /* pale violet */
 .s .ag-opencode { color: color-mix(in srgb, #a9c4ff 60%, var(--t-fg)); }   /* pale blue */

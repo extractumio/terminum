@@ -5,7 +5,7 @@
 /* a host's group: its name in the host's own color (--hostc, AC-01), its state on a wrapped line
    under it, aligned with the name; rows name the host in that color too (.host). Every state has one look: a dot in its
    severity's hue, then terminumd's words, muted; a failure's words in the error text color. */
-.grp.hostgrp h2 :is(.label, .gkind) { color: var(--hostc, var(--host-label)); }
+.grp.hostgrp h2 :is(.label, .gkind) { color: var(--hostc); }
 .grp:is(.reconnecting, .off, .absent) h2 :is(.label, .gkind) { opacity: .75; }
 .grp .gstate { --sev: var(--faint); margin: -2px var(--sp-2) var(--sp-1) 28px; padding-left: 13px; text-indent: -13px;
   font-size: var(--fs-meta); line-height: var(--lh-ui); color: var(--muted); overflow-wrap: anywhere; }
