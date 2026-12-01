@@ -28,17 +28,29 @@ fn with_failures(name: &str, failures: usize) -> Fixture {
 }
 
 fn preview(tx: &Transaction, change: &Value, at: i64) -> Result<Value, String> {
-    config::preview(tx, PROJECT, ROUND, serde_json::from_value(change.clone()).unwrap(), at)
+    preview_in(tx, ROUND, change, at)
+}
+
+fn preview_in(tx: &Transaction, round: &str, change: &Value, at: i64) -> Result<Value, String> {
+    config::preview(tx, PROJECT, round, serde_json::from_value(change.clone()).unwrap(), at)
 }
 
 fn submission(tx: &Transaction, change: &Value, replay: &Value, at: i64) -> Result<config::Submitted, String> {
+    submission_in(tx, ROUND, change, replay, at)
+}
+
+fn submission_in(tx: &Transaction, round: &str, change: &Value, replay: &Value, at: i64) -> Result<config::Submitted, String> {
     let input = serde_json::from_value(json!({"change": change, "replay": replay})).unwrap();
-    let verified = config::verify(tx, PROJECT, ROUND, input, at)?;
-    config::submit(tx, PROJECT, ROUND, verified, at)
+    let verified = config::verify(tx, PROJECT, round, input, at)?;
+    config::submit(tx, PROJECT, round, verified, at)
 }
 
 fn tune(threshold: f64) -> Value {
     json!({"detector": NAME, "action":{"operation":"tune","threshold":{"absolute":threshold}}})
+}
+
+fn engine(requirement: &str) -> Value {
+    json!({"detector": NAME, "action":{"operation":"engine","requirement":requirement}})
 }
 
 fn choose(tx: &Transaction, id: i64, task: &str, choice: &str, at: i64) -> Result<(), String> {
@@ -145,7 +157,7 @@ fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
         config::revert(tx, PROJECT, promotion, NOW + 3)?;
         config::revert(tx, PROJECT, applied.change, NOW + 4)?;
         assert_eq!(settings::read(tx, PROJECT)?.settings.mode(RULE), Mode::Off);
-        let engine = json!({"detector":NAME,"action":{"operation":"engine","requirement":"query"}});
+        let engine = engine("query");
         let evidence = preview(tx, &engine, NOW + 5)?;
         assert_eq!(evidence["class"], "engine");
         let pending = submission(tx, &engine, &evidence["replay"], NOW + 5)?;
@@ -216,6 +228,41 @@ fn ac257_sunset_age_and_exemptions() {
         lifecycle::advance(tx, PROJECT, enabled, NOW + 8 * WEEK)?;
         assert!(lifecycle::status(tx, PROJECT)?.iter().any(|r| r.detector == "flow.wait_human_age" && r.removal));
         assert_eq!(settings::read(tx, PROJECT)?.settings.mode(Rule::WaitHuman), Mode::Live);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
+    let f = fixture("config-engine-reuse");
+    f.store.with(|tx| {
+        let mut saved = settings::read(tx, PROJECT)?;
+        saved.settings.engine_board = Some(OTHER.into());
+        settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW - 1)?;
+        let file = |tx: &Transaction, round: &str, change: &Value, at: i64| -> Result<String, String> {
+            let replay = &preview_in(tx, round, change, at)?["replay"];
+            Ok(submission_in(tx, round, change, replay, at)?.task.unwrap())
+        };
+        let query = engine("query");
+        let first = file(tx, "round-1", &query, NOW)?;
+        assert_eq!(file(tx, "round-2", &query, NOW + 1)?, first, "a later round reuses the open task");
+        let mut owner = settings::read(tx, PROJECT)?;
+        owner.settings.budgets.round_token_ceiling = Some(100);
+        settings::write_at(tx, PROJECT, owner.revision, owner.settings, NOW + 2)?;
+        assert_eq!(file(tx, "round-3", &query, NOW + 3)?, first, "a new settings revision reuses it too");
+        let field = file(tx, "round-3", &engine("recorded_field"), NOW + 3)?;
+        assert_ne!(field, first, "another kind is another request");
+        let filed: i64 = tx.query_row("SELECT count(DISTINCT task) FROM supervisor_config_changes WHERE project = ?1",
+            [PROJECT], |r| r.get(0)).map_err(sql)?;
+        assert_eq!(filed, 2);
+
+        tx.execute("UPDATE tasks SET status = 'DONE' WHERE id = ?1", [&ops::get(tx, &first)?.key]).map_err(sql)?;
+        let second = file(tx, "round-4", &query, NOW + 4)?;
+        assert_ne!(second, first, "a DONE task lets a new request through");
+        tx.execute("UPDATE tasks SET archived_at = ?2 WHERE id = ?1", (&ops::get(tx, &second)?.key, NOW + 5)).map_err(sql)?;
+        let third = file(tx, "round-5", &query, NOW + 6)?;
+        assert!(third != first && third != second, "an archived task lets a new request through");
+        assert_eq!(file(tx, "round-6", &query, NOW + 7)?, third);
         Ok(())
     }).unwrap();
 }

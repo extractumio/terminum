@@ -117,6 +117,27 @@ export async function webLook(browser, name) {
     }));
     check("look: a group header's buttons (copy, import, New Window, ⋯) share one size, radius and color",
       head.length === 4 && head[0][0] === "new" && new Set(head.map(([, l]) => l)).size === 1, JSON.stringify(head));
+    // AC-01: a host's name in its own saturated color, in its group's header and in its rows; every host hue reads (4.5:1)
+    // on the list's own surface (--chrome) on a dark, a white and an off-white theme
+    const hostc = await page.evaluate(async () => { const { pageColors, contrast } = await import("/contrast.js"); const { HOST_HUES } = await import("/dircolors.js"); const root = document.documentElement;
+      const css = root.style.cssText, cls = root.className, meta = document.querySelector('meta[name="theme-color"]').content;
+      const cx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const hex = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); return "#" + [...cx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join(""); };
+      const label = document.querySelector('#sessions .grp[data-wid="devbox/terminum"] h2 .label'), probe = document.createElement("span");
+      label.after(probe);
+      const read = () => { const bg = hex(getComputedStyle(root).getPropertyValue("--chrome").trim());
+        const worst = Math.min(...HOST_HUES.map((h) => { probe.style.color = `oklch(var(--host-l) var(--host-c) ${h})`; return contrast(bg, hex(getComputedStyle(probe).color)); }));
+        return [hex(getComputedStyle(label).color), hex(getComputedStyle(document.querySelector('#sessions .item[data-id="tmux:devbox:default:%1"] .host')).color), +worst.toFixed(2)]; };
+      const dark = read();
+      pageColors({ bg: "#ffffff", fg: "#202020", cursor: "#202020", dark: false });
+      const light = read();
+      pageColors({ bg: "#fdf6e3", fg: "#586e75", cursor: "#586e75", dark: false });
+      const paper = read();
+      probe.remove();
+      root.style.cssText = css; root.className = cls; document.querySelector('meta[name="theme-color"]').content = meta;
+      return { dark, light, paper }; });
+    check("look: a host's name is in its own color in its group's header and rows, not the old violet; every host hue 4.5:1 on the list on a dark, a white and an off-white theme (AC-01)",
+      [hostc.dark, hostc.light, hostc.paper].every(([l, r, c]) => l === r && l !== "#a98bff" && c >= 4.5) && hostc.dark[0] !== hostc.light[0], JSON.stringify(hostc));
     const counts = await page.evaluate(() => [...document.querySelectorAll("#sessions .grp h2 .count")].filter((c) => c.offsetParent).map((c) => Math.round(c.getBoundingClientRect().right)));
     check("look: the groups' counts end in one column, a header of four buttons among them", counts.length > 1 && Math.max(...counts) - Math.min(...counts) <= 1, JSON.stringify(counts));
     if (phone) {
@@ -159,6 +180,11 @@ export async function webLook(browser, name) {
     check("look: a long toast wraps inside the screen", toast.left >= 0 && toast.right <= toast.width, JSON.stringify(toast));
 
     if (!phone) {
+      await page.click('#sessions .item[data-id="tmux:devbox:default:%1"]');
+      await page.waitForSelector("#current .host", { timeout: 3000 }).catch(() => {});
+      const shown = await page.evaluate(() => [document.querySelector("#current .host"), document.querySelector('#sessions .item[data-id="tmux:devbox:default:%1"] .host')]
+        .map((e) => e && getComputedStyle(e).color));
+      check("look: the shown pane's header names its host in the host's own color, as its row (AC-01)", !!shown[0] && shown[0] === shown[1], JSON.stringify(shown));
       f.say({ t: "layout", groups: [...LAYOUT, HOST, ASKING] });
       f.say({ t: "restore", report: { text: "Restored 2 sessions, 4 windows. ".repeat(3), sessions: 2, windows: 4, programs: [], errors: [], notes: [] } });
       await page.waitForSelector("#asks .ask:not([hidden])", { timeout: 6000 }).catch(() => {});
