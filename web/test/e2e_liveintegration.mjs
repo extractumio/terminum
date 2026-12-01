@@ -83,6 +83,9 @@ export async function integrationChecks(page, { j, fresh, work, pressAt, shots }
   const repo = path.join(work, "integration-repo");
   fs.mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q");
+  // the repository's own author for terminumd's batch merges (git commit-tree): a CI runner has no global one
+  git(repo, "config", "user.name", "t");
+  git(repo, "config", "user.email", "t@example.com");
   git(repo, "commit", "-q", "--allow-empty", "-m", "one");
   git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
   const gitty = (await j("/api/task-projects", "POST", { name: "Gitty", dir: repo })).id;
