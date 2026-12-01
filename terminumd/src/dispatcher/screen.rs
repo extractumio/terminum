@@ -58,18 +58,15 @@ fn claude(rows: &[Row]) -> Screen {
     if is_question(rows) { Screen::Asks } else { Screen::Unknown }
 }
 
-/// A one-dot Braille cell: Codex 0.172's starfield, drawn at full strength over its box's blank cells while it
-/// starts, when the terminal said its background (OSC 11): no one's words.
-fn is_star(c: char) -> bool {
-    let dot = (c as u32).wrapping_sub(0x2800);
-    dot < 0x100 && dot.is_power_of_two()
+/// Codex's start starfield (Codex 0.172, AS-125) read as blanks: its one-dot Braille cells are no one's words.
+fn unstar(r: &Row) -> Row {
+    let blank = |s: &str| s.chars().map(|c| if ('\u{2800}'..='\u{28ff}').contains(&c) && (c as u32 & 0xff).count_ones() == 1 { ' ' } else { c }).collect();
+    Row { text: blank(&r.text), strong: blank(&r.strong) }
 }
 
-/// Codex's composer: `› ` and, empty, its placeholder in dim; its starfield's cells read as blanks.
+/// Codex's composer: `› ` and, empty, its placeholder in dim.
 fn codex(rows: &[Row]) -> Screen {
     const PLACEHOLDER: &str = "Ask Codex to do anything";
-    let blank = |s: &str| s.chars().map(|c| if is_star(c) { ' ' } else { c }).collect();
-    let rows: &[Row] = &rows.iter().map(|r| Row { text: blank(&r.text), strong: blank(&r.strong) }).collect::<Vec<_>>();
     if is_question(rows) {
         return Screen::Asks;
     }
@@ -96,7 +93,7 @@ pub fn read(kind: &str, raw: &[String]) -> Screen {
     let rows: Vec<Row> = raw.iter().map(|r| row_of(r)).collect();
     match kind {
         "claude" => claude(&rows),
-        "codex" => codex(&rows),
+        "codex" => codex(&rows.iter().map(unstar).collect::<Vec<_>>()),
         _ => Screen::Unknown,
     }
 }
