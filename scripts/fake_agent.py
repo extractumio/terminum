@@ -108,28 +108,6 @@ def main():
 
         call("get_case_file", id="case_foreign")
         case = decoded(call("get_case_file", id=case_id))
-        if case["kind"] == "design_review":
-            call("record_design_review", id=case["task"], role=case["role"], verdict="approved",
-                 compatibility="Existing clients still work.", rejected_advice="Remove the route | Clients still use it.")
-            return
-        if case["kind"] == "reflection":
-            call("hold", signal="fixture", kind="pause_dispatch", reason="Reflection fixture.")
-            call("run_task", id="TERM-1", agent="Fixture")
-            change = {"detector": "flow.failed_repeat", "action": {"operation": "owner_review", "target": "charter"}}
-            if case["subject_id"] == "config-tune":
-                change["action"] = {"operation": "tune", "threshold": {"absolute": 2.5}}
-            preview = decoded(call("replay_config_change", **change))
-            adopted = decoded(call("propose_config_change", change=change, replay=preview["replay"]))
-            report = dict(missed="No earlier evidence was recorded.", noise="One repeated rule fired.",
-                          wrong="The timeline shows the recorded trigger.",
-                          proposals=[{"change_id": adopted["change"], "evidence": [1]}])
-            call("record_reflection", **{**report, "proposals": [{**report["proposals"][0], "evidence": [9999]}]})
-            if "alert_wrong" in case["triggers"]:
-                measured = next(row for row in case["agent_rates"] if row["task_type"] == "Bug")
-                report["routing"] = {"agent": measured["agent"], "task_type": "Bug",
-                                     "change": "Review the Bug default agent.", "why": "The sample is incomplete."}
-            call("record_reflection", **report)
-            return
         if opt("--round-mode", "") == "thread":
             barrier = opt("--thread-barrier", "")
             deadline = time.monotonic() + 12
@@ -163,27 +141,6 @@ def main():
         if foreign := opt("--foreign-evidence", ""):
             call("record_finding", **{**finding, "evidence": [{"table": "tasks", "id": foreign}]})
         call("record_finding", **finding)
-
-    def review(task):
-        call = lambda name, args: tool("execute_tool", {"name": name, "arguments": args})
-        context = call("get_supervisor_review", {})
-        refused = call("add_comment", {"id": task, "text": "Review fixture cannot post."})
-        sections = ["Decisions waiting for you", "Top three register problems", "Resolved and recurred",
-                    "Effort allocation", "Agent performance", "Owner bottlenecks", "Indicator verdicts",
-                    "Supervisor outcomes and budgets", "Verdict batch"]
-        result = call("finish_task", {"id": task, "result": "\n".join(f"{s}: Measured review fixture." for s in sections)})
-        with open(opt("--round-log", ""), "a", encoding="utf8") as log:
-            log.write(json.dumps({"review": context, "refused": refused, "finished": result}) + "\n")
-
-    def audit(task):
-        call = lambda name, args: tool("execute_tool", {"name": name, "arguments": args})
-        pages = {name: call("get_supervisor_audit", {"section": name})
-                 for name in ("ledger", "signals", "misses", "register")}
-        denied = call("get_supervisor_review", {})
-        report = "  Missed issues\n\n  Noise and unsupported conclusions.\n"
-        result = call("finish_task", {"id": task, "result": report})
-        with open(opt("--round-log", ""), "a", encoding="utf8") as log:
-            log.write(json.dumps({"audit": pages, "denied": denied, "finished": result, "report": report}) + "\n")
 
     def talk(case_id):
         response = tool("execute_tool", {"name": "get_case_file", "arguments": {"id": case_id}})
@@ -278,7 +235,7 @@ def main():
                 if "QUESTIONS" in prompt or "DEPENDENCY" in prompt:
                     typed = "draft during wait"
                     box()
-            if opt("--round-log", "") and (case := re.fullmatch(r"Supervisor (?:reflection |design review )?case (case_[a-f0-9]+)\..*", prompt)):
+            if opt("--round-log", "") and (case := re.fullmatch(r"Supervisor case (case_[a-f0-9]+)\..*", prompt)):
                 tokens = opt("--round-tokens", "")
                 if tokens:
                     usage_hook({"input_tokens": int(tokens) // 2}, "PreToolUse")
@@ -288,12 +245,6 @@ def main():
             elif opt("--round-log", "") and (case := re.fullmatch(r"Supervisor incident case (case_[a-f0-9]+)\..*", prompt)):
                 talk(case[1])
                 hook("Stop", last_assistant_message="An incident conversation is open.")
-            elif opt("--round-log", "") and "Call get_supervisor_audit" in prompt:
-                audit(tasks[0])
-                hook("Stop", last_assistant_message="The audit is ready.")
-            elif opt("--round-log", "") and "Call get_supervisor_review" in prompt:
-                review(tasks[0])
-                hook("Stop", last_assistant_message="The review is ready.")
             elif round_of:
                 for task in re.findall(TASK_ID, round_of[3])[:int(round_of[2])]:
                     tool("dispatch_task", {"id": task, "why": "RICE 3×2×1÷1 = 6: the first in line"})
