@@ -119,6 +119,8 @@ def main():
         failed_tasks(2)
         grown = wait_for(lambda: signal("flow.failed_no_reason"), lambda s: s[1] > before, 30, every=0.2)
         raise_stakes(key)   # the new evidence rewrote its scores
+        # New evidence at the judged level starts no round (AC-233); a recurrence does: the drill opens a new episode.
+        db("UPDATE supervisor_signals SET episode_raised_at = last_seen WHERE fingerprint = ?", [key])
         reason = wait_for(lambda: db("SELECT reason FROM supervisor_round_requests WHERE fingerprint = ?", [key]),
                           lambda r: r == [(NOTICE,)], 20, every=0.2)
         check("AC-237 collection goes on and the new evidence's investigation waits with the budget notice",
