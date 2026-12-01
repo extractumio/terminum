@@ -22,6 +22,7 @@
 /* the agents' item names the host and its link's state: its words wrap and it grows, the state after them */
 #hostmenu button[data-action="agents"] { display: block; height: auto; min-height: 34px; padding-block: 8px; line-height: var(--lh-ui); overflow-wrap: anywhere; }
 #hostmenu .agentsstate { color: var(--muted); }
+#hostmenu .agentsup { display: inline-block; margin-left: var(--sp-1); color: var(--ok); vertical-align: -2px; }
 @media (max-width: 860px), (pointer: coarse) { #hostmenu button[data-action="agents"] { min-height: var(--key-h-touch); padding-block: 12px; } }
 
 /* the list foot's forms: New session, Add host, Attach tmux sessions; fields 8px apart, the

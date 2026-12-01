@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 /** A host's coding agents' progress (AC-99): the host menu's item, the dialog that says what is
  *  installed on the host, and terminumd's per-agent result lines in it (plain text). */
+import { icon } from "./icons.js";
+
 const $ = (id) => document.getElementById(id);
 
 export function hostAgents(send) {
@@ -16,7 +18,13 @@ export function hostAgents(send) {
     const b = document.createElement("button");
     b.type = "button"; b.dataset.action = "agents";
     b.textContent = on ? `Turn off coding agents' progress on ${g.host}` : `Coding agents' progress on ${g.host}…`;
-    if (on || failed) {
+    if (g.agents === "up") {
+      // the link is up: a green check; its word for a screen reader and on hover
+      const s = document.createElement("span");
+      s.className = "agentsup"; s.title = "The link is up"; s.append(icon("check", 14));
+      b.setAttribute("aria-label", `${b.textContent} (up)`);
+      b.append(s);
+    } else if (on || failed) {
       const s = document.createElement("span");
       s.className = "agentsstate"; s.textContent = ` (${g.agents})`;
       b.append(s);
