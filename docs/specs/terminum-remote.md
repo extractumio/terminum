@@ -70,6 +70,7 @@ Open questions:
 | AC-87 | [SHOULD / P1] | Hosts are their ssh destinations: two hosts reporting the same name are two hosts; a host's identity and options live in settings and the `terminum hosts` command manages them. |
 | AC-99 | [SHOULD / P1] | Once a host attaches, coding agents' progress is turned on there by itself, unless the user turned it off for that host: Claude Code and Codex in that host's tmux report status and plans to the host's rows and the Plan pane as local panes do (AC-97), and use their project's tasks (terminum-kanban.md AC-120); a host that cannot forward says why and keeps its files. |
 | AC-132 | [MUST / P0] | One tmux server's hang or slow link never slows another server's list, screens, typing or actions; a slow link is not cut while bytes arrive, and it carries less. |
+| AC-290 | [SHOULD / P1] | A host has a folder and a project, set by the human in its group's menu: its [+] opens a window in the folder, and with a project that window joins it (its manager, terminum-agents.md AC-174), and every other session of the host reaches the project's tasks as a worker (terminum-kanban.md AC-115), never queuing integration; its header names the project. |
 
 ## 5. BDD scenarios
 
@@ -444,6 +445,36 @@ Scenario: AC-132 failure — a page closes during an action
   Then the action finishes in order on that server; only reads (history, unfolds, the folder) end with their page
 ```
 
+### AC-290 — A host's folder and project [SHOULD / P1]
+
+```gherkin
+Scenario: AC-290 happy path — set in the host's menu
+  Given host devbox attached and projects API and Web
+  When the user picks Folder and project… in devbox's menu, types "~/work/api", chooses API and presses Save
+  Then devbox's record in settings.json keeps "dir": "~/work/api" and "project": API's id, and devbox's header says "→ API"
+  When the user presses [+] on any of devbox's groups
+  Then a window opens on devbox in ~/work/api, after the shown pane's window when it is in that session, and joins API: its agent is API's manager (terminum-agents.md AC-174)
+
+Scenario: AC-290 happy path — every session of the host reaches the board
+  Given devbox's project is API, and a Claude Code session in a pane of devbox in no project
+  When its agent calls list_tasks, get_task API-7 or create_task
+  Then it answers as for a worker of API (terminum-kanban.md AC-115, AC-120): it is never a manager, and its questions and messages to the human name API
+  And a pane of devbox the user added to Web stays Web's
+
+Scenario: AC-290 edge — cleared, or the project deleted
+  When the user clears the folder and chooses None
+  Then both fields go from devbox's record, [+] opens in devbox's home folder again, and devbox's sessions in no project reach no board at their next call
+  And a deleted project maps devbox to nothing, its record's field left as it was
+
+Scenario: AC-290 failure — refused
+  When the folder does not start with / or ~, holds a control character or is over 1000 characters, or the project is gone
+  Then the dialog says why ("A folder starts with / or ~.", "That project is gone: choose another.") and nothing is kept
+  When [+] is pressed while the folder is not there on devbox
+  Then no window opens and the list says "The folder ~/work/api does not exist on devbox."
+  When a session mapped by its host alone calls integrate or withdraw_integration
+  Then it is refused: "Integration is queued only from a session in the project: add this session to it, or integrate from this Mac."
+```
+
 ## 6. Flow and sequence diagrams
 
 ### A host's two connections (AC-81, AC-82)
@@ -485,6 +516,7 @@ stateDiagram-v2
 | AC-99 | Never run: a macOS host over real sshd, Dropbear, a ForceCommand account, two Macs on one host over real sshd, real Claude Code and Codex on a host. | no run on record |
 | AC-81 | Key echo over a LAN host and remote file open have targets (§9 Performance) and no measurement: `bench_echo.py` has no host mode. | `scripts/bench_echo.py:30` |
 | AC-81 | The metrics `hosts_attached` and `host_reconnects` do not exist; only the log events of §9 do. | `terminumd/src/hosts/mod.rs:251` |
+| AC-290 | No browser check of the menu item and its dialog, and no run of the [+] on a real host: only the store rules and the tool callers' project have tests. | `terminumd/src/hosts/place_tests.rs` |
 
 ## 8. Recommendation and ownership
 
@@ -550,6 +582,8 @@ Agents' link (AC-99): a process on the host (the user, or root) can, only for th
 
 The files agent writes only under that user's `$HOME` and `/tmp` (its Roots) and exits when its ssh ends; its answers are untrusted, capped and timed.
 
+A host's project (AC-290) is the human's consent that every process of that host's user that reaches the link's socket reads the project's tasks, comments, files and reports, and makes, takes, comments, asks about and finishes its tasks, as a worker; it never queues integration and is never a manager, which needs a session the human added to the project or opened by [+]. Only the page's dialog sets it, never an agent's tool.
+
 Adding a host is the consent to set it up (AC-83, AC-99). Left: a page signed in from another device can add one too, so the password also decides which machines terminum writes to; an agent on a host reaches its project's tasks through the host's link, so a broken host can read them and write comments its project's other agents read, which they are told are data (`terminum-kanban.md` AC-120).
 
 ### Compatibility
@@ -580,3 +614,4 @@ All cases are shipped; nothing is staged.
 - [x] AC-87 — `scripts/e2e_remote.py`, `scripts/e2e_review.py host`, `cargo test hosts::`, `cargo test hosts_list`
 - [x] AC-99 — `scripts/e2e_remote_agents.py`, `scripts/e2e_remote_turns.py`, `scripts/e2e_remote_cancel.py`, `scripts/e2e_remote_sshd_agents.py`, `cargo test hosts::agents`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test hosts::bounded`, `cargo test links`, `cargo test runlink`, `cargo test hostmode`
 - [x] AC-132 — `cargo test dispatcher::walk::tests::ac132`, `scripts/e2e_isolation.py`, `web/test/e2e_isolation.mjs`, `cargo test tmux::control`, `cargo test lists`, `cargo test page::turns`, `cargo test page::typing`, `cargo test page::reads`, `cargo test tmux::agentstate`
+- [x] AC-290 — `cargo test ac290` (kept and cleared, a member keeps its own project, a deleted project maps nothing, refusals)

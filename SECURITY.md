@@ -86,6 +86,13 @@ Three things hold everywhere below:
   text is redacted, yours is not: you can purge a text or a file for good. Its input log holds what
   was typed into panes, but no password at a recognized prompt and no line begun with a space
   (`terminum.md` AC-147). **Left**: a password typed at a prompt it does not recognize is kept.
+- **A host's project** (`terminum-remote.md` AC-290), set only in the host's menu: every process of
+  that host's user that reaches its link reads the project's tasks, comments, files and reports and
+  works on its tasks as a worker, never a manager and never queuing integration. A pool agent on
+  that host starts there (`terminum-dispatcher.md` AC-291), and the usage command in
+  `dispatcher.usageCommands` runs there over ssh, in your login shell (AC-292). **Left**: a broken
+  host reads the whole project and writes comments its other agents read, which they are told are
+  data.
 - **The pools of agents**: an agent's command is one line you wrote, run in your login shell, kept
   and shown as written: **keep a secret in your shell's environment, never in the command.**
   **Left**: a process of yours can change the store, so RUN's dialog shows the command in full

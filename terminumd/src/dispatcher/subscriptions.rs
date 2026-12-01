@@ -265,6 +265,7 @@ mod tests {
     }
 
     #[test]
+    /// AC-292: a host's agents read that host's account.
     fn ac292_each_machine_keeps_its_own_reading_and_the_store_brings_them_back() {
         let r = Readings::default();
         let w = |used: f64| vec![Window { minutes: 300, used, resets_at: None }];

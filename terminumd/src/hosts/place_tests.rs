@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! A host's folder and project (terminum-remote.md AC-290) and a pool agent on it (terminum-dispatcher.md AC-291).
 use super::*;
 
 /// An app with host devbox (turned off: no ssh starts) and project api, whose id it answers.

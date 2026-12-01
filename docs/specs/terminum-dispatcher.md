@@ -75,14 +75,16 @@ Open questions:
 | AC-128 | [SHOULD / P1] | A card shows the session's CPU, memory and running time; memory over 4 GiB warns the agent, over 8 GiB ends the session as FAILED, set globally and per project, and the window that sets them says what is measured and that nothing stops a process between two readings. |
 | AC-129 | [SHOULD / P1] | A card shows the tokens its session used; what a task's session spent stays on the task when it ends, in tokens and, where the price is known, an estimate in dollars. |
 | AC-130 | [SHOULD / P1] | All of the above hold for sessions on remote hosts; a host out of reach is said, and a lost link adds nothing to any clock. |
-| AC-137 | [MUST / P0] | Each project has a pool of its own: the agents terminum can start in it, each a name, Claude Code or Codex, the command that starts it, an effort, how many may run at once, and its week's and month's limits. An agent is one project's and is seen, chosen and started in no other; it names no server or folder; the board is the only way terminum offers to add, change or delete one. |
+| AC-137 | [MUST / P0] | Each project has a pool of its own: the agents terminum can start in it, each a name, Claude Code or Codex, the command that starts it, an effort, how many may run at once, and its week's and month's limits. An agent is one project's and is seen, chosen and started in no other; it names no folder, and a server only as AC-291 says; the board is the only way terminum offers to add, change or delete one. |
 | AC-138 | [MUST / P0] | The pools of the projects shown stand over the board, each agent with its color, kind, effort, its week and month, and one dot per live session, blinking while it works; a task, or several chosen, dropped on an agent runs in one session with a short message; a finished task stays on its agent; a run that cannot be reached can be given up. |
 | AC-140 | [MUST / P0] | A project is a full path on one server: every agent of it starts there, and with no folder none starts; Default is the home folder of the Mac terminumd runs on. |
+| AC-291 | [SHOULD / P1] | A pool agent may name a host whose project is its own (terminum-remote.md AC-290): RUN, + Session and a schedule start it on that host in the host's folder; a host no longer the project's, or with no folder, refuses the start; a conversation moved to an agent of another machine starts anew there; only the human sets an agent's server. |
 | AC-141 | [MUST / P0] | Starting a session takes a slot of its agent and of its project; at a limit RUN starts nothing, names what holds it and offers the queue (AC-169), and an idle holder can be closed with one press; a human typing in a session is never refused. |
 | AC-142 | [SHOULD / P1] | + Session starts a project's agent with no task; Dispatcher never types in it (but its first prompt, AC-204) or closes it, and it counts against both limits. |
 | AC-204 | [SHOULD / P1] | + Session on an agent's card takes a first prompt, files and task IDs dropped on it; terminumd types the prompt once, through the §9 gate, into the pane that request started, then it is AC-142's session. |
 | AC-143 | [SHOULD / P1] | An agent's window shows what it spent in the last 7 and 30 days, against its limits if it has them; a limit is shown, it stops nothing. |
 | AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, and a failed usage command, say so, never a made-up 0%. |
+| AC-292 | [SHOULD / P1] | AC-168's stripes are each machine's: a host's agent shows its host's account, read from that host's sessions and from its kind's usage command run on the host over ssh while its link is up; this Mac's agents keep this Mac's. |
 | AC-144 | [MUST / P0] | Task, project, agent, a run's process and its tmux pane each live their own life: each outlives the others' restart or deletion as the table says, and what is lost is said. |
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
@@ -1092,7 +1094,7 @@ Scenario: AC-138 failure — effort
 Scenario: AC-140 happy path — where an agent starts
   Given project api on devbox.example with the folder /srv/api
   When the user runs API-12 on any agent of the pool
-  Then its window opens on devbox.example, in /srv/api, and no window asks where: an agent has no place of its own
+  Then its window opens on devbox.example, in /srv/api, and no window asks where: an agent with no host of its own (AC-291) starts at its project's place
   And the run keeps that server and folder: it is what a resume needs (AC-122)
 
 Scenario: AC-140 happy path — Default
@@ -1118,6 +1120,34 @@ Scenario: AC-140 edge — a project's folder changes
   Then the resume runs in /srv/api, where its conversation began (AS-122)
   When /srv/api is gone
   Then AC-122's failure holds: "its first folder is gone: use Run from scratch.", which starts in /srv/api2
+```
+
+### AC-291 — An agent on a host of its project [SHOULD / P1]
+
+```gherkin
+Scenario: AC-291 happy path — the agent's server
+  Given project api on this Mac in /Users/alex/api, and host devbox whose folder is ~/work/api and whose project is api (terminum-remote.md AC-290)
+  When the user opens an agent's window on the board
+  Then a Server field offers "The project's place" and devbox, the hosts whose project api is
+  When the user chooses devbox for Fixer and saves
+  Then Fixer's card says "on devbox", and RUN's window shows devbox and ~/work/api when Fixer is chosen
+  When the user runs API-12 on Fixer, presses + Session on it, or a schedule fires on it
+  Then its window opens on devbox in ~/work/api, as AC-130 says, and the run keeps that server and folder
+  And Planner, with no server of its own, starts in /Users/alex/api on this Mac
+
+Scenario: AC-291 edge — a conversation moved to another machine
+  Given API-12's conversation ended on Planner, on this Mac
+  When the user drops API-12 on Fixer, on devbox
+  Then it starts anew on devbox: a conversation goes on only on the machine it began on (AC-138)
+  And a resume on Planner after Planner's server changed goes on where it began (AC-122)
+
+Scenario: AC-291 failure — the host is not the project's
+  When devbox's project is changed to web, or its folder cleared
+  Then RUN on Fixer says "Fixer starts on devbox, which is not this project's host: set its project in the host's menu, or choose another server for Fixer." or "devbox has no folder: set it in the host's menu." and starts nothing; RUN's window says the same where the folder stands
+  When the user saves an agent of api with a server that is not api's host
+  Then the window says "devbox is not this project's host: set its project in the host's menu first." and nothing is kept
+  When a manager changes an agent by its tool (terminum-agents.md AC-180)
+  Then its server stays as the human set it: no tool sets it
 ```
 
 ### AC-141 — Slots [MUST / P0]
@@ -1341,6 +1371,26 @@ Scenario: AC-168 edge — not known, reset, old
 Scenario: AC-168 failure — what is no reading
   When a status line's input has no rate limits (an API key, Bedrock, Vertex) or a number out of range
   Then nothing is kept: only percents, window lengths and reset times leave the session, never a path, model, session or text
+```
+
+### AC-292 — Each machine's subscription [SHOULD / P1]
+
+```gherkin
+Scenario: AC-292 happy path — a host's agent shows its host's account
+  Given Fixer, a Claude Code agent on devbox (AC-291), and Planner, a Claude Code agent on this Mac
+  When a Claude Code session on devbox reports its windows, or Claude Code's usage command answers on devbox
+  Then Fixer's stripes show devbox's numbers and Planner's keep this Mac's, each window saying "One reading for every Claude Code agent on devbox" or "… on this Mac"
+  And the usage command runs on devbox through ssh, in the user's login shell, in ~/.terminum/usage, on AC-168's beat, only for the hosts pool agents name
+
+Scenario: AC-292 edge — the host out of reach, or a restart
+  When devbox's link is down
+  Then its usage command is not run and its last reading stands, saying when it was read
+  When terminumd restarts
+  Then both machines' last readings come back: the store keeps this Mac's by kind and a host's under "hosts"
+
+Scenario: AC-292 failure — the command is not there on the host
+  When Claude Code's usage command ends with exit 127 on devbox
+  Then only Fixer's stripes say "Its usage command failed …: its program was not found on devbox's login PATH: set dispatcher.usageCommands with its full path."
 ```
 
 ### AC-144 — Each lives its own life [MUST / P0]
@@ -2298,7 +2348,9 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 
 | AC-141 | A dot does not say a host is out of reach; a quiet draft can still get a close offer (TERM-309), though the press refuses it. | `web/static/kanbanagents.js`, `terminumd/src/dispatcher/api.rs`, `terminumd/src/dispatcher/pool.rs` |
 | AC-156 | A real Codex task run end to end, while a Codex app's shared app-server runs, is not run: only the started line's process tree and screen are checked. | `terminumd/src/tasks/agents.rs` |
-| AC-168 | One reading per kind: two accounts of one kind (another `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in an agent's command) show whichever read last; the usage command reads the account of this Mac's user. A model's own week (Claude Code's `weekly_scoped`, e.g. Fable's) is not shown: the stripes are the account's. The usage command runs on this Mac only, not on an agent's remote host. | `terminumd/src/dispatcher/subscriptions.rs` |
+| AC-168 | One reading per kind on each machine (AC-292): two accounts of one kind there (another `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in an agent's command) show whichever read last; the usage command reads the account of that machine's user. A model's own week (Claude Code's `weekly_scoped`, e.g. Fable's) is not shown: the stripes are the account's. A project whose own place is a host has its agents' stripes read on this Mac (AC-292 keys a reading by the agent's own server). | `terminumd/src/dispatcher/subscriptions.rs` |
+| AC-291 | No browser check of the Server field and RUN's window for a host's agent; a moved conversation's rule has no test of its own. | `web/static/kanbanagents.js`, `terminumd/src/dispatcher/press.rs` |
+| AC-292 | The usage command over ssh has no test: neither a stand-in for ssh nor a real host ran it; the Supervisor's samples read this Mac's windows alone. | `terminumd/src/dispatcher/usageask.rs`, `terminumd/src/supervisor/samples.rs` |
 | AC-129 | A Codex session is priced as a whole at its last turn's model, and a request over 272K input tokens at the lower price. | `terminumd/src/cli/hooktokens.rs`, `terminumd/src/dispatcher/usage.rs` |
 | AC-185 | Whether a real agent keeps the order, fails what depends on a failed task and asks as the prompt says is its own: terminumd holds only the main task's end (finish_task) and what AC-123 does with a task left in progress. A main task's next RUN starts a new session: the earlier conversation goes on only by a RUN of one subtask (AC-157). | `terminumd/src/dispatcher/press.rs` |
 
@@ -2517,11 +2569,13 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-130 — `scripts/e2e_remote_tasks.py`
 - [x] AC-131 — `ac131_failed_hook_transaction_is_reported_and_retried_before_stop` checks rollback, retry ordering and a single task transition. `cargo test dispatcher::plan` with a clock jump, `cargo test dispatcher::runs` (a phase it does not know), `web/test/e2e_livedispatcher.mjs` (Stop during downtime, screen recovery, request before failure)
 - [x] AC-140 — `cargo test tasks::agents`, `cargo test tasks::store`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs`, `scripts/e2e_remote_tasks.py`
+- [x] AC-291 — `cargo test ac291` (an agent's host fits its project; its place, refusals), `cargo test schedules::tests` (a schedule's place words), `cargo test tasks::agents`, `cargo test dispatcher::pool`
 - [x] AC-141 — `cargo test dispatcher::pool`, `cargo test dispatcher::plan`, `cargo test tasks::limits`, `web/test/e2e_liveboardpool.mjs` (an empty-box offer, a draft typed before its press, refusal preserving the pane/draft/unqueued task, then an empty-box close)
 - [x] AC-142 — `cargo test dispatcher::runs`, `cargo test dispatcher::plan`, `cargo test tasks::tools`, `web/test/e2e_liveboardagents.mjs` (the tiles: `web/test/e2e_liveboardpool.mjs`), `web/test/e2e_navsession.mjs` (the list's head key)
 - [x] AC-204 — `cargo test dispatcher::firstprompt` (the words and files checked), `web/test/e2e_liveboardpool.mjs` (typed once through the gate, a refused control character), `web/test/e2e_sessbox.mjs` (`node web/test/e2e_all.mjs webSessBox`: the dock, files, dropped tasks, the draft, the fold at Start, the board kept with its line and link, a refusal, a miss)
 - [x] AC-143 — `cargo test dispatcher::usage`, `cargo test tasks::agents`, `web/test/e2e_liveboardagents.mjs`
 - [x] AC-168 — `cargo test subscriptions`, `cargo test usageask`, `cargo test usageread`, `cargo test settings::tests::ac168`, `cargo test cli::statusline`, `cargo test cli::hooktokens`, `scripts/e2e_hooks.py`, `web/test/e2e_liveboardsubs.mjs` (a stripe under 40% green, over 90% red)
+- [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
 - [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, the asking conversation required, each refusal of its gate, Archive, a stale question, RUN's way), `node web/test/e2e_all.mjs webAnswerKeys` (the keys, wide and phone, Chromium and WebKit); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
 - [ ] AC-157 — `cargo test dispatcher::plan`, `cargo test dispatcher::press`, `cargo test dispatcher::hooks` (held initial event, early tools and mixed outcomes), `cargo test dispatcher::start` (stale start watcher), `cargo test ac122_ac157_codex_run` (a second RUN carries the answer with the saved Codex ID), `cargo test tasks::tools`, `cargo test tasks::integration_queue` (early integration), `cargo test cli::mcp`, `node web/test/e2e_all.mjs webQuestionChoices`, `web/test/e2e_livedispatcher.mjs`

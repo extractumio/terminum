@@ -1106,6 +1106,13 @@ terminum hosts off|on|retry|remove|files-remove devbox
   is looked at again when terminum next starts; an agent installed later gets the hooks when
   terminum next starts or upgrades, or at once with this command.
 - Only agents in the host's default tmux server are seen.
+- **Folder and project…** in the host's menu: the host's [+] opens a window in that folder, and,
+  with a project, that window joins it (its manager), while every other session on the host
+  reaches the project's tasks as a worker (never integration: integrate from this Mac or from a
+  session added to the project). The header says `→ <project>`.
+- **An agent on a host**: its window on the board has a Server field, the project's place or a
+  host whose project it is; RUN, + Session and schedules start it there, in the host's folder,
+  and its stripes read that host's account (its usage command runs there over ssh).
 - **tmux 3.8 or newer**, on the Mac and on hosts: before 3.6 tmux leaks memory with every screen
   read; before 3.8 its server can crash when a session ends, ending every terminal in it. The
   install says when terminum's own server is older. After `brew upgrade tmux` the running server
