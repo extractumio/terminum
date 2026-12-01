@@ -2,7 +2,7 @@
 // A folder's color (AC-01): one hue per folder, apart for unrelated folders, near for nested ones.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { folderHues, folderKey } from "../static/dircolors.js";
+import { HOST_HUES, folderHues, folderKey, hostHues } from "../static/dircolors.js";
 
 const key = (dir, host = null) => folderKey({ sub: ["zsh", dir], host });
 const gap = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
@@ -39,4 +39,20 @@ test("a folder inside another is near its hue, nearer the deeper it lies, and st
 test("a host's folders are apart from this Mac's same paths", () => {
   const h = folderHues([key("~/a"), key("~/a/x"), key("~/a", "devbox")]);
   assert.ok(gap(h.get(key("~/a")), h.get(key("~/a", "devbox"))) >= 179);
+});
+
+test("AC-01 each host its own hue, from its name, the same whatever order the list gives", () => {
+  const h = hostHues(["devbox", null, "buildbox", "devbox", "api"]);
+  assert.deepEqual([...h.keys()].sort(), ["api", "buildbox", "devbox"]);
+  assert.equal(new Set(h.values()).size, 3);
+  assert.deepEqual(hostHues(["api", "devbox", "buildbox"]), h);
+  for (const v of h.values()) assert.ok(HOST_HUES.includes(v));
+});
+
+test("AC-01 hosts take distinct hues until all eight are taken, none near this Mac's blue", () => {
+  const names = Array.from({ length: 8 }, (_, i) => `host${i}`);
+  assert.equal(new Set(hostHues(names).values()).size, 8);
+  assert.equal(hostHues([...names, "host8"]).size, 9);
+  for (const v of HOST_HUES) assert.ok(gap(v, 255) >= 40, `hue ${v} too near the local blue`);
+  assert.equal(hostHues([]).size, 0);
 });

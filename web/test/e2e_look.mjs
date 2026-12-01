@@ -117,6 +117,22 @@ export async function webLook(browser, name) {
     }));
     check("look: a group header's buttons (copy, import, New Window, ⋯) share one size, radius and color",
       head.length === 4 && head[0][0] === "new" && new Set(head.map(([, l]) => l)).size === 1, JSON.stringify(head));
+    // AC-01: a host's name in its own saturated color, in its group's header and in its rows, readable on a dark and a light theme
+    const hostc = await page.evaluate(async () => { const { pageColors, contrast } = await import("/contrast.js"); const root = document.documentElement;
+      const css = root.style.cssText, cls = root.className, meta = document.querySelector('meta[name="theme-color"]').content;
+      const cx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const hex = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); return "#" + [...cx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join(""); };
+      const read = () => { const bg = hex(getComputedStyle(root).getPropertyValue("--t-bg").trim());
+        const label = hex(getComputedStyle(document.querySelector('#sessions .grp[data-wid="devbox/terminum"] h2 .label')).color);
+        const row = hex(getComputedStyle(document.querySelector('#sessions .item[data-id="tmux:devbox:default:%1"] .host')).color);
+        return [label, row, contrast(bg, label)]; };
+      const dark = read();
+      pageColors({ bg: "#ffffff", fg: "#202020", cursor: "#202020", dark: false });
+      const light = read();
+      root.style.cssText = css; root.className = cls; document.querySelector('meta[name="theme-color"]').content = meta;
+      return { dark, light }; });
+    check("look: a host's name is in its own color in its group's header and rows, not the old violet, 4.5:1 on a dark and a light theme (AC-01)",
+      [hostc.dark, hostc.light].every(([l, r, c]) => l === r && l !== "#a98bff" && c >= 4.5) && hostc.dark[0] !== hostc.light[0], JSON.stringify(hostc));
     const counts = await page.evaluate(() => [...document.querySelectorAll("#sessions .grp h2 .count")].filter((c) => c.offsetParent).map((c) => Math.round(c.getBoundingClientRect().right)));
     check("look: the groups' counts end in one column, a header of four buttons among them", counts.length > 1 && Math.max(...counts) - Math.min(...counts) <= 1, JSON.stringify(counts));
     if (phone) {

@@ -79,7 +79,7 @@ Open questions:
 
 | ID | Priority | Case |
 |---|---|---|
-| AC-01 | [MUST / P0] | The user sees every tmux session, window and pane of the local server (and of attached hosts) in the session list within 2 s of a change, grouped by session, with each row's title, program, folder and host, and can filter them. |
+| AC-01 | [MUST / P0] | The user sees every tmux session, window and pane of the local server (and of attached hosts) in the session list within 2 s of a change, grouped by session, with each row's title, program, folder and host (each host in a color of its own), and can filter them. |
 | AC-02 | [MUST / P0] | The user opens a pane and sees tmux's screen in the session's theme within 1 s with the last 1000 lines of history, loads older lines up to 10,000, and sees output as it arrives, at most 30 frames a second, each frame only the rows that changed. |
 | AC-03 | [MUST / P0] | The user types, pastes and presses hot keys and the bytes reach the pane as a terminal would send them: a key echoes within 100 ms on the Mac's network, held keys repeat, special keys go by tmux's names so a full-screen program gets its own encoding. |
 | AC-04 | [SHOULD / P1] | The page draws the pane sized to the active browser window; on the normal screen its lines re-flow to the view whatever tmux's width, a full-screen program's grid is drawn as it is, scaled to the view when wider (7 px at least). |
@@ -154,7 +154,12 @@ Scenario: AC-01 happy path — filter and ⌘K
   Then only rows whose title, folder, host or program contains "doc" stay, flat, and Enter opens the first
 Scenario: AC-01 edge — a remote host's session
   Given host "devbox" is attached (terminum-remote.md AC-81)
-  Then its group reads "devbox" in cornflower blue (its session on the host is always "terminum"), every row names the host in violet, and its folders are the host's
+  Then its group reads "devbox" (its session on the host is always "terminum") and every row names the host, both in the host's own color, and its folders are the host's
+Scenario: AC-01 edge — each host its own color
+  Given hosts "devbox" and "buildbox" are attached, and "buildbox" has "work" of its tmux attached by name (AC-89)
+  Then each host has a saturated color of its own, as a terminal's ANSI colors: its group's name, its "tmux" and "terminum" marks, the group of each of its attached sessions and every row naming it (in a project too, and the shown pane's header) are in it; this Mac's sessions keep blue
+  And the color comes from the host's name in one of eight hues, none near this Mac's blue: every page and device gives a host the same one, two hosts get two while eight are not taken, and a host keeps its color while the hosts listed stay the same
+  And on a light theme the same hues are darker, so the names keep 4.5:1 against the list
 Scenario: AC-01 edge — the first start
   Given no tmux server on the "terminum" socket
   When terminumd starts

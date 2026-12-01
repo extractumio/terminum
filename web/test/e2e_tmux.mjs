@@ -109,7 +109,7 @@ export async function webTmux(browser, name) {
         && await page.isHidden("#addhost") && await page.inputValue("#addhostssh") === "" && !(await page.$("#addhostfiles")) && sets.includes("by themselves"),
       JSON.stringify({ first, waits, sent: last("addhost") }));
 
-    // a host's group: cornflower blue, its state; rows name the host in violet; its menu
+    // a host's group: its name in the host's own color (AC-01), its state; rows name the host in that color; its menu
     const host = (state, extra = {}) => group("devbox", [item("tmux:devbox:default:%1", "build", { host: "devbox", sub: ["make", "~/src"] })],
       { host: "devbox", state, new: state === "attached" ? "New window" : null, ...extra });   // as terminumd: no tmux, no new window
     f.say({ t: "layout", groups: [...LAYOUT, host("reconnecting", { why: "reconnecting (2 s)" })] });
@@ -130,8 +130,8 @@ export async function webTmux(browser, name) {
       return { sess: h.querySelector(".tsess")?.textContent, copy: h.querySelector(".attach")?.title }; });
     check("AC-01 a group names its tmux session and has a copy button for the attach command",
       tsess.sess === "terminum" && tsess.copy === `Copy: ${ATTACH}`, JSON.stringify(tsess));
-    check("AC-81 host group: its name and its >_ in cornflower blue, its state on a line under it (a long one wrapped in full), rows naming the host in violet",
-      seen.label === "devbox" && seen.state === "reconnecting (2 s)" && seen.color === "rgb(100, 149, 237)" && seen.icon === seen.color && seen.row === "rgb(169, 139, 255)" && seen.rowText === "devbox"
+    check("AC-81 host group: its name and its >_ in the host's own color, its state on a line under it (a long one wrapped in full), rows naming the host in that color (AC-01)",
+      seen.label === "devbox" && seen.state === "reconnecting (2 s)" && /^oklch\(/.test(seen.color) && seen.icon === seen.color && seen.row === seen.color && seen.rowText === "devbox"
         && failed.label === "devbox" && failed.state === WHY && failed.lines >= 2 && failed.inside, JSON.stringify({ seen, failed }));
     await headClick(page, '#sessions .grp[data-wid="devbox/terminum"]', '.hostbtn');
     const offered = await page.evaluate(() => [...document.querySelectorAll("#hostmenu button")].map((b) => b.textContent));

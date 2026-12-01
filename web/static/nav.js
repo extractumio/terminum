@@ -6,7 +6,7 @@
 // number and title, then host · program · folder · titles, and a coding agent's state in a
 // column of its own.
 import { openReport } from "./reportlink.js";
-import { folderHues, folderKey } from "./dircolors.js";
+import { folderHues, folderKey, hostHues } from "./dircolors.js";
 import { subOf } from "./follow.js";
 import { icon } from "./icons.js";
 import { glide } from "./listmove.js";
@@ -53,6 +53,9 @@ export function stateIcon(state, size) {
 }
 
 let hues = new Map();                  // each folder's hue (AC-01): the last list's, for a row drawn without one too (a card's, terminum-kanban.md AC-134)
+let hostHue = new Map();               // each host's hue (AC-01): the last list's, for the shown pane's header too
+/** A host's color (AC-01), null for a host the list has not shown. */
+export const hostColor = (host) => hostHue.has(host) ? `oklch(var(--host-l) var(--host-c) ${hostHue.get(host)})` : null;
 // a coding agent's own mark (their owners' trademarks, outside terminum's licenses: NOTICE)
 const MARKS = { claude: ["agents/claude.svg", "Claude Code"], codex: ["agents/codex.svg", "Codex"] };
 // a program shown by its mark alone, by its name as tmux has it (no coding agent's input box: its own full screen)
@@ -123,7 +126,9 @@ export function metaLine(parts, hostFirst) {
   parts.forEach((p, i) => {
     if (i) s.append(el("span", "sep", "·"));
     const cls = i === 0 && hostFirst ? "host" : i === parts.length - 1 ? "last" : i === prog && /^[\w.+-]+$/.test(p) ? "prog" : "";
-    s.append(el("span", [cls, AGENT_WORDS[p]].filter(Boolean).join(" "), p));
+    const part = el("span", [cls, AGENT_WORDS[p]].filter(Boolean).join(" "), p);
+    if (cls === "host" && hostColor(p)) part.style.setProperty("--hostc", hostColor(p));
+    s.append(part);
   });
   return s;
 }
@@ -317,6 +322,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
   const frag = document.createDocumentFragment();
   // a session of the user's tmux on a host that is down waits for that host: the same state, the same look
   hues = folderHues(groups.flatMap((g) => g.items.map(folderKey)));
+  hostHue = hostHues(groups.flatMap((g) => [g.host, ...g.items.map((it) => it.host)]));
   const down = new Map(groups.filter((g) => g.host && !g.attached && g.state && g.state !== "attached").map((g) => [g.host, g.state]));
   let shown = 0;
   const { kids, topsOf, leftOf } = membership(groups, projects);
@@ -394,6 +400,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     const sec = el("section", `grp tinted ${g.kind}` + (g.host ? " hostgrp" : "") + (gs && gs !== "attached" ? ` ${gs}` : ""));
     above = groupHue(tinted++, above, below);
     sec.style.setProperty("--proj", hueColor(above));
+    if (hostColor(g.host)) sec.style.setProperty("--hostc", hostColor(g.host));
     if (g.wid) sec.dataset.wid = g.wid;
     sec.dataset.part = id;
     const h = el("h2");
