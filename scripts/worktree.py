@@ -142,6 +142,8 @@ def ours(cwd):
 
 
 LOCK_WAIT_MS = 5000
+# newer git (2.49's batched fetch) says a ref whose lock another fetch holds "already exists", not "cannot lock ref"
+HELD = re.compile(r"fetching ref (\S+) failed: reference already exists")
 
 
 def fetched(cwd, timeout):
@@ -170,9 +172,17 @@ def fetched(cwd, timeout):
             return f"no answer in {timeout} s"
         if fetch.returncode == 0:
             return None
-        if "cannot lock ref" not in words:
+        if "cannot lock ref" not in words and not HELD.search(words):
             break
-    return words or "git fetch failed"
+    return held_named(words, cwd) or "git fetch failed"
+
+
+def held_named(words, cwd):
+    """git's words, naming the lock newer git leaves out while `<ref>.lock` is still there."""
+    refs = HELD.findall(words)
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=cwd)) if refs else None
+    locks = [f"{ref}.lock" for ref in refs if (common / f"{ref}.lock").exists()]
+    return words + (f" ({', '.join(locks)} held: a fetch that runs, or one killed that left it)" if locks else "")
 
 
 def exclude(primary):
