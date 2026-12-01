@@ -219,3 +219,41 @@ fn ac257_sunset_age_and_exemptions() {
         Ok(())
     }).unwrap();
 }
+
+#[test]
+fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
+    let f = fixture("config-engine-reuse");
+    f.store.with(|tx| {
+        let mut saved = settings::read(tx, PROJECT)?;
+        saved.settings.engine_board = Some(OTHER.into());
+        settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW - 1)?;
+        let engine = |requirement: &str| json!({"detector":NAME,"action":{"operation":"engine","requirement":requirement}});
+        let file = |tx: &Transaction, round: &str, change: &Value, at: i64| -> Result<String, String> {
+            let replay = config::preview(tx, PROJECT, round, serde_json::from_value(change.clone()).unwrap(), at)?["replay"].clone();
+            let input = serde_json::from_value(json!({"change": change, "replay": replay})).unwrap();
+            let verified = config::verify(tx, PROJECT, round, input, at)?;
+            Ok(config::submit(tx, PROJECT, round, verified, at)?.task.unwrap())
+        };
+        let query = engine("query");
+        let first = file(tx, "round-1", &query, NOW)?;
+        assert_eq!(file(tx, "round-2", &query, NOW + 1)?, first, "a later round reuses the open task");
+        let mut owner = settings::read(tx, PROJECT)?;
+        owner.settings.budgets.round_token_ceiling = Some(100);
+        settings::write_at(tx, PROJECT, owner.revision, owner.settings, NOW + 2)?;
+        assert_eq!(file(tx, "round-3", &query, NOW + 3)?, first, "a new settings revision reuses it too");
+        let field = file(tx, "round-3", &engine("recorded_field"), NOW + 3)?;
+        assert_ne!(field, first, "another kind is another request");
+        let filed: i64 = tx.query_row("SELECT count(DISTINCT task) FROM supervisor_config_changes WHERE project = ?1",
+            [PROJECT], |r| r.get(0)).map_err(sql)?;
+        assert_eq!(filed, 2);
+
+        tx.execute("UPDATE tasks SET status = 'DONE' WHERE id = ?1", [&ops::get(tx, &first)?.key]).map_err(sql)?;
+        let second = file(tx, "round-4", &query, NOW + 4)?;
+        assert_ne!(second, first, "a DONE task lets a new request through");
+        tx.execute("UPDATE tasks SET archived_at = ?2 WHERE id = ?1", (&ops::get(tx, &second)?.key, NOW + 5)).map_err(sql)?;
+        let third = file(tx, "round-5", &query, NOW + 6)?;
+        assert!(third != first && third != second, "an archived task lets a new request through");
+        assert_eq!(file(tx, "round-6", &query, NOW + 7)?, third);
+        Ok(())
+    }).unwrap();
+}
