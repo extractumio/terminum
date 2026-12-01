@@ -119,6 +119,33 @@ fn ac237_judgment_reserve_and_caps() {
 }
 
 #[test]
+fn ac237_an_ordinary_round_stays_under_the_default_cap() {
+    let f = Fixture::new("round-default-cap");
+    enabled(&f, json!({}));
+    f.task("baseline", Some("Feature"), "P2", "DONE", NOW - DAY);
+    f.run("baseline", "round-run", "agent", NOW);
+    let cap = governor::DEFAULT_ROUND_TOKENS as i64;
+    f.write("INSERT INTO supervisor_rounds (id,run,project,generation,fingerprint,signal_revision,case_file,
+        deadline,token_cap) VALUES ('case','round-run',?1,1,'signal',1,'{}',?2,?3)", (PROJECT, NOW + 900, cap));
+    f.write("INSERT INTO usage (run, agent_id, at, input, output, cache_write, cache_read, model)
+        SELECT id, agent_id, ?2, 30, 8000, 70000, 1270000, 'claude-opus' FROM runs WHERE id = ?1", ("round-run", NOW + 2));
+    let overrun = |tx: &Transaction| tx.query_row("SELECT budget_overrun_at IS NOT NULL, failure IS NOT NULL
+        FROM supervisor_rounds WHERE id = 'case'", [], |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?))).map_err(sql);
+    f.store.with(|tx| {
+        assert_eq!(governor::spending(tx, PROJECT, NOW)?.judgment.round_limit_tokens, governor::DEFAULT_ROUND_TOKENS);
+        governor::judge_usage(tx, "round-run", NOW + 2)?;
+        assert_eq!(overrun(tx)?, (false, false), "a measured ordinary round, 94% cache reads");
+        Ok(())
+    }).unwrap();
+    f.cost("round-run", NOW + 3, cap);
+    f.store.with(|tx| {
+        governor::judge_usage(tx, "round-run", NOW + 3)?;
+        assert_eq!(overrun(tx)?, (true, true), "a real overrun still stops the round");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn ac237_exhausted_judgment_holds_back_a_due_fix_until_the_owner_raises_the_ceiling() {
     let f = Fixture::new("judgment-stopped");
     enabled(&f, json!({"judgment_floor_tokens":100, "judgment_ceiling":100, "fixes_ceiling":1.0}));

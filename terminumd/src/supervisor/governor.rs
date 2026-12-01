@@ -12,7 +12,9 @@ use super::{DAY, Evidence, WEEK, settings, signals, spend};
 
 pub(crate) const JUDGMENT_NOTICE: &str = "Supervisor judgment budget limit reached. Code-only work continues.";
 pub(crate) const FIX_NOTICE: &str = "Supervisor fix spend limit reached.";
-const DEFAULT_ROUND_TOKENS: u64 = 100_000;
+// A round counts every token its session reads, cache reads included: an ordinary Claude Code
+// round reads about 1.0-1.4M, so the default sits above that and only a real overrun crosses it.
+pub(super) const DEFAULT_ROUND_TOKENS: u64 = 3_000_000;
 
 #[derive(Default)]
 struct Usage {
