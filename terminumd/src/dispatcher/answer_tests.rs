@@ -41,7 +41,7 @@ fn history(store: &Store, id: &str) -> Vec<Value> {
 }
 
 fn answered(choice: Choice, question: &str) -> Answered {
-    Answered { choice, question: question.into() }
+    Answered { choice, question: question.into(), option: None }
 }
 
 #[test]
@@ -193,7 +193,7 @@ async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_onl
 #[tokio::test]
 async fn ac285_recommended_into_a_live_session_records_the_recommended_option() {
     let stage = Theirs::new("answer-recommended", "claude", "").await;
-    let options = json!({"kind": "operational", "options": [{"id": "v1", "label": "v1"}, {"id": "v2", "label": "v2"}], "recommended": "v2"});
+    let options = options();
     let (task, question) = stage.asked_here("claude", options);
     let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question, "text": "a draft that stays unsent"})).await;
     assert_eq!(status, StatusCode::OK, "{said}");
@@ -207,10 +207,12 @@ async fn ac285_recommended_into_a_live_session_records_the_recommended_option() 
 #[tokio::test]
 async fn ac285_a_session_that_cannot_take_it_now_keeps_nothing() {
     let stage = Theirs::new("answer-draft", "claude", "my own draft").await;
-    let (task, question) = stage.asked_here("claude", json!({}));
+    let (task, question) = stage.asked_here("claude", options());
     let before = history(&stage.app.tasks, &task.id).len();
-    let (status, said) = stage.press(&task.id, json!({"choice": "answer", "question": question, "text": "v2"})).await;
-    assert_eq!(said["error"].as_str(), Some("The session is not at an empty input box: answer there first"), "{status} {said}");
+    for pressed in [json!({"choice": "answer", "question": question, "text": "v2"}), json!({"choice": "option", "question": question, "option": "v1"})] {
+        let (status, said) = stage.press(&task.id, pressed).await;
+        assert_eq!(said["error"].as_str(), Some("The session is not at an empty input box: answer there first"), "{status} {said}");
+    }
     assert_eq!(history(&stage.app.tasks, &task.id).len(), before, "nothing kept of a press that did not go");
     assert_eq!(stage.app.tasks.with(|tx| ops::get(tx, &task.id)).unwrap().status, "WAIT FOR HUMAN");
     assert!(stage.typed_nothing(), "nothing typed");
@@ -336,7 +338,7 @@ async fn ac285_a_supervisor_round_s_pane_gets_nothing() {
 #[tokio::test]
 async fn ac285_recommended_as_run_keeps_its_choice_only_once_the_run_went() {
     let stage = Theirs::new("answer-going", "claude", "").await;
-    let options = json!({"kind": "operational", "options": [{"id": "v1", "label": "v1"}, {"id": "v2", "label": "v2"}], "recommended": "v2"});
+    let options = options();
     let (task, question) = asked(&stage.app.tasks, &stage.root, &stage.app.tmux.local.key("%999"), options);
     let mark = || Some(answered(Choice::Recommended, &question));
     let chosen = |h: &[Value]| h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v2"}));
@@ -372,10 +374,10 @@ async fn ac285_the_gate_types_only_once_the_hooks_recorded_the_turn_s_end() {
 #[tokio::test]
 async fn ac285_a_choice_refused_refuses_the_press_before_the_run() {
     let stage = Theirs::new("answer-refused", "claude", "").await;
-    let options = json!({"kind": "operational", "options": [{"id": "v1", "label": "v1"}, {"id": "v2", "label": "v2"}], "recommended": "v2"});
+    let options = options();
     let (task, question) = asked(&stage.app.tasks, &stage.root, &stage.app.tmux.local.key("%999"), options);
-    // the human already chose the other option by its key (AC-230)
-    stage.app.tasks.with(|tx| choices::answer(tx, &task.id, &question, "v1", ops::now())).unwrap();
+    // the human already chose the other option (AC-230)
+    stage.app.tasks.with(|tx| choices::record(tx, &ops::get(tx, &task.id)?, &question, "v1", ops::now())).unwrap();
     let ran = std::sync::atomic::AtomicBool::new(false);
     let done = going(&stage.app, &task.id, Some(answered(Choice::Recommended, &question)), async {
         ran.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -384,4 +386,84 @@ async fn ac285_a_choice_refused_refuses_the_press_before_the_run() {
     assert_eq!(done.unwrap_err(), "An option was already chosen for this question.");
     assert!(!ran.load(std::sync::atomic::Ordering::SeqCst), "the RUN never went");
     assert!(!history(&stage.app.tasks, &task.id).iter().any(|e| e["kind"] == "answer"));
+}
+
+/// A question's recorded options v1 and v2, v2 recommended (terminum-supervisor.md AC-230).
+fn options() -> Value {
+    json!({"kind": "operational", "options": [{"id": "v1", "label": "v1"}, {"id": "v2", "label": "v2"}], "recommended": "v2"})
+}
+
+#[tokio::test]
+async fn ac285_ac230_an_option_into_a_live_session_types_fixed_words_and_records_it() {
+    let stage = Theirs::new("answer-option", "claude", "").await;
+    let (task, question) = stage.asked_here("claude", options());
+    // an option not on the question is refused before anything is typed
+    let (_, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v9"})).await;
+    assert_eq!(said["error"].as_str(), Some("That option is not on the question."), "{said}");
+    assert!(stage.typed_nothing());
+    let (status, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v1", "text": "a draft that stays unsent"})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(stage.prompts(1).await, vec![Choice::Option.typed(&task.id)]);
+    assert!(!Choice::Option.typed(&task.id).contains("v1"), "the words are fixed: the agent reads its option by get_task");
+    let h = history(&stage.app.tasks, &task.id);
+    assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v1"})), "the pressed option is the choice");
+    assert!(!h.iter().any(|e| e["text"] == "a draft that stays unsent"));
+    let line = &h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"];
+    assert_eq!((&line["choice"], &line["option"], &line["way"]), (&json!("option"), &json!("v1"), &json!("typed")), "{line}");
+    assert_eq!(store_status(&stage, &task.id), "IN PROGRESS");
+}
+
+#[tokio::test]
+async fn ac285_ac230_an_option_elsewhere_goes_on_as_run_with_it() {
+    let stage = Theirs::new("answer-option-run", "claude", "").await;
+    let (task, question) = asked(&stage.app.tasks, &stage.root, &stage.app.tmux.local.key("%999"), options());
+    for wrong in [json!({"choice": "option", "question": question}), json!({"choice": "answer", "question": question, "text": "v1", "option": "v1"})] {
+        let (status, said) = stage.press(&task.id, wrong).await;
+        assert_eq!((status, said["error"].as_str()), (StatusCode::BAD_REQUEST, Some("An option goes with the option's press alone.")), "{said}");
+    }
+    let (_, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v9"})).await;
+    assert_eq!(said["error"].as_str(), Some("That option is not on the question."), "refused before a RUN window opens: {said}");
+    let (status, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v1"})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(said, json!({"run": true, "comment": "Go ahead with option v1."}));
+    // RUN carries the press: the option is the choice once the run went
+    let pressed: Answered = serde_json::from_value(json!({"choice": "option", "question": question, "option": "v1"})).unwrap();
+    going(&stage.app, &task.id, Some(pressed), async { Ok(json!({"ok": true})) }).await.unwrap();
+    let h = history(&stage.app.tasks, &task.id);
+    assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v1"})));
+    assert_eq!(h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"]["way"], "run");
+}
+
+#[tokio::test]
+async fn ac285_ac230_the_supervisor_s_own_card_records_the_option_and_starts_nothing() {
+    let stage = Theirs::new("answer-card", "claude", "").await;
+    let card = || stage.app.tasks.with(|tx| {
+        let t = ops::create(tx, HUMAN, NewTask { title: "Supervisor configuration decision".into(), ..Default::default() }, 1)?;
+        let by = crate::roles::supervisor::author(tx, &t.project)?;
+        let q = crate::tasks::comments::wait_for_owner(tx, &by, &t, ASKED, &options(), 2)?;
+        Ok((t, q))
+    }).unwrap();
+    for (choice, chosen) in [("option", "v1"), ("recommended", "v2")] {
+        let (task, question) = card();
+        let (status, said) = stage.press(&task.id, json!({"choice": choice, "question": question, "option": (choice == "option").then_some("v1")})).await;
+        assert_eq!((status, said.clone()), (StatusCode::OK, json!({"recorded": true})), "{choice}: no RUN, nothing typed");
+        let h = history(&stage.app.tasks, &task.id);
+        assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": chosen})), "{choice}: the owner's decision is recorded");
+        assert_eq!(h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"]["way"], "recorded");
+        let (_, again) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v1"})).await;
+        assert_eq!(again["error"].as_str(), Some("That question is no longer waiting for an answer."), "{again}");
+    }
+    // the Supervisor's question handed to the human on a task an agent held (AC-213): its agent goes on with it
+    let (task, _) = asked(&stage.app.tasks, &stage.root, &stage.app.tmux.local.key("%999"), json!({}));
+    let question = stage.app.tasks.with(|tx| {
+        let by = crate::roles::supervisor::author(tx, &task.project)?;
+        crate::tasks::comments::wait_for_owner(tx, &by, &ops::get(tx, &task.id)?, ASKED, &options(), 3)
+    }).unwrap();
+    let (status, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v1"})).await;
+    assert_eq!((status, said.clone()), (StatusCode::OK, json!({"run": true, "comment": "Go ahead with option v1."})), "{said}");
+    assert!(stage.typed_nothing());
+}
+
+fn store_status(stage: &Theirs, id: &str) -> String {
+    stage.app.tasks.with(|tx| ops::get(tx, id)).unwrap().status
 }

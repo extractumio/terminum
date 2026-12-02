@@ -2,7 +2,7 @@
 //! AC-230 and AC-157: recording a choice uses the existing human-answer path.
 
 use super::*;
-use crate::tasks::{closeout::ASKED, ops::NewTask, store::Store, tools::{self, Who}};
+use crate::tasks::{closeout::ASKED, ops::{self, NewTask}, store::Store, tools::{self, Who}};
 
 fn fixture(name: &str) -> (Store, std::path::PathBuf, Who, String) {
     let dir = crate::testutil::fresh_dir(name);
@@ -46,6 +46,13 @@ fn ac230_ask_human_refuses_invalid_fields_before_moving_or_adding_a_comment() {
     }).unwrap();
 }
 
+/// An option recorded on a question still waiting, as a press of terminum-dispatcher.md AC-285 checks and records it.
+fn record_waiting(tx: &Transaction, task: &str, question: &str, option: &str, at: i64) -> Result<(String, bool), String> {
+    let t = ops::get(tx, task)?;
+    still_waits(tx, &t, question)?;
+    record(tx, &t, question, option, at)
+}
+
 #[test]
 fn ac230_ac157_picks_once_and_free_text_uses_the_same_resume_path() {
     let (store, dir, who, task) = fixture("question-choices");
@@ -53,13 +60,13 @@ fn ac230_ac157_picks_once_and_free_text_uses_the_same_resume_path() {
     tools::run(&store, &dir, &who, "ask_human", &a).unwrap();
     let event = store.with(|tx| {
         let t = ops::get(tx, &task)?;
-        let question = current(tx, &t)?.unwrap();
+        let question = waiting(tx, &t)?.unwrap();
         let e = ops::history(tx, &task)?.as_array().unwrap().iter().find(|e| e["id"] == question).unwrap().clone();
         assert_eq!(e["question"], json!({"kind": a["kind"], "options": a["options"], "recommended": a["recommended"]}));
         assert_eq!(e["text"], a["questions"]);
         Ok(question)
     }).unwrap();
-    let choose = |event: &str, option: &str| store.with(|tx| answer(tx, &task, event, option, 10));
+    let choose = |event: &str, option: &str| store.with(|tx| record_waiting(tx, &task, event, option, 10));
     assert_eq!(choose(&event, "missing").unwrap_err(), "That option is not on the question.");
     let (picked, kept) = choose(&event, "wait").unwrap();
     assert!(kept);
@@ -86,7 +93,7 @@ fn ac230_ac157_picks_once_and_free_text_uses_the_same_resume_path() {
     assert_eq!(choose(&event, "wait").unwrap_err(), STALE, "a later question supersedes it");
     let newest = store.with(|tx| {
         let t = ops::get(tx, &task)?;
-        let next = current(tx, &t)?.unwrap();
+        let next = waiting(tx, &t)?.unwrap();
         assert_eq!(ops::answers(tx, &task)?.unwrap(), Vec::<String>::new());
         ops::move_to(tx, HUMAN, &task, "IN PROGRESS", 14)?;
         ops::move_to(tx, HUMAN, &task, "WAIT FOR HUMAN", 15)?;
@@ -101,7 +108,7 @@ fn ac230_kind_can_be_recorded_without_making_a_free_text_question_selectable() {
     tools::run(&store, &dir, &who, "ask_human", &json!({"id": task, "questions": ASKED, "kind": "strategic"})).unwrap();
     store.with(|tx| {
         let t = ops::get(tx, &task)?;
-        assert_eq!(current(tx, &t)?, None);
+        assert_eq!(asked(tx, &t)?.map(|(_, options)| options), Some(false), "it waits with no option to press");
         assert!(ops::history(tx, &task)?.as_array().unwrap().iter().any(|e| e["question"] == json!({"kind": "strategic"})));
         Ok(())
     }).unwrap();

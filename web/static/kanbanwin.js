@@ -301,9 +301,8 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     try { await commentWork(() => work(current)); } finally {
       await refresh(false, true);                  // the action held any task changes it heard while busy
       note?.wait();
-      const restore = focused?.matches(".question-choices button") ? body.querySelector(".choice-saved") ?? focused : focused;
-      if (current() && box.contains(restore) && restore.isConnected && !restore.matches(":disabled")
-        && (document.activeElement === document.body || document.activeElement === box)) restore.focus({ preventScroll: true });
+      if (current() && box.contains(focused) && focused.isConnected && !focused.matches(":disabled")
+        && (document.activeElement === document.body || document.activeElement === box)) focused.focus({ preventScroll: true });
     }
   }
 
@@ -331,7 +330,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
 
   /** The window's keys at its foot, for `t` as it stands: what is seldom pressed at the left (Archive, Stop waiting,
    *  Give up in the danger color), Save and Run at the right. */
-  function commentKeys(t, n) {
+  function commentKeys(t, n, asked) {
     // A refresh keeps the keys under the press; a different task gets keys of its own.
     if (commentId !== t.id) {
       commentSave = button("fromright", "Save");
@@ -344,8 +343,6 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     const busy = t.waits || (t.run_holds && t.status === "IN PROGRESS"), on = firstOn(t);
     save.classList.toggle("primary", Boolean(busy));
     save.onclick = () => commentAction(n, () => keepComment(n, t));
-    // its agent's question waits: Answer stands for Run, Continue with Recommended beside Archive (terminum-dispatcher.md AC-285)
-    const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
     // its label written only when it changes: a redraw under a held key would lose WebKit's click (AC-122)
     const label = asked ? "Answer" : "Run";
     if (run.textContent !== label) run.textContent = label;
@@ -421,12 +418,10 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     drawn = JSON.stringify(t);
     $("tasktitle").textContent = `${t.id} ${t.title}`;
     const scroll = body.scrollTop, n = noteFor(t.id), kin = family(t, { openTask, newSubtask, patch, send });
-    const pickChoice = (question, option) => commentAction(n, async () => {
-      try {
-        await api(`/api/tasks/${t.id}/comments/${question}/choice`, { method: "POST", body: { option } });
-      } catch (e) { say(e.message); }
-    });
-    const { lead, rest } = activity(t, { refresh, confirmed, pickChoice, leads });
+    // its agent's question waits: Answer stands for Run, Continue with Recommended beside Archive, its options go on
+    // as they are pressed (terminum-dispatcher.md AC-285)
+    const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
+    const { lead, rest } = activity(t, { refresh, confirmed, choose: asked?.choose, leads });
     leads = Boolean(lead);
     n.area.placeholder = `${lead && t.status === "WAIT FOR HUMAN" ? "Your answer" : "Comment"}, Markdown. Drop or paste files here.`;
     // the comment being written stays where it is, never taken out: its focus, cursor and files on their way stay too
@@ -437,7 +432,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
       n.wrap.before(lead);
       n.wrap.after(own(t), rest, kin);
     } else n.wrap.before(own(t), kin, rest);
-    commentKeys(t, n);
+    commentKeys(t, n, asked);
     body.scrollTop = scroll;
   }
 

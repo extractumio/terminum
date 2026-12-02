@@ -725,10 +725,10 @@ Scenario: AC-229 failure — no functioning outbound path
 ### AC-230 — Recorded question choices [SHOULD / P1]
 
 ```gherkin
-Scenario: AC-230 happy path — one press saves an answer
+Scenario: AC-230 happy path — one press answers
   Given the agent asks API-41's operational question with options Retry and Wait, recommending Wait
   When the owner presses Wait on the task's window
-  Then the question keeps its kind, options and recommendation, the answer records Wait, and RUN carries the saved human answer as terminum-dispatcher.md AC-157 says
+  Then the question keeps its kind, options and recommendation, the answer records Wait, and it goes on at once as an answer (terminum-dispatcher.md AC-285, AC-157)
 
 Scenario: AC-230 edge — text and existing questions
   Given a question has stored options or predates option recording
@@ -1908,7 +1908,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-227 — `ac227_bounded_channel_stdin_and_exit` and `ac227_templates_exclude_case_prose_and_use_only_a_validated_origin` cover execution and the four templates. `scripts/e2e_supervisor.py` exercises signed-in configuration, the watchdog's notice and its all-clear. `e2e_supervisor_comms.py` covers the thread that queues the answer notice.
 - [x] AC-228 — `ac228_repeat_escalation_snooze_and_acknowledgment`, `ac228_acknowledged_incident_updates_keep_the_cool_down` and `ac228_quiet_hours_defer_ordinary_notices_and_keep_all_incidents` exercise the ladder, update cool-down and quiet hours. `ac228_an_incident_that_cleared_during_quiet_hours_sends_one_all_clear`, `ac228_a_waiting_notice_takes_quiet_hours_eligibility_from_its_own_latest_state`, `ac228_a_waiting_page_goes_only_while_the_owner_still_needs_it` and `ac228_a_supervisor_turned_back_on_pages_its_open_incidents_once` cover the stale backlog after quiet hours and after the Supervisor is turned back on.
 - [x] AC-229 — `ac229_next_channel_weekly_test_and_local_recovery` covers the weekly check, fallback and local recovery. `scripts/e2e_supervisor.py` exercises the signed-in test and the live failure path. `webSupervisor` checks the tab's test status.
-- [x] AC-230 — `cargo test ac230` covers the old store, validation and answer records. `node web/test/e2e_all.mjs webQuestionChoices` checks wide and touch windows in Chromium and WebKit. `web/test/e2e_livedispatcher.mjs` checks the live answer and continuation.
+- [x] AC-230 — `cargo test ac230` covers the old store, validation and answer records. `node web/test/e2e_all.mjs webQuestionChoices` checks wide and touch windows in Chromium and WebKit. `web/test/e2e_livedispatcher.mjs` checks the live option press and continuation.
 - [x] AC-231 — `ac231_supervisor_tools_pane_and_token` in `scripts/e2e_roles.py` checks every existing catalog tool at all three levels, pane identity, project scope and the fixed Dispatcher prompt. `ac231_supervisor_marks_follow_only_restored_panes`, `ac231_ac232_each_level_allows_exactly_its_list_of_the_catalog` and `ac231_an_unknown_local_peer_is_refused_while_a_supervisor_pane_is_marked` cover restored identity, the precise allowlists and an unknown caller. `e2e_supervisor_rounds.py` and `e2e_supervisor_comms.py` exercise the launchers' real pane marks.
 - [x] AC-232 — `scripts/e2e_roles.py` checks the owner changing a live pane's level, and `scripts/e2e_supervisor_settings.py` checks that importing preferences preserves it. `ac232_owner_sets_level_and_all_levels_page` delivers charter-breach notices to a private command at every level.
 - [x] AC-233 — `supervisor::rounds::admission_tests` (`ac233_no_signal_starts_a_round_without_the_owners_press`, `ac233_the_waiting_reason_is_written_for_the_owners_request_only`) and `ac233_ac237_ac238_the_upgrade_ends_self_started_rounds_and_keeps_fix_tasks_from_starting` cover owner-only admission, one round per fingerprint, the waiting reason and the upgrade. `e2e_supervisor_rounds.py` checks that a raised signal starts no round, then the signed press, deduplication and the incident press in private tmux; `e2e_supervisor_comms.py` that no review or audit is scheduled.

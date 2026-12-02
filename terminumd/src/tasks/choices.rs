@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Recorded choices on an agent's question and a human's answer (AC-230, AC-157).
 
-use axum::{extract::{Path, State}, response::Response, routing::post, Json, Router};
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{api, comments, ops::{self, sql, Task}, store::HUMAN};
+use super::{api, comments, ops::{sql, Task}, store::HUMAN};
 use crate::app::Shared;
 
 pub(crate) const OPTIONS_MOST: usize = 12;
@@ -94,11 +93,6 @@ pub(super) fn asked(tx: &Transaction, t: &Task) -> Result<Option<(String, bool)>
         (&t.key, row), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)
 }
 
-/// The current structured question, if the task is still waiting for that question.
-fn current(tx: &Transaction, t: &Task) -> Result<Option<String>, String> {
-    Ok(asked(tx, t)?.filter(|(_, options)| *options).map(|(id, _)| id))
-}
-
 /// The question the task still waits on, with recorded options or not (terminum-dispatcher.md AC-285).
 pub(crate) fn waiting(tx: &Transaction, t: &Task) -> Result<Option<String>, String> {
     Ok(asked(tx, t)?.map(|(id, _)| id))
@@ -115,23 +109,19 @@ pub(crate) fn asked_in(tx: &Transaction, question: &str) -> Result<Option<String
         .optional().map(Option::flatten).map_err(sql)
 }
 
+/// Who asked `question`.
+pub(crate) fn asker(tx: &Transaction, question: &str) -> Result<Option<String>, String> {
+    tx.query_row("SELECT author FROM events WHERE id = ?1", [question], |r| r.get(0)).optional().map_err(sql)
+}
+
 /// Its recommended option, when `question` recorded options (AC-230).
 pub(crate) fn recommended(tx: &Transaction, question: &str) -> Result<Option<String>, String> {
     tx.query_row("SELECT json_extract(data, '$.question.recommended') FROM events WHERE id = ?1", [question], |r| r.get(0))
         .optional().map(Option::flatten).map_err(sql)
 }
 
-/// The human's option `option` on `question` of `task`, kept as their comment: its event, and whether it is new.
-pub(crate) fn answer(tx: &Transaction, task: &str, question: &str, option: &str, at: i64) -> Result<(String, bool), String> {
-    let t = ops::get(tx, task)?;
-    if current(tx, &t)?.as_deref() != Some(question) {
-        return Err(STALE.into());
-    }
-    record(tx, &t, question, option, at)
-}
-
-/// `option` on `question` of `t`, kept as the human's comment, the question judged waiting by the caller: by `answer`,
-/// or by a press that went with it (terminum-dispatcher.md AC-285). Its event, and whether it is new.
+/// `option` on `question` of `t`, kept as the human's comment, the question judged waiting by the caller: a press that
+/// went with it (terminum-dispatcher.md AC-285). Its event, and whether it is new.
 pub(crate) fn record(tx: &Transaction, t: &Task, question: &str, option: &str, at: i64) -> Result<(String, bool), String> {
     let listed: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM events,
         json_each(data, '$.question.options') o WHERE events.id = ?1 AND json_extract(o.value, '$.id') = ?2)",
@@ -153,30 +143,11 @@ pub(crate) fn record(tx: &Transaction, t: &Task, question: &str, option: &str, a
     Ok((event, true))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Pick {
-    option: String,
-}
-
 /// A choice newly recorded on task `id`: its session hears of it, every page, and the Supervisor reads it (AC-230).
 pub(crate) fn announce(app: &Shared, id: &str, event: &str) {
     super::notify::comment_added(app, id, event, None);
     api::told(app, id);
     app.supervisor.wake();
-}
-
-async fn choose(State(app): State<Shared>, Path((id, question)): Path<(String, String)>, Json(body): Json<Pick>) -> Response {
-    let task = id.clone();
-    let done = api::store(&app, move |tx| answer(tx, &task, &question, &body.option, ops::now())).await;
-    if let Ok((event, true)) = &done {
-        announce(&app, &id, event);
-    }
-    api::answer(done.map(|(event, _)| json!({"event": event})))
-}
-
-pub(super) fn routes() -> Router<Shared> {
-    Router::new().route("/api/tasks/{id}/comments/{question}/choice", post(choose))
 }
 
 #[cfg(test)]

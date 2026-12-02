@@ -164,18 +164,17 @@ export async function liveDispatcher(page, opts) {
   const conversation = (await j(`/api/tasks/${asking}`)).agent?.conversation;
   check("AC-157 the task keeps its agent and conversation", /^fake-\d+$/.test(conversation ?? ""), JSON.stringify((await j(`/api/tasks/${asking}`)).agent));
   await page.goto(`${base}/kanban/${asking}`);
+  await page.locator("#taskbody textarea").last().fill("v2, and FINISHES");
+  await page.locator("#taskbox").getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("v2, and FINISHES", { exact: true }).waitFor();
   await page.getByRole("button", { name: "<b>v2</b> (Recommended)", exact: true }).click();
-  await page.getByText("Saved answer: <b>v2</b>", { exact: true }).waitFor();
-  const picked = await j(`/api/tasks/${asking}`);
-  check("AC-230 one press saves the chosen option and still waits", picked.status === "WAIT FOR HUMAN" && picked.history.some((e) =>
-    e.author_kind === "human" && e.choice?.question === asked.active_question && e.choice?.option === "v2"));
-  const answered = await run(asking, { comment: "v2, and FINISHES" });
-  check("AC-157 RUN resumes it", !!answered.run, JSON.stringify(answered));
+  check("AC-230 AC-285 one option press records it and goes on at once", await until(async () => (await j(`/api/tasks/${asking}`)).history.some((e) =>
+    e.author_kind === "human" && e.choice?.question === asked.active_question && e.choice?.option === "v2"), 15000), await history(asking));
   check("AC-157 in the same conversation, with the human's answers", await until(async () => { const p = await paneOf(asking); return !!p && /answered your questions/.test(tmux("capture-pane", "-p", "-S", "-40", "-t", p)); }, 15000) || await status(asking) === "DONE");
   check("AC-157 and it goes on to the end", await hasStatus(asking, "DONE", 20000), await history(asking));
   check("AC-157 its conversation is the one it asked in", (await j(`/api/tasks/${asking}`)).agent?.conversation === conversation, JSON.stringify((await j(`/api/tasks/${asking}`)).agent));
 
-  check("AC-230 and AC-157 RUN carries the saved option ID and free text to the same agent", (/Selected option: v2\.\s+---\s+v2, and FINISHES/).test(fs.readFileSync(choicePrompts, "utf8")));
+  check("AC-230 and AC-157 RUN carries the saved text and the option to the same agent", (/v2, and FINISHES[\s\S]*Go ahead with option v2\./).test(fs.readFileSync(choicePrompts, "utf8")), fs.readFileSync(choicePrompts, "utf8"));
 
   // AC-122 running again: a live agent, a shell, a closed session
   const again = await task("again STOPS");
