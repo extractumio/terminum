@@ -1642,14 +1642,15 @@ Scenario: AC-285 happy path — an option
   And in a live session the human opened the fixed words are "API-12: the human chose one of your options on the board. Read which by execute_tool("get_task", {id}) and go on with the task with it."
   And whatever is written in the field stays there, unsent
   When the question already holds another chosen option (an answer that did not go)
-  Then it is refused with "An option was already chosen for this question." and nothing goes; the chosen option's key stands first, marked Chosen
+  Then it is refused with "An option was already chosen for this question." and nothing goes; the chosen option's key is the primary one, marked Chosen, and the only one on
   When the page sends an option not on the question
   Then it is refused with "That option is not on the question." before anything is typed or a RUN window opens
 
 Scenario: AC-285 edge — the Supervisor's own decision card
-  Given a card the project's Supervisor asked itself, from no conversation, with recorded options (terminum-supervisor.md AC-230)
+  Given a card the project's Supervisor asked itself with recorded options, on a task no agent ever ran or held (terminum-supervisor.md AC-230)
   When the user presses one of its options, or Continue with Recommended
   Then the option is recorded as the owner's decision with the press's line ("recorded"), for the Supervisor to act on; no run starts and nothing is typed
+  And a question the Supervisor hands to the human on a task an agent ran (terminum-supervisor.md AC-213, `hand_to_human`) goes on as any other: its agent resumes with the option
 
 Scenario: AC-285 happy path — Archive
   When the user presses Archive and confirms "Archive API-12? It fails as not wanted and leaves the board; tasks blocked by it ask a human."

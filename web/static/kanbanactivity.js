@@ -34,19 +34,21 @@ function reactsTo(t) {
 }
 
 /** `refresh(ended)` reads the task again, `ended` the part whose editor closed; `confirmed(question, yes, run)`
- *  asks, then runs; `pickChoice(option)` answers the waiting question with one of its options. Answers `lead`: the part that stands first, or null (always with `leads` off: all of it reads
+ *  asks, then runs; `choose(option)` answers the waiting question with one of its options. Answers `lead`: the part that stands first, or null (always with `leads` off: all of it reads
  *  in order); and `rest`: the conversation, without what leads. */
-export function activity(t, { refresh, confirmed, pickChoice, leads = true }) {
+export function activity(t, { refresh, confirmed, choose, leads = true }) {
   const choices = new Map(t.history.filter((e) => e.choice).map((e) => [e.choice.question, e.choice.option]));
   const questions = new Map(t.history.filter((e) => e.question?.options).map((e) => [e.id, e.question]));
   const labelOf = (question, option) => questions.get(question)?.options.find((o) => o.id === option)?.label ?? option;
 
-  /** Its options' keys, each going on with its option at once (terminum-dispatcher.md AC-285); one chosen while it
-   *  still waits (an answer that did not go) stands first in the primary color, the recommended one otherwise. */
+  /** Its options' keys, each going on with its option at once (terminum-dispatcher.md AC-285). One chosen while
+   *  it still waits (an answer that did not go) is the primary key and the only one on, as terminumd refuses
+   *  another; else the recommended one is primary. */
   function optionKeys(e) {
     const picked = choices.get(e.id), lead = picked ?? e.question.recommended;
     const keys = row(...e.question.options.map(({ id, label }) => {
-      const key = button(id === lead ? "primary" : null, "", () => pickChoice(id));
+      const key = button(id === lead ? "primary" : null, "", () => choose(id));
+      key.disabled = Boolean(picked) && id !== picked;
       const marks = [id === e.question.recommended && "Recommended", id === picked && "Chosen"].filter(Boolean);
       key.append(el("span", null, marks.length ? `${label} (${marks.join(", ")})` : label));
       return key;
@@ -93,7 +95,7 @@ export function activity(t, { refresh, confirmed, pickChoice, leads = true }) {
       if (e.choice) said.textContent = `Selected option: ${labelOf(e.choice.question, e.choice.option)}`;
       else renderInto(said, e.text ?? "", { comment: true });
       li.append(said);
-      if (pickChoice && e.id === t.active_question && e.question?.options?.length) li.append(optionKeys(e));
+      if (choose && e.id === t.active_question && e.question?.options?.length) li.append(optionKeys(e));
       if (e.author_kind === "human") head.append(commentActions(e, said));
     } else if (e.kind === "deleted") {
       li.append(el("em", null, "Comment deleted"));

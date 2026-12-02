@@ -46,8 +46,8 @@ fn ac230_ask_human_refuses_invalid_fields_before_moving_or_adding_a_comment() {
     }).unwrap();
 }
 
-/// An option pressed on a waiting question, as a press of terminum-dispatcher.md AC-285 checks and records it.
-fn answer(tx: &Transaction, task: &str, question: &str, option: &str, at: i64) -> Result<(String, bool), String> {
+/// An option recorded on a question still waiting, as a press of terminum-dispatcher.md AC-285 checks and records it.
+fn record_waiting(tx: &Transaction, task: &str, question: &str, option: &str, at: i64) -> Result<(String, bool), String> {
     let t = ops::get(tx, task)?;
     still_waits(tx, &t, question)?;
     record(tx, &t, question, option, at)
@@ -66,7 +66,7 @@ fn ac230_ac157_picks_once_and_free_text_uses_the_same_resume_path() {
         assert_eq!(e["text"], a["questions"]);
         Ok(question)
     }).unwrap();
-    let choose = |event: &str, option: &str| store.with(|tx| answer(tx, &task, event, option, 10));
+    let choose = |event: &str, option: &str| store.with(|tx| record_waiting(tx, &task, event, option, 10));
     assert_eq!(choose(&event, "missing").unwrap_err(), "That option is not on the question.");
     let (picked, kept) = choose(&event, "wait").unwrap();
     assert!(kept);

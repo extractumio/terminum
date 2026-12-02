@@ -77,8 +77,9 @@ export async function webQuestionChoices(browser, name) {
       task.history.push({ id: "a1", kind: "comment", author_kind: "human", author_name: "You", at: 3, text: "Selected option: retry.", choice: { question: "q1", option: "retry" } });
       await page.evaluate(() => window.taskwin.open("API-12"));
       const chosen = page.getByRole("button", { name: "Retry (Chosen)", exact: true });
-      check("AC-230 a kept choice stands as the primary key, the others still shown", await chosen.evaluate((b) => b.classList.contains("primary"))
-        && !await page.getByRole("button", { name: `${LABEL} (Recommended)`, exact: true }).evaluate((b) => b.classList.contains("primary")));
+      const other = page.getByRole("button", { name: `${LABEL} (Recommended)`, exact: true });
+      check("AC-230 a kept choice is the primary key and the only one on, as terminumd refuses another",
+        await chosen.evaluate((b) => b.classList.contains("primary") && !b.disabled) && await other.evaluate((b) => !b.classList.contains("primary") && b.disabled));
       const old = task.history[0];
       delete old.question;
       delete task.active_question;

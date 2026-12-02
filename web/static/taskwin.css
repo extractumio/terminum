@@ -127,8 +127,7 @@ dialog .markdown img { max-width: 100%; }
 .evasks { color: color-mix(in srgb, var(--waiting) 70%, var(--t-fg)); font-weight: var(--fw-head); }
 dialog.dlg .actions.question-choices { --choice-min-height: var(--key-h); justify-content: flex-start; margin-top: 0; }
 .question-choices > button { --key-h: auto; max-width: 100%; min-height: var(--choice-min-height); text-align: start; }
-.question-choices span { overflow-wrap: anywhere; }
-.question-choices span { white-space: normal; min-width: 0; padding-block: var(--sp-1); }
+.question-choices span { overflow-wrap: anywhere; white-space: normal; min-width: 0; padding-block: var(--sp-1); }
 /* a comment as it reads (AC-149, ui/src/said.ts): lines of a readable measure, lists with room between items; a label
    alone on its line heads what follows, a label before words is their lead (Outcome's word a status box, .stbox.word) */
 .ev-comment > .markdown { max-width: 76ch; }

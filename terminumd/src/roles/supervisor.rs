@@ -184,7 +184,7 @@ pub(crate) fn author(tx: &Transaction, project: &str) -> Result<String, String> 
 }
 
 /// The project's Supervisor as the store's user who writes.
-fn user(project: &str) -> String {
+pub(crate) fn user(project: &str) -> String {
     format!("supervisor:{project}")
 }
 
