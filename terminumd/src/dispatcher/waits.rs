@@ -298,7 +298,7 @@ enum Due {
     Stays,
     Off(String, String),
     /// a task it waited for will not be DONE: a human decides, these words asking (AC-210)
-    Asks(String, String),
+    Asks(String, super::after::Asked),
     Close(String, String),
 }
 
@@ -316,7 +316,7 @@ fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
     if w.for_tasks() {
         match super::after::blockers(tx, &t.id, &w.after)? {
             super::after::Blockers::Open => return Ok(Due::Stays),
-            super::after::Blockers::Gone(words) => return Ok(Due::Asks(t.id, words)),
+            super::after::Blockers::Gone(asked) => return Ok(Due::Asks(t.id, asked)),
             // all DONE: from now on it is a wait for room alone, in its place in the line
             super::after::Blockers::Done => room_alone(tx, &w.task)?,
         }
@@ -342,7 +342,7 @@ pub async fn start_due(app: &Shared) {
             let d = due(tx, &wanted)?;
             match &d {
                 Due::Off(_, words) => call_off(tx, &wanted.task, words)?,
-                Due::Asks(id, words) => super::after::ask(tx, &wanted.task, id, words)?,
+                Due::Asks(id, asked) => super::after::ask(tx, &wanted.task, id, asked)?,
                 _ => {}
             }
             Ok(d)

@@ -111,8 +111,8 @@ async fn hand_to_human(app: &Shared, key: String, project: String, value: Value)
     let task = store(app, move |tx| {
         let run = run_of(tx, &key, &project, HAND_TO_HUMAN)?;
         let at = now();
-        if let Some(extra) = value.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "questions" | "kind" | "options" | "recommended"))) {
-            return Err(format!("{HAND_TO_HUMAN} takes questions, kind, options and recommended; not {extra}: its task is the signal's."));
+        if let Some(extra) = value.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "questions" | "kind" | "options" | "recommended" | "decisions"))) {
+            return Err(format!("{HAND_TO_HUMAN} takes questions, kind, options, recommended and decisions; not {extra}: its task is the signal's."));
         }
         let round: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_rounds WHERE run = ?1 AND project = ?2)",
             (&run, &project), |r| r.get(0)).map_err(sql)?;
@@ -136,6 +136,8 @@ async fn hand_to_human(app: &Shared, key: String, project: String, value: Value)
         if let Some(why) = task_policy::record_override(tx, &task, at)? { return Ok(Err(why)); }
         let questions = crate::plans::rules::clean(value["questions"].as_str().ok_or("questions is required.")?);
         if let Some(why) = crate::tasks::closeout::unshaped(&task.id, &questions) { return Err(why); }
+        // keys for each numbered question, as ask_human's (terminum-supervisor.md AC-230)
+        crate::tasks::choices::fit(&questions, &value)?;
         let asked_in = live.hooks.session(&session).map(|(_, s)| s).filter(|_| agent);
         let author = supervisor::author(tx, &project)?;
         let event = crate::tasks::comments::wait_in(tx, &author, &task, &questions, &value, asked_in.as_deref(), at)?;

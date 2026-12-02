@@ -18,7 +18,14 @@ pub enum Blockers {
     /// every one is DONE
     Done,
     /// one will not be DONE: the questions for the human
-    Gone(String),
+    Gone(Asked),
+}
+
+/// What Dispatcher asks a human when a task waited for will not be DONE: its words, and the task it names.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub words: String,
+    pub blocker: String,
 }
 
 /// How task `t` ended without being DONE, if it did: it never will be.
@@ -44,19 +51,26 @@ pub(super) fn blockers(tx: &Transaction, id: &str, keys: &[String]) -> Result<Bl
     Ok(if found.iter().all(|(_, status, _)| status == "DONE") { Blockers::Done } else { Blockers::Open })
 }
 
-/// The questions when `blocker`, which `id` waited for, ended `how`, in AC-157's three parts.
-fn gone(id: &str, blocker: &str, how: &str) -> String {
-    format!("Why you are needed: {id} waited for {blocker}, which is {how}, so Dispatcher cannot go on with {id} by itself.\n\
-        Recommended:\n1. RUN {id} again with your answer: whether it goes on without {blocker}, and how; its conversation goes on. Other options: run {blocker} again first, or archive {id}.\n\
-        Details: {id}'s agent said it could not go on before {blocker} was DONE (Blocked by on its card says why). Dispatcher goes on with a waiting task by itself only once every task it waits for is DONE; {blocker} is {how} instead.")
+/// The questions when `blocker`, which `id` waited for, ended `how`, in AC-157's three parts: going on without it is
+/// the one choice its window keys; the other ways are keys of their own (Archive) or the blocker's own RUN.
+fn gone(id: &str, blocker: &str, how: &str) -> Asked {
+    let words = format!("Why you are needed: {id} waited for {blocker}, which is {how}, so Dispatcher cannot go on with {id} by itself.\n\
+        Recommended:\n1. Go on without {blocker}: {id}'s conversation goes on, with your answer if you write one. Other options: Archive {id}; or RUN {blocker} again from its own card first, then come back to {id}.\n\
+        Details: {id}'s agent said it could not go on before {blocker} was DONE (Blocked by on its card says why). Dispatcher goes on with a waiting task by itself only once every task it waits for is DONE; {blocker} is {how} instead.");
+    Asked { words, blocker: blocker.to_string() }
 }
 
-/// The wait of store key `key` (task `id`) ends: `words` ask a human, and it waits for them (AC-157's RUN goes on).
-pub(super) fn ask(tx: &Transaction, key: &str, id: &str, words: &str) -> Result<(), String> {
+/// The one option of a gone wait's question (terminum-supervisor.md AC-230): going on without the blocker.
+pub const GO_ON: &str = "go-on";
+
+/// The wait of store key `key` (task `id`) ends: `asked` asks a human, its going on a key, and it waits for them
+/// (AC-157's RUN goes on).
+pub(super) fn ask(tx: &Transaction, key: &str, id: &str, asked: &Asked) -> Result<(), String> {
     super::waits::remove(tx, key)?;
-    let at = ops::now();
-    ops::questions(tx, DISPATCHER, id, words, at)?;
-    ops::move_to(tx, DISPATCHER, id, "WAIT FOR HUMAN", at)
+    let without = if asked.blocker.contains(' ') { "it".to_string() } else { asked.blocker.clone() };
+    let choices = serde_json::json!({"kind": "operational", "recommended": GO_ON,
+        "options": [{"id": GO_ON, "label": format!("Go on without {without}")}]});
+    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &ops::get(tx, id)?, &asked.words, &choices, ops::now()).map(drop)
 }
 
 /// What the agent hears through the gate once the tasks `after` it waited for are DONE: fixed words with IDs.
