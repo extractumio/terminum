@@ -207,10 +207,12 @@ async fn ac285_recommended_into_a_live_session_records_the_recommended_option() 
 #[tokio::test]
 async fn ac285_a_session_that_cannot_take_it_now_keeps_nothing() {
     let stage = Theirs::new("answer-draft", "claude", "my own draft").await;
-    let (task, question) = stage.asked_here("claude", json!({}));
+    let (task, question) = stage.asked_here("claude", serde_json::from_str(OPTIONS).unwrap());
     let before = history(&stage.app.tasks, &task.id).len();
-    let (status, said) = stage.press(&task.id, json!({"choice": "answer", "question": question, "text": "v2"})).await;
-    assert_eq!(said["error"].as_str(), Some("The session is not at an empty input box: answer there first"), "{status} {said}");
+    for pressed in [json!({"choice": "answer", "question": question, "text": "v2"}), json!({"choice": "option", "question": question, "option": "v1"})] {
+        let (status, said) = stage.press(&task.id, pressed).await;
+        assert_eq!(said["error"].as_str(), Some("The session is not at an empty input box: answer there first"), "{status} {said}");
+    }
     assert_eq!(history(&stage.app.tasks, &task.id).len(), before, "nothing kept of a press that did not go");
     assert_eq!(stage.app.tasks.with(|tx| ops::get(tx, &task.id)).unwrap().status, "WAIT FOR HUMAN");
     assert!(stage.typed_nothing(), "nothing typed");
@@ -416,6 +418,8 @@ async fn ac285_ac230_an_option_elsewhere_goes_on_as_run_with_it() {
         let (status, said) = stage.press(&task.id, wrong).await;
         assert_eq!((status, said["error"].as_str()), (StatusCode::BAD_REQUEST, Some("An option goes with the option's press alone.")), "{said}");
     }
+    let (_, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v9"})).await;
+    assert_eq!(said["error"].as_str(), Some("That option is not on the question."), "refused before a RUN window opens: {said}");
     let (status, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v1"})).await;
     assert_eq!(status, StatusCode::OK, "{said}");
     assert_eq!(said, json!({"run": true, "comment": "Go ahead with option v1."}));
@@ -425,6 +429,28 @@ async fn ac285_ac230_an_option_elsewhere_goes_on_as_run_with_it() {
     let h = history(&stage.app.tasks, &task.id);
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v1"})));
     assert_eq!(h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"]["way"], "run");
+}
+
+#[tokio::test]
+async fn ac285_ac230_the_supervisor_s_own_card_records_the_option_and_starts_nothing() {
+    let stage = Theirs::new("answer-card", "claude", "").await;
+    let card = || stage.app.tasks.with(|tx| {
+        let t = ops::create(tx, HUMAN, NewTask { title: "Supervisor configuration decision".into(), ..Default::default() }, 1)?;
+        let by = crate::roles::supervisor::author(tx, &t.project)?;
+        let q = crate::tasks::comments::wait_for_owner(tx, &by, &t, ASKED, &serde_json::from_str(OPTIONS).unwrap(), 2)?;
+        Ok((t, q))
+    }).unwrap();
+    for (choice, chosen) in [("option", "v1"), ("recommended", "v2")] {
+        let (task, question) = card();
+        let (status, said) = stage.press(&task.id, json!({"choice": choice, "question": question, "option": (choice == "option").then_some("v1")})).await;
+        assert_eq!((status, said.clone()), (StatusCode::OK, json!({"recorded": true})), "{choice}: no RUN, nothing typed");
+        let h = history(&stage.app.tasks, &task.id);
+        assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": chosen})), "{choice}: the owner's decision is recorded");
+        assert_eq!(h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"]["way"], "recorded");
+        let (_, again) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v1"})).await;
+        assert_eq!(again["error"].as_str(), Some("That question is no longer waiting for an answer."), "{again}");
+    }
+    assert!(stage.typed_nothing());
 }
 
 fn store_status(stage: &Theirs, id: &str) -> String {

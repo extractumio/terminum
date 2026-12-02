@@ -131,8 +131,9 @@ pub(super) async fn going(app: &Shared, id: &str, answered: Option<Answered>, ru
     Ok(done)
 }
 
-/// Where the answer goes: Archive here; a live session the human opened, typed; else the page goes on with RUN, its
-/// comment the answer (`{run, comment}`), and RUN keeps what it went with (`going`).
+/// Where the answer goes: Archive here; an option on the Supervisor's own decision card, recorded here; a live session
+/// the human opened, typed; else the page goes on with RUN, its comment the answer (`{run, comment}`), and RUN keeps
+/// what it went with (`going`).
 async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     let Press { answered: a, text, files } = body;
     let text = text.trim().to_string();
@@ -149,6 +150,13 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     if a.choice == Choice::Archive {
         return store(app, move |tx| archive(tx, &wanted, &a, &text, &files)).await;
     }
+    let card = (id.to_string(), a.clone());
+    if let Some(chosen) = store(app, move |tx| decided(tx, &card.0, &card.1)).await? {
+        if let Some(event) = chosen { choices::announce(app, id, &event); }
+        return Ok(json!({"recorded": true}));
+    }
+    // a choice refused refuses the press before a RUN window opens
+    tried(app, id, &a).await?;
     // a session linked to it that no run of its holds is one the human opened
     let found = store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
@@ -174,6 +182,19 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
         PaneState::Unread | PaneState::Unwatched => Err(NOT_READ.to_string()),
         PaneState::Closed => Ok(json!({"run": true, "comment": words})),
     }
+}
+
+/// An option, or Continue with Recommended's, on a card the project's Supervisor asked itself (terminum-supervisor.md
+/// AC-230): the owner's decision, recorded with the press's line for the Supervisor to act on; no run starts, nothing
+/// is typed. The choice's event when new; None: not such a card, or no option to record.
+fn decided(tx: &rusqlite::Transaction, id: &str, a: &Answered) -> Result<Option<Option<String>>, String> {
+    let t = ops::get(tx, id)?;
+    choices::still_waits(tx, &t, &a.question)?;
+    if !choices::supervisors_card(tx, &a.question)? { return Ok(None) }
+    let Some(option) = a.option(tx)? else { return Ok(None) };
+    let (event, new) = choices::record(tx, &t, &a.question, &option, ops::now())?;
+    keep(tx, id, a, "recorded")?;
+    Ok(Some(new.then_some(event)))
 }
 
 /// A task linked to a session the human opened, the conversation that asked it there, and the mark of its + Session's
@@ -253,8 +274,8 @@ fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attac
 }
 
 /// The answer into a live session the human opened (CLAUDE.md §2), only while it holds the conversation that asked:
-/// Answer's text is kept first, as the agent reads it by get_task once the fixed words go in; a press tmux took no
-/// paste of keeps nothing.
+/// Answer's text or the option pressed is kept first, as the agent reads it by get_task once the fixed words go in; a
+/// press tmux took no paste of keeps nothing.
 async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached: Vec<String>) -> Result<Value, String> {
     let since = std::time::Instant::now();
     let Theirs { task, key, asker, mark } = theirs;
@@ -263,15 +284,17 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
     }
     let (server, pane) = app.tmux.resolve(&key).ok_or("Its session is gone.")?;
     let _held = super::Held::take(app, |d| &d.pressing, &format!("task:{}", task.key)).ok_or("A Run is already being prepared.")?;
-    tried(app, &task.id, &a).await?;
     // the task's own ID, never the route's spelling of it
-    let (id, q, session, choice) = (task.id.clone(), a.question.clone(), key.clone(), a.choice);
+    let (id, session, choice, pressed) = (task.id.clone(), key.clone(), a.choice, a.clone());
     let kept = store(app, move |tx| {
-        choices::still_waits(tx, &ops::get(tx, &id)?, &q)?;
+        let t = ops::get(tx, &id)?;
+        choices::still_waits(tx, &t, &pressed.question)?;
         ops::check_free(tx, &session, &task.key)?;
-        if choice != Choice::Answer { return Ok(None) }
-        let (event, new) = comments::keep_human_comment(tx, &id, &text, &attached, ops::now())?;
-        Ok(Some((event, new)))
+        match (choice, &pressed.option) {
+            (Choice::Answer, _) => comments::keep_human_comment(tx, &id, &text, &attached, ops::now()).map(Some),
+            (Choice::Option, Some(option)) => choices::record(tx, &t, &pressed.question, option, ops::now()).map(Some),
+            _ => Ok(None),
+        }
     }).await?;
     if let Err(gate::Undelivered { miss, pasted }) = gate::deliver_theirs(app, &server, &pane, mark.as_deref(), &task.id, &choice.typed(&task.id), since).await {
         // pasted, it may still be sent: the agent then reads the answer it was told of
@@ -286,8 +309,10 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
     let chosen = went_anyway(app, &task.id, a, "typed").await?;
     let id = task.id.clone();
     store(app, move |tx| ops::move_marked(tx, HUMAN, &id, "IN PROGRESS", Some(("answered", "the human answered on the board")), ops::now())).await?;
-    if let Some((event, true)) = kept {
-        crate::tasks::notify::comment_added(app, &task.id, &event, None);
+    match kept {
+        Some((event, true)) if choice == Choice::Option => choices::announce(app, &task.id, &event),
+        Some((event, true)) => crate::tasks::notify::comment_added(app, &task.id, &event, None),
+        _ => {}
     }
     if let Some(event) = chosen { choices::announce(app, &task.id, &event); }
     Ok(json!({"typed": key}))

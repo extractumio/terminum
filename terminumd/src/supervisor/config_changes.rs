@@ -338,7 +338,7 @@ fn card(tx: &Transaction, project: &str, id: i64, change: &Proposal, receipt: &R
     Ok(task.id)
 }
 
-/// Called only from the signed-in task choice handler, in its transaction.
+/// Called only when a human's press records a choice (`tasks::choices::record`), in its transaction.
 pub(crate) fn owner_choice(tx: &Transaction, task: &ops::Task, question: &str, choice: &str, at: i64) -> Result<(), String> {
     let found = tx.query_row("SELECT id, detector, generation, revision, next, decision, proposal FROM supervisor_config_changes
         WHERE project = ?1 AND task = ?2 AND question = ?3", (&task.project, &task.key, question),

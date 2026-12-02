@@ -109,6 +109,13 @@ pub(crate) fn asked_in(tx: &Transaction, question: &str) -> Result<Option<String
         .optional().map(Option::flatten).map_err(sql)
 }
 
+/// Whether `question` is the project's Supervisor's own, asked on its card from no conversation: its options are the
+/// owner's decision for the Supervisor to act on, never an agent's work (terminum-dispatcher.md AC-285).
+pub(crate) fn supervisors_card(tx: &Transaction, question: &str) -> Result<bool, String> {
+    tx.query_row("SELECT substr(author, 1, 11) = 'supervisor:' AND json_extract(data, '$.asked_in') IS NULL FROM events WHERE id = ?1",
+        [question], |r| r.get(0)).optional().map(|b| b.unwrap_or(false)).map_err(sql)
+}
+
 /// Its recommended option, when `question` recorded options (AC-230).
 pub(crate) fn recommended(tx: &Transaction, question: &str) -> Result<Option<String>, String> {
     tx.query_row("SELECT json_extract(data, '$.question.recommended') FROM events WHERE id = ?1", [question], |r| r.get(0))

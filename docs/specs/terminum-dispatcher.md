@@ -1643,6 +1643,13 @@ Scenario: AC-285 happy path — an option
   And whatever is written in the field stays there, unsent
   When the question already holds another chosen option (an answer that did not go)
   Then it is refused with "An option was already chosen for this question." and nothing goes; the chosen option's key stands first, marked Chosen
+  When the page sends an option not on the question
+  Then it is refused with "That option is not on the question." before anything is typed or a RUN window opens
+
+Scenario: AC-285 edge — the Supervisor's own decision card
+  Given a card the project's Supervisor asked itself, from no conversation, with recorded options (terminum-supervisor.md AC-230)
+  When the user presses one of its options, or Continue with Recommended
+  Then the option is recorded as the owner's decision with the press's line ("recorded"), for the Supervisor to act on; no run starts and nothing is typed
 
 Scenario: AC-285 happy path — Archive
   When the user presses Archive and confirms "Archive API-12? It fails as not wanted and leaves the board; tasks blocked by it ask a human."
@@ -1658,7 +1665,7 @@ Scenario: AC-285 failure — a question no longer waiting
 
 Scenario: AC-285 happy path — what is kept
   When any of them goes
-  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex archived it: not wanted", its data the choice (answer, recommended, option, archive) with an option's ID, the question's event ID, the status it left, and how it went (run, typed, archive)
+  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex archived it: not wanted", its data the choice (answer, recommended, option, archive) with an option's ID, the question's event ID, the status it left, and how it went (run, typed, recorded, archive)
   And the moves it makes are kept as every move is: from, to, who
   And a refused press keeps no line
 ```
@@ -2590,7 +2597,7 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-168 — `cargo test subscriptions`, `cargo test usageask`, `cargo test usageread`, `cargo test settings::tests::ac168`, `cargo test cli::statusline`, `cargo test cli::hooktokens`, `scripts/e2e_hooks.py`, `web/test/e2e_liveboardsubs.mjs` (a stripe under 40% green, over 90% red)
 - [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
-- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, the asking conversation required, each refusal of its gate, Archive, an option typed or as RUN, a stale question, RUN's way), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices` (the keys and the options, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
+- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, the asking conversation required, each refusal of its gate, Archive, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices` (the keys and the options, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
 - [ ] AC-157 — `cargo test dispatcher::plan`, `cargo test dispatcher::press`, `cargo test dispatcher::hooks` (held initial event, early tools and mixed outcomes), `cargo test dispatcher::start` (stale start watcher), `cargo test ac122_ac157_codex_run` (a second RUN carries the answer with the saved Codex ID), `cargo test tasks::tools`, `cargo test tasks::integration_queue` (early integration), `cargo test cli::mcp`, `node web/test/e2e_all.mjs webQuestionChoices`, `web/test/e2e_livedispatcher.mjs`
 - [ ] AC-158 — `cargo test dispatcher::waits` (move and result refusals for all queued members, reading, commenting, cancellation, and handoff to the live run), `web/test/e2e_liveboardagents.mjs`
 - [x] AC-169 — `cargo test dispatcher::pool` (four integration waits free agent and project room while every retained session stays visible, startup reservations, a live return above the limit, mixed tasks and restart), `cargo test dispatcher::waits`, `cargo test roles::tests::queue_tests` (manager promotion, saved press, grouped positions, persistence and refusals), `scripts/e2e_roles.py` (P2/P2/P0 promotion and the same agent conversation), `cargo test ac169` (filtered counts, queued members and unanswered subtasks), `web/test/e2e_integrationslots.mjs` (retained dots and Open session in both themes and sizes), `node web/test/e2e_live.mjs chromium webkit integration-slots` (a queued blocker starts; retained sessions open; a return blocks later starts), `web/test/e2e_livequeue.mjs`, `web/test/e2e_livequeuewait.mjs` (a wide and a phone size: answered WAIT FOR HUMAN, positions, counts, reordering, cancellation), `web/test/e2e_liveboardagents.mjs`
