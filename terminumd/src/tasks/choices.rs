@@ -146,6 +146,11 @@ pub(super) fn fits(questions: &str, recorded: Option<&Question>) -> Result<(), S
     Err(format!("Not asked: Recommended numbers {numbered} questions (lines starting \"1. \", \"2. \") and options are given for {decided}. Number only the questions, list a question's options with \"-\", and give decisions: one {{options, recommended}} per numbered question, in order; or leave options out for an answer in words."))
 }
 
+/// `args`' options checked against the numbered questions of `questions`, as `fits` checks an agent's (AC-230).
+pub(crate) fn fit(questions: &str, args: &Value) -> Result<(), String> {
+    fits(questions, question(args)?.as_ref())
+}
+
 /// Each decision of `question` as recorded: its option IDs and its recommended one, in order; none without options.
 fn decisions(tx: &Transaction, question: &str) -> Result<Vec<(Vec<String>, String)>, String> {
     let data: Option<String> = tx.query_row("SELECT json_extract(data, '$.question') FROM events WHERE id = ?1", [question], |r| r.get(0))

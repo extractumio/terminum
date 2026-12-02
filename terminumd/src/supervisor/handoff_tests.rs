@@ -101,3 +101,20 @@ async fn ac233_a_stuck_signal_gets_one_round_while_its_task_stays_stuck() {
     assert!(s.f.store.with(|tx| rounds::waiting(tx, None)).unwrap().is_empty(),
         "a round that ended without a finding is not started again by the next sample");
 }
+
+#[tokio::test]
+async fn ac213_ac230_a_hand_off_keys_each_of_its_numbered_questions() {
+    let two = "Why you are needed: two steps are yours.\nRecommended:\n1. Check the page on the iPad.\n2. Merge it today.\nDetails: the agent stopped with the task open.";
+    let decision = |a: &str, b: &str| json!({"options": [{"id": a, "label": a}, {"id": b, "label": b}], "recommended": a});
+    let s = setup("handoff-decisions", "flow.stuck");
+    let refused = hand(&s, json!({"questions": two, "kind": "operational", "options": decision("ok", "broken")["options"], "recommended": "ok"})).await.unwrap_err();
+    assert!(refused.starts_with("Not asked: Recommended numbers 2 questions"), "keys for one of two: {refused}");
+    assert_eq!(status(&s), "IN PROGRESS");
+    let decisions = json!([decision("ok", "broken"), decision("today", "later")]);
+    hand(&s, json!({"questions": two, "kind": "operational", "decisions": decisions})).await.unwrap();
+    assert_eq!(status(&s), "WAIT FOR HUMAN");
+    let data: String = s.f.store.with(|tx| tx.query_row("SELECT data FROM events WHERE task = 'stuck' AND kind = 'comment' ORDER BY rowid DESC LIMIT 1",
+        [], |r| r.get(0)).map_err(crate::tasks::ops::sql)).unwrap();
+    let data: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(data["question"], json!({"kind": "operational", "decisions": decisions}), "each question has its keys");
+}

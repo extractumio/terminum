@@ -151,6 +151,21 @@ pub fn tools() -> Vec<Value> {
     listed(&TOOLS)
 }
 
+/// A question's keys as a tool's schema (terminum-supervisor.md AC-230): its options, and decisions, one per numbered
+/// question; ask_human's, and the Supervisor's hand_to_human's.
+pub(super) fn keys() -> (Value, Value) {
+    let options = json!({"type": "array", "maxItems": OPTIONS_MOST, "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "label"],
+        "properties": {"id": {"type": "string", "maxLength": ID_MOST, "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+                       "label": {"type": "string", "minLength": 1, "maxLength": LABEL_MOST}}
+    }});
+    let decisions = json!({"type": "array", "minItems": 1, "maxItems": DECISIONS_MOST, "items": {
+        "type": "object", "additionalProperties": false, "required": ["options", "recommended"],
+        "properties": {"options": options, "recommended": {"type": "string", "maxLength": ID_MOST}}
+    }});
+    (options, decisions)
+}
+
 /// `tools` as definitions: every field a string, a few with their values.
 pub(super) fn listed(tools: &[Tool]) -> Vec<Value> {
     tools.iter().map(|tool| {
@@ -171,15 +186,8 @@ pub(super) fn listed(tools: &[Tool]) -> Vec<Value> {
             });
         }
         if tool.name == "ask_human" {
-            let options = json!({"type": "array", "maxItems": OPTIONS_MOST, "items": {
-                "type": "object", "additionalProperties": false, "required": ["id", "label"],
-                "properties": {"id": {"type": "string", "maxLength": ID_MOST, "pattern": "^[a-z0-9][a-z0-9_-]*$"},
-                               "label": {"type": "string", "minLength": 1, "maxLength": LABEL_MOST}}
-            }});
-            properties.insert("decisions".into(), json!({"type": "array", "minItems": 1, "maxItems": DECISIONS_MOST, "items": {
-                "type": "object", "additionalProperties": false, "required": ["options", "recommended"],
-                "properties": {"options": options, "recommended": {"type": "string", "maxLength": ID_MOST}}
-            }}));
+            let (options, decisions) = keys();
+            properties.insert("decisions".into(), decisions);
             properties.insert("options".into(), options);
         }
         let required: Vec<&str> = tool.fields.iter().filter(|(_, required, _)| *required).map(|(field, _, _)| *field).collect();

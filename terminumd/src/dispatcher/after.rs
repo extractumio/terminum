@@ -18,7 +18,16 @@ pub enum Blockers {
     /// every one is DONE
     Done,
     /// one will not be DONE: the questions for the human
-    Gone(String),
+    Gone(Asked),
+}
+
+/// What Dispatcher asks a human when a task waited for will not be DONE: its words, and its one option, going on
+/// without that task (terminum-supervisor.md AC-230): an ID that says so, as the agent hears it, and its label.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub words: String,
+    pub option: String,
+    pub label: String,
 }
 
 /// How task `t` ended without being DONE, if it did: it never will be.
@@ -36,27 +45,37 @@ pub(super) fn blockers(tx: &Transaction, id: &str, keys: &[String]) -> Result<Bl
     let found: Vec<(String, String, bool)> = rows(tx, "SELECT slug, status, archived_at IS NOT NULL FROM tasks WHERE id IN (SELECT value FROM json_each(?1))",
         [serde_json::json!(keys).to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     if found.len() < keys.len() {
-        return Ok(Blockers::Gone(gone(id, "a task that was deleted", "deleted")));
+        return Ok(Blockers::Gone(gone(id, None, "deleted")));
     }
     if let Some((slug, how)) = found.iter().find_map(|(slug, status, archived)| ended(status, *archived).map(|how| (slug, how))) {
-        return Ok(Blockers::Gone(gone(id, slug, how)));
+        return Ok(Blockers::Gone(gone(id, Some(slug), how)));
     }
     Ok(if found.iter().all(|(_, status, _)| status == "DONE") { Blockers::Done } else { Blockers::Open })
 }
 
-/// The questions when `blocker`, which `id` waited for, ended `how`, in AC-157's three parts.
-fn gone(id: &str, blocker: &str, how: &str) -> String {
-    format!("Why you are needed: {id} waited for {blocker}, which is {how}, so Dispatcher cannot go on with {id} by itself.\n\
-        Recommended:\n1. RUN {id} again with your answer: whether it goes on without {blocker}, and how; its conversation goes on. Other options: run {blocker} again first, or archive {id}.\n\
-        Details: {id}'s agent said it could not go on before {blocker} was DONE (Blocked by on its card says why). Dispatcher goes on with a waiting task by itself only once every task it waits for is DONE; {blocker} is {how} instead.")
+/// The questions when `blocker` (none: deleted), which `id` waited for, ended `how`, in AC-157's three parts: going on
+/// without it is the one choice its window keys; the other ways are keys of their own (Archive, Answer) or the
+/// blocker's own RUN.
+fn gone(id: &str, blocker: Option<&str>, how: &str) -> Asked {
+    let named = blocker.unwrap_or("a task that was deleted");
+    let again = blocker.map_or(String::new(), |b| format!("; or RUN {b} again from its own card first, then come back to {id}"));
+    let words = format!("Why you are needed: {id} waited for {named}, which is {how}, so Dispatcher cannot go on with {id} by itself.\n\
+        Recommended:\n1. Go on without it: {id}'s conversation goes on. Other options: Answer with your own words instead; Archive {id}{again}.\n\
+        Details: {id}'s agent said it could not go on before {named} was DONE (Blocked by on its card says why). Dispatcher goes on with a waiting task by itself only once every task it waits for is DONE; {named} is {how} instead.");
+    // the agent hears the option's ID alone ("Go ahead with option without-api-9."), never a label (AC-209)
+    let option = blocker.map(|b| format!("without-{}", b.to_ascii_lowercase()))
+        .filter(|o| o.len() <= crate::tasks::choices::ID_MOST && o.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
+        .unwrap_or_else(|| "without-it".into());
+    Asked { words, option, label: format!("Go on without {}", blocker.unwrap_or("it")) }
 }
 
-/// The wait of store key `key` (task `id`) ends: `words` ask a human, and it waits for them (AC-157's RUN goes on).
-pub(super) fn ask(tx: &Transaction, key: &str, id: &str, words: &str) -> Result<(), String> {
+/// The wait of store key `key` (task `id`) ends: `asked` asks a human, its going on a key, and it waits for them
+/// (AC-157's RUN goes on).
+pub(super) fn ask(tx: &Transaction, key: &str, id: &str, asked: &Asked) -> Result<(), String> {
     super::waits::remove(tx, key)?;
-    let at = ops::now();
-    ops::questions(tx, DISPATCHER, id, words, at)?;
-    ops::move_to(tx, DISPATCHER, id, "WAIT FOR HUMAN", at)
+    let choices = serde_json::json!({"kind": "operational", "recommended": asked.option,
+        "options": [{"id": asked.option, "label": asked.label}]});
+    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &ops::get(tx, id)?, &asked.words, &choices, ops::now()).map(drop)
 }
 
 /// What the agent hears through the gate once the tasks `after` it waited for are DONE: fixed words with IDs.
