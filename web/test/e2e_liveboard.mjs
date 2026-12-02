@@ -340,8 +340,11 @@ async function sameKinds(page, base, phone) {
   }, sel);
   await page.goto(`${base}/sessions/`);
   await page.waitForSelector("#filter", { state: "attached" });
-  if (!phone) await page.focus("#filter");   // a computer's is a key until it is opened (terminum.md AC-167)
-  await page.waitForTimeout(500);   // colors settle (motion.css), the theme is in
+  // a computer's is a key until it is opened (terminum.md AC-167); the page focuses its terminal once a pane
+  // shows, which on a slow runner comes after this focus: focused again until it holds, then measured open
+  const open = () => page.evaluate(() => !!document.querySelector(".search:focus-within"));
+  if (!phone) await until(async () => { await page.focus("#filter"); await page.waitForTimeout(500); return open(); });
+  else await page.waitForTimeout(500);   // colors settle (motion.css), the theme is in
   const theirs = { search: await look(".search"), key: await look(".icon"), track: await look(".seg"), plus: await look(".grp h2 .new") };
   await page.goto(`${base}/kanban/`);
   await page.waitForSelector(".card");
