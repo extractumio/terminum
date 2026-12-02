@@ -115,7 +115,7 @@ Three things hold everywhere below:
   that task in that run's conversation, never a fresh or grouped start, in fixed words naming the task and the
   report by their IDs with your text (`terminum-reports.md` AC-270): an agent's report text is never typed, and any
   other report (a session you opened, a manager's, the Supervisor's, an incident's, a digest) gets no reply field.
-  One exception to "a pane it started": your Answer or Continue with Recommended on a task whose agent asked
+  One exception to "a pane it started": your Answer, Continue with Recommended or option on a task whose agent asked
   from a session you opened types once fixed words with the task's own ID into that pane, only while it holds
   the agent conversation that asked (a pane number tmux gives again after a restart gets nothing), no run's mark
   on it but its + Session's own, Claude Code or Codex in front with its turn's end recorded by its

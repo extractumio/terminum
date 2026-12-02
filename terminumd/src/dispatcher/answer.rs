@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Answering a task its agent asked on (`terminum-dispatcher.md` AC-285): Answer, Continue with Recommended,
-//! Archive, whoever started its session and whether it lives. Each press that goes is kept in the task's history.
+//! one of its recorded options (`terminum-supervisor.md` AC-230), Archive, whoever started its session and whether it
+//! lives. Each press that goes is kept in the task's history.
 
 use std::future::Future;
 
@@ -37,6 +38,7 @@ const NOT_THE_ASKER: &str = "Its session no longer holds the conversation that a
 pub(super) enum Choice {
     Answer,
     Recommended,
+    Option,
     Archive,
 }
 
@@ -45,6 +47,7 @@ impl Choice {
         match self {
             Choice::Answer => format!("{who} answered"),
             Choice::Recommended => format!("{who} chose Continue with Recommended"),
+            Choice::Option => format!("{who} chose an option"),
             Choice::Archive => format!("{who} archived it: not wanted"),
         }
     }
@@ -53,6 +56,7 @@ impl Choice {
     fn typed(self, id: &str) -> String {
         match self {
             Choice::Recommended => format!("{id}: the human chose your recommended answers. Go on with the task with them."),
+            Choice::Option => format!("{id}: the human chose one of your options on the board. Read which by execute_tool(\"get_task\", {{id}}) and go on with the task with it."),
             _ => format!("{id}: the human answered your questions on the board. Read the answer by execute_tool(\"get_task\", {{id}}) and go on with the task, taking it into account."),
         }
     }
@@ -64,6 +68,21 @@ impl Choice {
 pub(super) struct Answered {
     choice: Choice,
     question: String,
+    /// The option pressed, with `Choice::Option` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    option: Option<String>,
+}
+
+impl Answered {
+    /// The option this press records as the human's choice: the one pressed, or Continue with Recommended's
+    /// recommended one on a question with recorded options (AC-230).
+    fn option(&self, tx: &rusqlite::Transaction) -> Result<Option<String>, String> {
+        match self.choice {
+            Choice::Option => Ok(self.option.clone()),
+            Choice::Recommended => choices::recommended(tx, &self.question),
+            _ => Ok(None),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -92,7 +111,10 @@ async fn press(State(app): State<Shared>, Path(id): Path<String>, Json(body): Js
 /// The history's line of a press that went: its choice, the question, the column it left, how it went.
 fn keep(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result<(), String> {
     let key = ops::key_of(tx, id)?;
-    let data = json!({"choice": a.choice, "question": a.question, "from": "WAIT FOR HUMAN", "way": way});
+    let mut data = json!({"choice": a.choice, "question": a.question, "from": "WAIT FOR HUMAN", "way": way});
+    if let Some(option) = &a.option {
+        data["option"] = json!(option);
+    }
     ops::log(tx, &key, HUMAN, "answer", &a.choice.said(&ops::user_name(tx, HUMAN)?), Some(&data), ops::now()).map(drop)
 }
 
@@ -120,6 +142,9 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     if a.choice == Choice::Answer && text.is_empty() {
         return Err("Write the answer first.".to_string());
     }
+    if (a.choice == Choice::Option) != a.option.is_some() {
+        return Err("An option goes with the option's press alone.".to_string());
+    }
     let (wanted, q) = (id.to_string(), a.question.clone());
     if a.choice == Choice::Archive {
         return store(app, move |tx| archive(tx, &wanted, &a, &text, &files)).await;
@@ -138,7 +163,11 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
         };
         Ok(Some(Theirs { asker: choices::asked_in(tx, &q)?, task: t, key, mark }))
     }).await?;
-    let words = if a.choice == Choice::Recommended { RECOMMENDED.to_string() } else { text };
+    let words = match (a.choice, &a.option) {
+        (Choice::Recommended, _) => RECOMMENDED.to_string(),
+        (Choice::Option, Some(option)) => format!("Go ahead with option {option}."),
+        _ => text,
+    };
     let Some(theirs) = found else { return Ok(json!({"run": true, "comment": words})) };
     match linked_panes(app, id, &[]).await(&theirs.key) {
         PaneState::Open => typed(app, theirs, a, words, files).await,
@@ -156,11 +185,12 @@ struct Theirs {
     mark: Option<String>,
 }
 
-/// A press that went: Continue with Recommended on a question with recorded options carries its recommended one as
-/// the human's choice (terminum-supervisor.md AC-230), kept with the press's history line; the choice's event when new.
+/// A press that went: an option's, or Continue with Recommended's on a question with recorded options, carries its
+/// option as the human's choice (terminum-supervisor.md AC-230), kept with the press's history line; the choice's
+/// event when new.
 fn went(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result<Option<String>, String> {
     let mut chosen = None;
-    if a.choice == Choice::Recommended && let Some(option) = choices::recommended(tx, &a.question)? {
+    if let Some(option) = a.option(tx)? {
         let (event, new) = choices::record(tx, &ops::get(tx, id)?, &a.question, &option, ops::now())?;
         chosen = new.then_some(event);
     }
@@ -168,15 +198,15 @@ fn went(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result
     Ok(chosen)
 }
 
-/// The question still waits, and Continue with Recommended's option would be recorded: tried, then rolled back, so a
-/// choice refused refuses the press before anything goes.
+/// The question still waits, and the press's option would be recorded: tried, then rolled back, so a choice refused
+/// refuses the press before anything goes.
 async fn tried(app: &Shared, id: &str, a: &Answered) -> Result<(), String> {
-    let (wanted, q, choice) = (id.to_string(), a.question.clone(), a.choice);
+    let (wanted, a) = (id.to_string(), a.clone());
     match store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
-        choices::still_waits(tx, &t, &q)?;
-        if choice == Choice::Recommended && let Some(option) = choices::recommended(tx, &q)? {
-            choices::record(tx, &t, &q, &option, ops::now())?;
+        choices::still_waits(tx, &t, &a.question)?;
+        if let Some(option) = a.option(tx)? {
+            choices::record(tx, &t, &a.question, &option, ops::now())?;
         }
         Err::<(), _>(TRIED.to_string())
     }).await {

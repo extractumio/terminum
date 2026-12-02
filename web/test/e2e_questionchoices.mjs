@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// AC-230 and AC-157: a task window's one-press choices, refusals, and free-text answers.
+// AC-230 and AC-285: a task window's options, each going on at once as an answer; refusals; older questions.
 import path from "node:path";
 import { check, runningIn, until } from "./check.mjs";
 import { drawn, openPage, SIZES, THEME } from "./fake.mjs";
@@ -11,7 +11,7 @@ const QUESTION = { kind: "operational", options: [{ id: "retry", label: "Retry" 
 const TASK = {
   id: "API-12", uid: "abcd1234", title: "Retry the job", project: "default", severity: "P2", status: "WAIT FOR HUMAN",
   text: "Retry a job that timed out.", text_rev: 1, files: [], children: [], parent: null, lists: {}, created_at: 1, updated_at: 2,
-  agent: { name: "Agent", conversation: "test-conversation", color: 0 }, active_question: "q1",
+  agent: { name: "Agent", conversation: "test-conversation", color: 0 }, active_question: "q1", asked: "q1",
   history: [{ id: "q1", kind: "comment", author_kind: "agent", author_name: "Agent", at: 1, text: ASK, questions: true, question: QUESTION }],
 };
 const LIGHT = { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false };
@@ -27,24 +27,16 @@ export async function webQuestionChoices(browser, name) {
     try {
       await drawn(page);
       await page.route("**/api/tasks/API-12", (r) => json(r, task));
-      await page.route("**/api/tasks/API-12/comments/q1/choice", async (r) => {
-        const body = r.request().postDataJSON();
-        posts.push(body);
+      await page.route("**/api/tasks/API-12/answer", async (r) => {
+        posts.push(r.request().postDataJSON());
         if (posts.length === 1) return json(r, { error: "That question is no longer waiting for an answer." }, 400);
-        task.history.push({ id: "a1", kind: "comment", author_kind: "human", author_name: "You", at: 3,
-          text: "Selected option: wait.", choice: { question: "q1", option: body.option } });
-        return json(r, { event: "a1" });
-      });
-      await page.route("**/api/tasks/API-12/comments", async (r) => {
-        const { text } = r.request().postDataJSON();
-        task.history.push({ id: "a2", kind: "comment", author_kind: "human", author_name: "You", at: 4, text });
-        return json(r, { event: "a2" });
+        return json(r, { run: true, comment: "Go ahead with option wait." });
       });
       await page.evaluate(async () => {
         const { taskWindow } = await import("/kanbanwin.js");
-        window.runs = 0;
+        window.opened = [];
         window.taskwin = taskWindow({ getMeta: () => ({ projects: [{ id: "default", name: "Default" }], agents: [], users: [], sessions: [] }),
-          runs: { open: async () => { window.runs++; return true; } }, openTask() {}, newSubtask() {}, openSchedule() {} });
+          runs: { open: async (list, how) => { window.opened.push(how); return true; } }, openTask() {}, newSubtask() {}, openSchedule() {} });
         await window.taskwin.open("API-12");
       });
       const recommended = page.getByRole("button", { name: `${LABEL} (Recommended)`, exact: true });
@@ -73,15 +65,20 @@ export async function webQuestionChoices(browser, name) {
         && (await input.inputValue()) === "Wait an hour.");
       if (device.hasTouch) await recommended.tap();
       else await recommended.click();
-      await page.getByText(`Saved answer: ${LABEL}`, { exact: true }).waitFor();
-      check("AC-230 one press posts just the choice ID and saves without running or changing the text draft",
-        JSON.stringify(posts) === JSON.stringify([{ option: "wait" }, { option: "wait" }])
-        && (await page.evaluate(() => window.runs)) === 0 && (await input.inputValue()) === "Wait an hour.", JSON.stringify(posts));
-      await page.locator("#taskbox").getByRole("button", { name: "Save", exact: true }).click();
-      await page.getByText("Wait an hour.", { exact: true }).waitFor();
-      check("AC-157 Run is still a separate press", await page.evaluate(() => window.runs) === 0);
-      await page.locator("#taskbox").getByRole("button", { name: "Run", exact: true }).click();
-      check("AC-157 the tally records one Run", await page.evaluate(() => window.runs) === 1);
+      const went = await until(async () => (await page.evaluate(() => window.opened.length)) === 1) && await page.evaluate(() => window.opened[0]);
+      const pressed = { choice: "option", question: "q1", option: "wait", text: "", files: [] };
+      check("AC-230 AC-285 one press answers with its option, the text draft unsent",
+        JSON.stringify(posts) === JSON.stringify([pressed, pressed]), JSON.stringify(posts));
+      check("AC-285 and goes on at once as RUN with its fixed words and the option", went && went.words === "Go ahead with option wait." && went.atOnce === true
+        && JSON.stringify(went.answer) === JSON.stringify({ choice: "option", question: "q1", option: "wait" }), JSON.stringify(went));
+      check("AC-285 the window closes once it went", await until(async () => !await page.$eval("#taskbox", (b) => b.open)));
+
+      // a choice kept while the question still waits (its answer did not go): it stands first, and goes on again
+      task.history.push({ id: "a1", kind: "comment", author_kind: "human", author_name: "You", at: 3, text: "Selected option: retry.", choice: { question: "q1", option: "retry" } });
+      await page.evaluate(() => window.taskwin.open("API-12"));
+      const chosen = page.getByRole("button", { name: "Retry (Chosen)", exact: true });
+      check("AC-230 a kept choice stands as the primary key, the others still shown", await chosen.evaluate((b) => b.classList.contains("primary"))
+        && !await page.getByRole("button", { name: `${LABEL} (Recommended)`, exact: true }).evaluate((b) => b.classList.contains("primary")));
       const old = task.history[0];
       delete old.question;
       delete task.active_question;
