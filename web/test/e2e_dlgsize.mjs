@@ -6,7 +6,7 @@
 // foot when it is empty; on a narrow window (601–860 px) a sheet as tall as the screen.
 
 import { check, runningIn } from "./check.mjs";
-import { drawn, openPage, PHONE, WIDE } from "./fake.mjs";
+import { drawn, openPage, PHONE, shot, WIDE } from "./fake.mjs";
 
 const BIG = { viewport: { width: 1920, height: 1080 } };
 
@@ -20,12 +20,30 @@ const open = (page, ids) => page.evaluate(async (ids) => {
   out.term = box(document.getElementById("term"));
   out.win = { w: innerWidth, h: innerHeight };
   out.go = { bottom: Math.round(document.getElementById(ids.at(-1)).querySelector(".actions")?.getBoundingClientRect().bottom ?? 0) };
-  for (const id of ["runmessage", "askq", "marknote"]) if (ids.some((d) => document.getElementById(d).contains(document.getElementById(id)))) out[id] = box(document.getElementById(id));
+  if (ids.includes("runbox")) out.runmessage = box(document.getElementById("runmessage"));
   return out;
 }, ids);
 
 const near = (a, b) => Math.abs(a - b) <= 1;
 const clamp = (lo, v, hi) => Math.min(hi, Math.max(lo, v));
+
+// AC-37: read the end of the quote while typing, with all the agent's actions present.
+function askLayout(page, lines) {
+  return page.evaluate((lines) => {
+    const dialog = document.getElementById("askbox"), quote = document.getElementById("asktext");
+    quote.textContent = Array.from({ length: lines }, (_, n) => `Line ${n + 1} of the selected terminal output.`).join("\n");
+    quote.scrollTop = quote.scrollHeight;
+    const field = document.getElementById("askq"), q = field.getBoundingClientRect();
+    const box = dialog.getBoundingClientRect(), preview = quote.getBoundingClientRect();
+    const buttons = [...dialog.querySelectorAll("button[type=submit]")].map((b) => b.getBoundingClientRect()).filter((r) => r.height);
+    const style = getComputedStyle(field);
+    const textHeight = field.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    return { height: box.height, field: q.height, fullField: textHeight + 1 >= field.rows * parseFloat(style.lineHeight),
+      inside: preview.bottom <= q.top && q.bottom <= box.bottom && buttons.length >= 2 && buttons.every((r) => r.top >= box.top && r.bottom <= box.bottom + 1 && (r.top >= q.bottom || r.bottom <= preview.top)),
+      last: quote.scrollTop > 0 && Math.abs(quote.scrollTop + quote.clientHeight - quote.scrollHeight) <= 1,
+      noOuterScroll: dialog.scrollHeight <= dialog.clientHeight + 1 };
+  }, lines);
+}
 
 export async function webDialogSize(browser, name) {
   for (const [size, device] of [["1400×900", WIDE], ["1920×1080", BIG]]) {
@@ -38,8 +56,11 @@ export async function webDialogSize(browser, name) {
     check(`AC-173 RUN over a task's window: 80% of that window's width and height, its message taking the rest (${size})`,
       near(run.runbox.w, clamp(520, run.taskbox.w * .8, 960)) && near(run.runbox.h, clamp(480, run.taskbox.h * .8, 880)) && run.runmessage.h > run.runbox.h / 2, JSON.stringify(run));
     const ask = await open(f.page, ["askbox"]);
-    check(`AC-173 Ask: 80% of the terminal's width and height, 520–960 px wide, 480–560 px high (a question is short) (${size})`,
-      near(ask.askbox.w, clamp(520, ask.term.w * .8, 960)) && near(ask.askbox.h, clamp(480, ask.term.h * .8, 560)) && ask.askq.h > 100, JSON.stringify(ask));
+    const short = await askLayout(f.page, 1), medium = await askLayout(f.page, 8), long = await askLayout(f.page, 200);
+    check(`AC-173 Ask grows with the quote up to 560 px, keeping the full question above the buttons (${size})`,
+      near(ask.askbox.w, clamp(520, ask.term.w * .8, 960)) && short.height < medium.height && medium.height < long.height && long.height <= 560
+      && near(short.field, long.field) && long.fullField && long.inside && long.last && long.noOuterScroll, JSON.stringify({ short, medium, long }));
+    await shot(f.page, `ask-long-${name}-${size}`);
     const yes = await open(f.page, ["confirmbox"]);
     check(`AC-173 a question stays as tall as its words, 480 px wide at most (${size})`, yes.confirmbox.w <= 480 && yes.confirmbox.h < 250, JSON.stringify(yes));
     check("no page errors", !f.errors.length, f.errors.join(" | "));
@@ -59,6 +80,19 @@ export async function webDialogSize(browser, name) {
     check(`AC-173 a form taller than the window scrolls, its buttons held at its foot (${size})`, form.scrolls && Math.abs(form.gap) <= 1, JSON.stringify(form));
     await b.close();
   }
+  runningIn(`${name} 390×844`);
+  const phone = await openPage(browser, { device: PHONE });
+  await drawn(phone.page);
+  await open(phone.page, ["askbox"]);
+  for (const height of [844, 300]) {
+    // The layout viewport stays tall when the phone keyboard changes the visual viewport.
+    await phone.page.evaluate((h) => document.documentElement.style.setProperty("--app-h", h + "px"), height);
+    const long = await askLayout(phone.page, 200);
+    check(`AC-37 Ask on a phone: the field and actions fit above the keyboard while the quote scrolls (${height}px visible)`,
+      near(long.height, height) && long.fullField && long.inside && long.last && long.noOuterScroll, JSON.stringify(long));
+    await shot(phone.page, `ask-long-${name}-phone-${height}`);
+  }
+  await phone.close();
   // a narrow window and a tablet's portrait, 601–860 px: sheets; a phone's own windows: e2e_phonewin.mjs
   runningIn(`${name} 700×844`);
   const p = await openPage(browser, { device: { ...PHONE, viewport: { width: 700, height: 844 } } });

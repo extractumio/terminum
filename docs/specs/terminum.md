@@ -1089,7 +1089,8 @@ Scenario: AC-173 happy path — each kind its own size
     | Kind | Dialogs | Width | Height |
     | a question | a confirmation, a name, enabling agents' hooks on a host, + Session's agents (as wide as their tiles, terminum-dispatcher.md AC-142) | 360–480 px | as its words |
     | fields to set | Convert to task, an agent, Auto-Dispatcher | 480–640 px | as its fields, scrolling past the window less 32 px |
-    | a text to type | RUN, New task, a schedule (640 px high at least), Ask and a bookmark's note (560 px high at most), Paste, a project's window and its tabs (720 px wide at most; 960 on its Agents tab, terminum-kanban.md AC-139) | 520–960 px | 80%, 480–880 px; the text field takes the rest |
+    | a text to type | RUN, New task, a schedule (640 px high at least), a bookmark's note (560 px high at most), Paste, a project's window and its tabs (720 px wide at most; 960 on its Agents tab, terminum-kanban.md AC-139) | 520–960 px | 80%, 480–880 px; the text field takes the rest |
+    | Ask about a selection | Ask | 520–960 px | as tall as the quote and question together, up to 560 px; quote scrolling: terminum-terminal.md AC-37 |
     | a list to pick from | a folder | 480–720 px | 80%, 360–760 px; the list takes the rest |
     | a document | a task, the bookmarks (960 px wide at most), a session's last lines (1280) | 560–920 px for a task | 80%, 420 px at least |
   And a dialog that takes 80% of the height keeps its buttons at its foot, also when what is above them is short or empty
