@@ -29,6 +29,7 @@ import { liveLinks } from "./e2e_livelinks.mjs";
 import { liveLimit } from "./e2e_livelimit.mjs";
 import { liveFocus } from "./e2e_livefocus.mjs";
 import { liveListPlace, liveRaise } from "./e2e_livelistplace.mjs";
+import { liveAgentReply } from "./e2e_liveagentreply.mjs";
 import { liveWidgetPng } from "./e2e_livewidgetpng.mjs";
 import { liveWidgetSteady } from "./e2e_livewidgetsteady.mjs";
 import { liveClip } from "./e2e_liveclip.mjs";
@@ -57,11 +58,9 @@ import { liveQueue } from "./e2e_livequeue.mjs";
 import { liveIntegrationSlots } from "./e2e_liveintegrationslots.mjs";
 import { liveAuto, livePrerequisite } from "./e2e_liveauto.mjs";
 import { liveIconKeys } from "./e2e_liveiconkeys.mjs";
-import { SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
+import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
   AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE } from "./e2e_livemodes.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const INCIDENTS_ALONE = process.argv.includes("incidents");
-const SHORT = PREREQUISITE_ALONE || SMOKE || LINKS_ALONE || FOLDS_ALONE || INCIDENTS_ALONE;   // a few checks, the wide size only
 const BIN = process.env.TERMINUMD_BIN ?? path.join(ROOT, "terminumd/target/debug/terminumd");
 // this run's: checks in several worktrees at once never meet, and purge() ends only this run's server
 const PORT = await freePort(), SOCKET = own("tm-test-live");
@@ -151,7 +150,6 @@ const signIn = async (page) => {
   await page.waitForFunction(() => document.querySelectorAll("#sessions .item").length > 0, null, { timeout: 30000 });
 };
 const screenText = (page) => page.evaluate(() => document.getElementById("screen").innerText);
-
 async function wide(browser, name) {
   runningIn(`${name} 1400×900`);
   const errors = [];
@@ -176,6 +174,7 @@ async function wide(browser, name) {
     for (const suite of suites) { await renew(); await suite(page, live); }
   };
   await renew();
+  if (REPLY_ALONE) { await liveAgentReply(page, live); return ctx; }
   if (INCIDENTS_ALONE) { await liveIncidents(page, live); return ctx; }
   if (INTEGRATION_SLOTS_ALONE) { await boards([liveIntegrationSlots]); return ctx; }
   if (FOLDS_ALONE) { await liveFolds(page, live); return ctx; }
@@ -297,6 +296,7 @@ async function wide(browser, name) {
   await liveLimit(page, { tmux, work: WORK });
   await liveFocus(page, { tmux, work: WORK });
   await liveListPlace(page, { tmux, work: WORK, app: APP });
+  await liveAgentReply(page, live);
   await liveWidgetPng(page, { tmux, work: WORK });
   await liveWidgetSteady(page, { tmux, work: WORK });
   await liveKeys(page, { tmux, work: WORK });

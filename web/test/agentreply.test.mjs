@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+// AC-31: a marked agent reply as one Markdown document.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { scan } from "../static/outparse.js";
+
+const rows = (lines) => lines.map((text, i) => ({ text, eol: true, styled: i % 3 === 0 }));
+const message = (lines) => scan(lines, lines.length, lines.length, true);
+const opener = "● The review has three parts.";
+const intro = [opener, "  - Keep the log", "  - Check each item", "", ...Array(9).fill("  A longer explanation follows.")];
+const grid = ["  ┌───┬───┐", "  │ A │ B │", "  ├───┼───┤", "  │ x │ 1 │", "  └───┴───┘"];
+const body = ["", "  ## Results", "", "  Read `$LOG` before continuing.", "", ...grid, "",
+  "  | Step | Result |", "  | --- | --- |", "  | one | ready |", "", "  ~~~text", ...grid,
+  "  | a |", "  | unfinished", "  | literal |", "  $ command", "  ~~~", "", "  Final paragraph."];
+
+test("AC-31: styled lead, long prose, both table formats, literal fence and trailing prose share one reply", () => {
+  for (const mark of ["●", "⏺", "•"]) {
+    const reply = [...intro, ...body];
+    reply[0] = mark + opener.slice(1);
+    const all = rows(["● Bash(check)", "  ⎿  finished", ...reply, "", "  Worked for 43s • 11:04", "› next"]);
+    const found = message(all).found;
+    assert.deepEqual(found.map(r => [r.kind, r.from, r.to]), [["markdown", 2, reply.length + 1]]);
+    const expected = reply.map(t => t.slice(2));
+    expected.splice(expected.indexOf("┌───┬───┐"), grid.length, "| A | B |", "| --- | --: |", "| x | 1 |");
+    assert.equal(found[0].text, expected.join("\n"));
+  }
+});
+
+test("AC-31: an unfinished lead remains available when later rows supply the Markdown", () => {
+  const prefix = rows(["before", opener, ...Array(15).fill("  More prose."), ""]);
+  const { settled } = message(prefix);
+  assert.ok(settled <= 1);
+  const suffix = message([...prefix.slice(settled), ...rows(body)]).found;
+  assert.equal(suffix.length, 1);
+  assert.equal(suffix[0].from + settled, 1);
+  assert.ok(suffix[0].text.endsWith("Final paragraph."));
+});
+
+test("AC-31: neighboring messages, tools and standalone tables or fences keep their boundaries", () => {
+  const lines = ["● ## First", "  - a", "  - b", "  ⎿  tool output", "• ## Second", "  - c", "  - d",
+    "● The totals:", ...grid, "● Sample:", "  ~~~js", "  call()", "  ~~~", "❯ next"];
+  const found = message(rows(lines).map(r => ({ ...r, styled: false }))).found;
+  assert.deepEqual(found.map(r => [r.kind, r.from, r.to]), [["markdown", 0, 2], ["markdown", 4, 6],
+    ["table", 8, 12], ["code", 14, 16]]);
+});
+
+test("AC-31: a result gutter delimits a tool; a reply can begin with Ran", () => {
+  const reply = rows(["• Ran three comparisons before writing this report.", "  ## Results", "  - one", "  - two"]);
+  assert.equal(message(reply).found[0]?.from, 0);
+  assert.deepEqual(scan(reply.map(r => ({ ...r, styled: true }))).found, [], "a shell's colored output stays raw");
+});
+
+test("AC-31: a long tool result cannot push the preceding answer past the document limit", () => {
+  const lines = ["● ## Result", "  - one", "  - two", "  ⎿  log follows", ...Array(2000).fill("     more log")];
+  const found = message(rows(lines)).found;
+  assert.deepEqual(found.map(r => [r.from, r.to]), [[0, 2]]);
+});
+
+test("AC-31: a plausible intro can grow across the history boundary; a clipped fence stays raw", () => {
+  const lines = rows(["• Lead", ...Array(12).fill("  Continued"), "", "  ## Plan", "  - one", "  - two",
+    "  ~~~js", "  partial()", "● Next reply."]);
+  for (let split = 1; split < lines.length; split++) {
+    const { settled } = message(lines.slice(0, split));
+    const r = message(lines.slice(settled)).found;
+    assert.deepEqual(r.map(w => [w.from + settled, w.to + settled]), [[0, 16]], String(split));
+  }
+});
