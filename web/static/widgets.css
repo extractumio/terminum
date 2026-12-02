@@ -37,6 +37,9 @@ img.diagram { display: block; margin: 0 auto; max-width: 100%; max-height: var(-
 /* Markdown: prose in the system font, code in the terminal's */
 .body.markdown, .body.table { font: var(--md-size, 14px)/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }   /* the menu's Markdown size */
 .body.markdown { font-size: calc(var(--md-size, 14px) + 1pt); }
+.wg .markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1em; }
+.wg .markdown h1 { font-size: 1.15em; }
+.wg .markdown h2 { font-size: 1.1em; }
 .body.markdown a[data-bare]:not([href]) { color: inherit; text-decoration: none; }
 /* Markdown's look (headings, code, quotes, tables, links) is markdown.css, shared with the page's panes */
 /* a column of numbers to the right */

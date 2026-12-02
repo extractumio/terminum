@@ -15,8 +15,8 @@ import { saidLabels } from "./said";
 /** said: a task's comment, its label lines set apart (said.ts). */
 export type MdEnv = { dir: string; imagePath: (path: string) => string; said?: boolean };
 
-function markdown(typographer: boolean) {
-  const md = new MarkdownIt({ html: false, linkify: true, typographer, breaks: false })
+function markdown(options: { typographer?: boolean; breaks?: boolean }) {
+  const md = new MarkdownIt({ html: false, linkify: true, ...options })
     .use(taskLists, { enabled: false, label: true })
     .use(footnote)
     .use(saidLabels);
@@ -47,10 +47,10 @@ function markdown(typographer: boolean) {
   return md;
 }
 
-const md = markdown(true);
-// Terminal output can contain literal paths such as "weekly--report.html".
+const md = markdown({ typographer: true });
+// Terminal prose keeps its logical line feeds and literal paths such as "weekly--report.html".
 let terminal: ReturnType<typeof markdown>;
-export const terminalMarkdownHtml = (text: string): string => (terminal ??= markdown(false)).render(text, { dir: "/", imagePath: () => "" });
+export const terminalMarkdownHtml = (text: string): string => (terminal ??= markdown({ breaks: true })).render(text, { dir: "/", imagePath: () => "" });
 
 export const renderMd = (text: string, env: MdEnv): string => md.render(text, env);
 

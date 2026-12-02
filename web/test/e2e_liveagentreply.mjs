@@ -15,6 +15,7 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
   fs.writeFileSync(file, ["● Bash(check)", "  ⎿  finished", "", "● Here are the three changes.",
     "  - Keep the log", "  - Check each item", "  - Record the result", "", "  The same review is in \x1b[34mnotes.md\x1b[0m.",
     "", ...Array(9).fill("  This paragraph explains how the items are scored."), "", "  ## Results", "",
+    "  #: 1", "  **Gap:** first item", "  ────────────", "  #: 2", "  *Next item*", "",
     "  Read `$LOG` once per item.", "", `  The file is ${report}.`, "",
     "  [Report](weekly--report.html) and ![Preview](review%20image.svg). Missing: absent.png.", "",
     "  ```js", "  const sample = 'absent.png';", "  ```", "", "  ```mermaid", "  graph LR", "  A --> B", "  ```", ...grid, ...grid, "  The final paragraph stays with the reply.", "", "● Next message.", ""].join("\n"));
@@ -22,7 +23,7 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
   try {
     await page.click(`#sessions .item[data-id$=":${pane}"]`);
     for (const width of [size.width, 390]) {
-      await page.setViewportSize({ width, height: size.height });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : size.height });
       const read = () => page.evaluate(() => {
         const hosts = [...document.querySelectorAll("#term .ln.wg-host")];
         const host = hosts.find(el => el.textContent.includes("Here are the three changes."));
@@ -31,10 +32,18 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
           tables: [...(doc?.querySelectorAll("table") ?? [])].map(t => t.tBodies[0].rows.length), list: doc?.querySelectorAll("li").length,
           end: doc?.lastElementChild?.textContent, next: [...document.querySelectorAll("#term .ln:not(.wg-hid)")].some(el => el.textContent.includes("Next message.")) };
       });
+      const fields = page.locator("#term .body.markdown p").filter({ hasText: "#: 1" });
+      check(`AC-31 live at ${width}px: labels and divider occupy separate lines, with bold and italic text`,
+        await until(() => fields.evaluateAll(([p]) =>
+          p?.innerText === "#: 1\nGap: first item\n────────────\n#: 2\nNext item"
+          && p.querySelector("strong")?.textContent === "Gap:" && p.querySelector("em")?.textContent === "Next item")));
       const ok = r => r.hosts === 1 && r.intro === "Here are the three changes." && r.heading === "Results"
         && r.list === 3 && r.tables.join() === "1,1" && r.end === "The final paragraph stays with the reply." && r.next;
       check(`AC-31 live at ${width}px: one reply from the colored introduction through adjacent grids and closing prose`,
         await until(async () => ok(await read())), JSON.stringify(await read()));
+      if (shots) await page.locator("#term .body.markdown").screenshot({
+        path: path.join(shots, `markdown-${page.context().browser().browserType().name()}-${width}.png`)
+      });
     }
     const body = page.locator("#term .body.markdown");
     const bare = body.getByRole("link", { name: report, exact: true });
@@ -45,9 +54,9 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
       await preview.count() === 1 && await body.getByRole("link", { name: "Report", exact: true }).count() === 1
       && await body.getByRole("link", { name: "absent.png" }).count() === 0 && await body.locator("pre a").count() === 0
       && await body.locator("pre .tok-keyword").count() > 0 && await body.locator("img:not(.diagram)").count() === 0);
-    check("AC-31 live: the Markdown prose is one point larger than its menu size", await body.evaluate(el =>
-      Math.abs(parseFloat(getComputedStyle(el).fontSize) - parseFloat(getComputedStyle(el).getPropertyValue("--md-size")) - 96 / 72) < .01));
-    if (shots) await body.screenshot({ path: path.join(shots, `markdown-${page.context().browser().browserType().name()}.png`) });
+    check("AC-31 live: the Markdown headings stay compact and prose is one point larger than its menu size", await body.evaluate(el =>
+      parseFloat(getComputedStyle(el.querySelector("h2")).fontSize) <= 1.15 * parseFloat(getComputedStyle(el).fontSize)
+      && Math.abs(parseFloat(getComputedStyle(el).fontSize) - parseFloat(getComputedStyle(el).getPropertyValue("--md-size")) - 96 / 72) < .01));
     const viewer = page.frameLocator("#file");
     await bare.click();
     await viewer.locator(".tab.active .tname", { hasText: "weekly--report.html" }).waitFor();

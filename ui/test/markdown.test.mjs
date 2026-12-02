@@ -8,7 +8,7 @@ import { load } from "./bundle.mjs";
 
 // the loopback page's sign-in, as the page stored it (api.ts reads it once, at load)
 globalThis.localStorage = { getItem: (k) => (k === "tm.session" ? "tok123" : null) };
-const { mdToHtml, proveServer } = await load("test/markdown-entry.mjs");
+const { mdToHtml, proveServer, terminalMarkdownHtml } = await load("test/markdown-entry.mjs");
 const IMG = "![arch](docs/arch.png)";
 
 test("no image address carries the sign-in, before or after terminumd proved itself (AC 09)", async () => {
@@ -68,4 +68,11 @@ test("encoded hash and question mark belong to the local image filename", () => 
 
 test("headings get anchors", () => {
   assert.match(mdToHtml("## Install & Run", P), /<h2 id="install--run">/);
+});
+
+test("AC-31: terminal prose keeps single feeds, file prose reflows, and code keeps literal newlines", () => {
+  const prose = "#: 1\n**Gap:** one\n────────\n#: 2\n*Next*";
+  assert.match(terminalMarkdownHtml(prose), /#: 1<br>\n<strong>Gap:<\/strong> one<br>\n────────<br>\n#: 2<br>\n<em>Next<\/em>/);
+  assert.doesNotMatch(mdToHtml(prose, P), /<br>/);
+  assert.match(terminalMarkdownHtml("```\none\ntwo\n```"), /<code>one\ntwo\n<\/code>/);
 });

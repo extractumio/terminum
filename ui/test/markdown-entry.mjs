@@ -2,3 +2,4 @@
 // One bundle for markdown.test.mjs: the renderer and the proof share the api module's state.
 export { mdToHtml } from "../src/markdown";
 export { proveServer } from "../src/api";
+export { terminalMarkdownHtml } from "../src/markdown-core";
