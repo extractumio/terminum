@@ -124,6 +124,8 @@ jobs:
       - name: Security checks
         if: inputs.live == ''
         run: bash scripts/security_check.sh
+        env:
+          TM_SC_LOGIN: ""   # the runner's account, a service one (runner), names no person
 
       # a kill here with no cap hit of this job's own came from the group above it, shared with the
       # VM's other runners: its counters say whether that group hit its cap, the others in it how much

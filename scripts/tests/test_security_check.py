@@ -16,12 +16,15 @@ KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
 
 
 class MessageCheckTest(unittest.TestCase):
-    def run_check(self, text, patterns=None, hook=False, author=None):
+    def run_check(self, text, patterns=None, hook=False, author=None, login=None):
         with tempfile.TemporaryDirectory() as d:
             msg = Path(d) / "COMMIT_EDITMSG"
             msg.write_text(text)
             env = {k: v for k, v in os.environ.items() if k not in ("TM_PORT", "TM_APP_DIR")}
             env["XDG_CONFIG_HOME"] = d   # no default patterns file of this machine
+            env.pop("TM_SC_LOGIN", None)
+            if login is not None:
+                env["TM_SC_LOGIN"] = login
             if author:   # the git author the hook keeps out of messages, in a config of the test's own
                 (Path(d) / "gitconfig").write_text(f"[user]\n\tname = {author[0]}\n\temail = {author[1]}\n")
                 env.update(GIT_CONFIG_GLOBAL=str(Path(d) / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
@@ -47,6 +50,14 @@ class MessageCheckTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, "the author's name outside the sign-off still fails")
         r = self.run_check(f"Fix\n\nSigned-off-by: Sam Doe <sam@example.com> {KEY}\n", author=sam)
         self.assertNotEqual(r.returncode, 0, "a secret in a sign-off line still fails")
+
+    def test_the_login_name_counts_unless_set_empty_for_an_account_naming_no_one(self):
+        # CI's runner logs in as `runner`, a word the docs use: its step sets TM_SC_LOGIN empty
+        r = self.run_check("Fix the runner's cap\n", login="runner")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(":1: login name", r.stdout)
+        r = self.run_check("Fix the runner's cap\n", login="")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_secret_fails_and_is_not_printed(self):
         r = self.run_check(f"Fix\n\nkey {KEY}\n")

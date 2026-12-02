@@ -9,7 +9,8 @@
 #     LICENSE-COMMERCIAL.md, CONTRIBUTING.md, README.md, Cargo.toml and package.json.
 #     Findings name the file, line and kind, never the text found. TM_PRIVATE_PATTERNS
 #     defaults to ~/.config/terminum/private-patterns (other machines' and the tailnet's
-#     names); how many patterns were read is said, so an empty list shows.
+#     names); how many patterns were read is said, so an empty list shows. TM_SC_LOGIN, when
+#     set, stands for the login name; empty: an account that names no one (CI's `runner`).
 #  2. With TM_PORT and TM_APP_DIR of a private terminumd (never the live one): its refusals.
 #
 #   bash scripts/security_check.sh                  both parts
@@ -30,7 +31,7 @@ if [ -z "${TM_PRIVATE_PATTERNS:-}" ] && [ -f "$default_patterns" ]; then export 
 
 full_name=$(id -F 2>/dev/null || true)
 host_names="$(scutil --get LocalHostName 2>/dev/null || true) $(hostname -s 2>/dev/null || true)"
-TM_SC_LOGIN=$(id -un) TM_SC_FULL="$full_name" TM_SC_HOSTS="$host_names" \
+TM_SC_LOGIN=${TM_SC_LOGIN-$(id -un)} TM_SC_FULL="$full_name" TM_SC_HOSTS="$host_names" \
 TM_SC_GIT_NAME=$(git config user.name 2>/dev/null || true) TM_SC_GIT_EMAIL=$(git config user.email 2>/dev/null || true) \
 TM_SC_MESSAGE="$message" TM_SC_STAGED="$staged" python3 - <<'PY' || fail=1
 import os, re, subprocess, sys
