@@ -131,6 +131,8 @@ fn ac230_numbered_questions_count_only_unindented_numbers_in_order_up_to_details
     assert_eq!(numbered("Why you are needed: x\nRecommended:\nKeep it: 1. keep, 2. drop.\nDetails: y"), 0);
     assert_eq!(numbered("Why you are needed: x\nRecommended:\n2. Ship it.\nDetails: y"), 0, "the run starts at 1");
     assert_eq!(numbered("1. Why you are needed: x\nRecommended:\n1. Ship it.\nDetails: y"), 1, "only the Recommended part counts");
+    assert_eq!(numbered("Why you are needed: x\n**Recommended:**\n**1.** Keep it.\n**2.** Ship it.\nDetails: y"), 2, "bold numbers");
+    assert_eq!(numbered("Why you are needed: x\n1. Recommended: keep v1.\n2. Recommended: ship it.\nDetails: y"), 2, "each question its own Recommended line");
 }
 
 #[test]

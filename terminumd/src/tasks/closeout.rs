@@ -193,10 +193,15 @@ pub(crate) fn numbered(questions: &str) -> usize {
         if after_name(h, "Details").is_some() {
             break;
         }
-        let rest = after_name(h, "Recommended");
-        inside |= rest.is_some();
-        let next = number_of(rest.unwrap_or(line)).filter(|(_, after)| after.starts_with([' ', '\t']));
-        if inside && next.is_some_and(|(n, _)| n.parse() == Ok(count + 1)) {
+        // the first Recommended heading opens the part; its own line is a question only when numbered itself
+        let mut l = line.trim_start_matches(['*', '_']);
+        if !inside {
+            let Some(rest) = after_name(h, "Recommended") else { continue };
+            inside = true;
+            if number_of(l).is_none() { l = rest; }
+        }
+        let next = number_of(l).filter(|(_, after)| after.trim_start_matches(['*', '_']).starts_with([' ', '\t']));
+        if next.is_some_and(|(n, _)| n.parse() == Ok(count + 1)) {
             count += 1;
         }
     }

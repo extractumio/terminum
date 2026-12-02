@@ -74,7 +74,9 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
     const box = el("div", "question-several");
     const draw = () => {
       const picks = held ?? asked.picks(), done = decisions.filter((_, i) => picks[i]).length;
+      // a recorded choice is sent as it stands: its keys pick nothing
       const rows = decisions.map((d, i) => keysOf(d, picks[i], { held: Boolean(held), number: `${i + 1}.`, pressed: (id) => {
+        if (held) return;
         asked.pick(i, id);
         draw();
       } }));
