@@ -374,11 +374,11 @@ fn ac210_a_task_waited_for_that_will_not_be_done_asks_a_human() {
                 _ => w.after = vec!["no-such-key".into()],
             }
             let Due::Asks(id, asked) = due(tx, &w)? else { panic!("{how}: a human decides") };
-            let words = asked.words.clone();
+            let words = &asked.words;
             assert_eq!(id, waiter.id);
             let named = if how == "deleted" { "a task that was deleted".to_string() } else { blocker.id.clone() };
             assert!(words.starts_with(&format!("Why you are needed: {} waited for {named}, which is {end}", waiter.id)), "{words}");
-            assert_eq!(crate::tasks::closeout::unshaped(&id, &words), None, "in AC-157's three parts");
+            assert_eq!(crate::tasks::closeout::unshaped(&id, words), None, "in AC-157's three parts");
             super::super::after::ask(tx, &waiter.key, &id, &asked)?;
             assert_eq!(ops::get(tx, &waiter.id)?.status, "WAIT FOR HUMAN");
             assert!(of_task(tx, &waiter.key)?.is_none(), "its wait ends");
@@ -386,9 +386,10 @@ fn ac210_a_task_waited_for_that_will_not_be_done_asks_a_human() {
             let question = history.as_array().unwrap().iter().find(|e| e["author"] == "dispatcher" && e["questions"] == true && e["text"] == words.as_str())
                 .unwrap_or_else(|| panic!("{history}"));
             // going on without it is a key of its window (terminum-supervisor.md AC-230); Archive and the blocker's RUN have their own
-            let without = if how == "deleted" { "it" } else { blocker.id.as_str() };
-            assert_eq!(question["question"], json!({"kind": "operational", "recommended": "go-on",
-                "options": [{"id": "go-on", "label": format!("Go on without {without}")}]}), "{how}");
+            let (option, without) = if how == "deleted" { ("without-it".to_string(), "it") } else { (format!("without-{}", blocker.id.to_ascii_lowercase()), blocker.id.as_str()) };
+            assert_eq!(question["question"], json!({"kind": "operational", "recommended": option,
+                "options": [{"id": option, "label": format!("Go on without {without}")}]}), "{how}");
+            assert_eq!(words.contains("again from its own card"), how != "deleted", "a deleted task has no card to RUN: {words}");
             assert_eq!(crate::tasks::choices::waiting(tx, &ops::get(tx, &waiter.id)?)?.as_deref(), question["id"].as_str());
             Ok(())
         }).unwrap();

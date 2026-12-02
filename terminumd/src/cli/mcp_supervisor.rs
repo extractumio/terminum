@@ -54,8 +54,7 @@ pub(super) fn tools() -> Vec<Value> {
     let confidence = json!({"type":"number","minimum":0,"maximum":1});
     let effort = json!({"type":"integer","minimum":1,"maximum":4});
     // a question's keys, as ask_human's (terminum-supervisor.md AC-230)
-    let keys = json!({"type":"array","maxItems":12,"items":{"type":"object",
-        "required":["id","label"],"properties":{"id":text,"label":text},"additionalProperties":false}});
+    let (keys, decisions) = super::mcp_tasks::keys();
     let options = json!({"type":"array","maxItems":6,"items":{
         "type":"object","required":["layer","action"],"additionalProperties":false,
         "properties":{"layer":{"enum":["check","test","hook","setting","documentation","memory"]},"action":text}
@@ -99,9 +98,7 @@ pub(super) fn tools() -> Vec<Value> {
             &["problem","kind","why","recommend_why","waiting","cost","recommended","options"], false),
         tool(crate::supervisor::round_tools::HAND_TO_HUMAN, "For this round's flow.stuck signal only: move its task to WAIT FOR HUMAN with your questions, when its agent's last words leave the remaining step to a human. Questions in three parts: Why you are needed:, Recommended:, Details:. Keys for each choice, as ask_human's: options and recommended for one question, decisions for several, one per numbered question.",
             json!({"questions":text,"kind":{"enum":["operational","strategic"]},"recommended":text,
-                "options":keys.clone(),
-                "decisions":{"type":"array","minItems":1,"maxItems":crate::tasks::choices::DECISIONS_MOST,"items":{"type":"object",
-                    "required":["options","recommended"],"properties":{"options":keys,"recommended":text},"additionalProperties":false}}}),
+                "options":keys, "decisions":decisions}),
             &["questions"], false),
         tool("propose_rank", "Make this problem's measured rank available to Auto-Dispatcher for a related task.",
             json!({"problem":id,"task":text}), &["problem","task"], false),

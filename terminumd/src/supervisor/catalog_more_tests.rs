@@ -95,6 +95,17 @@ fn ac212_rubber_stamp_counts_a_kind_s_latest_recommended_choices_in_a_row() {
     several(NOW - 5 * DAY, false);
     assert!(run(&f, "owner.rubber_stamp").0.is_empty(), "another option on any of them ends the streak");
 
+    // a question of one option (Dispatcher's Go on) offers no choice: it counts neither way
+    let f = Fixture::new("rubber-stamp-one");
+    f.agent("agent");
+    f.task("asking", Some("Feature"), "P2", "WAIT FOR HUMAN", NOW - 20 * DAY);
+    for i in 0..5 {
+        let question = f.event("asking", NOW - 6 * DAY + i * 10, "dispatcher", "comment", "Go on?", Some(json!({"questions": true,
+            "question": {"kind": "operational", "options": [{"id": "without-api-9", "label": "Go on without API-9"}], "recommended": "without-api-9"}})));
+        f.event("asking", NOW - 6 * DAY + i * 10 + 1, "human", "comment", "Selected option.", Some(json!({"choice": {"question": question, "option": "without-api-9"}})));
+    }
+    assert_eq!(run(&f, "owner.rubber_stamp").1, ["No answered question with options is retained."], "five presses of the only key are no habit");
+
     let f = Fixture::new("rubber-stamp-old");
     f.agent("agent");
     f.task("asking", Some("Feature"), "P2", "WAIT FOR HUMAN", NOW - 90 * DAY);

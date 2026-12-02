@@ -464,6 +464,22 @@ async fn ac285_ac230_the_supervisor_s_own_card_records_the_option_and_starts_not
     assert!(stage.typed_nothing());
 }
 
+#[tokio::test]
+async fn ac285_ac210_dispatcher_s_go_on_key_goes_on_in_the_task_s_conversation() {
+    let stage = Theirs::new("answer-go-on", "claude", "").await;
+    let (task, question) = stage.app.tasks.with(|tx| {
+        let t = ops::create(tx, HUMAN, NewTask { title: "Waited for API-9".into(), session: Some(stage.app.tmux.local.key("%999")), ..Default::default() }, 1)?;
+        let q = crate::tasks::comments::wait_for_owner(tx, crate::tasks::store::DISPATCHER, &t, ASKED, &json!({"kind": "operational",
+            "options": [{"id": "without-api-9", "label": "Go on without API-9"}], "recommended": "without-api-9"}), 2)?;
+        Ok((t, q))
+    }).unwrap();
+    let (status, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "without-api-9"})).await;
+    assert_eq!((status, said.clone()), (StatusCode::OK, json!({"run": true, "comment": "Go ahead with option without-api-9."})), "a RUN, not a recorded card: {said}");
+    let pressed: Answered = serde_json::from_value(json!({"choice": "option", "question": question, "option": "without-api-9"})).unwrap();
+    going(&stage.app, &task.id, Some(pressed), async { Ok(json!({"ok": true})) }).await.unwrap();
+    assert!(history(&stage.app.tasks, &task.id).iter().any(|e| e["choice"] == json!({"question": question, "option": "without-api-9"})));
+}
+
 fn store_status(stage: &Theirs, id: &str) -> String {
     stage.app.tasks.with(|tx| ops::get(tx, id)).unwrap().status
 }
