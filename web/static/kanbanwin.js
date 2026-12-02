@@ -421,7 +421,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     // its agent's question waits: Answer stands for Run, Continue with Recommended beside Archive, its options go on
     // as they are pressed (terminum-dispatcher.md AC-285)
     const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
-    const { lead, rest } = activity(t, { refresh, confirmed, choose: asked?.choose, leads });
+    const { lead, rest } = activity(t, { refresh, confirmed, asked, leads });
     leads = Boolean(lead);
     n.area.placeholder = `${lead && t.status === "WAIT FOR HUMAN" ? "Your answer" : "Comment"}, Markdown. Drop or paste files here.`;
     // the comment being written stays where it is, never taken out: its focus, cursor and files on their way stay too

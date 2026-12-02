@@ -87,9 +87,14 @@ pub fn form_of(tx: &Transaction, task: &str) -> Result<&'static [(&'static str, 
 fn head(l: &str) -> &str {
     const MARKS: [char; 8] = ['#', '*', '_', '-', '+', '>', ' ', '\t'];
     let l = l.trim_start_matches(MARKS);
-    let numbered = l.trim_start_matches(|c: char| c.is_ascii_digit());
-    let l = if numbered.len() < l.len() && numbered.starts_with(['.', ')']) { numbered[1..].trim_start_matches(MARKS) } else { l };
+    let l = number_of(l).map_or(l, |(_, rest)| rest.trim_start_matches(MARKS));
     l.trim_end()
+}
+
+/// A list item's number at the start of `l` (`1.` or `1)`), and what follows its mark.
+fn number_of(l: &str) -> Option<(&str, &str)> {
+    let rest = l.trim_start_matches(|c: char| c.is_ascii_digit());
+    (rest.len() < l.len() && rest.starts_with(['.', ')'])).then(|| (&l[..l.len() - rest.len()], &rest[1..]))
 }
 
 /// What follows section `name` (ASCII) in a heading `h` (as `head` reads it), its name in any case: the line's rest
@@ -176,6 +181,31 @@ pub const ASKED: &str = "Why you are needed: only you know which API the clients
 pub fn unshaped(id: &str, questions: &str) -> Option<String> {
     let lacks = lacking(questions, QUESTIONS.into_iter());
     (!lacks.is_empty()).then(|| format!("Not asked: the questions lack {}. {id} stays where it was. Write them {}, each part a line \"Name:\" or a heading, then call it again.", lacks.join(", "), questions_shape!()))
+}
+
+/// How many numbered questions `questions` lists in its Recommended part, up to Details (AC-230: each gets its own
+/// options): lines that start, unindented, with `1.` or `1)` and a space, counting on from 1; an indented list, or
+/// numbers out of that run, are a question's own lines.
+pub(crate) fn numbered(questions: &str) -> usize {
+    let (mut inside, mut count) = (false, 0);
+    for line in questions.lines() {
+        let h = head(line);
+        if after_name(h, "Details").is_some() {
+            break;
+        }
+        // the first Recommended heading opens the part; its own line is a question only when numbered itself
+        let mut l = line.trim_start_matches(['*', '_']);
+        if !inside {
+            let Some(rest) = after_name(h, "Recommended") else { continue };
+            inside = true;
+            if number_of(l).is_none() { l = rest; }
+        }
+        let next = number_of(l).filter(|(_, after)| after.trim_start_matches(['*', '_']).starts_with([' ', '\t']));
+        if next.is_some_and(|(n, _)| n.parse() == Ok(count + 1)) {
+            count += 1;
+        }
+    }
+    count
 }
 
 /// The first Outcome content line, on its Markdown heading or the next nonempty line.

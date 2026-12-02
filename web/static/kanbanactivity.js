@@ -7,6 +7,7 @@
 import { el, iconButton } from "./listparts.js";
 import { api, button, renderInto, row, say, shortStamp, timeOf } from "./kanbanutil.js";
 import { expandable } from "./expand.js";
+import { decisionsOf } from "./kanbananswer.js";
 
 const OPENS = "\n\n```\n", CLOSES = "\n```";   // round a screen quoted in a line of history
 // what became of a comment's notice to its task's session, as terminumd marks it (terminum-dispatcher.md AC-209)
@@ -34,27 +35,60 @@ function reactsTo(t) {
 }
 
 /** `refresh(ended)` reads the task again, `ended` the part whose editor closed; `confirmed(question, yes, run)`
- *  asks, then runs; `choose(option)` answers the waiting question with one of its options. Answers `lead`: the part that stands first, or null (always with `leads` off: all of it reads
- *  in order); and `rest`: the conversation, without what leads. */
-export function activity(t, { refresh, confirmed, choose, leads = true }) {
-  const choices = new Map(t.history.filter((e) => e.choice).map((e) => [e.choice.question, e.choice.option]));
-  const questions = new Map(t.history.filter((e) => e.question?.options).map((e) => [e.id, e.question]));
-  const labelOf = (question, option) => questions.get(question)?.options.find((o) => o.id === option)?.label ?? option;
+ *  asks, then runs; `asked`: the waiting question's keys (kanbananswer.js answerKeys), its options' keys going with
+ *  them. Answers `lead`: the part that stands first, or null (always with `leads` off: all of it reads in order); and
+ *  `rest`: the conversation, without what leads. */
+export function activity(t, { refresh, confirmed, asked, leads = true }) {
+  // what each question's recorded choice picked, one option for each of its decisions
+  const choices = new Map(t.history.filter((e) => e.choice).map((e) => [e.choice.question, e.choice.options ?? [e.choice.option]]));
+  const questions = new Map(t.history.filter((e) => e.question).map((e) => [e.id, decisionsOf(e.question)]));
+  const labelOf = (question, i, option) => questions.get(question)?.[i]?.options.find((o) => o.id === option)?.label ?? option;
+  const selected = (question) => {
+    const picked = choices.get(question);
+    return picked.length > 1 ? `Selected options: ${picked.map((o, i) => `${i + 1}. ${labelOf(question, i, o)}`).join("; ")}`
+      : `Selected option: ${labelOf(question, 0, picked[0])}`;
+  };
 
-  /** Its options' keys, each going on with its option at once (terminum-dispatcher.md AC-285). One chosen while
-   *  it still waits (an answer that did not go) is the primary key and the only one on, as terminumd refuses
-   *  another; else the recommended one is primary. */
-  function optionKeys(e) {
-    const picked = choices.get(e.id), lead = picked ?? e.question.recommended;
-    const keys = row(...e.question.options.map(({ id, label }) => {
-      const key = button(id === lead ? "primary" : null, "", () => choose(id));
-      key.disabled = Boolean(picked) && id !== picked;
-      const marks = [id === e.question.recommended && "Recommended", id === picked && "Chosen"].filter(Boolean);
+  /** One question's options as keys; `pressed(id)` presses one. `picked`, its pick, is primary, else, with no
+   *  `number` (the only question), the recommended one is; `held`: a choice recorded while it still waits (an answer
+   *  that did not go), whose pick is the only key on, as terminumd refuses another. */
+  function keysOf({ options, recommended }, picked, { held, pressed, number }) {
+    const first = picked ?? (number ? null : recommended);
+    const keys = row(number ? el("span", "question-number", number) : null, ...options.map(({ id, label }) => {
+      const key = button(id === first ? "primary" : null, "", () => pressed(id));
+      key.disabled = held && id !== picked;
+      if (number) key.setAttribute("aria-pressed", String(id === picked));
+      const marks = [id === recommended && "Recommended", id === picked && "Chosen"].filter(Boolean);
       key.append(el("span", null, marks.length ? `${label} (${marks.join(", ")})` : label));
       return key;
     }));
     keys.classList.add("question-choices");
     return keys;
+  }
+
+  /** Its options' keys (terminum-dispatcher.md AC-285): with one question a press goes on at once; with several a
+   *  press picks that question's option, a line says how many are picked, and Send choices goes on once each is. */
+  function optionKeys(e) {
+    const decisions = decisionsOf(e.question), held = choices.get(e.id);
+    if (decisions.length === 1) return keysOf(decisions[0], held?.[0], { held: Boolean(held), pressed: asked.choose });
+    const box = el("div", "question-several");
+    const draw = () => {
+      const picks = held ?? asked.picks(), done = decisions.filter((_, i) => picks[i]).length;
+      // a recorded choice is sent as it stands: its keys pick nothing
+      const rows = decisions.map((d, i) => keysOf(d, picks[i], { held: Boolean(held), number: `${i + 1}.`, pressed: (id) => {
+        if (held) return;
+        asked.pick(i, id);
+        draw();
+      } }));
+      const send = button("primary", "Send choices", () => asked.send([...picks]));
+      send.disabled = done < decisions.length;
+      send.title = "Send a choice for each question to its agent; the window closes";
+      const tally = row(el("span", "question-tally", `${done} of ${decisions.length} questions answered`), send);
+      tally.classList.add("question-choices");
+      box.replaceChildren(...rows, tally);
+    };
+    draw();
+    return box;
   }
 
   /** A human's own comment changes or goes (AC-108): small keys on its head's line. */
@@ -92,10 +126,10 @@ export function activity(t, { refresh, confirmed, choose, leads = true }) {
     li.append(head);
     if (e.kind === "comment") {
       const said = el("div", "markdown");
-      if (e.choice) said.textContent = `Selected option: ${labelOf(e.choice.question, e.choice.option)}`;
+      if (e.choice) said.textContent = selected(e.choice.question);
       else renderInto(said, e.text ?? "", { comment: true });
       li.append(said);
-      if (choose && e.id === t.active_question && e.question?.options?.length) li.append(optionKeys(e));
+      if (asked && e.id === t.active_question && decisionsOf(e.question).length) li.append(optionKeys(e));
       if (e.author_kind === "human") head.append(commentActions(e, said));
     } else if (e.kind === "deleted") {
       li.append(el("em", null, "Comment deleted"));

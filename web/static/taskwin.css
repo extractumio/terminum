@@ -128,6 +128,11 @@ dialog .markdown img { max-width: 100%; }
 dialog.dlg .actions.question-choices { --choice-min-height: var(--key-h); justify-content: flex-start; margin-top: 0; }
 .question-choices > button { --key-h: auto; max-width: 100%; min-height: var(--choice-min-height); text-align: start; }
 .question-choices span { overflow-wrap: anywhere; white-space: normal; min-width: 0; padding-block: var(--sp-1); }
+/* several questions: a row of keys for each, numbered as the questions are, then how many are picked and Send choices */
+.question-several { display: grid; gap: var(--sp-2); }
+.question-several > .question-choices:has(> .question-number) { position: relative; padding-inline-start: 3ch; }
+.question-choices > .question-number { position: absolute; inset-inline-start: 0; top: 0; line-height: var(--choice-min-height); font-weight: var(--fw-head); }
+.question-choices > .question-tally { align-self: center; color: var(--muted-text); }
 /* a comment as it reads (AC-149, ui/src/said.ts): lines of a readable measure, lists with room between items; a label
    alone on its line heads what follows, a label before words is their lead (Outcome's word a status box, .stbox.word) */
 .ev-comment > .markdown { max-width: 76ch; }

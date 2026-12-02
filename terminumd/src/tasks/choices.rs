@@ -11,6 +11,8 @@ use crate::app::Shared;
 pub(crate) const OPTIONS_MOST: usize = 12;
 pub(crate) const ID_MOST: usize = 32;
 pub(crate) const LABEL_MOST: usize = 240;
+/// The most numbered questions a question records options for.
+pub(crate) const DECISIONS_MOST: usize = 9;
 pub(crate) const KINDS: [&str; 2] = ["operational", "strategic"];
 const STALE: &str = "That question is no longer waiting for an answer.";
 
@@ -21,6 +23,15 @@ struct Choice {
     label: String,
 }
 
+/// One numbered question's options and the one recommended.
+#[derive(Serialize)]
+pub(super) struct Decision {
+    options: Vec<Choice>,
+    recommended: String,
+}
+
+/// What a question records (AC-230): its kind, and its one decision's options at the top, or several `decisions`, one
+/// per numbered question.
 #[derive(Serialize)]
 pub(super) struct Question {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -29,6 +40,15 @@ pub(super) struct Question {
     options: Vec<Choice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recommended: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    decisions: Vec<Decision>,
+}
+
+impl Question {
+    /// How many decisions it records options for.
+    pub(super) fn decided(&self) -> usize {
+        if self.decisions.is_empty() { usize::from(!self.options.is_empty()) } else { self.decisions.len() }
+    }
 }
 
 fn option_id(id: &str) -> bool {
@@ -37,26 +57,23 @@ fn option_id(id: &str) -> bool {
         && crate::sent::redact(id) == id
 }
 
-pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
-    let kind = match &args["kind"] {
-        Value::Null => None,
-        Value::String(kind) if KINDS.contains(&kind.as_str()) => Some(kind.clone()),
-        _ => return Err("kind must be operational or strategic.".into()),
-    };
-    let options: Vec<Choice> = match &args["options"] {
+/// One decision's options and recommendation as given, checked; none with no options and no recommendation.
+fn decision(options: &Value, recommended: &Value) -> Result<Option<Decision>, String> {
+    let options: Vec<Choice> = match options {
         Value::Null => Vec::new(),
-        Value::Array(options) if options.len() <= OPTIONS_MOST => Vec::deserialize(&args["options"])
+        Value::Array(list) if list.len() <= OPTIONS_MOST => Vec::deserialize(options)
             .map_err(|_| "Each option must have a string id and label.")?,
         _ => return Err(format!("options must be an array of up to {OPTIONS_MOST} options.")),
     };
-    let recommended = match &args["recommended"] {
+    let recommended = match recommended {
         Value::Null => None,
         Value::String(id) if options.iter().any(|o| &o.id == id) => Some(id.clone()),
         _ => return Err("recommended must be an ID of a listed option.".into()),
     };
-    if !options.is_empty() && (kind.is_none() || recommended.is_none()) {
-        return Err("Questions with options require kind and recommended.".into());
+    if options.is_empty() {
+        return Ok(None);
     }
+    let Some(recommended) = recommended else { return Err(NEEDS.into()) };
     let mut checked: Vec<Choice> = Vec::with_capacity(options.len());
     for mut option in options {
         if !option_id(&option.id) {
@@ -77,7 +94,71 @@ pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
         }
         checked.push(option);
     }
-    Ok((kind.is_some() || !checked.is_empty()).then_some(Question { kind, options: checked, recommended }))
+    Ok(Some(Decision { options: checked, recommended }))
+}
+
+const NEEDS: &str = "Questions with options require kind and recommended.";
+
+pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
+    let kind = match &args["kind"] {
+        Value::Null => None,
+        Value::String(kind) if KINDS.contains(&kind.as_str()) => Some(kind.clone()),
+        _ => return Err("kind must be operational or strategic.".into()),
+    };
+    let mut decisions = match &args["decisions"] {
+        Value::Null => decision(&args["options"], &args["recommended"])?.into_iter().collect(),
+        _ if !args["options"].is_null() || !args["recommended"].is_null() =>
+            return Err("Give options and recommended for one question, or decisions for several, not both.".into()),
+        Value::Array(list) if !list.is_empty() && list.len() <= DECISIONS_MOST => {
+            let mut out = Vec::with_capacity(list.len());
+            for (n, d) in list.iter().enumerate().map(|(i, d)| (i + 1, d)) {
+                let lacks = || format!("decisions: question {n} needs options and recommended, alone.");
+                if !d.as_object().is_some_and(|o| o.keys().all(|k| k == "options" || k == "recommended")) {
+                    return Err(lacks());
+                }
+                out.push(decision(&d["options"], &d["recommended"]).map_err(|e| format!("decisions: question {n}: {e}"))?.ok_or_else(lacks)?);
+            }
+            out
+        }
+        _ => return Err(format!("decisions must be an array of 1 to {DECISIONS_MOST} questions' options.")),
+    };
+    if !decisions.is_empty() && kind.is_none() {
+        return Err(NEEDS.into());
+    }
+    // one decision keeps the shape every reader of a choice knows: its options at the top
+    let (options, recommended) = if decisions.len() == 1 {
+        let d = decisions.remove(0);
+        (d.options, Some(d.recommended))
+    } else {
+        Default::default()
+    };
+    Ok((kind.is_some() || !options.is_empty() || !decisions.is_empty()).then_some(Question { kind, options, recommended, decisions }))
+}
+
+/// The options of `questions` checked against its numbered questions (AC-230): with options, each numbered question
+/// has its own, in order, so none is left to answer in words alone.
+pub(super) fn fits(questions: &str, recorded: Option<&Question>) -> Result<(), String> {
+    let decided = recorded.map_or(0, Question::decided);
+    let numbered = super::closeout::numbered(questions);
+    if decided == 0 || decided == numbered.max(1) {
+        return Ok(());
+    }
+    Err(format!("Not asked: Recommended numbers {numbered} questions (lines starting \"1. \", \"2. \") and options are given for {decided}. Number only the questions, list a question's options with \"-\", and give decisions: one {{options, recommended}} per numbered question, in order; or leave options out for an answer in words."))
+}
+
+/// Each decision of `question` as recorded: its option IDs and its recommended one, in order; none without options.
+fn decisions(tx: &Transaction, question: &str) -> Result<Vec<(Vec<String>, String)>, String> {
+    let data: Option<String> = tx.query_row("SELECT json_extract(data, '$.question') FROM events WHERE id = ?1", [question], |r| r.get(0))
+        .optional().map_err(sql)?.flatten();
+    let Some(q) = data.and_then(|d| serde_json::from_str::<Value>(&d).ok()) else { return Ok(Vec::new()) };
+    let one = |d: &Value| -> Option<(Vec<String>, String)> {
+        let ids = d["options"].as_array()?.iter().filter_map(|o| o["id"].as_str().map(String::from)).collect();
+        Some((ids, d["recommended"].as_str()?.to_string()))
+    };
+    Ok(match q["decisions"].as_array() {
+        Some(list) => list.iter().filter_map(one).collect(),
+        None => one(&q).into_iter().collect(),
+    })
 }
 
 /// The question the task still waits on (terminum-dispatcher.md AC-157, AC-285): its agent's last questions, the
@@ -87,7 +168,7 @@ pub(super) fn asked(tx: &Transaction, t: &Task) -> Result<Option<(String, bool)>
         return Ok(None);
     }
     let Some(row) = comments::last_question(tx, &t.key)? else { return Ok(None) };
-    tx.query_row("SELECT id, coalesce(json_type(data, '$.question.options') = 'array', 0) FROM events
+    tx.query_row("SELECT id, coalesce(json_type(data, '$.question.options') = 'array' OR json_type(data, '$.question.decisions') = 'array', 0) FROM events
         WHERE rowid = ?2 AND NOT EXISTS (SELECT 1 FROM events WHERE task = ?1 AND rowid > ?2
             AND (kind IN ('project', 'answer') OR (kind = 'move' AND json_extract(data, '$.to') <> 'WAIT FOR HUMAN')))",
         (&t.key, row), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)
@@ -114,33 +195,48 @@ pub(crate) fn asker(tx: &Transaction, question: &str) -> Result<Option<String>, 
     tx.query_row("SELECT author FROM events WHERE id = ?1", [question], |r| r.get(0)).optional().map_err(sql)
 }
 
-/// Its recommended option, when `question` recorded options (AC-230).
-pub(crate) fn recommended(tx: &Transaction, question: &str) -> Result<Option<String>, String> {
-    tx.query_row("SELECT json_extract(data, '$.question.recommended') FROM events WHERE id = ?1", [question], |r| r.get(0))
-        .optional().map(Option::flatten).map_err(sql)
+/// Its recommended options, one per decision, when `question` recorded options (AC-230).
+pub(crate) fn recommended(tx: &Transaction, question: &str) -> Result<Option<Vec<String>>, String> {
+    let all: Vec<String> = decisions(tx, question)?.into_iter().map(|(_, recommended)| recommended).collect();
+    Ok((!all.is_empty()).then_some(all))
 }
 
-/// `option` on `question` of `t`, kept as the human's comment, the question judged waiting by the caller: a press that
-/// went with it (terminum-dispatcher.md AC-285). Its event, and whether it is new.
-pub(crate) fn record(tx: &Transaction, t: &Task, question: &str, option: &str, at: i64) -> Result<(String, bool), String> {
-    let listed: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM events,
-        json_each(data, '$.question.options') o WHERE events.id = ?1 AND json_extract(o.value, '$.id') = ?2)",
-        (question, option), |r| r.get(0)).map_err(sql)?;
-    if !listed {
+/// `picks`, an option for each decision of `question` of `t` in order, kept as the human's comment, the question judged
+/// waiting by the caller: a press that went with them (terminum-dispatcher.md AC-285). Its event, and whether it is new.
+pub(crate) fn record(tx: &Transaction, t: &Task, question: &str, picks: &[String], at: i64) -> Result<(String, bool), String> {
+    let decisions = decisions(tx, question)?;
+    if decisions.len() > 1 && picks.len() != decisions.len() {
+        return Err(format!("Choose an option for each of its {} questions.", decisions.len()));
+    }
+    if decisions.is_empty() || decisions.len() != picks.len() || decisions.iter().zip(picks).any(|((ids, _), pick)| !ids.contains(pick)) {
         return Err("That option is not on the question.".into());
     }
-    let previous: Option<(String, String)> = tx.query_row("SELECT id, json_extract(data, '$.choice.option')
-        FROM events WHERE task = ?1 AND kind = 'comment' AND json_extract(data, '$.choice.question') = ?2",
-        (&t.key, question), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
-    if let Some((event, previous)) = previous {
-        return if previous == option { Ok((event, false)) } else { Err("An option was already chosen for this question.".into()) };
+    // a question's earlier choice, as a list of one or more
+    let previous: Option<(String, String)> = tx.query_row("SELECT id, coalesce(json_extract(data, '$.choice.options'),
+        json_array(json_extract(data, '$.choice.option'))) FROM events WHERE task = ?1 AND kind = 'comment'
+        AND json_extract(data, '$.choice.question') = ?2", (&t.key, question), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+    if let Some((event, before)) = previous {
+        return if serde_json::from_str::<Vec<String>>(&before).is_ok_and(|before| before == picks) { Ok((event, false)) } else { Err("An option was already chosen for this question.".into()) };
     }
-    // The ordinary RUN and comment notice paths can carry these words. Only the validated ID comes from the agent.
-    crate::supervisor::config_changes::owner_choice(tx, t, question, option, at)?;
-    let text = format!("Selected option: {option}.");
-    let data = json!({"choice": {"question": question, "option": option}});
+    // The ordinary RUN and comment notice paths can carry these words. Only the validated IDs come from the agent.
+    let (text, data) = match picks {
+        [option] => {
+            crate::supervisor::config_changes::owner_choice(tx, t, question, option, at)?;
+            (format!("Selected option: {option}."), json!({"choice": {"question": question, "option": option}}))
+        }
+        _ => {
+            let followed = decisions.iter().zip(picks).all(|((_, recommended), pick)| recommended == pick);
+            (format!("Selected options: {}.", listed(picks)),
+             json!({"choice": {"question": question, "options": picks, "recommended": followed}}))
+        }
+    };
     let event = comments::comment_with(tx, HUMAN, &t.id, &text, Some(&data), at)?;
     Ok((event, true))
+}
+
+/// Several questions' picks, numbered as the questions are: "1. keep; 2. drop".
+pub(crate) fn listed(picks: &[String]) -> String {
+    picks.iter().enumerate().map(|(n, pick)| format!("{}. {pick}", n + 1)).collect::<Vec<_>>().join("; ")
 }
 
 /// A choice newly recorded on task `id`: its session hears of it, every page, and the Supervisor reads it (AC-230).

@@ -319,9 +319,10 @@ A task moves only by running.
 - **Memory**: a session over the project's limits is warned, then ended (4 and 8 GiB unless set:
   `dispatcher` in settings.json, or the project's Memory limits tab).
 - **A question** comes with `ask_human` (why you are needed, the recommended answers, the whole
-  issue). The task waits in WAIT FOR HUMAN and its session closes. Press an option in the task
-  window to save that answer, or write a comment in your own words. Press Run to resume the same
-  conversation with the saved answer and any comments.
+  issue). The task waits in WAIT FOR HUMAN and its session closes. In the task window, press an
+  option to answer at once; with several questions, pick an option for each (a line counts them)
+  and press Send choices. Continue with Recommended takes the agent's recommended options, and
+  Answer sends what you wrote. The answer resumes the same conversation.
 - **A report** for you to read (a review, an audit, an answer) goes to the **Inbox** by
   `create_report`, and the task is DONE as any; a schedule's result becomes one by itself. See
   "The Inbox" below.
