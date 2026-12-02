@@ -137,7 +137,7 @@ export class Widgets {
     if (!full && !now && wait > 0 && !torn && !table) { this.later = setTimeout(() => this.keepPlace(() => this.update()), wait); return; }
     this.lastScan = performance.now();
     // regions wholly in the history before `settled` are final; the screen changes
-    const { found, settled, waiting } = scan(rows.map(info), stop, histPart);
+    const { found, settled, waiting } = scan(rows.map(info), stop, histPart, v.agent);
     this.tableWaits = waiting;
     let cut = settled;
     for (const r of [...found].reverse()) if (r.to >= cut && r.from < cut) cut = r.from;

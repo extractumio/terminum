@@ -25,7 +25,10 @@ const CODEISH = new RegExp([
 const PROMPT = /^(?:\S+@[\w.-]+[:\s].*?[$#%>][\uFE0E\uFE0F]?(?:\s|$)|[$%❯➜λ»›][\uFE0E\uFE0F]?(?:\s|$)|\(\S+\)\s.*?[$%#❯][\uFE0E\uFE0F]?(?:\s|$)|[^❯➜›]{1,40}[❯➜›][\uFE0E\uFE0F]?(?:\s|$))/;   // a variation selector may follow a mark (Starship's ❯︎)
 // the end of the output: a prompt, a line a program colored (a prompt's other lines usually are),
 // a coding agent's next message or tool result (⏺ or ●, ⎿), or a drawn table (a widget of its own)
-const ends = (lines, k) => lines[k].styled || PROMPT.test(lines[k].text) || /^\s*[⏺●⎿]/.test(lines[k].text) || tableTop(lines, k, MAX_LINES);
+const ends = (lines, k) => lines[k].styled || PROMPT.test(lines[k].text) || lines[k].replyAt != null || /^\s*[⏺●⎿]/.test(lines[k].text) || tableTop(lines, k, MAX_LINES);
+const REPLY = /^[⏺●•][\uFE0E\uFE0F]? /u;
+const TOOL_CALL = /^[\w.-]+\(/;
+const TURN_END = /^Worked for \d+(?:ms|[smhd])\b/;
 // a coding agent's tool output begins after this mark on its first line ("  ⎿  # Title")
 const TOOL_OUT = /^\s*⎿/;
 // prompts compared without their numbers: a clock, a counter or an exit code changes
@@ -103,6 +106,7 @@ function tableStart(at, i) {
  *  with "|" but does not end with one goes on in the next lines (their indentation dropped) until
  *  one ends with "|", four lines at most. */
 export function joinTableRows(lines) {
+  if (!lines.some(l => l.text.trimStart().startsWith("|"))) return lines;
   const trim = lines.map((l) => l.text.trim()), next = Array(lines.length + 1).fill(-1);
   for (let k = lines.length - 1; k >= 0; k--) next[k] = SEP_START.test(trim[k]) ? k : next[k + 1];
   const at = { lines, trim, bars: trim.map(bars), next };
@@ -175,9 +179,11 @@ export const regions = (rows, end) => scan(rows, end).found;
  *  there finds the same regions after it. `changes`: the first row that may change (the
  *  screen's first): settled is never after it, nor inside a drawn box there (AC-31). `waiting`:
  *  the first row of a drawn table whose last rule is not printed yet, or may not be, or null. A
- *  table region's `table.open`: it may go on (nothing after it yet, or its bottom rule not there). */
-export function scan(rows, end = rows.length, changes = rows.length) {
-  const lines = joinTableRows(logicalLines(rows.slice(0, end)));
+ *  marked reply in an agent pane keeps its opener until its extent is known. A table region's `table.open`: it may go on (nothing after it yet, or its bottom rule not there). */
+export function scan(rows, end = rows.length, changes = rows.length, agent = false) {
+  const original = logicalLines(rows.slice(0, end));
+  if (agent) original.forEach((line, i) => { if (REPLY.test(line.text)) line.replyAt = i; });
+  const lines = joinTableRows(original);
   const next = rows[end]?.text ?? null;                           // the cursor's row
   const found = [];
   let open = lines.length;                                        // the first line still undecided
@@ -187,6 +193,18 @@ export function scan(rows, end = rows.length, changes = rows.length) {
     found.push({ kind, from: lines[a].from, to: lines[b].to, lang, text, guessed, table, line: a, lastLine: b });
   };
   for (let i = 0; i < lines.length; i++) {
+    if (lines[i].replyAt != null) {
+      const reply = agentReply(original, lines[i].replyAt);
+      // A boundary on the mutable screen can disappear before the next scan.
+      if (reply && reply.boundary >= Math.min(end, changes)) open = Math.min(open, i);
+      if (reply?.text) {
+        const first = i;
+        while (i + 1 < lines.length && lines[i + 1].from <= reply.to) i++;
+        found.push({ kind: "markdown", from: lines[first].from, to: reply.to, lang: "markdown", text: reply.text,
+          guessed: false, line: first, lastLine: i });
+        continue;
+      }
+    }
     const printed = printedFile(lines, i, next);
     if (printed === null) open = Math.min(open, i);              // its prompt has not come back yet
     if (printed) {
@@ -284,6 +302,8 @@ function printedFile(lines, i, next) {
   return next != null && shape(next).startsWith(same) ? found(lines.length - 1) : lines.length - i <= MAX_LINES ? null : undefined;
 }
 
+const closingFence = (mark) => new RegExp(`^\\s*${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`);
+
 // A fence opened at line i: {lang, text, to} when closed, null when not closed yet, undefined when
 // none: the output went on with no closing fence (a tool's output cut short): a coding agent's next
 // message or result, less indented than the fence (Claude Code's marks, Codex's), or a prompt, then no
@@ -292,7 +312,7 @@ function fenced(lines, i) {
   const open = lines[i].text.match(FENCE);
   if (!open) return undefined;
   const [, indent, mark] = open;
-  const close = new RegExp(`^\\s*${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`);
+  const close = closingFence(mark);
   const moved = (t) => { const m = t.match(/^(\s*)[⏺●⎿•└]/); return !!m && m[1].length < indent.length; };
   let prompted = false;
   for (let j = i + 1; j < lines.length; j++) {
@@ -335,6 +355,68 @@ function comment(lines, i) {
   let count = 0;
   for (let k = a; k <= b; k++) if (hash(k)) count++;
   return count >= 3;
+}
+
+// A Claude Code or Codex message has a two-column gutter. Its extent is known even before
+// its first Markdown sign appears. Work from logical rows before pipe-table repair, so a
+// pipe or a drawn grid inside a code sample stays exactly as printed.
+function agentReply(original, start) {
+  const first = original[start].text.replace(REPLY, "");
+  if (TOOL_CALL.test(first)) return null;
+  let prose = [], literal = [], close = null;
+  let signs = 0, blocks = 0, heading = false, to = null;
+  const chunks = [];
+  function flushProse() {
+    const lines = joinTableRows(prose);
+    for (let j = 0; j < lines.length; j++) {
+      const t = lines[j].text;
+      const drawn = drawnTable(lines, j, MAX_LINES);
+      const table = drawn || pipeTable(lines, j);
+      if (table) {
+        const indent = t.match(/^ */)[0];
+        const source = drawn ? tableMarkdown(drawn).split("\n").map(row => indent + row) : lines.slice(j, table.to + 1).map(l => l.text);
+        if (chunks.at(-1)?.trim()) chunks.push("");
+        chunks.push(source.join("\n"));
+        if (lines[table.to + 1]?.text.trim()) chunks.push("");
+        blocks++;
+        j = table.to;
+      } else {
+        if (HEADING.test(t.trimStart())) heading = true;
+        else if (sign(lines, j)) signs++;
+        chunks.push(t);
+      }
+    }
+    prose = [];
+  }
+  let k = start;
+  for (; k < original.length; k++) {
+    const row = original[k], t = k === start ? first : row.text.slice(2);
+    if (k > start && row.text.trim() && !row.text.startsWith("  ")) break;
+    if (!close && (/^(?:⎿|└)(?:\s|$)/.test(t) || TURN_END.test(t) || PROMPT.test(t))) break;
+    if (k - start >= MAX_LINES) return null;
+    if (close) {
+      literal.push(t);
+      if (close.test(t)) {
+        chunks.push(literal.join("\n"));
+        close = null;
+        blocks++;
+        to = row.to;
+      }
+    } else {
+      const fence = t.match(FENCE);
+      if (fence) {
+        flushProse();
+        close = closingFence(fence[2]);
+        literal = [t];
+      } else {
+        prose.push({ ...row, text: t });
+        if (t.trim()) to = row.to;
+      }
+    }
+  }
+  flushProse();
+  while (chunks.length && !chunks.at(-1).trim()) chunks.pop();
+  return { boundary: original[k]?.from ?? Infinity, to, text: (heading || signs >= 2 || (signs && blocks)) && chunks.join("\n") };
 }
 
 // A run of Markdown starting at line i: from a sign, on over gaps of at most GAP lines to the

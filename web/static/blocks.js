@@ -154,7 +154,7 @@ export class Blocks {
     this.agent = on;
     this.box = this.idle = this.caret = null;
     this.onAlt?.();                              // a coding agent's own full screen is no full-screen program (sizing.js)
-    this.keepBottom(() => { this.relinkBox([]); this.groupScreen(); });
+    this.keepBottom(() => { this.relinkBox([]); this.groupScreen(); this.onRows?.(true); });
   }
 }
 
