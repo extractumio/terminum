@@ -340,10 +340,12 @@ async function sameKinds(page, base, phone) {
   }, sel);
   await page.goto(`${base}/sessions/`);
   await page.waitForSelector("#filter", { state: "attached" });
-  // a computer's is a key until it is opened (terminum.md AC-167); the page focuses its terminal once a pane
-  // shows, which on a slow runner comes after this focus: focused again until it holds, then measured open
-  const open = () => page.evaluate(() => !!document.querySelector(".search:focus-within"));
-  if (!phone) await until(async () => { await page.focus("#filter"); await page.waitForTimeout(500); return open(); });
+  // a computer's is a key until it is opened (terminum.md AC-167): on the Linux runner's WebKit one focus did not
+  // always hold :focus-within, so its page is brought to the front and focused again until it does (500: colors settle)
+  if (!phone) check("look: the session list's Find opens and holds its focus", await until(async () => {
+    await page.bringToFront(); await page.focus("#filter"); await page.waitForTimeout(500);
+    return page.evaluate(() => !!document.querySelector(".search:focus-within"));
+  }));
   else await page.waitForTimeout(500);   // colors settle (motion.css), the theme is in
   const theirs = { search: await look(".search"), key: await look(".icon"), track: await look(".seg"), plus: await look(".grp h2 .new") };
   await page.goto(`${base}/kanban/`);
