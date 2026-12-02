@@ -69,7 +69,51 @@ pub async fn kept(exec: &Exec<'_>) -> Vec<(String, String)> {
 /// The kind of a pane's program for the checkpoint (a shell, else another program: never its
 /// command line). terminum's own server says more (restore.rs: ssh recipes).
 pub fn simple_kind(command: &str) -> Value {
-    if crate::tmux::titles::SHELLS.contains(&command.trim()) { json!({"kind": "shell"}) } else { json!({"kind": "other", "program": command.trim()}) }
+    if crate::tmux::titles::SHELLS.contains(&command.trim()) { json!({"kind": "shell"}) } else { other(command) }
+}
+
+/// Another program than a shell: a coding agent by its name (Claude Code's process is its version).
+pub fn other(command: &str) -> Value {
+    json!({"kind": "other", "program": crate::tmux::titles::agent_of(command).unwrap_or(command.trim())})
+}
+
+/// A pane kept as a shell whose list row names a coding agent (`agent_of(pane id)`: for a shell in
+/// front, its hooks, AC-39) runs that agent: one started under a shell without job control (`bash -c 'claude …;
+/// exec bash'`) leaves the shell in front, as tmux sees it.
+pub fn with_agents(sessions: &mut [Value], agent_of: impl Fn(&str) -> Option<&'static str>) {
+    let panes = sessions.iter_mut().flat_map(|s| s["windows"].as_array_mut().into_iter().flatten())
+        .flat_map(|w| w["panes"].as_array_mut().into_iter().flatten());
+    for p in panes.filter(|p| p["kind"] == "shell") {
+        if let Some(a) = p["id"].as_str().and_then(&agent_of) {
+            p["kind"] = json!("other");
+            p["program"] = json!(a);
+        }
+    }
+}
+
+/// The coding agent (claude, codex) the row of `layout` (the list) names for a pane of the server
+/// whose keys start with `prefix` (Server::key("")), if any.
+pub fn row_agent<'a>(layout: &'a Value, prefix: &'a str) -> impl Fn(&str) -> Option<&'static str> + 'a {
+    move |pane| crate::page::marks::find_item(layout, &format!("{prefix}{pane}"))
+        .and_then(|it| it["agent"].as_str()).and_then(crate::tmux::hookstate::agent)
+}
+
+/// The report's words on the programs the panes made again ran (`programs`, one a pane), to be
+/// started by hand: " 7 panes ran claude: start them again", " 3 panes ran claude (2), vim: …".
+pub fn ran(programs: &[String]) -> String {
+    let n = programs.len();
+    if n == 0 {
+        return String::new();
+    }
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for p in programs {
+        match counts.iter_mut().find(|(q, _)| q == p) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((p, 1)),
+        }
+    }
+    let names: Vec<String> = counts.iter().map(|(p, k)| if *k > 1 && counts.len() > 1 { format!("{p} ({k})") } else { p.to_string() }).collect();
+    format!(" {n} pane{} ran {}: start {} again", if n == 1 { "" } else { "s" }, names.join(", "), if n == 1 { "it" } else { "them" })
 }
 
 /// The sessions of `wins` and `panes` (the lists of WINDOWS and PANES) that `keep` takes, in
@@ -256,7 +300,8 @@ pub async fn checkpoint(app: &Shared, prev: &Value) -> Value {
                 continue;
             }
         }
-        let sessions = sessions_of(&wins, &panes, |name| s.shows(name), |c, _| simple_kind(c));
+        let mut sessions = sessions_of(&wins, &panes, |name| s.shows(name), |c, _| simple_kind(c));
+        with_agents(&mut sessions, row_agent(&app.layout.read(), &s.key("")));
         if sessions.is_empty() {
             continue;                                   // nothing of it shown now: what was kept stays
         }
@@ -282,8 +327,8 @@ fn report(app: &Shared, place: &str, m: Made) {
     if m.sessions + m.windows == 0 && m.errors.is_empty() {
         return;
     }
-    let text = format!("Restored {place}: {} session{}, {} window{}.", m.sessions, if m.sessions == 1 { "" } else { "s" },
-        m.windows, if m.windows == 1 { "" } else { "s" });
+    let text = format!("Restored {place}: {} session{}, {} window{}.{}", m.sessions, if m.sessions == 1 { "" } else { "s" },
+        m.windows, if m.windows == 1 { "" } else { "s" }, ran(&m.programs));
     tracing::info!(event = "restore", place, sessions = m.sessions, windows = m.windows, errors = m.errors.len());
     crate::restore::add_report(app, &text, m);
 }
@@ -390,77 +435,5 @@ pub async fn again(app: &Shared, server: &Server, servers: &Value) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn restore_keeps_literal_hash_names_and_folders_on_both_transports() {
-        let Some(tm) = crate::testutil::Tmux::start("restore-formats", (80, 30), "/bin/sh") else { panic!("tmux required") };
-        let dirs: Vec<_> = ["#S", "#{session_name}"].iter().map(|name| tm.dir.join(name)).collect();
-        for dir in &dirs { std::fs::create_dir(dir).unwrap(); }
-        let tmux = crate::config::find_program("tmux", "TM_TMUX").expect("tmux on PATH");
-        let server = Server::new("local", &tm.socket, Link::Local {
-            tmux: tmux.clone(), socket: tm.socket.clone(), conf: "/dev/null".into(),
-        }, std::sync::Arc::new(tokio::sync::Notify::new()));
-        for (name, exec) in [
-            ("restoredlocal", Exec::Local { tmux: &tmux, socket: &tm.socket, conf: None }),
-            ("restoredctl", Exec::Ctl(&server)),
-        ] {
-            if matches!(exec, Exec::Ctl(_)) {
-                server.sync_clients(&["main".to_string()]).unwrap();
-                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-                while !server.attached() && tokio::time::Instant::now() < deadline {
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                }
-                assert!(server.attached(), "control client did not attach: {:?}", server.last_words());
-            }
-            let sessions = json!([{"name": name, "windows": [
-                {"name": "#S #{session_name}", "panes": [{"id": "%70", "dir": dirs[0]}, {"id": "%71", "dir": dirs[1]}]},
-                {"name": "second #S", "panes": [{"id": "%72", "dir": dirs[1]}]}
-            ]}]);
-            let mut out = Made::default();
-            make(&exec, sessions.as_array().unwrap(), &[], None, |_| true, tm.dir.to_str().unwrap(), &HashMap::new(), &mut out).await;
-            assert!(out.errors.is_empty(), "{:?}", out.errors);
-            assert_eq!((out.sessions, out.windows, out.panes.len()), (1, 2, 3));
-            let names = tm.read(&["list-windows", "-t", name, "-F", "#{window_name}"]);
-            assert_eq!(names.lines().collect::<Vec<_>>(), ["#S #{session_name}", "second #S"]);
-            for ((_, pane), dir) in out.panes.iter().zip([&dirs[0], &dirs[1], &dirs[1]]) {
-                assert_eq!(tm.read(&["display-message", "-p", "-t", pane, "#{pane_current_path}"]).trim(), dir.to_str().unwrap());
-            }
-        }
-        server.disconnect();
-    }
-
-    #[test]
-    fn sessions_are_kept_with_their_windows_and_folders_but_quick_shells() {
-        let wins = ["main\t@1\t\tapi\tlayout1\t0", "main\t@2\t%9\tquick\tlayout2\t0", "work\t@3\t\t2.1.310\tlayout3\t1", "work\t@5\t\t2.1.312\tlayout5\t0", "work\t@6\t\t2.1.312\tlayout6\t1",
-                    "work\t@7\t\tbash\tlayout7\t1", "other\t@4\t\tx\tl\t0"].map(String::from);
-        let panes = ["main\t@1\t%1\tzsh\t/dev/ttys1\t/Users/alex/api\t\tdevbox", "main\t@1\t%2\tnode\t/dev/ttys2\t/Users/alex/api/web\t\t",
-                     "main\t@2\t%9\tzsh\t/dev/ttys3\t/tmp\t\t", "work\t@3\t%4\tzsh\t/dev/ttys4\t/var/log\t\t\u{2733} Claude Code",
-                     "work\t@5\t%5\tbash\t/dev/ttys5\t/var/log\tRestored talk\tdevbox", "work\t@6\t%6\t2.1.312\t/dev/ttys6\t/var/log\tRestored talk\t\u{2733} Fix the login\u{7} form",
-                     "work\t@7\t%7\tbash\t/dev/ttys7\t/var/log\t\t\u{2733} Old talk"].map(String::from);
-        let s = sessions_of(&wins, &panes, |n| n != "other", |c, _| simple_kind(c));
-        assert_eq!(s.len(), 2, "a session the server does not show is not kept");
-        assert_eq!(s[0]["windows"].as_array().unwrap().len(), 1, "the quick shell's window is not kept");
-        assert_eq!(s[0]["windows"][0]["panes"][1], json!({"kind": "other", "program": "node", "dir": "/Users/alex/api/web", "id": "%2"}));
-        assert_eq!(s[1]["windows"][0]["panes"][0], json!({"kind": "shell", "dir": "/var/log", "id": "%4"}));
-        assert_eq!(s[0]["windows"][0].get("auto"), None, "a window the user named keeps its name");
-        assert_eq!(s[1]["windows"][0]["auto"], true, "a window tmux names after its program is marked so");
-        assert_eq!(s[1]["windows"][1]["auto"], true, "a version's name an earlier restore fixed is tmux's again");
-        let title = |w: usize| s[1]["windows"][w]["panes"][0].get("title").cloned();
-        assert_eq!(title(0), None, "Claude Code's own title names nothing");
-        assert_eq!(title(1), Some(json!("Restored talk")), "a shell keeps the title a restore gave it");
-        assert_eq!(title(2), Some(json!("Fix the login form")), "a coding agent's title wins, its mark and control characters dropped");
-        assert_eq!(title(3), Some(json!("Old talk")), "a shell under a marked title (the agent just ended) too");
-        assert_eq!(s[1]["windows"][2]["auto"], true, "and the window stays tmux's to name");
-        assert_eq!(s[0]["windows"][0]["panes"][1].get("title"), None, "another program's title is not kept");
-    }
-
-    #[test]
-    fn ac01_a_subagents_checkpoint_keeps_its_own_name() {
-        assert_eq!(agent_title("2.1.319", "\u{2733} general-purpose", "", "simplify-reuse").as_deref(), Some("simplify-reuse"));
-        assert_eq!(agent_title("2.1.319", "\u{2733} general-purpose", "", "").as_deref(), Some("general-purpose"));
-        assert_eq!(agent_title("2.1.319", "\u{2733} general-purpose", "", "$(id)").as_deref(), Some("general-purpose"));
-        assert_eq!(agent_title("zsh", "shell", "", "simplify-reuse"), None, "not an agent");
-    }
-}
+#[path = "restore_srv_tests.rs"]
+mod tests;

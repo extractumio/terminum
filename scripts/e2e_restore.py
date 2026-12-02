@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from e2e_ws import Terminumd, check, end_tmux, results, summary, tmux_on, unix_request  # noqa: E402
+from e2e_ws import BIN, Terminumd, check, end_tmux, results, summary, tmux_on, unix_request  # noqa: E402
 from testrun import free_port, own, short_tmp  # noqa: E402
 
 PORT, SOCKET, OWN = free_port(), own("tm-test-restore"), own("tm-test-rown")
@@ -48,20 +48,32 @@ def main():
         tmux("new-window", "-t", "main:", "-n", "docs", "-c", f"{work}/docs")
         tmux("send-keys", "-t", "main:docs", "export SECRET_TOKEN=abc123; echo private-output", "Enter")
         tmux("new-session", "-d", "-s", "notes", "-c", f"{work}/notes")
+        # Claude Code started under a shell without job control (TERM-1309): tmux sees bash, its hooks say claude
+        agent = tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "notes:", "-c", f"{work}/notes", "bash -c 'sleep 600; exec bash'").strip()
+        sock = tmux("display", "-p", "-t", agent, "#{socket_path}").strip()
+
+        def hooks():   # until terminumd lists the new pane, it drops its events
+            for ev in ({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt_id": "p1"}, {"hook_event_name": "Stop", "session_id": "s1", "prompt_id": "p1"}):
+                subprocess.run([BIN, "hook", "claude"], input=json.dumps(ev), capture_output=True, text=True, env={**t.env, "TMUX": f"{sock},1,0", "TMUX_PANE": agent}, check=True)
         quick = tmux("new-window", "-d", "-t", "main:", "-n", "quick", "-P", "-F", "#{window_id}").strip()
         tmux("set-option", "-w", "-t", quick, "@tm-quick", "%0")   # a quick shell (AC-88): not restored
         layout = os.path.join(t.app, "layout.json")
         saved = None
         for _ in range(30):
+            hooks()
             time.sleep(0.5)
             if os.path.exists(layout):
                 saved = json.load(open(layout))
-                if len(saved["sessions"]) == 2 and sum(len(w["panes"]) for s in saved["sessions"] for w in s["windows"]) == 4:
+                panes = [p for s in saved["sessions"] for w in s["windows"] for p in w["panes"]]
+                if len(saved["sessions"]) == 2 and len(panes) == 5 and any(p.get("program") == "claude" for p in panes):
                     break
         check("AC-15 a checkpoint is written within 5 s of a change", saved and len(saved["sessions"]) == 2, saved and [s["name"] for s in saved["sessions"]])
         text = open(layout).read()
         check("AC-15 layout.json holds no output or environment", "private-output" not in text and "abc123" not in text)
         check("AC-88 a quick shell is not in the checkpoint", '"quick"' not in text and quick.startswith("@"), quick)
+        kinds = {p["id"]: (p["kind"], p.get("program")) for s in saved["sessions"] for w in s["windows"] for p in w["panes"]}
+        check("AC-15 an agent its hooks name under a shell without job control is kept as that agent",
+              kinds.get(agent) == ("other", "claude") and tmux("display", "-p", "-t", agent, "#{pane_current_command}").strip() == "bash", kinds)
         split = tmux("list-panes", "-t", "main:api", "-F", "#{pane_width}x#{pane_height}").split()
         t.stop()
         tmux("kill-server")
@@ -69,7 +81,8 @@ def main():
         t.start()
         ws = t.page()
         report = ws.until(lambda m: m["t"] == "restore", 8)
-        check("AC-15 after a reboot the first page gets the report", report is not None and "Restored 2 sessions, 3 windows" in report["report"]["text"], report and report["report"]["text"])
+        check("AC-15 after a reboot the first page gets the report, the agent named to start again",
+              report is not None and "Restored 2 sessions, 3 windows. 1 pane ran claude: start it again" in report["report"]["text"], report and report["report"]["text"])
         sessions = tmux("ls", "-F", "#S").split()
         check("AC-15 the sessions are back", sorted(sessions) == ["main", "notes"], sessions)
         wins = tmux("list-windows", "-t", "main", "-F", "#{window_name} #{window_panes}").splitlines()
