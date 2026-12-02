@@ -89,7 +89,7 @@ Open questions:
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
 | AC-157 | [MUST / P0] | An agent that needs a human asks by `ask_human`: its questions, written for a newcomer to understand on one reading (plain words, every internal name, code, ID or hash with what it is or left out) as why a person is needed (one sentence), the recommended answers with why and the other options (one decision a numbered question, each option saying what happens next), then the whole issue (one paragraph), stay on the task, the task waits for the human, and once the agent's turn is over its session closes; the task keeps its agent and conversation, and RUN resumes that conversation with the human's answers. Recorded options and choices: terminum-supervisor.md AC-230. |
-| AC-285 | [MUST / P0] | A task waiting on its agent's question offers Answer, Continue with Recommended, its recorded options and Archive, whoever ran it and whether its session lives: an answer goes on in the conversation as RUN does, or, in a live session the human opened, as fixed words with the task's ID typed once through the §9 gate; Archive fails and archives it; each press is refused on a question no longer waiting, and is kept in the task's history with the question, the choice and the move. |
+| AC-285 | [MUST / P0] | A task waiting on its agent's question offers Answer, Continue with Recommended, its recorded options (with several questions, a pick for each, sent together) and Archive, whoever ran it and whether its session lives: an answer goes on in the conversation as RUN does, or, in a live session the human opened, as fixed words with the task's ID typed once through the §9 gate; Archive fails and archives it; each press is refused on a question no longer waiting, and is kept in the task's history with the question, the choice and the move. |
 | AC-158 | [MUST / P0] | A RUN the human queued at an agent or project limit (AC-169), or a schedule's task with no room (terminum-schedules.md AC-161), waits for a slot, schedules first, then in queue order. A human can cancel it. Moving or archiving its primary task or deleting its agent also cancels it. While it waits, agents can read and comment on every task it carries, and requests to move or finish any member are refused. |
 | AC-210 | [MUST / P0] | An agent whose task cannot go on before other tasks of its project are DONE says so by `wait_for_task`, never by asking a human: they join its Blocked by with its reason, the task waits in TODO with no clock and no queue place, its session closes once the turn is over, and Dispatcher goes on with it in the same conversation, as who started the run, once every one is DONE; one of them FAILED, archived or deleted asks a human instead. |
 | AC-169 | [MUST / P0] | A RUN at a limit is offered its agent's queue and waits only once the human agrees; the agent's card shows a pale dot for each queued task, a ring for each free slot and a dashed ring for each kept one, and a key that opens its window at the queue, where tasks are dragged or moved by arrows into another order and taken out, on a Mac and on a phone. |
@@ -1537,7 +1537,7 @@ Scenario: AC-157 happy path — a recorded option resumes the same run
   Given API-12 asked a question with recorded options under terminum-supervisor.md AC-230
   When the human presses one of its options in the task's window (AC-285)
   Then the choice is a saved human answer and the answer goes on to the same conversation as above
-  And the RUN prompt carries the selected option ID, while the task window displays its label as plain text
+  And the RUN prompt carries the selected option ID, or with several questions each one's in order, while the task window displays its label as plain text
   And free-text answers and questions without recorded options use the same resume path
 
 Scenario: AC-157 edge — a resume stops at Codex hook review
@@ -1639,12 +1639,24 @@ Scenario: AC-285 happy path — an option
   Given API-12's question recorded options v1 and v2 (terminum-supervisor.md AC-230)
   When the user presses v1
   Then it goes as Answer with the comment "Go ahead with option v1.", and records v1 as the choice once the answer went or waits for room, as Continue with Recommended records its option
-  And in a live session the human opened the fixed words are "API-12: the human chose one of your options on the board. Read which by execute_tool("get_task", {id}) and go on with the task with it."
+  And in a live session the human opened the fixed words are "API-12: the human chose from your options on the board. Read the choice by execute_tool("get_task", {id}) and go on with the task with it."
   And whatever is written in the field stays there, unsent
   When the question already holds another chosen option (an answer that did not go)
   Then it is refused with "An option was already chosen for this question." and nothing goes; the chosen option's key is the primary one, marked Chosen, and the only one on
   When the page sends an option not on the question
   Then it is refused with "That option is not on the question." before anything is typed or a RUN window opens
+
+Scenario: AC-285 happy path — options of several questions
+  Given API-12's question recorded options for each of three numbered questions (terminum-supervisor.md AC-230)
+  When the user presses an option of question 1
+  Then nothing goes and nothing is kept: the press picks it, its key is primary and marked Chosen, and "1 of 3 questions answered" says how many are picked; pressed again, the pick is dropped
+  And the picks outlast the window's redraws while the page lives
+  When each question has a pick and the user presses Send choices
+  Then it goes as an option does, with the comment "Go ahead with options: 1. v1; 2. fri; 3. mail.", and records the three as one choice "Selected options: 1. v1; 2. fri; 3. mail.", which the agent reads by get_task
+  When the user presses Continue with Recommended with some questions picked
+  Then it goes with those picks and the recommended option of each question not picked
+  When the page sends one option, too few or too many, or an option of another question
+  Then it is refused with "Choose an option for each of its 3 questions." or "That option is not on the question." before anything is typed or a RUN window opens, and the task stays in WAIT FOR HUMAN
 
 Scenario: AC-285 edge — the Supervisor's own decision card
   Given a card the project's Supervisor asked itself with recorded options, on a task no agent ever ran or held (terminum-supervisor.md AC-230)
@@ -1666,7 +1678,7 @@ Scenario: AC-285 failure — a question no longer waiting
 
 Scenario: AC-285 happy path — what is kept
   When any of them goes
-  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex archived it: not wanted", its data the choice (answer, recommended, option, archive) with an option's ID, the question's event ID, the status it left, and how it went (run, typed, recorded, archive)
+  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex chose options" / "alex archived it: not wanted", its data the choice (answer, recommended, option, archive) with an option's ID or several questions' IDs, the question's event ID, the status it left, and how it went (run, typed, recorded, archive)
   And the moves it makes are kept as every move is: from, to, who
   And a refused press keeps no line
 ```
@@ -2598,7 +2610,7 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-168 — `cargo test subscriptions`, `cargo test usageask`, `cargo test usageread`, `cargo test settings::tests::ac168`, `cargo test cli::statusline`, `cargo test cli::hooktokens`, `scripts/e2e_hooks.py`, `web/test/e2e_liveboardsubs.mjs` (a stripe under 40% green, over 90% red)
 - [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
-- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, the asking conversation required, each refusal of its gate, Archive, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices` (the keys and the options, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
+- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, the asking conversation required, each refusal of its gate, Archive, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
 - [ ] AC-157 — `cargo test dispatcher::plan`, `cargo test dispatcher::press`, `cargo test dispatcher::hooks` (held initial event, early tools and mixed outcomes), `cargo test dispatcher::start` (stale start watcher), `cargo test ac122_ac157_codex_run` (a second RUN carries the answer with the saved Codex ID), `cargo test tasks::tools`, `cargo test tasks::integration_queue` (early integration), `cargo test cli::mcp`, `node web/test/e2e_all.mjs webQuestionChoices`, `web/test/e2e_livedispatcher.mjs`
 - [ ] AC-158 — `cargo test dispatcher::waits` (move and result refusals for all queued members, reading, commenting, cancellation, and handoff to the live run), `web/test/e2e_liveboardagents.mjs`
 - [x] AC-169 — `cargo test dispatcher::pool` (four integration waits free agent and project room while every retained session stays visible, startup reservations, a live return above the limit, mixed tasks and restart), `cargo test dispatcher::waits`, `cargo test roles::tests::queue_tests` (manager promotion, saved press, grouped positions, persistence and refusals), `scripts/e2e_roles.py` (P2/P2/P0 promotion and the same agent conversation), `cargo test ac169` (filtered counts, queued members and unanswered subtasks), `web/test/e2e_integrationslots.mjs` (retained dots and Open session in both themes and sizes), `node web/test/e2e_live.mjs chromium webkit integration-slots` (a queued blocker starts; retained sessions open; a return blocks later starts), `web/test/e2e_livequeue.mjs`, `web/test/e2e_livequeuewait.mjs` (a wide and a phone size: answered WAIT FOR HUMAN, positions, counts, reordering, cancellation), `web/test/e2e_liveboardagents.mjs`
