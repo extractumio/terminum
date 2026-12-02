@@ -9,8 +9,8 @@
      ask    a question or a name: as tall as its words, 360–480 px wide (+ Session's agents: as wide as their tiles)
      form   fields to set: as tall as its fields, 480–640 px wide (a project's 720, with its agents 960)
      write  a text to type: 80% high, 520–960 px wide, 480–880 px high; the text field takes the rest
-            (a schedule's many fields 640 px high at least; Ask's question and a bookmark's note,
-            short, 560 px at most; Paste keeps 880: what is pasted is long)
+            (a schedule's many fields 640 px high at least; a bookmark's note 560 px at most;
+            Ask grows with the quote to 560 px)
      list   a list to pick from: 80% high, 480–720 px wide, 360–760 px high; the list takes the rest
      read   a document: 80% high, 560–1040 px wide (a task's prose 920, a bookmark's 960, terminal
             lines 1280), 420 px high at least
@@ -48,6 +48,13 @@ dialog.dlg:is([data-size="write"], [data-size="list"], [data-size="read"]) {
   & :is(textarea[data-grow], [data-grow] > textarea) { flex: 1 1 0; min-height: var(--grow-min, 6em); resize: none; }
   & :is(.fieldrow, .xbox)[data-grow] { min-height: auto; overflow: visible; }   /* holds its field: as tall as it at least */
 }
+/* Ask grows with its selection. At the limit only the preview yields space; the question
+   keeps its rows and takes any spare room in a phone's full-height sheet. */
+#askbox[open] { display: flex; flex-direction: column; height: fit-content; max-height: min(var(--h-max), calc(100dvh - 32px)); }
+#askbox > form { flex: 1 1 auto; min-height: 0; }
+#askbox .xbox:has(> #asktext) { min-height: 0; }
+#askbox .xbox:has(> #askq) { flex: 1 0 auto; }
+#askq.field { resize: none; }
 #runprompt { max-height: 30vh; }                 /* what will be sent, opened: the message keeps its room */
 
 /* a phone or a narrow window: a sheet (sheets.css) as wide as the screen; one that fills its height

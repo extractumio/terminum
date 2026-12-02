@@ -407,7 +407,9 @@ Scenario: AC-37 happy path — Ask about a selection
   When the user selects text in the terminal
   Then an Ask button (a speech bubble with a question mark, no label, on a pastel cornflower blue fill) shows while the selection lasts, just under the selection's [+] on every screen (AC-33; a split's embedded page draws no other floating button and no Ask: its Copy and [+] at the same right column); it is hidden otherwise
   When the user presses Ask
-  Then its dialog opens centered on the window, across and down, as every dialog, and stays there as the window or its field is resized, the dialog scrolling when it is taller than the window, sized from the terminal (AC-173), the quote up to 37.5% of the window's height, the question taking the rest
+  Then its dialog opens centered on the window, across and down, as every dialog, and stays there as the window or its field is resized, as wide as AC-173 sets from the terminal
+  And on a computer the dialog grows with the quote to its height limit; a longer quote scrolls inside its preview, with the whole multiline question field and the action buttons visible
+  And on a phone the quote yields space to the question field and action bar as the visible screen shrinks above the keyboard
   When the user types a question and presses Add to Chat
   Then terminumd gives the pane's next question number (one more than the highest "Quote #N" the pane sent (terminum.md AC-147) or the last it gave, kept per pane in the project's quotes.json, so it counts up across devices, reloads and terminumd's restarts), and the page puts at the input's cursor, no Enter, a Markdown quote, a blank line after it and after the question (none before), compact:
     "> Quote #0007\n> <the selected text's first line>\n> <its next line>\n\n<the question>\n\n"
