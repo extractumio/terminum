@@ -15,34 +15,42 @@ import { saidLabels } from "./said";
 /** said: a task's comment, its label lines set apart (said.ts). */
 export type MdEnv = { dir: string; imagePath: (path: string) => string; said?: boolean };
 
-const md = new MarkdownIt({ html: false, linkify: true, typographer: true, breaks: false })
-  .use(taskLists, { enabled: false, label: true })
-  .use(footnote)
-  .use(saidLabels);
+function markdown(typographer: boolean) {
+  const md = new MarkdownIt({ html: false, linkify: true, typographer, breaks: false })
+    .use(taskLists, { enabled: false, label: true })
+    .use(footnote)
+    .use(saidLabels);
 
-// Only these link schemes survive; everything else (javascript:, file:, data: for links) is dropped.
-md.validateLink = (url) => /^(https?:|mailto:|#|\.{0,2}\/|[^:]*$)/i.test(url.trim());
+  // Only these link schemes survive; everything else (javascript:, file:, data: for links) is dropped.
+  md.validateLink = (url) => /^(https?:|mailto:|#|\.{0,2}\/|[^:]*$)/i.test(url.trim());
 
-md.renderer.rules.image = (tokens, idx, _opts, e) => {
-  const env = e as MdEnv;
-  const t = tokens[idx];
-  const src = String(t.attrGet("src") ?? "");
-  const file = hasScheme(src) || src.startsWith("data:") ? "" : env.imagePath(resolvePath(env.dir, decodePath(src.split(/[?#]/)[0])));
-  const alt = md.utils.escapeHtml(t.content);
-  // remote images are not loaded (CSP img-src 'self'); show the alt text as a link instead; a
-  // local one is fetched with the sign-in and shown from a blob: (api.ts hydrateRaw)
-  return file
-    ? `<img data-raw="${md.utils.escapeHtml(file)}" alt="${alt}">`
-    : `<a href="${md.utils.escapeHtml(src)}" class="remote-img">🖼 ${alt || md.utils.escapeHtml(src)}</a>`;
-};
+  md.renderer.rules.image = (tokens, idx, _opts, e) => {
+    const env = e as MdEnv;
+    const t = tokens[idx];
+    const src = String(t.attrGet("src") ?? "");
+    const file = hasScheme(src) || src.startsWith("data:") ? "" : env.imagePath(resolvePath(env.dir, decodePath(src.split(/[?#]/)[0])));
+    const alt = md.utils.escapeHtml(t.content);
+    // remote images are not loaded (CSP img-src 'self'); show the alt text as a link instead; a
+    // local one is fetched with the sign-in and shown from a blob: (api.ts hydrateRaw)
+    return file
+      ? `<img data-raw="${md.utils.escapeHtml(file)}" alt="${alt}">`
+      : `<a href="${md.utils.escapeHtml(src)}" class="remote-img">🖼 ${alt || md.utils.escapeHtml(src)}</a>`;
+  };
 
-// heading anchors, so "#section" links work inside the document
-md.renderer.rules.heading_open = (tokens, idx, opts, _env, self) => {
-  const inline = tokens[idx + 1];
-  const slug = inline?.content.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-"); // GitHub-compatible slugs
-  if (slug) tokens[idx].attrSet("id", slug);
-  return self.renderToken(tokens, idx, opts);
-};
+  // heading anchors, so "#section" links work inside the document
+  md.renderer.rules.heading_open = (tokens, idx, opts, _env, self) => {
+    const inline = tokens[idx + 1];
+    const slug = inline?.content.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-"); // GitHub-compatible slugs
+    if (slug) tokens[idx].attrSet("id", slug);
+    return self.renderToken(tokens, idx, opts);
+  };
+  return md;
+}
+
+const md = markdown(true);
+// Terminal output can contain literal paths such as "weekly--report.html".
+let terminal: ReturnType<typeof markdown>;
+export const terminalMarkdownHtml = (text: string): string => (terminal ??= markdown(false)).render(text, { dir: "/", imagePath: () => "" });
 
 export const renderMd = (text: string, env: MdEnv): string => md.render(text, env);
 

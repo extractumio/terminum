@@ -35,7 +35,7 @@ import { listPlace } from "./listplace.js";
 import { arranged, bindReorder, listOrderer, ordered } from "./reorder.js";
 import { linkMarks } from "./linkmarks.js";
 import { paneFiles } from "./panefiles.js";
-import { bindLinks } from "./termlinks.js";
+import { bindLinks, openLink } from "./termlinks.js";
 import { copyButton, quietSelection } from "./touchcopy.js";
 import { TermView } from "./term.js";
 import { Views } from "./views.js";
@@ -149,7 +149,8 @@ function undoRedo(redo, said = false) {
 // Addresses open in a new tab here, files in File (on the pane's host), folders in Files.
 // (a quick shell's page has no View: its pane's page opens it; nor Files: no folder is a link there)
 const openFile = (p, host) => (embedded ? parent.postMessage({ type: "tm-open", path: p, host }, location.origin) : views.open(p, host));
-const openAt = bindLinks($("term"), { paneInfo: () => views.paneInfo(), openFile, openFolder: (p) => views.reveal(p), toast, state: shownFiles.state, pathOf: shownFiles.pathOf, isFolder: shownFiles.isFolder });
+const linkActions = { paneInfo: () => views.paneInfo(), openFile, openFolder: (p) => views.reveal(p), toast, state: shownFiles.state, pathOf: shownFiles.pathOf, isFolder: shownFiles.isFolder };
+const openAt = bindLinks($("term"), linkActions);
 // Where a tap moves the cursor (a shell or a coding agent), on the cursor's row it does so, also
 // over a path typed there; elsewhere a tap there opens a link.
 function tapLink(x, y) {
@@ -183,7 +184,7 @@ view.onDrawn = () => { sizing.syncTui(); placeKbd(); marks(); asked.redraw(); Ju
 new ResizeObserver(() => placeKbd()).observe($("term"));   // a banner above it moved the terminal: the field follows, never over the banner
 
 // Code, Markdown and diagrams in the output as widgets (AC-56).
-const widgets = new Widgets({ view, term: $("term"), boxes: [$("hist"), $("screen")],
+const widgets = new Widgets({ view, files: shownFiles, openPath: (value) => openLink({ kind: "path", value }, linkActions), term: $("term"), boxes: [$("hist"), $("screen")],
   copy: (text) => input.copySelection(text), send, notify: (text) => toast(text, 3000), onZoomClosed: () => focusTerminal() });
 // none over a full-screen program, nor when settings.json turned them off
 const widgetsOn = () => !sizing.fullscreen() && settings.page().widgets !== false;

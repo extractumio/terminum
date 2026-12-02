@@ -5,14 +5,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { check, shownPane, until } from "./check.mjs";
 
-export async function liveAgentReply(page, { tmux, work }) {
+export async function liveAgentReply(page, { tmux, work, shots }) {
   const previous = await shownPane(page, { tmux, work }), size = page.viewportSize();
   const file = path.join(work, "review.txt");
+  const report = path.join(work, "weekly--report.html"), image = path.join(work, "review image.svg");
+  fs.writeFileSync(report, "<!doctype html><p>Weekly report</p>");
+  fs.writeFileSync(image, '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle r="12"/></svg>');
   const grid = ["  ┌──────┬──────┐", "  │ Band │ Rule │", "  ├──────┼──────┤", "  │ one  │    5 │", "  └──────┴──────┘"];
   fs.writeFileSync(file, ["● Bash(check)", "  ⎿  finished", "", "● Here are the three changes.",
     "  - Keep the log", "  - Check each item", "  - Record the result", "", "  The same review is in \x1b[34mnotes.md\x1b[0m.",
     "", ...Array(9).fill("  This paragraph explains how the items are scored."), "", "  ## Results", "",
-    "  Read `$LOG` once per item.", ...grid, ...grid, "  The final paragraph stays with the reply.", "", "● Next message.", ""].join("\n"));
+    "  Read `$LOG` once per item.", "", `  The file is ${report}.`, "",
+    "  [Report](weekly--report.html) and ![Preview](review%20image.svg). Missing: absent.png.", "",
+    "  ```js", "  const sample = 'absent.png';", "  ```", "", "  ```mermaid", "  graph LR", "  A --> B", "  ```", ...grid, ...grid, "  The final paragraph stays with the reply.", "", "● Next message.", ""].join("\n"));
   const pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "claude", "-c", work, `cat '${file}'; exec sleep 120`);
   try {
     await page.click(`#sessions .item[data-id$=":${pane}"]`);
@@ -31,6 +36,30 @@ export async function liveAgentReply(page, { tmux, work }) {
       check(`AC-31 live at ${width}px: one reply from the colored introduction through adjacent grids and closing prose`,
         await until(async () => ok(await read())), JSON.stringify(await read()));
     }
+    const body = page.locator("#term .body.markdown");
+    const bare = body.getByRole("link", { name: report, exact: true });
+    const preview = body.getByRole("link", { name: /Preview/ });
+    await bare.waitFor({ timeout: 8000 });
+    await body.locator("img.diagram").waitFor();
+    check("AC-31 live: a report path, file link and image label are links, missing paths and fenced code stay literal",
+      await preview.count() === 1 && await body.getByRole("link", { name: "Report", exact: true }).count() === 1
+      && await body.getByRole("link", { name: "absent.png" }).count() === 0 && await body.locator("pre a").count() === 0
+      && await body.locator("pre .tok-keyword").count() > 0 && await body.locator("img:not(.diagram)").count() === 0);
+    check("AC-31 live: the Markdown prose is one point larger than its menu size", await body.evaluate(el =>
+      Math.abs(parseFloat(getComputedStyle(el).fontSize) - parseFloat(getComputedStyle(el).getPropertyValue("--md-size")) - 96 / 72) < .01));
+    if (shots) await body.screenshot({ path: path.join(shots, `markdown-${page.context().browser().browserType().name()}.png`) });
+    const viewer = page.frameLocator("#file");
+    await bare.click();
+    await viewer.locator(".tab.active .tname", { hasText: "weekly--report.html" }).waitFor();
+    check("AC-31 live: the printed report opens in the inline HTML viewer",
+      await until(() => viewer.locator("iframe.html-doc").count()));
+    await page.click('button[data-view="term"]');
+    await preview.click();
+    const picture = viewer.locator(".imgview img");
+    await picture.waitFor();
+    check("AC-31 live: the embedded image label opens the named picture inline",
+      await until(() => picture.evaluate(el => el.naturalWidth === 32)));
+    await page.click('button[data-view="term"]');
     await page.evaluate(() => { navigator.clipboard.writeText = async s => { window.copiedReply = s; }; });
     await page.locator('#term .wg[data-kind="markdown"] [data-act="copy"]').click();
     check("AC-31 live: Copy includes the introduction, Markdown tables and closing paragraph",
@@ -47,7 +76,7 @@ export async function liveAgentReply(page, { tmux, work }) {
   } finally {
     await page.setViewportSize(size);
     tmux("kill-pane", "-t", pane);
-    fs.rmSync(file, { force: true });
+    for (const f of [file, image, report]) fs.rmSync(f, { force: true });
     await page.click(`#sessions .item[data-id$=":${previous}"]`);
   }
 }
