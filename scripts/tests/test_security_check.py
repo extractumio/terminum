@@ -20,9 +20,8 @@ class MessageCheckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             msg = Path(d) / "COMMIT_EDITMSG"
             msg.write_text(text)
-            env = {k: v for k, v in os.environ.items() if k not in ("TM_PORT", "TM_APP_DIR")}
+            env = {k: v for k, v in os.environ.items() if k not in ("TM_PORT", "TM_APP_DIR", "TM_SC_LOGIN")}
             env["XDG_CONFIG_HOME"] = d   # no default patterns file of this machine
-            env.pop("TM_SC_LOGIN", None)
             if login is not None:
                 env["TM_SC_LOGIN"] = login
             if author:   # the git author the hook keeps out of messages, in a config of the test's own
