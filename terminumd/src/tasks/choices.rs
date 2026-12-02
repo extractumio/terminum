@@ -111,11 +111,12 @@ pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
             return Err("Give options and recommended for one question, or decisions for several, not both.".into()),
         Value::Array(list) if !list.is_empty() && list.len() <= DECISIONS_MOST => {
             let mut out = Vec::with_capacity(list.len());
-            for (n, d) in list.iter().enumerate() {
-                let one = d.as_object().filter(|o| o.keys().all(|k| k == "options" || k == "recommended"))
-                    .and_then(|_| decision(&d["options"], &d["recommended"]).transpose())
-                    .ok_or(format!("decisions: question {} needs options and recommended, alone.", n + 1))?;
-                out.push(one.map_err(|e| format!("decisions: question {}: {e}", n + 1))?);
+            for (n, d) in list.iter().enumerate().map(|(i, d)| (i + 1, d)) {
+                let lacks = || format!("decisions: question {n} needs options and recommended, alone.");
+                if !d.as_object().is_some_and(|o| o.keys().all(|k| k == "options" || k == "recommended")) {
+                    return Err(lacks());
+                }
+                out.push(decision(&d["options"], &d["recommended"]).map_err(|e| format!("decisions: question {n}: {e}"))?.ok_or_else(lacks)?);
             }
             out
         }
@@ -125,9 +126,11 @@ pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
         return Err(NEEDS.into());
     }
     // one decision keeps the shape every reader of a choice knows: its options at the top
-    let (options, recommended) = match decisions.len() {
-        1 => decisions.pop().map(|d| (d.options, Some(d.recommended))).unwrap_or_default(),
-        _ => (Vec::new(), None),
+    let (options, recommended) = if decisions.len() == 1 {
+        let d = decisions.remove(0);
+        (d.options, Some(d.recommended))
+    } else {
+        Default::default()
     };
     Ok((kind.is_some() || !options.is_empty() || !decisions.is_empty()).then_some(Question { kind, options, recommended, decisions }))
 }
@@ -208,16 +211,12 @@ pub(crate) fn record(tx: &Transaction, t: &Task, question: &str, picks: &[String
     if decisions.is_empty() || decisions.len() != picks.len() || decisions.iter().zip(picks).any(|((ids, _), pick)| !ids.contains(pick)) {
         return Err("That option is not on the question.".into());
     }
-    let previous: Option<(String, Option<String>, Option<String>)> = tx.query_row("SELECT id, json_extract(data, '$.choice.option'),
-        json_extract(data, '$.choice.options') FROM events WHERE task = ?1 AND kind = 'comment' AND json_extract(data, '$.choice.question') = ?2",
-        (&t.key, question), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(sql)?;
-    if let Some((event, option, options)) = previous {
-        let before: Vec<String> = match (option, options) {
-            (Some(option), _) => vec![option],
-            (None, Some(list)) => serde_json::from_str(&list).unwrap_or_default(),
-            (None, None) => Vec::new(),
-        };
-        return if before == picks { Ok((event, false)) } else { Err("An option was already chosen for this question.".into()) };
+    // a question's earlier choice, as a list of one or more
+    let previous: Option<(String, String)> = tx.query_row("SELECT id, coalesce(json_extract(data, '$.choice.options'),
+        json_array(json_extract(data, '$.choice.option'))) FROM events WHERE task = ?1 AND kind = 'comment'
+        AND json_extract(data, '$.choice.question') = ?2", (&t.key, question), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+    if let Some((event, before)) = previous {
+        return if serde_json::from_str::<Vec<String>>(&before).is_ok_and(|before| before == picks) { Ok((event, false)) } else { Err("An option was already chosen for this question.".into()) };
     }
     // The ordinary RUN and comment notice paths can carry these words. Only the validated IDs come from the agent.
     let (text, data) = match picks {

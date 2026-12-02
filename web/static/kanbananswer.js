@@ -47,19 +47,19 @@ export function answerKeys(t, n, { act, runs, tryClose, refresh }) {
 
   const archive = button(null, "Archive", () => press("archive"));
   archive.title = "Not wanted: it fails and leaves the board, with what is written here as your comment";
+  const send = (options) => press("option", { options });
   // with some questions picked, the others take their recommended options
   const recommended = button(null, "Continue with Recommended", () => decisions.length > 1 && picks().some(Boolean)
-    ? press("option", { options: decisions.map((d, i) => picks()[i] ?? d.recommended) })
+    ? send(decisions.map((d, i) => picks()[i] ?? d.recommended))
     : press("recommended"));
   recommended.title = "Go on with the answers the agent recommends, for each question not picked; what is written here stays unsent";
   return {
-    archive, recommended, picks,
+    archive, recommended, picks, send,
     choose: (option) => press("option", { option }),
     pick(i, option) {
       const now = picks();
       now[i] = now[i] === option ? undefined : option;
     },
-    send: (options) => press("option", { options }),
     bind(run) {
       run.title = "Send your answer to its agent; the window closes";
       run.onclick = () => press("answer");

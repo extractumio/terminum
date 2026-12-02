@@ -43,15 +43,17 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
   const choices = new Map(t.history.filter((e) => e.choice).map((e) => [e.choice.question, e.choice.options ?? [e.choice.option]]));
   const questions = new Map(t.history.filter((e) => e.question).map((e) => [e.id, decisionsOf(e.question)]));
   const labelOf = (question, i, option) => questions.get(question)?.[i]?.options.find((o) => o.id === option)?.label ?? option;
-  const selected = ({ question, option, options }) => options
-    ? `Selected options: ${options.map((o, i) => `${i + 1}. ${labelOf(question, i, o)}`).join("; ")}`
-    : `Selected option: ${labelOf(question, 0, option)}`;
+  const selected = (question) => {
+    const picked = choices.get(question);
+    return picked.length > 1 ? `Selected options: ${picked.map((o, i) => `${i + 1}. ${labelOf(question, i, o)}`).join("; ")}`
+      : `Selected option: ${labelOf(question, 0, picked[0])}`;
+  };
 
-  /** One question's options as keys; `pressed(id)` presses one. `picked`, its pick, is primary, else the recommended
-   *  one is with `lead`; `held`: a choice recorded while it still waits (an answer that did not go), whose pick is
-   *  the only key on, as terminumd refuses another. */
-  function keysOf({ options, recommended }, picked, { lead, held, pressed, number }) {
-    const first = picked ?? (lead ? recommended : null);
+  /** One question's options as keys; `pressed(id)` presses one. `picked`, its pick, is primary, else, with no
+   *  `number` (the only question), the recommended one is; `held`: a choice recorded while it still waits (an answer
+   *  that did not go), whose pick is the only key on, as terminumd refuses another. */
+  function keysOf({ options, recommended }, picked, { held, pressed, number }) {
+    const first = picked ?? (number ? null : recommended);
     const keys = row(number ? el("span", "question-number", number) : null, ...options.map(({ id, label }) => {
       const key = button(id === first ? "primary" : null, "", () => pressed(id));
       key.disabled = held && id !== picked;
@@ -68,7 +70,7 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
    *  press picks that question's option, a line says how many are picked, and Send choices goes on once each is. */
   function optionKeys(e) {
     const decisions = decisionsOf(e.question), held = choices.get(e.id);
-    if (decisions.length === 1) return keysOf(decisions[0], held?.[0], { lead: true, held: Boolean(held), pressed: asked.choose });
+    if (decisions.length === 1) return keysOf(decisions[0], held?.[0], { held: Boolean(held), pressed: asked.choose });
     const box = el("div", "question-several");
     const draw = () => {
       const picks = held ?? asked.picks(), done = decisions.filter((_, i) => picks[i]).length;
@@ -122,7 +124,7 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
     li.append(head);
     if (e.kind === "comment") {
       const said = el("div", "markdown");
-      if (e.choice) said.textContent = selected(e.choice);
+      if (e.choice) said.textContent = selected(e.choice.question);
       else renderInto(said, e.text ?? "", { comment: true });
       li.append(said);
       if (asked && e.id === t.active_question && decisionsOf(e.question).length) li.append(optionKeys(e));

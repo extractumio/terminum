@@ -165,7 +165,8 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     if a.choice == Choice::Answer && text.is_empty() {
         return Err("Write the answer first.".to_string());
     }
-    if (a.choice == Choice::Option) != (a.option.is_some() != a.options.is_some()) || (a.option.is_some() && a.options.is_some()) {
+    let given = usize::from(a.option.is_some()) + usize::from(a.options.is_some());
+    if given > 1 || (a.choice == Choice::Option) != (given == 1) {
         return Err("An option goes with the option's press alone.".to_string());
     }
     let (wanted, q) = (id.to_string(), a.question.clone());

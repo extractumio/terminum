@@ -87,9 +87,14 @@ pub fn form_of(tx: &Transaction, task: &str) -> Result<&'static [(&'static str, 
 fn head(l: &str) -> &str {
     const MARKS: [char; 8] = ['#', '*', '_', '-', '+', '>', ' ', '\t'];
     let l = l.trim_start_matches(MARKS);
-    let numbered = l.trim_start_matches(|c: char| c.is_ascii_digit());
-    let l = if numbered.len() < l.len() && numbered.starts_with(['.', ')']) { numbered[1..].trim_start_matches(MARKS) } else { l };
+    let l = number_of(l).map_or(l, |(_, rest)| rest.trim_start_matches(MARKS));
     l.trim_end()
+}
+
+/// A list item's number at the start of `l` (`1.` or `1)`), and what follows its mark.
+fn number_of(l: &str) -> Option<(&str, &str)> {
+    let rest = l.trim_start_matches(|c: char| c.is_ascii_digit());
+    (rest.len() < l.len() && rest.starts_with(['.', ')'])).then(|| (&l[..l.len() - rest.len()], &rest[1..]))
 }
 
 /// What follows section `name` (ASCII) in a heading `h` (as `head` reads it), its name in any case: the line's rest
@@ -190,10 +195,8 @@ pub(crate) fn numbered(questions: &str) -> usize {
         }
         let rest = after_name(h, "Recommended");
         inside |= rest.is_some();
-        let l = rest.unwrap_or(line);
-        let digits = l.trim_start_matches(|c: char| c.is_ascii_digit());
-        let starts = digits.len() < l.len() && digits.starts_with(['.', ')']) && digits[1..].starts_with([' ', '\t']);
-        if inside && starts && l[..l.len() - digits.len()].parse() == Ok(count + 1) {
+        let next = number_of(rest.unwrap_or(line)).filter(|(_, after)| after.starts_with([' ', '\t']));
+        if inside && next.is_some_and(|(n, _)| n.parse() == Ok(count + 1)) {
             count += 1;
         }
     }
