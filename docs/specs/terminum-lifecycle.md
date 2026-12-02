@@ -184,7 +184,7 @@ Scenario: AC-14 failure — a hung control client
 Scenario: AC-15 happy path — checkpoint and restore
   Given settings.json has {"restore": true} (the default) and sessions "main" (3 windows, one split, folders known) and "notes", host "devbox" attached
   Then terminumd writes "state/layout.json" within 5 s of a change: sessions, windows (name, whether tmux names it after its program, index, #{window_layout}), panes (folder, the program's kind: shell, ssh <recipe>, other; the title its coding agent gave it), hosts
-  And a pane whose program tmux names as a shell while its row names Claude Code or Codex (its hooks, AC-39: one started as `bash -c 'claude …; exec bash'`, no job control, keeps bash in front) is kept as that agent ("other", its agent), not as a shell
+  And a pane whose program tmux names as a shell while its row names Claude Code or Codex (its hooks, AC-39: one started as `bash -c 'claude …; exec bash'`, no job control, keeps bash in front) is kept as that agent ("other", its program "claude" or "codex"), not as a shell
   When the Mac reboots and terminumd starts with no local tmux server (or that server has no session)
   Then before any page connects it recreates "main" and "notes" with shells at the saved folders (a missing folder opens in ~ with a note), applies each window's layout string ("select-layout"), names each window the user named as before and leaves one tmux named after its program (automatic-rename, or a name that is only a version such as Claude Code's "2.1.310") to tmux; a pane whose coding agent had titled it ("✳ Fix the login form", or one restored so before) gets that title as `@tm-title`, its row's title while a shell runs there, until a coding agent runs there again and titles it itself (AC-01), attaches "devbox" again (its session survived on the host) and writes a report
   And the first page shows "Restored 2 sessions, 4 windows. 1 pane ran ssh devbox: start it again" with the pane's row linked; × closes it on every page; it goes by itself after 30 s and a page that connects more than 10 minutes later does not get it
@@ -1366,7 +1366,7 @@ Layout checkpoint `~/.terminum/state/layout.json` (AC-15):
 ```json
 {"version": 1, "boot": "8F2C…", "at": 1792000000,
  "sessions": [{"name": "main", "windows": [{"index": 1, "name": "api", "layout": "b1a2,180x50,0,0{90x50,0,0,3,89x50,91,0,4}",
-   "panes": [{"id": "%3", "dir": "/Users/alex/work/api", "kind": "shell"}, {"id": "%4", "dir": "/Users/alex/work/api", "kind": "other", "program": "claude", "agent": "claude"}]}]}],
+   "panes": [{"id": "%3", "dir": "/Users/alex/work/api", "kind": "shell"}, {"id": "%4", "dir": "/Users/alex/work/api", "kind": "other", "program": "claude"}]}]}],
  "hosts": ["devbox"]}
 ```
 

@@ -74,14 +74,11 @@ pub fn simple_kind(command: &str) -> Value {
 
 /// Another program than a shell: a coding agent by its name (Claude Code's process is its version).
 pub fn other(command: &str) -> Value {
-    match crate::tmux::titles::agent_of(command) {
-        Some(a) => json!({"kind": "other", "program": a, "agent": a}),
-        None => json!({"kind": "other", "program": command.trim()}),
-    }
+    json!({"kind": "other", "program": crate::tmux::titles::agent_of(command).unwrap_or(command.trim())})
 }
 
-/// A pane kept as a shell whose list row names a coding agent (`agent_of(pane id)`: its program's name
-/// or its hooks, AC-39) runs that agent: one started under a shell without job control (`bash -c 'claude …;
+/// A pane kept as a shell whose list row names a coding agent (`agent_of(pane id)`: for a shell in
+/// front, its hooks, AC-39) runs that agent: one started under a shell without job control (`bash -c 'claude …;
 /// exec bash'`) leaves the shell in front, as tmux sees it.
 pub fn with_agents(sessions: &mut [Value], agent_of: impl Fn(&str) -> Option<&'static str>) {
     let panes = sessions.iter_mut().flat_map(|s| s["windows"].as_array_mut().into_iter().flatten())
@@ -90,7 +87,6 @@ pub fn with_agents(sessions: &mut [Value], agent_of: impl Fn(&str) -> Option<&'s
         if let Some(a) = p["id"].as_str().and_then(&agent_of) {
             p["kind"] = json!("other");
             p["program"] = json!(a);
-            p["agent"] = json!(a);
         }
     }
 }
@@ -105,16 +101,16 @@ pub fn row_agent<'a>(layout: &'a Value, prefix: &'a str) -> impl Fn(&str) -> Opt
 /// The report's words on the programs the panes made again ran (`programs`, one a pane), to be
 /// started by hand: " 7 panes ran claude: start them again", " 3 panes ran claude (2), vim: …".
 pub fn ran(programs: &[String]) -> String {
+    let n = programs.len();
+    if n == 0 {
+        return String::new();
+    }
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for p in programs {
         match counts.iter_mut().find(|(q, _)| q == p) {
             Some((_, n)) => *n += 1,
             None => counts.push((p, 1)),
         }
-    }
-    let n = programs.len();
-    if n == 0 {
-        return String::new();
     }
     let names: Vec<String> = counts.iter().map(|(p, k)| if *k > 1 && counts.len() > 1 { format!("{p} ({k})") } else { p.to_string() }).collect();
     format!(" {n} pane{} ran {}: start {} again", if n == 1 { "" } else { "s" }, names.join(", "), if n == 1 { "it" } else { "them" })

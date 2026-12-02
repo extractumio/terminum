@@ -99,16 +99,15 @@ async fn ac15_an_agent_under_bash_c_is_kept_and_named_to_start_again() {
     ]}]);
     let mut s = sessions_of(&wins, &panes, |_| true, |c, _| simple_kind(c));
     with_agents(&mut s, row_agent(&layout, &prefix));
-    let kind = |w: usize, p: usize| { let mut k = s[0]["windows"][w]["panes"][p].clone(); k.as_object_mut().unwrap().retain(|n, _| n != "dir" && n != "id"); k };
-    assert_eq!(kind(0, 0), json!({"kind": "other", "program": "claude", "agent": "claude"}));
-    assert_eq!(kind(0, 1), json!({"kind": "shell"}), "a shell whose row names no agent (another server's row does) stays one");
-    assert_eq!(kind(1, 0), json!({"kind": "other", "program": "codex", "agent": "codex"}));
+    let kind = |w: usize, p: usize| { let k = &s[0]["windows"][w]["panes"][p]; (k["kind"].clone(), k["program"].clone()) };
+    assert_eq!(kind(0, 0), (json!("other"), json!("claude")));
+    assert_eq!(kind(0, 1), (json!("shell"), Value::Null), "a shell whose row names no agent (another server's row does) stays one");
+    assert_eq!(kind(1, 0), (json!("other"), json!("codex")));
 
     let tmux = crate::config::find_program("tmux", "TM_TMUX").expect("tmux on PATH");
-    let mut renamed = s.clone();
-    renamed[0]["name"] = json!("restored");
+    s[0]["name"] = json!("restored");
     let mut m = Made::default();
-    make(&Exec::Local { tmux: &tmux, socket: &tm.socket, conf: None }, &renamed, &[], None, |_| true, tm.dir.to_str().unwrap(), &HashMap::new(), &mut m).await;
+    make(&Exec::Local { tmux: &tmux, socket: &tm.socket, conf: None }, &s, &[], None, |_| true, tm.dir.to_str().unwrap(), &HashMap::new(), &mut m).await;
     assert!(m.errors.is_empty(), "{:?}", m.errors);
     assert_eq!((m.windows, m.panes.len()), (2, 3));
     assert_eq!(ran(&m.programs), " 2 panes ran claude, codex: start them again");
@@ -122,6 +121,6 @@ fn ac15_the_report_counts_each_program_once() {
     assert_eq!(ran(&p(&["ssh devbox"])), " 1 pane ran ssh devbox: start it again");
     assert_eq!(ran(&p(&["claude"; 7])), " 7 panes ran claude: start them again");
     assert_eq!(ran(&p(&["claude", "vim", "claude"])), " 3 panes ran claude (2), vim: start them again");
-    assert_eq!(other("2.1.310"), json!({"kind": "other", "program": "claude", "agent": "claude"}), "Claude Code's process is its version");
+    assert_eq!(other("2.1.310"), json!({"kind": "other", "program": "claude"}), "Claude Code's process is its version");
     assert_eq!(other("node"), json!({"kind": "other", "program": "node"}));
 }
