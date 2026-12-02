@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use crate::tasks::ops::{COLUMNS, COMMENT_MOST, INTEGRATION, SEVERITIES, TEXT_MOST};
 use crate::tasks::attrs::{LINK_MOST, LINKS_MOST, LISTS as LISTS_OF, REASON_MOST, TARGET_MOST, TYPES};
 use crate::tasks::tools::TEXT_FILE_MOST;
-use crate::tasks::choices::{ID_MOST, KINDS, LABEL_MOST, OPTIONS_MOST};
+use crate::tasks::choices::{DECISIONS_MOST, ID_MOST, KINDS, LABEL_MOST, OPTIONS_MOST};
 
 pub(super) struct Tool {
     pub name: &'static str,
@@ -40,7 +40,7 @@ const TOOLS: [Tool; 29] = [
         fields: &[ID, ("list", true, 12), ("task", true, 24), ("reason", false, REASON_MOST * 4), ("remove", false, 3)] },
     Tool { name: "take_task", read_only: false, description: "Takes a free task of your project: it becomes this session's, in its column.", fields: &[ID] },
     Tool { name: "move_task", read_only: false, description: "Moves a task of your project to another column (status): yours, or one no human's RUN holds elsewhere. To wait for a human, call ask_human instead.", fields: &[ID, ("to", true, 20)] },
-    Tool { name: "ask_human", read_only: false, description: "Asks the human what only a person decides, on your task, then end your turn. Write for a reader new to the task, who understands on one reading: plain words, each internal name, code, ID or hash with what it is, or left out. Three parts, in order, labels in English: \"Why you are needed:\" one sentence; \"Recommended:\" each question numbered and one decision, its default and why, its other options, each with what happens next if chosen; \"Details:\" one paragraph on the whole issue. Set kind to operational (how to proceed) or strategic (direction or policy). For one decision, give options as [{id, label}], short lowercase IDs and plain single-line labels, and recommended as one option ID. Leave options and recommended out for a text-only answer.", fields: &[ID, ("questions", true, COMMENT_MOST), ("kind", false, 11), ("recommended", false, ID_MOST)] },
+    Tool { name: "ask_human", read_only: false, description: "Asks the human what only a person decides, on your task, then end your turn. Write for a reader new to the task, who understands on one reading: plain words, each internal name, code, ID or hash with what it is, or left out. Three parts, in order, labels in English: \"Why you are needed:\" one sentence; \"Recommended:\" each question numbered and one decision, its default and why, its other options, each with what happens next if chosen; \"Details:\" one paragraph on the whole issue. Set kind to operational (how to proceed) or strategic (direction or policy). The human gets keys for each choice: for one question, options [{id, label}], short lowercase IDs, one-line labels, and recommended, an option ID; for several, decisions, one {options, recommended} per numbered question, in order. Number only the questions; list options with \"-\". No options: answers in words.", fields: &[ID, ("questions", true, COMMENT_MOST), ("kind", false, 11), ("recommended", false, ID_MOST)] },
     Tool { name: "wait_for_task", read_only: false, description: "Your task cannot go on before other tasks of your project are DONE (a prerequisite whose change it needs): on, their IDs; why, one sentence. Use this even for a TODO prerequisite with no session. Project Auto-Dispatch starts eligible prerequisites and Dispatcher resumes this conversation after DONE. End your turn.",
         fields: &[ID, ("on", true, 26 * LINKS_MOST), ("why", true, REASON_MOST * 4)] },
     Tool { name: "add_comment", read_only: false, description: "Adds a Markdown comment to a task you can reach.", fields: &[ID, ("text", true, COMMENT_MOST)] },
@@ -101,11 +101,13 @@ fn moves() -> Vec<&'static str> {
 pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
     let mut faults = Vec::new();
     let mut out = fields_of(&TOOLS, tool, args, &mut faults);
-    if tool == "ask_human" && let Some(options) = args.get("options").filter(|v| !v.is_null()) {
-        if options.is_array() {
-            out.insert("options".into(), options.clone());
-        } else {
-            faults.push("options must be an array".into());
+    for field in ["options", "decisions"] {
+        if tool == "ask_human" && let Some(list) = args.get(field).filter(|v| !v.is_null()) {
+            if list.is_array() {
+                out.insert(field.into(), list.clone());
+            } else {
+                faults.push(format!("{field} must be an array"));
+            }
         }
     }
     if out.get("severity").and_then(Value::as_str).is_some_and(|s| !SEVERITIES.contains(&s)) {
@@ -169,11 +171,16 @@ pub(super) fn listed(tools: &[Tool]) -> Vec<Value> {
             });
         }
         if tool.name == "ask_human" {
-            properties.insert("options".into(), json!({"type": "array", "maxItems": OPTIONS_MOST, "items": {
+            let options = json!({"type": "array", "maxItems": OPTIONS_MOST, "items": {
                 "type": "object", "additionalProperties": false, "required": ["id", "label"],
                 "properties": {"id": {"type": "string", "maxLength": ID_MOST, "pattern": "^[a-z0-9][a-z0-9_-]*$"},
                                "label": {"type": "string", "minLength": 1, "maxLength": LABEL_MOST}}
+            }});
+            properties.insert("decisions".into(), json!({"type": "array", "minItems": 1, "maxItems": DECISIONS_MOST, "items": {
+                "type": "object", "additionalProperties": false, "required": ["options", "recommended"],
+                "properties": {"options": options, "recommended": {"type": "string", "maxLength": ID_MOST}}
             }}));
+            properties.insert("options".into(), options);
         }
         let required: Vec<&str> = tool.fields.iter().filter(|(_, required, _)| *required).map(|(field, _, _)| *field).collect();
         let mut t = json!({"name": tool.name, "description": tool.description, "inputSchema": {"type": "object", "properties": properties, "required": required}});

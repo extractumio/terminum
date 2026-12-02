@@ -84,6 +84,17 @@ fn ac212_rubber_stamp_counts_a_kind_s_latest_recommended_choices_in_a_row() {
     ask(&f, "asking", NOW - 7 * DAY, "operational", "drop");
     assert!(run(&f, "owner.rubber_stamp").0.is_empty(), "choosing another option ends the streak");
 
+    // several questions answered at once count as one choice: the recommended option of each, or not
+    let several = |at: i64, followed: bool| {
+        let question = f.event("asking", at, "agent:pool:agent", "comment", "Which ways?", Some(json!({"questions": true, "question": {"kind": "strategic",
+            "decisions": [{"options": [{"id": "keep", "label": "Keep"}], "recommended": "keep"}, {"options": [{"id": "fri", "label": "Friday"}], "recommended": "fri"}]}})));
+        f.event("asking", at + 1, "human", "comment", "Selected options.", Some(json!({"choice": {"question": question, "options": ["keep", "fri"], "recommended": followed}})));
+    };
+    for i in 0..4 { several(NOW - 6 * DAY + i * 10, true); }
+    assert_eq!(run(&f, "owner.rubber_stamp").0, [("strategic".into(), 5.0)], "each question's recommended option, taken together, is one more in the streak");
+    several(NOW - 5 * DAY, false);
+    assert!(run(&f, "owner.rubber_stamp").0.is_empty(), "another option on any of them ends the streak");
+
     let f = Fixture::new("rubber-stamp-old");
     f.agent("agent");
     f.task("asking", Some("Feature"), "P2", "WAIT FOR HUMAN", NOW - 90 * DAY);

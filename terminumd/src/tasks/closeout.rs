@@ -178,6 +178,28 @@ pub fn unshaped(id: &str, questions: &str) -> Option<String> {
     (!lacks.is_empty()).then(|| format!("Not asked: the questions lack {}. {id} stays where it was. Write them {}, each part a line \"Name:\" or a heading, then call it again.", lacks.join(", "), questions_shape!()))
 }
 
+/// How many numbered questions `questions` lists in its Recommended part, up to Details (AC-230: each gets its own
+/// options): lines that start, unindented, with `1.` or `1)` and a space, counting on from 1; an indented list, or
+/// numbers out of that run, are a question's own lines.
+pub(crate) fn numbered(questions: &str) -> usize {
+    let (mut inside, mut count) = (false, 0);
+    for line in questions.lines() {
+        let h = head(line);
+        if after_name(h, "Details").is_some() {
+            break;
+        }
+        let rest = after_name(h, "Recommended");
+        inside |= rest.is_some();
+        let l = rest.unwrap_or(line);
+        let digits = l.trim_start_matches(|c: char| c.is_ascii_digit());
+        let starts = digits.len() < l.len() && digits.starts_with(['.', ')']) && digits[1..].starts_with([' ', '\t']);
+        if inside && starts && l[..l.len() - digits.len()].parse() == Ok(count + 1) {
+            count += 1;
+        }
+    }
+    count
+}
+
 /// The first Outcome content line, on its Markdown heading or the next nonempty line.
 pub(crate) fn outcome(result: &str) -> Option<&str> {
     section_line(result, "Outcome")

@@ -41,7 +41,7 @@ fn history(store: &Store, id: &str) -> Vec<Value> {
 }
 
 fn answered(choice: Choice, question: &str) -> Answered {
-    Answered { choice, question: question.into(), option: None }
+    Answered { choice, question: question.into(), option: None, options: None }
 }
 
 #[test]
@@ -377,7 +377,7 @@ async fn ac285_a_choice_refused_refuses_the_press_before_the_run() {
     let options = options();
     let (task, question) = asked(&stage.app.tasks, &stage.root, &stage.app.tmux.local.key("%999"), options);
     // the human already chose the other option (AC-230)
-    stage.app.tasks.with(|tx| choices::record(tx, &ops::get(tx, &task.id)?, &question, "v1", ops::now())).unwrap();
+    stage.app.tasks.with(|tx| choices::record(tx, &ops::get(tx, &task.id)?, &question, &["v1".to_string()], ops::now())).unwrap();
     let ran = std::sync::atomic::AtomicBool::new(false);
     let done = going(&stage.app, &task.id, Some(answered(Choice::Recommended, &question)), async {
         ran.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -467,3 +467,6 @@ async fn ac285_ac230_the_supervisor_s_own_card_records_the_option_and_starts_not
 fn store_status(stage: &Theirs, id: &str) -> String {
     stage.app.tasks.with(|tx| ops::get(tx, id)).unwrap().status
 }
+
+#[path = "answer_several_tests.rs"]
+mod several;

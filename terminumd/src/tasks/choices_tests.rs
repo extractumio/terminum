@@ -50,7 +50,7 @@ fn ac230_ask_human_refuses_invalid_fields_before_moving_or_adding_a_comment() {
 fn record_waiting(tx: &Transaction, task: &str, question: &str, option: &str, at: i64) -> Result<(String, bool), String> {
     let t = ops::get(tx, task)?;
     still_waits(tx, &t, question)?;
-    record(tx, &t, question, option, at)
+    record(tx, &t, question, &[option.to_string()], at)
 }
 
 #[test]
@@ -110,6 +110,68 @@ fn ac230_kind_can_be_recorded_without_making_a_free_text_question_selectable() {
         let t = ops::get(tx, &task)?;
         assert_eq!(asked(tx, &t)?.map(|(_, options)| options), Some(false), "it waits with no option to press");
         assert!(ops::history(tx, &task)?.as_array().unwrap().iter().any(|e| e["question"] == json!({"kind": "strategic"})));
+        Ok(())
+    }).unwrap();
+}
+
+/// Two numbered questions, the first's options listed under it with "-" and numbered inside an indented list.
+const TWO: &str = "Why you are needed: two choices are yours.\nRecommended:\n1. Keep v1 a month.\n   1. keep\n   2. drop\n2) Ship on Friday.\n3 Fridays went by.\nDetails: 1. the task moves the clients.";
+
+fn decisions() -> Value {
+    json!([{"options": [{"id": "keep", "label": "Keep v1"}, {"id": "drop", "label": "Drop v1"}], "recommended": "keep"},
+           {"options": [{"id": "fri", "label": "Friday"}, {"id": "mon", "label": "Monday"}], "recommended": "fri"}])
+}
+
+#[test]
+fn ac230_numbered_questions_count_only_unindented_numbers_in_order_up_to_details() {
+    use crate::tasks::closeout::numbered;
+    assert_eq!(numbered(TWO), 2);
+    assert_eq!(numbered(ASKED), 1);
+    assert_eq!(numbered("Why you are needed: x\nRecommended: 1. Keep it.\n2. Ship it.\nDetails: y"), 2, "the first on Recommended's own line");
+    assert_eq!(numbered("Why you are needed: x\nRecommended:\nKeep it: 1. keep, 2. drop.\nDetails: y"), 0);
+    assert_eq!(numbered("Why you are needed: x\nRecommended:\n2. Ship it.\nDetails: y"), 0, "the run starts at 1");
+    assert_eq!(numbered("1. Why you are needed: x\nRecommended:\n1. Ship it.\nDetails: y"), 1, "only the Recommended part counts");
+}
+
+#[test]
+fn ac230_several_numbered_questions_record_options_for_each() {
+    let (store, dir, who, task) = fixture("question-several");
+    let ask = |extra: Value| {
+        let mut a = json!({"id": task, "questions": TWO, "kind": "operational"});
+        a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        tools::run(&store, &dir, &who, "ask_human", &a)
+    };
+    for (extra, error) in [
+        (json!({"options": decisions()[0]["options"], "recommended": "keep"}), "Not asked: Recommended numbers 2 questions"),
+        (json!({"decisions": [decisions()[0], decisions()[1], decisions()[1]]}), "Not asked: Recommended numbers 2 questions"),
+        (json!({"decisions": decisions(), "recommended": "keep"}), "Give options and recommended for one question, or decisions for several, not both."),
+        (json!({"decisions": [decisions()[0], {"options": decisions()[1]["options"]}]}), "decisions: question 2: Questions with options require kind and recommended."),
+        (json!({"decisions": [decisions()[0], {"options": decisions()[1]["options"], "recommended": "keep"}]}), "decisions: question 2: recommended must be an ID of a listed option."),
+        (json!({"decisions": [decisions()[0], {"options": [], "recommended": "fri", "why": "x"}]}), "decisions: question 2 needs options and recommended, alone."),
+        (json!({"decisions": []}), "decisions must be an array of 1 to 9"),
+        (json!({"decisions": decisions(), "kind": null}), "Questions with options require kind and recommended."),
+    ] {
+        let refused = ask(extra.clone()).unwrap_err();
+        assert!(refused.starts_with(error), "{extra}: {refused}");
+    }
+    store.with(|tx| { assert_eq!(ops::get(tx, &task)?.status, "TODO", "nothing asked"); Ok(()) }).unwrap();
+    ask(json!({"decisions": decisions()})).unwrap();
+    store.with(|tx| {
+        let t = ops::get(tx, &task)?;
+        let (question, keys) = asked(tx, &t)?.unwrap();
+        assert!(keys, "the window shows its keys");
+        let e = ops::history(tx, &task)?.as_array().unwrap().iter().find(|e| e["id"] == question).unwrap().clone();
+        assert_eq!(e["question"], json!({"kind": "operational", "decisions": decisions()}));
+        assert_eq!(recommended(tx, &question)?, Some(vec!["keep".to_string(), "fri".to_string()]));
+        Ok(())
+    }).unwrap();
+    // one decision given as decisions keeps the one-decision shape every reader knows
+    let (store, dir, who, task) = fixture("question-one-decision");
+    tools::run(&store, &dir, &who, "ask_human", &json!({"id": task, "questions": ASKED, "kind": "strategic", "decisions": [decisions()[0]]})).unwrap();
+    store.with(|tx| {
+        let question = waiting(tx, &ops::get(tx, &task)?)?.unwrap();
+        let e = ops::history(tx, &task)?.as_array().unwrap().iter().find(|e| e["id"] == question).unwrap().clone();
+        assert_eq!(e["question"], json!({"kind": "strategic", "options": decisions()[0]["options"], "recommended": "keep"}));
         Ok(())
     }).unwrap();
 }

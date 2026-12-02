@@ -122,7 +122,8 @@ pub(super) const QUESTIONS: &str = "questions AS (
     FROM project_events e WHERE e.kind = 'comment' AND json_extract(e.data, '$.questions') IS NOT NULL
 ), answers AS (
     SELECT q.id AS question, q.task, q.at AS asked_at, q.next, a.id AS answer, a.at AS answered_at,
-        q.kind, json_extract(a.data, '$.choice.option') AS chosen, q.recommended, a.seq AS answer_seq
+        q.kind, json_extract(a.data, '$.choice.option') AS chosen, q.recommended, a.seq AS answer_seq,
+        json_extract(a.data, '$.choice.recommended') AS followed
     FROM questions q LEFT JOIN project_events a ON a.seq = coalesce(
         (SELECT min(h.seq) FROM project_events h WHERE h.task = q.task AND h.seq > q.seq
             AND h.kind = 'comment' AND h.author = 'human' AND h.at >= q.at
@@ -412,7 +413,7 @@ const STAMP: &str = "Choosing the recommended option is a habit of answering, in
 /// `owner.rubber_stamp`: per question kind, how many of the owner's latest choices in a row took the recommended option.
 pub(super) fn rubber_stamp(q: &Query<'_, '_>) -> Result<Measurements, String> {
     // A reply in words to a question with options takes no option, so it ends the streak too.
-    let answers = rows(q.tx, &format!("{}, {QUESTIONS} SELECT kind, answer, answered_at, coalesce(chosen = recommended, 0)
+    let answers = rows(q.tx, &format!("{}, {QUESTIONS} SELECT kind, answer, answered_at, coalesce(followed, chosen = recommended, 0)
         FROM answers WHERE kind IS NOT NULL AND answer IS NOT NULL ORDER BY answer_seq", project_events()),
         (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?)))?;
     if answers.is_empty() { return Ok(Measurements::missing("No answered question with options is retained.")); }

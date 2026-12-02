@@ -343,6 +343,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 }
                 let me = me()?;
                 let recorded = super::choices::question(args)?;
+                super::choices::fits(&questions, recorded.as_ref())?;
                 let event = super::comments::record_question(tx, &me, id, &questions, recorded.as_ref(), who.conversation.as_deref(), at)?;
                 if who.supervisor { crate::supervisor::action_tasks::comment(tx, &t, &who.key, &event, true, at)?; }
                 ops::move_to(tx, &me, id, "WAIT FOR HUMAN", at)?;

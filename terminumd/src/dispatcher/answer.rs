@@ -56,7 +56,7 @@ impl Choice {
     fn typed(self, id: &str) -> String {
         match self {
             Choice::Recommended => format!("{id}: the human chose your recommended answers. Go on with the task with them."),
-            Choice::Option => format!("{id}: the human chose one of your options on the board. Read which by execute_tool(\"get_task\", {{id}}) and go on with the task with it."),
+            Choice::Option => format!("{id}: the human chose from your options on the board. Read the choice by execute_tool(\"get_task\", {{id}}) and go on with the task with it."),
             _ => format!("{id}: the human answered your questions on the board. Read the answer by execute_tool(\"get_task\", {{id}}) and go on with the task, taking it into account."),
         }
     }
@@ -68,17 +68,20 @@ impl Choice {
 pub(super) struct Answered {
     choice: Choice,
     question: String,
-    /// The option pressed, with `Choice::Option` alone.
+    /// The option pressed, with `Choice::Option` alone, on a question of one decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     option: Option<String>,
+    /// An option for each of its questions, in order, with `Choice::Option` alone, on a question of several (AC-230).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    options: Option<Vec<String>>,
 }
 
 impl Answered {
-    /// The option this press records as the human's choice: the one pressed, or Continue with Recommended's
-    /// recommended one on a question with recorded options (AC-230).
-    fn option(&self, tx: &rusqlite::Transaction) -> Result<Option<String>, String> {
+    /// The options this press records as the human's choice, one per decision: the ones pressed, or Continue with
+    /// Recommended's recommended ones on a question with recorded options (AC-230).
+    fn picks(&self, tx: &rusqlite::Transaction) -> Result<Option<Vec<String>>, String> {
         match self.choice {
-            Choice::Option => Ok(self.option.clone()),
+            Choice::Option => Ok(self.option.clone().map(|o| vec![o]).or_else(|| self.options.clone())),
             Choice::Recommended => choices::recommended(tx, &self.question),
             _ => Ok(None),
         }
@@ -86,9 +89,10 @@ impl Answered {
 
     /// The human's answer as RUN carries it (AC-122): Answer's text, or the fixed words of the other presses.
     fn words(&self, text: String) -> String {
-        match (self.choice, &self.option) {
-            (Choice::Recommended, _) => RECOMMENDED.to_string(),
-            (Choice::Option, Some(option)) => format!("Go ahead with option {option}."),
+        match (self.choice, &self.option, &self.options) {
+            (Choice::Recommended, ..) => RECOMMENDED.to_string(),
+            (Choice::Option, Some(option), _) => format!("Go ahead with option {option}."),
+            (Choice::Option, _, Some(options)) => format!("Go ahead with options: {}.", choices::listed(options)),
             _ => text,
         }
     }
@@ -131,7 +135,9 @@ fn keep(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result
     let mut data = json!(a);
     data["from"] = json!("WAIT FOR HUMAN");
     data["way"] = json!(way);
-    ops::log(tx, &key, HUMAN, "answer", &a.choice.said(&ops::user_name(tx, HUMAN)?), Some(&data), ops::now()).map(drop)
+    let who = ops::user_name(tx, HUMAN)?;
+    let said = if a.options.is_some() { format!("{who} chose options") } else { a.choice.said(&who) };
+    ops::log(tx, &key, HUMAN, "answer", &said, Some(&data), ops::now()).map(drop)
 }
 
 /// A RUN pressed for an answer (api.rs): refused on a question no longer waiting; once it went or waits for room,
@@ -159,7 +165,7 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     if a.choice == Choice::Answer && text.is_empty() {
         return Err("Write the answer first.".to_string());
     }
-    if (a.choice == Choice::Option) != a.option.is_some() {
+    if (a.choice == Choice::Option) != (a.option.is_some() != a.options.is_some()) || (a.option.is_some() && a.options.is_some()) {
         return Err("An option goes with the option's press alone.".to_string());
     }
     let (wanted, q) = (id.to_string(), a.question.clone());
@@ -173,7 +179,7 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
         let last = runs::last_of(tx, &t.key)?;
         // the Supervisor's own card: asked by it on a task no agent ever ran or held, so no agent goes on with it; the
         // owner's option is recorded for the Supervisor to act on (terminum-supervisor.md AC-230)
-        if last.is_none() && t.session.is_none() && pressed.option(tx)?.is_some()
+        if last.is_none() && t.session.is_none() && pressed.picks(tx)?.is_some()
             && choices::asker(tx, &q)? == Some(crate::roles::supervisor::user(&t.project)) {
             return went(tx, &wanted, &pressed, "recorded").map(Found::Recorded);
         }
@@ -223,8 +229,8 @@ struct Theirs {
 /// event when new.
 fn went(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result<Option<String>, String> {
     let mut chosen = None;
-    if let Some(option) = a.option(tx)? {
-        let (event, new) = choices::record(tx, &ops::get(tx, id)?, &a.question, &option, ops::now())?;
+    if let Some(picks) = a.picks(tx)? {
+        let (event, new) = choices::record(tx, &ops::get(tx, id)?, &a.question, &picks, ops::now())?;
         chosen = new.then_some(event);
     }
     keep(tx, id, a, way)?;
@@ -238,8 +244,8 @@ async fn tried(app: &Shared, id: &str, a: &Answered) -> Result<(), String> {
     match store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
         choices::still_waits(tx, &t, &a.question)?;
-        if let Some(option) = a.option(tx)? {
-            choices::record(tx, &t, &a.question, &option, ops::now())?;
+        if let Some(picks) = a.picks(tx)? {
+            choices::record(tx, &t, &a.question, &picks, ops::now())?;
         }
         Err::<(), _>(TRIED.to_string())
     }).await {
@@ -305,8 +311,8 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         if choice == Choice::Answer {
             return comments::keep_human_comment(tx, &id, &text, &attached, ops::now()).map(Some);
         }
-        match pressed.option(tx)? {
-            Some(option) => choices::record(tx, &t, &pressed.question, &option, ops::now()).map(Some),
+        match pressed.picks(tx)? {
+            Some(picks) => choices::record(tx, &t, &pressed.question, &picks, ops::now()).map(Some),
             None => Ok(None),
         }
     }).await?;
