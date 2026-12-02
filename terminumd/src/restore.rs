@@ -142,7 +142,7 @@ fn kind(command: &str, tty: &str, procs: &[(String, Vec<String>)]) -> Value {
                 }
         }
     }
-    json!({"kind": "other", "program": command})
+    crate::restore_srv::other(command)
 }
 
 /// The local server's layout as layout.json holds it.
@@ -152,7 +152,8 @@ async fn checkpoint(app: &Shared, prev: &Value) -> Option<Value> {
     let identity = answers.next().and_then(Result::ok).and_then(|l| l.into_iter().next()).unwrap_or_default();
     let ssh_ttys: Vec<&str> = panes.iter().map(|l| l.splitn(7, '\t').collect::<Vec<_>>()).filter(|g| g.len() == 7 && g[3] == "ssh").map(|g| g[4]).collect();
     let procs = ssh_commands(&ssh_ttys).await;
-    let sessions = sessions_of(&wins, &panes, |_| true, |c, tty| kind(c, tty, &procs));
+    let mut sessions = sessions_of(&wins, &panes, |_| true, |c, tty| kind(c, tty, &procs));
+    crate::restore_srv::with_agents(&mut sessions, crate::restore_srv::row_agent(&app.layout.read(), &app.tmux.local.key("")));
     let hosts: Vec<String> = app.tmux.hosts().iter().map(|h| h.name.clone()).collect();
     let servers = crate::restore_srv::checkpoint(app, &prev["servers"]).await;
     Some(json!({"version": 2, "boot": boot_id(), "identity": identity.trim(), "sessions": sessions, "hosts": hosts, "servers": servers}))
@@ -226,11 +227,7 @@ async fn run(app: &Shared, saved: &Value) -> bool {
     make(&exec, sessions, &existing, None, usable, &home, &print, &mut m).await;
     crate::restore_srv::hand_on(app, &exec, &app.tmux.local, saved, kept, &mut m).await;
     let made = m.sessions;
-    let mut text = format!("Restored {made} session{}, {} window{}.", if made == 1 { "" } else { "s" }, m.windows, if m.windows == 1 { "" } else { "s" });
-    if !m.programs.is_empty() {
-        let n = m.programs.len();
-        text.push_str(&format!(" {n} pane{} ran {}: start {} again", if n == 1 { "" } else { "s" }, m.programs.join(", "), if n == 1 { "it" } else { "them" }));
-    }
+    let text = format!("Restored {made} session{}, {} window{}.{}", if made == 1 { "" } else { "s" }, m.windows, if m.windows == 1 { "" } else { "s" }, crate::restore_srv::ran(&m.programs));
     *app.restore.report.lock() = None;
     add_report(app, &text, m);
     made > 0
