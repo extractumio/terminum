@@ -7,6 +7,7 @@ import { icon } from "./icons.js";
 import { MERMAID_LANG } from "./outparse.js";
 import { renderers } from "./renderlib.js";
 import { copyTablePng } from "./tablepng.js";
+import { preparePaths, refreshPaths } from "./widgetpaths.js";
 import { openZoom } from "./zoom.js";
 
 /** `md` drawn as Markdown into `el` by the panel's rules (raw HTML off), as text when the
@@ -39,7 +40,8 @@ export function hostOf(el, onClick) {
     const a = e.target.closest("a[href]");
     if (a) {
       e.preventDefault();                          // the page never navigates away
-      if (/^https?:/i.test(a.getAttribute("href"))) window.open(a.href, "_blank", "noopener,noreferrer");
+      if (a.dataset.path) onClick(a, root);
+      else if (/^https?:/i.test(a.getAttribute("href"))) window.open(a.href, "_blank", "noopener,noreferrer");
       return;
     }
     const b = e.target.closest("[data-act]");
@@ -126,7 +128,11 @@ export function regionWidget(region, ctx) {
       body.append(tableElement(region.table));
     } else if (region.kind === "markdown") {
       renderers().then(async (r) => {
-        ctx.change(() => { body.innerHTML = r.markdownHtml(region.text); });   // the panel's rules: raw HTML is off
+        ctx.change(() => {
+          body.innerHTML = r.terminalMarkdownHtml(region.text);
+          preparePaths(body);
+          refreshPaths(wg, ctx.files);
+        });
         for (const code of body.querySelectorAll("pre > code[class*='language-']")) {
           const lang = [...code.classList].find((c) => c.startsWith("language-")).slice(9);
           // a diagram that does not draw keeps its source, and its bar says why

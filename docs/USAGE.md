@@ -141,7 +141,7 @@ settings.json (browsers that did not choose).
 - **Quick shell**: the header's button (or the menu's Quick shell below / on the left) opens a
   shell beside the shown pane, in its folder: drag its edge to size it, ⇄ moves it, × closes it. It is a tmux window, listed under its
   pane.
-- A Markdown reply from Claude Code or Codex has one toolbar for its introduction, sections, tables, and closing text. **Copy** copies the document. **Raw** shows the original terminal rows.
+- A Markdown reply from Claude Code or Codex has one toolbar for its introduction, sections, tables, and closing text. **Copy** copies the document. **Raw** shows the original terminal rows. Click a file path, a Markdown file link, or an image description to open it in File on the session’s host.
 - **The view's menu**: 20 color schemes (one for all browsers, in settings.json), the Markdown
   text size, the history lines of new
   terminals.

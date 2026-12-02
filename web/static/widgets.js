@@ -4,6 +4,7 @@
 // (widgetui.js); in its rendered form the region's other rows are hidden (wg-hid), in Raw they
 // show as before. Nothing is added to the
 // history's or the screen's children: term.js counts them as rows and blocks.
+import { refreshPaths } from "./widgetpaths.js";
 import { Folds } from "./folds.js";
 import { insideBox, tableRule } from "./drawntable.js";
 import { nearRows } from "./linkmarks.js";
@@ -44,8 +45,8 @@ function dark(bg = "") {
 
 export class Widgets {
   /** view: the TermView; boxes: #hist and #screen; copy(text); send(msg) to the bridge (folded lines); notify(text); onZoomClosed(): the viewer closed. */
-  constructor({ view, term, boxes, copy, send, notify, onZoomClosed }) {
-    Object.assign(this, { view, term, boxes, copy, notify, onZoomClosed });
+  constructor({ view, term, boxes, copy, send, notify, onZoomClosed, files, openPath }) {
+    Object.assign(this, { view, term, boxes, copy, notify, onZoomClosed, files, openPath });
     this.modes = new Map();      // region key -> "raw" or "on", as the user chose
     this.cache = new Map();      // region key + theme -> its widget element
     this.twins = new Map();      // the same, for a second copy of a region
@@ -59,7 +60,20 @@ export class Widgets {
     loadStyles().then(() => { this.styled = true; this.keepPlace(() => this.update(true)); });
     // scrolled, or shown again (Files, View), or another size: regions come near the view
     let timer = 0;
-    const near = () => { clearTimeout(timer); timer = setTimeout(() => { if (this.far) this.keepPlace(() => this.update(false, true)); }, 150); };
+    const refreshVisible = () => {
+      for (const row of nearRows(term, boxes)) {
+        const widget = row.shadowRoot?.querySelector(".wg[data-kind='markdown']");
+        if (widget && !row.classList.contains("wg-raw")) refreshPaths(widget, files);
+      }
+    };
+    files.listen(refreshVisible);
+    const near = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (this.far) this.keepPlace(() => this.update(false, true));
+        refreshVisible();
+      }, 150);
+    };
     // following the output: as the user left it (a size change or a widget growing is not a scroll away)
     this.following = true;
     term.addEventListener("scroll", () => { this.following = view.atBottom(); near(); }, { passive: true });
@@ -239,6 +253,7 @@ export class Widgets {
         const used = mine.getRootNode().host;
         if (used && used !== anchor && hosts.has(used)) mine = this.twin(key, region, hosts);   // printed twice: one each
         root.replaceChildren(mine, document.createElement("slot"));
+        if (region.kind === "markdown") refreshPaths(mine, this.files);
       }
       if (!raw) mine.draw();
       anchor.classList.remove("wg-hid");            // it may have been a row of this table where it was
@@ -251,7 +266,7 @@ export class Widgets {
   }
 
   build(key, region) {
-    const wg = regionWidget(region, { key, dark: this.dark, change: (fn) => this.keepPlace(fn, wg.getRootNode().host ?? null, false),
+    const wg = regionWidget(region, { key, dark: this.dark, files: this.files, change: (fn) => this.keepPlace(fn, wg.getRootNode().host ?? null, false),
       raw: () => { this.modes.set(key, "raw"); this.keepPlace(() => this.update(false, true)); } });
     this.sources.set(wg, region.text);
     return wg;
@@ -314,6 +329,7 @@ export class Widgets {
   }
 
   onClick(b, root) {
+    if (b.dataset.path) return this.openPath(b.dataset.path);
     const act = b.dataset.act, wg = b.closest(".wg"), key = wg?.dataset.key;
     if (act === "raw" || act === "on") {
       this.modes.set(key, act);

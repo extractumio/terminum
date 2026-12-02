@@ -9,6 +9,7 @@ import "./doc.css";   // dist/renderers.css: a rendered document's look, which a
 
 /** Markdown → HTML, as the panel renders a document; images show as their alt text (the page
  *  loads no image a terminal's text names, local or remote). Links are the page's to handle. */
+export { terminalMarkdownHtml } from "./markdown-core";
 export const markdownHtml = (text: string): string => renderMd(text, { dir: "/", imagePath: () => "" });
 /** A task's Markdown (terminum-kanban.md AC-109): the same rules, and its own files' pictures. */
 /** said: a comment's, its label lines set apart (said.ts, AC-149). */

@@ -93,6 +93,12 @@ Scenario: AC-31 happy path — a marked agent reply reads as one Markdown docume
   Then one Markdown widget spans the opening sentence through the final paragraph, including its pipe tables, drawn tables and closed fences; Copy gives the document without the agent gutter and Raw shows the original rows
   And the next reply, tool result, turn status or prompt stays outside it; a standalone table or fence keeps its own widget
 
+Scenario: AC-31 happy path — files in a rendered terminal reply
+  Given a Markdown reply names an existing report by path and includes a local Markdown link and image
+  Then the bare path in prose or an inline code span, the link label and the image description open their files in File on the pane's host
+  And an unknown bare path stays text, a remote image stays a link, and no image bytes are fetched until opened
+  And fenced source keeps its indentation and syntax colors, a Mermaid fence draws its diagram, and the prose is one point larger than the configured Markdown size
+
 Scenario: AC-31 happy path — a table drawn with rules
   Given Claude Code drew a table of 2 columns and 2 rows in a pane 140 columns wide ("┌───┬───┐", "│ Commit │ What │", "├───┼───┤" between rows, "└───┴───┘"), a cell wrapped over two lines, its code colored
   When the page shows the pane, also narrower than 140 columns (a phone, Wrap)
