@@ -98,9 +98,11 @@ struct Theirs {
 }
 
 impl Theirs {
-    async fn new(name: &str, kind: &str, draft: &str) -> Self {
+    async fn new(name: &str, kind: &str, draft: &str) -> Self { Self::running(name, kind, kind, draft).await }
+    /// The stand-in of `kind` as the program `program` (tmux's pane_current_command).
+    async fn running(name: &str, program: &str, kind: &str, draft: &str) -> Self {
         let tm = crate::testutil::Tmux::start(name, (120, 30), "/bin/sh").expect("private tmux");
-        let binary = tm.dir.join(kind);
+        let binary = tm.dir.join(program);
         std::fs::copy(super::super::giveup::tests::native_agent(), &binary).unwrap();
         let log = tm.dir.join("events");
         let command = [binary.to_str().unwrap(), kind, log.to_str().unwrap(), "idle", draft].map(quote).join(" ");
@@ -188,6 +190,16 @@ async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_onl
         let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
         assert_eq!((status, said["error"].as_str()), (StatusCode::BAD_REQUEST, Some("That question is no longer waiting for an answer.")), "{said}");
     }
+}
+
+#[tokio::test]
+async fn ac285_claude_codes_native_build_takes_the_answer() {   // its process "claude.exe" (AC-01)
+    let stage = Theirs::running("answer-exe", "claude.exe", "claude", "").await;
+    assert_eq!(stage.tm.read(&["display", "-p", "-t", &stage.pane, "#{pane_current_command}"]).trim(), "claude.exe");
+    let (task, question) = stage.asked_here("claude", options());
+    let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
 }
 
 #[tokio::test]

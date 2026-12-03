@@ -138,15 +138,19 @@ pub fn program_name(s: &str) -> bool {
     SHELLS.contains(&low.as_str()) || AGENTS.contains(&low.as_str()) || OTHER_PROGRAMS.contains(&low.as_str())
 }
 
-/// "claude" or "codex" when the pane's program is one. Claude Code's own process is named by
-/// its version ("2.1.302": its installer runs `~/.local/share/claude/versions/2.1.302`), so a
-/// program named only so is Claude Code, its title marked or not.
+/// "claude" or "codex" when the pane's program is one, Claude Code's process as `claude_process` names it.
 pub fn agent_of(command: &str) -> Option<&'static str> {
     let name = command.trim().to_lowercase();
-    if is_version(&name) {
+    if claude_process(&name) {
         return Some("claude");
     }
     AGENTS.iter().copied().find(|a| name == *a)
+}
+
+/// Whether a process name is Claude Code's though not "claude": its version ("2.1.302": its installer runs
+/// `~/.local/share/claude/versions/2.1.302`) or its native build's "claude.exe", its title marked or not.
+pub fn claude_process(name: &str) -> bool {
+    is_version(name) || name == "claude.exe"
 }
 
 /// The coding agent a window's name says its pane runs (a wrapper's program is `node`), never
@@ -194,8 +198,8 @@ fn empty_title(p: &PaneFields) -> bool {
 /// The list's item for pane `p`, the `pane_no`-th (1-based) of `panes_in_window`; a pane after
 /// the first goes under it with its own title. `home` is the home folder of the pane's host.
 pub fn item(p: &PaneFields, pane_no: usize, panes_in_window: usize, home: &str) -> Item {
-    // Claude Code's process (and the window tmux names after it) is named by its version: "claude"
-    let named = |s: &str| if is_version(s) { "claude".to_string() } else { s.to_string() };
+    // Claude Code's process (and the window tmux names after it), named by its version or "claude.exe": "claude"
+    let named = |s: &str| if claude_process(s) { "claude".to_string() } else { s.to_string() };
     let mut job = named(p.command.trim());
     let window_name = if p.automatic_rename { named(&p.window_name) } else { p.window_name.clone() };
     let window_name = window_name.as_str();
