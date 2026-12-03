@@ -441,7 +441,6 @@ impl Hooks {
         std::mem::take(&mut *self.changed.lock())
     }
 
-    /// Pane `key`'s agent and its session, as its hooks last said.
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
     /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
     pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {
@@ -449,6 +448,7 @@ impl Hooks {
         hooked.or_else(|| super::titles::agent_of(command))
     }
 
+    /// Pane `key`'s agent and its session, as its hooks last said.
     pub fn session(&self, key: &str) -> Option<(&'static str, String)> {
         self.recs.lock().get(key).map(|r| (r.agent, r.session.clone()))
     }

@@ -117,7 +117,7 @@ async fn hook(State(app): State<Shared>, Json(ev): Json<Value>) -> Response {
 
 /// A hook event for the server it was resolved to (None: no server of the event's).
 pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::server::Server>>, ev: Value) -> Response {
-    let pane = &ev["pane"].as_str().unwrap_or("").to_string();
+    let pane = ev["pane"].as_str().unwrap_or("");
     let Some(server) = server else { return StatusCode::NO_CONTENT.into_response() };
     if ev["event"] == "Tokens" && ev["round_reading"].is_string() {
         crate::dispatcher::queue(&app, server.key(pane), ev);
@@ -153,13 +153,13 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         }
         return StatusCode::NO_CONTENT.into_response();
     }
-    // the program in front as a session starts or takes a prompt: its agent's, whatever its name (AC-285); tmux says it, never the sender
+    // the program in front as the main agent's session starts or takes a prompt: its agent's, whatever its name
+    // (AC-285); tmux says it within 5 s, never the sender (null: tmux did not answer)
+    let start = matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) && ev["sub"].as_str().unwrap_or("").is_empty();
+    let front = if start { crate::idle_exit::ask(&server, format!("display -p -t {pane} '#{{pane_current_command}}'")).await.ok() } else { None };
     let mut ev = ev;
-    if let Some(o) = ev.as_object_mut() {
-        o.remove("front");
-    }
-    if matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) && let Ok(rows) = server.run(format!("display -p -t {pane} '#{{pane_current_command}}'")).await {
-        ev["front"] = json!(rows.first().map_or("", |r| r.trim()));
+    if start {
+        ev["front"] = json!(front.as_ref().and_then(|rows| rows.first()).map(|r| r.trim()));
     }
     let _dispatch = app.hooks.dispatch.lock();
     if let Some(text) = crate::messages::own::scheduled(&ev) {

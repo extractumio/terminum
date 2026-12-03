@@ -121,12 +121,13 @@ pub(super) async fn deliver_scoped(app: &Shared, run: &Run, server: &Server, pan
 }
 
 pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, at: std::time::Instant) -> Result<(), Miss> {
-    let _held = tokio::time::timeout(Duration::from_secs(5), app.inputs.act_queue(server, pane, &server.key(pane), at)).await
+    let key = server.key(pane);
+    let _held = tokio::time::timeout(Duration::from_secs(5), app.inputs.act_queue(server, pane, &key, at)).await
         .map_err(|_| other("its typing queue did not become available within 5 seconds"))?
         .ok_or_else(|| other("a human typed in its pane"))?;
     let rows = server.run(format!("display -p -t {pane} '#{{pane_current_command}}'")).await.map_err(other)?;
     let command = rows.first().ok_or_else(|| other("its foreground program is unknown"))?;
-    if app.hooks.agent_in_front(&server.key(pane), command) != Some(run.kind.as_str()) {
+    if app.hooks.agent_in_front(&key, command) != Some(run.kind.as_str()) {
         return Err(other(format!("its coding agent no longer runs in front (its program: {command})")));
     }
     match read(server, pane, &run.kind).await.map_err(other)? {

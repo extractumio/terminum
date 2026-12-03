@@ -109,18 +109,16 @@ async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_onl
 }
 
 #[tokio::test]
-async fn ac285_claude_code_by_any_program_name_takes_the_answer() {   // "claude.exe" by its name (AC-01), another by its hooks
-    for program in ["claude.exe", "claude-next"] {
-        let stage = Theirs::new(&format!("answer-{program}"), program, "").await;
-        let (task, question) = stage.asked_here("claude", options());
-        // its prompt's hook, as `terminum hook` sends it: terminumd reads the program in front from tmux
-        let prompt = json!({"agent": "claude", "event": "UserPromptSubmit", "session": "conv-1", "pane": stage.pane, "front": "vim"});
-        crate::sock::hook_on(stage.app.clone(), Some(stage.app.tmux.local.clone()), prompt).await;
-        stage.app.hooks.apply(&stage.key(), &json!({"agent": "claude", "event": "Stop", "session": "conv-1"}), std::time::Instant::now());
-        let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
-        assert_eq!(status, StatusCode::OK, "{program}: {said}");
-        assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)], "{program}");
-    }
+async fn ac285_claude_code_under_a_name_no_list_holds_takes_the_answer_by_its_hooks() {
+    let stage = Theirs::new("answer-any-name", "claude-next", "").await;
+    let (task, question) = stage.asked_here("claude", options());
+    // its prompt's hook, as `terminum hook` sends it: terminumd reads the program in front from tmux, never the sender's
+    let prompt = json!({"agent": "claude", "event": "UserPromptSubmit", "session": "conv-1", "pane": stage.pane, "front": "vim"});
+    crate::sock::hook_on(stage.app.clone(), Some(stage.app.tmux.local.clone()), prompt).await;
+    stage.app.hooks.apply(&stage.key(), &json!({"agent": "claude", "event": "Stop", "session": "conv-1"}), std::time::Instant::now());
+    let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
 }
 
 #[tokio::test]
