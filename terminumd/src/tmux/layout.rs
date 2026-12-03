@@ -99,6 +99,11 @@ pub async fn read(server: &Arc<Server>, states: &Mutex<States>, hooks: &Hooks, e
                     row["agentFolder"] = json!(titles::tilde(&d, home));
                     row["agentDir"] = json!(d);
                 }
+                // its session's compactions, one dot each by the terminal (AC-293)
+                let compactions = hooks.compactions(&key);
+                if compactions > 0 {
+                    row["compactions"] = json!(compactions);
+                }
                 // done, a shell, a monitor or a task it started still running (its quiet mark)
                 if behind.contains(&p.pane_id) && state == Some(agentstate::State::Done) {
                     row["background"] = json!(true);

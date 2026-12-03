@@ -944,6 +944,9 @@ With terminum's hooks installed, a coding agent's plan shows where it is.
   the current step, an ETA in minutes, and the plan itself for an agent without a plan tool.
 - **The reminder**: a working agent that has not updated its plan for 10–30 minutes is asked once,
   through its hook's answer; nothing is typed into the pane.
+- **Compactions**: each time the agent's session compacts its context, the terminal gets one more
+  small dot in its bottom left corner (hover: how many). A Codex whose hooks were installed
+  before this needs `terminum hooks install codex` once more, then trust in its /hooks.
 
 ### When the Plan pane is empty or wrong
 

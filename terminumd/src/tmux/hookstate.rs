@@ -117,6 +117,8 @@ pub struct Hooks {
     ended: Mutex<std::collections::VecDeque<String>>,
     /// the prompts each pane's agent scheduled for itself: its own turns when they fire (AC-90, AC-122)
     pub scheduled: crate::messages::own::Scheduled,
+    /// how many times each session compacted its context (AC-293)
+    pub compactions: super::compactions::Compactions,
 }
 
 /// Whose an event is, decided once before it changes anything: only the main agent's events of its current turn move
@@ -173,9 +175,9 @@ impl Rec {
 }
 
 impl Hooks {
-    /// The hooks' record, the prompts agents scheduled being those kept in `scheduled`.
-    pub fn new(scheduled: crate::messages::own::Scheduled) -> Hooks {
-        Hooks { scheduled, ..Default::default() }
+    /// The hooks' record, the prompts agents scheduled and the sessions' compactions being those kept.
+    pub fn new(scheduled: crate::messages::own::Scheduled, compactions: super::compactions::Compactions) -> Hooks {
+        Hooks { scheduled, compactions, ..Default::default() }
     }
 
     /// Applies event `ev` (cli/hook.rs's fields) to pane `key`; true when what the list shows changed.
@@ -315,6 +317,12 @@ impl Hooks {
             "StopFailure" => { end(r, State::Failed); r.why = s(ev, "error"); }
             "SubagentStart" if !stopped => { r.subs.insert(s(ev, "sub")); working(r); }
             "SubagentStop" => sub_ended(r, &s(ev, "sub")),
+            // the main agent's context compacted (a subagent's is its own): its session counts one more (AC-293)
+            "PostCompact" if s(ev, "sub").is_empty() && !session.is_empty() => {
+                self.compactions.add(agent, &session);
+                r.at = now;
+                return Some(true);
+            }
             // a background subagent's tools: it still works
             "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PostToolBatch" if !r.subs.is_empty() => {}
             _ => return Some(moved),
@@ -431,6 +439,11 @@ impl Hooks {
     /// Pane `key`'s agent and its session, as its hooks last said.
     pub fn session(&self, key: &str) -> Option<(&'static str, String)> {
         self.recs.lock().get(key).map(|r| (r.agent, r.session.clone()))
+    }
+
+    /// How many times pane `key`'s agent's session compacted its context (AC-293); 0 when no hooks spoke.
+    pub fn compactions(&self, key: &str) -> u32 {
+        self.recs.lock().get(key).map_or(0, |r| self.compactions.count(r.agent, &r.session))
     }
 
     /// What resumes pane `key`'s agent; None when no hooks spoke.

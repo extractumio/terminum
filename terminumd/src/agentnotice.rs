@@ -61,7 +61,7 @@ pub fn noticed(value: &str, pid: u32) -> Vec<&'static str> {
 /// agent's program (or `node`) whose program or screen changed, or Claude Code's cursor on its alternate screen.
 pub fn worth_a_look(old: Option<&Fields>, new: &Fields) -> bool {
     let candidate = |f: &Fields| crate::tmux::titles::agent_of(&f.command).is_some_and(|a| a == "claude" || a == "codex") || f.command == "node";
-    let tui = |f: &Fields| f.alt && f.cursor_on && f.command == "claude";
+    let tui = |f: &Fields| f.alt && f.cursor_on && crate::tmux::titles::agent_of(&f.command) == Some("claude");
     candidate(new) && old.is_none_or(|o| o.command != new.command || o.alt != new.alt || tui(o) != tui(new))
 }
 
