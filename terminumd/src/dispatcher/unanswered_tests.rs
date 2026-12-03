@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! A day in WAIT FOR HUMAN with no answer fails the task (AC-294).
+
+use super::*;
+use crate::tasks::ops::{sql, NewTask, Task};
+use crate::tasks::store::{Store, HUMAN};
+use serde_json::json;
+
+const ASKED: i64 = 1_000;
+
+fn store(name: &str) -> Store {
+    Store::open(crate::testutil::fresh_dir(name).join("kanban.sqlite"))
+}
+
+fn asked(tx: &Transaction, title: &str, parent: Option<&str>, at: i64) -> Task {
+    let t = ops::create(tx, HUMAN, NewTask { title: title.into(), parent: parent.map(str::to_string), ..Default::default() }, at).unwrap();
+    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &t, crate::tasks::closeout::ASKED, &json!({}), at).unwrap();
+    t
+}
+
+fn status(tx: &Transaction, t: &Task) -> String {
+    ops::get(tx, &t.id).unwrap().status
+}
+
+#[test]
+fn ac294_unanswered_for_a_day_it_fails_and_says_why() {
+    store("unanswered-day").with(|tx| {
+        let (old, young) = (asked(tx, "old", None, ASKED), asked(tx, "young", None, ASKED + 60));
+        assert_eq!(due(tx, ASKED + AFTER - 1)?, Vec::<String>::new(), "not yet");
+        assert_eq!(due(tx, ASKED + AFTER)?, vec![old.id.clone()]);
+        assert_eq!((status(tx, &old).as_str(), status(tx, &young).as_str()), ("FAILED", "WAIT FOR HUMAN"));
+        let history = ops::history(tx, &old.id)?.to_string();
+        assert!(history.contains("Dispatcher moved it from WAIT FOR HUMAN to FAILED") && history.contains("No answer in 24 hours."), "{history}");
+        assert!(history.contains("only you know which API"), "what it asked stays on it");
+        assert_eq!(due(tx, ASKED + AFTER)?, Vec::<String>::new(), "once");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac294_a_later_question_and_a_return_from_the_archive_start_the_day_again() {
+    store("unanswered-again").with(|tx| {
+        let (again, back) = (asked(tx, "asks again", None, ASKED), asked(tx, "archived", None, ASKED));
+        let later = ASKED + AFTER - 60;
+        ops::questions(tx, DISPATCHER, &again.id, crate::tasks::closeout::ASKED, later)?;
+        ops::archive(tx, HUMAN, &back.id, true, later)?;
+        assert_eq!(due(tx, ASKED + AFTER)?, Vec::<String>::new(), "one asked again, one is off the board");
+        ops::archive(tx, HUMAN, &back.id, false, later + 30)?;
+        assert_eq!(due(tx, later + AFTER)?, vec![again.id.clone()]);
+        assert_eq!(due(tx, later + 30 + AFTER)?, vec![back.id.clone()]);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac294_an_answer_queued_for_its_agent_waits_for_no_human() {
+    store("unanswered-queued").with(|tx| {
+        tx.execute("INSERT INTO agents (id, project, name, kind, command, color, at_once) VALUES ('a', 'default', 'Smith', 'claude', 'claude', 0, 1)", []).map_err(sql)?;
+        let (main, member) = (asked(tx, "answered", None, ASKED), asked(tx, "goes with it", None, ASKED));
+        crate::dispatcher::waits::add(tx, &main, "a", "default", &json!({"also": [member.id]}), ASKED + 60)?;
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, Vec::<String>::new(), "it waits for its agent's room (AC-169)");
+        crate::dispatcher::waits::remove(tx, &main.key)?;
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, vec![main.id.clone(), member.id.clone()], "the wait called off: unanswered again");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac294_a_batch_s_integration_task_ends_with_its_batch() {
+    store("unanswered-batch").with(|tx| {
+        let t = asked(tx, "Integration batch 7", None, ASKED);
+        tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, state, created_at) VALUES ('default', 7, ?1, '[]', 'x', 'after failed', 5)", [&t.key]).map_err(sql)?;
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, Vec::<String>::new(), "its keys decide (terminum-integration.md AC-194)");
+        tx.execute("UPDATE integration_batches SET state = 'ended' WHERE task = ?1", [&t.key]).map_err(sql)?;
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, vec![t.id.clone()]);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac294_a_subtask_and_its_main_task_each_have_their_own_day() {
+    store("unanswered-family").with(|tx| {
+        let main = asked(tx, "main", None, ASKED + 600);
+        let sub = asked(tx, "sub", Some(&main.id), ASKED);
+        let other = ops::create(tx, HUMAN, NewTask { title: "in progress".into(), parent: Some(main.id.clone()), ..Default::default() }, ASKED)?;
+        ops::move_to(tx, HUMAN, &other.id, "IN PROGRESS", ASKED)?;
+        assert_eq!(due(tx, ASKED + AFTER)?, vec![sub.id.clone()]);
+        assert_eq!((status(tx, &main).as_str(), status(tx, &other).as_str()), ("WAIT FOR HUMAN", "IN PROGRESS"), "only what waited its day");
+        assert_eq!(due(tx, ASKED + 600 + AFTER)?, vec![main.id.clone()]);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac294_its_run_s_conversation_stays_for_run() {
+    use crate::dispatcher::runs::{self, Phase, Run};
+    store("unanswered-run").with(|tx| {
+        let t = asked(tx, "asked in a run", None, ASKED);
+        let like = Run { agent_id: "a".into(), kind: "claude".into(), command: "claude".into(), folder: "/srv".into(), project: "default".into(), ..Default::default() };
+        let run = runs::add(tx, &like, std::slice::from_ref(&t.key), Default::default(), ASKED)?;
+        runs::change(tx, &run, |r| { r.state = Phase::Closed; r.asked = true; r.agent_session = Some("conv-1".into()); })?;
+        assert_eq!(due(tx, ASKED + AFTER)?, vec![t.id.clone()]);
+        let last = runs::last_of(tx, &t.key)?.expect("its run");
+        assert_eq!((last.status.as_str(), last.agent_session.as_deref()), ("FAILED", Some("conv-1")), "RUN resumes this conversation (AC-122)");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac157_run_s_prompts_say_what_an_agent_settles_itself_and_the_day_a_question_has() {
+    let words = crate::tasks::closeout::ask_only!();
+    for prompt in [super::super::press::ASK, super::super::press::ASK_TOGETHER] {
+        assert!(prompt.contains(words), "{prompt}");
+    }
+}

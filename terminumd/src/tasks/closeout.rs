@@ -26,6 +26,13 @@ macro_rules! waits_for_task {
 }
 pub(crate) use waits_for_task;
 
+/// What an agent asks a human, and what it settles itself (terminum-dispatcher.md AC-157): by what the tasks that
+/// waited show, most questions took their own recommended answer or needed only time. A macro, as `removable!`.
+macro_rules! ask_only {
+    () => { "Ask only for what a person alone gives: a decision the task or the project's rules leave to them, an exception to a rule, their hands, eyes or access. Settle the rest yourself: when only time holds the task (a busy machine, a lock, a release under way), wait for it in a background command and go on when it ends, or leave to the next run what it does anyway; when the answer you would recommend breaks no rule and can be undone, take it and say so in your result. A question unanswered for 24 hours fails the task." };
+}
+pub(crate) use ask_only;
+
 /// How a result or a report is laid out (terminum-reports.md AC-266): a document the Inbox and the board read as one,
 /// never "Name:" lines that Markdown runs into one paragraph. A macro, as `removable!`.
 macro_rules! markdown_shape {

@@ -37,10 +37,10 @@ export async function liveBoardTasks(page, opts) {
   const kid = (await j(`/api/tasks/${parent}`)).children?.[0]?.id;
   check("AC-112 a subtask stands in its parent's project", (await j(`/api/tasks/${kid}`)).project === project);
   check("AC-112 its parent's card shows 0/1", await until(async () => (await page.textContent(`${card(parent)} .csubs`)) === "0/1"));
-  check("AC-112 off, a subtask is no card of its own", !(await page.$(card(kid))));
+  check("AC-112 off, a subtask in TODO is no card of its own", !(await page.$(card(kid))));
   await page.click("#fsubtasks");
-  check("AC-112 Show subtasks makes it a card, saying whose", await until(async () => /in [A-Z][A-Z0-9]*-\d+/.test(await page.textContent(`${card(kid)} .cparent`).catch(() => ""))));
-  check("AC-112 Show subtasks stands in the address", new URL(page.url()).searchParams.get("subtasks") === "1");
+  check("AC-112 TODO subtasks makes it a card, saying whose", await until(async () => /in [A-Z][A-Z0-9]*-\d+/.test(await page.textContent(`${card(kid)} .cparent`).catch(() => ""))));
+  check("AC-112 TODO subtasks stands in the address", new URL(page.url()).searchParams.get("subtasks") === "1");
   // by rank a P2 task of its own stands between the parent (P2) and its subtask (P3): [parent, loner | kid]
   await j(`/api/tasks/${kid}`, "PATCH", { severity: "P3" });
   const loner = (await j("/api/tasks", "POST", { title: "a task of its own", project })).id;
@@ -80,6 +80,29 @@ export async function liveBoardTasks(page, opts) {
   check("AC-112 its parent opens from there", opened && (await page.textContent("#tasktitle")).startsWith(parent), await page.textContent("#tasktitle"));
   await page.click("#taskclose");
   await page.click("#fsubtasks");
+  // the key off: a subtask is a card of its own in every column but TODO, counted there, under its parent when both stand in one
+  const inColumn = (id, status) => page.$eval(card(id), (c, st) => c.closest(".col").dataset.status === st && [c.classList.contains("sub"), c.querySelector(".cparent")?.textContent], status).catch(() => false);
+  await until(async () => !(await page.$(card(kid))));
+  const before = (await j(`/api/tasks?project=${project}&counts=1&limit=1`)).counts;
+  const waiting = () => page.$eval(".taskneed.waiting", (e) => Number(e.textContent)).catch(() => 0), waited = await waiting();
+  await j(`/api/tasks/${kid}`, "PATCH", { status: "WAIT FOR HUMAN" });
+  const own = await until(async () => { const c = await inColumn(kid, "WAIT FOR HUMAN"); return c && !c[0] && c[1] === `in ${parent}`; });
+  check("AC-112 a subtask outside TODO is a card of its own with the key off, saying whose", own, JSON.stringify(await inColumn(kid, "WAIT FOR HUMAN")));
+  const counted = (await j(`/api/tasks?project=${project}&counts=1&limit=1`)).counts;
+  check("AC-112 its column's head counts it, TODO's does not", counted["WAIT FOR HUMAN"] === before["WAIT FOR HUMAN"] + 1 && counted.TODO === before.TODO, JSON.stringify([before, counted]));
+  check("AC-117 the Kanban tab counts it as a card", await until(async () => await waiting() === waited + 1), await waiting());
+  await j(`/api/tasks/${parent}`, "PATCH", { status: "WAIT FOR HUMAN" });
+  const under = await until(async () => { const c = await inColumn(kid, "WAIT FOR HUMAN"); return c && c[0] && (await page.$$eval('.col[data-status="WAIT FOR HUMAN"] .card', (l) => l.map((x) => x.dataset.id))).join().includes(`${parent},${kid}`); });
+  check("AC-112 in its parent's column it stands right under it, shifted", under);
+  check("AC-117 a subtask counts on its own in its parent's column too", await until(async () => await waiting() === waited + 2), await waiting());
+  // AC-294: unanswered for a day, each fails by Dispatcher at a walk, with why
+  ageMoves(app, kid, 25 * 3600);
+  check("AC-294 a task a day in WAIT FOR HUMAN is FAILED", await until(async () => (await j(`/api/tasks/${kid}`)).status === "FAILED", 45000));
+  check("AC-294 its history says who and why", (await j(`/api/tasks/${kid}`)).history.some((e) => /^No answer in 24 hours\./.test(e.text)));
+  check("AC-294 one that waited less stays", (await j(`/api/tasks/${parent}`)).status === "WAIT FOR HUMAN");
+  check("AC-294 its card stands in FAILED, a card of its own", await until(async () => { const c = await inColumn(kid, "FAILED"); return c && !c[0]; }));
+  for (const id of [kid, parent]) await j(`/api/tasks/${id}`, "PATCH", { status: "TODO" });
+  await until(async () => !(await page.$(card(kid))) && (await inColumn(parent, "TODO")));
   const refused = await page.evaluate(async (up) => (await fetch("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "second level", parent: up }) })).status, kid);
   check("AC-112 a second level is refused", refused >= 400, refused);
 

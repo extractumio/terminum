@@ -157,13 +157,11 @@ impl Marks {
             for (key, id) in rows(tx, &format!("SELECT session_key, slug FROM tasks WHERE session_key IS NOT NULL AND {OPEN} ORDER BY number"), [], |r| Ok((r.get(0)?, r.get(1)?)))? {
                 sessions.entry(key).or_default().push(id);
             }
-            // as the board's cards: a subtask in its main task's column stands under it, counted once (AC-112)
-            let (queued, parent_queued) = (crate::dispatcher::waits::queued_task("t"), crate::dispatcher::waits::queued_task("p"));
+            // as the board's cards: a subtask there is a card of its own (AC-112)
+            let queued = crate::dispatcher::waits::queued_task("t");
             let cards = tx.query_row(&format!("SELECT COALESCE(SUM(t.status = 'WAIT FOR HUMAN'), 0), COALESCE(SUM(t.status = 'FAILED'), 0) FROM tasks t
                 WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL
-                    AND (t.status = 'FAILED' OR NOT {queued})
-                    AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = t.parent AND p.status = t.status AND p.archived_at IS NULL
-                        AND (p.status = 'FAILED' OR NOT {parent_queued}))"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
+                    AND (t.status = 'FAILED' OR NOT {queued})"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
             attention.extend(asks(tx, None)?);
             Ok(Held { counts, sessions, attention, cards, reports: crate::reports::inbox::marks(tx)? })
@@ -233,7 +231,7 @@ mod tests {
         }).unwrap();
         marks.refresh(&store).unwrap();
         let (need, told) = lines(&marks);
-        assert_eq!(need, 1, "the nonqueued child counts even though its parent shares the stored status");
+        assert_eq!(need, 1, "the unanswered child counts, its parent queued");
         assert_eq!(told.as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect::<Vec<_>>(), [child.id.as_str()]);
         store.with(|tx| {
             let kids = super::super::family::boxes(tx, &[&parent.key])?;
@@ -246,7 +244,7 @@ mod tests {
         }).unwrap();
         marks.refresh(&store).unwrap();
         let (need, told) = lines(&marks);
-        assert_eq!(need, 2, "unanswered child counts with parent again, member separately");
+        assert_eq!(need, 3, "each is a card of its own again");
         assert_eq!(told.as_array().unwrap().len(), 3, "all unanswered lines return");
         assert!(told.as_array().unwrap().iter().any(|l| l["id"] == member.id));
     }
@@ -360,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn ac117_kanban_counts_cards_waiting_and_failed_apart_a_subtask_under_its_main_task_once() {
+    fn ac117_kanban_counts_cards_waiting_and_failed_apart_a_subtask_on_its_own() {
         let store = Store::open(crate::testutil::fresh_dir("marks-cards").join("kanban.sqlite"));
         let marks = Marks::default();
         let task = |tx: &Transaction, title: &str| create(tx, HUMAN, NewTask { title: title.into(), ..Default::default() }, 1);
@@ -378,8 +376,22 @@ mod tests {
             Ok(())
         }).unwrap();
         marks.refresh(&store).unwrap();
-        assert_eq!(counts(&marks), (json!(2), json!(1)), "a subtask in its main task's column counts once with it; in another it is a card");
+        assert_eq!(counts(&marks), (json!(2), json!(2)), "a subtask is a card of its own, in its main task's column too");
         assert_eq!(lines(&marks).1.as_array().unwrap().len(), 4, "every one of them still has its line");
+    }
+
+    #[test]
+    fn ac294_a_task_failed_unanswered_says_so_in_its_line() {
+        let store = Store::open(crate::testutil::fresh_dir("marks-unanswered").join("kanban.sqlite"));
+        let marks = Marks::default();
+        let t = store.with(|tx| {
+            let t = create(tx, HUMAN, NewTask { title: "asked".into(), ..Default::default() }, 1)?;
+            move_to(tx, DISPATCHER, &t.id, "WAIT FOR HUMAN", 2)?;
+            crate::dispatcher::unanswered::due(tx, 2 + crate::dispatcher::unanswered::AFTER)?;
+            Ok(t)
+        }).unwrap();
+        marks.refresh(&store).unwrap();
+        assert_eq!(lines(&marks).1[0]["words"], format!("{} failed: No answer in 24 hours.", t.id));
     }
 
     #[test]

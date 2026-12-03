@@ -153,9 +153,14 @@ fn ac112_one_level_of_subtasks_counted_on_the_parent_and_moved_with_it() {
     moved(&s, &kid.id, "DONE").unwrap();
     let t = s.with(|tx| get(tx, &up)).unwrap();
     assert_eq!((t.subtasks_done, t.subtasks, t.status.as_str()), (1, 1, "TODO"), "the parent's status never changes by itself");
-    assert!(!column(&s, "DONE").contains(&kid.id), "shown only in its parent unless asked");
-    let all = s.with(|tx| list(tx, &Query { statuses: vec!["DONE".into()], with_subtasks: true, ..Default::default() })).unwrap();
-    assert_eq!(all.len(), 1);
+    assert_eq!(column(&s, "DONE"), vec![kid.id.clone()], "a card of its own in every column but TODO");
+    let todo = s.with(|tx| create(tx, HUMAN, NewTask { title: "kid in todo".into(), parent: Some(up.clone()), ..Default::default() }, 1)).unwrap();
+    assert_eq!(column(&s, "TODO"), vec![up.clone()], "in TODO only in its parent unless asked");
+    let all = s.with(|tx| list(tx, &Query { statuses: vec!["TODO".into()], with_subtasks: true, ..Default::default() })).unwrap();
+    assert_eq!(all.len(), 2);
+    let c = s.with(|tx| counts(tx, &Query::default())).unwrap();
+    assert_eq!((c["TODO"].as_i64(), c["DONE"].as_i64()), (Some(1), Some(1)), "a head counts the cards it shows");
+    s.with(|tx| archive(tx, HUMAN, &todo.id, true, 2)).unwrap();
     s.with(|tx| tx.execute("INSERT INTO projects (id, name, color, dir, place) VALUES ('web', 'web', 1, '', 0)", []).map_err(sql)).unwrap();
     s.with(|tx| set_project(tx, HUMAN, &up, "web", 2)).unwrap();
     assert_eq!(s.with(|tx| get(tx, &kid.id)).unwrap().project, "web");

@@ -40,7 +40,7 @@ const TOOLS: [Tool; 29] = [
         fields: &[ID, ("list", true, 12), ("task", true, 24), ("reason", false, REASON_MOST * 4), ("remove", false, 3)] },
     Tool { name: "take_task", read_only: false, description: "Takes a free task of your project: it becomes this session's, in its column.", fields: &[ID] },
     Tool { name: "move_task", read_only: false, description: "Moves a task of your project to another column (status): yours, or one no human's RUN holds elsewhere. To wait for a human, call ask_human instead.", fields: &[ID, ("to", true, 20)] },
-    Tool { name: "ask_human", read_only: false, description: "Asks the human what only a person decides, on your task, then end your turn. Write for a reader new to the task, who understands on one reading: plain words, each internal name, code, ID or hash with what it is, or left out. Three parts, in order, labels in English: \"Why you are needed:\" one sentence; \"Recommended:\" each question numbered and one decision, its default and why, its other options, each with what happens next if chosen; \"Details:\" one paragraph on the whole issue. Set kind to operational (how to proceed) or strategic (direction or policy). The human gets keys for each choice: for one question, options [{id, label}], short lowercase IDs, one-line labels, and recommended, an option ID; for several, decisions, one {options, recommended} per numbered question, in order. Number only the questions; list options with \"-\". No options: answers in words.", fields: &[ID, ("questions", true, COMMENT_MOST), ("kind", false, 11), ("recommended", false, ID_MOST)] },
+    Tool { name: "ask_human", read_only: false, description: "Asks the human what only a person decides, on your task, then end your turn. Not for what time resolves or what you can settle and undo: wait, or take the answer you recommend and say so. No answer in 24 hours fails the task. Write for a reader new to the task, who understands on one reading: plain words, each internal name, code, ID or hash with what it is, or left out. Three parts, in order, labels in English: \"Why you are needed:\" one sentence; \"Recommended:\" each question numbered and one decision, its default and why, its other options, each with what happens next if chosen; \"Details:\" one paragraph on the whole issue. Set kind to operational (how to proceed) or strategic (direction or policy). The human gets keys for each choice: for one question, options [{id, label}], short lowercase IDs, one-line labels, and recommended, an option ID; for several, decisions, one {options, recommended} per numbered question, in order. Number only the questions; list options with \"-\". No options: answers in words.", fields: &[ID, ("questions", true, COMMENT_MOST), ("kind", false, 11), ("recommended", false, ID_MOST)] },
     Tool { name: "wait_for_task", read_only: false, description: "Your task cannot go on before other tasks of your project are DONE (a prerequisite whose change it needs): on, their IDs; why, one sentence. Use this even for a TODO prerequisite with no session. Project Auto-Dispatch starts eligible prerequisites and Dispatcher resumes this conversation after DONE. End your turn.",
         fields: &[ID, ("on", true, 26 * LINKS_MOST), ("why", true, REASON_MOST * 4)] },
     Tool { name: "add_comment", read_only: false, description: "Adds a Markdown comment to a task you can reach.", fields: &[ID, ("text", true, COMMENT_MOST)] },
@@ -278,6 +278,18 @@ mod tests {
             let lacks: Vec<&str> = PLAIN.into_iter().filter(|rule| !words.contains(rule)).collect();
             assert!(lacks.is_empty(), "lacks {lacks:?}: {words}");
         }
+    }
+
+    #[test]
+    fn ac157_ask_human_says_what_is_no_question_for_a_person() {
+        // what time resolves, what the agent can settle and undo, and the day an unanswered question has (AC-294)
+        const SETTLED: [&str; 3] = ["time", "undo", "24 hours"];
+        let d = TOOLS.iter().find(|t| t.name == "ask_human").unwrap().description;
+        for words in [d, crate::tasks::closeout::ask_only!()] {
+            let lacks: Vec<&str> = SETTLED.into_iter().filter(|rule| !words.contains(rule)).collect();
+            assert!(lacks.is_empty(), "lacks {lacks:?}: {words}");
+        }
+        assert_eq!(crate::dispatcher::unanswered::AFTER, 24 * 3600, "the words' 24 hours are the clock's");
     }
 
     #[test]

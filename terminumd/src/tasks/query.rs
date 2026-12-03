@@ -40,6 +40,7 @@ pub struct Query {
     pub text: Option<String>,
     /// the tasks made in this pane: by its agent, or of its records (AC-150)
     pub made_in: Option<String>,
+    /// TODO's subtasks too, cards of their own; every other column's always are (AC-112)
     pub with_subtasks: bool,
     /// the archived ones instead of the board's (AC-118)
     pub archived: bool,
@@ -108,7 +109,7 @@ fn filter_of(q: &Query) -> (String, Vec<String>) {
         text.push_str(&format!(" AND t.made_in = {}", bind(&mut args, pane.as_str())));
     }
     if !q.with_subtasks {
-        text.push_str(" AND t.parent IS NULL");
+        text.push_str(" AND (t.parent IS NULL OR t.status <> 'TODO')");
     }
     (text, args)
 }
