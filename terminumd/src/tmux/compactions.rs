@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,8 @@ pub struct Compactions {
     all: Mutex<HashMap<String, Entry>>,
     path: Option<PathBuf>,
     write: Mutex<()>,
+    /// a count changed since `take_unsaved` was last asked
+    unsaved: AtomicBool,
 }
 
 fn key(agent: &str, session: &str) -> String {
@@ -36,10 +39,10 @@ impl Compactions {
     /// The counts kept in `path`; a missing file is none, an unreadable one is set aside as the other state files are.
     pub fn load(path: PathBuf) -> Compactions {
         let all = crate::auth::store::read_or_set_aside(&path, |v| serde_json::from_value(v).map_err(|e| e.to_string())).unwrap_or_default();
-        Compactions { all: Mutex::new(all), path: Some(path), write: Mutex::default() }
+        Compactions { all: Mutex::new(all), path: Some(path), ..Compactions::default() }
     }
 
-    /// Session `session` of `agent` compacted once more. `save` keeps it.
+    /// Session `session` of `agent` compacted once more. `save` keeps it (`take_unsaved`).
     pub fn add(&self, agent: &str, session: &str) {
         let mut all = self.all.lock();
         let k = key(agent, session);
@@ -50,6 +53,12 @@ impl Compactions {
         let e = all.entry(k).or_insert(Entry { n: 0, at: 0 });
         e.n = e.n.saturating_add(1);
         e.at = crate::tasks::ops::now();
+        self.unsaved.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a count changed since this was last asked: then `save` is due.
+    pub fn take_unsaved(&self) -> bool {
+        self.unsaved.swap(false, Ordering::Relaxed)
     }
 
     /// How many times session `session` of `agent` compacted.
@@ -104,11 +113,13 @@ mod tests {
             h.apply(K, &ev(agent, "UserPromptSubmit", "s1"), t);
             assert_eq!(h.compactions(K), 0, "{agent}: none yet");
             assert!(h.apply(K, &ev(agent, "PostCompact", "s1"), t), "{agent}: the list reads it again");
+            assert!(h.compactions.take_unsaved() && !h.compactions.take_unsaved(), "{agent}: a save is due, once");
             assert_eq!(h.view(K, agent, t).map(|v| v.state), Some(State::Working), "{agent}: its state stays");
             let mut sub = ev(agent, "PostCompact", "s1");
             sub["sub"] = json!("worker");
             h.apply(K, &sub, t);
             assert_eq!(h.compactions(K), 1, "{agent}: a subagent's compaction is its own");
+            assert!(!h.compactions.take_unsaved(), "{agent}: nothing to save");
             h.apply(K, &ev(agent, "SessionStart", "s1"), t);
             h.apply(K, &ev(agent, "PostCompact", "s1"), t);
             assert_eq!(h.compactions(K), 2, "{agent}: a start of the same session keeps the count");

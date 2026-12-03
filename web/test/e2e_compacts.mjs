@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // A coding agent's context compactions (terminum-agents.md AC-293, compacts.js) against a fake
 // terminumd (fake.mjs), at both sizes, dark and light: one dot each in the terminal's left gutter,
-// from its bottom corner up, readable but quiet; at most 24, its title saying how many; none for a
-// pane that never compacted, or another pane shown.
+// from its bottom corner up, in fives, readable but quiet, under a bookmark's wavy line; at most 20,
+// its title saying how many; none for a pane that never compacted.
 import { check, runningIn } from "./check.mjs";
 import { drawn, group, item, openPage, pause, shot, SIZES, THEME } from "./fake.mjs";
 
@@ -11,7 +11,8 @@ const layout = (n) => [group("main", [item(SID, "api", { sub: ["claude", "~/work
   item(OTHER, "web", { sub: ["zsh", "~/work/web"] })])];
 const LIGHT = { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false };
 
-/** sRGB channel 0…1 → linear, for WCAG luminance. */
+/** sRGB channel 0…1 → linear, for WCAG luminance (not e2e_planslook.mjs's MEASURE: it takes the background of the
+ *  node's parent, #main here, while the dots lie over the terminal's). */
 const lin = (v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 /** A computed color ("rgb(…)" or "color(srgb …)") as [r, g, b], each 0…1. */
@@ -30,6 +31,7 @@ const look = (page) => page.evaluate(() => {
   return { shown: !box.hidden && getComputedStyle(box).display !== "none", n: dots.length, title: box.title, label: box.ariaLabel,
     size: dots.length ? [Math.round(dots[0].width), Math.round(dots[0].height)] : null,
     upward: dots.every((d, i) => !i || d.bottom < dots[i - 1].top),
+    gaps: dots.slice(1).map((d, i) => Math.round(dots[i].top - d.bottom)),
     gutter: dots.every((d) => d.left >= term.left && d.right <= r.getBoundingClientRect().left),
     corner: dots.length ? Math.round(term.bottom - dots[0].bottom) : null,
     inside: dots.every((d) => d.top >= term.top && d.bottom <= term.bottom),
@@ -52,19 +54,32 @@ export async function webCompacts(browser, name) {
       const contrast = ratio(three.dot, three.bg);
       check(`AC-293 ${size} ${tone}: the dots read (≥ 3:1) without the text's weight (< 4.5:1)`, contrast >= 3 && contrast < 4.5, `${contrast.toFixed(2)} ${three.dot} on ${three.bg}`);
       if (tone === "dark") {
-        f.say({ t: "layout", groups: layout(30) });
+        const cases = [
+          [30, "30 compactions draw 20 dots in fives, inside the terminal; the title says 30",
+            (r) => r.shown && r.n === 20 && r.inside && r.title === "Context compacted 30 times" && r.gaps.every((g, i) => g === ((i + 1) % 5 ? 3 : 8))],
+          [1, "one compaction, one dot", (r) => r.shown && r.n === 1 && r.title === "Context compacted once"],
+          [undefined, "a pane that never compacted shows none", (r) => !r.shown],
+        ];
+        for (const [n, what, ok] of cases) {
+          f.say({ t: "layout", groups: layout(n) });
+          await pause(page, 300);
+          const r = await look(page);
+          check(`AC-293 ${size}: ${what}`, ok(r), JSON.stringify(r));
+        }
+        // a bookmark's wavy line in the gutter (#markline, marks.css) over the dots, not under them
+        f.say({ t: "layout", groups: layout(3) });
         await pause(page, 300);
-        const many = await look(page);
-        check(`AC-293 ${size}: 30 compactions draw 24 dots, inside the terminal; the title says 30`,
-          many.shown && many.n === 24 && many.inside && many.title === "Context compacted 30 times", JSON.stringify(many));
-        f.say({ t: "layout", groups: layout(1) });
-        await pause(page, 300);
-        const one = await look(page);
-        check(`AC-293 ${size}: one compaction, one dot`, one.shown && one.n === 1 && one.title === "Context compacted once", JSON.stringify(one));
-        f.say({ t: "layout", groups: layout(undefined) });
-        await pause(page, 300);
-        const none = await look(page);
-        check(`AC-293 ${size}: a pane that never compacted shows none`, !none.shown, JSON.stringify(none));
+        const top = await page.evaluate(() => {
+          const term = document.getElementById("term"), d = document.querySelector("#compacts i").getBoundingClientRect(), t = term.getBoundingClientRect();
+          const line = document.createElement("div");
+          line.id = "markline";
+          Object.assign(line.style, { left: "5px", top: `${term.scrollTop + d.top - t.top - 20}px`, height: "60px", pointerEvents: "auto" });   // found by elementFromPoint; its stacking as marks.css's
+          term.append(line);
+          const at = document.elementFromPoint(d.left + 2, d.top + 2)?.id;
+          line.remove();
+          return at;
+        });
+        check(`AC-293 ${size}: a bookmark's line in the gutter shows over the dots`, top === "markline", String(top));
       }
       await f.close();
     }

@@ -320,6 +320,7 @@ impl Hooks {
             // the main agent's context compacted (a subagent's is its own): its session counts one more (AC-293)
             "PostCompact" if s(ev, "sub").is_empty() && !session.is_empty() => {
                 self.compactions.add(agent, &session);
+                r.at = now;
                 return Some(true);
             }
             // a background subagent's tools: it still works

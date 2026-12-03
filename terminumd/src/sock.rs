@@ -166,7 +166,7 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     let Some((changed, whose)) = app.hooks.apply_event(&key, &ev, std::time::Instant::now()) else {
         return StatusCode::NO_CONTENT.into_response();
     };
-    if ev["event"] == "PostCompact" && changed {
+    if app.hooks.compactions.take_unsaved() {
         let a = app.clone();
         tokio::task::spawn_blocking(move || a.hooks.compactions.save());
     }

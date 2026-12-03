@@ -763,7 +763,7 @@ Scenario: AC-293 happy path — a dot each compaction
   Given Claude Code or Codex runs in %3 with terminum's hooks (AC-39)
   When its context compacts, automatically or by /compact, and its PostCompact hook speaks
   Then %3's row carries `compactions`: how many times its session compacted, and the list is read again
-  And while %3 is shown, the terminal's left gutter holds one 4 px dot each, from its bottom left corner up, in the terminal's text color halfway to its background (≥ 3:1, under the text's 4.5:1), over the phone's key bar
+  And while %3 is shown, the terminal's left gutter holds one 4 px dot each, from its bottom left corner up, in groups of five (a tally, not a ⋮ menu), in the terminal's text color halfway to its background (≥ 3:1, under the text's 4.5:1), over the phone's key bar, under a bookmark's or a quote's wavy line there
   And its title says "Context compacted N times" ("once" for one)
 
 Scenario: AC-293 edge — counted per session
@@ -777,9 +777,14 @@ Scenario: AC-293 edge — counted per session
   And a subagent's own compaction counts for no one
 
 Scenario: AC-293 edge — a long session
-  Given a session compacted more than 24 times
-  Then 24 dots are drawn, and the title gives the whole count
+  Given a session compacted more than 20 times
+  Then 20 dots are drawn, and the title gives the whole count
   And a pane that never compacted, or a page showing another view, draws none
+
+Scenario: AC-293 failure — Codex's hooks from an older install
+  Given Codex's hooks.json has terminum's entries but none for PostCompact (installed by an older build)
+  Then `terminum status`, `open` and `install` say "Codex's hooks lack terminum's PostCompact: run terminum hooks install codex, then trust them in its /hooks"
+  And Codex's compactions are not counted until then
 ```
 
 ## 6. Flow and sequence diagrams
@@ -957,5 +962,5 @@ All cases are shipped; nothing is staged.
 - [ ] AC-283 — `cargo test roles::setup`, `cargo test cli::` (`hooks_tests.rs`: the skill in the plugin; `mcp_manager.rs`), `scripts/e2e_roles.py`
 - [x] AC-207 — `cargo test codexdaemon` (a shell with a shared server's words starts the real binary's checks, a pane in its environment), `cargo test cli::`
 - [x] AC-208 — `cargo test agentnotice`, `cargo test process::tests`, `web/test/e2e_notices.mjs`, `web/test/e2e_liveprogs.mjs` (real Claude Code in both TUIs, real Codex `--no-daemon` on and off the alternate screen, vim)
-- [x] AC-293 — `cargo test tmux::compactions`, `cargo test cli::` (`hooks_tests.rs`: PostCompact in both agents), `web/test/e2e_compacts.mjs`
+- [x] AC-293 — `cargo test tmux::compactions`, `cargo test cli::` (`hooks_tests.rs`: PostCompact in both agents, the line for Codex's older hooks), `scripts/e2e_hooks.py` (both agents' payloads through `terminum hook`, kept across a restart), `web/test/e2e_compacts.mjs`
 - [x] AC-153 — `cargo test idle_exit` (keys and the summary on a private tmux with a stand-in agent), `cargo test idle_summary`, `cargo test hookargv`, `cargo test hookopts`, `cargo test tmux::hookstate`, `cargo test settings`, `web/test/e2e_header.mjs`
