@@ -153,6 +153,14 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         }
         return StatusCode::NO_CONTENT.into_response();
     }
+    // the program in front as the main agent's session starts or takes a prompt: its agent's, whatever its name
+    // (AC-285); tmux says it within 5 s, never the sender (null: tmux did not answer)
+    let start = matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) && ev["sub"].as_str().unwrap_or("").is_empty();
+    let front = if start { crate::idle_exit::ask(&server, format!("display -p -t {pane} '#{{pane_current_command}}'")).await.ok() } else { None };
+    let mut ev = ev;
+    if start {
+        ev["front"] = json!(front.as_ref().and_then(|rows| rows.first()).map(|r| r.trim()));
+    }
     let _dispatch = app.hooks.dispatch.lock();
     if let Some(text) = crate::messages::own::scheduled(&ev) {
         app.hooks.scheduled.remember(&key, text);
@@ -160,7 +168,6 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         tokio::task::spawn_blocking(move || a.hooks.scheduled.save());
     }
     // the agent's own turn, decided here once, for the sent history and Dispatcher alike (AC-90, AC-122)
-    let mut ev = ev;
     ev["own"] = json!(crate::messages::own::turn(&app.hooks.scheduled, &key, &ev));
     // whose it is, decided once: only the main agent's events of its turn move a run, a task, a plan (AC-127)
     let Some((changed, whose)) = app.hooks.apply_event(&key, &ev, std::time::Instant::now()) else {
