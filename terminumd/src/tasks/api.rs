@@ -141,7 +141,7 @@ async fn board(State(app): State<Shared>, Params(q): Params<HashMap<String, Stri
         reach: None,
         text: q.get("q").cloned(),
         made_in: q.get("made_in").filter(|m| !m.is_empty()).cloned(),
-        with_subtasks: q.get("subtasks").is_some_and(|c| c == "1"),
+        todo_subtasks: q.get("subtasks").is_some_and(|c| c == "1"),
         archived: q.get("archived").is_some_and(|c| c == "1"),
         sort,
         after: q.get("after").and_then(|a| a.parse().ok()).unwrap_or(0),

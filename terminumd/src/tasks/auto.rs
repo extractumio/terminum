@@ -283,7 +283,8 @@ pub fn started_by(tx: &Transaction, round: &str) -> Result<i64, String> {
 
 /// Why it must stop for `project`, if it must (its circuit breaker): its last round failed having started nothing, or
 /// the last two tasks it started since `on_at` both failed. A broken picker or executor fails no more of the board.
-/// A task a human moved or gave up on since is none of its agent's failures: it does not count.
+/// A task a human moved, gave up on or left unanswered for its day (AC-294) since is none of its agent's failures: it
+/// does not count.
 pub fn tripped(tx: &Transaction, project: &str, on_at: i64) -> Result<Option<String>, String> {
     let last: Option<(String, String, String)> = tx.query_row("SELECT t.slug, t.status, t.id FROM auto_rounds a JOIN tasks t ON t.id = a.task WHERE a.project = ?1 AND a.at >= ?2 ORDER BY a.at DESC, a.rowid DESC LIMIT 1",
         (project, on_at), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(sql)?;
@@ -293,8 +294,8 @@ pub fn tripped(tx: &Transaction, project: &str, on_at: i64) -> Result<Option<Str
     let ended: Vec<(String, String)> = rows(tx, "SELECT t.slug, t.status FROM auto_starts s JOIN tasks t ON t.id = s.task
                  WHERE s.project = ?1 AND s.at >= ?2 AND t.status NOT IN ('IN PROGRESS', 'WAIT FOR HUMAN')
                    AND NOT EXISTS (SELECT 1 FROM events e JOIN users u ON u.id = e.author WHERE e.task = t.id AND e.at >= s.at
-                     AND ((e.kind = 'move' AND u.kind = 'human') OR (e.kind = 'why' AND e.text = ?3)))
-                 ORDER BY s.at DESC, s.rowid DESC LIMIT 2", (project, on_at, crate::dispatcher::runs::GAVE_UP), |r| Ok((r.get(0)?, r.get(1)?)))?;
+                     AND ((e.kind = 'move' AND u.kind = 'human') OR (e.kind = 'why' AND e.text IN (?3, ?4))))
+                 ORDER BY s.at DESC, s.rowid DESC LIMIT 2", (project, on_at, crate::dispatcher::runs::GAVE_UP, crate::dispatcher::unanswered::WORDS), |r| Ok((r.get(0)?, r.get(1)?)))?;
     if ended.len() == 2 && ended.iter().all(|(_, status)| status == "FAILED") {
         return Ok(Some(format!("the last two tasks it started failed: {}, {}.", ended[1].0, ended[0].0)));
     }

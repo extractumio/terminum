@@ -156,7 +156,7 @@ fn ac112_one_level_of_subtasks_counted_on_the_parent_and_moved_with_it() {
     assert_eq!(column(&s, "DONE"), vec![kid.id.clone()], "a card of its own in every column but TODO");
     let todo = s.with(|tx| create(tx, HUMAN, NewTask { title: "kid in todo".into(), parent: Some(up.clone()), ..Default::default() }, 1)).unwrap();
     assert_eq!(column(&s, "TODO"), vec![up.clone()], "in TODO only in its parent unless asked");
-    let all = s.with(|tx| list(tx, &Query { statuses: vec!["TODO".into()], with_subtasks: true, ..Default::default() })).unwrap();
+    let all = s.with(|tx| list(tx, &Query { statuses: vec!["TODO".into()], todo_subtasks: true, ..Default::default() })).unwrap();
     assert_eq!(all.len(), 2);
     let c = s.with(|tx| counts(tx, &Query::default())).unwrap();
     assert_eq!((c["TODO"].as_i64(), c["DONE"].as_i64()), (Some(1), Some(1)), "a head counts the cards it shows");
@@ -303,7 +303,7 @@ fn ac150_where_a_task_was_made_follows_a_restore_and_is_forgotten_when_the_serve
     let s = store("t-made-in");
     let made = |pane: &str| s.with(|tx| create(tx, HUMAN, NewTask { title: format!("made in {pane}"), made_in: Some(format!("tmux:local:terminum:{pane}")), ..Default::default() }, 1)).unwrap().id;
     let (a, _) = (made("%1"), made("%2"));
-    let of = |pane: &str| s.with(|tx| list(tx, &Query { made_in: Some(format!("tmux:local:terminum:{pane}")), with_subtasks: true, ..Default::default() })).unwrap().into_iter().map(|t| t.id).collect::<Vec<_>>();
+    let of = |pane: &str| s.with(|tx| list(tx, &Query { made_in: Some(format!("tmux:local:terminum:{pane}")), todo_subtasks: true, ..Default::default() })).unwrap().into_iter().map(|t| t.id).collect::<Vec<_>>();
     assert_eq!(of("%1"), std::slice::from_ref(&a));
     s.with(|tx| links_restored(tx, "tmux:local:terminum:", &[("%1".into(), "%7".into())], 2)).unwrap();
     assert_eq!((of("%7"), of("%1"), of("%2")), (vec![a.clone()], vec![], vec![]), "the restored pane's; one not made again forgets");

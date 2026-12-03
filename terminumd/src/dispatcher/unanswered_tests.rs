@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::tasks::ops::{sql, NewTask, Task};
-use crate::tasks::store::{Store, HUMAN};
+use crate::tasks::store::Store;
 use serde_json::json;
 
 const ASKED: i64 = 1_000;
@@ -38,15 +38,17 @@ fn ac294_unanswered_for_a_day_it_fails_and_says_why() {
 }
 
 #[test]
-fn ac294_a_later_question_and_a_return_from_the_archive_start_the_day_again() {
+fn ac294_a_question_a_human_s_word_and_a_return_from_the_archive_start_the_day_again() {
     store("unanswered-again").with(|tx| {
-        let (again, back) = (asked(tx, "asks again", None, ASKED), asked(tx, "archived", None, ASKED));
+        let [again, back, said, agent] = ["asks again", "archived", "the human commented", "an agent commented"].map(|title| asked(tx, title, None, ASKED));
         let later = ASKED + AFTER - 60;
         ops::questions(tx, DISPATCHER, &again.id, crate::tasks::closeout::ASKED, later)?;
         ops::archive(tx, HUMAN, &back.id, true, later)?;
-        assert_eq!(due(tx, ASKED + AFTER)?, Vec::<String>::new(), "one asked again, one is off the board");
+        ops::comment(tx, HUMAN, &said.id, "I will check it tomorrow", later)?;
+        ops::comment(tx, DISPATCHER, &agent.id, "a note, no one's answer", later)?;
+        assert_eq!(due(tx, ASKED + AFTER)?, vec![agent.id.clone()], "only the one no human said a word on");
         ops::archive(tx, HUMAN, &back.id, false, later + 30)?;
-        assert_eq!(due(tx, later + AFTER)?, vec![again.id.clone()]);
+        assert_eq!(due(tx, later + AFTER)?, vec![again.id.clone(), said.id.clone()]);
         assert_eq!(due(tx, later + 30 + AFTER)?, vec![back.id.clone()]);
         Ok(())
     }).unwrap();
@@ -102,6 +104,35 @@ fn ac294_its_run_s_conversation_stays_for_run() {
         assert_eq!(due(tx, ASKED + AFTER)?, vec![t.id.clone()]);
         let last = runs::last_of(tx, &t.key)?.expect("its run");
         assert_eq!((last.status.as_str(), last.agent_session.as_deref()), ("FAILED", Some("conv-1")), "RUN resumes this conversation (AC-122)");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac294_an_agent_waiting_in_its_window_keeps_its_task() {
+    use crate::dispatcher::runs::{self, Phase, Run};
+    store("unanswered-window").with(|tx| {
+        let t = asked(tx, "asks in its window", None, ASKED);
+        let like = Run { agent_id: "a".into(), kind: "claude".into(), command: "claude".into(), folder: "/srv".into(), project: "default".into(), ..Default::default() };
+        let run = runs::add(tx, &like, std::slice::from_ref(&t.key), Default::default(), ASKED)?;
+        runs::change(tx, &run, |r| r.wait_moved = true)?;
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, Vec::<String>::new(), "its run lives and holds its slot (AC-124)");
+        runs::change(tx, &run, |r| r.state = Phase::Closed)?;
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, vec![t.id.clone()], "its window gone, it waits as any");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac294_a_task_the_supervisor_asked_on_is_its_screen_s() {
+    store("unanswered-supervisor").with(|tx| {
+        let supervisor = crate::roles::supervisor::author(tx, "default")?;
+        let (card, later) = (asked(tx, "Supervisor configuration decision", None, ASKED), asked(tx, "an agent asks after it", None, ASKED));
+        for t in [&card, &later] {
+            ops::questions(tx, &supervisor, &t.id, crate::tasks::closeout::ASKED, ASKED)?;
+        }
+        ops::questions(tx, DISPATCHER, &later.id, crate::tasks::closeout::ASKED, ASKED + 1)?;
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, vec![later.id.clone()], "only its newest question says whose it is (terminum-supervisor.md AC-240)");
         Ok(())
     }).unwrap();
 }

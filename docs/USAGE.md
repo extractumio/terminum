@@ -325,9 +325,9 @@ A task moves only by running.
   issue). The task waits in WAIT FOR HUMAN and its session closes. In the task window, press an
   option to answer at once; with several questions, pick an option for each (a line counts them)
   and press Send choices. Continue with Recommended takes the agent's recommended options, and
-  Answer sends what you wrote. The answer resumes the same conversation. A task unanswered for
-  24 hours is FAILED with "No answer in 24 hours."; its question stays, and a comment with RUN
-  still goes on in that conversation.
+  Answer sends what you wrote. The answer resumes the same conversation. A task with no word
+  from you for 24 hours is FAILED with "No answer in 24 hours."; its question stays, and a
+  comment with RUN still goes on in that conversation. A comment you save starts the day again.
 - **A report** for you to read (a review, an audit, an answer) goes to the **Inbox** by
   `create_report`, and the task is DONE as any; a schedule's result becomes one by itself. See
   "The Inbox" below.
