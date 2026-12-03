@@ -253,6 +253,8 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
 - **A card** carries its session's row (a press opens the session), its CPU, memory, running time
   and tokens, and its subtasks as boxes. TODO and DONE cards are one line: a press unfolds one, a
   second press opens its window.
+- **A subtask** is a card of its own in every column but TODO, saying whose it is; in TODO it
+  shows on its parent's card, or as a card with **TODO subtasks** pressed.
 - **Order**: per column, recently updated first, or priority then recently updated (the default);
   kept per project in this browser. A drop inside a column changes no order; a drop on an agent
   runs the task.
@@ -323,7 +325,9 @@ A task moves only by running.
   issue). The task waits in WAIT FOR HUMAN and its session closes. In the task window, press an
   option to answer at once; with several questions, pick an option for each (a line counts them)
   and press Send choices. Continue with Recommended takes the agent's recommended options, and
-  Answer sends what you wrote. The answer resumes the same conversation.
+  Answer sends what you wrote. The answer resumes the same conversation. A task with no word
+  from you for 24 hours is FAILED with "No answer in 24 hours."; its question stays, and a
+  comment with RUN still goes on in that conversation. A comment you save starts the day again.
 - **A report** for you to read (a review, an audit, an answer) goes to the **Inbox** by
   `create_report`, and the task is DONE as any; a schedule's result becomes one by itself. See
   "The Inbox" below.

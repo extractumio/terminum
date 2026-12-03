@@ -55,7 +55,7 @@ export async function liveQueuedAnswers(page, live, project, agent) {
     await j(`/api/tasks/${first}/leave-queue`, "POST");
     check("AC-169 an open carried subtask follows cancellation ahead of it", await until(async () => /queued for Queue owl.*1st/.test(await page.textContent("#taskbody .fieldvalue"))));
     await j(`/api/tasks/${answered}/leave-queue`, "POST");
-    check("AC-169 an open carried subtask follows its primary's cancellation", await until(async () => !/queued for/.test(await page.textContent("#taskbody .fieldvalue")) && marks?.waiting === existing + 1));
+    check("AC-169 an open carried subtask follows its primary's cancellation", await until(async () => !/queued for/.test(await page.textContent("#taskbody .fieldvalue")) && marks?.waiting === existing + 2));   // the subtask a card of its own (AC-117)
     await page.keyboard.press("Escape");
   } finally {
     page.off("websocket", socket);

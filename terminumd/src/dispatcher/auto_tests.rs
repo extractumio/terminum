@@ -453,6 +453,10 @@ fn ac170_it_turns_itself_off_when_its_round_or_two_of_its_tasks_fail() {
             auto::started(tx, &t.key, Some(&r.task), "api", NOW + 20)?;
         }
         ops::move_to(tx, HUMAN, &own.id, "FAILED", NOW + 20)?;   // a human's own move, or giving up on its run, is no failure of its agent
+        let unanswered = task(tx, "nobody answered it", "P2");
+        auto::started(tx, &unanswered.key, Some(&r.task), "api", NOW + 20)?;
+        ops::move_to(tx, DISPATCHER, &unanswered.id, "WAIT FOR HUMAN", NOW + 20)?;
+        assert_eq!(crate::dispatcher::unanswered::due(tx, NOW + 20 + crate::dispatcher::unanswered::AFTER)?, vec![unanswered.id.clone()], "nor is a day without an answer (AC-294)");
         tx.execute("UPDATE auto_rounds SET at = ?1", [NOW + 20]).map_err(sql)?;
         ops::move_to(tx, DISPATCHER, &one.id, "FAILED", NOW + 20)?;
         assert_eq!(auto::tripped(tx, "api", NOW + 10)?, None, "one failed, one not ended");
