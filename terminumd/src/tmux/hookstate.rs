@@ -68,6 +68,8 @@ struct Rec {
     start_cwd: String,
     /// how it started, as its hook read it when asked (AC-153): None until then
     launch: Option<Launch>,
+    /// the program in front when its start or prompt came (`front`, sock.rs), never a shell: whatever its name (AC-285)
+    front: Option<String>,
 }
 
 /// How an agent started, as its hook read it (AC-153).
@@ -229,7 +231,7 @@ impl Hooks {
         }
         let r = recs.entry(key.to_string()).or_insert_with(|| Rec { agent, session: session.clone(), state: None, tool: String::new(),
             why: String::new(), subs: BTreeSet::new(), at: now, turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
-            start_cwd: String::new(), launch: None });
+            start_cwd: String::new(), launch: None, front: None });
         if let Some((start_cwd, launch)) = began {
             (r.start_cwd, r.launch) = (start_cwd, launch);
         }
@@ -246,6 +248,9 @@ impl Hooks {
         // a main event of an older turn: its turn is over, it moves nothing (a late Stop would end the current one)
         if *whose == Whose::Stale && r.turn != turn {
             return Some(false);
+        }
+        if start && *whose == Whose::Main && let Some(front) = ev["front"].as_str() {
+            r.front = Some(front).filter(|f| !f.is_empty() && !super::titles::is_shell(f)).map(str::to_string);
         }
         let cwd = s(ev, "cwd");
         let main_cwd = cwd.starts_with('/') && s(ev, "sub").is_empty();
@@ -437,6 +442,13 @@ impl Hooks {
     }
 
     /// Pane `key`'s agent and its session, as its hooks last said.
+    /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
+    /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
+    pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {
+        let hooked = self.recs.lock().get(key).filter(|r| r.front.as_deref() == Some(command)).map(|r| r.agent);
+        hooked.or_else(|| super::titles::agent_of(command))
+    }
+
     pub fn session(&self, key: &str) -> Option<(&'static str, String)> {
         self.recs.lock().get(key).map(|r| (r.agent, r.session.clone()))
     }
@@ -480,3 +492,6 @@ impl Hooks {
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "hookstate_front_tests.rs"]
+mod front_tests;

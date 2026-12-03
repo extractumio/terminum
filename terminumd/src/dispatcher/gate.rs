@@ -126,8 +126,8 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
         .ok_or_else(|| other("a human typed in its pane"))?;
     let rows = server.run(format!("display -p -t {pane} '#{{pane_current_command}}'")).await.map_err(other)?;
     let command = rows.first().ok_or_else(|| other("its foreground program is unknown"))?;
-    if crate::tmux::titles::agent_of(command) != Some(run.kind.as_str()) {
-        return Err(other("its coding agent no longer runs in front"));
+    if app.hooks.agent_in_front(&server.key(pane), command) != Some(run.kind.as_str()) {
+        return Err(other(format!("its coding agent no longer runs in front (its program: {command})")));
     }
     match read(server, pane, &run.kind).await.map_err(other)? {
         Screen::Empty | Screen::Holds(_) => {}
@@ -218,7 +218,8 @@ pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, ma
         return Err(before(other("the pane is in a tmux mode")));
     }
     let command = field(2);
-    let kind = crate::tmux::titles::agent_of(command).ok_or_else(|| before(other("no coding agent runs in front: answer in its window")))?;
+    let kind = app.hooks.agent_in_front(&key, command)
+        .ok_or_else(|| before(other(format!("no coding agent runs in front (its program: {command}): answer in its window"))))?;
     // idle only on its hooks' word: Claude Code's box reads empty while it works
     let busy = |at| if !app.hooks.turn_over(&key) { Err(other("the agent is working")) }
         else if app.inputs.human_since(&key, at) { Err(other("a human typed in its pane")) } else { Ok(()) };

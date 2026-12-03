@@ -117,7 +117,7 @@ async fn hook(State(app): State<Shared>, Json(ev): Json<Value>) -> Response {
 
 /// A hook event for the server it was resolved to (None: no server of the event's).
 pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::server::Server>>, ev: Value) -> Response {
-    let pane = ev["pane"].as_str().unwrap_or("");
+    let pane = &ev["pane"].as_str().unwrap_or("").to_string();
     let Some(server) = server else { return StatusCode::NO_CONTENT.into_response() };
     if ev["event"] == "Tokens" && ev["round_reading"].is_string() {
         crate::dispatcher::queue(&app, server.key(pane), ev);
@@ -153,6 +153,14 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         }
         return StatusCode::NO_CONTENT.into_response();
     }
+    // the program in front as a session starts or takes a prompt: its agent's, whatever its name (AC-285); tmux says it, never the sender
+    let mut ev = ev;
+    if let Some(o) = ev.as_object_mut() {
+        o.remove("front");
+    }
+    if matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) && let Ok(rows) = server.run(format!("display -p -t {pane} '#{{pane_current_command}}'")).await {
+        ev["front"] = json!(rows.first().map_or("", |r| r.trim()));
+    }
     let _dispatch = app.hooks.dispatch.lock();
     if let Some(text) = crate::messages::own::scheduled(&ev) {
         app.hooks.scheduled.remember(&key, text);
@@ -160,7 +168,6 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         tokio::task::spawn_blocking(move || a.hooks.scheduled.save());
     }
     // the agent's own turn, decided here once, for the sent history and Dispatcher alike (AC-90, AC-122)
-    let mut ev = ev;
     ev["own"] = json!(crate::messages::own::turn(&app.hooks.scheduled, &key, &ev));
     // whose it is, decided once: only the main agent's events of its turn move a run, a task, a plan (AC-127)
     let Some((changed, whose)) = app.hooks.apply_event(&key, &ev, std::time::Instant::now()) else {

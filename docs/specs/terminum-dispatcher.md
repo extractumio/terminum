@@ -1616,6 +1616,9 @@ Scenario: AC-285 failure — that live session cannot take it now
   When the user presses Answer
   Then nothing is typed, nothing is kept, API-12 stays in WAIT FOR HUMAN, the answer stays in the field, and the window says why, as RUN does ("The session is not at an empty input box: answer there first")
   And once tmux took the paste, a miss after it (no echo, no Enter) keeps the answer: the words may still be sent, and the agent reads what it was told of
+  When another program than Claude Code or Codex is in front (§9 "Which agent is in front"), a shell among them
+  Then it is refused with "no coding agent runs in front (its program: zsh): answer in its window"
+  But Claude Code under a name terminum does not know ("claude-next"), in front as its session took its last prompt, takes the answer
   When %8 holds another conversation than the one that asked, or its hooks name none (a pane number tmux gave again after a restart)
   Then nothing is typed or kept: "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again."
   When %8 is Dispatcher's pane of other work (another task's run, a Supervisor round)
@@ -2515,6 +2518,8 @@ Exit -1 is the folder's: no process exits with it. The target names the pane: `t
 Codex's main UserPromptSubmit confirms its conversation ID. A SessionStart or an exit before the prompt keeps the ID a resume started with.
 
 **Run's saved comments (AC-122).** A human's continuation takes the human comments on its tasks in event order since the previous fresh start or human Run, with the field last. A queued human Run reads the saved comments when it starts. The cutoff stays at the words prepared for the paste, so a later Save waits for the next Run. A refused paste keeps the previous cutoff. A store without the cutoff takes, for each task with a run, its last Dispatcher start or Run marker in its history.
+
+**Which agent is in front.** Where a gate asks which coding agent runs in front of a pane (AC-285, Give up's Esc), its hooks answer first, whatever the program's name: the program tmux names in front (`pane_current_command`) as the agent's session started or took a prompt, read by terminumd, never sent by the hook, never a shell; while that program is in front, it is that session's agent. Else the name answers: `claude`, `codex`, Claude Code's version-named process (`2.1.302`) or its native build's `claude.exe` (`terminum.md` AC-01). A refusal names the program in front.
 
 **The typing gate.** All in order, on the pane's typing queue so a human's keys cannot interleave; any miss types nothing, or no Enter, and the task says "Not delivered: <which>", but a miss of the request for a result says nothing: a later walk asks again (AC-123):
 
