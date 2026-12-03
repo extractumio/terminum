@@ -24,7 +24,7 @@ async fn ac122_a_wakeup_the_agent_scheduled_leaves_its_queued_task_in_integratio
     {
         let a = Arc::get_mut(&mut app).unwrap();
         a.tasks = Arc::new(Store::open(root.join("kanban.sqlite")));
-        a.hooks = crate::tmux::hookstate::Hooks::new(crate::messages::own::Scheduled::load(file.clone()));
+        a.hooks = crate::tmux::hookstate::Hooks::new(crate::messages::own::Scheduled::load(file.clone()), Default::default());
     }
     let server = app.tmux.local.clone();
     server.set_panes(std::collections::HashMap::from([("%1".to_string(), "main".to_string())]));

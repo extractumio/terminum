@@ -40,6 +40,8 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
     assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2, "theirs kept, ours added");
     assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], ".*");
     assert_eq!(v["hooks"]["Stop"][1]["hooks"][0]["async"], true);
+    // AC-293: a compaction's end, counted; no tool, no matcher
+    assert_eq!(v["hooks"]["PostCompact"], json!([{"hooks": [{"type": "command", "command": CMD, "async": true, "timeout": 3}]}]));
     assert_eq!(codex_add(Some(&v.to_string()), CMD).unwrap(), v, "a second install changes nothing");
     let back = codex_remove(&v, CMD);
     assert_eq!(back, serde_json::from_str::<Value>(theirs).unwrap(), "only ours go; an event left empty goes");
@@ -52,12 +54,12 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
 #[test]
 fn claudes_plugin_runs_context_carriers_in_the_foreground() {
     let v = claude_hooks("/x/terminum hook claude");
-    // AC-218: the compaction sensor runs with the background lifecycle hooks.
-    for e in ["SessionStart", "PreToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "SessionEnd"] {
+    // AC-218: the compaction sensor runs with the background lifecycle hooks; AC-293: a compaction's end, counted
+    for e in ["SessionStart", "PreToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "SessionEnd"] {
         let h = &v["hooks"][e][0]["hooks"][0];
         assert_eq!((h["command"].as_str(), h["async"].as_bool()), (Some("/x/terminum hook claude"), Some(true)), "{e}");
     }
-    assert_eq!(v["hooks"].as_object().unwrap().len(), 14);
+    assert_eq!(v["hooks"].as_object().unwrap().len(), 15);
     // the reminder's carrier: Claude Code delivers no async hook's output (AC-97)
     assert_eq!(v["hooks"]["PostToolBatch"], json!([{"hooks": [{"type": "command", "command": "/x/terminum hook claude", "timeout": 2}]}]));
     assert_eq!(v["hooks"]["UserPromptSubmit"], json!([{"hooks": [{"type": "command", "command": "/x/terminum hook claude --prompt-context", "timeout": 2}]}]));
@@ -105,6 +107,14 @@ fn install_status_and_remove_with_codex_and_a_stub_claude() {
     assert!(said(&ctx).iter().any(|l| l.contains("/hooks")), "says to trust it in Codex");
     assert!(agentsetup::installed(&ctx, "claude") && agentsetup::installed(&ctx, "codex"));
     assert!(agentsetup::hint(&ctx).is_none());
+    // AC-293: an install of an older build lacks PostCompact: said, until installed again
+    let mut older = v.clone();
+    older["hooks"].as_object_mut().unwrap().remove("PostCompact");
+    std::fs::write(codex.join("hooks.json"), older.to_string()).unwrap();
+    assert_eq!(agentsetup::codex_missing(&ctx), ["PostCompact"]);
+    assert!(agentsetup::hint(&ctx).unwrap().contains("Codex's hooks lack terminum's PostCompact: run terminum hooks install codex"));
+    run(&ctx, Cmd::Hooks("install".into(), Some("codex".into()))).unwrap();
+    assert!(agentsetup::codex_missing(&ctx).is_empty() && agentsetup::hint(&ctx).is_none());
     assert!(!home.path(".claude/settings.json").exists(), "Claude Code's settings never written");
     let mcp: Value = serde_json::from_str(&std::fs::read_to_string(ctx.root.join("hooks/claude/plugins/terminum/.mcp.json")).unwrap()).unwrap();
     assert_eq!(mcp["mcpServers"]["terminum"], serde_json::json!({"command": agentsetup::program(&ctx), "args": ["mcp"]}));
