@@ -2,6 +2,7 @@
 // AC-31: a marked agent reply as one Markdown document.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { restoreLabels } from "../static/widgetlinks.js";
 import { scan } from "../static/outparse.js";
 
 const rows = (lines) => lines.map((text, i) => ({ text, eol: true, styled: i % 3 === 0 }));
@@ -64,4 +65,15 @@ test("AC-31: a plausible intro can grow across the history boundary; a clipped f
     const r = message(lines.slice(settled)).found;
     assert.deepEqual(r.map(w => [w.from + settled, w.to + settled]), [[0, 16]], String(split));
   }
+});
+
+test("AC-31: an OSC link in a numeric table cell keeps its target and the prose link beside it", () => {
+  const input = rows(["● ## Report", "  See the card.", ...grid]);
+  const link = (row, label, href) => { row.runs = [{ start: row.text.indexOf(label), label, href }]; };
+  link(input[1], "card", "file:///card.md");
+  link(input[5], "1", "https://docs.example/one");
+  const [region] = message(input).found;
+  assert.equal(restoreLabels(region.source, region.links), region.text);
+  assert.match(region.text, /\| --- \| --: \|/);
+  assert.deepEqual(region.links.map(l => l.label), ["card", "1"]);
 });

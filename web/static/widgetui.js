@@ -8,6 +8,7 @@ import { MERMAID_LANG } from "./outparse.js";
 import { renderers } from "./renderlib.js";
 import { copyTablePng } from "./tablepng.js";
 import { preparePaths, refreshPaths } from "./widgetpaths.js";
+import { drawMarkdown } from "./widgetlinks.js";
 import { openZoom } from "./zoom.js";
 
 /** `md` drawn as Markdown into `el` by the panel's rules (raw HTML off), as text when the
@@ -129,7 +130,7 @@ export function regionWidget(region, ctx) {
     } else if (region.kind === "markdown") {
       renderers().then(async (r) => {
         ctx.change(() => {
-          body.innerHTML = r.terminalMarkdownHtml(region.text);
+          drawMarkdown(body, region, r.terminalMarkdownHtml);
           preparePaths(body);
           refreshPaths(wg, ctx.files);
         });
