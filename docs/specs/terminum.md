@@ -129,7 +129,7 @@ Scenario: AC-01 happy path — sessions, windows and panes
   And a window the user named (automatic-rename off) shows that name; one tmux names after its program shows the pane's title, else its program; status marks of coding agents (✳ ✻ ✶ ◐ ⏺) are stripped
 Scenario: AC-01 happy path — what runs in a pane
   Given rows running Claude Code (its process named by its version, "2.1.302", or by its native build "claude.exe", whatever the window's title), Codex (also as npm's "node", by its screen), OpenCode (its program "opencode") and a shell
-  Then a row's line under its title names Claude Code's program "claude", never its version or "claude.exe"; every check of Claude Code in front (the answer's gate of terminum-dispatcher.md AC-285 among them) knows it by those names too
+  Then a row's line under its title names Claude Code's program "claude", never its version or "claude.exe"
   And a subagent Claude Code runs in its own pane shows the name it was started with, its command's --agent-name ("simplify-altitude"), not its pane's title, which only says its type ("✳ general-purpose", the same for all of them): the type stays on the line under it; a window the user named keeps that name, and another program started with the same flag shows its own title
   And each row, before its title, and the header, before the shown pane's title, show Claude Code's mark, Codex's mark, OpenCode's mark (their owners' trademarks, outside terminum's licenses: NOTICE) or the terminal icon (`docs/UI-GUIDELINES.md`); a build without the marks' files shows the terminal icon for them
 Scenario: AC-01 happy path — a row's right side

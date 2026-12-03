@@ -66,12 +66,12 @@ pub(crate) fn seconds(t: &str) -> f64 {
 /// Programs whose script is the program (`node …/codex`).
 const INTERPRETERS: [&str; 3] = ["node", "bun", "deno"];
 
-/// Where in `words` the agent's program is: first, or an interpreter's script (npm's Codex: `node …/bin/codex.js`,
-/// where an older Node does not replace itself with the native program).
+/// Where in `words` the agent's program is (named as `titles::agent_of` knows it: Claude Code's "claude.exe" too): first,
+/// or an interpreter's script (npm's Codex: `node …/bin/codex.js`, where an older Node does not replace itself with the native program).
 pub(crate) fn program_at(words: &[impl AsRef<str>], agent: &str) -> Option<usize> {
     let at = usize::from(words.len() > 1 && INTERPRETERS.contains(&shell_name(words[0].as_ref())));
     let program = shell_name(words.get(at)?.as_ref());
-    (program == agent || (at == 1 && program.strip_suffix(".js") == Some(agent))).then_some(at)
+    (crate::tmux::titles::agent_of(program) == Some(agent) || (at == 1 && program.strip_suffix(".js") == Some(agent))).then_some(at)
 }
 
 /// Process `pid`'s argument vector as the kernel keeps it.

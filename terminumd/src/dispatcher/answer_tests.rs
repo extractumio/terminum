@@ -98,9 +98,9 @@ struct Theirs {
 }
 
 impl Theirs {
-    async fn new(name: &str, kind: &str, draft: &str) -> Self { Self::running(name, kind, kind, draft).await }
-    /// The stand-in of `kind` as the program `program` (tmux's pane_current_command).
-    async fn running(name: &str, program: &str, kind: &str, draft: &str) -> Self {
+    /// The stand-in run as `program` (tmux's pane_current_command): "claude", "codex" or the native build's "claude.exe".
+    async fn new(name: &str, program: &str, draft: &str) -> Self {
+        let kind = program.trim_end_matches(".exe");
         let tm = crate::testutil::Tmux::start(name, (120, 30), "/bin/sh").expect("private tmux");
         let binary = tm.dir.join(program);
         std::fs::copy(super::super::giveup::tests::native_agent(), &binary).unwrap();
@@ -194,7 +194,7 @@ async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_onl
 
 #[tokio::test]
 async fn ac285_claude_codes_native_build_takes_the_answer() {   // its process "claude.exe" (AC-01)
-    let stage = Theirs::running("answer-exe", "claude.exe", "claude", "").await;
+    let stage = Theirs::new("answer-exe", "claude.exe", "").await;
     assert_eq!(stage.tm.read(&["display", "-p", "-t", &stage.pane, "#{pane_current_command}"]).trim(), "claude.exe");
     let (task, question) = stage.asked_here("claude", options());
     let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;

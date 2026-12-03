@@ -150,7 +150,7 @@ pub fn agent_of(command: &str) -> Option<&'static str> {
 /// Whether a process name is Claude Code's though not "claude": its version ("2.1.302": its installer runs
 /// `~/.local/share/claude/versions/2.1.302`) or its native build's "claude.exe", its title marked or not.
 pub fn claude_process(name: &str) -> bool {
-    is_version(name) || name == "claude.exe"
+    name == "claude.exe" || is_version(name)
 }
 
 /// The coding agent a window's name says its pane runs (a wrapper's program is `node`), never
