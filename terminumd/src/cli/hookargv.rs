@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(said("codex", &w("node /opt/homebrew/bin/codex --yolo"), Some(1), true)["argv"], "codex --yolo", "an interpreter's script");
         assert_eq!(said("codex", &w("/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/codex/codex -m gpt"), Some(0), true)["argv"],
                    "codex -m gpt");
-        for (words, at) in [("claude x", Some(0)), ("node /a/claude", Some(1)), ("/bin/sh -c terminum hook claude", None),
+        for (words, at) in [("claude x", Some(0)), ("/opt/claude/2.1.335/bin/claude.exe x", Some(0)), ("node /a/claude", Some(1)), ("/bin/sh -c terminum hook claude", None),
                             ("claude-helper x", None), ("zsh", None), ("", None)] {
             assert_eq!(program_at(&w(words), "claude"), at, "{words:?}");
         }
