@@ -8,6 +8,7 @@ pub mod hookstate;
 pub mod args;
 pub mod clip;
 pub mod command;
+pub mod compactions;
 pub mod conf;
 pub mod control;
 pub mod keys;

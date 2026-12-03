@@ -11,6 +11,7 @@ import { icon } from "./icons.js";
 import { textForm } from "./render.js";
 import { following } from "./follow.js";
 import { planPane } from "./planpane.js";
+import { showCompactions } from "./compacts.js";
 
 const $ = (id) => document.getElementById(id);
 const PEEK = 3000;             // ms the full name and path show
@@ -49,6 +50,7 @@ export function pageHeader({ narrow, copy, renaming, setAgent, send, sid, toChat
     $("curstate").replaceChildren(...[found && stateIcon(shownState(found.item))].filter(Boolean));
     setAgent(found?.item.agent ?? null);
     plan.header(found?.item ?? null);
+    showCompactions(found?.item ?? null);
     $("current").querySelector(".tline .copydir")?.remove();
     if (!found) { $("cursub").replaceChildren(); $("curbar").replaceChildren(); $("curagent").replaceChildren(); full("", ""); }
     else {

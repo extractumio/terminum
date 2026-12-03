@@ -367,6 +367,13 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #bottom { position: absolute; right: 16px; bottom: calc(16px + var(--keys-h, 0px)); width: 40px; height: 40px;
   display: grid; place-items: center; background: var(--chrome-2); box-shadow: var(--shadow-near); }
 
+/* the shown agent's context compactions (compacts.js, AC-293): a dot each in the terminal's left gutter,
+   from its bottom corner up; the terminal's text color halfway to its background: seen, not loud */
+#compacts { position: absolute; left: 6px; bottom: calc(8px + max(var(--keys-h, 0px), env(safe-area-inset-bottom))); z-index: 4;
+  display: flex; flex-direction: column-reverse; gap: 3px; padding: 2px; }
+#compacts[hidden] { display: none; }
+#compacts i { width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--t-fg) 50%, var(--t-bg)); }
+
 /* the latency trace's badge (trace.js, AC-55): small, out of the terminal's way */
 #tracebadge { position: fixed; top: calc(4px + env(safe-area-inset-top)); right: 8px; z-index: 30; padding: 2px 8px;
   border-radius: var(--r-xs); background: var(--chrome-2); color: var(--muted);

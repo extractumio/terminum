@@ -40,6 +40,8 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
     assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2, "theirs kept, ours added");
     assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], ".*");
     assert_eq!(v["hooks"]["Stop"][1]["hooks"][0]["async"], true);
+    // AC-293: a compaction's end, counted; no tool, no matcher
+    assert_eq!(v["hooks"]["PostCompact"], json!([{"hooks": [{"type": "command", "command": CMD, "async": true, "timeout": 3}]}]));
     assert_eq!(codex_add(Some(&v.to_string()), CMD).unwrap(), v, "a second install changes nothing");
     let back = codex_remove(&v, CMD);
     assert_eq!(back, serde_json::from_str::<Value>(theirs).unwrap(), "only ours go; an event left empty goes");
@@ -52,12 +54,12 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
 #[test]
 fn claudes_plugin_runs_context_carriers_in_the_foreground() {
     let v = claude_hooks("/x/terminum hook claude");
-    // AC-218: the compaction sensor runs with the background lifecycle hooks.
-    for e in ["SessionStart", "PreToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "SessionEnd"] {
+    // AC-218: the compaction sensor runs with the background lifecycle hooks; AC-293: a compaction's end, counted
+    for e in ["SessionStart", "PreToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "SessionEnd"] {
         let h = &v["hooks"][e][0]["hooks"][0];
         assert_eq!((h["command"].as_str(), h["async"].as_bool()), (Some("/x/terminum hook claude"), Some(true)), "{e}");
     }
-    assert_eq!(v["hooks"].as_object().unwrap().len(), 14);
+    assert_eq!(v["hooks"].as_object().unwrap().len(), 15);
     // the reminder's carrier: Claude Code delivers no async hook's output (AC-97)
     assert_eq!(v["hooks"]["PostToolBatch"], json!([{"hooks": [{"type": "command", "command": "/x/terminum hook claude", "timeout": 2}]}]));
     assert_eq!(v["hooks"]["UserPromptSubmit"], json!([{"hooks": [{"type": "command", "command": "/x/terminum hook claude --prompt-context", "timeout": 2}]}]));

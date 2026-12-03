@@ -29,10 +29,10 @@ const NAME: &str = "terminum";
 pub(super) const MARKET: &str = "terminum-local";
 /// terminum's plugin as Claude Code names it.
 pub(super) const PLUGIN: &str = "terminum@terminum-local";
-const CLAUDE_EVENTS: [&str; 12] = ["SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest",
-                                    "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "SessionEnd"];
-const CODEX_EVENTS: [&str; 10] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop",
-                                   "SubagentStart", "SubagentStop", "SessionEnd", "Interrupt"];
+const CLAUDE_EVENTS: [&str; 13] = ["SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest",
+                                    "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "SessionEnd"];
+const CODEX_EVENTS: [&str; 11] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop",
+                                   "SubagentStart", "SubagentStop", "PostCompact", "SessionEnd", "Interrupt"];
 /// Codex's events whose matcher is a tool name (a regular expression: every tool).
 const CODEX_TOOL_EVENTS: [&str; 3] = ["PreToolUse", "PermissionRequest", "PostToolUse"];
 pub(super) const FOREGROUND_TIMEOUT: u64 = 2;
