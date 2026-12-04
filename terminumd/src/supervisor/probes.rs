@@ -347,48 +347,33 @@ pub(super) struct Fresh {
     pub data: String,
 }
 
-/// The id and time of the latest sample fresh at `at`; none when that sample holds no data.
-fn latest(tx: &Transaction, project: &str, source: &Source, dir: Option<&Path>, at: i64) -> Result<Option<(i64, i64)>, String> {
-    let row = tx.query_row("SELECT id, at, data IS NOT NULL FROM supervisor_probe_samples
-        WHERE project = ?1 AND source = ?2 AND config = ?3 AND at BETWEEN ?4 AND ?5 ORDER BY at DESC LIMIT 1",
-        (project, source.name(), source.key(dir), at - FRESH, at),
-        |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, bool>(2)?))).optional().map_err(sql)?;
-    Ok(row.and_then(|(id, at, data)| data.then_some((id, at))))
-}
-
-fn data(tx: &Transaction, id: i64) -> Result<String, String> {
-    tx.query_row("SELECT data FROM supervisor_probe_samples WHERE id = ?1", [id], |r| r.get(0)).map_err(sql)
-}
+const LATEST: &str = "FROM supervisor_probe_samples
+    WHERE project = ?1 AND source = ?2 AND config = ?3 AND at BETWEEN ?4 AND ?5 ORDER BY at DESC LIMIT 1";
 
 fn fresh(tx: &Transaction, project: &str, source: &Source, dir: Option<&Path>, at: i64) -> Result<Option<Fresh>, String> {
-    latest(tx, project, source, dir, at)?.map(|(id, at)| Ok(Fresh { id, at, data: data(tx, id)? })).transpose()
+    let row = tx.query_row(&format!("SELECT id, at, data {LATEST}"), (project, source.name(), source.key(dir), at - FRESH, at),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?))).optional().map_err(sql)?;
+    Ok(row.and_then(|(id, at, data)| Some(Fresh { id, at, data: data? })))
 }
 
-/// The id of standard source `name`'s sample fresh at `at`, and its data decoded, unless `kept` already is that sample.
-fn fresh_standard<T: DeserializeOwned>(
-    tx: &Transaction, project: &str, name: &str, at: i64, kept: Option<i64>,
-) -> Result<Option<(i64, Option<T>)>, String> {
+/// The id of standard source `name`'s latest sample fresh at `at`; none when it holds no data.
+pub(super) fn sample_id(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<Option<i64>, String> {
     let sources = standard_sources(tx, project)?;
     let Some(source) = sources.iter().find(|s| s.name() == name) else { return Ok(None); };
     let dir = local_project_dir(tx, project)?;
-    let Some((id, _)) = latest(tx, project, source, dir.as_deref(), at)? else { return Ok(None); };
-    if kept == Some(id) { return Ok(Some((id, None))); }
-    let decoded = serde_json::from_str(&data(tx, id)?).map_err(|_| "Invalid retained Supervisor probe data.")?;
-    Ok(Some((id, Some(decoded))))
+    let row = tx.query_row(&format!("SELECT id, data IS NOT NULL {LATEST}"),
+        (project, source.name(), source.key(dir.as_deref()), at - FRESH, at),
+        |r| Ok((r.get(0)?, r.get::<_, bool>(1)?))).optional().map_err(sql)?;
+    Ok(row.and_then(|(id, data)| data.then_some(id)))
+}
+
+pub(super) fn decode<T: DeserializeOwned>(tx: &Transaction, id: i64) -> Result<T, String> {
+    let data: String = tx.query_row("SELECT data FROM supervisor_probe_samples WHERE id = ?1", [id], |r| r.get(0)).map_err(sql)?;
+    serde_json::from_str(&data).map_err(|_| "Invalid retained Supervisor probe data.".into())
 }
 
 pub(super) fn read<T: DeserializeOwned>(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<Option<(i64, T)>, String> {
-    Ok(fresh_standard(tx, project, name, at, None)?.and_then(|(id, decoded)| decoded.map(|decoded| (id, decoded))))
-}
-
-/// `read`, decoding a sample only when it is not `kept`'s (TERM-1237): one evaluation reads the same sample for each
-/// rule and window; `kept` holds the last one decoded.
-pub(super) fn read_kept<T: DeserializeOwned>(
-    tx: &Transaction, project: &str, name: &str, at: i64, kept: &mut Option<(i64, std::rc::Rc<T>)>,
-) -> Result<Option<(i64, std::rc::Rc<T>)>, String> {
-    let Some((id, decoded)) = fresh_standard(tx, project, name, at, kept.as_ref().map(|(id, _)| *id))? else { return Ok(None); };
-    if let Some(decoded) = decoded { *kept = Some((id, std::rc::Rc::new(decoded))); }
-    Ok(kept.clone())
+    sample_id(tx, project, name, at)?.map(|id| Ok((id, decode(tx, id)?))).transpose()
 }
 
 /// AC-212: each feedback probe's reference base with its latest fresh, measured sample.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! AC-260 and AC-261: detector queries over retained probe samples.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, rc::Rc};
 
 use super::{Comparison, DAY, Evidence, Measurements, Query, Reading, Threshold, catalog, percentile, ranked_history,
     impact::Source, probe_arch::{Architecture, source_file}, probe_gate::Gate, probe_git::Releases, probes};
@@ -87,7 +87,7 @@ pub(super) fn flaky(q: &Query<'_, '_>) -> Result<Measurements, String> {
     Ok(out)
 }
 
-pub(super) fn architecture(q: &Query<'_, '_>) -> Result<Option<(i64, std::rc::Rc<Architecture>)>, String> {
+pub(super) fn architecture(q: &Query<'_, '_>) -> Result<Option<(i64, Rc<Architecture>)>, String> {
     q.reads.architecture(q.tx, q.project, q.window.end)
 }
 

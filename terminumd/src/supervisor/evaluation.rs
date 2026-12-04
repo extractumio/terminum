@@ -8,8 +8,8 @@ use super::{probe_arch::Architecture, settings::Settings};
 #[cfg(test)]
 use crate::tasks::ops::check_project;
 
-/// What one evaluation's queries share (TERM-1237): the project's saved settings, read at most once, and the
-/// Architecture sample, decoded once though each architecture rule reads it for each of its windows.
+/// What one evaluation's queries share (TERM-1237): the project's saved settings, read at most once, and the last
+/// Architecture sample decoded, by id: each architecture rule reads it for each of its windows.
 #[derive(Default)]
 pub(super) struct Reads<'a> {
     given: Option<&'a Settings>,
@@ -29,7 +29,10 @@ impl<'a> Reads<'a> {
     }
 
     pub(super) fn architecture(&self, tx: &Transaction, project: &str, at: i64) -> Result<Option<(i64, Rc<Architecture>)>, String> {
-        probes::read_kept(tx, project, probes::ARCH, at, &mut self.architecture.borrow_mut())
+        let Some(id) = probes::sample_id(tx, project, probes::ARCH, at)? else { return Ok(None); };
+        let mut kept = self.architecture.borrow_mut();
+        if kept.as_ref().is_none_or(|(kept, _)| *kept != id) { *kept = Some((id, Rc::new(probes::decode(tx, id)?))); }
+        Ok(kept.clone())
     }
 }
 
