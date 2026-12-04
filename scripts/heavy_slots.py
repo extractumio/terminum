@@ -12,6 +12,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_slots import slot as pool_slot  # noqa: E402
+from load_gate import holds_back  # noqa: E402
 
 
 def count():
@@ -21,7 +22,9 @@ def count():
         return max(1, (os.cpu_count() or 2) // 8)
 
 
-def slot(root, step, landing=False, say=print, sleep=time.sleep):
-    """Holds a slot while `step` runs: the landing's own when `landing`, else the first of the others free."""
+def slot(root, step, landing=False, say=print, sleep=time.sleep, yields=False):
+    """Holds a slot while `step` runs: the landing's own when `landing`, else the first of the others free; `yields`:
+    a tree's check takes none while a task's gate waits for a quiet machine (AC-146), the landing's never waits."""
     amount = 1 if landing else count()
-    return pool_slot(root, step, "heavy", amount, f"one of {amount} heavy-build slots", landing, say, sleep)
+    defer = holds_back(root, step, say) if yields and not landing else (lambda: None)
+    return pool_slot(root, step, "heavy", amount, f"one of {amount} heavy-build slots", landing, say, sleep, defer)
