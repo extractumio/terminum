@@ -343,6 +343,11 @@ Scenario: AC-35 happy path — addresses and paths
 Scenario: AC-35 edge — underlines and clicks
   Then such text has a faint dotted underline in the visible part and a screen above and below (CSS Custom Highlight API, DEP-32), redrawn after output and when scrolling stops; the pointer is a hand only with ⌘ held; a click that ends a selection, a long press or a drag opens nothing; a tap on the cursor's row moves the cursor instead (AC-40)
 
+Scenario: AC-35 edge — a folder created after Files listed its parent
+  Given Files has cached a parent listing and an expanded sibling, and a program creates a folder under that parent before Files hears its change notification
+  When the user opens the new folder's printed path
+  Then Files uses entries and expanded sibling positions from the same listing generation, selects the new folder under its correct parent and opens its contents without waiting for the notification
+
 Scenario: AC-35 happy path — a long path shown short
   Given a row of output names a path of 84 characters or more within the row ("/private/tmp/claude-501/-Users-alex-p-terminum/8247383d-e6a6-4b78-bdcd-1e99c0bd7b52/scratchpad/hdr/after-top.png")
   Then it shows its first 36 and last 40 characters with "[...]" between in the accent color ("/private/tmp/claude-501/-Users-alex-[...]e99c0bd7b52/scratchpad/hdr/after-top.png"); the row's text stays whole, its middle hidden, so a copy, a ⌘-click or tap on what shows of it and its underline take the whole path
