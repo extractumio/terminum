@@ -80,12 +80,32 @@ class CiMacTest(unittest.TestCase):
         self.assertTrue(self.marker.is_dir())
         self.assertFalse((self.home / "ci/terminum").exists())
 
-    def test_kernel_releases_dead_owners_lock(self):
+    def test_dead_owner_before_first_sync_needs_no_previous_checkout(self):
         self.marker.parent.mkdir()
+        (self.marker.parent / ".terminum-owner").write_text("previous transfer\n")
         self.marker.symlink_to(".terminum-owner")
         result = self.client()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.marker.is_symlink())
+
+    def test_orphan_still_in_previous_runs_private_root_keeps_the_checkout(self):
+        tree = self.home / "ci/terminum"
+        tree.mkdir(parents=True)
+        shutil.copytree(self.scripts, tree / "scripts")
+        old_root = self.root / "previous"
+        old_root.mkdir()
+        (tree.parent / ".terminum-owner").write_text(f"previous run\n{old_root}\nchecks\n")
+        self.marker.symlink_to(".terminum-owner")
+        with subprocess.Popen(["sleep", "60"], cwd=old_root) as previous:
+            try:
+                result = self.client()
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertIn("previous runner still has processes", result.stderr)
+                self.assertTrue(self.marker.is_symlink())
+            finally:
+                previous.terminate()
+        result = self.client()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_network_and_setup_failures(self):
         self.command("ssh", 'exit 255')
@@ -103,6 +123,42 @@ class CiMacTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Node 26 required", result.stderr)
         self.assertFalse(self.marker.is_symlink())
+
+    def test_sync_child_holds_lock_if_its_supervisor_dies(self):
+        self.command("rsync", 'echo "$$" > "$HOME/receiver"; while ! test -f "$HOME/end"; do sleep 0.1; done')
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w:gz"):
+            pass
+        payload = data.getvalue()
+        with subprocess.Popen([sys.executable, str(self.scripts / "ci_mac_guard.py"), str(len(payload)), ""],
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env) as guard:
+            try:
+                guard.stdin.write(payload)
+                guard.stdin.flush()
+                receiver = self.home / "receiver"
+                until = time.monotonic() + 10
+                while not receiver.exists() and time.monotonic() < until:
+                    time.sleep(0.05)
+                self.assertTrue(receiver.exists())
+                pid = int(receiver.read_text())
+                # This test deliberately kills its supervisor; retain its own private root for teardown.
+                folder = Path(self.marker.read_text().splitlines()[1])
+                self.addCleanup(shutil.rmtree, folder)
+                guard.kill()
+                guard.wait(timeout=5)
+                second = self.client()
+                self.assertEqual(second.returncode, 3, second.stderr)
+                self.assertTrue(self.marker.is_symlink())
+            finally:
+                (self.home / "end").touch()
+                guard.stdin.close()
+        until = time.monotonic() + 10
+        while owned_children.identity(pid) and time.monotonic() < until:
+            time.sleep(0.1)
+        self.assertIsNone(owned_children.identity(pid))
+        (self.bin / "rsync").unlink()
+        result = self.client()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_silent_client_releases_the_lock_during_transfer(self):
         # Keep the pipe open without writing. Use the same lease with a short deadline.
@@ -166,3 +222,7 @@ exec sleep 300
         self.checks.write_text("exit 0\n")
         result = self.client()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

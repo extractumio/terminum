@@ -46,6 +46,18 @@ class Lease:
         return data
 
 
+def check_abandoned(ci, folder):
+    """The supervisor can be gone while its check shell or detached tmux is still alive."""
+    if not folder or not Path(folder).is_dir():
+        return
+    sys.path.insert(0, str(ci / "terminum/scripts"))
+    from check_step import own_processes
+    from worktree import working_in
+    if own_processes(folder, None) or working_in(ci / "terminum"):
+        print(f"ci_mac: previous runner still has processes; inspect {folder}", file=sys.stderr)
+        raise SystemExit(3)
+
+
 @contextmanager
 def checkout(ci):
     # flock is released by the kernel. The symlink keeps pinned mkdir-based clients out;
@@ -70,6 +82,11 @@ def checkout(ci):
             previous = owner.readline(256)
             if previous.startswith("cleanup incomplete"):
                 raise CleanupFailed(previous.strip())
+            previous_root = owner.readline(256).strip()
+            if owner.readline(32).strip() == "checks":
+                check_abandoned(ci, previous_root)
+            if previous_root and Path(previous_root).is_dir():
+                print(f"ci_mac: prior supervisor exited abruptly; its temporary files remain in {previous_root}", file=sys.stderr)
         owner.seek(0)
         owner.truncate()
         owner.write(f"pid {os.getpid()}, started {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}\n")
@@ -78,7 +95,9 @@ def checkout(ci):
         keep = False
         try:
             work = tempfile.mkdtemp(prefix="tm-mac-", dir="/tmp")
-            yield os.path.realpath(work)
+            owner.write(os.path.realpath(work) + "\n")
+            owner.flush()
+            yield os.path.realpath(work), owner
         except CleanupFailed as error:
             keep = True
             owner.seek(0)
@@ -94,8 +113,8 @@ def checkout(ci):
                     marker.unlink()
 
 
-def setup(command, lease, stdin=subprocess.DEVNULL):
-    child = subprocess.Popen(command, start_new_session=True, stdin=stdin)
+def setup(command, lease, lock, stdin=subprocess.DEVNULL):
+    child = subprocess.Popen(command, start_new_session=True, stdin=stdin, pass_fds=(lock,))
     try:
         while child.poll() is None:
             lease.read(4096)
@@ -107,14 +126,14 @@ def setup(command, lease, stdin=subprocess.DEVNULL):
             child.wait()
 
 
-def checks(tree, node, lease, folder):
+def checks(tree, node, lease, folder, lock):
     sys.path.insert(0, str(tree / "scripts"))
     from check_cancel import recover, unreaped_status
     import owned_children
 
     env = {**os.environ, "TMPDIR": folder, "TMUX_TMPDIR": folder, "TM_TEST_CHILDREN_FILE": owned_children.path(folder)}
     child = subprocess.Popen(["bash", "-l", "scripts/ci_mac_checks.sh", node], cwd=tree, env=env,
-                             stdin=subprocess.DEVNULL, start_new_session=True)
+                             stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=(lock,))
     try:
         while (status := unreaped_status(child)) is None:
             lease.read(4096)
@@ -132,7 +151,10 @@ def checks(tree, node, lease, folder):
             recover(child, owned_children.identity(child.pid), folder)
         except Exception as error:
             if child.returncode is None:
-                os.killpg(child.pid, signal.SIGKILL)
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 child.wait()
             raise CleanupFailed(f"inspect {folder} before releasing ~/ci/terminum.lock: {error}") from error
 
@@ -142,11 +164,12 @@ def run(length, node):
     for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(number, lease.stop)
     ci = Path.home() / "ci"
-    with checkout(ci) as work:
-        return transfer_and_run(length, node, ci, work, lease)
+    with checkout(ci) as (work, owner):
+        return transfer_and_run(length, node, ci, work, lease, owner)
 
 
-def transfer_and_run(length, node, ci, work, lease):
+def transfer_and_run(length, node, ci, work, lease, owner):
+    lock = owner.fileno()
     source = Path(work) / "source"
     source.mkdir()
     with tempfile.TemporaryFile(dir=work) as archive:
@@ -155,12 +178,17 @@ def transfer_and_run(length, node, ci, work, lease):
             archive.write(chunk)
             length -= len(chunk)
         archive.seek(0)
-        setup(["tar", "-xzf", "-", "-C", str(source)], lease, stdin=archive)
+        setup(["tar", "-xzf", "-", "-C", str(source)], lease, lock, stdin=archive)
     tree = ci / "terminum"
     tree.mkdir(exist_ok=True)
     setup(["rsync", "-a", "--delete", *["--exclude=" + name for name in EXCLUDES],
-           str(source) + "/", str(tree) + "/"], lease)
-    return checks(tree, node, lease, os.path.realpath(work))
+           str(source) + "/", str(tree) + "/"], lease, lock)
+    # During transfer the tar/rsync group inherits the lock; no test can exist yet.
+    # Enable stale-process inspection only once its code is installed.
+    shutil.rmtree(source)
+    owner.write("checks\n")
+    owner.flush()
+    return checks(tree, node, lease, work, lock)
 
 
 if __name__ == "__main__":
