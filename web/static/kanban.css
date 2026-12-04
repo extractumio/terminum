@@ -204,9 +204,13 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 @media (hover: hover) { .card:hover { background: var(--surface-4); } }
 .chead { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--icon-key-sm); font-size: var(--fs-meta); color: var(--muted); }
 .cid { font-variant-numeric: tabular-nums; }
+/* a task card's head one line in any card's width: its items whole, a schedule's name cut to the room left (AC-105) */
+.card > .chead { flex-wrap: wrap; row-gap: 0; }
+.card > .chead > * { flex: none; white-space: nowrap; }
+.card > .chead > .cfrom { flex: 1 1 0; min-width: 4em; overflow: hidden; text-overflow: ellipsis; }
 .cwhen { flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }   /* when it last changed, in the ID's type, at the head's end */
 .cwhen + .crun { margin-left: 0; }
-.cparent { font-size: var(--fs-small); color: var(--muted); }
+.cparent { white-space: nowrap; }   /* "in API-12", in the foot's type, never broken */
 .projnofolder { flex: none; margin-left: auto; font-size: var(--fs-small); color: var(--danger-text); }
 .csev { padding: 0 var(--sp-1); border-radius: var(--r-xs); font-size: var(--fs-micro); font-weight: var(--fw-head); line-height: 16px; font-variant-numeric: tabular-nums; background: var(--surface-1); }
 .csev.P0 { color: var(--danger-ink); background: var(--danger-fill); }
@@ -231,10 +235,12 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 .card.picked { box-shadow: var(--m-edge), inset 0 0 0 2px var(--accent); }
 /* INTEGRATION and IN PROGRESS, their column or their tab, under a drag they take (terminum-integration.md AC-193) */
 :is(.col, #colswitch button).over { box-shadow: inset 0 0 0 2px var(--accent); }
-/* the agent a task is on: its color's dot, then its name (terminum-dispatcher.md AC-138) */
 .ctitle { font-size: var(--fs-row); font-weight: var(--fw-ctl); line-height: var(--lh-ui); overflow-wrap: anywhere; }
 .cfoot { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-meta); color: var(--muted); min-width: 0; }
 .cfoot > span { overflow-wrap: anywhere; }
+/* the agent a task is on: its color's dot, then its name on one line, cut to the card's width (terminum-dispatcher.md AC-138) */
+.cfoot > .cagent { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfoot > .cagent::before { display: inline-block; margin-right: var(--sp-1); vertical-align: middle; }
 /* its subtasks: a box each, its ID on its status's color (terminum-kanban.md AC-112) */
 /* and how many of them failed and wait for a human, in red and in the waiting color; a folded card keeps them (AC-112, AC-117) */
 .cboxes, .cneeds { display: flex; flex-wrap: wrap; gap: var(--sp-1); }

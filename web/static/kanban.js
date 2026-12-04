@@ -175,14 +175,12 @@ function card(t, under, column) {
   folds.mark(c, t, column);
   const head = el("div", "chead");
   head.append(el("span", "cid", t.id), el("span", `csev ${t.severity}`, t.severity));
-  if (t.parent) head.append(el("span", "cparent", `in ${t.parent}`));
-  if (t.schedule) head.append(el("span", "cfrom", t.schedule));   // made by that schedule (terminum-schedules.md AC-163)
+  if (t.schedule) head.append(Object.assign(el("span", "cfrom", t.schedule), { title: t.schedule }));   // made by that schedule (terminum-schedules.md AC-163)
   if (t.queue?.mark) head.append(el("span", "qmark", t.queue.mark));     // what the integration queue says of it (terminum-integration.md AC-193)
   // each task its commits overlap, a press opening that task (terminum-integration.md AC-193)
   head.append(...(t.queue?.overlaps ?? []).map((id) => button("qmark qoverlap linklike", `overlaps ${id}`, (e) => { e.stopPropagation(); openTask(id); })));
   c.classList.toggle("inbatch", t.queue?.batch != null);
   c.classList.toggle("batchhead", !!t.queue?.head);
-  if (t.agent) head.append(agentChip(t.agent));
   c.classList.toggle("onagent", !!t.agent);        // a folded card keeps its Run key only with an agent to run on (AC-159)
   const changed = timeOf(t.updated_at, shortStamp(t.updated_at, true), "cwhen");   // the columns' "Recently updated" (AC-105)
   changed.title = `Changed ${changed.title}`;
@@ -199,6 +197,7 @@ function card(t, under, column) {
   }
   if (t.supervisor_marked) foot.append(el("span", "cowner", "Supervisor"));
   else if (!t.agent) foot.append(el("span", "cowner", t.by_agent ? `by agent · ${t.owner_name}` : t.owner_name));   // on an agent, the agent says who
+  foot.append(...[t.agent && agentChip(t.agent), t.parent && el("span", "cparent", `in ${t.parent}`)].filter(Boolean));   // the head keeps one line (AC-105)
   if (t.subtasks) foot.append(el("span", "csubs", `${t.subtasks_done}/${t.subtasks}`));
   // its subtasks as boxes, each its ID on its status's color; a press opens one (AC-112)
   const boxes = t.boxes?.length ? el("div", "cboxes") : null;
