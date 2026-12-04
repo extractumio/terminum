@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
-use super::subscriptions::{Readings, Via, Window};
+use super::subscriptions::{Last, Readings, Via, Window};
 use super::{runs, store, usageread};
 use crate::app::Shared;
 use crate::tasks::ops::{self, sql};
@@ -58,17 +58,6 @@ struct Kind {
     line: String,
 }
 
-/// How a kind's last ask ended, as the next one's timing needs it.
-#[derive(Clone, Copy, PartialEq)]
-enum Last {
-    /// it read windows, or was not asked yet
-    Read,
-    /// it failed (AC-168)
-    Failed,
-    /// its account has no subscription limits: a lasting state, asked hourly at most
-    NoLimits,
-}
-
 /// Whether a kind last asked at `asked` is due at `now`: often while a run of it works or its last ask failed,
 /// soon after one of its tasks ended.
 fn due(asked: Option<i64>, now: i64, often: bool, ended: bool) -> bool {
@@ -92,12 +81,12 @@ impl Kind {
         let Some(line) = line else { return false };
         let asked = self.asked.filter(|_| self.line == line);
         let working = self.open.values().any(|n| *n > 0);
-        let (often, ended) = match last {
+        let (often, soon) = match last {
             Last::NoLimits => (false, false),
             Last::Failed => (true, self.ended),
             Last::Read => (working, self.ended),
         };
-        if self.busy || !due(asked, now, often, ended) {
+        if self.busy || !due(asked, now, often, soon) {
             return false;
         }
         (self.busy, self.ended, self.asked, self.line) = (true, false, Some(now), line.to_string());
@@ -148,8 +137,7 @@ pub async fn beat(app: &Shared) {
         };
         let open: HashMap<String, usize> = live.iter().filter(|(_, h, k, _)| *h == host && *k == kind).map(|(run, _, _, n)| (run.clone(), *n)).collect();
         let line = app.looks.settings.read().usage_commands.get(&kind).filter(|l| !l.is_empty()).cloned();
-        let readings = &app.dispatcher.subscriptions;
-        let last = if readings.has_failed(&host, &kind) { Last::Failed } else if readings.has_no_limits(&host, &kind) { Last::NoLimits } else { Last::Read };
+        let last = app.dispatcher.subscriptions.last(&host, &kind);
         let slot = (host.clone(), kind.clone());
         if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), last, now) {
             continue;
@@ -271,11 +259,12 @@ async fn asked(kind: &str, mut cmd: tokio::process::Command, most: Duration, on:
     drop(input);
     // a failure's exit code says why, and an answer of no windows is no state when it ended in failure: a moment
     // to end by itself; then what is left of its group goes
-    let status = match &got {
-        Ok(Err(_)) => tokio::time::timeout(Duration::from_secs(2), child.wait()).await.ok().and_then(Result::ok),
-        Ok(Ok(w)) if w.is_empty() => tokio::time::timeout(Duration::from_secs(2), child.wait()).await.ok().and_then(Result::ok),
-        _ => None,
+    let wait = match &got {
+        Ok(Err(_)) => true,
+        Ok(Ok(w)) => w.is_empty(),
+        Err(_) => false,
     };
+    let status = if wait { tokio::time::timeout(Duration::from_secs(2), child.wait()).await.ok().and_then(Result::ok) } else { None };
     end(&mut child, group).await;
     let errors = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
     match got {

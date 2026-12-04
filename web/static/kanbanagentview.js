@@ -28,7 +28,7 @@ const dayTime = (s) => DAY_TIME.format(s * 1000);
 
 /** The rows its stripes show at `now` (seconds): its windows, and a five-hour and a week row when the reading lacks one. */
 function rows(reading, now) {
-  const got = (known(reading) ? reading.windows ?? [] : []).slice().sort((a, b) => a.minutes - b.minutes);
+  const got = (reading?.windows ?? []).slice().sort((a, b) => a.minutes - b.minutes);
   const missing = reading?.no_limits ? "no limits" : known(reading) ? "none reported" : "not known";
   const out = got.map((w) => {
     const reset = w.resets_at != null && w.resets_at <= now;
@@ -39,8 +39,8 @@ function rows(reading, now) {
   return out;
 }
 
-/** Whether a reading came, and no later word says the account has no limits: terminumd may say only that its usage command failed. */
-const known = (reading) => reading?.at != null && !reading.no_limits;
+/** Whether a reading came: terminumd may say only that its usage command failed, or that the account has no limits. */
+const known = (reading) => reading?.at != null;
 
 /** What its usage command said when the account has no subscription (an API key, Bedrock, Vertex), as a sentence; none otherwise: a state, not a failure (AC-168). */
 const noLimits = (kind, reading) => (reading?.no_limits ? `Its account has no subscription limits (an API key, Bedrock or Vertex), as ${agentName(kind)}'s usage command said ${dayTime(reading.no_limits.at)}.` : "");
