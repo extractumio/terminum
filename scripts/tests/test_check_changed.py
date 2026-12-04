@@ -75,6 +75,14 @@ class Plan(unittest.TestCase):
         self.assertIn("critical", got)
         self.assertNotIn("clippy", got)
 
+    def test_a_pages_html_runs_the_cargo_tests_that_embed_it(self):  # AC-104
+        for page in ("web/static/kanban.html", "ui/public/index.html"):
+            got = steps([page])
+            self.assertIn(check_changed.PAGE_TESTS, got["cargo"], page)
+            self.assertNotIn("clippy", got, "no Rust changed")
+        for other in ("web/static/banners.js", "web/static/vendor/x.html", "ui/public/other.html"):
+            self.assertNotIn("cargo", steps([other]), other)
+
     def test_a_panel_change_runs_the_panel(self):
         got = steps(["ui/src/tree.ts"])
         self.assertIn("ui-unit", got)
