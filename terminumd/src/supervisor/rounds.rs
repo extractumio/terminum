@@ -35,11 +35,13 @@ async fn saved_case(State(app): State<Shared>, Path((project, case)): Path<(Stri
 }
 
 async fn signal(State(app): State<Shared>, Path((project, key)): Path<(String, String)>) -> Response {
-    answer(store(&app, move |tx| request(tx, &project, &key, None)).await)
+    let requested = store(&app, move |tx| request(tx, &project, &key, None)).await;
+    // A press's request wakes the rounds loop, which otherwise looks only while a round is open (AC-233).
+    answer(requested.inspect(|_| app.supervisor.wake_rounds()))
 }
 
 async fn incident(State(app): State<Shared>, Path(id): Path<i64>) -> Response {
-    answer(store(&app, move |tx| {
+    let requested = store(&app, move |tx| {
         let (project, key): (String, String) = tx.query_row("SELECT i.project, e.fingerprint
             FROM supervisor_incidents i JOIN supervisor_incident_events e ON e.incident = i.id
             JOIN supervisor_signals s ON s.fingerprint = e.fingerprint AND s.project = i.project
@@ -47,7 +49,8 @@ async fn incident(State(app): State<Shared>, Path(id): Path<i64>) -> Response {
             |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?
             .ok_or("This incident has no retained signal to investigate.")?;
         request(tx, &project, &key, Some(id))
-    }).await)
+    }).await;
+    answer(requested.inspect(|_| app.supervisor.wake_rounds()))
 }
 
 fn request(tx: &Transaction, project: &str, key: &str, incident: Option<i64>) -> Result<Value, String> {

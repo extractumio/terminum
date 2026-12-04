@@ -65,7 +65,7 @@ pub(super) fn evaluate_snapshot(
         findings.sort_by(|a, b| a.key().cmp(&b.key()));
         checked.push(Checked {
             rule: detector.rule, mode: detector.mode, unavailable: data.unavailable,
-            findings, thresholds, complete_metrics: data.complete_metrics, measured, observations,
+            findings, thresholds, complete_metrics: data.complete_metrics, measured, observations, due: data.due,
         });
     }
     let mut result = Evaluation { project: project.into(), at, detectors: checked };

@@ -349,7 +349,8 @@ ${"z".repeat(400)}
       const pane = newPane("paneclose"), key = await keyOf(pane);
       const id = await make("its pane closes", { session: key }); await j(`/api/tasks/${id}`, "PATCH", { status: "IN PROGRESS" }); await open();
       tmux("kill-pane", "-t", pane);
-      check("a closed pane is said, the status stands", await until(async () => /session closed/.test(await page.textContent(card(id))), 8000) && await st(id) === "IN PROGRESS", await page.textContent(card(id)));
+      check("AC-113 a closed pane is said, and its task in progress is FAILED", await until(async () => /session closed/.test(await page.textContent(card(id))) && await st(id) === "FAILED", 8000), `${await st(id)}: ${await page.textContent(card(id))}`);
+      check("  its history says why", (await j(`/api/tasks/${id}`)).history.some((e) => /Its session closed with this task open/.test(e.text ?? "")));
     },
     async two_tabs_same_card() {
       const id = await make("two tabs"); await open();

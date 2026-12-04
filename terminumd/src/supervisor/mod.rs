@@ -3,6 +3,7 @@
 
 pub(crate) mod action_tasks;
 mod attach;
+mod beat;
 pub(crate) mod breakers;
 mod outcomes;
 pub(crate) mod misses;
@@ -328,6 +329,8 @@ pub(crate) struct Checked {
     complete_metrics: Vec<&'static str>,
     measured: MeasuredSubjects,
     observations: signals::Observations,
+    /// When a reading next crosses a limit by age alone (`beat::next_crossing`).
+    due: Option<i64>,
 }
 
 /// A detector returns measured subjects; an unavailable input cannot prove anything resolved.
@@ -337,6 +340,7 @@ struct Measurements {
     unavailable: Vec<&'static str>,
     complete_metrics: Vec<&'static str>,
     threshold_hint: Option<(&'static str, f64)>,
+    due: Option<i64>,
 }
 
 impl Measurements {
@@ -471,7 +475,7 @@ impl Evaluation {
             .map(|mut finding| { finding.scores = Scores { impact: 3, ..rule.scores() }; finding }).collect();
         (!findings.is_empty() || measured.is_some()).then(|| Self { project: project.into(), at: window.end, detectors: vec![Checked {
             rule, mode: Mode::Live, unavailable: Vec::new(), findings,
-            thresholds: Default::default(), complete_metrics: Vec::new(), measured, observations: Default::default(),
+            thresholds: Default::default(), complete_metrics: Vec::new(), measured, observations: Default::default(), due: None,
         }] })
     }
 

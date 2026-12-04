@@ -12,13 +12,24 @@ use crate::tmux::Server;
 use super::{Held, firstprompt, places, pool, procs, runs::{self, Phase, Run}, scale, start, store};
 
 const MEMORY_READ: Duration = Duration::from_secs(5);
+/// With no round open, the owner's requests are read on a press's wake, else this often while a project's
+/// Supervisor is on: a request whose slot was full, a missed wake.
+const IDLE_LOOK: Duration = Duration::from_secs(30);
 
 pub(crate) async fn watch(app: Shared) {
     let mut clock = tokio::time::interval(Duration::from_secs(2));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let (mut busy, mut looked) = (true, std::time::Instant::now());
     loop {
-        clock.tick().await;
-        if let Err(error) = beat(&app).await {
+        tokio::select! {
+            _ = clock.tick() => {}
+            _ = app.supervisor.rounds_woken() => busy = true,
+        }
+        let look = busy || (app.supervisor.any_on() && looked.elapsed() >= IDLE_LOOK);
+        if look { looked = std::time::Instant::now(); }
+        let (open, done) = beat(&app, look).await;
+        busy = open;
+        if let Err(error) = done {
             tracing::warn!(event = "supervisor.rounds", %error);
         }
     }
@@ -48,13 +59,13 @@ fn open_rounds(tx: &rusqlite::Transaction, at: i64) -> Result<Vec<Active>, Strin
             finished: row.get(3)?, failed: row.get(4)? }))
 }
 
-/// Ends the rounds that are due to end, then admits the owner's requests and moves the design gates on. The
-/// deadline is a round's one limit (AC-237): it is read in its own snapshot, so no admission error can hold it.
-async fn beat(app: &Shared) -> Result<(), String> {
-    let ended = end_due(app).await;
-    let admitted = admit_waiting(app).await;
-    let advanced = gates(app).await;
-    ended.and(admitted).and(advanced)
+/// When it `look`s: ends the rounds that are due to end, then admits the owner's requests; always moves the design
+/// gates on. The deadline is a round's one limit (AC-237): it is read in its own snapshot, so no admission error can
+/// hold it. Answers whether a round is open or may be (an error), so the next tick looks again.
+async fn beat(app: &Shared, look: bool) -> (bool, Result<(), String>) {
+    let (open, admitted) = if look { (end_due(app).await, admit_waiting(app).await) } else { (Ok(false), Ok(false)) };
+    let busy = !matches!((&open, &admitted), (Ok(false), Ok(false)));
+    (busy, open.and(admitted).and(gates(app).await))
 }
 
 async fn gates(app: &Shared) -> Result<(), String> {
@@ -68,20 +79,25 @@ async fn gates(app: &Shared) -> Result<(), String> {
     Ok(())
 }
 
-async fn admit_waiting(app: &Shared) -> Result<(), String> {
+/// Whether it admitted one.
+async fn admit_waiting(app: &Shared) -> Result<bool, String> {
     let a = app.clone();
     let waiting = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| rounds::waiting(tx, None))).await?;
+    let mut admitted = false;
     for (project, key) in waiting {
-        if let Err(why) = admit(app, &project, &key).await {
-            store(app, move |tx| rounds::waiting_reason(tx, &key, &why)).await?;
+        match admit(app, &project, &key).await {
+            Ok(()) => admitted = true,
+            Err(why) => store(app, move |tx| rounds::waiting_reason(tx, &key, &why)).await?,
         }
     }
-    Ok(())
+    Ok(admitted)
 }
 
-async fn end_due(app: &Shared) -> Result<(), String> {
+/// Whether a round is open.
+async fn end_due(app: &Shared) -> Result<bool, String> {
     let a = app.clone();
     let active = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| open_rounds(tx, now()))).await?;
+    let open = !active.is_empty();
     // A launch can link its pane and finish between two awaits. Exclude launches before reading tmux,
     // so a round that just finished opening cannot be paired with an older list.
     let active: Vec<_> = {
@@ -103,7 +119,7 @@ async fn end_due(app: &Shared) -> Result<(), String> {
             drop(hold);
         });
     }
-    Ok(())
+    Ok(open)
 }
 
 async fn admit(app: &Shared, project: &str, key: &str) -> Result<(), String> {
@@ -272,7 +288,8 @@ mod tests {
             tx.execute_batch("DROP TABLE supervisor_round_requests").map_err(sql)?;
             Ok(run)
         }).unwrap();
-        assert!(beat(&app).await.is_err(), "admission cannot read the owner's requests");
+        let (busy, done) = beat(&app, true).await;
+        assert!(done.is_err() && busy, "admission cannot read the owner's requests: the next tick looks again");
         let mut ended = None;
         for _ in 0..50 {
             ended = app.tasks.with(|tx| tx.query_row("SELECT failure FROM supervisor_rounds WHERE run = ?1 AND ended_at IS NOT NULL",

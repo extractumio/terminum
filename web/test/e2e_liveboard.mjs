@@ -232,7 +232,7 @@ export async function liveBoard(page, { base, tmux, work, app, shots }) {
   await page.click("#taskclose");
   tmux("kill-pane", "-t", pane);
   check("AC-113 a closed session is said on the card", await until(async () => /session closed/.test(await page.textContent(card(first))), 10000), await page.textContent(card(first)));
-  check("AC-113 and its status stays", (await inColumn("IN PROGRESS")).includes(first));
+  check("AC-113 and it leaves IN PROGRESS for FAILED: nobody works on it", await until(async () => (await inColumn("FAILED")).includes(first), 10000), JSON.stringify(await inColumn("FAILED")));
 
   // a project made on the board, in the session list too; filters in the URL
   await page.click("#fproject summary"); await page.click("#newproject");
@@ -291,11 +291,11 @@ export async function liveBoard(page, { base, tmux, work, app, shots }) {
   check("AC-111 the head's keys never stand over one another, the window 1100 to 1400 wide", over.length === 0, over.join("; "));
   await page.click("#clearfilters");
   check("AC-111 Clear filters takes off severity, the project stays", await until(() => !/severity/.test(page.url()) && /project=default/.test(page.url())), page.url());
-  check("AC-111 and shows the project's", await until(async () => (await inColumn("IN PROGRESS")).length === 1));
+  check("AC-111 and shows the project's", await until(async () => (await inColumn("FAILED")).includes(first)));
   await page.click("#fproject summary");
   await page.click('#fproject button:has-text("All projects")');
   await page.goto(`${base}/kanban/?q=${encodeURIComponent("retry")}`);
-  check("AC-111 Find reads the URL", await until(async () => (await inColumn("IN PROGRESS")).join() === first && (await inColumn("DONE")).length === 0));
+  check("AC-111 Find reads the URL", await until(async () => (await inColumn("FAILED")).join() === first && (await inColumn("DONE")).length === 0));
 
   // the session list shows the empty project
   await page.click('.nav-head .sections a[href="/sessions/"]');

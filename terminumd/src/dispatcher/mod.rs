@@ -18,6 +18,7 @@ mod press;
 mod prerequisite;
 mod recent;
 mod carry;
+pub mod closed;
 mod places;
 mod firstprompt;
 mod queue;
