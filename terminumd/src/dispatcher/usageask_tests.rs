@@ -90,6 +90,15 @@ async fn ac168_a_command_answering_no_limits_gives_no_windows_and_no_failure() {
     assert_eq!(ask("claude", line, &dir("nolimits"), Duration::from_secs(10)).await, Ok(Vec::new()));
 }
 
+#[tokio::test]
+async fn ac168_no_limits_is_no_state_when_the_command_ended_in_failure() {
+    let line = "echo '[{\"type\":\"result\",\"result\":\"API key\"}]'; echo 'boom' >&2; exit 1";
+    let why = ask("claude", line, &dir("nolimitsfail"), Duration::from_secs(10)).await.unwrap_err();
+    assert_eq!(why, "it ended with exit 1: boom", "a failure keeps its ten minutes");
+    let cut = "echo '[{\"type\":\"system\",\"subtype\":\"init\"}]'";
+    assert_eq!(ask("claude", cut, &dir("nolimitscut"), Duration::from_secs(10)).await.unwrap_err(), "its answer has no result");
+}
+
 /// A folder of its own for one test's command.
 fn dir(name: &str) -> std::path::PathBuf {
     crate::testutil::temp_root().join(format!("usage-{name}"))

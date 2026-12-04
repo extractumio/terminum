@@ -269,14 +269,19 @@ async fn asked(kind: &str, mut cmd: tokio::process::Command, most: Duration, on:
         }
     }).await;
     drop(input);
-    // a failure's exit code says why: a moment to end by itself; then what is left of its group goes
+    // a failure's exit code says why, and an answer of no windows is no state when it ended in failure: a moment
+    // to end by itself; then what is left of its group goes
     let status = match &got {
         Ok(Err(_)) => tokio::time::timeout(Duration::from_secs(2), child.wait()).await.ok().and_then(Result::ok),
+        Ok(Ok(w)) if w.is_empty() => tokio::time::timeout(Duration::from_secs(2), child.wait()).await.ok().and_then(Result::ok),
         _ => None,
     };
     end(&mut child, group).await;
     let errors = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
     match got {
+        Ok(Ok(w)) if w.is_empty() && status.is_some_and(|s| !s.success()) => {
+            Err(failed(status.and_then(|s| s.code()), &errors, "it ended in failure after its answer".into(), on))
+        }
         Ok(Ok(w)) => Ok(w),
         Ok(Err(why)) => Err(failed(status.and_then(|s| s.code()), &errors, why, on)),
         Err(_) => Err(format!("no answer in {} s", most.as_secs_f64())),

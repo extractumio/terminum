@@ -41,8 +41,8 @@ fn meter(kind: &str) -> Option<u64> {
 
 /// `claude -p /usage --output-format json`'s output: its messages as one JSON array (or one object, or a line
 /// each); the windows of the first `usage_report` that has any. Ok with none: the account has no subscription
-/// (an API key, Bedrock or Vertex: its report has a cost and no meters), a lasting state; Err says why a command
-/// that failed has none, an error's answer or meters it cannot read included.
+/// (an API key, Bedrock or Vertex: a finished run, its `result` message, and no meters), a lasting state; Err says
+/// why a command that failed has none, an error's answer, an unfinished run or meters it cannot read included.
 pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
     let values: Vec<Value> = match serde_json::from_str::<Value>(out) {
         Ok(Value::Array(all)) => all,
@@ -67,13 +67,15 @@ pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
     match (meters, values.iter().any(|v| v["is_error"] == true)) {
         (true, _) => Err("its meters could not be read".into()),
         (_, true) => Err(format!("its answer was an error{}", line.map(|l| format!(": {l}")).unwrap_or_default())),
+        _ if !values.iter().any(|v| v["type"] == "result") => Err("its answer has no result".into()),
         _ => Ok(Vec::new()),
     }
 }
 
 /// `codex app-server`'s answer to `account/rateLimits/read` (the line with id 2): `rateLimits.primary` and
-/// `secondary`, each `usedPercent`, `windowDurationMins`, `resetsAt`. Ok with none: both are null, as an API key's
-/// are, a lasting state; Err when it errors or its windows cannot be read.
+/// `secondary`, each `usedPercent`, `windowDurationMins`, `resetsAt`. Ok with none: both are null and it names no
+/// plan, as an API key's are, a lasting state; Err when it errors, its windows cannot be read, or it has a plan and
+/// no windows.
 pub fn of_codex(answer: &Value) -> Result<Vec<Window>, String> {
     if let Some(e) = answer["error"]["message"].as_str() {
         return Err(format!("codex app-server: {}", first_line(e, 120).unwrap_or_default()));
@@ -87,6 +89,9 @@ pub fn of_codex(answer: &Value) -> Result<Vec<Window>, String> {
         .collect();
     if found.is_empty() && ["primary", "secondary"].iter().any(|k| !limits[*k].is_null()) {
         return Err("codex app-server's windows could not be read".into());
+    }
+    if found.is_empty() && !limits["planType"].is_null() {
+        return Err("codex app-server named a plan and no windows".into());
     }
     Ok(found)
 }
@@ -158,6 +163,9 @@ mod tests {
     fn ac168_claude_s_usage_command_with_no_subscription() {
         let api_key = json!([{"type": "result", "result": "You are using an API key\nno limits"}]).to_string();
         assert_eq!(of_claude(&api_key), Ok(Vec::new()), "a cost and no meters: a lasting state, not a failure");
+        assert_eq!(of_claude("{}").unwrap_err(), "its answer has no result", "no sign of a finished run: a failure");
+        let unfinished = json!([{"type": "system", "subtype": "init"}]).to_string();
+        assert_eq!(of_claude(&unfinished).unwrap_err(), "its answer has no result", "cut short after its first message");
         let no_report = claude_out(json!([]));
         assert_eq!(of_claude(&no_report), Ok(Vec::new()), "a report with no limits");
         let scoped_only = claude_out(json!([{"kind": "weekly_scoped", "percent": 5, "resets_at": null, "scope": {"model": {"display_name": "Fable"}}}]));
@@ -180,6 +188,8 @@ mod tests {
         assert_eq!(of_codex(&json!({"id": 2, "result": {"rateLimits": {"primary": null, "secondary": null}}})), Ok(Vec::new()), "an API key's: a lasting state");
         assert!(of_codex(&json!({"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 40}}}})).is_err(), "a window it cannot read: a failure");
         assert!(of_codex(&json!({"id": 2, "result": {}})).is_err(), "no rateLimits at all: a failure");
+        let planned = json!({"id": 2, "result": {"rateLimits": {"primary": null, "secondary": null, "planType": "prolite"}}});
+        assert_eq!(of_codex(&planned).unwrap_err(), "codex app-server named a plan and no windows", "a plan with no windows yet: not an API key");
         assert_eq!(of_codex(&json!({"id": 2, "error": {"code": -1, "message": "not logged in"}})).unwrap_err(), "codex app-server: not logged in");
     }
 }

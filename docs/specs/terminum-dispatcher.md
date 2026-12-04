@@ -1340,13 +1340,13 @@ Scenario: AC-168 happy path — its usage command
   Then that line runs at the next walk, through `sh -c`, in a folder of its own in the state folder, outside tmux, with the agents' installers' folders on its PATH
 
 Scenario: AC-168 failure — its usage command fails
-  When the usage command is not found, ends with an error, answers with an error or limits it cannot read, or takes over 60 s
+  When the usage command is not found, ends with an error, ends in failure after an answer, answers with an error, with no finished run or with limits it cannot read, or takes over 60 s
   Then its process group is ended, the stripes keep the last reading, and the agent's window says in the danger color "its usage command failed 09:00: it ended with exit 1: Error: not logged in"
   And terminumd's log says it once per ask, and it is asked again in 10 minutes, not an hour
 
 Scenario: AC-168 edge — an account with no subscription limits
   Given a kind's account is an API key, Bedrock or Vertex, so its usage command answers a cost line and no subscription limits
-  When the usage command answers so
+  When the usage command answers so, a finished run that then ends cleanly (Codex: no windows and no plan)
   Then that is a lasting state, not a failed ask: both stripes say "no limits", and the agent's window says in the normal color "its account has no subscription limits", with when its usage command said so
   And terminumd's log says it once, at `info`, when the state begins, not at each ask
   And it is asked again hourly at most, also while a run of its kind works on a task or after one of its tasks ended
