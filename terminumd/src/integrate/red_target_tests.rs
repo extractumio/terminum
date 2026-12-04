@@ -80,7 +80,8 @@ fn ac198_a_red_verify_whose_steps_fail_on_the_target_too_stays_queued_behind_one
     w.s.with(|tx| { let t = ops::get(tx, bug)?; ops::place(tx, crate::tasks::store::HUMAN, &t, "DONE", 300) }).unwrap();
     go(&w, &r, 1);
     assert!(said(&w, &a).contains(&format!("{bug} (the red target) ended: {a}'s Prepare and Verify run again.")));
-    go(&w, &r, 3);
+    // one after the other: their commits do not merge with each other (AC-189)
+    go(&w, &r, 8);
     assert_eq!(std::fs::read_to_string(&seen).unwrap().lines().count(), 8);
     assert_eq!((stage(&w, &a).as_deref(), stage(&w, &b).as_deref()), (Some(HELD), Some(HELD)));
     assert_eq!(bugs(&w).len(), 2, "the closed Bug is not reused");
@@ -239,7 +240,8 @@ fn ac198_a_held_task_that_leaves_the_queue_is_told_and_told_again_when_the_red_t
     let c = queued_with(&w, 3, "b.txt", "d\n", true);
     let d = queued_with(&w, 4, "b.txt", "e\n", true);
     let r = Sh::default();
-    go(&w, &r, 8);
+    // their commits do not merge with each other: each one's Verify starts once the one before it is held (AC-189)
+    go(&w, &r, 16);
     for t in [&a, &b, &c, &d] {
         assert_eq!(stage(&w, t).as_deref(), Some(HELD), "{t}");
     }

@@ -33,6 +33,12 @@ pub(super) fn place(store: &Store, home: &Path, project: &str) -> Result<Place, 
     })
 }
 
+/// The target's commit as last fetched, no fetch of its own; none when its branch is not known here.
+pub(super) fn target_last(p: &Place) -> Option<String> {
+    let (remote, branch) = integration::target_parts(&p.s.target)?;
+    git::run(&p.repo, &["rev-parse", &format!("refs/remotes/{remote}/{branch}")]).ok()
+}
+
 /// The target as fetched now.
 pub(super) fn target_now(p: &Place) -> Result<String, String> {
     let (remote, branch) = integration::target_of(&p.s.target)?;

@@ -14,9 +14,8 @@ use rusqlite::Transaction;
 use serde_json::json;
 
 use super::batch::merge;
-use super::engine::place;
+use super::engine::{place, target_last};
 use super::git::{self, short};
-use crate::tasks::integration;
 use crate::tasks::integration_queue::{ordinal, queue_of};
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::{Store, DISPATCHER, SCHEMA_VERSION};
@@ -126,7 +125,7 @@ static OVERLAPS: Mutex<Option<HashMap<String, Found>>> = Mutex::new(None);
 
 /// git's answer under `key`, asked the first time only, outside the lock; git failing
 /// is said and asked again at the next walk.
-fn asked(key: String, ask: impl FnOnce() -> Result<Vec<String>, String>) -> Option<Vec<String>> {
+pub(super) fn asked(key: String, ask: impl FnOnce() -> Result<Vec<String>, String>) -> Option<Vec<String>> {
     if let Some(v) = ASKED.lock().as_ref().and_then(|m| m.get(&key)).cloned() {
         return Some(v);
     }
@@ -169,8 +168,7 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
     for project in projects {
         let p = place(store, home, project)?;
         if !p.s.on { continue; }
-        let Some((remote, branch)) = integration::target_parts(&p.s.target) else { continue };
-        let Ok(target) = git::run(&p.repo, &["rev-parse", &format!("refs/remotes/{remote}/{branch}")]) else { continue };
+        let Some(target) = target_last(&p) else { continue };
         let common = git::run(&p.repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).unwrap_or_default();
         let ours: Vec<&Tree> = trees.iter().filter(|t| t.project == project).collect();
         let mut heads: Vec<Head> = ours.iter().filter(|t| t.working).take(TREES_MOST).filter_map(|t| head_of(t, &p.repo, &common, &target)).collect();
@@ -183,7 +181,7 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
         for (i, a) in heads.iter().enumerate().filter(|(_, h)| h.queued.is_none()) {
             moved(store, a, &p.repo, &p.s.target, &target, now)?;
             for b in heads.iter().skip(i + 1).chain(heads.iter().take(i).filter(|h| h.queued.is_some())) {
-                let Some(files) = conflict(&p.repo, (&a.head, &a.files), (&b.head, &b.files), &target) else { continue };
+                let Some(files) = conflict(&p.repo, (&a.head, &a.files), (&b.head, &b.files)) else { continue };
                 let key = |other: &Head| json!(["task", other.task, files, other.queued.is_some(), p.s.target]).to_string();
                 told(&scope, json!([a.task, key(b)]), || {
                     store.with(|tx| tell(tx, a, &key(b), &overlap_words(a, b, &files), now)
@@ -193,7 +191,7 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
                 found.entry(b.task.as_str()).or_default().push(a.id.clone());
             }
             for l in &loose {
-                if let Some(files) = conflict(&p.repo, (&a.head, &a.files), (&l.head, &l.files), &target) {
+                if let Some(files) = conflict(&p.repo, (&a.head, &a.files), (&l.head, &l.files)) {
                     let key = json!(["tree", l.dir, files, p.s.target]).to_string();
                     told(&scope, json!([a.task, key]), || {
                         let words = format!("{}: its commits and {}, a tree with no task, change the same files: {}. Do not wait for it: integrate when your work is ready; if it lands first, the queue returns yours with the files to merge.",
@@ -218,11 +216,14 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
 
 /// The sorted files two HEADs, each with the files it changed, both changed and cannot merge in:
 /// once for those commits and the target; none when they change no file in common or merge.
-fn conflict(repo: &Path, (a, a_files): (&str, &HashSet<String>), (b, b_files): (&str, &HashSet<String>), target: &str) -> Option<Vec<String>> {
+pub(super) fn conflict(repo: &Path, (a, a_files): (&str, &HashSet<String>), (b, b_files): (&str, &HashSet<String>)) -> Option<Vec<String>> {
     if a_files.is_disjoint(b_files) {
         return None;
     }
-    let files = asked(format!("{}:{a}-{b}@{target}", repo.display()), || merge(repo, a, b).map(|r| {
+    // one answer for the two commits, whichever is asked first and wherever the target stands: the walk and the
+    // look before a Verify share it
+    let (x, y) = if a <= b { (a, b) } else { (b, a) };
+    let files = asked(format!("{}:{x}-{y}", repo.display()), || merge(repo, a, b).map(|r| {
         let mut files = r.err().unwrap_or_default();
         files.sort();
         files
@@ -293,12 +294,12 @@ fn head_of(t: &Tree, repo: &Path, common: &str, target: &str) -> Option<Head> {
 }
 
 /// The files `head` changed since it left `target`, asked of git once for those commits.
-fn changed(repo: &Path, target: &str, head: &str) -> Option<HashSet<String>> {
+pub(super) fn changed(repo: &Path, target: &str, head: &str) -> Option<HashSet<String>> {
     asked(format!("{}:files {target}...{head}", repo.display()), || git::changed(repo, target, head)).map(|f| f.into_iter().collect())
 }
 
-/// `a`'s agent told `words` once for the advice's semantic key; a queued task learns of it when its batch is built
-/// (AC-189).
+/// `a`'s agent told `words` once for the advice's semantic key; a queued task learns of it from the queue itself:
+/// before its Verify (`early`) and when its batch is built (AC-189).
 fn tell(tx: &Transaction, a: &Head, key: &str, words: &str, now: i64) -> Result<(), String> {
     if a.queued.is_some() || ops::noticed(tx, DISPATCHER, &a.task, "overlap", key)? {
         return Ok(());
@@ -344,7 +345,7 @@ fn moved(store: &Store, a: &Head, repo: &Path, target: &str, at_target: &str, no
             }
         }
     }
-    let conflicts = conflict(repo, (&a.head, &a.files), (at_target, &theirs), at_target)
+    let conflicts = conflict(repo, (&a.head, &a.files), (at_target, &theirs))
         .map(|files| format!(" It conflicts in: {}.", files.join(", "))).unwrap_or_default();
     let words = format!("{}: {target} moved to {} in files you changed: {}. Merge {target} now, before you queue.{conflicts}", a.id, short(at_target), both.join(", "));
     let key = json!([target, both, at_target]).to_string();

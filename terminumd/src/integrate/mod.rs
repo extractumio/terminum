@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod batch;
 pub mod column;
+mod early;
 pub mod engine;
 pub mod git;
 pub mod keys;
