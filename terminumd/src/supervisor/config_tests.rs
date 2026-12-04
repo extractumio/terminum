@@ -117,6 +117,25 @@ fn ac253_coverage_reduction_and_open_breaker_require_owner() {
 }
 
 #[test]
+fn ac253_an_answered_owner_request_lists_after_an_open_one() {
+    let f = with_failures("config-owner-closed", 2);
+    f.store.with(|tx| {
+        let file = |round: &str, threshold: f64, at: i64| -> Result<config::Submitted, String> {
+            let change = tune(threshold);
+            let replay = &preview_in(tx, round, &change, at)?["replay"];
+            submission_in(tx, round, &change, replay, at)
+        };
+        let open = file("round-1", 2.5, NOW)?;
+        let kept = file("round-2", 2.5, NOW + 1)?;
+        choose(tx, kept.change, kept.task.as_deref().unwrap(), "keep", NOW + 2)?;
+        let listed = serde_json::to_value(config::list(tx, PROJECT, 0)?).unwrap();
+        let ids: Vec<(i64, Value)> = listed.as_array().unwrap().iter().map(|e| (e["id"].as_i64().unwrap(), e["decision"].clone())).collect();
+        assert_eq!(ids, [(open.change, Value::Null), (kept.change, json!("keep"))]);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
     let f = fixture("config-shadow");
     f.store.with(|tx| {
@@ -243,6 +262,18 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
         let third = file(tx, "round-5", &query, NOW + 6)?;
         assert!(third != first && third != second, "an archived task lets a new request through");
         assert_eq!(file(tx, "round-6", &query, NOW + 7)?, third);
+
+        let change = tune(2.5);
+        let replay = &preview_in(tx, "round-7", &change, NOW + 8)?["replay"];
+        submission_in(tx, "round-7", &change, replay, NOW + 8)?;
+        let listed = serde_json::to_value(config::list(tx, PROJECT, 0)?).unwrap();
+        let shown: Vec<(String, Option<String>)> = listed.as_array().unwrap().iter()
+            .map(|e| (e["class"].as_str().unwrap().into(), e["task"].as_str().map(Into::into))).collect();
+        let decisions: Vec<&str> = listed.as_array().unwrap().iter().map(|e| e["decision"].as_str().unwrap()).collect();
+        let engine = |task: &str| ("engine".to_string(), Some(task.to_string()));
+        assert_eq!(shown, [("tune".into(), None), engine(&third), engine(&field), engine(&second), engine(&first)],
+            "open requests and applied changes come before closed requests (TERM-1395)");
+        assert_eq!(decisions, ["applied", "queued", "queued", "closed", "closed"], "a DONE or archived task's request reads as closed");
         Ok(())
     }).unwrap();
 }
