@@ -74,7 +74,7 @@ Open questions: none.
 | AC-118 | [SHOULD / P1] | Archive hides a task from the board and can return it; DONE archives itself after 2 days; each project has an Archived list. |
 | AC-282 | [SHOULD / P1] | A window whose last action is done closes: Run (the comment written goes with it, ⌘⇧↩) and Archive close a task's window; where the user goes on there, it stays. |
 | AC-119 | [MUST / P0] | One SQLite file holds tasks and projects; writes are atomic; authors and roles name users, so a central store can follow; an unreadable file is set aside and said, never overwritten. |
-| AC-136 | [MUST / P0] | A card says what became of its session's agent: working, waiting, failed with why, stopped with its task open, gone; the task's history says so once; nothing moves by it unless Dispatcher started the session. |
+| AC-136 | [MUST / P0] | A card says what became of its session's agent: working, waiting, failed with why, stopped with its task open, gone; the task's history says so once; nothing moves by it unless Dispatcher started the session, but a closed session's task in progress fails (AC-113). |
 | AC-133 | [MUST / P0] | The board's flow survives what people and machines do: the last drop stands, a move shows at once and a refused one goes back; a late answer never stands over a newer; what is typed is never lost by a slip, a refusal or a change by another. |
 | AC-134 | [MUST / P0] | A card with a live session carries that session's own row from the session list: bar in the project's color, pulsing while its agent works, plan, what it does now, every state; a press opens that session. |
 | AC-135 | [MUST / P0] | The board's head chooses the project; left of the columns stands the session page's own list, as wide as there, with its menus and its head, without its foot, the Inbox above its Sessions (`terminum-reports.md` AC-267); it hides and shows; a press opens a session. |
@@ -516,10 +516,10 @@ Scenario: AC-113 happy path — across projects
 
 Scenario: AC-113 happy path — a session closes
   When API-12's session closes
-  Then API-12 keeps its status, its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window
+  Then its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window
   And when API-12 was IN PROGRESS it is FAILED, its history saying "Its session closed with this task open, without a result. RUN takes it up again.": nobody works on it any more, so it never stays in progress
-  And its session is closed once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none
-  And a task a Dispatcher run still holds is that run's: its walk fails it or resumes it (terminum-dispatcher.md AC-123, AC-205)
+  And its session is closed once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
+  And a task a Dispatcher run still holds is that run's: its walk fails it or resumes it (terminum-dispatcher.md AC-123, AC-205); a live batch's integration task ends with its batch (terminum-integration.md AC-194)
   And WAIT FOR HUMAN, TODO, DONE and FAILED keep theirs: a human's step, work not begun, or work over
   And closing a pane holding an open task names it in the ask: "Close the session api? API-12 is open in it."
 ```
@@ -951,7 +951,7 @@ Scenario: AC-136 failure — it died or left
   When its session ends (not /clear), or its process is gone and only the shell remains
   Then its card says "no agent", its history "The agent's session ended with this task open"
   When the pane itself closes
-  Then its card says "session closed" and the task is FAILED (AC-113)
+  Then its card says "session closed", and a task IN PROGRESS is FAILED (AC-113)
 
 Scenario: AC-136 edge — no more than a move
   Given API-12 in TODO, or a subagent's Stop, or a question at a turn's end
