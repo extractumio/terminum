@@ -32,7 +32,7 @@ const SECTIONS: &str = "## Problem or goal\nx\n## Context\ny\n## Expected result
 
 /// The close-out's sections after `head`, each "None" (AC-166).
 fn closed_out(head: &str) -> String {
-    closeout::SECTIONS.iter().fold(head.to_string(), |r, (name, _)| format!("{r}\n{name}: None"))
+    closeout::SECTIONS.iter().fold(head.to_string(), |r, (name, _)| format!("{r}\n## {name}\nNone"))
 }
 
 /// A create_task with no text gets one in the template's sections, a finish_task's result the close-out's: what these

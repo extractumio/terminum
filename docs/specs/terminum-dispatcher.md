@@ -2248,6 +2248,12 @@ Scenario: AC-166 happy path — the close-out in RUN's prompt
   And the budget's words ask to leave time for the close-out (AC-126)
   And finish_task's description names the same sections, for an agent that took a task without RUN
 
+Scenario: AC-166 happy path — finish_task stores a result with section headings
+  Given a complete result with "Outcome: Done, merged." and "Checked:" followed by a list
+  When finish_task accepts the result
+  Then its board comment has "## Outcome" followed on the next line by "Done, merged.", and "## Checked" above the list
+  And it uses the names of the task's own form, preserves existing Markdown and code examples, and leaves refused submissions as written (AC-123)
+
 Scenario: AC-166 happy path — what a session leaves is on the board
   Given API-12's session made API-31 and API-32 with create_task since API-12 last went to IN PROGRESS, and API-32 is archived
   When its agent calls finish_task {id: "API-12", result}
