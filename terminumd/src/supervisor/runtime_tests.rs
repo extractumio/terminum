@@ -14,7 +14,7 @@ fn write(store: &Store, sql: &str, args: impl Params) {
     store.with(|tx| tx.execute(sql, args).map(drop).map_err(crate::tasks::ops::sql)).unwrap();
 }
 
-fn ready(store: &Store) -> Project {
+pub(super) fn ready(store: &Store) -> Project {
     store.snapshot(SCHEMA, enabled).unwrap().remove(0)
 }
 
@@ -37,7 +37,7 @@ async fn ac216_project_off_is_inert_and_a_new_generation_rejects_old_work() {
 
     set_enabled(store, PROJECT, true, NOW).unwrap();
     let project = ready(store);
-    let batch = store.snapshot(SCHEMA, |tx| read_batch(tx, &app, &project, NOW, &Default::default())).unwrap();
+    let batch = store.snapshot(SCHEMA, |tx| read_batch(tx, &app, &project, NOW, &Default::default(), true)).unwrap();
     let pending = app.supervisor.sensors.take(PROJECT, project.generation);
     write(store, "INSERT INTO supervisor_changes (project, source, source_id)
         VALUES (?1, 'tasks', 'pending-incident-card')", [PROJECT]);
@@ -110,7 +110,7 @@ async fn ac217_cursor_restart_and_rollback_with_same_time_nonmonotonic_ids() {
     };
     collect_project(&app, &ready(store), clock).unwrap();
     assert_eq!(ready(store).cursor, committed.cursor);
-    assert_eq!(ready(store).last_ok, Some(NOW + 6));
+    assert_eq!(ready(store).last_ok, committed.last_ok, "a beat with nothing new stores no heartbeat");
     collect_project(&app, &ready(store), || NOW + 7).unwrap();
     assert!(ready(store).cursor > committed.cursor);
     let got = supervisor::signals(store, PROJECT).unwrap();
@@ -274,11 +274,11 @@ async fn ac219_independent_watchdog_reports_three_misses_once_and_honors_recover
     collect_project(&app, &project, || NOW).unwrap();
     let live = ready(s);
     let mut watchdog = Watchdog::default();
-    watchdog.check(s, NOW + BEAT).unwrap();
-    watchdog.check(s, NOW + 2 * BEAT).unwrap();
+    watchdog.check(s, &app.supervisor.beats, NOW + BEAT).unwrap();
+    watchdog.check(s, &app.supervisor.beats, NOW + 2 * BEAT).unwrap();
     assert!(supervisor::signals(s, PROJECT).unwrap().is_empty(), "two missed beats open no incident");
-    watchdog.check(s, NOW + 3 * BEAT).unwrap();
-    watchdog.check(s, NOW + 4 * BEAT).unwrap();
+    watchdog.check(s, &app.supervisor.beats, NOW + 3 * BEAT).unwrap();
+    watchdog.check(s, &app.supervisor.beats, NOW + 4 * BEAT).unwrap();
     let fault = supervisor::signals(s, PROJECT).unwrap().pop().unwrap();
     assert_eq!((&*fault.detector, fault.level, fault.count), ("self.collector_dead", 3, 1));
     assert_eq!(fault.evidence, [Evidence::SupervisorHeartbeat { project: PROJECT.into(), last_ok: Some(NOW) }]);
@@ -288,7 +288,7 @@ async fn ac219_independent_watchdog_reports_three_misses_once_and_honors_recover
 
     assert!(supervisor::signals(s, OTHER).unwrap().is_empty());
     collect_project(&app, &ready(s), || NOW + 3 * BEAT).unwrap();
-    report_dead(s, &live, NOW + 3 * BEAT).unwrap();
+    report_dead(s, &app.supervisor.beats, &live, live.last_ok, NOW + 3 * BEAT).unwrap();
     assert_eq!(supervisor::signals(s, PROJECT).unwrap()[0].state, State::Resolved);
 }
 
@@ -301,15 +301,15 @@ async fn ac219_a_whole_process_stall_opens_no_incident_a_stuck_collector_does() 
     set_enabled(s, PROJECT, true, NOW).unwrap();
     collect_project(&app, &ready(s), || NOW).unwrap();
     let mut watchdog = Watchdog::default();
-    watchdog.check(s, NOW + 5).unwrap();
+    watchdog.check(s, &app.supervisor.beats, NOW + 5).unwrap();
     let (logs, guard) = crate::testutil::logs();
-    watchdog.check(s, NOW + 5 + BEAT + 25).unwrap();
+    watchdog.check(s, &app.supervisor.beats, NOW + 5 + BEAT + 25).unwrap();
     drop(guard);
     assert!(supervisor::signals(s, PROJECT).unwrap().is_empty(), "a 40 s silence while the watchdog was 25 s late");
     let said = logs.text();
     assert!(said.contains("event=\"runtime.lag\"") && said.contains("source=\"supervisor.watchdog\"")
         && said.contains("ms=25000") && said.contains("silent_s=40"), "{said}");
-    watchdog.check(s, NOW + 50).unwrap();
+    watchdog.check(s, &app.supervisor.beats, NOW + 50).unwrap();
     let fault = supervisor::signals(s, PROJECT).unwrap().pop().expect("a collector stuck past three beats is dead");
     assert_eq!((&*fault.detector, fault.level, fault.count), ("self.collector_dead", 3, 1));
 }

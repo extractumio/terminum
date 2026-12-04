@@ -117,10 +117,12 @@ def main():
         resumed = wait_for(lambda: run_of(task), lambda rows: rows and rows[0][0] != original
                            and rows[0][1] not in ("starting", "asking", "typed"), 60, 0.3, last=True)
         released = wait_for(lambda: stops(task), lambda rows: all(r[2] for r in rows if r[1] == 0), 20, 0.3, last=True)
-        # Two more collector passes over the unchanged work, each made due by a fresh report of the resumed run.
+        # Two more collector passes over the unchanged work, each with a fresh report of the resumed run; a usage
+        # report is no journal change and a quiet beat evaluates nothing (AC-217), so a journal row makes each due.
         for _ in range(2):
             [[before]] = db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project])
             spend(resumed[0][0], int(time.time()), 0.5)
+            db("INSERT INTO supervisor_changes (project, source, source_id) VALUES (?, 'usage', 'runaway-drill')", [project])
             wait_for(lambda: db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project]),
                      lambda rows: rows[0][0] and rows[0][0] > before, 30, 0.3)
         check("AC-245 the owner's RUN releases the stop and the unchanged work is not stopped again",

@@ -3,7 +3,7 @@
 // ceil(N / 2) slots for its N schedules, shown as rings naming none; a schedule's task with no room waits ahead of
 // an ordinary wait; a newer Run now supersedes it and takes its place.
 import { fileURLToPath } from "node:url";
-import { boardKit } from "./boardkit.mjs";
+import { boardKit, nap } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
 
 const FAKE = fileURLToPath(new URL("../../scripts/fake_agent.py", import.meta.url));
@@ -13,8 +13,10 @@ export async function liveKept(page, live) {
   const size = page.viewportSize().width < 860 ? "phone" : "wide";
   const project = (await j("/api/task-projects", "POST", { name: `Kept slots ${size}`, dir: live.work })).id;
   const agent = (await j("/api/task-agents", "POST", { project, name: `Kept owl ${size}`, kind: "claude", command: `python3 -I ${FAKE} ${cli} --kind claude`, at_once: 2 })).id;
+  // The runner accelerates clocks 300×: five-minute holders can expire in one real second.
+  // Schedules require a budget; give starts room, then remove it from this check's slot holders.
   const schedules = [];
-  for (const title of ["Kept one", "Kept two", "Kept three"]) schedules.push(await j("/api/schedules", "POST", { title, body: "WORKS", project, agent, cron: "0 0 1 1 *", budget_minutes: 5 }));
+  for (const title of ["Kept one", "Kept two", "Kept three"]) schedules.push(await j("/api/schedules", "POST", { title, body: "WORKS", project, agent, cron: "0 0 1 1 *", budget_minutes: 1440 }));
   const slots = async () => (await j(`/api/tasks?project=${project}&limit=1&counts=1`)).slots;
   const queue = async () => ((await slots()).queue?.[agent] ?? []).map((t) => t.id);
   const runs = [];
@@ -33,6 +35,8 @@ export async function liveKept(page, live) {
     for (const s of schedules.slice(0, 2)) {
       const { task } = await j(`/api/schedules/${s.id}/run`, "POST");
       runs.push(task);
+      const untimed = await j(`/api/tasks/${task}`, "PATCH", { budget_minutes: null });
+      if (untimed.code !== 200 || untimed.budget_seconds !== null) throw new Error(`Could not remove ${task}'s fixture budget: ${JSON.stringify(untimed)}`);
       check(`AC-161 ${s.key}'s task starts at once in a kept slot`, await until(async () => (await j(`/api/tasks/${task}`)).session?.key && !(await queue()).includes(task), 20000), task);
     }
     const { task: first } = await j(`/api/schedules/${schedules[2].id}/run`, "POST");
@@ -41,6 +45,13 @@ export async function liveKept(page, live) {
     check("AC-162 a newer Run now supersedes the waiting task and takes its place", await until(async () => (await queue()).join() === [newer, ordinary].join() && (await j(`/api/tasks/${first}`)).status === "FAILED", 15000),
       JSON.stringify({ queue: await queue(), first: (await j(`/api/tasks/${first}`)).history?.map((e) => e.text).slice(-2) }));
     check("AC-162 it says why", (await j(`/api/tasks/${first}`)).history.some((e) => e.text === `Superseded by ${newer}, a newer run of ${schedules[2].key}, while it waited for room.`));
+    // AC-169 regression: cross the accelerated budget's old expiry before reading the card.
+    await nap(2500);
+    const holders = await Promise.all(runs.map(async (id) => {
+      const t = await j(`/api/tasks/${id}`);
+      return { id, status: t.status, budget: t.budget_seconds };
+    }));
+    check("AC-169 both slot holders stay at work across accelerated ticks", holders.every((t) => t.status === "IN PROGRESS" && t.budget === null), JSON.stringify(holders));
     check("AC-169 the card shows both queued, the count of what holds its slots", await until(async () => await page.locator(`${owl} .agqueue .agwait`).count() === 2 && /2\/2/.test(await page.textContent(`${owl} .agcount`))), await page.textContent(owl));
     runs.push(newer, ordinary);
   } finally {

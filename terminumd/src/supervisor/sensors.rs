@@ -172,6 +172,11 @@ pub(super) struct Pending<'a> {
 }
 
 impl Pending<'_> {
+    /// Whether no hook counted and nothing overflowed since the last committed pass.
+    pub(super) fn is_empty(&self) -> bool {
+        self.deltas.is_empty() && self.overflow.0.is_empty()
+    }
+
     pub(super) fn encode(&self) -> Result<Option<String>, String> {
         if self.deltas.is_empty() {
             return Ok(None);
@@ -217,7 +222,7 @@ impl Pending<'_> {
 
 impl Drop for Pending<'_> {
     fn drop(&mut self) {
-        if self.deltas.is_empty() && self.overflow.0.is_empty() {
+        if self.is_empty() {
             return;
         }
         let mut scopes = self.sensors.0.lock();

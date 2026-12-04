@@ -128,13 +128,17 @@ def main():
 
         failing, notices, incident = critical_line(t, api_path, web_path, api_id, call, headers)
 
-        # Fail the collector's commit without stopping the server or its independent writer.
-        write("""CREATE TRIGGER stall_supervisor BEFORE UPDATE OF last_ok ON project_supervisor
+        # Fail the collector's commit without stopping the server or its independent writer; a quiet beat writes
+        # nothing (AC-217), so a change in the journal makes it try.
+        write("""CREATE TRIGGER stall_supervisor BEFORE UPDATE OF cursor ON project_supervisor
                  BEGIN SELECT RAISE(ABORT, 'test collector stopped'); END""")
         last_ok = call(api_path)["last_ok"]
+        write(f"INSERT INTO supervisor_changes (project, source, source_id) VALUES ('{api_id}', 'tasks', 'stall-drill')")
         fault = wait_for(lambda: call(api_path), lambda s: s["collector_dead"], 60, every=0.25)
-        check("AC-219 the independent watchdog records and exposes a stopped collector",
-              fault["last_ok"] == last_ok and signals(api_id).get("self.collector_dead") == 1 and not signals(web_id))
+        check("AC-219 the independent watchdog records and exposes a stopped collector, naming its last pass",
+              fault["last_ok"] >= last_ok and read("SELECT last_ok FROM project_supervisor WHERE project = ?", (api_id,)) == [(fault["last_ok"],)]
+              and signals(api_id).get("self.collector_dead") == 1 and not signals(web_id))
+        last_ok = fault["last_ok"]
         opened = wait_for(incident, lambda entry: entry is not None, 15)
         incident_id = opened["id"]
         alert = (f"Critical incident {incident_id} · Incident level. Active signals: 1. Acknowledge in Terminum.\n"
