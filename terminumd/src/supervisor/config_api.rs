@@ -18,28 +18,22 @@ pub(super) fn routes() -> Router<Shared> {
 #[serde(deny_unknown_fields)]
 struct Press {}
 
-async fn apply(app: Shared, (project, id): (String, i64),
-    action: fn(&rusqlite::Transaction, &str, i64, i64) -> Result<(), String>,
+/// The owner's press on `project`: `action` answers the configuration change it recorded or reverted.
+async fn apply(app: Shared, project: String,
+    action: impl FnOnce(&rusqlite::Transaction, &str, i64) -> Result<i64, String> + Send + 'static,
 ) -> Response {
     let result = store(&app, move |tx| {
         check_project(tx, &project)?;
-        action(tx, &project, id, now())?;
-        Ok(serde_json::json!({"change": id}))
+        Ok(serde_json::json!({"change": action(tx, &project, now())?}))
     }).await;
     if result.is_ok() { app.supervisor.wake(); }
     answer(result)
 }
 
-async fn revert(State(app): State<Shared>, Path(key): Path<(String, i64)>, Json(_): Json<Press>) -> Response {
-    apply(app, key, config_changes::revert).await
+async fn revert(State(app): State<Shared>, Path((project, id)): Path<(String, i64)>, Json(_): Json<Press>) -> Response {
+    apply(app, project, move |tx, project, at| config_changes::revert(tx, project, id, at).map(|()| id)).await
 }
 
 async fn make_live(State(app): State<Shared>, Path((project, detector)): Path<(String, String)>, Json(_): Json<Press>) -> Response {
-    let result = store(&app, move |tx| {
-        check_project(tx, &project)?;
-        let id = config_live::make_live(tx, &project, &detector, now())?;
-        Ok(serde_json::json!({"change": id}))
-    }).await;
-    if result.is_ok() { app.supervisor.wake(); }
-    answer(result)
+    apply(app, project, move |tx, project, at| config_live::make_live(tx, project, &detector, at)).await
 }

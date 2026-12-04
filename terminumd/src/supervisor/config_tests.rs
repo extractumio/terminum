@@ -128,7 +128,7 @@ fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
         assert_eq!(result["class"], "extend");
         let applied = submission(tx, &change, &result["replay"], NOW)?;
         assert_eq!(settings::read(tx, PROJECT)?.settings.mode(RULE), Mode::Shadow);
-        assert!(super::config_live::shadowed(tx, PROJECT, NOW)?.iter().any(|s| s.detector == NAME), "the owner's key applies to the trial");
+        assert!(super::config_live::shadowed(tx, PROJECT, &settings::read(tx, PROJECT)?.settings, NOW)?.iter().any(|s| s.detector == NAME), "the owner's key applies to the trial");
         super::config_live::make_live(tx, PROJECT, NAME, NOW + 2)?;
         let live = settings::read(tx, PROJECT)?.settings;
         assert_eq!(live.mode(RULE), Mode::Live);

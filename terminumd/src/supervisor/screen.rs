@@ -139,7 +139,7 @@ async fn screen(State(app): State<Shared>, Path(id): Path<String>, Query(query):
             decisions: super::decisions::cards(tx, &id)?, digest: super::digest::latest(tx, &id)?,
             config_changes: super::config_changes::list(tx, &id, 0)?,
             sunset: super::config_lifecycle::status(tx, &id)?,
-            shadowed: super::config_live::shadowed(tx, &id, at)?,
+            shadowed: super::config_live::shadowed(tx, &id, &saved, at)?,
         })
 
     })).await)

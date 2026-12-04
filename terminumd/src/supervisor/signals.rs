@@ -338,6 +338,13 @@ pub(super) fn round_failed(tx: &Transaction, project: &str, id: &str, metric: &s
         &[Evidence::SupervisorRounds(id.into())], (value, 0.), at)
 }
 
+/// Round `id` of `project` ended: its failures are events of that round, kept on its row (failure, refused), so none
+/// stays raised after it (AC-237).
+pub(super) fn round_ended(tx: &Transaction, project: &str, id: &str) -> Result<(), String> {
+    tx.execute("UPDATE supervisor_signals SET state = 'resolved' WHERE project = ?1 AND detector = 'self.round_failed'
+        AND subject_kind = 'round' AND subject_id = ?2 AND state <> 'resolved'", (project, id)).map(drop).map_err(sql)
+}
+
 /// A code-owned diagnostic carries typed evidence and a fixed metric.
 pub(super) fn diagnostic(tx: &Transaction, project: &str, detector: &str, subject: (&str, &str, &str),
     evidence: &[Evidence], (value, threshold): (f64, f64), at: i64) -> Result<(), String> {

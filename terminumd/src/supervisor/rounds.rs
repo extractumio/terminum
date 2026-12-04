@@ -277,12 +277,11 @@ pub(crate) fn failure(tx: &Transaction, run: &str, why: &str, refused: bool) -> 
     signals::round_failed(tx, &project, &id, metric, value, now())
 }
 
-/// Ends round `run`. Its failure signals are events of this round, kept on its row (failure, refused): they are
-/// resolved with it, so none stays raised after the round (AC-235).
+/// Ends round `run`, and with it its failure signals.
 pub(crate) fn ended(tx: &Transaction, run: &str, at: i64) -> Result<(), String> {
-    tx.execute("UPDATE supervisor_rounds SET ended_at = ?2 WHERE run = ?1", (run, at)).map_err(sql)?;
-    tx.execute("UPDATE supervisor_signals SET state = 'resolved' WHERE detector = 'self.round_failed' AND state <> 'resolved'
-        AND subject_kind = 'round' AND subject_id = (SELECT id FROM supervisor_rounds WHERE run = ?1)", [run]).map(drop).map_err(sql)
+    let round: Option<(String, String)> = tx.query_row("UPDATE supervisor_rounds SET ended_at = ?2 WHERE run = ?1 RETURNING id, project",
+        (run, at), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+    round.map_or(Ok(()), |(id, project)| signals::round_ended(tx, &project, &id))
 }
 
 #[cfg(test)]

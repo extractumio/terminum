@@ -27,6 +27,15 @@ fn attached(name: &str) -> Fixture {
     f
 }
 
+/// Saves `change` applied to the detector's settings, as the owner's settings page would.
+fn edit(f: &Fixture, change: impl FnOnce(&mut settings::RuleSettings)) {
+    f.store.with(|tx| {
+        let mut saved = settings::read(tx, PROJECT)?;
+        change(saved.settings.detectors.entry(NAME.into()).or_default());
+        settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW).map(drop)
+    }).unwrap();
+}
+
 fn effective(f: &Fixture, at: i64) -> Mode {
     f.store.with(|tx| {
         let saved = settings::read(tx, PROJECT)?.settings;
@@ -40,7 +49,7 @@ fn effective(f: &Fixture, at: i64) -> Mode {
 fn ac253_the_owners_key_makes_a_rule_added_after_attach_live_without_ratings() {
     let f = attached("live-key");
     assert_eq!(effective(&f, NOW), Mode::Shadow, "a rule the attach scan did not make live stays in shadow");
-    let listed = f.store.with(|tx| shadowed(tx, PROJECT, NOW)).unwrap();
+    let listed = f.store.with(|tx| shadowed(tx, PROJECT, &settings::read(tx, PROJECT)?.settings, NOW)).unwrap();
     assert_eq!(listed.iter().map(|s| (s.detector.as_str(), s.open)).find(|(d, _)| *d == NAME), Some((NAME, 1)));
     assert!(listed.iter().all(|s| s.detector != "flow.stuck"), "a rule that cannot run is not offered");
     let change = f.store.with(|tx| make_live(tx, PROJECT, NAME, NOW)).unwrap();
@@ -50,7 +59,7 @@ fn ac253_the_owners_key_makes_a_rule_added_after_attach_live_without_ratings() {
          JOIN supervisor_detector_lifecycle l ON l.project = c.project AND l.detector = c.detector WHERE c.id = ?1",
         [change], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(sql)).unwrap();
     assert_eq!((class.as_str(), author.as_str(), since), ("owner", "human", NOW), "the inactivity clock starts at the press");
-    assert!(f.store.with(|tx| shadowed(tx, PROJECT, NOW)).unwrap().iter().all(|s| s.detector != NAME));
+    assert!(f.store.with(|tx| shadowed(tx, PROJECT, &settings::read(tx, PROJECT)?.settings, NOW)).unwrap().iter().all(|s| s.detector != NAME));
     let again = f.store.with(|tx| make_live(tx, PROJECT, NAME, NOW + 1)).unwrap_err();
     assert!(again.contains("in shadow"), "{again}");
     f.store.with(|tx| config_changes::revert(tx, PROJECT, change, NOW + 2)).unwrap();
@@ -61,26 +70,12 @@ fn ac253_the_owners_key_makes_a_rule_added_after_attach_live_without_ratings() {
 fn ac253_the_key_refuses_a_muted_off_or_disabled_detector() {
     let f = attached("live-key-refused");
     let refused = |at| f.store.with(|tx| make_live(tx, PROJECT, NAME, at)).unwrap_err();
-    f.store.with(|tx| {
-        let mut saved = settings::read(tx, PROJECT)?;
-        saved.settings.detectors.entry(NAME.into()).or_default().mute = Some(settings::Mute {
-            reason: "Noisy.".into(), until: NOW + DAY, owner: Some("human".into()), mode: Some(Mode::Shadow) });
-        settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW).map(drop)
-    }).unwrap();
+    edit(&f, |config| config.mute = Some(settings::Mute {
+        reason: "Noisy.".into(), until: NOW + DAY, owner: Some("human".into()), mode: Some(Mode::Shadow) }));
     assert!(refused(NOW).contains("not muted"));
-    f.store.with(|tx| {
-        let mut saved = settings::read(tx, PROJECT)?;
-        let config = saved.settings.detectors.entry(NAME.into()).or_default();
-        config.mute = None;
-        config.mode = Some(Mode::Off);
-        settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW).map(drop)
-    }).unwrap();
+    edit(&f, |config| { config.mute = None; config.mode = Some(Mode::Off); });
     assert!(refused(NOW).contains("on"));
-    f.store.with(|tx| {
-        let mut saved = settings::read(tx, PROJECT)?;
-        saved.settings.detectors.remove(NAME);
-        settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW).map(drop)
-    }).unwrap();
+    edit(&f, |config| config.mode = None);
     f.write("UPDATE project_supervisor SET enabled = 0 WHERE project = ?1", [PROJECT]);
     assert!(refused(NOW).contains("disabled"));
     assert!(f.store.with(|tx| make_live(tx, PROJECT, "flow.unknown", NOW)).is_err());

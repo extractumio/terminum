@@ -312,7 +312,7 @@ pub(super) fn apply(tx: &Transaction, project: &str, rule: Rule, next: Option<Ru
     Ok(settings::write_at(tx, project, revision, settings, at)?.revision)
 }
 
-fn applied(tx: &Transaction, id: i64, revision: i64, at: i64) -> Result<(), String> {
+pub(super) fn applied(tx: &Transaction, id: i64, revision: i64, at: i64) -> Result<(), String> {
     tx.execute("UPDATE supervisor_config_changes SET applied_at = ?2, applied_revision = ?3, decision = 'applied' WHERE id = ?1",
         (id, at, revision)).map(drop).map_err(sql)
 }
