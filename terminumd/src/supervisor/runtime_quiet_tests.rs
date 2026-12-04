@@ -5,11 +5,8 @@
 use std::path::Path;
 
 use super::*;
+use super::tests::ready;
 use crate::supervisor::{self, engine_tests::{Fixture, NOW, PROJECT}};
-
-fn ready(store: &Store) -> Project {
-    store.snapshot(SCHEMA, enabled).unwrap().remove(0)
-}
 
 /// Moves with every commit of another connection to the store.
 fn commits(root: &Path) -> impl Fn() -> i64 {
@@ -78,6 +75,8 @@ async fn ac213_an_aged_rule_runs_when_its_age_crosses_the_limit_not_every_beat()
     assert!(!aged());
     collect_project(&app, &ready(s), || crosses + 1).unwrap();
     assert!(aged(), "the bug's age crossed its limit with no change on the board");
+    assert_eq!(app.supervisor.beats.get(PROJECT, ready(s).generation).unwrap().aged_due, None,
+        "a P1 bug past its limit has no P0 level hours ahead");
 }
 
 /// An owner's ruling, an incident press or a round's finding writes no journal row: its wake runs the chores at once.

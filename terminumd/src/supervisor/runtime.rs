@@ -15,7 +15,7 @@ use crate::http::off;
 use crate::tasks::{api::answer, ops::{check_project, now, rows, sql}, store::Store};
 
 use super::{DAY, Evaluation, EvaluationInputs, Evidence, Reading, Rule, SCHEMA, Window,
-    attach, beat::{self, Beat, Beats}, evaluate_snapshot, flow, incidents, rounds, samples, sensors::{Pending, Sensors}, settings, settings_api, signals};
+    attach, beat::{self, Beats}, evaluate_snapshot, flow, incidents, rounds, samples, sensors::{Pending, Sensors}, settings, settings_api, signals};
 
 const BEAT: i64 = 10;
 const DEAD_AFTER: i64 = 3 * BEAT;
@@ -180,6 +180,7 @@ impl Runtime {
         let _scope = self.scopes.lock();
         let projects = store.snapshot(SCHEMA, enabled)?;
         self.sensors.refresh(projects.iter().map(|p| (p.id.as_str(), p.generation)), at);
+        self.beats.keep(&projects.iter().map(|p| p.id.as_str()).collect::<Vec<_>>());
         Ok(projects)
     }
 }
@@ -220,7 +221,7 @@ struct Batch {
 }
 
 fn read_batch(
-    tx: &Transaction, app: &Shared, project: &Project, at: i64, gaps: &super::sensors::Gaps, memo: Option<Beat>,
+    tx: &Transaction, app: &Shared, project: &Project, at: i64, gaps: &super::sensors::Gaps, age_due: bool,
 ) -> Result<Batch, String> {
     let cursor = tx.query_row("SELECT seq FROM supervisor_changes WHERE project = ?1 AND seq > ?2
         ORDER BY seq DESC LIMIT 1", (&project.id, project.cursor), |r| r.get(0))
@@ -240,14 +241,11 @@ fn read_batch(
     let samples_ready = project.last_sample.is_some_and(|last| last >= previous);
     let hooks_ready = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_hook_counts WHERE project = ?1 AND at >= ?2)",
         (&project.id, previous), |r| r.get::<_, bool>(0)).map_err(sql)?;
-    // An aged rule's reading changes level only when its age crosses a limit; a change or a sample runs it anyway, and
-    // the chores do, for what reaches no journal: another project's run freeing a shared agent's slot, a slot setting.
-    let age_due = beat::chores_due(memo, at) || memo.is_some_and(|m| m.aged_due.is_some_and(|due| at >= due));
     let rules = Rule::ALL.iter().copied().filter(|rule| match rule {
         Rule::CollectorDead | Rule::LineDead => false,
         Rule::QueueGrowth | Rule::LimitNear | Rule::StalePlan => samples_ready || sampled || scan_due,
         Rule::Loop | Rule::Subagents => hooks_ready || sampled || scan_due,
-        Rule::WaitHuman | Rule::Starved | Rule::UserBugAge => age_due || changed,
+        rule if beat::AGED.contains(rule) => age_due || changed,
         // a task's event or move resolves it at once; its samples come every 15 minutes
         Rule::Stuck => samples_ready || changed,
         _ => changed,
@@ -282,6 +280,7 @@ fn read_batch(
 fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> Result<(), String> {
     let pending = app.supervisor.sensors.take(&project.id, project.generation);
     let memo = app.supervisor.beats.get(&project.id, project.generation);
+    let mut chores = false;
     let batch = app.tasks.snapshot(SCHEMA, |tx| {
         let current = tx.query_row("SELECT EXISTS (SELECT 1 FROM project_supervisor
             WHERE project = ?1 AND enabled = 1 AND generation = ?2)",
@@ -290,15 +289,17 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
         // On a same-second re-enable the previous rule evaluation still owns
         // that timestamp. Leave the new scope due until it can record results.
         let due = project.last_ok.is_some() || project.last_evaluation.is_none_or(|last| at > last);
-        (current && due).then(|| read_batch(tx, app, project, at, &pending.overflow, memo)).transpose()
+        chores = beat::chores_due(memo, at);
+        // Aged rules run at a crossing, a change or a sample, and with the chores for a slot another project freed.
+        let age_due = chores || memo.and_then(|m| m.aged_due).is_some_and(|due| at >= due);
+        (current && due).then(|| read_batch(tx, app, project, at, &pending.overflow, age_due)).transpose()
     })?;
     let Some(batch) = batch else { return Ok(()) };
     let at = batch.at;
     let evaluated = batch.evaluation.is_some().then_some(at);
-    let aged_due = batch.evaluation.as_ref().and_then(|e| beat::aged_due(&e.detectors));
+    let aged_due = batch.evaluation.as_ref().and_then(|e| beat::aged_due(&e.detectors)).unwrap_or(memo.and_then(|m| m.aged_due));
     // A quiet beat writes nothing: the heartbeat is in memory for the watchdog (AC-219), stored with the chores.
     let news = evaluated.is_some() || batch.sampled || !pending.is_empty();
-    let chores = beat::chores_due(memo, at);
     if !(news || chores || project.reported_dead) {
         app.supervisor.beats.ran(&project.id, project.generation, at, aged_due, false);
         return Ok(());

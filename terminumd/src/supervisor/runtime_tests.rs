@@ -14,7 +14,7 @@ fn write(store: &Store, sql: &str, args: impl Params) {
     store.with(|tx| tx.execute(sql, args).map(drop).map_err(crate::tasks::ops::sql)).unwrap();
 }
 
-fn ready(store: &Store) -> Project {
+pub(super) fn ready(store: &Store) -> Project {
     store.snapshot(SCHEMA, enabled).unwrap().remove(0)
 }
 
@@ -37,7 +37,7 @@ async fn ac216_project_off_is_inert_and_a_new_generation_rejects_old_work() {
 
     set_enabled(store, PROJECT, true, NOW).unwrap();
     let project = ready(store);
-    let batch = store.snapshot(SCHEMA, |tx| read_batch(tx, &app, &project, NOW, &Default::default(), None)).unwrap();
+    let batch = store.snapshot(SCHEMA, |tx| read_batch(tx, &app, &project, NOW, &Default::default(), true)).unwrap();
     let pending = app.supervisor.sensors.take(PROJECT, project.generation);
     write(store, "INSERT INTO supervisor_changes (project, source, source_id)
         VALUES (?1, 'tasks', 'pending-incident-card')", [PROJECT]);

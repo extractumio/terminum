@@ -64,7 +64,7 @@ fn open_rounds(tx: &rusqlite::Transaction, at: i64) -> Result<Vec<Active>, Strin
 /// hold it. Answers whether a round is open or may be (an error), so the next tick looks again.
 async fn beat(app: &Shared, look: bool) -> (bool, Result<(), String>) {
     let (open, admitted) = if look { (end_due(app).await, admit_waiting(app).await) } else { (Ok(false), Ok(false)) };
-    let busy = *open.as_ref().unwrap_or(&true) || *admitted.as_ref().unwrap_or(&true);
+    let busy = !matches!((&open, &admitted), (Ok(false), Ok(false)));
     (busy, open.and(admitted).and(gates(app).await))
 }
 

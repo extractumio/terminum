@@ -40,7 +40,7 @@ impl Hours {
     }
 
     /// The ages, in minutes, at which a waiting P0 task reaches level 2 and level 3.
-    pub(super) fn minutes(self) -> (f64, f64) {
+    fn minutes(self) -> (f64, f64) {
         (self.level2_hours * 60.0, (self.level2_hours + self.level3_hours) * 60.0)
     }
 }
@@ -63,6 +63,13 @@ pub(super) fn judge(q: &Query<'_, '_>, mut reading: Reading, waiting_p0: bool, n
     let reason = Some(held(q, &reading.subject_id, named)?);
     reading.score_raises.push(Raise { score: Score::Impact, from: 0, to, rule: RULE.into(), reason });
     Ok(reading)
+}
+
+/// When `reading`, an age since `since`, next crosses its limit, or a waiting P0 task's level hours (AC-213).
+pub(super) fn next_due(q: &Query<'_, '_>, reading: &Reading, since: i64, waiting_p0: bool) -> Option<i64> {
+    let limit = reading.limits(q.detector.threshold).map(|(_, limit)| limit);
+    let levels = waiting_p0.then(|| q.detector.p0_hours.minutes()).into_iter().flat_map(|(two, three)| [two, three]);
+    limit.into_iter().chain(levels).filter_map(|minutes| super::beat::crossing(since, minutes, q.window.end)).min()
 }
 
 /// Whether one of the project's `agents` that may run task `id` (the one it names, else any) has a free slot.

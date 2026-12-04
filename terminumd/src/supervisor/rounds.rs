@@ -36,13 +36,8 @@ async fn saved_case(State(app): State<Shared>, Path((project, case)): Path<(Stri
 
 async fn signal(State(app): State<Shared>, Path((project, key)): Path<(String, String)>) -> Response {
     let requested = store(&app, move |tx| request(tx, &project, &key, None)).await;
-    answer(woken(&app, requested))
-}
-
-/// A press's request wakes the rounds loop, which otherwise looks only while a round is open (AC-233).
-fn woken(app: &Shared, requested: Result<Value, String>) -> Result<Value, String> {
-    if requested.is_ok() { app.supervisor.wake_rounds(); }
-    requested
+    // A press's request wakes the rounds loop, which otherwise looks only while a round is open (AC-233).
+    answer(requested.inspect(|_| app.supervisor.wake_rounds()))
 }
 
 async fn incident(State(app): State<Shared>, Path(id): Path<i64>) -> Response {
@@ -55,7 +50,7 @@ async fn incident(State(app): State<Shared>, Path(id): Path<i64>) -> Response {
             .ok_or("This incident has no retained signal to investigate.")?;
         request(tx, &project, &key, Some(id))
     }).await;
-    answer(woken(&app, requested))
+    answer(requested.inspect(|_| app.supervisor.wake_rounds()))
 }
 
 fn request(tx: &Transaction, project: &str, key: &str, incident: Option<i64>) -> Result<Value, String> {

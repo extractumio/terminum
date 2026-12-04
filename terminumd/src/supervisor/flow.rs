@@ -124,8 +124,8 @@ pub(super) fn wait_human(q: &Query<'_, '_>) -> Result<Measurements, String> {
         if age.exceeds(q.detector.threshold).is_some() {
             age.evidence.extend(history_evidence.iter().cloned());
             out.readings.push(age);
-        } else if let Some(due) = age.limits(q.detector.threshold).and_then(|(_, limit)| super::beat::crossing(at, limit, q.window.end)) {
-            out.due_at(due);
+        } else {
+            out.due_at(age.limits(q.detector.threshold).and_then(|(_, limit)| super::beat::crossing(at, limit, q.window.end)));
         }
     }
     Ok(out)
@@ -260,7 +260,9 @@ pub(super) fn starved(q: &Query<'_, '_>) -> Result<Measurements, String> {
         if waiting::free_slot(q.tx, &slots, &agents, q.project, &id, assigned.as_deref())? {
             let evidence = std::iter::once(task(&id)).chain(event.map(events)).collect();
             let reading = Reading::new("task", id, "todo_minutes", (q.window.end - entered) as f64 / 60.0, evidence, Source::AgeSince(entered));
-            out.readings.push(waiting::judge(q, reading, p0, assigned.as_deref())?);
+            let reading = waiting::judge(q, reading, p0, assigned.as_deref())?;
+            out.due_at(waiting::next_due(q, &reading, entered, p0));
+            out.readings.push(reading);
         }
     }
     Ok(out)
@@ -275,10 +277,14 @@ pub(super) fn bugs(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let bugs = rows(q.tx, "SELECT id, created_at, severity = 'P0' AND status = 'TODO', agent FROM tasks WHERE project = ?1
         AND archived_at IS NULL AND type = 'Bug' AND severity IN ('P0','P1') AND status NOT IN ('DONE','FAILED') AND created_at BETWEEN 1 AND ?2",
         (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?)))?;
-    let readings = bugs.into_iter().map(|(id, at, waiting_p0, named)| waiting::judge(q, Reading::new(
-        "task", &id, "open_bug_minutes", (q.window.end - at) as f64 / 60.0, vec![task(&id)], Source::AgeSince(at)), waiting_p0, named.as_deref()))
-        .collect::<Result<_, _>>()?;
-    Ok(Measurements { readings, ..Measurements::default() })
+    let mut out = Measurements::default();
+    for (id, at, waiting_p0, named) in bugs {
+        let reading = waiting::judge(q, Reading::new("task", &id, "open_bug_minutes", (q.window.end - at) as f64 / 60.0,
+            vec![task(&id)], Source::AgeSince(at)), waiting_p0, named.as_deref())?;
+        out.due_at(waiting::next_due(q, &reading, at, waiting_p0));
+        out.readings.push(reading);
+    }
+    Ok(out)
 }
 
 /// AC-213: an IN PROGRESS task linked to a session nobody works on, by the collector's session samples
