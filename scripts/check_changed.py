@@ -38,7 +38,7 @@ import live_slots  # noqa: E402
 from check_logs import bounded_log, preserve_attempt, tail as log_tail
 from check_cancel import run_guard  # noqa: E402
 from check_step import LEFT  # noqa: E402
-from load_gate import after_gates, for_task, full_run_held  # noqa: E402
+from load_gate import for_task, full_run_held  # noqa: E402
 from worktree import common_dir, Refused  # noqa: E402
 from worktree_fresh import PIPELINE  # noqa: E402
 
@@ -124,8 +124,8 @@ def own_pass(base, root=None):
         return False, f"no pass on this content, and HEAD is no clean merge of {base}"
     ident = content_id(git("rev-parse", f"{own}^{{tree}}", cwd=root).strip())
     if not has_passed(ident, root):
-        warned = shared_mark(ident, root, "warned")
-        warned = warned.read_text().strip() if warned and warned.exists() else None
+        mark = shared_mark(ident, root, "warned")
+        warned = mark.read_text().strip() if mark and mark.exists() else None
         return False, f"its pass on {own[:9]} {warned}: that tree's own" if warned else f"no pass recorded on {own[:9]}"
     names = lambda between: set(git("diff", "--name-only", "--no-renames", between, cwd=root).splitlines())  # noqa: E731
     theirs = names(f"{own}...{base}")
@@ -151,12 +151,11 @@ def keep_pass(ident, root=None):
     stamp = time.strftime("%Y-%m-%d %H:%M\n")
     warned = " and ".join(w for w, kind in (("skipped timed checks", "skipped"), ("passed only on a retry", "retried"))
                           if note(root, kind))
-    marks = [(root / ".checks" / f"changed-{ident}.ok", stamp),   # a warned one shared only as what it warned of
-             (shared_mark(ident, root, "warned" if warned else "ok"), f"{warned}\n" if warned else stamp)]
-    for mark, text in marks:
+    kind, text = ("warned", f"{warned}\n") if warned else ("ok", stamp)   # shared: what it warned of, never a pass
+    for mark, words in ((root / ".checks" / f"changed-{ident}.ok", stamp), (shared_mark(ident, root, kind), text)):
         if mark:
             mark.parent.mkdir(parents=True, exist_ok=True)
-            mark.write_text(text)
+            mark.write_text(words)
 
 
 def is_doc(path):
@@ -334,12 +333,9 @@ def tail(log):
 
 def attempt(root, name, command, log, nice, landing):
     """One run of a step, its output in log: its exit code and seconds."""
-    say = lambda words: print(words, flush=True)  # noqa: E731
     heavy = nullcontext()
-    if "cargo " in command:
-        if not landing:   # no new build while a task's gate waits for a quiet machine (AC-146)
-            after_gates(root, name, say)
-        heavy = heavy_slots.slot(root, name, landing, say)
+    if "cargo " in command:   # no new build while a task's gate waits for a quiet machine (AC-146)
+        heavy = heavy_slots.slot(root, name, landing, lambda words: print(words, flush=True), yields=True)
     with heavy, bounded_log(root, log) as out:
         started = time.monotonic()
         # under make check's guard (AC-102): a step that leaves a process or a file fails here too
@@ -445,14 +441,15 @@ def main(argv):
         return 0
     ident = tree_id()
     # this content passed, or the commit a merge of the base went into, which the base left alone (AC-198)
-    reused, said = (True, f"targeted: passed already on {ident}") if has_passed(ident) else own_pass(args.base)
-    if reused and not args.force:
-        print(said)
-        say_late(REPO)
-        if note(REPO, "skipped"):
-            print("note: --force runs them")
-        return 0
-    print("targeted: --force: run again" if args.force else f"targeted: no pass reused: {said}")
+    if not args.force:
+        reused, said = (True, f"targeted: passed already on {ident}") if has_passed(ident) else own_pass(args.base)
+        if reused:
+            print(said)
+            say_late(REPO)
+            if note(REPO, "skipped"):
+                print("note: --force runs them")
+            return 0
+        print(f"targeted: no pass reused: {said}")
     failed = run(steps)
     say_failed(REPO, failed)
     print(f"targeted: FAIL {' '.join(failed)}" if failed else "targeted: PASS")

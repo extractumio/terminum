@@ -708,7 +708,7 @@ Scenario: AC-198 happy path — several tasks verified at once
 
 Scenario: AC-198 edge — the machine stays usable with three running
   Given three Verifies running
-  Then terminumd counts no load of its own: each line paces its heavy steps itself, this repository's by the slots its steps share with every tree, a heavy-build slot for each cargo step and a live-check slot for each real-program one (`terminum-lifecycle.md` AC-104), and by the quiet-machine wait before its timed checks (AC-146), while which no Verify's or tree's cargo step starts a build, so parallel Verifies do not skip each other's timed checks
+  Then terminumd counts no load of its own: each line paces its heavy steps itself, this repository's by the slots its steps share with every tree, a heavy-build slot for each cargo step and a live-check slot for each real-program one (`terminum-lifecycle.md` AC-104), and by the quiet-machine wait before its timed checks (AC-146); while a gate waits, no Verify's or tree's cargo step starts a build, so parallel Verifies do not skip each other's timed checks
   And each run's "Check ends after" counts from its own start, its waits for a slot included
   When API-12's Verify passes with its timed checks skipped, the machine busy for 15 minutes (AC-146)
   Then API-12 joins a batch, and its history and its agent hear "API-12's Verify passed without the timed checks a busy machine skipped (AC-146): they did not run before its batch." with the checks named

@@ -4,7 +4,6 @@ from contextlib import redirect_stdout
 import importlib.util
 import io
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest import mock

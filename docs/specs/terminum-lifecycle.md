@@ -945,7 +945,8 @@ Scenario: AC-146 edge — no new build while a task's gate waits
   When another tree's or Verify's cargo step (the debug build, clippy, cargo test) is about to take its heavy-build slot
   Then it says once "slot: cargo waits while a task's timed checks wait for a quiet machine" and starts no build until no gate waits
   So the builds running end, the load the heavy-build slots make falls, and the waiting gate starts its timed steps 3 quiet minutes later instead of skipping them for each other's builds
-  But a cargo step waits so 15 minutes at most, then says "slot: cargo waited for 15 minutes for quiet-machine gates: starting" and goes on
+  And a cargo step already waiting for a heavy-build slot takes none while a gate waits
+  But a cargo step waits so 15 minutes at most, however many gates follow one another, then says "slot: cargo waited for 15 minutes for quiet-machine gates: going on" and takes a slot as usual
   And the landing's own slot and the install never wait for a gate, and a gate that ended, its timed steps running, holds no build back
 
 Scenario: AC-146 edge — a task's timed checks beside a full run
