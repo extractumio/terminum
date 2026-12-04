@@ -79,14 +79,20 @@ fn asks(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
 /// AC-210), or only task `one` (its store key): each has a line naming those tasks; another set of them, or one of them
 /// moved since, is a new line.
 fn needs_run(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
-    let mut out = Vec::new();
-    for n in crate::dispatcher::after::needing_run(tx, one, false)? {
+    let one = one.map(|k| [k]);
+    Ok(crate::dispatcher::after::needing_run(tx, one.as_ref().map(|k| k.as_slice()), false)?.into_iter().map(|n| {
         let key = format!("run|{}|{}", n.moved, n.tasks.join(","));
-        let seen: Option<String> = tx.query_row("SELECT line_seen FROM tasks WHERE id = ?1", [&n.key], |r| r.get(0)).map_err(ops::sql)?;
-        let due = seen.as_deref() != Some(key.as_str());
-        out.push(Asks { words: format!("{} waits for your RUN of {}", n.id, n.tasks.join(", ")), id: n.id, project: n.project, failed: false, key, due, report: false });
-    }
-    Ok(out)
+        let due = n.seen.as_deref() != Some(key.as_str());
+        Asks { words: format!("{} waits for your RUN of {}", n.id, n.tasks.join(", ")), id: n.id, project: n.project, failed: false, key, due, report: false }
+    }).collect())
+}
+
+/// Every line of what needs a human but reports': WAIT FOR HUMAN, FAILED, and the waits a human must RUN for; or only
+/// task `one`'s (its store key).
+fn lines(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
+    let mut all = asks(tx, one)?;
+    all.extend(needs_run(tx, one)?);
+    Ok(all)
 }
 
 /// Critical reports' lines, in FAILED's red until read or closed (terminum-reports.md AC-271).
@@ -107,16 +113,10 @@ pub fn keep_seen(tx: &Transaction, id: &str, key: Option<&str>) -> Result<bool, 
     let task = ops::key_of(tx, id)?;
     let key = match key {
         Some(k) => k.to_string(),
-        None => {
-            let line = match asks(tx, Some(&task))?.pop() {
-                Some(a) => Some(a),
-                None => needs_run(tx, Some(&task))?.pop(),
-            };
-            match line {
-                Some(a) => a.key,
-                None => return Ok(false),              // it needs no human: no line to see
-            }
-        }
+        None => match lines(tx, Some(&task))?.pop() {
+            Some(a) => a.key,
+            None => return Ok(false),                  // it needs no human: no line to see
+        },
     };
     let had: Option<Option<String>> = tx.query_row("SELECT line_seen FROM tasks WHERE id = ?1", [&task], |r| r.get(0)).optional().map_err(ops::sql)?;
     if had.flatten().as_deref() == Some(key.as_str()) {
@@ -183,9 +183,8 @@ impl Marks {
                 WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL
                     AND (t.status = 'FAILED' OR NOT {queued})"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
-            attention.extend(asks(tx, None)?);
-            // in WAIT FOR HUMAN's yellow, never among its cards: they stand in TODO (terminum-dispatcher.md AC-210)
-            attention.extend(needs_run(tx, None)?);
+            // a wait a human must RUN for is in WAIT FOR HUMAN's yellow, never among its cards: it stands in TODO (AC-210)
+            attention.extend(lines(tx, None)?);
             Ok(Held { counts, sessions, attention, cards, reports: crate::reports::inbox::marks(tx)? })
         });
         // a passing failure says nothing about the tasks: the last numbers stand

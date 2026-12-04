@@ -21,18 +21,16 @@ export function queuedWords(t) {
 /** What a kept press of task `t` waits for, or null: other tasks (terminum-dispatcher.md AC-210), by their IDs, those
  *  of them nobody runs while Auto-Dispatch is off named as needing the human's RUN; or its agent's room, with its
  *  place in the queue (AC-169). */
-export function waitWords(t) {
-  if (!t.waits_for) return t.waits ? queuedWords(t) : null;
-  const run = t.needs_run?.length ? `; ${t.needs_run.join(", ")} ${t.needs_run.length === 1 ? "needs" : "need"} your RUN` : "";
-  return `waits for ${t.waits_for.join(", ")}${run}`;
-}
+export const waitWords = (t) => waitLine(t)?.words ?? null;
 
-/** Why task `t`'s kept press waits, for its card's hover. */
-function waitWhy(t) {
-  if (!t.waits_for) return "Run waits for that agent's room, then starts";
-  const n = t.needs_run?.length ?? 0;
-  if (!n) return "Dispatcher goes on with it in its conversation once they are DONE";
-  return `Project Auto-Dispatch is off and nothing runs or queues ${t.needs_run.join(", ")}: RUN ${n === 1 ? "it from its" : "them from their"} own card. Dispatcher goes on with ${t.id} in its conversation once they are DONE.`;
+/** A kept press's words and why, for the card's line and hover; null with none. */
+function waitLine(t) {
+  if (!t.waits_for) return t.waits ? { words: queuedWords(t), why: "Run waits for that agent's room, then starts" } : null;
+  const waits = `waits for ${t.waits_for.join(", ")}`, run = t.needs_run ?? [];
+  if (!run.length) return { words: waits, why: "Dispatcher goes on with it in its conversation once they are DONE" };
+  const one = run.length === 1, ids = run.join(", ");
+  return { words: `${waits}; ${ids} ${one ? "needs" : "need"} your RUN`,
+    why: `Project Auto-Dispatch is off and nothing runs or queues ${ids}: RUN ${one ? "it from its" : "them from their"} own card. Dispatcher goes on with ${t.id} in its conversation once they are DONE.` };
 }
 
 /** What a session in an agent's slot does now (terminum-dispatcher.md AC-138), by terminumd's slot `s` and its live
@@ -47,7 +45,8 @@ export function slotState(s, row) {
 export function cardState(t) {
   const s = t.session;
   const line = (cls, words, why) => ({ cls, words, why });
-  if (waitWords(t)) return line("waiting", waitWords(t), waitWhy(t));
+  const wait = waitLine(t);
+  if (wait) return line("waiting", wait.words, wait.why);
   if (!s && !t.run) return null;
   const open = t.status === "IN PROGRESS";
   if (t.run === "no_result") return line("stopped", "DONE, no result");

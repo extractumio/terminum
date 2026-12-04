@@ -248,6 +248,9 @@ pub fn queued_task(t: &str) -> String {
     format!("{t}.id IN (SELECT task FROM ({}))", members())
 }
 
+/// The IDs of the tasks wait `w` waits for (AC-210), as a JSON array, in its order.
+pub(crate) const AFTER_IDS: &str = "(SELECT json_group_array(x.slug) FROM json_each(w.after) j JOIN tasks x ON x.id = j.value)";
+
 /// A card's wait: its agent, place in that agent's whole queue and the primary task that can cancel the press; or the
 /// tasks it waits for (AC-210), which hold no place in a queue, and those of them that need a human's RUN.
 pub struct CardWait {
@@ -279,7 +282,7 @@ pub fn on_cards(tx: &Transaction, keys: &[&str]) -> Result<HashMap<String, CardW
     let found = rows(tx, &format!("WITH queue AS (
             SELECT w.task, t.slug, COALESCE(a.name, w.agent_id) agent,
                 row_number() OVER (PARTITION BY w.agent_id, w.after IS NULL ORDER BY {ORDER}) position,
-                CASE WHEN w.after IS NULL THEN '[]' ELSE (SELECT json_group_array(x.slug) FROM json_each(w.after) j JOIN tasks x ON x.id = j.value) END after
+                CASE WHEN w.after IS NULL THEN '[]' ELSE {AFTER_IDS} END after
             FROM run_waits w JOIN tasks t ON t.id = w.task LEFT JOIN agents a ON a.id = w.agent_id), members AS ({})
         SELECT m.task, q.agent, q.position, q.slug, q.after FROM members m
         JOIN queue q ON q.task = m.press JOIN run_waits w ON w.task = m.press
@@ -287,12 +290,13 @@ pub fn on_cards(tx: &Transaction, keys: &[&str]) -> Result<HashMap<String, CardW
         ORDER BY {}", members(), member_order("m.task")),
         [super::runs::listed_keys(keys)], |r| Ok((r.get(0)?, CardWait { agent: r.get(1)?, position: r.get(2)?, task: r.get(3)?,
             after: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(), needs_run: Vec::new() })))?;
-    let mut marks = HashMap::new();
+    let mut marks: HashMap<String, CardWait> = HashMap::new();
     for (key, mark) in found {
         marks.entry(key).or_insert(mark);
     }
-    if marks.values().any(|m: &CardWait| !m.after.is_empty()) {
-        for n in super::after::needing_run(tx, None, false)? {
+    let waiting: Vec<&str> = marks.iter().filter(|(_, m)| !m.after.is_empty()).map(|(k, _)| k.as_str()).collect();
+    if !waiting.is_empty() {
+        for n in super::after::needing_run(tx, Some(&waiting), false)? {
             if let Some(m) = marks.get_mut(&n.key) {
                 m.needs_run = n.tasks;
             }

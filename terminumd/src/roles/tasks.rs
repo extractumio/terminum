@@ -16,11 +16,12 @@ pub async fn list_runs(app: &Shared, boss: &Boss) -> Result<String, String> {
         let waits: Vec<Value> = ops::rows(tx, &format!("SELECT t.slug, a.name FROM run_waits w JOIN tasks t ON t.id = w.task LEFT JOIN agents a ON a.id = w.agent_id WHERE w.project = ?1 AND w.after IS NULL ORDER BY {}", waits::ORDER),
                                           [&project], |r| Ok(json!({"task": r.get::<_, String>(0)?, "waits_for": r.get::<_, Option<String>>(1)?})))?;
         // a wait for other tasks holds no slot: it names them, and those a human must RUN first (terminum-dispatcher.md AC-210)
-        let needs: std::collections::HashMap<String, Vec<String>> = crate::dispatcher::after::needing_run(tx, None, false)?.into_iter().map(|n| (n.key, n.tasks)).collect();
-        let for_tasks: Vec<Value> = ops::rows(tx, "SELECT w.task, t.slug, (SELECT json_group_array(x.slug) FROM json_each(w.after) j JOIN tasks x ON x.id = j.value)
-            FROM run_waits w JOIN tasks t ON t.id = w.task WHERE w.project = ?1 AND w.after IS NOT NULL ORDER BY w.at, w.rowid",
-            [&project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
-            .into_iter().map(|(key, task, on)| json!({"task": task, "waits_for": serde_json::from_str::<Value>(&on).unwrap_or_default(), "needs_a_run": needs.get(&key).cloned().unwrap_or_default()})).collect();
+        let after: Vec<(String, String, String)> = ops::rows(tx, &format!("SELECT w.task, t.slug, {} FROM run_waits w JOIN tasks t ON t.id = w.task
+            WHERE w.project = ?1 AND w.after IS NOT NULL ORDER BY w.at, w.rowid", waits::AFTER_IDS), [&project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let keys: Vec<&str> = after.iter().map(|(k, _, _)| k.as_str()).collect();
+        let mut needs: std::collections::HashMap<String, Vec<String>> = crate::dispatcher::after::needing_run(tx, Some(&keys), false)?.into_iter().map(|n| (n.key, n.tasks)).collect();
+        let for_tasks: Vec<Value> = after.into_iter().map(|(key, task, on)| json!({"task": task, "waits_for": serde_json::from_str::<Value>(&on).unwrap_or_default(),
+            "needs_a_run": needs.remove(&key).unwrap_or_default()})).collect();
         let live: Vec<Value> = runs::live(tx)?.into_iter().filter(|r| r.project == project && r.holds_slot()).map(|r| json!({
             "run": r.id, "kind": if r.ad_hoc() { "session" } else { "task" }, "tasks": r.ids, "open": r.open, "status": r.status, "agent": r.agent_name,
             "state": r.state.label(), "session": r.pane_key, "working": !r.turn_ended, "asked_a_human": r.asked,

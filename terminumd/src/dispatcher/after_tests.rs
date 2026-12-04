@@ -56,7 +56,7 @@ mod needing_run {
             tx.execute("UPDATE tasks SET session_key = NULL WHERE id = ?1", [&idle.key]).map_err(sql)?;
             tx.execute("UPDATE projects SET auto_on = 1 WHERE id = 'api'", []).map_err(sql)?;
             assert!(named(tx).is_empty(), "Auto-Dispatch on starts it, so nobody is told");
-            assert_eq!(needing_run(tx, Some(&waiter.key), true)?.pop().map(|n| n.tasks), Some(vec![idle.id.clone()]), "wait_for_task's answer names the same, whatever the switch");
+            assert_eq!(needing_run(tx, Some(&[waiter.key.as_str()]), true)?.pop().map(|n| n.tasks), Some(vec![idle.id.clone()]), "wait_for_task's answer names the same, whatever the switch");
             tx.execute("UPDATE projects SET auto_on = 0 WHERE id = 'api'", []).map_err(sql)?;
             let before = needing_run(tx, None, false)?.pop().unwrap().moved;
             ops::move_to(tx, HUMAN, &idle.id, "IN PROGRESS", 3)?;
