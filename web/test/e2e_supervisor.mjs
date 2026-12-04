@@ -83,6 +83,7 @@ async function fixture(page, theme) {
       timeline: [{ number: 1, at: DATE, kind: "breaker", ref: "42", data: { detector: RULE } }],
     } });
     if (configuration.reverts(suffix, method)) return json(route, { change: 7 });
+    if (configuration.makesLive(suffix, method)) return json(route, { change: 8 });
     if (suffix === "/screen") return json(route, { project_name: "API service",
       ...scorecardFixture(DATE),
       agent_rates: [{ task_type: "Debt", agent: "mine", agent_name: "API agent",

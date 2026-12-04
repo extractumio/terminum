@@ -54,7 +54,7 @@ fn ac215_replay_reports_quality_only_in_labelled_weeks() {
     assert!(!unlabelled.contains("Quality over labelled weeks"));
 
     // Week ending NOW - WEEK: a right decision, a matched hold verdict and a fix that later recurs.
-    // Week ending NOW: an explicit wrong verdict after a right check, a useful-then-wrong report verdict, a miss.
+    // Week ending NOW: an explicit wrong verdict after a right check, a miss.
     action(&f, 1, PROJECT, &[(1, NOW - WEEK - 100, "right")]);
     action(&f, 2, PROJECT, &[(1, NOW - 100, "right"), (0, NOW - 50, "wrong")]);
     action(&f, 3, PROJECT, &[(1, NOW - 100, "undecided")]);
@@ -74,11 +74,6 @@ fn ac215_replay_reports_quality_only_in_labelled_weeks() {
         (PROJECT, NOW - 2 * WEEK, OTHER));
     f.write("INSERT INTO supervisor_fix_observations VALUES (1,?1,?2), (2,?1,?2)", (NOW - 2 * WEEK, NOW - WEEK - 200));
     f.write("INSERT INTO supervisor_problem_events (problem,at,state,detail) VALUES (1,?1,'recurred','Fixture.')", [NOW - 10]);
-    let review = f.event("history", NOW - 300, "dispatcher", "comment", "Review.", None);
-    f.write("INSERT INTO supervisor_review_reports VALUES ('history',?1,?2,?3)", (PROJECT, NOW - 300, &review));
-    f.write("INSERT INTO supervisor_review_items VALUES ('history','fixed',0)", []);
-    f.write("INSERT INTO supervisor_verdicts (task,fingerprint,at,verdict) VALUES ('history','fixed',?1,'useful'),
-        ('history','fixed',?2,'wrong')", (NOW - 200, NOW - 20));
     f.write("INSERT INTO supervisor_miss_checks VALUES (?1,'owner_bug','task','latest','latest',?2,?2,NULL,NULL,NULL,NULL),
         (?3,'owner_bug','task','other','other',?2,?2,NULL,NULL,NULL,NULL)", (PROJECT, NOW - 200, OTHER));
 
@@ -95,13 +90,13 @@ fn ac215_replay_reports_quality_only_in_labelled_weeks() {
     for (end, text) in [
         (week, "replayed firings 1 judged right of 1"),
         (NOW - WEEK, "decisions 1 right of 1; landed fixes 0 stayed resolved of 1"),
-        (NOW, "decisions 0 right of 1; report verdicts 0 useful of 1; independent reports 0 raised first of 1"),
+        (NOW, "decisions 0 right of 1; independent reports 0 raised first of 1"),
     ] {
         assert!(quality.contains(&format!("- Week ending {end}: {text}\n")), "{end}: {text}\n{quality}");
     }
     assert!(quality.contains("- Decisions judged right: 1 of 2 (50.0%, 95% interval"), "{quality}");
     assert!(quality.contains("- Replayed firings judged right: 1 of 1 (100.0%"), "{quality}");
-    assert!(quality.contains("- Report verdicts useful: 0 of 1 (0.0%"), "{quality}");
+    assert!(!quality.contains("Report verdicts"), "{quality}");
     assert!(quality.contains("- Problems raised before an independent report: 0 of 1 (0.0%"), "{quality}");
     assert!(quality.contains("- Fixes that stayed resolved: 0 of 1 (0.0%"), "{quality}");
 
@@ -109,7 +104,7 @@ fn ac215_replay_reports_quality_only_in_labelled_weeks() {
     let earlier = replay_at(dir, Some(NOW - WEEK));
     let earlier = quality_section(&earlier);
     assert!(earlier.contains("landed fixes 1 stayed resolved of 1"), "{earlier}");
-    assert!(earlier.contains("- Report verdicts useful: insufficient labels (n 0)."), "{earlier}");
+    assert!(earlier.contains("- Problems raised before an independent report: insufficient labels (n 0)."), "{earlier}");
     assert!(!earlier.contains(&format!("Week ending {NOW}")), "{earlier}");
 }
 

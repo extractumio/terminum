@@ -7,7 +7,7 @@ use super::{candidate, save, status, waiting, waiting_reason};
 use crate::supervisor::{engine_tests::{Fixture, NOW, PROJECT}, register_tests, settings};
 
 fn request(f: &Fixture, key: &str) {
-    f.write("INSERT INTO supervisor_round_requests (fingerprint, owner_requested) VALUES (?1, 1)", [key]);
+    f.write("INSERT INTO supervisor_round_requests (fingerprint) VALUES (?1)", [key]);
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn ac237_a_round_ends_at_the_projects_time_limit_and_carries_no_token_cap() {
     request(&f, "signal");
     f.task("work", None, "P2", "TODO", NOW);
     let deadline = |run: &str| f.store.with(|tx| {
-        tx.execute("INSERT INTO supervisor_round_requests (fingerprint, owner_requested) VALUES ('signal', 1)
+        tx.execute("INSERT INTO supervisor_round_requests (fingerprint) VALUES ('signal')
             ON CONFLICT DO NOTHING", []).map_err(crate::tasks::ops::sql)?;
         tx.execute("INSERT INTO runs (id, task, project, agent_id, kind, command, folder, state, started_by, started_how)
             VALUES (?1, 'work', ?2, 'medium', 'codex', '', '', 'closed', 'human', 'supervisor')", (run, PROJECT)).map_err(crate::tasks::ops::sql)?;
@@ -107,4 +107,22 @@ fn ac220_a_pack_with_removed_settings_still_reads() {
     assert_eq!((saved.revision, saved.settings.round_minutes.0), (3, 30));
     f.write("UPDATE supervisor_settings SET pack = json_set(pack, '$.unknown', 1)", []);
     assert!(f.store.with(|tx| settings::read(tx, PROJECT)).is_err(), "other unknown fields are still refused");
+}
+
+// AC-235: a round's failure signals end with their round; another round's stay raised while it runs.
+#[test]
+fn ac235_an_ended_rounds_failure_signals_are_resolved() {
+    let f = Fixture::new("round-ended");
+    f.agent("agent");
+    f.task("work", None, "P2", "TODO", NOW);
+    for (round, run) in [("ending", "run-a"), ("running", "run-b")] {
+        f.run("work", run, "agent", NOW);
+        f.write("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline)
+            VALUES (?1, ?2, ?3, 1, ?1, 1, '{}', ?4)", (round, run, PROJECT, NOW + 60));
+        f.store.with(|tx| crate::supervisor::signals::round_failed(tx, PROJECT, round, "refused_findings", 1., NOW)).unwrap();
+    }
+    f.store.with(|tx| super::ended(tx, "run-a", NOW + 5)).unwrap();
+    let states = f.store.with(|tx| crate::tasks::ops::rows(tx, "SELECT subject_id || '=' || state FROM supervisor_signals
+        WHERE detector = 'self.round_failed' ORDER BY subject_id", [], |r| r.get::<_, String>(0))).unwrap();
+    assert_eq!(states, ["ending=resolved", "running=raised"]);
 }

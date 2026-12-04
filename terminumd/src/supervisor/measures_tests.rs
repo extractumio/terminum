@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 use serde_json::json;
 
 use crate::tasks::{ops::{self, sql}, store::{DISPATCHER, HUMAN}};
-use super::{WEEK, engine_tests::{Fixture, NOW, PROJECT}, governor, measures, misses};
+use super::{WEEK, engine_tests::{Fixture, NOW, PROJECT}, round_spending, measures, misses};
 
 fn enabled(f: &Fixture) {
     f.write("INSERT INTO project_supervisor (project,enabled,generation,enabled_at) VALUES (?1,1,1,?2)", (PROJECT, NOW - 10 * WEEK));
@@ -90,7 +90,7 @@ fn ac255_miss_from_owner_and_target_events() {
         assert_eq!(read("target_red", "main")?, (NOW, None, None));
         assert_eq!(read("target_red", "next")?, (NOW-45, Some("muted".into()), None));
         assert_eq!(read("watchdog", PROJECT)?, (NOW-10, None, None));
-        let card = measures::read(tx, PROJECT, NOW+1, &governor::spending(tx, PROJECT, NOW+1)?)?;
+        let card = measures::read(tx, PROJECT, NOW+1, &round_spending::spending(tx, PROJECT, NOW+1)?)?;
         assert_eq!(card["misses"]["sample"], 6);
         assert_eq!(card["misses"]["count"], 5);
         assert_eq!(card["misses"]["absent"], 3);
@@ -105,11 +105,11 @@ fn ac256_supervisor_scorecard_denominators() {
     let f = Fixture::new("scorecard");
     enabled(&f);
     let as_of = NOW + 5 * WEEK;
-    let spending = |tx: &Transaction| governor::spending(tx, PROJECT, as_of);
+    let spending = |tx: &Transaction| round_spending::spending(tx, PROJECT, as_of);
     f.store.with(|tx| {
         let empty = measures::read(tx, PROJECT, as_of, &spending(tx)?)?;
         assert!(empty["resolved"]["rate"]["value"].is_null());
-        assert!(empty["owner_load"]["verdict_minutes"].is_null());
+        assert!(empty.get("usefulness").is_none(), "no owner verdict has a writer: none is shown");
         Ok(())
     }).unwrap();
 
@@ -137,12 +137,7 @@ fn ac256_supervisor_scorecard_denominators() {
             VALUES (?1,?2,2,4,?3,?4)", (id, key, if id == 1 { NOW + 30 } else { as_of - 9 }, as_of));
     }
     f.write("INSERT INTO supervisor_problem_events (problem,at,state,detail) VALUES (1,?1,'resolved','Measured.')", [as_of - 3]);
-    let review = f.event("review", as_of - 20, DISPATCHER, "comment", "Fixture review.", None);
-    f.write("INSERT INTO supervisor_review_reports VALUES ('review',?1,?2,?3)", (PROJECT, as_of - 20, review));
-    f.write("INSERT INTO supervisor_review_items VALUES ('review','fixed',0)", []);
-    f.write("INSERT INTO supervisor_verdicts (task,fingerprint,at,verdict,active_seconds)
-        VALUES ('review','fixed',?1,'useful',30)", [as_of - 2]);
-    f.write("INSERT INTO supervisor_task_marks (task,project,estimate) VALUES ('fix',?1,0)", [PROJECT]);
+    f.write("INSERT INTO supervisor_task_marks (task,project) VALUES ('fix',?1)", [PROJECT]);
     f.write("INSERT INTO supervisor_rounds (id,run,project,generation,fingerprint,signal_revision,case_file,deadline,
         finding,refused,ended_at) VALUES ('round','judgment-run',?1,1,'fixed',1,?2,?3,?4,2,?3)",
         (PROJECT, r#"{"kind":"investigation"}"#, as_of - 10, r#"{"confidence":0.8}"#));
@@ -170,14 +165,13 @@ fn ac256_supervisor_scorecard_denominators() {
         assert_eq!(m["overrides"]["count"], 1);
         assert_eq!(m["overrides"]["rate"]["sample"], 3);
         assert_eq!(m["refusals"], json!({"count":2,"sample":3}));
-        assert_eq!(m["usefulness"]["rate"]["value"], 1.0);
         assert_eq!(m["calibration"][0]["sample"], 1);
         assert!(m["calibration"][0]["rate"].is_null());
         assert_eq!(m["rounds"]["tokens"], 66);
         assert_eq!(m["rounds"]["sample"], 1);
         assert!(m.get("fixes").is_none(), "no fix spend is measured: nothing spends it by itself");
         assert_eq!(m["weekly_resolved"], 1);
-        assert_eq!(m["owner_load"], json!({"cards":1,"pages":1,"presses":1,"timed":1,"verdict_minutes":0.5}));
+        assert_eq!(m["owner_load"], json!({"cards":1,"pages":1}));
         let future = as_of + 3601;
         assert_eq!(measures::read(tx, PROJECT, future, &spending(tx)?)?["resolved"]["count"], 1);
         tx.execute("INSERT INTO supervisor_problem_events (problem,at,state,detail) VALUES (1,?1,'recurred','New evidence.')", [future]).map_err(sql)?;

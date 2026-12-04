@@ -93,6 +93,7 @@ export function detectorStatus(root, scan) {
       `${metric} ${range.min === range.max ? range.min : `${range.min}–${range.max}`}`);
     node.textContent = rule ? [
       rule.can_run ? `Effective mode ${rule.mode}.` : "Unavailable.",
+      rule.can_run && rule.mode === "shadow" ? "Its findings raise no incident: make it live on the Supervisor screen." : "",
       ...rule.unavailable, calibrated.length ? `Calibrated limits: ${calibrated.join(", ")}.` : "",
     ].filter(Boolean).join(" ") : "";
     node.hidden = !rule;

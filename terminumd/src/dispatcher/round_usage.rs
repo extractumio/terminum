@@ -67,7 +67,7 @@ pub(super) fn record(tx: &Transaction, key: &str, ev: &Value, at: i64) -> Result
 mod tests {
     use super::*;
     use crate::dispatcher::runs::{self, Run};
-    use crate::supervisor::governor;
+    use crate::supervisor::round_spending;
     use crate::tasks::store::Store;
     use serde_json::json;
 
@@ -127,7 +127,7 @@ mod tests {
         }).unwrap();
         let sample = |event, n, model| json!({"round_reading":receipt,"session":"session","agent":"codex","sample_event":event,
             "tokens":{"model":model,"input":n,"output":0,"cache_read":0}});
-        let spent = |tx: &Transaction| governor::spending(tx, "default", at + 4);
+        let spent = |tx: &Transaction| round_spending::spending(tx, "default", at + 4);
         Store::open(path.clone()).with(|tx| {
             let partial = sample("PreToolUse", 30, "model-a");
             record(tx, "another-pane", &partial, at)?;

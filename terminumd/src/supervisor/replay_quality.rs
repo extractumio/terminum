@@ -15,13 +15,11 @@ struct Kind { name: &'static str, positive: &'static str, total: &'static str }
 // Positions in KINDS; the label query tags each row with one.
 const DECISIONS: usize = 0;
 const FIRINGS: usize = 1;
-const REPORTS: usize = 2;
-const MISSES: usize = 3;
-const FIXES: usize = 4;
-const KINDS: [Kind; 5] = [
+const MISSES: usize = 2;
+const FIXES: usize = 3;
+const KINDS: [Kind; 4] = [
     Kind { name: "decisions", positive: "right", total: "Decisions judged right" },
     Kind { name: "replayed firings", positive: "judged right", total: "Replayed firings judged right" },
-    Kind { name: "report verdicts", positive: "useful", total: "Report verdicts useful" },
     Kind { name: "independent reports", positive: "raised first", total: "Problems raised before an independent report" },
     Kind { name: "landed fixes", positive: "stayed resolved", total: "Fixes that stayed resolved" },
 ];
@@ -37,15 +35,12 @@ pub(super) fn append(
     let mut labels = rows(tx, &format!("
         SELECT {DECISIONS}, o.at, o.verdict = 'right' FROM supervisor_actions a {}
             WHERE a.project = ?1 AND o.verdict IN ('right','wrong') AND o.at BETWEEN ?2 AND ?3
-        UNION ALL SELECT {REPORTS}, v.at, v.verdict = 'useful' FROM supervisor_verdicts v
-            JOIN supervisor_review_reports p USING (task)
-            WHERE p.project = ?1 AND v.at BETWEEN ?2 AND ?3 AND {}
         UNION ALL SELECT {MISSES}, observed_at, raised_at IS NOT NULL FROM supervisor_miss_checks
             WHERE project = ?1 AND observed_at BETWEEN ?2 AND ?3 AND signal_state IS NOT 'unverified'
         UNION ALL SELECT {FIXES}, f.confirmed_at, {} FROM supervisor_problems p
             JOIN supervisor_fix_observations f ON f.problem = p.id
             WHERE p.project = ?1 AND f.confirmed_at BETWEEN ?2 AND ?3",
-        outcomes::latest_as_of("?3"), measures::latest_report_verdict("?3"), measures::stayed_resolved("?3")),
+        outcomes::latest_as_of("?3"), measures::stayed_resolved("?3")),
         (project, first, at), |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)))?;
     labels.extend(replay::replayed_verdicts(tx, project, at + 1, firings)?.into_iter()
         .filter(|&(_, fired_at, _)| fired_at >= first).map(|(_, fired_at, right)| (FIRINGS, fired_at, right)));
@@ -58,7 +53,7 @@ pub(super) fn append(
 
     let retained = (at - first) / WEEK + 1;
     writeln!(output, "\nJudgment quality in labelled weeks (judged decisions, hold verdicts on replayed firings, \
-        report verdicts, miss checks and confirmed fixes)").unwrap();
+        miss checks and confirmed fixes)").unwrap();
     if weeks.is_empty() {
         writeln!(output, "Insufficient labels: none of the {retained} retained weeks has a label, so quality is not measured; \
             the firings above are only calculable.").unwrap();

@@ -800,7 +800,7 @@ when integration is off. Routing stays your choice.
 #### Supervisor scorecard
 
 **Supervisor scorecard** shows decisions judged right, fixes that stayed resolved,
-misses, detection times, overrides, refused findings and kept owner usefulness verdicts.
+misses, detection times, overrides, refused findings, the rounds' use and owner load (cards and pages).
 Each number shows its sample. Shares include a 95% interval and samples below 30
 are advisory. A fix counts as stayed resolved once the signals meet the recorded
 yardsticks for the full window after landing. The score tracks recurrence after
@@ -832,9 +832,14 @@ Open **Decisions and reports → Configuration changes** for the diff, replay an
 shows a drop over 30% since the detector's prior or pre-tuning configuration.
 Changes to protected detectors, open breakers and larger coverage reductions wait
 for an owner decision. Use **Apply this change** on a detector decision card.
-Paging, charter and surface-map requests direct you to the owner controls. A newly
-enabled detector records shadow findings. Once three distinct findings from the
-trial have owner verdicts, use **Promote to Live**. An engine
+Paging, charter and surface-map requests direct you to the owner controls.
+
+A newly enabled detector, and one terminum gains after the project attached,
+records its findings in shadow: they open no incident. **Decisions and reports →
+Detectors in shadow** lists them with their findings in shadow. **Make live** beside
+one makes it live with no rating asked; its change, with its replay and **Revert
+change**, joins Configuration changes. Only Incident level opens an incident: lower
+levels are listed or carded. An engine
 request goes to the **Engine project** selected in Supervisor settings. With no
 destination selected, the request waits for the owner in the source project.
 
@@ -848,8 +853,9 @@ the list proposes removal for the owner to consider. T3 and Incident level detec
 #### Signed-in Supervisor API
 
 All routes below are relative to `/api/task-projects/<ID>/supervisor`.
-`POST /config/<change>/revert` and `POST /config/<change>/promote` take an empty
-JSON object and use the versioned change shown on the Supervisor screen.
+`POST /config/<change>/revert` takes an empty JSON object and reverts the versioned
+change shown on the Supervisor screen; `POST /detectors/<detector>/live` takes one and
+makes a detector listed in shadow live.
 
 | Request | Result |
 |---|---|
@@ -857,7 +863,7 @@ JSON object and use the versioned change shown on the Supervisor screen.
 | PUT the base route with `{"enabled": true}` or `{"enabled": false}` | Change the switch for this project and return its active holds. |
 | GET or PUT `/line` | Read or save the owner-wide channel paths, HTTPS origin, quiet hours and ladder. PUT requires the current revision. |
 | POST `/line/test` | Run the saved channel at the zero-based `channel` index with the current `revision`. |
-| GET `/screen` | Active holds, decisions, digest, scoreboard indicators, pool agent scorecards, the Supervisor scorecard, the rounds' use and the newest page of signals. |
+| GET `/screen` | Active holds, decisions, detectors in shadow, digest, scoreboard indicators, pool agent scorecards, the Supervisor scorecard, the rounds' use and the newest page of signals. |
 | GET `/holds` | This project's active holds and their undo keys. |
 | POST `/holds/<id>/release` | Use the held action's undo as the owner. |
 | GET `/signals?after=<cursor>` | The next page of signals for the same project. |
@@ -892,7 +898,7 @@ Use the project ID (`default` for the default project). The command shows ranked
 the evidence and weekly amounts behind them, historical firings at weekly cutoffs, unavailable detector inputs, and the seven
 improvement indicators with their guards.
 Its last section measures the Supervisor's judgment only in weeks with labels: judged
-decisions, hold verdicts, report verdicts, miss checks and confirmed fixes. It says
+decisions, hold verdicts, miss checks and confirmed fixes. It says
 "insufficient labels" where there are none; historical firings alone are not a quality measure.
 
 Replay anchors the report to the newest retained observation for that project. Use

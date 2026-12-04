@@ -135,7 +135,7 @@ fn ac239_marked_task_policy_and_override() {
         let p = register::open(tx, PROJECT, draft("Scoped problem", &["evidence"]), NOW)?;
         task_policy::propose(tx,PROJECT,p,&t,None,NOW)?;
         assert!(task_policy::rank(tx,PROJECT,&t.key,NOW)?.is_some());
-        tx.execute("INSERT INTO supervisor_task_marks (task, project, estimate) VALUES (?1, ?2, 0)", (&t.key, PROJECT)).map_err(sql)?;
+        tx.execute("INSERT INTO supervisor_task_marks (task, project) VALUES (?1, ?2)", (&t.key, PROJECT)).map_err(sql)?;
         let setting = auto::setting(tx,PROJECT)?.with(&json!({"wait_minutes":0}))?;
         assert_eq!(auto::candidates(tx,PROJECT,&setting,NOW,None)?.len(),1);
         let off = setting.with(&json!({"supervisor_tasks":false}))?;

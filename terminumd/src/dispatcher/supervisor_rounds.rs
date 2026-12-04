@@ -252,8 +252,7 @@ async fn check(app: &Shared, active: Active, panes: &[String]) -> Result<(), Str
                 [&id]).map_err(sql)?;
         }
         runs::change(tx, &id, |r| r.state = Phase::Closed)?;
-        tx.execute("UPDATE supervisor_rounds SET ended_at = ?2 WHERE run = ?1", (&id, now())).map_err(sql)?;
-        Ok(())
+        rounds::ended(tx, &id, now())
     }).await?;
     app.dispatcher.soon.notify_one();
     Ok(())
@@ -327,7 +326,7 @@ mod tests {
             assert!(round_usage::record(tx, "read", &stop, at + 12)?);
             assert_eq!(finished(tx, at + 12)?, 1, "its final reading came: it ends");
             tx.execute("UPDATE supervisor_rounds SET ended_at=?1 WHERE id='read'", [at + 12]).map_err(sql)?;
-            assert_eq!(crate::supervisor::governor::spending(tx, "default", at + 12)?.tokens, 420, "the ended Codex round is counted in full");
+            assert_eq!(crate::supervisor::round_spending::spending(tx, "default", at + 12)?.tokens, 420, "the ended Codex round is counted in full");
             assert_eq!(finished(tx, at + FINAL_READING_WAIT - 1)?, 0);
             assert_eq!(finished(tx, at + FINAL_READING_WAIT)?, 1, "a reading that never comes holds the pane no longer than the wait");
             Ok(())

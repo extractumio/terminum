@@ -9,7 +9,7 @@ use crate::app::Shared;
 use crate::http::off;
 use crate::tasks::{api::{answer, store}, ops::{check_project, now, project_place}};
 
-use super::{SCHEMA, Signal, flow, governor, outside_indicators, register, scoreboard, rounds, settings, signals};
+use super::{SCHEMA, Signal, flow, round_spending, outside_indicators, register, scoreboard, rounds, settings, signals};
 
 const PAGE: usize = 50;
 
@@ -68,11 +68,12 @@ struct Screen {
     outside_indicators: Vec<outside_indicators::Indicator>,
     probes: Vec<super::probes::Status>,
     problems: Vec<register::Problem>,
-    spending: governor::Spending,
+    spending: round_spending::Spending,
     marked_tasks_eligible: bool,
     decisions: Vec<super::decisions::Decision>,
     config_changes: Vec<super::config_changes::Entry>,
     sunset: Vec<super::config_lifecycle::Status>,
+    shadowed: Vec<super::config_live::Shadowed>,
     digest: Option<super::digest::Digest>,
     #[serde(flatten)]
     signals: SignalPage,
@@ -122,7 +123,7 @@ async fn screen(State(app): State<Shared>, Path(id): Path<String>, Query(query):
             let signal = signals::get(tx, &id, &key)?;
             page.signals.insert(0, ShownSignal { signal, investigation: rounds::status(tx, &key)? });
         }
-        let spending = governor::spending(tx, &id, at)?;
+        let spending = round_spending::spending(tx, &id, at)?;
         let saved = settings::read(tx, &id)?.settings;
         let probes = if page.investigations_enabled { super::probes::statuses(tx, &id, at)? } else { Vec::new() };
         Ok(Screen { project_name, scorecard: super::measures::read(tx, &id, at, &spending)?,
@@ -138,6 +139,7 @@ async fn screen(State(app): State<Shared>, Path(id): Path<String>, Query(query):
             decisions: super::decisions::cards(tx, &id)?, digest: super::digest::latest(tx, &id)?,
             config_changes: super::config_changes::list(tx, &id, 0)?,
             sunset: super::config_lifecycle::status(tx, &id)?,
+            shadowed: super::config_live::shadowed(tx, &id, &saved, at)?,
         })
 
     })).await)

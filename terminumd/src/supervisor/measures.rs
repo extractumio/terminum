@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::tasks::ops::{rows, sql};
 
-use super::{DAY, WEEK, governor::Spending, outcomes::LATEST, rate_intervals};
+use super::{DAY, WEEK, round_spending::Spending, outcomes::LATEST, rate_intervals};
 
 fn share(numerator: i64, sample: i64) -> rate_intervals::Rate {
     rate_intervals::share(numerator as usize, sample as usize, None)
@@ -15,12 +15,6 @@ fn share(numerator: i64, sample: i64) -> rate_intervals::Rate {
 pub(super) fn page_dispatched(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
     tx.execute("INSERT INTO supervisor_page_dispatches (project, at)
         SELECT id, ?2 FROM projects WHERE id = ?1", (project, at)).map(drop).map_err(sql)
-}
-
-/// A report verdict `v` that is its item's latest as of the SQL time expression `at`.
-pub(super) fn latest_report_verdict(at: &str) -> String {
-    format!("v.id = (SELECT max(last.id) FROM supervisor_verdicts last
-        WHERE last.task = v.task AND last.fingerprint = v.fingerprint AND last.at <= {at})")
 }
 
 /// The fix observation `f` of problem `p` saw no recurrence up to the SQL time expression `at`.
@@ -123,14 +117,11 @@ fn delays(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
         })
 }
 
-fn owner_load(tx: &Transaction, project: &str, at: i64) -> Result<(i64, i64, i64, i64, f64), String> {
+fn owner_load(tx: &Transaction, project: &str, at: i64) -> Result<(i64, i64), String> {
     tx.query_row("SELECT
         (SELECT count(*) FROM supervisor_actions WHERE project = ?1 AND kind = 'card' AND at BETWEEN ?2 AND ?3),
-        (SELECT count(*) FROM supervisor_page_dispatches WHERE project = ?1 AND at BETWEEN ?2 AND ?3),
-        count(*), count(v.active_seconds), coalesce(sum(v.active_seconds) / 60.0, 0)
-        FROM supervisor_verdicts v JOIN supervisor_review_reports r USING (task)
-        WHERE r.project = ?1 AND v.at BETWEEN ?2 AND ?3", (project, at - WEEK + 1, at),
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(sql)
+        (SELECT count(*) FROM supervisor_page_dispatches WHERE project = ?1 AND at BETWEEN ?2 AND ?3)",
+        (project, at - WEEK + 1, at), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
 }
 
 pub(super) fn read(tx: &Transaction, project: &str, at: i64, spending: &Spending) -> Result<Value, String> {
@@ -152,10 +143,6 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64, spending: &Spending
         coalesce(sum(refused),0) + count(finding) FROM supervisor_rounds q WHERE project = ?1
         AND json_extract(case_file,'$.kind') IN ('investigation','verification')", [project],
         |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
-    let (useful, rated): (i64, i64) = tx.query_row(&format!("SELECT count(*) FILTER (WHERE v.verdict = 'useful'), count(*)
-        FROM supervisor_verdicts v JOIN supervisor_review_reports p USING(task)
-        WHERE p.project = ?1 AND v.at <= ?2 AND {}", latest_report_verdict("?2")), (project, at),
-        |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     let calibration = rows(tx, &format!("SELECT round(json_extract(q.finding,'$.confidence') * 10) / 10, count(*),
         count(*) FILTER (WHERE o.verdict = 'right') FROM supervisor_actions a {LATEST}
         JOIN supervisor_rounds q ON q.run = a.source AND q.project = a.project
@@ -165,7 +152,7 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64, spending: &Spending
         Ok(json!({"confidence":confidence,"sample":n,
             "rate":(n >= super::spend::MIN_RATE_SAMPLE as i64).then(|| share(right, n))}))
     })?;
-    let (cards, pages, presses, timed, minutes) = owner_load(tx, project, at)?;
+    let (cards, pages) = owner_load(tx, project, at)?;
     let weekly_resolved: i64 = tx.query_row(&format!("SELECT count(DISTINCT p.id) FROM supervisor_problems p
         JOIN supervisor_fix_observations f ON f.problem = p.id
         WHERE p.project = ?1 AND f.confirmed_at BETWEEN ?2 AND ?3 AND {}", stayed_resolved("?3")),
@@ -178,10 +165,9 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64, spending: &Spending
         "delays":delays(tx, project)?,
         "overrides":{"count":overridden,"rate":share(overridden, actions)},
         "refusals":{"count":refused,"sample":findings},
-        "usefulness":{"count":useful,"rate":share(useful, rated)},
         "calibration":calibration,
         "rounds":{"tokens":spending.tokens,"sample":spending.sampled_runs,"per_resolution":per(spending.tokens as f64)},
         "weekly_resolved":weekly_resolved,
-        "owner_load":{"cards":cards,"pages":pages,"presses":presses,"timed":timed,"verdict_minutes":(timed > 0).then_some(minutes)}
+        "owner_load":{"cards":cards,"pages":pages}
     }))
 }
