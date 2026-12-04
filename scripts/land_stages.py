@@ -6,8 +6,8 @@ runs them by a project's settings; without it `land.py <slug>` runs them in orde
 holds Prepare, Check and Publish in the landing turn.
 
   land.py prepare [<slug>]   the target merged into the tree; a conflict stays there to resolve (exit 2)
-  land.py verify  [<slug>]   the targeted checks on the tree's content (kept per content), or the pass of the commit
-                             Prepare merged into when origin/main changed none of its files; with
+  land.py verify  [<slug>]   the targeted checks on the tree's content (kept per content); under a merge of
+                             origin/main the merged commit's pass is kept, the files both changed checked again; with
                              TM_INTEGRATION_RERUN, a red Verify's failed steps run on the target
   land.py queue   <slug>     with integration on: queued by terminum (TASK, RESULT); off: nothing to queue
   land.py check   [<slug>]   the smoke set on HEAD, its green kept for that commit; in the integration candidate's
@@ -41,7 +41,7 @@ def terminum():
 
 def verify(tree, check=land.checks_of, say=print, env=os.environ):
     """Stage 2: the targeted checks on the tree's content; check_changed.py itself skips a pass kept for it, or for
-    the commit Prepare merged the target into when the target changed none of its files (AC-198). terminumd's run of
+    the commit the target was merged into, checking again only the files the merge changed with it (AC-198). terminumd's run of
     a red Verify's failed steps on the target (TM_INTEGRATION_RERUN, of TM_INTEGRATION_RERUN_OF) runs only those."""
     steps, of = env.get("TM_INTEGRATION_RERUN"), env.get("TM_INTEGRATION_RERUN_OF")
     flags = ("--rerun", steps, "--of", of) if steps and of else ()

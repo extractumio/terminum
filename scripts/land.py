@@ -3,7 +3,7 @@
 """Lands a finished worktree on origin/main (spec AC-104): merged with origin/main in the tree, its
 smoke set green on that result, pushed, the primary checkout fast-forwarded and the tree deleted. Its
 targeted checks passed on its own content count (scripts/check_changed.py records it); they run again
-on the merged result when none is recorded or origin/main changed the same files. Trees land one at a
+on the merged result when none is recorded, and for the files origin/main changed too. Trees land one at a
 time: each holds the landing turn from its merge to its push, so one smoke set runs at a time and none is
 made moot by another landing's push; a push from outside (a human's) is merged and checked again, still
 in the turn (a smoke set ends after SMOKE_MOST_MINUTES). The install runs after the turn, once for all
@@ -274,7 +274,7 @@ def land(tree, check=checks_of, smoke=lambda tree: checks_of(tree, "--land", min
         others = files_between("HEAD", BASE, tree)
         if prepare(tree, fetch=False, say=say):
             expected = tree_state(tree)   # only our deliberate merge may replace the checked state
-        if ours & others and not check(tree):   # what landed changed its files: verified again on the merge
+        if ours & others and not check(tree):   # what landed changed its files: those verified again on the merge
             raise Stop(1, f"targeted checks failed: {tree} stays with its merge of {BASE}, nothing pushed")
         # each pass follows a merge: a renamed function, a new caller, what others landed meets this tree's code
         smoke_green(tree, smoke, say=say)

@@ -560,7 +560,7 @@ Scenario Outline: AC-104 edge — when the targeted checks run again at landing
   Examples:
     | what                                                                   | where                                                   |
     | no targeted pass recorded for the tree's content                       | on its own content, before it takes the landing turn    |
-    | origin/main changed a file the tree also changed since its pass        | on the merged result, in the turn, before its smoke set |
+    | origin/main changed a file the tree also changed since its pass        | on the merged result, in the turn, before its smoke set: the checks of such files alone (`terminum-integration.md` AC-198) |
 
 Scenario: AC-104 edge — the same content is checked once
   Given the targeted checks passed on a tree's content
