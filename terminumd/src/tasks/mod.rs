@@ -11,6 +11,7 @@ pub mod closeout;
 mod columns;
 pub mod comments;
 pub mod cron;
+pub mod failure;
 pub mod family;
 mod fileapi;
 pub(crate) mod finish;

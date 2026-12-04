@@ -322,7 +322,11 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 if to == "DONE" {
                     super::finish::after_its_subtasks(tx, &t)?;
                 }
-                ops::move_to(tx, &me()?, id, to, at)?;
+                if to == "FAILED" {
+                    super::failure::by_agent(tx, &me()?, &t, args, at)?;   // never without its reason (AC-296)
+                } else {
+                    ops::move_to(tx, &me()?, id, to, at)?;
+                }
                 // the wait is this session's run's only for the task it holds; a move of another task of the run, or
                 // of one that did not wait, leaves what its agent asked standing
                 if t.session.as_deref() == Some(&who.key) && t.status == "WAIT FOR HUMAN" {
@@ -429,11 +433,12 @@ fn list_tasks(store: &Store, who: &Who, args: &Value) -> Result<String, String> 
 
 fn get_task(store: &Store, who: &Who, args: &Value) -> Result<String, String> {
     let id = arg(args, "id")?;
-    let (t, text, history, attached, lists) = store.with(|tx| {
+    let (t, text, history, attached, (lists, failure)) = store.with(|tx| {
         check_supervisor(tx, who, "get_task")?;
         let t = visible(tx, who, id)?;
         let lists = super::attrs::lists_of(tx, &t.key)?;
-        Ok((t, ops::text_of(tx, id)?, ops::history(tx, id)?, files::of_task(tx, id)?, lists))
+        let failure = super::failure::of(tx, &t)?;
+        Ok((t, ops::text_of(tx, id)?, ops::history(tx, id)?, files::of_task(tx, id)?, (lists, failure)))
     })?;
     let cut = pages(history.as_array().map_or(&[], Vec::as_slice));
     let pages = cut.len();
@@ -449,6 +454,9 @@ fn get_task(store: &Store, who: &Who, args: &Value) -> Result<String, String> {
     }
     v["history"] = json!(cut[page - 1]);
     v["lists"] = lists;
+    if let Some(failure) = failure {
+        v["failure"] = failure;                        // why it failed and how it runs again (AC-296)
+    }
     let more = if page < pages { format!("\nIts history's page {page} of {pages}: execute_tool(\"get_task\", {{id, page}}) with page \"{}\" for the next.", page + 1) } else { String::new() };
     Ok(format!("{}{more}\n{v}", data(who)))
 }

@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use super::runs::{self, Phase, Run};
-use super::{move_all, move_one, move_task, store};
+use super::{move_all, move_one, store, Cause};
 use crate::app::Shared;
 use crate::plans::rules;
 use crate::tasks::ops;
@@ -100,7 +100,7 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
             active = true;
             if !super::plan::finished(&r.status) {
                 let why: String = rules::clean(ev["error"].as_str().unwrap_or("an error")).chars().take(60).collect();
-                move_task(tx, r, "FAILED", &format!("The agent's turn failed: {why}"))?;
+                super::fail_task(tx, r, Cause::TurnFailed, &format!("The agent's turn failed: {why}"))?;
                 moved = true;
             }
         }

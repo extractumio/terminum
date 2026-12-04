@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! terminum-kanban.md AC-296: the upgrade that gives the failures of before their cause.
+
+use serde_json::{json, Value};
+
+use super::*;
+
+/// A store of before causes were kept, each task FAILED by `mover` with `why` (none: a bare move), then upgraded.
+#[test]
+fn ac296_the_upgrade_gives_old_failures_their_cause() {
+    let path = crate::testutil::fresh_dir("failure-schema71").join("kanban.sqlite");
+    let mut db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "foreign_keys", "ON").unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..70]).unwrap();
+    let old = [
+        ("dispatcher", Some("No answer in 24 hours.\nWhat it asked stays above: comment with your answer and press RUN, and it goes on in its conversation."), "unanswered"),
+        ("dispatcher", Some("The human gave up on it."), "gave_up"),
+        ("dispatcher", Some("The agent's turn failed: rate limit"), "turn_failed"),
+        ("dispatcher", Some("Time budget of 60 minutes used: the agent was ended."), "budget"),
+        ("dispatcher", Some("Memory limit of 8 GiB exceeded: 9.2 GiB"), "memory"),
+        ("dispatcher", Some("Session did not start: the program ended with exit 1\n\n```\nscreen\n```"), "not_started"),
+        ("dispatcher", Some("It did not start: no room"), "not_started"),
+        ("dispatcher", Some("Conversation 1fca could not be continued: no such conversation"), "no_conversation"),
+        ("dispatcher", Some("Its window was closed."), "interrupted"),
+        ("dispatcher", Some("The agent's process ended: exit 137."), "interrupted"),
+        ("dispatcher", Some("Its session closed with this task open, without a result. RUN takes it up again."), "interrupted"),
+        ("dispatcher", Some("Subagent a1 has been silent for 20 minutes and cannot be ended alone: it runs inside the agent. RUN goes on in this session."), "interrupted"),
+        ("dispatcher", Some("Words of a terminum long gone."), "unknown"),
+        ("dispatcher", None, "unknown"),
+        ("human", None, "unknown"),
+    ];
+    for (n, (mover, why, _)) in old.iter().enumerate() {
+        let (task, at) = (format!("t{n}"), 10 * n as i64);
+        db.execute("INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body) VALUES (?1, ?2, 'default', 'FAILED', 'P1', ?2, 'human', 1, ?1, '')", (&task, n as i64 + 1)).unwrap();
+        db.execute("INSERT INTO events (id, task, at, author, kind, text, data) VALUES (?1, ?2, ?3, ?4, 'move', 'moved', '{\"from\":\"IN PROGRESS\",\"to\":\"FAILED\"}')", (format!("m{n}"), &task, at, mover)).unwrap();
+        if let Some(why) = why {
+            db.execute("INSERT INTO events (id, task, at, author, kind, text) VALUES (?1, ?2, ?3, ?4, 'why', ?5)", (format!("w{n}"), &task, at, mover, why)).unwrap();
+        }
+    }
+    // closed as not wanted, by its mark; a failure whose task ran again: the why of its later move is not its own
+    db.execute_batch(r#"
+        INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body) VALUES
+            ('nw', 101, 'default', 'FAILED', 'P1', 101, 'human', 1, 'nw', ''), ('again', 102, 'default', 'IN PROGRESS', 'P1', 102, 'human', 1, 'again', '');
+        INSERT INTO events (id, task, at, author, kind, text, data) VALUES
+            ('nw1', 'nw', 1, 'human', 'move', 'moved: archived, not wanted', '{"from":"WAIT FOR HUMAN","to":"FAILED","archived":true}'),
+            ('ag1', 'again', 1, 'dispatcher', 'move', 'moved', '{"from":"IN PROGRESS","to":"FAILED"}'),
+            ('ag2', 'again', 2, 'dispatcher', 'move', 'moved', '{"from":"FAILED","to":"IN PROGRESS"}'),
+            ('ag3', 'again', 2, 'dispatcher', 'why', 'The agent''s turn failed: not this move''s', NULL),
+            ('ag4', 'again', 3, 'dispatcher', 'move', 'moved', '{"from":"TODO","to":"DONE"}');
+    "#).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS).unwrap();
+    let cause = |event: &str| db.query_row("SELECT json_extract(data, '$.cause') FROM events WHERE id = ?1", [event], |r| r.get::<_, Option<String>>(0)).unwrap();
+    for (n, (_, why, code)) in old.iter().enumerate() {
+        assert_eq!(cause(&format!("m{n}")).as_deref(), Some(*code), "{why:?}");
+    }
+    assert_eq!((cause("nw1").as_deref(), cause("ag1").as_deref()), (Some("not_wanted"), Some("unknown")));
+    assert_eq!((cause("ag2"), cause("ag4")), (None, None), "only a move to FAILED has a cause");
+    let kept: String = db.query_row("SELECT data FROM events WHERE id = 'm0'", [], |r| r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"from": "IN PROGRESS", "to": "FAILED", "cause": "unanswered"}), "what the move kept stays");
+}
