@@ -183,7 +183,7 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 .agqueuelist :is(.lifted, .dragghost) { background: var(--surface-3); border-radius: var(--r-sm); }
 .agqueuelist .dragging { background: none; border-radius: var(--r-sm); }
 @media (max-width: 860px), (pointer: coarse) { .agqueue { min-height: var(--h-touch); min-width: var(--h-touch); } }
-.cfrom { font-size: var(--fs-small); color: var(--muted); }
+.cfrom { flex: 1 1 0; min-width: 4em; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-small); color: var(--muted); }   /* a card head's: cut to the room left */
 .agcount { font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; }
 .agedit { position: absolute; top: var(--sp-1); right: var(--sp-1); display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--r-xs); color: var(--muted); }
 .agedit:hover { color: var(--t-fg); background: var(--surface-3); }
@@ -204,10 +204,7 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 @media (hover: hover) { .card:hover { background: var(--surface-4); } }
 .chead { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--icon-key-sm); font-size: var(--fs-meta); color: var(--muted); }
 .cid { font-variant-numeric: tabular-nums; }
-/* a task card's head one line in any card's width: its items whole, a schedule's name cut to the room left (AC-105) */
-.card > .chead { flex-wrap: wrap; row-gap: 0; }
-.card > .chead > * { flex: none; white-space: nowrap; }
-.card > .chead > .cfrom { flex: 1 1 0; min-width: 4em; overflow: hidden; text-overflow: ellipsis; }
+.card > .chead { flex-wrap: wrap; row-gap: 0; white-space: nowrap; }   /* one line in any card's width, its items whole (AC-105) */
 .cwhen { flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }   /* when it last changed, in the ID's type, at the head's end */
 .cwhen + .crun { margin-left: 0; }
 .cparent { white-space: nowrap; }   /* "in API-12", in the foot's type, never broken */

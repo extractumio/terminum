@@ -148,7 +148,7 @@ Scenario: AC-105 happy path — one type size
 Scenario: AC-105 happy path — a card
   Then a card shows its ID, title, severity, owner, project in the project's color, subtask progress and its session (AC-134), or "session closed"
   And when it last changed, in its ID's type at its head's end: the time for today, else the day ("Nov 14"), the year too for another year; the whole date and time on hover
-  And its head is one line at any card width, four cards a row too: its ID, severity, the schedule that made it (cut to the room left, whole on hover), its integration marks, when it last changed; its agent (or owner), project, parent ("in API-12"), cost and session's state stand in its foot; no ID, parent or agent's name breaks across lines
+  And its head is one line at any card width, four cards a row too: its ID, severity, the schedule that made it (cut to the room left, whole on hover), its integration marks (several overlaps may take a second line), when it last changed; its agent (or owner), project, parent ("in API-12"), cost and session's state stand in its foot; no ID, parent or agent's name breaks across lines
   And a press on a card opens its window; ⌘ or Ctrl+press chooses it (terminum-dispatcher.md AC-138)
 
 Scenario: AC-105 edge — a phone
