@@ -163,7 +163,7 @@ fn ac215_replay_rank_and_schema() {
     drop(conn);
     let before = fs::read(&old).unwrap();
     let message = cli(&old_dir, &replay_args()).unwrap_err();
-    assert!(message.contains("schema is 1; Supervisor queries require"), "{message}");
+    assert!(message.contains("schema is 1; snapshot queries require"), "{message}");
     assert_eq!(before, fs::read(&old).unwrap());
     assert_eq!(fs::read_dir(&old_dir).unwrap().count(), 1);
 
