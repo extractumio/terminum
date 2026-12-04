@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // An agent's subscription stripes on the board, against a real private terminumd (terminum-dispatcher.md AC-168):
 // not known until Claude Code's status line, through the real `terminum statusline` in a pane terminumd lists, says them;
-// then a usage command set in settings.json (a stand-in printing /usage's JSON) reads them, and one that fails says why.
+// then a usage command set in settings.json (a stand-in printing /usage's JSON) reads them, one that fails says why, and one for an account with no subscription says that.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -61,6 +61,9 @@ async function usageCommand(page, { pool, home }) {
     set("echo 'not logged in' >&2; exit 3");
     check("AC-168 a failing usage command says why in its window", await until(async () => /usage command failed .*exit 3: not logged in\./.test(t = await view()), 15000), t);
     check("AC-168 and its last reading stands", /week\s*61%/.test(await stripes()), await stripes());
+    set(`printf '%s' ${quoted(JSON.stringify([{ type: "result", result: "You are using an API key", total_cost_usd: 0.01 }]))}`);
+    check("AC-168 an account with no subscription limits says so in its stripes, not as a failure", await until(async () => (t = await stripes()).match(/no limits/g)?.length === 2, 15000), t);
+    check("AC-168 and its window says so, without a failure", /no subscription limits/.test(t = await view()) && !/usage command failed/.test(t), t);
   } finally {
     if (was === null) fs.rmSync(file, { force: true });
     else fs.writeFileSync(file, was);

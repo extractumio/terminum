@@ -514,6 +514,7 @@ reading for every agent of its kind. Its window says when each resets.
 | "not known" | Nothing said it yet |
 | "reset" | The window started anew since |
 | "none reported" | The account has no such window (a Codex plan with a week alone) |
+| "no limits" | The account has no subscription (an API key, Bedrock, Vertex); asked hourly at most |
 | Faded | Read over an hour ago |
 
 - **The usage command** reads them with no model call, so no tokens: when terminumd starts, every

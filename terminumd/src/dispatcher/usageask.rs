@@ -3,7 +3,8 @@
 //! (`dispatcher.usageCommands`), run on this Mac, and over ssh on each host a pool agent names (AC-292), to read the
 //! kind's subscription windows without a model call:
 //! when terminumd starts or the line changes, every RUNNING_EVERY while a run of that kind has an open task or its
-//! last ask failed, as soon as one of its tasks ends, else every IDLE_EVERY; only for kinds the pool has. Its numbers
+//! last ask failed, as soon as one of its tasks ends, else every IDLE_EVERY (and only that when its account has no
+//! subscription limits); only for kinds the pool has. Its numbers
 //! alone are kept, as a session's are, in the store's `meta` table.
 
 use std::collections::{BTreeMap, HashMap};
@@ -17,7 +18,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
-use super::subscriptions::{Readings, Via, Window};
+use super::subscriptions::{Last, Readings, Via, Window};
 use super::{runs, store, usageread};
 use crate::app::Shared;
 use crate::tasks::ops::{self, sql};
@@ -71,16 +72,21 @@ fn ended(was: &HashMap<String, usize>, now: &HashMap<String, usize>) -> bool {
 }
 
 impl Kind {
-    /// A beat at `now` with its live runs' `open` tasks, its command `line` if any, and whether its last ask
-    /// `failed`: whether to ask it now, marked busy then.
-    fn step(&mut self, open: HashMap<String, usize>, line: Option<&str>, failed: bool, now: i64) -> bool {
+    /// A beat at `now` with its live runs' `open` tasks, its command `line` if any, and how its `last` ask ended:
+    /// whether to ask it now, marked busy then.
+    fn step(&mut self, open: HashMap<String, usize>, line: Option<&str>, last: Last, now: i64) -> bool {
         let was = std::mem::replace(&mut self.open, open);
         // kept until an ask starts: a task that ends during an ask, or too soon after one, is asked for later
         self.ended |= ended(&was, &self.open);
         let Some(line) = line else { return false };
         let asked = self.asked.filter(|_| self.line == line);
-        let often = failed || self.open.values().any(|n| *n > 0);
-        if self.busy || !due(asked, now, often, self.ended) {
+        let working = self.open.values().any(|n| *n > 0);
+        let (often, soon) = match last {
+            Last::NoLimits => (false, false),
+            Last::Failed => (true, self.ended),
+            Last::Read => (working, self.ended),
+        };
+        if self.busy || !due(asked, now, often, soon) {
             return false;
         }
         (self.busy, self.ended, self.asked, self.line) = (true, false, Some(now), line.to_string());
@@ -131,9 +137,9 @@ pub async fn beat(app: &Shared) {
         };
         let open: HashMap<String, usize> = live.iter().filter(|(_, h, k, _)| *h == host && *k == kind).map(|(run, _, _, n)| (run.clone(), *n)).collect();
         let line = app.looks.settings.read().usage_commands.get(&kind).filter(|l| !l.is_empty()).cloned();
-        let failed = app.dispatcher.subscriptions.has_failed(&host, &kind);
+        let last = app.dispatcher.subscriptions.last(&host, &kind);
         let slot = (host.clone(), kind.clone());
-        if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), failed, now) {
+        if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), last, now) {
             continue;
         }
         let (busy, line) = (Busy(app.clone(), slot), line.unwrap_or_default());
@@ -146,6 +152,13 @@ pub async fn beat(app: &Shared) {
             drop(busy);
             let at = ops::now();
             match got {
+                Ok(windows) if windows.is_empty() => {
+                    // no subscription: said once when it begins, not at each ask
+                    if app.dispatcher.subscriptions.no_limits(&host, &kind, at) {
+                        tracing::info!(event = "dispatcher.usage.no_limits", kind = %kind, host = %host, "its account has no subscription limits");
+                        tell(&app);   // a state is not kept: nothing to save
+                    }
+                }
                 Ok(windows) => {
                     if app.dispatcher.subscriptions.heard(&host, &kind, windows, at, Via::Usage) {
                         told(&app);
@@ -244,14 +257,20 @@ async fn asked(kind: &str, mut cmd: tokio::process::Command, most: Duration, on:
         }
     }).await;
     drop(input);
-    // a failure's exit code says why: a moment to end by itself; then what is left of its group goes
-    let status = match &got {
-        Ok(Err(_)) => tokio::time::timeout(Duration::from_secs(2), child.wait()).await.ok().and_then(Result::ok),
-        _ => None,
+    // a failure's exit code says why, and an answer of no windows is no state when it ended in failure: a moment
+    // to end by itself; then what is left of its group goes
+    let wait = match &got {
+        Ok(Err(_)) => true,
+        Ok(Ok(w)) => w.is_empty(),
+        Err(_) => false,
     };
+    let status = if wait { tokio::time::timeout(Duration::from_secs(2), child.wait()).await.ok().and_then(Result::ok) } else { None };
     end(&mut child, group).await;
     let errors = tokio::time::timeout(Duration::from_secs(1), errors).await.ok().and_then(Result::ok).unwrap_or_default();
     match got {
+        Ok(Ok(w)) if w.is_empty() && status.is_some_and(|s| !s.success()) => {
+            Err(failed(status.and_then(|s| s.code()), &errors, "it ended in failure after its answer".into(), on))
+        }
         Ok(Ok(w)) => Ok(w),
         Ok(Err(why)) => Err(failed(status.and_then(|s| s.code()), &errors, why, on)),
         Err(_) => Err(format!("no answer in {} s", most.as_secs_f64())),
