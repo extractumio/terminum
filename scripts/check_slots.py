@@ -18,18 +18,26 @@ class Line:
     """A pool's waiters in arrival order: a ticket each, a file named by its arrival time in git's common folder,
     locked by its waiter, so the kernel frees it with them however they end."""
     def __init__(self, root, name):
-        self.folder = common_dir(root) / name
+        self.folder, self.fd = common_dir(root) / name, None
 
     def __enter__(self):
-        self.folder.mkdir(exist_ok=True)
-        fd, new = tempfile.mkstemp(dir=self.folder, prefix=".")   # locked before others see it as a ticket
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        self.ticket = self.folder / f"{time.time_ns():020d}{Path(new).name}"
-        os.rename(new, self.ticket)
-        self.fd = fd
         return self
 
     def __exit__(self, *_):
+        self.leave()
+
+    def join(self):
+        """Take a ticket at the line's end, unless holding one."""
+        if self.fd is None:
+            self.folder.mkdir(exist_ok=True)
+            fd, new = tempfile.mkstemp(dir=self.folder, prefix=".")   # locked before others see it as a ticket
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            # the monotonic clock is the machine's, and a wall clock's step back would put a newcomer first
+            self.ticket = self.folder / f"{time.monotonic_ns():020d}{Path(new).name}"
+            os.rename(new, self.ticket)
+            self.fd = fd
+
+    def leave(self):
         if self.fd is not None:
             self.ticket.unlink(missing_ok=True)
             os.close(self.fd)
@@ -65,11 +73,16 @@ def slot(root, step, pool, amount, waiting_for, landing=False, say=print, sleep=
     turns, deferral_told, told, began = [Turn(root, name) for name in names], False, None, clock()
     with Line(root, f"terminum-{pool}.{'land.' if landing else ''}line") as line:
         while True:
-            deferred, ahead = defer(), line.ahead()
+            deferred = defer()
+            if deferred:   # held back, it keeps no place: those behind it, the install among them, go on
+                line.leave()
+            else:
+                line.join()
+            ahead = 0 if deferred else line.ahead()
             for turn in [] if deferred or ahead else turns:
                 with turn:
                     if turn.take():
-                        line.__exit__()   # the next in line may take a slot now
+                        line.leave()   # the next in line may take a slot now
                         turn.hold_as(f"{Path(root).name} {step}")
                         yield
                         return

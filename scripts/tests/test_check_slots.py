@@ -40,7 +40,7 @@ class Line(unittest.TestCase):
                 with self.slot(step, say=lambda _: None, sleep=lambda _: time.sleep(look)):
                     served.append(step)
                     time.sleep(0.05)
-            threads.append(threading.Thread(target=wait))
+            threads.append(threading.Thread(target=wait, daemon=True))
             threads[-1].start()
             deadline = time.monotonic() + 5
             while len(self.tickets()) < len(threads) and time.monotonic() < deadline:
@@ -80,7 +80,8 @@ class Line(unittest.TestCase):
         ])
 
     def test_a_waiter_says_how_many_wait_before_it_and_leaves_the_line_however_it_ends(self):  # AC-104
-        with check_slots.Line(self.repo, "terminum-live.line"):
+        with check_slots.Line(self.repo, "terminum-live.line") as first:
+            first.join()
             said = []
 
             def give_up(_):
@@ -92,6 +93,27 @@ class Line(unittest.TestCase):
             self.assertEqual(said, ["slot: page waits for a live-check slot (1 slot): other panel; 1 waiting before it"])
             self.assertEqual(len(self.tickets()), 1, "only the first waiter's ticket stays")
         self.assertEqual(self.tickets(), [])
+
+    def test_a_waiter_held_back_by_a_gate_keeps_no_place(self):  # AC-104, AC-146
+        gate, looked = threading.Event(), []
+
+        def cargo():   # a tree's cargo step, first to wait, held back while a task's gate waits
+            def held_back():
+                looked.append(1)
+                return None if gate.is_set() else "a task's timed checks wait for a quiet machine"
+            with self.slot("cargo", say=lambda _: None, sleep=lambda _: time.sleep(0.01), defer=held_back):
+                pass
+        waiting = threading.Thread(target=cargo, daemon=True)
+        waiting.start()
+        deadline = time.monotonic() + 5
+        while len(looked) < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.held.__exit__()
+        with self.slot("install", sleep=self.fail):
+            self.assertEqual(self.tickets(), [], "the held-back step holds no ticket")
+        gate.set()
+        waiting.join(10)
+        self.assertFalse(waiting.is_alive(), "it took the slot once the gate ended")
 
 
 if __name__ == "__main__":

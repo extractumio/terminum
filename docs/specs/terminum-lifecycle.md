@@ -618,6 +618,7 @@ Scenario: AC-104 edge — waiters take freed slots in arrival order
   Then it takes a ticket in the pool's line in git's common folder, terminum-<pool>.line or terminum-<pool>.land.line, a file named by its arrival time and locked while it waits
   And only the first live ticket takes a freed slot, so three waiters on one slot are served in the order they began waiting, however often each looks
   And a waiter leaves the line when it takes its slot or ends however; a ticket no waiter holds locked keeps no place and is removed
+  And a cargo step held back while a task's gate waits (AC-146) keeps no place, so the install and others behind it take a free slot at once; it takes a ticket at the line's end when the gate ends
   And its waiting line names how many wait before it: "slot: page waits for a live-check slot (2 slots): one panel, two critical; 1 waiting before it"
   And the line is said again with the wait so far when the holders or its place change, and every 5 minutes: "slot: page waits 6 min so far for a live-check slot (2 slots): verify-3 critical, two critical"
 
