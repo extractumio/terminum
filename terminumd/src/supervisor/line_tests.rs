@@ -26,7 +26,7 @@ fn observed(f: &Fixture, at: i64, subjects: &[(&str, bool, u8, i64)]) {
     }).collect();
     Evaluation { project: PROJECT.into(), at, detectors: vec![Checked {
         rule: Rule::FailedWithoutReason, mode: Mode::Live, findings, unavailable: Vec::new(),
-        thresholds: Default::default(), complete_metrics: Vec::new(), measured: None, observations: Default::default(),
+        thresholds: Default::default(), complete_metrics: Vec::new(), measured: None, observations: Default::default(), due: None,
     }] }.record(&f.store).unwrap();
 }
 
