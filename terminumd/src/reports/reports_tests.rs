@@ -220,6 +220,10 @@ fn ac272_a_routine_s_result_becomes_a_report_unless_its_run_made_one() {
     let id = said.split("Inbox as ").nth(1).expect(&said).split('.').next().unwrap().to_string();
     assert!(said.starts_with(&format!("{task} is DONE; its result went to the human's Inbox as {id}.")), "{said}");
     let r = one(&s, &id);
+    let document = "## Outcome\nok, 2 outdated\n## Summary\ns\n## Details\nd\n## For the human\nnothing";
+    assert_eq!(r["body"], document);
+    let history = s.with(|tx| ops::history(tx, &task)).unwrap();
+    assert!(history.as_array().unwrap().iter().any(|e| e["kind"] == "comment" && e["text"] == document), "{history}");
     // its type the Outcome's word, its summary the Summary's line, its sender the routine (AC-265, AC-267)
     assert_eq!((r["summary"].as_str(), r["kind"].as_str(), r["source"]["task"].as_str(), r["source"]["name"].as_str(), r["source"]["sender"].as_str()),
         (Some("s"), Some("ok"), Some(task.as_str()), Some("Nightly deps check"), Some("routine")));
