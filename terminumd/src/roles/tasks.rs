@@ -105,10 +105,7 @@ pub(super) async fn promote_queued(app: &Shared, boss: &Boss, args: &Value, supe
 
 pub async fn stop_task(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
     let id = arg(args, "id")?.to_string();
-    let why = crate::plans::rules::clean(arg(args, "why")?);
-    if why.chars().count() > crate::tasks::attrs::REASON_MOST {
-        return Err(format!("why: at most {} characters.", crate::tasks::attrs::REASON_MOST));
-    }
+    let why = reason(args, "why")?;
     let (scope, actor) = (boss.clone(), boss.clone());
     let stopped = crate::dispatcher::letgo::gave_up_checked(app, &id, crate::dispatcher::letgo::Giver::Manager, move |tx, wanted| {
         in_project(tx, &scope, wanted).map(drop)
@@ -130,6 +127,15 @@ pub async fn dashboard(app: &Shared, boss: &Boss, args: &Value) -> Result<String
     Ok(numbers.to_string())
 }
 
+/// A required reason, cleaned, at most `REASON_MOST` characters.
+fn reason(args: &Value, key: &str) -> Result<String, String> {
+    let said = crate::plans::rules::clean(arg(args, key)?);
+    if said.chars().count() > crate::tasks::attrs::REASON_MOST {
+        return Err(format!("{key}: at most {} characters.", crate::tasks::attrs::REASON_MOST));
+    }
+    Ok(said)
+}
+
 /// The project `named` names: its ID letters, its name, or its key; Default is no project to move to.
 fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, String), String> {
     let all = ops::rows(tx, "SELECT id, name, prefix FROM projects WHERE is_default = 0 ORDER BY place", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?;
@@ -143,10 +149,7 @@ fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, Str
 /// next free ID, the ID it had still finds it; its session unlinked; the reason the manager's comment on it.
 pub async fn move_task_to_project(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
     let (id, named) = (arg(args, "id")?.to_string(), arg(args, "project")?.to_string());
-    let reason = crate::plans::rules::clean(arg(args, "reason")?);
-    if reason.chars().count() > crate::tasks::attrs::REASON_MOST {
-        return Err(format!("reason: at most {} characters.", crate::tasks::attrs::REASON_MOST));
-    }
+    let reason = reason(args, "reason")?;
     let b = boss.clone();
     let (was, moved, kids, name) = store(app, move |tx| {
         let t = in_project(tx, &b, &id)?;
@@ -157,30 +160,28 @@ pub async fn move_task_to_project(app: &Shared, boss: &Boss, args: &Value) -> Re
         if let Some(up) = &t.parent {
             return Err(format!("{} is a subtask of {up}: move {up}, or take it out with update_task parent \"none\" first.", t.id));
         }
-        let family: Vec<(String, String)> = std::iter::once((t.key.clone(), t.id.clone()))
-            .chain(ops::rows(tx, "SELECT id, slug FROM tasks WHERE parent = ?1", [&t.key], |r| Ok((r.get(0)?, r.get(1)?)))?).collect();
-        for (key, slug) in &family {
+        let kids = crate::tasks::query::subtasks(tx, &t.key)?;
+        for m in std::iter::once(&t).chain(&kids) {
             // what runs, waits for a slot or is queued to integrate stays in its project's queues: called off first
-            if runs::holding(tx, key)?.is_some() || waits::of_task(tx, key)?.is_some() {
-                return Err(format!("{slug} runs or waits to run: stop_task first, then move it."));
+            if runs::holding(tx, &m.key)?.is_some() || waits::of_task(tx, &m.key)?.is_some() {
+                return Err(format!("{} runs or waits to run: stop_task first, then move it.", m.id));
             }
-            if crate::tasks::integration_queue::entry_of(tx, key)?.is_some() {
-                return Err(format!("{slug} is queued to integrate: let it land or withdraw it first."));
+            if crate::tasks::integration_queue::entry_of(tx, &m.key)?.is_some() {
+                return Err(format!("{} is queued to integrate: let it land or withdraw it first.", m.id));
             }
         }
         let at = ops::now();
-        // a session stands in one project (terminum-kanban.md AC-113): every one the family held stays here, unlinked
-        for (key, slug) in &family {
-            if ops::get(tx, key)?.session.is_some() {
-                ops::link(tx, &b.user, slug, None, at)?;
-            }
+        // a session stands in one project (terminum-kanban.md AC-113): every one the family held stays here, unlinked;
+        // the board's move unlinks the task's own, a subtask's first
+        for kid in kids.iter().filter(|k| k.session.is_some()) {
+            ops::link(tx, &b.user, &kid.key, None, at)?;
         }
-        ops::change_project(tx, &b.user, &t.id, &to, None, at)?;
-        let moved = ops::get(tx, &t.key)?;
+        ops::change_project(tx, &b.user, &t.id, &to, Some("unlink"), at)?;
+        let moved: String = tx.query_row("SELECT slug FROM tasks WHERE id = ?1", [&t.key], |r| r.get(0)).map_err(ops::sql)?;
         // the reason is not the manager's word to the new project's workers: never carried into a run's prompt (AC-209)
-        crate::tasks::comments::comment_as(tx, &b.user, false, &moved.id, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
-        let kids = ops::rows(tx, "SELECT slug FROM tasks WHERE parent = ?1 ORDER BY number", [&t.key], |r| r.get::<_, String>(0))?;
-        Ok((t.id, moved.id, kids, name))
+        crate::tasks::comments::comment_as(tx, &b.user, false, &moved, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
+        let kids: Vec<String> = crate::tasks::query::subtasks(tx, &t.key)?.into_iter().map(|k| k.id).collect();
+        Ok((t.id, moved, kids, name))
     }).await?;
     for card in std::iter::once(&moved).chain(&kids) {
         crate::tasks::api::told(app, card);

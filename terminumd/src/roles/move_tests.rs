@@ -3,6 +3,19 @@
 
 use super::*;
 
+/// A task of api with a subtask: their IDs.
+fn family(tx: &Transaction) -> Result<(String, String), String> {
+    let (lead, kid) = (task_in(tx, "api", "lead"), task_in(tx, "api", "kid"));
+    crate::tasks::family::set_parent(tx, HUMAN, &kid, Some(&lead), 2)?;
+    Ok((lead, kid))
+}
+
+fn in_web_unlinked(tx: &Transaction, id: &str) -> Result<(), String> {
+    let t = ops::get(tx, id)?;
+    assert_eq!((t.project.as_str(), t.session.is_none()), ("web", true), "{id}");
+    Ok(())
+}
+
 fn moving(id: &str, project: &str) -> Value {
     json!({"id": id, "project": project, "reason": "The change is in web's repository."})
 }
@@ -11,8 +24,7 @@ fn moving(id: &str, project: &str) -> Value {
 async fn ac295_a_task_and_its_subtasks_take_the_next_free_ids_and_keep_the_old_ones() {
     let (app, _) = app("roles-move");
     let (lead, kid, linked, web_last) = app.tasks.with(|tx| {
-        let (lead, kid, linked) = (task_in(tx, "api", "lead"), task_in(tx, "api", "kid"), task_in(tx, "api", "linked"));
-        crate::tasks::family::set_parent(tx, HUMAN, &kid, Some(&lead), 2)?;
+        let ((lead, kid), linked) = (family(tx)?, task_in(tx, "api", "linked"));
         ops::link(tx, HUMAN, &linked, Some(PLAIN), 2)?;
         Ok((lead, kid, linked, task_in(tx, "web", "web's own")))
     }).unwrap();
@@ -33,7 +45,7 @@ async fn ac295_a_task_and_its_subtasks_take_the_next_free_ids_and_keep_the_old_o
     }).unwrap();
     // by its ID letters, any case; a session stays in its project, unlinked
     call(&app, BOSS, "move_task_to_project", moving(&linked, "WeB")).await.unwrap();
-    app.tasks.with(|tx| { let t = ops::get(tx, &linked)?; assert_eq!((t.project.as_str(), t.session.is_none()), ("web", true)); Ok(()) }).unwrap();
+    app.tasks.with(|tx| in_web_unlinked(tx, &linked)).unwrap();
     assert_eq!(call(&app, BOSS, "move_task_to_project", moving("WEB-2", "api")).await.unwrap_err(), "WEB-2 is outside your project.", "gone from the manager's reach");
 }
 
@@ -41,8 +53,7 @@ async fn ac295_a_task_and_its_subtasks_take_the_next_free_ids_and_keep_the_old_o
 async fn ac295_a_family_a_run_worked_moves_and_leaves_every_session_behind() {
     let (app, _) = app("roles-move-ran");
     let (lead, kid) = app.tasks.with(|tx| {
-        let (lead, kid) = (task_in(tx, "api", "lead"), task_in(tx, "api", "kid"));
-        crate::tasks::family::set_parent(tx, HUMAN, &kid, Some(&lead), 2)?;
+        let (lead, kid) = family(tx)?;
         // a run that ended links its session to the whole family (terminum-dispatcher.md AC-185)
         let run = run_in(tx, PLAIN, "api", Some(&lead));
         ops::link(tx, HUMAN, &kid, Some(PLAIN), 2)?;
@@ -51,22 +62,15 @@ async fn ac295_a_family_a_run_worked_moves_and_leaves_every_session_behind() {
     }).unwrap();
     call(&app, BOSS, "move_task_to_project", moving(&lead, "web")).await.unwrap();
     app.tasks.with(|tx| {
-        for id in [&lead, &kid] {
-            let t = ops::get(tx, id)?;
-            assert_eq!((t.project.as_str(), t.session.is_none()), ("web", true), "{id}");
-        }
-        Ok(())
+        in_web_unlinked(tx, &lead)?;
+        in_web_unlinked(tx, &kid)
     }).unwrap();
 }
 
 #[tokio::test]
 async fn ac295_refused_with_what_to_do() {
     let (app, worked) = app("roles-move-no");
-    let (lead, kid) = app.tasks.with(|tx| {
-        let (lead, kid) = (task_in(tx, "api", "lead"), task_in(tx, "api", "kid"));
-        crate::tasks::family::set_parent(tx, HUMAN, &kid, Some(&lead), 2)?;
-        Ok((lead, kid))
-    }).unwrap();
+    let (lead, kid) = app.tasks.with(family).unwrap();
     for (args, words) in [
         (json!({"id": lead, "project": "web"}), "reason is required".to_string()),
         (json!({"id": lead, "project": "web", "reason": "x".repeat(1001)}), "reason: at most 1000 characters.".into()),

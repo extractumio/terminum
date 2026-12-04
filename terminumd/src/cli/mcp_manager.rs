@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(offered, crate::roles::MANAGER_TOOLS);
         assert_eq!(CARDS.iter().map(|c| c.name).collect::<Vec<_>>(), offered);
         for c in &CARDS {
-            assert!(AREAS.iter().chain(&super::super::mcp_catalog::AREAS).any(|(a, _)| *a == c.area), "{}: no area {}", c.name, c.area);
+            assert!(AREAS.iter().chain(&crate::cli::mcp_catalog::AREAS).any(|(a, _)| *a == c.area), "{}: no area {}", c.name, c.area);
             let example: Value = serde_json::from_str(c.example).unwrap();
             assert_eq!(checked(c.name, &example).unwrap(), example, "{}: its example is a call it takes", c.name);
         }
