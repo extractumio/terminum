@@ -75,20 +75,20 @@ fn ac112_a_main_task_failed_or_waiting_with_a_subtask_open_stands_in_todo() {
         to(&failed.id, "FAILED")?;
         to(&waits.id, "WAIT FOR HUMAN")?;
         let board = |status: &str| list(tx, &Query { statuses: vec![status.into()], board: true, ..Default::default() }).map(|l| l.into_iter().map(|t| t.id).collect::<Vec<_>>());
-        assert_eq!(board("FAILED")?, [failed.id.clone()], "only the subtask that failed is a FAILED card");
-        assert_eq!(board("TODO")?, [main.id.clone()], "its main task stands in TODO, the open subtask on its card");
+        assert_eq!(board("FAILED")?, [failed.id.as_str()], "only the subtask that failed is a FAILED card");
+        assert_eq!(board("TODO")?, [main.id.as_str()], "its main task stands in TODO, the open subtask on its card");
         let n = counts(tx, &Query::default())?;
         assert_eq!((n["TODO"].clone(), n["FAILED"].clone(), n["WAIT FOR HUMAN"].clone()), (json!(1), json!(1), json!(1)));
         let stored = list(tx, &Query { statuses: vec!["FAILED".into()], todo_subtasks: true, ..Default::default() })?;
         assert_eq!(stored.len(), 2, "an agent's list goes by status: the main task is FAILED");
         to(&main.id, "WAIT FOR HUMAN")?;
-        assert_eq!(board("TODO")?, [main.id.clone()], "the same while it waits");
-        assert_eq!(board("WAIT FOR HUMAN")?, [waits.id.clone()]);
+        assert_eq!(board("TODO")?, [main.id.as_str()], "the same while it waits");
+        assert_eq!(board("WAIT FOR HUMAN")?, [waits.id.as_str()]);
         to(&main.id, "IN PROGRESS")?;
-        assert_eq!(board("IN PROGRESS")?, [main.id.clone()], "running, it stands where it runs");
+        assert_eq!(board("IN PROGRESS")?, [main.id.as_str()], "running, it stands where it runs");
         to(&main.id, "FAILED")?;
         for kid in [&failed, &open] { to(&kid.id, "DONE")?; }
-        assert_eq!(board("FAILED")?, [main.id.clone()], "none open, it is a FAILED card again");
+        assert_eq!(board("FAILED")?, [main.id.as_str()], "none open, it is a FAILED card again");
         Ok(())
     }).unwrap();
 }
