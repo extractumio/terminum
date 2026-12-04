@@ -100,10 +100,11 @@ class Turn:
     def __exit__(self, *_):
         self.file.close()
 
-    def take(self, wait=False):
-        """True once held; without `wait`, False while another holds it."""
+    def take(self, wait=False, shared=False):
+        """True once held, by this alone or, `shared`, with other shared holders; without `wait`, False while
+        another holds it."""
         try:
-            fcntl.flock(self.file, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            fcntl.flock(self.file, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError:
             return False
         return True

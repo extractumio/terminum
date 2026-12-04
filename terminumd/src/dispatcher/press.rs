@@ -19,7 +19,7 @@ const GET_FILE: &str = "execute_tool(\"get_file\", {task, name})";
 pub(super) const ASK_HUMAN: &str = "execute_tool(\"ask_human\", {id, questions})";
 
 macro_rules! question_choices {
-    () => { "Set kind to operational for how to proceed or strategic for direction and policy. For a decision with a fixed set of answers, give options as [{id, label}] and recommended as one of those IDs. Use short lowercase IDs and plain, single-line labels. The human can still answer in their own words." };
+    () => { "Set kind to operational for how to proceed or strategic for direction and policy. For a decision with a fixed set of answers, give options as [{id, label}] and recommended as one of those IDs. Use short lowercase IDs and plain, single-line labels. The human can still answer in their own words. When you ask only that the human check your finished result (everything committed and landed, nothing left for you to do), give closes \"yes\" and no options: Accept and close makes the task DONE without running you again." };
 }
 
 /// How an agent asks a human while it works (AC-157): in words, never in its window; a task held by a cause that can be

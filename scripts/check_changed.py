@@ -94,11 +94,12 @@ def content_id(tree):
     return tree[:16]
 
 
-def shared_mark(ident, root=None):
+def shared_mark(ident, root=None, kind="ok"):
     """Where a clean pass on content `ident` is kept for every tree of the repository: git's common folder (terminumd's
-    Verify tree finds it, AC-198); none outside a git checkout."""
+    Verify tree finds it, AC-198); kind "warned": what a pass with a warning, its tree's own, warned of; none outside
+    a git checkout."""
     try:
-        return common_dir(root or REPO) / "terminum-checks" / f"changed-{ident}.ok"
+        return common_dir(root or REPO) / "terminum-checks" / f"changed-{ident}.{kind}"
     except Refused:
         return None
 
@@ -114,18 +115,26 @@ def own_commit(base, root):
 
 
 def own_pass(base, root=None):
-    """What the checks say when they reuse the pass of the commit a tree merged `base` into (AC-198), or None: reused
-    only when that commit's content passed (in this tree, or clean in any) and `base`, since their merge base,
-    changed none of its files and none of the checks and the landing themselves (worktree_fresh.PIPELINE)."""
+    """(True, what the checks say) when they reuse the pass of the commit a tree merged `base` into (AC-198), else
+    (False, why not): reused only when that commit's content passed (in this tree, or clean in any) and `base`, since
+    their merge base, changed none of its files and none of the checks and the landing themselves (PIPELINE)."""
     root = root or REPO
     own = own_commit(base, root)
-    if not own or not has_passed(content_id(git("rev-parse", f"{own}^{{tree}}", cwd=root).strip()), root):
-        return None
+    if not own:
+        return False, f"no pass on this content, and HEAD is no clean merge of {base}"
+    ident = content_id(git("rev-parse", f"{own}^{{tree}}", cwd=root).strip())
+    if not has_passed(ident, root):
+        mark = shared_mark(ident, root, "warned")
+        warned = mark.read_text().strip() if mark and mark.exists() else None
+        return False, f"its pass on {own[:9]} {warned}: that tree's own" if warned else f"no pass recorded on {own[:9]}"
     names = lambda between: set(git("diff", "--name-only", "--no-renames", between, cwd=root).splitlines())  # noqa: E731
     theirs = names(f"{own}...{base}")
-    if theirs & (PIPELINE | names(f"{base}...{own}")):
-        return None
-    return f"targeted: own pass on {own[:9]} reused: {base} changed none of its files"
+    for what, hit in (("the checks", theirs & PIPELINE), ("its files", theirs & names(f"{base}...{own}"))):
+        if hit:
+            listed = sorted(hit)
+            more = f" and {len(listed) - 3} more" if len(listed) > 3 else ""
+            return False, f"{base} changed {what} since {own[:9]}: {' '.join(listed[:3])}{more}"
+    return True, f"targeted: own pass on {own[:9]} reused: {base} changed none of its files"
 
 
 def has_passed(ident, root=None):
@@ -139,12 +148,14 @@ def keep_pass(ident, root=None):
     """The pass kept in the tree, beside its notes; shared only when clean: one that skipped timed steps (AC-146) or
     passed only on a retry (AC-197) carries its warning, which another tree would never say."""
     root = root or REPO
-    marks = [root / ".checks" / f"changed-{ident}.ok"]
-    if not note(root, "skipped") and not note(root, "retried"):
-        marks.append(shared_mark(ident, root))
-    for mark in filter(None, marks):
-        mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.write_text(time.strftime("%Y-%m-%d %H:%M\n"))
+    stamp = time.strftime("%Y-%m-%d %H:%M\n")
+    warned = " and ".join(w for w, kind in (("skipped timed checks", "skipped"), ("passed only on a retry", "retried"))
+                          if note(root, kind))
+    kind, text = ("warned", f"{warned}\n") if warned else ("ok", stamp)   # shared: what it warned of, never a pass
+    for mark, words in ((root / ".checks" / f"changed-{ident}.ok", stamp), (shared_mark(ident, root, kind), text)):
+        if mark:
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(words)
 
 
 def is_doc(path):
@@ -322,7 +333,9 @@ def tail(log):
 
 def attempt(root, name, command, log, nice, landing):
     """One run of a step, its output in log: its exit code and seconds."""
-    heavy = heavy_slots.slot(root, name, landing, lambda words: print(words, flush=True)) if "cargo " in command else nullcontext()
+    heavy = nullcontext()
+    if "cargo " in command:   # no new build while a task's gate waits for a quiet machine (AC-146)
+        heavy = heavy_slots.slot(root, name, landing, lambda words: print(words, flush=True), yields=True)
     with heavy, bounded_log(root, log) as out:
         started = time.monotonic()
         # under make check's guard (AC-102): a step that leaves a process or a file fails here too
@@ -428,13 +441,15 @@ def main(argv):
         return 0
     ident = tree_id()
     # this content passed, or the commit a merge of the base went into, which the base left alone (AC-198)
-    passed = not args.force and (has_passed(ident) and f"targeted: passed already on {ident}" or own_pass(args.base))
-    if passed:
-        print(passed)
-        say_late(REPO)
-        if note(REPO, "skipped"):
-            print("note: --force runs them")
-        return 0
+    if not args.force:
+        reused, said = (True, f"targeted: passed already on {ident}") if has_passed(ident) else own_pass(args.base)
+        if reused:
+            print(said)
+            say_late(REPO)
+            if note(REPO, "skipped"):
+                print("note: --force runs them")
+            return 0
+        print(f"targeted: no pass reused: {said}")
     failed = run(steps)
     say_failed(REPO, failed)
     print(f"targeted: FAIL {' '.join(failed)}" if failed else "targeted: PASS")
