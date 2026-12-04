@@ -107,6 +107,11 @@ in the maintainer's `local.mk`): no GitHub runner on a Mac, whose user can do mo
 CI job should. `make test-mac`, with no real Claude Code (a login and a region it cannot promise), runs from `make release`, and by hand after a change to macOS-only
 code (launchd, signing, folders, Finder). `scripts/ci_mac.sh` exits 0 passed, 1 tests failed, 2 they could not run, 3 busy (through make, any failure is make's own 2).
 
+The runner holds a kernel lock from source transfer through cleanup. A competing run prints the
+owner's PID and UTC start time. If the SSH client exits or sends nothing for 90 seconds, the runner
+ends the checks and their private tmux processes, then releases the checkout. An empty
+`~/ci/terminum.lock` directory belongs to an older client. Verify its run has ended before removing it with `rmdir`.
+
 The Mac run requires Node 26. Before rustup, builds or browser checks it selects a supported
 Node on the runner's PATH, then tries the installed keg from `brew --prefix node@26`,
 and checks `node:sqlite` numbered bindings in memory. To select
