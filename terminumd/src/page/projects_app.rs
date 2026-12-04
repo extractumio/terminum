@@ -70,6 +70,12 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
         }).await;
     }
     let live: HashSet<String> = every.iter().cloned().collect();
+    if closed == Closed::NotLive && app.task_marks.working_gone(&prefix, &live) {
+        // a task still IN PROGRESS in a session that closed fails: nobody works on it any more (AC-113); the list
+        // goes on without waiting for the store's turn, and a task linked too lately is judged by a later one
+        let (app, prefix, live) = (app.clone(), prefix.clone(), live.clone());
+        tokio::spawn(async move { links_changed(&app, move |tx, now| crate::dispatcher::closed::sessions_closed(tx, &prefix, &live, now)).await });
+    }
     lost_marks::orphan(app, move |k| k.starts_with(&prefix) && match closed {
         Closed::None => false,
         Closed::All => true,
