@@ -469,7 +469,9 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
 - **Manager**: the session + Session starts for a project, or one you open in a project from the
   session list (a crown on its row). **Worker**: every other session.
 - **A manager's tools**: run the project's tasks on its pool (`run_task`), follow them
-  (`list_runs`, `get_task`), answer and run again (`run_task` with a comment), stop them; add,
+  (`list_runs`, `get_task`), answer and run again (`run_task` with a comment), stop them; move one
+  filed in the wrong project to another (`move_task_to_project`, by its ID letters: it takes that
+  project's next free ID, the old one still finds it; on the board, the task window's Project); add,
   change and remove the pool's agents and the project's schedules, run a schedule now; list, read,
   type into and close the project's other sessions; read its numbers. A worker neither finds nor
   runs these.

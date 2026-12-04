@@ -23,7 +23,7 @@ pub(crate) mod supervisor;
 pub(crate) use supervisor::Role;
 
 /// The manager's tools, in the catalog's order (cli/mcp_manager.rs).
-pub const MANAGER_TOOLS: [&str; 21] = ["list_runs", "run_task", "promote_queued_task", "stop_task", "list_agents", "create_agent", "update_agent", "delete_agent",
+pub const MANAGER_TOOLS: [&str; 22] = ["list_runs", "run_task", "promote_queued_task", "stop_task", "move_task_to_project", "list_agents", "create_agent", "update_agent", "delete_agent",
     "list_schedules", "create_schedule", "update_schedule", "delete_schedule", "run_schedule", "list_sessions", "get_session", "send_to_session", "close_session", "get_dashboard",
     "get_project_setup", "update_project_setup", "set_supervisor_charter"];
 /// What a worker is told of a manager's tool: as of a name that is no tool.
@@ -261,6 +261,7 @@ pub async fn run(app: &Shared, boss: &Boss, tool: &str, args: &Value) -> Result<
         "run_task" => tasks::run_task(app, boss, args).await,
         "promote_queued_task" => tasks::promote_queued_task(app, boss, args).await,
         "stop_task" => tasks::stop_task(app, boss, args).await,
+        "move_task_to_project" => tasks::move_task_to_project(app, boss, args).await,
         "get_dashboard" => tasks::dashboard(app, boss, args).await,
         "list_agents" => agents::list(app, boss).await,
         "create_agent" => agents::create(app, boss, args).await,

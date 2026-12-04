@@ -25,19 +25,17 @@ pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i6
     after_its_subtasks(tx, &t)?;
     let raw = arg(args, "result")?;
     let result = rules::clean(raw);
-    ops::comment(tx, me, id, &result, at)?;
     // A malformed result stays a comment and leaves the task in place (AC-123).
     let form = closeout::form_of(tx, &t.key)?;
-    let lacks = closeout::missing(&result, form);
-    if !lacks.is_empty() {
-        return Ok((closeout::missing_words(id, &t.status, &lacks), vec![id.to_string()]));
+    if let Some(why) = closeout::refusal(id, &t.status, &result, form) {
+        ops::comment(tx, me, id, &result, at)?;
+        return Ok((why, vec![id.to_string()]));
     }
-    if form == closeout::SECTIONS.as_slice() && closeout::not_done(&result) {
-        return Ok((closeout::not_done_words(id, &t.status), vec![id.to_string()]));
-    }
+    let document = closeout::result_document(&result, form);
+    ops::comment(tx, me, id, &document, at)?;
     let changed = vec![id.to_string()];
     ops::move_to(tx, me, id, "DONE", at)?;
-    let made = crate::reports::sources::routine_result(tx, &t, &result, me, at)?;
+    let made = crate::reports::sources::routine_result(tx, &t, &document, me, at)?;
     let mut said = vec![match made {
         Some(report) => format!("{id} is DONE; its result went to the human's Inbox as {report}."),
         None => format!("{id} is DONE, with your result."),

@@ -391,6 +391,13 @@ export async function liveSchedules(page, live) {
     check("AC-162 its history says the schedule and its due time", t.history.some((e) => /^Dispatcher made it from schedule SCH-\d+, due \w{3} \d+ \w{3} \d\d:\d\d\.$/.test(e.text ?? "")), JSON.stringify(t.history.map((e) => e.text)));
     check("AC-163 its window names the schedule", t.schedule?.key === s.key);
     await page.goto(`${live.base}/kanban/${task}`);
+    const headings = async (selector) => (await page.locator(selector).allTextContents()).join("|") === "Outcome|Summary|Details|For the human";
+    check("AC-166 the legacy result renders as four headings on the board", await until(() => headings("#taskbox .ev-comment .markdown h2")));
+    if (firing === 1) {
+      await page.goto(`${live.base}/kanban/?report=${(await reportOf(task)).id}`);
+      check("AC-272 the same headings render in the Inbox", await until(() => headings(".rpdoc h2")));
+      await page.goto(`${live.base}/kanban/${task}`);
+    }
     check("AC-163 the window's line opens the schedule", await until(() => page.isVisible(".taskfrom")));
     await page.click(".taskfrom .linklike");
     check("AC-163 …in its own window", await until(() => page.isVisible("#schedbox[open]")) && (await page.textContent("#schedhead")).startsWith(s.key));
