@@ -249,18 +249,22 @@ pub fn queued_task(t: &str) -> String {
 }
 
 /// A card's wait: its agent, place in that agent's whole queue and the primary task that can cancel the press; or the
-/// tasks it waits for (AC-210), which hold no place in a queue.
+/// tasks it waits for (AC-210), which hold no place in a queue, and those of them that need a human's RUN.
 pub struct CardWait {
     pub agent: String,
     pub position: i64,
     pub task: String,
     pub after: Vec<String>,
+    pub needs_run: Vec<String>,
 }
 
 impl CardWait {
     pub fn mark(&self, card: &mut Value) {
         if !self.after.is_empty() {
             card["waits_for"] = serde_json::json!(self.after);
+            if !self.needs_run.is_empty() {
+                card["needs_run"] = serde_json::json!(self.needs_run);
+            }
             return;
         }
         card["waits"] = serde_json::json!(self.agent);
@@ -282,10 +286,17 @@ pub fn on_cards(tx: &Transaction, keys: &[&str]) -> Result<HashMap<String, CardW
         WHERE m.task IN (SELECT value FROM json_each(?1))
         ORDER BY {}", members(), member_order("m.task")),
         [super::runs::listed_keys(keys)], |r| Ok((r.get(0)?, CardWait { agent: r.get(1)?, position: r.get(2)?, task: r.get(3)?,
-            after: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default() })))?;
+            after: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(), needs_run: Vec::new() })))?;
     let mut marks = HashMap::new();
     for (key, mark) in found {
         marks.entry(key).or_insert(mark);
+    }
+    if marks.values().any(|m: &CardWait| !m.after.is_empty()) {
+        for n in super::after::needing_run(tx, None, false)? {
+            if let Some(m) = marks.get_mut(&n.key) {
+                m.needs_run = n.tasks;
+            }
+        }
     }
     Ok(marks)
 }

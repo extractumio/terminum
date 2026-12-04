@@ -18,9 +18,22 @@ export function queuedWords(t) {
   return `queued for ${t.waits}${n ? `, ${n}${suffix}` : ""}`;
 }
 
-/** What a kept press of task `t` waits for, or null: other tasks (terminum-dispatcher.md AC-210), by their IDs, or
- *  its agent's room, with its place in the queue (AC-169). */
-export const waitWords = (t) => (t.waits_for ? `waits for ${t.waits_for.join(", ")}` : t.waits ? queuedWords(t) : null);
+/** What a kept press of task `t` waits for, or null: other tasks (terminum-dispatcher.md AC-210), by their IDs, those
+ *  of them nobody runs while Auto-Dispatch is off named as needing the human's RUN; or its agent's room, with its
+ *  place in the queue (AC-169). */
+export function waitWords(t) {
+  if (!t.waits_for) return t.waits ? queuedWords(t) : null;
+  const run = t.needs_run?.length ? `; ${t.needs_run.join(", ")} ${t.needs_run.length === 1 ? "needs" : "need"} your RUN` : "";
+  return `waits for ${t.waits_for.join(", ")}${run}`;
+}
+
+/** Why task `t`'s kept press waits, for its card's hover. */
+function waitWhy(t) {
+  if (!t.waits_for) return "Run waits for that agent's room, then starts";
+  const n = t.needs_run?.length ?? 0;
+  if (!n) return "Dispatcher goes on with it in its conversation once they are DONE";
+  return `Project Auto-Dispatch is off and nothing runs or queues ${t.needs_run.join(", ")}: RUN ${n === 1 ? "it from its" : "them from their"} own card. Dispatcher goes on with ${t.id} in its conversation once they are DONE.`;
+}
 
 /** What a session in an agent's slot does now (terminum-dispatcher.md AC-138), by terminumd's slot `s` and its live
  *  row: quiet "idle" or "integration", otherwise "starting", "waits" or "working". */
@@ -34,7 +47,7 @@ export function slotState(s, row) {
 export function cardState(t) {
   const s = t.session;
   const line = (cls, words, why) => ({ cls, words, why });
-  if (waitWords(t)) return line("waiting", waitWords(t), t.waits_for ? "Dispatcher goes on with it in its conversation once they are DONE" : "Run waits for that agent's room, then starts");
+  if (waitWords(t)) return line("waiting", waitWords(t), waitWhy(t));
   if (!s && !t.run) return null;
   const open = t.status === "IN PROGRESS";
   if (t.run === "no_result") return line("stopped", "DONE, no result");

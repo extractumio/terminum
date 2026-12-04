@@ -53,6 +53,49 @@ pub(super) fn blockers(tx: &Transaction, id: &str, keys: &[String]) -> Result<Bl
     Ok(if found.iter().all(|(_, status, _)| status == "DONE") { Blockers::Done } else { Blockers::Open })
 }
 
+/// A task waiting for others that a human must RUN one of (AC-210): its project's Auto-Dispatch is off and no run,
+/// no session and no queue holds these TODO tasks it waits for.
+#[derive(Debug, PartialEq)]
+pub(crate) struct NeedsRun {
+    /// the waiting task's store key, ID and project
+    pub key: String,
+    pub id: String,
+    pub project: String,
+    /// the IDs of the tasks it waits for that need a RUN, in the wait's order
+    pub tasks: Vec<String>,
+    /// the newest move among them: one back in TODO is a new line, even after a close (terminum-kanban.md AC-117)
+    pub moved: i64,
+}
+
+/// The waits for other tasks that need a human's RUN, newest task first; or only that of store key `one`. `any`: whatever
+/// the project's Auto-Dispatch, for wait_for_task's answer, which so names what the card and the line name.
+pub(crate) fn needing_run(tx: &Transaction, one: Option<&str>, any: bool) -> Result<Vec<NeedsRun>, String> {
+    let found: Vec<(String, String, String, String, String, i64)> = rows(tx, &format!("WITH queued AS MATERIALIZED ({})
+        SELECT w.task, t.slug, t.project, p.id, p.slug, COALESCE((SELECT max(e.rowid) FROM events e WHERE e.task = p.id AND e.kind = 'move'), 0) FROM run_waits w
+            JOIN tasks t ON t.id = w.task AND t.status = w.status AND t.archived_at IS NULL
+            JOIN projects pr ON pr.id = w.project AND (?2 OR NOT pr.auto_on)
+            JOIN json_each(w.after) j JOIN tasks p ON p.id = j.value
+        WHERE w.after IS NOT NULL AND (?1 IS NULL OR w.task = ?1)
+            AND p.status = 'TODO' AND p.archived_at IS NULL AND p.session_key IS NULL AND p.id NOT IN (SELECT task FROM queued)
+        ORDER BY t.number DESC, j.key", super::waits::members()),
+        (one, any), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+    let mut out: Vec<NeedsRun> = Vec::new();
+    for (key, id, project, held, task, moved) in found {
+        // a run being started, or one whose agent still holds it in a turn, is no task nobody runs
+        if super::runs::holding(tx, &held)?.is_some() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(n) if n.key == key => {
+                n.tasks.push(task);
+                n.moved = n.moved.max(moved);
+            }
+            _ => out.push(NeedsRun { key, id, project, tasks: vec![task], moved }),
+        }
+    }
+    Ok(out)
+}
+
 /// The questions when `blocker` (none: deleted), which `id` waited for, ended `how`, in AC-157's three parts: going on
 /// without it is the one choice its window keys; the other ways are keys of their own (Archive, Answer) or the
 /// blocker's own RUN.

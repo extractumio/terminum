@@ -72,7 +72,8 @@ pub(super) fn wait(tx: &Transaction, who: &Who, args: &Value, at: i64) -> Result
     }
     crate::dispatcher::after::keep(tx, &run, &me, id, &blockers, at)?;
     let them: Vec<&str> = blockers.iter().map(|b| b.id.as_str()).collect();
-    let idle: Vec<&str> = blockers.iter().filter(|b| b.status == "TODO" && b.session.is_none()).map(|b| b.id.as_str()).collect();
+    // the same reading as its card's and the human's line (AC-210)
+    let idle = crate::dispatcher::after::needing_run(tx, Some(&t.key), true)?.pop().map(|n| n.tasks).unwrap_or_default();
     let dispatch = if idle.is_empty() { String::new() } else if super::auto::setting(tx, &t.project)?.on {
         format!("Project Auto-Dispatch checks {} for an eligible start. ", idle.join(", "))
     } else {
