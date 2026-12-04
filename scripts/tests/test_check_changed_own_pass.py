@@ -16,6 +16,8 @@ SPEC.loader.exec_module(check_changed)
 from testrun import short_tmp
 from test_land import git
 
+GIT = check_changed.git   # whose folder is the repository's own unless a test says the task's
+
 
 class OwnPass(unittest.TestCase):
     """A tree that merged the target into the commit it checks: terminumd's Verify after Prepare (AC-198)."""
@@ -52,17 +54,24 @@ class OwnPass(unittest.TestCase):
         git("merge", "-q", "--no-edit", base, cwd=self.task)
         return base
 
-    def resolved(self, text, also=None):
-        """A target that changed the task's own line, merged by hand as an agent does: a.txt left as `text`, and
-        `also` (name, text) edited in the same merge commit. The target's commit."""
+    def resolved(self, text, also=None, name="a.txt"):
+        """A target that changed what the task changed in `name`, merged by hand as an agent does: `name` left as
+        `text`, and `also` (name, text) edited in the same merge commit. The target's commit."""
         check_changed.keep_pass(check_changed.tree_id(self.task), self.task)
-        self.write(self.main, "a.txt", "target\n2\n3\n4\n5\n")
-        base = self.commit(self.main, "target: the task's line")
+        self.write(self.main, name, "target\n2\n3\n4\n5\n")
+        base = self.commit(self.main, f"target: the task's {name}")
         subprocess.run(["git", "merge", "-q", "--no-edit", base], cwd=self.task, capture_output=True)   # a conflict: exit 1
-        self.write(self.task, "a.txt", text)
+        self.write(self.task, name, text)
         if also:
             self.write(self.task, *also)
         self.commit(self.task, "merge the target")
+        return base
+
+    def later(self):
+        """The target moved again in a file of its own, and Prepare merged it: the target's commit."""
+        self.write(self.main, "later.txt", "target\n")
+        base = self.commit(self.main, "target: later")
+        git("merge", "-q", "--no-edit", base, cwd=self.task)
         return base
 
     def kept(self, base, *files):
@@ -126,18 +135,29 @@ class OwnPass(unittest.TestCase):
 
     def test_the_pass_is_found_under_an_agents_merge_and_prepares(self):  # AC-198
         self.resolved("both\n2\n3\n4\n5\n")   # the agent's merge: no pass on it
-        self.write(self.main, "b.txt", "target\n")
-        base = self.commit(self.main, "target: later")
-        git("merge", "-q", "--no-edit", base, cwd=self.task)   # Prepare's, on a target that moved again
+        base = self.later()
         self.assertEqual(check_changed.own_pass(base, self.task), self.kept(base, "a.txt"))
 
+    def test_a_commit_that_is_no_merge_ends_the_search(self):  # AC-198
+        self.resolved("both\n2\n3\n4\n5\n")
+        self.write(self.task, "b.txt", "a fix after the merge\n")
+        fix = self.commit(self.task, "a fix")
+        self.assertEqual(check_changed.own_pass(self.later(), self.task), (False, f"no pass recorded on {fix[:9]}", None))
+
+    def test_a_warned_pass_under_an_agents_merge_is_named_with_its_commit(self):  # AC-146, AC-197, AC-198
+        other = self.task.parent / "other"
+        git("worktree", "add", "-q", "--detach", str(other), self.sha, cwd=self.main)
+        (other / ".checks").mkdir()
+        (other / ".checks" / "retried").write_text("targeted: PASSED ON RETRY page\n")
+        check_changed.keep_pass(check_changed.tree_id(other), other)
+        self.merged("b.txt", passed=False)   # the agent's merge
+        self.assertEqual(check_changed.own_pass(self.later(), self.task),
+                         (False, f"its pass on {self.sha[:9]} passed only on a retry: that tree's own", None))
+
     def test_no_pass_under_any_merge_names_the_commit_merged_into(self):  # AC-198
-        base = self.merged("b.txt", passed=False)
+        self.merged("b.txt", passed=False)
         agents = git("rev-parse", "HEAD", cwd=self.task)
-        self.write(self.main, "b.txt", "target again\n")
-        base = self.commit(self.main, "target: later")
-        git("merge", "-q", "--no-edit", base, cwd=self.task)
-        self.assertEqual(check_changed.own_pass(base, self.task), (False, f"no pass recorded on {agents[:9]}", None))
+        self.assertEqual(check_changed.own_pass(self.later(), self.task), (False, f"no pass recorded on {agents[:9]}", None))
 
     def test_an_edit_after_the_merge_or_no_merge_reuses_nothing(self):  # AC-198
         base = self.merged("b.txt")
@@ -180,15 +200,16 @@ class OwnPass(unittest.TestCase):
         self.assertEqual(check_changed.own_pass(base, self.task)[1],
                          f"{base} changed the checks since {self.sha[:9]}: {' '.join(checks)} and 1 more")
 
-    def checks(self, base):
-        """The checks run in the task's tree, its whole change said to be one doc (the plan of a whole change is
-        scripts/tests/test_check_changed.py's): (the steps run, what they said, the mocks of the pass kept and of the
-        cases read)."""
+    def checks(self, base, whole=("docs/x.md",), force=False):
+        """The checks run in the task's tree, its whole change said to be `whole`: (the steps run, what they said, the
+        mocks of the pass kept and of the cases read)."""
+        in_task = lambda *args, cwd=self.task, **more: GIT(*args, cwd=cwd, **more)  # noqa: E731
         with mock.patch.object(check_changed, "REPO", self.task), mock.patch.object(check_changed, "run", return_value=[]) as ran, \
                 mock.patch.object(check_changed, "keep_pass") as kept, mock.patch.object(check_changed, "say_failed"), \
-                mock.patch.object(check_changed, "changed_files", return_value=(["docs/x.md"], base)), \
+                mock.patch.object(check_changed, "git", in_task), \
+                mock.patch.object(check_changed, "changed_files", return_value=(list(whole), base)), \
                 mock.patch.object(check_changed, "touched_cases", return_value=set()) as cases, redirect_stdout(io.StringIO()) as said:
-            self.assertEqual(check_changed.main(["--base", base]), 0)
+            self.assertEqual(check_changed.main(["--base", base, *(["--force"] if force else [])]), 0)
         return [name for name, _ in ran.call_args[0][0]], said.getvalue(), kept, cases
 
     def test_the_checks_say_why_no_pass_was_reused(self):  # AC-198
@@ -201,15 +222,12 @@ class OwnPass(unittest.TestCase):
         self.write(self.task, "docs/x.md", "the task's\n")
         self.write(self.task, "terminumd/src/pay.rs", "// the task's\n")
         self.sha = self.commit(self.task, "the task: a doc and code")
-        check_changed.keep_pass(check_changed.tree_id(self.task), self.task)
-        self.write(self.main, "docs/x.md", "the target's\n")
-        base = self.commit(self.main, "target: the same doc")
-        subprocess.run(["git", "merge", "-q", "--no-edit", base], cwd=self.task, capture_output=True)   # a conflict
-        self.write(self.task, "docs/x.md", "both\n")
-        self.commit(self.task, "merge the target")
-        ran, said, kept, cases = self.checks(base)
+        base = self.resolved("both\n", name="docs/x.md")
+        ran, said, kept, cases = self.checks(base, whole=("docs/x.md", "terminumd/src/pay.rs"))
         self.assertIn(f"targeted: own pass on {self.sha[:9]} kept: checked again, what the merge of {base} changed with it: docs/x.md\n", said)
         self.assertEqual(ran, ["security", "docs"], "the doc both changed: no step of the code that passed")
+        ran, _, _, _ = self.checks(base, whole=("docs/x.md", "terminumd/src/pay.rs"), force=True)
+        self.assertIn("cargo", ran, "the whole change's plan, which --force runs")
         kept.assert_called_once()   # the merged content passed: the next merge keeps it in turn
         cases.assert_called_once()   # the whole change's, for its plan; a doc checked again names none
 

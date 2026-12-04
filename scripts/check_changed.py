@@ -107,12 +107,15 @@ def shared_mark(ident, root=None, kind="ok"):
 MERGES_MOST = 8   # merges of the base looked under for a commit that passed: an agent's own, then Prepare's
 
 
-def merged_into(commit, base, root):
-    """The commit a merge of `base` went into: `commit`'s first parent when its second is in `base`; else None."""
-    parents = git("rev-list", "--parents", "-n", "1", commit, cwd=root, check=False).split()[1:]   # none outside git
-    if len(parents) != 2 or subprocess.run(["git", "merge-base", "--is-ancestor", parents[1], base], cwd=root).returncode:
-        return None
-    return parents[0]
+def under_merges(base, root):
+    """(commit, its content id) of each commit under HEAD's merges of `base`, newest first, MERGES_MOST at most: a
+    merge's first parent while its second is in `base`; none outside git, or when HEAD is no such merge."""
+    lines = [line.split() for line in git("log", "--first-parent", "-n", str(MERGES_MOST + 1), "--format=%H %T %P", "HEAD",
+                                          cwd=root, check=False).splitlines()]
+    for (_, _, *parents), (under, tree, *_) in zip(lines, lines[1:]):
+        if len(parents) != 2 or subprocess.run(["git", "merge-base", "--is-ancestor", parents[1], base], cwd=root).returncode:
+            return
+        yield under, content_id(tree)
 
 
 def own_pass(base, root=None):
@@ -123,19 +126,14 @@ def own_pass(base, root=None):
     it merged, one edited in a merge, and one whose change, its own or the target's, a merge dropped. None such:
     nothing runs (AC-198)."""
     root = root or REPO
-    first = None if git("status", "--porcelain", cwd=root, check=False).strip() else merged_into("HEAD", base, root)
-    if not first:
+    under = [] if git("status", "--porcelain", cwd=root, check=False).strip() else list(under_merges(base, root))
+    if not under:
         return False, f"no pass on this content, and HEAD is no clean merge of {base}", None
-    ident = lambda commit: content_id(git("rev-parse", f"{commit}^{{tree}}", cwd=root).strip())  # noqa: E731
-    own = first
-    for _ in range(MERGES_MOST):
-        if not own or has_passed(ident(own), root):
-            break
-        own = merged_into(own, base, root)
-    if not own or not has_passed(ident(own), root):
-        mark = shared_mark(ident(first), root, "warned")
-        warned = mark.read_text().strip() if mark and mark.exists() else None
-        return False, f"its pass on {first[:9]} {warned}: that tree's own" if warned else f"no pass recorded on {first[:9]}", None
+    own = next((commit for commit, ident in under if has_passed(ident, root)), None)
+    if not own:   # a pass with a warning, a tree's own, is said with its commit; else the commit merged into last
+        marks = ((commit, shared_mark(ident, root, "warned")) for commit, ident in under)
+        warned = next((f"its pass on {commit[:9]} {mark.read_text().strip()}: that tree's own" for commit, mark in marks if mark and mark.exists()), None)
+        return False, warned or f"no pass recorded on {under[0][0][:9]}", None
     names = lambda *between: set(git("diff", "--name-only", "--no-renames", *between, cwd=root).splitlines())  # noqa: E731
     if hit := names(f"{own}...{base}") & PIPELINE:
         return False, f"{base} changed the checks since {own[:9]}: {listed(hit)}", None
