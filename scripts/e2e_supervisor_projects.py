@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""AC-263: different project templates and one critical line on a private terminumd."""
+"""AC-263: different project templates and one critical line on a private terminumd; its seeded incidents get their
+threads through the collector's quiet beat (AC-217), so a change to the beat runs this check."""
 from contextlib import closing
 import json
 from pathlib import Path
@@ -133,6 +134,10 @@ def shared_line(fixture, paths):
     probed(fixture, projects)
     with closing(sqlite3.connect(fixture.db)) as db, db:
         low, high = (seed_incident(db, project, level) for project, level in zip(projects, [2, 3]))
+        # Seeded behind terminumd's back: a quiet beat runs no chores, so a journal row makes each project's
+        # next pass evaluate and then give its incident a thread, as an incident the collector opens gets one.
+        db.executemany("INSERT INTO supervisor_changes (project, source, source_id) VALUES (?, 'tasks', 'seeded-incident')",
+                       [(project,) for project in projects])
     local = time.localtime()
     minute = local.tm_hour * 60 + local.tm_min
     line = {"channels": [str(channel)], "link_base": None, "ladder": [10, 30, 60],

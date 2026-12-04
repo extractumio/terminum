@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! Per-project live collection and independent heartbeat watchdog (AC-216 to AC-219).
+//! Per-project live collection and independent heartbeat watchdog (AC-216, AC-217, AC-218, AC-219).
 
 use std::time::Duration;
 
