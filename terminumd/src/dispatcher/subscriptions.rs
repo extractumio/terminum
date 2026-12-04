@@ -81,11 +81,13 @@ pub enum Via {
     Usage,
 }
 
-/// One kind's last reading, when it came and what said it; and when and why its usage command last failed.
+/// One kind's last reading, when it came and what said it; when and why its usage command last failed; and when its
+/// usage command last said the account has no subscription limits (an API key): a lasting state, not a failure.
 #[derive(Default)]
 struct Entry {
     reading: Option<(i64, Vec<Window>, Via)>,
     failed: Option<(i64, String)>,
+    no_limits: Option<i64>,
 }
 
 /// What is known of each kind's windows, by machine: `(host, kind)`, "" for this Mac (AC-168, AC-292).
@@ -109,12 +111,12 @@ fn nested(rows: impl Iterator<Item = ((String, String), Value)>) -> Value {
 
 impl Readings {
     /// A reading of `kind` on `host` ("" for this Mac) came at `at` from `via`: it replaces the last when its numbers
-    /// differ or the last is `FRESH` old. Whether it did: pages are told then. A usage command's reading also ends its
-    /// failure, which is news.
+    /// differ or the last is `FRESH` old. Whether it did: pages are told then. A reading also ends the account's
+    /// having no limits, and a usage command's its failure: both are news.
     pub fn heard(&self, host: &str, kind: &str, windows: Vec<Window>, at: i64, via: Via) -> bool {
         let mut all = self.0.lock();
         let e = all.entry((host.to_string(), kind.to_string())).or_default();
-        let cleared = via == Via::Usage && e.failed.take().is_some();
+        let cleared = e.no_limits.take().is_some() | (via == Via::Usage && e.failed.take().is_some());
         if e.reading.as_ref().is_some_and(|(was_at, was, _)| *was == windows && at - was_at < FRESH) {
             return cleared;
         }
@@ -123,8 +125,26 @@ impl Readings {
     }
 
     /// `kind`'s usage command on `host` failed at `at`, for `why`: the last reading stands, and its window says why.
+    /// What it said of the account's limits before is not known now.
     pub fn failed(&self, host: &str, kind: &str, why: String, at: i64) {
-        self.0.lock().entry((host.to_string(), kind.to_string())).or_default().failed = Some((at, why));
+        let mut all = self.0.lock();
+        let e = all.entry((host.to_string(), kind.to_string())).or_default();
+        (e.failed, e.no_limits) = (Some((at, why)), None);
+    }
+
+    /// `kind`'s usage command on `host` said at `at` that the account has no subscription limits: a state that
+    /// ends the failure and shows over any older reading. Whether it began now: pages and the log are told then.
+    pub fn no_limits(&self, host: &str, kind: &str, at: i64) -> bool {
+        let mut all = self.0.lock();
+        let e = all.entry((host.to_string(), kind.to_string())).or_default();
+        let began = e.no_limits.is_none() || e.failed.is_some();
+        (e.no_limits, e.failed) = (Some(at), None);
+        began
+    }
+
+    /// Whether `kind`'s usage command on `host` last said the account has no subscription limits.
+    pub fn has_no_limits(&self, host: &str, kind: &str) -> bool {
+        self.0.lock().get(&(host.to_string(), kind.to_string())).is_some_and(|e| e.no_limits.is_some())
     }
 
     /// Whether `kind`'s usage command on `host` failed last.
@@ -145,13 +165,17 @@ impl Readings {
         nested(all.iter().filter_map(|(k, e)| e.reading.as_ref().map(|(at, w, via)| (k.clone(), row(*at, w, *via)))))
     }
 
-    /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed.
+    /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed and
+    /// `{no_limits: {at}}` where the account has no subscription limits.
     pub fn shown(&self) -> Value {
         let all = self.0.lock();
         nested(all.iter().map(|(k, e)| {
             let mut v = e.reading.as_ref().map_or_else(|| json!({}), |(at, w, via)| row(*at, w, *via));
             if let Some((at, why)) = &e.failed {
                 v["failed"] = json!({"at": at, "why": why});
+            }
+            if let Some(at) = e.no_limits {
+                v["no_limits"] = json!({"at": at});
             }
             (k.clone(), v)
         }))
@@ -289,6 +313,23 @@ mod tests {
         assert!(r.heard("", "claude", w, 210, Via::Usage), "the same numbers that clear a failure are news");
         assert!(r.shown()["claude"]["failed"].is_null());
         assert_eq!(r.kept().get("codex"), None, "a failure is not kept");
+    }
+
+    #[test]
+    fn ac168_an_account_with_no_limits_is_a_state_not_a_failure() {
+        let (r, w) = (Readings::default(), vec![Window { minutes: WEEK, used: 52.0, resets_at: None }]);
+        assert!(r.no_limits("", "claude", 100), "the first time: news");
+        assert!(r.has_no_limits("", "claude") && !r.has_failed("", "claude"), "not a failure: its ask is not retried in ten minutes");
+        assert!(!r.no_limits("", "claude", 4000), "said again: no news, no second log line");
+        assert_eq!(r.shown(), json!({"claude": {"no_limits": {"at": 4000}}}));
+        assert_eq!(r.kept(), json!({}), "no reading made up, none kept");
+        assert!(r.heard("", "claude", w.clone(), 4100, Via::Session), "a session's windows end it: news");
+        assert!(!r.has_no_limits("", "claude") && r.shown()["claude"]["no_limits"].is_null());
+        assert!(r.no_limits("", "claude", 4200), "it begins again: news again");
+        r.failed("", "claude", "timed out".into(), 4300);
+        assert!(!r.has_no_limits("", "claude") && r.has_failed("", "claude"), "a failed ask: not known now, asked in ten minutes");
+        assert!(r.no_limits("", "claude", 4400) && !r.has_failed("", "claude"), "its answer ends the failure and is news");
+        assert!(r.no_limits("devbox", "claude", 4400), "a host's is its own");
     }
 
     #[test]

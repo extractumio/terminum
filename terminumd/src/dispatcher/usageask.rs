@@ -3,7 +3,8 @@
 //! (`dispatcher.usageCommands`), run on this Mac, and over ssh on each host a pool agent names (AC-292), to read the
 //! kind's subscription windows without a model call:
 //! when terminumd starts or the line changes, every RUNNING_EVERY while a run of that kind has an open task or its
-//! last ask failed, as soon as one of its tasks ends, else every IDLE_EVERY; only for kinds the pool has. Its numbers
+//! last ask failed, as soon as one of its tasks ends, else every IDLE_EVERY (and only that when its account has no
+//! subscription limits); only for kinds the pool has. Its numbers
 //! alone are kept, as a session's are, in the store's `meta` table.
 
 use std::collections::{BTreeMap, HashMap};
@@ -57,6 +58,17 @@ struct Kind {
     line: String,
 }
 
+/// How a kind's last ask ended, as the next one's timing needs it.
+#[derive(Clone, Copy, PartialEq)]
+enum Last {
+    /// it read windows, or was not asked yet
+    Read,
+    /// it failed (AC-168)
+    Failed,
+    /// its account has no subscription limits: a lasting state, asked hourly at most
+    NoLimits,
+}
+
 /// Whether a kind last asked at `asked` is due at `now`: often while a run of it works or its last ask failed,
 /// soon after one of its tasks ended.
 fn due(asked: Option<i64>, now: i64, often: bool, ended: bool) -> bool {
@@ -71,16 +83,21 @@ fn ended(was: &HashMap<String, usize>, now: &HashMap<String, usize>) -> bool {
 }
 
 impl Kind {
-    /// A beat at `now` with its live runs' `open` tasks, its command `line` if any, and whether its last ask
-    /// `failed`: whether to ask it now, marked busy then.
-    fn step(&mut self, open: HashMap<String, usize>, line: Option<&str>, failed: bool, now: i64) -> bool {
+    /// A beat at `now` with its live runs' `open` tasks, its command `line` if any, and how its `last` ask ended:
+    /// whether to ask it now, marked busy then.
+    fn step(&mut self, open: HashMap<String, usize>, line: Option<&str>, last: Last, now: i64) -> bool {
         let was = std::mem::replace(&mut self.open, open);
         // kept until an ask starts: a task that ends during an ask, or too soon after one, is asked for later
         self.ended |= ended(&was, &self.open);
         let Some(line) = line else { return false };
         let asked = self.asked.filter(|_| self.line == line);
-        let often = failed || self.open.values().any(|n| *n > 0);
-        if self.busy || !due(asked, now, often, self.ended) {
+        let working = self.open.values().any(|n| *n > 0);
+        let (often, ended) = match last {
+            Last::NoLimits => (false, false),
+            Last::Failed => (true, self.ended),
+            Last::Read => (working, self.ended),
+        };
+        if self.busy || !due(asked, now, often, ended) {
             return false;
         }
         (self.busy, self.ended, self.asked, self.line) = (true, false, Some(now), line.to_string());
@@ -131,9 +148,10 @@ pub async fn beat(app: &Shared) {
         };
         let open: HashMap<String, usize> = live.iter().filter(|(_, h, k, _)| *h == host && *k == kind).map(|(run, _, _, n)| (run.clone(), *n)).collect();
         let line = app.looks.settings.read().usage_commands.get(&kind).filter(|l| !l.is_empty()).cloned();
-        let failed = app.dispatcher.subscriptions.has_failed(&host, &kind);
+        let readings = &app.dispatcher.subscriptions;
+        let last = if readings.has_failed(&host, &kind) { Last::Failed } else if readings.has_no_limits(&host, &kind) { Last::NoLimits } else { Last::Read };
         let slot = (host.clone(), kind.clone());
-        if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), failed, now) {
+        if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), last, now) {
             continue;
         }
         let (busy, line) = (Busy(app.clone(), slot), line.unwrap_or_default());
@@ -146,6 +164,13 @@ pub async fn beat(app: &Shared) {
             drop(busy);
             let at = ops::now();
             match got {
+                Ok(windows) if windows.is_empty() => {
+                    // no subscription: said once when it begins, not at each ask
+                    if app.dispatcher.subscriptions.no_limits(&host, &kind, at) {
+                        tracing::info!(event = "dispatcher.usage.no_limits", kind = %kind, host = %host, "its account has no subscription limits");
+                        tell(&app);   // a state is not kept: nothing to save
+                    }
+                }
                 Ok(windows) => {
                     if app.dispatcher.subscriptions.heard(&host, &kind, windows, at, Via::Usage) {
                         told(&app);

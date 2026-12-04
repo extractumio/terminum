@@ -28,8 +28,8 @@ const dayTime = (s) => DAY_TIME.format(s * 1000);
 
 /** The rows its stripes show at `now` (seconds): its windows, and a five-hour and a week row when the reading lacks one. */
 function rows(reading, now) {
-  const got = (reading?.windows ?? []).slice().sort((a, b) => a.minutes - b.minutes);
-  const missing = known(reading) ? "none reported" : "not known";
+  const got = (known(reading) ? reading.windows ?? [] : []).slice().sort((a, b) => a.minutes - b.minutes);
+  const missing = reading?.no_limits ? "no limits" : known(reading) ? "none reported" : "not known";
   const out = got.map((w) => {
     const reset = w.resets_at != null && w.resets_at <= now;
     return { label: label(w.minutes), used: reset ? null : w.used, note: reset ? "reset" : `${Math.round(w.used)}%`, resets: reset ? null : w.resets_at };
@@ -39,14 +39,17 @@ function rows(reading, now) {
   return out;
 }
 
-/** Whether a reading came: terminumd may say only that its usage command failed. */
-const known = (reading) => reading?.at != null;
+/** Whether a reading came, and no later word says the account has no limits: terminumd may say only that its usage command failed. */
+const known = (reading) => reading?.at != null && !reading.no_limits;
+
+/** What its usage command said when the account has no subscription (an API key, Bedrock, Vertex), as a sentence; none otherwise: a state, not a failure (AC-168). */
+const noLimits = (kind, reading) => (reading?.no_limits ? `Its account has no subscription limits (an API key, Bedrock or Vertex), as ${agentName(kind)}'s usage command said ${dayTime(reading.no_limits.at)}.` : "");
 
 /** Why its usage command last failed, as a sentence; none when it did not (AC-168). */
 const failure = (reading) => (reading?.failed ? `Its usage command failed ${dayTime(reading.failed.at)}: ${reading.failed.why}.` : "");
 
 /** Where its reading came from and when (AC-168). */
-const whence = (kind, reading) => (known(reading) ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}.` : "Not read yet.");
+const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, reading) : known(reading) ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}.` : "Not read yet.");
 
 /** A window's use: green under 40%, yellow to 90%, red over it (AC-168). */
 const level = (pct) => (pct > 90 ? "high" : pct >= 40 ? "mid" : "low");
@@ -111,7 +114,7 @@ function session(s, { projectName, doing, openTask, openSession, letGo }) {
 export function agentView(a, reading, sessions, ctx) {
   const now = Date.now() / 1000, box = el("div", "agview");
   box.append(el("h3", null, `${agentName(a.kind)} subscription`), stripes(a.kind, reading, now, true));
-  const said = known(reading) ? `${whence(a.kind, reading)} One reading for every ${agentName(a.kind)} agent on ${a.host ?? "this Mac"}.` : howTo(a.kind);
+  const said = known(reading) ? `${whence(a.kind, reading)} One reading for every ${agentName(a.kind)} agent on ${a.host ?? "this Mac"}.` : reading?.no_limits ? whence(a.kind, reading) : howTo(a.kind);
   box.append(el("p", "hint", said));
   if (reading?.failed) box.append(el("p", "hint agsubfail", failure(reading)));
   box.append(spent(a), el("h3", null, "Sessions"));

@@ -40,7 +40,9 @@ fn meter(kind: &str) -> Option<u64> {
 }
 
 /// `claude -p /usage --output-format json`'s output: its messages as one JSON array (or one object, or a line
-/// each); the windows of the first `usage_report` that has any. Err says why there are none.
+/// each); the windows of the first `usage_report` that has any. Ok with none: the account has no subscription
+/// (an API key, Bedrock or Vertex: its report has a cost and no meters), a lasting state; Err says why a command
+/// that failed has none, an error's answer or meters it cannot read included.
 pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
     let values: Vec<Value> = match serde_json::from_str::<Value>(out) {
         Ok(Value::Array(all)) => all,
@@ -50,35 +52,43 @@ pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
     if values.is_empty() {
         return Err("its output is not JSON".into());
     }
+    let mut meters = false;
     for v in &values {
         let Some(limits) = v["usage_report"]["rate_limits"]["limits"].as_array() else { continue };
-        let found: Vec<Window> = limits.iter()
-            .filter(|l| l["scope"].is_null())
-            .filter_map(|l| window(meter(l["kind"].as_str()?)?, l["percent"].as_f64(), resets(&l["resets_at"])?))
-            .collect();
+        let account: Vec<(u64, &Value)> = limits.iter().filter(|l| l["scope"].is_null()).filter_map(|l| Some((meter(l["kind"].as_str()?)?, l))).collect();
+        meters |= !account.is_empty();
+        let found: Vec<Window> = account.iter().filter_map(|(minutes, l)| window(*minutes, l["percent"].as_f64(), resets(&l["resets_at"])?)).collect();
         if !found.is_empty() {
             return Ok(found);
         }
     }
-    // an API key, Bedrock or Vertex: /usage has no subscription to say
     let said = values.iter().find_map(|v| v["result"].as_str().or(v["message"]["content"][0]["text"].as_str())).unwrap_or("");
-    Err(match first_line(said, 120) {
-        Some(line) => format!("no subscription limits in its answer: {line}"),
-        None => "no subscription limits in its answer".into(),
-    })
+    let line = first_line(said, 120);
+    match (meters, values.iter().any(|v| v["is_error"] == true)) {
+        (true, _) => Err("its meters could not be read".into()),
+        (_, true) => Err(format!("its answer was an error{}", line.map(|l| format!(": {l}")).unwrap_or_default())),
+        _ => Ok(Vec::new()),
+    }
 }
 
 /// `codex app-server`'s answer to `account/rateLimits/read` (the line with id 2): `rateLimits.primary` and
-/// `secondary`, each `usedPercent`, `windowDurationMins`, `resetsAt`.
+/// `secondary`, each `usedPercent`, `windowDurationMins`, `resetsAt`. Ok with none: both are null, as an API key's
+/// are, a lasting state; Err when it errors or its windows cannot be read.
 pub fn of_codex(answer: &Value) -> Result<Vec<Window>, String> {
     if let Some(e) = answer["error"]["message"].as_str() {
         return Err(format!("codex app-server: {}", first_line(e, 120).unwrap_or_default()));
     }
     let limits = &answer["result"]["rateLimits"];
+    if !limits.is_object() {
+        return Err("codex app-server's answer has no rateLimits".into());
+    }
     let found: Vec<Window> = ["primary", "secondary"].iter()
         .filter_map(|k| window(limits[*k]["windowDurationMins"].as_u64()?, limits[*k]["usedPercent"].as_f64(), limits[*k]["resetsAt"].as_i64()))
         .collect();
-    if found.is_empty() { Err("codex app-server said no rate limits (an API key has none)".into()) } else { Ok(found) }
+    if found.is_empty() && ["primary", "secondary"].iter().any(|k| !limits[*k].is_null()) {
+        return Err("codex app-server's windows could not be read".into());
+    }
+    Ok(found)
 }
 
 /// `2026-11-16T02:00:00.472314+00:00` (or `Z`) as Unix seconds; None for anything else.
@@ -147,10 +157,16 @@ mod tests {
     #[test]
     fn ac168_claude_s_usage_command_with_no_subscription() {
         let api_key = json!([{"type": "result", "result": "You are using an API key\nno limits"}]).to_string();
-        assert_eq!(of_claude(&api_key).unwrap_err(), "no subscription limits in its answer: You are using an API key");
+        assert_eq!(of_claude(&api_key), Ok(Vec::new()), "a cost and no meters: a lasting state, not a failure");
+        let no_report = claude_out(json!([]));
+        assert_eq!(of_claude(&no_report), Ok(Vec::new()), "a report with no limits");
+        let scoped_only = claude_out(json!([{"kind": "weekly_scoped", "percent": 5, "resets_at": null, "scope": {"model": {"display_name": "Fable"}}}]));
+        assert_eq!(of_claude(&scoped_only), Ok(Vec::new()), "a model's own week is not the account's meter");
+        let errored = json!([{"type": "result", "is_error": true, "result": "Not logged in · Please run /login"}]).to_string();
+        assert_eq!(of_claude(&errored).unwrap_err(), "its answer was an error: Not logged in · Please run /login", "an error is a failure");
         let over = of_claude(&claude_out(json!([{"kind": "weekly_all", "percent": 104, "resets_at": null, "scope": null}]))).unwrap();
         assert_eq!(over[0].used, 100.0, "past its limit: full, not left out");
-        assert!(of_claude(&claude_out(json!([{"kind": "weekly_all", "percent": -1, "scope": null}]))).is_err(), "out of range");
+        assert_eq!(of_claude(&claude_out(json!([{"kind": "weekly_all", "percent": -1, "scope": null}]))).unwrap_err(), "its meters could not be read", "out of range");
         assert!(of_claude(&claude_out(json!([{"kind": "weekly_all", "percent": 5, "resets_at": "Monday", "scope": null}]))).is_err(), "a reset time not read: left out, said");
         assert_eq!(of_claude("Error: not logged in").unwrap_err(), "its output is not JSON");
         assert_eq!(of_claude("").unwrap_err(), "its output is not JSON");
@@ -161,7 +177,9 @@ mod tests {
         let answer = json!({"id": 2, "result": {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 0, "windowDurationMins": 10080, "resetsAt": 1795078866},
             "secondary": null, "credits": {"balance": "75000"}, "planType": "prolite"}, "accountId": "a5d0"}});
         assert_eq!(of_codex(&answer).unwrap(), vec![Window { minutes: WEEK, used: 0.0, resets_at: Some(1795078866) }]);
-        assert!(of_codex(&json!({"id": 2, "result": {"rateLimits": {"primary": null, "secondary": null}}})).is_err());
+        assert_eq!(of_codex(&json!({"id": 2, "result": {"rateLimits": {"primary": null, "secondary": null}}})), Ok(Vec::new()), "an API key's: a lasting state");
+        assert!(of_codex(&json!({"id": 2, "result": {"rateLimits": {"primary": {"usedPercent": 40}}}})).is_err(), "a window it cannot read: a failure");
+        assert!(of_codex(&json!({"id": 2, "result": {}})).is_err(), "no rateLimits at all: a failure");
         assert_eq!(of_codex(&json!({"id": 2, "error": {"code": -1, "message": "not logged in"}})).unwrap_err(), "codex app-server: not logged in");
     }
 }
