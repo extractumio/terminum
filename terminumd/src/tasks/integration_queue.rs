@@ -111,12 +111,8 @@ fn ready(tx: &Transaction, who: &Who, id: &str, result: &str) -> Result<(Task, S
     }
     // a result is there only in its sections, and not one whose Outcome says the work is not done (AC-123)
     let form = closeout::form_of(tx, &t.key)?;
-    let lacks = closeout::missing(result, form);
-    if !lacks.is_empty() {
-        return Err(closeout::missing_words(id, &t.status, &lacks));
-    }
-    if form == closeout::SECTIONS.as_slice() && closeout::not_done(result) {
-        return Err(closeout::not_done_words(id, &t.status));
+    if let Some(why) = closeout::refusal(id, &t.status, result, form) {
+        return Err(why);
     }
     Ok((t, s, dir))
 }

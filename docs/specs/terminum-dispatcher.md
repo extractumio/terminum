@@ -1637,14 +1637,14 @@ Scenario: AC-285 edge — a session the human opened that closed
 Scenario: AC-285 happy path — Continue with Recommended
   When the user presses Continue with Recommended
   Then it goes as Answer with the comment "Go ahead with the recommended answer(s)."; a question with recorded options (terminum-supervisor.md AC-230) also records its recommended option as the choice, once the answer went or waits for room, with the press's line, its session told and the Supervisor reading it as the choice's own key does
-  And in a live session the human opened the fixed words are "API-12: the human chose your recommended answers. Go on with the task with them."
+  And in a live session the human opened its comment is kept as Answer's text is, and the fixed words are "API-12: the human chose your recommended answers. Go on with the task with them."
   And whatever is written in the field stays there, unsent
 
 Scenario: AC-285 happy path — an option
   Given API-12's question recorded options v1 and v2 (terminum-supervisor.md AC-230)
   When the user presses v1
   Then it goes as Answer with the comment "Go ahead with option v1.", and records v1 as the choice once the answer went or waits for room, as Continue with Recommended records its option
-  And in a live session the human opened the fixed words are "API-12: the human chose from your options on the board. Read the choice by execute_tool("get_task", {id}) and go on with the task with it."
+  And in a live session the human opened its comment is kept as Answer's text is, and the fixed words are "API-12: the human chose from your options on the board. Read the choice by execute_tool("get_task", {id}) and go on with the task with it."
   And whatever is written in the field stays there, unsent
   When the question already holds another chosen option (an answer that did not go)
   Then it is refused with "An option was already chosen for this question." and nothing goes; the chosen option's key is the primary one, marked Chosen, and the only one on
@@ -2266,6 +2266,12 @@ Scenario: AC-166 happy path — the close-out in RUN's prompt
   And the budget's words ask to leave time for the close-out (AC-126)
   And finish_task's description names the same sections, for an agent that took a task without RUN
 
+Scenario: AC-166 happy path — finish_task stores a result with section headings
+  Given a complete result with "Outcome: Done, merged." and "Checked:" followed by a list
+  When finish_task accepts the result
+  Then its board comment has "## Outcome" followed on the next line by "Done, merged.", and "## Checked" above the list
+  And it uses the names of the task's own form, preserves existing Markdown and code examples, and leaves refused submissions as written (AC-123)
+
 Scenario: AC-166 happy path — what a session leaves is on the board
   Given API-12's session made API-31 and API-32 with create_task since API-12 last went to IN PROGRESS, and API-32 is archived
   When its agent calls finish_task {id: "API-12", result}
@@ -2445,7 +2451,6 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 | AC | Gap | Evidence |
 |---|---|---|
 | AC-210 | A run of several tasks (AC-138, AC-185) cannot wait for another task while another of its tasks is open: such a task still asks a human. An idle session whose agent asked a human and whose task a human then moved to TODO closes too, as one waiting for tasks. | `terminumd/src/tasks/waitfor.rs`, `terminumd/src/dispatcher/plan.rs` |
-| AC-285 | Continue with Recommended into a live session the human opened types the fixed words and records the option, but keeps no comment "Go ahead with the recommended answer(s)." on the task. | `terminumd/src/dispatcher/answer.rs` (`typed`) |
 | AC-122 | A human prompt in a fully finished multi-task run selects no task (TERM-233). | `terminumd/src/dispatcher/hooks.rs` |
 | AC-123 | An agent's move_task to DONE keeps no result: a task goes DONE without one that way (TERM-85). | `terminumd/src/tasks/tools.rs` |
 | AC-138 | Several tasks are chosen with a pointer's ⌘ or Ctrl: a phone or the keyboard runs one at a time. Clearing one task's budget takes the limit off the run. | `web/static/kanban.js`, `terminumd/src/dispatcher/runs.rs` |
@@ -2691,7 +2696,7 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-168 — `cargo test subscriptions`, `cargo test usageask`, `cargo test usageread`, `cargo test settings::tests::ac168`, `cargo test cli::statusline`, `cargo test cli::hooktokens`, `scripts/e2e_hooks.py`, `web/test/e2e_liveboardsubs.mjs` (a stripe under 40% green, over 90% red)
 - [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
-- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, the asking conversation required, each refusal of its gate, Close, Accept and close and its refusals, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
+- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, each press's comment kept, the asking conversation required, each refusal of its gate, Close, Accept and close and its refusals, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
 - [x] AC-294 — `cargo test ac294` (`dispatcher::unanswered`: the day to the second, once, what it asked kept, a later question, a human's comment and a return from the archive starting it again, an agent's comment not, an answer queued with what it carries, an agent waiting in its window, the Supervisor's question, a batch's integration task, a subtask and its main task apart, its run's conversation kept; `tasks::marks`: its line's reason), `web/test/e2e_liveboardtasks.mjs` (a walk of a real private terminumd fails a card aged a day, its history, one that waited less stays)
 - [ ] AC-157 — `cargo test dispatcher::plan`, `cargo test dispatcher::press`, `cargo test dispatcher::hooks` (held initial event, early tools and mixed outcomes), `cargo test dispatcher::start` (stale start watcher), `cargo test ac122_ac157_codex_run` (a second RUN carries the answer with the saved Codex ID), `cargo test tasks::tools`, `cargo test tasks::integration_queue` (early integration), `cargo test cli::mcp`, `node web/test/e2e_all.mjs webQuestionChoices`, `web/test/e2e_livedispatcher.mjs`
 - [ ] AC-158 — `cargo test dispatcher::waits` (move and result refusals for all queued members, reading, commenting, cancellation, and handoff to the live run), `web/test/e2e_liveboardagents.mjs`
