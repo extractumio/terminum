@@ -731,6 +731,7 @@ Scenario: AC-229 failure — no functioning outbound path
   Given the active notifier exits unsuccessfully on an incident
   When the line handles the failure
   Then self.line_dead is recorded with the channel and exit status, the next channel in order is tried, the bar and Supervisor screen show the failure, the card remains pinned and the local incident can still be acted on
+  And the incident has its thread task (AC-244) when it opens, even while the collector is stalled
 ```
 
 ### AC-230 — Recorded question choices [SHOULD / P1]
