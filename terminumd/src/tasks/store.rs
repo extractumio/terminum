@@ -221,7 +221,7 @@ impl Store {
         let tx = conn.transaction().map_err(|e| message(&e))?;
         let actual = schema_version(&tx).map_err(|e| message(&e))?;
         if actual != version {
-            return Err(format!("The tasks' store schema is {actual}; Supervisor queries require {version}."));
+            return Err(format!("The tasks' store schema is {actual}; snapshot queries require {version}."));
         }
         read(&tx)
     }

@@ -45,6 +45,17 @@ fn submission_in(tx: &Transaction, round: &str, change: &Value, replay: &Value, 
     config::submit(tx, PROJECT, round, verified, at)
 }
 
+/// Previews `change` in `round`'s name and files it with that replay.
+fn filed(tx: &Transaction, round: &str, change: &Value, at: i64) -> Result<config::Submitted, String> {
+    let replay = &preview_in(tx, round, change, at)?["replay"];
+    submission_in(tx, round, change, replay, at)
+}
+
+/// Configuration changes as the Supervisor screen lists them.
+fn listed(tx: &Transaction) -> Result<Vec<Value>, String> {
+    Ok(config::list(tx, PROJECT, 0)?.iter().map(|e| serde_json::to_value(e).unwrap()).collect())
+}
+
 fn tune(threshold: f64) -> Value {
     json!({"detector": NAME, "action":{"operation":"tune","threshold":{"absolute":threshold}}})
 }
@@ -112,6 +123,19 @@ fn ac253_coverage_reduction_and_open_breaker_require_owner() {
         let change = tune(1.8);
         let evidence = preview(tx, &change, NOW + 3)?;
         assert_eq!(evidence["class"], "owner");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac253_an_answered_owner_request_lists_after_an_open_one() {
+    let f = with_failures("config-owner-closed", 2);
+    f.store.with(|tx| {
+        let open = filed(tx, "round-1", &tune(2.5), NOW)?;
+        let kept = filed(tx, "round-2", &tune(2.5), NOW + 1)?;
+        choose(tx, kept.change, kept.task.as_deref().unwrap(), "keep", NOW + 2)?;
+        let shown: Vec<_> = listed(tx)?.iter().map(|e| (e["id"].as_i64().unwrap(), e["decision"].clone())).collect();
+        assert_eq!(shown, [(open.change, Value::Null), (kept.change, json!("keep"))]);
         Ok(())
     }).unwrap();
 }
@@ -219,10 +243,7 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
         let mut saved = settings::read(tx, PROJECT)?;
         saved.settings.engine_board = Some(OTHER.into());
         settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW - 1)?;
-        let file = |tx: &Transaction, round: &str, change: &Value, at: i64| -> Result<String, String> {
-            let replay = &preview_in(tx, round, change, at)?["replay"];
-            Ok(submission_in(tx, round, change, replay, at)?.task.unwrap())
-        };
+        let file = |tx: &Transaction, round: &str, change: &Value, at: i64| Ok::<_, String>(filed(tx, round, change, at)?.task.unwrap());
         let query = engine("query");
         let first = file(tx, "round-1", &query, NOW)?;
         assert_eq!(file(tx, "round-2", &query, NOW + 1)?, first, "a later round reuses the open task");
@@ -232,9 +253,9 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
         assert_eq!(file(tx, "round-3", &query, NOW + 3)?, first, "a new settings revision reuses it too");
         let field = file(tx, "round-3", &engine("recorded_field"), NOW + 3)?;
         assert_ne!(field, first, "another kind is another request");
-        let filed: i64 = tx.query_row("SELECT count(DISTINCT task) FROM supervisor_config_changes WHERE project = ?1",
+        let tasks: i64 = tx.query_row("SELECT count(DISTINCT task) FROM supervisor_config_changes WHERE project = ?1",
             [PROJECT], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(filed, 2);
+        assert_eq!(tasks, 2);
 
         tx.execute("UPDATE tasks SET status = 'DONE' WHERE id = ?1", [&ops::get(tx, &first)?.key]).map_err(sql)?;
         let second = file(tx, "round-4", &query, NOW + 4)?;
@@ -243,6 +264,13 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
         let third = file(tx, "round-5", &query, NOW + 6)?;
         assert!(third != first && third != second, "an archived task lets a new request through");
         assert_eq!(file(tx, "round-6", &query, NOW + 7)?, third);
+
+        filed(tx, "round-7", &tune(2.5), NOW + 8)?;
+        let shown: Vec<_> = listed(tx)?.iter().map(|e| (e["task"].clone(), e["decision"].clone())).collect();
+        let engine = |task: &str, decision: &str| (json!(task), json!(decision));
+        assert_eq!(shown, [(Value::Null, json!("applied")), engine(&third, "queued"), engine(&field, "queued"),
+            engine(&second, "closed"), engine(&first, "closed")],
+            "open requests and the applied tune come before requests whose task is DONE or archived, which read as closed");
         Ok(())
     }).unwrap();
 }

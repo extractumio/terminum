@@ -43,9 +43,9 @@ def critical_line(t, api_path, web_path, project, call, headers):
     def notices():
         return output.read_text() if output.exists() else ""
 
-    def incident():
+    def incident(detail):
         return next((entry for entry in call("/api/supervisor/incidents")
-                     if entry["project"] == project and "missed" in entry["happened"]), None)
+                     if entry["project"] == project and detail in entry["happened"]), None)
 
     return failing, notices, incident
 
@@ -139,16 +139,15 @@ def main():
               fault["last_ok"] >= last_ok and read("SELECT last_ok FROM project_supervisor WHERE project = ?", (api_id,)) == [(fault["last_ok"],)]
               and signals(api_id).get("self.collector_dead") == 1 and not signals(web_id))
         last_ok = fault["last_ok"]
-        opened = wait_for(incident, lambda entry: entry is not None, 15)
+        opened = wait_for(lambda: incident("missed"), bool, 15)
         incident_id = opened["id"]
         alert = (f"Critical incident {incident_id} · Incident level. Active signals: 1. Acknowledge in Terminum.\n"
                  f"https://terminum.example/supervisor/?project={api_id}&incident={incident_id}#incident-{incident_id}\n")
         wait_for(notices, lambda text: alert in text, 20)
-        health = wait_for(lambda: call("/api/supervisor/incidents"),
-                          lambda entries: any("Channel 1: Exit status 17." in i["happened"] for i in entries), 15)
+        health = wait_for(lambda: incident("Channel 1: Exit status 17."), bool, 15)
         check("AC-227 AC-229 a real watchdog incident falls through to the working command and stays locally actionable",
-              alert in notices() and any("Channel 1: Exit status 17." in i["happened"] for i in health)
-              and signals(api_id).get("self.line_dead") == 1)
+              alert in notices() and signals(api_id).get("self.line_dead") == 1)
+        check("AC-244 the line failure has its thread while the collector is still stalled", bool(health["task"]))
         write("DROP TRIGGER stall_supervisor")
         wait_for(lambda: call(api_path), lambda s: not s["collector_dead"] and s["last_ok"] > last_ok, 20, every=0.25)
         check("AC-219 a successful collector resolves the previous fault",

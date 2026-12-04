@@ -348,6 +348,7 @@ Scenario: AC-35 edge — a folder created after Files listed its parent
   Given Files has cached a parent listing and an expanded sibling, and a program creates a folder under that parent before Files hears its change notification
   When the user opens the new folder's printed path
   Then Files uses entries and expanded sibling positions from the same listing generation, selects the new folder under its correct parent and opens its contents without waiting for the notification
+  And if the change notification refreshes the parent during the lookup, Files completes the reveal against the refreshed listing
 
 Scenario: AC-35 happy path — a long path shown short
   Given a row of output names a path of 84 characters or more within the row ("/private/tmp/claude-501/-Users-alex-p-terminum/8247383d-e6a6-4b78-bdcd-1e99c0bd7b52/scratchpad/hdr/after-top.png")

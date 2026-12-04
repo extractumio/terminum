@@ -54,6 +54,12 @@ pub(crate) fn store<T: Send + 'static, F: FnOnce(&Transaction) -> Result<T, Stri
     off(move || a.tasks.with_from(caller, asked, f))
 }
 
+/// Read one consistent snapshot off the async workers without taking a writer turn.
+pub(crate) async fn snapshot<T: Send + 'static>(app: &Shared, read: impl FnOnce(&Transaction) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let store = app.tasks.clone();
+    off(move || store.snapshot(super::store::SCHEMA_VERSION, read)).await
+}
+
 pub(crate) fn answer<T: Serialize>(done: Result<T, String>) -> Response {
     match done {
         Ok(v) => Json(v).into_response(),

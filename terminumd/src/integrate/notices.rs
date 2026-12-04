@@ -19,7 +19,7 @@ use super::git::{self, short};
 use crate::tasks::integration;
 use crate::tasks::integration_queue::{ordinal, queue_of};
 use crate::tasks::ops::{self, sql};
-use crate::tasks::store::{Store, DISPATCHER};
+use crate::tasks::store::{Store, DISPATCHER, SCHEMA_VERSION};
 
 /// The most trees of a project the walk compares, of tasks and of none each: the newest.
 const TREES_MOST: usize = 30;
@@ -174,7 +174,7 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
         let common = git::run(&p.repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).unwrap_or_default();
         let ours: Vec<&Tree> = trees.iter().filter(|t| t.project == project).collect();
         let mut heads: Vec<Head> = ours.iter().filter(|t| t.working).take(TREES_MOST).filter_map(|t| head_of(t, &p.repo, &common, &target)).collect();
-        let (entries, scope) = store.with(|tx| Ok((queue_of(tx, project)?, tx.path().unwrap_or_default().to_string())))?;
+        let (entries, scope) = store.snapshot(SCHEMA_VERSION, |tx| Ok((queue_of(tx, project)?, tx.path().unwrap_or_default().to_string())))?;
         heads.extend(entries.into_iter().enumerate().filter_map(|(i, e)| {
             Some(Head { files: changed(&p.repo, &target, &e.commit)?, task: e.task, id: e.id, head: e.commit, queued: Some(ordinal(i + 1)) })
         }));
@@ -326,7 +326,7 @@ fn moved(store: &Store, a: &Head, repo: &Path, target: &str, at_target: &str, no
         return Ok(());   // it holds the target, or the target moved elsewhere
     }
     both.sort();
-    let previous = store.with(|tx| ops::rows(tx, "SELECT json_extract(data, '$.moved_target'), json_extract(data, '$.moved_files') FROM events WHERE task = ?1 AND kind = 'comment' AND author = ?2
+    let previous = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT json_extract(data, '$.moved_target'), json_extract(data, '$.moved_files') FROM events WHERE task = ?1 AND kind = 'comment' AND author = ?2
         AND json_extract(data, '$.notice') IS NOT NULL AND json_extract(data, '$.moved') = ?3 ORDER BY rowid DESC LIMIT 1",
         (&a.task, DISPATCHER, target), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))))?.pop();
     if let Some((previous, files)) = previous {
