@@ -16,9 +16,19 @@ let where = "";
 /** The browser and size the next checks run in, e.g. "webkit 390×844"; "" for none. */
 export const runningIn = (label) => { where = label ? `[${label}] ` : ""; };
 export const check = (name, ok, extra = "") => {
-  results.push({ ok: !!ok, where });
-  console.log(`${ok ? "PASS" : "FAIL"} ${where}${name}${extra ? " — " + extra : ""}`);
+  const line = `${ok ? "PASS" : "FAIL"} ${where}${name}${extra ? " — " + extra : ""}`;
+  results.push({ ok: !!ok, where, failure: ok ? undefined : line.replace(/[\r\n]+/g, " ").slice(0, 512) });
+  console.log(line);
 };
+/** Keep the first failures within Verify's last 15 lines / 16 KiB, even after a long run. */
+export function liveResult() {
+  const failed = results.filter((r) => !r.ok);
+  for (const r of failed.slice(0, 6)) console.log(r.failure);
+  if (failed.length > 6) console.log(`… ${failed.length - 6} more failed checks`);
+  if (!results.length) console.log("FAIL (0 checks ran)");
+  else console.log(failed.length ? `FAIL (${failed.length} of ${results.length})` : `PASS (${results.length} checks)`);
+  return failed.length || !results.length ? 1 : 0;
+}
 /** A page's or run's error with its stack, so a failure says where it was thrown. */
 export const thrown = (e) => String(e.stack ?? e);
 /** A run that threw, said whole: Playwright's call log says why an action waited, the first frame where. */
