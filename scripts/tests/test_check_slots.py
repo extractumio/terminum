@@ -11,23 +11,29 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_slots  # noqa: E402
 from testrun import short_tmp  # noqa: E402
-from worktree import common_dir, Turn  # noqa: E402
+from worktree import Turn  # noqa: E402
 
 
-class Line(unittest.TestCase):
+class Slots(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory(prefix="tms-", dir=short_tmp())
         self.addCleanup(home.cleanup)
         self.repo = Path(home.name) / "tree"
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        self.line = common_dir(self.repo) / "terminum-live.line"
+        self.line = check_slots.Line(self.repo, "terminum-live.line")
         self.held = Turn(self.repo, "terminum-live.0.slot").__enter__()
         self.addCleanup(self.held.__exit__)
         self.assertTrue(self.held.take())
         self.held.hold_as("other panel")
 
     def tickets(self):
-        return [p for p in self.line.iterdir() if not p.name.startswith(".")] if self.line.exists() else []
+        return self.line.tickets()
+
+    def wait_for(self, probe, seconds=5):
+        deadline = time.monotonic() + seconds
+        while not probe() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return probe()
 
     def slot(self, step, **kw):
         return check_slots.slot(self.repo, step, "live", 1, "a live-check slot (1 slot)", **kw)
@@ -42,10 +48,7 @@ class Line(unittest.TestCase):
                     time.sleep(0.05)
             threads.append(threading.Thread(target=wait, daemon=True))
             threads[-1].start()
-            deadline = time.monotonic() + 5
-            while len(self.tickets()) < len(threads) and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertEqual(len(self.tickets()), len(threads), f"{step} is in line")
+            self.assertTrue(self.wait_for(lambda: len(self.tickets()) == len(threads)), f"{step} is in line")
         self.held.__exit__()
         for thread in threads:
             thread.join(10)
@@ -54,8 +57,8 @@ class Line(unittest.TestCase):
 
     def test_a_ticket_whose_waiter_is_gone_holds_no_place(self):  # AC-104
         self.held.__exit__()
-        self.line.mkdir()
-        gone = self.line / f"{0:020d}.gone"
+        self.line.folder.mkdir()
+        gone = self.line.folder / f"{0:020d}.gone"
         gone.touch()   # no lock on it: its waiter ended
         with self.slot("critical", sleep=self.fail):
             self.assertFalse(gone.exists())
@@ -105,9 +108,7 @@ class Line(unittest.TestCase):
                 pass
         waiting = threading.Thread(target=cargo, daemon=True)
         waiting.start()
-        deadline = time.monotonic() + 5
-        while len(looked) < 3 and time.monotonic() < deadline:
-            time.sleep(0.01)
+        self.assertTrue(self.wait_for(lambda: len(looked) >= 3), "it looked while held back")
         self.held.__exit__()
         with self.slot("install", sleep=self.fail):
             self.assertEqual(self.tickets(), [], "the held-back step holds no ticket")
