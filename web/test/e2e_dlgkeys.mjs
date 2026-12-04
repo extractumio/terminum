@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // A window's buttons by the keyboard (terminum.md AC-281) and the cards that close after their last action
 // (terminum-kanban.md AC-282), against a fake terminumd: ⌘⇧ and the underlined letter press a button, a disabled one's
-// does nothing, a letter typed in a field stays typed, ⌘⇧↩ sends the answer and runs and the window closes, Archive
+// does nothing, a letter typed in a field stays typed, ⌘⇧↩ sends the answer and runs and the window closes, Close
 // closes it (refused, it stays), the help lists the window's keys, + Session's Discard and its question by keys,
 // Ctrl+Shift off a Mac; with no window open the terminal keeps its keys.
 import { check, runningIn, until } from "./check.mjs";
@@ -51,7 +51,7 @@ export async function webDlgKeys(browser, name) {
       await open(page, "API-1");
       const comment = page.locator(".newcomment textarea");
       check("AC-281 a task window's keys: each footer button its letter underlined, Run its ⌘⇧↩, Run still named Run",
-        await until(async () => { const k = await foot(page); return k.Archive === undefined && k.Save === "S" && k["Give up"] === "G" && k.Run === "⌘⇧↩"; })
+        await until(async () => { const k = await foot(page); return k.Close === undefined && k.Save === "S" && k["Give up"] === "G" && k.Run === "⌘⇧↩"; })
           && await page.locator("#taskbox").getByRole("button", { name: "Run", exact: true }).count() === 1
           && await page.locator("#taskbox").getByRole("button", { name: "Run", exact: true }).getAttribute("aria-keyshortcuts") === "Meta+Shift+Enter", JSON.stringify(await foot(page)));
       check(`AC-281 ${phone ? "a touch screen draws no underline" : "a keyboard's screen draws the underline"}`,
@@ -80,13 +80,13 @@ export async function webDlgKeys(browser, name) {
         await until(async () => posts.runs.length === 1 && !await isOpen(page)) && JSON.stringify(posts.runs[0]).includes("Yes, go on with v2"), JSON.stringify(posts.runs));
 
       await open(page, "API-2");
-      await until(async () => (await foot(page)).Archive === "A");
-      await page.keyboard.press("Meta+Shift+KeyA");
-      check("AC-282 Archive archives and closes the window", await until(async () => posts.archive.includes("API-2") && !await isOpen(page)));
+      await until(async () => (await foot(page)).Close === "l");
+      await page.keyboard.press("Meta+Shift+KeyL");
+      check("AC-282 Close archives and closes the window", await until(async () => posts.archive.includes("API-2") && !await isOpen(page)));
       await open(page, "API-3");
-      await until(async () => (await foot(page)).Archive === "A");
-      await page.keyboard.press("Meta+Shift+KeyA");
-      check("AC-282 a refused Archive keeps the window open and says why", await until(() => posts.archive.includes("API-3"))
+      await until(async () => (await foot(page)).Close === "l");
+      await page.keyboard.press("Meta+Shift+KeyL");
+      check("AC-282 a refused Close keeps the window open and says why", await until(() => posts.archive.includes("API-3"))
         && await until(async () => /Archive refused/.test(await page.textContent("body"))) && await isOpen(page));
       await page.click("#taskclose");
 
@@ -113,12 +113,12 @@ export async function webDlgKeys(browser, name) {
   const l = await board(browser, SIZES[0][1], "Linux x86_64");
   try {
     await open(l.page, "API-2");
-    await until(async () => (await foot(l.page)).Archive === "A");
-    check("AC-281 off a Mac the key is named Ctrl+Shift", await l.page.locator("#taskbox").getByRole("button", { name: "Archive", exact: true }).getAttribute("aria-keyshortcuts") === "Control+Shift+A");
-    await l.page.keyboard.press("Meta+Shift+KeyA");
-    check("AC-281 off a Mac ⌘⇧A presses nothing", (await l.page.waitForTimeout(200), !l.posts.archive.length));
-    await l.page.keyboard.press("Control+Shift+KeyA");
-    check("AC-281 off a Mac Ctrl+Shift+A presses Archive", await until(async () => l.posts.archive.includes("API-2") && !await isOpen(l.page)));
+    await until(async () => (await foot(l.page)).Close === "l");
+    check("AC-281 off a Mac the key is named Ctrl+Shift", await l.page.locator("#taskbox").getByRole("button", { name: "Close task", exact: true }).getAttribute("aria-keyshortcuts") === "Control+Shift+L");
+    await l.page.keyboard.press("Meta+Shift+KeyL");
+    check("AC-281 off a Mac ⌘⇧L presses nothing", (await l.page.waitForTimeout(200), !l.posts.archive.length));
+    await l.page.keyboard.press("Control+Shift+KeyL");
+    check("AC-281 off a Mac Ctrl+Shift+L presses Close", await until(async () => l.posts.archive.includes("API-2") && !await isOpen(l.page)));
   } catch (e) { check("AC-281 Linux ran to its end", false, String(e.stack ?? e)); }
   finally { await l.close(); }
 

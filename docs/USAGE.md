@@ -284,7 +284,7 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
   failure) comes first.
 - **Keys**: Save keeps your comment. When Run continues a task, it sends your saved comments since
   the previous Run, followed by the comment in the field, and the window closes: to answer a task
-  waiting for you, write the answer and press ⌘⇧↩. Archive also closes the window. Run from
+  waiting for you, write the answer and press ⌘⇧↩. Close (⌘⇧L) takes the task off the board and also closes the window. Run from
   scratch is on the Status line.
 - **Comment notices** reach the open session's agent through its hooks. The next prompt or tool
   call carries the task ID and who wrote the comment. The agent reads the comment in `get_task`.
@@ -325,7 +325,9 @@ A task moves only by running.
   issue). The task waits in WAIT FOR HUMAN and its session closes. In the task window, press an
   option to answer at once; with several questions, pick an option for each (a line counts them)
   and press Send choices. Continue with Recommended takes the agent's recommended options, and
-  Answer sends what you wrote. The answer resumes the same conversation. A task with no word
+  Answer sends what you wrote. The answer resumes the same conversation. When the agent asks only
+  that you check its finished result, Accept and close stands in Continue with Recommended's place:
+  it moves the task to DONE without running the agent again. A task with no word
   from you for 24 hours is FAILED with "No answer in 24 hours."; its question stays, and a
   comment with RUN still goes on in that conversation. A comment you save starts the day again.
 - **A report** for you to read (a review, an audit, an answer) goes to the **Inbox** by

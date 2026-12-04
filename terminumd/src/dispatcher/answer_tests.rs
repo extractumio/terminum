@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-285: Answer, Continue with Recommended and Archive through their route, a private tmux server and a native
+//! AC-285: Answer, Continue with Recommended, Accept and close and Close through their route, a private tmux server and a native
 //! stand-in for the agent of a session the human opened.
 
 
@@ -67,6 +67,48 @@ fn ac285_archive_fails_archives_and_keeps_what_was_chosen() {
     let again = store.with(|tx| archive(tx, &task.id, &answered(Choice::Archive, &question), "", &[]));
     assert_eq!(again.unwrap_err(), "That question is no longer waiting for an answer.");
     assert_eq!(history(&store, &task.id).len(), h.len());
+}
+
+#[test]
+fn ac285_accept_and_close_makes_it_done_only_on_a_question_that_closes() {
+    let dir = crate::testutil::fresh_dir("answer-accept");
+    let store = Store::open(dir.join("kanban.sqlite"));
+    // a question that does not ask to check a finished result: refused, nothing moves or is kept
+    let (plain, asked_plain) = asked(&store, &dir, "tmux:local:terminum:%6", json!({}));
+    let before = history(&store, &plain.id).len();
+    let refused = store.with(|tx| accept(tx, &plain.id, &answered(Choice::Accept, &asked_plain), "Looks right", &[])).unwrap_err();
+    assert_eq!(refused, "Its agent did not ask to check a finished result: answer it, or close it as not wanted.");
+    assert_eq!(store.with(|tx| ops::get(tx, &plain.id)).unwrap().status, "WAIT FOR HUMAN");
+    assert_eq!(history(&store, &plain.id).len(), before);
+    // one that does: DONE, not archived, the comment and the press kept
+    let (task, question) = asked(&store, &dir, "tmux:local:terminum:%7", json!({"closes": "yes"}));
+    store.with(|tx| accept(tx, &task.id, &answered(Choice::Accept, &question), "Looks right", &[])).unwrap();
+    let t = store.with(|tx| ops::get(tx, &task.id)).unwrap();
+    assert_eq!(t.status, "DONE");
+    assert!(t.archived_at.is_none(), "it stays on the board, as a finished task does");
+    let h = history(&store, &task.id);
+    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == "Looks right" && e["author_kind"] == "human"));
+    let line = h.iter().find(|e| e["kind"] == "answer").expect("the press is kept");
+    assert_eq!(line["answer"], json!({"choice": "accept", "question": question, "from": "WAIT FOR HUMAN", "way": "accept"}), "{line}");
+    assert!(line["text"].as_str().unwrap().ends_with("accepted the result and closed it"), "{line}");
+    let again = store.with(|tx| accept(tx, &task.id, &answered(Choice::Accept, &question), "", &[]));
+    assert_eq!(again.unwrap_err(), "That question is no longer waiting for an answer.");
+}
+
+#[test]
+fn ac285_accept_and_close_waits_for_open_subtasks() {
+    let dir = crate::testutil::fresh_dir("answer-accept-subtasks");
+    let store = Store::open(dir.join("kanban.sqlite"));
+    let (task, question) = asked(&store, &dir, "tmux:local:terminum:%7", json!({"closes": "yes"}));
+    let sub = store.with(|tx| ops::create(tx, HUMAN, NewTask { title: "Part".into(), parent: Some(task.id.clone()), ..Default::default() }, 2)).unwrap();
+    // their run is over: its agent asked and its window closed
+    store.with(|tx| {
+        let run = runs::add(tx, &runs::Run { agent_id: "x".into(), ..Default::default() }, &[task.key.clone(), sub.key.clone()], Default::default(), 2)?;
+        runs::change(tx, &run, |r| r.state = runs::Phase::Closed)
+    }).unwrap();
+    let refused = store.with(|tx| accept(tx, &task.id, &answered(Choice::Accept, &question), "", &[])).unwrap_err();
+    assert!(refused.starts_with(&format!("Its subtasks are not DONE: {}", sub.id)), "{refused}");
+    assert_eq!(store.with(|tx| ops::get(tx, &task.id)).unwrap().status, "WAIT FOR HUMAN");
 }
 
 #[test]

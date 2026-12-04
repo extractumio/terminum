@@ -177,3 +177,24 @@ fn ac230_several_numbered_questions_record_options_for_each() {
         Ok(())
     }).unwrap();
 }
+
+#[test]
+fn ac285_closes_is_recorded_alone_and_refused_with_options() {
+    let (store, dir, who, task) = fixture("question-closes");
+    let mut a = args(&task);
+    a["closes"] = json!("yes");
+    let refused = tools::run(&store, &dir, &who, "ask_human", &a).unwrap_err();
+    assert!(refused.starts_with("closes goes without options"), "{refused}");
+    let refused = tools::run(&store, &dir, &who, "ask_human", &json!({"id": task, "questions": ASKED, "closes": "no"})).unwrap_err();
+    assert_eq!(refused, "closes: \"yes\" or left out.");
+    tools::run(&store, &dir, &who, "ask_human", &json!({"id": task, "questions": ASKED, "closes": "yes"})).unwrap();
+    let question = store.with(|tx| Ok(waiting(tx, &ops::get(tx, &task)?)?.unwrap())).unwrap();
+    assert!(store.with(|tx| closes(tx, &question)).unwrap(), "the question says it closes");
+    let h = store.with(|tx| ops::history(tx, &task)).unwrap();
+    assert!(h.as_array().unwrap().iter().any(|e| e["id"] == question.as_str() && e["question"] == json!({"closes": true})), "the page reads it: {h}");
+    let (_, plain_dir, plain_who, plain) = fixture("question-not-closes");
+    let plain_store = Store::open(plain_dir.join("kanban.sqlite"));
+    tools::run(&plain_store, &plain_dir, &plain_who, "ask_human", &json!({"id": plain, "questions": ASKED})).unwrap();
+    let asked = plain_store.with(|tx| Ok(waiting(tx, &ops::get(tx, &plain)?)?.unwrap())).unwrap();
+    assert!(!plain_store.with(|tx| closes(tx, &asked)).unwrap(), "a question without it does not");
+}
