@@ -12,6 +12,8 @@ const task = (status, i, extra = {}) => ({ id: `API-${status.length}${i}`, title
 const CARDS = { TODO: 9, "IN PROGRESS": 4, "WAIT FOR HUMAN": 2, INTEGRATION: 1, FAILED: 1, DONE: 12 };
 const tasks = Object.fromEntries(Object.entries(CARDS).map(([s, n]) => [s, Array.from({ length: n }, (_, i) => task(s, i))]));
 tasks["IN PROGRESS"][1].title = "Short";            // a row's cards as tall as its tallest (AC-105)
+// a subtask on an agent with a long name: its head stays one line, no ID or name broken (AC-105 "a card")
+Object.assign(tasks["IN PROGRESS"][0], { id: "APIX-355", parent: "APIX-214", agent: { id: "a3", name: "Codex 6.1-sol xhigh", color: 3 }, updated_at: NOW - 86_400 * 30 });
 const counts = { ...CARDS };
 const agents = ["Opus", "Sonnet", "Fable", "Codex"].map((name, i) => ({ id: `a${i}`, project: "api", name, kind: i === 3 ? "codex" : "claude", at_once: 2 }));
 const meta = (integration) => ({ projects: [{ id: "api", name: "API", color: 0, integration }], users: [], sessions: [], hosts: [], theme: THEME, agents });
@@ -27,6 +29,14 @@ const details = (page) => page.evaluate(() => {
     run: [...document.querySelectorAll(".card")].filter((c) => c.querySelector(".crun")).map((c) => c.closest(".col").dataset.status),
     foldedRun: card.matches(".compact:not(.open, .onagent)") && getComputedStyle(card.querySelector(".crun")).display };
 });
+
+/** Each of the panel's cards: its head's items on one row, and its ID, parent and agent each on one line, unbroken (AC-105). */
+const heads = (page) => page.evaluate(() => [...document.querySelectorAll(".colpanel .col.shown .card")].map((c) => {
+  const items = [...c.querySelector(".chead").children].filter((e) => e.offsetWidth).map((e) => e.getBoundingClientRect());
+  const lines = (e) => e && Math.round(e.getBoundingClientRect().height / (parseFloat(getComputedStyle(e).fontSize) * 1.6) + 0.49);
+  return { id: c.dataset.id, row: items.every((r) => Math.abs(r.top + r.height / 2 - (items[0].top + items[0].height / 2)) <= 2),
+    words: [".cid", ".cparent", ".cagent"].map((s) => lines(c.querySelector(s))).filter(Boolean) };
+}));
 
 /** Where the board's parts stand. */
 const look = (page) => page.evaluate(() => {
@@ -63,7 +73,7 @@ const near = (a, b, d = 1) => Math.abs(a - b) <= d;
 
 /** A computer's window: TODO two tracks of six from 1500 px of board, one of three under it. */
 async function computer(browser, name) {
-  for (const [w, h, tracks] of [[1900, 1000, 6], [1400, 900, 3]]) {
+  for (const [w, h, tracks] of [[1900, 1000, 6], [1540, 900, 6], [1400, 900, 3]]) {
     runningIn(`${name} ${w}×${h}`);
     const { f, page, go, integrate } = await board(browser, { viewport: { width: w, height: h } }, { motion: "no-preference" });
     try {
@@ -84,6 +94,9 @@ async function computer(browser, name) {
       const rows = new Map();
       for (const c of g.panelCards) rows.set(c.t, [...(rows.get(c.t) ?? []), c.h]);
       check(`AC-105 ${w} px: a row's cards are as tall as its tallest`, g.panelCards.length > 2 && [...rows.values()].every((hs) => hs.every((h) => near(h, hs[0]))), JSON.stringify(g.panelCards));
+      const hs = await heads(page);
+      check(`AC-105 ${w} px: a card's head is one row; its ID, parent and agent each one unbroken line`,
+        hs.some((h) => h.id === "APIX-355" && h.words.length === 3) && hs.every((h) => h.row && h.words.every((n) => n === 1)), JSON.stringify(hs));
       const d = await details(page);
       check(`AC-105 ${w} px: each tab's count stands on its name's baseline`, d.baselines.length >= 5 && d.baselines.every(([a, b]) => near(a, b)), JSON.stringify(d.baselines));
       check(`AC-105 ${w} px: a card says when it last changed, in its ID's type`, /\d/.test(d.when) && d.whenType === d.idType, JSON.stringify(d));

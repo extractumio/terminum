@@ -12,7 +12,7 @@ use std::path::Path;
 use rusqlite::Transaction;
 
 use super::batch::{merge, Conflict, Queued};
-use super::engine::{place_in, target_last, Place};
+use super::engine::{place, target_last, Place};
 use super::git::short;
 use super::notices::{asked, changed, conflict};
 use super::red_target::HELD;
@@ -84,7 +84,7 @@ pub(super) fn look(store: &Store, home: &Path, now: i64) -> Result<HashMap<Strin
                        started: r.get(7)?, archived: r.get(8)? })))?;
     let mut free = HashMap::new();
     for queue in rows.chunk_by(|a, b| a.project == b.project).filter(|q| q.iter().any(Entry::judged)) {
-        let p = store.snapshot(SCHEMA_VERSION, |tx| place_in(tx, home, &queue[0].project))?;
+        let p = place(store, home, &queue[0].project)?;
         free.extend(look_at(store, &p, queue, now)?.into_iter().map(|e| (e.q.task.clone(), e.q.commit.clone())));
     }
     Ok(free)

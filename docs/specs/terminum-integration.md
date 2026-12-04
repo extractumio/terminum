@@ -131,6 +131,11 @@ Scenario: AC-186 edge — turned off, changed
 Scenario: AC-186 edge — off
   Given integration off for Billing
   Then integrate answers "Integration is off for Billing: publish your work as its rules say.", the board shows no INTEGRATION for it, and terminumd runs no git command in its folder
+
+Scenario: AC-186 edge — idle integration leaves the board writer free
+  Given one project with integration off, an empty queue, and a board edit holding the store writer
+  When the integration loop checks for work, notices and worktree overlaps
+  Then it reads snapshots and refreshes the board without waiting for or taking the writer
 ```
 
 ### AC-187 — Queueing a task [MUST / P0]
@@ -1104,7 +1109,7 @@ For each configured line in the queue, **Check ends after** sets the limit in mi
 
 ## 11. Checklist with Definition of Done
 
-- [x] AC-186 — `cargo test tasks::integration` (defaults, kept and read back, the default prompt, the agent of its own pool, each refusal's words, a checkout, its target and git's version, What runs), `web/test/e2e_liveintegration.mjs` (the window from the project's, the pool's dropdown, refusals where pressed, what is kept, on for a git checkout; command punctuation, paste, drop and composition in Chromium and WebKit)
+- [x] AC-186 — `ac186_an_idle_beat_refreshes_the_board_while_a_board_edit_holds_the_writer` (idle loop), `cargo test tasks::integration` (defaults, kept and read back, the default prompt, the agent of its own pool, each refusal's words, a checkout, its target and git's version, What runs), `web/test/e2e_liveintegration.mjs` (the window from the project's, the pool's dropdown, refusals where pressed, what is kept, on for a git checkout; command punctuation, paste, drop and composition in Chromium and WebKit)
 - [ ] AC-187 — `cargo test tasks::integration_queue` (queued, again, taken out, a move out leaves the queue, none in by a move, each refusal, a red commit not again), `cargo test dispatcher::plan` and `dispatcher::runs` (its session's end, a closed window, Give up leave a queued task queued; a batch's integration task moves as any), `scripts/e2e_integration.py` (queued tasks' sessions ended with the tmux server: still queued, then landed), `cargo test tasks::store::tests::integration_ac187` (an older store takes the status, keeps every row), `cargo test integration_queue::tests::ac187_status_of_a_task` (how a task left), `cargo test cli::integration` (the command's usage, the wait's exit statuses); to come: `cargo test tasks::integration_queue` (a task made), `cargo test dispatcher` (no budget, no idle clock, no closing in INTEGRATION)
 - [ ] AC-188 — `cargo test integrate::batch`, `cargo test integrate::engine` on private repositories (`crate::testutil::temp_root()`): the queue's order, the size's doubling and halving, two projects' turns, everything conflicting gives one task a round
 - [ ] AC-189 — `cargo test integrate::batch` and `integrate::engine::tests::ac189_…` (with the target, with a batch-mate, judged again after that batch, a foreseen one), `cargo test integrate::early` (before a Verify: a conflict with the target returned with no Verify started, a running Verify left to end, no Verify behind a task queued before it and the place given on, told once, started when that task leaves, is queued again with a commit that merges, waits behind a red target, is archived or does not merge with the target itself, returned when it lands)

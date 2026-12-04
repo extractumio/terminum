@@ -14,7 +14,7 @@ use super::runner::Runner;
 use super::store as bs;
 use crate::tasks::integration;
 use crate::tasks::ops::{self, NewTask};
-use crate::tasks::store::{Store, DISPATCHER, HUMAN};
+use crate::tasks::store::{Store, DISPATCHER, HUMAN, SCHEMA_VERSION};
 
 /// After's status that says it cannot run now (`EX_TEMPFAIL`): its last rows say why (AC-191).
 pub(super) const LATER: i32 = 75;
@@ -27,7 +27,7 @@ const WAIT_MOST_S: i64 = 6 * 3600;
 /// the turn: its project's folder brought up to the target, then its After or Cleanup, or it ends with neither; a
 /// batch whose After waits runs it again once its pause passed.
 pub fn step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result<(), String> {
-    let next = store.with(|tx| match bs::in_tail(tx)? {
+    let next = store.snapshot(SCHEMA_VERSION, |tx| match bs::in_tail(tx)? {
         Some(b) => Ok(Some((b, true))),
         None => Ok(bs::next_after(tx, now, PAUSE_S)?.map(|b| (b, false))),
     })?;

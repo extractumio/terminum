@@ -56,7 +56,7 @@ pub async fn run(app: Shared) {
         }
         beat = beat.wrapping_add(1);
         deliver(&app, &mut last).await;
-        crate::page::projects::tell(&app);
+        crate::page::projects::broadcast(&app);
         tokio::time::sleep(every).await;
     }
 }
@@ -65,6 +65,7 @@ pub async fn run(app: Shared) {
 /// batch to a human, saying why.
 async fn start_agents(app: &Shared) {
     use crate::tasks::api::store;
+    let Ok(true) = crate::tasks::api::snapshot(app, |tx| Ok(!agent::wanted(tx)?.is_empty())).await else { return };
     let Ok(wanted) = store(app, |tx| agent::take_wanted(tx, crate::tasks::ops::now())).await else { return };
     for (batch, id, who) in wanted {
         if let Err(why) = crate::dispatcher::press_integration(app, &id, &who).await {
@@ -82,10 +83,10 @@ async fn start_agents(app: &Shared) {
 /// ever typed again.
 async fn deliver(app: &Shared, last: &mut Option<i64>) {
     let Some(after) = *last else {
-        *last = crate::tasks::api::store(app, notices::last).await.ok();
+        *last = crate::tasks::api::snapshot(app, notices::last).await.ok();
         return;
     };
-    let Ok((new, read)) = crate::tasks::api::store(app, move |tx| notices::since(tx, after)).await else { return };
+    let Ok((new, read)) = crate::tasks::api::snapshot(app, move |tx| notices::since(tx, after)).await else { return };
     *last = Some(read);
     for n in new {
         if let Some(words) = notices::gate_words(&n) && crate::dispatcher::tell_task_run(app, &n.task, words).await {
@@ -101,7 +102,7 @@ async fn deliver(app: &Shared, last: &mut Option<i64>) {
 /// said, else its session's, on this Mac; with every session's folder, which names a tree with no task; compared off
 /// the async workers.
 async fn walk(app: &Shared) {
-    let Ok(tasks) = crate::tasks::api::store(app, |tx| crate::tasks::ops::rows(tx, "SELECT t.id, t.slug, t.project, t.session_key, t.status = 'IN PROGRESS' FROM tasks t
+    let Ok(tasks) = crate::tasks::api::snapshot(app, |tx| crate::tasks::ops::rows(tx, "SELECT t.id, t.slug, t.project, t.session_key, t.status = 'IN PROGRESS' FROM tasks t
         WHERE (EXISTS (SELECT 1 FROM project_integration i WHERE i.project = t.project AND i.is_on)
           OR EXISTS (SELECT 1 FROM project_supervisor p WHERE p.project = t.project AND p.enabled))
           AND t.status != 'DONE' AND t.session_key IS NOT NULL AND t.archived_at IS NULL
@@ -131,5 +132,43 @@ async fn walk(app: &Shared) {
         Ok(Err(e)) => tracing::warn!(event = "integration.walk", error = %e),
         Err(e) => tracing::error!(event = "integration.panic", error = %e),
         Ok(Ok(())) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[tokio::test]
+    async fn ac186_an_idle_beat_refreshes_the_board_while_a_board_edit_holds_the_writer() {
+        let (_root, app) = crate::testutil::app_with_tasks("idle-integration");
+        let (_, mut page) = app.pages.add(Default::default(), String::new(), app.recorder.clone()).unwrap();
+        let store = app.tasks.clone();
+        let (ready, locked) = tokio::sync::oneshot::channel();
+        let (release, hold) = mpsc::channel::<()>();
+        let writer = tokio::task::spawn_blocking(move || store.with(|_| {
+            ready.send(()).unwrap();
+            let _ = hold.recv();
+            Ok(())
+        }));
+        locked.await.unwrap();
+
+        let beat = async {
+            tokio::select! {
+                _ = run(app.clone()) => panic!("integration loop exited before its first board refresh"),
+                frame = page.recv() => {
+                    let frame: serde_json::Value = serde_json::from_str(&frame.unwrap()).unwrap();
+                    assert_eq!(frame["t"], "projects");
+                }
+            }
+            // Later beats read the events since their cursor, including while an edit is open.
+            let mut last = Some(0);
+            deliver(&app, &mut last).await;
+        };
+        let refreshed = tokio::time::timeout(Duration::from_secs(5), beat).await;
+        drop(release);
+        writer.await.unwrap().unwrap();
+        refreshed.expect("the idle integration loop waited for the board writer");
     }
 }

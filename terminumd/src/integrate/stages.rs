@@ -19,7 +19,7 @@ use super::store::{self as bs, Left};
 use crate::supervisor::verify_review;
 use crate::tasks::integration;
 use crate::tasks::ops::{self, sql};
-use crate::tasks::store::{Store, DISPATCHER};
+use crate::tasks::store::{Store, DISPATCHER, SCHEMA_VERSION};
 
 /// How many tasks' Prepare and Verify run at once on the machine, over all projects (§9 Limits). Their lines pace
 /// their heavy steps themselves (this repository's: a heavy-build slot for each cargo step, one of two live-check
@@ -75,8 +75,7 @@ pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) ->
     // conflicts seen before a place is taken (AC-189): only an entry the look judged free starts; a look that
     // failed holds no Verify back
     let free = super::early::look(store, home, now).map_err(|e| tracing::warn!(event = "integration.early", error = %e)).ok();
-    let (runs, next, looks) = store.with(|tx| {
-        red_target::release(tx, now)?;
+    let read = |tx: &Transaction| {
         let runs = ops::rows(tx, &format!("SELECT v.task, t.slug, t.number, v.project, v.commit_sha, v.pane, v.started,
                 EXISTS (SELECT 1 FROM integration_entries e WHERE e.task = v.task AND e.commit_sha = v.commit_sha AND e.stage = 'verifying') OR {},
                 coalesce(i.check_minutes, 90), v.attempt, v.target_sha, v.steps, v.red_attempt
@@ -87,7 +86,17 @@ pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) ->
             WHERE e.stage = 'verifying' AND i.is_on = 1 AND NOT EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task) ORDER BY e.queued_at",
             [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok((runs, next, red_recheck::due(tx, now)?))
+    };
+    let work = store.snapshot(SCHEMA_VERSION, |tx| {
+        if red_target::release_due(tx)? { Ok(None) } else { read(tx).map(Some) }
     })?;
+    let (runs, next, looks) = match work {
+        Some(work) => work,
+        None => store.with(|tx| {
+            red_target::release(tx, now)?;
+            read(tx)
+        })?,
+    };
     let mut running = 0;
     for run in &runs {
         if !run.wanted {
@@ -205,7 +214,8 @@ fn start(store: &Store, runner: &dyn Runner, home: &Path, task: &str, project: &
     if line.is_empty() {
         return store.with(|tx| ready(tx, task));   // the settings changed since it was queued
     }
-    let (id, number) = store.with(|tx| Ok((bs::slug(tx, task)?, ops::number_of(tx, &bs::slug(tx, task)?)?)))?;
+    let (id, number) = store.snapshot(SCHEMA_VERSION, |tx| tx.query_row("SELECT slug, number FROM tasks WHERE id = ?1", [task],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map_err(sql))?;
     let tree = integration::verify_tree_in(home, project, number);
     let attempt = crate::auth::crypto::random_hex::<16>();
     let log = integration::verify_log_in(home, project, number, &attempt);

@@ -22,9 +22,14 @@ pub fn hello(app: &Shared, page: &Page) {
     crate::tasks::marks::hello(app, page);
 }
 
+/// Refresh the projects and board on each page, including after an integration beat.
+pub fn broadcast(app: &Shared) {
+    app.pages.tell(&message(app));
+}
+
 /// Every page learns the projects (after a change).
 pub fn tell(app: &Shared) {
-    app.pages.tell(&message(app));
+    broadcast(app);
     crate::dispatcher::Dispatcher::members_changed(app);   // a session the human put in a project manages it: its crown
 }
 
