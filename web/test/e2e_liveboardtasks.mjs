@@ -92,15 +92,20 @@ export async function liveBoardTasks(page, opts) {
   check("AC-112 its column's head counts it, TODO's does not", counted["WAIT FOR HUMAN"] === before["WAIT FOR HUMAN"] + 1 && counted.TODO === before.TODO, JSON.stringify([before, counted]));
   check("AC-117 the Kanban tab counts it as a card", await until(async () => await waiting() === waited + 1), await waiting());
   await j(`/api/tasks/${parent}`, "PATCH", { status: "WAIT FOR HUMAN" });
-  const under = await until(async () => { const c = await inColumn(kid, "WAIT FOR HUMAN"); return c && c[0] && (await page.$$eval('.col[data-status="WAIT FOR HUMAN"] .card', (l) => l.map((x) => x.dataset.id))).join().includes(`${parent},${kid}`); });
-  check("AC-112 in its parent's column it stands right under it, shifted", under);
-  check("AC-117 a subtask counts on its own in its parent's column too", await until(async () => await waiting() === waited + 2), await waiting());
+  const grouped = await until(async () => (await inColumn(parent, "TODO")) && /WAIT FOR HUMAN/.test(await page.textContent(`${card(parent)} .chead`)));
+  check("AC-112 a main task waiting with a subtask open stands in TODO, saying its own status", grouped, JSON.stringify(await inColumn(parent, "WAIT FOR HUMAN")));
+  check("AC-112 its waiting subtask stays a card of its own, unshifted", await until(async () => { const c = await inColumn(kid, "WAIT FOR HUMAN"); return c && !c[0]; }));
+  check("AC-117 only the subtask counts as a waiting card", await until(async () => await waiting() === waited + 1) && (await j(`/api/tasks?project=${project}&counts=1&limit=1`)).counts["WAIT FOR HUMAN"] === before["WAIT FOR HUMAN"] + 1, await waiting());
   // AC-294: unanswered for a day, each fails by Dispatcher at a walk, with why
   ageMoves(app, kid, 25 * 3600);
   check("AC-294 a task a day in WAIT FOR HUMAN is FAILED", await until(async () => (await j(`/api/tasks/${kid}`)).status === "FAILED", 45000));
   check("AC-294 its history says who and why", (await j(`/api/tasks/${kid}`)).history.some((e) => /^No answer in 24 hours\./.test(e.text)));
   check("AC-294 one that waited less stays", (await j(`/api/tasks/${parent}`)).status === "WAIT FOR HUMAN");
   check("AC-294 its card stands in FAILED, a card of its own", await until(async () => { const c = await inColumn(kid, "FAILED"); return c && !c[0]; }));
+  // in its parent's column, outside TODO, a subtask stands right under it, shifted
+  for (const id of [kid, parent]) await j(`/api/tasks/${id}`, "PATCH", { status: "DONE" });
+  const under = await until(async () => { const c = await inColumn(kid, "DONE"); return c && c[0] && (await page.$$eval('.col[data-status="DONE"] .card', (l) => l.map((x) => x.dataset.id))).join().includes(`${parent},${kid}`); });
+  check("AC-112 in its parent's column it stands right under it, shifted", under);
   for (const id of [kid, parent]) await j(`/api/tasks/${id}`, "PATCH", { status: "TODO" });
   await until(async () => !(await page.$(card(kid))) && (await inColumn(parent, "TODO")));
   const refused = await page.evaluate(async (up) => (await fetch("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "second level", parent: up }) })).status, kid);

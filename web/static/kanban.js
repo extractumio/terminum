@@ -35,7 +35,7 @@ import { boardColumns } from "./kanbancols.js";
 import { columnPanel } from "./kanbanpanel.js";
 import { incidentCards, onIncidents } from "./incidents.js";
 import "./reportpane.js";                        // a report's pane over the board (terminum-reports.md AC-268)
-import { $, COLUMNS, agentChip, api, button, guardQueuedRun, hasFiles, placeChildren, say, sessionLine, showError, signInElsewhere, shortStamp, statusBox, timeOf, needBoxes, underParents } from "./kanbanutil.js";
+import { $, COLUMNS, agentChip, api, button, guardQueuedRun, hasFiles, placeChildren, say, sessionLine, showError, signInElsewhere, shortStamp, statusBox, statusTag, timeOf, needBoxes, underParents } from "./kanbanutil.js";
 
 const signIn = signInElsewhere();                  // with no sign-in the board goes to /sessions/, whose form signs in
 document.querySelectorAll(".textkey").forEach(textKey);   // the page's own text keys; button()'s have it
@@ -163,8 +163,8 @@ function showSession(c, t) {
   if (item) c.append(sessionStrip(item, p));
 }
 
-/** `under`: the parent it is drawn under, shifted right (AC-112). */
-function card(t, under = "") {
+/** `under`: the parent it is drawn under, shifted right; `column`: where terminumd lists it (AC-112). */
+function card(t, under = "", column = t.status) {
   const c = el("article", `card sev-${t.severity}${under ? " sub" : ""}${picked.has(t.id) ? " picked" : ""}`);
   c.dataset.id = t.id;
   c.dataset.under = under;
@@ -176,6 +176,7 @@ function card(t, under = "") {
   const head = el("div", "chead");
   head.append(el("span", "cid", t.id), el("span", `csev ${t.severity}`, t.severity));
   if (t.parent) head.append(el("span", "cparent", `in ${t.parent}`));
+  if (t.status !== column) head.append(Object.assign(statusTag(t), { title: "Its own status: it stands with its open subtasks" }));   // AC-112
   if (t.schedule) head.append(el("span", "cfrom", t.schedule));   // made by that schedule (terminum-schedules.md AC-163)
   if (t.queue?.mark) head.append(el("span", "qmark", t.queue.mark));     // what the integration queue says of it (terminum-integration.md AC-193)
   // each task its commits overlap, a press opening that task (terminum-integration.md AC-193)
@@ -286,10 +287,10 @@ const drawnCards = new Map();
 const incidentList = el("div", "incident-list");
 const drawIncidents = incidentCards(incidentList, "board");
 let incidents = [];
-function keptCard(t, under, key) {
+function keptCard(t, under, key, column) {
   const had = drawnCards.get(t.id);
   if (had?.key === key) return had.c;
-  const c = card(t, under);
+  const c = card(t, under, column);
   drawnCards.set(t.id, { c, key });
   return c;
 }
@@ -312,7 +313,7 @@ function draw() {
     if (shown === part.drawn) continue;
     part.drawn = shown;
     const scroll = [part.list.scrollTop, part.col.scrollTop], keys = new Map(have.map((t, i) => [t.id, `${seen[i]}${JSON.stringify(t.session ?? null)}${one}`]));
-    placeChildren(part.list, [pinned.length && incidentList, ...underParents(have).map(([t, under]) => keptCard(t, under, `${keys.get(t.id)}${under}`)),
+    placeChildren(part.list, [pinned.length && incidentList, ...underParents(have).map(([t, under]) => keptCard(t, under, `${keys.get(t.id)}${under}${column}`, column)),
       !have.length && !pinned.length && el("p", "colempty", filtered ? "No tasks match" : "No tasks"),
       have.length < n && button("textkey colmore", `Show ${Math.min(PAGE, n - have.length)} more`, () => more(column))].filter(Boolean));
     [part.list.scrollTop, part.col.scrollTop] = scroll;   // a phone's column scrolls whole, its head too (boardphone.css)

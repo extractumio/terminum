@@ -62,7 +62,7 @@ Open questions: none.
 | AC-109 | [MUST / P0] | Files up to 100 MB each stay with their task: images shown, other files downloaded, nothing run; a human can purge a file or a text. |
 | AC-110 | [MUST / P0] | The session list and the board share projects; a project needs no session, its last session closing leaves it; Default holds what has no project and is no real project; deleting a project moves its sessions and tasks to Default. |
 | AC-111 | [SHOULD / P1] | Filters by severity, owner and text, and the projects chosen (AC-135), kept in the URL; Find, the text's, stands in TODO's head and narrows every column. |
-| AC-112 | [SHOULD / P1] | One level of subtasks, each a full task with a parent: made, put under another task, taken out; outside TODO a subtask is a card of its own in its column, in TODO only with TODO subtasks on; the parent's card shows each as a box of its ID in its status's color, and how many FAILED and WAIT FOR HUMAN in a red and a waiting-colored box, folded too. |
+| AC-112 | [SHOULD / P1] | One level of subtasks, each a full task with a parent: made, put under another task, taken out; outside TODO a subtask is a card of its own in its column, in TODO only with TODO subtasks on; a parent FAILED or WAIT FOR HUMAN with a subtask open stands in TODO, saying its own status; the parent's card shows each as a box of its ID in its status's color, and how many FAILED and WAIT FOR HUMAN in a red and a waiting-colored box, folded too. |
 | AC-113 | [MUST / P0] | A task has at most one session, a session one IN PROGRESS task at most; moving a task across projects asks about its session; a closed session is said on the card. |
 | AC-114 | [MUST / P0] | [DROPPED: a human moves a task only by running it, AC-107] |
 | AC-115 | [MUST / P0] | `terminum mcp` lists, reads, makes, moves, comments and finishes tasks of the agent's project, whatever session made or holds them, but one a human's RUN holds in another session; a free task can be taken. |
@@ -444,7 +444,10 @@ Scenario: AC-112 happy path — one level
 Scenario: AC-112 happy path — a card of its own outside TODO
   Given API-12 in WAIT FOR HUMAN with subtasks API-13 in TODO, API-14 IN PROGRESS and API-15 WAIT FOR HUMAN
   Then API-14 is a card of its own in IN PROGRESS and API-15 one in WAIT FOR HUMAN, each saying "in API-12": a subtask runs, waits and fails on its own, so its column shows it; so in INTEGRATION, FAILED and DONE
-  And API-15 stands right under API-12, shifted right, whatever its severity or the column's sort; API-14, its parent elsewhere, keeps its place, unshifted
+  And API-12 stands in TODO, its card saying its own status, WAIT FOR HUMAN, on that status's color: a parent with a subtask open stands in FAILED or WAIT FOR HUMAN neither as a card nor in a count, those columns hold what failed or waits on its own; its window answers and runs it as any task
+  And a subtask in its parent's column (IN PROGRESS, INTEGRATION, DONE) stands right under it, shifted right, whatever its severity or the column's sort; API-14, its parent elsewhere, keeps its place, unshifted
+  When API-12's last open subtask ends in DONE
+  Then API-12 stands in WAIT FOR HUMAN again
   And each column's head and tab counts its subtasks' cards with the others; TODO's counts API-13 only while it is shown
   And API-13 is no card in TODO: there a parent's subtasks wait to run with it (terminum-dispatcher.md AC-185)
   When the user presses TODO subtasks in the head, a key that looks pressed as a filter that is on, saying to a pointer "TODO's subtasks as cards of their own; off, TODO shows them on their parent's card. Every other column always shows a subtask as a card"
@@ -780,7 +783,7 @@ Scenario: AC-117 happy path — banner and count
   When API-12 moves to WAIT FOR HUMAN or FAILED by an agent or Dispatcher
   Then a line as terminum-agents.md AC-39's reminder says "API-12 waits for you" or "API-12 failed: <reason>" and opens its window, the reason being the first line with words of what was said with its move to FAILED, else who moved it, never what an older move said, on both pages; with none it says "API-12 failed", never a colon with nothing after it
   And Kanban among the sections counts them as the board's cards: those in WAIT FOR HUMAN on WAIT FOR HUMAN's yellow, those FAILED on FAILED's red, each count said in words on hover ("2 tasks wait for you", "3 tasks failed"), and none at 0
-  And a subtask counts on its own, in its main task's column too: there it is a card of its own (AC-112)
+  And a subtask counts on its own as a card of its own; a parent standing in TODO with a subtask open counts as no card, its line stays (AC-112)
 
 Scenario: AC-117 happy path — the line names its project
   Given API-12 of project "Terminum"
@@ -1493,7 +1496,7 @@ Depends on: nothing more.
 - [x] AC-109 — `cargo test tasks::files` (a failed purge, a stop's leftovers), `cargo test tasks::fileapi` (GET and HEAD errors), `cargo test tasks::tools`, `web/test/e2e_liveboard.mjs` (draft restoration during a read failure)
 - [x] AC-110 — `cargo test page::projects`, `scripts/e2e_core.py`, `web/test/e2e_projects.mjs`, `web/test/e2e_livelistplace.mjs`, `web/test/e2e_liveboard.mjs`
 - [x] AC-111 — `cargo test tasks::ops`, `web/test/e2e_liveboard.mjs`, Find in TODO's head in `web/test/e2e_boardpanel.mjs`, a phone's in its head in `web/test/e2e_boardphone.mjs`
-- [x] AC-112 — `cargo test tasks::ops` (a card of its own in every column but TODO, counted where it is listed), `cargo test tasks::family`, `web/test/e2e_liveboardtasks.mjs` (the key off: a card outside TODO saying whose, under its parent in one column, its head's count), `web/test/e2e_liveboardids.mjs`
+- [x] AC-112 — `cargo test tasks::ops` (a card of its own in every column but TODO, counted where it is listed), `cargo test tasks::query` (a parent FAILED or waiting with a subtask open listed and counted in TODO), `cargo test tasks::family`, `web/test/e2e_liveboardtasks.mjs` (the key off: a card outside TODO saying whose, under its parent in one column, its head's count; a waiting parent in TODO saying its status), `web/test/e2e_liveboardids.mjs`
 - [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back), `web/test/e2e_liveboard.mjs`
 - [x] AC-115 — `cargo test tasks::tools`, `cargo test tasks::ops::tests::ac115` and `cargo test settings::tests::ac115` (the agents' limit: 10000 by default, as configured, wrong values), `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`, `web/test/e2e_livearchived.mjs` (archived moves and results refused; unchanged history)
 - [x] AC-116 — `web/test/e2e_livenotes.mjs` (Convert to task from the list and the bar, Cancel, a refusal, Create, pressed twice, two tabs at once, the link to its line; `node web/test/e2e_live.mjs notes`)

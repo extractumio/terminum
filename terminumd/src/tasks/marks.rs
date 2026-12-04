@@ -157,11 +157,11 @@ impl Marks {
             for (key, id) in rows(tx, &format!("SELECT session_key, slug FROM tasks WHERE session_key IS NOT NULL AND {OPEN} ORDER BY number"), [], |r| Ok((r.get(0)?, r.get(1)?)))? {
                 sessions.entry(key).or_default().push(id);
             }
-            // as the board's cards: a subtask there is a card of its own (AC-112)
-            let queued = crate::dispatcher::waits::queued_task("t");
+            // as the board's cards: a subtask there is a card of its own, a main task with one open stands in TODO (AC-112)
+            let (queued, column) = (crate::dispatcher::waits::queued_task("t"), super::query::COLUMN);
             let cards = tx.query_row(&format!("SELECT COALESCE(SUM(t.status = 'WAIT FOR HUMAN'), 0), COALESCE(SUM(t.status = 'FAILED'), 0) FROM tasks t
                 WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL
-                    AND (t.status = 'FAILED' OR NOT {queued})"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
+                    AND (t.status = 'FAILED' OR NOT {queued}) AND {column} = t.status"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
             attention.extend(asks(tx, None)?);
             Ok(Held { counts, sessions, attention, cards, reports: crate::reports::inbox::marks(tx)? })
@@ -244,7 +244,7 @@ mod tests {
         }).unwrap();
         marks.refresh(&store).unwrap();
         let (need, told) = lines(&marks);
-        assert_eq!(need, 3, "each is a card of its own again");
+        assert_eq!(need, 2, "the child and the member are cards of their own again; the parent, its child open, stands in TODO (AC-112)");
         assert_eq!(told.as_array().unwrap().len(), 3, "all unanswered lines return");
         assert!(told.as_array().unwrap().iter().any(|l| l["id"] == member.id));
     }
@@ -376,8 +376,18 @@ mod tests {
             Ok(())
         }).unwrap();
         marks.refresh(&store).unwrap();
-        assert_eq!(counts(&marks), (json!(2), json!(2)), "a subtask is a card of its own, in its main task's column too");
+        assert_eq!(counts(&marks), (json!(2), json!(1)), "a subtask is a card of its own; its main task, with it open, stands in TODO");
         assert_eq!(lines(&marks).1.as_array().unwrap().len(), 4, "every one of them still has its line");
+        store.with(|tx| {
+            for t in super::super::query::subtasks(tx, &main_key(tx)?)? { move_to(tx, DISPATCHER, &t.id, "DONE", 3)?; }
+            Ok(())
+        }).unwrap();
+        marks.refresh(&store).unwrap();
+        assert_eq!(counts(&marks), (json!(1), json!(1)), "none open, the main task is a FAILED card again");
+    }
+
+    fn main_key(tx: &Transaction) -> Result<String, String> {
+        tx.query_row("SELECT id FROM tasks WHERE title = 'main'", [], |r| r.get(0)).map_err(ops::sql)
     }
 
     #[test]

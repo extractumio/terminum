@@ -254,7 +254,8 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
   and tokens, and its subtasks as boxes. TODO and DONE cards are one line: a press unfolds one, a
   second press opens its window.
 - **A subtask** is a card of its own in every column but TODO, saying whose it is; in TODO it
-  shows on its parent's card, or as a card with **TODO subtasks** pressed.
+  shows on its parent's card, or as a card with **TODO subtasks** pressed. A parent FAILED or
+  waiting for you with a subtask still open stands in TODO, its card saying its own status.
 - **Order**: per column, recently updated first, or priority then recently updated (the default);
   kept per project in this browser. A drop inside a column changes no order; a drop on an agent
   runs the task.

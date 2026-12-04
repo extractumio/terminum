@@ -62,3 +62,33 @@ fn ac105_unknown_sort_is_refused() {
     assert!(Sort::parse(Some("priority")).is_ok());
     assert_eq!(Sort::parse(Some("rank DESC")).err().as_deref(), Some("Sort: one of recent, priority"));
 }
+
+#[test]
+fn ac112_a_main_task_failed_or_waiting_with_a_subtask_open_stands_in_todo() {
+    let s = Store::open(crate::testutil::fresh_dir("main-column").join("kanban.sqlite"));
+    s.with(|tx| {
+        let task = |title: &str| create(tx, HUMAN, NewTask { title: title.into(), ..Default::default() }, 1);
+        let (main, failed, open, waits) = (task("main")?, task("failed")?, task("open")?, task("waits")?);
+        for kid in [&failed, &open] { crate::tasks::family::set_parent(tx, HUMAN, &kid.id, Some(&main.id), 1)?; }
+        let to = |id: &str, status: &str| super::super::ops::move_to(tx, HUMAN, id, status, 2).map(drop);
+        to(&main.id, "FAILED")?;
+        to(&failed.id, "FAILED")?;
+        to(&waits.id, "WAIT FOR HUMAN")?;
+        let board = |status: &str| list(tx, &Query { statuses: vec![status.into()], board: true, ..Default::default() }).map(|l| l.into_iter().map(|t| t.id).collect::<Vec<_>>());
+        assert_eq!(board("FAILED")?, [failed.id.clone()], "only the subtask that failed is a FAILED card");
+        assert_eq!(board("TODO")?, [main.id.clone()], "its main task stands in TODO, the open subtask on its card");
+        let n = counts(tx, &Query::default())?;
+        assert_eq!((n["TODO"].clone(), n["FAILED"].clone(), n["WAIT FOR HUMAN"].clone()), (json!(1), json!(1), json!(1)));
+        let stored = list(tx, &Query { statuses: vec!["FAILED".into()], todo_subtasks: true, ..Default::default() })?;
+        assert_eq!(stored.len(), 2, "an agent's list goes by status: the main task is FAILED");
+        to(&main.id, "WAIT FOR HUMAN")?;
+        assert_eq!(board("TODO")?, [main.id.clone()], "the same while it waits");
+        assert_eq!(board("WAIT FOR HUMAN")?, [waits.id.clone()]);
+        to(&main.id, "IN PROGRESS")?;
+        assert_eq!(board("IN PROGRESS")?, [main.id.clone()], "running, it stands where it runs");
+        to(&main.id, "FAILED")?;
+        for kid in [&failed, &open] { to(&kid.id, "DONE")?; }
+        assert_eq!(board("FAILED")?, [main.id.clone()], "none open, it is a FAILED card again");
+        Ok(())
+    }).unwrap();
+}

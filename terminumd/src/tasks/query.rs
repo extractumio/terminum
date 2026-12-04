@@ -42,6 +42,8 @@ pub struct Query {
     pub made_in: Option<String>,
     /// TODO's subtasks too, as cards of their own; every other column's always are (AC-112)
     pub todo_subtasks: bool,
+    /// the board's columns: `statuses` name where a card stands (COLUMN), not its status
+    pub board: bool,
     /// the archived ones instead of the board's (AC-118)
     pub archived: bool,
     pub sort: Sort,
@@ -72,6 +74,11 @@ pub fn within_reach(tx: &Transaction, number: i64, pane: &str, project: Option<&
     tx.query_row(&format!("SELECT count(*) FROM tasks t WHERE t.number = ?1 AND ({reach})"), rusqlite::params_from_iter(args.iter()), |r| r.get::<_, i64>(0)).map(|n| n > 0).map_err(sql)
 }
 
+/// The board's column a task's card stands in (AC-112): a main task FAILED or WAIT FOR HUMAN with a subtask still open
+/// stands in TODO, as the group its subtasks' cards stand apart from; any other in its status's.
+pub(crate) const COLUMN: &str = "(CASE WHEN t.status IN ('FAILED', 'WAIT FOR HUMAN') AND EXISTS (SELECT 1 FROM tasks k
+    WHERE k.parent = t.id AND k.status <> 'DONE' AND k.archived_at IS NULL) THEN 'TODO' ELSE t.status END)";
+
 /// `v` as the next argument: its mark in the statement.
 fn bind(args: &mut Vec<String>, v: impl Into<String>) -> String {
     args.push(v.into());
@@ -82,7 +89,8 @@ fn bind(args: &mut Vec<String>, v: impl Into<String>) -> String {
 fn filter_of(q: &Query) -> (String, Vec<String>) {
     let mut text = String::from(if q.archived { " WHERE t.archived_at IS NOT NULL" } else { " WHERE t.archived_at IS NULL" });
     let mut args: Vec<String> = Vec::new();
-    for (column, values) in [("t.project", &q.projects), ("t.severity", &q.severities), ("t.status", &q.statuses)] {
+    let status = if q.board { COLUMN } else { "t.status" };
+    for (column, values) in [("t.project", &q.projects), ("t.severity", &q.severities), (status, &q.statuses)] {
         if !values.is_empty() {
             let marks = values.iter().map(|v| bind(&mut args, v)).collect::<Vec<_>>().join(", ");
             text.push_str(&format!(" AND {column} IN ({marks})"));
@@ -139,11 +147,12 @@ pub fn subtasks(tx: &Transaction, parent: &str) -> Result<Vec<Task>, String> {
     rows(tx, &format!("{TASK} WHERE t.parent = ?1 ORDER BY t.number"), [parent], task_of)
 }
 
-/// The count of each column under the filter (`q`'s `statuses` ignored), so a head says it.
+/// The count of each column's cards under the filter (`q`'s `statuses` ignored), so a head says it.
 pub fn counts(tx: &Transaction, q: &Query) -> Result<Value, String> {
     let (filter, args) = filter_of(&Query { statuses: Vec::new(), ..q.clone() });
     let queued = crate::dispatcher::waits::queued_task("t");
-    let found: Vec<(String, i64, i64)> = rows(tx, &format!("SELECT t.status, count(*), SUM(t.status = 'WAIT FOR HUMAN' AND {queued}) FROM tasks t JOIN users u ON u.id = t.owner{filter} GROUP BY t.status"), rusqlite::params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let found: Vec<(String, i64, i64)> = rows(tx, &format!("SELECT col, count(*), SUM(col = 'WAIT FOR HUMAN' AND queued)
+        FROM (SELECT {COLUMN} AS col, {queued} AS queued FROM tasks t JOIN users u ON u.id = t.owner{filter}) GROUP BY col"), rusqlite::params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut out: serde_json::Map<String, Value> = COLUMNS.iter().map(|c| (c.to_string(), json!(0))).collect();
     // Totals remain pagination's bounds; only the human-wait header separates its queued cards (AC-169).
     out.insert("queued_waiting".into(), json!(found.iter().map(|(_, _, queued)| queued).sum::<i64>()));
