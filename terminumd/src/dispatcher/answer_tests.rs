@@ -34,6 +34,11 @@ fn asked(store: &Store, dir: &std::path::Path, key: &str, extra: Value) -> (Task
     asked_by(store, dir, key, None, extra)
 }
 
+/// Whether the task's history keeps a comment with this text.
+fn commented(h: &[Value], text: &str) -> bool {
+    h.iter().any(|e| e["kind"] == "comment" && e["text"] == text)
+}
+
 fn history(store: &Store, id: &str) -> Vec<Value> {
     store.with(|tx| ops::history(tx, id)).unwrap().as_array().unwrap().clone()
 }
@@ -98,7 +103,7 @@ async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_onl
         assert_eq!(prompts, vec![Choice::Answer.typed(&task.id)], "{kind}: only the fixed words with the task's own ID");
         assert!(!prompts[0].contains("Use v2"), "the human's text is never typed");
         let h = history(&stage.app.tasks, &task.id);
-        assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == "Use v2, keep v1 a month"), "the answer the agent reads by get_task");
+        assert!(commented(&h, "Use v2, keep v1 a month"), "the answer the agent reads by get_task");
         let line = h.iter().find(|e| e["kind"] == "answer").expect("the press is kept");
         assert_eq!(line["answer"], json!({"choice": "answer", "question": question, "from": "WAIT FOR HUMAN", "way": "typed"}));
         assert_eq!(stage.app.tasks.with(|tx| ops::get(tx, &task.id)).unwrap().status, "IN PROGRESS");
@@ -131,7 +136,7 @@ async fn ac285_recommended_into_a_live_session_records_the_recommended_option() 
     assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
     let h = history(&stage.app.tasks, &task.id);
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v2"})), "the recommended option is the choice");
-    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == RECOMMENDED), "its comment, as RUN keeps it");
+    assert!(commented(&h, RECOMMENDED), "its comment, as RUN keeps it");
     assert!(!h.iter().any(|e| e["text"] == "a draft that stays unsent"));
     assert_eq!(h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"]["choice"], "recommended");
 }
@@ -143,8 +148,7 @@ async fn ac285_recommended_into_a_live_session_without_options_keeps_its_comment
     let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
     assert_eq!(status, StatusCode::OK, "{said}");
     assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
-    let h = history(&stage.app.tasks, &task.id);
-    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == RECOMMENDED), "the answer the agent reads by get_task");
+    // the answer the agent reads by get_task
     assert_eq!(stage.app.tasks.with(|tx| comments::answers(tx, &task.id)).unwrap(), Some(vec![RECOMMENDED.to_string()]));
 }
 
@@ -353,7 +357,7 @@ async fn ac285_ac230_an_option_into_a_live_session_types_fixed_words_and_records
     assert!(!Choice::Option.typed(&task.id).contains("v1"), "the words are fixed: the agent reads its option by get_task");
     let h = history(&stage.app.tasks, &task.id);
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v1"})), "the pressed option is the choice");
-    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == "Go ahead with option v1."), "its comment, as RUN keeps it");
+    assert!(commented(&h, "Go ahead with option v1."), "its comment, as RUN keeps it");
     assert!(!h.iter().any(|e| e["text"] == "a draft that stays unsent"));
     let line = &h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"];
     assert_eq!((&line["choice"], &line["option"], &line["way"]), (&json!("option"), &json!("v1"), &json!("typed")), "{line}");

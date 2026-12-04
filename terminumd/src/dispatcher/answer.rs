@@ -229,13 +229,16 @@ struct Theirs {
 /// option as the human's choice (terminum-supervisor.md AC-230), kept with the press's history line; the choice's
 /// event when new.
 fn went(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result<Option<String>, String> {
-    let mut chosen = None;
-    if let Some(picks) = a.picks(tx)? {
-        let (event, new) = choices::record(tx, &ops::get(tx, id)?, &a.question, &picks, ops::now())?;
-        chosen = new.then_some(event);
-    }
+    let chosen = choose(tx, &ops::get(tx, id)?, a)?;
     keep(tx, id, a, way)?;
     Ok(chosen)
+}
+
+/// The press's option recorded as the human's choice, if it carries one: the choice's event when new.
+fn choose(tx: &rusqlite::Transaction, t: &ops::Task, a: &Answered) -> Result<Option<String>, String> {
+    let Some(picks) = a.picks(tx)? else { return Ok(None) };
+    let (event, new) = choices::record(tx, t, &a.question, &picks, ops::now())?;
+    Ok(new.then_some(event))
 }
 
 /// The question still waits, and the press's option would be recorded: tried, then rolled back, so a choice refused
@@ -245,9 +248,7 @@ async fn tried(app: &Shared, id: &str, a: &Answered) -> Result<(), String> {
     match store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
         choices::still_waits(tx, &t, &a.question)?;
-        if let Some(picks) = a.picks(tx)? {
-            choices::record(tx, &t, &a.question, &picks, ops::now())?;
-        }
+        choose(tx, &t, &a)?;
         Err::<(), _>(TRIED.to_string())
     }).await {
         Err(e) if e == TRIED => Ok(()),
@@ -309,16 +310,14 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         let t = ops::get(tx, &id)?;
         choices::still_waits(tx, &t, &pressed.question)?;
         ops::check_free(tx, &session, &task.key)?;
+        // the choice first, so a press again after a miss finds its comment the latest and keeps no second one
+        let chosen = choose(tx, &t, &pressed)?;
         // only Answer's files go: the other presses leave the field and its files unsent
         let files = if choice == Choice::Answer { &attached[..] } else { &[] };
-        let comment = comments::keep_human_comment(tx, &id, &text, files, ops::now())?;
-        let chosen = pressed.picks(tx)?.map(|picks| choices::record(tx, &t, &pressed.question, &picks, ops::now())).transpose()?;
-        Ok((comment, chosen))
+        let (comment, new) = comments::keep_human_comment(tx, &id, &text, files, ops::now())?;
+        Ok((new.then_some(comment), chosen))
     }).await?;
-    // the events this press made, not earlier ones it found
-    let ((comment, new), chosen) = kept;
-    let comment = new.then_some(comment);
-    let chosen = chosen.filter(|(_, new)| *new).map(|(event, _)| event);
+    let (comment, chosen) = kept;
     if let Err(gate::Undelivered { miss, pasted }) = gate::deliver_theirs(app, &server, &pane, mark.as_deref(), &task.id, &choice.typed(&task.id), since).await {
         // pasted, it may still be sent: the agent then reads the answer it was told of
         if !pasted {
@@ -335,8 +334,12 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         keep(tx, &id, &a, "typed")?;
         ops::move_marked(tx, HUMAN, &id, "IN PROGRESS", Some(("answered", "the human answered on the board")), ops::now())
     }).await?;
-    if let Some(event) = comment { crate::tasks::notify::comment_added(app, &task.id, &event, None); }
-    if let Some(event) = chosen { choices::announce(app, &task.id, &event); }
+    // one notice a press: the choice's tells its session, as RUN's does
+    match (chosen, comment) {
+        (Some(event), _) => choices::announce(app, &task.id, &event),
+        (None, Some(event)) => crate::tasks::notify::comment_added(app, &task.id, &event, None),
+        (None, None) => {}
+    }
     Ok(json!({"typed": key}))
 }
 
