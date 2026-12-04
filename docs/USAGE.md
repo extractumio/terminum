@@ -828,8 +828,10 @@ with a retained judgment. Snapshot and counter history starts with the first
 retained sample for that detector.
 
 Open **Decisions and reports → Configuration changes** for the diff, replay and
-**Revert change**. A tune within its band applies automatically unless the replay
-shows a drop over 30% since the detector's prior or pre-tuning configuration.
+**Revert change**. Open requests and applied changes come first; a request whose
+task is done, failed or archived reads as closed and comes after them. A tune
+within its band applies automatically unless the replay shows a drop over 30%
+since the detector's prior or pre-tuning configuration.
 Changes to protected detectors, open breakers and larger coverage reductions wait
 for an owner decision. Use **Apply this change** on a detector decision card.
 Paging, charter and surface-map requests direct you to the owner controls.

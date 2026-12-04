@@ -405,12 +405,17 @@ pub(super) struct Entry {
     decision: Option<String>,
 }
 
+/// The newest 50 changes, open requests and applied changes before closed requests (AC-253): a request whose
+/// task is archived, DONE or FAILED with no owner's choice reads as `closed`, as AC-253 already treats it.
 pub(super) fn list(tx: &Transaction, project: &str, after: i64) -> Result<Vec<Entry>, String> {
-    rows(tx, "SELECT c.id, c.detector, c.class, c.author, c.at, c.previous, c.next, c.replay,
-        c.applied_at IS NOT NULL, c.reverted_at IS NOT NULL, t.slug, c.decision
+    rows(tx, "SELECT * FROM (SELECT c.id, c.detector, c.class, c.author, c.at, c.previous, c.next, c.replay,
+        c.applied_at IS NOT NULL, c.reverted_at IS NOT NULL, t.slug,
+        CASE WHEN c.applied_at IS NULL AND (c.decision IS NULL OR c.decision = 'queued')
+            AND (t.archived_at IS NOT NULL OR t.status IN ('DONE', 'FAILED')) THEN 'closed' ELSE c.decision END AS decision
         FROM supervisor_config_changes c LEFT JOIN tasks t ON t.id = c.task
-        WHERE c.project = ?1 AND (c.at >= ?2 OR c.reverted_at >= ?2 OR c.applied_at >= ?2)
-        ORDER BY c.id DESC LIMIT 50", (project, after), |r| Ok(Entry {
+        WHERE c.project = ?1 AND (c.at >= ?2 OR c.reverted_at >= ?2 OR c.applied_at >= ?2))
+        ORDER BY coalesce(decision, 'queued') NOT IN ('queued', 'applied'), id DESC LIMIT 50",
+        (project, after), |r| Ok(Entry {
         id: r.get(0)?, detector: r.get(1)?, class: r.get(2)?, author: r.get(3)?, at: r.get(4)?,
         previous: signals::decode(r, 5)?, next: signals::decode(r, 6)?, replay: signals::decode::<Receipt>(r, 7)?.summary(),
         applied: r.get(8)?, reverted: r.get(9)?, task: r.get(10)?, decision: r.get(11)?,
