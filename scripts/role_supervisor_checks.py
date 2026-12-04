@@ -76,8 +76,8 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
     manager, rc = typed(boss, f"{binary} tools")
     catalog = names(manager)
     assert rc == "0" and {"get_task", "send_to_session", "integrate"} <= catalog, manager
-    check("AC-231 the authorization matrix covers all 52 published tools",
-          len(catalog) == 52 and not {"get_supervisor_review", "get_supervisor_audit", "record_reflection"} & catalog, sorted(catalog))
+    check("AC-231 the authorization matrix covers all 53 published tools",
+          len(catalog) == 53 and not {"get_supervisor_review", "get_supervisor_audit", "record_reflection"} & catalog, sorted(catalog))
 
     # The mark wins even though this pane was opened by the human in the project.
     found = wire("probe", {})

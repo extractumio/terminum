@@ -3,6 +3,8 @@
 
 #[path = "queue_tests.rs"]
 mod queue_tests;
+#[path = "move_tests.rs"]
+mod move_tests;
 
 use serde_json::json;
 
