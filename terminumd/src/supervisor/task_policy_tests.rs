@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use crate::tasks::{ops::{self, NewTask, Task, rows}, store::HUMAN};
+use crate::{roles::supervisor, tasks::{ops::{self, NewTask, Task, rows}, store::HUMAN}};
 
 use super::{DAY, engine_tests::{Fixture, NOW, OTHER, PROJECT}, register, register_tests::{draft, enabled, signal}, task_policy};
 
@@ -13,7 +13,7 @@ fn task(f: &Fixture, project: &str, title: &str) -> Task {
 }
 
 fn mark(f: &Fixture, t: &Task) {
-    f.write("INSERT INTO supervisor_task_marks (task, project) VALUES (?1, ?2)", (&t.key, &t.project));
+    f.store.with(|tx| task_policy::mark_card(tx, t)).unwrap();
 }
 
 fn fights(f: &Fixture) -> Vec<String> {
@@ -27,8 +27,7 @@ fn fights(f: &Fixture) -> Vec<String> {
 fn ac217_ac239_recent_overrides_start_from_the_supervisors_tasks() {
     let f = Fixture::new("recent-overrides");
     enabled(&f, json!({}));
-    f.write("INSERT INTO users (id, name, kind, role) VALUES ('supervisor:default', 'Supervisor', 'agent', 'agent'),
-        ('supervisor:other', 'Supervisor', 'agent', 'agent')", []);
+    let (ours, theirs) = f.store.with(|tx| Ok((supervisor::author(tx, PROJECT)?, supervisor::author(tx, OTHER)?))).unwrap();
     let marked = task(&f, PROJECT, "Marked");
     let ranked = task(&f, PROJECT, "Ranked");
     let written = task(&f, PROJECT, "Written on");
@@ -44,8 +43,8 @@ fn ac217_ac239_recent_overrides_start_from_the_supervisors_tasks() {
         let p = register::open(tx, PROJECT, draft("Ranked problem", &["evidence"]), NOW - 2 * DAY)?;
         task_policy::propose(tx, PROJECT, p, &ranked, None, NOW - 2 * DAY)
     }).unwrap();
-    f.event(&written.key, NOW - 2 * DAY, "supervisor:default", "edit", "", None);
-    f.event(&other_author.key, NOW - 2 * DAY, "supervisor:other", "edit", "", None);
+    f.event(&written.key, NOW - 2 * DAY, &ours, "edit", "", None);
+    f.event(&other_author.key, NOW - 2 * DAY, &theirs, "edit", "", None);
     for t in [&marked, &ranked, &written, &untouched, &elsewhere, &other_author] {
         f.event(&t.key, NOW - 60, HUMAN, "comment", "A human's word", None);
     }
