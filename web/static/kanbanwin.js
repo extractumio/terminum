@@ -10,7 +10,7 @@ import { el, iconButton, read, write } from "./listparts.js";
 import { $, SEVERITIES, agentChip, agentsOf, api, button, download, fillSelect, guardQueuedRun, knownAgent, onFiles, onSend, madeChanged, renderInto, row, say, sessionOptions, statusTag, upload, withFileLink, withoutFileLinks, goneFiles, goneSaid, sayRefused, writePreview } from "./kanbanutil.js";
 import { taskBoxes } from "./taskboxes.js";
 import { activity, editor } from "./kanbanactivity.js";
-import { answerKeys } from "./kanbananswer.js";
+import { answerKeys, closeKey } from "./kanbananswer.js";
 import { family } from "./kanbansubs.js";
 import { expandable } from "./expand.js";
 import { waitWords } from "./cardstate.js";
@@ -368,16 +368,15 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     if (stopWaiting) stopWaiting.title = `${waitWords(t)}: call it off, ${t.waits_for ? "Dispatcher will not go on with it" : "nothing starts"}`;
     // a task nobody needs leaves the board by this (AC-118), and its window closes: nothing is left to do there
     // (AC-282); refused, it stays and says why. It stands where it stood when it comes back, its window open.
-    const shelve = asked?.archive ?? button(null, t.archived_at ? "Bring back" : "Close", () => api(`/api/tasks/${t.id}/archive`, { method: "POST", body: { on: !t.archived_at } })
-      .then(async () => { if (t.archived_at || shown?.id !== t.id || !await tryClose()) refresh(); }, (e) => say(e.message)));
-    if (!asked && !t.archived_at) shelve.setAttribute("aria-label", "Close task");   // the window's ✕ is Close
-    if (!asked) shelve.title = t.archived_at ? "Back on the board, where it stood" : "Off the board, its status kept: it stands in the project's Archived list";
+    const shelving = () => api(`/api/tasks/${t.id}/archive`, { method: "POST", body: { on: !t.archived_at } })
+      .then(async () => { if (t.archived_at || shown?.id !== t.id || !await tryClose()) refresh(); }, (e) => say(e.message));
+    const shelve = asked?.archive ?? (t.archived_at ? button(null, "Bring back", shelving) : closeKey(shelving));
     run.classList.toggle("primary", !busy);
     // its keys at the window's foot, in sight while the task scrolls above them
     const acts = $("taskacts"), paint = () => {
       for (const key of [...acts.children]) if (key !== save && key !== run) key.remove();
       if (save.parentNode !== acts) acts.append(save);
-      save.before(...[t.run_holds ? null : shelve, asked?.accept ?? asked?.recommended, stopWaiting, giveUp].filter(Boolean));
+      save.before(...[t.run_holds ? null : shelve, asked?.lead, stopWaiting, giveUp].filter(Boolean));
       if (save.nextElementSibling !== run) save.after(run);
     };
     // A pressed footer key keeps its place until the click or cancellation.

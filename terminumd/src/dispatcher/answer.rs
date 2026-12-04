@@ -33,7 +33,7 @@ const OTHER_RUN: &str = "Its session is Dispatcher's run of other work: answer i
 /// Its pane holds another conversation than the one that asked, or none its hooks said: a pane number tmux gave
 /// again after a restart may hold another agent (CLAUDE.md §2).
 const NOT_THE_ASKER: &str = "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again.";
-/// Close and Accept and close wait for the run that holds the task.
+/// Close and Accept and close are refused while a run holds the task.
 const HELD: &str = "Its run holds it: give up on the run first.";
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -158,9 +158,9 @@ pub(super) async fn going(app: &Shared, id: &str, answered: Option<Answered>, ru
     Ok(done)
 }
 
-/// Where the answer goes: Close (archive) and Accept and close here; an option on the Supervisor's own decision card, recorded here; a live session
-/// the human opened, typed; else the page goes on with RUN, its comment the answer (`{run, comment}`), and RUN keeps
-/// what it went with (`going`).
+/// Where the answer goes: Close (archive) and Accept and close here; an option on the Supervisor's own decision card,
+/// recorded here; a live session the human opened, typed; else the page goes on with RUN, its comment the answer
+/// (`{run, comment}`), and RUN keeps what it went with (`going`).
 async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     let Press { answered: a, text, files } = body;
     let text = text.trim().to_string();
@@ -175,11 +175,10 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
         return Err("An option goes with the option's press alone.".to_string());
     }
     let (wanted, q) = (id.to_string(), a.question.clone());
-    if a.choice == Choice::Archive {
-        return store(app, move |tx| archive(tx, &wanted, &a, &text, &files)).await;
-    }
-    if a.choice == Choice::Accept {
-        return store(app, move |tx| accept(tx, &wanted, &a, &text, &files)).await;
+    match a.choice {
+        Choice::Archive => return store(app, move |tx| archive(tx, &wanted, &a, &text, &files)).await,
+        Choice::Accept => return store(app, move |tx| accept(tx, &wanted, &a, &text, &files)).await,
+        _ => {}
     }
     let pressed = a.clone();
     let found = store(app, move |tx| {
@@ -279,53 +278,57 @@ async fn went_anyway(app: &Shared, id: &str, a: Answered, way: &'static str) -> 
 
 
 
-/// The task `id` its question `a` still waits on, no run holding it: Close and Accept and close end it here, a RUN
-/// waiting for room called off, what is written kept as the human's comment, the press kept as `way`.
-fn ending(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str, text: &str, attached: &[String], ok: impl FnOnce(&ops::Task) -> Result<(), String>) -> Result<(), String> {
+/// The task `id` its question `a` still waits on, no run holding it: Close and Accept and close may end it.
+fn free(tx: &rusqlite::Transaction, id: &str, a: &Answered) -> Result<ops::Task, String> {
     let t = ops::get(tx, id)?;
     choices::still_waits(tx, &t, &a.question)?;
     if runs::holding(tx, &t.key)?.is_some() {
         return Err(HELD.to_string());
     }
-    ok(&t)?;
+    Ok(t)
+}
+
+/// Close's and Accept and close's writes before their move: a RUN waiting for room called off, what is written kept
+/// as the human's comment, the press kept as `way`.
+fn close_out(tx: &rusqlite::Transaction, t: &ops::Task, a: &Answered, way: &str, text: &str, attached: &[String]) -> Result<(), String> {
     if waits::of_task(tx, &t.key)?.is_some() {
-        waits::take_out(tx, id)?;
+        waits::take_out(tx, &t.id)?;
     }
     if !text.is_empty() {
-        comments::keep_human_comment(tx, id, text, attached, ops::now())?;
+        comments::keep_human_comment(tx, &t.id, text, attached, ops::now())?;
     }
-    keep(tx, id, a, way)
+    keep(tx, &t.id, a, way)
 }
 
 /// Accept and close: the agent asked the human to check its finished result (ask_human's closes), and the human
 /// accepts it: the task is DONE as its agent's finish_task leaves it, no agent run; refused as finish_task is while
 /// its batch or its subtasks are open.
 fn accept(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attached: &[String]) -> Result<Value, String> {
-    ending(tx, id, a, "accept", text, attached, |t| {
-        if !choices::closes(tx, &a.question)? {
-            return Err("Its agent did not ask to check a finished result: answer it, or close it as not wanted.".to_string());
-        }
-        if let Some(why) = crate::integrate::agent::finish_refused(tx, &t.key)? {
-            return Err(why);
-        }
-        let open = runs::subtasks_open(tx, &t.key)?;
-        if !open.is_empty() {
-            return Err(format!("Its subtasks are not DONE: {}. Answer it, or close it as not wanted.", open.join(", ")));
-        }
-        Ok(())
-    })?;
-    ops::move_marked(tx, HUMAN, id, "DONE", Some(("accepted", "the human accepted the result")), ops::now())?;
-    runs::finished(tx, &ops::key_of(tx, id)?)?;
+    let t = free(tx, id, a)?;
+    if !choices::closes(tx, &a.question)? {
+        return Err("Its agent did not ask to check a finished result: answer it, or close it as not wanted.".to_string());
+    }
+    if let Some(why) = crate::integrate::agent::finish_refused(tx, &t.key)? {
+        return Err(why);
+    }
+    let open = runs::subtasks_open(tx, &t.key)?;
+    if !open.is_empty() {
+        return Err(format!("Its subtasks are not DONE: {}. Answer it, or close it as not wanted.", open.join(", ")));
+    }
+    close_out(tx, &t, a, "accept", text, attached)?;
+    ops::move_marked(tx, HUMAN, &t.id, "DONE", Some(("accepted", "the human accepted the result")), ops::now())?;
+    runs::finished(tx, &t.key)?;
     Ok(json!({"done": true}))
 }
 
 /// Close: not wanted. What is written stays as the human's comment, the task fails and leaves the board, a RUN
 /// waiting for room is called off; refused while a run holds it.
 fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attached: &[String]) -> Result<Value, String> {
-    ending(tx, id, a, "archive", text, attached, |_| Ok(()))?;
+    let t = free(tx, id, a)?;
+    close_out(tx, &t, a, "archive", text, attached)?;
     let now = ops::now();
-    ops::move_marked(tx, HUMAN, id, "FAILED", Some(("archived", "archived, not wanted")), now)?;
-    ops::archive(tx, HUMAN, id, true, now)?;
+    ops::move_marked(tx, HUMAN, &t.id, "FAILED", Some(("archived", "archived, not wanted")), now)?;
+    ops::archive(tx, HUMAN, &t.id, true, now)?;
     Ok(json!({"archived": true}))
 }
 
