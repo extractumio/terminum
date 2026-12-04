@@ -328,7 +328,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     return knownAgent(agentsOf(meta, t.project), [t.runs_on, meta.last_agents?.[t.project]])?.name ?? null;
   }
 
-  /** The window's keys at its foot, for `t` as it stands: what is seldom pressed at the left (Archive, Stop waiting,
+  /** The window's keys at its foot, for `t` as it stands: what is seldom pressed at the left (Close, Stop waiting,
    *  Give up in the danger color), Save and Run at the right. */
   function commentKeys(t, n, asked) {
     // A refresh keeps the keys under the press; a different task gets keys of its own.
@@ -368,14 +368,16 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     if (stopWaiting) stopWaiting.title = `${waitWords(t)}: call it off, ${t.waits_for ? "Dispatcher will not go on with it" : "nothing starts"}`;
     // a task nobody needs leaves the board by this (AC-118), and its window closes: nothing is left to do there
     // (AC-282); refused, it stays and says why. It stands where it stood when it comes back, its window open.
-    const shelve = asked?.archive ?? button(null, t.archived_at ? "Bring back" : "Archive", () => api(`/api/tasks/${t.id}/archive`, { method: "POST", body: { on: !t.archived_at } })
+    const shelve = asked?.archive ?? button(null, t.archived_at ? "Bring back" : "Close", () => api(`/api/tasks/${t.id}/archive`, { method: "POST", body: { on: !t.archived_at } })
       .then(async () => { if (t.archived_at || shown?.id !== t.id || !await tryClose()) refresh(); }, (e) => say(e.message)));
+    if (!asked && !t.archived_at) shelve.setAttribute("aria-label", "Close task");   // the window's ✕ is Close
+    if (!asked) shelve.title = t.archived_at ? "Back on the board, where it stood" : "Off the board, its status kept: it stands in the project's Archived list";
     run.classList.toggle("primary", !busy);
     // its keys at the window's foot, in sight while the task scrolls above them
     const acts = $("taskacts"), paint = () => {
       for (const key of [...acts.children]) if (key !== save && key !== run) key.remove();
       if (save.parentNode !== acts) acts.append(save);
-      save.before(...[t.run_holds ? null : shelve, asked?.recommended, stopWaiting, giveUp].filter(Boolean));
+      save.before(...[t.run_holds ? null : shelve, asked?.accept ?? asked?.recommended, stopWaiting, giveUp].filter(Boolean));
       if (save.nextElementSibling !== run) save.after(run);
     };
     // A pressed footer key keeps its place until the click or cancellation.
@@ -418,8 +420,8 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     drawn = JSON.stringify(t);
     $("tasktitle").textContent = `${t.id} ${t.title}`;
     const scroll = body.scrollTop, n = noteFor(t.id), kin = family(t, { openTask, newSubtask, patch, send });
-    // its agent's question waits: Answer stands for Run, Continue with Recommended beside Archive, its options go on
-    // as they are pressed (terminum-dispatcher.md AC-285)
+    // its agent's question waits: Answer stands for Run, Continue with Recommended beside Close (Accept and close in
+    // its place on a result to check), its options go on as they are pressed (terminum-dispatcher.md AC-285)
     const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
     const { lead, rest } = activity(t, { refresh, confirmed, asked, leads });
     leads = Boolean(lead);

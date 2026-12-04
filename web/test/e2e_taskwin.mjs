@@ -152,9 +152,9 @@ export async function webTaskWin(browser, name) {
       m.said.tag === "PRE" && m.said.screen === SCREEN && m.said.words === "Session did not start: no Enter" && m.said.wide, JSON.stringify(m.said));
     check("AC-149 a line of history that only holds ``` lines stays as it was written", m.plain.screens === 1 && m.plain.words === TASK.history[1].text, JSON.stringify(m.plain));
     check("AC-149 nothing reaches past the window's edge", m.over <= 0, String(m.over));
-    // a phone's window (e2e_phonewin.mjs): Save and Run in its bar, Archive in the row under the task
+    // a phone's window (e2e_phonewin.mjs): Save and Run in its bar, Close in the row under the task
     check("AC-173 its keys stand at the window's foot (a phone: its ways on in its bar), in sight while the task scrolls above them",
-      (phone ? m.acts.keys === "Archive" && m.acts.bar === "Save,Run" : m.acts.keys === "Archive,Save,Run" && !m.acts.bar) && !m.acts.inBody && m.acts.shown, JSON.stringify(m.acts));
+      (phone ? m.acts.keys === "Close" && m.acts.bar === "Save,Run" : m.acts.keys === "Close,Save,Run" && !m.acts.bar) && !m.acts.inBody && m.acts.shown, JSON.stringify(m.acts));
     // the text being edited: its head (the word, Write and Preview) 12 px under the fields, the word 4 px over its field
     await f.page.click('#taskbody .tasktext button[aria-label="Edit"]');
     const edit = await f.page.evaluate(() => { const top = (s) => document.querySelector(`#taskbody ${s}`).getBoundingClientRect();
@@ -199,7 +199,7 @@ export async function webTaskWin(browser, name) {
     check("AC-273 a finished task's window leads with its result and lists its reports",
       rep.heading === "Result" && rep.lead === "Outcome: ok" && rep.reports.endsWith("Reports: R_API-20") && /^Comment/.test(rep.field), repSaid);
     check("AC-265 no Done reads a report on a task's window, nor on one with questions: a report is no task",
-      (phone ? rep.bar === "Save,Run" : rep.keys === "Archive,Save,Run") && read === null && !rep.askedDone, repSaid);
+      (phone ? rep.bar === "Save,Run" : rep.keys === "Close,Save,Run") && read === null && !rep.askedDone, repSaid);
     await f.page.evaluate(async () => { await window.taskwin.tryClose(); await window.taskwin.open("API-12"); });
     await f.page.click("#taskbody .tasktext .markdown");
     const ring = await f.page.$eval("#taskbody .tasktext .markdown", (text) => [document.activeElement === text, getComputedStyle(text).outlineStyle]);

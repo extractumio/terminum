@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Answering a task its agent asked on (`terminum-dispatcher.md` AC-285): Answer, Continue with Recommended,
-//! one of its recorded options (`terminum-supervisor.md` AC-230), Archive, whoever started its session and whether it
-//! lives. Each press that goes is kept in the task's history.
+//! one of its recorded options (`terminum-supervisor.md` AC-230), Accept and close on a finished result to check, Close
+//! (archive: not wanted), whoever started its session and whether it lives. Each press that goes is kept in the
+//! task's history.
 
 use std::future::Future;
 
@@ -32,6 +33,8 @@ const OTHER_RUN: &str = "Its session is Dispatcher's run of other work: answer i
 /// Its pane holds another conversation than the one that asked, or none its hooks said: a pane number tmux gave
 /// again after a restart may hold another agent (CLAUDE.md §2).
 const NOT_THE_ASKER: &str = "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again.";
+/// Close and Accept and close wait for the run that holds the task.
+const HELD: &str = "Its run holds it: give up on the run first.";
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -40,6 +43,7 @@ pub(super) enum Choice {
     Recommended,
     Option,
     Archive,
+    Accept,
 }
 
 impl Choice {
@@ -48,7 +52,8 @@ impl Choice {
             Choice::Answer => format!("{who} answered"),
             Choice::Recommended => format!("{who} chose Continue with Recommended"),
             Choice::Option => format!("{who} chose an option"),
-            Choice::Archive => format!("{who} archived it: not wanted"),
+            Choice::Archive => format!("{who} closed it: not wanted"),
+            Choice::Accept => format!("{who} accepted the result and closed it"),
         }
     }
 
@@ -153,7 +158,7 @@ pub(super) async fn going(app: &Shared, id: &str, answered: Option<Answered>, ru
     Ok(done)
 }
 
-/// Where the answer goes: Archive here; an option on the Supervisor's own decision card, recorded here; a live session
+/// Where the answer goes: Close (archive) and Accept and close here; an option on the Supervisor's own decision card, recorded here; a live session
 /// the human opened, typed; else the page goes on with RUN, its comment the answer (`{run, comment}`), and RUN keeps
 /// what it went with (`going`).
 async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
@@ -172,6 +177,9 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     let (wanted, q) = (id.to_string(), a.question.clone());
     if a.choice == Choice::Archive {
         return store(app, move |tx| archive(tx, &wanted, &a, &text, &files)).await;
+    }
+    if a.choice == Choice::Accept {
+        return store(app, move |tx| accept(tx, &wanted, &a, &text, &files)).await;
     }
     let pressed = a.clone();
     let found = store(app, move |tx| {
@@ -271,21 +279,50 @@ async fn went_anyway(app: &Shared, id: &str, a: Answered, way: &'static str) -> 
 
 
 
-/// Archive: not wanted. What is written stays as the human's comment, the task fails and leaves the board, a RUN
-/// waiting for room is called off; refused while a run holds it.
-fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attached: &[String]) -> Result<Value, String> {
+/// The task `id` its question `a` still waits on, no run holding it: Close and Accept and close end it here, a RUN
+/// waiting for room called off, what is written kept as the human's comment, the press kept as `way`.
+fn ending(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str, text: &str, attached: &[String], ok: impl FnOnce(&ops::Task) -> Result<(), String>) -> Result<(), String> {
     let t = ops::get(tx, id)?;
     choices::still_waits(tx, &t, &a.question)?;
     if runs::holding(tx, &t.key)?.is_some() {
-        return Err("Its run holds it: give up on the run first.".to_string());
+        return Err(HELD.to_string());
     }
+    ok(&t)?;
     if waits::of_task(tx, &t.key)?.is_some() {
         waits::take_out(tx, id)?;
     }
     if !text.is_empty() {
         comments::keep_human_comment(tx, id, text, attached, ops::now())?;
     }
-    keep(tx, id, a, "archive")?;
+    keep(tx, id, a, way)
+}
+
+/// Accept and close: the agent asked the human to check its finished result (ask_human's closes), and the human
+/// accepts it: the task is DONE as its agent's finish_task leaves it, no agent run; refused as finish_task is while
+/// its batch or its subtasks are open.
+fn accept(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attached: &[String]) -> Result<Value, String> {
+    ending(tx, id, a, "accept", text, attached, |t| {
+        if !choices::closes(tx, &a.question)? {
+            return Err("Its agent did not ask to check a finished result: answer it, or close it as not wanted.".to_string());
+        }
+        if let Some(why) = crate::integrate::agent::finish_refused(tx, &t.key)? {
+            return Err(why);
+        }
+        let open = runs::subtasks_open(tx, &t.key)?;
+        if !open.is_empty() {
+            return Err(format!("Its subtasks are not DONE: {}. Answer it, or close it as not wanted.", open.join(", ")));
+        }
+        Ok(())
+    })?;
+    ops::move_marked(tx, HUMAN, id, "DONE", Some(("accepted", "the human accepted the result")), ops::now())?;
+    runs::finished(tx, &ops::key_of(tx, id)?)?;
+    Ok(json!({"done": true}))
+}
+
+/// Close: not wanted. What is written stays as the human's comment, the task fails and leaves the board, a RUN
+/// waiting for room is called off; refused while a run holds it.
+fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attached: &[String]) -> Result<Value, String> {
+    ending(tx, id, a, "archive", text, attached, |_| Ok(()))?;
     let now = ops::now();
     ops::move_marked(tx, HUMAN, id, "FAILED", Some(("archived", "archived, not wanted")), now)?;
     ops::archive(tx, HUMAN, id, true, now)?;
