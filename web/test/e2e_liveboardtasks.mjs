@@ -92,8 +92,9 @@ export async function liveBoardTasks(page, opts) {
   check("AC-112 its column's head counts it, TODO's does not", counted["WAIT FOR HUMAN"] === before["WAIT FOR HUMAN"] + 1 && counted.TODO === before.TODO, JSON.stringify([before, counted]));
   check("AC-117 the Kanban tab counts it as a card", await until(async () => await waiting() === waited + 1), await waiting());
   await j(`/api/tasks/${parent}`, "PATCH", { status: "WAIT FOR HUMAN" });
-  const grouped = await until(async () => (await inColumn(parent, "TODO")) && /WAIT FOR HUMAN/.test(await page.textContent(`${card(parent)} .chead`)));
-  check("AC-112 a main task waiting with a subtask open stands in TODO, saying its own status", grouped, JSON.stringify(await inColumn(parent, "WAIT FOR HUMAN")));
+  const grouped = await until(async () => (await inColumn(parent, "TODO")) && await page.isVisible(`${card(parent)}.compact .cneeds .stbox:text("WAIT FOR HUMAN")`));
+  check("AC-112 a main task waiting with a subtask open stands in TODO, folded, saying its own status", grouped, JSON.stringify(await inColumn(parent, "WAIT FOR HUMAN")));
+  if (opts.shots) await page.locator(card(parent)).screenshot({ path: `${opts.shots}/ac112-grouped-parent.png` });
   check("AC-112 its waiting subtask stays a card of its own, unshifted", await until(async () => { const c = await inColumn(kid, "WAIT FOR HUMAN"); return c && !c[0]; }));
   check("AC-117 only the subtask counts as a waiting card", await until(async () => await waiting() === waited + 1) && (await j(`/api/tasks?project=${project}&counts=1&limit=1`)).counts["WAIT FOR HUMAN"] === before["WAIT FOR HUMAN"] + 1, await waiting());
   // AC-294: unanswered for a day, each fails by Dispatcher at a walk, with why

@@ -366,28 +366,21 @@ mod tests {
             let told: Value = serde_json::from_str(&m.message()).unwrap();
             (told["waiting"].clone(), told["failed"].clone())
         };
-        store.with(|tx| {
+        let kids = store.with(|tx| {
             let (main, sub, other, alone) = (task(tx, "main")?, task(tx, "sub")?, task(tx, "other sub")?, task(tx, "alone")?);
             crate::tasks::family::set_parent(tx, HUMAN, &sub.id, Some(&main.id), 1)?;
             crate::tasks::family::set_parent(tx, HUMAN, &other.id, Some(&main.id), 1)?;
             for (t, to) in [(&main, "FAILED"), (&sub, "FAILED"), (&other, "WAIT FOR HUMAN"), (&alone, "WAIT FOR HUMAN")] {
                 move_to(tx, DISPATCHER, &t.id, to, 2)?;
             }
-            Ok(())
+            Ok([sub.id, other.id])
         }).unwrap();
         marks.refresh(&store).unwrap();
         assert_eq!(counts(&marks), (json!(2), json!(1)), "a subtask is a card of its own; its main task, with it open, stands in TODO");
         assert_eq!(lines(&marks).1.as_array().unwrap().len(), 4, "every one of them still has its line");
-        store.with(|tx| {
-            for t in super::super::query::subtasks(tx, &main_key(tx)?)? { move_to(tx, DISPATCHER, &t.id, "DONE", 3)?; }
-            Ok(())
-        }).unwrap();
+        store.with(|tx| kids.iter().try_for_each(|id| move_to(tx, DISPATCHER, id, "DONE", 3).map(drop))).unwrap();
         marks.refresh(&store).unwrap();
         assert_eq!(counts(&marks), (json!(1), json!(1)), "none open, the main task is a FAILED card again");
-    }
-
-    fn main_key(tx: &Transaction) -> Result<String, String> {
-        tx.query_row("SELECT id FROM tasks WHERE title = 'main'", [], |r| r.get(0)).map_err(ops::sql)
     }
 
     #[test]

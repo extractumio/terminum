@@ -444,7 +444,7 @@ Scenario: AC-112 happy path — one level
 Scenario: AC-112 happy path — a card of its own outside TODO
   Given API-12 in WAIT FOR HUMAN with subtasks API-13 in TODO, API-14 IN PROGRESS and API-15 WAIT FOR HUMAN
   Then API-14 is a card of its own in IN PROGRESS and API-15 one in WAIT FOR HUMAN, each saying "in API-12": a subtask runs, waits and fails on its own, so its column shows it; so in INTEGRATION, FAILED and DONE
-  And API-12 stands in TODO, its card saying its own status, WAIT FOR HUMAN, on that status's color: a parent with a subtask open stands in FAILED or WAIT FOR HUMAN neither as a card nor in a count, those columns hold what failed or waits on its own; its window answers and runs it as any task
+  And API-12 stands in TODO, folded as TODO's cards (AC-159), its card saying its own status, WAIT FOR HUMAN, on that status's color, folded too: a parent with a subtask open stands in FAILED or WAIT FOR HUMAN neither as a card nor in a count, those columns hold what failed or waits on its own; its window answers and runs it as any task
   And a subtask in its parent's column (IN PROGRESS, INTEGRATION, DONE) stands right under it, shifted right, whatever its severity or the column's sort; API-14, its parent elsewhere, keeps its place, unshifted
   When API-12's last open subtask ends in DONE
   Then API-12 stands in WAIT FOR HUMAN again

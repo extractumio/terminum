@@ -89,12 +89,20 @@ fn bind(args: &mut Vec<String>, v: impl Into<String>) -> String {
 fn filter_of(q: &Query) -> (String, Vec<String>) {
     let mut text = String::from(if q.archived { " WHERE t.archived_at IS NOT NULL" } else { " WHERE t.archived_at IS NULL" });
     let mut args: Vec<String> = Vec::new();
-    let status = if q.board { COLUMN } else { "t.status" };
-    for (column, values) in [("t.project", &q.projects), ("t.severity", &q.severities), (status, &q.statuses)] {
+    // a board's column holds its status's tasks, TODO also the main tasks COLUMN puts there: the status keeps its index
+    let (mut stored, shown) = (q.statuses.clone(), q.board.then_some(&q.statuses).filter(|s| !s.is_empty()));
+    if shown.is_some_and(|s| s.iter().any(|c| c == "TODO")) {
+        stored.extend(["FAILED".to_string(), "WAIT FOR HUMAN".to_string()]);
+    }
+    for (column, values) in [("t.project", &q.projects), ("t.severity", &q.severities), ("t.status", &stored)] {
         if !values.is_empty() {
             let marks = values.iter().map(|v| bind(&mut args, v)).collect::<Vec<_>>().join(", ");
             text.push_str(&format!(" AND {column} IN ({marks})"));
         }
+    }
+    if let Some(columns) = shown {
+        let marks = columns.iter().map(|v| bind(&mut args, v)).collect::<Vec<_>>().join(", ");
+        text.push_str(&format!(" AND {COLUMN} IN ({marks})"));
     }
     if let Some(n) = q.number {
         text.push_str(&format!(" AND t.number = {}", bind(&mut args, n.to_string())));

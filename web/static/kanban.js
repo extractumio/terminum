@@ -164,7 +164,7 @@ function showSession(c, t) {
 }
 
 /** `under`: the parent it is drawn under, shifted right; `column`: where terminumd lists it (AC-112). */
-function card(t, under = "", column = t.status) {
+function card(t, under, column) {
   const c = el("article", `card sev-${t.severity}${under ? " sub" : ""}${picked.has(t.id) ? " picked" : ""}`);
   c.dataset.id = t.id;
   c.dataset.under = under;
@@ -172,11 +172,10 @@ function card(t, under = "", column = t.status) {
   c.draggable = true;
   c.tabIndex = 0;
   c.rowDrawn = "";
-  folds.mark(c, t);
+  folds.mark(c, t, column);
   const head = el("div", "chead");
   head.append(el("span", "cid", t.id), el("span", `csev ${t.severity}`, t.severity));
   if (t.parent) head.append(el("span", "cparent", `in ${t.parent}`));
-  if (t.status !== column) head.append(Object.assign(statusTag(t), { title: "Its own status: it stands with its open subtasks" }));   // AC-112
   if (t.schedule) head.append(el("span", "cfrom", t.schedule));   // made by that schedule (terminum-schedules.md AC-163)
   if (t.queue?.mark) head.append(el("span", "qmark", t.queue.mark));     // what the integration queue says of it (terminum-integration.md AC-193)
   // each task its commits overlap, a press opening that task (terminum-integration.md AC-193)
@@ -204,7 +203,9 @@ function card(t, under = "", column = t.status) {
   // its subtasks as boxes, each its ID on its status's color; a press opens one (AC-112)
   const boxes = t.boxes?.length ? el("div", "cboxes") : null;
   boxes?.append(...t.boxes.map((k) => statusBox(k, openTask)));
-  const needRow = t.boxes?.length ? needBoxes(t.boxes, openTask) : null;   // how many of them failed or wait for a human
+  // how many of them failed or wait for a human; first, a main task's own status where it stands apart from it (AC-112)
+  const needRow = (t.boxes?.length && needBoxes(t.boxes, openTask)) || (t.status !== column ? el("div", "cneeds") : null);
+  if (t.status !== column) needRow.prepend(Object.assign(statusTag(t), { title: "Its own status: it stands with its open subtasks" }));
   if (t.files) foot.append(el("span", "cfiles", plural(t.files, "file")));
   if (t.spent) foot.append(spentLine(t.spent));
   showState(foot, t);
