@@ -131,8 +131,21 @@ async fn ac285_recommended_into_a_live_session_records_the_recommended_option() 
     assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
     let h = history(&stage.app.tasks, &task.id);
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v2"})), "the recommended option is the choice");
+    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == RECOMMENDED), "its comment, as RUN keeps it");
     assert!(!h.iter().any(|e| e["text"] == "a draft that stays unsent"));
     assert_eq!(h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"]["choice"], "recommended");
+}
+
+#[tokio::test]
+async fn ac285_recommended_into_a_live_session_without_options_keeps_its_comment() {
+    let stage = Theirs::new("answer-recommended-plain", "claude", "").await;
+    let (task, question) = stage.asked_here("claude", json!({}));
+    let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
+    let h = history(&stage.app.tasks, &task.id);
+    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == RECOMMENDED), "the answer the agent reads by get_task");
+    assert_eq!(stage.app.tasks.with(|tx| comments::answers(tx, &task.id)).unwrap(), Some(vec![RECOMMENDED.to_string()]));
 }
 
 #[tokio::test]
@@ -140,7 +153,8 @@ async fn ac285_a_session_that_cannot_take_it_now_keeps_nothing() {
     let stage = Theirs::new("answer-draft", "claude", "my own draft").await;
     let (task, question) = stage.asked_here("claude", options());
     let before = history(&stage.app.tasks, &task.id).len();
-    for pressed in [json!({"choice": "answer", "question": question, "text": "v2"}), json!({"choice": "option", "question": question, "option": "v1"})] {
+    for pressed in [json!({"choice": "answer", "question": question, "text": "v2"}), json!({"choice": "option", "question": question, "option": "v1"}),
+                    json!({"choice": "recommended", "question": question})] {
         let (status, said) = stage.press(&task.id, pressed).await;
         assert_eq!(said["error"].as_str(), Some("The session is not at an empty input box: answer there first"), "{status} {said}");
     }
@@ -339,6 +353,7 @@ async fn ac285_ac230_an_option_into_a_live_session_types_fixed_words_and_records
     assert!(!Choice::Option.typed(&task.id).contains("v1"), "the words are fixed: the agent reads its option by get_task");
     let h = history(&stage.app.tasks, &task.id);
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v1"})), "the pressed option is the choice");
+    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == "Go ahead with option v1."), "its comment, as RUN keeps it");
     assert!(!h.iter().any(|e| e["text"] == "a draft that stays unsent"));
     let line = &h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"];
     assert_eq!((&line["choice"], &line["option"], &line["way"]), (&json!("option"), &json!("v1"), &json!("typed")), "{line}");

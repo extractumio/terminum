@@ -293,8 +293,8 @@ fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attac
 }
 
 /// The answer into a live session the human opened (CLAUDE.md §2), only while it holds the conversation that asked:
-/// Answer's text or the press's option is kept first, as the agent reads it by get_task once the fixed words go in; a
-/// press tmux took no paste of keeps nothing.
+/// the press's comment (Answer's text, or the other presses' words, as RUN keeps them) and its option are kept first,
+/// as the agent reads them by get_task once the fixed words go in; a press tmux took no paste of keeps nothing.
 async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached: Vec<String>) -> Result<Value, String> {
     let since = std::time::Instant::now();
     let Theirs { task, key, asker, mark } = theirs;
@@ -309,18 +309,21 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         let t = ops::get(tx, &id)?;
         choices::still_waits(tx, &t, &pressed.question)?;
         ops::check_free(tx, &session, &task.key)?;
-        if choice == Choice::Answer {
-            return comments::keep_human_comment(tx, &id, &text, &attached, ops::now()).map(Some);
-        }
-        match pressed.picks(tx)? {
-            Some(picks) => choices::record(tx, &t, &pressed.question, &picks, ops::now()).map(Some),
-            None => Ok(None),
-        }
+        // only Answer's files go: the other presses leave the field and its files unsent
+        let files = if choice == Choice::Answer { &attached[..] } else { &[] };
+        let comment = comments::keep_human_comment(tx, &id, &text, files, ops::now())?;
+        let chosen = pressed.picks(tx)?.map(|picks| choices::record(tx, &t, &pressed.question, &picks, ops::now())).transpose()?;
+        Ok((comment, chosen))
     }).await?;
+    // the events this press made, not earlier ones it found
+    let ((comment, new), chosen) = kept;
+    let comment = new.then_some(comment);
+    let chosen = chosen.filter(|(_, new)| *new).map(|(event, _)| event);
     if let Err(gate::Undelivered { miss, pasted }) = gate::deliver_theirs(app, &server, &pane, mark.as_deref(), &task.id, &choice.typed(&task.id), since).await {
         // pasted, it may still be sent: the agent then reads the answer it was told of
-        if let Some((event, true)) = kept.clone().filter(|_| !pasted) {
-            store(app, move |tx| comments::retract(tx, &event)).await?;
+        if !pasted {
+            let events: Vec<String> = comment.into_iter().chain(chosen).collect();
+            store(app, move |tx| events.iter().try_for_each(|event| comments::retract(tx, event))).await?;
         }
         return Err(match miss {
             Miss::NotEmpty(_) => "The session is not at an empty input box: answer there first".to_string(),
@@ -332,11 +335,8 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         keep(tx, &id, &a, "typed")?;
         ops::move_marked(tx, HUMAN, &id, "IN PROGRESS", Some(("answered", "the human answered on the board")), ops::now())
     }).await?;
-    match kept {
-        Some((event, true)) if choice == Choice::Answer => crate::tasks::notify::comment_added(app, &task.id, &event, None),
-        Some((event, true)) => choices::announce(app, &task.id, &event),
-        _ => {}
-    }
+    if let Some(event) = comment { crate::tasks::notify::comment_added(app, &task.id, &event, None); }
+    if let Some(event) = chosen { choices::announce(app, &task.id, &event); }
     Ok(json!({"typed": key}))
 }
 
