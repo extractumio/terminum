@@ -46,6 +46,9 @@ REPO = Path(__file__).resolve().parent.parent
 HEAD_LINES = 6  # a source file names its cases at its top
 # what breaks everything when it breaks: signing in, the tmux client, a pane's page
 CRITICAL_CARGO = ["auth::", "tmux::", "page::client"]
+# pages terminumd's tests read by include_str!: a change to one runs those tests, as a change to their module would
+EMBEDDED_PAGES = re.compile(r"web/static/[^/]+\.html|ui/public/index\.html")
+PAGE_TESTS = "http::page_tests"
 DOCKER = re.compile(r"e2e_remote_sshd")  # needs Docker and built binaries as arguments: by hand, never here
 SCAN = "env -u TM_PORT -u TM_APP_DIR bash scripts/security_check.sh"
 NICE = "nice -n 10"   # several trees build at once: their builds leave room for the rest
@@ -192,6 +195,8 @@ def plan(files, cases, root=REPO, tests_of_cases=None):
     tests = set(code) | set(cited) | set(runners_of(code, root))
     rust = [f for f in code if f.startswith("terminumd/")]
     modules = {module_of(f) for f in tests if f.startswith("terminumd/src/") and f.endswith(".rs")} - {None}
+    if any(EMBEDDED_PAGES.fullmatch(f) for f in code):
+        modules.add(PAGE_TESTS)
     web = [f for f in tests if f.startswith("web/")]
     ui = [f for f in tests if f.startswith("ui/")]
     pages = page_checks(root)

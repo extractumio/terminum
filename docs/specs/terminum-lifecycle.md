@@ -664,6 +664,11 @@ Scenario: AC-104 edge — a Rust source that names no case
   Then it prints "note: terminumd/src/redaction.rs names no case at its top: the e2e scripts of its area are not known"
   And it runs that module's cargo tests; a source naming cases there also runs the scripts/e2e_*.py citing them
 
+Scenario: AC-104 edge — a page's HTML that terminumd's tests read
+  Given a tree changed web/static/kanban.html, which terminumd's http::page_tests read by include_str!, and no Rust file
+  When python3 scripts/check_changed.py runs
+  Then its cargo step runs http::page_tests with the critical cargo tests, as a change to web/static/*.html or ui/public/index.html always does
+
 Scenario: AC-104 edge — an imported helper is not a standalone check
   Given scripts/e2e_ws.py is an imported helper with no top-level main entry point
   When targeted checks select changed files or tests citing AC-102
