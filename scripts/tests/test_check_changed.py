@@ -213,6 +213,14 @@ class Run(unittest.TestCase):
             check_changed.run([("cargo", "cargo test"), ("e2e_core", "python3 e2e"), ("debug-build", "cargo build")], root=self.root, gate=False)
         self.assertEqual(held, {"cargo test": True, "python3 e2e": False, "cargo build": True})
 
+    def test_a_trees_cargo_step_starts_no_build_while_a_gate_waits_and_the_landings_does(self):  # AC-146
+        for landing, yields in ((False, ["cargo"]), (True, [])):
+            after = mock.Mock()
+            with mock.patch.object(check_changed, "after_gates", after), mock.patch.object(check_changed, "run_guard", return_value=0), \
+                    mock.patch("sys.stdout"):
+                check_changed.run([("cargo", "cargo test"), ("e2e_core", "python3 e2e")], root=self.root, gate=False, landing=landing)
+            self.assertEqual([c.args[1] for c in after.call_args_list], yields, f"landing={landing}")
+
     def run_steps(self, steps, busy=None, **kw):
         def fake(guard, command, **_):
             self.events.append(guard + command)

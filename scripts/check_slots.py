@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import time
 
-from worktree import Turn
+from worktree import common_dir, Turn
 
 LOOK_S = 2
 
@@ -25,3 +25,13 @@ def slot(root, step, pool, amount, waiting_for, landing=False, say=print, sleep=
             say(f"slot: {step} waits for {waiting_for}: {', '.join(t.holder() for t in turns)}")
             told = True
         sleep(LOOK_S)
+
+
+def holders(root, pool):
+    """Who holds a slot of `pool` now, the landing's too, by looks that leave each free."""
+    names = []
+    for path in sorted(common_dir(root).glob(f"terminum-{pool}.*.slot")):
+        with Turn(root, path.name) as turn:
+            if not turn.take():
+                names.append(turn.holder())
+    return names

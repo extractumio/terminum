@@ -38,7 +38,7 @@ import live_slots  # noqa: E402
 from check_logs import bounded_log, preserve_attempt, tail as log_tail
 from check_cancel import run_guard  # noqa: E402
 from check_step import LEFT  # noqa: E402
-from load_gate import for_task, full_run_held  # noqa: E402
+from load_gate import after_gates, for_task, full_run_held  # noqa: E402
 from worktree import common_dir, Refused  # noqa: E402
 from worktree_fresh import PIPELINE  # noqa: E402
 
@@ -322,7 +322,12 @@ def tail(log):
 
 def attempt(root, name, command, log, nice, landing):
     """One run of a step, its output in log: its exit code and seconds."""
-    heavy = heavy_slots.slot(root, name, landing, lambda words: print(words, flush=True)) if "cargo " in command else nullcontext()
+    say = lambda words: print(words, flush=True)  # noqa: E731
+    heavy = nullcontext()
+    if "cargo " in command:
+        if not landing:   # no new build while a task's gate waits for a quiet machine (AC-146)
+            after_gates(root, name, say)
+        heavy = heavy_slots.slot(root, name, landing, say)
     with heavy, bounded_log(root, log) as out:
         started = time.monotonic()
         # under make check's guard (AC-102): a step that leaves a process or a file fails here too

@@ -32,6 +32,12 @@ class Machine:
 
 @mock.patch.dict(os.environ, {"TM_GATE_LOAD": "8"})
 class Gate(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = home.name
+        subprocess.run(["git", "init", "-q", self.home], check=True)
+
     def test_a_quiet_machine_starts_at_once(self):  # AC-146
         m = Machine(3.2)
         self.assertIsNone(m.wait())
@@ -75,19 +81,19 @@ class Gate(unittest.TestCase):
     def test_a_tasks_timed_checks_are_skipped_after_15_minutes_saying_so(self):  # AC-146
         m = Machine(31)
         with mock.patch.object(gate, "full_run_held", return_value=False):
-            why = gate.for_task(load=m.load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep)
+            why = gate.for_task(self.home, load=m.load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep)
         self.assertEqual(why, ("load 31 over 8 for 15 minutes", "the machine busy for 15 minutes"))
         self.assertEqual(m.said[-1], "gate: load 31 over 8 for 15 minutes: the timed checks are skipped")
 
     def test_a_tasks_timed_checks_run_once_it_is_quiet(self):  # AC-146
         m = Machine(31, 1)
         with mock.patch.object(gate, "full_run_held", return_value=False):
-            self.assertIsNone(gate.for_task(load=m.load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep))
+            self.assertIsNone(gate.for_task(self.home, load=m.load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep))
 
     def test_a_tasks_timed_checks_are_skipped_at_once_while_a_full_run_holds_its_turn(self):  # AC-146
         m = Machine(1)
         with mock.patch.object(gate, "full_run_held", return_value=True):
-            why = gate.for_task(load=m.load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep)
+            why = gate.for_task(self.home, load=m.load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep)
         self.assertEqual(why, ("a full run holds the machine", "a full run held the machine"))
         self.assertEqual(m.said, ["gate: a full run holds the machine: the timed checks are skipped"])
         self.assertEqual(m.now, 0, "no wait")
@@ -107,6 +113,65 @@ class Gate(unittest.TestCase):
                 mock.patch("sys.stderr") as err:
             self.assertEqual(gate.main([]), 75)
         self.assertIn("check: the machine is busy: load 31 over 8 for 15 minutes: nothing ran", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_two_runs_timed_steps_do_not_skip_for_each_others_builds(self):  # AC-146
+        """A's gate waits on B's build; B's next cargo step starts no build while it waits, so A runs its timed steps."""
+        builds, ends = [], [60]   # B's build, begun before A's gate, takes a minute
+
+        def load():   # once it ends B starts another, a minute each, unless a gate waits
+            if m.now >= ends[0] and not gate.gate_waits(self.home):
+                builds.append(m.now)
+                ends[0] = m.now + 60
+            return 20 if m.now < ends[0] else 5
+        m = Machine(0)
+        with mock.patch.object(gate, "full_run_held", return_value=False):
+            self.assertIsNone(gate.for_task(self.home, load=load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep))
+        self.assertEqual(builds, [], "no build started while A's gate waited")
+        self.assertEqual(m.now, 4 * 60, "B's running build ended, then 3 quiet minutes")
+        self.assertFalse(gate.gate_waits(self.home), "free once the gate ends")
+
+    def test_the_gates_looks_name_the_slots_holders(self):  # AC-146
+        m = Machine(31, 1)
+        with mock.patch.object(gate, "full_run_held", return_value=False), gate.TreeTurn(self.home, "terminum-heavy.0.slot") as other:
+            self.assertTrue(other.take())
+            other.hold_as("two cargo")
+            gate.for_task(self.home, load=m.load, say=m.said.append, clock=lambda: m.now, sleep=m.sleep)
+        self.assertEqual(m.said[0], "gate: load 31 over 8: waiting, a look each minute, 15 minutes at most; slots held: heavy: two cargo")
+
+
+class AfterGates(unittest.TestCase):
+    """A tree's cargo step while a task's gate waits for a quiet machine (AC-146)."""
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = home.name
+        subprocess.run(["git", "init", "-q", self.home], check=True)
+        self.now, self.said = 0.0, []
+
+    def after(self, sleep=None):
+        def tick(seconds):
+            self.now += seconds
+            if sleep:
+                sleep()
+        gate.after_gates(self.home, "cargo", say=self.said.append, clock=lambda: self.now, sleep=tick)
+
+    def test_no_gate_waiting_starts_at_once(self):  # AC-146
+        self.after(sleep=self.fail)
+        self.assertEqual(self.said, [])
+
+    def test_it_waits_while_a_gate_waits_saying_so_once(self):  # AC-146
+        held = gate.waiting(self.home)
+        held.__enter__()
+        looks = []
+        self.after(sleep=lambda: looks.append(1) == 0 or (len(looks) == 3 and held.__exit__(None, None, None)))
+        self.assertEqual(len(looks), 3, "went on once the gate ended")
+        self.assertEqual(self.said, ["slot: cargo waits while a task's timed checks wait for a quiet machine"])
+
+    def test_it_waits_15_minutes_at_most(self):  # AC-146
+        with gate.waiting(self.home):
+            self.after()
+        self.assertEqual(self.now, 15 * 60)
+        self.assertEqual(self.said[-1], "slot: cargo waited for 15 minutes for quiet-machine gates: starting")
 
 
 class OneFullRun(unittest.TestCase):
