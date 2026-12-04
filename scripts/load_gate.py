@@ -5,14 +5,18 @@ timed check, the load average is looked at: over the limit it waits, a look each
 load is low it starts 3 minutes later, those minutes looked at too. After 15 minutes a release gives up;
 a task skips its timed checks, saying so at the end in red. While a full run (a release's, a rehearsal's or `make check`'s, about
 70 minutes) holds its turn, a task skips them at once: a 15-minute wait would seldom see it end. TM_GATE_LOAD sets the limit (the cores' count: above a working day's load, below a build's).
+While a task's gate waits, no tree's cargo step starts a build (holds_back): the builds running end, so the load the
+heavy-build slots make falls; a cargo step waits so 15 minutes at most.
 
   load_gate.py    make check by hand: exit 0 to go, 75 when still busy after 15 minutes"""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_slots import holders  # noqa: E402
 from worktree import Turn as TreeTurn  # noqa: E402
 
 LOOK_S = 60
@@ -20,6 +24,7 @@ HOLD_S = 180
 LIMIT_S = 900
 MINUTES = f"for {LIMIT_S // 60} minutes"   # how long a gate that gave up waited
 BUSY = 75
+GATES = "terminum-gate.waits"   # held shared by each task's gate while it waits
 
 
 def limit():
@@ -81,14 +86,50 @@ def full_run_held(cwd):
         return not turn.take()
 
 
+@contextmanager
+def waiting(cwd):
+    """Held while a task's gate waits: trees' cargo steps start no build meanwhile (holds_back)."""
+    with TreeTurn(cwd, GATES) as held:
+        held.take(wait=True, shared=True)
+        yield
+
+
+def holds_back(cwd, step, say=print, clock=time.monotonic):
+    """A tree's cargo step's defer (heavy_slots.slot): why it takes no slot now, while a task's gate waits (waiting),
+    LIMIT_S at most, then None."""
+    gates, began = TreeTurn(cwd, GATES), []
+
+    def why():
+        with gates:
+            if gates.take():   # no gate waits
+                return None
+        if not began:
+            began.append(clock())
+        if clock() - began[0] < LIMIT_S:
+            return "a task's timed checks wait for a quiet machine"
+        if len(began) == 1:
+            say(f"slot: {step} waited {MINUTES} for quiet-machine gates: going on")
+            began.append(None)
+        return None
+    return why
+
+
+def slots_held(cwd):
+    """The slots' holders, said on each look of a task's gate: what loads the machine besides others' programs."""
+    held = "; ".join(f"{pool}: {', '.join(names)}" for pool in ("heavy", "live") if (names := holders(cwd, pool)))
+    return f"; slots held: {held}" if held else ""
+
+
 def for_task(cwd=".", say=print, **kw):
     """A task's timed checks: skipped at once while a full run holds its turn, else waited for as a release's full
-    run waits for a quiet machine. None to run them, else why they are skipped: (on each skipped step, in the note)."""
+    run waits for a quiet machine, no tree's cargo step starting meanwhile. None to run them, else why they are
+    skipped: (on each skipped step, in the note)."""
     if full_run_held(cwd):
         why = "a full run holds the machine"
         say(f"gate: {why}: the timed checks are skipped")
         return why, "a full run held the machine"
-    why = wait(say=say, **kw)
+    with waiting(cwd):
+        why = wait(say=lambda words: say(words + slots_held(cwd)), **kw)
     if why:
         say(f"gate: {why} {MINUTES}: the timed checks are skipped")
         return f"{why} {MINUTES}", f"the machine busy {MINUTES}"
