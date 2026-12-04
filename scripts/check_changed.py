@@ -139,9 +139,8 @@ def own_pass(base, root=None):
         return False, f"{base} changed the checks since {own[:9]}: {listed(hit)}", None
     ours, theirs = names(f"HEAD^2...{own}"), names(f"{own}...HEAD^2")   # HEAD^2: the target as merged last
     again = sorted((theirs | names(own, "HEAD")) & (ours | names("HEAD^2", "HEAD")))
-    if not again:
-        return True, f"targeted: own pass on {own[:9]} reused: {base} changed none of its files", again
-    return True, f"targeted: own pass on {own[:9]} kept: checked again, what the merge of {base} changed with it: {listed(again)}", again
+    said = f"kept: checked again, what the merge of {base} changed with it: {listed(again)}" if again else f"reused: {base} changed none of its files"
+    return True, f"targeted: own pass on {own[:9]} {said}", again
 
 
 def listed(files):
@@ -454,7 +453,7 @@ def main(argv):
             print(f"  {name}: {command}")
         return 0
     ident = tree_id()
-    # this content passed, or the commit a merge of the base went into, which the base left alone (AC-198)
+    # this content passed, or the commit under its merges of the base: only what a merge changed with it runs (AC-198)
     if not args.force:
         reused, said, again = (True, f"targeted: passed already on {ident}", []) if has_passed(ident) else own_pass(args.base)
         print(said if reused else f"targeted: no pass reused: {said}")
@@ -463,7 +462,7 @@ def main(argv):
             if note(REPO, "skipped"):
                 print("note: --force runs them")
             return 0
-        if reused:   # the rest passed under the merge: these alone, a doc by the docs step, code with its own cases
+        if again:   # the rest passed under the merge: these alone, a doc by the docs step, code with its own cases
             code = [f for f in again if not is_doc(f)]
             steps = plan(again, touched_cases(code, merge_base, only=code) if code else set())
     failed = run(steps)
