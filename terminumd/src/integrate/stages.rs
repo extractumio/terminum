@@ -102,7 +102,7 @@ pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) ->
     }
     // a red target run again by itself frees the tasks held behind it (AC-198): before new tasks' Verifies
     running += red_recheck::start_due(store, runner, home, looks, VERIFY_MOST.saturating_sub(running), now)?;
-    let may_start = |task: &str, commit: &str| free.as_ref().is_none_or(|f| f.contains(&(task.to_string(), commit.to_string())));
+    let may_start = |task: &String, commit: &String| free.as_ref().is_none_or(|f| f.get(task) == Some(commit));
     for (task, project, commit) in next.into_iter().filter(|(task, _, commit)| may_start(task, commit)).take(VERIFY_MOST.saturating_sub(running)) {
         start(store, runner, home, &task, &project, &commit, now)?;
     }
@@ -220,7 +220,7 @@ fn start(store: &Store, runner: &dyn Runner, home: &Path, task: &str, project: &
             tx.execute("INSERT INTO integration_verifies (task, project, commit_sha, pane, tree, started, attempt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                        rusqlite::params![task, project, commit, pane, tree.display().to_string(), now, attempt]).map_err(sql)?;
             // whatever it waited for before (AC-189), its card says so no longer
-            tx.execute("UPDATE integration_entries SET waits_for = NULL WHERE task = ?1", [task]).map_err(sql)?;
+            bs::waits_for(tx, task, None)?;
             ops::comment(tx, DISPATCHER, &id, &format!("Verifying {}: its Prepare and Verify run in {}. Its log: {}", git::short(commit), tree.display(), log.display()), now).map(drop)
         }
         Err(why) => bs::give_back(tx, task, &format!("{id} returned: red check: its Prepare and Verify did not start: {why}"), Left::Red, now),

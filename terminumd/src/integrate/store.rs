@@ -175,6 +175,11 @@ pub fn waits(tx: &Transaction, project: &str, why: Option<&str>) -> Result<(), S
     tx.execute("UPDATE project_integration SET waits_why = ?2 WHERE project = ?1", (project, why)).map(drop).map_err(sql)
 }
 
+/// What a queued task's card says it waits for (AC-189, AC-193): tasks' IDs, a space between; none clears it.
+pub fn waits_for(tx: &Transaction, key: &str, ids: Option<&str>) -> Result<(), String> {
+    tx.execute("UPDATE integration_entries SET waits_for = ?2 WHERE task = ?1", (key, ids)).map(drop).map_err(sql)
+}
+
 /// Tells task `key` `words` once for `kind` (its entry's told list), as Dispatcher's comment.
 pub fn tell(tx: &Transaction, key: &str, kind: &str, words: &str, at: i64) -> Result<(), String> {
     let told: Option<String> = tx.query_row("SELECT told FROM integration_entries WHERE task = ?1", [key], |r| r.get(0)).optional().map_err(sql)?;
@@ -239,7 +244,7 @@ pub fn open(tx: &Transaction, project: &str, s: &Settings, base: &str, c: &Choic
     }
     let number: i64 = tx.query_row("SELECT coalesce(max(number), 0) + 1 FROM integration_batches WHERE project = ?1", [project], |r| r.get(0)).map_err(sql)?;
     for (q, waits) in &c.held {
-        tx.execute("UPDATE integration_entries SET waits_for = ?2 WHERE task = ?1", (&q.task, waits.join(" "))).map_err(sql)?;
+        waits_for(tx, &q.task, Some(&waits.join(" ")))?;
         tell(tx, &q.task, &format!("held {}", waits.join(" ")), &format!("{} is held back: it does not merge with {} of batch {number}. Nothing to do until that batch ends; it is judged again then.", q.id, and_list(&waits.iter().map(String::as_str).collect::<Vec<_>>())), at)?;
     }
     let Some(candidate) = &c.candidate else { return Ok(None) };
