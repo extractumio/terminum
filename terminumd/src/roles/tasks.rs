@@ -129,3 +129,48 @@ pub async fn dashboard(app: &Shared, boss: &Boss, args: &Value) -> Result<String
     let numbers = store(app, move |tx| crate::dashboard::numbers(tx, crate::inputs::now_ms(), &tab, period, Some(&project), &colors)).await?;
     Ok(numbers.to_string())
 }
+
+/// The project `named` names: its ID letters, its name, or its key; Default is no project to move to.
+fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, String), String> {
+    let all = ops::rows(tx, "SELECT id, name, prefix FROM projects WHERE is_default = 0 ORDER BY place", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?;
+    all.iter().find(|(id, name, prefix)| id == named || prefix.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(named)) || name.eq_ignore_ascii_case(named))
+        .map(|(id, name, _)| (id.clone(), name.clone()))
+        .ok_or_else(|| format!("No project {named:?}: name one by its ID letters or its name: {}.",
+            all.iter().map(|(_, name, prefix)| format!("{} ({name})", prefix.as_deref().unwrap_or("?"))).collect::<Vec<_>>().join(", ")))
+}
+
+/// A task of the manager's project, its subtasks with it, to another project (AC-295): each takes that project's
+/// next free ID, the ID it had still finds it; its session unlinked; the reason the manager's comment on it.
+pub async fn move_task_to_project(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
+    let (id, named) = (arg(args, "id")?.to_string(), arg(args, "project")?.to_string());
+    let reason = crate::plans::rules::clean(arg(args, "reason")?);
+    if reason.chars().count() > crate::tasks::attrs::REASON_MOST {
+        return Err(format!("reason: at most {} characters.", crate::tasks::attrs::REASON_MOST));
+    }
+    let b = boss.clone();
+    let (was, moved, kids, name) = store(app, move |tx| {
+        let t = in_project(tx, &b, &id)?;
+        let (to, name) = project_named(tx, &named)?;
+        if to == t.project {
+            return Err(format!("{} is in {name} already.", t.id));
+        }
+        if let Some(up) = &t.parent {
+            return Err(format!("{} is a subtask of {up}: move {up}, or take it out with update_task parent \"none\" first.", t.id));
+        }
+        if runs::holding(tx, &t.key)?.is_some() {
+            return Err(format!("{} runs: stop_task first, then move it.", t.id));
+        }
+        let at = ops::now();
+        // its session stays in this project: a session stands in one (terminum-kanban.md AC-113)
+        ops::change_project(tx, &b.user, &t.id, &to, Some("unlink"), at)?;
+        let moved = ops::get(tx, &t.key)?;
+        crate::tasks::comments::comment_as(tx, &b.user, true, &moved.id, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
+        let kids = ops::rows(tx, "SELECT slug FROM tasks WHERE parent = ?1 ORDER BY number", [&t.key], |r| r.get::<_, String>(0))?;
+        Ok((t.id, moved.id, kids, name))
+    }).await?;
+    for card in std::iter::once(&moved).chain(&kids) {
+        crate::tasks::api::told(app, card);
+    }
+    let with = if kids.is_empty() { String::new() } else { format!(", with its subtasks {}", kids.join(", ")) };
+    Ok(format!("{was} is {moved} in {name} now{with}; {was} still finds it. It is outside your project from now on: its new project's manager or a human runs it."))
+}

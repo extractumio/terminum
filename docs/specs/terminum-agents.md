@@ -71,6 +71,7 @@ Open questions: none.
 | AC-178 | [SHOULD / P1] | A manager's call is run only when it comes from under the pane it names, and what writes only from that pane's main agent. |
 | AC-179 | [MUST / P0] | A manager starts its project's tasks on the pool's agents through Dispatcher, answers and goes on with them, stops them, reads what runs and the project's numbers, and lists, reads, types into and closes its project's other sessions, never another manager's; its words reach an agent as the manager's, never as a human's. |
 | AC-180 | [MUST / P0] | A manager adds, changes and removes its project's pool's agents and its project's schedules by the board's own rules, in force at once, each under its name. |
+| AC-295 | [SHOULD / P1] | A manager moves a task of its project, its subtasks with it, to another project named by its ID letters or name: each takes that project's next free ID, the old one still finds it, its session stays behind unlinked, its reason the manager's comment; a subtask and a task a run holds are refused. |
 | AC-283 | [MUST / P0] | A manager reads its project's setup and what it still lacks, and sets its ID letters, language, task template, agents at once and memory limits; the `terminum-onboard` skill in terminum's Claude Code plugin onboards a project from its folder with these tools, asking the user only what the folder cannot tell, and names each switch that stays the human's. |
 | AC-181 | [MUST / P0] | Every tool of `terminum mcp` runs from a shell by `terminum tool`, as the session of the pane it runs in or, outside a pane, as a token's role and project; a token is made and removed only outside terminum's panes and kept as its hash. |
 | AC-207 | [MUST / P0] | Under a shared Codex app-server terminum takes no pane from the environment, so no session reports into another's pane or gets its role; `terminum mcp` there offers one tool saying why and how to start Codex instead, and `terminum hooks` says when such a server runs. |
@@ -537,6 +538,39 @@ Scenario: AC-180 failure — the board's own refusals
   Then it answers "Your project has no schedule "SCH-2": list_schedules shows them."
 ```
 
+### AC-295 — A task to another project by a manager [SHOULD / P1]
+
+```gherkin
+Scenario: AC-295 happy path — moved with its subtasks
+  Given api's manager, API-12 with subtask API-13 in project api, and project web whose tasks reach WEB-1
+  When it calls move_task_to_project {id: "API-12", project: "web", reason: "The change is in web's repository."}
+  Then API-12 is WEB-2 and API-13 WEB-3, in web, API-13 still its subtask, as the board's own move does (terminum-kanban.md AC-112, AC-148): API-12 and API-13 still find them, the next task of web is WEB-4
+  And each history says "Opus · manager moved it to web, as WEB-2", and "Moved from API-12 by its manager: The change is in web's repository." is the manager's comment on WEB-2
+  And it answers "API-12 is WEB-2 in web now, with its subtasks WEB-3; API-12 still finds it. It is outside your project from now on: its new project's manager or a human runs it."
+  And the task keeps its status, severity, owner, text, comments and files; the agent chosen for it is dropped, as its old project's (terminum-dispatcher.md AC-137)
+  When the project is named by its ID letters in any case ("WEB", "web") or its name
+  Then it is found the same
+  When the task has a session
+  Then the session stays in api, unlinked from the task (terminum-kanban.md AC-113)
+
+Scenario Outline: AC-295 failure — refused with what to do
+  When api's manager calls move_task_to_project with <what>
+  Then it answers "<words>" and nothing moves
+  Examples:
+    | what | words |
+    | no reason | reason is required |
+    | a reason over 1000 characters | reason: at most 1000 characters. |
+    | a project that is none, or Default | No project "Default": name one by its ID letters or its name: API (api), WEB (web). |
+    | its own project | API-12 is in api already. |
+    | a subtask | API-13 is a subtask of API-12: move API-12, or take it out with update_task parent "none" first. |
+    | a task a run holds (terminum-dispatcher.md AC-138) | API-7 runs: stop_task first, then move it. |
+    | a task of another project, a moved one among them | WEB-2 is outside your project. |
+
+Scenario: AC-295 failure — a worker
+  When a worker looks for or calls move_task_to_project
+  Then it finds none and is told it is a manager's tool (AC-174); the Supervisor has it at no level (terminum-supervisor.md AC-231)
+```
+
 ### AC-283 — Onboarding a project [MUST / P0]
 
 ```gherkin
@@ -878,7 +912,7 @@ MCP tools:
 
 The catalog (every tool above but the first three, with the task tools of `terminum-kanban.md` §9) and each tool's card: `terminumd/src/cli/mcp_catalog.rs`; the index: `mcp_search.rs`.
 
-A manager's tools (AC-174), every argument a string: `list_runs`; `run_task` `id`, `agent`, `comment`, `fresh` yes|no, `queue` yes|no, `reopen` yes|no; `promote_queued_task` `id`; `stop_task` `id`, `why` (≤ 1000 characters); `list_agents`; `create_agent` `name`, `kind` claude|codex, `command`, `effort`, `at_once`, `week_limit`, `month_limit`; `update_agent` `agent` and the same; `delete_agent` `agent`; `list_schedules`; `create_schedule` `title`, `text`, `agent`, `cron` or `once_at` (unix seconds), `budget_minutes`, `severity`, `paused` yes|no; `update_schedule` `schedule` and the same; `delete_schedule`, `run_schedule` `schedule`; `list_sessions`; `get_session` `session`, `lines`; `send_to_session` `session`, `text` (≤ 20,000 bytes), `enter` yes|no; `close_session` `session`; `get_dashboard` `tab` you|system|costs, `period` day|2w|month|quarter|year; `get_project_setup`; `update_project_setup` `prefix`, `language`, `template` (≤ 8 KiB), `agents_at_once` (1–100, empty: none), `memory_warn_gib` and `memory_end_gib` (GiB, 0 off, both empty: the global ones) (AC-283); `set_supervisor_charter` `revision`, `charter` (JSON, ≤ 64 KiB; `terminum-supervisor.md` AC-284). Definitions and cards: `terminumd/src/cli/mcp_manager.rs`; what each does: `terminumd/src/roles/`.
+A manager's tools (AC-174), every argument a string: `list_runs`; `run_task` `id`, `agent`, `comment`, `fresh` yes|no, `queue` yes|no, `reopen` yes|no; `promote_queued_task` `id`; `stop_task` `id`, `why` (≤ 1000 characters); `move_task_to_project` `id`, `project` (ID letters or name), `reason` (≤ 1000 characters); `list_agents`; `create_agent` `name`, `kind` claude|codex, `command`, `effort`, `at_once`, `week_limit`, `month_limit`; `update_agent` `agent` and the same; `delete_agent` `agent`; `list_schedules`; `create_schedule` `title`, `text`, `agent`, `cron` or `once_at` (unix seconds), `budget_minutes`, `severity`, `paused` yes|no; `update_schedule` `schedule` and the same; `delete_schedule`, `run_schedule` `schedule`; `list_sessions`; `get_session` `session`, `lines`; `send_to_session` `session`, `text` (≤ 20,000 bytes), `enter` yes|no; `close_session` `session`; `get_dashboard` `tab` you|system|costs, `period` day|2w|month|quarter|year; `get_project_setup`; `update_project_setup` `prefix`, `language`, `template` (≤ 8 KiB), `agents_at_once` (1–100, empty: none), `memory_warn_gib` and `memory_end_gib` (GiB, 0 off, both empty: the global ones) (AC-283); `set_supervisor_charter` `revision`, `charter` (JSON, ≤ 64 KiB; `terminum-supervisor.md` AC-284). Definitions and cards: `terminumd/src/cli/mcp_manager.rs`; what each does: `terminumd/src/roles/`.
 
 Commands (AC-181): `terminum tools [search <words> | info <name>…]`, `terminum tool <name> ['<json>' | -]`, `terminum tokens [add <name> --role manager|worker --project <project> [--days N] | remove <name>]`. The private socket: `POST /agent` takes `{token, tool, args}` in place of a pane; `POST /tokens {action: list|add|remove, name, role, project, days}`. A probe answers `role`. Store: table `tokens` (`tasks/schema21.sql`).
 
@@ -958,6 +992,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-178 — `cargo test roles`, `scripts/e2e_roles.py` (a pane naming the manager's)
 - [x] AC-179 — `cargo test roles`, `cargo test dispatcher::press`, `cargo test ac179_`, `scripts/e2e_roles.py`
 - [x] AC-180 — `cargo test roles`, `scripts/e2e_roles.py`
+- [x] AC-295 — `cargo test ac295_` (`terminumd/src/roles/move_tests.rs`), `cargo test cli::mcp` (`mcp_tests.rs`: a manager finds it)
 - [x] AC-181 — `cargo test roles`, `cargo test cli::tool`, `scripts/e2e_roles.py`
 - [ ] AC-283 — `cargo test roles::setup`, `cargo test cli::` (`hooks_tests.rs`: the skill in the plugin; `mcp_manager.rs`), `scripts/e2e_roles.py`
 - [x] AC-207 — `cargo test codexdaemon` (a shell with a shared server's words starts the real binary's checks, a pane in its environment), `cargo test cli::`
