@@ -427,6 +427,7 @@ async fn set_auto(State(app): State<Shared>, Path(project): Path<String>, Json(b
     if done.is_ok() {
         app.dispatcher.soon();
         app.supervisor.incident_changed();
+        super::marks::read_later(&app);                // a wait for a task nobody runs needs the human only while it is off (terminum-dispatcher.md AC-210)
     }
     told_projects(&app, done)
 }

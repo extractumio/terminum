@@ -46,6 +46,7 @@ fn changed(app: &Shared) {
     crate::page::projects::tell(app);
     app.dispatcher.soon();
     app.supervisor.incident_changed();
+    crate::tasks::marks::read_later(app);              // a paused Auto-Dispatch leaves a wait for a task nobody runs to the human (terminum-dispatcher.md AC-210)
 }
 
 async fn owner_release(State(app): State<Shared>, Path((project, id)): Path<(String, i64)>) -> Response {

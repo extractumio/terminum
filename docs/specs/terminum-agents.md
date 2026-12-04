@@ -481,7 +481,7 @@ Scenario: AC-179 happy path — stopped, read
   Then it is refused, "why is required" or "why: at most 1000 characters.", and nothing changes
   And failing a task stays the human's Give up (terminum-dispatcher.md AC-138); a manager drops work by archiving it (update_task)
   When it calls list_runs
-  Then it reads its project's runs (tasks, agent, state, session, whether its agent asked a human) and the tasks waiting for a slot
+  Then it reads its project's runs (tasks, agent, state, session, whether its agent asked a human), the tasks waiting for a slot, and the tasks waiting for other tasks, naming those that need a RUN (terminum-dispatcher.md AC-210)
   When it calls get_dashboard {tab: "costs", period: "month"}
   Then it reads the Dashboard's numbers for its project
 

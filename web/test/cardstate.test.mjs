@@ -20,6 +20,16 @@ test("AC-210 a task that waits for other tasks says their IDs, ahead of a closed
   assert.equal(cardState(task(null, { status: "TODO", waits_for: ["API-9", "API-10"] })).words, "waits for API-9, API-10");
 });
 
+test("AC-210 with Auto-Dispatch off, a prerequisite nobody runs is named as needing the human's RUN", () => {
+  const shown = cardState(task(null, { id: "API-12", status: "TODO", waits_for: ["API-9", "API-10"], needs_run: ["API-9"] }));
+  assert.deepEqual(shown, { cls: "waiting", words: "waits for API-9, API-10; API-9 needs your RUN",
+    why: "Project Auto-Dispatch is off and nothing runs or queues API-9: RUN it from its own card. Dispatcher goes on with API-12 in its conversation once they are DONE." });
+  const both = cardState(task(null, { id: "API-12", status: "TODO", waits_for: ["API-9", "API-10"], needs_run: ["API-9", "API-10"] }));
+  assert.equal(both.words, "waits for API-9, API-10; API-9, API-10 need your RUN");
+  assert.match(both.why, /RUN them from their own card/);
+  assert.equal(cardState(task(null, { status: "TODO", waits_for: ["API-9"], needs_run: [] })).words, "waits for API-9", "an empty list says nothing more");
+});
+
 test("AC-138 AC-169 integration sessions stay visible and keep actual activity honest", () => {
   const slot = { state: "working", integration: true };
   assert.equal(slotState(slot, null), "integration");

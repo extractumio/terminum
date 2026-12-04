@@ -77,6 +77,26 @@ fn asks(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
     })
 }
 
+/// The tasks waiting for others a human must RUN first, while their project's Auto-Dispatch is off (terminum-dispatcher.md
+/// AC-210), or only task `one` (its store key): each has a line naming those tasks; another set of them, or one of them
+/// moved since, is a new line.
+fn needs_run(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
+    let one = one.map(|k| [k]);
+    Ok(crate::dispatcher::after::needing_run(tx, one.as_ref().map(|k| k.as_slice()), false)?.into_iter().map(|n| {
+        let key = format!("run|{}|{}", n.moved, n.tasks.join(","));
+        let due = n.seen.as_deref() != Some(key.as_str());
+        Asks { words: format!("{} waits for your RUN of {}", n.id, n.tasks.join(", ")), id: n.id, project: n.project, failed: false, key, due, report: false }
+    }).collect())
+}
+
+/// Every line of what needs a human but reports': WAIT FOR HUMAN, FAILED, and the waits a human must RUN for; or only
+/// task `one`'s (its store key).
+fn lines(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
+    let mut all = asks(tx, one)?;
+    all.extend(needs_run(tx, one)?);
+    Ok(all)
+}
+
 /// Critical reports' lines, in FAILED's red until read or closed (terminum-reports.md AC-271).
 fn critical_reports(tx: &Transaction) -> Result<Vec<Asks>, String> {
     Ok(crate::reports::record::lines(tx)?.into_iter().map(|(id, project, words)|
@@ -95,7 +115,7 @@ pub fn keep_seen(tx: &Transaction, id: &str, key: Option<&str>) -> Result<bool, 
     let task = ops::key_of(tx, id)?;
     let key = match key {
         Some(k) => k.to_string(),
-        None => match asks(tx, Some(&task))?.pop() {
+        None => match lines(tx, Some(&task))?.pop() {
             Some(a) => a.key,
             None => return Ok(false),                  // it needs no human: no line to see
         },
@@ -168,7 +188,8 @@ impl Marks {
                 WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL
                     AND (t.status = 'FAILED' OR NOT {queued}) AND {column} = t.status"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
-            attention.extend(asks(tx, None)?);
+            // a wait a human must RUN for is in WAIT FOR HUMAN's yellow, never among its cards: it stands in TODO (AC-210)
+            attention.extend(lines(tx, None)?);
             Ok(Held { counts, sessions, working, attention, cards, reports: crate::reports::inbox::marks(tx)? })
         });
         // a passing failure says nothing about the tasks: the last numbers stand
@@ -308,6 +329,35 @@ mod tests {
         assert_eq!(lines(&marks), (json!(1), json!([])));
         store.with(|tx| move_to(tx, HUMAN, &t.id, "DONE", 5)).unwrap();
         assert!(!store.with(|tx| keep_seen(tx, &t.id, None)).unwrap(), "a task that needs no human has no line to see");
+    }
+
+    #[test]
+    fn ac210_a_wait_for_a_task_nobody_runs_has_a_line_never_a_card_count_and_comes_back_after_a_move() {
+        let store = Store::open(crate::testutil::fresh_dir("marks-needs-run").join("kanban.sqlite"));
+        let marks = Marks::default();
+        let (waiter, idle) = store.with(|tx| {
+            tx.execute("INSERT INTO projects (id, name, color, dir, place) VALUES ('api', 'api', 0, '/srv', 0)", []).map_err(ops::sql)?;
+            let make = || create(tx, HUMAN, NewTask { title: "t".into(), project: Some("api".into()), ..Default::default() }, 1);
+            let (waiter, idle) = (make()?, make()?);
+            crate::dispatcher::waits::add_after(tx, &waiter, "a", "api", &json!({}), std::slice::from_ref(&idle.key), 2)?;
+            Ok((waiter, idle))
+        }).unwrap();
+        marks.refresh(&store).unwrap();
+        let (need, told) = lines(&marks);
+        assert_eq!(need, 0, "its card stands in TODO: WAIT FOR HUMAN's count of cards leaves it out");
+        assert_eq!((told[0]["words"].clone(), told[0]["failed"].clone(), told[0]["project"].clone()), (json!(format!("{} waits for your RUN of {}", waiter.id, idle.id)), json!(false), json!("api")));
+        assert!(store.with(|tx| keep_seen(tx, &waiter.id, None)).unwrap(), "its window opened: the line is seen");
+        marks.refresh(&store).unwrap();
+        assert_eq!(lines(&marks).1, json!([]));
+        store.with(|tx| move_to(tx, HUMAN, &idle.id, "IN PROGRESS", 3)).unwrap();
+        marks.refresh(&store).unwrap();
+        assert_eq!(lines(&marks).1, json!([]), "it runs");
+        store.with(|tx| move_to(tx, HUMAN, &idle.id, "TODO", 4)).unwrap();
+        marks.refresh(&store).unwrap();
+        assert_eq!(lines(&marks).1.as_array().unwrap().len(), 1, "back in TODO with nobody running it: the line comes again");
+        store.with(|tx| tx.execute("UPDATE projects SET auto_on = 1 WHERE id = 'api'", []).map_err(ops::sql)).unwrap();
+        marks.refresh(&store).unwrap();
+        assert_eq!(lines(&marks).1, json!([]), "Auto-Dispatch on starts it: no line");
     }
 
     #[test]

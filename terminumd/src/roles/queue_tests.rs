@@ -108,3 +108,20 @@ async fn ac161_a_promotion_stops_behind_a_schedule_s_task() {
     assert!(call(&app, BOSS, "promote_queued_task", json!({"id": second})).await.unwrap().contains("is already"));
     assert!(call(&app, BOSS, "promote_queued_task", json!({"id": mine})).await.unwrap().contains("is already at the front of Opus's queue."));
 }
+
+#[tokio::test]
+async fn ac210_list_runs_names_the_tasks_a_wait_is_for_and_those_needing_a_run_never_a_slot() {
+    let (app, working) = app("roles-queue-after");
+    let (waiter, idle, slot) = app.tasks.with(|tx| {
+        let (waiter, idle, slot) = (task_in(tx, "api", "waiter"), task_in(tx, "api", "idle"), task_in(tx, "api", "slot"));
+        let t = ops::get(tx, &waiter)?;
+        waits::add_after(tx, &t, "a1", "api", &json!({}), &[ops::key_of(tx, &working)?, ops::key_of(tx, &idle)?], 5)?;
+        queue(tx, &slot, "a1", json!({}), 6);
+        Ok((waiter, idle, slot))
+    }).unwrap();
+    let listed = call(&app, BOSS, "list_runs", json!({})).await.unwrap();
+    let listed: Value = serde_json::from_str(listed.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(listed["waiting_for_a_slot"], json!([{"task": slot, "waits_for": "Opus"}]), "a wait for tasks holds no slot");
+    assert_eq!(listed["waiting_for_tasks"], json!([{"task": waiter, "waits_for": [working, idle], "needs_a_run": [idle]}]),
+               "the worker's task has a session; the idle one needs a human's RUN while Auto-Dispatch is off");
+}

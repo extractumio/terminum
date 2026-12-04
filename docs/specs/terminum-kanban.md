@@ -788,6 +788,7 @@ Scenario: AC-117 happy path — banner and count
   Then a line as terminum-agents.md AC-39's reminder says "API-12 waits for you" or "API-12 failed: <reason>" and opens its window, the reason being the first line with words of what was said with its move to FAILED, else who moved it, never what an older move said, on both pages; with none it says "API-12 failed", never a colon with nothing after it
   And Kanban among the sections counts them as the board's cards: those in WAIT FOR HUMAN on WAIT FOR HUMAN's yellow, those FAILED on FAILED's red, each count said in words on hover ("2 tasks wait for you", "3 tasks failed"), and none at 0
   And a subtask counts on its own as a card of its own; a parent standing in TODO with a subtask open counts as no card, its line stays (AC-112)
+  And a task in TODO that waits for a prerequisite nobody runs while its project's Auto-Dispatch is off has a line in WAIT FOR HUMAN's yellow, "API-12 waits for your RUN of API-9", counted in the touch screen's counter, never in the board's count of cards (terminum-dispatcher.md AC-210)
 
 Scenario: AC-117 happy path — the line names its project
   Given API-12 of project "Terminum"

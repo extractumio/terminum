@@ -3,6 +3,8 @@
 //! closes as after a question (AC-157), and a kept press (AC-158) goes on in the same conversation once every task it
 //! waits for is DONE, with fixed words and their IDs alone; one of them FAILED, archived or gone asks a human.
 
+use std::collections::HashMap;
+
 use rusqlite::Transaction;
 
 use super::api::Press;
@@ -51,6 +53,74 @@ pub(super) fn blockers(tx: &Transaction, id: &str, keys: &[String]) -> Result<Bl
         return Ok(Blockers::Gone(gone(id, Some(slug), how)));
     }
     Ok(if found.iter().all(|(_, status, _)| status == "DONE") { Blockers::Done } else { Blockers::Open })
+}
+
+/// A task waiting for others that a human must RUN one of (AC-210): its project's Auto-Dispatch is off and no run,
+/// no session and no queue holds these TODO tasks it waits for.
+#[derive(Debug, PartialEq)]
+pub(crate) struct NeedsRun {
+    /// the waiting task's store key, ID and project
+    pub key: String,
+    pub id: String,
+    pub project: String,
+    /// the IDs of the tasks it waits for that need a RUN, in the wait's order
+    pub tasks: Vec<String>,
+    /// the newest move among them: one back in TODO is a new line, even after a close (terminum-kanban.md AC-117)
+    pub moved: i64,
+    /// the waiting task's line a human closed or saw last (terminum-kanban.md AC-117)
+    pub seen: Option<String>,
+}
+
+/// One task waited for that may need a RUN, with its waiting task: the store key of each, and the latter's ID, project
+/// and line seen.
+struct Row {
+    key: String,
+    id: String,
+    project: String,
+    seen: Option<String>,
+    prerequisite: String,
+    task: String,
+    moved: i64,
+}
+
+/// The waits for other tasks that need a human's RUN, newest task first; or only those of the waiting tasks of store keys
+/// `of`. `any`: whatever the project's Auto-Dispatch, for wait_for_task's answer, which so names what the card and the
+/// line name.
+pub(crate) fn needing_run(tx: &Transaction, of: Option<&[&str]>, any: bool) -> Result<Vec<NeedsRun>, String> {
+    let of = of.map(|keys| serde_json::json!(keys).to_string());
+    let found: Vec<Row> = rows(tx, &format!("WITH queued AS MATERIALIZED ({})
+        SELECT w.task, t.slug, t.project, t.line_seen, p.id, p.slug, COALESCE((SELECT max(e.rowid) FROM events e WHERE e.task = p.id AND e.kind = 'move'), 0) FROM run_waits w
+            JOIN tasks t ON t.id = w.task AND t.status = w.status AND t.archived_at IS NULL
+            JOIN projects pr ON pr.id = w.project AND (?2 OR NOT pr.auto_on)
+            JOIN json_each(w.after) j JOIN tasks p ON p.id = j.value
+        WHERE w.after IS NOT NULL AND (?1 IS NULL OR w.task IN (SELECT value FROM json_each(?1)))
+            AND p.status = 'TODO' AND p.archived_at IS NULL AND p.session_key IS NULL AND p.id NOT IN (SELECT task FROM queued)
+        ORDER BY t.number DESC, j.key", super::waits::members()),
+        (of, any), |r| Ok(Row { key: r.get(0)?, id: r.get(1)?, project: r.get(2)?, seen: r.get(3)?, prerequisite: r.get(4)?, task: r.get(5)?, moved: r.get(6)? }))?;
+    let mut out: Vec<NeedsRun> = Vec::new();
+    // a run being started, or one whose agent still holds it in a turn, is no task nobody runs: read once a task
+    let mut held: HashMap<String, bool> = HashMap::new();
+    for Row { key, id, project, seen, prerequisite, task, moved } in found {
+        let busy = match held.get(&prerequisite) {
+            Some(b) => *b,
+            None => {
+                let b = super::runs::holding(tx, &prerequisite)?.is_some();
+                held.insert(prerequisite, b);
+                b
+            }
+        };
+        if busy {
+            continue;
+        }
+        match out.last_mut() {
+            Some(n) if n.key == key => {
+                n.tasks.push(task);
+                n.moved = n.moved.max(moved);
+            }
+            _ => out.push(NeedsRun { key, id, project, tasks: vec![task], moved, seen }),
+        }
+    }
+    Ok(out)
 }
 
 /// The questions when `blocker` (none: deleted), which `id` waited for, ended `how`, in AC-157's three parts: going on

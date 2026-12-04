@@ -13,13 +13,20 @@ use crate::tasks::{agents, ops};
 pub async fn list_runs(app: &Shared, boss: &Boss) -> Result<String, String> {
     let project = boss.project.clone();
     let listed = store(app, move |tx| {
-        let waits: Vec<Value> = ops::rows(tx, &format!("SELECT t.slug, a.name FROM run_waits w JOIN tasks t ON t.id = w.task LEFT JOIN agents a ON a.id = w.agent_id WHERE w.project = ?1 ORDER BY {}", waits::ORDER),
+        let waits: Vec<Value> = ops::rows(tx, &format!("SELECT t.slug, a.name FROM run_waits w JOIN tasks t ON t.id = w.task LEFT JOIN agents a ON a.id = w.agent_id WHERE w.project = ?1 AND w.after IS NULL ORDER BY {}", waits::ORDER),
                                           [&project], |r| Ok(json!({"task": r.get::<_, String>(0)?, "waits_for": r.get::<_, Option<String>>(1)?})))?;
+        // a wait for other tasks holds no slot: it names them, and those a human must RUN first (terminum-dispatcher.md AC-210)
+        let after: Vec<(String, String, String)> = ops::rows(tx, &format!("SELECT w.task, t.slug, {} FROM run_waits w JOIN tasks t ON t.id = w.task
+            WHERE w.project = ?1 AND w.after IS NOT NULL ORDER BY w.at, w.rowid", waits::AFTER_IDS), [&project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let keys: Vec<&str> = after.iter().map(|(k, _, _)| k.as_str()).collect();
+        let mut needs: std::collections::HashMap<String, Vec<String>> = crate::dispatcher::after::needing_run(tx, Some(&keys), false)?.into_iter().map(|n| (n.key, n.tasks)).collect();
+        let for_tasks: Vec<Value> = after.into_iter().map(|(key, task, on)| json!({"task": task, "waits_for": serde_json::from_str::<Value>(&on).unwrap_or_default(),
+            "needs_a_run": needs.remove(&key).unwrap_or_default()})).collect();
         let live: Vec<Value> = runs::live(tx)?.into_iter().filter(|r| r.project == project && r.holds_slot()).map(|r| json!({
             "run": r.id, "kind": if r.ad_hoc() { "session" } else { "task" }, "tasks": r.ids, "open": r.open, "status": r.status, "agent": r.agent_name,
             "state": r.state.label(), "session": r.pane_key, "working": !r.turn_ended, "asked_a_human": r.asked,
         })).collect();
-        Ok(json!({"runs": live, "waiting_for_a_slot": waits}))
+        Ok(json!({"runs": live, "waiting_for_a_slot": waits, "waiting_for_tasks": for_tasks}))
     }).await?;
     Ok(format!("{DATA}\n{listed}"))
 }

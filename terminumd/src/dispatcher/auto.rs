@@ -274,6 +274,7 @@ pub async fn due(app: &Shared) {
 fn turned_off(app: &Shared, name: &str, why: &str) {
     super::acts::note(app, format!("Auto-Dispatcher turned itself off for {name}: {why}"));
     crate::page::projects::tell(app);
+    crate::tasks::marks::read_later(app);              // a wait for a task nobody runs now needs the human (AC-210)
 }
 
 /// Starts one task picked by priority and saved order, as RUN's route would, never queued. No room now: its slot of the day
