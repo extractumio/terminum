@@ -71,12 +71,24 @@ pub(crate) struct NeedsRun {
     pub seen: Option<String>,
 }
 
+/// One task waited for that may need a RUN, with its waiting task: the store key of each, and the latter's ID, project
+/// and line seen.
+struct Row {
+    key: String,
+    id: String,
+    project: String,
+    seen: Option<String>,
+    prerequisite: String,
+    task: String,
+    moved: i64,
+}
+
 /// The waits for other tasks that need a human's RUN, newest task first; or only those of the waiting tasks of store keys
 /// `of`. `any`: whatever the project's Auto-Dispatch, for wait_for_task's answer, which so names what the card and the
 /// line name.
 pub(crate) fn needing_run(tx: &Transaction, of: Option<&[&str]>, any: bool) -> Result<Vec<NeedsRun>, String> {
     let of = of.map(|keys| serde_json::json!(keys).to_string());
-    let found: Vec<(String, String, String, Option<String>, String, String, i64)> = rows(tx, &format!("WITH queued AS MATERIALIZED ({})
+    let found: Vec<Row> = rows(tx, &format!("WITH queued AS MATERIALIZED ({})
         SELECT w.task, t.slug, t.project, t.line_seen, p.id, p.slug, COALESCE((SELECT max(e.rowid) FROM events e WHERE e.task = p.id AND e.kind = 'move'), 0) FROM run_waits w
             JOIN tasks t ON t.id = w.task AND t.status = w.status AND t.archived_at IS NULL
             JOIN projects pr ON pr.id = w.project AND (?2 OR NOT pr.auto_on)
@@ -84,11 +96,11 @@ pub(crate) fn needing_run(tx: &Transaction, of: Option<&[&str]>, any: bool) -> R
         WHERE w.after IS NOT NULL AND (?1 IS NULL OR w.task IN (SELECT value FROM json_each(?1)))
             AND p.status = 'TODO' AND p.archived_at IS NULL AND p.session_key IS NULL AND p.id NOT IN (SELECT task FROM queued)
         ORDER BY t.number DESC, j.key", super::waits::members()),
-        (of, any), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?;
+        (of, any), |r| Ok(Row { key: r.get(0)?, id: r.get(1)?, project: r.get(2)?, seen: r.get(3)?, prerequisite: r.get(4)?, task: r.get(5)?, moved: r.get(6)? }))?;
     let mut out: Vec<NeedsRun> = Vec::new();
     // a run being started, or one whose agent still holds it in a turn, is no task nobody runs: read once a task
     let mut held: HashMap<String, bool> = HashMap::new();
-    for (key, id, project, seen, prerequisite, task, moved) in found {
+    for Row { key, id, project, seen, prerequisite, task, moved } in found {
         let busy = match held.get(&prerequisite) {
             Some(b) => *b,
             None => {
