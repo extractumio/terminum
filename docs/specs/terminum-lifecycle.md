@@ -807,6 +807,12 @@ Scenario: AC-104 edge — an explicit Mac Node bin directory is authoritative
   Then it passes that path literally and uses its Node even when another Node is on PATH
   And an unusable explicit directory fails instead of falling back to another runtime
 
+Scenario: AC-104 edge — an interrupted Mac run gives the next run its turn
+  Given one Mac run holds the checkout, a second reports its owner's runner PID and start time without changing the checkout
+  When the client reaches its cap, closes SSH or stops sending heartbeats for 90 seconds
+  Then the runner ends that run's process group and its private tmux and pane processes before releasing the checkout
+  And the next run can take the lock; a live run or a lock from an unknown older client is never taken over by age alone
+
 Scenario Outline: AC-104 edge — the Mac test runner could not run them
   Given <what>
   When make release runs

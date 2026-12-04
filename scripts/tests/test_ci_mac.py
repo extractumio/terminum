@@ -1,141 +1,168 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""The Mac checks' runner script (scripts/ci_mac.sh) against a stub ssh and rsync: the runner's
-lock is taken before its tree is replaced, so a second run never changes the files of one under
-way; it goes once the run ended, and stays (said) when the link dropped."""
+"""AC-104: run the Mac client's real transfer, lock and cancellation protocol in a private home."""
+import io
 import os
+from pathlib import Path
+import shutil
 import subprocess
-import tempfile
-import unittest
-from pathlib import Path
-
-SCRIPT = Path(__file__).resolve().parents[1] / "ci_mac.sh"
-# ssh: its commands run in the stub runner's home but the run itself, only logged (it ends with
-# RUN_RC, 255 a dropped link); rsync: logged
-SSH = """#!/bin/bash
-for a; do last=$a; done
-echo "ssh ${last//$'\n'/ }" >> "$LOG"
-case $last in *"bash -lc"*)
-    if [ -n "${RUN_BODY:-}" ]; then HOME="$RUNNER" /bin/bash -c "$last"; exit $?; fi
-    exit "${RUN_RC:-0}" ;;
-    *"mkdir ci/terminum.lock"*) [ -z "${LOCK_RC:-}" ] || exit "$LOCK_RC" ;;
-esac
-cd "$RUNNER" && bash -c "$last"
-"""
-RSYNC = """#!/bin/bash
-echo "rsync" >> "$LOG"
-[ -z "${RSYNC_RC:-}" ] || exit "$RSYNC_RC"
-src=${@: -2:1}
-python3 - "$src" "$STAGED_MANIFEST" <<'PY'
-from pathlib import Path
 import sys
-root = Path(sys.argv[1])
-Path(sys.argv[2]).write_text(str(root) + '\\n' + '\\n'.join(str(p.relative_to(root)) for p in root.rglob('*')))
-PY
-"""
-GIT = """#!/bin/sh
-case "$*" in
-  *--cached*) printf 'AGENTS.md\\0CLAUDE.md\\0Makefile\\0scripts/ci_source.py\\0credentials.json\\0' ;;
-  *--others*) printf 'scripts/tests/test_ci_source.py\\0' ;;
-  *) exit 1 ;;
-esac
-"""
+import tarfile
+import tempfile
+import time
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import owned_children
+from testrun import short_tmp
 
 
 class CiMacTest(unittest.TestCase):
-    def run_script(self, root, rc=0, **stubs):
-        env = {**os.environ, "RUN_RC": str(rc), "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "LOG": str(root / "log"),
-               "RUNNER": str(root / "runner"), "TM_MAC_RUNNER": "mac-runner", "STAGED_MANIFEST": str(root / "manifest"), **stubs}
-        r = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
-        log = (root / "log").read_text().splitlines() if (root / "log").exists() else []
-        (root / "log").unlink(missing_ok=True)
-        return r, log
-
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        (self.root / "bin").mkdir()
-        (self.root / "runner").mkdir()
-        # The synced Mac-runner tree has no .git: this unit fixture supplies its inventory.
-        for name, text in (("ssh", SSH), ("rsync", RSYNC), ("git", GIT)):
-            (self.root / "bin" / name).write_text(text)
-            (self.root / "bin" / name).chmod(0o755)
+        tmp = tempfile.TemporaryDirectory(prefix="tm-mac-test-", dir=short_tmp())
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.scripts = self.root / "repo/scripts"
+        self.scripts.mkdir(parents=True)
+        for name in ("ci_mac.sh", "ci_source.py", "ci_mac_guard.py", "check_cancel.py", "check_step.py",
+                     "owned_children.py", "cargo_profile.py", "worktree.py", "process_cwd.py", "ci_mac_node.sh"):
+            shutil.copyfile(SCRIPTS / name, self.scripts / name)
+        self.checks = self.scripts / "ci_mac_checks.sh"
+        self.checks.write_text('exit "${RUN_RC:-0}"\n')
+        self.home = self.root / "runner"
+        self.home.mkdir()
+        self.marker = self.home / "ci/terminum.lock"
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.command("ssh", 'exec bash -c "${@: -1}"')
+        # The real runner's copy has no .git; this fixture supplies the source inventory.
+        self.command("git", 'case "$*" in *--cached*) cd "$2" && printf "%s\\0" scripts/* local.mk ;; esac')
+        self.env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}",
+                    "TM_MAC_RUNNER": "test-runner", "TM_MAC_NODE_BIN": ""}
 
-    def tearDown(self):
-        self.tmp.cleanup()
+    def command(self, name, script):
+        p = self.bin / name
+        p.write_text("#!/bin/bash\n" + script + "\n")
+        p.chmod(0o700)
 
-    def test_a_run_under_way_keeps_its_tree(self):
-        (self.root / "runner/ci/terminum.lock").mkdir(parents=True)
-        r, log = self.run_script(self.root)
-        self.assertEqual(r.returncode, 3, r.stderr)
-        self.assertNotIn("rsync", log, "the tree of the run under way is left as it is")
-        self.assertTrue((self.root / "runner/ci/terminum.lock").is_dir(), "and its lock too")
+    def client(self, **env):
+        return subprocess.run(["bash", str(self.scripts / "ci_mac.sh")], env={**self.env, **env},
+                              capture_output=True, text=True, timeout=30)
 
-    def test_the_lock_comes_before_the_tree_and_goes_when_the_run_ended(self):
-        for rc in (0, 1):
-            with self.subTest(rc=rc):
-                r, log = self.run_script(self.root, rc)
-                self.assertEqual(r.returncode, rc, r.stderr)
-                self.assertEqual([x.split()[0] for x in log], ["ssh", "rsync", "ssh", "ssh"], log)
-                self.assertIn("TM_TEST_NO_CLAUDE=1 node web/test/e2e_live.mjs", log[2], "no login's or region's failure reads as a test's")
-                self.assertIn("command -v tmux", log[2], "a runner without tmux is refused, not a run of skipped checks")
-                self.assertFalse((self.root / "runner/ci/terminum.lock").exists(), "the run ended, passed or failed: its lock went")
+    def test_pass_failure_and_setup_status_and_literal_node_bin(self):
+        self.checks.write_text('printf "%s" "$1" > node-bin; exit "$RUN_RC"\n')
+        node = "/Node 26's bin; literal"
+        for code, expected in ((0, 0), (1, 1), (2, 1), (3, 1), (4, 2), (127, 1)):
+            with self.subTest(code=code):
+                result = self.client(RUN_RC=str(code), TM_MAC_NODE_BIN=node)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual((self.home / "ci/terminum/node-bin").read_text(), node)
+                self.assertFalse(self.marker.is_symlink())
 
-    def test_a_dropped_link_leaves_the_lock_and_says_so(self):
-        r, log = self.run_script(self.root, 255)
-        self.assertEqual(r.returncode, 2, "could not run: it stops no release")
-        self.assertIn("remove ~/ci/terminum.lock", r.stderr)
-        self.assertTrue((self.root / "runner/ci/terminum.lock").is_dir(), "the run may go on there")
+    def test_upload_excludes_local_files_and_preserves_caches(self):
+        tree = self.home / "ci/terminum"
+        (tree / "target").mkdir(parents=True)
+        (tree / "target/cache").touch()
+        (tree / "obsolete").touch()
+        (self.scripts.parent / "local.mk").write_text("private fixture")
+        result = self.client()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((tree / "target/cache").exists())
+        self.assertTrue((tree / "scripts/ci_source.py").exists())
+        for name in ("local.mk", "obsolete"):
+            self.assertFalse((tree / name).exists())
 
-    def test_its_exit_says_what_happened(self):  # AC-104: make release stops on 1 and goes on past 2 and 3
-        for run, code in ((2, 1), (127, 1), (4, 2)):
-            self.assertEqual(self.run_script(self.root, run)[0].returncode, code, f"the run's exit {run}")
-        self.assertEqual(self.run_script(self.root, LOCK_RC="255")[0].returncode, 2, "no answer")
-        self.assertEqual(self.run_script(self.root, LOCK_RC="1")[0].returncode, 2, "its folder could not be made")
-        self.assertEqual(self.run_script(self.root, RSYNC_RC="12")[0].returncode, 2, "the tree did not get there")
+    def test_older_client_is_busy_and_its_checkout_is_untouched(self):
+        self.marker.mkdir(parents=True)
+        result = self.client()
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("older runner lock", result.stderr)
+        self.assertTrue(self.marker.is_dir())
+        self.assertFalse((self.home / "ci/terminum").exists())
 
-    def test_rsync_receives_a_staged_source_tree_without_local_files(self):
-        r, _ = self.run_script(self.root)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        lines = (self.root / "manifest").read_text().splitlines()
-        self.assertTrue(lines[0].startswith("/tmp/tm-ci-src."), lines[0])
-        self.assertIn("scripts/ci_source.py", lines)
-        self.assertIn("AGENTS.md", lines)
-        for name in ["local.mk", "CLAUDE.local.md", "MEMORY.md", "project-memory", "ui/node_modules", ".codex", ".claude"]:
-            self.assertNotIn(name, lines)
-        self.assertFalse(Path(lines[0]).exists(), "the owned staging tree is removed on exit")
+    def test_kernel_releases_dead_owners_lock(self):
+        self.marker.parent.mkdir()
+        self.marker.symlink_to(".terminum-owner")
+        result = self.client()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.marker.is_symlink())
 
-    def test_staging_creation_failure_releases_the_remote_lock(self):
-        file = self.root / "bin/mktemp"
-        file.write_text("#!/bin/sh\nexit 1\n"); file.chmod(0o700)
-        r, log = self.run_script(self.root)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertNotIn("rsync", log)
-        self.assertFalse((self.root / "runner/ci/terminum.lock").exists())
+    def test_network_and_setup_failures(self):
+        self.command("ssh", 'exit 255')
+        result = self.client()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.command("ssh", 'exec bash -c "${@: -1}"')
+        self.command("rsync", 'exit 12')
+        result = self.client()
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse(self.marker.is_symlink())
 
-    def test_remote_preflight_precedes_expensive_setup_and_passes_the_path_literally(self):  # AC-104
-        repo = SCRIPT.parent.parent
-        target = self.root / "runner/ci/terminum/scripts"
-        target.mkdir(parents=True)
-        for name in ("ci_mac_node.sh", "ci_mac_sqlite.mjs"):
-            (target / name).write_bytes((repo / "scripts" / name).read_bytes())
-        chosen = self.root / "Node 26's bin; literal"
-        chosen.mkdir()
-        (chosen / "node").write_text('#!/bin/bash\nif [ "$1" = --version ]; then echo "$TEST_NODE_VERSION"; exit 0; fi\necho probe >> "$LOG"\nexit "${PROBE_RC:-0}"\n')
-        (chosen / "node").chmod(0o755)
-        cargo = self.root / "runner/.cargo/bin"
-        cargo.mkdir(parents=True)
-        for name in ("tmux", "rustup"):
-            (cargo / name).write_text('#!/bin/bash\necho "setup:$0" >> "$LOG"\nexit 1\n')
-            (cargo / name).chmod(0o755)
-        for version, probe, reached in (("v24.3.0", "0", False), ("v26.7.0", "1", False), ("v26.7.0", "0", True)):
-            with self.subTest(version=version, probe=probe):
-                result, log = self.run_script(self.root, RUN_BODY="1", TM_MAC_NODE_BIN=str(chosen), TEST_NODE_VERSION=version, PROBE_RC=probe)
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(any(x.startswith("setup:") for x in log), reached, log)
-                self.assertFalse((self.root / "runner/ci/terminum.lock").exists())
-                if not reached:
-                    self.assertIn("Node 26", result.stderr)
+    def test_remote_preflight_precedes_setup(self):
+        shutil.copyfile(SCRIPTS / "ci_mac_checks.sh", self.checks)
+        result = self.client(TM_MAC_NODE_BIN="/no-such-node-for-this-test")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Node 26 required", result.stderr)
+        self.assertFalse(self.marker.is_symlink())
 
+    def test_silent_client_releases_the_lock_during_transfer(self):
+        # Keep the pipe open without writing. Use the same lease with a short deadline.
+        code = ("import ci_mac_guard as guard; guard.SILENCE = 0.3\n"
+                "try: guard.run(1024, '')\nexcept guard.Disconnected: pass")
+        with subprocess.Popen([sys.executable, "-c", code], cwd=self.scripts, env=self.env,
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE) as guard:
+            self.assertEqual(guard.wait(timeout=10), 0, guard.stderr.read().decode())
+        self.assertFalse(self.marker.is_symlink())
+        self.assertFalse((self.home / "ci/terminum").exists())
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_shell_failure_also_ends_a_detached_tmux(self):
+        self.checks.write_text("""
+set -eu
+tmux -L exiting -f /dev/null new-session -d 'exec sleep 300'
+tmux -L exiting display -p '#{pid} #{pane_pid}' > "$HOME/left"
+exit 2
+""")
+        result = self.client()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(owned_children.identities([int(pid) for pid in (self.home / "left").read_text().split()]))
+        self.assertFalse(self.marker.is_symlink())
+
+    def test_lost_client_ends_group_and_detached_tmux_then_next_run_starts(self):
+        # This fixture's tmux daemon leaves its process group. Its socket stays in the run's TMUX_TMPDIR.
+        self.assertIsNotNone(shutil.which("tmux"), "interruption coverage requires tmux")
+        self.checks.write_text('''
+set -eu
+tmux -L interrupted -f /dev/null new-session -d 'exec sleep 300'
+tmux -L interrupted display -p '#{pid} #{pane_pid}' > "$HOME/tmux-pids"
+echo "$$" >> "$HOME/tmux-pids"
+exec sleep 300
+''')
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            tar.add(self.scripts, arcname="scripts")
+        data = archive.getvalue()
+        with subprocess.Popen([sys.executable, str(self.scripts / "ci_mac_guard.py"), str(len(data)), ""],
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env) as guard:
+            try:
+                guard.stdin.write(data)
+                guard.stdin.flush()
+                ready = self.home / "tmux-pids"
+                deadline = time.monotonic() + 15
+                while (not ready.exists() or len(ready.read_text().split()) < 3) and time.monotonic() < deadline:
+                    if guard.poll() is not None:
+                        self.fail(guard.stderr.read().decode())
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists())
+                children = owned_children.identities([int(pid) for pid in ready.read_text().split()])
+                self.assertEqual(len(children), 3)
+                second = self.client()
+                self.assertEqual(second.returncode, 3, second.stderr)
+                self.assertIn(f"pid {guard.pid}, started", second.stderr)
+            finally:
+                guard.stdin.close()  # a dropped SSH connection
+                guard.wait(timeout=45)
+            self.assertEqual(guard.returncode, 2, guard.stderr.read().decode())
+            for pid, started in children.items():
+                self.assertNotEqual(owned_children.identity(pid), started, f"surviving run PID {pid}")
+        self.checks.write_text("exit 0\n")
+        result = self.client()
+        self.assertEqual(result.returncode, 0, result.stderr)
