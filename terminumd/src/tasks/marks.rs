@@ -3,7 +3,7 @@
 //! dialog of Delete Project (AC-110); the tasks that need a human, with the lines no human closed or saw
 //! (AC-117). Told to pages only when they change.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
@@ -19,6 +19,8 @@ use crate::page::Page;
 struct Held {
     counts: HashMap<String, i64>,
     sessions: BTreeMap<String, Vec<String>>,
+    /// the sessions of tasks IN PROGRESS: whether a closed one may hold one (AC-113)
+    working: BTreeSet<String>,
     /// WAIT FOR HUMAN and FAILED (AC-117)
     attention: Vec<Asks>,
     /// the Kanban key's counts, as the board's cards: (waiting for a human, failed) (AC-117)
@@ -153,8 +155,11 @@ impl Marks {
         self.asked.store(false, Ordering::Release);
         let read = store.with(|tx| {
             let counts = rows(tx, "SELECT project, count(*) FROM tasks WHERE archived_at IS NULL GROUP BY project", [], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect();
-            let mut sessions: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for (key, id) in rows(tx, &format!("SELECT session_key, slug FROM tasks WHERE session_key IS NOT NULL AND {OPEN} ORDER BY number"), [], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (mut sessions, mut working): (BTreeMap<String, Vec<String>>, BTreeSet<String>) = Default::default();
+            for (key, id, open) in rows(tx, &format!("SELECT session_key, slug, status = 'IN PROGRESS' FROM tasks WHERE session_key IS NOT NULL AND {OPEN} ORDER BY number"), [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+                if open {
+                    working.insert(String::clone(&key));
+                }
                 sessions.entry(key).or_default().push(id);
             }
             // as the board's cards: a subtask there is a card of its own, a main task with one open stands in TODO (AC-112)
@@ -164,7 +169,7 @@ impl Marks {
                     AND (t.status = 'FAILED' OR NOT {queued}) AND {column} = t.status"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
             attention.extend(asks(tx, None)?);
-            Ok(Held { counts, sessions, attention, cards, reports: crate::reports::inbox::marks(tx)? })
+            Ok(Held { counts, sessions, working, attention, cards, reports: crate::reports::inbox::marks(tx)? })
         });
         // a passing failure says nothing about the tasks: the last numbers stand
         let read = read?;
@@ -172,6 +177,12 @@ impl Marks {
         let changed = *held != read;
         *held = read;
         Ok(changed)
+    }
+
+    /// Whether a task IN PROGRESS may stand linked to a session of the server of `prefix` that `every` lacks: one
+    /// whose session closed fails, judged in the store (AC-113).
+    pub fn working_gone(&self, prefix: &str, every: &HashSet<String>) -> bool {
+        self.held.lock().working.range(prefix.to_string()..).take_while(|k| k.starts_with(prefix)).any(|k| !every.contains(k))
     }
 
     /// Whether a task not done stands linked to session `key`.
@@ -211,6 +222,26 @@ mod tests {
     fn lines(marks: &Marks) -> (Value, Value) {
         let told: Value = serde_json::from_str(&marks.message()).unwrap();
         (json!(told["waiting"].as_u64().unwrap() + told["failed"].as_u64().unwrap()), told["lines"].clone())
+    }
+
+    #[test]
+    fn ac113_marks_know_which_closed_session_may_hold_a_task_in_progress() {
+        let store = Store::open(crate::testutil::fresh_dir("marks-working").join("kanban.sqlite"));
+        let marks = Marks::default();
+        let prefix = "tmux:local:terminum:";
+        store.with(|tx| {
+            for (title, pane, status) in [("works", "%1", "IN PROGRESS"), ("failed", "%2", "FAILED"), ("far", "%3", "IN PROGRESS")] {
+                let t = create(tx, HUMAN, NewTask { title: title.into(), ..Default::default() }, 1)?;
+                let server = if title == "far" { "tmux:devbox:default:" } else { prefix };
+                ops::link(tx, HUMAN, &t.id, Some(&format!("{server}{pane}")), 1)?;
+                move_to(tx, HUMAN, &t.id, status, 2)?;
+            }
+            Ok(())
+        }).unwrap();
+        marks.refresh(&store).unwrap();
+        let every = |panes: &[&str]| panes.iter().map(|p| format!("{prefix}{p}")).collect::<HashSet<String>>();
+        assert!(marks.working_gone(prefix, &every(&[])), "its task in progress lost its session");
+        assert!(!marks.working_gone(prefix, &every(&["%1"])), "a FAILED task's closed session and another server's are no matter");
     }
 
     #[test]

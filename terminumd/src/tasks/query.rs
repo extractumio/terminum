@@ -52,7 +52,7 @@ pub struct Query {
 }
 
 /// `text` for a LIKE with `ESCAPE '\\'`: found as it is.
-pub(super) fn like_escaped(text: &str) -> String {
+pub(crate) fn like_escaped(text: &str) -> String {
     text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 

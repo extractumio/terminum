@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// AC-285: a waiting task's Answer, Continue with Recommended and Archive in its window, on a Mac and a phone.
+// AC-285: a waiting task's Answer, Continue with Recommended, Close and Accept and close in its window, on a Mac and a
+// phone.
 import { check, runningIn, until } from "./check.mjs";
 import { drawn, openPage, SIZES } from "./fake.mjs";
 
@@ -34,16 +35,17 @@ export async function webAnswerKeys(browser, name) {
       });
       const open = async () => { await page.evaluate(() => window.taskwin.open("API-12")); await page.waitForSelector("#taskbox[open]"); };
       // a phone's ways on stand in the bar at the window's top (phonewin.js), what is seldom pressed in the row
-      const key = (label) => page.locator("#taskbox").getByRole("button", { name: label, exact: true });
+      // the task's Close is named Close task: the window's ✕ is Close
+      const key = (label) => page.locator("#taskbox").getByRole("button", { name: label === "Close" ? "Close task" : label, exact: true });
       const press = (label) => device.hasTouch ? key(label).tap() : key(label).click();
       const isOpen = () => page.$eval("#taskbox", (b) => b.open);
       const input = page.locator("#taskbody textarea").last();
 
       await open();
-      const shown = ["Archive", "Save", "Continue with Recommended", "Answer", "Run"];
+      const shown = ["Close", "Accept and close", "Save", "Continue with Recommended", "Answer", "Run"];
       const labels = (await page.locator("#taskacts button, #taskbox .barkeys button").allTextContents()).filter((l) => shown.includes(l));
-      const order = device.hasTouch ? ["Save", "Answer", "Archive", "Continue with Recommended"] : ["Archive", "Continue with Recommended", "Save", "Answer"];
-      check("AC-285 the keys: Archive and Continue with Recommended at the left, Save and Answer at the right; no Run", JSON.stringify(labels) === JSON.stringify(order), JSON.stringify(labels));
+      const order = device.hasTouch ? ["Save", "Answer", "Close", "Continue with Recommended"] : ["Close", "Continue with Recommended", "Save", "Answer"];
+      check("AC-285 the keys: Close and Continue with Recommended at the left, Save and Answer at the right; no Run nor Accept and close", JSON.stringify(labels) === JSON.stringify(order), JSON.stringify(labels));
       check("AC-285 Answer is off while the field is empty", await key("Answer").isDisabled());
       const fits = await page.locator("#taskacts button, #taskbox .barkeys button").evaluateAll((keys) => keys.every((b) => {
         const r = b.getBoundingClientRect();
@@ -77,17 +79,34 @@ export async function webAnswerKeys(browser, name) {
         JSON.stringify(went));
       check("AC-285 Continue with Recommended sends no text of the field", posts.at(-1).text === "");
 
-      // Archive asks first, then goes with what is written
+      // Close asks first, then goes with what is written
       await open();
       await input.fill("Not needed after all");
       reply = { archived: true };
-      await press("Archive");
+      await press("Close");
       await page.waitForSelector("#confirmbox[open]");
-      check("AC-285 Archive says what follows", (await page.locator("#confirmtext").textContent()).includes("fails as not wanted"));
+      check("AC-285 Close says what follows", (await page.locator("#confirmtext").textContent()).includes("fails as not wanted"));
       await page.locator("#confirmok").click();
-      check("AC-285 Archive posts its choice with the written comment, and the window closes",
+      check("AC-285 Close posts its choice with the written comment, and the window closes",
         await until(async () => !await isOpen()) && JSON.stringify(posts.at(-1)) === JSON.stringify({ choice: "archive", question: "q1", text: "Not needed after all", files: [] }),
         JSON.stringify(posts.at(-1)));
+
+      // a finished result to check (ask_human's closes): Accept and close in Continue with Recommended's place
+      task.history = [{ ...TASK.history[0], question: { closes: true } }];
+      await open();
+      const checking = (await page.locator("#taskacts button, #taskbox .barkeys button").allTextContents()).filter((l) => shown.includes(l));
+      const then = device.hasTouch ? ["Save", "Answer", "Close", "Accept and close"] : ["Close", "Accept and close", "Save", "Answer"];
+      check("AC-285 a result to check: Accept and close stands where Continue with Recommended stood", JSON.stringify(checking) === JSON.stringify(then), JSON.stringify(checking));
+      await input.fill("Looks right");
+      reply = { done: true };
+      await press("Accept and close");
+      await page.waitForSelector("#confirmbox[open]");
+      check("AC-285 Accept and close says what follows", (await page.locator("#confirmtext").textContent()).includes("moves to DONE"));
+      await page.locator("#confirmok").click();
+      check("AC-285 Accept and close posts its choice with the written comment, runs nothing, and the window closes",
+        await until(async () => !await isOpen()) && JSON.stringify(posts.at(-1)) === JSON.stringify({ choice: "accept", question: "q1", text: "Looks right", files: [] })
+        && await page.evaluate(() => window.opened.length) === 1, JSON.stringify(posts.at(-1)));
+      task.history = structuredClone(TASK.history);
 
       // a wait with no question (AC-124: it asks in its window): RUN as before
       delete task.asked;

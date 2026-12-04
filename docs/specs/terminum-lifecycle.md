@@ -67,7 +67,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-102 | [SHOULD / P1] | A release starts from a machine with no leftovers of old test runs: the one test helper that outlives its test and test tmux servers whose socket is gone are ended, dead tmux sockets and test folders are removed, the files Docker Desktop's VM still holds from old bind mounts are released, and what may be someone's work is only named; a test run itself leaves nothing, and a step of `make check` that leaves something fails. |
 | AC-103 | [SHOULD / P1] | The docs keep their shape on every `make test`, and a review of what changed since the last release removes duplicates and superseded requirements before a minor release. |
 | AC-104 | [SHOULD / P1] | A finished worktree lands by itself: its targeted checks green on its own work, then a short smoke set of the basics on one platform, with no timed check, on its merge with what others landed; pushed, the primary checkout brought up to it and the tree deleted; the full test run is the release's gate, and only failing tests block a release. |
-| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, waits for the load to stay low for 3 minutes, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
+| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, waits for the load to stay low for 3 minutes, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
 | AC-196 | [SHOULD / P1] | Every diagnostic log has a bounded size and period under one rotation mechanism; active writers follow rotations without losing records. |
 | AC-197 | [SHOULD / P1] | A worktree's step that runs real programs (panel, page, critical, smoke, an e2e script) and fails runs once more, unchanged, while the run is otherwise green: passing then, the targeted checks or the smoke set count it, say the first run's last lines and say it in red last; red again, or a leftover, it is red; other steps have no retry, and the full run retries by AC-201. |
 | AC-200 | [SHOULD / P1] | A release promotes a commit: `make release` pins the newest commit of origin/main that passed the full run in 48 hours, or differs from one only in docs, else origin/main, or `PIN=`, and runs its full run, the Mac test runner's checks, the build and the tag in a tree of its own detached at it, by that commit's own code, while landings, Afters and installs go on; a fix for a red release lands first and is pinned. |
@@ -574,7 +574,7 @@ Scenario: AC-104 edge — builds leave room for others
   And no landing builds the release build in its tree: the primary checkout's install builds it
   And a step that builds or tests terminumd with cargo (the debug build, clippy, cargo test) of a tree at work, and a landing's install, runs holding one of the machine's heavy-build slots: the cores' count / 8, at least 1, or TM_HEAVY_SLOTS
   And the smoke set of the landing in the turn holds a slot of its own, so the queue of landings never waits behind trees at work
-  And a step that finds every slot held says once "slot: cargo waits for one of 2 heavy-build slots: two cargo, three debug-build" and starts when one is free; a slot is freed with its holder, however it ends
+  And a step that finds every slot held says "slot: cargo waits for one of 2 heavy-build slots: two cargo, three debug-build" and starts when one is free, as the live-check pool's waiters do (below); a slot is freed with its holder, however it ends
   And scripts/worktree.py add gives a new tree copy-on-write clones of the primary checkout's idle debug and release profiles' dependency builds, so its first build compiles terminumd alone when dependencies match
 
 Scenario: AC-104 edge — worktree linking overlaps a primary build
@@ -607,10 +607,20 @@ Scenario Outline: AC-104 failure — a script module cannot produce a passing re
 Scenario: AC-104 happy path — live checks share a bounded pool across trees
   Given two trees hold the two worker live-check slots
   When a third tree reaches the critical step of its targeted checks
-  Then it says once "slot: critical waits for a live-check slot (2 slots): one panel, two critical" and waits until a slot is free
+  Then it says "slot: critical waits for a live-check slot (2 slots): one panel, two critical" and waits until a slot is free
   And each panel, page, critical, smoke or e2e_* step holds one slot through its command, cleanup and any unchanged retry (AC-197)
   And other steps take no live-check slot, and cargo's heavy-build pool stays independent
   And TM_LIVE_SLOTS sets the worker count, default 2; zero or a negative value means 1, an invalid value uses the default
+
+Scenario: AC-104 edge — waiters take freed slots in arrival order
+  Given a step of a pool (heavy-build, live-check, or the landing's own slot) finds no slot it may take
+  When it waits
+  Then it takes a ticket in the pool's line in git's common folder, terminum-<pool>.line or terminum-<pool>.land.line, a file named by its arrival time and locked while it waits
+  And only the first live ticket takes a freed slot, so three waiters on one slot are served in the order they began waiting, however often each looks
+  And a waiter leaves the line when it takes its slot or ends however; a ticket no waiter holds locked keeps no place and is removed
+  And a cargo step held back while a task's gate waits (AC-146) keeps no place, so the install and others behind it take a free slot at once; it takes a ticket at the line's end when the gate ends
+  And its waiting line names how many wait before it: "slot: page waits for a live-check slot (2 slots): one panel, two critical; 1 waiting before it"
+  And the line is said again with the wait so far when the holders or its place change, and every 5 minutes: "slot: page waits 6 min so far for a live-check slot (2 slots): verify-3 critical, two critical"
 
 Scenario: AC-104 edge — a landing has its own live-check slot
   Given every worker live-check slot is held
@@ -929,7 +939,7 @@ Scenario Outline: AC-146 edge — a task's timed checks
   Given <why>
   When a task's targeted checks reach their first timed step: the page's checks, the Panel's, an e2e script or the real page
   Then they acquire that step's live-check slot (AC-104) before looking at the load, so time spent waiting for a slot cannot leave a stale quiet reading
-  And they wait the same way, printing each look
+  And they wait the same way, printing each look, each look naming the holders of the heavy-build and live-check slots: "gate: load 20.4 over 16: still waiting; slots held: heavy: two cargo; live: verify-12 critical, three page"
   And after 15 minutes the timed steps are skipped, each printing "SKIP page: load 31.0 over 16 for 15 minutes", and never fail for the wait
   And the other steps run, and the last line, red, is "targeted: SKIPPED timed checks, the machine busy for 15 minutes: page e2e_hooks"
   And make land says that line again after "landed", and the task's report names those checks under Not verified
@@ -939,6 +949,15 @@ Scenario Outline: AC-146 edge — a task's timed checks
   Examples:
     | why                                     |
     | the load average is over the limit      |
+
+Scenario: AC-146 edge — no new build while a task's gate waits
+  Given one tree's targeted checks, or a queued task's Verify, wait at their quiet-machine gate while another tree's cargo build runs
+  When another tree's or Verify's cargo step (the debug build, clippy, cargo test) is about to take its heavy-build slot
+  Then it says once "slot: cargo waits while a task's timed checks wait for a quiet machine" and starts no build until no gate waits
+  So the builds running end, the load the heavy-build slots make falls, and the waiting gate starts its timed steps 3 quiet minutes later instead of skipping them for each other's builds
+  And a cargo step already waiting for a heavy-build slot takes none while a gate waits
+  But a cargo step waits so 15 minutes at most, however many gates follow one another, then says "slot: cargo waited for 15 minutes for quiet-machine gates: going on" and takes a slot as usual
+  And the landing's own slot and the install never wait for a gate, and a gate that ended, its timed steps running, holds no build back
 
 Scenario: AC-146 edge — a task's timed checks beside a full run
   Given a full run (a release's, a rehearsal's or a hand-run `make check`) holds its turn (about 70 minutes)
@@ -1505,8 +1524,8 @@ All cases are shipped; nothing is staged.
 - [x] AC-17 — `cargo test update::`; `web/test/e2e_tmux.mjs`
 - [x] AC-96 — `scripts/e2e_lastlines.py`; `cargo test lastlines` (a failed write tried again); `web/test/e2e_lastlines.mjs`
 - [x] AC-102 — `scripts/check_step.py` guards each step of `scripts/check_all.py` and `scripts/check_changed.py`; `scripts/tests/test_check_step.py`; `scripts/tests/test_check_cancel.py` (outer cancellation and guard recovery); `scripts/tests/test_child_status.py` (macOS non-reaping wait without the Python wrapper); `scripts/tests/test_process_ownership.py` (metadata only, directory boundaries and query failures on both platforms); `scripts/tests/test_leftovers.py`; `scripts/tests/test_vm_files.py` (the VM's held files); `cargo test cli::tests::the_fake_terminumd_ends_when_its_home_goes`; `scripts/tests/test_testrun.py` (`WithItsFolder`)
-- [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile)
-- [x] AC-146 — `scripts/tests/test_load_gate.py`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
+- [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile)
+- [x] AC-146 — `scripts/tests/test_load_gate.py` (also: two runs' gates and builds, no build started while a gate waits, 15 minutes at most, slot holders named), `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
 - [ ] AC-200 — `scripts/tests/test_release_turn.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release.py`
 - [ ] AC-201 — `scripts/tests/test_check_all.py`, `scripts/tests/test_gate_retry.py`, `scripts/tests/test_gate_record.py`
 - [ ] AC-206 — `scripts/tests/test_target_bound.py`, `scripts/tests/test_worktree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release_tree.py`; on this Mac: the integration tree's next Check line, the primary checkout's next `make build` line, `du -sh`, `tmutil isexcluded` of a new tree's target
