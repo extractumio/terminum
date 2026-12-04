@@ -658,7 +658,7 @@ Scenario: AC-123 failure — the agent died
 
 Scenario: AC-123 edge — only its sessions
   Given a task linked to a session Dispatcher did not start
-  Then nothing here moves it; it is moved by its agent; its IN PROGRESS outliving the session stays and the card says "session closed"
+  Then nothing here moves it while its session is open; it is moved by its agent; once its session closes it is FAILED, its card saying "session closed" (terminum-kanban.md AC-113)
 ```
 
 ### AC-124 — Waiting for a human [MUST / P0]
@@ -2413,7 +2413,7 @@ stateDiagram-v2
   IN_PROGRESS --> WAIT_FOR_HUMAN: waits 2 min (AC-124), ask_human (AC-157)
   WAIT_FOR_HUMAN --> IN_PROGRESS: agent goes on (AC-124), RUN (AC-122)
   IN_PROGRESS --> DONE: finish_task with a result (AC-123)
-  IN_PROGRESS --> FAILED: no result an hour after the request, 60 min of nothing, an end with no result, dead or failed turn (AC-123), budget (AC-126), memory (AC-128)
+  IN_PROGRESS --> FAILED: no result an hour after the request, 60 min of nothing, an end with no result, dead or failed turn (AC-123), budget (AC-126), memory (AC-128), its session closed (terminum-kanban.md AC-113)
   DONE --> IN_PROGRESS: RUN, a human's prompt (AC-122)
   FAILED --> IN_PROGRESS: RUN, a human's prompt (AC-122)
   DONE --> ARCHIVED: 2 days (terminum-kanban.md AC-118)

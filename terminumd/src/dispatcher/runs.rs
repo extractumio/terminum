@@ -446,7 +446,7 @@ pub fn give_up(tx: &Transaction, task: &str) -> Result<Run, String> {
 }
 
 /// The last run of store key `task` while Dispatcher still holds it.
-fn still_open(tx: &Transaction, task: &str) -> Result<Option<Run>, String> {
+pub(crate) fn still_open(tx: &Transaction, task: &str) -> Result<Option<Run>, String> {
     Ok(last_of(tx, task)?.filter(|r| !r.is_over()))
 }
 
