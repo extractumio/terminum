@@ -2,7 +2,7 @@
 //! The session list's projects in the store (AC-110, AC-119): read at the start, each change
 //! written whole in a transaction. Default stays out of the list: it is the board's alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, Transaction};
@@ -171,7 +171,38 @@ fn on_server(tx: &Transaction, table: &str, column: &str, prefix: &str) -> Resul
 
 fn drop_link(tx: &Transaction, task: &str, now: i64) -> Result<(), String> {
     tx.execute("UPDATE tasks SET session_key = NULL, updated_at = ?1 WHERE id = ?2", (now, task)).map_err(sql)?;
-    log(tx, task, DISPATCHER, "session", "Its tmux server started anew: the session's link was dropped", None, now).map(|_| ())
+    log(tx, task, DISPATCHER, "session", "Its tmux server started anew: the session's link was dropped", None, now)?;
+    session_ended(tx, task, now).map(drop)
+}
+
+/// Why a task left IN PROGRESS when its session closed (AC-113).
+pub const SESSION_CLOSED: &str = "Its session closed with this task open, without a result. RUN takes it up again.";
+
+/// The tasks linked to panes of the server of `prefix` that its full list (`every`, every pane it has) lacks: their
+/// sessions closed (AC-113). How many moved.
+pub fn sessions_closed(tx: &Transaction, prefix: &str, every: &HashSet<String>, now: i64) -> Result<usize, String> {
+    let like = format!("{}%", super::query::like_escaped(prefix));
+    let open: Vec<(String, String)> = rows(tx, "SELECT id, session_key FROM tasks WHERE archived_at IS NULL AND status = 'IN PROGRESS' AND session_key LIKE ?1 ESCAPE '\\'",
+        [like], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let mut moved = 0;
+    for (task, key) in open {
+        if !every.contains(&key) && session_ended(tx, &task, now)? {
+            moved += 1;
+        }
+    }
+    Ok(moved)
+}
+
+/// A task IN PROGRESS whose session is gone goes FAILED: nobody works on it any more (AC-113). One a Dispatcher run
+/// still holds is left to its walk, which fails it or resumes it (terminum-dispatcher.md AC-123, AC-205). Whether it moved.
+fn session_ended(tx: &Transaction, task: &str, now: i64) -> Result<bool, String> {
+    let open: bool = tx.query_row("SELECT status = 'IN PROGRESS' AND archived_at IS NULL FROM tasks WHERE id = ?1", [task], |r| r.get(0)).map_err(sql)?;
+    if !open || crate::dispatcher::runs::last_of(tx, task)?.is_some_and(|r| !r.is_over()) {
+        return Ok(false);
+    }
+    super::columns::move_to(tx, DISPATCHER, task, "FAILED", now)?;
+    log(tx, task, DISPATCHER, "why", SESSION_CLOSED, None, now)?;
+    Ok(true)
 }
 
 /// What projects.json held, read as an older terminum wrote it; one that cannot be read is set

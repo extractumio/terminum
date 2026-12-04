@@ -326,3 +326,42 @@ fn ac174_a_run_s_pane_follows_a_restore_and_is_forgotten_when_the_server_starts_
     s.with(|tx| links_dropped(tx, "tmux:local:terminum:", 3)).unwrap();
     assert_eq!((pane("r1"), pane("r3").as_deref()), (None, Some("tmux:devbox:default:%1")), "started anew: its numbers name other panes");
 }
+
+#[test]
+fn ac113_a_task_in_progress_fails_when_its_session_closes() {
+    use crate::tasks::projects::{links_dropped, sessions_closed, SESSION_CLOSED};
+    use std::collections::HashSet;
+    let s = store("t-closed");
+    let prefix = "tmux:local:terminum:";
+    let task = |title: &str, pane: &str, status: &str| {
+        let id = new(&s, title, "P2").id;
+        s.with(|tx| link(tx, HUMAN, &id, Some(&format!("{prefix}{pane}")), 1)).unwrap();
+        if status != "TODO" {
+            moved(&s, &id, status).unwrap();
+        }
+        id
+    };
+    let (gone, live, waits, todo) = (task("gone", "%1", "IN PROGRESS"), task("live", "%2", "IN PROGRESS"), task("waits", "%3", "WAIT FOR HUMAN"), task("todo", "%4", "TODO"));
+    let held = task("held", "%5", "IN PROGRESS");
+    let far = task("far", "%6", "IN PROGRESS");
+    s.with(|tx| tx.execute(&format!("UPDATE tasks SET session_key = 'tmux:devbox:default:%6' WHERE id = '{}'", get(tx, &far)?.key), []).map(drop).map_err(sql)).unwrap();
+    // a Dispatcher run still at work on `held`: its walk decides (it may resume it, terminum-dispatcher.md AC-205)
+    s.with(|tx| {
+        tx.execute("INSERT INTO runs (id, agent_id, kind, command, folder, pane_key, state) VALUES ('r1', 'a', 'claude', 'claude', '/w', 'tmux:local:terminum:%5', 'working')", []).map_err(sql)?;
+        tx.execute("INSERT INTO run_tasks (run, task) VALUES ('r1', ?1)", [get(tx, &held)?.key]).map(drop).map_err(sql)
+    }).unwrap();
+    let every: HashSet<String> = [format!("{prefix}%2")].into();
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 5)).unwrap(), 1);
+    let status = |id: &str| s.with(|tx| get(tx, id)).unwrap().status;
+    assert_eq!(status(&gone), "FAILED", "nobody works on it any more");
+    assert!(s.with(|tx| history(tx, &gone)).unwrap().as_array().unwrap().iter().any(|e| e["text"] == SESSION_CLOSED), "its history says why");
+    assert_eq!(s.with(|tx| get(tx, &gone)).unwrap().session.as_deref(), Some("tmux:local:terminum:%1"), "its link stays: the card says session closed");
+    assert_eq!((status(&live), status(&waits), status(&todo), status(&held), status(&far)),
+               ("IN PROGRESS".into(), "WAIT FOR HUMAN".into(), "TODO".into(), "IN PROGRESS".into(), "IN PROGRESS".into()),
+               "a live session's, a wait for a human, a task not begun, a Dispatcher run's and another server's stay");
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 6)).unwrap(), 0, "once");
+    // the server started anew: its sessions are gone too
+    s.with(|tx| tx.execute("UPDATE runs SET state = 'closed'", []).map(drop).map_err(sql)).unwrap();
+    s.with(|tx| links_dropped(tx, prefix, 7)).unwrap();
+    assert_eq!((status(&live), status(&held), status(&waits)), ("FAILED".into(), "FAILED".into(), "WAIT FOR HUMAN".into()));
+}

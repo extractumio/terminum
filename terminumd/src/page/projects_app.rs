@@ -70,6 +70,13 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
         }).await;
     }
     let live: HashSet<String> = every.iter().cloned().collect();
+    if closed == Closed::NotLive {
+        // a task still IN PROGRESS in a session that closed fails: nobody works on it any more (AC-113)
+        links_changed(app, {
+            let (prefix, live) = (prefix.clone(), live.clone());
+            move |tx, now| stored::sessions_closed(tx, &prefix, &live, now)
+        }).await;
+    }
     lost_marks::orphan(app, move |k| k.starts_with(&prefix) && match closed {
         Closed::None => false,
         Closed::All => true,
