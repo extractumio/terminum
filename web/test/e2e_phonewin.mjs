@@ -84,7 +84,7 @@ export async function webPhoneWin(browser, name) {
       (await import("/taskboxes.js")).taskBoxes();
       const d = document.getElementById("taskbox"), acts = document.getElementById("taskacts"), key = (words, cls = "") => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = words; return b; };
       const save = key("Save", "fromright"), run = key("Run"), names = () => ({ bar: [...d.querySelectorAll(".barkeys > button")].map((b) => b.textContent), foot: [...acts.children].map((b) => b.textContent) });
-      acts.replaceChildren(key("Archive"), save, run);
+      acts.replaceChildren(key("Close"), save, run);
       d.showModal();
       await new Promise((r) => setTimeout(r, 60));
       const first = names();
@@ -95,8 +95,8 @@ export async function webPhoneWin(browser, name) {
       d.close();
       return { first, second };
     });
-    check("AC-173 phone: a task's keys: Save and Run in the bar, Archive under the task; filled anew, the bar is too, no key twice",
-      JSON.stringify(refilled) === JSON.stringify({ first: { bar: ["Save", "Run"], foot: ["Archive"] }, second: { bar: ["Save", "Run"], foot: ["Bring back"] } }), JSON.stringify(refilled));
+    check("AC-173 phone: a task's keys: Save and Run in the bar, Close under the task; filled anew, the bar is too, no key twice",
+      JSON.stringify(refilled) === JSON.stringify({ first: { bar: ["Save", "Run"], foot: ["Close"] }, second: { bar: ["Save", "Run"], foot: ["Bring back"] } }), JSON.stringify(refilled));
 
     // a list foot's form
     if (!await page.evaluate(() => document.getElementById("app").classList.contains("nav-open"))) await page.click("#navbtn");

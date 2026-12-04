@@ -57,7 +57,7 @@ Open questions: none.
 | AC-105 | [MUST / P0] | `/kanban/` shows TODO as a column of its own and the other columns (IN PROGRESS, WAIT FOR HUMAN, INTEGRATION where a shown project's integration is on: `terminum-integration.md` AC-193, FAILED, DONE) one at a time in a panel beside it under their tabs, each tab with its count, WAIT FOR HUMAN's and FAILED's pulsing while they hold tasks; each column sorted by recent updates or by priority then recent updates, chosen by a segmented control of two icons before its count and remembered per project in this browser; a tablet's head is one row; `/sessions/` is the session list, `/` leads to it; a phone shows one column at a time. |
 | AC-159 | [MUST / P0] | TODO and DONE show each card as one line, its ID, severity, title and its state's dot; a press shows one whole, folding the one before; the other columns show cards whole. |
 | AC-106 | [MUST / P0] | A window makes a task (title, Markdown with preview, files dropped or pasted, project, severity, owner, parent), in TODO unless said; a draft survives closing; a selection in a terminal can start one. |
-| AC-107 | [MUST / P0] | A human moves a task only by running it (terminum-dispatcher.md AC-138), agents and Dispatcher move it; every change is kept in the task's history with who and when. |
+| AC-107 | [MUST / P0] | A human moves a task only by running it (terminum-dispatcher.md AC-138) or by a waiting question's keys (Close, Accept and close: terminum-dispatcher.md AC-285), agents and Dispatcher move it; every change is kept in the task's history with who and when. |
 | AC-108 | [MUST / P0] | A task holds Markdown comments with files, by humans, agents and Dispatcher; a human's comment is kept by SAVE or goes with RUN. |
 | AC-109 | [MUST / P0] | Files up to 100 MB each stay with their task: images shown, other files downloaded, nothing run; a human can purge a file or a text. |
 | AC-110 | [MUST / P0] | The session list and the board share projects; a project needs no session, its last session closing leaves it; Default holds what has no project and is no real project; deleting a project moves its sessions and tasks to Default. |
@@ -72,7 +72,7 @@ Open questions: none.
 | AC-116 | [SHOULD / P1] | A bookmark or reminder becomes a TODO task in one small window (severity, project, session), its text linking its session, the board not opened; the record goes once the task is kept. |
 | AC-117 | [MUST / P0] | WAIT FOR HUMAN and FAILED raise the banner of waiting agents and counts of cards on the Kanban tab, yellow and red, the same in every browser: terminumd keeps which lines a human closed or saw; so does a task returned from integration with no live agent (`terminum-integration.md` AC-192), and a critical report until it is read (`terminum-reports.md` AC-271); a report not critical raises none. |
 | AC-118 | [SHOULD / P1] | Archive hides a task from the board and can return it; DONE archives itself after 2 days; each project has an Archived list. |
-| AC-282 | [SHOULD / P1] | A window whose last action is done closes: Run (the comment written goes with it, ⌘⇧↩) and Archive close a task's window; where the user goes on there, it stays. |
+| AC-282 | [SHOULD / P1] | A window whose last action is done closes: Run (the comment written goes with it, ⌘⇧↩) and Close close a task's window; where the user goes on there, it stays. |
 | AC-119 | [MUST / P0] | One SQLite file holds tasks and projects; writes are atomic; authors and roles name users, so a central store can follow; an unreadable file is set aside and said, never overwritten. |
 | AC-136 | [MUST / P0] | A card says what became of its session's agent: working, waiting, failed with why, stopped with its task open, gone; the task's history says so once; nothing moves by it unless Dispatcher started the session. |
 | AC-133 | [MUST / P0] | The board's flow survives what people and machines do: the last drop stands, a move shows at once and a refused one goes back; a late answer never stands over a newer; what is typed is never lost by a slip, a refusal or a change by another. |
@@ -275,7 +275,7 @@ Scenario: AC-107 happy path — a task moves by running
   When the user runs API-12 (terminum-dispatcher.md AC-121, AC-138)
   Then Dispatcher moves it as its agent goes, every page shows it within 2 s and its history adds "Dispatcher moved it from TODO to IN PROGRESS" with the time
   And a drag to another column does nothing: the column does not light and the card stays; the integration queue's two drops are not moves of a column but its keys: on INTEGRATION a task is queued, from it to IN PROGRESS it is taken out (terminum-integration.md AC-193)
-  And the human's way to take a task off the board is Archive (AC-118); its display order follows the column's sort (AC-105)
+  And the human's way to take a task off the board is Close (AC-118); a question asking to check a finished result also offers Accept and close, which makes it DONE (terminum-dispatcher.md AC-285); its display order follows the column's sort (AC-105)
 
 Scenario: AC-107 failure — a route with a column
   When a page sends PATCH /api/tasks/API-12 {"status": "DONE"}
@@ -830,11 +830,11 @@ Scenario: AC-117 happy path — two counters on a touch screen
   And a tap outside, Esc, or its last line going closes the sheet; the terminal's rows and the board's cards never move for a line coming or going
 ```
 
-### AC-118 — Archive [SHOULD / P1]
+### AC-118 — Close (archive) [SHOULD / P1]
 
 ```gherkin
 Scenario: AC-118 happy path — by hand and by time
-  When the user picks Archive on a task in any column
+  When the user presses Close on a task in any column (its key in the task's window, named "Close task" to a screen reader: the window's ✕ is Close)
   Then it leaves the board, keeps its status and history, and stands under its project's Archived with the status it had
   Given a task DONE for 2 days
   Then it archives itself with its subtasks that are DONE; the history says "Archived by Dispatcher"
@@ -870,8 +870,8 @@ Scenario: AC-282 happy path — answer and run in one
   And ⌘↩ instead keeps the comment alone (Save), the window open
   And for its agent's question Answer stands in Run's place and takes ⌘⇧↩ (terminum-dispatcher.md AC-285)
 
-Scenario: AC-282 happy path — Archive
-  When the user presses Archive, or ⌘⇧A, in a task's window
+Scenario: AC-282 happy path — Close
+  When the user presses Close, or ⌘⇧L, in a task's window
   Then the task is archived (AC-118) and its window closes
   When the user presses Bring back in an archived task's window
   Then it is back on the board and its window stays
@@ -1499,7 +1499,7 @@ Depends on: nothing more.
 - [x] AC-116 — `web/test/e2e_livenotes.mjs` (Convert to task from the list and the bar, Cancel, a refusal, Create, pressed twice, two tabs at once, the link to its line; `node web/test/e2e_live.mjs notes`)
 - [x] AC-117 — `cargo test tasks::marks`, `web/test/e2e_livedispatcher.mjs`, `web/test/e2e_tasklines.mjs`, `web/test/e2e_bannerproj.mjs` (its project), `web/test/e2e_askfold.mjs` (the counters), `web/test/e2e_boardphone.mjs` (the board's counters, their pulse)
 - [x] AC-118 — `cargo test tasks::archiving`, `web/test/e2e_liveboardtasks.mjs`
-- [x] AC-282 — `web/test/e2e_dlgkeys.mjs` (⌘⇧↩ sends and runs, Archive closes, a refused one stays), `web/test/e2e_liveboardpool.mjs` (the real page: ⌘⇧A archives and closes the window, Bring back keeps it)
+- [x] AC-282 — `web/test/e2e_dlgkeys.mjs` (⌘⇧↩ sends and runs, Close closes, a refused one stays), `web/test/e2e_liveboardpool.mjs` (the real page: ⌘⇧L archives and closes the window, Bring back keeps it)
 - [x] AC-119 — `cargo test tasks::store`
 - [x] AC-136 — `cargo test tasks::tell` (fresh settlement with and without background work, a new prompt), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_livebackground.mjs` (monitor-only Stop, work ending, immediate failure), `web/test/cardstate.test.mjs` (its background work)
 - [x] AC-133 — `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)

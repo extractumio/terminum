@@ -225,7 +225,7 @@ async function projectWindowChecks(page, opts) {
   check("AC-140 terminumd refuses it too, and nothing starts", /Fresh has no folder: set it in its window/.test(refusedRun.error) && (await j(`/api/tasks/${homeless}`)).status === "TODO", JSON.stringify(refusedRun));
   await pressCard(page, homeless);
   await page.waitForSelector("#taskbox[open]");
-  await page.click('#taskacts button:has-text("Archive")');
+  await page.click('#taskacts button:has-text("Close")');
   await page.waitForSelector("#taskbox", { state: "hidden" });   // archived, its window closes (AC-282)
 
   const pencil = async (name) => {
