@@ -142,11 +142,16 @@ fn asked(key: String, ask: impl FnOnce() -> Result<Vec<String>, String>) -> Opti
 
 /// Avoids repeated store turns for unchanged advice; a failed transaction is retried on the next walk.
 fn told(scope: &str, key: serde_json::Value, say: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    remember(scope, key, || say().map(|()| true))
+}
+
+/// `say` once per key, until it answers `true`: a walk's unchanged findings take no store turn (TERM-1237).
+pub(crate) fn remember(scope: &str, key: serde_json::Value, say: impl FnOnce() -> Result<bool, String>) -> Result<(), String> {
     let key = json!([scope, key]).to_string();
     if TOLD.lock().as_ref().is_some_and(|s| s.contains(&key)) {
         return Ok(());
     }
-    say()?;
+    if !say()? { return Ok(()); }
     let mut kept = TOLD.lock();
     let set = kept.get_or_insert_with(HashSet::new);
     if set.len() > 10_000 {

@@ -163,11 +163,11 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64, settings: &BTreeMap
 /// `product.external`: each guarded outside indicator's metric whose four-week average moved against its direction
 /// by more than its weekly noise plus the detector's margin, over the scoreboard's two four-week windows.
 pub(super) fn external(q: &Query<'_, '_>) -> Result<Measurements, String> {
-    let settings = super::settings::read(q.tx, q.project)?.settings.charter.outside_indicators;
+    let settings = &q.reads.settings(q.tx, q.project)?.charter.outside_indicators;
     if settings.is_empty() { return Ok(Measurements::missing("No outside indicator is set in the charter.")); }
     let margin = match q.detector.threshold { Threshold::Change { by } => by, _ => 0.0 };
     let mut out = Measurements::default();
-    for (setting, indicator) in settings.values().zip(read(q.tx, q.project, q.window.end, &settings)?) {
+    for (setting, indicator) in settings.values().zip(read(q.tx, q.project, q.window.end, settings)?) {
         let (Setting::Guarded(setting), Some(main)) = (setting, indicator.metrics.into_iter().next()) else {
             super::unavailable(&mut out, LEGACY);
             continue;

@@ -62,6 +62,17 @@ fn ac192_only_successfully_checked_advice_is_cached_in_its_own_store() {
     assert!(other, "a different store cannot inherit the cache hit");
 }
 
+// TERM-1237: a turn that wrote nothing is asked again; one that wrote is not.
+#[test]
+fn ac192_a_turn_that_wrote_nothing_is_not_remembered() {
+    let root = crate::testutil::fresh_dir("in-remember");
+    let scope = root.to_str().unwrap();
+    let mut calls = 0;
+    let mut say = || { calls += 1; Ok(calls > 1) };
+    for _ in 0..3 { remember(scope, json!(["gate"]), &mut say).unwrap(); }
+    assert_eq!(calls, 2, "a turn that wrote nothing is retried; one that wrote is remembered");
+}
+
 #[test]
 fn ac192_overlap_changes_are_said_but_commit_and_queue_place_changes_are_not() {
     let w = world("in-meaning", Settings::default());

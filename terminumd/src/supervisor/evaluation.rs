@@ -1,9 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! AC-218: detector windows include the completeness of their hook inputs.
 
+use std::{cell::{OnceCell, RefCell}, rc::Rc};
+
 use super::*;
+use super::{probe_arch::Architecture, settings::Settings};
 #[cfg(test)]
 use crate::tasks::ops::check_project;
+
+/// What one evaluation's queries share (TERM-1237): the project's saved settings, read at most once, and the
+/// Architecture sample, decoded once though each architecture rule reads it for each of its windows.
+#[derive(Default)]
+pub(super) struct Reads<'a> {
+    given: Option<&'a Settings>,
+    settings: OnceCell<Settings>,
+    architecture: RefCell<Option<(i64, Rc<Architecture>)>>,
+}
+
+impl<'a> Reads<'a> {
+    pub(super) fn new(settings: Option<&'a Settings>) -> Self {
+        Self { given: settings, ..Self::default() }
+    }
+
+    pub(super) fn settings(&self, tx: &Transaction, project: &str) -> Result<&Settings, String> {
+        if let Some(settings) = self.given.or_else(|| self.settings.get()) { return Ok(settings); }
+        let read = settings::read(tx, project)?.settings;
+        Ok(self.settings.get_or_init(|| read))
+    }
+
+    pub(super) fn architecture(&self, tx: &Transaction, project: &str, at: i64) -> Result<Option<(i64, Rc<Architecture>)>, String> {
+        probes::read_kept(tx, project, probes::ARCH, at, &mut self.architecture.borrow_mut())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct EvaluationInputs<'a> {
@@ -12,6 +40,8 @@ pub(super) struct EvaluationInputs<'a> {
     pub(super) hook_gaps: Option<&'a sensors::Gaps>,
     pub(super) current_state: bool,
     pub(super) observe_thresholds: bool,
+    /// The project's saved settings when the caller has just read them.
+    pub(super) settings: Option<&'a Settings>,
 }
 
 /// Validate every rule before opening the store. The catalog owns all SQL and all identifiers used in SQL.
@@ -35,7 +65,8 @@ pub(crate) fn evaluate(store: &Store, project: &str, at: i64, detectors: &[Detec
 pub(super) fn evaluate_snapshot(
     tx: &Transaction, project: &str, at: i64, detectors: &[Detector], inputs: EvaluationInputs<'_>,
 ) -> Result<Evaluation, String> {
-    let EvaluationInputs { first, weeks, current_state, observe_thresholds, hook_gaps } = inputs;
+    let EvaluationInputs { first, weeks, current_state, observe_thresholds, hook_gaps, settings } = inputs;
+    let reads = Reads::new(settings);
     let mut checked = Vec::new();
     for detector in detectors {
         let window = Window::of(at, detector.window_days);
@@ -43,7 +74,7 @@ pub(super) fn evaluate_snapshot(
         let mut data = if detector.mode != Mode::Off && hook_gaps.is_some_and(|gaps| gaps.affects(detector.rule, window)) {
             Measurements::missing(sensors::INCOMPLETE)
         } else {
-            measure_detector(tx, project, detector, window, current_state)?
+            measure(&Query { tx, project, detector, window, historical: !current_state, reads: &reads })?
         };
         let mut thresholds = BTreeMap::new();
         if observe_thresholds {
@@ -79,17 +110,20 @@ pub(super) fn evaluate_snapshot(
         &own_weeks
     };
     let calculator = attribution::Attribution::read(tx, project, weeks)?;
-    for (detector, checked) in detectors.iter().zip(&mut result.detectors) {
+    // Week by week, so each week's rules share the one probe sample `reads` keeps for it.
+    let mut samples = detectors.iter().map(|_| Vec::with_capacity(weeks.len())).collect::<Vec<_>>();
+    for week in weeks {
+        for ((detector, checked), out) in detectors.iter().zip(&result.detectors).zip(&mut samples) {
+            if checked.findings.is_empty() { continue; }
+            out.push(if !week.available || !detector.rule.needs_weekly_samples() { Measurements::default() } else {
+                detector.rule.query(&Query { tx, project, detector, window: Window::week(week.end), historical: true, reads: &reads })?
+            });
+        }
+    }
+    for ((detector, checked), samples) in detectors.iter().zip(&mut result.detectors).zip(samples) {
         if checked.findings.is_empty() {
             continue;
         }
-        let samples = weeks.iter().map(|week| {
-            if !week.available || !detector.rule.needs_weekly_samples() {
-                return Ok(Measurements::default());
-            }
-            let window = Window::week(week.end);
-            detector.rule.query(&Query { tx, project, detector, window, historical: true })
-        }).collect::<Result<Vec<_>, _>>()?;
         let indexed = samples.iter().map(|week| {
             week.readings.iter().map(|reading| (reading.key(), reading)).collect::<BTreeMap<_, _>>()
         }).collect::<Vec<_>>();
@@ -115,13 +149,16 @@ pub(super) fn evaluate_snapshot(
 pub(super) fn measure_detector(
     tx: &Transaction, project: &str, detector: &Detector, window: Window, current_state: bool,
 ) -> Result<Measurements, String> {
-    let query = Query { tx, project, detector, window, historical: !current_state };
-    if detector.mode == Mode::Off {
+    measure(&Query { tx, project, detector, window, historical: !current_state, reads: &Reads::default() })
+}
+
+fn measure(q: &Query<'_, '_>) -> Result<Measurements, String> {
+    if q.detector.mode == Mode::Off {
         Ok(Measurements::missing("Detector is off."))
-    } else if let Some(why) = detector.rule.present_only().filter(|_| !current_state) {
+    } else if let Some(why) = q.detector.rule.present_only().filter(|_| q.historical) {
         Ok(Measurements::missing(why))
     } else {
-        detector.rule.query(&query)
+        q.detector.rule.query(q)
     }
 }
 
