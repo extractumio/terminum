@@ -230,7 +230,7 @@ fn ac211_validation_and_readonly_snapshot() {
     }).unwrap();
     assert!(!held, "reader never took or saw the write turn");
     Connection::open(&f.path).unwrap().pragma_update(None, "user_version", (SCHEMA + 1) as i64).unwrap();
-    assert!(evaluate(&f.store, PROJECT, NOW, &[d]).unwrap_err().contains(&format!("schema is {}; Supervisor queries require {SCHEMA}", SCHEMA + 1)));
+    assert!(evaluate(&f.store, PROJECT, NOW, &[d]).unwrap_err().contains(&format!("schema is {}; snapshot queries require {SCHEMA}", SCHEMA + 1)));
 }
 
 // AC-211: failing after an earlier rule wrote must also roll back deduplication state.

@@ -104,11 +104,13 @@ async function liveFolderLink(page, { work, mod }) {
       const sel = document.querySelector("#tree .row.sel");
       return sel && /ipad/.test(sel.textContent) && names.some((n) => /coach\.png/.test(n)) ? names : null;
     }, null, { timeout: slack(8000) }).then((h) => h.jsonValue(), () => null);   // the listing comes late on a busy machine
-    let shown = null;
-    for (let i = 0; i < 15 && !shown; i++) {
+    let clicked = false, opened = false, shown = null;
+    for (let i = 0; i < 15; i++) {
       if (i) await page.waitForTimeout(400);       // the listing that makes it a link is on its way
       if (!(await clickText(page, "shots/ipad/", mod, true))) continue;
-      shown = await page.waitForSelector("#files:not([hidden])", { timeout: 8000 }).then(shownIn, () => null);
+      clicked = true;
+      opened = !!await page.waitForSelector("#files:not([hidden])", { timeout: 8000 }).catch(() => null);
+      if (opened) shown = await shownIn();
       break;
     }
     // Check the outside folder separately, after the wanted click finished and listings settled.
@@ -117,7 +119,7 @@ async function liveFolderLink(page, { work, mod }) {
     const other = await clickText(page, `${path.basename(outside)}/`, mod);
     const closed = await page.waitForSelector("#files:not([hidden])", { timeout: 1500 }).then(() => false, () => true);
     check("AC-35 a folder's printed path opens Files with the folder selected and open; a folder Files cannot show is no link",
-      closed && other && !!shown, JSON.stringify({ closed, other, shown }));
+      closed && other && !!shown, JSON.stringify({ clicked, opened, shown, other, closed }));
     const isOpen = !(await hidden());
     if (isOpen !== wasOpen) await toggleFiles();
   } finally {

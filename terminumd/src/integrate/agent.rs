@@ -24,13 +24,18 @@ pub fn tree_of_task(tx: &Transaction, key: &str) -> Result<Option<String>, Strin
     Ok(bs::by_task(tx, key)?.and_then(|b| b.agent_tree))
 }
 
+/// Batch, task, agent and budget for each pending start.
+pub(super) fn wanted(tx: &Transaction) -> Result<Vec<(i64, String, String, i64)>, String> {
+    ops::rows(tx, "SELECT b.id, t.slug, i.agent, i.agent_budget_minutes FROM integration_batches b JOIN tasks t ON t.id = b.task
+                   JOIN project_integration i ON i.project = b.project
+                   WHERE b.state = 'red' AND b.agent_wanted = 1 AND i.is_on = 1 AND i.agent IS NOT NULL", [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+}
+
 /// The red batches whose agent is to start, taken: each no longer wanted, its integration task's budget the
 /// project's. (batch, the task's ID, the agent).
 pub fn take_wanted(tx: &Transaction, at: i64) -> Result<Vec<(i64, String, String)>, String> {
-    let wanted: Vec<(i64, String, String, i64)> = ops::rows(tx, "SELECT b.id, t.slug, i.agent, i.agent_budget_minutes FROM integration_batches b JOIN tasks t ON t.id = b.task
-                   JOIN project_integration i ON i.project = b.project
-                   WHERE b.state = 'red' AND b.agent_wanted = 1 AND i.is_on = 1 AND i.agent IS NOT NULL", [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    let wanted = wanted(tx)?;
     for (batch, id, _, minutes) in &wanted {
         tx.execute("UPDATE integration_batches SET agent_wanted = 0 WHERE id = ?1", [batch]).map_err(sql)?;
         ops::set_budget(tx, DISPATCHER, id, Some(*minutes), at)?;

@@ -100,10 +100,20 @@ export class Pager {
   /** Index of `name` inside folder `n`, with its rows and expanded children consistent. */
   async locate(n: DirNode, name: string): Promise<number | null> {
     const epoch = this.host.epoch;
-    if (this.relocating.has(n)) await this.settled(n);
-    if (epoch !== this.host.epoch || await this.find(n, name) === null) return null;
-    await this.settled(n);
-    return epoch === this.host.epoch ? this.cached(n, name) : null;
+    for (;;) {
+      const read = n.read;
+      // A watch event can replace the listing while a clicked path is being found.
+      // Let its page and expanded siblings settle before using their row indices.
+      const refresh = read && this.reads.get(n)?.get(0);
+      if (refresh) await refresh.promise;
+      if (this.relocating.has(n)) await this.settled(n);
+      if (epoch !== this.host.epoch) return null;
+      if (read !== n.read) continue;
+      await this.find(n, name);
+      await this.settled(n);
+      if (epoch !== this.host.epoch) return null;
+      if (read === n.read) return this.cached(n, name);
+    }
   }
 
   /** Relocation itself uses the lookup without joining its own consistency barrier. */
