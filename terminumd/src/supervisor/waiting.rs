@@ -40,7 +40,7 @@ impl Hours {
     }
 
     /// The ages, in minutes, at which a waiting P0 task reaches level 2 and level 3.
-    fn minutes(self) -> (f64, f64) {
+    pub(super) fn minutes(self) -> (f64, f64) {
         (self.level2_hours * 60.0, (self.level2_hours + self.level3_hours) * 60.0)
     }
 }

@@ -124,6 +124,8 @@ pub(super) fn wait_human(q: &Query<'_, '_>) -> Result<Measurements, String> {
         if age.exceeds(q.detector.threshold).is_some() {
             age.evidence.extend(history_evidence.iter().cloned());
             out.readings.push(age);
+        } else if let Some(due) = age.limits(q.detector.threshold).and_then(|(_, limit)| super::beat::crossing(at, limit, q.window.end)) {
+            out.due_at(due);
         }
     }
     Ok(out)
