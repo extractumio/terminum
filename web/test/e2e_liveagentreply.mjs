@@ -3,20 +3,25 @@
 // A regular program prints the transcript; the pane has the agent window name.
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { check, shownPane, until } from "./check.mjs";
 
 export async function liveAgentReply(page, { tmux, work, shots }) {
   const previous = await shownPane(page, { tmux, work }), size = page.viewportSize();
   const file = path.join(work, "review.txt");
   const report = path.join(work, "weekly--report.html"), image = path.join(work, "review image.svg");
+  const label = "⧉ Battle card";
+  const linked = (href, text = label) => `\x1b]8;;${href}\x1b\\${text}\x1b]8;;\x1b\\`;
   fs.writeFileSync(report, "<!doctype html><p>Weekly report</p>");
   fs.writeFileSync(image, '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle r="12"/></svg>');
   const grid = ["  ┌──────┬──────┐", "  │ Band │ Rule │", "  ├──────┼──────┤", "  │ one  │    5 │", "  └──────┴──────┘"];
   fs.writeFileSync(file, ["● Bash(check)", "  ⎿  finished", "", "● Here are the three changes.",
     "  - Keep the log", "  - Check each item", "  - Record the result", "", "  The same review is in \x1b[34mnotes.md\x1b[0m.",
-    "", ...Array(9).fill("  This paragraph explains how the items are scored."), "", "  ## Results", "",
+    "", ...Array(9).fill("  This paragraph explains how the items are scored."), "", `  ## ${linked("https://docs.example/results", "Results")}`, "",
     "  #: 1", "  **Gap:** first item", "  ────────────", "  #: 2", "  *Next item*", "",
     "  Read `$LOG` once per item.", "", `  The file is ${report}.`, "",
+    `  ${label}, ${linked(pathToFileURL(image))} and ${linked(pathToFileURL(report))}.`, "",
+    `  The ordinary [destination](${linked("https://docs.example/outer", "weekly--report.html")}) and ${linked("ssh://devbox.example/x", "Unlinked label")}.`, "",
     "  [Report](weekly--report.html) and ![Preview](review%20image.svg). Missing: absent.png.", "",
     "  ```js", "  const sample = 'absent.png';", "  ```", "", "  ```mermaid", "  graph LR", "  A --> B", "  ```", ...grid, ...grid, "  The final paragraph stays with the reply.", "", "● Next message.", ""].join("\n"));
   const pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "claude", "-c", work, `cat '${file}'; exec sleep 120`);
@@ -41,6 +46,12 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
         && r.list === 3 && r.tables.join() === "1,1" && r.end === "The final paragraph stays with the reply." && r.next;
       check(`AC-31 live at ${width}px: one reply from the colored introduction through adjacent grids and closing prose`,
         await until(async () => ok(await read())), JSON.stringify(await read()));
+      const cards = page.locator("#term .body.markdown").getByRole("link", { name: label, exact: true });
+      check(`AC-31 live at ${width}px: identically named terminal links keep their own targets in rendered Markdown`,
+        JSON.stringify(await cards.evaluateAll(links => links.map(a => a.dataset.path))) === JSON.stringify([image, report]));
+      const heading = page.locator('#term .body.markdown h2#results a');
+      check(`AC-31 live at ${width}px: a linked heading keeps its anchor and the terminal address`,
+        await heading.evaluateAll(nodes => nodes[0]?.href) === "https://docs.example/results");
       if (shots) await page.locator("#term .body.markdown").screenshot({
         path: path.join(shots, `markdown-${page.context().browser().browserType().name()}-${width}.png`)
       });
@@ -51,13 +62,20 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
     await bare.waitFor({ timeout: 8000 });
     await body.locator("img.diagram").waitFor();
     check("AC-31 live: a report path, file link and image label are links, missing paths and fenced code stay literal",
-      await preview.count() === 1 && await body.getByRole("link", { name: "Report", exact: true }).count() === 1
+      await preview.count() === 1 && await body.getByRole("link", { name: "Unlinked label" }).count() === 0
+      && await body.getByRole("link", { name: "destination" }).getAttribute("data-path") === "weekly--report.html" && await body.getByRole("link", { name: "Report", exact: true }).count() === 1
       && await body.getByRole("link", { name: "absent.png" }).count() === 0 && await body.locator("pre a").count() === 0
       && await body.locator("pre .tok-keyword").count() > 0 && await body.locator("img:not(.diagram)").count() === 0);
     check("AC-31 live: the Markdown headings stay compact and prose is one point larger than its menu size", await body.evaluate(el =>
       parseFloat(getComputedStyle(el.querySelector("h2")).fontSize) <= 1.15 * parseFloat(getComputedStyle(el).fontSize)
       && Math.abs(parseFloat(getComputedStyle(el).fontSize) - parseFloat(getComputedStyle(el).getPropertyValue("--md-size")) - 96 / 72) < .01));
     const viewer = page.frameLocator("#file");
+    const cards = body.getByRole("link", { name: label, exact: true });
+    await cards.first().click({ timeout: 5000 });
+    await viewer.locator(".tab.active .tname", { hasText: "review image.svg" }).waitFor();
+    check("AC-31 live: clicking the displayed terminal label opens its picture in File",
+      await until(() => viewer.locator(".imgview img").evaluate(el => el.naturalWidth === 32)));
+    await page.click('button[data-view="term"]');
     await bare.click();
     await viewer.locator(".tab.active .tname", { hasText: "weekly--report.html" }).waitFor();
     check("AC-31 live: the printed report opens in the inline HTML viewer",
@@ -73,7 +91,7 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
     await page.locator('#term .wg[data-kind="markdown"] [data-act="copy"]').click();
     check("AC-31 live: Copy includes the introduction, Markdown tables and closing paragraph",
       await until(() => page.evaluate(() => window.copiedReply?.startsWith("Here are the three changes.")
-        && window.copiedReply.includes("| Band | Rule |") && window.copiedReply.endsWith("The final paragraph stays with the reply."))));
+        && window.copiedReply.includes("⧉ Battle card, ⧉ Battle card and ⧉ Battle card.") && window.copiedReply.includes("| Band | Rule |") && window.copiedReply.endsWith("The final paragraph stays with the reply."))));
     const raw = page.locator('#term .wg[data-kind="markdown"] [data-act="raw"]');
     await raw.click({ timeout: 5000 });
     const rawRows = () => page.evaluate(() => [...document.querySelectorAll("#term .ln:not(.wg-hid)")]

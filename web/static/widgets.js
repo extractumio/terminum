@@ -4,6 +4,7 @@
 // (widgetui.js); in its rendered form the region's other rows are hidden (wg-hid), in Raw they
 // show as before. Nothing is added to the
 // history's or the screen's children: term.js counts them as rows and blocks.
+import { linkRuns } from "./widgetlinks.js";
 import { refreshPaths } from "./widgetpaths.js";
 import { Folds } from "./folds.js";
 import { insideBox, tableRule } from "./drawntable.js";
@@ -29,8 +30,10 @@ function hash(s) {
 // program colored it.
 function info(r) {
   if (!r) return { text: "", eol: true, styled: false };
-  return (r.wgInfo ??= {
-    text: r.data.e ? r.txt : r.el.textContent.replace(/[︎️]/g, ""),
+  if (r.wgInfo) return r.wgInfo;
+  const text = r.data.e ? r.txt : r.el.textContent.replace(/[︎️]/g, "");
+  return (r.wgInfo = {
+    text, runs: linkRuns(r, text),
     eol: !!r.data.e,
     styled: r.data.r.some(([, fg, bg]) => (fg != null && fg !== "R") || (bg != null && bg !== "R")),
   });
@@ -157,7 +160,7 @@ export class Widgets {
     for (const r of [...found].reverse()) if (r.to >= cut && r.from < cut) cut = r.from;
     const at = performance.now(), live = [];
     for (const r of found) {
-      const key = `${r.kind}:${r.lang}:${hash(r.text)}`, part = rows.slice(r.from, r.to + 1);
+      const key = `${r.kind}:${r.lang}:${hash(r.links ? JSON.stringify([r.source, r.links]) : r.text)}`, part = rows.slice(r.from, r.to + 1);
       if (r.to < cut) { if (!(part[0].n <= this.final.at(-1)?.rows.at(-1).n)) this.final.push({ rows: part, key, region: r }); }
       else {
         live.push({ rows: part, key, region: r, live: true });

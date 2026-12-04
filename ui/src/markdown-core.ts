@@ -13,7 +13,7 @@ import { saidLabels } from "./said";
  *  ("" when it is not loaded: its alt text shows instead). */
 /** imagePath(path): the path a local image is filled from (api.ts hydrateRaw), "" for none. */
 /** said: a task's comment, its label lines set apart (said.ts). */
-export type MdEnv = { dir: string; imagePath: (path: string) => string; said?: boolean };
+export type MdEnv = { dir: string; imagePath: (path: string) => string; said?: boolean; labelText?: (source: string) => string };
 
 function markdown(options: { typographer?: boolean; breaks?: boolean }) {
   const md = new MarkdownIt({ html: false, linkify: true, ...options })
@@ -38,9 +38,10 @@ function markdown(options: { typographer?: boolean; breaks?: boolean }) {
   };
 
   // heading anchors, so "#section" links work inside the document
-  md.renderer.rules.heading_open = (tokens, idx, opts, _env, self) => {
+  md.renderer.rules.heading_open = (tokens, idx, opts, env, self) => {
     const inline = tokens[idx + 1];
-    const slug = inline?.content.toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-"); // GitHub-compatible slugs
+    const heading = inline?.content ?? "";
+    const slug = ((env as MdEnv | undefined)?.labelText?.(heading) ?? heading).toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s/g, "-"); // GitHub-compatible slugs
     if (slug) tokens[idx].attrSet("id", slug);
     return self.renderToken(tokens, idx, opts);
   };
@@ -50,7 +51,7 @@ function markdown(options: { typographer?: boolean; breaks?: boolean }) {
 const md = markdown({ typographer: true });
 // Terminal prose keeps its logical line feeds and literal paths such as "weekly--report.html".
 let terminal: ReturnType<typeof markdown>;
-export const terminalMarkdownHtml = (text: string): string => (terminal ??= markdown({ breaks: true })).render(text, { dir: "/", imagePath: () => "" });
+export const terminalMarkdownHtml = (text: string, labelText?: MdEnv["labelText"]): string => (terminal ??= markdown({ breaks: true })).render(text, { dir: "/", imagePath: () => "", labelText });
 
 export const renderMd = (text: string, env: MdEnv): string => md.render(text, env);
 

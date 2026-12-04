@@ -4,6 +4,7 @@
 // are {text, eol, styled}, as term.js knows them; widgets.js draws what this finds. A wrong
 // widget hides real output and a missed one costs nothing, so the rules ask for clear signs.
 import { drawnTable, insideBox, tableMarkdown, tableTop } from "./drawntable.js";
+import { markRow, restoreLabels, widgetSource } from "./widgetlinks.js";
 import { diffTable } from "./difftable.js";
 
 export const MAX_LINES = 2000;      // a longer region stays plain text (rendering it would cost more than it gives)
@@ -43,11 +44,13 @@ export const MERMAID_LANG = /^(mermaid|mermaidjs|mmd)$/i;
 
 /** Rows joined where iTerm wrapped them (no hard end): {text, from, to, styled} with row
  *  indexes; styled: a row of it has colors of its own. */
-export function logicalLines(rows) {
+export function logicalLines(rows, links) {
   const out = [];
   let cur = null;
   rows.forEach((r, i) => {
     if (!cur) cur = { text: "", from: i, to: i, styled: false };
+    if (links && r.runs) cur.display = (cur.display ?? cur.text) + markRow(r, links);
+    else if (cur.display != null) cur.display += r.text;
     cur.text += r.text;
     cur.to = i;
     cur.styled ||= !!r.styled;
@@ -66,8 +69,9 @@ const ROW_LINES = 40;        // the most lines one row of a pipe table a program
 function merged(lines, i, j, by = " ") {
   if (j === i) return lines[i];
   const part = lines.slice(i, j + 1);
-  return { ...lines[i], to: lines[j].to, styled: part.some((l) => l.styled),
-    text: part.map((l, k) => (k ? l.text.trim() : l.text.trimEnd())).filter(Boolean).join(by) };
+  const join = texts => texts.map((t, k) => k ? t.trim() : t.trimEnd()).filter(Boolean).join(by);
+  const display = part.some(l => l.display != null) ? join(part.map(l => l.display ?? l.text)) : undefined;
+  return { ...lines[i], to: lines[j].to, styled: part.some(l => l.styled), text: join(part.map(l => l.text)), display };
 }
 // `at`: the lines read once by joinTableRows: {lines, trim (their texts trimmed), bars (their bars),
 // next (the first separator line from each)}
@@ -181,7 +185,8 @@ export const regions = (rows, end) => scan(rows, end).found;
  *  the first row of a drawn table whose last rule is not printed yet, or may not be, or null. A
  *  marked reply in an agent pane keeps its opener until its extent is known. A table region's `table.open`: it may go on (nothing after it yet, or its bottom rule not there). */
 export function scan(rows, end = rows.length, changes = rows.length, agent = false) {
-  const original = logicalLines(rows.slice(0, end));
+  const links = [];
+  const original = logicalLines(rows.slice(0, end), links);
   if (agent) original.forEach((line, i) => { if (REPLY.test(line.text)) line.replyAt = i; });
   const lines = joinTableRows(original);
   const next = rows[end]?.text ?? null;                           // the cursor's row
@@ -190,17 +195,18 @@ export function scan(rows, end = rows.length, changes = rows.length, agent = fal
   let noRun = -1, waiting = null;
   const add = (kind, a, b, lang, text, guessed = false, table = undefined) => {
     if (b - a + 1 > MAX_LINES || !text.trim() || (!table && lines.slice(a, b + 1).some((l) => l.styled))) return;
-    found.push({ kind, from: lines[a].from, to: lines[b].to, lang, text, guessed, table, line: a, lastLine: b });
+    const display = kind === "markdown" && links.length ? body(lines, a, b, true) : null;
+    found.push({ ...widgetSource(display, links), kind, from: lines[a].from, to: lines[b].to, lang, text, guessed, table, line: a, lastLine: b });
   };
   for (let i = 0; i < lines.length; i++) {
     if (lines[i].replyAt != null) {
-      const reply = agentReply(original, lines[i].replyAt);
+      const reply = agentReply(original, lines[i].replyAt, links);
       // A boundary on the mutable screen can disappear before the next scan.
       if (reply && reply.boundary >= Math.min(end, changes)) open = Math.min(open, i);
       if (reply?.text) {
         const first = i;
         while (i + 1 < lines.length && lines[i + 1].from <= reply.to) i++;
-        found.push({ kind: "markdown", from: lines[first].from, to: reply.to, lang: "markdown", text: reply.text,
+        found.push({ ...widgetSource(reply.display, links), kind: "markdown", from: lines[first].from, to: reply.to, lang: "markdown", text: reply.text,
           guessed: false, line: first, lastLine: i });
         continue;
       }
@@ -236,7 +242,7 @@ export function scan(rows, end = rows.length, changes = rows.length, agent = fal
     // a run that is no document has none inside it either (its fences are still looked at); a
     // tool's output may be one from its first line, its mark read as indentation
     const tool = TOOL_OUT.test(lines[i].text) && i > noRun ? lines[i] : null;
-    if (tool) lines[i] = { ...tool, text: tool.text.replace("⎿", " "), first: true };
+    if (tool) lines[i] = { ...tool, text: tool.text.replace("⎿", " "), display: tool.display?.replace("⎿", " "), first: true };
     let doc;
     try {
       doc = i > noRun ? markdownRun(lines, i) : null;
@@ -275,8 +281,8 @@ export function scan(rows, end = rows.length, changes = rows.length, agent = fal
 
 // A region's text without the indentation all its lines share: a coding agent indents its tools'
 // output, and Markdown takes text indented 4 spaces for code.
-function body(lines, a, b) {
-  const part = lines.slice(a, b + 1).map((l) => l.text);
+function body(lines, a, b, display = false) {
+  const part = lines.slice(a, b + 1).map(l => display ? l.display ?? l.text : l.text);
   const cut = Math.min(...part.filter((t) => t.trim()).map((t) => t.length - t.trimStart().length));
   return part.map((t) => t.slice(Math.min(cut, t.length - t.trimStart().length))).join("\n");
 }
@@ -360,12 +366,13 @@ function comment(lines, i) {
 // A Claude Code or Codex message has a two-column gutter. Its extent is known even before
 // its first Markdown sign appears. Work from logical rows before pipe-table repair, so a
 // pipe or a drawn grid inside a code sample stays exactly as printed.
-function agentReply(original, start) {
+function agentReply(original, start, links) {
   const first = original[start].text.replace(REPLY, "");
   if (TOOL_CALL.test(first)) return null;
   let prose = [], literal = [], close = null;
   let signs = 0, blocks = 0, heading = false, to = null;
-  const chunks = [];
+  const chunks = [], display = links.length ? [] : null;
+  const emit = (text, marked = text) => { chunks.push(text); display?.push(marked); };
   function flushProse() {
     const lines = joinTableRows(prose);
     for (let j = 0; j < lines.length; j++) {
@@ -375,15 +382,25 @@ function agentReply(original, start) {
       if (table) {
         const indent = t.match(/^ */)[0];
         const source = drawn ? tableMarkdown(drawn).split("\n").map(row => indent + row) : lines.slice(j, table.to + 1).map(l => l.text);
-        if (chunks.at(-1)?.trim()) chunks.push("");
-        chunks.push(source.join("\n"));
-        if (lines[table.to + 1]?.text.trim()) chunks.push("");
+        const raw = source.join("\n");
+        let marked = raw;
+        const part = lines.slice(j, table.to + 1);
+        if (display && part.some(l => l.display != null)) {
+          const cells = part.map(l => ({ text: l.display ?? l.text }));
+          if (drawn) {
+            const rich = drawnTable(cells, 0, MAX_LINES);
+            if (rich) marked = tableMarkdown({ ...rich, align: drawn.align }).split("\n").map(row => indent + row).join("\n");
+          } else marked = cells.map(l => l.text).join("\n");
+        }
+        if (chunks.at(-1)?.trim()) emit("");
+        emit(raw, restoreLabels(marked, links) === raw ? marked : raw);
+        if (lines[table.to + 1]?.text.trim()) emit("");
         blocks++;
         j = table.to;
       } else {
         if (HEADING.test(t.trimStart())) heading = true;
         else if (sign(lines, j)) signs++;
-        chunks.push(t);
+        emit(t, lines[j].display ?? t);
       }
     }
     prose = [];
@@ -397,7 +414,7 @@ function agentReply(original, start) {
     if (close) {
       literal.push(t);
       if (close.test(t)) {
-        chunks.push(literal.join("\n"));
+        emit(literal.join("\n"));
         close = null;
         blocks++;
         to = row.to;
@@ -409,14 +426,15 @@ function agentReply(original, start) {
         close = closingFence(fence[2]);
         literal = [t];
       } else {
-        prose.push({ ...row, text: t });
+        const marked = k === start ? row.display?.replace(REPLY, "") : row.display?.slice(2);
+        prose.push({ ...row, text: t, display: marked });
         if (t.trim()) to = row.to;
       }
     }
   }
   flushProse();
-  while (chunks.length && !chunks.at(-1).trim()) chunks.pop();
-  return { boundary: original[k]?.from ?? Infinity, to, text: (heading || signs >= 2 || (signs && blocks)) && chunks.join("\n") };
+  while (chunks.length && !chunks.at(-1).trim()) { chunks.pop(); display?.pop(); }
+  return { boundary: original[k]?.from ?? Infinity, to, display: display?.join("\n"), text: (heading || signs >= 2 || (signs && blocks)) && chunks.join("\n") };
 }
 
 // A run of Markdown starting at line i: from a sign, on over gaps of at most GAP lines to the

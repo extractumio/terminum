@@ -98,6 +98,7 @@ Scenario: AC-31 happy path — a marked agent reply reads as one Markdown docume
 Scenario: AC-31 happy path — files in a rendered terminal reply
   Given a Markdown reply names an existing report by path and includes a local Markdown link and image
   Then the bare path in prose or an inline code span, the link label and the image description open their files in File on the pane's host
+  And a label linked by the terminal program (OSC 8, AC-35) opens its own file or web address in rendered Markdown, even when other labels have the same text; Copy keeps the printed text
   And an unknown bare path stays text, a remote image stays a link, and no image bytes are fetched until opened
   And fenced source keeps its indentation and syntax colors, a Mermaid fence draws its diagram, and the prose is one point larger than the configured Markdown size
 
