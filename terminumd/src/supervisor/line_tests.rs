@@ -288,6 +288,8 @@ async fn ac229_next_channel_weekly_test_and_local_recovery() {
     let local = f.store.snapshot(SCHEMA, incidents_api::pending).unwrap();
     assert_eq!(local.len(), 1);
     assert!(local[0].happened.contains("Channel 1: Exit status 17."));
+    let card = serde_json::to_value(&local[0]).unwrap();
+    assert!(card["task"].is_string(), "AC-244: the line failure has a thread before any collector beat");
     let signals = crate::supervisor::signals(&f.store, PROJECT).unwrap();
     assert_eq!(signals[0].detector, "self.line_dead");
     assert!(week(NOW + WEEK + 1).is_none(), "line health does not send itself recursively");
