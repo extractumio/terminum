@@ -3,8 +3,8 @@
 """A worktree's targeted checks (spec AC-104): the tests of what changed, the tests that cite the
 acceptance cases it touches, and the critical functions; a pass is kept per content
 (.checks/changed-<id>.ok, and in git's common folder for every tree of the repository), so the same content runs once, and a
-tree that merged origin/main into a commit whose content passed reuses that pass while origin/main changed none of
-its files and none of the checks (AC-198). Before its first timed step it waits for a
+tree that merged origin/main into a commit whose content passed keeps that pass while origin/main changed none of
+the checks: only the files the merge changed with it are checked again, as a change of their own (AC-198). Before its first timed step it waits for a
 quiet machine (scripts/load_gate.py, AC-146); still busy after 15 minutes, the timed steps are skipped and
 said in red last, here and by make land (.checks/skipped). A step that runs real programs (a timed one,
 the smoke step) and fails runs once more, unchanged; passing then, it counts and is said in red last the same
@@ -104,37 +104,49 @@ def shared_mark(ident, root=None, kind="ok"):
         return None
 
 
-def own_commit(base, root):
-    """The commit a clean tree holds under its merge of `base`, Prepare's: the merge's first parent; else None."""
-    if git("status", "--porcelain", cwd=root, check=False).strip():
-        return None
-    parents = git("rev-list", "--parents", "-n", "1", "HEAD", cwd=root, check=False).split()[1:]   # none outside git
-    if len(parents) != 2 or subprocess.run(["git", "merge-base", "--is-ancestor", parents[1], base], cwd=root).returncode:
-        return None
-    return parents[0]
+MERGES_MOST = 8   # merges of the base looked under for a commit that passed: an agent's own, then Prepare's
+
+
+def under_merges(base, root):
+    """(commit, its content id) of each commit under HEAD's merges of `base`, newest first, MERGES_MOST at most: a
+    merge's first parent while its second is in `base`; none outside git, or when HEAD is no such merge."""
+    lines = [line.split() for line in git("log", "--first-parent", "-n", str(MERGES_MOST + 1), "--format=%H %T %P", "HEAD",
+                                          cwd=root, check=False).splitlines()]
+    for (_, _, *parents), (under, tree, *_) in zip(lines, lines[1:]):
+        if len(parents) != 2 or subprocess.run(["git", "merge-base", "--is-ancestor", parents[1], base], cwd=root).returncode:
+            return
+        yield under, content_id(tree)
 
 
 def own_pass(base, root=None):
-    """(True, what the checks say) when they reuse the pass of the commit a tree merged `base` into (AC-198), else
-    (False, why not): reused only when that commit's content passed (in this tree, or clean in any) and `base`, since
-    their merge base, changed none of its files and none of the checks and the landing themselves (PIPELINE)."""
+    """(True, what the checks say, the files to check again) when they keep the pass of the newest commit under the
+    tree's merges of `base` whose content passed (in this tree, or clean in any), else (False, why not, None). Kept
+    unless `base` changed the checks and the landing themselves (PIPELINE). Checked again: every file but its own
+    that is still as it had it and the merged target's that is as the target has it, so one both changed, however
+    it merged, one edited in a merge, and one whose change, its own or the target's, a merge dropped. None such:
+    nothing runs (AC-198)."""
     root = root or REPO
-    own = own_commit(base, root)
-    if not own:
-        return False, f"no pass on this content, and HEAD is no clean merge of {base}"
-    ident = content_id(git("rev-parse", f"{own}^{{tree}}", cwd=root).strip())
-    if not has_passed(ident, root):
-        mark = shared_mark(ident, root, "warned")
-        warned = mark.read_text().strip() if mark and mark.exists() else None
-        return False, f"its pass on {own[:9]} {warned}: that tree's own" if warned else f"no pass recorded on {own[:9]}"
-    names = lambda between: set(git("diff", "--name-only", "--no-renames", between, cwd=root).splitlines())  # noqa: E731
-    theirs = names(f"{own}...{base}")
-    for what, hit in (("the checks", theirs & PIPELINE), ("its files", theirs & names(f"{base}...{own}"))):
-        if hit:
-            listed = sorted(hit)
-            more = f" and {len(listed) - 3} more" if len(listed) > 3 else ""
-            return False, f"{base} changed {what} since {own[:9]}: {' '.join(listed[:3])}{more}"
-    return True, f"targeted: own pass on {own[:9]} reused: {base} changed none of its files"
+    under = [] if git("status", "--porcelain", cwd=root, check=False).strip() else list(under_merges(base, root))
+    if not under:
+        return False, f"no pass on this content, and HEAD is no clean merge of {base}", None
+    own = next((commit for commit, ident in under if has_passed(ident, root)), None)
+    if not own:   # a pass with a warning, a tree's own, is said with its commit; else the commit merged into last
+        marks = ((commit, shared_mark(ident, root, "warned")) for commit, ident in under)
+        warned = next((f"its pass on {commit[:9]} {mark.read_text().strip()}: that tree's own" for commit, mark in marks if mark and mark.exists()), None)
+        return False, warned or f"no pass recorded on {under[0][0][:9]}", None
+    names = lambda *between: set(git("diff", "--name-only", "--no-renames", *between, cwd=root).splitlines())  # noqa: E731
+    if hit := names(f"{own}...{base}") & PIPELINE:
+        return False, f"{base} changed the checks since {own[:9]}: {listed(hit)}", None
+    ours, theirs = names(f"HEAD^2...{own}"), names(f"{own}...HEAD^2")   # HEAD^2: the target as merged last
+    again = sorted((theirs | names(own, "HEAD")) & (ours | names("HEAD^2", "HEAD")))
+    said = f"kept: checked again, what the merge of {base} changed with it: {listed(again)}" if again else f"reused: {base} changed none of its files"
+    return True, f"targeted: own pass on {own[:9]} {said}", again
+
+
+def listed(files):
+    """Three files named and the rest counted."""
+    files = sorted(files)
+    return " ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
 
 
 def has_passed(ident, root=None):
@@ -162,9 +174,10 @@ def is_doc(path):
     return path.endswith(".md") or path.startswith("docs/")
 
 
-def touched_cases(files, merge_base, cwd=REPO, head=None):
-    """Cases named on the changed lines (against the work tree, or commit `head`), or at the top of a changed source file."""
-    cases = set(AC.findall("\n".join(line for line in git("diff", "-U0", merge_base, *([head] if head else []), cwd=cwd).splitlines()
+def touched_cases(files, merge_base, cwd=REPO, head=None, only=()):
+    """Cases named on the changed lines (against the work tree, or commit `head`; of the files `only`, when given), or
+    at the top of a changed source file."""
+    cases = set(AC.findall("\n".join(line for line in git("diff", "-U0", merge_base, *([head] if head else []), "--", *only, cwd=cwd).splitlines()
                                      if line[:1] in "+-" and line[:3] not in ("+++", "---"))))
     for name in files:
         if not is_doc(name):
@@ -440,16 +453,18 @@ def main(argv):
             print(f"  {name}: {command}")
         return 0
     ident = tree_id()
-    # this content passed, or the commit a merge of the base went into, which the base left alone (AC-198)
+    # this content passed, or the commit under its merges of the base: only what a merge changed with it runs (AC-198)
     if not args.force:
-        reused, said = (True, f"targeted: passed already on {ident}") if has_passed(ident) else own_pass(args.base)
-        if reused:
-            print(said)
+        reused, said, again = (True, f"targeted: passed already on {ident}", []) if has_passed(ident) else own_pass(args.base)
+        print(said if reused else f"targeted: no pass reused: {said}")
+        if reused and not again:
             say_late(REPO)
             if note(REPO, "skipped"):
                 print("note: --force runs them")
             return 0
-        print(f"targeted: no pass reused: {said}")
+        if again:   # the rest passed under the merge: these alone, a doc by the docs step, code with its own cases
+            code = [f for f in again if not is_doc(f)]
+            steps = plan(again, touched_cases(code, merge_base, only=code) if code else set())
     failed = run(steps)
     say_failed(REPO, failed)
     print(f"targeted: FAIL {' '.join(failed)}" if failed else "targeted: PASS")
