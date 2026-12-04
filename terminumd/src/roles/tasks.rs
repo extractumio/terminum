@@ -157,14 +157,28 @@ pub async fn move_task_to_project(app: &Shared, boss: &Boss, args: &Value) -> Re
         if let Some(up) = &t.parent {
             return Err(format!("{} is a subtask of {up}: move {up}, or take it out with update_task parent \"none\" first.", t.id));
         }
-        if runs::holding(tx, &t.key)?.is_some() {
-            return Err(format!("{} runs: stop_task first, then move it.", t.id));
+        let family: Vec<(String, String)> = std::iter::once((t.key.clone(), t.id.clone()))
+            .chain(ops::rows(tx, "SELECT id, slug FROM tasks WHERE parent = ?1", [&t.key], |r| Ok((r.get(0)?, r.get(1)?)))?).collect();
+        for (key, slug) in &family {
+            // what runs, waits for a slot or is queued to integrate stays in its project's queues: called off first
+            if runs::holding(tx, key)?.is_some() || waits::of_task(tx, key)?.is_some() {
+                return Err(format!("{slug} runs or waits to run: stop_task first, then move it."));
+            }
+            if crate::tasks::integration_queue::entry_of(tx, key)?.is_some() {
+                return Err(format!("{slug} is queued to integrate: let it land or withdraw it first."));
+            }
         }
         let at = ops::now();
-        // its session stays in this project: a session stands in one (terminum-kanban.md AC-113)
-        ops::change_project(tx, &b.user, &t.id, &to, Some("unlink"), at)?;
+        // a session stands in one project (terminum-kanban.md AC-113): every one the family held stays here, unlinked
+        for (key, slug) in &family {
+            if ops::get(tx, key)?.session.is_some() {
+                ops::link(tx, &b.user, slug, None, at)?;
+            }
+        }
+        ops::change_project(tx, &b.user, &t.id, &to, None, at)?;
         let moved = ops::get(tx, &t.key)?;
-        crate::tasks::comments::comment_as(tx, &b.user, true, &moved.id, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
+        // the reason is not the manager's word to the new project's workers: never carried into a run's prompt (AC-209)
+        crate::tasks::comments::comment_as(tx, &b.user, false, &moved.id, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
         let kids = ops::rows(tx, "SELECT slug FROM tasks WHERE parent = ?1 ORDER BY number", [&t.key], |r| r.get::<_, String>(0))?;
         Ok((t.id, moved.id, kids, name))
     }).await?;

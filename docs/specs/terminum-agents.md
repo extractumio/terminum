@@ -71,7 +71,7 @@ Open questions: none.
 | AC-178 | [SHOULD / P1] | A manager's call is run only when it comes from under the pane it names, and what writes only from that pane's main agent. |
 | AC-179 | [MUST / P0] | A manager starts its project's tasks on the pool's agents through Dispatcher, answers and goes on with them, stops them, reads what runs and the project's numbers, and lists, reads, types into and closes its project's other sessions, never another manager's; its words reach an agent as the manager's, never as a human's. |
 | AC-180 | [MUST / P0] | A manager adds, changes and removes its project's pool's agents and its project's schedules by the board's own rules, in force at once, each under its name. |
-| AC-295 | [SHOULD / P1] | A manager moves a task of its project, its subtasks with it, to another project named by its ID letters or name: each takes that project's next free ID, the old one still finds it, its session stays behind unlinked, its reason the manager's comment; a subtask and a task a run holds are refused. |
+| AC-295 | [SHOULD / P1] | A manager moves a task of its project, its subtasks with it, to another project named by its ID letters or name: each takes that project's next free ID, the old one still finds it, its session stays behind unlinked, its reason the manager's comment, never carried into a run's prompt; a subtask, and a family a run holds, waits to run or integrates, are refused. |
 | AC-283 | [MUST / P0] | A manager reads its project's setup and what it still lacks, and sets its ID letters, language, task template, agents at once and memory limits; the `terminum-onboard` skill in terminum's Claude Code plugin onboards a project from its folder with these tools, asking the user only what the folder cannot tell, and names each switch that stays the human's. |
 | AC-181 | [MUST / P0] | Every tool of `terminum mcp` runs from a shell by `terminum tool`, as the session of the pane it runs in or, outside a pane, as a token's role and project; a token is made and removed only outside terminum's panes and kept as its hash. |
 | AC-207 | [MUST / P0] | Under a shared Codex app-server terminum takes no pane from the environment, so no session reports into another's pane or gets its role; `terminum mcp` there offers one tool saying why and how to start Codex instead, and `terminum hooks` says when such a server runs. |
@@ -550,8 +550,9 @@ Scenario: AC-295 happy path — moved with its subtasks
   And the task keeps its status, severity, owner, text, comments and files; the agent chosen for it is dropped, as its old project's (terminum-dispatcher.md AC-137)
   When the project is named by its ID letters in any case ("WEB", "web") or its name
   Then it is found the same
-  When the task has a session
-  Then the session stays in api, unlinked from the task (terminum-kanban.md AC-113)
+  When the task or a subtask has a session, a run's that ended among them (terminum-dispatcher.md AC-185)
+  Then each session stays in api, unlinked from the task (terminum-kanban.md AC-113)
+  And the reason is never carried into a run's prompt as the manager's words (terminum-dispatcher.md AC-209): web's workers do not take api's manager for theirs
 
 Scenario Outline: AC-295 failure — refused with what to do
   When api's manager calls move_task_to_project with <what>
@@ -563,7 +564,8 @@ Scenario Outline: AC-295 failure — refused with what to do
     | a project that is none, or Default | No project "Default": name one by its ID letters or its name: API (api), WEB (web). |
     | its own project | API-12 is in api already. |
     | a subtask | API-13 is a subtask of API-12: move API-12, or take it out with update_task parent "none" first. |
-    | a task a run holds (terminum-dispatcher.md AC-138) | API-7 runs: stop_task first, then move it. |
+    | a task, or a subtask, that a run holds or that waits for a slot (terminum-dispatcher.md AC-138, AC-158) | API-7 runs or waits to run: stop_task first, then move it. |
+    | a task, or a subtask, queued to integrate (terminum-integration.md AC-187) | API-7 is queued to integrate: let it land or withdraw it first. |
     | a task of another project, a moved one among them | WEB-2 is outside your project. |
 
 Scenario: AC-295 failure — a worker
