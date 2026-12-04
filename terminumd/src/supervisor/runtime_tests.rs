@@ -288,7 +288,7 @@ async fn ac219_independent_watchdog_reports_three_misses_once_and_honors_recover
 
     assert!(supervisor::signals(s, OTHER).unwrap().is_empty());
     collect_project(&app, &ready(s), || NOW + 3 * BEAT).unwrap();
-    report_dead(s, &live, live.last_ok, NOW + 3 * BEAT).unwrap();
+    report_dead(s, &app.supervisor.beats, &live, live.last_ok, NOW + 3 * BEAT).unwrap();
     assert_eq!(supervisor::signals(s, PROJECT).unwrap()[0].state, State::Resolved);
 }
 

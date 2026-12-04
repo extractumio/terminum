@@ -17,7 +17,7 @@ pub(super) const AGED: [Rule; 3] = [Rule::WaitHuman, Rule::Starved, Rule::UserBu
 #[derive(Clone, Copy)]
 pub(super) struct Beat {
     generation: i64,
-    /// The end of the last pass that finished, whether it wrote or not.
+    /// The time of the last pass that finished, whether it wrote or not.
     pub ran: i64,
     /// When an aged rule's reading next crosses one of its limits; none ahead: only a change runs them.
     pub aged_due: Option<i64>,
@@ -47,10 +47,20 @@ impl Beats {
         beats.insert(project.to_owned(), beat);
     }
 
+    /// A wake (an owner's ruling, an incident press, a finding) makes every project's next pass run its chores.
+    pub(super) fn chores_now(&self) {
+        for beat in self.0.lock().values_mut() { beat.chores_at = i64::MIN; }
+    }
+
     /// The later of the stored heartbeat and this generation's last pass in memory.
     pub(super) fn last_ok(&self, project: &str, generation: i64, stored: Option<i64>) -> Option<i64> {
         stored.max(self.get(project, generation).map(|b| b.ran))
     }
+}
+
+/// Whether a pass at `at` runs the chores: none in memory (a restart, a switch), a wake, or `CHORES_EVERY` since.
+pub(super) fn chores_due(memo: Option<Beat>, at: i64) -> bool {
+    memo.is_none_or(|m| at.saturating_sub(m.chores_at) >= CHORES_EVERY)
 }
 
 impl Measurements {

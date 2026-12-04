@@ -49,8 +49,10 @@ export async function liveIncidents(page, opts) {
     if (!await until(async () => Boolean((await j(api)).last_ok), 30000)) throw new Error("The drill's collector did not start.");
 
     const start = Date.now();
-    intoStore(app, `CREATE TRIGGER stall_incident_collector BEFORE UPDATE OF last_ok ON project_supervisor
-      WHEN NEW.project = '${project}' BEGIN SELECT RAISE(ABORT, 'test collector stopped'); END;`);
+    // A quiet beat writes nothing (AC-217): a journal change makes the stalled collector try its commit.
+    intoStore(app, `CREATE TRIGGER stall_incident_collector BEFORE UPDATE OF cursor ON project_supervisor
+      WHEN NEW.project = '${project}' BEGIN SELECT RAISE(ABORT, 'test collector stopped'); END;
+      INSERT INTO supervisor_changes (project, source, source_id) VALUES ('${project}', 'tasks', 'stall-drill');`);
     stalled = true;
     await Promise.all([page, phone, files].map((p) => p.locator(BAR).getByText("Incident drill", { exact: false })
       .waitFor({ timeout: 60000 })));

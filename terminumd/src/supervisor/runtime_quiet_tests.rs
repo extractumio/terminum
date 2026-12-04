@@ -79,3 +79,21 @@ async fn ac213_an_aged_rule_runs_when_its_age_crosses_the_limit_not_every_beat()
     collect_project(&app, &ready(s), || crosses + 1).unwrap();
     assert!(aged(), "the bug's age crossed its limit with no change on the board");
 }
+
+/// An owner's ruling, an incident press or a round's finding writes no journal row: its wake runs the chores at once.
+#[tokio::test]
+async fn ac217_a_wake_runs_the_chores_on_the_next_beat() {
+    let (root, app) = crate::testutil::app_with_tasks("supervisor-wake");
+    let s = &app.tasks;
+    set_enabled(s, PROJECT, true, NOW).unwrap();
+    for at in [NOW, NOW + BEAT, NOW + 2 * BEAT] { collect_project(&app, &ready(s), || at).unwrap(); }
+    let version = commits(&root);
+    let before = version();
+    app.supervisor.wake();
+    collect_project(&app, &ready(s), || NOW + 3 * BEAT).unwrap();
+    assert!(version() > before, "the woken beat wrote");
+    assert_eq!(ready(s).last_ok, Some(NOW + 3 * BEAT));
+    let quiet = version();
+    collect_project(&app, &ready(s), || NOW + 4 * BEAT).unwrap();
+    assert_eq!(version(), quiet, "the next beat is quiet again");
+}

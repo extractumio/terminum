@@ -61,7 +61,8 @@ pub(super) fn evaluate_snapshot(
             data.readings.iter().map(|r| ((r.subject_kind.to_owned(), r.subject_id.clone(), r.metric.to_owned()),
                 r.limits(detector.threshold).map(|_| (r.value, r.comparison)))).collect()
         } else { BTreeMap::new() };
-        let due = super::beat::next_crossing(&data.readings, detector, at, data.due);
+        let due = super::beat::AGED.contains(&detector.rule)
+            .then(|| super::beat::next_crossing(&data.readings, detector, at, data.due)).flatten();
         let mut findings = collect_findings(&mut data, detector, window, current_state);
         findings.sort_by(|a, b| a.key().cmp(&b.key()));
         checked.push(Checked {

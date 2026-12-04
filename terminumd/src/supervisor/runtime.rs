@@ -159,6 +159,7 @@ impl Runtime {
     }
 
     pub(crate) fn wake(&self) {
+        self.beats.chores_now();
         self.changed.notify_one();
     }
 
@@ -239,8 +240,9 @@ fn read_batch(
     let samples_ready = project.last_sample.is_some_and(|last| last >= previous);
     let hooks_ready = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_hook_counts WHERE project = ?1 AND at >= ?2)",
         (&project.id, previous), |r| r.get::<_, bool>(0)).map_err(sql)?;
-    // An aged rule's reading changes level only when its age crosses a limit; a change or a sample runs it anyway.
-    let age_due = memo.is_none_or(|m| m.aged_due.is_some_and(|due| at >= due));
+    // An aged rule's reading changes level only when its age crosses a limit; a change or a sample runs it anyway, and
+    // the chores do, for what reaches no journal: another project's run freeing a shared agent's slot, a slot setting.
+    let age_due = beat::chores_due(memo, at) || memo.is_some_and(|m| m.aged_due.is_some_and(|due| at >= due));
     let rules = Rule::ALL.iter().copied().filter(|rule| match rule {
         Rule::CollectorDead | Rule::LineDead => false,
         Rule::QueueGrowth | Rule::LimitNear | Rule::StalePlan => samples_ready || sampled || scan_due,
@@ -296,7 +298,7 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
     let aged_due = batch.evaluation.as_ref().and_then(|e| beat::aged_due(&e.detectors));
     // A quiet beat writes nothing: the heartbeat is in memory for the watchdog (AC-219), stored with the chores.
     let news = evaluated.is_some() || batch.sampled || !pending.is_empty();
-    let chores = memo.is_none_or(|m| at - m.chores_at >= beat::CHORES_EVERY);
+    let chores = beat::chores_due(memo, at);
     if !(news || chores || project.reported_dead) {
         app.supervisor.beats.ran(&project.id, project.generation, at, aged_due, false);
         return Ok(());
@@ -318,24 +320,32 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
     }
     if committed {
         pending.committed();
-        let (changed, nudges) = app.tasks.with(|tx| {
-            if rounds::enabled(tx, &project.id)? != Some(project.generation) { return Ok((Vec::new(), Vec::new())); }
-            let at = clock();
-            if sunset_due { super::config_lifecycle::advance(tx, &project.id, project.enabled_at, at)?; }
-            let mut changed = super::fix_tasks::advance(tx, &project.id, at)?;
-            if evaluated.is_some() { super::measures::observe_resolutions(tx, &project.id, at)?; }
-            changed.extend(super::decisions::advance(tx, &project.id, at)?);
-            super::decisions::charter_due(tx, &project.id, at)?;
-            if evaluated.is_some() { changed.extend(super::decisions::retro(tx, &project.id, at)?); }
-            changed.extend(super::thread::backfill(tx, &project.id, at)?);
-            let nudges = evaluated.map(|tick| super::nudges::collected(tx, &project.id, tick, at)).transpose()?.unwrap_or_default();
-            super::digest::publish(tx, &project.id, at)?;
-            Ok((changed, nudges))
-        })?;
-        for id in changed { crate::tasks::api::told(app, &id); }
-        super::holds_api::nudged(app, &nudges);
-        app.supervisor.beats.ran(&project.id, project.generation, at, aged_due, true);
+        // A beat that only flushed hook counts holds nothing for the chores.
+        let followed = evaluated.is_some() || chores || sunset_due || project.reported_dead;
+        if followed { chores_after(app, project, evaluated, sunset_due, &clock)?; }
+        app.supervisor.beats.ran(&project.id, project.generation, at, aged_due, followed);
     }
+    Ok(())
+}
+
+/// The second transaction: the register, decisions, threads, nudges and the digest after a committed pass.
+fn chores_after(app: &Shared, project: &Project, evaluated: Option<i64>, sunset_due: bool, clock: impl Fn() -> i64) -> Result<(), String> {
+    let (changed, nudges) = app.tasks.with(|tx| {
+        if rounds::enabled(tx, &project.id)? != Some(project.generation) { return Ok((Vec::new(), Vec::new())); }
+        let at = clock();
+        if sunset_due { super::config_lifecycle::advance(tx, &project.id, project.enabled_at, at)?; }
+        let mut changed = super::fix_tasks::advance(tx, &project.id, at)?;
+        if evaluated.is_some() { super::measures::observe_resolutions(tx, &project.id, at)?; }
+        changed.extend(super::decisions::advance(tx, &project.id, at)?);
+        super::decisions::charter_due(tx, &project.id, at)?;
+        if evaluated.is_some() { changed.extend(super::decisions::retro(tx, &project.id, at)?); }
+        changed.extend(super::thread::backfill(tx, &project.id, at)?);
+        let nudges = evaluated.map(|tick| super::nudges::collected(tx, &project.id, tick, at)).transpose()?.unwrap_or_default();
+        super::digest::publish(tx, &project.id, at)?;
+        Ok((changed, nudges))
+    })?;
+    for id in changed { crate::tasks::api::told(app, &id); }
+    super::holds_api::nudged(app, &nudges);
     Ok(())
 }
 
@@ -432,7 +442,7 @@ fn check_heartbeat(store: &Store, beats: &Beats, at: i64, late: i64) -> Result<b
                     silent_s = silent, "the watchdog came late with the collector: a stalled process, no incident");
                 continue;
             }
-            match report_dead(store, &project, ran, at) {
+            match report_dead(store, beats, &project, ran, at) {
                 Ok(written) => changed |= written,
                 Err(error) => tracing::warn!(event = "supervisor.watchdog", project = %project.id, %error),
             }
@@ -448,7 +458,7 @@ fn check_heartbeat(store: &Store, beats: &Beats, at: i64, late: i64) -> Result<b
 }
 
 /// Stores `ran`, the collector's last pass, as the heartbeat its evidence names.
-fn report_dead(store: &Store, project: &Project, ran: Option<i64>, at: i64) -> Result<bool, String> {
+fn report_dead(store: &Store, beats: &Beats, project: &Project, ran: Option<i64>, at: i64) -> Result<bool, String> {
     let since = ran.unwrap_or(project.enabled_at);
     let rule = Rule::CollectorDead;
     let reading = Reading::new("project", &project.id, "missed_beats", ((at - since) / BEAT) as f64,
@@ -459,6 +469,8 @@ fn report_dead(store: &Store, project: &Project, ran: Option<i64>, at: i64) -> R
     };
     let prepared = signals::prepare(&evaluation)?;
     let written = store.with(|tx| {
+        // A pass that finished since the watchdog's read keeps the collector alive.
+        if beats.last_ok(&project.id, project.generation, project.last_ok) != ran { return Ok(false); }
         let stale = tx.execute("UPDATE project_supervisor SET reported_dead = 1, last_ok = ?4 WHERE project = ?1
             AND enabled = 1 AND generation = ?2 AND last_ok IS ?3 AND reported_dead = 0",
             (&project.id, project.generation, project.last_ok, ran)).map_err(sql)?;
