@@ -329,7 +329,8 @@ fn ac174_a_run_s_pane_follows_a_restore_and_is_forgotten_when_the_server_starts_
 
 #[test]
 fn ac113_a_task_in_progress_fails_when_its_session_closes() {
-    use crate::tasks::projects::{links_dropped, links_restored, sessions_closed, SESSION_CLOSED};
+    use crate::dispatcher::closed::{sessions_closed, SESSION_CLOSED};
+    use crate::tasks::projects::{links_dropped, links_restored};
     use std::collections::HashSet;
     let s = store("t-closed");
     let prefix = "tmux:local:terminum:";

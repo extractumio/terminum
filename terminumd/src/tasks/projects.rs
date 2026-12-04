@@ -2,7 +2,7 @@
 //! The session list's projects in the store (AC-110, AC-119): read at the start, each change
 //! written whole in a transaction. Default stays out of the list: it is the board's alone.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, Transaction};
@@ -172,48 +172,7 @@ fn on_server(tx: &Transaction, table: &str, column: &str, prefix: &str) -> Resul
 fn drop_link(tx: &Transaction, task: &str, now: i64) -> Result<(), String> {
     tx.execute("UPDATE tasks SET session_key = NULL, updated_at = ?1 WHERE id = ?2", (now, task)).map_err(sql)?;
     log(tx, task, DISPATCHER, "session", "Its tmux server started anew: the session's link was dropped", None, now)?;
-    session_ended(tx, task, now).map(drop)
-}
-
-/// Why a task left IN PROGRESS when its session closed (AC-113).
-pub const SESSION_CLOSED: &str = "Its session closed with this task open, without a result. RUN takes it up again.";
-
-/// The tasks linked to panes of the server of `prefix` that its full list (`every`, every pane it has) lacks: their
-/// sessions closed (AC-113). How many moved; one moved or linked too lately is judged by a later list (each server's
-/// is read at least every 30 s).
-pub fn sessions_closed(tx: &Transaction, prefix: &str, every: &HashSet<String>, now: i64) -> Result<usize, String> {
-    let like = format!("{}%", super::query::like_escaped(prefix));
-    // its last move or link: a list read since may predate a pane it names
-    let open: Vec<(String, String, i64)> = rows(tx, "SELECT t.id, t.session_key,
-        coalesce((SELECT max(e.at) FROM events e WHERE e.task = t.id AND e.kind IN ('session', 'move')), 0)
-        FROM tasks t WHERE t.archived_at IS NULL AND t.status = 'IN PROGRESS' AND t.session_key LIKE ?1 ESCAPE '\\'",
-        [like], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    let mut moved = 0;
-    for (task, _, _) in open.into_iter().filter(|(_, key, at)| !every.contains(key) && *at <= now - link_settle()) {
-        if session_ended(tx, &task, now)? {
-            moved += 1;
-        }
-    }
-    Ok(moved)
-}
-
-/// A list read takes up to this long (over ssh): a task moved or linked within it may name a pane newer than the list.
-fn link_settle() -> i64 {
-    60 / crate::dispatcher::scale()
-}
-
-/// A task IN PROGRESS whose session is gone goes FAILED: nobody works on it any more (AC-113). One a Dispatcher run
-/// still holds is left to its walk, which fails it or resumes it (terminum-dispatcher.md AC-123, AC-205); a live
-/// batch's integration task ends with its batch (terminum-integration.md AC-194). Whether it moved.
-fn session_ended(tx: &Transaction, task: &str, now: i64) -> Result<bool, String> {
-    let open: bool = tx.query_row("SELECT status = 'IN PROGRESS' AND archived_at IS NULL FROM tasks WHERE id = ?1", [task], |r| r.get(0)).map_err(sql)?;
-    if !open || crate::dispatcher::runs::last_of(tx, task)?.is_some_and(|r| !r.is_over())
-        || crate::integrate::store::live_by_task(tx, task)?.is_some() {
-        return Ok(false);
-    }
-    super::columns::move_to(tx, DISPATCHER, task, "FAILED", now)?;
-    log(tx, task, DISPATCHER, "why", SESSION_CLOSED, None, now)?;
-    Ok(true)
+    crate::dispatcher::closed::session_ended(tx, task, now).map(drop)
 }
 
 /// What projects.json held, read as an older terminum wrote it; one that cannot be read is set
