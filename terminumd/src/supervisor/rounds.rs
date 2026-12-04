@@ -62,8 +62,8 @@ fn request(tx: &Transaction, project: &str, key: &str, incident: Option<i64>) ->
     if crate::tasks::ops::project_place(tx, project)?.1.is_some() {
         return Err("Supervisor investigations require a local pool agent for pane identity checks.".into());
     }
-    tx.execute("INSERT INTO supervisor_round_requests (fingerprint, owner_requested, incident)
-        VALUES (?1, 1, ?2) ON CONFLICT (fingerprint) DO UPDATE SET owner_requested = 1, reason = NULL,
+    tx.execute("INSERT INTO supervisor_round_requests (fingerprint, incident)
+        VALUES (?1, ?2) ON CONFLICT (fingerprint) DO UPDATE SET reason = NULL,
             incident = coalesce(excluded.incident, supervisor_round_requests.incident)", (key, incident)).map_err(sql)?;
     Ok(json!({"message": "Investigation requested. It will start when its slot is free."}))
 }
@@ -275,6 +275,14 @@ pub(crate) fn failure(tx: &Transaction, run: &str, why: &str, refused: bool) -> 
     if !enabled { return Ok(()); }
     let (metric, value) = if refused { ("refused_findings", (count + 1) as f64) } else { ("failed_rounds", 1.) };
     signals::round_failed(tx, &project, &id, metric, value, now())
+}
+
+/// Ends round `run`. Its failure signals are events of this round, kept on its row (failure, refused): they are
+/// resolved with it, so none stays raised after the round (AC-235).
+pub(crate) fn ended(tx: &Transaction, run: &str, at: i64) -> Result<(), String> {
+    tx.execute("UPDATE supervisor_rounds SET ended_at = ?2 WHERE run = ?1", (run, at)).map_err(sql)?;
+    tx.execute("UPDATE supervisor_signals SET state = 'resolved' WHERE detector = 'self.round_failed' AND state <> 'resolved'
+        AND subject_kind = 'round' AND subject_id = (SELECT id FROM supervisor_rounds WHERE run = ?1)", [run]).map(drop).map_err(sql)
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ mod decisions;
 pub(crate) mod config_changes;
 mod config_replay;
 mod config_lifecycle;
+mod config_live;
 mod config_engine;
 mod config_api;
 #[cfg(test)]
@@ -87,7 +88,7 @@ mod spend;
 #[cfg(test)]
 mod agent_rates_tests;
 mod rate_intervals;
-pub(crate) mod governor;
+pub(crate) mod round_spending;
 pub(crate) mod register;
 pub(crate) mod fix_tasks;
 mod problem_text;

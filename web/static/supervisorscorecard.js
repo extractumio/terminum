@@ -47,11 +47,10 @@ export function drawScorecard(s) {
       reading("Misses", `${plural(misses.count, "miss", "misses")} · ${plural(misses.sample, "independent observation")}${coverage}`),
       reading("Overridden within 24 hours", rate(overrides)),
       reading("Findings refused", `${refusals.count} refused · ${plural(refusals.sample, "submission")}`),
-      reading("Owner verdicts marked useful", rate(s.usefulness)),
       reading("Round spend · last 7 days", spend(rounds.sample, "round", `${text(rounds.tokens)} tokens`,
         rounds.per_resolution == null ? null : `${text(rounds.per_resolution)} tokens`)),
       reading("Owner load · last 7 days",
-        `${plural(load.cards, "card")} · ${plural(load.pages, "page", "pages")} delivered · ${plural(load.presses, "verdict press", "verdict presses")} · ${text(load.verdict_minutes)} verdict minutes (${load.timed} timed)`)),
+        `${plural(load.cards, "card")} · ${plural(load.pages, "page", "pages")} delivered`)),
     el("p", "msay", "Stayed resolved measures recurrence after a fix landed. Rates below 30 observations are advisory."),
     ...[scoreDetails(s), missDetails(misses.recent)].filter(Boolean));
 }

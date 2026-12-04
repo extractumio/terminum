@@ -98,6 +98,11 @@ impl Report {
         }
     }
 
+    /// Whether the last scan found `rule` able to run; a rule it has not seen yet may.
+    pub(super) fn can_run(&self, rule: Rule) -> bool {
+        self.detectors.get(rule.id()).is_none_or(|scan| scan.can_run)
+    }
+
     /// A later hold caller passes a verified charter breach, never a claim from imported settings.
     pub(crate) fn hold_state(&self, rule: Rule, at: i64, charter_breach: bool) -> HoldState {
         self.detectors.get(rule.id()).filter(|scan| scan.mode == Mode::Live && scan.can_run)

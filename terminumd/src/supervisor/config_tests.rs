@@ -128,22 +128,8 @@ fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
         assert_eq!(result["class"], "extend");
         let applied = submission(tx, &change, &result["replay"], NOW)?;
         assert_eq!(settings::read(tx, PROJECT)?.settings.mode(RULE), Mode::Shadow);
-        assert!(config::promote(tx, PROJECT, applied.change, NOW).unwrap_err().contains("three distinct"));
-        let report = ops::create(tx, "human", ops::NewTask { title: "Trial verdicts".into(),
-            project: Some(PROJECT.into()), ..Default::default() }, NOW + 1)?;
-        let event = ops::comment(tx, "human", &report.id, "Review.", NOW + 1)?;
-        tx.execute("INSERT INTO supervisor_review_reports VALUES (?1, ?2, ?3, ?4)",
-            (&report.key, PROJECT, NOW + 1, event)).map_err(sql)?;
-        for fp in ["trial-a", "trial-b", "trial-c"] {
-            tx.execute("INSERT INTO supervisor_signals
-                (fingerprint,project,detector,subject_kind,subject_id,metric,evidence,measure,scores,first_seen,last_seen,count,state)
-                VALUES (?1,?2,?3,'task','repeat','failed_runs','[]','{}','{}',?4,?4,1,'shadow')",
-                (fp, PROJECT, NAME, NOW + 1)).map_err(sql)?;
-            tx.execute("INSERT INTO supervisor_review_items VALUES (?1, ?2, 0)", (&report.key, fp)).map_err(sql)?;
-            tx.execute("INSERT INTO supervisor_verdicts (task, fingerprint, at, verdict) VALUES (?1, ?2, ?3, 'useful')",
-                (&report.key, fp, NOW + 1)).map_err(sql)?;
-        }
-        config::promote(tx, PROJECT, applied.change, NOW + 2)?;
+        assert!(super::config_live::shadowed(tx, PROJECT, NOW)?.iter().any(|s| s.detector == NAME), "the owner's key applies to the trial");
+        super::config_live::make_live(tx, PROJECT, NAME, NOW + 2)?;
         let live = settings::read(tx, PROJECT)?.settings;
         assert_eq!(live.mode(RULE), Mode::Live);
         assert!(live.owner_live(RULE));

@@ -91,8 +91,8 @@ fn ac238_a_checked_breach_s_fix_is_p0_and_an_ordinary_level_three_fix_p1() {
         assert_eq!(task.severity, "P0");
         let text = ops::text_of(tx, &task.id)?;
         assert!(text.contains("this fix is P0") && text.contains(NEVER) && text.contains("detector `arch.migration_edited`"), "{text}");
-        let marks: Vec<bool> = rows(tx, "SELECT exception FROM supervisor_task_marks WHERE task = ?1", [&task.key], |r| r.get(0))?;
-        assert_eq!(marks, [true]);
+        let marks: Vec<String> = rows(tx, "SELECT task FROM supervisor_task_marks WHERE task = ?1", [&task.key], |r| r.get(0))?;
+        assert_eq!(marks, [task.key.clone()], "the fix is marked as the Supervisor's");
         let breach = register::ranked(tx, PROJECT, NOW + 1, false)?.into_iter().find(|p| p.exception).unwrap();
         assert_eq!((breach.breaches.len(), breach.breaches[0].never.as_str(), breach.breaches[0].detector.as_str()),
             (1, NEVER, "arch.migration_edited"));

@@ -11,13 +11,12 @@ use super::{register::{self, Problem}, task_policy};
 
 fn make(tx: &Transaction, project: &str, p: &Problem, at: i64) -> Result<String, String> {
     let by = author(tx, project)?;
-    let exception = p.exception;
     let title = p.title.chars().take(ops::TITLE_MOST).collect();
     let text = super::problem_text::task(tx, project, p)?;
     let task = ops::create(tx, &by, NewTask { title, kind: Some("Bug".into()), text, project: Some(project.into()),
-        severity: Some(if exception { "P0" } else { "P1" }.into()), owner: Some(by.clone()), ..NewTask::default() }, at)?;
-    tx.execute("INSERT INTO supervisor_task_marks (task, project, estimate, exception) VALUES (?1, ?2, 0, ?3)",
-        (&task.key, project, exception)).map_err(sql)?;
+        severity: Some(if p.exception { "P0" } else { "P1" }.into()), owner: Some(by.clone()), ..NewTask::default() }, at)?;
+    tx.execute("INSERT INTO supervisor_task_marks (task, project) VALUES (?1, ?2)",
+        (&task.key, project)).map_err(sql)?;
     register::follow_up(tx, p, &task, &by, at)?;
     if let Some(s) = super::action_tasks::problem_signal(tx, project, p.id)? {
         let cause: Option<String> = tx.query_row("SELECT source_round FROM supervisor_problems WHERE id = ?1",

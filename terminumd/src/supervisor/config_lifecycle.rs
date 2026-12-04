@@ -63,15 +63,9 @@ pub(super) fn on_weekly(tx: &Transaction, project: &str) -> Result<BTreeSet<Stri
 }
 
 fn acted_on(tx: &Transaction, project: &str, rule: Rule, since: i64) -> Result<Option<i64>, String> {
-    tx.query_row("SELECT max(at) FROM (
-        SELECT v.at FROM supervisor_verdicts v JOIN supervisor_signals s USING(fingerprint)
-        JOIN supervisor_review_reports r ON r.task = v.task AND r.project = s.project
-        WHERE r.at >= ?3 AND s.project = ?1 AND s.detector = ?2 AND v.at >= ?3 AND v.verdict = 'useful'
-            AND v.id = (SELECT max(w.id) FROM supervisor_verdicts w WHERE w.task = v.task AND w.fingerprint = v.fingerprint)
-        UNION ALL SELECT a.at FROM supervisor_actions a WHERE a.project = ?1 AND a.detector = ?2 AND a.at >= ?3
-            AND (a.kind IN ('run','hold') OR EXISTS (SELECT 1 FROM supervisor_outcomes o
-                WHERE o.action = a.id AND o.verdict = 'right'))
-        )", (project, rule.id(), since), |r| r.get(0)).map_err(sql)
+    tx.query_row("SELECT max(a.at) FROM supervisor_actions a WHERE a.project = ?1 AND a.detector = ?2 AND a.at >= ?3
+        AND (a.kind IN ('run','hold') OR EXISTS (SELECT 1 FROM supervisor_outcomes o WHERE o.action = a.id AND o.verdict = 'right'))",
+        (project, rule.id(), since), |r| r.get(0)).map_err(sql)
 }
 
 pub(super) fn advance(tx: &Transaction, project: &str, enabled_at: i64, at: i64) -> Result<(), String> {
@@ -114,14 +108,6 @@ pub(super) fn status(tx: &Transaction, project: &str) -> Result<Vec<Status>, Str
         ORDER BY l.detector", [project], |r| {
         Ok(Status { detector: r.get(0)?, removal: r.get(1)? })
     })
-}
-
-pub(super) fn shadow_ready(tx: &Transaction, project: &str, detector: &str, since: i64) -> Result<bool, String> {
-    tx.query_row("SELECT count(DISTINCT s.fingerprint) >= 3 FROM supervisor_verdicts v
-        JOIN supervisor_signals s USING(fingerprint)
-        JOIN supervisor_review_reports r ON r.task = v.task AND r.project = s.project
-        WHERE r.at >= ?3 AND s.project = ?1 AND s.detector = ?2 AND v.at >= ?3 AND s.last_seen >= ?3 AND s.state = 'shadow'",
-        (project, detector, since), |r| r.get(0)).map_err(sql)
 }
 
 pub(super) fn mode(settings: &Settings, attachment: Option<&super::attach::Report>,

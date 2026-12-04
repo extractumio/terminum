@@ -96,14 +96,14 @@ pub(crate) fn check_marked(tx: &Transaction, task: &Task, allow: bool) -> Result
         (&task.key, allow), |r| r.get(0)).map_err(sql)
 }
 
-/// Owner cards are identified as Supervisor work without reserving fix spend.
+/// Owner cards are identified as Supervisor work.
 pub(super) fn mark_card(tx: &Transaction, task: &Task) -> Result<(), String> {
-    tx.execute("INSERT OR IGNORE INTO supervisor_task_marks (task, project, estimate) VALUES (?1, ?2, 0)",
+    tx.execute("INSERT OR IGNORE INTO supervisor_task_marks (task, project) VALUES (?1, ?2)",
         (&task.key, &task.project)).map(drop).map_err(sql)
 }
 
 pub(super) fn mark_outside(tx: &Transaction, task: &Task) -> Result<(), String> {
-    tx.execute("INSERT INTO supervisor_task_marks (task, project, estimate, outside) VALUES (?1, ?2, 0, 1)",
+    tx.execute("INSERT INTO supervisor_task_marks (task, project, outside) VALUES (?1, ?2, 1)",
         (&task.key, &task.project)).map(drop).map_err(sql)
 }
 

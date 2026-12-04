@@ -33,7 +33,7 @@ fn ac233_ac237_ac238_the_upgrade_ends_self_started_rounds_and_keeps_fix_tasks_fr
         INSERT INTO supervisor_holds (project, kind, target, fingerprint, detector, response, level, reason, actor, applied_at, shadow, until)
             VALUES ('default', 'pause_integration', '', 'pressed', 'flow.stuck', 'R4', 2, 'Interim.', 'system', 1, 0, 100);
     "#).unwrap();
-    upgrade(&mut db, &path, &MIGRATIONS).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..69]).unwrap();
     let one = |sql: &str| db.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
     assert_eq!(one("SELECT group_concat(id) FROM schedules WHERE deleted_at IS NULL"), "own", "the review schedule is gone, the owner's stays");
     assert_eq!(one("SELECT group_concat(fingerprint) FROM supervisor_round_requests"), "pressed", "only the owner's press waits");
@@ -49,4 +49,45 @@ fn ac233_ac237_ac238_the_upgrade_ends_self_started_rounds_and_keeps_fix_tasks_fr
         let left: i64 = db.query_row("SELECT count(*) FROM sqlite_schema WHERE name = ?1", [gone], |r| r.get(0)).unwrap();
         assert_eq!(left, 0, "{gone}");
     }
+}
+
+#[test]
+fn ac237_ac253_ac256_the_upgrade_drops_the_removed_rounds_leftovers_and_resolves_ended_rounds_failures() {
+    let path = crate::testutil::fresh_dir("store-schema70").join("kanban.sqlite");
+    let mut db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "foreign_keys", "ON").unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..69]).unwrap();
+    db.execute_batch(r#"
+        INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body)
+            VALUES ('gated', 1, 'default', 'TODO', 'P1', 1, 'human', 1, 'Gated', '');
+        INSERT INTO runs (id, agent_id, kind, command, folder, state) VALUES ('r1', 'a', 'codex', '', '', 'closed'), ('r2', 'a', 'codex', '', '', 'running');
+        INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline, failure, ended_at)
+            VALUES ('ended', 'r1', 'default', 1, 'x', 1, '{}', 9, 'No result.', 5), ('open', 'r2', 'default', 1, 'x', 1, '{}', 9, NULL, NULL);
+        INSERT INTO supervisor_signals (fingerprint, project, detector, subject_kind, subject_id, metric, evidence, measure, scores,
+            first_seen, last_seen, count, state) VALUES
+            ('f1', 'default', 'self.round_failed', 'round', 'ended', 'failed_rounds', '[]', '{}', '{}', 1, 1, 1, 'raised'),
+            ('f2', 'default', 'self.round_failed', 'round', 'open', 'refused_findings', '[]', '{}', '{}', 1, 1, 1, 'raised');
+        INSERT INTO supervisor_design_gates (task, project, tier, evidence, scope, existing_review, opened, deadline, architecture_round)
+            VALUES ('gated', 'default', 3, '[]', 'scope', 0, 1, 2, 'ended');
+    "#).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS).unwrap();
+    let one = |sql: &str| db.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(one("SELECT group_concat(fingerprint || '=' || state) FROM (SELECT * FROM supervisor_signals ORDER BY fingerprint)"),
+        "f1=resolved,f2=raised", "an ended round's failure is resolved, an open round's stays");
+    assert_eq!(one("SELECT task || ' ' || scope || ' ' || status FROM supervisor_design_gates"), "gated scope waiting");
+    let column = |table: &str, name: &str| db.query_row("SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        [table, name], |r| r.get::<_, i64>(0)).unwrap();
+    for (table, name) in [("supervisor_rounds", "token_cap"), ("supervisor_rounds", "reserved_class"),
+        ("supervisor_rounds", "budget_overrun_at"), ("supervisor_round_requests", "owner_requested"),
+        ("supervisor_design_gates", "architecture_round"), ("supervisor_design_gates", "independent_round"),
+        ("project_supervisor", "review_setup_error"), ("supervisor_task_marks", "estimate"),
+        ("supervisor_task_marks", "exception"), ("supervisor_holds", "until"), ("supervisor_holds", "round")] {
+        assert_eq!(column(table, name), 0, "{table}.{name}");
+    }
+    for gone in ["supervisor_verdicts", "supervisor_review_items", "supervisor_review_reports", "supervisor_holds_interim"] {
+        let left: i64 = db.query_row("SELECT count(*) FROM sqlite_schema WHERE name = ?1", [gone], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "{gone}");
+    }
+    let broken: i64 = db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+    assert_eq!(broken, 0);
 }

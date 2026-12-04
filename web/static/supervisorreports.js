@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// AC-240, AC-243, AC-253, AC-257: the project's decisions, configuration changes and code digest.
+// AC-240, AC-243, AC-253, AC-257: the project's decisions, detectors in shadow, configuration changes and code digest.
 import { oneAtATime } from "./dialogs.js";
 import { alertLine, api, button, renderInto, showError, stamp } from "./kanbanutil.js";
 import { el } from "./listparts.js";
@@ -61,7 +61,6 @@ function configuration(data, path, refresh) {
     });
     if (change.task) keys.append(taskLink(change.task, `Open ${change.task}`));
     if (change.applied && !change.reverted) keys.append(button("textkey", "Revert change", () => press("revert")));
-    if (change.promote) keys.append(button("textkey", "Promote to Live", () => press("promote")));
     return part("li", "sv-stack", el("h3", null, `Change ${change.id} · ${change.detector}`),
       el("p", "msay", `${status} · ${change.class} · ${stamp(change.at)}`),
       ...configDiff(change).map((line) => el("p", "wrap", line)), el("p", "wrap", change.replay), keys, error);
@@ -76,6 +75,33 @@ function configuration(data, path, refresh) {
   return panel;
 }
 
+/** AC-253: each detector delivering in shadow, with the owner's key that makes it live. */
+function shadowList(shadowed, path, refresh) {
+  if (!shadowed.length) return null;
+  const items = shadowed.map(({ detector, open }) => {
+    const error = alertLine(), keys = actions();
+    const press = oneAtATime(keys, async () => {
+      showError(error, "");
+      try {
+        await api(`${path}/detectors/${encodeURIComponent(detector)}/live`, { method: "POST", body: {} });
+        await refresh();
+      } catch (e) { showError(error, e.message); }
+    });
+    keys.append(button("textkey", "Make live", press));
+    const found = open ? `${open === 1 ? "1 finding" : `${open} findings`} in shadow: those it finds again are raised once live`
+      : "No finding in shadow";
+    return part("li", "sv-stack", el("h3", null, detector), el("p", "msay", found), keys, error);
+  });
+  const panel = part("details", "sv-panel",
+    el("summary", "sv-touch", `${items.length} ${items.length === 1 ? "detector" : "detectors"} in shadow: their findings raise no incident`),
+    el("p", "msay", "A live finding acts by its level: only Incident level opens an incident. Configuration changes reverts a key."),
+    part("ul", "sv-stack sv-evidence", ...items));
+  panel.id = "sv-shadowed";
+  panel.open = document.getElementById(panel.id)?.open ?? false;
+  return panel;
+}
+
 export function reportCards(data, path, refresh) {
-  return [decisionList(data.decisions ?? []), configuration(data, path, refresh), exceptionDigest(data.digest)].filter(Boolean);
+  return [decisionList(data.decisions ?? []), shadowList(data.shadowed ?? [], path, refresh), configuration(data, path, refresh),
+    exceptionDigest(data.digest)].filter(Boolean);
 }

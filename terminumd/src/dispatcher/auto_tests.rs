@@ -53,7 +53,7 @@ fn round(tx: &Transaction) -> (String, Round) {
 fn ac262_outside_task_needs_a_human_move_before_a_round() {
     store("auto-outside").with(|tx| {
         let outside = task(tx, "Outside feedback fixture", "P2");
-        tx.execute("INSERT INTO supervisor_task_marks (task, project, estimate, outside) VALUES (?1, 'api', 0, 1)",
+        tx.execute("INSERT INTO supervisor_task_marks (task, project, outside) VALUES (?1, 'api', 1)",
             [&outside.key]).map_err(sql)?;
         assert!(setting(tx).supervisor_tasks);
         assert_eq!(decide(tx, "api", NOW)?, Due::Nothing);

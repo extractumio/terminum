@@ -54,9 +54,7 @@ fn source(tx: &Transaction, project: &str, rule: Rule, at: i64) -> Result<(&'sta
 
 fn labels(tx: &Transaction, project: &str, rule: Rule, first: i64, at: i64) -> Result<Vec<i64>, String> {
     rows(tx, "SELECT DISTINCT observed / ?5 FROM (
-        SELECT v.at AS observed FROM supervisor_verdicts v JOIN supervisor_signals s USING(fingerprint)
-            WHERE s.project = ?1 AND s.detector = ?2
-        UNION ALL SELECT fired_at FROM supervisor_hold_verdicts WHERE project = ?1 AND detector = ?2
+        SELECT fired_at AS observed FROM supervisor_hold_verdicts WHERE project = ?1 AND detector = ?2
         UNION ALL SELECT v.at FROM supervisor_outcomes v JOIN supervisor_actions a ON a.id = v.action
             WHERE a.project = ?1 AND a.detector = ?2 AND v.verdict <> 'undecided'
         ) WHERE observed BETWEEN ?3 AND ?4 ORDER BY 1", (project, rule.id(), first, at, WEEK), |r| r.get(0))

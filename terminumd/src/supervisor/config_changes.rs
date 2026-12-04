@@ -120,7 +120,7 @@ fn prepare(tx: &Transaction, project: &str, author: &str, change: &Proposal, as_
             if let Some(days) = window_days { next.window_days = Some(*days); }
             Class::Tune
         }
-        Change::Promote => return Err("Use the owner key to promote a judged shadow detector.".into()),
+        Change::Promote => return Err("Only the owner's Make live key makes a shadow detector live.".into()),
         Change::Enable => {
             if previous_detector.mode != Mode::Off { return Err("Only an off detector can start a new shadow trial.".into()); }
             next.mode = Some(Mode::Shadow);
@@ -300,7 +300,7 @@ fn open_engine_request(tx: &Transaction, project: &str, proposal: &str, board: &
         submitted).optional().map_err(sql)
 }
 
-fn apply(tx: &Transaction, project: &str, rule: Rule, next: Option<RuleSettings>, revision: i64, at: i64) -> Result<i64, String> {
+pub(super) fn apply(tx: &Transaction, project: &str, rule: Rule, next: Option<RuleSettings>, revision: i64, at: i64) -> Result<i64, String> {
     let Saved { mut settings, .. } = settings::read(tx, project)?;
     match next {
         Some(next) => { settings.detectors.insert(rule.id().into(), next); }
@@ -384,39 +384,9 @@ pub(super) fn revert(tx: &Transaction, project: &str, id: i64, at: i64) -> Resul
     tx.execute("UPDATE supervisor_config_changes SET reverted_at = ?2 WHERE id = ?1", (id, at)).map(drop).map_err(sql)
 }
 
-fn ready(tx: &Transaction, project: &str, name: &str, id: i64) -> Result<Option<(i64, String)>, String> {
-    let record = tx.query_row("SELECT id, applied_at, next FROM supervisor_config_changes
-        WHERE project = ?1 AND detector = ?2 AND applied_at IS NOT NULL AND reverted_at IS NULL ORDER BY applied_revision DESC LIMIT 1",
-        (project, name), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))).optional().map_err(sql)?;
-    match record {
-        Some((latest, since, next)) if latest == id && super::config_lifecycle::shadow_ready(tx, project, name, since)? =>
-            Ok(Some((since, next))),
-        _ => Ok(None),
-    }
-}
-
-pub(super) fn promote(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<(), String> {
-    let name: String = tx.query_row("SELECT detector FROM supervisor_config_changes WHERE project = ?1 AND id = ?2",
-        (project, id), |r| r.get(0)).optional().map_err(sql)?.ok_or("That shadow trial does not belong to this project.")?;
-    let rule = rule(&name)?;
-    let saved = settings::read(tx, project)?;
-    let previous = saved.settings.detectors.get(&name);
-    let (since, trial) = ready(tx, project, &name, id)?.ok_or("Rate three distinct shadow findings before promoting the detector.")?;
-    if saved.settings.mode(rule) != Mode::Shadow || signals::encode(&previous)? != trial {
-        return Err("The shadow detector changed. Review its current settings.".into());
-    }
-    let generation = rounds::enabled(tx, project)?.ok_or("The Supervisor is disabled.")?;
-    let change = Proposal { detector: name.clone(), action: Change::Promote };
-    let mut next = previous.cloned().unwrap_or_default();
-    next.mode = Some(Mode::Live);
-    next.owner_live = true;
-    let revision = apply(tx, project, rule, Some(next.clone()), saved.revision, at)?;
-    tx.execute("INSERT INTO supervisor_config_changes
-        (project, detector, class, author, at, generation, revision, proposal, replay, previous, next, applied_at, applied_revision, decision)
-        SELECT project, detector, 'owner', ?4, ?5, ?6, ?7, ?8, replay, ?9, ?10, ?5, ?11, 'applied'
-        FROM supervisor_config_changes WHERE project = ?1 AND id = ?2 AND applied_at = ?3",
-        (project, id, since, HUMAN, at, generation, saved.revision, signals::encode(&change)?,
-            signals::encode(&previous)?, signals::encode(&Some(next))?, revision)).map(drop).map_err(sql)
+/// The owner's Make live key's proposal (`config_live`).
+pub(super) fn promotion(detector: &str) -> Proposal {
+    Proposal { detector: detector.into(), action: Change::Promote }
 }
 
 #[derive(Serialize)]
@@ -433,25 +403,17 @@ pub(super) struct Entry {
     reverted: bool,
     task: Option<String>,
     decision: Option<String>,
-    promote: bool,
 }
 
 pub(super) fn list(tx: &Transaction, project: &str, after: i64) -> Result<Vec<Entry>, String> {
-    let saved = settings::read(tx, project)?;
-    let mut entries = rows(tx, "SELECT c.id, c.detector, c.class, c.author, c.at, c.previous, c.next, c.replay,
+    rows(tx, "SELECT c.id, c.detector, c.class, c.author, c.at, c.previous, c.next, c.replay,
         c.applied_at IS NOT NULL, c.reverted_at IS NOT NULL, t.slug, c.decision
         FROM supervisor_config_changes c LEFT JOIN tasks t ON t.id = c.task
         WHERE c.project = ?1 AND (c.at >= ?2 OR c.reverted_at >= ?2 OR c.applied_at >= ?2)
         ORDER BY c.id DESC LIMIT 50", (project, after), |r| Ok(Entry {
         id: r.get(0)?, detector: r.get(1)?, class: r.get(2)?, author: r.get(3)?, at: r.get(4)?,
         previous: signals::decode(r, 5)?, next: signals::decode(r, 6)?, replay: signals::decode::<Receipt>(r, 7)?.summary(),
-        applied: r.get(8)?, reverted: r.get(9)?, task: r.get(10)?, decision: r.get(11)?, promote: false,
-    }))?;
-    for entry in &mut entries {
-        if entry.applied && !entry.reverted && rule(&entry.detector).is_ok_and(|rule| saved.settings.mode(rule) == Mode::Shadow) {
-            entry.promote = ready(tx, project, &entry.detector, entry.id)?.is_some();
-        }
-    }
-    Ok(entries)
+        applied: r.get(8)?, reverted: r.get(9)?, task: r.get(10)?, decision: r.get(11)?,
+    }))
 }
 
