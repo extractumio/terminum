@@ -72,6 +72,9 @@ pub(super) struct Run {
 
 /// One beat: ended windows judged, windows of tasks gone ended, new ones started; one read of the store.
 pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result<(), String> {
+    // conflicts seen before a place is taken (AC-189): only an entry the look judged free starts; a look that
+    // failed holds no Verify back
+    let free = super::early::look(store, home, now).map_err(|e| tracing::warn!(event = "integration.early", error = %e)).ok();
     let (runs, next, looks) = store.with(|tx| {
         red_target::release(tx, now)?;
         let runs = ops::rows(tx, &format!("SELECT v.task, t.slug, t.number, v.project, v.commit_sha, v.pane, v.started,
@@ -81,8 +84,8 @@ pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) ->
             |r| Ok(Run { task: r.get(0)?, id: r.get(1)?, number: r.get(2)?, project: r.get(3)?, commit: r.get(4)?, pane: r.get(5)?, started: r.get(6)?, wanted: r.get(7)?,
                          minutes: r.get(8)?, attempt: r.get(9)?, target: r.get(10)?, steps: r.get::<_, String>(11)?.split_whitespace().map(String::from).collect(), red_attempt: r.get(12)? }))?;
         let next: Vec<(String, String, String)> = ops::rows(tx, "SELECT e.task, e.project, e.commit_sha FROM integration_entries e JOIN project_integration i ON i.project = e.project
-            WHERE e.stage = 'verifying' AND i.is_on = 1 AND NOT EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task) ORDER BY e.queued_at LIMIT ?1",
-            [VERIFY_MOST as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            WHERE e.stage = 'verifying' AND i.is_on = 1 AND NOT EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task) ORDER BY e.queued_at",
+            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok((runs, next, red_recheck::due(tx, now)?))
     })?;
     let mut running = 0;
@@ -99,7 +102,8 @@ pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) ->
     }
     // a red target run again by itself frees the tasks held behind it (AC-198): before new tasks' Verifies
     running += red_recheck::start_due(store, runner, home, looks, VERIFY_MOST.saturating_sub(running), now)?;
-    for (task, project, commit) in next.into_iter().take(VERIFY_MOST.saturating_sub(running)) {
+    let may_start = |task: &str, commit: &str| free.as_ref().is_none_or(|f| f.contains(&(task.to_string(), commit.to_string())));
+    for (task, project, commit) in next.into_iter().filter(|(task, _, commit)| may_start(task, commit)).take(VERIFY_MOST.saturating_sub(running)) {
         start(store, runner, home, &task, &project, &commit, now)?;
     }
     Ok(())
@@ -215,6 +219,8 @@ fn start(store: &Store, runner: &dyn Runner, home: &Path, task: &str, project: &
         Ok(pane) => {
             tx.execute("INSERT INTO integration_verifies (task, project, commit_sha, pane, tree, started, attempt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                        rusqlite::params![task, project, commit, pane, tree.display().to_string(), now, attempt]).map_err(sql)?;
+            // whatever it waited for before (AC-189), its card says so no longer
+            tx.execute("UPDATE integration_entries SET waits_for = NULL WHERE task = ?1", [task]).map_err(sql)?;
             ops::comment(tx, DISPATCHER, &id, &format!("Verifying {}: its Prepare and Verify run in {}. Its log: {}", git::short(commit), tree.display(), log.display()), now).map(drop)
         }
         Err(why) => bs::give_back(tx, task, &format!("{id} returned: red check: its Prepare and Verify did not start: {why}"), Left::Red, now),

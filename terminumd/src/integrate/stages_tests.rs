@@ -3,7 +3,7 @@
 //! the windows stood in for by `sh`.
 use super::*;
 use rusqlite::OptionalExtension;
-use crate::integrate::engine::tests::{batch, go, on_origin, queued_with, said, status, world, Sh, World};
+use crate::integrate::engine::tests::{batch, go, on_origin, queued_with, said, sh, status, world, Sh, World};
 use crate::tasks::integration::Settings;
 
 const RETRY: &str = "mkdir -p .checks; printf '%s\\n' 'PASSED ONLY ON RETRY, the first run red: critical: name each with its open task' 'critical first run: expected width 80, got 79' > .checks/retried";
@@ -211,7 +211,8 @@ fn ac198_three_tasks_verify_at_once_the_oldest_first_and_a_short_one_passes_besi
 #[test]
 fn ac198_a_red_verify_beside_another_of_the_same_file_returns_only_its_own_task() {
     let (w, r) = verified("is-beside");
-    let (a, b) = (queued_with(&w, 1, "b.txt", "ours\n", true), queued_with(&w, 2, "b.txt", "theirs\n", true));
+    // the same file in lines that merge: commits that do not merge go one after the other (AC-189)
+    let (a, b) = (queued_with(&w, 1, "a.txt", "zero\none\ntwo\n", true), queued_with(&w, 2, "a.txt", "one\ntwo\nthree\n", true));
     go(&w, &r, 2);
     assert_eq!(verifying(&w), 2, "two Verifies of overlapping tasks run at once");
     end(&r, "verify-2", 1);
@@ -223,7 +224,7 @@ fn ac198_a_red_verify_beside_another_of_the_same_file_returns_only_its_own_task(
     end(&r, "verify-1", 0);
     go(&w, &r, 4);
     assert_eq!(status(&w, &a), "DONE", "passing, it joins a batch and is published alone");
-    assert_eq!(on_origin(&w), "a.txt\nb.txt");
+    assert_eq!(sh(&w.origin, &["show", "main:a.txt"]), "zero\none\ntwo");
 }
 
 #[test]

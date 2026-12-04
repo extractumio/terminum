@@ -126,7 +126,7 @@ static OVERLAPS: Mutex<Option<HashMap<String, Found>>> = Mutex::new(None);
 
 /// git's answer under `key`, asked the first time only, outside the lock; git failing
 /// is said and asked again at the next walk.
-fn asked(key: String, ask: impl FnOnce() -> Result<Vec<String>, String>) -> Option<Vec<String>> {
+pub(super) fn asked(key: String, ask: impl FnOnce() -> Result<Vec<String>, String>) -> Option<Vec<String>> {
     if let Some(v) = ASKED.lock().as_ref().and_then(|m| m.get(&key)).cloned() {
         return Some(v);
     }
@@ -218,11 +218,13 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
 
 /// The sorted files two HEADs, each with the files it changed, both changed and cannot merge in:
 /// once for those commits and the target; none when they change no file in common or merge.
-fn conflict(repo: &Path, (a, a_files): (&str, &HashSet<String>), (b, b_files): (&str, &HashSet<String>), target: &str) -> Option<Vec<String>> {
+pub(super) fn conflict(repo: &Path, (a, a_files): (&str, &HashSet<String>), (b, b_files): (&str, &HashSet<String>), target: &str) -> Option<Vec<String>> {
     if a_files.is_disjoint(b_files) {
         return None;
     }
-    let files = asked(format!("{}:{a}-{b}@{target}", repo.display()), || merge(repo, a, b).map(|r| {
+    // one answer for the two commits, whichever is asked first: the walk and the look before a Verify share it
+    let (x, y) = if a <= b { (a, b) } else { (b, a) };
+    let files = asked(format!("{}:{x}-{y}@{target}", repo.display()), || merge(repo, a, b).map(|r| {
         let mut files = r.err().unwrap_or_default();
         files.sort();
         files
@@ -293,12 +295,12 @@ fn head_of(t: &Tree, repo: &Path, common: &str, target: &str) -> Option<Head> {
 }
 
 /// The files `head` changed since it left `target`, asked of git once for those commits.
-fn changed(repo: &Path, target: &str, head: &str) -> Option<HashSet<String>> {
+pub(super) fn changed(repo: &Path, target: &str, head: &str) -> Option<HashSet<String>> {
     asked(format!("{}:files {target}...{head}", repo.display()), || git::changed(repo, target, head)).map(|f| f.into_iter().collect())
 }
 
-/// `a`'s agent told `words` once for the advice's semantic key; a queued task learns of it when its batch is built
-/// (AC-189).
+/// `a`'s agent told `words` once for the advice's semantic key; a queued task learns of it from the queue itself:
+/// before its Verify (`early`) and when its batch is built (AC-189).
 fn tell(tx: &Transaction, a: &Head, key: &str, words: &str, now: i64) -> Result<(), String> {
     if a.queued.is_some() || ops::noticed(tx, DISPATCHER, &a.task, "overlap", key)? {
         return Ok(());
