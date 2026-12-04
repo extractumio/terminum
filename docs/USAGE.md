@@ -253,6 +253,8 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
 - **A card** carries its session's row (a press opens the session), its CPU, memory, running time
   and tokens, and its subtasks as boxes. TODO and DONE cards are one line: a press unfolds one, a
   second press opens its window.
+- **A subtask** is a card of its own in every column but TODO, saying whose it is; in TODO it
+  shows on its parent's card, or as a card with **TODO subtasks** pressed.
 - **Order**: per column, recently updated first, or priority then recently updated (the default);
   kept per project in this browser. A drop inside a column changes no order; a drop on an agent
   runs the task.
@@ -282,7 +284,7 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
   failure) comes first.
 - **Keys**: Save keeps your comment. When Run continues a task, it sends your saved comments since
   the previous Run, followed by the comment in the field, and the window closes: to answer a task
-  waiting for you, write the answer and press ⌘⇧↩. Archive also closes the window. Run from
+  waiting for you, write the answer and press ⌘⇧↩. Close (⌘⇧L) takes the task off the board and also closes the window. Run from
   scratch is on the Status line.
 - **Comment notices** reach the open session's agent through its hooks. The next prompt or tool
   call carries the task ID and who wrote the comment. The agent reads the comment in `get_task`.
@@ -323,7 +325,11 @@ A task moves only by running.
   issue). The task waits in WAIT FOR HUMAN and its session closes. In the task window, press an
   option to answer at once; with several questions, pick an option for each (a line counts them)
   and press Send choices. Continue with Recommended takes the agent's recommended options, and
-  Answer sends what you wrote. The answer resumes the same conversation.
+  Answer sends what you wrote. The answer resumes the same conversation. When the agent asks only
+  that you check its finished result, Accept and close stands in Continue with Recommended's place:
+  it moves the task to DONE without running the agent again. A task with no word
+  from you for 24 hours is FAILED with "No answer in 24 hours."; its question stays, and a
+  comment with RUN still goes on in that conversation. A comment you save starts the day again.
 - **A report** for you to read (a review, an audit, an answer) goes to the **Inbox** by
   `create_report`, and the task is DONE as any; a schedule's result becomes one by itself. See
   "The Inbox" below.
@@ -464,7 +470,9 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
 - **Manager**: the session + Session starts for a project, or one you open in a project from the
   session list (a crown on its row). **Worker**: every other session.
 - **A manager's tools**: run the project's tasks on its pool (`run_task`), follow them
-  (`list_runs`, `get_task`), answer and run again (`run_task` with a comment), stop them; add,
+  (`list_runs`, `get_task`), answer and run again (`run_task` with a comment), stop them; move one
+  filed in the wrong project to another (`move_task_to_project`, by its ID letters: it takes that
+  project's next free ID, the old one still finds it; on the board, the task window's Project); add,
   change and remove the pool's agents and the project's schedules, run a schedule now; list, read,
   type into and close the project's other sessions; read its numbers. A worker neither finds nor
   runs these.
@@ -508,6 +516,7 @@ reading for every agent of its kind. Its window says when each resets.
 | "not known" | Nothing said it yet |
 | "reset" | The window started anew since |
 | "none reported" | The account has no such window (a Codex plan with a week alone) |
+| "no limits" | The account has no subscription (an API key, Bedrock, Vertex); asked hourly at most |
 | Faded | Read over an hour ago |
 
 - **The usage command** reads them with no model call, so no tokens: when terminumd starts, every
@@ -940,6 +949,9 @@ With terminum's hooks installed, a coding agent's plan shows where it is.
   the current step, an ETA in minutes, and the plan itself for an agent without a plan tool.
 - **The reminder**: a working agent that has not updated its plan for 10–30 minutes is asked once,
   through its hook's answer; nothing is typed into the pane.
+- **Compactions**: each time the agent's session compacts its context, the terminal gets one more
+  small dot in its bottom left corner (hover: how many). A Codex whose hooks were installed
+  before this needs `terminum hooks install codex` once more, then trust in its /hooks.
 
 ### When the Plan pane is empty or wrong
 

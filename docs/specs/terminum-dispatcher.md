@@ -83,13 +83,14 @@ Open questions:
 | AC-142 | [SHOULD / P1] | + Session starts a project's agent with no task; Dispatcher never types in it (but its first prompt, AC-204) or closes it, and it counts against both limits. |
 | AC-204 | [SHOULD / P1] | + Session on an agent's card takes a first prompt, files and task IDs dropped on it; terminumd types the prompt once, through the §9 gate, into the pane that request started, then it is AC-142's session. |
 | AC-143 | [SHOULD / P1] | An agent's window shows what it spent in the last 7 and 30 days, against its limits if it has them; a limit is shown, it stops nothing. |
-| AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, and a failed usage command, say so, never a made-up 0%. |
+| AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, a failed usage command, and an account with no subscription limits, say so, never a made-up 0%. |
 | AC-292 | [SHOULD / P1] | AC-168's stripes are each machine's: a host's agent shows its host's account, read from that host's sessions and from its kind's usage command run on the host over ssh while its link is up; this Mac's agents keep this Mac's. |
 | AC-144 | [MUST / P0] | Task, project, agent, a run's process and its tmux pane each live their own life: each outlives the others' restart or deletion as the table says, and what is lost is said. |
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
 | AC-157 | [MUST / P0] | An agent that needs a human asks by `ask_human`: its questions, written for a newcomer to understand on one reading (plain words, every internal name, code, ID or hash with what it is or left out) as why a person is needed (one sentence), the recommended answers with why and the other options (one decision a numbered question, each option saying what happens next), then the whole issue (one paragraph), stay on the task, the task waits for the human, and once the agent's turn is over its session closes; the task keeps its agent and conversation, and RUN resumes that conversation with the human's answers. Recorded options and choices: terminum-supervisor.md AC-230. |
-| AC-285 | [MUST / P0] | A task waiting on its agent's question offers Answer, Continue with Recommended, its recorded options (with several questions, a pick for each, sent together) and Archive, whoever ran it and whether its session lives: an answer goes on in the conversation as RUN does, or, in a live session the human opened, as fixed words with the task's ID typed once through the §9 gate; Archive fails and archives it; each press is refused on a question no longer waiting, and is kept in the task's history with the question, the choice and the move. |
+| AC-285 | [MUST / P0] | A task waiting on its agent's question offers Answer, Continue with Recommended, its recorded options (with several questions, a pick for each, sent together) and Close, whoever ran it and whether its session lives, and Accept and close in Continue with Recommended's place on a question that asks only to check a finished result (ask_human's closes): an answer goes on in the conversation as RUN does, or, in a live session the human opened, as fixed words with the task's ID typed once through the §9 gate; Close fails and archives it; Accept and close makes it DONE with no agent run; each press is refused on a question no longer waiting, and is kept in the task's history with the question, the choice and the move. |
+| AC-294 | [MUST / P0] | A task unanswered in WAIT FOR HUMAN for 24 hours is FAILED by Dispatcher, saying so; what it asked stays on it and RUN goes on in its conversation; one answered and queued for its agent, one whose agent waits in its window, one the Supervisor asked on and a batch's integration task are not. |
 | AC-158 | [MUST / P0] | A RUN the human queued at an agent or project limit (AC-169), or a schedule's task with no room (terminum-schedules.md AC-161), waits for a slot, schedules first, then in queue order. A human can cancel it. Moving or archiving its primary task or deleting its agent also cancels it. While it waits, agents can read and comment on every task it carries, and requests to move or finish any member are refused. |
 | AC-210 | [MUST / P0] | An agent whose task cannot go on before other tasks of its project are DONE says so by `wait_for_task`, never by asking a human: they join its Blocked by with its reason, the task waits in TODO with no clock and no queue place, its session closes once the turn is over, and Dispatcher goes on with it in the same conversation, as who started the run, once every one is DONE; one of them FAILED, archived or deleted asks a human instead. |
 | AC-169 | [MUST / P0] | A RUN at a limit is offered its agent's queue and waits only once the human agrees; the agent's card shows a pale dot for each queued task, a ring for each free slot and a dashed ring for each kept one, and a key that opens its window at the queue, where tasks are dragged or moved by arrows into another order and taken out, on a Mac and on a phone. |
@@ -607,7 +608,7 @@ Scenario: AC-123 happy path — a turn ended with no result
   Then API-12 is FAILED with "No result from the agent within an hour of Dispatcher's request.", and terminum-kanban.md AC-117 reminds
   And activity after the request starts that hour anew: an agent that went back to work is not failed under it
   When the agent asks a human instead (ask_human)
-  Then API-12 waits in WAIT FOR HUMAN as AC-157 says, and no clock moves it on
+  Then API-12 waits in WAIT FOR HUMAN as AC-157 says, and only its day without an answer moves it on (AC-294)
 
 Scenario: AC-123 happy path — an hour of nothing
   Given API-12 IN PROGRESS, no activity (§9) for 60 minutes, and the agent does not wait for an answer (AC-124)
@@ -657,7 +658,7 @@ Scenario: AC-123 failure — the agent died
 
 Scenario: AC-123 edge — only its sessions
   Given a task linked to a session Dispatcher did not start
-  Then nothing here moves it; it is moved by its agent; its IN PROGRESS outliving the session stays and the card says "session closed"
+  Then nothing here moves it while its session is open; it is moved by its agent; once its session closes it is FAILED, its card saying "session closed" (terminum-kanban.md AC-113)
 ```
 
 ### AC-124 — Waiting for a human [MUST / P0]
@@ -1339,9 +1340,20 @@ Scenario: AC-168 happy path — its usage command
   Then that line runs at the next walk, through `sh -c`, in a folder of its own in the state folder, outside tmux, with the agents' installers' folders on its PATH
 
 Scenario: AC-168 failure — its usage command fails
-  When the usage command is not found, ends with an error, answers no limits (an API key) or takes over 60 s
+  When the usage command is not found, ends with an error, ends in failure after an answer, answers with an error, with no finished run or with limits it cannot read, or takes over 60 s
   Then its process group is ended, the stripes keep the last reading, and the agent's window says in the danger color "its usage command failed 09:00: it ended with exit 1: Error: not logged in"
   And terminumd's log says it once per ask, and it is asked again in 10 minutes, not an hour
+
+Scenario: AC-168 edge — an account with no subscription limits
+  Given a kind's account is an API key, Bedrock or Vertex, so its usage command answers a cost line and no subscription limits
+  When the usage command answers so, a finished run that then ends cleanly (Codex: no windows and no plan)
+  Then that is a lasting state, not a failed ask: both stripes say "no limits", and the agent's window says in the normal color "its account has no subscription limits", with when its usage command said so
+  And terminumd's log says it once, at `info`, when the state begins, not at each ask
+  And it is asked again hourly at most, also while a run of its kind works on a task or after one of its tasks ended
+  When a later ask or a session of that kind reads windows
+  Then the stripes show them and the state ends, said once more when it begins again
+  When a later ask fails (no answer, a timeout)
+  Then the state ends and the failure stands, asked again in 10 minutes
 
 Scenario: AC-168 failure — Codex ends without an answer
   Given its usage command consumes the three request lines
@@ -1546,8 +1558,8 @@ Scenario: AC-157 edge — a resume stops at Codex hook review
   Then the next RUN resumes the question's conversation and carries the saved answers as AC-122 says
 
 Scenario: AC-157 happy path — what a prompt says
-  Then RUN's prompt ends with "If you need a human's decision, call execute_tool("ask_human", {id, questions}), then end your turn: the session closes, and the human's RUN brings the answers back into this conversation. Do not wait for an answer in this window. Write the questions in plain short words that a person who has not followed this task understands on one reading, each internal name, code, ID or hash with what it is beside it, or left out, in three parts in this order: "Why you are needed:" one sentence on why this task waits for a person; "Recommended:" each question numbered and one decision, the answer you recommend as its default and why in a few words, then its other options, each option saying what happens next if chosen; "Details:" one paragraph on the whole issue: what the task is for, what was done, what holds it, what each option leads to; the three labels as written here, in English. Set kind to operational for how to proceed or strategic for direction and policy. For a decision with a fixed set of answers, give options as [{id, label}] and recommended as one of those IDs. Use short lowercase IDs and plain, single-line labels. The human can still answer in their own words. If the task cannot be finished now for a cause that can be removed (such as missing access or a check that requires a person), ask the same way: Details say what is done and committed and what holds it, Recommended what unblocks it (such as "grant access to the staging database"): it waits for a human; give it no result by execute_tool("finish_task", {id, result}). If another task must finish first, including a TODO task with no session, call execute_tool("wait_for_task", {id, on, why}) and end your turn. Project Auto-Dispatch starts eligible prerequisites. Dispatcher resumes this conversation after DONE. A worker needs no manager RUN tool for this handoff. FAILED is only for a task that cannot be done at all, with a comment saying why."
-  And terminum mcp's ask_human describes the same three parts, the same rules for plain words, names, one decision a question and each option's next step, and optional structured fields, with an example of both
+  Then RUN's prompt ends with "If you need a human's decision, call execute_tool("ask_human", {id, questions}), then end your turn: the session closes, and the human's RUN brings the answers back into this conversation. Do not wait for an answer in this window. Ask only for what a person alone gives: their hands, eyes or access; an exception to a rule; a choice about what users see or what the product does that the task, its spec and the project's rules leave open; a step that cannot be undone. Settle the rest yourself: when the answer you would recommend changes only this task's own work, breaks no rule and can be undone, take it and say so in your result; when only time holds the task (a busy machine, a lock, a release under way), wait and try again yourself, for up to an hour, before you ask. A question unanswered for 24 hours fails the task. Write the questions in plain short words that a person who has not followed this task understands on one reading, each internal name, code, ID or hash with what it is beside it, or left out, in three parts in this order: "Why you are needed:" one sentence on why this task waits for a person; "Recommended:" each question numbered and one decision, the answer you recommend as its default and why in a few words, then its other options, each option saying what happens next if chosen; "Details:" one paragraph on the whole issue: what the task is for, what was done, what holds it, what each option leads to; the three labels as written here, in English. Set kind to operational for how to proceed or strategic for direction and policy. For a decision with a fixed set of answers, give options as [{id, label}] and recommended as one of those IDs. Use short lowercase IDs and plain, single-line labels. The human can still answer in their own words. When you ask only that the human check your finished result (everything committed and landed, nothing left for you to do), give closes "yes" and no options: Accept and close makes the task DONE without running you again. If the task cannot be finished now for a cause that can be removed (such as missing access or a check that requires a person), ask the same way: Details say what is done and committed and what holds it, Recommended what unblocks it (such as "grant access to the staging database"): it waits for a human; give it no result by execute_tool("finish_task", {id, result}). If another task must finish first, including a TODO task with no session, call execute_tool("wait_for_task", {id, on, why}) and end your turn. Project Auto-Dispatch starts eligible prerequisites. Dispatcher resumes this conversation after DONE. A worker needs no manager RUN tool for this handoff. FAILED is only for a task that cannot be done at all, with a comment saying why."
+  And terminum mcp's ask_human says the same of what is no question for a person (what time resolves within the hour, what changes only the task's own work and can be undone) and of the 24 hours, and describes the same three parts, the same rules for plain words, names, one decision a question and each option's next step, and optional structured fields, with an example of both
 
 Scenario: AC-157 edge — questions the human reads once
   Given an agent with several decisions to ask for, in its work's internal names, codes and hashes
@@ -1594,9 +1606,10 @@ The maintainer's decision: one way to answer every task its agent asked on, whoe
 ```gherkin
 Scenario: AC-285 happy path — the keys
   Given API-12 in WAIT FOR HUMAN with its agent's questions (AC-157), its window open
-  Then under the answer field stand Archive and Continue with Recommended at the left, Save and Answer at the right, Answer in Run's place: off while the field is empty, it takes ⌘⇧↩ (terminum-kanban.md AC-282)
-  And on a phone Save and Answer stand in the bar at the window's top, Archive and Continue with Recommended in the row under the field
-  And a task in WAIT FOR HUMAN with no question (AC-124: the agent asks in its window) keeps RUN, Save and Archive as before
+  Then under the answer field stand Close and Continue with Recommended at the left, Save and Answer at the right, Answer in Run's place: off while the field is empty, it takes ⌘⇧↩ (terminum-kanban.md AC-282)
+  And on a phone Save and Answer stand in the bar at the window's top, Close and Continue with Recommended in the row under the field
+  And Close is named "Close task" to a screen reader, apart from the window's ✕ (Close)
+  And a task in WAIT FOR HUMAN with no question (AC-124: the agent asks in its window) keeps RUN, Save and Close as before
 
 Scenario: AC-285 happy path — Answer in a session Dispatcher started
   When the user writes "v2, and keep v1 a month" and presses Answer
@@ -1616,6 +1629,9 @@ Scenario: AC-285 failure — that live session cannot take it now
   When the user presses Answer
   Then nothing is typed, nothing is kept, API-12 stays in WAIT FOR HUMAN, the answer stays in the field, and the window says why, as RUN does ("The session is not at an empty input box: answer there first")
   And once tmux took the paste, a miss after it (no echo, no Enter) keeps the answer: the words may still be sent, and the agent reads what it was told of
+  When another program than Claude Code or Codex is in front (§9 "Which agent is in front"), a shell among them
+  Then it is refused with "no coding agent runs in front (its program: zsh): answer in its window"
+  But Claude Code under a name terminum does not know ("claude-next"), in front as its session took its last prompt, takes the answer
   When %8 holds another conversation than the one that asked, or its hooks name none (a pane number tmux gave again after a restart)
   Then nothing is typed or kept: "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again."
   When %8 is Dispatcher's pane of other work (another task's run, a Supervisor round)
@@ -1632,14 +1648,14 @@ Scenario: AC-285 edge — a session the human opened that closed
 Scenario: AC-285 happy path — Continue with Recommended
   When the user presses Continue with Recommended
   Then it goes as Answer with the comment "Go ahead with the recommended answer(s)."; a question with recorded options (terminum-supervisor.md AC-230) also records its recommended option as the choice, once the answer went or waits for room, with the press's line, its session told and the Supervisor reading it as the choice's own key does
-  And in a live session the human opened the fixed words are "API-12: the human chose your recommended answers. Go on with the task with them."
+  And in a live session the human opened its comment is kept as Answer's text is, and the fixed words are "API-12: the human chose your recommended answers. Go on with the task with them."
   And whatever is written in the field stays there, unsent
 
 Scenario: AC-285 happy path — an option
   Given API-12's question recorded options v1 and v2 (terminum-supervisor.md AC-230)
   When the user presses v1
   Then it goes as Answer with the comment "Go ahead with option v1.", and records v1 as the choice once the answer went or waits for room, as Continue with Recommended records its option
-  And in a live session the human opened the fixed words are "API-12: the human chose from your options on the board. Read the choice by execute_tool("get_task", {id}) and go on with the task with it."
+  And in a live session the human opened its comment is kept as Answer's text is, and the fixed words are "API-12: the human chose from your options on the board. Read the choice by execute_tool("get_task", {id}) and go on with the task with it."
   And whatever is written in the field stays there, unsent
   When the question already holds another chosen option (an answer that did not go)
   Then it is refused with "An option was already chosen for this question." and nothing goes; the chosen option's key is the primary one, marked Chosen, and the only one on
@@ -1664,11 +1680,28 @@ Scenario: AC-285 edge — the Supervisor's own decision card
   Then the option is recorded as the owner's decision with the press's line ("recorded"), for the Supervisor to act on; no run starts and nothing is typed
   And a question the Supervisor hands to the human on a task an agent ran (terminum-supervisor.md AC-213, `hand_to_human`) goes on as any other: its agent resumes with the option
 
-Scenario: AC-285 happy path — Archive
-  When the user presses Archive and confirms "Archive API-12? It fails as not wanted and leaves the board; tasks blocked by it ask a human."
+Scenario: AC-285 happy path — Close
+  When the user presses Close and confirms "Close API-12? It fails as not wanted and leaves the board; tasks blocked by it ask a human."
   Then what is written in the field is kept as the human's comment, API-12 moves to FAILED ("archived: not wanted") and is archived (AC-118), and a RUN waiting for room is called off
   When a run of Dispatcher's still holds it
   Then it is refused with "Its run holds it: give up on the run first." and nothing moves
+
+Scenario: AC-285 happy path — Accept and close
+  Given API-12's agent finished its work and asked only that the human check the result: ask_human with closes "yes" and no options (a call with closes and options, recommended or decisions is refused: "closes goes without options, recommended or decisions: …")
+  Then Accept and close stands in Continue with Recommended's place, at the left beside Close
+  When the user presses Accept and close and confirms "Accept the result of API-12 and close it? It moves to DONE as if its agent finished it; no agent runs."
+  Then what is written in the field is kept as the human's comment, API-12 moves to DONE ("the human accepted the result"), stays on the board as a finished task does (AC-118 archives it after 2 days), a RUN waiting for room is called off, and no agent runs or is told
+  And what waits for API-12 goes on as after any DONE (AC-210)
+
+Scenario: AC-285 failure — Accept and close where it does not fit
+  When the page sends Accept and close on a question asked without closes
+  Then it is refused with "Its agent did not ask to check a finished result: answer it, or close it as not wanted." and nothing moves
+  When a run of Dispatcher's still holds API-12
+  Then it is refused with "Its run holds it: give up on the run first."
+  When a subtask its last run took is not DONE (AC-185)
+  Then it is refused with "Its subtasks are not DONE: API-13. Answer it, or close it as not wanted."
+  When API-12 is a batch's integration task (terminum-integration.md AC-194)
+  Then it is refused as finish_task is: it ends with its batch
 
 Scenario: AC-285 failure — a question no longer waiting
   Given the agent asked again, the task moved, or the question was answered in another browser or in the terminal
@@ -1678,9 +1711,64 @@ Scenario: AC-285 failure — a question no longer waiting
 
 Scenario: AC-285 happy path — what is kept
   When any of them goes
-  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex chose options" / "alex archived it: not wanted", its data the choice (answer, recommended, option, archive) with an option's ID or several questions' IDs, the question's event ID, the status it left, and how it went (run, typed, recorded, archive)
+  Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex chose options" / "alex closed it: not wanted" / "alex accepted the result and closed it", its data the choice (answer, recommended, option, archive, accept) with an option's ID or several questions' IDs, the question's event ID, the status it left, and how it went (run, typed, recorded, archive, accept)
   And the moves it makes are kept as every move is: from, to, who
   And a refused press keeps no line
+```
+
+### AC-294 — A day without an answer [MUST / P0]
+
+The maintainer's decision: no task waits in WAIT FOR HUMAN without end, holding its card, its count and its line.
+
+```gherkin
+Scenario: AC-294 happy path — unanswered for a day
+  Given API-12 in WAIT FOR HUMAN since Monday 10:00, by its agent's questions (AC-157), by Dispatcher's (AC-210) or with its session's task that asked (AC-185)
+  When a walk comes at or after Tuesday 10:00
+  Then API-12 is FAILED by Dispatcher with "No answer in 24 hours." and, on the next line, "What it asked stays above: comment with your answer and press RUN, and it goes on in its conversation."
+  And terminum-kanban.md AC-117's line says "API-12 failed: No answer in 24 hours."
+  And its questions, comments and conversation stay: RUN with the human's comment goes on as AC-122 says
+  And a session of its run still open closes by AC-125's rules, as after any FAILED; a session the human opened is left as it is
+  And Auto-Dispatcher counts it as no failure of its agent (AC-170)
+
+Scenario: AC-294 edge — what starts the day again
+  When API-12's agent or Dispatcher asks again on it while it waits, a human saves a comment on it or presses a key of AC-285 that does not move it on, or API-12 comes back from the archive
+  Then its 24 hours count from then: "no answer" is a day with no word from a human
+  And an agent's or Dispatcher's comment that asks nothing starts nothing again
+
+Scenario: AC-294 edge — each task by its own day
+  Given a main task and its subtask both in WAIT FOR HUMAN, the subtask since an hour earlier
+  Then each fails at its own 24 hours; a subtask's failing moves neither its main task nor its other subtasks
+
+Scenario: AC-294 edge — answered and queued
+  Given API-12 in WAIT FOR HUMAN, answered and waiting in its agent's queue (AC-169), with the tasks that press carries
+  Then none of them fails by this clock, however long the room takes: no human is waited for
+  When that wait is called off
+  Then they are unanswered again, their day counted from where it started
+
+Scenario: AC-294 edge — a batch's integration task
+  Given a batch's integration task waiting for a human (terminum-integration.md AC-194)
+  Then this clock leaves it: it ends with its batch, by its keys
+  When its batch has ended and it still waits
+  Then it fails as any
+
+Scenario: AC-294 edge — its agent waits in its window
+  Given API-12 in WAIT FOR HUMAN because its agent waits at a prompt in its window (AC-124), that run alive
+  Then this clock leaves it: its slot is held either way, and an answer in its window brings it back to IN PROGRESS
+  When that run has ended and it still waits
+  Then it fails as any
+
+Scenario: AC-294 edge — the Supervisor's question
+  Given a task whose newest question is its project's Supervisor's (terminum-supervisor.md AC-240)
+  Then this clock leaves it: the Supervisor's screen lists that decision while it waits
+  When an agent or Dispatcher asks on it after
+  Then it fails as any
+
+Scenario: AC-294 edge — archived
+  Then an archived task is never moved by this clock
+
+Scenario: AC-294 failure — the store refuses
+  When the moves cannot be written
+  Then none is kept in part, terminumd's log says why, and the next walk tries again
 ```
 
 ### AC-158 — Waiting for room [MUST / P0]
@@ -1769,7 +1857,7 @@ Scenario: AC-210 failure — one will not be DONE
   Given API-12 waits for API-9
   When API-9 is FAILED, archived or deleted
   Then at the next walk the wait ends and API-12 is WAIT FOR HUMAN with Dispatcher's questions in AC-157's three parts: "Why you are needed: API-12 waited for API-9, which is FAILED, so Dispatcher cannot go on with API-12 by itself." with going on without it recommended, and answering in words, archiving API-12, or running API-9 again from its own card first (not for a deleted task), the other options
-  And going on is a key of its window, "Go on without API-9" ("Go on without it" for a deleted task), recorded as the question's one option, its ID "without-api-9" ("without-it") saying what it is, as the agent hears the ID alone (terminum-supervisor.md AC-230); answering in words is Answer, archiving its Archive key, and API-9's RUN is on API-9's own card
+  And going on is a key of its window, "Go on without API-9" ("Go on without it" for a deleted task), recorded as the question's one option, its ID "without-api-9" ("without-it") saying what it is, as the agent hears the ID alone (terminum-supervisor.md AC-230); answering in words is Answer, closing its Close key, and API-9's RUN is on API-9's own card
   And the key goes on as RUN in API-12's conversation with "Go ahead with option without-api-9.", as Continue with Recommended or Answer go with theirs (AC-157, AC-285)
 
 Scenario: AC-210 failure — refused
@@ -2074,7 +2162,7 @@ Scenario: AC-170 edge — what a round may do
 Scenario: AC-170 failure — it turns itself off
   When a round fails having started nothing (it did not start, its agent died, its budget ended), or the last two tasks it started since it was turned on both FAILED
   Then it is off for that project, its agents and filters kept; the switch's state is in the danger color and its title says "It turned itself off for api: the last two tasks it started failed: API-12, API-13.", and its window says the same
-  And a task a human moved, or gave up on, since it started is none of its agent's failures: it does not count
+  And a task a human moved, gave up on, or left unanswered for its day (AC-294), since it started is none of its agent's failures: it does not count
   And the rest of TODO stays where it is; only a human turns it on again, and what failed before does not count
   When its agent is deleted from the pool
   Then it is off: "its agent is no longer in the pool."
@@ -2137,7 +2225,7 @@ Scenario: AC-185 edge — the main task ends last
   Then it is refused as well: what API-12's newest run took holds it until it is DONE; a human moves a card as they will
 
 Scenario: AC-185 edge — asking a human
-  Then the prompt says, for AC-157's words: "If you need a human's decision: do first what does not depend on it. Then call execute_tool("ask_human", {id, questions}) on the task the question is about, and end your turn: the tasks still in progress wait with it, the session closes, and the human's RUN of the main task brings the answers back into this conversation. Do not wait for an answer in this window. Write the questions" in AC-157's three parts, as its prompt says them
+  Then the prompt says, for AC-157's words: "If you need a human's decision: do first what does not depend on it. Then call execute_tool("ask_human", {id, questions}) on the task the question is about, and end your turn: the tasks still in progress wait with it, the session closes, and the human's RUN of the main task brings the answers back into this conversation. Do not wait for an answer in this window.", AC-157's words on what an agent asks and what it settles itself, then "Write the questions" in AC-157's three parts, as its prompt says them
   When the agent calls ask_human on API-14, with API-12 and API-15 of its run still IN PROGRESS
   Then API-12 and API-15 are WAIT FOR HUMAN too, by Dispatcher: "It waits with API-14: its session's agent asked the human there."; in any run of several tasks (AC-138)
   And the tool answers "API-14 waits for the human, with your questions. End your turn now, with no more tool calls: this session's tasks in progress wait with it, Dispatcher closes the session, and the human's RUN brings the answers."
@@ -2188,6 +2276,12 @@ Scenario: AC-166 happy path — the close-out in RUN's prompt
   And the titles after their type's word (Bug:, Feat:, Debt:, Story:, terminum-kanban.md AC-199), the texts and the comments the agent puts on the board are in Русский too; the template's headings stay as it writes them
   And the budget's words ask to leave time for the close-out (AC-126)
   And finish_task's description names the same sections, for an agent that took a task without RUN
+
+Scenario: AC-166 happy path — finish_task stores a result with section headings
+  Given a complete result with "Outcome: Done, merged." and "Checked:" followed by a list
+  When finish_task accepts the result
+  Then its board comment has "## Outcome" followed on the next line by "Done, merged.", and "## Checked" above the list
+  And it uses the names of the task's own form, preserves existing Markdown and code examples, and leaves refused submissions as written (AC-123)
 
 Scenario: AC-166 happy path — what a session leaves is on the board
   Given API-12's session made API-31 and API-32 with create_task since API-12 last went to IN PROGRESS, and API-32 is archived
@@ -2319,7 +2413,7 @@ stateDiagram-v2
   IN_PROGRESS --> WAIT_FOR_HUMAN: waits 2 min (AC-124), ask_human (AC-157)
   WAIT_FOR_HUMAN --> IN_PROGRESS: agent goes on (AC-124), RUN (AC-122)
   IN_PROGRESS --> DONE: finish_task with a result (AC-123)
-  IN_PROGRESS --> FAILED: no result an hour after the request, 60 min of nothing, an end with no result, dead or failed turn (AC-123), budget (AC-126), memory (AC-128)
+  IN_PROGRESS --> FAILED: no result an hour after the request, 60 min of nothing, an end with no result, dead or failed turn (AC-123), budget (AC-126), memory (AC-128), its session closed (terminum-kanban.md AC-113)
   DONE --> IN_PROGRESS: RUN, a human's prompt (AC-122)
   FAILED --> IN_PROGRESS: RUN, a human's prompt (AC-122)
   DONE --> ARCHIVED: 2 days (terminum-kanban.md AC-118)
@@ -2368,7 +2462,6 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 | AC | Gap | Evidence |
 |---|---|---|
 | AC-210 | A run of several tasks (AC-138, AC-185) cannot wait for another task while another of its tasks is open: such a task still asks a human. An idle session whose agent asked a human and whose task a human then moved to TODO closes too, as one waiting for tasks. | `terminumd/src/tasks/waitfor.rs`, `terminumd/src/dispatcher/plan.rs` |
-| AC-285 | Continue with Recommended into a live session the human opened types the fixed words and records the option, but keeps no comment "Go ahead with the recommended answer(s)." on the task. | `terminumd/src/dispatcher/answer.rs` (`typed`) |
 | AC-122 | A human prompt in a fully finished multi-task run selects no task (TERM-233). | `terminumd/src/dispatcher/hooks.rs` |
 | AC-123 | An agent's move_task to DONE keeps no result: a task goes DONE without one that way (TERM-85). | `terminumd/src/tasks/tools.rs` |
 | AC-138 | Several tasks are chosen with a pointer's ⌘ or Ctrl: a phone or the keyboard runs one at a time. Clearing one task's budget takes the limit off the run. | `web/static/kanban.js`, `terminumd/src/dispatcher/runs.rs` |
@@ -2516,6 +2609,8 @@ Codex's main UserPromptSubmit confirms its conversation ID. A SessionStart or an
 
 **Run's saved comments (AC-122).** A human's continuation takes the human comments on its tasks in event order since the previous fresh start or human Run, with the field last. A queued human Run reads the saved comments when it starts. The cutoff stays at the words prepared for the paste, so a later Save waits for the next Run. A refused paste keeps the previous cutoff. A store without the cutoff takes, for each task with a run, its last Dispatcher start or Run marker in its history.
 
+**Which agent is in front.** Where a gate asks which coding agent runs in front of a pane (AC-285, Give up's Esc), its hooks answer first, whatever the program's name: the program tmux names in front (`pane_current_command`) as the agent's session started or took a prompt, read by terminumd, never sent by the hook, never a shell; while that program is in front, it is that session's agent. Else the name answers: `claude`, `codex`, Claude Code's version-named process (`2.1.302`) or its native build's `claude.exe` (`terminum.md` AC-01). A refusal names the program in front.
+
 **The typing gate.** All in order, on the pane's typing queue so a human's keys cannot interleave; any miss types nothing, or no Enter, and the task says "Not delivered: <which>", but a miss of the request for a result says nothing: a later walk asks again (AC-123):
 
 1. The pane's `@terminum-run` is this run's.
@@ -2543,6 +2638,7 @@ Only the following pass: a task's ID with fixed words, never a title or a commen
 | FAILED after no activity | 60 min |
 | Close after DONE or FAILED | 5 min: RUN resumes its conversation (AC-122) |
 | Archive after DONE | 2 days (`terminum-kanban.md` AC-118) |
+| FAILED after WAIT FOR HUMAN with no answer | 24 hours, by the store's own times, never the injected clock (AC-294) |
 | Budget | 5 min to 7 days; last warning max(3%, 2 min); SIGTERM, 10 s, SIGKILL |
 | Subagent silent and idle | 10 min request; 20 min end |
 
@@ -2611,10 +2707,11 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-168 — `cargo test subscriptions`, `cargo test usageask`, `cargo test usageread`, `cargo test settings::tests::ac168`, `cargo test cli::statusline`, `cargo test cli::hooktokens`, `scripts/e2e_hooks.py`, `web/test/e2e_liveboardsubs.mjs` (a stripe under 40% green, over 90% red)
 - [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
-- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, the asking conversation required, each refusal of its gate, Archive, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
+- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, each press's comment kept, the asking conversation required, each refusal of its gate, Close, Accept and close and its refusals, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
+- [x] AC-294 — `cargo test ac294` (`dispatcher::unanswered`: the day to the second, once, what it asked kept, a later question, a human's comment and a return from the archive starting it again, an agent's comment not, an answer queued with what it carries, an agent waiting in its window, the Supervisor's question, a batch's integration task, a subtask and its main task apart, its run's conversation kept; `tasks::marks`: its line's reason), `web/test/e2e_liveboardtasks.mjs` (a walk of a real private terminumd fails a card aged a day, its history, one that waited less stays)
 - [ ] AC-157 — `cargo test dispatcher::plan`, `cargo test dispatcher::press`, `cargo test dispatcher::hooks` (held initial event, early tools and mixed outcomes), `cargo test dispatcher::start` (stale start watcher), `cargo test ac122_ac157_codex_run` (a second RUN carries the answer with the saved Codex ID), `cargo test tasks::tools`, `cargo test tasks::integration_queue` (early integration), `cargo test cli::mcp`, `node web/test/e2e_all.mjs webQuestionChoices`, `web/test/e2e_livedispatcher.mjs`
 - [ ] AC-158 — `cargo test dispatcher::waits` (move and result refusals for all queued members, reading, commenting, cancellation, and handoff to the live run), `web/test/e2e_liveboardagents.mjs`
-- [x] AC-169 — `cargo test dispatcher::pool` (four integration waits free agent and project room while every retained session stays visible, startup reservations, a live return above the limit, mixed tasks and restart), `cargo test dispatcher::waits`, `cargo test roles::tests::queue_tests` (manager promotion, saved press, grouped positions, persistence and refusals), `scripts/e2e_roles.py` (P2/P2/P0 promotion and the same agent conversation), `cargo test ac169` (filtered counts, queued members and unanswered subtasks), `web/test/e2e_integrationslots.mjs` (retained dots and Open session in both themes and sizes), `node web/test/e2e_live.mjs chromium webkit integration-slots` (a queued blocker starts; retained sessions open; a return blocks later starts), `web/test/e2e_livequeue.mjs`, `web/test/e2e_livequeuewait.mjs` (a wide and a phone size: answered WAIT FOR HUMAN, positions, counts, reordering, cancellation), `web/test/e2e_liveboardagents.mjs`
+- [x] AC-169 — `cargo test dispatcher::pool` (four integration waits free agent and project room while every retained session stays visible, startup reservations, a live return above the limit, mixed tasks and restart), `cargo test dispatcher::waits`, `cargo test roles::tests::queue_tests` (manager promotion, saved press, grouped positions, persistence and refusals), `scripts/e2e_roles.py` (P2/P2/P0 promotion and the same agent conversation), `cargo test ac169` (filtered counts, queued members and unanswered subtasks), `web/test/e2e_integrationslots.mjs` (retained dots and Open session in both themes and sizes), `node web/test/e2e_live.mjs chromium webkit integration-slots` (a queued blocker starts; retained sessions open; a return blocks later starts), `web/test/e2e_livekept.mjs` (two untimed holders keep both waits queued across accelerated ticks), `web/test/e2e_livequeue.mjs`, `web/test/e2e_livequeuewait.mjs` (a wide and a phone size: answered WAIT FOR HUMAN, positions, counts, reordering, cancellation), `web/test/e2e_liveboardagents.mjs`
 - [x] AC-170 — `cargo test dispatcher::auto`, `cargo test ac170_order_press_rechecks_the_selected_project_at_run_admission`, `cargo test tasks::auto`, `cargo test tasks::tools` (a round's pane), `web/test/e2e_liveauto.mjs` on `scripts/fake_agent.py` (its tab in the project's window, the cog, several projects shown); no test of its own: two dispatch_task calls at once through the socket, a new place among the cards leaving the wait as it was, a candidate with an earlier conversation started anew; not run on a real model: whether a real agent follows the round's words
 - [x] AC-185 — `cargo test ac185` (dispatcher::press, tasks::tools), `cargo test dispatcher::auto` (a main task as a candidate, its agent's words), `web/test/e2e_livemain.mjs` on `scripts/fake_agent.py` (a human's RUN, a subtask failed, run again); no test of its own: Auto-Dispatcher's start of a main task through the page, the ask and its answers through the page, a manager's run_task; not run on a real model: whether a real agent follows the words
 - [x] AC-183 — `cargo test dispatcher::runs`, `cargo test dashboard::`, `web/test/e2e_liveboardagents.mjs` (a drop, a page's press, the new-task window, + Session), `web/test/e2e_liveschedules.mjs` (a firing), `web/test/e2e_liveauto.mjs` (Auto-Dispatcher's start); no test of its own: a wait's press started later

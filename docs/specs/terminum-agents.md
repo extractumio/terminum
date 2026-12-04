@@ -71,10 +71,12 @@ Open questions: none.
 | AC-178 | [SHOULD / P1] | A manager's call is run only when it comes from under the pane it names, and what writes only from that pane's main agent. |
 | AC-179 | [MUST / P0] | A manager starts its project's tasks on the pool's agents through Dispatcher, answers and goes on with them, stops them, reads what runs and the project's numbers, and lists, reads, types into and closes its project's other sessions, never another manager's; its words reach an agent as the manager's, never as a human's. |
 | AC-180 | [MUST / P0] | A manager adds, changes and removes its project's pool's agents and its project's schedules by the board's own rules, in force at once, each under its name. |
+| AC-295 | [SHOULD / P1] | A manager moves a task of its project, its subtasks with it, to another project named by its ID letters or name: each takes that project's next free ID, the old one still finds it, its session stays behind unlinked, its reason the manager's comment, never carried into a run's prompt; a subtask, and a family a run holds, waits to run or integrates, are refused. |
 | AC-283 | [MUST / P0] | A manager reads its project's setup and what it still lacks, and sets its ID letters, language, task template, agents at once and memory limits; the `terminum-onboard` skill in terminum's Claude Code plugin onboards a project from its folder with these tools, asking the user only what the folder cannot tell, and names each switch that stays the human's. |
 | AC-181 | [MUST / P0] | Every tool of `terminum mcp` runs from a shell by `terminum tool`, as the session of the pane it runs in or, outside a pane, as a token's role and project; a token is made and removed only outside terminum's panes and kept as its hash. |
 | AC-207 | [MUST / P0] | Under a shared Codex app-server terminum takes no pane from the environment, so no session reports into another's pane or gets its role; `terminum mcp` there offers one tool saying why and how to start Codex instead, and `terminum hooks` says when such a server runs. |
 | AC-208 | [SHOULD / P1] | A run of Claude Code or Codex in a pane that terminum serves less well (a Codex under a shared app-server, an agent in its full-screen TUI) gets a window saying what is lost and how to start it otherwise, once per run on the first page that shows it; "Do not show again" turns that kind off for every browser, and Settings turns them back on. |
+| AC-293 | [SHOULD / P1] | Each time a Claude Code or Codex session compacts its context, the terminal showing its pane gets one more small dot in its bottom left corner, kept for the session across a restart of terminumd. |
 | AC-153 | [SHOULD / P1] | Claude Code or Codex left idle in a row no page has shown for the days set in Settings (0: off, the default) gets Ctrl+C twice, then `/exit` while it still runs; its shell and session stay, and the pane says which agent ended and how to resume it. |
 
 ## 5. BDD scenarios
@@ -536,6 +538,41 @@ Scenario: AC-180 failure — the board's own refusals
   Then it answers "Your project has no schedule "SCH-2": list_schedules shows them."
 ```
 
+### AC-295 — A task to another project by a manager [SHOULD / P1]
+
+```gherkin
+Scenario: AC-295 happy path — moved with its subtasks
+  Given api's manager, API-12 with subtask API-13 in project api, and project web whose tasks reach WEB-1
+  When it calls move_task_to_project {id: "API-12", project: "web", reason: "The change is in web's repository."}
+  Then API-12 is WEB-2 and API-13 WEB-3, in web, API-13 still its subtask, as the board's own move does (terminum-kanban.md AC-112, AC-148): API-12 and API-13 still find them, the next task of web is WEB-4
+  And each history says "Opus · manager moved it to web, as WEB-2", and "Moved from API-12 by its manager: The change is in web's repository." is the manager's comment on WEB-2
+  And it answers "API-12 is WEB-2 in web now, with its subtasks WEB-3; API-12 still finds it. It is outside your project from now on: its new project's manager or a human runs it."
+  And the task keeps its status, severity, owner, text, comments and files; the agent chosen for it is dropped, as its old project's (terminum-dispatcher.md AC-137)
+  When the project is named by its ID letters in any case ("WEB", "web") or its name
+  Then it is found the same
+  When the task or a subtask has a session, a run's that ended among them (terminum-dispatcher.md AC-185)
+  Then each session stays in api, unlinked from the task (terminum-kanban.md AC-113)
+  And the reason is never carried into a run's prompt as the manager's words (terminum-dispatcher.md AC-209): web's workers do not take api's manager for theirs
+
+Scenario Outline: AC-295 failure — refused with what to do
+  When api's manager calls move_task_to_project with <what>
+  Then it answers "<words>" and nothing moves
+  Examples:
+    | what | words |
+    | no reason | reason is required |
+    | a reason over 1000 characters | reason: at most 1000 characters. |
+    | a project that is none, or Default | No project "Default": name one by its ID letters or its name: API (api), WEB (web). |
+    | its own project | API-12 is in api already. |
+    | a subtask | API-13 is a subtask of API-12: move API-12, or take it out with update_task parent "none" first. |
+    | a task, or a subtask, that a run holds or that waits for a slot (terminum-dispatcher.md AC-138, AC-158) | API-7 runs or waits to run: stop_task first, then move it. |
+    | a task, or a subtask, queued to integrate (terminum-integration.md AC-187) | API-7 is queued to integrate: let it land or withdraw it first. |
+    | a task of another project, a moved one among them | WEB-2 is outside your project. |
+
+Scenario: AC-295 failure — a worker
+  When a worker looks for or calls move_task_to_project
+  Then it finds none and is told it is a manager's tool (AC-174); the Supervisor has it at no level (terminum-supervisor.md AC-231)
+```
+
 ### AC-283 — Onboarding a project [MUST / P0]
 
 ```gherkin
@@ -755,6 +792,37 @@ Scenario: AC-153 edge — the options it started with go onto Resume, never its 
   Then Resume is the plain one, with "(add its options from Started as)"
 ```
 
+### AC-293 — Compactions shown by the terminal [SHOULD / P1]
+
+```gherkin
+Scenario: AC-293 happy path — a dot each compaction
+  Given Claude Code or Codex runs in %3 with terminum's hooks (AC-39)
+  When its context compacts, automatically or by /compact, and its PostCompact hook speaks
+  Then %3's row carries `compactions`: how many times its session compacted, and the list is read again
+  And while %3 is shown, the terminal's left gutter holds one 4 px dot each, from its bottom left corner up, in groups of five (a tally, not a ⋮ menu), in the terminal's text color halfway to its background (≥ 3:1, under the text's 4.5:1), over the phone's key bar, under a bookmark's or a quote's wavy line there
+  And its title says "Context compacted N times" ("once" for one)
+
+Scenario: AC-293 edge — counted per session
+  Given a session that compacted twice
+  When terminumd restarts (an upgrade, a landing's install), or the session is resumed in a pane, its next hook event naming it
+  Then its pane shows its two dots again (state/compactions.json)
+  When /clear or a new run starts another session in the pane
+  Then the pane shows none until that session compacts
+  When the agent ends (SessionEnd) or another program runs in the pane
+  Then the dots go with its hooks' record
+  And a subagent's own compaction counts for no one
+
+Scenario: AC-293 edge — a long session
+  Given a session compacted more than 20 times
+  Then 20 dots are drawn, and the title gives the whole count
+  And a pane that never compacted, or a page showing another view, draws none
+
+Scenario: AC-293 failure — Codex's hooks from an older install
+  Given Codex's hooks.json has terminum's entries but none for PostCompact (installed by an older build)
+  Then `terminum status`, `open` and `install` say "Codex's hooks lack terminum's PostCompact: run terminum hooks install codex, then trust them in its /hooks"
+  And Codex's compactions are not counted until then
+```
+
 ## 6. Flow and sequence diagrams
 
 ### An agent's state (AC-39)
@@ -827,12 +895,12 @@ sequenceDiagram
 | `terminum mcp` | MCP over stdio, one JSON-RPC message a line, at most 1 MiB; protocol versions 2025-11-25, 2025-06-18, 2025-03-26 (default 2025-06-18); serverInfo name `terminum`; the pane from `TMUX` and `TMUX_PANE`, the session from `_meta.sessionId` |
 | WebSocket, page → terminumd | `unread {id, on}` (AC-93); `notices {on, kind?}`: a kind (`codexShared`, `fullScreen`) or, with none, both, on or off (AC-208) |
 | WebSocket `notice` | terminumd → the page whose frames of the pane made the look: `{id, kind, title, parts: [{text} \| {cmd}]}`, one a kind, shown even when that page has moved to another pane (AC-208) |
-| The list's item | may carry `tool`, `why`, `subagents`, `plan`, `unread` |
+| The list's item | may carry `tool`, `why`, `subagents`, `plan`, `unread`, `compactions` (AC-293) |
 | WebSocket `plan` | page asks for a pane's plan; the answer's `plan` has title, doing, items, done, total, pct, eta and more, `hooks` and `finished` (AC-97) |
 
 Hook fields, cut to these characters: argv 300, opts 1000 in all (AC-153), event 40, socket 64, socket_path 300, session, turn and sub 100, subtype 60, kind 40, error 60, cwd 1000, model 80, tool 80, message 200, prompt 20,000. `asks` is one bit: the last message ended in a question mark. `turn` is `turn_id`, else `prompt_id`.
 
-Events run: Claude Code SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, SubagentStart, SubagentStop, SessionEnd, and PostToolBatch. UserPromptSubmit and PostToolBatch are synchronous with a 2 s timeout. The others are async with a 3 s timeout (AC-39); Codex SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse, Stop, SubagentStart, SubagentStop, SessionEnd, Interrupt, async with a 3 s timeout except UserPromptSubmit (synchronous, 2 s) and SessionEnd (synchronous, 3 s) (AC-39).
+Events run: Claude Code SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, SubagentStart, SubagentStop, PreCompact, PostCompact, SessionEnd, and PostToolBatch. UserPromptSubmit and PostToolBatch are synchronous with a 2 s timeout. The others are async with a 3 s timeout (AC-39); Codex SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse, Stop, SubagentStart, SubagentStop, PostCompact, SessionEnd, Interrupt, async with a 3 s timeout except UserPromptSubmit (synchronous, 2 s) and SessionEnd (synchronous, 3 s) (AC-39).
 
 MCP tools:
 
@@ -846,7 +914,7 @@ MCP tools:
 
 The catalog (every tool above but the first three, with the task tools of `terminum-kanban.md` §9) and each tool's card: `terminumd/src/cli/mcp_catalog.rs`; the index: `mcp_search.rs`.
 
-A manager's tools (AC-174), every argument a string: `list_runs`; `run_task` `id`, `agent`, `comment`, `fresh` yes|no, `queue` yes|no, `reopen` yes|no; `promote_queued_task` `id`; `stop_task` `id`, `why` (≤ 1000 characters); `list_agents`; `create_agent` `name`, `kind` claude|codex, `command`, `effort`, `at_once`, `week_limit`, `month_limit`; `update_agent` `agent` and the same; `delete_agent` `agent`; `list_schedules`; `create_schedule` `title`, `text`, `agent`, `cron` or `once_at` (unix seconds), `budget_minutes`, `severity`, `paused` yes|no; `update_schedule` `schedule` and the same; `delete_schedule`, `run_schedule` `schedule`; `list_sessions`; `get_session` `session`, `lines`; `send_to_session` `session`, `text` (≤ 20,000 bytes), `enter` yes|no; `close_session` `session`; `get_dashboard` `tab` you|system|costs, `period` day|2w|month|quarter|year; `get_project_setup`; `update_project_setup` `prefix`, `language`, `template` (≤ 8 KiB), `agents_at_once` (1–100, empty: none), `memory_warn_gib` and `memory_end_gib` (GiB, 0 off, both empty: the global ones) (AC-283); `set_supervisor_charter` `revision`, `charter` (JSON, ≤ 64 KiB; `terminum-supervisor.md` AC-284). Definitions and cards: `terminumd/src/cli/mcp_manager.rs`; what each does: `terminumd/src/roles/`.
+A manager's tools (AC-174), every argument a string: `list_runs`; `run_task` `id`, `agent`, `comment`, `fresh` yes|no, `queue` yes|no, `reopen` yes|no; `promote_queued_task` `id`; `stop_task` `id`, `why` (≤ 1000 characters); `move_task_to_project` `id`, `project` (ID letters or name), `reason` (≤ 1000 characters); `list_agents`; `create_agent` `name`, `kind` claude|codex, `command`, `effort`, `at_once`, `week_limit`, `month_limit`; `update_agent` `agent` and the same; `delete_agent` `agent`; `list_schedules`; `create_schedule` `title`, `text`, `agent`, `cron` or `once_at` (unix seconds), `budget_minutes`, `severity`, `paused` yes|no; `update_schedule` `schedule` and the same; `delete_schedule`, `run_schedule` `schedule`; `list_sessions`; `get_session` `session`, `lines`; `send_to_session` `session`, `text` (≤ 20,000 bytes), `enter` yes|no; `close_session` `session`; `get_dashboard` `tab` you|system|costs, `period` day|2w|month|quarter|year; `get_project_setup`; `update_project_setup` `prefix`, `language`, `template` (≤ 8 KiB), `agents_at_once` (1–100, empty: none), `memory_warn_gib` and `memory_end_gib` (GiB, 0 off, both empty: the global ones) (AC-283); `set_supervisor_charter` `revision`, `charter` (JSON, ≤ 64 KiB; `terminum-supervisor.md` AC-284). Definitions and cards: `terminumd/src/cli/mcp_manager.rs`; what each does: `terminumd/src/roles/`.
 
 Commands (AC-181): `terminum tools [search <words> | info <name>…]`, `terminum tool <name> ['<json>' | -]`, `terminum tokens [add <name> --role manager|worker --project <project> [--days N] | remove <name>]`. The private socket: `POST /agent` takes `{token, tool, args}` in place of a pane; `POST /tokens {action: list|add|remove, name, role, project, days}`. A probe answers `role`. Store: table `tokens` (`tasks/schema21.sql`).
 
@@ -856,6 +924,7 @@ Commands (AC-181): `terminum tools [search <words> | info <name>…]`, `terminum
 |---|---|
 | `state/plans.json` | 0600, `{version: 1, current, archived, servers}`; `servers` each tmux server's identity by its keys' start |
 | `state/unread.json` | `{unread: [keys], servers}`; a file that cannot be read is set aside |
+| `state/compactions.json` | 0600, `{"<agent> <session>": {n, at}}`: each session's compactions and the Unix seconds of its last (AC-293); a file that cannot be read is set aside |
 | `web-bookmarks.json` | format in `terminum-terminal.md` §9 |
 | `~/.terminum/hooks/claude/` | the local marketplace `terminum-local`: `.claude-plugin/marketplace.json`, `plugins/terminum/{.claude-plugin/plugin.json, hooks/hooks.json, .mcp.json, skills/terminum-onboard/SKILL.md}` (the skill's source: `terminumd/assets/skills/`, AC-283) |
 | `~/.terminum/hooks/claude.installed` | the build that installed the plugin |
@@ -880,6 +949,7 @@ Limits a scenario states are not repeated.
 | Claude Code's footer | 4 rows under its input box | not read as a count |
 | Hook records | 500 panes | a further pane's event changes nothing |
 | Ended sessions remembered | 500 | the oldest goes |
+| Sessions whose compactions are kept | 500 | the one compacted longest ago goes |
 | Plan | title 80, doing 120 characters | answered an error |
 | Archived plans | 50 | the oldest goes |
 | A `claude` call at `terminum hooks install` (in a refresh: AC-97) | 60 s | said |
@@ -903,6 +973,7 @@ Limits a scenario states are not repeated.
 ### Compatibility
 
 An older Codex SessionEnd entry: AC-39.
+Codex's hooks.json written before PostCompact was among terminum's events lacks it: an install or upgrade keeps that file byte for byte (AC-97), so `terminum hooks install codex` adds it, then Codex's /hooks trusts it once (AC-293); Claude Code's plugin gets it with the install's refresh.
 
 ### Logging and observability
 
@@ -923,8 +994,10 @@ All cases are shipped; nothing is staged.
 - [x] AC-178 — `cargo test roles`, `scripts/e2e_roles.py` (a pane naming the manager's)
 - [x] AC-179 — `cargo test roles`, `cargo test dispatcher::press`, `cargo test ac179_`, `scripts/e2e_roles.py`
 - [x] AC-180 — `cargo test roles`, `scripts/e2e_roles.py`
+- [x] AC-295 — `cargo test ac295_` (`terminumd/src/roles/move_tests.rs`), `cargo test cli::mcp` (`mcp_tests.rs`: a manager finds it)
 - [x] AC-181 — `cargo test roles`, `cargo test cli::tool`, `scripts/e2e_roles.py`
 - [ ] AC-283 — `cargo test roles::setup`, `cargo test cli::` (`hooks_tests.rs`: the skill in the plugin; `mcp_manager.rs`), `scripts/e2e_roles.py`
 - [x] AC-207 — `cargo test codexdaemon` (a shell with a shared server's words starts the real binary's checks, a pane in its environment), `cargo test cli::`
 - [x] AC-208 — `cargo test agentnotice`, `cargo test process::tests`, `web/test/e2e_notices.mjs`, `web/test/e2e_liveprogs.mjs` (real Claude Code in both TUIs, real Codex `--no-daemon` on and off the alternate screen, vim)
+- [x] AC-293 — `cargo test tmux::compactions`, `cargo test cli::` (`hooks_tests.rs`: PostCompact in both agents, the line for Codex's older hooks), `scripts/e2e_hooks.py` (both agents' payloads through `terminum hook`, kept across a restart), `web/test/e2e_compacts.mjs`
 - [x] AC-153 — `cargo test idle_exit` (keys and the summary on a private tmux with a stand-in agent), `cargo test idle_summary`, `cargo test hookargv`, `cargo test hookopts`, `cargo test tmux::hookstate`, `cargo test settings`, `web/test/e2e_header.mjs`

@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-285: Answer, Continue with Recommended and Archive through their route, a private tmux server and a native
+//! AC-285: Answer, Continue with Recommended, Accept and close and Close through their route, a private tmux server and a native
 //! stand-in for the agent of a session the human opened.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
-use axum::body::{to_bytes, Body};
+use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use super::*;
-use crate::dispatcher::screen::Screen;
 use crate::tasks::closeout::ASKED;
 use crate::tasks::ops::{NewTask, Task};
 use crate::tasks::store::Store;
 use crate::tasks::tools::{self, Who};
-use crate::tmux::{args::quote, server::Link};
+#[path = "answer_stage.rs"]
+mod stage;
+use stage::Theirs;
 
 /// A task linked to session `key`, its agent's questions asked there by `conversation`: the task and the question's event.
 fn asked_by(store: &Store, dir: &std::path::Path, key: &str, conversation: Option<&str>, extra: Value) -> (Task, String) {
@@ -34,6 +32,11 @@ fn asked_by(store: &Store, dir: &std::path::Path, key: &str, conversation: Optio
 
 fn asked(store: &Store, dir: &std::path::Path, key: &str, extra: Value) -> (Task, String) {
     asked_by(store, dir, key, None, extra)
+}
+
+/// Whether the task's history keeps a comment with this text.
+fn commented(h: &[Value], text: &str) -> bool {
+    h.iter().any(|e| e["kind"] == "comment" && e["text"] == text)
 }
 
 fn history(store: &Store, id: &str) -> Vec<Value> {
@@ -67,6 +70,48 @@ fn ac285_archive_fails_archives_and_keeps_what_was_chosen() {
 }
 
 #[test]
+fn ac285_accept_and_close_makes_it_done_only_on_a_question_that_closes() {
+    let dir = crate::testutil::fresh_dir("answer-accept");
+    let store = Store::open(dir.join("kanban.sqlite"));
+    // a question that does not ask to check a finished result: refused, nothing moves or is kept
+    let (plain, asked_plain) = asked(&store, &dir, "tmux:local:terminum:%6", json!({}));
+    let before = history(&store, &plain.id).len();
+    let refused = store.with(|tx| accept(tx, &plain.id, &answered(Choice::Accept, &asked_plain), "Looks right", &[])).unwrap_err();
+    assert_eq!(refused, "Its agent did not ask to check a finished result: answer it, or close it as not wanted.");
+    assert_eq!(store.with(|tx| ops::get(tx, &plain.id)).unwrap().status, "WAIT FOR HUMAN");
+    assert_eq!(history(&store, &plain.id).len(), before);
+    // one that does: DONE, not archived, the comment and the press kept
+    let (task, question) = asked(&store, &dir, "tmux:local:terminum:%7", json!({"closes": "yes"}));
+    store.with(|tx| accept(tx, &task.id, &answered(Choice::Accept, &question), "Looks right", &[])).unwrap();
+    let t = store.with(|tx| ops::get(tx, &task.id)).unwrap();
+    assert_eq!(t.status, "DONE");
+    assert!(t.archived_at.is_none(), "it stays on the board, as a finished task does");
+    let h = history(&store, &task.id);
+    assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == "Looks right" && e["author_kind"] == "human"));
+    let line = h.iter().find(|e| e["kind"] == "answer").expect("the press is kept");
+    assert_eq!(line["answer"], json!({"choice": "accept", "question": question, "from": "WAIT FOR HUMAN", "way": "accept"}), "{line}");
+    assert!(line["text"].as_str().unwrap().ends_with("accepted the result and closed it"), "{line}");
+    let again = store.with(|tx| accept(tx, &task.id, &answered(Choice::Accept, &question), "", &[]));
+    assert_eq!(again.unwrap_err(), "That question is no longer waiting for an answer.");
+}
+
+#[test]
+fn ac285_accept_and_close_waits_for_open_subtasks() {
+    let dir = crate::testutil::fresh_dir("answer-accept-subtasks");
+    let store = Store::open(dir.join("kanban.sqlite"));
+    let (task, question) = asked(&store, &dir, "tmux:local:terminum:%7", json!({"closes": "yes"}));
+    let sub = store.with(|tx| ops::create(tx, HUMAN, NewTask { title: "Part".into(), parent: Some(task.id.clone()), ..Default::default() }, 2)).unwrap();
+    // their run is over: its agent asked and its window closed
+    store.with(|tx| {
+        let run = runs::add(tx, &runs::Run { agent_id: "x".into(), ..Default::default() }, &[task.key.clone(), sub.key.clone()], Default::default(), 2)?;
+        runs::change(tx, &run, |r| r.state = runs::Phase::Closed)
+    }).unwrap();
+    let refused = store.with(|tx| accept(tx, &task.id, &answered(Choice::Accept, &question), "", &[])).unwrap_err();
+    assert!(refused.starts_with(&format!("Its subtasks are not DONE: {}", sub.id)), "{refused}");
+    assert_eq!(store.with(|tx| ops::get(tx, &task.id)).unwrap().status, "WAIT FOR HUMAN");
+}
+
+#[test]
 fn ac285_a_question_no_longer_waiting_is_refused() {
     let dir = crate::testutil::fresh_dir("answer-stale");
     let store = Store::open(dir.join("kanban.sqlite"));
@@ -88,86 +133,6 @@ fn ac285_a_question_no_longer_waiting_is_refused() {
     }).unwrap();
 }
 
-/// A session the human opened: a private tmux, the stand-in for `kind` in front, unmarked, its box idle with `draft`.
-struct Theirs {
-    tm: crate::testutil::Tmux,
-    app: Shared,
-    pane: String,
-    log: PathBuf,
-    root: PathBuf,
-}
-
-impl Theirs {
-    async fn new(name: &str, kind: &str, draft: &str) -> Self {
-        let tm = crate::testutil::Tmux::start(name, (120, 30), "/bin/sh").expect("private tmux");
-        let binary = tm.dir.join(kind);
-        std::fs::copy(super::super::giveup::tests::native_agent(), &binary).unwrap();
-        let log = tm.dir.join("events");
-        let command = [binary.to_str().unwrap(), kind, log.to_str().unwrap(), "idle", draft].map(quote).join(" ");
-        let pane = tm.read(&["new-window", "-d", "-P", "-F", "#{pane_id}", &command]).trim().to_string();
-        let link = Link::Local { tmux: crate::config::find_program("tmux", "TM_TMUX").unwrap(), socket: tm.socket.clone(), conf: "/dev/null".into() };
-        let (root, mut app) = crate::testutil::app_linked(name, link);
-        Arc::get_mut(&mut app).unwrap().tasks = Arc::new(Store::open(root.join("kanban.sqlite")));
-        let server = &app.tmux.local;
-        server.sync_clients(&["main".into()]).unwrap();
-        tokio::time::timeout(Duration::from_secs(6), async {
-            while !server.connected() { tokio::time::sleep(Duration::from_millis(20)).await; }
-            crate::lists::refresh_server(&app, server).await;
-            while matches!(gate::read(server, &pane, kind).await, Ok(Screen::Unknown) | Err(_)) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }).await.expect("native stand-in ready");
-        Self { tm, app, pane, log, root }
-    }
-
-    fn key(&self) -> String {
-        self.app.tmux.local.key(&self.pane)
-    }
-
-    /// The pane's agent says by its hooks that it runs conversation `session`.
-    fn hooked(&self, kind: &str, session: &str) {
-        self.app.hooks.apply(&self.key(), &json!({"agent": kind, "event": "SessionStart", "session": session}), std::time::Instant::now());
-    }
-
-    /// A task linked to this pane, asked there by conversation "conv-1", which its hooks say runs there now.
-    fn asked_here(&self, kind: &str, extra: Value) -> (Task, String) {
-        let (task, question) = asked_by(&self.app.tasks, &self.root, &self.key(), Some("conv-1"), extra);
-        self.hooked(kind, "conv-1");
-        (task, question)
-    }
-
-    fn typed_nothing(&self) -> bool {
-        std::fs::read_to_string(&self.log).unwrap_or_default().lines().all(|l| !l.starts_with("PROMPT:"))
-    }
-
-    async fn press(&self, id: &str, body: Value) -> (StatusCode, Value) {
-        let api = crate::dispatcher::api::routes().with_state(self.app.clone());
-        let response = api.oneshot(Request::post(format!("/api/tasks/{id}/answer"))
-            .header("Content-Type", "application/json").body(Body::from(body.to_string())).unwrap()).await.unwrap();
-        let status = response.status();
-        (status, serde_json::from_slice(&to_bytes(response.into_body(), 64_000).await.unwrap()).unwrap())
-    }
-
-    /// What the stand-in took as prompts, once `count` came.
-    async fn prompts(&self, count: usize) -> Vec<String> {
-        tokio::time::timeout(Duration::from_secs(6), async {
-            loop {
-                let said: Vec<String> = std::fs::read_to_string(&self.log).unwrap_or_default().lines()
-                    .filter_map(|l| l.strip_prefix("PROMPT:")).map(str::to_string).collect();
-                if said.len() >= count { return said; }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        }).await.expect("the stand-in took the prompt")
-    }
-}
-
-impl Drop for Theirs {
-    fn drop(&mut self) {
-        self.app.tmux.local.disconnect();
-        let _ = &self.tm;
-    }
-}
-
 #[tokio::test]
 async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_only() {
     for kind in ["claude", "codex"] {
@@ -180,7 +145,7 @@ async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_onl
         assert_eq!(prompts, vec![Choice::Answer.typed(&task.id)], "{kind}: only the fixed words with the task's own ID");
         assert!(!prompts[0].contains("Use v2"), "the human's text is never typed");
         let h = history(&stage.app.tasks, &task.id);
-        assert!(h.iter().any(|e| e["kind"] == "comment" && e["text"] == "Use v2, keep v1 a month"), "the answer the agent reads by get_task");
+        assert!(commented(&h, "Use v2, keep v1 a month"), "the answer the agent reads by get_task");
         let line = h.iter().find(|e| e["kind"] == "answer").expect("the press is kept");
         assert_eq!(line["answer"], json!({"choice": "answer", "question": question, "from": "WAIT FOR HUMAN", "way": "typed"}));
         assert_eq!(stage.app.tasks.with(|tx| ops::get(tx, &task.id)).unwrap().status, "IN PROGRESS");
@@ -188,6 +153,19 @@ async fn ac285_answer_into_a_live_session_the_human_opened_types_fixed_words_onl
         let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
         assert_eq!((status, said["error"].as_str()), (StatusCode::BAD_REQUEST, Some("That question is no longer waiting for an answer.")), "{said}");
     }
+}
+
+#[tokio::test]
+async fn ac285_claude_code_under_a_name_no_list_holds_takes_the_answer_by_its_hooks() {
+    let stage = Theirs::new("answer-any-name", "claude-next", "").await;
+    let (task, question) = stage.asked_here("claude", options());
+    // its prompt's hook, as `terminum hook` sends it: terminumd reads the program in front from tmux, never the sender's
+    let prompt = json!({"agent": "claude", "event": "UserPromptSubmit", "session": "conv-1", "pane": stage.pane, "front": "vim"});
+    crate::sock::hook_on(stage.app.clone(), Some(stage.app.tmux.local.clone()), prompt).await;
+    stage.app.hooks.apply(&stage.key(), &json!({"agent": "claude", "event": "Stop", "session": "conv-1"}), std::time::Instant::now());
+    let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
 }
 
 #[tokio::test]
@@ -200,8 +178,20 @@ async fn ac285_recommended_into_a_live_session_records_the_recommended_option() 
     assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
     let h = history(&stage.app.tasks, &task.id);
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v2"})), "the recommended option is the choice");
+    assert!(commented(&h, RECOMMENDED), "its comment, as RUN keeps it");
     assert!(!h.iter().any(|e| e["text"] == "a draft that stays unsent"));
     assert_eq!(h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"]["choice"], "recommended");
+}
+
+#[tokio::test]
+async fn ac285_recommended_into_a_live_session_without_options_keeps_its_comment() {
+    let stage = Theirs::new("answer-recommended-plain", "claude", "").await;
+    let (task, question) = stage.asked_here("claude", json!({}));
+    let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
+    // the answer the agent reads by get_task
+    assert_eq!(stage.app.tasks.with(|tx| comments::answers(tx, &task.id)).unwrap(), Some(vec![RECOMMENDED.to_string()]));
 }
 
 #[tokio::test]
@@ -209,7 +199,8 @@ async fn ac285_a_session_that_cannot_take_it_now_keeps_nothing() {
     let stage = Theirs::new("answer-draft", "claude", "my own draft").await;
     let (task, question) = stage.asked_here("claude", options());
     let before = history(&stage.app.tasks, &task.id).len();
-    for pressed in [json!({"choice": "answer", "question": question, "text": "v2"}), json!({"choice": "option", "question": question, "option": "v1"})] {
+    for pressed in [json!({"choice": "answer", "question": question, "text": "v2"}), json!({"choice": "option", "question": question, "option": "v1"}),
+                    json!({"choice": "recommended", "question": question})] {
         let (status, said) = stage.press(&task.id, pressed).await;
         assert_eq!(said["error"].as_str(), Some("The session is not at an empty input box: answer there first"), "{status} {said}");
     }
@@ -267,7 +258,8 @@ async fn ac285_the_gate_types_only_into_an_idle_agent_of_a_pane_no_run_marked() 
     let shell = stage.tm.read(&["new-window", "-d", "-P", "-F", "#{pane_id}", "/bin/sh"]).trim().to_string();
     stage.app.hooks.apply(&stage.app.tmux.local.key(&shell), &json!({"agent": "claude", "event": "SessionStart", "session": "conv-9"}), std::time::Instant::now());
     let missed = gate::deliver_theirs(&stage.app, server, &shell, None, "API-1", "API-1: words", std::time::Instant::now()).await;
-    assert_eq!(why(missed), Some(("no coding agent runs in front: answer in its window".into(), false)));
+    let (said, pasted) = why(missed).unwrap();
+    assert!(!pasted && said.starts_with("no coding agent runs in front (its program: ") && said.ends_with("): answer in its window"), "{said}");
     assert!(stage.typed_nothing());
     // all clear: it goes
     typed(std::time::Instant::now()).await.map_err(|u| u.miss.to_string()).unwrap();
@@ -407,6 +399,7 @@ async fn ac285_ac230_an_option_into_a_live_session_types_fixed_words_and_records
     assert!(!Choice::Option.typed(&task.id).contains("v1"), "the words are fixed: the agent reads its option by get_task");
     let h = history(&stage.app.tasks, &task.id);
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "v1"})), "the pressed option is the choice");
+    assert!(commented(&h, "Go ahead with option v1."), "its comment, as RUN keeps it");
     assert!(!h.iter().any(|e| e["text"] == "a draft that stays unsent"));
     let line = &h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"];
     assert_eq!((&line["choice"], &line["option"], &line["way"]), (&json!("option"), &json!("v1"), &json!("typed")), "{line}");

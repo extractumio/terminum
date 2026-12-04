@@ -29,10 +29,10 @@ const NAME: &str = "terminum";
 pub(super) const MARKET: &str = "terminum-local";
 /// terminum's plugin as Claude Code names it.
 pub(super) const PLUGIN: &str = "terminum@terminum-local";
-const CLAUDE_EVENTS: [&str; 12] = ["SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest",
-                                    "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "SessionEnd"];
-const CODEX_EVENTS: [&str; 10] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop",
-                                   "SubagentStart", "SubagentStop", "SessionEnd", "Interrupt"];
+const CLAUDE_EVENTS: [&str; 13] = ["SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest",
+                                    "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "SessionEnd"];
+const CODEX_EVENTS: [&str; 11] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop",
+                                   "SubagentStart", "SubagentStop", "PostCompact", "SessionEnd", "Interrupt"];
 /// Codex's events whose matcher is a tool name (a regular expression: every tool).
 const CODEX_TOOL_EVENTS: [&str; 3] = ["PreToolUse", "PermissionRequest", "PostToolUse"];
 pub(super) const FOREGROUND_TIMEOUT: u64 = 2;
@@ -101,6 +101,15 @@ pub fn installed(ctx: &Ctx, agent: &str) -> bool {
     }
     std::fs::read_to_string(codex_home(ctx).join("hooks.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .is_some_and(|v| has_ours(&v, &command(ctx, "codex")))
+}
+
+/// terminum's Codex events its hooks.json has no entry of terminum's for (an install of an older
+/// build: a refresh keeps that file byte for byte, AC-97); none when it has no hooks of terminum's.
+pub fn codex_missing(ctx: &Ctx) -> Vec<&'static str> {
+    let cmd = command(ctx, "codex");
+    let Some(v) = std::fs::read_to_string(codex_home(ctx).join("hooks.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(|v| has_ours(v, &cmd)) else { return Vec::new() };
+    CODEX_EVENTS.into_iter().filter(|e| !v["hooks"][e].as_array().is_some_and(|l| l.iter().any(|x| is_ours(x, &cmd)))).collect()
 }
 
 fn has_ours(v: &Value, cmd: &str) -> bool {
@@ -381,6 +390,8 @@ pub fn hint(ctx: &Ctx) -> Option<String> {
     let lines: Vec<String> = [
         (!hooks.is_empty()).then(|| format!("{hooks} found without terminum's hooks: run terminum hooks install for exact states, prompts and reminders")),
         (!mcp.is_empty()).then(|| format!("{mcp} has terminum's hooks without its MCP server (plans, notes): run terminum hooks install")),
+        Some(codex_missing(ctx)).filter(|m| !m.is_empty())
+            .map(|m| format!("Codex's hooks lack terminum's {}: run terminum hooks install codex, then trust them in its /hooks", m.join(", "))),
     ].into_iter().flatten().collect();
     (!lines.is_empty()).then(|| lines.join("; "))
 }

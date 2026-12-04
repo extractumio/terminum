@@ -33,7 +33,8 @@ export function sessionLine(t) {
   return e;
 }
 
-/** A column's tasks with Show subtasks on (terminum-kanban.md AC-112), as [task, the parent it is drawn under or ""]:
+/** A column's tasks, its subtasks among them (terminum-kanban.md AC-112: TODO's only with TODO subtasks on), as
+ *  [task, the parent it is drawn under or ""]:
  *  each subtask right under its parent when its parent is in the same list, in their own order; one whose parent is
  *  elsewhere keeps its place. */
 export function underParents(tasks) {

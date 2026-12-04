@@ -36,37 +36,67 @@ fn done(k: &mut Kind) {
 #[test]
 fn ac168_a_task_ending_too_soon_after_an_ask_is_asked_for_later() {
     let (mut k, line) = (Kind::default(), Some("u"));
-    assert!(k.step(open(&[("r1", 1)]), line, false, 0), "the first beat asks");
-    assert!(!k.step(open(&[("r1", 1)]), line, false, 10), "busy");
+    assert!(k.step(open(&[("r1", 1)]), line, Last::Read, 0), "the first beat asks");
+    assert!(!k.step(open(&[("r1", 1)]), line, Last::Read, 10), "busy");
     done(&mut k);
-    assert!(!k.step(open(&[("r1", 0)]), line, false, 30), "its task ended 30 s after the ask: not yet");
-    assert!(!k.step(open(&[("r1", 0)]), line, false, 45));
-    assert!(k.step(open(&[("r1", 0)]), line, false, 60), "a minute after the ask: that end is asked for");
+    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, 30), "its task ended 30 s after the ask: not yet");
+    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, 45));
+    assert!(k.step(open(&[("r1", 0)]), line, Last::Read, 60), "a minute after the ask: that end is asked for");
     done(&mut k);
-    assert!(!k.step(open(&[("r1", 0)]), line, false, 200), "then idle: hourly");
-    assert!(k.step(open(&[]), line, false, 60 + IDLE_EVERY));
+    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, 200), "then idle: hourly");
+    assert!(k.step(open(&[]), line, Last::Read, 60 + IDLE_EVERY));
 }
 
 #[test]
 fn ac168_a_task_ending_during_an_ask_is_asked_for_after_it() {
     let (mut k, line) = (Kind::default(), Some("u"));
-    assert!(k.step(open(&[("r1", 2)]), line, false, 0));
-    assert!(!k.step(open(&[("r1", 1)]), line, false, 70), "a task ended while it is asked: busy");
+    assert!(k.step(open(&[("r1", 2)]), line, Last::Read, 0));
+    assert!(!k.step(open(&[("r1", 1)]), line, Last::Read, 70), "a task ended while it is asked: busy");
     done(&mut k);
-    assert!(k.step(open(&[("r1", 1)]), line, false, 100), "asked once that ask is over");
+    assert!(k.step(open(&[("r1", 1)]), line, Last::Read, 100), "asked once that ask is over");
 }
 
 #[test]
 fn ac168_a_failed_ask_is_tried_again_in_ten_minutes_and_a_changed_line_at_once() {
     let mut k = Kind::default();
-    assert!(k.step(open(&[]), Some("u"), false, 0));
+    assert!(k.step(open(&[]), Some("u"), Last::Read, 0));
     done(&mut k);
-    assert!(!k.step(open(&[]), Some("u"), true, RUNNING_EVERY - 1));
-    assert!(k.step(open(&[]), Some("u"), true, RUNNING_EVERY), "failed: as often as while working");
+    assert!(!k.step(open(&[]), Some("u"), Last::Failed, RUNNING_EVERY - 1));
+    assert!(k.step(open(&[]), Some("u"), Last::Failed, RUNNING_EVERY), "failed: as often as while working");
     done(&mut k);
-    assert!(k.step(open(&[]), Some("v"), false, RUNNING_EVERY + 5), "its line changed: at once");
+    assert!(k.step(open(&[]), Some("v"), Last::Read, RUNNING_EVERY + 5), "its line changed: at once");
     done(&mut k);
-    assert!(!k.step(open(&[("r1", 1)]), None, false, IDLE_EVERY * 9), "no line: never");
+    assert!(!k.step(open(&[("r1", 1)]), None, Last::Read, IDLE_EVERY * 9), "no line: never");
+}
+
+#[test]
+fn ac168_an_account_with_no_limits_is_asked_hourly_at_most() {
+    let mut k = Kind::default();
+    assert!(k.step(open(&[("r1", 1)]), Some("u"), Last::Read, 0));
+    done(&mut k);
+    assert!(!k.step(open(&[("r1", 1)]), Some("u"), Last::NoLimits, RUNNING_EVERY), "a run working: not every ten minutes");
+    assert!(!k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, LEAST_GAP + 5), "a task ended: not soon after");
+    assert!(!k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, IDLE_EVERY - 1));
+    assert!(k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, IDLE_EVERY), "hourly");
+    done(&mut k);
+    assert!(k.step(open(&[("r1", 1)]), Some("u"), Last::Failed, IDLE_EVERY + RUNNING_EVERY), "a failure after it: ten minutes again");
+    done(&mut k);
+    assert!(k.step(open(&[]), Some("v"), Last::NoLimits, IDLE_EVERY + RUNNING_EVERY + 1), "its line changed: at once, whatever it said");
+}
+
+#[tokio::test]
+async fn ac168_a_command_answering_no_limits_gives_no_windows_and_no_failure() {
+    let line = "echo '[{\"type\":\"result\",\"result\":\"API key\",\"total_cost_usd\":0.01}]'";
+    assert_eq!(ask("claude", line, &dir("nolimits"), Duration::from_secs(10)).await, Ok(Vec::new()));
+}
+
+#[tokio::test]
+async fn ac168_no_limits_is_no_state_when_the_command_ended_in_failure() {
+    let line = "echo '[{\"type\":\"result\",\"result\":\"API key\"}]'; echo 'boom' >&2; exit 1";
+    let why = ask("claude", line, &dir("nolimitsfail"), Duration::from_secs(10)).await.unwrap_err();
+    assert_eq!(why, "it ended with exit 1: boom", "a failure keeps its ten minutes");
+    let cut = "echo '[{\"type\":\"system\",\"subtype\":\"init\"}]'";
+    assert_eq!(ask("claude", cut, &dir("nolimitscut"), Duration::from_secs(10)).await.unwrap_err(), "its answer has no result");
 }
 
 /// A folder of its own for one test's command.
@@ -105,7 +135,7 @@ async fn ac168_a_failing_command_says_why() {
     let why = |line: &'static str| { let d = d.clone(); async move { ask("claude", line, &d, Duration::from_secs(10)).await.unwrap_err() } };
     assert!(why("no-such-program-tm168 -p /usage").await.contains("not found on terminumd's PATH"));
     assert_eq!(why("echo 'Error: not logged in' >&2; exit 1").await, "it ended with exit 1: Error: not logged in");
-    assert_eq!(why("echo '[{\"type\":\"result\",\"result\":\"API key\"}]'").await, "no subscription limits in its answer: API key");
+    assert_eq!(why("echo '[{\"type\":\"result\",\"is_error\":true,\"result\":\"Not logged in\"}]'").await, "its answer was an error: Not logged in");
     // AC-168: EOF after the request, rather than a race with the request's write.
     let codex = ask("codex", "read -r a && read -r b && read -r c", &d, Duration::from_secs(10)).await.unwrap_err();
     assert_eq!(codex, "it ended without an answer");

@@ -57,13 +57,13 @@ Open questions: none.
 | AC-105 | [MUST / P0] | `/kanban/` shows TODO as a column of its own and the other columns (IN PROGRESS, WAIT FOR HUMAN, INTEGRATION where a shown project's integration is on: `terminum-integration.md` AC-193, FAILED, DONE) one at a time in a panel beside it under their tabs, each tab with its count, WAIT FOR HUMAN's and FAILED's pulsing while they hold tasks; each column sorted by recent updates or by priority then recent updates, chosen by a segmented control of two icons before its count and remembered per project in this browser; a tablet's head is one row; `/sessions/` is the session list, `/` leads to it; a phone shows one column at a time. |
 | AC-159 | [MUST / P0] | TODO and DONE show each card as one line, its ID, severity, title and its state's dot; a press shows one whole, folding the one before; the other columns show cards whole. |
 | AC-106 | [MUST / P0] | A window makes a task (title, Markdown with preview, files dropped or pasted, project, severity, owner, parent), in TODO unless said; a draft survives closing; a selection in a terminal can start one. |
-| AC-107 | [MUST / P0] | A human moves a task only by running it (terminum-dispatcher.md AC-138), agents and Dispatcher move it; every change is kept in the task's history with who and when. |
+| AC-107 | [MUST / P0] | A human moves a task only by running it (terminum-dispatcher.md AC-138) or by a waiting question's keys (Close, Accept and close: terminum-dispatcher.md AC-285), agents and Dispatcher move it; every change is kept in the task's history with who and when. |
 | AC-108 | [MUST / P0] | A task holds Markdown comments with files, by humans, agents and Dispatcher; a human's comment is kept by SAVE or goes with RUN. |
 | AC-109 | [MUST / P0] | Files up to 100 MB each stay with their task: images shown, other files downloaded, nothing run; a human can purge a file or a text. |
 | AC-110 | [MUST / P0] | The session list and the board share projects; a project needs no session, its last session closing leaves it; Default holds what has no project and is no real project; deleting a project moves its sessions and tasks to Default. |
 | AC-111 | [SHOULD / P1] | Filters by severity, owner and text, and the projects chosen (AC-135), kept in the URL; Find, the text's, stands in TODO's head and narrows every column. |
-| AC-112 | [SHOULD / P1] | One level of subtasks, each a full task with a parent: made, put under another task, taken out; the parent's card shows each as a box of its ID in its status's color, and how many FAILED and WAIT FOR HUMAN in a red and a waiting-colored box, folded too. |
-| AC-113 | [MUST / P0] | A task has at most one session, a session one IN PROGRESS task at most; moving a task across projects asks about its session; a closed session is said on the card. |
+| AC-112 | [SHOULD / P1] | One level of subtasks, each a full task with a parent: made, put under another task, taken out; outside TODO a subtask is a card of its own in its column, in TODO only with TODO subtasks on; the parent's card shows each as a box of its ID in its status's color, and how many FAILED and WAIT FOR HUMAN in a red and a waiting-colored box, folded too. |
+| AC-113 | [MUST / P0] | A task has at most one session, a session one IN PROGRESS task at most; moving a task across projects asks about its session; a closed session is said on the card, and a task IN PROGRESS in it is FAILED. |
 | AC-114 | [MUST / P0] | [DROPPED: a human moves a task only by running it, AC-107] |
 | AC-115 | [MUST / P0] | `terminum mcp` lists, reads, makes, moves, comments and finishes tasks of the agent's project, whatever session made or holds them, but one a human's RUN holds in another session; a free task can be taken. |
 | AC-145 | [MUST / P0] | What an agent leaves undone reaches its project's board by `create_task`: only what must be done, its type said (AC-199: by `type` or its title's first word Bug:, Feat:, Debt:, Story:), with its severity, a bug's never below P2, its text in the sections of its project's template (a setting of the project; by default problem or goal, context, expected result, prerequisites). |
@@ -72,9 +72,9 @@ Open questions: none.
 | AC-116 | [SHOULD / P1] | A bookmark or reminder becomes a TODO task in one small window (severity, project, session), its text linking its session, the board not opened; the record goes once the task is kept. |
 | AC-117 | [MUST / P0] | WAIT FOR HUMAN and FAILED raise the banner of waiting agents and counts of cards on the Kanban tab, yellow and red, the same in every browser: terminumd keeps which lines a human closed or saw; so does a task returned from integration with no live agent (`terminum-integration.md` AC-192), and a critical report until it is read (`terminum-reports.md` AC-271); a report not critical raises none. |
 | AC-118 | [SHOULD / P1] | Archive hides a task from the board and can return it; DONE archives itself after 2 days; each project has an Archived list. |
-| AC-282 | [SHOULD / P1] | A window whose last action is done closes: Run (the comment written goes with it, ⌘⇧↩) and Archive close a task's window; where the user goes on there, it stays. |
+| AC-282 | [SHOULD / P1] | A window whose last action is done closes: Run (the comment written goes with it, ⌘⇧↩) and Close close a task's window; where the user goes on there, it stays. |
 | AC-119 | [MUST / P0] | One SQLite file holds tasks and projects; writes are atomic; authors and roles name users, so a central store can follow; an unreadable file is set aside and said, never overwritten. |
-| AC-136 | [MUST / P0] | A card says what became of its session's agent: working, waiting, failed with why, stopped with its task open, gone; the task's history says so once; nothing moves by it unless Dispatcher started the session. |
+| AC-136 | [MUST / P0] | A card says what became of its session's agent: working, waiting, failed with why, stopped with its task open, gone; the task's history says so once; nothing moves by it unless Dispatcher started the session, but a closed session's task in progress fails (AC-113). |
 | AC-133 | [MUST / P0] | The board's flow survives what people and machines do: the last drop stands, a move shows at once and a refused one goes back; a late answer never stands over a newer; what is typed is never lost by a slip, a refusal or a change by another. |
 | AC-134 | [MUST / P0] | A card with a live session carries that session's own row from the session list: bar in the project's color, pulsing while its agent works, plan, what it does now, every state; a press opens that session. |
 | AC-135 | [MUST / P0] | The board's head chooses the project; left of the columns stands the session page's own list, as wide as there, with its menus and its head, without its foot, the Inbox above its Sessions (`terminum-reports.md` AC-267); it hides and shows; a press opens a session. |
@@ -104,7 +104,7 @@ Scenario: AC-105 happy path — columns and order
   When the user chooses recently updated first in TODO
   Then TODO reads API-7, API-3, API-9; the other columns keep their choices
   And the server sorts before taking each page of 200; equal update times use the newest task number first
-  And subtasks still stand under their parent in the same column (AC-112)
+  And a subtask shown in its parent's column still stands under it (AC-112)
   And a drop within a column changes no task's order; a drop on an agent still runs it (AC-138)
 
 Scenario: AC-105 happy path — TODO and the panel
@@ -275,7 +275,7 @@ Scenario: AC-107 happy path — a task moves by running
   When the user runs API-12 (terminum-dispatcher.md AC-121, AC-138)
   Then Dispatcher moves it as its agent goes, every page shows it within 2 s and its history adds "Dispatcher moved it from TODO to IN PROGRESS" with the time
   And a drag to another column does nothing: the column does not light and the card stays; the integration queue's two drops are not moves of a column but its keys: on INTEGRATION a task is queued, from it to IN PROGRESS it is taken out (terminum-integration.md AC-193)
-  And the human's way to take a task off the board is Archive (AC-118); its display order follows the column's sort (AC-105)
+  And the human's way to take a task off the board is Close (AC-118); a question asking to check a finished result also offers Accept and close, which makes it DONE (terminum-dispatcher.md AC-285); its display order follows the column's sort (AC-105)
 
 Scenario: AC-107 failure — a route with a column
   When a page sends PATCH /api/tasks/API-12 {"status": "DONE"}
@@ -439,7 +439,17 @@ Scenario: AC-112 happy path — one level
   Then the new-task window says "New subtask of API-12", its project fixed, with a draft of its own
   And API-13 is a full task of API-12's project with its own status, owner, severity and session, and API-12's card shows "0/1"
   And API-12's window lists its subtasks, a press opening each, and API-13's says "Subtask of API-12"
-  And Show subtasks in the head, a key that looks pressed as a filter that is on, makes subtasks cards of their own, each saying "in API-12"; in API-12's column each stands right under API-12, shifted right, whatever its severity; in another column it keeps its place, unshifted; a drop within a column changes no order (AC-105); off, they show only in their parent's window
+  And in TODO API-13 shows only on API-12's card and in its window
+
+Scenario: AC-112 happy path — a card of its own outside TODO
+  Given API-12 in WAIT FOR HUMAN with subtasks API-13 in TODO, API-14 IN PROGRESS and API-15 WAIT FOR HUMAN
+  Then API-14 is a card of its own in IN PROGRESS and API-15 one in WAIT FOR HUMAN, each saying "in API-12": a subtask runs, waits and fails on its own, so its column shows it; so in INTEGRATION, FAILED and DONE
+  And API-15 stands right under API-12, shifted right, whatever its severity or the column's sort; API-14, its parent elsewhere, keeps its place, unshifted
+  And each column's head and tab counts its subtasks' cards with the others; TODO's counts API-13 only while it is shown
+  And API-13 is no card in TODO: there a parent's subtasks wait to run with it (terminum-dispatcher.md AC-185)
+  When the user presses TODO subtasks in the head, a key that looks pressed as a filter that is on, saying to a pointer "TODO's subtasks as cards of their own; off, TODO shows them on their parent's card. Every other column always shows a subtask as a card"
+  Then API-13 is a card of its own in TODO too, under API-12 when both stand there; a drop within a column changes no order (AC-105); the key's state is kept in the address
+  And terminumd decides which subtasks a column lists: the page draws what it is given
 
 Scenario: AC-112 edge — the parent
   When API-12 ends in DONE with API-13 open
@@ -506,7 +516,11 @@ Scenario: AC-113 happy path — across projects
 
 Scenario: AC-113 happy path — a session closes
   When API-12's session closes
-  Then API-12 keeps its status, its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window, RUN also from IN PROGRESS
+  Then its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window
+  And when API-12 was IN PROGRESS it is FAILED, its history saying "Its session closed with this task open, without a result. RUN takes it up again.": nobody works on it any more, so it never stays in progress
+  And its session is closed once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
+  And a task a Dispatcher run still holds is that run's: its walk fails it or resumes it (terminum-dispatcher.md AC-123, AC-205); a live batch's integration task ends with its batch (terminum-integration.md AC-194)
+  And WAIT FOR HUMAN, TODO, DONE and FAILED keep theirs: a human's step, work not begun, or work over
   And closing a pane holding an open task names it in the ask: "Close the session api? API-12 is open in it."
 ```
 
@@ -770,7 +784,7 @@ Scenario: AC-117 happy path — banner and count
   When API-12 moves to WAIT FOR HUMAN or FAILED by an agent or Dispatcher
   Then a line as terminum-agents.md AC-39's reminder says "API-12 waits for you" or "API-12 failed: <reason>" and opens its window, the reason being the first line with words of what was said with its move to FAILED, else who moved it, never what an older move said, on both pages; with none it says "API-12 failed", never a colon with nothing after it
   And Kanban among the sections counts them as the board's cards: those in WAIT FOR HUMAN on WAIT FOR HUMAN's yellow, those FAILED on FAILED's red, each count said in words on hover ("2 tasks wait for you", "3 tasks failed"), and none at 0
-  And a subtask counts once with its main task when both stand in the same column; in another column it counts on its own
+  And a subtask counts on its own, in its main task's column too: there it is a card of its own (AC-112)
 
 Scenario: AC-117 happy path — the line names its project
   Given API-12 of project "Terminum"
@@ -792,7 +806,7 @@ Scenario: AC-117 edge — answered and queued for an agent
   Then it has no human-wait line and counts in neither the section's human-wait counter nor the touch screen's counter nor a parent's waiting-subtask badge
   And WAIT FOR HUMAN's head and phone tab count only unanswered tasks, with a separate "2 queued" beside that count for its queued cards under the same filters
   And all its cards remain reachable through pagination, including when every card is queued
-  And an unanswered subtask still counts if its queued parent runs alone as a schedule's task (terminum-dispatcher.md AC-185)
+  And an unanswered subtask still counts while its queued parent runs alone as a schedule's task (terminum-dispatcher.md AC-185)
   When its wait is cancelled before it starts
   Then the human-wait indication and counts follow its existing status again
 
@@ -820,11 +834,11 @@ Scenario: AC-117 happy path — two counters on a touch screen
   And a tap outside, Esc, or its last line going closes the sheet; the terminal's rows and the board's cards never move for a line coming or going
 ```
 
-### AC-118 — Archive [SHOULD / P1]
+### AC-118 — Close (archive) [SHOULD / P1]
 
 ```gherkin
 Scenario: AC-118 happy path — by hand and by time
-  When the user picks Archive on a task in any column
+  When the user presses Close on a task in any column (its key in the task's window, named "Close task" to a screen reader: the window's ✕ is Close)
   Then it leaves the board, keeps its status and history, and stands under its project's Archived with the status it had
   Given a task DONE for 2 days
   Then it archives itself with its subtasks that are DONE; the history says "Archived by Dispatcher"
@@ -860,8 +874,8 @@ Scenario: AC-282 happy path — answer and run in one
   And ⌘↩ instead keeps the comment alone (Save), the window open
   And for its agent's question Answer stands in Run's place and takes ⌘⇧↩ (terminum-dispatcher.md AC-285)
 
-Scenario: AC-282 happy path — Archive
-  When the user presses Archive, or ⌘⇧A, in a task's window
+Scenario: AC-282 happy path — Close
+  When the user presses Close, or ⌘⇧L, in a task's window
   Then the task is archived (AC-118) and its window closes
   When the user presses Bring back in an archived task's window
   Then it is back on the board and its window stays
@@ -937,7 +951,7 @@ Scenario: AC-136 failure — it died or left
   When its session ends (not /clear), or its process is gone and only the shell remains
   Then its card says "no agent", its history "The agent's session ended with this task open"
   When the pane itself closes
-  Then its card says "session closed" (AC-113)
+  Then its card says "session closed", and a task IN PROGRESS is FAILED (AC-113)
 
 Scenario: AC-136 edge — no more than a move
   Given API-12 in TODO, or a subagent's Stop, or a question at a turn's end
@@ -1436,7 +1450,7 @@ Sample event: `{"task":"API-12","at":1792003600,"author":"Dispatcher","kind":"co
 | Route | Does |
 |---|---|
 | `GET /`, `/sessions/`, `/kanban/`, `/kanban/API-12` | redirect keeping the query (`?trace=1`); the session page; the board |
-| `GET /api/tasks?project=&severity=&owner=&status=&q=&id=&made_in=&sort=&after=&limit=&counts=1` | a page of 200 at most; `sort=recent` orders by updated time descending, `sort=priority` by severity then updated time descending, both breaking ties by task number descending; omitted, severity then saved rank for tool callers; archived tasks keep archive-time order; each card with its subtasks' `boxes` (AC-112); with `counts=1`, each column's pagination total under the same filters and `counts.queued_waiting`, the queued WAIT FOR HUMAN cards excluded from the human count (AC-117); with `id=API-12`, whether they show that task; with `made_in=<key>`, the tasks made in that pane, subtasks too (AC-150) |
+| `GET /api/tasks?project=&severity=&owner=&status=&q=&id=&made_in=&sort=&after=&limit=&counts=1` | a page of 200 at most; `sort=recent` orders by updated time descending, `sort=priority` by severity then updated time descending, both breaking ties by task number descending; omitted, severity then saved rank for tool callers; archived tasks keep archive-time order; each card with its subtasks' `boxes` (AC-112); a subtask is listed in every column but TODO, there only with `subtasks=1`, and counted where it is listed; with `counts=1`, each column's pagination total under the same filters and `counts.queued_waiting`, the queued WAIT FOR HUMAN cards excluded from the human count (AC-117); with `id=API-12`, whether they show that task; with `made_in=<key>`, the tasks made in that pane, subtasks too (AC-150) |
 | `POST /api/tasks/API-12/seen {key?}` | the human closed API-12's line of that key, as `taskmarks` gave it (its move and words), or, with none, saw the line it has now: its window opened (AC-117); every page hears `taskmarks` when that changed |
 | `POST /api/tasks`, `PATCH /api/tasks/API-12`, `POST /api/tasks/API-12/comments`, `/files` | changes; the answer is the new state or `{"error": "<message>"}`; `PATCH {parent: "API-3" \| null}` puts it under a task or takes it out (AC-112); `POST` and `PATCH` take `type`, `external_link`, `target` (empty: off), `POST` also `blocked_by` and `follow_ups` as `[{id, reason}]`, `PATCH {link: {list, task, reason?}}` and `{unlink: {list, task}}` one task at a time (AC-199); a task's `title` is shown with its type's word, `name` without it, its window's `lists` its lists; `POST {made_in, record}` counts it as made in that pane and lets the record go, 409 when it went already (AC-116) |
 | `PATCH /api/task-projects/<id> {prefix?, template?}` | a project's ID letters (AC-148) and its template (AC-145), besides its name and folder |
@@ -1483,13 +1497,13 @@ Depends on: nothing more.
 - [x] AC-109 — `cargo test tasks::files` (a failed purge, a stop's leftovers), `cargo test tasks::fileapi` (GET and HEAD errors), `cargo test tasks::tools`, `web/test/e2e_liveboard.mjs` (draft restoration during a read failure)
 - [x] AC-110 — `cargo test page::projects`, `scripts/e2e_core.py`, `web/test/e2e_projects.mjs`, `web/test/e2e_livelistplace.mjs`, `web/test/e2e_liveboard.mjs`
 - [x] AC-111 — `cargo test tasks::ops`, `web/test/e2e_liveboard.mjs`, Find in TODO's head in `web/test/e2e_boardpanel.mjs`, a phone's in its head in `web/test/e2e_boardphone.mjs`
-- [x] AC-112 — `cargo test tasks::ops`, `cargo test tasks::family`, `web/test/e2e_liveboardtasks.mjs`, `web/test/e2e_liveboardids.mjs`
-- [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back), `web/test/e2e_liveboard.mjs`
+- [x] AC-112 — `cargo test tasks::ops` (a card of its own in every column but TODO, counted where it is listed), `cargo test tasks::family`, `web/test/e2e_liveboardtasks.mjs` (the key off: a card outside TODO saying whose, under its parent in one column, its head's count), `web/test/e2e_liveboardids.mjs`
+- [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back; a task in progress fails when its session closes), `cargo test tasks::marks` (`terminumd/src/dispatcher/closed.rs`), `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardedge.mjs`
 - [x] AC-115 — `cargo test tasks::tools`, `cargo test tasks::ops::tests::ac115` and `cargo test settings::tests::ac115` (the agents' limit: 10000 by default, as configured, wrong values), `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`, `web/test/e2e_livearchived.mjs` (archived moves and results refused; unchanged history)
 - [x] AC-116 — `web/test/e2e_livenotes.mjs` (Convert to task from the list and the bar, Cancel, a refusal, Create, pressed twice, two tabs at once, the link to its line; `node web/test/e2e_live.mjs notes`)
 - [x] AC-117 — `cargo test tasks::marks`, `web/test/e2e_livedispatcher.mjs`, `web/test/e2e_tasklines.mjs`, `web/test/e2e_bannerproj.mjs` (its project), `web/test/e2e_askfold.mjs` (the counters), `web/test/e2e_boardphone.mjs` (the board's counters, their pulse)
 - [x] AC-118 — `cargo test tasks::archiving`, `web/test/e2e_liveboardtasks.mjs`
-- [x] AC-282 — `web/test/e2e_dlgkeys.mjs` (⌘⇧↩ sends and runs, Archive closes, a refused one stays), `web/test/e2e_liveboardpool.mjs` (the real page: ⌘⇧A archives and closes the window, Bring back keeps it)
+- [x] AC-282 — `web/test/e2e_dlgkeys.mjs` (⌘⇧↩ sends and runs, Close closes, a refused one stays), `web/test/e2e_liveboardpool.mjs` (the real page: ⌘⇧L archives and closes the window, Bring back keeps it)
 - [x] AC-119 — `cargo test tasks::store`
 - [x] AC-136 — `cargo test tasks::tell` (fresh settlement with and without background work, a new prompt), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_livebackground.mjs` (monitor-only Stop, work ending, immediate failure), `web/test/cardstate.test.mjs` (its background work)
 - [x] AC-133 — `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)

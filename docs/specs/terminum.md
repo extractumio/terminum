@@ -128,8 +128,8 @@ Scenario: AC-01 happy path — sessions, windows and panes
   And each group has a copy button (its title the command) that copies how another terminal attaches to that session: "tmux -L terminum attach -t '=main'" (a host's group: its session's name "terminum" beside the host's, and "ssh -t <recipe> -- <destination> "tmux attach -t '=terminum'""); the target is quoted, as zsh (macOS's shell) reads a word starting with "=" as a program's path
   And a window the user named (automatic-rename off) shows that name; one tmux names after its program shows the pane's title, else its program; status marks of coding agents (✳ ✻ ✶ ◐ ⏺) are stripped
 Scenario: AC-01 happy path — what runs in a pane
-  Given rows running Claude Code (its process named by its version, "2.1.302", whatever the window's title), Codex (also as npm's "node", by its screen), OpenCode (its program "opencode") and a shell
-  Then a row's line under its title names Claude Code's program "claude", never its version
+  Given rows running Claude Code (its process named by its version, "2.1.302", or by its native build "claude.exe", whatever the window's title), Codex (also as npm's "node", by its screen), OpenCode (its program "opencode") and a shell
+  Then a row's line under its title names Claude Code's program "claude", never its version or "claude.exe"
   And a subagent Claude Code runs in its own pane shows the name it was started with, its command's --agent-name ("simplify-altitude"), not its pane's title, which only says its type ("✳ general-purpose", the same for all of them): the type stays on the line under it; a window the user named keeps that name, and another program started with the same flag shows its own title
   And each row, before its title, and the header, before the shown pane's title, show Claude Code's mark, Codex's mark, OpenCode's mark (their owners' trademarks, outside terminum's licenses: NOTICE) or the terminal icon (`docs/UI-GUIDELINES.md`); a build without the marks' files shows the terminal icon for them
 Scenario: AC-01 happy path — a row's right side
@@ -1094,8 +1094,8 @@ Scenario: AC-173 happy path — each kind its own size
     | a list to pick from | a folder | 480–720 px | 80%, 360–760 px; the list takes the rest |
     | a document | a task, the bookmarks (960 px wide at most), a session's last lines (1280) | 560–920 px for a task | 80%, 420 px at least |
   And a dialog that takes 80% of the height keeps its buttons at its foot, also when what is above them is short or empty
-  And every dialog's buttons stay at its foot, in sight while what is above them scrolls: a task's window's Archive, Save and Run under its scrolling task, a form's Save on a window shorter than its fields
-  And a dialog's buttons are its ways on, grouped: what is seldom pressed at the left (Archive, Stop waiting, Add files, Delete), Cancel and the ways on at the right, the primary last; a button whose action cannot be undone (Delete, Discard, Give up, Purge text) is in the danger color and asks first
+  And every dialog's buttons stay at its foot, in sight while what is above them scrolls: a task's window's Close, Save and Run under its scrolling task, a form's Save on a window shorter than its fields
+  And a dialog's buttons are its ways on, grouped: what is seldom pressed at the left (Close, Stop waiting, Add files, Delete), Cancel and the ways on at the right, the primary last; a button whose action cannot be undone (Delete, Discard, Give up, Purge text) is in the danger color and asks first
   And what scrolls in a task's window keeps clear of its scrollbar: the bar stands in the window's own edge, over no key and no field; a text shown to read, pressed, shows no focus ring
 Scenario: AC-173 edge — a phone or a narrow window
   Given a phone, or a window 860 px wide or narrower
@@ -1104,7 +1104,7 @@ Scenario: AC-173 edge — a phone's windows cover the screen
   Given a screen 600 px wide or narrower
   When a window with fields, a text to type, a list to pick from or a document opens (every kind but a question; the list's forms New session, Add host and Attach tmux sessions too)
   Then it covers what is in sight above the on-screen keyboard, edge to edge, with one bar at its top that stays there while the rest scrolls: × at the left, the title (cut with an ellipsis), then its ways on (Cancel's place is ×'s; the primary last), each 44 px high
-  And what is seldom pressed (Add files, Discard, Delete, Archive, New task from selection) stays a row at the end of its fields, under them; a window with nothing but ways on has no foot
+  And what is seldom pressed (Add files, Discard, Delete, Close, New task from selection) stays a row at the end of its fields, under them; a window with nothing but ways on has no foot
   And its text field takes all the room its other fields leave; × closes it as on a computer, a draft kept where one is kept
   And a question (a confirmation, a name, + Session's agents), a menu, a pane of a floating button and the counters' lines stay centered sheets (AC-18), their buttons at their foot
   And a tablet, and a computer's window 601 px wide or wider, keep the sheets and dialogs above
@@ -1143,7 +1143,7 @@ Scenario: AC-281 happy path — a button by its letter
   Then each button of its footer shows one letter of its label underlined, and Run shows ⌘⇧↩ after its label (Ctrl+Shift+Enter off a Mac), none of it in the button's name
   When the user presses ⌘⇧ and that letter (Ctrl+Shift and the letter on Linux and Windows), in a text field of the window too
   Then the button is pressed, as a click presses it
-  And + Session's Discard is ⌘⇧D and Start ⌘⇧S; a task's Save ⌘⇧S, Give up ⌘⇧G, Archive ⌘⇧A; Cancel is Esc and takes no letter
+  And + Session's Discard is ⌘⇧D and Start ⌘⇧S; a task's Save ⌘⇧S, Give up ⌘⇧G, Close ⌘⇧L; Cancel is Esc and takes no letter
   And a letter is matched as the layout types it (AZERTY's A is A), else by where it lies on the keyboard (a Russian layout)
 
 Scenario: AC-281 happy path — one rule for every window
@@ -1661,7 +1661,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-172 — `cargo test dashboard::`, `web/test/e2e_livehistory.mjs`
 - [x] AC-173 — `web/test/e2e_dlgsize.mjs` (a form's buttons held at its foot on a short window), `web/test/e2e_taskwin.mjs` (a task's window's keys outside what scrolls), `web/test/e2e_dialogcenter.mjs`, `web/test/e2e_marks.mjs`, `web/test/e2e_ask.mjs`, `web/test/e2e_phonewin.mjs` (a phone's windows: 390 and 320 px, and the sheet a 700 px window keeps)
 - [x] AC-184 — `web/test/e2e_expand.mjs`, `web/test/e2e_taskwin.mjs`, `web/test/e2e_phonewin.mjs` (a phone's text field has no key), `web/test/e2e_sessbox.mjs` (+ Session's first prompt)
-- [x] AC-281 — `web/test/keyletters.test.mjs` (the rule, the free letters, the keys' names), `web/test/e2e_dlgkeys.mjs` (`node web/test/e2e_all.mjs webDlgKeys`: Chromium and WebKit, wide and phone, Ctrl+Shift off a Mac, the terminal's keys), `web/test/e2e_liveboardpool.mjs` (⌘⇧A on the real page); which browser keys a page may take is read from the browsers' reserved lists, not pressed in each browser by hand
+- [x] AC-281 — `web/test/keyletters.test.mjs` (the rule, the free letters, the keys' names), `web/test/e2e_dlgkeys.mjs` (`node web/test/e2e_all.mjs webDlgKeys`: Chromium and WebKit, wide and phone, Ctrl+Shift off a Mac, the terminal's keys), `web/test/e2e_liveboardpool.mjs` (⌘⇧L on the real page); which browser keys a page may take is read from the browsers' reserved lists, not pressed in each browser by hand
 - [x] AC-175 — `cargo test interact::`, `cargo test dashboard::`, `web/test/e2e_livehistory.mjs`
 - [x] AC-176 — `cargo test dashboard::`, `web/test/e2e_livehistory.mjs`
 - [x] AC-195 — `cargo test tasks::store::tests::ac195`, `cargo test tmux::control::tests::ac195`, `cargo test slow::`; the bench by hand: `scripts/bench_busy.py`

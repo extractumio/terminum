@@ -365,6 +365,12 @@ Scenario: AC-272 happy path — a routine's run
   When the agent made a report for S_TERM-41 itself in that run before finish_task
   Then the result stays a comment and no second report is made
 
+Scenario: AC-272 edge — a routine submits its result with colon labels
+  Given a routine submits "Outcome: attention", "Summary: Two checks failed", "Details: See the log" and "For the human: Read the log" on separate lines
+  When finish_task makes its Inbox report
+  Then the report body and the board comment contain the same four level-two headings with their text below (terminum-dispatcher.md AC-166)
+  And the report has type "attention" and summary "Two checks failed"
+
 Scenario: AC-272 happy path — the routine's card
   Then SCH-1's card shows its last report's ID and age as a link to it, and "3 unread" when its reports unread number 3
   And no report supersedes another: each stays until the human deletes it

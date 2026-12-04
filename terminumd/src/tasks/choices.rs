@@ -42,6 +42,9 @@ pub(super) struct Question {
     recommended: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     decisions: Vec<Decision>,
+    /// It asks the human to check a finished result: Accept and close makes the task DONE, no agent run (AC-285).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    closes: bool,
 }
 
 impl Question {
@@ -105,6 +108,15 @@ pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
         Value::String(kind) if KINDS.contains(&kind.as_str()) => Some(kind.clone()),
         _ => return Err("kind must be operational or strategic.".into()),
     };
+    let closes = match &args["closes"] {
+        Value::Null => false,
+        Value::String(yes) if yes == "yes" => true,
+        _ => return Err("closes: \"yes\" or left out.".into()),
+    };
+    // a finished result to check is one decision, taken by Accept and close or answered in words: no options
+    if closes && ["options", "recommended", "decisions"].iter().any(|f| !args[*f].is_null()) {
+        return Err("closes goes without options, recommended or decisions: the human accepts the result and closes the task, or answers in words.".into());
+    }
     let mut decisions = match &args["decisions"] {
         Value::Null => decision(&args["options"], &args["recommended"])?.into_iter().collect(),
         _ if !args["options"].is_null() || !args["recommended"].is_null() =>
@@ -132,7 +144,7 @@ pub(super) fn question(args: &Value) -> Result<Option<Question>, String> {
     } else {
         Default::default()
     };
-    Ok((kind.is_some() || !options.is_empty() || !decisions.is_empty()).then_some(Question { kind, options, recommended, decisions }))
+    Ok((kind.is_some() || closes || !options.is_empty() || !decisions.is_empty()).then_some(Question { kind, options, recommended, decisions, closes }))
 }
 
 /// The options of `questions` checked against its numbered questions (AC-230): with options, each numbered question
@@ -193,6 +205,12 @@ pub(crate) fn still_waits(tx: &Transaction, t: &Task, question: &str) -> Result<
 pub(crate) fn asked_in(tx: &Transaction, question: &str) -> Result<Option<String>, String> {
     tx.query_row("SELECT json_extract(data, '$.asked_in') FROM events WHERE id = ?1", [question], |r| r.get(0))
         .optional().map(Option::flatten).map_err(sql)
+}
+
+/// Whether `question` asked the human to check a finished result (ask_human's closes, AC-285).
+pub(crate) fn closes(tx: &Transaction, question: &str) -> Result<bool, String> {
+    tx.query_row("SELECT coalesce(json_extract(data, '$.question.closes'), 0) FROM events WHERE id = ?1", [question], |r| r.get(0))
+        .optional().map(|c| c.unwrap_or(false)).map_err(sql)
 }
 
 /// Who asked `question`.

@@ -414,7 +414,7 @@ fn list_tasks(store: &Store, who: &Who, args: &Value) -> Result<String, String> 
         projects: who.project.iter().filter(|_| who.supervisor).cloned().collect(),
         statuses: args["status"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
         severities: args["severity"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
-        with_subtasks: true,
+        todo_subtasks: true,
         ..Default::default()
     };
     let tasks = store.with(|tx| {

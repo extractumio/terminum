@@ -156,7 +156,9 @@ fn agents() {
     // Claude Code's process is named by its version: no mark in the title needed
     assert_eq!(agent_of("2.1.302"), Some("claude"));
     assert_eq!(item(&pane("Tune Slicer", false, "Tune Slicer", "2.1.302", "/x"), 1, 1, HOME).agent, Some("claude"), "a window the user named");
-    for other in ["2.1", "1.2.3.4", "v2.1.302", "2.1.x", "node"] {
+    // its native build's process is "claude.exe", on Linux too (AC-01)
+    assert_eq!(agent_of("claude.exe"), Some("claude"));
+    for other in ["2.1", "1.2.3.4", "v2.1.302", "2.1.x", "node", "claude.exe.bak", "codex.exe"] {
         assert_eq!(agent_of(other), None, "{other}");
     }
 }
@@ -172,6 +174,9 @@ fn claude_by_its_name_not_its_version() {
     assert_eq!((untitled.title.as_str(), untitled.sub.as_slice()), ("claude", ["~/api".to_string()].as_slice()), "the window tmux named after it");
     let named = item(&pane("2.1.304", false, "", "2.1.304", "/Users/alex/api"), 1, 1, HOME);
     assert_eq!(named.title, "2.1.304", "a name the user gave stays");
+    let native = item(&pane("claude.exe", true, "", "claude.exe", "/Users/alex/api"), 1, 1, HOME);
+    assert_eq!((native.title.as_str(), native.sub.as_slice(), native.agent), ("claude", ["~/api".to_string()].as_slice(), Some("claude")),
+               "its native build's \"claude.exe\"");
 }
 
 #[test]

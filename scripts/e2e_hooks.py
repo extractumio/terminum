@@ -355,6 +355,24 @@ def main():
         check("AC-39 without terminumd the hook returns at once", p.returncode == 0 and time.monotonic() - start < 0.5, time.monotonic() - start)
         med = statistics.median(took)
         check("AC-39 a hook takes under 50 ms (median of its runs)", in_budget("AC-39 a hook (median)", med, 0.05), f"{med * 1000:.1f} ms of {len(took)}")
+        # AC-293: a compaction's end, in each agent's own payload, counts for its session; a subagent's does not; kept across a restart
+        hook("claude", {"hook_event_name": "SessionStart", "session_id": "long", "cwd": cwd, "source": "startup"})
+        for sub in ({}, {"agent_id": "a9"}, {}):
+            hook("claude", {"hook_event_name": "PostCompact", "session_id": "long", "transcript_path": "/x", "cwd": cwd, "trigger": "auto", "compact_summary": "s", **sub})
+        r = seen(pane, lambda r: r.get("compactions") == 2)
+        hook("codex", {"hook_event_name": "UserPromptSubmit", "session_id": "cx", "turn_id": "t1", "cwd": cwd, "prompt": "go"})
+        fresh = seen(pane, lambda r: r.get("agent") == "codex" and "compactions" not in r)
+        hook("codex", {"hook_event_name": "PostCompact", "session_id": "cx", "turn_id": "t1", "cwd": cwd, "model": "m", "transcript_path": None, "trigger": "manual"})
+        r2 = seen(pane, lambda r: r.get("compactions") == 1)
+        check("AC-293 Claude Code's and Codex's PostCompact count for their sessions, a subagent's not; another session starts at none",
+              None not in (r, fresh, r2), (r, fresh, r2))
+        ws.close()
+        t.stop()
+        t.start(keep_tmux=True)
+        ws, last[0] = t.page(), []
+        hook("claude", {"hook_event_name": "UserPromptSubmit", "session_id": "long", "prompt_id": "z1", "cwd": cwd, "prompt": "go on"})
+        r = seen(pane, lambda r: r.get("compactions") == 2)
+        check("AC-293 a restart of terminumd keeps a session's compactions: its next event shows them again", r is not None, r)
     finally:
         t.stop()
         tmux("kill-server")

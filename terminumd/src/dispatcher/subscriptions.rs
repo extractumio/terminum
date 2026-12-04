@@ -81,11 +81,24 @@ pub enum Via {
     Usage,
 }
 
-/// One kind's last reading, when it came and what said it; and when and why its usage command last failed.
+/// How a kind's last usage ask ended (`Readings::last`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Last {
+    /// it read windows, or was not asked yet
+    Read,
+    /// it failed (AC-168)
+    Failed,
+    /// its account has no subscription limits: a lasting state, asked hourly at most
+    NoLimits,
+}
+
+/// One kind's last reading, when it came and what said it; when and why its usage command last failed; and when its
+/// usage command last said the account has no subscription limits (an API key): a lasting state, not a failure.
 #[derive(Default)]
 struct Entry {
     reading: Option<(i64, Vec<Window>, Via)>,
     failed: Option<(i64, String)>,
+    no_limits: Option<i64>,
 }
 
 /// What is known of each kind's windows, by machine: `(host, kind)`, "" for this Mac (AC-168, AC-292).
@@ -109,12 +122,14 @@ fn nested(rows: impl Iterator<Item = ((String, String), Value)>) -> Value {
 
 impl Readings {
     /// A reading of `kind` on `host` ("" for this Mac) came at `at` from `via`: it replaces the last when its numbers
-    /// differ or the last is `FRESH` old. Whether it did: pages are told then. A usage command's reading also ends its
-    /// failure, which is news.
+    /// differ or the last is `FRESH` old. Whether it did: pages are told then. A reading also ends the account's
+    /// having no limits, and a usage command's its failure: both are news.
     pub fn heard(&self, host: &str, kind: &str, windows: Vec<Window>, at: i64, via: Via) -> bool {
         let mut all = self.0.lock();
         let e = all.entry((host.to_string(), kind.to_string())).or_default();
-        let cleared = via == Via::Usage && e.failed.take().is_some();
+        let ended_no_limits = e.no_limits.take().is_some();
+        let ended_failure = via == Via::Usage && e.failed.take().is_some();
+        let cleared = ended_no_limits || ended_failure;
         if e.reading.as_ref().is_some_and(|(was_at, was, _)| *was == windows && at - was_at < FRESH) {
             return cleared;
         }
@@ -123,13 +138,31 @@ impl Readings {
     }
 
     /// `kind`'s usage command on `host` failed at `at`, for `why`: the last reading stands, and its window says why.
+    /// What it said of the account's limits before is not known now.
     pub fn failed(&self, host: &str, kind: &str, why: String, at: i64) {
-        self.0.lock().entry((host.to_string(), kind.to_string())).or_default().failed = Some((at, why));
+        let mut all = self.0.lock();
+        let e = all.entry((host.to_string(), kind.to_string())).or_default();
+        (e.failed, e.no_limits) = (Some((at, why)), None);
     }
 
-    /// Whether `kind`'s usage command on `host` failed last.
-    pub fn has_failed(&self, host: &str, kind: &str) -> bool {
-        self.0.lock().get(&(host.to_string(), kind.to_string())).is_some_and(|e| e.failed.is_some())
+    /// `kind`'s usage command on `host` said at `at` that the account has no subscription limits: a state that
+    /// ends the failure and shows over any older reading. Whether it began now: pages and the log are told then.
+    pub fn no_limits(&self, host: &str, kind: &str, at: i64) -> bool {
+        let mut all = self.0.lock();
+        let e = all.entry((host.to_string(), kind.to_string())).or_default();
+        let began = e.no_limits.is_none() || e.failed.is_some();
+        (e.no_limits, e.failed) = (Some(at), None);
+        began
+    }
+
+    /// How `kind`'s last usage ask on `host` ended, as the next ask's timing needs it: a failure, or the account's having no
+    /// subscription limits, else neither (the two never stand together).
+    pub fn last(&self, host: &str, kind: &str) -> Last {
+        match self.0.lock().get(&(host.to_string(), kind.to_string())) {
+            Some(e) if e.failed.is_some() => Last::Failed,
+            Some(e) if e.no_limits.is_some() => Last::NoLimits,
+            _ => Last::Read,
+        }
     }
 
     /// One kind's last validated windows on this Mac, for consumers inside terminumd.
@@ -145,13 +178,18 @@ impl Readings {
         nested(all.iter().filter_map(|(k, e)| e.reading.as_ref().map(|(at, w, via)| (k.clone(), row(*at, w, *via)))))
     }
 
-    /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed.
+    /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed and
+    /// `{no_limits: {at}}` alone, over any older reading, where the account has no subscription limits.
     pub fn shown(&self) -> Value {
         let all = self.0.lock();
         nested(all.iter().map(|(k, e)| {
-            let mut v = e.reading.as_ref().map_or_else(|| json!({}), |(at, w, via)| row(*at, w, *via));
+            let reading = e.reading.as_ref().filter(|_| e.no_limits.is_none());
+            let mut v = reading.map_or_else(|| json!({}), |(at, w, via)| row(*at, w, *via));
             if let Some((at, why)) = &e.failed {
                 v["failed"] = json!({"at": at, "why": why});
+            }
+            if let Some(at) = e.no_limits {
+                v["no_limits"] = json!({"at": at});
             }
             (k.clone(), v)
         }))
@@ -263,7 +301,7 @@ mod tests {
         assert!(r.heard("", "claude", w(10.0), 100, Via::Session));
         assert!(r.heard("devbox", "claude", w(70.0), 100, Via::Session), "another machine's account: news of its own");
         r.failed("devbox", "codex", "codex: not found".into(), 120);
-        assert!(r.has_failed("devbox", "codex") && !r.has_failed("", "codex"), "a host's failure is its own");
+        assert!(r.last("devbox", "codex") == Last::Failed && r.last("", "codex") != Last::Failed, "a host's failure is its own");
         assert_eq!(r.latest("claude").map(|(_, w)| w[0].used), Some(10.0), "inside terminumd: this Mac's");
         let shown = r.shown();
         assert_eq!(shown["claude"]["windows"][0]["used"], 10.0);
@@ -278,10 +316,10 @@ mod tests {
     #[test]
     fn ac168_a_failed_usage_command_is_said_and_the_last_reading_stands() {
         let (r, w) = (Readings::default(), vec![Window { minutes: WEEK, used: 52.0, resets_at: None }]);
-        assert!(!r.has_failed("", "codex"));
+        assert!(r.last("", "codex") != Last::Failed);
         r.failed("", "codex", "codex: not found".into(), 50);
         assert_eq!(r.shown(), json!({"codex": {"failed": {"at": 50, "why": "codex: not found"}}}), "never a made-up 0%");
-        assert!(r.has_failed("", "codex"));
+        assert!(r.last("", "codex") == Last::Failed);
         assert!(r.heard("", "claude", w.clone(), 100, Via::Usage));
         r.failed("", "claude", "timed out".into(), 200);
         assert_eq!(r.shown()["claude"]["windows"][0]["used"], 52.0, "the last reading stands");
@@ -289,6 +327,26 @@ mod tests {
         assert!(r.heard("", "claude", w, 210, Via::Usage), "the same numbers that clear a failure are news");
         assert!(r.shown()["claude"]["failed"].is_null());
         assert_eq!(r.kept().get("codex"), None, "a failure is not kept");
+    }
+
+    #[test]
+    fn ac168_an_account_with_no_limits_is_a_state_not_a_failure() {
+        let (r, w) = (Readings::default(), vec![Window { minutes: WEEK, used: 52.0, resets_at: None }]);
+        r.heard("", "claude", w.clone(), 50, Via::Usage);
+        assert!(r.no_limits("", "claude", 100), "the first time: news");
+        assert_eq!(r.last("", "claude"), Last::NoLimits, "not a failure: its ask is not retried in ten minutes");
+        assert!(!r.no_limits("", "claude", 4000), "said again: no news, no second log line");
+        assert_eq!(r.shown(), json!({"claude": {"no_limits": {"at": 4000}}}));
+        assert_eq!(r.kept()["claude"]["at"], 50, "the last reading is kept, as a failure's is, but not shown over the state");
+        assert!(r.heard("", "claude", w.clone(), 4100, Via::Session), "a session's windows end it: news");
+        assert_eq!(r.last("", "claude"), Last::Read);
+        assert!(r.shown()["claude"]["no_limits"].is_null());
+        assert!(r.no_limits("", "claude", 4200), "it begins again: news again");
+        r.failed("", "claude", "timed out".into(), 4300);
+        assert_eq!(r.last("", "claude"), Last::Failed, "a failed ask: not known now, asked in ten minutes");
+        assert!(r.no_limits("", "claude", 4400), "its answer ends the failure and is news");
+        assert_eq!(r.last("", "claude"), Last::NoLimits);
+        assert!(r.no_limits("devbox", "claude", 4400), "a host's is its own");
     }
 
     #[test]

@@ -153,9 +153,14 @@ fn ac112_one_level_of_subtasks_counted_on_the_parent_and_moved_with_it() {
     moved(&s, &kid.id, "DONE").unwrap();
     let t = s.with(|tx| get(tx, &up)).unwrap();
     assert_eq!((t.subtasks_done, t.subtasks, t.status.as_str()), (1, 1, "TODO"), "the parent's status never changes by itself");
-    assert!(!column(&s, "DONE").contains(&kid.id), "shown only in its parent unless asked");
-    let all = s.with(|tx| list(tx, &Query { statuses: vec!["DONE".into()], with_subtasks: true, ..Default::default() })).unwrap();
-    assert_eq!(all.len(), 1);
+    assert_eq!(column(&s, "DONE"), vec![kid.id.clone()], "a card of its own in every column but TODO");
+    let todo = s.with(|tx| create(tx, HUMAN, NewTask { title: "kid in todo".into(), parent: Some(up.clone()), ..Default::default() }, 1)).unwrap();
+    assert_eq!(column(&s, "TODO"), vec![up.clone()], "in TODO only in its parent unless asked");
+    let all = s.with(|tx| list(tx, &Query { statuses: vec!["TODO".into()], todo_subtasks: true, ..Default::default() })).unwrap();
+    assert_eq!(all.len(), 2);
+    let c = s.with(|tx| counts(tx, &Query::default())).unwrap();
+    assert_eq!((c["TODO"].as_i64(), c["DONE"].as_i64()), (Some(1), Some(1)), "a head counts the cards it shows");
+    s.with(|tx| archive(tx, HUMAN, &todo.id, true, 2)).unwrap();
     s.with(|tx| tx.execute("INSERT INTO projects (id, name, color, dir, place) VALUES ('web', 'web', 1, '', 0)", []).map_err(sql)).unwrap();
     s.with(|tx| set_project(tx, HUMAN, &up, "web", 2)).unwrap();
     assert_eq!(s.with(|tx| get(tx, &kid.id)).unwrap().project, "web");
@@ -298,7 +303,7 @@ fn ac150_where_a_task_was_made_follows_a_restore_and_is_forgotten_when_the_serve
     let s = store("t-made-in");
     let made = |pane: &str| s.with(|tx| create(tx, HUMAN, NewTask { title: format!("made in {pane}"), made_in: Some(format!("tmux:local:terminum:{pane}")), ..Default::default() }, 1)).unwrap().id;
     let (a, _) = (made("%1"), made("%2"));
-    let of = |pane: &str| s.with(|tx| list(tx, &Query { made_in: Some(format!("tmux:local:terminum:{pane}")), with_subtasks: true, ..Default::default() })).unwrap().into_iter().map(|t| t.id).collect::<Vec<_>>();
+    let of = |pane: &str| s.with(|tx| list(tx, &Query { made_in: Some(format!("tmux:local:terminum:{pane}")), todo_subtasks: true, ..Default::default() })).unwrap().into_iter().map(|t| t.id).collect::<Vec<_>>();
     assert_eq!(of("%1"), std::slice::from_ref(&a));
     s.with(|tx| links_restored(tx, "tmux:local:terminum:", &[("%1".into(), "%7".into())], 2)).unwrap();
     assert_eq!((of("%7"), of("%1"), of("%2")), (vec![a.clone()], vec![], vec![]), "the restored pane's; one not made again forgets");
@@ -320,4 +325,52 @@ fn ac174_a_run_s_pane_follows_a_restore_and_is_forgotten_when_the_server_starts_
                "a worker's pane stays its run's; one not made again names none, so a human's pane of its number is no worker");
     s.with(|tx| links_dropped(tx, "tmux:local:terminum:", 3)).unwrap();
     assert_eq!((pane("r1"), pane("r3").as_deref()), (None, Some("tmux:devbox:default:%1")), "started anew: its numbers name other panes");
+}
+
+#[test]
+fn ac113_a_task_in_progress_fails_when_its_session_closes() {
+    use crate::dispatcher::closed::{sessions_closed, SESSION_CLOSED};
+    use crate::tasks::projects::{links_dropped, links_restored};
+    use std::collections::HashSet;
+    let s = store("t-closed");
+    let prefix = "tmux:local:terminum:";
+    let task = |title: &str, pane: &str, status: &str| {
+        let id = new(&s, title, "P2").id;
+        s.with(|tx| link(tx, HUMAN, &id, Some(&format!("{prefix}{pane}")), 1)).unwrap();
+        if status != "TODO" {
+            moved(&s, &id, status).unwrap();
+        }
+        id
+    };
+    let key = |id: &str| s.with(|tx| get(tx, id)).unwrap().key;
+    let (gone, live, waits, todo) = (task("gone", "%1", "IN PROGRESS"), task("live", "%2", "IN PROGRESS"), task("waits", "%3", "WAIT FOR HUMAN"), task("todo", "%4", "TODO"));
+    let (held, far, batch, archived) = (task("held", "%5", "IN PROGRESS"), task("far", "%6", "IN PROGRESS"), task("batch", "%7", "IN PROGRESS"), task("archived", "%8", "IN PROGRESS"));
+    let [far_key, archived_key, held_key, batch_key] = [&far, &archived, &held, &batch].map(|id| key(id));
+    s.with(|tx| {
+        tx.execute("UPDATE tasks SET session_key = 'tmux:devbox:default:%6' WHERE id = ?1", [&far_key]).map_err(sql)?;
+        tx.execute("UPDATE tasks SET archived_at = 150 WHERE id = ?1", [&archived_key]).map_err(sql)?;
+        // a Dispatcher run still at work on `held`: its walk decides (it may resume it, terminum-dispatcher.md AC-205)
+        tx.execute("INSERT INTO runs (id, agent_id, kind, command, folder, pane_key, state) VALUES ('r1', 'a', 'claude', 'claude', '/w', 'tmux:local:terminum:%5', 'working')", []).map_err(sql)?;
+        tx.execute("INSERT INTO run_tasks (run, task) VALUES ('r1', ?1)", [&held_key]).map_err(sql)?;
+        // a live batch's integration task ends with its batch (terminum-integration.md AC-194)
+        tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, state, created_at) VALUES ('default', 1, ?1, '[]', 'x', 'checks', 5)", [&batch_key]).map(drop).map_err(sql)
+    }).unwrap();
+    let every: HashSet<String> = [format!("{prefix}%2")].into();
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 230)).unwrap(), 0, "moved within the minute: a list then may predate its pane");
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 300)).unwrap(), 1);
+    let status = |id: &str| s.with(|tx| get(tx, id)).unwrap().status;
+    assert_eq!(status(&gone), "FAILED", "nobody works on it any more");
+    assert!(s.with(|tx| history(tx, &gone)).unwrap().as_array().unwrap().iter().any(|e| e["text"] == SESSION_CLOSED), "its history says why");
+    assert_eq!(s.with(|tx| get(tx, &gone)).unwrap().session.as_deref(), Some("tmux:local:terminum:%1"), "its link stays: the card says session closed");
+    assert_eq!([&live, &waits, &todo, &held, &far, &batch, &archived].map(|id| status(id)),
+               ["IN PROGRESS", "WAIT FOR HUMAN", "TODO", "IN PROGRESS", "IN PROGRESS", "IN PROGRESS", "IN PROGRESS"],
+               "a live session's, a wait for a human, a task not begun, a Dispatcher run's, another server's, a batch's and an archived one stay");
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 400)).unwrap(), 0, "once");
+    // restored: a pane not made again is gone; a live batch's task never stops the others
+    s.with(|tx| links_restored(tx, prefix, &[("%2".into(), "%12".into())], 500)).unwrap();
+    assert_eq!((status(&live), status(&held)), ("IN PROGRESS".into(), "IN PROGRESS".into()), "the restored pane's stays, the run's is its walk's");
+    // started anew: its sessions are gone too
+    s.with(|tx| tx.execute("UPDATE runs SET state = 'closed'", []).map(drop).map_err(sql)).unwrap();
+    s.with(|tx| links_dropped(tx, prefix, 600)).unwrap();
+    assert_eq!([&live, &waits, &batch].map(|id| status(id)), ["FAILED", "WAIT FOR HUMAN", "IN PROGRESS"]);
 }

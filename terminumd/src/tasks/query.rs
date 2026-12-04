@@ -40,7 +40,8 @@ pub struct Query {
     pub text: Option<String>,
     /// the tasks made in this pane: by its agent, or of its records (AC-150)
     pub made_in: Option<String>,
-    pub with_subtasks: bool,
+    /// TODO's subtasks too, as cards of their own; every other column's always are (AC-112)
+    pub todo_subtasks: bool,
     /// the archived ones instead of the board's (AC-118)
     pub archived: bool,
     pub sort: Sort,
@@ -49,7 +50,7 @@ pub struct Query {
 }
 
 /// `text` for a LIKE with `ESCAPE '\\'`: found as it is.
-pub(super) fn like_escaped(text: &str) -> String {
+pub(crate) fn like_escaped(text: &str) -> String {
     text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
@@ -107,8 +108,8 @@ fn filter_of(q: &Query) -> (String, Vec<String>) {
     if let Some(pane) = &q.made_in {
         text.push_str(&format!(" AND t.made_in = {}", bind(&mut args, pane.as_str())));
     }
-    if !q.with_subtasks {
-        text.push_str(" AND t.parent IS NULL");
+    if !q.todo_subtasks {
+        text.push_str(" AND (t.parent IS NULL OR t.status <> 'TODO')");
     }
     (text, args)
 }

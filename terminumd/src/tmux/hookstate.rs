@@ -68,6 +68,8 @@ struct Rec {
     start_cwd: String,
     /// how it started, as its hook read it when asked (AC-153): None until then
     launch: Option<Launch>,
+    /// the program in front when its start or prompt came (`front`, sock.rs), never a shell: whatever its name (AC-285)
+    front: Option<String>,
 }
 
 /// How an agent started, as its hook read it (AC-153).
@@ -117,6 +119,8 @@ pub struct Hooks {
     ended: Mutex<std::collections::VecDeque<String>>,
     /// the prompts each pane's agent scheduled for itself: its own turns when they fire (AC-90, AC-122)
     pub scheduled: crate::messages::own::Scheduled,
+    /// how many times each session compacted its context (AC-293)
+    pub compactions: super::compactions::Compactions,
 }
 
 /// Whose an event is, decided once before it changes anything: only the main agent's events of its current turn move
@@ -173,9 +177,9 @@ impl Rec {
 }
 
 impl Hooks {
-    /// The hooks' record, the prompts agents scheduled being those kept in `scheduled`.
-    pub fn new(scheduled: crate::messages::own::Scheduled) -> Hooks {
-        Hooks { scheduled, ..Default::default() }
+    /// The hooks' record, the prompts agents scheduled and the sessions' compactions being those kept.
+    pub fn new(scheduled: crate::messages::own::Scheduled, compactions: super::compactions::Compactions) -> Hooks {
+        Hooks { scheduled, compactions, ..Default::default() }
     }
 
     /// Applies event `ev` (cli/hook.rs's fields) to pane `key`; true when what the list shows changed.
@@ -227,7 +231,7 @@ impl Hooks {
         }
         let r = recs.entry(key.to_string()).or_insert_with(|| Rec { agent, session: session.clone(), state: None, tool: String::new(),
             why: String::new(), subs: BTreeSet::new(), at: now, turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
-            start_cwd: String::new(), launch: None });
+            start_cwd: String::new(), launch: None, front: None });
         if let Some((start_cwd, launch)) = began {
             (r.start_cwd, r.launch) = (start_cwd, launch);
         }
@@ -244,6 +248,9 @@ impl Hooks {
         // a main event of an older turn: its turn is over, it moves nothing (a late Stop would end the current one)
         if *whose == Whose::Stale && r.turn != turn {
             return Some(false);
+        }
+        if start && *whose == Whose::Main && let Some(front) = ev["front"].as_str() {
+            r.front = Some(front).filter(|f| !f.is_empty() && !super::titles::is_shell(f)).map(str::to_string);
         }
         let cwd = s(ev, "cwd");
         let main_cwd = cwd.starts_with('/') && s(ev, "sub").is_empty();
@@ -315,6 +322,12 @@ impl Hooks {
             "StopFailure" => { end(r, State::Failed); r.why = s(ev, "error"); }
             "SubagentStart" if !stopped => { r.subs.insert(s(ev, "sub")); working(r); }
             "SubagentStop" => sub_ended(r, &s(ev, "sub")),
+            // the main agent's context compacted (a subagent's is its own): its session counts one more (AC-293)
+            "PostCompact" if s(ev, "sub").is_empty() && !session.is_empty() => {
+                self.compactions.add(agent, &session);
+                r.at = now;
+                return Some(true);
+            }
             // a background subagent's tools: it still works
             "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PostToolBatch" if !r.subs.is_empty() => {}
             _ => return Some(moved),
@@ -428,9 +441,21 @@ impl Hooks {
         std::mem::take(&mut *self.changed.lock())
     }
 
+    /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
+    /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
+    pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {
+        let hooked = self.recs.lock().get(key).filter(|r| r.front.as_deref() == Some(command)).map(|r| r.agent);
+        hooked.or_else(|| super::titles::agent_of(command))
+    }
+
     /// Pane `key`'s agent and its session, as its hooks last said.
     pub fn session(&self, key: &str) -> Option<(&'static str, String)> {
         self.recs.lock().get(key).map(|r| (r.agent, r.session.clone()))
+    }
+
+    /// How many times pane `key`'s agent's session compacted its context (AC-293); 0 when no hooks spoke.
+    pub fn compactions(&self, key: &str) -> u32 {
+        self.recs.lock().get(key).map_or(0, |r| self.compactions.count(r.agent, &r.session))
     }
 
     /// What resumes pane `key`'s agent; None when no hooks spoke.
@@ -467,3 +492,6 @@ impl Hooks {
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "hookstate_front_tests.rs"]
+mod front_tests;

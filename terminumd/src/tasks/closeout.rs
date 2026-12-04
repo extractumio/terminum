@@ -26,6 +26,13 @@ macro_rules! waits_for_task {
 }
 pub(crate) use waits_for_task;
 
+/// What an agent asks a human, and what it settles itself (terminum-dispatcher.md AC-157): by what the tasks that
+/// waited show, most questions took their own recommended answer or needed only time. A macro, as `removable!`.
+macro_rules! ask_only {
+    () => { "Ask only for what a person alone gives: their hands, eyes or access; an exception to a rule; a choice about what users see or what the product does that the task, its spec and the project's rules leave open; a step that cannot be undone. Settle the rest yourself: when the answer you would recommend changes only this task's own work, breaks no rule and can be undone, take it and say so in your result; when only time holds the task (a busy machine, a lock, a release under way), wait and try again yourself, for up to an hour, before you ask. A question unanswered for 24 hours fails the task." };
+}
+pub(crate) use ask_only;
+
 /// How a result or a report is laid out (terminum-reports.md AC-266): a document the Inbox and the board read as one,
 /// never "Name:" lines that Markdown runs into one paragraph. A macro, as `removable!`.
 macro_rules! markdown_shape {
@@ -106,6 +113,56 @@ fn after_name<'a>(h: &'a str, name: &str) -> Option<&'a str> {
 
 pub(crate) fn matches_heading(line: &str, name: &str) -> bool {
     after_name(head(line), name).is_some()
+}
+
+/// Why the submitted result cannot finish the task, directly or after integration (AC-123).
+pub(super) fn refusal(id: &str, status: &str, result: &str, form: &[(&str, &str)]) -> Option<String> {
+    let lacks = missing(result, form);
+    if !lacks.is_empty() {
+        Some(missing_words(id, status, &lacks))
+    } else if form == SECTIONS.as_slice() && not_done(result) {
+        Some(not_done_words(id, status))
+    } else {
+        None
+    }
+}
+
+/// Write the form's left-aligned colon labels as Markdown headings (AC-166). Copy body text
+/// verbatim, including labels inside a fenced example and markup following a label.
+pub(super) fn result_document(result: &str, form: &[(&str, &str)]) -> String {
+    let mut document = String::with_capacity(result.len());
+    let mut fence = None;
+    for (index, line) in result.split('\n').enumerate() {
+        if index > 0 {
+            document.push('\n');
+        }
+        let trimmed = line.trim_start_matches(' ');
+        if line.len() - trimmed.len() <= 3 && trimmed.starts_with(['`', '~']) {
+            let mark = trimmed.as_bytes()[0];
+            let width = trimmed.bytes().take_while(|&b| b == mark).count();
+            let tail = &trimmed[width..];
+            match fence {
+                Some((opener, min)) if mark == opener && width >= min && tail.trim().is_empty() => fence = None,
+                None if width >= 3 && (mark == b'~' || !tail.contains('`')) => fence = Some((mark, width)),
+                _ => {}
+            }
+        }
+        if fence.is_none()
+            && let Some((label, body)) = line.split_once(':')
+            && let Some((name, _)) = form.iter().find(|(name, _)| name.eq_ignore_ascii_case(label))
+        {
+            document.push_str("## ");
+            document.push_str(name);
+            let body = body.strip_prefix([' ', '\t']).unwrap_or(body);
+            if !body.trim().is_empty() {
+                document.push('\n');
+                document.push_str(body);
+            }
+        } else {
+            document.push_str(line);
+        }
+    }
+    document
 }
 
 /// The sections of `form` that `result` lacks, in order (AC-123, AC-166): a section is a line starting, past Markdown's
@@ -313,6 +370,15 @@ Write in \"{language}\" also the titles (after their type's word, Bug:, Feat:, D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ac166_only_the_forms_labels_outside_code_become_headings() {
+        let body = "\n### Evidence\n  - item\n    Done: code\n````md\nDone: example\n```\nChecked: example\n````\n  ~~~\nOutcome: example\n~~~\nSummary: another form\n";
+        let result = format!("outcome: **Done**, merged.\n## Done\n{body}Checked:\n- Passed");
+        let expected = format!("## Outcome\n**Done**, merged.\n## Done\n{body}## Checked\n- Passed");
+        assert_eq!(result_document(&result, &SECTIONS), expected);
+        assert_eq!(result_document(&expected, &SECTIONS), expected);
+    }
 
     #[test]
     fn ac166_a_section_is_read_up_to_the_next_heading_every_time_it_is_there() {
