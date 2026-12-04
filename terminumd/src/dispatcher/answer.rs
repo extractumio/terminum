@@ -229,13 +229,16 @@ struct Theirs {
 /// option as the human's choice (terminum-supervisor.md AC-230), kept with the press's history line; the choice's
 /// event when new.
 fn went(tx: &rusqlite::Transaction, id: &str, a: &Answered, way: &str) -> Result<Option<String>, String> {
-    let mut chosen = None;
-    if let Some(picks) = a.picks(tx)? {
-        let (event, new) = choices::record(tx, &ops::get(tx, id)?, &a.question, &picks, ops::now())?;
-        chosen = new.then_some(event);
-    }
+    let chosen = choose(tx, &ops::get(tx, id)?, a)?;
     keep(tx, id, a, way)?;
     Ok(chosen)
+}
+
+/// The press's option recorded as the human's choice, if it carries one: the choice's event when new.
+fn choose(tx: &rusqlite::Transaction, t: &ops::Task, a: &Answered) -> Result<Option<String>, String> {
+    let Some(picks) = a.picks(tx)? else { return Ok(None) };
+    let (event, new) = choices::record(tx, t, &a.question, &picks, ops::now())?;
+    Ok(new.then_some(event))
 }
 
 /// The question still waits, and the press's option would be recorded: tried, then rolled back, so a choice refused
@@ -245,9 +248,7 @@ async fn tried(app: &Shared, id: &str, a: &Answered) -> Result<(), String> {
     match store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
         choices::still_waits(tx, &t, &a.question)?;
-        if let Some(picks) = a.picks(tx)? {
-            choices::record(tx, &t, &a.question, &picks, ops::now())?;
-        }
+        choose(tx, &t, &a)?;
         Err::<(), _>(TRIED.to_string())
     }).await {
         Err(e) if e == TRIED => Ok(()),
@@ -293,8 +294,8 @@ fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attac
 }
 
 /// The answer into a live session the human opened (CLAUDE.md §2), only while it holds the conversation that asked:
-/// Answer's text or the press's option is kept first, as the agent reads it by get_task once the fixed words go in; a
-/// press tmux took no paste of keeps nothing.
+/// the press's comment (Answer's text, or the other presses' words, as RUN keeps them) and its option are kept first,
+/// as the agent reads them by get_task once the fixed words go in; a press tmux took no paste of keeps nothing.
 async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached: Vec<String>) -> Result<Value, String> {
     let since = std::time::Instant::now();
     let Theirs { task, key, asker, mark } = theirs;
@@ -309,18 +310,19 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         let t = ops::get(tx, &id)?;
         choices::still_waits(tx, &t, &pressed.question)?;
         ops::check_free(tx, &session, &task.key)?;
-        if choice == Choice::Answer {
-            return comments::keep_human_comment(tx, &id, &text, &attached, ops::now()).map(Some);
-        }
-        match pressed.picks(tx)? {
-            Some(picks) => choices::record(tx, &t, &pressed.question, &picks, ops::now()).map(Some),
-            None => Ok(None),
-        }
+        // the choice first, so a press again after a miss finds its comment the latest and keeps no second one
+        let chosen = choose(tx, &t, &pressed)?;
+        // only Answer's files go: the other presses leave the field and its files unsent
+        let files = if choice == Choice::Answer { &attached[..] } else { &[] };
+        let (comment, new) = comments::keep_human_comment(tx, &id, &text, files, ops::now())?;
+        Ok((new.then_some(comment), chosen))
     }).await?;
+    let (comment, chosen) = kept;
     if let Err(gate::Undelivered { miss, pasted }) = gate::deliver_theirs(app, &server, &pane, mark.as_deref(), &task.id, &choice.typed(&task.id), since).await {
         // pasted, it may still be sent: the agent then reads the answer it was told of
-        if let Some((event, true)) = kept.clone().filter(|_| !pasted) {
-            store(app, move |tx| comments::retract(tx, &event)).await?;
+        if !pasted {
+            let events: Vec<String> = comment.into_iter().chain(chosen).collect();
+            store(app, move |tx| events.iter().try_for_each(|event| comments::retract(tx, event))).await?;
         }
         return Err(match miss {
             Miss::NotEmpty(_) => "The session is not at an empty input box: answer there first".to_string(),
@@ -332,10 +334,11 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         keep(tx, &id, &a, "typed")?;
         ops::move_marked(tx, HUMAN, &id, "IN PROGRESS", Some(("answered", "the human answered on the board")), ops::now())
     }).await?;
-    match kept {
-        Some((event, true)) if choice == Choice::Answer => crate::tasks::notify::comment_added(app, &task.id, &event, None),
-        Some((event, true)) => choices::announce(app, &task.id, &event),
-        _ => {}
+    // one notice a press: the choice's tells its session, as RUN's does
+    match (chosen, comment) {
+        (Some(event), _) => choices::announce(app, &task.id, &event),
+        (None, Some(event)) => crate::tasks::notify::comment_added(app, &task.id, &event, None),
+        (None, None) => {}
     }
     Ok(json!({"typed": key}))
 }
