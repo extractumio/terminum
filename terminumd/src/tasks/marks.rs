@@ -162,11 +162,11 @@ impl Marks {
                 }
                 sessions.entry(key).or_default().push(id);
             }
-            // as the board's cards: a subtask there is a card of its own (AC-112)
-            let queued = crate::dispatcher::waits::queued_task("t");
+            // as the board's cards: a subtask there is a card of its own, a main task with one open stands in TODO (AC-112)
+            let (queued, column) = (crate::dispatcher::waits::queued_task("t"), super::query::COLUMN);
             let cards = tx.query_row(&format!("SELECT COALESCE(SUM(t.status = 'WAIT FOR HUMAN'), 0), COALESCE(SUM(t.status = 'FAILED'), 0) FROM tasks t
                 WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL
-                    AND (t.status = 'FAILED' OR NOT {queued})"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
+                    AND (t.status = 'FAILED' OR NOT {queued}) AND {column} = t.status"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
             attention.extend(asks(tx, None)?);
             Ok(Held { counts, sessions, working, attention, cards, reports: crate::reports::inbox::marks(tx)? })
@@ -275,7 +275,7 @@ mod tests {
         }).unwrap();
         marks.refresh(&store).unwrap();
         let (need, told) = lines(&marks);
-        assert_eq!(need, 3, "each is a card of its own again");
+        assert_eq!(need, 2, "the child and the member are cards of their own again; the parent, its child open, stands in TODO (AC-112)");
         assert_eq!(told.as_array().unwrap().len(), 3, "all unanswered lines return");
         assert!(told.as_array().unwrap().iter().any(|l| l["id"] == member.id));
     }
@@ -397,18 +397,21 @@ mod tests {
             let told: Value = serde_json::from_str(&m.message()).unwrap();
             (told["waiting"].clone(), told["failed"].clone())
         };
-        store.with(|tx| {
+        let kids = store.with(|tx| {
             let (main, sub, other, alone) = (task(tx, "main")?, task(tx, "sub")?, task(tx, "other sub")?, task(tx, "alone")?);
             crate::tasks::family::set_parent(tx, HUMAN, &sub.id, Some(&main.id), 1)?;
             crate::tasks::family::set_parent(tx, HUMAN, &other.id, Some(&main.id), 1)?;
             for (t, to) in [(&main, "FAILED"), (&sub, "FAILED"), (&other, "WAIT FOR HUMAN"), (&alone, "WAIT FOR HUMAN")] {
                 move_to(tx, DISPATCHER, &t.id, to, 2)?;
             }
-            Ok(())
+            Ok([sub.id, other.id])
         }).unwrap();
         marks.refresh(&store).unwrap();
-        assert_eq!(counts(&marks), (json!(2), json!(2)), "a subtask is a card of its own, in its main task's column too");
+        assert_eq!(counts(&marks), (json!(2), json!(1)), "a subtask is a card of its own; its main task, with it open, stands in TODO");
         assert_eq!(lines(&marks).1.as_array().unwrap().len(), 4, "every one of them still has its line");
+        store.with(|tx| kids.iter().try_for_each(|id| move_to(tx, DISPATCHER, id, "DONE", 3).map(drop))).unwrap();
+        marks.refresh(&store).unwrap();
+        assert_eq!(counts(&marks), (json!(1), json!(1)), "none open, the main task is a FAILED card again");
     }
 
     #[test]

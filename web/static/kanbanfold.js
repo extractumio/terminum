@@ -8,9 +8,9 @@ const FOLDED = new Set(["TODO", "DONE"]);
 export function foldedCards(open) {
   let whole = null;                                // the one folded card shown whole
   return {
-    /** What a new card of `t` carries. */
-    mark(c, t) {
-      if (!FOLDED.has(t.status)) return;
+    /** What a new card of `t` carries, in `column`: a column's cards fold, whatever their status (AC-112). */
+    mark(c, t, column) {
+      if (!FOLDED.has(column)) return;
       c.classList.add("compact");
       c.classList.toggle("open", whole === t.id);
       c.setAttribute("aria-expanded", String(whole === t.id));
