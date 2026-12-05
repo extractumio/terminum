@@ -29,8 +29,6 @@ const PROMPT = /^(?:\S+@[\w.-]+[:\s].*?[$#%>][\uFE0E\uFE0F]?(?:\s|$)|[$%❯➜λ
 const ends = (lines, k) => lines[k].styled || PROMPT.test(lines[k].text) || lines[k].replyAt != null || /^\s*[⏺●⎿]/.test(lines[k].text) || tableTop(lines, k, MAX_LINES);
 const REPLY = /^[⏺●•][\uFE0E\uFE0F]? /u;
 const TOOL_CALL = /^[\w.-]+\(/;
-// a running tool's call while Claude Code blinks its dot off (600 ms of each 1.2 s), as folds read it (AC-32)
-const BLINKED_CALL = /^  [\w.-]+\(/;
 const TURN_END = /^Worked for \d+(?:ms|[smhd])\b/;
 // a coding agent's tool output begins after this mark on its first line ("  ⎿  # Title")
 const TOOL_OUT = /^\s*⎿/;
@@ -440,10 +438,12 @@ function agentReply(original, start, links) {
   return { boundary: original[k]?.from ?? Infinity, to, display: display?.join("\n"), text: (heading || signs >= 2 || (signs && blocks)) && chunks.join("\n") };
 }
 
-// "  Name(…" is a tool's call with its dot blinked off only when the tool's result ("  ⎿") follows
-// its command: the reply ends there in both phases, never taking the call in every other frame.
+// "  Name(…" is a running tool's call while Claude Code blinks its dot off (600 ms of each 1.2 s),
+// as folds read it (AC-32): only when the tool's result ("  ⎿") follows its command. The reply
+// ends there in both phases, never taking the call in every other frame.
 function blinkedCall(lines, k) {
-  if (!BLINKED_CALL.test(lines[k].text)) return false;
+  const t = lines[k].text;
+  if (!t.startsWith("  ") || !TOOL_CALL.test(t.slice(2))) return false;
   let j = k + 1;
   while (j < lines.length && (lines[j].text.startsWith("    ") || !lines[j].text.trim())) j++;
   return /^  [⎿└] /.test(lines[j]?.text ?? "");

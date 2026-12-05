@@ -83,10 +83,10 @@ test("AC-31: a running tool's call ends the reply whether its dot is shown or bl
     "  Pushed e44e33a..78f3d5f.", ""];
   const tool = (dot) => [`${dot} Bash(until ssh devbox.example 'grep -q x log' 2>/dev/null; do sleep 30;`, "      done; grep -E 'PASS' log)",
     "  ⎿  Running… (1m 9s · timeout 9m 50s)", "     (ctrl+b ctrl+b (twice) to run in background)"];
-  const shown = message(rows([...reply, ...tool("●")]).map(r => ({ ...r, styled: false }))).found;
-  const blinked = message(rows([...reply, ...tool(" ")]).map(r => ({ ...r, styled: false }))).found;
+  const plain = (lines) => message(rows(lines).map(r => ({ ...r, styled: false }))).found;
+  const shown = plain([...reply, ...tool("●")]), blinked = plain([...reply, ...tool(" ")]);
   assert.deepEqual(shown.map(r => [r.kind, r.from, r.to]), [["markdown", 0, 6]]);
   assert.deepEqual(blinked.map(r => [r.kind, r.from, r.to, r.text]), shown.map(r => [r.kind, r.from, r.to, r.text]), "the same widget in both phases");
-  const prose = message(rows([...reply.slice(0, -1), "  Name(s) of the parts follow.", "  ## More", "  - one"]).map(r => ({ ...r, styled: false }))).found;
+  const prose = plain([...reply.slice(0, -1), "  Name(s) of the parts follow.", "  ## More", "  - one"]);
   assert.equal(prose[0].to, 9, "indented text that only looks like a call, no result after it, stays in the reply");
 });
