@@ -30,10 +30,12 @@ $(error Run make as your user, not root: terminum lives in your home folder)
 endif
 
 # the maintainer's own settings, never committed: TM_MAC_RUNNER (make test-mac), TM_CODESIGN_IDENTITY, the Developer ID
-# that signs the macOS terminumd (scripts/package.py; without it, ad hoc)
+# that signs the macOS terminumd (scripts/package.py; without it, ad hoc); on Linux TM_MAC_RUNNER also builds a
+# package's macOS pair and TM_MAC_SIGNER signs it (scripts/mac_build.py)
 -include local.mk
 export TM_CODESIGN_IDENTITY
 export TM_MAC_RUNNER
+export TM_MAC_SIGNER
 export TM_MAC_NODE_BIN
 export TM_LAND_INSTALL
 

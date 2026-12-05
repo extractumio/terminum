@@ -15,7 +15,9 @@ The Mac's own terminumd is the one of its architecture (chosen at install). Each
 terminumd is signed as io.terminum.terminumd (AC-08): with TM_CODESIGN_IDENTITY, the
 maintainer's Developer ID (local.mk), else ad hoc, said. `--stage` leaves the folder for
 `make install`; without it a tarball and SHA256SUMS are written too, plus install.sh;
-`--release` (release.py) also requires TM_CODESIGN_IDENTITY, a secure timestamp and a Team ID. `--bin FILE` packs an already built terminumd for this Mac
+`--release` (release.py) also requires TM_CODESIGN_IDENTITY, a secure timestamp and a Team ID.
+On Linux a package's macOS pair is compiled on the Mac test runner and signed by the Mac signer
+(mac_build.py: TM_MAC_RUNNER, TM_MAC_SIGNER). `--bin FILE` packs an already built terminumd for this Mac
 only (scripts/e2e_install.sh); `--out DIR` writes elsewhere than dist/package. `id` prints
 the build id of this checkout's sources (the Makefile compiles it into terminumd).
 
@@ -34,6 +36,7 @@ import urllib.request
 from pathlib import Path
 
 import agents
+import mac_build
 
 REPO = agents.REPO
 OUT = REPO / "dist/package"
@@ -107,13 +110,16 @@ def rust_host(env):
 
 def binaries(build, given, stage, release=False):
     """{platform: terminumd}: `given` for this Mac only; for `make install` (stage) this
-    Mac's own build; for a release both Mac builds; the Linux pair when the toolchain is there
-    (a release without it fails: a Linux server installs from the same package)."""
+    machine's own build; for a package both Mac builds; the Linux pair when the toolchain is there
+    (a release without it fails: a Linux server installs from the same package). On Linux a
+    package is all four or none: its Mac builds are made on the Mac test runner."""
     if given:
         return {agents.this_platform(): Path(given)}
     here = agents.this_platform()
-    if here.startswith("linux-") and not stage:
-        raise agents.Failed("a release is made on a Mac: its macOS builds are signed there")
+    if here.startswith("linux-") and not stage:   # its macOS pair comes from the Mac test runner (mac_build.py)
+        found = agents.build(list(agents.TARGETS), build)
+        warned(release)
+        return found
     found = build_macos(build, [here] if stage else ["macos-aarch64", "macos-x86_64"])
     try:
         found.update(agents.build(["linux-x86_64", "linux-aarch64"], build))   # a Linux install checks its build
@@ -153,6 +159,15 @@ def signer(release):
     return identity or "-"
 
 
+def signed_elsewhere(binary, release):
+    """A macOS terminumd packed off a Mac, signed by the Mac signer (TM_MAC_SIGNER); without one only a package
+    that is no release goes on, its builds as the linker left them. True if signed."""
+    if release or os.environ.get("TM_MAC_SIGNER", "").strip():
+        mac_build.codesign(binary, release)
+        return True
+    return False
+
+
 def codesign(binary, identity, release):
     """Signs a macOS terminumd as SIGN_ID; a release's must carry a Team ID."""
     cmd = ["codesign", "--force", "-s", identity, "-i", SIGN_ID, "--timestamp" if release else "--timestamp=none", str(binary)]
@@ -189,7 +204,7 @@ def stage(build, out, given=None, only_stage=False, release=False):
     pkg.mkdir(parents=True)
     for rel in COPY:
         shutil.copy2(REPO / rel, pkg / rel)
-    identity = None
+    identity, unsigned = None, False
     here, aid = agents.this_platform(), agents.agent_id()
     for platform, path in binaries(build, given, only_stage, release).items():
         dest = pkg / "agents" / platform / "terminumd"
@@ -198,9 +213,16 @@ def stage(build, out, given=None, only_stage=False, release=False):
         os.chmod(dest, 0o755)
         if not given and platform == here:
             says_its_build(dest, build, aid)
-        if platform.startswith("macos-") and (release or is_macho(dest)):
+        if not platform.startswith("macos-") or not (release or is_macho(dest)):
+            continue
+        if here.startswith("linux-"):
+            unsigned = not signed_elsewhere(dest, release) or unsigned
+        else:
             identity = identity or signer(release)
             codesign(dest, identity, release)
+    if unsigned:
+        print("warning: TM_MAC_SIGNER is not set: the macOS terminumd keeps its linker's ad hoc signature; macOS asks "
+              "again for protected folders after an upgrade", file=sys.stderr)
     (pkg / "soundfonts").mkdir()
     for name in SOUNDFONT:
         shutil.copy2(soundfont() / name, pkg / "soundfonts" / name)
