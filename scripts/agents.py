@@ -7,7 +7,7 @@ Apple targets build with cargo; Linux targets build static (musl) with cargo-zig
 zig from the `ziglang` wheel, both pinned and kept in ./.toolchain. Output goes to
 dist/agents/<agent id>/<platform>/terminumd and is reused while the agent id (a hash of
 terminumd's sources and manifests) and the build it names (`--version`, its BUILD file beside
-it) are unchanged.
+it) are unchanged; a build removes the folders of other agent ids (`prune`).
 
     python3 scripts/agents.py id                       print the agent id
     python3 scripts/agents.py toolchain                install the pinned toolchain (once)
@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -163,7 +164,27 @@ def build(platforms, build_id=None):
             tmp.replace(dest)
             stamp.write_text(bid + "\n")
         out[p] = dest
+    if gone := prune(aid):
+        print(f"agents: {len(gone)} older agent ids' builds removed from {DIST.relative_to(REPO)}", flush=True)
     return out
+
+
+FRESH_S = 3600   # a folder written this recently may be another build's of this checkout, still copying
+
+
+def prune(keep, dist=DIST, now=None):
+    """Removes the folders of agent ids but `keep` (AC-206): a build is reused only for its own id, so an older
+    source's builds are never used again. One written in the last FRESH_S stays. Returns the names removed."""
+    now = time.time() if now is None else now
+    gone = []
+    for folder in sorted(dist.iterdir()) if dist.is_dir() else []:
+        if folder.name == keep or not folder.is_dir() or folder.is_symlink():
+            continue
+        if now - max(p.stat().st_mtime for p in [folder, *folder.iterdir()]) < FRESH_S:
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+        gone.append(folder.name)
+    return gone
 
 
 
