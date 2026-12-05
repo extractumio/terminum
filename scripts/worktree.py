@@ -314,7 +314,8 @@ def sweep(cwd="."):
     primary, lines = primary_of(cwd), []
     done = finished(primary)
     parked = {path: branch for path, branch in trees(primary).items()
-              if path.parent == primary / ".worktrees" and path.exists() and branch and path not in done}
+              if path.parent == primary / ".worktrees" and path.exists() and branch and path not in done
+              and not merged(branch, primary)}   # work not landed only: remove keeps its branch
     for path, branch in [*done.items(), *parked.items()]:
         try:
             if path in done and (landed_now(branch, primary) or idle_for(path, branch) >= IDLE):
@@ -409,8 +410,9 @@ def listing(cwd="."):
     held = {branch for branch in trees(cwd).values() if branch}
     for branch in git("for-each-ref", "--format=%(refname:short)", *(f"refs/heads/{k}/" for k in KINDS), cwd=cwd).split():
         if branch not in held and not merged(branch, cwd):
-            lines.append(f"(no tree)\t{branch}\t{count(f'origin/main..{branch}', cwd)} commits not in origin/main\t"
-                         f"worktree.py add {branch.split('/', 1)[1]} --branch {branch} brings it back")
+            ahead, slug = count(f"origin/main..{branch}", cwd), branch.split("/", 1)[1]
+            lines.append(f"(no tree)\t{branch}\t{'?' if ahead is None else ahead} commits not in origin/main\t"
+                         f"worktree.py add {slug if SLUG.match(slug) else '<slug>'} --branch {branch} brings it back")
     return lines or ["no worktrees besides the primary checkout"]
 
 
@@ -420,8 +422,8 @@ def main(argv):
     commands = parser.add_subparsers(dest="command", required=True)
     made = commands.add_parser("add")
     made.add_argument("slug")
-    made.add_argument("--kind", choices=KINDS, default="feat")
-    made.add_argument("--from", dest="base", default="origin/main")
+    made.add_argument("--kind", choices=KINDS)
+    made.add_argument("--from", dest="base")
     made.add_argument("--branch", help="an existing branch, one a sweep parked, instead of a new one")
     commands.add_parser("link").add_argument("path", nargs="?", default=".")
     commands.add_parser("list")
@@ -431,7 +433,9 @@ def main(argv):
     commands.add_parser("sweep")
     args = parser.parse_args(argv)
     if args.command == "add":
-        path, lines = add(args.slug, args.kind, args.base, branch=args.branch)
+        if args.branch and (args.kind or args.base):
+            raise Refused("add: --branch checks out that branch: no --kind or --from with it")
+        path, lines = add(args.slug, args.kind or "feat", args.base or "origin/main", branch=args.branch)
         lines.append(f"next: cd {path}")
     elif args.command == "link":
         lines = link(args.path, primary_of(args.path))

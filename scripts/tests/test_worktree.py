@@ -82,7 +82,8 @@ class Repo(unittest.TestCase):
         names = sh(path, "git", "rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", f"logs/refs/heads/{branch}")
         at = 1 if seconds is None else time.time() - seconds
         for name in names.splitlines():
-            os.utime(name, (at, at))
+            if Path(name).exists():   # a detached tree has no branch log
+                os.utime(name, (at, at))
 
     def push_from_another_clone(self, name="other.txt"):
         other = Path(self.tmp.name) / "other"
@@ -336,8 +337,6 @@ class Worktrees(Repo):
 
     def test_cleanup_takes_the_tree_its_batch_landed_at_once(self):  # AC-104
         landed, earlier = self.merged_tree("landed"), self.merged_tree("earlier")
-        base = sh(self.primary, "git", "rev-parse", "HEAD~1")   # main before the batch that merged feat/landed
-        batch = {"TM_INTEGRATION_SHA": sh(self.primary, "git", "rev-parse", "HEAD"), "TM_INTEGRATION_BASE": base}
         sh(self.primary, "git", "reset", "-q", "--hard", "HEAD~1")
         sh(self.primary, "git", "merge", "-q", "--no-edit", "feat/landed")
         batch = {"TM_INTEGRATION_SHA": sh(self.primary, "git", "rev-parse", "HEAD"),
@@ -355,6 +354,13 @@ class Worktrees(Repo):
         dirty, _ = worktree.add("dirty", cwd=self.primary)
         commit(dirty, "dirty.txt")
         (dirty / "notes.txt").write_text("uncommitted")
+        reset, _ = worktree.add("reset", cwd=self.primary)
+        commit(reset, "reset.txt")
+        sh(reset, "git", "reset", "-q", "--hard", "HEAD~1")       # its commit lives on in reflogs alone: a person decides
+        detached = self.primary / ".worktrees" / "detached"       # as .worktrees/release and rehearse are
+        sh(self.primary, "git", "worktree", "add", "-q", "--detach", str(detached), "HEAD")
+        for tree in (reset, detached):
+            self.idle(tree, "feat/reset" if tree == reset else "none", worktree.PARK + 60)
         self.idle(ahead, "feat/ahead", worktree.PARK + 60)
         self.idle(recent, "feat/recent", worktree.PARK - 3600)
         self.idle(dirty, "feat/dirty", worktree.PARK + 60)
@@ -363,6 +369,8 @@ class Worktrees(Repo):
         self.assertIn("kept dirty: in use or holding changes (worktree.py list)", said)
         self.assertFalse(ahead.exists())
         self.assertTrue(recent.exists() and dirty.exists())
+        self.assertTrue(reset.exists() and worktree.has_ref("refs/heads/feat/reset", self.primary), "nothing of its own landed: kept")
+        self.assertTrue(detached.exists(), "a detached tree is never parked")
         self.assertTrue(worktree.has_ref("refs/heads/feat/ahead", self.primary), "the work stays in its branch")
         self.assertIn("(no tree)\tfeat/ahead\t1 commits not in origin/main\tworktree.py add ahead --branch feat/ahead brings it back",
                       worktree.listing(self.primary))
