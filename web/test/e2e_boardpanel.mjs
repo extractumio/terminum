@@ -4,7 +4,7 @@
 // count, WAIT FOR HUMAN's and FAILED's pulsing while they hold tasks; the board's tracks by its width; on an iPad the head
 // one row of finger-sized keys, nothing cut, every left edge on the gutter or a track.
 import { check, runningIn, until } from "./check.mjs";
-import { drawn, fakeBoard, openPage, ORIGIN, pause, shot, TABLET, THEME } from "./fake.mjs";
+import { drawn, fakeBoard, group, item, LAYOUT, openPage, ORIGIN, pause, shot, TABLET, THEME } from "./fake.mjs";
 
 const NOW = 1_800_000_000;
 const task = (status, i, extra = {}) => ({ id: `API-${status.length}${i}`, title: `${status} task ${i}: a title long enough to be read whole on a tablet`, project: "api", status,
@@ -14,6 +14,10 @@ const tasks = Object.fromEntries(Object.entries(CARDS).map(([s, n]) => [s, Array
 tasks["IN PROGRESS"][1].title = "Short";            // a row's cards as tall as its tallest (AC-105)
 // a subtask on an agent with a long name: its head stays one line, no ID or name broken (AC-105 "a card")
 Object.assign(tasks["IN PROGRESS"][0], { id: "APIX-355", parent: "APIX-214", agent: { id: "a3", name: "Codex 6.1-sol xhigh", color: 3 }, updated_at: NOW - 86_400 * 30 });
+// an agent's name longer than any card, and a live session whose long title shows no state's mark (AC-105, AC-134)
+const ROWKEY = "tmux:local:terminum:%9", LONG = "devbox.example:Claude Opus 5.5 xhigh, the pool's agent with a name longer than any card";
+Object.assign(tasks["IN PROGRESS"][2], { agent: { id: "a0", name: LONG, color: 0 }, session: { key: ROWKEY, closed: false } });
+const layout = [...LAYOUT, group("cards", [item(ROWKEY, "APIX-355 reading pane: extend it to the right edge of the card", { agent: "claude" })])];
 const counts = { ...CARDS };
 const agents = ["Opus", "Sonnet", "Fable", "Codex"].map((name, i) => ({ id: `a${i}`, project: "api", name, kind: i === 3 ? "codex" : "claude", at_once: 2 }));
 const meta = (integration) => ({ projects: [{ id: "api", name: "API", color: 0, integration }], users: [], sessions: [], hosts: [], theme: THEME, agents });
@@ -38,6 +42,16 @@ const heads = (page) => page.evaluate(() => [...document.querySelectorAll(".colp
     words: [".cid", ".cparent", ".cagent"].map((s) => lines(c.querySelector(s))).filter(Boolean) };
 }));
 
+/** The long agent's name: cut, whole on hover; its session row's title: to the row's end, where no state's mark stands (AC-105, AC-134). */
+const longCard = (page, long) => page.evaluate((long) => {
+  const c = [...document.querySelectorAll(".colpanel .col.shown .card")].find((x) => x.querySelector(".cagent")?.textContent === long);
+  const a = c?.querySelector(".cagent"), row = c?.querySelector(".csession .item"), t = row?.querySelector(".t");
+  if (!a || !t) return null;
+  const end = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+  return { cut: a.scrollWidth > a.clientWidth && getComputedStyle(a).textOverflow === "ellipsis", tip: a.title.startsWith(long),
+    mark: !!row.querySelector(".st > *"), gap: Math.round(end - t.getBoundingClientRect().right), titleCut: t.scrollWidth > t.clientWidth };
+}, long);
+
 /** Where the board's parts stand. */
 const look = (page) => page.evaluate(() => {
   const box = (e) => { const r = e?.getBoundingClientRect(); return r && r.width > 0 ? { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) } : null; };
@@ -54,7 +68,7 @@ const look = (page) => page.evaluate(() => {
 });
 
 async function board(browser, device, { motion = "reduce" } = {}) {
-  const f = await openPage(browser, { device: { ...device, reducedMotion: motion }, secret: "a".repeat(64), stored: "a".repeat(64) });
+  const f = await openPage(browser, { device: { ...device, reducedMotion: motion }, secret: "a".repeat(64), stored: "a".repeat(64), layout });
   const { page } = f;
   await drawn(page);
   let integration = { on: true };
@@ -97,6 +111,9 @@ async function computer(browser, name) {
       const hs = await heads(page);
       check(`AC-105 ${w} px: a card's head is one row; its ID, parent and agent each one unbroken line`,
         hs.some((h) => h.id === "APIX-355" && h.words.length === 3) && hs.every((h) => h.row && h.words.every((n) => n === 1)), JSON.stringify(hs));
+      const lc = await longCard(page, LONG);
+      check(`AC-105 ${w} px: an agent's name longer than its card is cut with an ellipsis, whole on hover`, lc?.cut && lc.tip, JSON.stringify(lc));
+      check(`AC-134 ${w} px: a card's session row with no state's mark gives its title the row's whole width`, lc && !lc.mark && lc.titleCut && Math.abs(lc.gap) <= 1, JSON.stringify(lc));
       const d = await details(page);
       check(`AC-105 ${w} px: each tab's count stands on its name's baseline`, d.baselines.length >= 5 && d.baselines.every(([a, b]) => near(a, b)), JSON.stringify(d.baselines));
       check(`AC-105 ${w} px: a card says when it last changed, in its ID's type`, /\d/.test(d.when) && d.whenType === d.idType, JSON.stringify(d));

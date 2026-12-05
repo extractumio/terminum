@@ -249,6 +249,9 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 .csession .item { background: var(--surface-2); padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-1); }
 @media (hover: hover) { .csession .item:hover { background: var(--surface-1); } }
 .csession :is(.idx, .taskmark, .item .s) { display: none; }
+/* no state's mark: its title takes the state's column, which only the list's rows line up on (AC-134) */
+.csession .item:has(> .st:empty) { grid-template-columns: 10px minmax(0, 1fr); }
+.csession .st:empty { display: none; }
 .csession .pbar { min-height: 22px; opacity: .75; }
 .csession .pbar.busy { opacity: 1; }
 .cdoing { display: block; padding-left: 20px; font-size: var(--fs-meta); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
