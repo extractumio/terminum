@@ -233,7 +233,8 @@ export async function liveBoard(page, { base, tmux, work, app, shots }) {
   tmux("kill-pane", "-t", pane);
   check("AC-113 a closed session is said on the card", await until(async () => /session closed/.test(await page.textContent(card(first))), 10000), await page.textContent(card(first)));
   check("AC-113 and it leaves IN PROGRESS for FAILED: nobody works on it", await until(async () => (await inColumn("FAILED")).includes(first), 10000), JSON.stringify(await inColumn("FAILED")));
-  // why it failed, first in its window, as terminumd says it (AC-296)
+  // why it failed, first in its window, as terminumd says it (AC-296); the column shown stays the later checks'
+  const shown = await page.$eval('#colswitch button[aria-selected="true"]', (b) => b.offsetWidth ? b.dataset.status : "").catch(() => "");
   await pressCard(page, first);
   await page.waitForSelector("#taskbox[open] .leads .ev-failure .evrecover");
   const why = await page.$eval("#taskbox .leads", (lead) => ({ heading: lead.querySelector("h3").textContent, who: lead.querySelector(".evhead strong").textContent,
@@ -241,6 +242,7 @@ export async function liveBoard(page, { base, tmux, work, app, shots }) {
   check("AC-296 its window leads with why it failed, that it can be run again and how", why.heading === "Why it failed" && why.who === "Dispatcher"
     && why.why === "Its session closed with this task open, without a result." && why.label === "Recoverable" && why.steps === "Press Run: a new conversation starts with the task's text and its comments.", JSON.stringify(why));
   await page.click("#taskclose");
+  if (shown) await page.click(`#colswitch button[data-status="${shown}"]`);
 
   // a project made on the board, in the session list too; filters in the URL
   await page.click("#fproject summary"); await page.click("#newproject");
