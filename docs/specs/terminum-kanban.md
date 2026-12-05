@@ -149,7 +149,7 @@ Scenario: AC-105 happy path — one type size
 Scenario: AC-105 happy path — a card
   Then a card shows its ID, title, severity, owner, project in the project's color, subtask progress and its session (AC-134), or "session closed"
   And when it last changed, in its ID's type at its head's end: the time for today, else the day ("Nov 14"), the year too for another year; the whole date and time on hover
-  And its head is one line at any card width, four cards a row too: its ID, severity, the schedule that made it (cut to the room left, whole on hover), its integration marks (several overlaps may take a second line), when it last changed; its agent (or owner), project, parent ("in API-12"), cost and session's state stand in its foot; no ID, parent or agent's name breaks across lines
+  And its head is one line at any card width, four cards a row too: its ID, severity, the schedule that made it (cut to the room left, whole on hover), its integration marks (several overlaps may take a second line), when it last changed; its agent (or owner), project, parent ("in API-12"), cost and session's state stand in its foot; no ID, parent or agent's name breaks across lines; an agent's name longer than the card is cut with an ellipsis, whole on hover
   And a press on a card opens its window; ⌘ or Ctrl+press chooses it (terminum-dispatcher.md AC-138)
 
 Scenario: AC-105 edge — a phone
@@ -1113,6 +1113,7 @@ Scenario: AC-120 failure — no way to write there
 Scenario: AC-134 happy path — the session's own row
   Given API-12 in project Billing, linked to a live session, in any column
   Then its card carries that session's row as the session list draws it: a bar in Billing's color, the agent's mark, the title, the plan's percent and track, subagents, the state's mark with what it waits for or runs, unread's hatching
+  And with no state's mark to show, its title takes the room the list keeps for one, to the row's end
   And under it what the agent's plan says it does now
   And a task in Default has its bar in the folder's color, as a session in no project does
 
