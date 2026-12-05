@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -13,6 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import cargo_profile  # noqa: E402
 from testrun import backup_exclusion as excluded  # noqa: E402
+import tree_builds  # noqa: E402
 import worktree  # noqa: E402
 ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
        "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
@@ -61,7 +63,7 @@ class Repo(unittest.TestCase):
         probe = Path(self.tmp.name) / "probe"
         probe.mkdir()
         (probe / "f").write_text("x")
-        self.clones = worktree.clone(probe, Path(self.tmp.name) / "probe-clone")
+        self.clones = tree_builds.clone(probe, Path(self.tmp.name) / "probe-clone")
 
     def tearDown(self):
         for key, value in self.saved.items():
@@ -75,10 +77,13 @@ class Repo(unittest.TestCase):
         sh(self.primary, "git", "push", "-q", "origin", "main")
         return path
 
-    def idle(self, path, branch):
+    def idle(self, path, branch, seconds=None):
+        """The tree's index and branch log last written `seconds` ago (default: long ago)."""
         names = sh(path, "git", "rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", f"logs/refs/heads/{branch}")
+        at = 1 if seconds is None else time.time() - seconds
         for name in names.splitlines():
-            os.utime(name, (1, 1))
+            if Path(name).exists():   # a detached tree has no branch log
+                os.utime(name, (at, at))
 
     def push_from_another_clone(self, name="other.txt"):
         other = Path(self.tmp.name) / "other"
@@ -155,15 +160,15 @@ class Worktrees(Repo):
             destination.mkdir(parents=True)   # as clone_builds makes it
             return True
 
-        with mock.patch.object(worktree, "clone_builds", side_effect=copy) as clone:
-            worktree.link_target(tree, self.primary)
+        with mock.patch.object(tree_builds, "clone_builds", side_effect=copy) as clone:
+            tree_builds.link_target(tree, self.primary)
         self.assertEqual(clone.call_count, 2)
 
     def test_a_target_time_machine_refuses_to_exclude_is_said(self):  # AC-206
         tree = Path(self.tmp.name) / "verify"
         tree.mkdir()
         with mock.patch.object(cargo_profile, "mark_cache", return_value="denied") as mark:
-            said = worktree.link_target(tree, self.primary)
+            said = tree_builds.link_target(tree, self.primary)
         if self.clones:
             mark.assert_called_once_with(tree / "terminumd/target")
             self.assertIn("terminumd/target: not excluded from Time Machine: denied", said)
@@ -330,6 +335,51 @@ class Worktrees(Repo):
         self.assertFalse(path.exists())
         self.assertFalse(worktree.has_ref("refs/heads/feat/done", self.primary))
 
+    def test_cleanup_takes_the_tree_its_batch_landed_at_once(self):  # AC-104
+        landed, earlier = self.merged_tree("landed"), self.merged_tree("earlier")
+        sh(self.primary, "git", "reset", "-q", "--hard", "HEAD~1")
+        sh(self.primary, "git", "merge", "-q", "--no-edit", "feat/landed")
+        batch = {"TM_INTEGRATION_SHA": sh(self.primary, "git", "rev-parse", "HEAD"),
+                 "TM_INTEGRATION_BASE": sh(self.primary, "git", "rev-parse", "HEAD~1")}
+        with mock.patch.dict(os.environ, batch):
+            said = worktree.sweep(self.primary)
+        self.assertIn(f"removed {landed}", said, "its batch landed it: no wait")
+        self.assertTrue(earlier.exists(), "landed before this batch and just merged: it waits as before")
+
+    def test_sweep_parks_a_tree_untouched_a_week_and_keeps_its_branch(self):  # AC-104
+        ahead, _ = worktree.add("ahead", cwd=self.primary)
+        commit(ahead, "ahead.txt")
+        recent, _ = worktree.add("recent", cwd=self.primary)
+        commit(recent, "recent.txt")
+        dirty, _ = worktree.add("dirty", cwd=self.primary)
+        commit(dirty, "dirty.txt")
+        (dirty / "notes.txt").write_text("uncommitted")
+        reset, _ = worktree.add("reset", cwd=self.primary)
+        commit(reset, "reset.txt")
+        sh(reset, "git", "reset", "-q", "--hard", "HEAD~1")       # its commit lives on in reflogs alone: a person decides
+        detached = self.primary / ".worktrees" / "detached"       # as .worktrees/release and rehearse are
+        sh(self.primary, "git", "worktree", "add", "-q", "--detach", str(detached), "HEAD")
+        self.idle(reset, "feat/reset", worktree.PARK + 60)
+        self.idle(detached, "none", worktree.PARK + 60)
+        self.idle(ahead, "feat/ahead", worktree.PARK + 60)
+        self.idle(recent, "feat/recent", worktree.PARK - 3600)
+        self.idle(dirty, "feat/dirty", worktree.PARK + 60)
+        said = worktree.sweep(self.primary)
+        self.assertIn("parked ahead: untouched 7 days; worktree.py add ahead --branch feat/ahead brings it back", said)
+        self.assertIn("kept dirty: in use or holding changes (worktree.py list)", said)
+        self.assertFalse(ahead.exists())
+        self.assertTrue(recent.exists() and dirty.exists())
+        self.assertTrue(reset.exists() and worktree.has_ref("refs/heads/feat/reset", self.primary), "nothing of its own landed: kept")
+        self.assertTrue(detached.exists(), "a detached tree is never parked")
+        self.assertTrue(worktree.has_ref("refs/heads/feat/ahead", self.primary), "the work stays in its branch")
+        self.assertIn("(no tree)\tfeat/ahead\t1 commits not in origin/main\tworktree.py add ahead --branch feat/ahead brings it back",
+                      worktree.listing(self.primary))
+        path, lines = worktree.add("ahead", branch="feat/ahead", cwd=self.primary)
+        self.assertTrue((path / "ahead.txt").is_file(), "brought back with its commit")
+        self.assertTrue(lines[0].startswith("feat/ahead at "))
+        with self.assertRaisesRegex(worktree.Refused, "no branch feat/none"):
+            worktree.add("none", branch="feat/none", cwd=self.primary)
+
     def test_sweep_leaves_what_never_held_work_or_still_holds_some(self):
         new, _ = worktree.add("new", cwd=self.primary)            # an ancestor of main with nothing of its own
         forward, _ = worktree.add("forward", cwd=self.primary)
@@ -350,7 +400,7 @@ class Worktrees(Repo):
         sh(forward, "git", "merge", "-q", "--ff-only", "origin/main")   # the behind line's advice, nothing of its own
         trees = {new: "new", forward: "forward", reset: "reset", ahead: "ahead", partly: "partly", dirty: "dirty", ignored: "ignored"}
         for tree, slug in trees.items():
-            self.idle(tree, f"feat/{slug}")
+            self.idle(tree, f"feat/{slug}", worktree.IDLE * 2)   # past the merged trees' wait, far from parking
         said = worktree.sweep(self.primary)
         for tree in trees:
             self.assertTrue(tree.exists(), tree)
@@ -384,7 +434,7 @@ class Worktrees(Repo):
         sh(rebased, "git", "fetch", "-q", "origin")
         sh(rebased, "git", "rebase", "-q", "origin/main")
         self.idle(pulled, "feat/pulled")
-        self.idle(rebased, "feat/rebased")
+        self.idle(rebased, "feat/rebased", worktree.IDLE * 2)   # not finished; parking is another test's
         said = worktree.sweep(self.primary)
         self.assertIn(f"removed {pulled}", said)
         self.assertTrue(rebased.exists(), said)
@@ -404,7 +454,7 @@ class Worktrees(Repo):
         (path / "local.mk").unlink(missing_ok=True)
         (path / "local.mk").write_text("own settings")
         said = "\n".join(worktree.listing(self.primary))
-        self.assertIn("sweep takes it once clean and idle for an hour", said)
+        self.assertIn("sweep takes it once clean and idle for 10 minutes", said)
         self.assertIn("1 ignored to keep", said)
 
     def test_add_sweeps_for_those_without_claude_codes_hooks(self):

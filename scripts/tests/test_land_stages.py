@@ -140,6 +140,19 @@ class Stages(test_land.Repos, unittest.TestCase):
         self.assertEqual(stages.queue(tree, "API-12", "/r.md", on=lambda *_: True, run=run, **QUIET), 1, "the wait's exit: red")
         self.assertEqual(calls[0][1:], ["integration", "queue", "API-12", "--result-file", "/r.md", "--commit", L.head(tree), "--wait"])
 
+    def test_a_queued_landing_removes_its_tree_once_it_lands(self):  # AC-104, AC-198
+        tree = self.tree("queued")
+        self.commit(tree, "queued.txt", "x\n")
+        for exit_code, removed in ((1, []), (0, [tree])):
+            gone = []
+            with self.subTest(exit_code=exit_code), mock.patch.dict(os.environ, {"TASK": "API-12", "RESULT": "/r.md"}), \
+                    mock.patch.object(L, "primary_of", return_value=self.primary), \
+                    mock.patch.object(stages, "integration_on", return_value=True), \
+                    mock.patch.object(stages, "queue", return_value=exit_code), \
+                    mock.patch.object(L, "remove_tree", side_effect=lambda primary, t: gone.append(t)):
+                self.assertEqual(L.main(["queued"]), exit_code)
+                self.assertEqual(gone, removed, "landed: removed at once; red: it stays for the fix")
+
     def test_integration_on_requires_an_explicit_boolean_answer(self):  # AC-198
         asked = []
         answer = lambda out, code=0, err="": (lambda argv, **_: asked.append(argv) or subprocess.CompletedProcess(argv, code, stdout=out, stderr=err))

@@ -25,7 +25,7 @@ class CiMacTest(unittest.TestCase):
         self.scripts = self.root / "repo/scripts"
         self.scripts.mkdir(parents=True)
         for name in ("ci_mac.sh", "ci_source.py", "ci_mac_guard.py", "check_cancel.py", "check_step.py",
-                     "owned_children.py", "cargo_profile.py", "worktree.py", "process_cwd.py", "ci_mac_node.sh"):
+                     "owned_children.py", "cargo_profile.py", "worktree.py", "tree_builds.py", "process_cwd.py", "ci_mac_node.sh"):
             shutil.copyfile(SCRIPTS / name, self.scripts / name)
         self.checks = self.scripts / "ci_mac_checks.sh"
         self.checks.write_text('exit "${RUN_RC:-0}"\n')
