@@ -22,7 +22,7 @@ import sys
 import time
 
 from shell_writes import writes
-from worktree import common_dir, count, fetched, finished, git, has_ref, ours, primary_of, Refused, said_name, trees
+from worktree import common_dir, count, fetched, finished, git, has_ref, IDLE, ours, primary_of, Refused, said_name, trees
 
 REPO = Path(__file__).resolve().parents[1]
 FETCH_EVERY = 300      # seconds between the hooks' fetches, for the whole repository
@@ -42,7 +42,7 @@ PIPELINE = {"CLAUDE.md", "Makefile", ".claude/settings.json", "scripts/check_all
             "scripts/check_step.py", "scripts/check_cancel.py", "scripts/check_docs.py", "scripts/check_tests.py", "scripts/heavy_slots.py",
             "scripts/land.py", "scripts/land_stages.py", "scripts/load_gate.py", "scripts/release_turn.py", "scripts/release_tree.py",
             "scripts/gate_retry.py", "scripts/gate_record.py",
-            "scripts/worktree.py", "scripts/worktree_fresh.py", "scripts/cargo_profile.py",
+            "scripts/worktree.py", "scripts/worktree_fresh.py", "scripts/cargo_profile.py", "scripts/tree_builds.py",
             "scripts/process_cwd.py", "scripts/test_scripts.py",
             "scripts/check_logs.py", "scripts/log_sink.rs", "terminumd/src/logs/rotation.rs", "terminumd/src/fslock.rs",
             "scripts/check_slots.py", "scripts/live_slots.py"}
@@ -79,7 +79,7 @@ def fetch_failed(primary):
 
 def holds_work(path):
     """Uncommitted files in a tree that a parallel sweep may take or a lost .git may have broken: never a
-    reason to lose the hook's other words; no index write, which would put off the sweep's idle hour."""
+    reason to lose the hook's other words; no index write, which would put off the sweep's idle wait."""
     try:
         return bool(git("--no-optional-locks", "status", "--porcelain", cwd=path, check=False).stdout.strip())
     except OSError:
@@ -111,7 +111,7 @@ def fresh(start=False, cwd="."):
         lines.append("terminum: git fetch failed: origin/main is as last known.")
     if names := [said_name(path) + (" (holds uncommitted work: not finished)" if holds_work(path) else "") for path in done]:
         lines.append(f"terminum: merged worktrees still here: {', '.join(names)}. Your own: scripts/worktree.py remove "
-                     "<slug> from the primary checkout; clean ones idle for an hour go by themselves.")
+                     f"<slug> from the primary checkout; clean ones idle for {IDLE // 60} minutes go by themselves.")
     return lines
 
 

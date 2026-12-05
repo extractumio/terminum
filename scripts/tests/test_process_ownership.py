@@ -53,7 +53,7 @@ class Ownership(unittest.TestCase):
         folder = str(Path("/tmp/private").resolve())
         output = f"p42\ncown\nn{folder}/remote\np43\ncother\nn{folder}-other\np{os.getpid()}\ncself\nn{folder}\n"
         with mock.patch.object(worktree.Path, "exists", return_value=False), \
-                mock.patch.object(worktree.shutil, "which", return_value="/usr/sbin/lsof"), \
+                mock.patch("shutil.which", return_value="/usr/sbin/lsof"), \
                 mock.patch.object(worktree.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output)) as run:
             self.assertEqual(worktree.working_in("/tmp/private"), {42: "own"})
             self.assertEqual(run.call_args.args[0], ["lsof", "-a", "-d", "cwd", "-F", "pcn"])
@@ -62,7 +62,7 @@ class Ownership(unittest.TestCase):
 
     def test_mac_directory_lookup_failure_is_not_an_empty_list(self):
         with mock.patch.object(worktree.Path, "exists", return_value=False), \
-                mock.patch.object(worktree.shutil, "which", return_value="/usr/sbin/lsof"), \
+                mock.patch("shutil.which", return_value="/usr/sbin/lsof"), \
                 mock.patch.object(worktree.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "lsof")):
             with self.assertRaises(process_cwd.InspectionError):
                 worktree.working_in("/tmp/private")

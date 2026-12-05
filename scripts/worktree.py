@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """One task, one branch, one worktree in <primary>/.worktrees/<slug> (CONTRIBUTING.md "Worktrees").
 
-  add <slug> [--kind feat|fix|test|docs|chore] [--from <ref>]
+  add <slug> [--kind feat|fix|test|docs|chore] [--from <ref>] | add <slug> --branch <branch>
       fetch origin, then branch <kind>/<slug> (no upstream) from <ref> (default origin/main),
-      check it out in .worktrees/<slug> and link it; warns when main has unpushed commits
+      check it out in .worktrees/<slug> and link it; warns when main has unpushed commits;
+      --branch: an existing branch (one a sweep parked) checked out there instead
   link [<path>]   share the primary checkout's local files with the tree at <path> (default:
       this one): symlinks to its .toolchain, local.mk, CLAUDE.local.md, project-memory and
       .claude/settings.local.json; clones (copy-on-write where the disk can) of ui/node_modules
@@ -15,8 +16,9 @@
       ignored files that are not build output, or commits on a detached HEAD; then remove the tree, and its
       branch only when that branch is in origin/main or main (an unmerged branch is kept and named)
   sweep           remove a tree in .worktrees whose last move was its own work, all in origin/main or main, idle
-      for an hour, as remove would (never --discard); empty the debug builds of one idle a day (target_bound.py);
-      run by Claude Code's Stop hook (.claude/settings.json), by add and by a landing's Cleanup
+      for 10 minutes or landed by the batch whose Cleanup runs it; park one with work not landed, untouched 7 days
+      (its folder goes, its branch stays); both as remove would (never --discard); empty the debug builds of one
+      idle a day (target_bound.py); run by Claude Code's Stop hook (.claude/settings.json), by add and by Cleanup
 
 worktree_fresh.py keeps agents and installs on a fresh origin/main. Nothing here starts, stops or kills a process or container.
 """
@@ -25,12 +27,11 @@ import fcntl
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import time
 
-import cargo_profile
+from tree_builds import link_modules, link_target
 from process_cwd import directories, InspectionError, within
 
 KINDS = ("feat", "fix", "test", "docs", "chore")
@@ -43,7 +44,8 @@ EXCLUDES = ("/.worktrees", *(f"/{name}" for name in SHARED))
 REBUILT = ("ui/node_modules/", "ui/dist/", "ui/.build-id", "terminumd/target/", "dist/", ".checks/",
            ".playwright-cli/", ".ruff_cache/")
 REBUILT_NAMES = ("__pycache__", ".DS_Store")
-IDLE = 3600            # seconds with no commit, no index write: an agent between commands is no process to see
+IDLE = 600             # seconds with no commit, no index write: an agent between commands is no process to see
+PARK = 7 * 86_400      # a tree with work not landed, untouched this long: its folder goes, its branch stays
 
 
 class Refused(Exception):
@@ -195,33 +197,6 @@ def exclude(primary):
     return f"excluded {' '.join(missing)}" if missing else "excludes present"
 
 
-CLONE = ["cp", "-R", "-c"] if sys.platform == "darwin" else ["cp", "-R", "--reflink=always"]
-
-
-def clone(source, target):
-    """`cp -c` (APFS clonefile; it copies where the disk cannot clone), a reflink elsewhere;
-    False, with nothing left at `target`, where neither is made."""
-    run = subprocess.run([*CLONE, str(source), str(target)], capture_output=True, text=True)
-    if run.returncode != 0:
-        shutil.rmtree(target, ignore_errors=True)
-    return run.returncode == 0
-
-
-OWN_BUILDS = ("terminumd", "libterminumd", "terminusd")   # the crate's own: the tree's code rebuilds them
-
-
-def clone_builds(source, target):
-    """A cargo profile's folder with its dependencies' builds only: the crate's own are most of a debug
-    folder's files (tens of thousands) and the tree rebuilds them anyway."""
-    target.mkdir(parents=True, exist_ok=True)
-    if not all(clone(source / sub, target / sub) for sub in ("build", ".fingerprint") if (source / sub).is_dir()):
-        return False
-    deps = [str(p) for p in (source / "deps").iterdir() if not p.name.startswith(OWN_BUILDS)] if (source / "deps").is_dir() else []
-    (target / "deps").mkdir()
-    return all(subprocess.run([*CLONE, *deps[i:i + 500], str(target / "deps")], capture_output=True).returncode == 0
-               for i in range(0, len(deps), 500))
-
-
 def guard(primary):
     """An invalid .git above the trees: a removed tree's folder that a stray write makes again finds
     this, and git there fails, instead of finding the primary checkout's and working on its main."""
@@ -254,72 +229,35 @@ def link(tree, primary):
     return lines
 
 
-def link_modules(tree, primary):
-    source, target = primary / "ui/node_modules", tree / "ui/node_modules"
-    if target.exists():
-        return "kept own ui/node_modules"
-    lock_a, lock_b = primary / "ui/package-lock.json", tree / "ui/package-lock.json"
-    if not (source.is_dir() and lock_a.exists() and lock_b.exists() and lock_a.read_bytes() == lock_b.read_bytes()):
-        return "ui/node_modules: make installs it (npm ci: the lockfile differs or the primary has none)"
-    if not clone(source, target):
-        return "ui/node_modules: no clone on this disk; make installs it (npm ci)"
-    os.utime(target)  # newer than the checkout's package files: make's rule takes it as installed
-    return "cloned ui/node_modules"
-
-
-def clone_profile(source, target):
-    """`clone_builds` under the source profile's locks: "cloned", "busy" (a build holds them) or "no clone"."""
-    with cargo_profile.try_lock(source) as held:
-        if not held:
-            return "busy"
-        return "cloned" if clone_builds(source, target) else "no clone"
-
-
-def link_target(tree, primary):
-    source, target = primary / "terminumd/target", tree / "terminumd/target"
-    if target.exists():
-        return "kept own terminumd/target"
-    cloned, notes = [], []
-    for profile in ("release", "debug"):
-        folder = source / profile
-        if not folder.is_dir():
-            continue
-        copied = clone_profile(folder, target / profile)
-        if copied == "busy":
-            notes.append(f"cargo builds {profile} in this tree (the primary's {profile} profile is busy)")
-            continue
-        if copied == "no clone":
-            shutil.rmtree(target, ignore_errors=True)
-            notes.append("terminumd/target: no clone on this disk; cargo builds it")
-            return "; ".join(notes)
-        cloned.append(profile)
-    if cloned:
-        notes.insert(0, f"cloned terminumd/target/{{{','.join(cloned)}}} (their dependencies' builds; terminumd itself rebuilds)")
-        if failed := cargo_profile.mark_cache(target):
-            notes.append(f"terminumd/target: not excluded from Time Machine: {failed}")
-    return "; ".join(notes) or "terminumd/target: cargo builds it (the primary has no build)"
-
-
-def add(slug, kind="feat", base="origin/main", cwd="."):
+def add(slug, kind="feat", base="origin/main", cwd=".", branch=None):
+    """A new branch <kind>/<slug> from `base` in .worktrees/<slug>, or the existing `branch` there (one a sweep parked)."""
     if not SLUG.match(slug):
         raise Refused(f"invalid slug {slug!r}: lowercase letters, digits and '-', at most 41")
     if kind not in KINDS:
         raise Refused(f"invalid kind {kind!r}: one of {', '.join(KINDS)}")
     primary = primary_of(cwd)
-    path, branch = primary / ".worktrees" / slug, f"{kind}/{slug}"
+    path = primary / ".worktrees" / slug
     if path.exists():
         raise Refused(f"{path} exists")
-    if has_ref(f"refs/heads/{branch}", primary):
-        raise Refused(f"branch {branch} exists: another slug, or remove its tree first")
-    if base.startswith("origin/") and (failed := fetched(primary, 120)):
-        raise Refused(f"git fetch origin: {failed}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    git("worktree", "add", "--quiet", "--no-track", "-b", branch, str(path), base, cwd=primary)
-    lines = [f"{branch} at {path} from {base} ({git('log', '--oneline', '-1', cwd=path)})"]
-    unpushed = count(f"{base}..main", primary) if base != "main" and has_ref("main", primary) else 0
-    if unpushed:
-        lines.append(f"warning: main has {unpushed} commits not in {base}, so this tree lacks them "
-                     f"(their rules and tools too); --from main starts from them")
+    if branch:   # one a sweep parked, checked out again as it is
+        if not has_ref(f"refs/heads/{branch}", primary):
+            raise Refused(f"no branch {branch}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        git("worktree", "add", "--quiet", str(path), branch, cwd=primary)
+        lines = [f"{branch} at {path} ({git('log', '--oneline', '-1', cwd=path)})"]
+    else:
+        branch = f"{kind}/{slug}"
+        if has_ref(f"refs/heads/{branch}", primary):
+            raise Refused(f"branch {branch} exists: another slug, or remove its tree first")
+        if base.startswith("origin/") and (failed := fetched(primary, 120)):
+            raise Refused(f"git fetch origin: {failed}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        git("worktree", "add", "--quiet", "--no-track", "-b", branch, str(path), base, cwd=primary)
+        lines = [f"{branch} at {path} from {base} ({git('log', '--oneline', '-1', cwd=path)})"]
+        unpushed = count(f"{base}..main", primary) if base != "main" and has_ref("main", primary) else 0
+        if unpushed:
+            lines.append(f"warning: main has {unpushed} commits not in {base}, so this tree lacks them "
+                         f"(their rules and tools too); --from main starts from them")
     try:
         lines += link(path, primary)
         lines += sweep(primary)
@@ -370,12 +308,34 @@ def said_name(path):
     return path.name if SLUG.match(path.name) else "(unusual name)"
 
 
+def landed_now(branch, cwd):
+    """In a landing's Cleanup: whether its batch landed the branch (in the batch's commit, not in the base it built on)."""
+    sha, base = os.environ.get("TM_INTEGRATION_SHA"), os.environ.get("TM_INTEGRATION_BASE")
+    ancestor = lambda rev: git("merge-base", "--is-ancestor", branch, rev, cwd=cwd, check=False).returncode == 0
+    return bool(sha and base) and ancestor(sha) and not ancestor(base)
+
+
+def bring_back(slug, branch):
+    return f"worktree.py add {slug if SLUG.match(slug) else '<slug>'} --branch {branch} brings it back"
+
+
 def sweep(cwd="."):
+    """Each tree in .worktrees on a branch: its own work landed, removed after IDLE (at once in the Cleanup of the batch
+    that landed it); work not landed, parked after PARK: removed, its branch kept. Both as remove would."""
     primary, lines = primary_of(cwd), []
-    for path, branch in finished(primary).items():
+    for path, branch in trees(primary).items():
+        if path.parent != primary / ".worktrees" or not path.exists() or not branch:
+            continue
         try:
-            if idle_for(path, branch) >= IDLE:
+            idle = idle_for(path, branch)
+            if idle < IDLE and not os.environ.get("TM_INTEGRATION_SHA"):
+                continue   # cheap first: none goes sooner, but in a batch's Cleanup
+            if merged(branch, primary):
+                if own_work(branch, primary) and (idle >= IDLE or landed_now(branch, primary)):
+                    lines += remove(str(path), cwd=primary)
+            elif idle >= PARK:
                 lines += remove(str(path), cwd=primary)
+                lines.append(f"parked {said_name(path)}: untouched {PARK // 86_400} days; {bring_back(path.name, branch)}")
         except (Refused, OSError, ValueError):
             if path.exists():  # else a parallel sweep took it
                 lines.append(f"kept {said_name(path)}: in use or holding changes (worktree.py list)")
@@ -451,13 +411,19 @@ def listing(cwd="."):
         dirty = len(git("status", "--porcelain", cwd=path).splitlines())
         ahead, own = count("origin/main..HEAD", path), count("main..HEAD", path)
         in_main = merged("HEAD", path)
-        state = ("merged: sweep takes it once clean and idle for an hour" if branch and in_main and own_work(branch, path)
+        state = (f"merged: sweep takes it once clean and idle for {IDLE // 60} minutes" if branch and in_main and own_work(branch, path)
                  else "no commits of its own" if not ahead and not own
                  else "merged into origin/main or main: remove by hand" if in_main
                  else f"{'?' if ahead is None else ahead} commits not in origin/main")
         processes = f"process count unknown: {failure}" if failure else f"{len(working_in(path, snapshot))} processes in it"
         lines.append(f"{path}\t{branch or '(detached)'}\t{dirty} uncommitted\t{len(kept_files(path))} ignored to keep\t"
                      f"{state}\t{processes}")
+    held = {branch for _, branch in entries if branch}
+    for branch in git("for-each-ref", "--format=%(refname:short)", *(f"refs/heads/{k}/" for k in KINDS), cwd=cwd).split():
+        if branch not in held and not merged(branch, cwd):
+            ahead = count(f"origin/main..{branch}", cwd)
+            lines.append(f"(no tree)\t{branch}\t{'?' if ahead is None else ahead} commits not in origin/main\t"
+                         f"{bring_back(branch.split('/', 1)[1], branch)}")
     return lines or ["no worktrees besides the primary checkout"]
 
 
@@ -467,8 +433,9 @@ def main(argv):
     commands = parser.add_subparsers(dest="command", required=True)
     made = commands.add_parser("add")
     made.add_argument("slug")
-    made.add_argument("--kind", choices=KINDS, default="feat")
-    made.add_argument("--from", dest="base", default="origin/main")
+    made.add_argument("--kind", choices=KINDS)
+    made.add_argument("--from", dest="base")
+    made.add_argument("--branch", help="an existing branch, one a sweep parked, instead of a new one")
     commands.add_parser("link").add_argument("path", nargs="?", default=".")
     commands.add_parser("list")
     gone = commands.add_parser("remove")
@@ -477,7 +444,9 @@ def main(argv):
     commands.add_parser("sweep")
     args = parser.parse_args(argv)
     if args.command == "add":
-        path, lines = add(args.slug, args.kind, args.base)
+        if args.branch and (args.kind or args.base):
+            raise Refused("add: --branch checks out that branch: no --kind or --from with it")
+        path, lines = add(args.slug, args.kind or "feat", args.base or "origin/main", branch=args.branch)
         lines.append(f"next: cd {path}")
     elif args.command == "link":
         lines = link(args.path, primary_of(args.path))

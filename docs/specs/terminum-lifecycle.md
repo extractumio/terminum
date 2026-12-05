@@ -66,7 +66,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-96 | [SHOULD / P1] | After tmux restarts (a reboot, a killed server) a session's terminal begins with its last 300 lines from before the restart, and its menu opens them, the number set in settings.json. |
 | AC-102 | [SHOULD / P1] | A release starts from a machine with no leftovers of old test runs: the one test helper that outlives its test and test tmux servers whose socket is gone are ended, dead tmux sockets and test folders are removed, the files Docker Desktop's VM still holds from old bind mounts are released, and what may be someone's work is only named; a test run itself leaves nothing, and a step of `make check` that leaves something fails. |
 | AC-103 | [SHOULD / P1] | The docs keep their shape on every `make test`, and a review of what changed since the last release removes duplicates and superseded requirements before a minor release. |
-| AC-104 | [SHOULD / P1] | A finished worktree lands by itself: its targeted checks green on its own work, then a short smoke set of the basics on one platform, with no timed check, on its merge with what others landed; pushed, the primary checkout brought up to it and the tree deleted; the full test run is the release's gate, and only failing tests block a release. |
+| AC-104 | [SHOULD / P1] | A finished worktree lands by itself: its targeted checks green on its own work, then a short smoke set of the basics on one platform, with no timed check, on its merge with what others landed; pushed, the primary checkout brought up to it and the tree deleted, through the integration queue too; a tree left behind goes by the sweep: landed, after 10 minutes idle or at once by its batch's Cleanup; work not landed, untouched 7 days, parked with its branch kept; the full test run is the release's gate, and only failing tests block a release. |
 | AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, waits for the load to stay low for 3 minutes, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
 | AC-196 | [SHOULD / P1] | Every diagnostic log has a bounded size and period under one rotation mechanism; active writers follow rotations without losing records. |
 | AC-197 | [SHOULD / P1] | A worktree's step that runs real programs (panel, page, critical, smoke, an e2e script) and fails runs once more, unchanged, while the run is otherwise green: passing then, the targeted checks or the smoke set count it, say the first run's last lines and say it in red last; red again, or a leftover, it is red; other steps have no retry, and the full run retries by AC-201. |
@@ -693,6 +693,25 @@ Scenario: AC-104 edge — a runner's check modules are its own
   When targeted checks select tests for a change touching AC-245, or for a change to scripts/role_hold_checks.py
   Then they schedule python3 scripts/e2e_roles.py, and AC-245 counts as cited
   And only scripts/*_checks.py modules count so, followed through one another; a helper shared by many runners, as scripts/e2e_ws.py, stays its own
+
+Scenario: AC-104 happy path — a queued landing removes its tree
+  Given the project's integration is on and make land SLUG=fix-paste TASK=API-12 RESULT=r.md queued the tree's HEAD
+  When the queue says it landed
+  Then the tree is removed at once, as a landing without the queue removes it; red, a conflict or taken out, it stays for the fix
+  And a tree still in use (a process in it, uncommitted work) stays, said, for the sweep
+
+Scenario: AC-104 happy path — the sweep takes what landed
+  Given a tree in .worktrees whose own work is all in origin/main, clean, no process in it
+  When `scripts/worktree.py sweep` runs (Claude Code's Stop hook, `worktree.py add`, a landing's Cleanup)
+  Then it is removed with its branch once idle 10 minutes (no commit, no index write: its agent may be between commands)
+  And in the Cleanup of the batch that landed it (TM_INTEGRATION_SHA holds its branch, TM_INTEGRATION_BASE does not), at once, as an integrate call from a session lands it with no make land
+
+Scenario: AC-104 edge — work not landed, untouched a week, is parked
+  Given a tree in .worktrees on a branch with commits not in origin/main, clean, no process in it, its index and branch log untouched 7 days
+  When the sweep runs
+  Then its folder is removed and its branch kept, and the sweep says "parked ahead: untouched 7 days; worktree.py add ahead --branch feat/ahead brings it back"
+  And worktree.py list shows the branch as "(no tree)" with its commits not in origin/main and that command, which checks it out again in .worktrees/ahead
+  And one with uncommitted work, ignored files that are not build output, or a process in it stays and is said; a detached tree (release, rehearse) is never parked
 
 Scenario: AC-104 edge — uncommitted work
   Given the worktree holds an uncommitted file
@@ -1539,7 +1558,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-17 — `cargo test update::`; `web/test/e2e_tmux.mjs`
 - [x] AC-96 — `scripts/e2e_lastlines.py`; `cargo test lastlines` (a failed write tried again); `web/test/e2e_lastlines.mjs`
 - [x] AC-102 — `scripts/check_step.py` guards each step of `scripts/check_all.py` and `scripts/check_changed.py`; `scripts/tests/test_check_step.py`; `scripts/tests/test_check_cancel.py` (outer cancellation and guard recovery); `scripts/tests/test_child_status.py` (macOS non-reaping wait without the Python wrapper); `scripts/tests/test_process_ownership.py` (metadata only, directory boundaries and query failures on both platforms); `scripts/tests/test_leftovers.py`; `scripts/tests/test_vm_files.py` (the VM's held files); `cargo test cli::tests::the_fake_terminumd_ends_when_its_home_goes`; `scripts/tests/test_testrun.py` (`WithItsFolder`)
-- [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile)
+- [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile; the sweep's 10 minutes, a batch's Cleanup, parking and bringing back), `scripts/tests/test_land_stages.py` (a queued landing removes its tree)
 - [x] AC-146 — `scripts/tests/test_load_gate.py` (also: two runs' gates and builds, no build started while a gate waits, 15 minutes at most, slot holders named), `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
 - [ ] AC-200 — `scripts/tests/test_release_turn.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release.py`
 - [ ] AC-201 — `scripts/tests/test_check_all.py`, `scripts/tests/test_gate_retry.py`, `scripts/tests/test_gate_record.py`
