@@ -59,7 +59,7 @@ function reports(page) {
     const body = JSON.parse(r.request().postData() ?? "{}");
     if (body.prompt?.startsWith("full")) return json(r, { error: "Every agent is at its limit." }, 400);
     st.sessions.push(body);
-    return json(r, { run: "r1", key: "tmux:local:terminum:%9", typed: true });
+    return json(r, { run: "r1", key: "tmux:local:terminum:%9", typed: !body.prompt?.startsWith("untyped"), why: "its box held a draft" });
   });
   st.marks = (say, extra = {}) => say({ t: "taskmarks", marks: {}, counts: {}, waiting: 0, failed: 0, lines: [],
     reports: { rev: String(st.rev), unread: unread(), sessions: { "tmux:local:terminum:%1": st.rows.filter((r) => !r.read && !r.deleted_at).map((r) => r.id) } }, ...extra });
@@ -185,18 +185,33 @@ async function onBoard(browser, device, w) {
   await page.fill(".rpreply", "full: try now");
   await page.click('.rpask button:has-text("Send")');
   check(`AC-270 ${w}: a session refused says terminumd's words and keeps the message`, await until(async () => (await page.textContent(".rpsaid")) === "Every agent is at its limit." && (await page.inputValue(".rpreply")) === "full: try now", 3000));
+  // a draft outlives the pane's redraws: its field keeps the focus and the words while the report changes
+  await page.fill(".rpreply", "untyped: half");
+  await page.focus(".rpreply");
+  st.rows.find((x) => x.id === "R_API-7").title = "Report R_API-7 changed";
+  await page.evaluate(() => dispatchEvent(new CustomEvent("tm-reports")));   // the Inbox's word that reports changed (inbox.js CHANGED_EVENT)
+  check(`AC-270 ${w}: a draft keeps its field, focus and words while the pane redraws`, await until(async () => (await look(page)).paneTitle === "Report R_API-7 changed", 3000)
+    && await page.evaluate(() => document.activeElement?.classList.contains("rpreply") && document.activeElement.value === "untyped: half"));
+  // a session that started without its message: said with its link, the message kept, Send again opens no second one
+  await page.click('.rpask button:has-text("Send")');
+  const untyped = await until(async () => (await page.textContent(".rpsaid").catch(() => "")).startsWith("The session started, but the message was not typed: its box held a draft."), 3000);
+  await page.click('.rpask button:has-text("Send")');
+  check(`AC-270 ${w}: a session that started without its message says so, keeps it, and Send again opens no second session`, untyped && st.sessions.length === 1
+    && (await page.textContent(".rpsaid")) === "Its session is open: paste the message there, or change it to ask again." && (await page.inputValue(".rpreply")) === "untyped: half"
+    && await page.isVisible(".rpasked a"), JSON.stringify(st.sessions));
   await page.fill(".rpreply", "Why is the GPU idle?");
   await page.click('.rpask button:has-text("Send")');
-  const sent = await until(async () => st.sessions.length === 1 && (await page.textContent(".rpasked").catch(() => "")).startsWith("Asked Claude Opus in a new session"), 4000);
-  check(`AC-270 ${w}: Ask on an agent starts a new session whose first prompt is the message and the report's ID, never its text`, sent && st.sessions[0].agent === "a1"
-    && st.sessions[0].prompt.startsWith("Why is the GPU idle?\n\nThis is about report R_API-7: read it by execute_tool(\"get_report\"") && !st.sessions[0].prompt.includes("serde")
-    && !await page.isVisible(".rpask"), JSON.stringify(st.sessions));
+  const sent = await until(async () => st.sessions.length === 2 && (await page.textContent(".rpasked").catch(() => "")).startsWith("Asked Claude Opus in a new session") && !await page.isVisible(".rpask"), 4000);
+  check(`AC-270 ${w}: Ask on an agent starts a new session whose first prompt is the message and the report's ID, never its text`, sent && st.sessions[1].agent === "a1"
+    && st.sessions[1].prompt.startsWith("Why is the GPU idle?\n\nThis is about report R_API-7: read it by execute_tool(\"get_report\"") && !st.sessions[1].prompt.includes("serde")
+    && !await page.isVisible(".rpask"), JSON.stringify({ n: st.sessions.length, asked: await page.textContent(".rpasked").catch((e) => e.message), ask: await page.isVisible(".rpask"), said: await page.textContent(".rpsaid").catch(() => "") }));
+  check(`AC-270 ${w}: once sent, the focus is on Ask, the pane's keys working`, await page.evaluate(() => document.activeElement?.textContent === "Ask"));
   // Create task: the new-task window, filled from the report, the caret above it for the human's words
   await page.click('.rpkeys button:has-text("Create task")');
   await page.waitForSelector("#newbox[open]");
   const made = await page.evaluate(() => { const t = document.getElementById("newtext"); return { title: document.getElementById("newtitle").value, text: t.value, focus: document.activeElement === t, at: t.selectionStart, project: document.getElementById("newproj").value }; });
-  check(`AC-268 ${w}: Create task opens the new-task window from the title and message, the caret above them`, made.title === "Report R_API-7" && made.project === "api" && made.focus && made.at === 0
-    && made.text.startsWith("\n\n---\n\nFrom report R_API-7: Report R_API-7\n\n## Findings") && !made.text.includes("Outcome"), JSON.stringify(made));
+  check(`AC-268 ${w}: Create task opens the new-task window from the title and message, the caret above them`, made.title === "Report R_API-7 changed" && made.project === "api" && made.focus && made.at === 0
+    && made.text.startsWith("\n\n---\n\nFrom report R_API-7: Report R_API-7 changed\n\n## Findings") && !made.text.includes("Outcome"), JSON.stringify(made));
   await page.click("#newdiscard");
   await page.click("#confirmbox[open] #confirmok");
   await page.waitForSelector("#newbox:not([open])", { state: "hidden" });

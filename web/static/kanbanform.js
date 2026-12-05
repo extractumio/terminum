@@ -13,12 +13,12 @@ const DRAFT = "tm.taskdraft";
  *  `slots()`: who is at a limit, as terminumd counts it. */
 export function taskForm({ getMeta, getFilter, onMade, onRun, slots }) {
   const box = $("newbox");
-  let files = [], offered = "", parent = null, chose = "";   // chose: the agent the user picked in this window, "" for none
+  let files = [], offered = "", parent = null, from = null, chose = "";   // from: the report a Create task fills it from   // chose: the agent the user picked in this window, "" for none
   /** Its Details (AC-199): kept with the draft; folded until opened, open once opened in this window. Its type is
    *  not among them: Type stands beside Severity, none chosen until picked. */
   let attrs = {}, attrsOpen = false;
-  /** Each its own draft: a subtask's never takes a new task's. */
-  const draftKey = () => (parent ? `${DRAFT}.${parent}` : DRAFT);
+  /** Each its own draft: a subtask's or a report's never takes a new task's. */
+  const draftKey = () => (parent ? `${DRAFT}.${parent}` : from ? `${DRAFT}.${from}` : DRAFT);
   /** Each draft's files on their way, and its generation: one sent or discarded is another draft from then on, so an
    *  upload that ends late never lands in it (AC-133). */
   const uploads = new Map(), ended = new Map();
@@ -115,10 +115,13 @@ export function taskForm({ getMeta, getFilter, onMade, onRun, slots }) {
   }
 
   /** `given.parent`: a subtask of that task, in its project (AC-112); `given.textFirst`: the caret at the text's
-   *  start, for the human's words above what it was filled with (a report's Create task, terminum-reports.md AC-268). */
+   *  start, for the human's words above what it was filled with; `given.from`: the report it is filled from (Create
+   *  task, terminum-reports.md AC-268), its own draft, which once kept stands as it was instead. */
   function open(given = {}) {
     parent = given.parent ?? null;
+    from = given.from ?? null;
     const meta = getMeta(), saved = read(draftKey()) ?? {};
+    if (from && (saved.title || saved.text)) given = { ...given, title: undefined, text: undefined };
     $("newhead").textContent = parent ? `New subtask of ${parent}` : "New task";
     $("newproj").disabled = !!parent;
     const filter = getFilter().project;   // a draft with nothing typed says nothing of where it goes
@@ -144,7 +147,8 @@ export function taskForm({ getMeta, getFilter, onMade, onRun, slots }) {
     unchosen = !project;
     error(unchosen ? "Choose the project to make it in." : null);
     box.showModal();
-    if (given.textFirst) { $("newtext").focus(); $("newtext").setSelectionRange(0, 0); $("newtext").scrollTop = 0; } else $("newtitle").focus();
+    const text = $("newtext");
+    if (given.textFirst) { text.focus(); text.setSelectionRange(0, 0); text.scrollTop = 0; } else $("newtitle").focus();
     prune();
   }
 

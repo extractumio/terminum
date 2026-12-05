@@ -7,7 +7,7 @@
 import { icon } from "./icons.js";
 import { el, iconButton } from "./listparts.js";
 import { api, button, download, placeChildren, renderInto, renderReportInto, stamp } from "./kanbanutil.js";
-import { answerLine, foot, footKey } from "./reportacts.js";
+import { footer } from "./reportacts.js";
 import { withoutOutcome } from "./reportbody.js";
 import { CHANGED_EVENT, act as inboxAct, copyLink, kindChip, remove as inboxRemove } from "./inbox.js";
 import { REPORT_EVENT, age, openReport } from "./reportlink.js";
@@ -177,9 +177,9 @@ async function draw(r) {
     notes.append(li);
   }
   if (r.notes.length) body.append(el("h3", null, `Below it · ${r.notes.length}`), notes);
-  const key = footKey(r), kept = pane.querySelector(":scope > .rpfoot");
-  if (kept?.dataset.of === key) answerLine(kept, r);   // a draft being typed keeps its focus, caret and undo
-  placeChildren(pane, [head(r), body, kept?.dataset.of === key ? kept : foot(r, { link, reopen: () => open(r.id, true), archive: () => remove(r), now: () => shown })]);
+  // the footer stands while it is built from the same fields: a draft being typed keeps its focus, caret and undo
+  const f = footer(r, pane.querySelector(":scope > .rpfoot"), { reopen: () => open(r.id, true), archive: () => remove(r), now: () => shown });
+  placeChildren(pane, [head(r), body, f]);
   if (same) return;
   rendered = { id: r.id, text: r.body, node: md };
   await renderReportInto(md, withoutOutcome(r.body, r.kind));   // its type is the label beside the title

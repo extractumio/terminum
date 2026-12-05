@@ -6,94 +6,102 @@
 // report, room above for the human's words. Archive takes it out of the Inbox, undone from its toast or the
 // Archived view. The footer stands while what it is built from does, so a redraw keeps a draft's focus and caret.
 import { el } from "./listparts.js";
-import { api, button, onSend } from "./kanbanutil.js";
-import { sessionUrl } from "./tasklink.js";
+import { api, button, fillSelect, onSend } from "./kanbanutil.js";
+import { sessionLink, sessionUrl } from "./tasklink.js";
 import { NEW_TASK_EVENT } from "./reportlink.js";
 import { askWords, taskOf } from "./reportbody.js";
 
 const REPLY = "reply";                             // the agent choice that goes on in the report's own conversation
-const drafts = new Map(), chosen = new Map(), asked = new Map();   // per report while the page lives: its draft, its agent, its last Ask's line
-let agents = null;                                 // the board's agents and the last one used per project, read when Ask opens
+const kept = new Map();                            // per report while the page lives: {draft, agent, asked: {name, key}}
+const keptOf = (id) => kept.get(id) ?? kept.set(id, {}).get(id);
+const link = (text, go) => button("linklike", text, go);
 
-/** The words that make a footer: every field it reads but the answer's line, which `answerLine` writes in place. */
-export const footKey = (r) => JSON.stringify([r.id, r.project, r.replyable, r.why_not, r.author_name, r.source.task, r.source.incident, r.session, !!r.deleted_at]);
+/** What a footer is built from: every field it reads but the answer's line, which `answerLine` writes in place. */
+const viewOf = (r) => ({ id: r.id, project: r.project, replyable: !!r.replyable, why_not: r.why_not ?? "", author: r.author_name, task: r.source.task,
+  incident: r.source.incident, session: r.session, archived: !!r.deleted_at });
 
 /** "<agent> is answering", or why no answer came (AC-270). */
-export function answerLine(f, r) {
+function answerLine(f, r) {
   const line = f.querySelector(".rpanswer");
-  line.className = `rpanswer ${r.answering ? "rpanswering" : "rpnoanswer"}`;
+  line.classList.toggle("rpanswering", !!r.answering);
   line.textContent = r.answering ? `${r.answering} is answering` : r.no_answer ?? "";
-  line.hidden = !line.textContent;
 }
 
-/** Report `r`'s footer. `link(text, go)`: a link-like key; `reopen()`: the pane reads its report again; `archive()`:
- *  the Inbox's delete with its Undo; `now()`: the report as last read, whose body a kept footer did not see. */
-export function foot(r, { link, reopen, archive, now }) {
-  const f = el("footer", "rpfoot"), id = r.id;     // its handlers hold the ID, never the report they outlive
-  f.dataset.keyrow = "";
-  f.dataset.of = footKey(r);
-  f.append(el("p", "rpanswer"));
+/** Report `r`'s footer: `kept`, the one standing, when it was built from the same fields (its answer's line written
+ *  anew), else a new one. `reopen()`: the pane reads its report again; `archive()`: the Inbox's delete with its Undo;
+ *  `now()`: the report as last read, whose body a kept footer holds no copy of. */
+export function footer(r, kept, { reopen, archive, now }) {
+  const key = JSON.stringify(viewOf(r));
+  const f = kept?.dataset.of === key ? kept : build(viewOf(r), { reopen, archive, now });
+  f.dataset.of = key;
   answerLine(f, r);
-  if (r.deleted_at) return f;                      // Restore stands in its body
-  if (!r.replyable && r.why_not) {
-    const why = el("p", "rpwhy", r.why_not), { incident } = r.source, session = r.session;
-    if (incident) why.append(" ", link("Open the incident", () => { location.href = `/supervisor/?incident=${incident}`; }));
-    else if (session) why.append(" ", link("Open its session", () => { location.href = sessionUrl(session); }));
+  return f;
+}
+
+function build(v, { reopen, archive, now }) {
+  const f = el("footer", "rpfoot");
+  f.dataset.keyrow = "";
+  f.append(el("p", "rpanswer"));
+  if (v.archived) return f;                        // Restore stands in its body
+  if (!v.replyable && v.why_not) {
+    const why = el("p", "rpwhy", v.why_not);
+    if (v.incident) why.append(" ", link("Open the incident", () => { location.href = `/supervisor/?incident=${v.incident}`; }));
+    else if (v.session) why.append(" ", link("Open its session", () => { location.href = sessionUrl(v.session); }));
     f.append(why);
   }
-  const show = (on, focus = true) => { box.hidden = !on; askKey.setAttribute("aria-expanded", String(on)); if (on) box.open(focus); };
-  const done = el("p", "rpasked"), tell = () => done.replaceChildren(...(asked.get(id)?.() ?? []));
-  const box = askBox(r, { link, reopen, tell, hide: () => show(false) });
-  tell();
-  const askKey = button("textkey", "Ask", () => show(box.hidden));
+  const done = el("p", "rpasked");
+  const tell = () => { const a = keptOf(v.id).asked; done.replaceChildren(...(a ? [`Asked ${a.name} in a new session · `, sessionLink(a.key)] : [])); };
+  const ask = askBox(v, { reopen, tell, shown: (on) => askKey.setAttribute("aria-expanded", String(on)), back: () => askKey.focus() });
+  const askKey = button("textkey", "Ask", () => (ask.node.hidden ? ask.open() : ask.hide()));
   askKey.title = "Ask an agent about this report";
   askKey.setAttribute("aria-expanded", "false");
   const make = button("textkey", "Create task", () => {
-    // the focus comes back here when the window closes, so the pane's keys (Esc, Backspace, U) work again
-    document.getElementById("newbox")?.addEventListener("close", () => setTimeout(() => {   // after the browser's own focus restoring
-      if (make.isConnected && !document.querySelector("dialog[open]")) make.focus();
-    }), { once: true });
-    dispatchEvent(new CustomEvent(NEW_TASK_EVENT, { detail: { project: r.project, ...taskOf(now() ?? r), textFirst: true } }));
+    make.focus();                                  // the window gives the focus back here when it closes (Safari does not focus a pressed key)
+    dispatchEvent(new CustomEvent(NEW_TASK_EVENT, { detail: { project: v.project, ...taskOf(now()), textFirst: true, from: v.id } }));
   });
   make.title = "A new task from this report's title and message, your words above them";
   const shelve = button("textkey", "Archive", archive);
   shelve.title = "Archive (Backspace): it leaves the Inbox; Undo, or restore it from Archived reports within 30 days";
   const keys = el("div", "rpkeys");
   keys.append(askKey, make, shelve);
-  f.append(done, box, keys);
-  if (drafts.get(id)) show(true, false);          // a draft written before the redraw stands open
+  f.append(done, ask.node, keys);
+  tell();
+  if (keptOf(v.id).draft) ask.open(false);         // a draft written before the redraw stands open
   return f;
 }
 
 /** Ask's message, its agent and Send; a refusal said under it, the message kept. */
-function askBox(r, { link, reopen, tell, hide }) {
-  const id = r.id, box = el("div", "rpask"), area = el("textarea", "field rpreply"), pick = el("select", "field rpagent"), said = el("p", "rpsaid");
-  box.hidden = true;
+function askBox(v, { reopen, tell, shown, back }) {
+  const mine = keptOf(v.id), node = el("div", "rpask"), area = el("textarea", "field rpreply"), pick = el("select", "field rpagent"), said = el("p", "rpsaid");
+  let agents = [];                                 // its project's, read as it opens
+  node.hidden = true;
   area.placeholder = "Your message about this report. Markdown.";
-  area.value = drafts.get(id) ?? "";
-  area.addEventListener("input", () => drafts.set(id, area.value));
+  area.value = mine.draft ?? "";
+  area.addEventListener("input", () => { mine.draft = area.value; });
   pick.setAttribute("aria-label", "The agent to ask");
-  pick.addEventListener("change", () => chosen.set(id, pick.value));
+  pick.addEventListener("change", () => { mine.agent = pick.value; });
+  const hide = () => { node.hidden = true; shown(false); back(); };   // the draft stays for the next Ask; the pane's keys work again
   const send = button("textkey primary", "Send", async () => {
     const text = area.value.trim(), to = pick.value;
     if (!text) { said.textContent = "Write a message first."; return; }
     if (!to) { said.textContent = "Choose an agent."; return; }
+    // a session that started without its message stands: Send again with the same words would open another
+    if (to !== REPLY && mine.missed === `${to}\n${text}`) { said.textContent = "Its session is open: paste the message there, or change it to ask again."; return; }
     send.disabled = true;
     said.textContent = "";
     try {
-      if (to === REPLY) await api(`/api/reports/${encodeURIComponent(id)}/reply`, { method: "POST", body: { text } });
+      if (to === REPLY) await api(`/api/reports/${encodeURIComponent(v.id)}/reply`, { method: "POST", body: { text } });
       else {
-        const a = agents.list.find((x) => x.id === to);
-        const got = await api(`/api/task-projects/${encodeURIComponent(r.project)}/session`, { method: "POST", body: { agent: to, prompt: askWords(id, text) } });
+        const got = await api(`/api/task-projects/${encodeURIComponent(v.project)}/session`, { method: "POST", body: { agent: to, prompt: askWords(v.id, text) } });
+        mine.asked = { name: agents.find((a) => a.id === to)?.name ?? "the agent", key: got.key };
+        tell();
         if (got.typed === false) {                 // the session stands: the message stays here to paste there
-          said.replaceChildren(`The session started, but the message was not typed: ${got.why}. Paste it there yourself. `, link("Open the session", () => { location.href = sessionUrl(got.key); }));
+          mine.missed = `${to}\n${text}`;
+          said.replaceChildren(`The session started, but the message was not typed: ${got.why}. Paste it there yourself. `, sessionLink(got.key));
           return;
         }
-        agents.last[r.project] = to;
-        asked.set(id, () => [`Asked ${a?.name ?? "the agent"} in a new session · `, link("Open the session", () => { location.href = sessionUrl(got.key); })]);
-        tell();
       }
-      drafts.delete(id);
+      mine.draft = "";
       area.value = "";
       hide();
       reopen();
@@ -102,31 +110,27 @@ function askBox(r, { link, reopen, tell, hide }) {
   });
   send.title = "Send (⌘Enter)";
   onSend(area, () => send.click());
-  const cancel = button("textkey", "Cancel", hide);   // the draft stays for the next Ask
   const row = el("div", "rpaskrow");
-  row.append(el("span", "rpto", "To"), pick, cancel, send);
-  box.append(area, row, said);
-  /** Fills the agents (the conversation first when it can go on, else the project's last used) and takes the focus. */
-  box.open = async (focus = true) => {
-    fill(pick, r, null);
+  row.append(el("span", "rpto", "To"), pick, button("textkey", "Cancel", hide), send);
+  node.append(area, row, said);
+  /** The choices: the report's own conversation (AC-270) when it can go on, then each agent of its project, a new
+   *  session; chosen: the user's pick, else the conversation, else the project's last used agent, else the first. */
+  const fill = (read, last) => {
+    const opts = [...(v.replyable ? [[REPLY, `${v.author}: goes on in ${v.task}'s conversation`]] : []), ...agents.map((a) => [a.id, `${a.name}: a new session`])];
+    if (!opts.length) opts.push(["", read ? "No agents in this project" : "Reading the agents…"]);
+    fillSelect(pick, opts, [mine.agent, REPLY, last].find((id) => opts.some(([o]) => o === id)));
+  };
+  /** Opens with the agents filled, the focus in the message when `focus`. */
+  async function open(focus = true) {
+    node.hidden = false;
+    shown(true);
+    fill(false);
     if (focus) area.focus();
     try {
-      const meta = await api("/api/tasks/meta");
-      agents = { list: meta.agents.filter((a) => a.project === r.project), last: meta.last_agents ?? {} };
-    } catch (e) { said.textContent = `The agents could not be read: ${e.message}`; return; }
-    fill(pick, r, agents);
-  };
-  return box;
-}
-
-/** The choices: the report's conversation (AC-270) when it can go on, then each agent of its project, a new
- *  session; chosen: the user's pick for it, else the conversation, else the project's last used agent, else the first. */
-function fill(pick, r, got) {
-  const opts = [];
-  if (r.replyable) opts.push([REPLY, `${r.author_name}: goes on in ${r.source.task}'s conversation`]);
-  for (const a of got?.list ?? []) opts.push([a.id, `${a.name}: a new session`]);
-  if (!opts.length) opts.push(["", got ? "No agents in this project" : "Reading the agents…"]);
-  const ids = opts.map(([v]) => v), want = [chosen.get(r.id), r.replyable ? REPLY : null, got?.last[r.project], ids[0]].find((v) => v != null && ids.includes(v));
-  pick.replaceChildren(...opts.map(([value, label]) => Object.assign(el("option", null, label), { value })));
-  pick.value = want ?? "";
+      const meta = await api("/api/tasks/meta");   // the agents and the last used of now, as + Session reads them
+      agents = meta.agents.filter((a) => a.project === v.project);
+      fill(true, meta.last_agents?.[v.project]);
+    } catch (e) { said.textContent = `The agents could not be read: ${e.message}`; }
+  }
+  return { node, open, hide };
 }
