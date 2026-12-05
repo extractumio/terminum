@@ -451,7 +451,7 @@ Scenario: AC-102 failure — working-directory inspection times out
   Then the inspection error fails the check visibly, leftover files are reported and processes proven owned by the private group or registry are ended by identity
   And the private folder stays for diagnosis; unknown directory ownership is never an empty process set
   And one timed-out inspection is retried once, without using its partial output or retrying other errors
-  And on Linux a process whose working directory /proc refuses because it is another user's or runs a setuid or setgid program (tmux's utempter, ssh-agent) counts as working elsewhere, owned only through the private group, the registry or an owned parent; any other refusal fails the inspection
+  And on Linux a process whose working directory /proc refuses because it is another user's, because its /proc files are not its own user's (a setuid or setgid program or one that changed its user: tmux's utempter, ssh-agent, the user's ssh sessions) or because it holds a permitted capability the inspecting process lacks (the user's own systemd manager) counts as working elsewhere, owned only through the private group, the registry or an owned parent; any other refusal fails the inspection
 
 Scenario: AC-102 edge — real pane programs keep temporary files inside the run's cleanup
   Given the Linux live Chromium suite runs under scripts/check_step.py with Midnight Commander installed

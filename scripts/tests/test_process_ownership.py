@@ -189,22 +189,27 @@ class Ownership(unittest.TestCase):
             self.assertEqual(worktree.working_in(folder), {42: "worker"})
 
     def test_linux_disappearance_and_other_users_are_distinct_from_query_failure(self):
+        """AC-102: a refused cwd counts as elsewhere only where the kernel protects the process from its own user:
+        its /proc files are another user's (a setuid or setgid program, an ssh session: TERM-1289), or it holds a
+        permitted capability this process lacks (the user's own systemd manager: TERM-1444)."""
         folder = Path("/tmp/private").resolve()
-        plain = "Name:\tworker\nUid:\t501\t501\t501\t501\nGid:\t20\t20\t20\t20\n"
-        # a setgid program (tmux's utempter, ssh-agent): its own user cannot read its cwd, as another user's (TERM-1289)
-        setgid = plain.replace("Gid:\t20\t20\t20\t20", "Gid:\t20\t5\t5\t5")
-        cases = [(FileNotFoundError(), os.getuid(), plain, False), (ProcessLookupError(), os.getuid(), plain, False),
-                 (PermissionError(), os.getuid() + 1, plain, False), (PermissionError(), os.getuid(), plain, True),
-                 (PermissionError(), os.getuid(), setgid, False), (PermissionError(), os.getuid(), "Name:\tworker\n", True),
-                 (OSError("query failed"), os.getuid(), plain, True)]
-        for error, uid, status, fails in cases:
-            with self.subTest(error=type(error), uid=uid, status=status), \
+        me, none, more = os.getuid(), "CapPrm:\t0000000000000000\n", "CapPrm:\t0000000800000000\n"
+        cases = [(FileNotFoundError(), me, me, none, none, False), (ProcessLookupError(), me, me, none, none, False),
+                 (PermissionError(), me + 1, me + 1, none, none, False), (PermissionError(), me, me, none, none, True),
+                 (PermissionError(), me, 0, none, none, False), (PermissionError(), me, me, "Name:\tworker\n", none, True),
+                 (PermissionError(), me, me, more, none, False), (PermissionError(), me, me, more, more, True),
+                 (PermissionError(), me, me, none, more, True), (OSError("query failed"), me, me, none, none, True)]
+        for error, owner, files, theirs, mine, fails in cases:
+            def read_text(path, *_, theirs=theirs, mine=mine, **__):
+                return mine if str(path) == "/proc/self/status" else theirs
+            with self.subTest(error=type(error), owner=owner, files=files, theirs=theirs, mine=mine), \
                     mock.patch.object(worktree.Path, "resolve", return_value=folder), \
                     mock.patch.object(worktree.Path, "exists", return_value=True), \
                     mock.patch.object(worktree.Path, "iterdir", return_value=[Path("/proc/42")]), \
                     mock.patch.object(worktree.os, "readlink", side_effect=error), \
-                    mock.patch.object(worktree.Path, "read_text", return_value=status), \
-                    mock.patch.object(worktree.Path, "stat", return_value=SimpleNamespace(st_uid=uid)):
+                    mock.patch.object(process_cwd.os, "lstat", return_value=SimpleNamespace(st_uid=files)), \
+                    mock.patch.object(worktree.Path, "read_text", autospec=True, side_effect=read_text), \
+                    mock.patch.object(worktree.Path, "stat", return_value=SimpleNamespace(st_uid=owner)):
                 if fails:
                     with self.assertRaises(process_cwd.InspectionError):
                         worktree.working_in(folder)
