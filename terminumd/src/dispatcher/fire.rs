@@ -9,7 +9,7 @@ use rusqlite::OptionalExtension;
 use serde_json::json;
 
 use super::press::{boss, budget_words, the_boss, ASK, FINISH};
-use super::{pool, runs, store, DISPATCHER};
+use super::{pool, runs, store, Cause, DISPATCHER};
 use crate::app::Shared;
 use crate::tasks::{agents, cron};
 use crate::tasks::ops::{self, NewTask};
@@ -204,7 +204,7 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Re
 fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> Result<(), String> {
     let words = format!("It did not start: {why}");
     if !super::plan::finished(&ops::get(tx, task)?.status) {
-        super::move_one(tx, task, "FAILED", &words)?;
+        super::fail_one(tx, task, Cause::NotStarted, &words)?;
     }
     schedules::fire_is(tx, fire, "failed", Some(&words))
 }
@@ -297,7 +297,7 @@ pub fn called_off(tx: &rusqlite::Transaction, id: &str, words: &str) -> Result<(
 pub fn wait_ended(tx: &rusqlite::Transaction, task: &str, words: &str) -> Result<(), String> {
     let t = ops::get(tx, task)?;
     if t.status == "IN PROGRESS" && schedules::of_task(tx, &t.key)?.is_some() && runs::last_of(tx, &t.key)?.is_none_or(|r| r.is_over()) {
-        super::move_one(tx, &t.id, "FAILED", words)?;
+        super::fail_one(tx, &t.id, Cause::NotStarted, words)?;
     }
     Ok(())
 }

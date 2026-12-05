@@ -284,8 +284,7 @@ def main():
                 for task in tasks[:-2]:
                     finish(task)
                 for task in tasks[-2:]:
-                    tool("add_comment", {"id": task, "text": "It cannot be done: the cause is outside."})
-                    tool("move_task", {"id": task, "to": "FAILED"})
+                    tool("move_task", {"id": task, "to": "FAILED", "why": "It cannot be done: the cause is outside."})
                 hook("Stop", last_assistant_message="stuck")
             elif "FINISHES" in prompt:
                 hook("PostToolUse", tool_name="Read", tool_input={}, tool_response={})

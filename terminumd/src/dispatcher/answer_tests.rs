@@ -62,7 +62,7 @@ fn ac285_archive_fails_archives_and_keeps_what_was_chosen() {
     assert_eq!(line["answer"], json!({"choice": "archive", "question": question, "from": "WAIT FOR HUMAN", "way": "archive"}), "{line}");
     let moved: String = store.with(|tx| tx.query_row("SELECT data FROM events WHERE task = ?1 AND kind = 'move' ORDER BY rowid DESC LIMIT 1",
         [&task.key], |r| r.get(0)).map_err(ops::sql)).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&moved).unwrap(), json!({"from": "WAIT FOR HUMAN", "to": "FAILED", "archived": true}), "its move is kept");
+    assert_eq!(serde_json::from_str::<Value>(&moved).unwrap(), json!({"from": "WAIT FOR HUMAN", "to": "FAILED", "cause": "not_wanted"}), "its move is kept, with its cause (terminum-kanban.md AC-296)");
     // a second press, as from another browser: refused, nothing more kept
     let again = store.with(|tx| archive(tx, &task.id, &answered(Choice::Archive, &question), "", &[]));
     assert_eq!(again.unwrap_err(), "That question is no longer waiting for an answer.");

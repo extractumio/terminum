@@ -265,7 +265,7 @@ fn read_batch(
     }).collect::<Vec<_>>();
     let bounds = scan_due.then(|| flow::history_bounds(tx, &project.id, at)).transpose()?;
     let inputs = EvaluationInputs { first: bounds.map(|(first, _)| first), current_state: true,
-        observe_thresholds: scan_due, hook_gaps: Some(gaps), ..EvaluationInputs::default() };
+        observe_thresholds: scan_due, hook_gaps: Some(gaps), settings: Some(&saved.settings), ..EvaluationInputs::default() };
     let mut evaluation = evaluate_snapshot(tx, &project.id, at, &detectors, inputs)?;
     if let Some(bounds) = bounds {
         let report = attach::scan(tx, &mut evaluation, &saved.settings, &detectors, previous_attach.as_ref(), bounds)?;

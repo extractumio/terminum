@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::Value;
 
 use super::press::{budget_words, ASK, FINISH, GET_TASK};
-use super::{pool, runs, store, DISPATCHER};
+use super::{pool, runs, store, Cause, DISPATCHER};
 use crate::app::Shared;
 use crate::tasks::agents::{self, Agent};
 use crate::tasks::auto::{self, Candidate, Round, Setting};
@@ -161,7 +161,7 @@ pub(super) fn decide(tx: &rusqlite::Transaction, project: &str, now: i64) -> Res
             // made, and terminumd ended before its press: no run would ever move it, and nothing of its agent's failed.
             // It fails into Archived and is no round any more: neither the breaker nor the rest after a round that
             // started nothing reads it, and a new round may be made at once.
-            super::move_one(tx, &id, "FAILED", "It did not start: terminumd stopped before its session opened.")?;
+            super::fail_one(tx, &id, Cause::NotStarted, "It did not start: terminumd stopped before its session opened.")?;
             ops::archive(tx, DISPATCHER, &id, true, now)?;
             auto::drop_round(tx, &key)?;
         } else if !super::plan::finished(&status) || runs::holding(tx, &key)?.is_some() {
@@ -240,7 +240,7 @@ pub async fn due(app: &Shared) {
                 if let Err(why) = super::api::press_auto(app, &id, &picker, None).await {
                     // a round that could not start fails, unless it ended meanwhile: the next walk's breaker says so
                     let (task, words) = (id.clone(), format!("It did not start: {why}"));
-                    let _ = store(app, move |tx| if super::plan::finished(&ops::get(tx, &task)?.status) { Ok(()) } else { super::move_one(tx, &task, "FAILED", &words) }).await;
+                    let _ = store(app, move |tx| if super::plan::finished(&ops::get(tx, &task)?.status) { Ok(()) } else { super::fail_one(tx, &task, Cause::NotStarted, &words) }).await;
                 }
                 crate::tasks::api::told(app, &id);
             }

@@ -459,7 +459,8 @@ pub fn let_go(tx: &Transaction, id: &str) -> Result<Run, String> {
     if run.ad_hoc() && started(tx, id)?.0 == How::Supervisor {
         return Err("Dispatcher keeps this investigation until its case ends. Turn off the project's Supervisor to stop its rounds.".into());
     }
-    release(tx, run, "FAILED", GAVE_UP)
+    super::fail_task(tx, &run, super::Cause::GaveUp, GAVE_UP)?;
+    release(tx, run)
 }
 
 /// What a task stopped by its project's manager says: postponed, never failed (`terminum-agents.md` AC-179).
@@ -469,11 +470,11 @@ pub const STOPPED: &str = "The project's manager stopped its run: it waits in TO
 /// postponement and no failure, and Dispatcher lets go of the window, which stays.
 pub fn stop(tx: &Transaction, task: &str) -> Result<Run, String> {
     let run = still_open(tx, task)?.ok_or("It has no run to stop.")?;
-    release(tx, run, "TODO", STOPPED)
+    super::move_task(tx, &run, "TODO", STOPPED)?;
+    release(tx, run)
 }
 
-fn release(tx: &Transaction, mut run: Run, to: &str, words: &str) -> Result<Run, String> {
-    super::move_task(tx, &run, to, words)?;
+fn release(tx: &Transaction, mut run: Run) -> Result<Run, String> {
     run.state = Phase::Left;
     save(tx, &run)?;
     Ok(run)

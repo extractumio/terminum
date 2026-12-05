@@ -118,7 +118,7 @@ pub(super) fn diffs(q: &Query<'_, '_>) -> Result<Measurements, String> {
         };
         limit.map(|v| (kind, v))
     }).collect::<BTreeMap<_, _>>();
-    for diff in arch.diffs {
+    for diff in &arch.diffs {
         if !q.window.current(diff.at) { continue; }
         if let Some(&limit) = kinds.get(&diff.task).and_then(|kind| limits.get(kind.as_str())) {
             out.readings.push(Reading::new("task", &diff.task, "changed_lines", diff.lines as f64,

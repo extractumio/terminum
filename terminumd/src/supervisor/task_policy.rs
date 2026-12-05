@@ -35,13 +35,17 @@ pub(crate) fn record_override(tx: &Transaction, task: &Task, at: i64) -> Result<
     Ok(Some(format!("{} acted on {}. The Supervisor waits 24 hours.", o.author, task.id)))
 }
 
+/// AC-217: it runs in the chores' write turn, so it starts from the tasks the Supervisor marked, ranked or wrote on
+/// (`events_author`, a partial index SQLite uses only with its GLOB term), and CROSS JOIN keeps SQLite from walking
+/// every task of the project instead.
+pub(super) const TOUCHED: &str = "SELECT t.slug FROM (SELECT task AS id FROM supervisor_task_marks WHERE project = ?1
+        UNION SELECT task FROM supervisor_rank_proposals
+        UNION SELECT task FROM events WHERE author = 'supervisor:' || ?1 AND author GLOB 'supervisor:*') c
+    CROSS JOIN tasks t ON t.id = c.id AND t.project = ?1
+    WHERE EXISTS (SELECT 1 FROM supervisor_human_actions e WHERE e.task = t.id AND e.at > ?2)";
+
 pub(crate) fn record_recent(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
-    let touched = ops::rows(tx, "SELECT t.slug FROM tasks t
-        WHERE t.project = ?1 AND EXISTS (SELECT 1 FROM supervisor_human_actions e WHERE e.task = t.id AND e.at > ?2)
-          AND (EXISTS (SELECT 1 FROM supervisor_task_marks m WHERE m.task = t.id)
-            OR EXISTS (SELECT 1 FROM supervisor_rank_proposals p WHERE p.task = t.id)
-            OR EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.author = 'supervisor:' || ?1))",
-        (project, at - DAY), |r| r.get::<_, String>(0))?;
+    let touched = ops::rows(tx, TOUCHED, (project, at - DAY), |r| r.get::<_, String>(0))?;
     for id in touched { record_override(tx, &ops::get(tx, &id)?, at)?; }
     tx.execute("UPDATE supervisor_signals SET state = 'resolved' WHERE project = ?1
         AND detector = 'self.fights' AND state = 'raised' AND last_seen <= ?2", (project, at - DAY)).map_err(sql)?;

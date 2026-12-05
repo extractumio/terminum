@@ -126,7 +126,7 @@ fn ac115_what_a_humans_run_runs_in_another_session_is_that_runs() {
     s.with(|tx| { let run = crate::dispatcher::runs::last_of(tx, &ops::key_of(tx, &id)?)?.unwrap(); crate::dispatcher::runs::change(tx, &run.id, |r| r.turn_ended = true).map(drop) }).unwrap();
     assert_eq!(call(&s, &dir, &w, "move_task", json!({"id": id, "to": "DONE"})).unwrap_err(), refused, "its turn ended, the run not closed");
     s.with(|tx| { let run = crate::dispatcher::runs::last_of(tx, &ops::key_of(tx, &id)?)?.unwrap(); crate::dispatcher::runs::change(tx, &run.id, |r| r.state = crate::dispatcher::runs::Phase::Closed).map(drop) }).unwrap();
-    assert!(call(&s, &dir, &w, "move_task", json!({"id": id, "to": "FAILED"})).is_ok(), "the run over, it is moved as any other");
+    assert!(call(&s, &dir, &w, "move_task", json!({"id": id, "to": "FAILED", "why": "It cannot be done."})).is_ok(), "the run over, it is moved as any other");
     let far = task(&s, "web", None);
     assert_eq!(call(&s, &dir, &w, "finish_task", json!({"id": far, "result": "x"})).unwrap_err(), format!("{far} is outside this session's project."), "another project stays out of reach");
     assert_eq!(call(&s, &dir, &who(None), "finish_task", json!({"id": id, "result": "x"})).unwrap_err(), format!("{id} is outside this session's project."), "a session in Default shares nothing");
@@ -467,9 +467,9 @@ fn ac185_a_main_task_is_finished_after_the_subtasks_of_its_run() {
     assert!(asked.ends_with("this session's tasks in progress wait with it, Dispatcher closes the session, and the human's RUN brings the answers."), "{asked}");
     assert_eq!((status(&main), status(&kid), status(&later)), ("WAIT FOR HUMAN".to_string(), "WAIT FOR HUMAN".to_string(), "TODO".to_string()));
     let refused = call(&s, &dir, &w, "finish_task", json!({"id": main, "result": "all"})).unwrap_err();
-    assert_eq!(refused, format!("{main} is a main task: its subtasks of this run are not DONE: {kid}. Finish them first; when a cause that can be removed {} holds one, ask by execute_tool(\"ask_human\", {{id, questions}}); when one cannot be done at all, move {main} to FAILED with a comment saying why.", closeout::removable!()));
+    assert_eq!(refused, format!("{main} is a main task: its subtasks of this run are not DONE: {kid}. Finish them first; when a cause that can be removed {} holds one, ask by execute_tool(\"ask_human\", {{id, questions}}); when one cannot be done at all, move {main} to FAILED saying why by execute_tool(\"move_task\", {{id, to, why}}).", closeout::removable!()));
     assert_eq!(call(&s, &dir, &w, "move_task", json!({"id": main, "to": "DONE"})).unwrap_err(), refused, "nor by a move");
-    call(&s, &dir, &w, "move_task", json!({"id": kid, "to": "FAILED"})).unwrap();
+    call(&s, &dir, &w, "move_task", json!({"id": kid, "to": "FAILED", "why": "It cannot be done."})).unwrap();
     // its run over, a session going on with the subtask alone ends no main task
     s.with(|tx| runs::change(tx, &runs::last_of(tx, &ops::key_of(tx, &main)?)?.unwrap().id, |r| { r.state = Phase::Closed; r.pane_key = None; })).unwrap();
     assert!(call(&s, &dir, &w, "finish_task", json!({"id": main, "result": "all"})).is_err(), "a failed subtask fails its main task: it is not DONE");

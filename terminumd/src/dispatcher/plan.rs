@@ -3,6 +3,7 @@
 //! the run's clocks and what was just read, so every case is a test with no tmux and no waiting.
 
 use super::runs::{Phase, Run};
+use super::Cause;
 use super::screen::Screen;
 
 /// WAIT FOR HUMAN after an agent's question stands this long.
@@ -77,6 +78,8 @@ pub struct Facts {
 pub enum Act {
     /// Moves the task, with the words on its history.
     Move { to: &'static str, words: String },
+    /// Fails the task for `cause`, `words` its reason (terminum-kanban.md AC-296).
+    Fail { cause: Cause, words: String },
     /// Says this on the task.
     Say(String),
     /// Asks the agent for its result, through the gate: once a quiet stop, NUDGES a run at most.
@@ -118,9 +121,9 @@ pub fn warn_due(run: &Run) -> bool {
 
 /// The task fails first, so the end Dispatcher causes counts for nothing; then the agent ends. Ending until it is
 /// done: a restart does it again, new work or Give up calls it off (AC-126).
-pub(super) fn end_failed(run: &mut Run, acts: &mut Vec<Act>, words: String) {
+pub(super) fn end_failed(run: &mut Run, acts: &mut Vec<Act>, cause: Cause, words: String) {
     run.state = Phase::Ending;
-    acts.push(Act::Move { to: "FAILED", words });
+    acts.push(Act::Fail { cause, words });
     acts.push(Act::End);
 }
 
@@ -154,7 +157,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         }
         let words = if anew.is_some() { "Its tmux server started anew." } else if f.pane { "Its pane is no longer this run's: the link is dropped." } else { "Its window was closed." };
         if movable {
-            acts.push(Act::Move { to: "FAILED", words: words.to_string() });
+            acts.push(Act::Fail { cause: Cause::Interrupted, words: words.to_string() });
         } else {
             acts.push(Act::Say(format!("Session ended: {}", words.to_lowercase())));
         }
@@ -178,7 +181,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         if movable {
             // no result can be asked for any more (AC-123)
             let words = if f.exit == Some(0) { "The session ended without a result.".to_string() } else { format!("The agent's process ended: {how}.") };
-            acts.push(Act::Move { to: "FAILED", words });
+            acts.push(Act::Fail { cause: Cause::Interrupted, words });
         } else {
             acts.push(Act::Say(format!("Session ended: {} ended, {how}.", run.kind)));
         }
@@ -189,7 +192,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
     }
     let alive = run.state != Phase::Gone;
     if alive && movable && let Some(why) = &f.failed {
-        acts.push(Act::Move { to: "FAILED", words: format!("The agent's turn failed: {why}") });
+        acts.push(Act::Fail { cause: Cause::TurnFailed, words: format!("The agent's turn failed: {why}") });
         return acts;
     }
     // a wait for an answer (AC-124)
@@ -221,7 +224,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         // it and the hour counts from it (acts.rs): a restart before then asks again; the next waits for its turn's Stop
         if run.idle_for >= NOTHING {
             let words = if run.nudged > 0 { "No result from the agent within an hour of Dispatcher's request." } else { "No activity for 60 minutes and no result from the agent." };
-            acts.push(Act::Move { to: "FAILED", words: words.into() });
+            acts.push(Act::Fail { cause: Cause::Interrupted, words: words.into() });
         } else if run.turn_ended && run.idle_for >= NUDGE && run.nudged < NUDGES && !(run.nudged > 0 && run.nudge_turn) {
             run.nudge_turn = true;
             acts.push(Act::Nudge);
@@ -251,7 +254,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
             if !run.warned {
                 acts.push(Act::Say("No warning could be given before the limit.".into()));
             }
-            end_failed(run, &mut acts, format!("Time budget of {} minutes used: the agent was ended.", total / 60));
+            end_failed(run, &mut acts, Cause::Budget, format!("Time budget of {} minutes used: the agent was ended.", total / 60));
             return acts;
         }
         if !run.warned && warn_due(run) {
@@ -261,7 +264,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
     // what it consumes: two walks in a row, as summed memory counts shared pages many times (AC-128)
     if let Some(m) = f.memory.as_ref().filter(|_| alive && !finished(&run.status)) {
         if m.end_due {
-            end_failed(run, &mut acts, format!("Memory limit of {} GiB exceeded: {:.1} GiB", m.end_gib, m.gib));
+            end_failed(run, &mut acts, Cause::Memory, format!("Memory limit of {} GiB exceeded: {:.1} GiB", m.end_gib, m.gib));
             return acts;
         }
         if m.warn_due && !run.memory_warned {

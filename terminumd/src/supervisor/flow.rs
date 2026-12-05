@@ -138,7 +138,7 @@ pub(super) fn reasonless(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let failures = rows(q.tx, &format!("{events_sql}
         SELECT e.id, e.at FROM project_events e WHERE e.kind = 'move' AND json_extract(e.data, '$.to') = 'FAILED' AND e.at >= ?3
         AND NOT EXISTS (SELECT 1 FROM project_events w WHERE w.task = e.task AND w.at = e.at
-            AND w.seq > e.seq AND w.kind = 'why' AND w.author = 'dispatcher' AND length(trim(w.text)) > 0
+            AND w.seq > e.seq AND w.kind = 'why' AND w.author = e.author AND length(trim(w.text)) > 0
             AND NOT EXISTS (SELECT 1 FROM project_events m WHERE m.task = e.task AND m.kind = 'move' AND m.seq BETWEEN e.seq + 1 AND w.seq))
         AND NOT EXISTS (SELECT 1 FROM project_events w WHERE w.task = e.task AND w.kind = 'comment'
             AND w.author = e.author AND w.seq < e.seq AND w.at BETWEEN e.at - 60 AND e.at

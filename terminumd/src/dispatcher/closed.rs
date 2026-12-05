@@ -11,7 +11,7 @@ use crate::tasks::ops::{self, rows};
 use crate::tasks::store::DISPATCHER;
 
 /// Why a task left IN PROGRESS when its session closed.
-pub const SESSION_CLOSED: &str = "Its session closed with this task open, without a result. RUN takes it up again.";
+pub const SESSION_CLOSED: &str = "Its session closed with this task open, without a result.";
 
 /// A list read takes up to this long (over ssh): one read within it of a task's last move or link may predate the
 /// pane the task names, so such a task waits for a later list (each server's is read at least every 30 s).
@@ -45,7 +45,6 @@ pub fn session_ended(tx: &Transaction, task: &str, now: i64) -> Result<bool, Str
         || crate::integrate::store::live_by_task(tx, task)?.is_some() {
         return Ok(false);
     }
-    ops::move_to(tx, DISPATCHER, task, "FAILED", now)?;
-    ops::log(tx, task, DISPATCHER, "why", SESSION_CLOSED, None, now)?;
+    crate::tasks::failure::fail(tx, DISPATCHER, task, super::Cause::Interrupted, SESSION_CLOSED, now)?;
     Ok(true)
 }

@@ -10,7 +10,7 @@ fn up(dt: i64) -> Facts {
 }
 
 fn moved(acts: &[Act]) -> Option<(&'static str, String)> {
-    acts.iter().find_map(|a| match a { Act::Move { to, words } => Some((*to, words.clone())), _ => None })
+    acts.iter().find_map(|a| match a { Act::Move { to, words } => Some((*to, words.clone())), Act::Fail { words, .. } => Some(("FAILED", words.clone())), _ => None })
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn ac126_at_the_limit_the_task_fails_first_then_the_agent_ends() {
     r.budget_used = 3590;
     r.warned = true;
     let acts = step(&mut r, &up(30));
-    assert_eq!(acts, vec![Act::Move { to: "FAILED", words: "Time budget of 60 minutes used: the agent was ended.".into() }, Act::End]);
+    assert_eq!(acts, vec![Act::Fail { cause: Cause::Budget, words: "Time budget of 60 minutes used: the agent was ended.".into() }, Act::End]);
     assert_eq!(r.state, Phase::Ending, "until it is done");
     r.status = "FAILED".into();
     assert_eq!(step(&mut r, &up(30)), vec![Act::End], "not done yet (a restart, a human's keys put it off): again");
@@ -289,7 +289,7 @@ fn ac128_memory_warns_once_after_two_walks_and_ends_after_two() {
     assert!(step(&mut r, &Facts { memory: walks(5.1, &mut count), ..up(30) }).is_empty(), "once");
     assert!(step(&mut r, &Facts { memory: walks(9.2, &mut count), ..up(30) }).is_empty());
     let acts = step(&mut r, &Facts { memory: walks(9.2, &mut count), ..up(30) });
-    assert_eq!(acts, vec![Act::Move { to: "FAILED", words: "Memory limit of 8 GiB exceeded: 9.2 GiB".into() }, Act::End]);
+    assert_eq!(acts, vec![Act::Fail { cause: Cause::Memory, words: "Memory limit of 8 GiB exceeded: 9.2 GiB".into() }, Act::End]);
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn ac205_what_is_not_resumed_fails_as_before_with_why() {
     for status in ["WAIT FOR HUMAN", "TODO"] {
         assert_eq!(failed(&mut seen_in(status), &anew), Some(("FAILED", "Its tmux server started anew.".to_string())), "{status}");
     }
-    assert!(step(&mut seen_in("INTEGRATION"), &anew).iter().all(|a| !matches!(a, Act::Resume { .. } | Act::Move { .. })), "a queued task stays queued");
+    assert!(step(&mut seen_in("INTEGRATION"), &anew).iter().all(|a| !matches!(a, Act::Resume { .. } | Act::Move { .. } | Act::Fail { .. })), "a queued task stays queued");
     for (r, why) in [(Run { state: Phase::Gone, ..seen_in("IN PROGRESS") }, "its agent had ended"), (Run { state: Phase::Ending, ..seen_in("IN PROGRESS") }, "being ended at a limit"),
                      (Run { agent_session: None, ..seen_in("IN PROGRESS") }, "no conversation known"), (Run { server_id: None, ..seen_in("IN PROGRESS") }, "its server never seen")] {
         let mut r = r;

@@ -205,7 +205,7 @@ fn ac158_ac169_a_queued_press_protects_each_member_until_it_is_cancelled_or_star
         }
     }
     let own = Who { key: pane.into(), ..who };
-    assert!(tools::run(&s, &dir, &own, "move_task", &json!({"id": child.id, "to": "FAILED"})).is_ok());
+    assert!(tools::run(&s, &dir, &own, "move_task", &json!({"id": child.id, "to": "FAILED", "why": "It cannot be done."})).is_ok());
 }
 
 #[test]

@@ -106,7 +106,7 @@ async fn ac123_a_delayed_initial_hook_keeps_early_results_and_moves() {
         let (_, changed) = if to == "DONE" {
             f.tool("finish_task", json!({"id": f.ids[0], "result": RESULT}))
         } else {
-            f.tool("move_task", json!({"id": f.ids[0], "to": to}))
+            f.tool("move_task", json!({"id": f.ids[0], "to": to, "why": "It cannot be done."}))
         };
         assert!(changed.contains(&f.ids[1]), "every task started must be broadcast");
         f.drain().await;

@@ -124,6 +124,8 @@ mod register_tests;
 mod register_recurrence_tests;
 #[cfg(test)]
 mod register_archive_tests;
+#[cfg(test)]
+mod task_policy_tests;
 
 pub(crate) use catalog::Rule;
 pub(crate) use signals::Signal;
@@ -465,6 +467,7 @@ struct Query<'a, 'conn> {
     detector: &'a Detector,
     window: Window,
     historical: bool,
+    reads: &'a evaluation::Reads<'a>,
 }
 
 impl Evaluation {

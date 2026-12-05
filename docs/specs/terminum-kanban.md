@@ -75,6 +75,7 @@ Open questions: none.
 | AC-282 | [SHOULD / P1] | A window whose last action is done closes: Run (the comment written goes with it, ⌘⇧↩) and Close close a task's window; where the user goes on there, it stays. |
 | AC-119 | [MUST / P0] | One SQLite file holds tasks and projects; writes are atomic; authors and roles name users, so a central store can follow; an unreadable file is set aside and said, never overwritten. |
 | AC-136 | [MUST / P0] | A card says what became of its session's agent: working, waiting, failed with why, stopped with its task open, gone; the task's history says so once; nothing moves by it unless Dispatcher started the session, but a closed session's task in progress fails (AC-113). |
+| AC-296 | [MUST / P0] | A task goes to FAILED only with its cause and its mover's reason, an agent's `move_task` there refused without one; a FAILED task's window shows first, in the danger color, who failed it and when, the reason, whether it can be run again (recoverable, not recoverable, or cause unknown) and what to do; terminumd says all of it, to the page and to `get_task`. |
 | AC-133 | [MUST / P0] | The board's flow survives what people and machines do: the last drop stands, a move shows at once and a refused one goes back; a late answer never stands over a newer; what is typed is never lost by a slip, a refusal or a change by another. |
 | AC-134 | [MUST / P0] | A card with a live session carries that session's own row from the session list: bar in the project's color, pulsing while its agent works, plan, what it does now, every state; a press opens that session. |
 | AC-135 | [MUST / P0] | The board's head chooses the project; left of the columns stands the session page's own list, as wide as there, with its menus and its head, without its foot, the Inbox above its Sessions (`terminum-reports.md` AC-267); it hides and shows; a press opens a session. |
@@ -148,7 +149,7 @@ Scenario: AC-105 happy path — one type size
 Scenario: AC-105 happy path — a card
   Then a card shows its ID, title, severity, owner, project in the project's color, subtask progress and its session (AC-134), or "session closed"
   And when it last changed, in its ID's type at its head's end: the time for today, else the day ("Nov 14"), the year too for another year; the whole date and time on hover
-  And its head is one line at any card width, four cards a row too: its ID, severity, the schedule that made it (cut to the room left, whole on hover), its integration marks (several overlaps may take a second line), when it last changed; its agent (or owner), project, parent ("in API-12"), cost and session's state stand in its foot; no ID, parent or agent's name breaks across lines
+  And its head is one line at any card width, four cards a row too: its ID, severity, the schedule that made it (cut to the room left, whole on hover), its integration marks (several overlaps may take a second line), when it last changed; its agent (or owner), project, parent ("in API-12"), cost and session's state stand in its foot; no ID, parent or agent's name breaks across lines; an agent's name longer than the card is cut with an ellipsis, whole on hover
   And a press on a card opens its window; ⌘ or Ctrl+press chooses it (terminum-dispatcher.md AC-138)
 
 Scenario: AC-105 edge — a phone
@@ -521,7 +522,7 @@ Scenario: AC-113 happy path — across projects
 Scenario: AC-113 happy path — a session closes
   When API-12's session closes
   Then its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window
-  And when API-12 was IN PROGRESS it is FAILED, its history saying "Its session closed with this task open, without a result. RUN takes it up again.": nobody works on it any more, so it never stays in progress
+  And when API-12 was IN PROGRESS it is FAILED, its history saying "Its session closed with this task open, without a result." and its window that Run takes it up again (AC-296): nobody works on it any more, so it never stays in progress
   And its session is closed once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
   And a task a Dispatcher run still holds is that run's: its walk fails it or resumes it (terminum-dispatcher.md AC-123, AC-205); a live batch's integration task ends with its batch (terminum-integration.md AC-194)
   And WAIT FOR HUMAN, TODO, DONE and FAILED keep theirs: a human's step, work not begun, or work over
@@ -963,6 +964,60 @@ Scenario: AC-136 edge — no more than a move
   Then nothing is said on API-12
 ```
 
+### AC-296 — Why it failed, and how it runs again [MUST / P0]
+
+```gherkin
+Scenario: AC-296 happy path — a failed task says why, and what to do
+  Given API-12, WAIT FOR HUMAN with its agent's question, which Dispatcher moved to FAILED for "No answer in 24 hours." (terminum-dispatcher.md AC-294)
+  When the user opens its window
+  Then "Why it failed" stands first: a card in the danger color, its bar and its tint, saying "Dispatcher", when, and "No answer in 24 hours."
+  And under the reason a box "Recoverable" in WAIT FOR HUMAN's color, and beside it "Write your answer as a comment, then press Run: it goes on in its agent's conversation."
+  And the comment field stands right under it, then the task, then all that was said, newest first: its agent's question among it, no comment taken for the reason
+  And terminumd says it all (§9, a task's `failure`); the page judges nothing; `get_task` gives an agent the same
+  And its line (AC-117) says the reason's first line: "API-12 failed: No answer in 24 hours."
+
+Scenario: AC-296 happy path — every way to FAILED keeps its cause
+  When a task goes to FAILED: by Dispatcher (terminum-dispatcher.md AC-121 to AC-128, AC-162, AC-170, AC-205, AC-294), by a human's Give up (AC-138) or close as not wanted (AC-285), by its agent
+  Then its move keeps one of §9's causes and its history the mover's reason in words, the line after the move
+  And its window says "Recoverable" with the steps of that cause, each ending in Run or Run from scratch; "Not recoverable", in FAILED's color, for a task its agent found impossible or a human closed as not wanted, with why nothing is to be done; a reason quoting a screen shows it as it stood
+  And a task already FAILED stays as it failed: a second failure of the same run says nothing
+  And the steps say what Run does with it: "it goes on in its agent's conversation" when its last run's agent has one, else "a new conversation starts with the task's text and its comments"
+
+Scenario: AC-296 failure — an agent's move with no reason
+  Given an agent whose session holds API-12
+  When it calls move_task {id: "API-12", to: "FAILED"} with no why, or an empty one
+  Then it is refused, API-12 stays, and the answer says how: "API-12 goes to FAILED only with its reason: execute_tool("move_task", {id, to, why}), why saying in a sentence or two what makes it impossible; a task that only depends on another that failed names that one too: {id, to, why, waits_for}. A cause a human can remove is no failure: ask by execute_tool("ask_human", {id, questions})."
+  When it calls move_task {id: "API-12", to: "FAILED", why: "The API it needs was shut down in 2025."}
+  Then API-12 is FAILED, the reason a line of its history by its agent, its line "API-12 failed: The API it needs was shut down in 2025."
+  And its window says "Not recoverable" and "Its agent found that it cannot be done as it is written, so running it again as it is would end the same. Change its text or split it, then press Run; or close it."
+
+Scenario: AC-296 edge — a task that depends on one that failed
+  Given a run of API-12 with its subtasks API-13 and API-14, API-14 needing API-13, which its agent failed (terminum-dispatcher.md AC-185)
+  When the agent calls move_task {id: "API-14", to: "FAILED", why, waits_for: "API-13"}
+  Then API-14's window says "Recoverable" and "It depends on API-13, which failed first. Deal with API-13 as its window says, then press Run on its main task API-12: what is not DONE runs again."
+  But a waits_for naming the task itself, another project's task, one that is not FAILED or none there is refused, and nothing moves
+
+Scenario: AC-296 edge — its next run fails before its agent takes it
+  Given API-12, FAILED for "Its window was closed.", its window saying "Press Run: it goes on in its agent's conversation."
+  When the human presses Run and its conversation cannot go on (terminum-dispatcher.md AC-122), or its session does not start (AC-121)
+  Then API-12 failed anew: its window says that failure, "Conversation … could not be continued: …" with "Press Run from scratch, on its Status line: a new conversation starts with the task's text and its comments.", never the steps of the failure before
+  And its history keeps both; its line (AC-117) says the new one
+
+Scenario: AC-296 edge — a failure older than the causes
+  Given a store in which tasks failed before a move kept its cause
+  When terminumd upgrades it
+  Then each such move gets its cause from the fixed words of the reason its mover wrote with it
+  And one with other words, or none, is "unknown": its window says "Cause unknown" in a plain box and "Its cause was not recorded, so terminum cannot say whether it can be run again. Press Run to try: it goes on in its agent's conversation."
+  And its reason is as written; with none, an agent's comment of the minute before its move, never its question; else who moved it
+
+Scenario: AC-296 edge — it runs again
+  When API-12 leaves FAILED
+  Then its window shows no "Why it failed", and `failure` is not said; its history keeps the reason
+
+Scenario: AC-296 edge — it fails while its window is open
+  Then nothing is turned round under the reader (AC-149): the reason stands last, a line of history; the window opened again leads with it
+```
+
 ### AC-133 — A flow that holds [MUST / P0]
 
 ```gherkin
@@ -1058,6 +1113,7 @@ Scenario: AC-120 failure — no way to write there
 Scenario: AC-134 happy path — the session's own row
   Given API-12 in project Billing, linked to a live session, in any column
   Then its card carries that session's row as the session list draws it: a bar in Billing's color, the agent's mark, the title, the plan's percent and track, subagents, the state's mark with what it waits for or runs, unread's hatching
+  And with no state's mark to show, its title takes the room the list keeps for one, to the row's end
   And under it what the agent's plan says it does now
   And a task in Default has its bar in the folder's color, as a session in no project does
 
@@ -1283,9 +1339,9 @@ Scenario: AC-149 happy path — a comment's label lines read as sections
   And a task opened is shown from its start
 
 Scenario: AC-149 happy path — what the human reacts to stands first
-  Given API-12 waits for its human: WAIT FOR HUMAN with its agent's questions, DONE with its agent's last comment (its result), or FAILED with the last comment of its agent or Dispatcher (why)
+  Given API-12 waits for its human: WAIT FOR HUMAN with its agent's questions, DONE with its agent's last comment (its result), or FAILED, with why it failed as terminumd says it (AC-296), never a comment taken for it
   When the user opens its window
-  Then that comment stands first under its heading (Asks you, Result, Why it failed), the comment field right under it (for questions: "Your answer…"), the window's keys at its foot
+  Then that stands first under its heading (Asks you, Result, Why it failed), the comment field right under it (for questions: "Your answer…"), the window's keys at its foot
   And a report the task made is no comment to react to: it is read in the Inbox, and the window lists it under its dates (terminum-reports.md AC-273)
   And then the task itself, then the rest of the conversation newest first under "Earlier", then its subtasks
   When it has no such comment, or stands in TODO or IN PROGRESS
@@ -1461,6 +1517,23 @@ Sample event: `{"task":"API-12","at":1792003600,"author":"Dispatcher","kind":"co
 | `PATCH /api/task-projects/<id> {prefix?, template?}` | a project's ID letters (AC-148) and its template (AC-145), besides its name and folder |
 | `GET /api/task-files/<id>` | header sign-in only, never an address (terminum.md AC-09): the page fetches and shows a blob, as `web/static/shown.js` does; `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`; inline only for PNG, JPEG, GIF, WebP |
 
+**A failure (AC-296).** A move to FAILED keeps `cause` in its event's data, beside `from`, `to` and its run; the reason is the `why` event its mover writes with it: the first of its mover after it, at its time, never a later note. A failure anew of a FAILED task is a move from FAILED to FAILED. `GET /api/tasks/API-12` and `get_task` say `failure` while the task is FAILED: `{why, by, at, cause, recoverable, recover}`, `recoverable` null when not known, `recover` the steps in words (`tasks/failure.rs`, the only writer and reader).
+
+| Cause | Fails by it | Recoverable | What to do |
+|---|---|---|---|
+| `interrupted` | its session, window, pane, tmux server or agent ended; no activity or no result for an hour; a silent subagent; a run not resumed | yes | Run: it goes on in its agent's conversation (none: a new one starts, here and below) |
+| `unanswered` | no answer in 24 hours | yes | answer in a comment, then Run |
+| `turn_failed` | the agent's turn failed: a usage limit, the model's service | yes | wait until that is over, then Run |
+| `budget` | its time budget used | yes | Run: the budget starts anew; raise Budget first if the work needs longer |
+| `memory` | its memory limit exceeded | yes | Run; if it happens again, raise the project's limit or split the task |
+| `not_started` | its session did not start; its wait for a start was called off | yes | remove the cause its reason names, then Run |
+| `no_conversation` | its conversation could not be continued | yes | Run from scratch |
+| `gave_up` | a human's Give up | yes | Run takes it up again |
+| `blocked` | its agent: it depends on a task that failed first (`waits_for`, kept on the move) | yes | deal with that task, then Run on its main task, or on it when it has none |
+| `not_wanted` | a human closed it as not wanted | no | nothing; Bring back returns it to the board |
+| `agent_said` | its agent: it cannot be done at all | no | change its text or split it, then Run; or close it |
+| `unknown` | a failure of before causes were kept, by words no cause is known for | not known | Run to try |
+
 `PATCH` takes `text_rev`, as a task's window gave it, for the text the human began from: another now, it answers 412 and changes nothing (AC-133). A `session` that is not in the list is refused.
 
 Pages hear over the page's WebSocket: `taskchange {id, history?}` (`""` for several: a server's links), upon which a board reads its columns and an open window of that task reads it, and with `history: true`, a line of a task's history that changes no card, only the window reads; `taskmarks {marks, counts, waiting, failed, lines}` when the open tasks by session, the tasks by project or the tasks that need a human change (`waiting`, `failed`: AC-117's counts of cards), for the session list and both pages' lines (AC-117: `lines` only those no human closed or saw); the `layout` it hears anyway gives a board its cards' session rows and its Sessions column, a row's plan carrying `doing`; `/sessions/?open=<key>` shows that session once and cleans its address (AC-134); `board.project` in the browser's storage keeps the project chosen (AC-135); `board.sort.<project>` keeps the columns' display sorts (`*` for All projects and multiple projects, AC-105).
@@ -1511,6 +1584,7 @@ Depends on: nothing more.
 - [x] AC-282 — `web/test/e2e_dlgkeys.mjs` (⌘⇧↩ sends and runs, Close closes, a refused one stays), `web/test/e2e_liveboardpool.mjs` (the real page: ⌘⇧L archives and closes the window, Bring back keeps it)
 - [x] AC-119 — `cargo test tasks::store`
 - [x] AC-136 — `cargo test tasks::tell` (fresh settlement with and without background work, a new prompt), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_livebackground.mjs` (monitor-only Stop, work ending, immediate failure), `web/test/cardstate.test.mjs` (its background work)
+- [x] AC-296 — `cargo test tasks::failure` (each cause, an agent's move with and without its reason, `waits_for`, a failure kept as it failed, one anew, the reason's own line, no move to FAILED but by `fail`), `cargo test dispatcher::runs` (a run that ends before its agent takes its tasks), `cargo test tasks::store::failure_tests` (the upgrade), `cargo test tasks::tools` (`move_task`, `get_task`), `cargo test tasks::marks` (the line's reason), `web/test/e2e_taskwin.mjs` (`node web/test/e2e_all.mjs webTaskWin`: what leads, the three labels, the card's color, long steps), `web/test/e2e_liveboard.mjs` (`node web/test/e2e_live.mjs board`: the real page and terminumd, a task whose session closed)
 - [x] AC-133 — `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)
 - [x] AC-134 — `web/test/e2e_liveboardsession.mjs`, `cargo test page::plans`
 - [x] AC-139 — `cargo test page::projects`, `cargo test tasks::folder`, `web/test/e2e_liveboardagents.mjs` (a 200-character folder, the picker up, in, Cancel and Choose), `web/test/e2e_boardtype.mjs` (the cog with one project and with several, six tabs inside a phone)

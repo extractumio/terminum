@@ -27,9 +27,9 @@ struct Read {
     slots: HashMap<String, i64>,
 }
 
-/// A reason without what differs from one time to the next: its words up to a colon, numbers as N.
+/// A reason without what differs from one time to the next: its first line's words up to a colon, numbers as N.
 pub fn class(why: &str) -> String {
-    let head = why.split(':').next().unwrap_or("").trim().trim_end_matches('.');
+    let head = why.lines().next().unwrap_or("").split(':').next().unwrap_or("").trim().trim_end_matches('.');
     let mut out = String::new();
     for c in head.chars().take(80) {
         if !c.is_ascii_digit() { out.push(c); } else if !out.ends_with('N') { out.push('N'); }

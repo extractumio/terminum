@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 use crate::tasks::ops::rows;
 
 use super::{Evidence, Measurements, Query, Reading, catalog::integration_on, flow::project_events, impact::Source,
-    probe_rules::INTEGRATION_OFF, settings};
+    probe_rules::INTEGRATION_OFF};
 
 const REVIEW: &str = "A design-review gate is a check of process, in no weekly project total; the rework a missed review causes is sized by flow.returned.";
 const NO_MAP: &str = "No T2 or T3 surface is configured.";
 
 fn surfaces_on(q: &Query<'_, '_>) -> Result<bool, String> {
-    Ok(settings::read(q.tx, q.project)?.settings.charter.surfaces.enabled())
+    Ok(q.reads.settings(q.tx, q.project)?.charter.surfaces.enabled())
 }
 
 /// `arch.surface_touched`: each task whose words or first diff matched a T2 or T3 surface in the window, by its tier.

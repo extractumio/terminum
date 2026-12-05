@@ -46,10 +46,15 @@ fn ac138_a_run_reads_as_all_its_tasks() {
         assert!(!r.result, "two are yet to give theirs");
         assert!(r.busy());
         // an automatic act leaves what is done
-        crate::dispatcher::move_task(tx, &r, "FAILED", "It failed.")?;
+        crate::dispatcher::fail_task(tx, &r, crate::dispatcher::Cause::Interrupted, "It failed.")?;
         assert_eq!(ops::get(tx, &t[0].id)?.status, "DONE");
         assert_eq!(ops::get(tx, &t[1].id)?.status, "FAILED");
         assert_eq!(by_id(tx, &r.id)?.status, "FAILED", "how the last ended");
+        // its next run ends before its agent takes it: what was FAILED fails anew by that cause, what is DONE stays (AC-296)
+        let cause = |id: &str| Ok::<_, String>(crate::tasks::failure::of(tx, &ops::get(tx, id)?)?.unwrap()["cause"].clone());
+        assert_eq!(cause(&t[1].id)?, "interrupted");
+        crate::dispatcher::fail_start(tx, &by_id(tx, &r.id)?, crate::dispatcher::Cause::NotStarted, "Session did not start: the folder is gone")?;
+        assert_eq!((cause(&t[1].id)?, cause(&t[2].id)?, ops::get(tx, &t[0].id)?.status), (serde_json::json!("not_started"), serde_json::json!("not_started"), "DONE".to_string()));
         Ok(())
     }).unwrap();
 }
@@ -283,7 +288,7 @@ fn ac187_dispatcher_fails_a_session_s_work_but_never_a_queued_commit() {
         tx.execute("INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at) VALUES (?1, ?2, 'abc', 'r', 'h', 3)",
             (&t[1].key, &t[1].project)).map_err(ops::sql)?;
         let r = by_id(tx, &holding_agent(tx, "a")?.expect("its run").id)?;
-        crate::dispatcher::move_task(tx, &r, "FAILED", "Its window was closed.")?;
+        crate::dispatcher::fail_task(tx, &r, crate::dispatcher::Cause::Interrupted, "Its window was closed.")?;
         assert_eq!(ops::get(tx, &t[0].id)?.status, "FAILED", "the work in its session is lost with it");
         assert_eq!(ops::get(tx, &t[1].id)?.status, ops::INTEGRATION, "a queued commit lands as any (terminum-integration.md AC-187)");
         assert_eq!(ops::get(tx, &t[2].id)?.status, "FAILED", "a task in no queue moves as any: an integration task's wait for a human is seen");
