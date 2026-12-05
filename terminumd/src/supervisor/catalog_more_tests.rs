@@ -144,3 +144,24 @@ fn ac212_source_files_are_the_line_caps_list() {
     for path in ["a.rs", "web/a.html", "inc/a.h", "x.sh", "web/test/e2e.mjs", "ui/a.d.ts"] { assert!(source_file(path), "{path}"); }
     for path in ["docs/specs/a.md", "docs/USAGE.md", "Makefile", "Cargo.lock", "a.rs.orig", "A.RS"] { assert!(!source_file(path), "{path}"); }
 }
+
+// TERM-1237: one evaluation decodes a retained Architecture sample once, for every rule and window that reads it.
+#[test]
+fn ac212_an_evaluation_decodes_each_architecture_sample_once() {
+    let f = Fixture::new("arch-once");
+    configured(&f, true);
+    let sample = |since| serde_json::to_string(&Architecture { since, ..Architecture::default() }).unwrap();
+    probes::tests::publish_sample(&f, probes::ARCH, NOW - 3 * DAY, sample(1));
+    probes::tests::publish_sample(&f, probes::ARCH, NOW - 10, sample(2));
+    f.store.snapshot(super::SCHEMA, |tx| {
+        let reads = super::evaluation::Reads::default();
+        let (id, first) = reads.architecture(tx, PROJECT, NOW)?.unwrap();
+        let (again, second) = reads.architecture(tx, PROJECT, NOW - 5)?.unwrap();
+        assert_eq!(id, again);
+        assert!(std::rc::Rc::ptr_eq(&first, &second), "the same sample is not decoded again");
+        let (older, decoded) = reads.architecture(tx, PROJECT, NOW - DAY)?.unwrap();
+        assert!(older != id && decoded.since == 1, "another window's own sample is decoded");
+        assert!(reads.architecture(tx, PROJECT, NOW - 10 * DAY)?.is_none(), "no fresh sample, none");
+        Ok(())
+    }).unwrap();
+}

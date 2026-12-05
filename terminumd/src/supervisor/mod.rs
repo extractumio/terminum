@@ -467,6 +467,7 @@ struct Query<'a, 'conn> {
     detector: &'a Detector,
     window: Window,
     historical: bool,
+    reads: &'a evaluation::Reads<'a>,
 }
 
 impl Evaluation {

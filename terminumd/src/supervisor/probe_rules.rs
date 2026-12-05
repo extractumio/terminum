@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! AC-260 and AC-261: detector queries over retained probe samples.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, rc::Rc};
 
 use super::{Comparison, DAY, Evidence, Measurements, Query, Reading, Threshold, catalog, percentile, ranked_history,
     impact::Source, probe_arch::{Architecture, source_file}, probe_gate::Gate, probe_git::Releases, probes};
@@ -87,15 +87,15 @@ pub(super) fn flaky(q: &Query<'_, '_>) -> Result<Measurements, String> {
     Ok(out)
 }
 
-pub(super) fn architecture(q: &Query<'_, '_>) -> Result<Option<(i64, Architecture)>, String> {
-    probes::read(q.tx, q.project, probes::ARCH, q.window.end)
+pub(super) fn architecture(q: &Query<'_, '_>) -> Result<Option<(i64, Rc<Architecture>)>, String> {
+    q.reads.architecture(q.tx, q.project, q.window.end)
 }
 
 pub(super) fn migrations(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let Some((id, arch)) = architecture(q)? else { return Ok(Measurements::missing(ARCH_MISSING)); };
     let mut paths = BTreeMap::<String, f64>::new();
-    for (at, path) in arch.migrations {
-        if q.window.current(at) { *paths.entry(path).or_default() += 1.0; }
+    for (at, path) in &arch.migrations {
+        if q.window.current(*at) { *paths.entry(path.clone()).or_default() += 1.0; }
     }
     Ok(Measurements {
         readings: paths.into_iter().map(|(path, count)| Reading::new("file", path, "existing_migration_edits", count, evidence(id), Source::Unsized(CODE))).collect(),
@@ -106,7 +106,7 @@ pub(super) fn migrations(q: &Query<'_, '_>) -> Result<Measurements, String> {
 
 pub(super) fn dependencies(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let Some((id, arch)) = architecture(q)? else { return Ok(Measurements::missing(ARCH_MISSING)); };
-    let Some(changes) = arch.dependencies else { return Ok(Measurements::missing("No supported lockfile is available.")); };
+    let Some(changes) = &arch.dependencies else { return Ok(Measurements::missing("No supported lockfile is available.")); };
     let added: u64 = changes.iter().filter(|(at, _)| q.window.current(*at)).map(|(_, count)| count).sum();
     if arch.since > q.window.start && added == 0 { return Ok(Measurements::missing("Git dependency history is incomplete.")); }
     Ok(super::flow::one(Reading::new("project", q.project, "lockfile_dependencies_added", added as f64, evidence(id), Source::Unsized(CODE))))
@@ -134,8 +134,8 @@ pub(super) fn hotspots(q: &Query<'_, '_>) -> Result<Measurements, String> {
         .collect::<Vec<_>>();
     let mut out = Measurements { complete_metrics: (arch.since <= q.window.start).then_some("churn_size_fix_count")
         .into_iter().collect(), ..Measurements::default() };
-    if let Some(files) = arch.near_cap {
-        readings.extend(files.into_iter().map(|(path, share)| Reading::new("file", path, "file_line_limit_share", share, evidence(id), Source::Unsized(CODE))
+    if let Some(files) = &arch.near_cap {
+        readings.extend(files.iter().map(|(path, share)| Reading::new("file", path, "file_line_limit_share", *share, evidence(id), Source::Unsized(CODE))
             .comparison(Comparison::AtLeast).fixed(Threshold::Absolute(0.9))));
         out.complete_metrics.push("file_line_limit_share");
     } else {

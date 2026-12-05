@@ -255,9 +255,9 @@ pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::
             if !map.enabled() { return Ok(None); }
             let Ok(repo) = verify_review::project_dir(tx, project) else { return Ok(None); };
             let target = verify_review::reference(&integration::read(tx, project)?.target)?;
-            Ok(Some((saved.revision, map, repo, target)))
+            Ok(Some((saved.revision, map, repo, target, format!("design_gate/{}", tx.path().unwrap_or_default()))))
         })?;
-        let Some((revision, map, repo, target)) = selected else { continue };
+        let Some((revision, map, repo, target, scope)) = selected else { continue };
         let Ok(own) = git::checkout(&repo) else { continue };
         let Ok(target) = git::local_output(&repo, &["rev-parse", "--verify", &target]) else { continue };
         let candidates: Vec<_> = trees.iter().filter(|t| t.working && t.project == project)
@@ -272,17 +272,16 @@ pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::
             let Ok(base) = fork(root, target.trim(), &checkout.head) else { continue };
             let Ok(diff) = changes_worktree(root, &base) else { continue };
             let Some(hit) = map.classify(&diff).filter(|hit| hit.tier >= Tier::T2) else { continue };
-            store.with(|tx| {
+            let seen = serde_json::json!([project, tree.task, tree.session, revision, hit.tier.number(), hit.evidence, hit.existing_review, hit.paths]);
+            crate::integrate::notices::remember(&scope, seen, || store.with(|tx| {
                 let task = ops::get(tx, &tree.id)?;
-                if task.key == tree.task && task.project == project && task.status == "IN PROGRESS"
+                let current = task.key == tree.task && task.project == project && task.status == "IN PROGRESS"
                     && task.session.as_deref() == Some(&tree.session) && task.archived_at.is_none()
                     && super::register::advisor_enabled(tx, project)?
-                    && settings::revision(tx, project)? == revision
-                {
-                    design_gates::observe(tx, &task, hit, true, at)?;
-                }
-                Ok(())
-            })?;
+                    && settings::revision(tx, project)? == revision;
+                if current { design_gates::observe(tx, &task, hit, true, at)?; }
+                Ok(current)
+            }))?;
         }
     }
     Ok(())

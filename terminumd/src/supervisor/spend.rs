@@ -386,7 +386,7 @@ pub(super) fn agent_rates(tx: &rusqlite::Transaction, project: &str, window: sup
     use serde_json::json;
     use super::rate_intervals as rate;
     let detector = super::Detector::for_rule(super::Rule::AgentScorecard);
-    let q = Query { tx, project, detector: &detector, window, historical: false };
+    let q = Query { tx, project, detector: &detector, window, historical: false, reads: &super::evaluation::Reads::default() };
     let integration = super::catalog::integration_on(tx, project)?;
     let mut observed = samples(&q, true, integration)?;
     let mut rates = Vec::new();

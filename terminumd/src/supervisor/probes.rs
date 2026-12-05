@@ -347,21 +347,33 @@ pub(super) struct Fresh {
     pub data: String,
 }
 
+const LATEST: &str = "FROM supervisor_probe_samples
+    WHERE project = ?1 AND source = ?2 AND config = ?3 AND at BETWEEN ?4 AND ?5 ORDER BY at DESC LIMIT 1";
+
 fn fresh(tx: &Transaction, project: &str, source: &Source, dir: Option<&Path>, at: i64) -> Result<Option<Fresh>, String> {
-    let row = tx.query_row("SELECT id, at, data FROM supervisor_probe_samples
-        WHERE project = ?1 AND source = ?2 AND config = ?3 AND at BETWEEN ?4 AND ?5 ORDER BY at DESC LIMIT 1",
-        (project, source.name(), source.key(dir), at - FRESH, at),
+    let row = tx.query_row(&format!("SELECT id, at, data {LATEST}"), (project, source.name(), source.key(dir), at - FRESH, at),
         |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?))).optional().map_err(sql)?;
     Ok(row.and_then(|(id, at, data)| Some(Fresh { id, at, data: data? })))
 }
 
-pub(super) fn read<T: DeserializeOwned>(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<Option<(i64, T)>, String> {
+/// The id of standard source `name`'s latest sample fresh at `at`; none when it holds no data.
+pub(super) fn sample_id(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<Option<i64>, String> {
     let sources = standard_sources(tx, project)?;
     let Some(source) = sources.iter().find(|s| s.name() == name) else { return Ok(None); };
     let dir = local_project_dir(tx, project)?;
-    fresh(tx, project, source, dir.as_deref(), at)?.map(|sample| {
-        serde_json::from_str(&sample.data).map(|decoded| (sample.id, decoded)).map_err(|_| "Invalid retained Supervisor probe data.".into())
-    }).transpose()
+    let row = tx.query_row(&format!("SELECT id, data IS NOT NULL {LATEST}"),
+        (project, source.name(), source.key(dir.as_deref()), at - FRESH, at),
+        |r| Ok((r.get(0)?, r.get::<_, bool>(1)?))).optional().map_err(sql)?;
+    Ok(row.and_then(|(id, data)| data.then_some(id)))
+}
+
+pub(super) fn decode<T: DeserializeOwned>(tx: &Transaction, id: i64) -> Result<T, String> {
+    let data: String = tx.query_row("SELECT data FROM supervisor_probe_samples WHERE id = ?1", [id], |r| r.get(0)).map_err(sql)?;
+    serde_json::from_str(&data).map_err(|_| "Invalid retained Supervisor probe data.".into())
+}
+
+pub(super) fn read<T: DeserializeOwned>(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<Option<(i64, T)>, String> {
+    sample_id(tx, project, name, at)?.map(|id| Ok((id, decode(tx, id)?))).transpose()
 }
 
 /// AC-212: each feedback probe's reference base with its latest fresh, measured sample.
