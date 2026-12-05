@@ -141,8 +141,9 @@ if [ -n "${TM_PORT:-}" ] && [ -n "${TM_APP_DIR:-}" ]; then
   check "device file"               400 "$(code -H "X-TM-Session: $secret" "$b/fb/api/raw?path=/dev/zero")"
   check "relative path"             400 "$(code -H "X-TM-Session: $secret" "$b/fb/api/file?path=../../etc/passwd")"
   check "socket: health"            200 "$(code --unix-socket "$sock" http://localhost/health)"
-  check "private state folder"      700 "$(stat -f %Lp "$app")"
-  check "private socket"            600 "$(stat -f %Lp "$sock")"
+  mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }   # GNU stat, else BSD (GNU -f is the file system)
+  check "private state folder"      700 "$(mode "$app")"
+  check "private socket"            600 "$(mode "$sock")"
   check "valid request"             200 "$(code -H "X-TM-Session: $secret" "$b/fb/api/state")"
 else
   echo "skip terminumd refusals: set TM_PORT and TM_APP_DIR of a private terminumd to run them"
