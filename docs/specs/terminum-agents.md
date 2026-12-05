@@ -714,7 +714,7 @@ Scenario: AC-208 edge — what gets no window
   And none for Claude Code or Codex in its inline mode (Claude Code's "tui": "default"; Codex with `-c tui.alternate_screen=never`), nor for a Codex started with `-c`, `--config` or `--no-daemon` or while no shared server runs, nor for `codex exec`
   And none for the editor Claude Code opens with Ctrl+G over its default TUI: the terminal's cursor shows there, as AC-05 says
   And so none for what Dispatcher starts (terminum-dispatcher.md AC-156 starts both inline, Codex with `-c`)
-  And none for a host's pane: the run and the shared server are processes of this Mac
+  And none for a host's pane: the run and the shared server are processes of terminumd's own machine, a Mac or Linux (whose terminals are `/dev/pts/<n>`)
   And a run no page showed while it ran gets its window when a page first shows it, however long it has run
 ```
 
