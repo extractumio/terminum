@@ -220,6 +220,7 @@ class SignerTest(Fixture):
         self.signers.write_text(f'{release.NAMESPACE} namespaces="{release.NAMESPACE}" {self.key.with_suffix(".pub").read_text()}')
         self.binary = self.root / "terminumd"
         self.binary.write_bytes(MACHO + b"built")
+        self.binary.chmod(0o755)
         self.sums = self.root / "SHA256SUMS"
         self.sums.write_text("# release v9.0.0\n" + "".join(f"{'ab' * 32}  {name}\n" for name in (package.TARBALL, package.MAC_TARBALL, "install.sh")))
 
@@ -242,7 +243,7 @@ class SignerTest(Fixture):
         signed = self.binary.read_bytes()
         self.assertTrue(signed.startswith(MACHO + b"built signed:--force -s Developer ID Application: Alex (ABCDE12345)"))
         self.assertIn(b"-i io.terminum.terminumd --timestamp ", signed)
-        self.assertTrue(os.access(self.binary, os.X_OK))
+        self.assertTrue(os.access(self.binary, os.X_OK), "the package's file keeps its mode")
         self.idle()
         self.assertIn('stdin: unlock-keychain -p "kc pass"', self.log())
         self.assertNotIn("kc pass", "".join(line for line in self.log().splitlines() if line.startswith("argv:")),
