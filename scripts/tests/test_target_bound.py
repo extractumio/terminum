@@ -247,7 +247,7 @@ class Refill(Target, unittest.TestCase):
         self.assertEqual(self.refill(self.tree), [], "the primary checkout: nothing to clone from")
         self.assertEqual(sorted(p.name for p in self.deps.parent.iterdir()), sorted(cargo_profile.LOCKS))
 
-    @mock.patch.object(target_bound.worktree, "CLONE", ["cp", "-R"])
+    @mock.patch.object(target_bound.tree_builds, "CLONE", ["cp", "-R"])
     def test_a_worktree_gets_the_primarys_dependencies_builds_back(self):  # AC-206
         # Exercise cache filtering even on filesystems without reflinks.
         self.assertEqual(self.refill(self.primary), ["debug: its dependencies' builds cloned from the primary checkout"])
@@ -262,7 +262,7 @@ class Refill(Target, unittest.TestCase):
         self.assertFalse(self.deps.exists())
 
     def test_no_clone_on_this_disk(self):  # AC-206
-        with mock.patch.object(target_bound.worktree, "clone_builds", return_value=False):
+        with mock.patch.object(target_bound.tree_builds, "clone_builds", return_value=False):
             self.assertEqual(self.refill(self.primary), ["debug: no clone on this disk, cargo builds it whole"])
 
 

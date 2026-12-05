@@ -13,6 +13,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import cargo_profile  # noqa: E402
 from testrun import backup_exclusion as excluded  # noqa: E402
+import tree_builds  # noqa: E402
 import worktree  # noqa: E402
 ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
        "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
@@ -61,7 +62,7 @@ class Repo(unittest.TestCase):
         probe = Path(self.tmp.name) / "probe"
         probe.mkdir()
         (probe / "f").write_text("x")
-        self.clones = worktree.clone(probe, Path(self.tmp.name) / "probe-clone")
+        self.clones = tree_builds.clone(probe, Path(self.tmp.name) / "probe-clone")
 
     def tearDown(self):
         for key, value in self.saved.items():
@@ -155,15 +156,15 @@ class Worktrees(Repo):
             destination.mkdir(parents=True)   # as clone_builds makes it
             return True
 
-        with mock.patch.object(worktree, "clone_builds", side_effect=copy) as clone:
-            worktree.link_target(tree, self.primary)
+        with mock.patch.object(tree_builds, "clone_builds", side_effect=copy) as clone:
+            tree_builds.link_target(tree, self.primary)
         self.assertEqual(clone.call_count, 2)
 
     def test_a_target_time_machine_refuses_to_exclude_is_said(self):  # AC-206
         tree = Path(self.tmp.name) / "verify"
         tree.mkdir()
         with mock.patch.object(cargo_profile, "mark_cache", return_value="denied") as mark:
-            said = worktree.link_target(tree, self.primary)
+            said = tree_builds.link_target(tree, self.primary)
         if self.clones:
             mark.assert_called_once_with(tree / "terminumd/target")
             self.assertIn("terminumd/target: not excluded from Time Machine: denied", said)

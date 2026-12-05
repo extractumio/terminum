@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cargo_profile  # noqa: E402
+import tree_builds  # noqa: E402
 import worktree  # noqa: E402
 
 BOUND_GIB = 20   # a warm tree's own build is about 10 GiB: debug, release and the agents' targets
@@ -100,7 +101,7 @@ def refill(tree, names):
     if Path(tree).resolve() == primary:
         return []
     sources = [(name, primary / "terminumd" / "target" / name) for name in names]
-    return [REFILLED[worktree.clone_profile(source, target / name)].format(name)
+    return [REFILLED[tree_builds.clone_profile(source, target / name)].format(name)
             for name, source in sources if source.is_dir()]
 
 
