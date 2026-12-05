@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use super::agents;
 use super::api::{answer, store, told, told_projects};
+use super::failure::Cause;
 use super::ops::{self, rows, sql};
 use super::store::HUMAN;
 use crate::app::Shared;
@@ -294,8 +295,8 @@ pub fn tripped(tx: &Transaction, project: &str, on_at: i64) -> Result<Option<Str
     let ended: Vec<(String, String)> = rows(tx, "SELECT t.slug, t.status FROM auto_starts s JOIN tasks t ON t.id = s.task
                  WHERE s.project = ?1 AND s.at >= ?2 AND t.status NOT IN ('IN PROGRESS', 'WAIT FOR HUMAN')
                    AND NOT EXISTS (SELECT 1 FROM events e JOIN users u ON u.id = e.author WHERE e.task = t.id AND e.at >= s.at
-                     AND ((e.kind = 'move' AND u.kind = 'human') OR (e.kind = 'why' AND e.text IN (?3, ?4))))
-                 ORDER BY s.at DESC, s.rowid DESC LIMIT 2", (project, on_at, crate::dispatcher::runs::GAVE_UP, crate::dispatcher::unanswered::WORDS), |r| Ok((r.get(0)?, r.get(1)?)))?;
+                     AND e.kind = 'move' AND (u.kind = 'human' OR json_extract(e.data, '$.cause') IN (?3, ?4)))
+                 ORDER BY s.at DESC, s.rowid DESC LIMIT 2", (project, on_at, Cause::GaveUp.code(), Cause::Unanswered.code()), |r| Ok((r.get(0)?, r.get(1)?)))?;
     if ended.len() == 2 && ended.iter().all(|(_, status)| status == "FAILED") {
         return Ok(Some(format!("the last two tasks it started failed: {}, {}.", ended[1].0, ended[0].0)));
     }

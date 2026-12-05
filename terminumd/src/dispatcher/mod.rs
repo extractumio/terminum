@@ -53,6 +53,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 use crate::tasks::api::store;
+use crate::tasks::failure::Cause;
 use crate::tasks::ops;
 use crate::tasks::store::DISPATCHER;
 
@@ -376,23 +377,51 @@ pub fn close_after() -> i64 {
 /// stop is not its commit's, which lands as any (terminum-integration.md AC-187); a batch's integration task is in no
 /// queue and moves as any.
 fn move_one(tx: &rusqlite::Transaction, id: &str, to: &str, words: &str) -> Result<(), String> {
-    let t = ops::get(tx, id)?;
-    if t.status == to || (matches!(to, "FAILED" | "TODO") && t.status == ops::INTEGRATION && crate::tasks::integration_queue::entry_of(tx, &t.key)?.is_some()) {
-        return Ok(());
-    }
+    let Some(t) = movable(tx, id, to)? else { return Ok(()) };
     let at = ops::now();
     ops::move_to(tx, DISPATCHER, id, to, at)?;
     ops::log(tx, &t.key, DISPATCHER, "why", words, None, at).map(|_| ())
 }
 
-/// `run`'s open tasks FAILED, `words` their comment; none open: `words` only said.
-fn fail(tx: &rusqlite::Transaction, run: &runs::Run, words: &str) -> Result<(), String> {
-    if plan::finished(&run.status) { say(tx, run, words) } else { move_task(tx, run, "FAILED", words) }
+/// Fails one task for `cause`, `words` its reason (terminum-kanban.md AC-296), as `move_one` moves one.
+fn fail_one(tx: &rusqlite::Transaction, id: &str, cause: Cause, words: &str) -> Result<(), String> {
+    if movable(tx, id, "FAILED")?.is_none() {
+        return Ok(());
+    }
+    crate::tasks::failure::fail(tx, DISPATCHER, id, cause, words, ops::now())
+}
+
+/// Task `id` when Dispatcher's move of it to `to` applies: not there already, its commit not queued.
+fn movable(tx: &rusqlite::Transaction, id: &str, to: &str) -> Result<Option<ops::Task>, String> {
+    let t = ops::get(tx, id)?;
+    let stays = t.status == to || (matches!(to, "FAILED" | "TODO") && t.status == ops::INTEGRATION && crate::tasks::integration_queue::entry_of(tx, &t.key)?.is_some());
+    Ok((!stays).then_some(t))
+}
+
+/// `run`'s open tasks FAILED for `cause`, `words` their reason; none open: `words` only said.
+fn fail(tx: &rusqlite::Transaction, run: &runs::Run, cause: Cause, words: &str) -> Result<(), String> {
+    if plan::finished(&run.status) { say(tx, run, words) } else { fail_task(tx, run, cause, words) }
+}
+
+/// `run` ended before its agent took its tasks (its session did not start, its conversation cannot go on): the open
+/// ones are FAILED, one FAILED before fails anew, by this cause (terminum-kanban.md AC-296); none: `words` only said.
+fn fail_start(tx: &rusqlite::Transaction, run: &runs::Run, cause: Cause, words: &str) -> Result<(), String> {
+    let (at, mut failed) = (ops::now(), !run.open.is_empty());
+    fail_task(tx, run, cause, words)?;
+    for id in run.ids.iter().filter(|id| !run.open.contains(id)) {
+        failed |= crate::tasks::failure::again(tx, DISPATCHER, id, cause, words, at)?;
+    }
+    if failed { Ok(()) } else { say(tx, run, words) }
 }
 
 /// Moves `run`'s tasks still open: what is done stays done (AC-138).
 fn move_task(tx: &rusqlite::Transaction, run: &runs::Run, to: &str, words: &str) -> Result<(), String> {
     run.open.iter().try_for_each(|id| move_one(tx, id, to, words))
+}
+
+/// Fails `run`'s tasks still open.
+fn fail_task(tx: &rusqlite::Transaction, run: &runs::Run, cause: Cause, words: &str) -> Result<(), String> {
+    run.open.iter().try_for_each(|id| fail_one(tx, id, cause, words))
 }
 
 /// The agent of `run` asked a human on `asked` (AC-185): its other tasks in progress wait with it, so its session

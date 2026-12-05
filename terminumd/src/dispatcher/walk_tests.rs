@@ -183,7 +183,7 @@ fn ac123_every_footer_kind_holds_the_idle_clock_like_the_card() {
         assert!(plan::step(&mut r, &facts).is_empty(), "{pill}: no nudge or failure past an hour");
         assert_eq!(r.idle_for, 0);
         let quiet = Facts { active: background_tasks(&footer("0 monitors")) != Background::None, ..facts };
-        assert!(plan::step(&mut r, &quiet).iter().any(|a| matches!(a, Act::Move { to: "FAILED", .. })), "work ended: the idle clock runs");
+        assert!(plan::step(&mut r, &quiet).iter().any(|a| matches!(a, Act::Fail { .. })), "work ended: the idle clock runs");
     }
 }
 

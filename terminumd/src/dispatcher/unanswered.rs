@@ -14,7 +14,7 @@ pub(crate) const AFTER: i64 = 24 * 3600;
 const MOST: i64 = 200;
 
 /// What its history says; its first line is its line's reason (terminum-kanban.md AC-117).
-pub(crate) const WORDS: &str = "No answer in 24 hours.\nWhat it asked stays above: comment with your answer and press RUN, and it goes on in its conversation.";
+pub(crate) const WORDS: &str = "No answer in 24 hours.";
 
 /// What is due at `now`, FAILED: their IDs. The day counts from the last of its move there, a question on it, a
 /// human's comment or key's answer that has not moved it on, and its return from the archive. Left alone: one answered
@@ -36,8 +36,7 @@ pub fn due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
         if crate::integrate::store::live_by_task(tx, &key)?.is_some() {
             continue;
         }
-        ops::move_to(tx, DISPATCHER, &id, "FAILED", now)?;
-        ops::log(tx, &key, DISPATCHER, "why", WORDS, None, now)?;
+        crate::tasks::failure::fail(tx, DISPATCHER, &id, super::Cause::Unanswered, WORDS, now)?;
         failed.push(id);
     }
     Ok(failed)

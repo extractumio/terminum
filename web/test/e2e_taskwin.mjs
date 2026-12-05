@@ -3,12 +3,14 @@
 // which opens the same window as the board (AC-150): the task's part on one grid (its lines on one left edge, 12 px
 // apart, its fields alike, three to a line, two on a phone), its status whole on a line, the three parts a section
 // break apart, a screen quoted in a line of history as it stood, nothing past the window's edge; its comments a
-// conversation with a bar per kind, what the human reacts to first when the task waits for it.
+// conversation with a bar per kind, what the human reacts to first when the task waits for it; a failed task's
+// reason, whether it can be run again and how, as terminumd says them, first in the danger color (AC-296).
 
 import fs from "node:fs";
 import path from "node:path";
 import { check, coversWindow, runningIn } from "./check.mjs";
-import { drawn, openPage, PHONE, SIZES } from "./fake.mjs";
+import { drawn, openPage, serveRenderers, shot, PHONE, SIZES, THEME } from "./fake.mjs";
+import { MEASURE } from "./e2e_planslook.mjs";
 
 const AT = 1794435120, FILE = "0123456789abcdef0123456789abcdef";
 const SCREEN = ` ▐▛███▜▌   Claude Code\n${"─".repeat(200)}\n❯ [Pasted text #1 +23 lines]`;
@@ -38,6 +40,17 @@ const REPORTED = { ...TASK, id: "API-16", status: "DONE", files: [], reports: ["
   said("r1", "system", "Dispatcher", AT - 20, "Session started."),
   said("r2", "agent", "Claude Opus", AT - 10, "Outcome: ok"),
 ] };
+// a failed task (AC-296): terminumd says why, whoever commented last; its agent's old question is not its reason
+const WHY = "Session did not start: the program ended with exit 1\n\n```\nzsh: command not found: claude\n```";
+const STEPS = "Remove the cause named above, then press Run.";
+const FAILED = { ...TASK, id: "API-18", status: "FAILED", files: [], history: [
+  said("f1", "agent", "Claude Opus", AT - 90, "v1 or v2?", { questions: true }),
+  { id: "f2", kind: "move", author_kind: "system", author_name: "Dispatcher", at: AT - 10, text: "Dispatcher moved it from IN PROGRESS to FAILED" },
+  { id: "f3", kind: "why", author_kind: "system", author_name: "Dispatcher", at: AT - 10, text: WHY },
+], failure: { why: WHY, by: "Dispatcher", at: AT - 10, cause: "not_started", recoverable: true, recover: STEPS } };
+const HOPELESS = { ...FAILED, id: "API-19", failure: { why: "The API it needs was shut down.", by: "Claude Opus", at: AT - 10, cause: "agent_said", recoverable: false,
+  recover: `Its agent found that it cannot be done as it is written, so running it again as it is would end the same. ${"Change its text or split it, then press Run; or close it. ".repeat(4)}` } };
+const UNKNOWN = { ...FAILED, id: "API-20", failure: { why: "Codex moved it from IN PROGRESS to FAILED", by: "Codex", at: AT - 10, cause: "unknown", recoverable: null, recover: "Its cause was not recorded." } };
 const META = { projects: [{ id: "default", name: "Default" }], users: [{ id: "alex", name: "alex" }], sessions: [{ key: "k1", title: "api" }], agents: [{ id: "a1", project: "default", name: "Claude Opus", color: 0 }], hosts: [], most_bytes: 1e7 };
 
 /** Opens the window on TASK and measures it: every box as [left, top, right, bottom], rounded. */
@@ -104,6 +117,48 @@ const reported = (page) => page.evaluate(async () => {
   return { ...shown, askedDone: keys(FOOT).split(",").includes("Done") };
 });
 
+/** The window on each failed task: what leads, its parts, the card's colors and whether anything reaches past it. */
+const failed = (page) => page.evaluate(async () => {
+  const body = document.getElementById("taskbody"), shown = {};
+  for (const id of ["API-18", "API-19", "API-20"]) {
+    await window.taskwin.tryClose();
+    await window.taskwin.open(id);
+    const lead = body.querySelector(".leads .history > li"), way = lead?.querySelector(".evrecover"), box = way?.querySelector(".stbox");
+    for (let n = 0; n < 60 && !lead?.querySelector(".markdown > *"); n++) await new Promise((go) => setTimeout(go, 50));   // its Markdown is drawn once its renderer is loaded
+    shown[id] = { heading: body.querySelector(".leads h3")?.textContent, cls: lead?.className, parts: [...body.children].map((e) => e.className.split(" ").at(-1)).join(),
+      who: lead?.querySelector(".evhead strong")?.textContent, when: lead?.querySelectorAll(".evhead time").length,
+      why: lead?.querySelector(".markdown")?.textContent.trim(), screen: lead?.querySelector(".markdown pre")?.textContent.trim(),
+      label: box?.textContent, labelFill: box && getComputedStyle(box).backgroundColor, steps: way?.querySelector("p")?.textContent,
+      bar: lead && getComputedStyle(lead, "::before").backgroundColor, fill: lead && getComputedStyle(lead).backgroundColor,
+      plain: getComputedStyle(body.querySelector(".activity .ev-comment")).backgroundColor,
+      rest: [...body.querySelectorAll(".activity .history > li")].map((li) => li.querySelector(".markdown, .evtext").textContent.trim().split("\n")[0]),
+      over: body.scrollWidth - body.clientWidth, inside: !way || way.getBoundingClientRect().right <= lead.getBoundingClientRect().right + 1 };
+  }
+  return shown;
+});
+
+/** How the failure card's words read on it (WCAG's ratio, the least of them) on a dark and a light theme: the mover's
+ *  name, the reason, the steps, each label's word on its box; a screenshot of each with TM_TEST_SHOTS. */
+async function failureReads(page, tag) {
+  const reads = {};
+  await page.evaluate(MEASURE);
+  for (const [theme, colors] of [["light", { ...THEME, bg: "#ffffff", fg: "#1f2328", cursor: "#222222", dark: false }], ["dark", THEME]]) {
+    for (const id of ["API-18", "API-19", "API-20"]) {
+      reads[`${theme} ${id}`] = await page.evaluate(async ({ id, colors }) => {
+        (await import("/contrast.js")).pageColors(colors);
+        await window.taskwin.tryClose();
+        await window.taskwin.open(id);
+        const card = document.querySelector("#taskbody .ev-failure"), box = card.querySelector(".stbox"), word = box.appendChild(document.createElement("span"));
+        const ratios = [...[".evhead strong", ".markdown", ".evrecover p"].map((s) => window.__ratio(card.querySelector(s))), window.__ratio(word, getComputedStyle(box).color)];
+        word.remove();                               // an empty span in the box: what stands under the label's word
+        return Math.min(...ratios);
+      }, { id, colors });
+      await shot(page, `taskwin-failure-${id}-${theme}-${tag}`);
+    }
+  }
+  return reads;
+}
+
 /** AC-133: a read of the shown task that began while another task was opening, and answers after it, draws nothing
  *  over it (a task opened from a window's list right after a change was heard). Each answer waits for its gate. */
 async function staleRead(page) {
@@ -133,6 +188,8 @@ export async function webTaskWin(browser, name) {
     let read = null;
     await f.page.route("**/api/tasks/API-16", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(REPORTED) }));
     await f.page.route("**/api/tasks/API-16/read", (r) => { read = `${r.request().method()} ${new URL(r.request().url()).pathname}`; r.fulfill({ contentType: "application/json", body: "{\"ok\":true}" }); });
+    await serveRenderers(f.page);                 // a failure's reason is Markdown: the screen it quotes
+    for (const t of [FAILED, HOPELESS, UNKNOWN]) await f.page.route(`**/api/tasks/${t.id}`, (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(t) }));
     await drawn(f.page);
     const m = await measure(f.page), said = JSON.stringify({ fields: m.fields, lines: m.lines, inner: m.inner, status: m.status, keys: m.keys });
     check("AC-149 its fields in the new-task window's order: Project, Severity, Agent, Owner, Session, Budget", m.fields.map((x) => x.name).join() === "Project,Severity,Agent,Owner,Session,Budget, minutes", said);
@@ -200,6 +257,18 @@ export async function webTaskWin(browser, name) {
       rep.heading === "Result" && rep.lead === "Outcome: ok" && rep.reports.endsWith("Reports: R_API-20") && /^Comment/.test(rep.field), repSaid);
     check("AC-265 no Done reads a report on a task's window, nor on one with questions: a report is no task",
       (phone ? rep.bar === "Save,Run" : rep.keys === "Close,Save,Run") && read === null && !rep.askedDone, repSaid);
+    const fl = await failed(f.page), flSaid = JSON.stringify(fl), one = fl["API-18"];
+    check("AC-296 a failed task's window leads with why it failed as terminumd says it: who failed it and when, its reason with the screen it quotes",
+      one.heading === "Why it failed" && /ev-failure/.test(one.cls) && one.parts === "leads,newcomment,taskown,activity,subtasks" && one.who === "Dispatcher" && one.when === 1
+      && one.why.startsWith("Session did not start: the program ended with exit 1") && one.screen === "zsh: command not found: claude", flSaid);
+    check("AC-296 under its reason: whether it can be run again, and what to do",
+      one.label === "Recoverable" && one.steps === STEPS && fl["API-19"].label === "Not recoverable" && fl["API-19"].steps.startsWith("Its agent found that it cannot be done")
+      && fl["API-20"].label === "Cause unknown" && new Set([one.labelFill, fl["API-19"].labelFill, fl["API-20"].labelFill]).size === 3, flSaid);
+    check("AC-296 the card is in the danger color, its bar and its tint, and no comment stands for its reason: its agent's question reads with the rest",
+      one.bar === "rgb(255, 107, 94)" && one.fill !== one.plain && one.rest.join("|") === "Session did not start: the program ended with exit 1|Dispatcher moved it from IN PROGRESS to FAILED|v1 or v2?", flSaid);
+    check("AC-296 long steps wrap inside the card; nothing reaches past the window's edge", Object.values(fl).every((x) => x.over <= 0 && x.inside), flSaid);
+    const reads = await failureReads(f.page, `${name}-${size}`);
+    check("AC-296 the card's words read on it, each label's on its box, on a dark and a light theme (4.5:1)", Object.values(reads).every((ratio) => ratio >= 4.5), JSON.stringify(reads));
     await f.page.evaluate(async () => { await window.taskwin.tryClose(); await window.taskwin.open("API-12"); });
     await f.page.click("#taskbody .tasktext .markdown");
     const ring = await f.page.$eval("#taskbody .tasktext .markdown", (text) => [document.activeElement === text, getComputedStyle(text).outlineStyle]);

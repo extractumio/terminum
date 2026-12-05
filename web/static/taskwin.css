@@ -123,6 +123,10 @@ dialog .markdown img { max-width: 100%; }
 .ev-comment.by-agent { --kind: var(--said-agent); }
 .ev-comment.by-system { --kind: var(--said-system); }
 .ev-comment.ev-questions { --kind: var(--waiting); background: color-mix(in srgb, var(--waiting) 8%, var(--surface-2)); }
+/* why a task failed (AC-296): the danger color's card; under its reason, whether it can be run again (a status box) and what to do */
+.ev-comment.ev-failure { --kind: var(--danger); background: color-mix(in srgb, var(--danger) 12%, var(--surface-2)); }
+.evrecover { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-2); max-width: 76ch; }
+.evrecover > p { margin: 0; flex: 1 1 24ch; min-width: 0; overflow-wrap: anywhere; }
 .ev-comment .evhead strong { color: color-mix(in srgb, var(--kind) 55%, var(--t-fg)); }
 .evasks { color: color-mix(in srgb, var(--waiting) 70%, var(--t-fg)); font-weight: var(--fw-head); }
 dialog.dlg .actions.question-choices { --choice-min-height: var(--key-h); justify-content: flex-start; margin-top: 0; }

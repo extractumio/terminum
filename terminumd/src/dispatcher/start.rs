@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::runs::{self, Phase, Run};
 use super::screen::Screen;
-use super::{gate, hooks, move_task, say, store};
+use super::{gate, hooks, move_task, say, store, Cause};
 use crate::app::Shared;
 use crate::tasks::ops;
 use crate::tasks::store::DISPATCHER;
@@ -251,7 +251,7 @@ async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss:
             now.agent_session = None;
         }
         runs::save(tx, &now)?;
-        super::fail(tx, &now, &words)
+        super::fail_start(tx, &now, Cause::NotStarted, &words)
     }).await;
     if let Err(e) = done {
         tracing::warn!(event = "dispatcher.start", error = %e);

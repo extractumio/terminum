@@ -288,7 +288,7 @@ pub fn not_done(result: &str) -> bool {
 /// What finishing answers on such a result: its words stay a comment, the task where it was, and the agent's turn goes
 /// on to ask or fail it.
 pub fn not_done_words(id: &str, status: &str) -> String {
-    format!("Not finished: its Outcome says the work is not done, and a result is for done work. Your text is kept as a comment and {id} stays {status}; give its result again only once its work is done. If a cause that can be removed {} holds it, ask by execute_tool(\"ask_human\", {{id, questions}}): it waits for a human. {} If it cannot be done at all, move it to FAILED by execute_tool(\"move_task\", {{id, to}}) with a comment saying why.", removable!(), waits_for_task!())
+    format!("Not finished: its Outcome says the work is not done, and a result is for done work. Your text is kept as a comment and {id} stays {status}; give its result again only once its work is done. If a cause that can be removed {} holds it, ask by execute_tool(\"ask_human\", {{id, questions}}): it waits for a human. {} If it cannot be done at all, move it to FAILED by execute_tool(\"move_task\", {{id, to, why}}), why saying what makes it impossible.", removable!(), waits_for_task!())
 }
 
 /// The language a project's agents write in on the board.

@@ -10,7 +10,7 @@ use rusqlite::OptionalExtension;
 
 use super::api::Press;
 use super::runs::{self, Phase, Run};
-use super::{fail, say, store};
+use super::{fail, say, store, Cause};
 use crate::app::Shared;
 use crate::tasks::ops::{self, sql, Task};
 use crate::tasks::agents;
@@ -62,11 +62,11 @@ pub(super) async fn after_restart(app: &Shared, r: Run, identity: String) {
         let kept: Option<String> = tx.query_row("SELECT value FROM meta WHERE key = ?1", [&key], |x| x.get(0)).optional().map_err(sql)?;
         let last = kept.and_then(|v| serde_json::from_str::<(String, i64)>(&v).ok());
         let Some(now_kept) = breaker(last, &identity, now) else {
-            fail(tx, &run, ENDED_AGAIN)?;
+            fail(tx, &run, Cause::Interrupted, ENDED_AGAIN)?;
             return Ok(None);
         };
         if agents::in_project(tx, &run.agent_id, &run.project)?.is_none() {
-            fail(tx, &run, &not_resumed(&format!("{} is no longer in the pool.", run.agent_name)))?;
+            fail(tx, &run, Cause::Interrupted, &not_resumed(&format!("{} is no longer in the pool.", run.agent_name)))?;
             return Ok(None);
         }
         // its tasks in progress, as they stand now: one moved meanwhile stays where it went
@@ -103,7 +103,7 @@ pub(super) async fn after_restart(app: &Shared, r: Run, identity: String) {
                 if current.is_over() {
                     return Ok(());
                 }
-                fail(tx, &current, &words)
+                fail(tx, &current, Cause::Interrupted, &words)
             }).await;
         }
         Ok(None) => {}

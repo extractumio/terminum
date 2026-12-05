@@ -376,7 +376,7 @@ Scenario: AC-164 happy path — every firing
   When the user presses Scheduled beside History, first in the Message history's tools (terminum.md AC-167)
   Then "/scheduled/" lists every firing, newest first, 100 at a time with "Show more": when it fired, SCH-1 and its title, S_TERM-41 (a press opens it on the board), its agent, its task's status now, when it went IN PROGRESS and when it ended
   When the user presses a row
-  Then it shows "In": the prompt that went, and "Out": the agent's last comment, its finish_task result, or Dispatcher's words on why it failed
+  Then it shows "In": the prompt that went, and "Out": the agent's last comment, its finish_task result, or why it failed in its mover's words (terminum-kanban.md AC-296)
   And a skipped or missed firing's row says why, with no task, and how many firings it stands for
 
 Scenario: AC-164 edge — a finished session closes
@@ -384,7 +384,7 @@ Scenario: AC-164 edge — a finished session closes
   When Dispatcher closes its idle session for SCH-1 or after its closing delay
   Then Out keeps the agent's result; session bookkeeping in the task's history does not replace it
   Given a scheduled task fails before its agent gives a result
-  Then Out shows Dispatcher's reason for the failure, even after its session closes
+  Then Out shows the reason for the failure, Dispatcher's or its agent's, even after its session closes
 
 Scenario: AC-164 happy path — one schedule
   When the user picks SCH-1 in Schedule

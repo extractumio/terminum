@@ -250,6 +250,9 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
 
 - **Columns**: TODO is always shown; the others share the rest under tabs with counts (a phone:
   one column). WAIT FOR HUMAN and FAILED also show in a line on both pages.
+- **A FAILED task** opens with **Why it failed** first, in red: who failed it and when, the reason,
+  **Recoverable** or **Not recoverable**, and what to do to run it again (most often: press Run,
+  and it goes on in its agent's conversation).
 - **A card** carries its session's row (a press opens the session), its CPU, memory, running time
   and tokens, and its subtasks as boxes. TODO and DONE cards are one line: a press unfolds one, a
   second press opens its window.

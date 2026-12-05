@@ -11,7 +11,7 @@ use super::press::bring_back;
 use super::recent::{self, Again};
 use super::runs::{self, Phase, Run};
 use super::places::{folder_there, project_named, server_of};
-use super::{move_one, move_task, pool, procs, say, start, store};
+use super::{move_one, move_task, pool, procs, say, start, store, Cause};
 use crate::app::Shared;
 use crate::tasks::agents;
 use crate::tasks::ops::{self, Task};
@@ -92,7 +92,7 @@ pub(super) async fn from_shell(app: &Shared, r: &Run, server: &Arc<Server>, pane
 /// The conversation cannot go on: FAILED, its comment says why, and Run from scratch stays (AC-122).
 pub(super) async fn could_not_continue(app: &Shared, r: &Run, why: &str) -> Result<Value, String> {
     let (run, words) = (r.clone(), format!("Conversation {} could not be continued: {why}", r.agent_session.as_deref().unwrap_or("unknown")));
-    store(app, move |tx| super::fail(tx, &run, &words)).await?;
+    store(app, move |tx| super::fail_start(tx, &run, Cause::NoConversation, &words)).await?;
     super::told_all(app, r);
     Err(format!("{why}: use Run from scratch."))
 }

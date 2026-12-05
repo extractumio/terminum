@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::acts::{self, Later};
 use super::plan::{self, Act, Facts};
 use super::runs::{self, Run};
-use super::{move_task, procs, say, scale, start, store, Dispatcher, PaneWatch, BEAT, GAP};
+use super::{move_task, procs, say, scale, start, store, Cause, Dispatcher, PaneWatch, BEAT, GAP};
 use crate::app::Shared;
 use crate::tasks::ops;
 use crate::tmux::hookstate::Hooks;
@@ -148,6 +148,11 @@ fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, 
                 r.status = to.to_string();
                 changed.extend(r.ids.iter().cloned());
             }
+            Act::Fail { cause, words } => {
+                super::fail_task(tx, &r, cause, &words)?;
+                r.status = "FAILED".to_string();
+                changed.extend(r.ids.iter().cloned());
+            }
             Act::Say(words) => {
                 say(tx, &r, &words)?;
                 changed.extend(r.ids.iter().cloned());
@@ -198,8 +203,8 @@ pub(super) fn watch_subagents(tx: &rusqlite::Transaction, watch: &mut PaneWatch,
         let mut active = run.clone();
         active.open = runs::in_progress(tx, &run.id)?;
         active.ids.clone_from(&active.open);
-        let words = format!("Subagent {id} has been silent for 20 minutes and cannot be ended alone: it runs inside the agent. RUN goes on in this session.");
-        super::move_task(tx, &active, "FAILED", &words)?;
+        let words = format!("Subagent {id} has been silent for 20 minutes and cannot be ended alone: it runs inside the agent.");
+        super::fail_task(tx, &active, Cause::Interrupted, &words)?;
         for (id, step) in due {
             watch.subs.get_mut(&id).unwrap().told = step;
         }

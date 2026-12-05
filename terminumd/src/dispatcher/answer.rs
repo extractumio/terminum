@@ -322,13 +322,16 @@ fn accept(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attach
     Ok(json!({"done": true}))
 }
 
+/// What a task closed as not wanted says of its failure (terminum-kanban.md AC-296).
+const NOT_WANTED: &str = "A human closed it as not wanted.";
+
 /// Close: not wanted. What is written stays as the human's comment, the task fails and leaves the board, a RUN
 /// waiting for room is called off; refused while a run holds it.
 fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attached: &[String]) -> Result<Value, String> {
     let t = free(tx, id, a)?;
     close_out(tx, &t, a, "archive", text, attached)?;
     let now = ops::now();
-    ops::move_marked(tx, HUMAN, &t.id, "FAILED", Some(("archived", "archived, not wanted")), now)?;
+    crate::tasks::failure::fail(tx, HUMAN, &t.id, super::Cause::NotWanted, NOT_WANTED, now)?;
     ops::archive(tx, HUMAN, &t.id, true, now)?;
     Ok(json!({"archived": true}))
 }

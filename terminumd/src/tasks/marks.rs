@@ -59,11 +59,11 @@ struct Asks {
 fn asks(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
     let queued = crate::dispatcher::waits::queued_task("t");
     rows(tx, &format!("SELECT t.slug, t.status = 'FAILED', COALESCE(m.author != 'human', 0),
-            COALESCE((SELECT text FROM events e WHERE e.task = t.id AND e.kind = 'why' AND e.author = m.author AND e.rowid > m.rowid ORDER BY e.at DESC, e.rowid DESC LIMIT 1), m.text, ''),
+            COALESCE({why}, m.text, ''),
             COALESCE(m.rowid, 0), t.line_seen, t.project
         FROM tasks t LEFT JOIN events m ON m.rowid = (SELECT e.rowid FROM events e WHERE e.task = t.id AND e.kind = 'move' ORDER BY e.at DESC, e.rowid DESC LIMIT 1)
         WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND (t.status = 'FAILED' OR NOT {queued})
-            AND t.archived_at IS NULL AND (?1 IS NULL OR t.id = ?1) ORDER BY t.number DESC"), [one], |r| {
+            AND t.archived_at IS NULL AND (?1 IS NULL OR t.id = ?1) ORDER BY t.number DESC", why = super::failure::why_of("text")), [one], |r| {
         let (id, failed): (String, bool) = (r.get(0)?, r.get(1)?);
         let why = r.get::<_, String>(3)?;
         let words = match reason(&why) {

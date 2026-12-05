@@ -2,8 +2,8 @@
 // A task's comments and history in its window (terminum-kanban.md AC-107, AC-108, AC-149), read as a conversation:
 // a comment a card with a bar at its left in the color of its kind (a human's, an agent's, Dispatcher's, an agent's
 // questions), a line of history muted between them. What the task waits for the human to react to (its
-// agent's questions, its result, why it failed) is set apart to stand first, the rest then newest first; with
-// nothing to react to, all of it reads oldest first.
+// agent's questions, its result, why it failed as terminumd says it: AC-296) is set apart to stand first, the rest
+// then newest first; with nothing to react to, all of it reads oldest first.
 import { el, iconButton } from "./listparts.js";
 import { api, button, renderInto, row, say, shortStamp, timeOf } from "./kanbanutil.js";
 import { expandable } from "./expand.js";
@@ -21,8 +21,8 @@ export function editor(text, label) {
   return area;
 }
 
-/** What `t` waits for its human to react to, with its heading: the questions it waits with, a finished task's result
- *  (its agent's last comment), a failed one's last word from its agent or Dispatcher; none: null. */
+/** The comment `t` waits for its human to react to, with its heading: the questions it waits with, a finished task's
+ *  result (its agent's last comment); none: null. */
 function reactsTo(t) {
   const last = (heading, fits) => {
     const e = t.history.findLast((h) => h.kind === "comment" && fits(h));
@@ -30,8 +30,22 @@ function reactsTo(t) {
   };
   if (t.status === "WAIT FOR HUMAN") return last("Asks you", (e) => t.active_question ? e.id === t.active_question : e.questions);
   if (t.status === "DONE") return last("Result", (e) => e.author_kind === "agent");
-  if (t.status === "FAILED") return last("Why it failed", (e) => e.author_kind !== "human");
   return null;
+}
+
+/** Whether a failed task can be run again, as terminumd judged its cause: the label's words and its status box. */
+const RECOVERY = new Map([[true, ["Recoverable", "st-wait-for-human"]], [false, ["Not recoverable", "st-failed"]], [null, ["Cause unknown", ""]]]);
+
+/** Why a task failed (terminum-kanban.md AC-296), all of it terminumd's: who failed it and when, the reason, whether it
+ *  can be run again and what to do; a card in the danger color. */
+function failureRow(f) {
+  const li = el("li", "ev ev-comment ev-failure"), head = el("div", "evhead");
+  if (f.by) head.append(el("strong", null, f.by), timeOf(f.at, shortStamp(f.at)));
+  const said = el("div", "markdown"), way = el("div", "evrecover"), [label, box] = RECOVERY.get(f.recoverable ?? null);
+  renderInto(said, f.why);
+  way.append(el("span", `stbox word ${box}`, label), el("p", null, f.recover));
+  li.append(head, said, way);
+  return li;
 }
 
 /** `refresh(ended)` reads the task again, `ended` the part whose editor closed; `confirmed(question, yes, run)`
@@ -145,18 +159,19 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
     return li;
   }
 
-  function part(cls, heading, events) {
+  function part(cls, heading, rows) {
     const wrap = el("section", `tasksec ${cls}`), head = el("div", "sechead"), list = el("ol", "history");
     head.append(el("h3", null, heading));
-    list.append(...events.map(eventRow));
+    list.append(...rows);
     wrap.append(head, list);
     return wrap;
   }
 
-  const first = leads ? reactsTo(t) : null, others = t.history.filter((e) => e !== first?.e);
-  const comments = others.filter((e) => e.kind === "comment").length;
+  // a failed task leads with why it failed, whatever was said last; all of its history reads under it
+  const failed = leads ? t.failure : null, first = leads ? reactsTo(t) : null, others = t.history.filter((e) => e !== first?.e);
+  const comments = others.filter((e) => e.kind === "comment").length, lead = failed || first;
   return {
-    lead: first ? part("leads", first.heading, [first.e]) : null,
-    rest: first ? part("activity", `Earlier ${comments} · newest first`, others.reverse()) : part("activity", `Conversation ${comments}`, others),
+    lead: failed ? part("leads", "Why it failed", [failureRow(failed)]) : first ? part("leads", first.heading, [eventRow(first.e)]) : null,
+    rest: lead ? part("activity", `Earlier ${comments} · newest first`, others.reverse().map(eventRow)) : part("activity", `Conversation ${comments}`, others.map(eventRow)),
   };
 }
