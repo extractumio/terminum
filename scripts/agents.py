@@ -149,7 +149,7 @@ def build(platforms, build_id=None):
                 run(["cargo", "build", "--locked", "--release", "--target", target], env=env)
             elif p not in remote:  # off a Mac: both of its builds at once, on the Mac test runner (mac_build.py)
                 import mac_build
-                remote = mac_build.pair(bid, aid, {q: DIST / aid / q / ".terminumd.built" for q in mac_build.PAIR})
+                remote = mac_build.pair(bid, aid, {q: DIST / q / ".terminumd.built" for q in mac_build.PAIR})
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(".terminumd.new")  # checked before it is cached under its id
             if p in remote:
