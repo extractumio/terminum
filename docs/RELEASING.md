@@ -43,6 +43,51 @@ sets no quarantine.
 
 A build's compiler or linker `warning:` is said, by a release and by `make install`, and stops neither.
 
+## From Linux
+
+A Linux machine makes the whole package, a rehearsal and a release once its uncommitted `local.mk` names two
+accounts on the maintainer's Macs by their ssh names (what each does and refuses: spec AC-86 "a package made on Linux"):
+
+```make
+TM_MAC_RUNNER := mac-runner     # compiles the macOS pair; also runs make test-mac
+TM_MAC_SIGNER := mac-signer     # codesigns the pair, signs a release's SHA256SUMS
+```
+
+| Account | Holds | Needs |
+|---|---|---|
+| Mac test runner | no signing identity: it compiles the source it is sent | `rustup`, Python 3; an ssh key of the Linux machine |
+| Mac signer | the Developer ID, the release key | `scripts/mac_signer.py` as the forced command of a key only the Linux machine holds; nothing else of terminum |
+
+The two are different accounts: what compiles the tree runs its build scripts and its dependencies', so it never
+runs where the keys are. The maintainer sets the signer up once, at that Mac:
+
+```bash
+install -m 500 scripts/mac_signer.py ~/bin/terminum-signer      # from a commit on origin/main
+mkdir -m 700 -p ~/.config/terminum-signer                       # then its config, below, and the release key
+~/bin/terminum-signer store-passphrase                          # asks for the key's passphrase, keeps it in the keychain
+```
+
+`~/.config/terminum-signer/config`:
+
+```
+identity = Developer ID Application: <name> (<team id>)
+keychain = ~/Library/Keychains/<the keychain holding it>
+keychain_password_file = <a file only this account reads>
+release_key = ~/.config/terminum-signer/release-key
+lock = <the lock folder of other releases on this Mac, if any>
+```
+
+and in its `~/.ssh/authorized_keys`, one line for the Linux machine's key:
+
+```
+restrict,from="<the Linux machine's address>",command="/usr/bin/python3 /Users/alex/bin/terminum-signer" ssh-ed25519 AAAA…
+```
+
+`~/.config/terminum-signer/journal` holds a line per signature and per refusal. The Mac's sshd must accept no `TM_*`
+variable from a client (macOS's default accepts `LANG` and `LC_*` alone), and the keychain named keeps the five-minute
+auto-lock the signer sets: name one kept for releases, never the login keychain. Moving the release key there is the
+maintainer's own step; an agent neither copies it nor types its passphrase ([CLAUDE.md](../CLAUDE.md) §10).
+
 Release notes go in `docs/releases/vX.Y.Z.md`, landed from a worktree before `make release` (what it refuses there: AC-86).
 
 Who else could ship code to users is in [SECURITY.md](../SECURITY.md) ("The installer and
@@ -92,7 +137,7 @@ removes it.
 ## Builds for remote hosts
 
 `make agents` builds terminumd for the platforms of [terminum-remote.md](specs/terminum-remote.md) AC-86
-(Linux with the pinned zig); `make package` puts them into `dist/package` (what it holds:
+(Linux with the pinned zig; on Linux the macOS pair on the Mac test runner, "From Linux" above); `make package` puts them into `dist/package` (what it holds:
 [terminum-lifecycle.md](specs/terminum-lifecycle.md) §9 Package; no scripts) next to `install.sh`, which runs
 the package's terminumd for the Mac's architecture with `install`: the macOS build is the
 installer, the server and the `terminum` command at once. The helper a host gets is the build

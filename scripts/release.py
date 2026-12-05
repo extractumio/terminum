@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""Publish a release (AC-86) from the maintainer's Mac, the one machine that builds terminumd
-for macOS and Linux and holds the release key; only on the maintainer's request (CLAUDE.md
-§10). In this order, so that a failure leaves nothing public:
+"""Publish a release (AC-86) from the maintainer's Mac, which builds terminumd for macOS and
+Linux and holds the release key, or from a Linux machine whose macOS builds and signatures come
+from the maintainer's Macs (mac_build.py); only on the maintainer's request (CLAUDE.md §10). In
+this order, so that a failure leaves nothing public:
 
   1. checks: release notes in docs/releases/<tag>.md as origin/main holds them; a clean tree; a new version is above every v* tag and made at origin/main's
      HEAD, an existing tag must be HEAD; its release must not be published yet
@@ -11,7 +12,8 @@ for macOS and Linux and holds the release key; only on the maintainer's request 
      io.terminum.terminumd, so macOS keeps folder grants across upgrades (AC-08)
   3. sign SHA256SUMS through ssh-agent with the maintainer's key (TM_RELEASE_KEY, see
      signing_key.py), loaded for two minutes with the passphrase the login Keychain keeps
-     (no prompt) and removed from the agent afterwards; check it against release-signers
+     (no prompt) and removed from the agent afterwards; off a Mac the Mac signer signs it
+     (scripts/mac_signer.py); either way checked here against release-signers
   4. tag HEAD and push the tag; a draft release gets the package, install.sh, SHA256SUMS
      and SHA256SUMS.sig, and is published only then
 
@@ -25,6 +27,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import mac_build
 import package
 import signing_key
 
@@ -103,13 +106,30 @@ def check_unpublished(tag):
     return r.returncode == 0
 
 
+def off_mac():
+    """This machine cannot make or sign a macOS build: the maintainer's Macs do both (mac_build.py)."""
+    return package.agents.this_platform().startswith("linux-")
+
+
 def sign(sums):
-    """Sign SHA256SUMS through ssh-agent, then check the signature as installs will. The key
-    is in the agent only for this, at most two minutes."""
+    """SHA256SUMS.sig, by the release key here or on the Mac signer, checked as installs will check it."""
+    sums.with_name("SHA256SUMS.sig").unlink(missing_ok=True)
+    if off_mac():
+        try:
+            mac_build.sign(sums)
+        except package.agents.Failed as e:
+            sys.exit(str(e))
+    else:
+        sign_here(sums)
+    if not verify(sums, sums.with_name("SHA256SUMS.sig")):
+        sys.exit("the signature does not match release-signers: commit the key's public half (make signing-key)")
+
+
+def sign_here(sums):
+    """Sign SHA256SUMS through ssh-agent. The key is in the agent only for this, at most two minutes."""
     if not signing_key.KEY.is_file():
         sys.exit(f"no release key at {signing_key.KEY}: run make signing-key once")
     pub = signing_key.KEY.with_suffix(".pub")
-    sums.with_name("SHA256SUMS.sig").unlink(missing_ok=True)
     # no terminal and no askpass: it fails rather than asks when the Keychain has no passphrase
     r = subprocess.run(["ssh-add", "-t", "120", "--apple-use-keychain", str(signing_key.KEY)], stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, start_new_session=True, timeout=30,
@@ -121,8 +141,6 @@ def sign(sums):
         run("ssh-keygen", "-Y", "sign", "-q", "-f", str(pub), "-n", NAMESPACE, str(sums))
     finally:
         subprocess.run(["ssh-add", "-d", str(pub)], capture_output=True)
-    if not verify(sums, sums.with_name("SHA256SUMS.sig")):
-        sys.exit("the signature does not match release-signers: commit the key's public half (make signing-key)")
 
 
 def release_notes(tag, ref="origin/main"):
@@ -154,7 +172,7 @@ def publish(tag, draft, notes, head="HEAD"):
     """Tag `head`, push the tag (again, if an earlier run stopped after tagging), fill a draft
     release and publish it."""
     footer = ("Install or upgrade: curl -fsSL https://github.com/extractumio/terminum/releases/latest/download/install.sh | sh\n\n"
-              f"SHA256SUMS is signed with the release key {signing_key.fingerprint()}.")
+              f"SHA256SUMS is signed with the release key {signing_key.fingerprint(SIGNERS)}.")
     body = (notes.rstrip() + "\n\n" if notes.strip() else "") + footer + "\n"
     with tempfile.TemporaryDirectory(prefix="tm-release-") as folder:
         path = Path(folder) / "notes.md"
@@ -174,8 +192,14 @@ def check_settings():
     """What a release needs of this machine, before its long checks. The key itself is looked at by sign()."""
     if "ssh-" not in (SIGNERS.read_text() if SIGNERS.is_file() else ""):
         sys.exit("release-signers holds no release key: run make signing-key and commit it first")
-    if not os.environ.get("TM_CODESIGN_IDENTITY", "").strip():
-        sys.exit("TM_CODESIGN_IDENTITY is not set: a release is signed with the maintainer's Developer ID (docs/RELEASING.md)")
+    signing_key.fingerprint(SIGNERS)   # one key line, said before the long checks, not at publishing
+    if off_mac():
+        needed, why = ("TM_MAC_RUNNER", "TM_MAC_SIGNER"), "off a Mac a release's macOS builds are made and signed on the maintainer's Macs"
+    else:
+        needed, why = ("TM_CODESIGN_IDENTITY",), "a release is signed with the maintainer's Developer ID"
+    for name in needed:
+        if not os.environ.get(name, "").strip():
+            sys.exit(f"{name} is not set: {why} (docs/RELEASING.md)")
 
 
 def check_gate(head, gate_head):

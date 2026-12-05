@@ -3,7 +3,7 @@
 """Build terminumd for remote hosts (AC-86): one script on the Mac and on the runner. On a host
 terminumd runs as the files agent (`terminumd --agent`).
 
-Apple targets build with cargo; Linux targets build static (musl) with cargo-zigbuild and
+Apple targets build with cargo, off a Mac on the Mac test runner (mac_build.py); Linux targets build static (musl) with cargo-zigbuild and
 zig from the `ziglang` wheel, both pinned and kept in ./.toolchain. Output goes to
 dist/agents/<platform>/terminumd, one a platform, and is reused while the agent id (a hash of
 terminumd's sources and manifests) and the build it names (`--version`), both in its BUILD file
@@ -133,7 +133,7 @@ def build(platforms, build_id=None):
     env = tool_env()
     bid = build_id or env.get("TM_BUILD") or f"agent-{aid}"
     env.update(TM_AGENT_ID=aid, TM_BUILD=bid)
-    out = {}
+    out, remote = {}, {}
     for p in platforms:
         if p not in TARGETS:
             raise Failed(f"unknown platform {p} (one of {', '.join(TARGETS)})")
@@ -147,11 +147,15 @@ def build(platforms, build_id=None):
                 run(["cargo", "zigbuild", "--locked", "--release", "--target", target], env=env)
             elif native().startswith("macos-"):
                 run(["cargo", "build", "--locked", "--release", "--target", target], env=env)
-            else:
-                raise Failed(f"{p} builds only on macOS")
+            elif p not in remote:  # off a Mac: both of its builds at once, on the Mac test runner (mac_build.py)
+                import mac_build
+                remote = mac_build.pair(bid, aid, {q: DIST / aid / q / ".terminumd.built" for q in mac_build.PAIR})
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(".terminumd.new")  # checked before it is cached under its id
-            shutil.copy2(TERMINUMD / "target" / target / "release/terminumd", tmp)
+            if p in remote:
+                remote.pop(p).replace(tmp)
+            else:
+                shutil.copy2(TERMINUMD / "target" / target / "release/terminumd", tmp)
             if p == native():  # asked, else found in its bytes
                 got = says(tmp)
             else:

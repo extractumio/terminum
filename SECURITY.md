@@ -267,8 +267,12 @@ days and that is not Dispatcher's. What the agent ran in the background ends wit
   turns it off (`terminum-lifecycle.md` AC-17).
 - **The installer and releases**: `install.sh` and `terminum upgrade` verify the signature of
   `SHA256SUMS` with the release key they carry, before the checksum, and refuse root. Releases are
-  built and signed only on the maintainer's Mac (`docs/RELEASING.md`; `terminum-lifecycle.md` §9
-  Security). The folder access macOS grants terminumd passes to every program in terminum's tmux,
+  built on the maintainer's own machines and signed only on the maintainer's Macs, a release made
+  on Linux through its Mac signer (`docs/RELEASING.md` "From Linux"; `terminum-lifecycle.md` §9
+  Security). **Left** with a Mac signer: a program running as the maintainer on the Linux machine
+  that holds the signer's ssh key can have any Mach-O signed with the Developer ID and any list of
+  sums in a release's shape, a future version's too, signed with the release key; the signer's
+  journal records each, and nothing is public without the maintainer's GitHub account. The folder access macOS grants terminumd passes to every program in terminum's tmux,
   agents too. The repository's rulesets refuse everyone a force-push to `main` or its deletion,
   and a moved or deleted `v*` tag; fast-forward pushes and new tags pass. **Left**:
   whoever controls the maintainer's GitHub account can replace a release's `install.sh`, which a

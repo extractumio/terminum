@@ -149,7 +149,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(all(body == bodies[0] for body in bodies))
         self.assertTrue(bodies[0].startswith(notes + "\n"))
         self.assertIn("Install or upgrade:", bodies[0])
-        self.assertIn(release.signing_key.fingerprint(), bodies[0])
+        self.assertIn(release.signing_key.fingerprint(release.SIGNERS), bodies[0])
         self.assertEqual(paths[0], paths[1], "one file is shared by create and final edit")
         self.assertTrue(all(not path.exists() for path in paths), "temporary files are removed")
 
@@ -219,7 +219,8 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_release_needs_the_developer_id(self):
         os.environ["TM_CODESIGN_IDENTITY"] = " "
-        self.assertIn("TM_CODESIGN_IDENTITY is not set", self.refused(release.check_settings))
+        with mock.patch.object(release, "off_mac", return_value=False):
+            self.assertIn("TM_CODESIGN_IDENTITY is not set", self.refused(release.check_settings))
 
     def test_a_package_without_both_linux_builds_is_not_released(self):
         with mock.patch.object(release, "check_source", return_value="abc"), mock.patch.object(release, "release_notes", return_value="x"), \
