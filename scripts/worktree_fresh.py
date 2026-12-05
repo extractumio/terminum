@@ -42,7 +42,7 @@ PIPELINE = {"CLAUDE.md", "Makefile", ".claude/settings.json", "scripts/check_all
             "scripts/check_step.py", "scripts/check_cancel.py", "scripts/check_docs.py", "scripts/check_tests.py", "scripts/heavy_slots.py",
             "scripts/land.py", "scripts/land_stages.py", "scripts/load_gate.py", "scripts/release_turn.py", "scripts/release_tree.py",
             "scripts/gate_retry.py", "scripts/gate_record.py",
-            "scripts/worktree.py", "scripts/worktree_fresh.py", "scripts/cargo_profile.py",
+            "scripts/worktree.py", "scripts/worktree_fresh.py", "scripts/cargo_profile.py", "scripts/tree_builds.py",
             "scripts/process_cwd.py", "scripts/test_scripts.py",
             "scripts/check_logs.py", "scripts/log_sink.rs", "terminumd/src/logs/rotation.rs", "terminumd/src/fslock.rs",
             "scripts/check_slots.py", "scripts/live_slots.py"}
@@ -111,7 +111,7 @@ def fresh(start=False, cwd="."):
         lines.append("terminum: git fetch failed: origin/main is as last known.")
     if names := [said_name(path) + (" (holds uncommitted work: not finished)" if holds_work(path) else "") for path in done]:
         lines.append(f"terminum: merged worktrees still here: {', '.join(names)}. Your own: scripts/worktree.py remove "
-                     "<slug> from the primary checkout; clean ones idle for an hour go by themselves.")
+                     "<slug> from the primary checkout; clean ones idle for 10 minutes go by themselves.")
     return lines
 
 

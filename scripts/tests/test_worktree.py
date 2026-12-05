@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -76,10 +77,12 @@ class Repo(unittest.TestCase):
         sh(self.primary, "git", "push", "-q", "origin", "main")
         return path
 
-    def idle(self, path, branch):
+    def idle(self, path, branch, seconds=None):
+        """The tree's index and branch log last written `seconds` ago (default: long ago)."""
         names = sh(path, "git", "rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", f"logs/refs/heads/{branch}")
+        at = 1 if seconds is None else time.time() - seconds
         for name in names.splitlines():
-            os.utime(name, (1, 1))
+            os.utime(name, (at, at))
 
     def push_from_another_clone(self, name="other.txt"):
         other = Path(self.tmp.name) / "other"
@@ -331,6 +334,44 @@ class Worktrees(Repo):
         self.assertFalse(path.exists())
         self.assertFalse(worktree.has_ref("refs/heads/feat/done", self.primary))
 
+    def test_cleanup_takes_the_tree_its_batch_landed_at_once(self):  # AC-104
+        landed, earlier = self.merged_tree("landed"), self.merged_tree("earlier")
+        base = sh(self.primary, "git", "rev-parse", "HEAD~1")   # main before the batch that merged feat/landed
+        batch = {"TM_INTEGRATION_SHA": sh(self.primary, "git", "rev-parse", "HEAD"), "TM_INTEGRATION_BASE": base}
+        sh(self.primary, "git", "reset", "-q", "--hard", "HEAD~1")
+        sh(self.primary, "git", "merge", "-q", "--no-edit", "feat/landed")
+        batch = {"TM_INTEGRATION_SHA": sh(self.primary, "git", "rev-parse", "HEAD"),
+                 "TM_INTEGRATION_BASE": sh(self.primary, "git", "rev-parse", "HEAD~1")}
+        with mock.patch.dict(os.environ, batch):
+            said = worktree.sweep(self.primary)
+        self.assertIn(f"removed {landed}", said, "its batch landed it: no wait")
+        self.assertTrue(earlier.exists(), "landed before this batch and just merged: it waits as before")
+
+    def test_sweep_parks_a_tree_untouched_a_week_and_keeps_its_branch(self):  # AC-104
+        ahead, _ = worktree.add("ahead", cwd=self.primary)
+        commit(ahead, "ahead.txt")
+        recent, _ = worktree.add("recent", cwd=self.primary)
+        commit(recent, "recent.txt")
+        dirty, _ = worktree.add("dirty", cwd=self.primary)
+        commit(dirty, "dirty.txt")
+        (dirty / "notes.txt").write_text("uncommitted")
+        self.idle(ahead, "feat/ahead", worktree.PARK + 60)
+        self.idle(recent, "feat/recent", worktree.PARK - 3600)
+        self.idle(dirty, "feat/dirty", worktree.PARK + 60)
+        said = worktree.sweep(self.primary)
+        self.assertIn("parked ahead: untouched 7 days; worktree.py add ahead --branch feat/ahead brings it back", said)
+        self.assertIn("kept dirty: in use or holding changes (worktree.py list)", said)
+        self.assertFalse(ahead.exists())
+        self.assertTrue(recent.exists() and dirty.exists())
+        self.assertTrue(worktree.has_ref("refs/heads/feat/ahead", self.primary), "the work stays in its branch")
+        self.assertIn("(no tree)\tfeat/ahead\t1 commits not in origin/main\tworktree.py add ahead --branch feat/ahead brings it back",
+                      worktree.listing(self.primary))
+        path, lines = worktree.add("ahead", branch="feat/ahead", cwd=self.primary)
+        self.assertTrue((path / "ahead.txt").is_file(), "brought back with its commit")
+        self.assertTrue(lines[0].startswith("feat/ahead at "))
+        with self.assertRaisesRegex(worktree.Refused, "no branch feat/none"):
+            worktree.add("none", branch="feat/none", cwd=self.primary)
+
     def test_sweep_leaves_what_never_held_work_or_still_holds_some(self):
         new, _ = worktree.add("new", cwd=self.primary)            # an ancestor of main with nothing of its own
         forward, _ = worktree.add("forward", cwd=self.primary)
@@ -351,7 +392,7 @@ class Worktrees(Repo):
         sh(forward, "git", "merge", "-q", "--ff-only", "origin/main")   # the behind line's advice, nothing of its own
         trees = {new: "new", forward: "forward", reset: "reset", ahead: "ahead", partly: "partly", dirty: "dirty", ignored: "ignored"}
         for tree, slug in trees.items():
-            self.idle(tree, f"feat/{slug}")
+            self.idle(tree, f"feat/{slug}", worktree.IDLE * 2)   # past the merged trees' wait, far from parking
         said = worktree.sweep(self.primary)
         for tree in trees:
             self.assertTrue(tree.exists(), tree)
@@ -385,7 +426,7 @@ class Worktrees(Repo):
         sh(rebased, "git", "fetch", "-q", "origin")
         sh(rebased, "git", "rebase", "-q", "origin/main")
         self.idle(pulled, "feat/pulled")
-        self.idle(rebased, "feat/rebased")
+        self.idle(rebased, "feat/rebased", worktree.IDLE * 2)   # not finished; parking is another test's
         said = worktree.sweep(self.primary)
         self.assertIn(f"removed {pulled}", said)
         self.assertTrue(rebased.exists(), said)
@@ -405,7 +446,7 @@ class Worktrees(Repo):
         (path / "local.mk").unlink(missing_ok=True)
         (path / "local.mk").write_text("own settings")
         said = "\n".join(worktree.listing(self.primary))
-        self.assertIn("sweep takes it once clean and idle for an hour", said)
+        self.assertIn("sweep takes it once clean and idle for 10 minutes", said)
         self.assertIn("1 ignored to keep", said)
 
     def test_add_sweeps_for_those_without_claude_codes_hooks(self):

@@ -408,7 +408,8 @@ def main(argv):
             return land_stages.run_stage(argv[0], argv[1] if len(argv) > 1 else None, primary)
         # the project's integration on: terminum runs the stages; this tree is queued, never pushed from here
         if land_stages.integration_on(tree, os.environ.get("TASK")):
-            return land_stages.queue(tree, os.environ.get("TASK"), os.environ.get("RESULT"), on=lambda *_: True)
+            queued = land_stages.queue(tree, os.environ.get("TASK"), os.environ.get("RESULT"), on=lambda *_: True)
+            return queued or remove_tree(primary, tree)   # landed: its tree goes now, as after a landing here
     except Stop as stop:
         print(f"land: {stop}", file=sys.stderr)
         return stop.code
@@ -436,11 +437,13 @@ def main(argv):
         print(ci)
     if late and late[0]:
         print(red(late[0]))   # timed checks skipped or passed only on retry: the report says so
+    return remove_tree(primary, tree)
+
+
+def remove_tree(primary, tree):
+    """A landed tree removed, as delete_worktree.sh removes it; one still in use stays for the sweep. Exit status 0."""
     os.chdir(primary)
-    if not tree.is_dir():
-        return 0
-    gone = subprocess.run([str(primary / "scripts" / "delete_worktree.sh"), argv[0]])
-    if gone.returncode:
+    if tree.is_dir() and subprocess.run([str(primary / "scripts" / "delete_worktree.sh"), tree.name]).returncode:
         print(f"{tree} stays: see above; the Stop hook's sweep takes it when it is free", file=sys.stderr)
     return 0
 
