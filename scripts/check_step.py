@@ -129,14 +129,19 @@ def end_pids(pids, expected=None):
 
 
 def files_in(folder):
-    """What is left, relative: an empty tmux-<uid> is tmux's own and does not count."""
+    """What is left, relative. Not counted, each a program's own: tmux's empty tmux-<uid>, and the scratch folders
+    of a real Claude Code a check started (claude-<uid>, cc-socks), which it keeps in TMPDIR on Linux and in /tmp,
+    outside this folder, on a Mac."""
     try:
         os.rmdir(os.path.join(folder, f"tmux-{os.getuid()}"))
     except OSError:
         pass
-    return sorted(os.path.relpath(os.path.join(parent, name), folder)
-                  for parent, _, names in os.walk(folder) for name in names or [""]
-                  if (parent != folder or names) and os.path.relpath(os.path.join(parent, name), folder) != owned_children.NAME)
+    left = []
+    for parent, folders, names in os.walk(folder):
+        if parent == folder:
+            folders[:] = [name for name in folders if name not in (f"claude-{os.getuid()}", "cc-socks")]
+        left += [os.path.relpath(os.path.join(parent, name), folder) for name in names or [""] if parent != folder or names]
+    return sorted(name for name in left if name != owned_children.NAME)
 
 
 def run(command, folder, cancelled, private_group=False):
