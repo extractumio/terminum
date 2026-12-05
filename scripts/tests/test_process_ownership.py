@@ -211,6 +211,28 @@ class Ownership(unittest.TestCase):
                 else:
                     self.assertEqual(worktree.working_in(folder), {})
 
+    def test_linux_a_capability_this_process_lacks_keeps_a_cwd_as_another_users(self):
+        """AC-102: the user's own systemd manager holds a permitted capability, so /proc refuses its cwd to its
+        own user; a process with no more capabilities than this one that is refused still fails the inspection."""
+        folder = Path("/tmp/private").resolve()
+        ids = "Name:\tsystemd\nUid:\t501\t501\t501\t501\nGid:\t20\t20\t20\t20\n"
+        more, none = ids + "CapPrm:\t0000000800000000\n", ids + "CapPrm:\t0000000000000000\n"
+        for theirs, mine, fails in [(more, none, False), (more, more, True), (none, more, True), (none, none, True)]:
+            def read_text(path, *_, theirs=theirs, mine=mine, **__):
+                return mine if str(path) == "/proc/self/status" else theirs
+            with self.subTest(theirs=theirs[-17:], mine=mine[-17:]), \
+                    mock.patch.object(worktree.Path, "resolve", return_value=folder), \
+                    mock.patch.object(worktree.Path, "exists", return_value=True), \
+                    mock.patch.object(worktree.Path, "iterdir", return_value=[Path("/proc/42")]), \
+                    mock.patch.object(worktree.os, "readlink", side_effect=PermissionError()), \
+                    mock.patch.object(worktree.Path, "read_text", autospec=True, side_effect=read_text), \
+                    mock.patch.object(worktree.Path, "stat", return_value=SimpleNamespace(st_uid=os.getuid())):
+                if fails:
+                    with self.assertRaises(process_cwd.InspectionError):
+                        worktree.working_in(folder)
+                else:
+                    self.assertEqual(worktree.working_in(folder), {})
+
 
 if __name__ == "__main__":
     unittest.main()
