@@ -5,9 +5,9 @@ terminumd runs as the files agent (`terminumd --agent`).
 
 Apple targets build with cargo; Linux targets build static (musl) with cargo-zigbuild and
 zig from the `ziglang` wheel, both pinned and kept in ./.toolchain. Output goes to
-dist/agents/<agent id>/<platform>/terminumd and is reused while the agent id (a hash of
-terminumd's sources and manifests) and the build it names (`--version`, its BUILD file beside
-it) are unchanged; a build removes the folders of other agent ids (`prune`).
+dist/agents/<platform>/terminumd, one a platform, and is reused while the agent id (a hash of
+terminumd's sources and manifests) and the build it names (`--version`), both in its BUILD file
+beside it, are unchanged; else it is built anew in its place.
 
     python3 scripts/agents.py id                       print the agent id
     python3 scripts/agents.py toolchain                install the pinned toolchain (once)
@@ -21,7 +21,6 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -138,9 +137,9 @@ def build(platforms, build_id=None):
     for p in platforms:
         if p not in TARGETS:
             raise Failed(f"unknown platform {p} (one of {', '.join(TARGETS)})")
-        dest = DIST / aid / p / "terminumd"
-        stamp = dest.with_name("BUILD")  # the build the cached one names: another is built anew
-        if not dest.is_file() or not stamp.is_file() or stamp.read_text().strip() != bid:
+        dest = DIST / p / "terminumd"
+        stamp = dest.with_name("BUILD")  # the agent id and build the cached one names: another is built anew
+        if not dest.is_file() or not stamp.is_file() or stamp.read_text().strip() != f"{aid} {bid}":
             target = TARGETS[p]
             if p.startswith("linux-"):  # the same way on the Mac and on the Linux runner
                 if zigbuild_version() != ZIGBUILD:
@@ -162,29 +161,22 @@ def build(platforms, build_id=None):
                 tmp.unlink()
                 raise Failed(f"{target} terminumd says agent id {got[0]}, build {got[1]}; expected {aid}, {bid}")
             tmp.replace(dest)
-            stamp.write_text(bid + "\n")
+            stamp.write_text(f"{aid} {bid}\n")
         out[p] = dest
-    if gone := prune(aid):
-        print(f"agents: {len(gone)} older agent ids' builds removed from {DIST.relative_to(REPO)}", flush=True)
+    drop_others(DIST)
     return out
 
 
-FRESH_S = 3600   # a folder written this recently may be another build's of this checkout, still copying
-
-
-def prune(keep, dist=DIST, now=None):
-    """Removes the folders of agent ids but `keep` (AC-206): a build is reused only for its own id, so an older
-    source's builds are never used again. One written in the last FRESH_S stays. Returns the names removed."""
-    now = time.time() if now is None else now
-    gone = []
-    for folder in sorted(dist.iterdir()) if dist.is_dir() else []:
-        if folder.name == keep or not folder.is_dir() or folder.is_symlink():
+def drop_others(dist):
+    """Removes what dist holds but the platforms' folders: the per-agent-id folders an older layout kept for every
+    source (AC-206). A failure is said; the build stands."""
+    for entry in sorted(dist.iterdir()) if dist.is_dir() else []:
+        if entry.name in TARGETS:
             continue
-        if now - max(p.stat().st_mtime for p in [folder, *folder.iterdir()]) < FRESH_S:
-            continue
-        shutil.rmtree(folder, ignore_errors=True)
-        gone.append(folder.name)
-    return gone
+        try:
+            shutil.rmtree(entry) if entry.is_dir() and not entry.is_symlink() else entry.unlink()
+        except OSError as e:
+            print(f"agents: {entry} not removed: {e}", file=sys.stderr)
 
 
 
