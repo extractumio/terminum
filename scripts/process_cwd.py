@@ -46,23 +46,22 @@ def linux_directories():
             continue
         except PermissionError:
             try:
-                if entry.stat().st_uid != os.getuid() or privileged(entry):
-                    continue  # another user's, a setuid or setgid program's, one with a capability more: kept from this user
+                if entry.stat().st_uid != os.getuid() or protected(entry):
+                    continue  # another user's, or one the kernel keeps from its own user
             except (FileNotFoundError, ProcessLookupError):
                 continue
             raise
     return found
 
 
-def privileged(entry):
-    """Whether the kernel keeps /proc's `entry`'s cwd from its own user as from another: it runs a setuid or setgid
-    program (tmux's utempter, ssh-agent: an effective, saved or file-system id other than its real one), or holds a
-    permitted capability this process lacks (the user's own systemd manager keeps one)."""
-    status = (entry / "status").read_text()
-    ids = [line.split()[1:] for line in status.splitlines() if line.startswith(("Uid:", "Gid:"))]
-    if len(ids) == 2 and any(len(set(row)) != 1 for row in ids):
+def protected(entry):
+    """Whether the kernel keeps /proc's `entry`'s cwd from its own user as from another: its files are not this
+    user's (it runs a setuid or setgid program or changed its user since it started: tmux's utempter, ssh-agent,
+    the user's own ssh sessions), or it holds a permitted capability this process lacks (the user's own systemd
+    manager)."""
+    if os.lstat(entry / "cwd").st_uid != os.getuid():
         return True
-    return bool(permitted(status) & ~permitted(Path("/proc/self/status").read_text()))
+    return bool(permitted((entry / "status").read_text()) & ~permitted(Path("/proc/self/status").read_text()))
 
 
 def permitted(status):
