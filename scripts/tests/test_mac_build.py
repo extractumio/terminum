@@ -187,6 +187,7 @@ class RunnerTest(Fixture):
                 mock.patch.object(mac_build, "pair", side_effect=made) as pair:
             got = agents.build(list(mac_build.PAIR), "v1.2.3")
             self.assertEqual(pair.call_count, 1, "both in one run of the runner")
+            self.assertEqual(sorted(p.name for p in (self.root / "dist").iterdir()), sorted(mac_build.PAIR), "a folder per platform, no other")
             self.assertTrue(all(b"v1.2.3" in path.read_bytes() for path in got.values()))
             agents.build(list(mac_build.PAIR), "v1.2.3")
             self.assertEqual(pair.call_count, 1, "the same build: the cached pair")
