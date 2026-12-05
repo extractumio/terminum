@@ -236,23 +236,28 @@ def add(slug, kind="feat", base="origin/main", cwd=".", branch=None):
     if kind not in KINDS:
         raise Refused(f"invalid kind {kind!r}: one of {', '.join(KINDS)}")
     primary = primary_of(cwd)
-    path, existing, branch = primary / ".worktrees" / slug, branch, branch or f"{kind}/{slug}"
+    path = primary / ".worktrees" / slug
     if path.exists():
         raise Refused(f"{path} exists")
-    if has_ref(f"refs/heads/{branch}", primary) != bool(existing):
-        raise Refused(f"no branch {branch}" if existing else f"branch {branch} exists: another slug, or remove its tree first")
-    if not existing and base.startswith("origin/") and (failed := fetched(primary, 120)):
-        raise Refused(f"git fetch origin: {failed}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if existing:
+    if branch:   # one a sweep parked, checked out again as it is
+        if not has_ref(f"refs/heads/{branch}", primary):
+            raise Refused(f"no branch {branch}")
+        path.parent.mkdir(parents=True, exist_ok=True)
         git("worktree", "add", "--quiet", str(path), branch, cwd=primary)
+        lines = [f"{branch} at {path} ({git('log', '--oneline', '-1', cwd=path)})"]
     else:
+        branch = f"{kind}/{slug}"
+        if has_ref(f"refs/heads/{branch}", primary):
+            raise Refused(f"branch {branch} exists: another slug, or remove its tree first")
+        if base.startswith("origin/") and (failed := fetched(primary, 120)):
+            raise Refused(f"git fetch origin: {failed}")
+        path.parent.mkdir(parents=True, exist_ok=True)
         git("worktree", "add", "--quiet", "--no-track", "-b", branch, str(path), base, cwd=primary)
-    lines = [f"{branch} at {path}" + ("" if existing else f" from {base}") + f" ({git('log', '--oneline', '-1', cwd=path)})"]
-    unpushed = count(f"{base}..main", primary) if not existing and base != "main" and has_ref("main", primary) else 0
-    if unpushed:
-        lines.append(f"warning: main has {unpushed} commits not in {base}, so this tree lacks them "
-                     f"(their rules and tools too); --from main starts from them")
+        lines = [f"{branch} at {path} from {base} ({git('log', '--oneline', '-1', cwd=path)})"]
+        unpushed = count(f"{base}..main", primary) if base != "main" and has_ref("main", primary) else 0
+        if unpushed:
+            lines.append(f"warning: main has {unpushed} commits not in {base}, so this tree lacks them "
+                         f"(their rules and tools too); --from main starts from them")
     try:
         lines += link(path, primary)
         lines += sweep(primary)
@@ -303,28 +308,34 @@ def said_name(path):
     return path.name if SLUG.match(path.name) else "(unusual name)"
 
 
-def landed_now(branch, cwd, env=os.environ):
+def landed_now(branch, cwd):
     """In a landing's Cleanup: whether its batch landed the branch (in the batch's commit, not in the base it built on)."""
-    sha, base = env.get("TM_INTEGRATION_SHA"), env.get("TM_INTEGRATION_BASE")
+    sha, base = os.environ.get("TM_INTEGRATION_SHA"), os.environ.get("TM_INTEGRATION_BASE")
     ancestor = lambda rev: git("merge-base", "--is-ancestor", branch, rev, cwd=cwd, check=False).returncode == 0
     return bool(sha and base) and ancestor(sha) and not ancestor(base)
 
 
+def bring_back(slug, branch):
+    return f"worktree.py add {slug if SLUG.match(slug) else '<slug>'} --branch {branch} brings it back"
+
+
 def sweep(cwd="."):
+    """Each tree in .worktrees on a branch: its own work landed, removed after IDLE (at once in the Cleanup of the batch
+    that landed it); work not landed, parked after PARK: removed, its branch kept. Both as remove would."""
     primary, lines = primary_of(cwd), []
-    done = finished(primary)
-    parked = {path: branch for path, branch in trees(primary).items()
-              if path.parent == primary / ".worktrees" and path.exists() and branch and path not in done
-              and not merged(branch, primary)}   # work not landed only: remove keeps its branch
-    for path, branch in [*done.items(), *parked.items()]:
+    for path, branch in trees(primary).items():
+        if path.parent != primary / ".worktrees" or not path.exists() or not branch:
+            continue
         try:
-            if path in done and (landed_now(branch, primary) or idle_for(path, branch) >= IDLE):
+            idle = idle_for(path, branch)
+            if idle < IDLE and not os.environ.get("TM_INTEGRATION_SHA"):
+                continue   # cheap first: none goes sooner, but in a batch's Cleanup
+            if merged(branch, primary):
+                if own_work(branch, primary) and (idle >= IDLE or landed_now(branch, primary)):
+                    lines += remove(str(path), cwd=primary)
+            elif idle >= PARK:
                 lines += remove(str(path), cwd=primary)
-            elif path in parked and idle_for(path, branch) >= PARK:
-                lines += remove(str(path), cwd=primary)
-                if has_ref(f"refs/heads/{branch}", primary):
-                    lines.append(f"parked {said_name(path)}: untouched {PARK // 86_400} days; worktree.py add "
-                                 f"{said_name(path)} --branch {branch} brings it back")
+                lines.append(f"parked {said_name(path)}: untouched {PARK // 86_400} days; {bring_back(path.name, branch)}")
         except (Refused, OSError, ValueError):
             if path.exists():  # else a parallel sweep took it
                 lines.append(f"kept {said_name(path)}: in use or holding changes (worktree.py list)")
@@ -400,19 +411,19 @@ def listing(cwd="."):
         dirty = len(git("status", "--porcelain", cwd=path).splitlines())
         ahead, own = count("origin/main..HEAD", path), count("main..HEAD", path)
         in_main = merged("HEAD", path)
-        state = ("merged: sweep takes it once clean and idle for 10 minutes" if branch and in_main and own_work(branch, path)
+        state = (f"merged: sweep takes it once clean and idle for {IDLE // 60} minutes" if branch and in_main and own_work(branch, path)
                  else "no commits of its own" if not ahead and not own
                  else "merged into origin/main or main: remove by hand" if in_main
                  else f"{'?' if ahead is None else ahead} commits not in origin/main")
         processes = f"process count unknown: {failure}" if failure else f"{len(working_in(path, snapshot))} processes in it"
         lines.append(f"{path}\t{branch or '(detached)'}\t{dirty} uncommitted\t{len(kept_files(path))} ignored to keep\t"
                      f"{state}\t{processes}")
-    held = {branch for branch in trees(cwd).values() if branch}
+    held = {branch for _, branch in entries if branch}
     for branch in git("for-each-ref", "--format=%(refname:short)", *(f"refs/heads/{k}/" for k in KINDS), cwd=cwd).split():
         if branch not in held and not merged(branch, cwd):
-            ahead, slug = count(f"origin/main..{branch}", cwd), branch.split("/", 1)[1]
+            ahead = count(f"origin/main..{branch}", cwd)
             lines.append(f"(no tree)\t{branch}\t{'?' if ahead is None else ahead} commits not in origin/main\t"
-                         f"worktree.py add {slug if SLUG.match(slug) else '<slug>'} --branch {branch} brings it back")
+                         f"{bring_back(branch.split('/', 1)[1], branch)}")
     return lines or ["no worktrees besides the primary checkout"]
 
 

@@ -149,7 +149,7 @@ class Stages(test_land.Repos, unittest.TestCase):
                     mock.patch.object(L, "primary_of", return_value=self.primary), \
                     mock.patch.object(stages, "integration_on", return_value=True), \
                     mock.patch.object(stages, "queue", return_value=exit_code), \
-                    mock.patch.object(L, "remove_tree", side_effect=lambda primary, t: gone.append(t) or 0):
+                    mock.patch.object(L, "remove_tree", side_effect=lambda primary, t: gone.append(t)):
                 self.assertEqual(L.main(["queued"]), exit_code)
                 self.assertEqual(gone, removed, "landed: removed at once; red: it stays for the fix")
 

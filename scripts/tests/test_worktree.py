@@ -359,8 +359,8 @@ class Worktrees(Repo):
         sh(reset, "git", "reset", "-q", "--hard", "HEAD~1")       # its commit lives on in reflogs alone: a person decides
         detached = self.primary / ".worktrees" / "detached"       # as .worktrees/release and rehearse are
         sh(self.primary, "git", "worktree", "add", "-q", "--detach", str(detached), "HEAD")
-        for tree in (reset, detached):
-            self.idle(tree, "feat/reset" if tree == reset else "none", worktree.PARK + 60)
+        self.idle(reset, "feat/reset", worktree.PARK + 60)
+        self.idle(detached, "none", worktree.PARK + 60)
         self.idle(ahead, "feat/ahead", worktree.PARK + 60)
         self.idle(recent, "feat/recent", worktree.PARK - 3600)
         self.idle(dirty, "feat/dirty", worktree.PARK + 60)
