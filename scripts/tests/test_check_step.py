@@ -151,6 +151,18 @@ class Guard(unittest.TestCase):
         status, err, _ = guarded(f'mkdir "$TMPDIR/tmux-{os.getuid()}"')
         self.assertEqual((status, err), (0, ""))
 
+    def test_a_real_claude_codes_own_scratch_does_not_count(self):
+        """AC-102: on Linux Claude Code keeps claude-<uid> and cc-socks in TMPDIR, the step's own folder."""
+        scratch = f'mkdir -p "$TMPDIR/claude-{os.getuid()}/-work/session" "$TMPDIR/cc-socks"; touch "$TMPDIR/claude-{os.getuid()}/-work/session/f"'
+        status, err, folder = guarded(scratch)
+        self.assertEqual((status, err), (0, ""))
+        self.assertFalse(os.path.exists(folder), "it goes with the step's folder")
+        status, err, _ = guarded(scratch + f'; mkdir "$TMPDIR/claude-{os.getuid() + 1}" "$TMPDIR/tm-x"; touch "$TMPDIR/tm-x/cc-socks"')
+        self.assertEqual(status, 3, "another user's name, or the same name deeper, is a leftover")
+        self.assertIn(f"LEFT claude-{os.getuid() + 1}", err)
+        self.assertIn("LEFT tm-x/cc-socks", err)
+        self.assertNotIn(f"LEFT claude-{os.getuid()}/", err)
+
     def test_a_left_file_fails_a_passing_run_and_goes(self):
         status, err, folder = guarded(f'mkdir -p "$TMPDIR/tmux-{os.getuid()}" "$TMPDIR/tm-x"; touch "$TMPDIR/tmux-{os.getuid()}/tm-test-a" "$TMPDIR/tm-x/f"')
         self.assertEqual(status, 3)

@@ -489,6 +489,7 @@ Scenario: AC-102 edge — another session's run is no leftover of this one
   Given another session's test run with folders in the temporary folder and sockets of its own
   When a step of make check ends
   Then none of them counts and none is touched, and tmux's own empty tmux-<uid> folder does not count either
+  And the scratch folders of a real Claude Code the step started (claude-<uid>, cc-socks at the top of the step's private folder, where Claude Code keeps them on Linux) do not count and go with that folder; a process left still fails the step
 ```
 
 ### AC-103 — The docs keep their shape [SHOULD / P1]
