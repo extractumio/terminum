@@ -4,7 +4,8 @@
 // pane over the board's right part and reads the report after 2 seconds; Esc gives the columns back; U, Backspace and
 // Undo; the row's menu; Find; a critical report's line; each row's type and sender; a body shown as the Files viewer shows
 // a document (code highlighted, Mermaid drawn, an HTML document in a frame without scripts, no file read but its own);
-// the session page with no Inbox, its row's envelope opening the board with the report.
+// the session page with no Inbox, its row's envelope opening the board with the report; the type as the label alone, no
+// Outcome section; under the body Ask (the report's conversation, or a new session on an agent), Create task and Archive.
 import { check, until } from "./check.mjs";
 import { drawn, fakeBoard, openPage, ORIGIN, PHONE, serveRenderers, shot, THEME, WIDE } from "./fake.mjs";
 
@@ -14,14 +15,17 @@ const report = (id, extra = {}) => ({ id, project: "api", project_name: "API", p
   updated_at: NOW - 3600, deleted_at: null, number: Number(id.split("-")[1]), ...extra });
 /** Bodies an agent wrote: Markdown with code, a diagram and pictures it may not read; an HTML document with a script. */
 const BODIES = {
-  "R_API-7": "## Findings\n\n- **serde** 1.0.200\n\n```rust\nfn main() { let x = 1; }\n```\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n![key](../../.ssh/id.png) ![home](/Users/alex/a.png)\n",
+  "R_API-7": "## Outcome\nattention\n\n## Findings\n\n- **serde** 1.0.200\n\n```rust\nfn main() { let x = 1; }\n```\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n![key](../../.ssh/id.png) ![home](/Users/alex/a.png)\n",
   "R_API-6": "<!doctype html><html><body><h1 id=\"t\">Weekly</h1><script>parent.pwned = 1</script><img src=\"/api/raw?path=/etc/hosts\" onerror=\"parent.pwned = 2\"><link rel=\"stylesheet\" href=\"x.css\"></body></html>",
 };
 const meta = () => ({ projects: [{ id: "api", name: "API", color: 0 }], users: [], sessions: [], hosts: [], theme: THEME, agents: [] });
 
+/** Ask's agents, read when it opens (reportacts.js): the project's last used one is Codex. */
+const AGENTS = { agents: [{ id: "a1", project: "api", name: "Claude Opus", kind: "claude", color: 0, line: "claude", at_once: 1 }, { id: "a2", project: "api", name: "Codex", kind: "codex", color: 1, line: "codex", at_once: 1 }], last_agents: { api: "a2" } };
+
 /** The fake's reports and what the page asked of them. */
 function reports(page) {
-  const st = { replied: [], rows: [report("R_API-7", { kind: "attention", summary: "Two outdated", source: { task: "API-41", schedule: "SCH-1", incident: null, name: "Nightly deps", sender: "routine", label: "Routine Nightly deps · Opus" } }),
+  const st = { sessions: [], replied: [], rows: [report("R_API-7", { kind: "attention", summary: "Two outdated", source: { task: "API-41", schedule: "SCH-1", incident: null, name: "Nightly deps", sender: "routine", label: "Routine Nightly deps · Opus" } }),
     report("R_API-6", { read: true }), report("R_API-8", { critical: true, title: "Build broken", created_at: NOW - 7200 })], asked: [], rev: 1, reads: [] };
   page.on("request", (q) => { if (/\/api\/raw|\.ssh|\/Users\/|\/x\.css/.test(q.url())) st.reads.push(q.url()); });
   const unread = () => ({ projects: { api: st.rows.filter((r) => !r.read && !r.deleted_at).length }, schedules: {}, sessions: {} });
@@ -50,6 +54,12 @@ function reports(page) {
     else if (parts[1] === "restore") row.deleted_at = null;
     st.rev++;
     return json(r, { ok: true, changed: true });
+  });
+  page.route("**/api/task-projects/api/session", (r) => {
+    const body = JSON.parse(r.request().postData() ?? "{}");
+    if (body.prompt?.startsWith("full")) return json(r, { error: "Every agent is at its limit." }, 400);
+    st.sessions.push(body);
+    return json(r, { run: "r1", key: "tmux:local:terminum:%9", typed: true });
   });
   st.marks = (say, extra = {}) => say({ t: "taskmarks", marks: {}, counts: {}, waiting: 0, failed: 0, lines: [],
     reports: { rev: String(st.rev), unread: unread(), sessions: { "tmux:local:terminum:%1": st.rows.filter((r) => !r.read && !r.deleted_at).map((r) => r.id) } }, ...extra });
@@ -145,13 +155,52 @@ async function onBoard(browser, device, w) {
   check(`AC-269 ${w}: not read before 2 seconds`, !st.asked.includes("POST /api/reports/R_API-7/read"), st.asked.join());
   await shot(page, `inbox-pane-${w}`);
   check(`AC-269 ${w}: read once open 2 seconds`, await until(() => st.asked.includes("POST /api/reports/R_API-7/read"), 4000), st.asked.join());
-  // AC-270: the reply, refused with RUN's words and kept in its field, then sent; its agent answering
+  // AC-268: the type is the label beside the title alone: no Outcome section in the body
+  const heads = await page.$$eval(".rpmarkdown h1, .rpmarkdown h2, .rpmarkdown h3", (hs) => hs.map((h) => h.textContent.trim()));
+  check(`AC-268 ${w}: the Outcome's type shows only as the label, never as a section`, heads.includes("Findings") && !heads.some((h) => /outcome/i.test(h))
+    && !(await page.textContent(".rpmarkdown")).includes("attention") && (await page.textContent(".rptitle .rkind")) === "attention", heads.join());
+  const keys = await page.$$eval(".rpfoot .rpkeys button", (bs) => bs.map((b) => b.textContent));
+  check(`AC-268 ${w}: Ask, Create task and Archive under the body; no Delete in the head`, keys.join() === "Ask,Create task,Archive" && !await page.$('.rpacts button[aria-label="Delete"]')
+    && !await page.isVisible(".rpreply"), keys.join());
+  // AC-270: Ask opens a message and its agent: the report's own conversation first, then each agent of its project
+  await page.route("**/api/tasks/meta", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...meta(), ...AGENTS }) }));
+  await page.click('.rpkeys button:has-text("Ask")');
+  const pick = async () => page.evaluate(() => { const s = document.querySelector(".rpagent"); return { value: s.value, options: [...s.options].map((o) => o.textContent), focus: document.activeElement?.classList.contains("rpreply") }; });
+  const asked = await until(async () => (await pick()).options.length === 3, 3000);
+  const p1 = await pick();
+  await shot(page, `inbox-ask-${w}`);
+  check(`AC-270 ${w}: Ask offers the report's conversation by default, then a new session on each agent`, asked && p1.value === "reply" && p1.focus
+    && p1.options.join("|") === "Opus: goes on in API-41's conversation|Claude Opus: a new session|Codex: a new session", JSON.stringify(p1));
+  // the reply, refused with RUN's words and kept in its field, then sent; its agent answering
   await page.fill(".rpreply", "Which break the build? busy");
   await page.click('.rpfoot button:has-text("Send")');
   check(`AC-270 ${w}: a refused reply says RUN's words and stays in its field`, await until(async () => (await page.textContent(".rpsaid")) === "API-41 runs in session %8 at a human's RUN." && (await page.inputValue(".rpreply")).endsWith("busy"), 3000));
   await page.fill(".rpreply", "Which break the build?");
   await page.keyboard.press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
   check(`AC-270 ${w}: ⌘Enter sends it; the pane says its agent is answering`, await until(async () => st.replied.includes("R_API-7") && (await page.textContent(".rpanswering").catch(() => "")) === "Opus is answering", 4000));
+  // Ask a new session on another agent: + Session's prompt (terminum-dispatcher.md AC-204), the report by its ID only
+  await page.click('.rpkeys button:has-text("Ask")');
+  await until(async () => (await pick()).options.length === 3, 3000);
+  await page.selectOption(".rpagent", "a1");
+  await page.fill(".rpreply", "full: try now");
+  await page.click('.rpask button:has-text("Send")');
+  check(`AC-270 ${w}: a session refused says terminumd's words and keeps the message`, await until(async () => (await page.textContent(".rpsaid")) === "Every agent is at its limit." && (await page.inputValue(".rpreply")) === "full: try now", 3000));
+  await page.fill(".rpreply", "Why is the GPU idle?");
+  await page.click('.rpask button:has-text("Send")');
+  const sent = await until(async () => st.sessions.length === 1 && (await page.textContent(".rpasked").catch(() => "")).startsWith("Asked Claude Opus in a new session"), 4000);
+  check(`AC-270 ${w}: Ask on an agent starts a new session whose first prompt is the message and the report's ID, never its text`, sent && st.sessions[0].agent === "a1"
+    && st.sessions[0].prompt.startsWith("Why is the GPU idle?\n\nThis is about report R_API-7: read it by execute_tool(\"get_report\"") && !st.sessions[0].prompt.includes("serde")
+    && !await page.isVisible(".rpask"), JSON.stringify(st.sessions));
+  // Create task: the new-task window, filled from the report, the caret above it for the human's words
+  await page.click('.rpkeys button:has-text("Create task")');
+  await page.waitForSelector("#newbox[open]");
+  const made = await page.evaluate(() => { const t = document.getElementById("newtext"); return { title: document.getElementById("newtitle").value, text: t.value, focus: document.activeElement === t, at: t.selectionStart, project: document.getElementById("newproj").value }; });
+  check(`AC-268 ${w}: Create task opens the new-task window from the title and message, the caret above them`, made.title === "Report R_API-7" && made.project === "api" && made.focus && made.at === 0
+    && made.text.startsWith("\n\n---\n\nFrom report R_API-7: Report R_API-7\n\n## Findings") && !made.text.includes("Outcome"), JSON.stringify(made));
+  await page.click("#newdiscard");
+  await page.click("#confirmbox[open] #confirmok");
+  await page.waitForSelector("#newbox:not([open])", { state: "hidden" });
+  check(`AC-268 ${w}: the window closed, the focus is the pane's again`, await until(() => page.evaluate(() => document.activeElement?.textContent === "Create task"), 2000));
   await page.keyboard.press("Escape");
   check(`AC-268 ${w}: Esc gives the columns back and the address loses the report`, await until(async () => !await page.isVisible("#reportpane") && !page.url().includes("report="), 2000), page.url());
   // keys on a row: U, Backspace, Undo
@@ -167,15 +216,26 @@ async function onBoard(browser, device, w) {
   const offered = await page.waitForSelector(".inboxundo button", { timeout: 5000 }).then(() => true, () => false);
   const gone = !await page.isVisible('.inboxrow[data-id="R_API-6"]');
   if (offered) await page.click(".inboxundo button", { timeout: 3000 }).catch(() => {});
-  check(`AC-269 ${w}: Backspace deletes it at once, Undo offered`, offered && gone && st.asked.includes("DELETE /api/reports/R_API-6"), st.asked.join());
+  check(`AC-269 ${w}: Backspace archives it at once, Undo offered`, offered && gone && st.asked.includes("DELETE /api/reports/R_API-6"), st.asked.join());
   check(`AC-269 ${w}: Undo restores it`, await until(async () => st.asked.includes("POST /api/reports/R_API-6/restore") && await page.isVisible('.inboxrow[data-id="R_API-6"]'), 2000), st.asked.join());
-  // every action has a button (CLAUDE.md §1): the row's delete
+  // the pane's Archive: the same act, its pane closing
+  await page.click('.inboxrow[data-id="R_API-6"] .report');
+  await page.waitForFunction(() => document.querySelector(".rptitle > span:not(.rpcritical)")?.textContent === "Report R_API-6");
+  const deletes = st.asked.filter((a) => a === "DELETE /api/reports/R_API-6").length;
+  await page.click('.rpkeys button:has-text("Archive")');
+  check(`AC-269 ${w}: Archive under the body takes it out of the Inbox and closes its pane`, await until(async () => st.asked.filter((a) => a === "DELETE /api/reports/R_API-6").length === deletes + 1 && !await page.isVisible("#reportpane"), 3000), st.asked.join());
+  if (narrow && !await sheetOpen()) await page.click("#navbtn");
+  const undone = await page.waitForSelector(".inboxundo button", { timeout: 5000 }).then(() => true, () => false);
+  check(`AC-269 ${w}: its toast says it was archived, with Undo`, undone && (await page.textContent(".inboxundo span")) === "R_API-6 archived");
+  if (undone) await page.click(".inboxundo button", { timeout: 3000 }).catch(() => {});
+  await until(async () => page.isVisible('.inboxrow[data-id="R_API-6"]'), 2000);
+  // every action has a button (CLAUDE.md §1): the row's archive
   await page.hover('.inboxrow[data-id="R_API-7"]').catch(() => {});
-  check(`AC-267 ${w}: a row's delete and read keys are reachable`, await page.isVisible('.inboxrow[data-id="R_API-7"] .rdelete') || await page.isVisible('.inboxrow[data-id="R_API-7"] .rread'));
+  check(`AC-267 ${w}: a row's archive and read keys are reachable`, await page.isVisible('.inboxrow[data-id="R_API-7"] .rdelete') || await page.isVisible('.inboxrow[data-id="R_API-7"] .rread'));
   if (!narrow) {
     await page.click('.inboxrow[data-id="R_API-7"] .report', { button: "right" });
     const items = await page.$$eval("#reportmenu[open] button", (bs) => bs.map((b) => b.textContent));
-    check(`AC-267 ${w}: a right click offers Open, Mark, Open source task, Copy link, Delete`, ["Open", "Mark as unread", "Open source task API-41", "Copy link", "Delete"].every((x) => items.includes(x)), items.join());
+    check(`AC-267 ${w}: a right click offers Open, Mark, Open source task, Copy link, Archive`, ["Open", "Mark as unread", "Open source task API-41", "Copy link", "Archive"].every((x) => items.includes(x)), items.join());
     await page.keyboard.press("Escape");
     // Find filters the Inbox too (AC-273)
     await page.fill("#find", "broken");
@@ -188,6 +248,10 @@ async function onBoard(browser, device, w) {
     check(`AC-271 ${w}: a critical report's line opens its pane`, await until(async () => (await look(page)).paneTitle?.includes("Build broken"), 3000));
     check(`AC-270 ${w}: a report of no task Dispatcher ran has no reply field: where to answer instead`, !await page.isVisible(".rpreply")
       && (await page.textContent(".rpwhy")).startsWith("R_API-8 was made in a session terminum did not start: answer in that session."));
+    await page.click('.rpkeys button:has-text("Ask")');
+    await until(async () => (await pick()).options.length === 2, 3000);
+    const p8 = await pick();
+    check(`AC-270 ${w}: with no conversation to go on, Ask offers the project's agents, its last used one chosen`, p8.value === "a2" && p8.options.join("|") === "Claude Opus: a new session|Codex: a new session", JSON.stringify(p8));
     await page.click('.taskline[data-task="R_API-8"] .x');
     check(`AC-271 ${w}: its × closes the line by the report's route`, await until(() => st.asked.includes("POST /api/reports/R_API-8/seen"), 2000), st.asked.join());
   }

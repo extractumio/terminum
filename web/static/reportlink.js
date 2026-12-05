@@ -3,6 +3,7 @@
 // age in words. Nothing heavy here: the session list, a task's window and a line open reports through it.
 
 export const REPORT_EVENT = "tm-report";           // reportpane.js opens the report this names
+export const NEW_TASK_EVENT = "tm-newtask";        // the board's new-task window opens filled from a report (reportacts.js)
 
 /** The board's address of report `id`. */
 export const reportUrl = (id) => `/kanban/?report=${encodeURIComponent(id)}`;

@@ -4,6 +4,7 @@
 import { askConfirm, oneAtATime } from "./dialogs.js";
 import { read, write } from "./listparts.js";
 import { detailsPane, LISTS, typeSelect } from "./taskattrs.js";
+import { NEW_TASK_EVENT } from "./reportlink.js";
 import { $, agentsOf, api, AT_LIMIT, fileChips, fileMarkdown, fillAgents, fillSelect, goneFiles, goneSaid, onFiles, onlyProject, onSend, projectOptions, sayRefused, sessionOptions, showError, upload, withFileLink, withoutFileLinks, writePreview } from "./kanbanutil.js";
 
 const DRAFT = "tm.taskdraft";
@@ -113,7 +114,8 @@ export function taskForm({ getMeta, getFilter, onMade, onRun, slots }) {
     fillAgents($("newagent"), all, busy, [chose, ""], !all.length ? "No agents yet" : "Choose when it runs");
   }
 
-  /** `given.parent`: a subtask of that task, in its project (AC-112). */
+  /** `given.parent`: a subtask of that task, in its project (AC-112); `given.textFirst`: the caret at the text's
+   *  start, for the human's words above what it was filled with (a report's Create task, terminum-reports.md AC-268). */
   function open(given = {}) {
     parent = given.parent ?? null;
     const meta = getMeta(), saved = read(draftKey()) ?? {};
@@ -142,7 +144,7 @@ export function taskForm({ getMeta, getFilter, onMade, onRun, slots }) {
     unchosen = !project;
     error(unchosen ? "Choose the project to make it in." : null);
     box.showModal();
-    $("newtitle").focus();
+    if (given.textFirst) { $("newtext").focus(); $("newtext").setSelectionRange(0, 0); $("newtext").scrollTop = 0; } else $("newtitle").focus();
     prune();
   }
 
@@ -203,5 +205,6 @@ export function taskForm({ getMeta, getFilter, onMade, onRun, slots }) {
     keep();
   }
 
+  addEventListener(NEW_TASK_EVENT, (e) => open(e.detail));
   return { open, refresh, add };
 }

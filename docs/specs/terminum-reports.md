@@ -16,20 +16,20 @@ A snapshot of what terminum must do, not a record of how it came to be: git hold
 
 **Who it affects.** One person running many coding agents and routines, who reads their results on the board in their own time and answers their questions at once.
 
-**Expected outcome.** WAIT FOR HUMAN holds only tasks that need a human's answer or action. Every report goes to the **Inbox**, a section above the Sessions in the board's session list and its phone's sheet: unread or read, its type and sender shown, deleted with Undo, read in a pane over the board's right part as the Files viewer shows a document. Agents make reports by their tools; a routine's run and the Supervisor make them by themselves. A report raises no alert unless it is critical. The human can reply to a report: the reply goes back into its agent's conversation, and the answer comes back below the report, or as a new report it links to.
+**Expected outcome.** WAIT FOR HUMAN holds only tasks that need a human's answer or action. Every report goes to the **Inbox**, a section above the Sessions in the board's session list and its phone's sheet: unread or read, its type and sender shown, archived with Undo, read in a pane over the board's right part as the Files viewer shows a document. Agents make reports by their tools; a routine's run and the Supervisor make them by themselves. A report raises no alert unless it is critical. Under each report the human can Ask (a message to the agent whose conversation made it, or to a new session on another of its project's agents), Create task from it, or Archive it. A reply goes back into its agent's conversation, and the answer comes back below the report, or as a new report it links to.
 
-**Scenario.** At 03:00 routine "Nightly deps check" runs S_TERM-41, whose agent ends with its result; terminumd makes it report R_TERM-7, and S_TERM-41 is DONE. Alex opens the board at 09:00: the Inbox says 3 unread, R_TERM-7 in bold. Alex presses it; the reading pane covers the columns, and after 2 seconds R_TERM-7 is read. Alex replies "Which of them break the build?" and presses Send: S_TERM-41's conversation goes on, the agent answers below the report as a comment, and the report shows "Opus is answering" until it does. Alex deletes R_TERM-5 by Backspace and presses Undo in the toast. At 14:00 the Supervisor opens a critical incident; its critical report R_TERM-8 stands red at the top of the Inbox, alerting once through the incident.
+**Scenario.** At 03:00 routine "Nightly deps check" runs S_TERM-41, whose agent ends with its result; terminumd makes it report R_TERM-7, and S_TERM-41 is DONE. Alex opens the board at 09:00: the Inbox says 3 unread, R_TERM-7 in bold. Alex presses it; the reading pane covers the columns, and after 2 seconds R_TERM-7 is read. Alex presses Ask, writes "Which of them break the build?" and presses Send: S_TERM-41's conversation goes on, the agent answers below the report as a comment, and the report shows "Opus is answering" until it does. Alex archives R_TERM-5 by Backspace and presses Undo in the toast. At 14:00 the Supervisor opens a critical incident; its critical report R_TERM-8 stands red at the top of the Inbox, alerting once through the incident.
 
 ## 2. Scope and non-goals
 
 In scope:
-- The report record, its store and routes; agents' report tools and roles; the Inbox on the board and a phone; a report's type and sender; the reading pane; read, unread, delete, restore; replies; alerts; where reports come from (agents, routines, the Supervisor); links from tasks, sessions and Find; the move of waiting reports at upgrade.
+- The report record, its store and routes; agents' report tools and roles; the Inbox on the board and a phone; a report's type and sender; the reading pane and its Ask, Create task and Archive; read, unread, archive, restore; replies; alerts; where reports come from (agents, routines, the Supervisor); links from tasks, sessions and Find; the move of waiting reports at upgrade.
 
 Out of scope (explicit):
 - Reports shared with other people, sent by mail or to a channel: the Inbox is the signed-in page's. A critical incident still leaves through the Supervisor's line (`terminum-supervisor.md` AC-227).
 - Several humans' own read state: one sign-in, one human (`terminum-kanban.md` AC-119); `read_at` is that human's.
 - A reply to a report made in a session terminumd did not start (no task, or a task not run by Dispatcher): refused with where to answer; terminumd never types into a session it did not start (`CLAUDE.md` §2).
-- Editing a report by the human: they reply or delete; a manager or the Supervisor edits by its tools.
+- Editing a report by the human: they ask, make a task of it or archive it; a manager or the Supervisor edits by its tools.
 - A report's owner, status, budget or column: a report is read, not worked; its severity is critical or not.
 - The requirement's "the reply goes back to the agent, in the same session" holds for reports made in a task's run Dispatcher started; for one made in a session the human opened, a manager's, or by the Supervisor, the reply field says where to answer instead (AC-270): typing into a session terminumd did not start is outside `CLAUDE.md` §2. The owner confirms this narrowing.
 - Folders, labels, search operators in the Inbox: Find and the project filter cover the need.
@@ -64,9 +64,9 @@ Open questions: none.
 | AC-265 | [MUST / P0] | A report is a record of its own in the store, never a task: an ID `R_<prefix>-<n>` in its project's count of task IDs, as `S_` and `I_` are, a title, a summary, a body in Markdown or an HTML document, a type (ok, attention, failed, incident, digest or report) terminumd sets, critical or not, unread or read, its author with role and session, its source (a task, a schedule, a Supervisor digest or incident, or none), files, comments, links to the report it follows and to its follow-ups, when made and changed, deleted or not; limits said in words. |
 | AC-266 | [MUST / P0] | Agents make reports by create_report, add to them by append_to_report and attach_report_file, read them by get_report and list_reports; a worker writes only to reports of its own tasks or session, at most 10 an hour, a manager or the Supervisor of the project to any of it, and only they update_report or delete_report; a report made for a task links it by a comment on the task; finish_task has no report argument, and RUN's prompt and the tools' instructions say when to report. |
 | AC-267 | [MUST / P0] | The Inbox stands above the Sessions in the board's session list and its phone's sheet, a panel of its own, never on the session page: its head with the unread count, folding like a group; rows newest first, unread in bold, critical marked red and first while unread, each with an envelope in its project's color (closed while unread), title, type as a filled tag, summary, sender and age; it follows the board's project choice; keys, a right-click menu and buttons for every action; an empty Inbox says so. |
-| AC-268 | [MUST / P0] | Pressing a report opens the reading pane over the board's right part (its columns, agents and routines): header with its type and sender, body as the Files viewer shows a document (Markdown with its code highlighted and Mermaid diagrams drawn, or an HTML document in a frame without scripts; its own files' pictures only), files, comments, reply field; a link `/kanban/?report=<ID>` opens it; Esc or × gives the columns back; on a phone it covers the board. |
-| AC-269 | [MUST / P0] | A report open 2 seconds becomes read; the human marks it unread again; Delete (a button, Backspace or Delete, or the menu) hides it at once with Undo in a toast; deleted reports stand under the Inbox's Deleted view for 30 days, restorable, then go with their files. |
-| AC-270 | [MUST / P0] | A reply to a report made in a task's run goes on in that task's conversation as a human's RUN does (`terminum-dispatcher.md` AC-122), through the §9 gate, in fixed words with the report's ID and the human's text; the report says "<agent> is answering" while it runs; the answer comes as comments below the report, or as a new report that follows it when the human asked for one; refused in words when the report has no such task. |
+| AC-268 | [MUST / P0] | Pressing a report opens the reading pane over the board's right part (its columns, agents and routines): header with its type as the label beside the title and its sender, body as the Files viewer shows a document (Markdown with its code highlighted and Mermaid diagrams drawn, an Outcome section that only names the type left out, or an HTML document in a frame without scripts; its own files' pictures only), files, comments; under them Ask (AC-270), Create task (the new-task window filled from the report, the caret above for the human's words) and Archive (AC-269); a link `/kanban/?report=<ID>` opens it; Esc or × gives the columns back; on a phone it covers the board. |
+| AC-269 | [MUST / P0] | A report open 2 seconds becomes read; the human marks it unread again; Archive (a button on its row and under its body, Backspace or Delete, or the menu) hides it at once with Undo in a toast; archived reports stand under the Inbox's Archived view for 30 days, restorable, then go with their files (the store's and agents' word: deleted). |
+| AC-270 | [MUST / P0] | Ask takes a message and an agent: by default the report's own conversation, when it can go on, else its project's agent last used, else its first; a new session on one of its project's agents gets the message as + Session's first prompt (`terminum-dispatcher.md` AC-204) with fixed words naming the report by its ID. A reply to a report made in a task's run goes on in that task's conversation as a human's RUN does (`terminum-dispatcher.md` AC-122), through the §9 gate, in fixed words with the report's ID and the human's text; the report says "<agent> is answering" while it runs; the answer comes as comments below the report, or as a new report that follows it when the human asked for one; refused in words when the report has no such task. |
 | AC-271 | [MUST / P0] | A report raises no alert, no toast and no line: only the Inbox's count; a critical one raises `terminum-kanban.md` AC-117's line in red until it is read or the line closed, once: a report of a Supervisor incident alerts through the incident alone. |
 | AC-272 | [MUST / P0] | A routine's run that ends with a result and made no report of its own makes one from its result, its task DONE; its card shows its last report and how many of its reports are unread; every report stays (none supersedes another); a routine's question still waits in WAIT FOR HUMAN. The Supervisor's daily digest is a report, and an incident it opens makes a critical report. |
 | AC-273 | [SHOULD / P1] | A task's window lists its reports; a report's ID in a comment or result opens it; a session row marks the unread reports its session made; Find finds reports by ID, title and summary. |
@@ -153,7 +153,7 @@ Scenario: AC-266 happy path — a manager or the Supervisor
   When it calls update_report {id, title?, summary?, body?, critical?} on a report of Terminum
   Then those fields change, the report's history saying who changed them, and its read state stays
   When it calls delete_report {id}
-  Then it is deleted as the human's Delete is (AC-269), restorable from the Inbox's Deleted view
+  Then it is deleted as the human's Archive is (AC-269), restorable from the Inbox's Archived view
   And a report of another project is refused: "R_API-3 is of project API, not yours."
 
 Scenario: AC-266 happy path — read
@@ -197,13 +197,13 @@ Scenario: AC-267 happy path — folds like a group
 
 Scenario: AC-267 happy path — keys
   Given the focus on an Inbox row
-  Then ↑ and ↓ move it, Enter opens the report (AC-268), Backspace or Delete deletes it (AC-269), U toggles read and unread
+  Then ↑ and ↓ move it, Enter opens the report (AC-268), Backspace or Delete archives it (AC-269), U toggles read and unread
   And the keys act only while the focus is in the Inbox, never in a text field or the terminal
 
 Scenario: AC-267 happy path — menu and buttons
   When the user right-clicks a row, or long-presses it on a touch screen
-  Then a menu offers Open, Mark as read or Mark as unread, Open source task (when it has one), Copy link, Delete
-  And hovering a row shows its unread toggle and its delete button (on a touch screen they stand at its right), so every action has a button
+  Then a menu offers Open, Mark as read or Mark as unread, Open source task (when it has one), Copy link, Archive
+  And hovering a row shows its unread toggle and its archive button (on a touch screen they stand at its right), so every action has a button
 
 Scenario: AC-267 edge — empty
   Given no report in the projects shown
@@ -220,8 +220,22 @@ Scenario: AC-267 edge — a phone
 Scenario: AC-268 happy path — the reading pane
   When the user presses R_TERM-7 in the Inbox on the board
   Then a pane covers the board's right part (the agents, routines and columns), the list staying beside it
-  And its head shows the title, critical when it is, its type, "From <sender>" as the row says it, the source as a link (a task opens its window, a routine its card, an incident its card), its author with role, when made and changed, its project's name, and the buttons Mark as unread, Delete, Copy link and Close
-  And under it the summary, the body as the Files viewer shows a document, in the viewer's typography at a reading width: Markdown by the Panel's rules (raw HTML off, `javascript:` links dropped, remote images not loaded), its fenced code highlighted with its language named, its ```mermaid fences drawn as diagrams in strict mode with Source to show the fence, tables, task lists and footnotes; its files (images shown, others downloaded, nothing run), "Follows" and "Follow-up" links, its comments oldest first, and the reply field with Send last when it can be answered (AC-270), else why not
+  And its head shows the title, critical when it is, its type, "From <sender>" as the row says it, the source as a link (a task opens its window, a routine its card, an incident its card), its author with role, when made and changed, its project's name, and the buttons Mark as unread, Copy link and Close
+  And under it the summary, the body as the Files viewer shows a document, in the viewer's typography at a reading width: Markdown by the Panel's rules (raw HTML off, `javascript:` links dropped, remote images not loaded), its fenced code highlighted with its language named, its ```mermaid fences drawn as diagrams in strict mode with Source to show the fence, tables, task lists and footnotes; its files (images shown, others downloaded, nothing run), "Follows" and "Follow-up" links, its comments oldest first, and last, under them, Ask, Create task and Archive, with why its conversation cannot go on when it cannot (AC-270)
+
+Scenario: AC-268 happy path — the type is a label, not a section
+  Given R_TERM-7 of type attention, its body a routine's result: "## Outcome" with "attention" under it, then "## Summary" and "## Details"
+  When the user opens it
+  Then "attention" stands as the label beside the title, and the body shows no Outcome heading and no "attention" under one: it reads from its first line, then Summary
+  And an Outcome with more words ("attention: the queue is paused.") shows them in its place, without its heading and its type's word
+  And an Outcome that names no type, or names another, a heading inside a fence, and an HTML body stay as written
+
+Scenario: AC-268 happy path — Create task
+  When the user presses Create task under R_TERM-7
+  Then the new-task window (terminum-kanban.md AC-106) opens in R_TERM-7's project, its title R_TERM-7's, its text empty lines, then "---", "From report R_TERM-7: <title>" and the body as the pane shows it, the caret at its start for the human's own words
+  And nothing is made until Create: the window is the board's own, its draft and refusals as AC-106 says; the report's ID in the text opens it from the task (AC-273)
+  When the window closes
+  Then the focus is back on Create task, the pane's keys working again
 
 Scenario: AC-268 happy path — an HTML report
   Given R_TERM-9 whose body starts as an HTML document ("<!doctype html" or "<html")
@@ -237,7 +251,7 @@ Scenario: AC-268 failure — a report reads no file it names
 Scenario: AC-268 happy path — a link
   When the browser opens /kanban/?report=R_TERM-7
   Then the board opens with R_TERM-7's pane; Copy link copies that address
-  And a link to a deleted report opens its pane with "Deleted: restore it to keep it." and Restore; an unknown ID says "No report R_TERM-70." where the pane would stand
+  And a link to an archived report opens its pane with "Archived: restore it to keep it." and Restore; an unknown ID says "No report R_TERM-70." where the pane would stand
 
 Scenario: AC-268 happy path — closing
   When the user presses ×, or Esc with the focus outside a text field
@@ -253,7 +267,7 @@ Scenario: AC-268 edge — a phone
   Then the pane covers the whole board under its head, × at its top, and the list's sheet closes when a report opens
 ```
 
-### AC-269 — Read, unread, deleted [MUST / P0]
+### AC-269 — Read, unread, archived [MUST / P0]
 
 ```gherkin
 Scenario: AC-269 happy path — read by reading
@@ -262,30 +276,46 @@ Scenario: AC-269 happy path — read by reading
   When the user presses Mark as unread, U, or the row's toggle
   Then it is unread again, and opening it again reads it again after 2 seconds
 
-Scenario: AC-269 happy path — delete and undo
-  When the user deletes R_TERM-5 by its button, Backspace or Delete on its row or in its pane, or the menu
-  Then it leaves the Inbox at once, its pane closing, and a toast says "R_TERM-5 deleted" with Undo for 8 seconds
+Scenario: AC-269 happy path — archive and undo
+  When the user archives R_TERM-5 by its row's button, Archive under its body, Backspace or Delete on its row or in its pane, or the menu
+  Then it leaves the Inbox at once, its pane closing, and a toast says "R_TERM-5 archived" with Undo for 8 seconds
   When the user presses Undo
   Then R_TERM-5 stands again where it stood, read or unread as it was
 
 Scenario: AC-269 happy path — restore later
-  When the user presses Deleted reports in the Inbox's head
-  Then the Inbox lists the deleted reports, newest deletion first, each with Restore and the day it goes for good
+  When the user presses Archived reports in the Inbox's head
+  Then the Inbox lists the archived reports, newest first, each with Restore and the day it goes for good
   When the user presses Restore
   Then it stands in the Inbox again
-  And a report deleted 30 days ago goes with its files, comments and links at the next hourly sweep; a report that follows it says "Follows a deleted report"
+  And a report archived 30 days ago goes with its files, comments and links at the next hourly sweep; a report that follows it says "Follows a deleted report"
 
 Scenario: AC-269 failure — terminumd refuses
-  When a read, unread, delete, undo or restore is refused or terminumd cannot be reached
+  When a read, unread, archive, undo or restore is refused or terminumd cannot be reached
   Then the row stands as before and the refusal shows in a toast with terminumd's words
 ```
 
-### AC-270 — Replying [MUST / P0]
+### AC-270 — Asking and replying [MUST / P0]
 
 ```gherkin
+Scenario: AC-270 happy path — Ask
+  When the user presses Ask under R_TERM-7
+  Then a message field takes the focus above Ask, Create task and Archive, with "To" and the agent to send it to, and Cancel and Send
+  And the agents offered are R_TERM-7's own conversation ("Opus: goes on in S_TERM-41's conversation") when a reply can go on, then each agent of its project ("Codex: a new session")
+  And the one chosen is the user's last choice for R_TERM-7, else its own conversation, else the agent last used in its project (+ Session's), else the first; a project with no agents says so
+  And a draft and its choice outlive the pane's redraws and Cancel, the field keeping its focus and caret while the report changes
+
+Scenario: AC-270 happy path — Ask a new session
+  Given Terminum's agents Opus and Codex
+  When the user chooses "Codex: a new session", writes "Why is the GPU idle?" and presses Send
+  Then a session starts on Codex as + Session's with a first prompt does (terminum-dispatcher.md AC-204, its gate and its refusals): its prompt the human's words, then "This is about report R_TERM-7: read it by execute_tool(\"get_report\", {\"id\": \"R_TERM-7\"}), and answer below it by execute_tool(\"append_to_report\", {\"id\": \"R_TERM-7\", \"text\": ...})."
+  And the pane says "Asked Codex in a new session" with a link to it; the board stays
+  And the session is a manager's for its project (terminum-agents.md AC-174), so it reads and answers the report; nothing of the report but its ID is typed
+  When the start is refused (an agent at its limit, a project without a folder)
+  Then terminumd's words stand under the field, the message kept; a session that started without its prompt typed says so with its link, the message kept to paste there
+
 Scenario: AC-270 happy path — a reply goes on in the conversation
   Given R_TERM-7, made in the run of S_TERM-41, now DONE, its session closed
-  When the user writes "Which of them break the build?" under R_TERM-7 and presses Send
+  When the user asks "Which of them break the build?" of R_TERM-7's own conversation and presses Send
   Then S_TERM-41 goes on as a human's RUN of it does (terminum-dispatcher.md AC-122): in its live session, else from its pane's shell, else its conversation resumed in a new window, on its agent's slot or waiting for one (AC-158)
   And RUN's message (AC-122), kept as the user's comment on S_TERM-41, is fixed but for the reply: "S_TERM-41: the human replied to your report R_TERM-7. Answer below it by execute_tool(\"append_to_report\", {\"id\": \"R_TERM-7\", \"text\": ...}), or, when they ask for a new report, by execute_tool(\"create_report\", {\"task\": \"S_TERM-41\", \"follows\": \"R_TERM-7\", \"title\": ..., \"summary\": ..., \"body\": ...}); then call finish_task on S_TERM-41 as before.\n\n<reply>"
   And only once the press is accepted is the reply kept below R_TERM-7 as the user's reply
@@ -323,7 +353,7 @@ Scenario: AC-270 failure — not its run's report
 
 Scenario: AC-270 failure — no one to answer
   Given a report whose source is no task Dispatcher ran: a session the human opened, a manager's, the Supervisor's digest or incident
-  Then its pane has no reply field: GET /api/reports/{id} says "replyable": false with why, shown where the field would stand: "R_TERM-7 was made in a session terminum did not start: answer in that session." with a link to it while it lives; "Answer through Talk on incident 12." with Talk (terminum-supervisor.md AC-244); "A digest: nobody to answer."
+  Then Ask offers no own conversation, only its project's agents: GET /api/reports/{id} says "replyable": false with why, shown above Ask: "R_TERM-7 was made in a session terminum did not start: answer in that session." with a link to it while it lives; "Answer through Talk on incident 12." with Talk (terminum-supervisor.md AC-244); "A digest: nobody to answer."
   And a reply sent anyway is refused with the same words, nothing kept
   And a report of a task that is archived says "S_TERM-41 is archived: bring it back to reply."
 
@@ -507,12 +537,12 @@ sequenceDiagram
 | AC | Open gap |
 |---|---|
 | AC-265 | The follows refusal names "this project", not the project's name: "R_TERM-70 is no report of this project." |
-| AC-269 | A row of the Deleted view says how long ago it was deleted, not the day it goes for good. |
+| AC-269 | A row of the Archived view says how long ago it was archived, not the day it goes for good. |
 | AC-273 | Find searches only the reports the Inbox has loaded (the newest 100 and older pages the user opened); the list route takes no search words. |
 
 ## 8. Recommendation and ownership
 
-The Inbox is the board's session list's first section, never the session page's, as the owner wants reports read on the board alone; the list stays one widget on both pages but for it (`terminum-kanban.md` AC-135), and a session row's envelope opens the board with its report. The body is shown by the Files viewer's own rendering (`ui/src/report-doc.ts` over `markdown-core.ts`, `fences.ts`, `html-safe.ts`; its look `ui/src/doc.css`, served as `/fb/renderers.css`, loaded with the first report shown and given the panel's tokens from the page's theme in `inbox.css`), so a report and a file read alike and neither drifts. The type is a stored column terminumd sets, since the Outcome's word lives only in a body of up to 1 MiB the list never reads. A reply reuses RUN's continuation and its gate rather than a new way of typing. Owner: Claude, for the maintainer.
+The Inbox is the board's session list's first section, never the session page's, as the owner wants reports read on the board alone; the list stays one widget on both pages but for it (`terminum-kanban.md` AC-135), and a session row's envelope opens the board with its report. The body is shown by the Files viewer's own rendering (`ui/src/report-doc.ts` over `markdown-core.ts`, `fences.ts`, `html-safe.ts`; its look `ui/src/doc.css`, served as `/fb/renderers.css`, loaded with the first report shown and given the panel's tokens from the page's theme in `inbox.css`), so a report and a file read alike and neither drifts. The type is a stored column terminumd sets, since the Outcome's word lives only in a body of up to 1 MiB the list never reads. A reply reuses RUN's continuation and its gate, and Ask's new session + Session's first prompt and its gate, rather than a new way of typing. The Outcome section is left out by the page alone (`web/static/reportbody.js`), so a body stays as its agent wrote it and an older report reads alike; Create task fills the board's own new-task window, so a task made of a report is made as any other. Owner: Claude, for the maintainer.
 
 ## 9. Technical details and specifications
 
@@ -550,7 +580,7 @@ The list's answer carries the unread counts by project; each session's unread re
 
 **Reply** (`POST …/reply`): checks the report is replyable (a task Dispatcher ran, not archived); presses the task's RUN with the reply's fixed words as its message, through `terminum-dispatcher.md`'s press and §9 gate unchanged: the gate's checks of a saved comment apply to the reply; only an accepted press keeps the reply as a `reply` note, in the press's transaction, and sets `replied_at`. The run it starts is marked a reply's, so its finish_task makes no report (AC-272). Nothing else is typed.
 
-**Security.** The reply is a human's message carried by a human's RUN, named in `CLAUDE.md` §2's list as "a human's reply to a report (`terminum-reports.md` AC-270): through the §9 gate, as a RUN of the report's task Dispatcher ran, fixed words with the report's ID and the human's text, never the report's text", and in `SECURITY.md`: only a signed-in page sends it, only into the pane of a task Dispatcher started, through the §9 gate; an agent's report text is never typed. A worker's reports are bounded (10 an hour, one critical line an hour per session) so a misled agent cannot flood the Inbox or the human's attention. A report's body is agents' text: the page shows it only as the Files viewer shows a document: the Panel's Markdown rules, Mermaid in strict mode, an HTML document in a `sandbox="allow-same-origin"` frame without scripts, frames or handlers under its own CSP; it reads no file but the report's own (`/api/task-files/<id>`), so a body naming a local path makes the page read nothing. An agent's report tools write only to its project's reports, a worker only to its own.
+**Security.** The reply is a human's message carried by a human's RUN, named in `CLAUDE.md` §2's list as "a human's reply to a report (`terminum-reports.md` AC-270): through the §9 gate, as a RUN of the report's task Dispatcher ran, fixed words with the report's ID and the human's text, never the report's text", and in `SECURITY.md`: only a signed-in page sends it, only into the pane of a task Dispatcher started, through the §9 gate; an agent's report text is never typed. Ask's new session is a human's + Session prompt (`terminum-dispatcher.md` AC-204), sent by the signed-in page: the human's words and fixed words naming the report by its ID, never its text, typed once through the §9 gate into the pane that request started. A worker's reports are bounded (10 an hour, one critical line an hour per session) so a misled agent cannot flood the Inbox or the human's attention. A report's body is agents' text: the page shows it only as the Files viewer shows a document: the Panel's Markdown rules, Mermaid in strict mode, an HTML document in a `sandbox="allow-same-origin"` frame without scripts, frames or handlers under its own CSP; it reads no file but the report's own (`/api/task-files/<id>`), so a body naming a local path makes the page read nothing. An agent's report tools write only to its project's reports, a worker only to its own.
 
 **Supervisor** (`terminumd/src/supervisor/report_rules.rs`, `terminum-supervisor.md` AC-212). Three detectors read reports, each present-only (a report's read state keeps no history):
 
@@ -562,7 +592,7 @@ The list's answer carries the unread counts by project; each session's unread re
 
 A critical report made, or changed to critical, is kept with `line` 0 and measured at once in its own transaction, as the collector would, limited to its subject (so no other subject's signal resolves) and one second past the detector's last evaluation; with no incident to alert, `line` becomes what AC-271 makes it. Every transition of a `reports.critical` signal, the collector's too, sets `alerted_by` on the reports of its evidence, a newer incident taking them over; a changed evidence that did not grow, its incident open, updates that incident rather than opening one. Such an incident makes no report of its own (AC-272) and starts no postmortem. The owner's Acknowledge sets `read_at` on the incident's reports (`alerted_by` or `incident` it), a snooze not; `POST …/read` acknowledges the report's incident as the owner, reading no other report. A round reads a `reports` evidence row as its ID, critical, read and deleted, never its text.
 
-**Limits.** Title 200 characters, summary 500, body 1 MiB, comment 256 KiB, 50 files of 100 MB each; the Inbox reads 100 rows a page; deleted reports kept 30 days.
+**Limits.** Title 200 characters, summary 500, body 1 MiB, comment 256 KiB, 50 files of 100 MB each; the Inbox reads 100 rows a page; archived reports kept 30 days.
 
 ## 10. Delivery stages
 
@@ -573,9 +603,9 @@ All stages are built.
 - [x] AC-265 — `cargo test reports` (`ac265_…`: the shared count, a report's ID refused by task tools, limits in words, a result's type and summary, the types of reports kept before them), `ui/test/report-doc.test.mjs` (a body's format)
 - [x] AC-266 — `cargo test reports` (`ac266_…`: a worker's own and its 10 an hour, several tasks, a manager's change and delete, finish_task's report refused), `cargo test cli::mcp_tasks` (the call's shape), `cargo test roles` (`ac231_…`: the tools by role)
 - [x] AC-267 — `web/test/e2e_all.mjs` (`webInbox`: a panel of its own; a row's envelope, its type's tag that reads, summary and sender; none on the session page), `web/test/contrast.test.mjs` (a tag's words read on every fill), Chromium and WebKit, wide and phone; `cargo test http::page_tests` (the session list alike on both pages but the board's Inbox)
-- [x] AC-268 — `web/test/e2e_all.mjs` (`webInbox`: the pane over the board, its address, Esc, a phone's sheet, code highlighted and a Mermaid diagram drawn, an HTML body in its frame without scripts, no file read but its own), `ui/test/report-doc.test.mjs` (its own files' pictures only)
-- [x] AC-269 — `cargo test reports` (`ac269_…`: read, unread, deleted, restored, purged at 30 days with its files), `web/test/e2e_all.mjs` (`webInbox`: read after 2 s, U, Backspace, Undo)
-- [x] AC-270 — `cargo test reports` (`ac270_…`: where a reply goes or why not, Talk for an incident, its fixed words, answering, unread again on an answer, no answer, no second report from its run), `web/test/e2e_all.mjs` (`webInbox`: Send, ⌘Enter, a refusal kept in its field, where to answer instead), `web/test/e2e_liveschedules.mjs` (a real reply through RUN and its gate, its words on the task, no second report); `CLAUDE.md` §2, `SECURITY.md` and the dispatcher's gate list name the reply, reviewed by the `pragmatic` agent
+- [x] AC-268 — `web/test/e2e_all.mjs` (`webInbox`: the pane over the board, its address, Esc, a phone's sheet, code highlighted and a Mermaid diagram drawn, an HTML body in its frame without scripts, no file read but its own, no Outcome section beside its type's label, Ask, Create task and Archive under the body, Create task's window filled with the caret above and the focus back after), `web/test/reportbody.test.mjs` (the Outcome left out or kept, Create task's text), `ui/test/report-doc.test.mjs` (its own files' pictures only)
+- [x] AC-269 — `cargo test reports` (`ac269_…`: read, unread, deleted, restored, purged at 30 days with its files), `web/test/e2e_all.mjs` (`webInbox`: read after 2 s, U, Backspace, Archive under the body, Undo, the menu's Archive)
+- [x] AC-270 — `cargo test reports` (`ac270_…`: where a reply goes or why not, Talk for an incident, its fixed words, answering, unread again on an answer, no answer, no second report from its run), `web/test/e2e_all.mjs` (`webInbox`: Ask's agents and its default, Send, ⌘Enter, a refusal kept in its field, a new session's prompt with the report's ID only, a session's refusal kept, where to answer instead and the project's last used agent chosen), `web/test/reportbody.test.mjs` (Ask's first prompt), `web/test/e2e_liveschedules.mjs` (a real reply through RUN and its gate, its words on the task, no second report); `CLAUDE.md` §2, `SECURITY.md` and the dispatcher's gate list name the reply, reviewed by the `pragmatic` agent
 - [x] AC-271 — `cargo test reports` (`ac271_…`: only critical, one an hour per worker's session, read takes it, an incident's none), `web/test/e2e_all.mjs` (`webInbox`: a line opens the report, its × the report's route)
 - [x] AC-272 — `cargo test reports` (`ac272_…`), `cargo test dispatcher::fire` (`ac272_…`: none superseded), `web/test/e2e_liveschedules.mjs`, `scripts/e2e_roles.py`
 - [x] AC-273 — `web/test/e2e_all.mjs` (`webTaskWin`: a task's window lists its reports; `webInbox`: Find, a report's ID in a comment opens it, a session row's envelope)
