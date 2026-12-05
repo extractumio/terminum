@@ -106,4 +106,50 @@ export async function liveAgentReply(page, { tmux, work, shots }) {
     for (const f of [file, image, report]) fs.rmSync(f, { force: true });
     await page.click(`#sessions .item[data-id$=":${previous}"]`);
   }
+  await liveBlinkedTool(page, { tmux, work });
+}
+
+// A reply over a running tool whose dot Claude Code blinks (600 ms on, 600 ms off): the reply's
+// widget is drawn once and never takes the call, in either phase.
+async function liveBlinkedTool(page, { tmux, work }) {
+  const previous = await shownPane(page, { tmux, work });
+  // a program, not a shell, in front: a window named "claude" over a shell is no agent's (titles.rs agent_of_window)
+  const script = path.join(work, "blink.py");
+  const call = "Bash(until grep -q EXIT log; do sleep 30;";
+  const reply = ["● The checks of TERM-1 go on:", "", "  - First cause found", "  - Second: a **test** fault", "  - Third: still *running*", "",
+    "  Pushed e44e33a..78f3d5f.", "", `● ${call}`, "      done; grep -E PASS log)", "  ⎿  Running… (1m 9s)", "     (ctrl+b ctrl+b (twice) to run in background)"];
+  fs.writeFileSync(script, `import sys, time
+def w(s): sys.stdout.buffer.write(s.encode("utf-8")); sys.stdout.flush()
+w(${JSON.stringify(reply.join("\n") + "\n")})
+while True:
+    for dot in " ●":
+        time.sleep(0.6)
+        w("\\033[4A\\r" + dot + ${JSON.stringify(" " + call)} + "\\033[K\\033[4B\\r")
+`);
+  const pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "claude", "-c", work, `python3 '${script}'`);
+  try {
+    await page.click(`#sessions .item[data-id$=":${pane}"]`);
+    const doc = () => page.evaluate(() => [...document.querySelectorAll("#term .ln.wg-host")]
+      .find(el => el.textContent.includes("The checks of TERM-1 go on:"))?.shadowRoot?.querySelector(".body.markdown")?.textContent ?? null);
+    const screen = () => page.evaluate(() => [...document.querySelectorAll("#term .ln")].map(el => (el.classList.contains("wg-host") ? "[widget] " : "") + el.textContent).filter(t => t.trim()).slice(-14));
+    check("AC-31 live: a reply over a running tool is one widget", await until(async () => (await doc())?.includes("Pushed e44e33a..78f3d5f.")), JSON.stringify(await screen()));
+    const seen = await page.evaluate(async () => {
+      const find = () => [...document.querySelectorAll("#term .ln.wg-host")].find(el => el.textContent.includes("The checks of TERM-1 go on:"))
+        ?.shadowRoot?.querySelector(".body.markdown");
+      const first = find(), out = { redrawn: 0, call: 0, gone: 0 };
+      for (const end = Date.now() + 3000; Date.now() < end; await new Promise(r => setTimeout(r, 40))) {
+        const now = find();
+        if (!now) out.gone++;
+        else if (now !== first) out.redrawn++;
+        if (now?.textContent.includes("Bash(")) out.call++;
+      }
+      return out;
+    });
+    check("AC-31 live: while the tool's dot blinks, the reply's widget is not drawn again and never takes the call",
+      seen.redrawn === 0 && seen.call === 0 && seen.gone === 0, JSON.stringify(seen));
+  } finally {
+    tmux("kill-pane", "-t", pane);
+    fs.rmSync(script, { force: true });
+    await page.click(`#sessions .item[data-id$=":${previous}"]`);
+  }
 }
