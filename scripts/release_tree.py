@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """Where a release or a rehearsal runs (spec AC-200): a tree of its own, `<primary>/.worktrees/release` or
-`.worktrees/rehearse`, detached at the commit it pins, kept between runs (its builds and passes stay warm), so the
+`.worktrees/rehearse`, detached at the commit it pins, kept between runs (its builds and passes stay warm; its debug builds go after a day idle, AC-206), so the
 primary checkout, the integration queue, Afters and installs go on meanwhile and nothing moves under it.
 
 The pin: PIN= when given (a commit on origin/main); else a rehearsal pins origin/main, and a release the newest commit

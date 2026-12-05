@@ -8,7 +8,8 @@ libraries, fingerprints and the incremental cache stay, so the next build stays 
 folders are emptied one at a time, under the locks still held, until it is under: the `debug` ones (they grow) first,
 `release` and the cross-compiled ones (`make install` packages them) last, only where that gets it under. In a
 worktree, each emptied folder gets the primary's dependencies' builds cloned back. If Cargo holds a profile lock, that
-profile is left in place and nothing is emptied.
+profile is left in place and nothing is emptied. The sweep also empties the debug builds of trees idle a day
+(free_idle).
 
   target_bound.py [<tree>]   keeps the bound of <tree>'s terminumd/target (default: this checkout)"""
 from contextlib import ExitStack
@@ -153,6 +154,38 @@ def bound(tree, limit=BOUND_GIB * GIB, say=print, clean=empty, names_of=debug_ma
             words += f"; still over: {', '.join(emptied) or 'nothing'} emptied, {gib(left)} left"
             words += "".join(f"; {note}" for note in [stopped, *refill(tree, emptied)] if note)   # under the locks
     return say(words)
+
+
+IDLE_S = 86_400   # a tree with no commit, checkout or staging for a day: whoever worked there has moved on
+
+
+def free_idle(primary):
+    """The debug build folders (the ones that grow) of each tree in <primary>/.worktrees idle for IDLE_S, emptied under
+    their locks; release and cross-compiled builds stay, a folder cargo holds stays (AC-206). A line a tree freed."""
+    lines = []
+    for tree, branch in worktree.trees(primary).items():
+        try:
+            lines += free_tree(tree, branch, Path(primary))
+        except (OSError, ValueError, subprocess.CalledProcessError, worktree.Refused):   # gone meanwhile, or unreadable: the next sweep looks again
+            continue
+    return lines
+
+
+def free_tree(tree, branch, primary):
+    """free_idle's work in one tree: the lines it says."""
+    target = tree / "terminumd" / "target"
+    if tree.parent != primary / ".worktrees" or not target.is_dir() or worktree.idle_for(tree, branch) < IDLE_S:
+        return []
+    full = [f for f in build_folders(target) if f.name == "debug" and any(e.name not in cargo_profile.LOCKS for e in f.iterdir())]
+    if not full:
+        return []
+    size, emptied = disk_use(target), []
+    for folder in full:
+        with cargo_profile.try_lock(folder) as got:
+            if got:
+                empty(folder)
+                emptied.append(folder.relative_to(target).as_posix())
+    return [f"{worktree.said_name(tree)}: idle a day, {', '.join(emptied)} emptied, {gib(size - disk_use(target))} freed"] if emptied else []
 
 
 def keep(tree, say=print):

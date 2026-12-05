@@ -265,6 +265,39 @@ class Refill(Target, unittest.TestCase):
             self.assertEqual(self.refill(self.primary), ["debug: no clone on this disk, cargo builds it whole"])
 
 
+class IdleTrees(unittest.TestCase):
+    """AC-206: a tree idle a day has its debug builds emptied by the sweep; its release builds stay."""
+    def setUp(self):
+        self.primary = Path(tempfile.mkdtemp(prefix="tm-idle-", dir=short_tmp()))
+        self.addCleanup(shutil.rmtree, self.primary, ignore_errors=True)
+        self.tree = self.primary / ".worktrees" / "idle"
+        self.debug, self.release = (self.tree / "terminumd" / "target" / name for name in ("debug", "release"))
+        for folder in (self.debug, self.release):
+            (folder / "deps").mkdir(parents=True)
+            (folder / ".cargo-lock").touch()
+            (folder / "deps" / "libx.rlib").write_bytes(os.urandom(64 * KIB))
+
+    def free(self, idle_s):
+        with mock.patch.object(target_bound.worktree, "trees", return_value={self.primary: "main", self.tree: "fix/idle"}), \
+             mock.patch.object(target_bound.worktree, "idle_for", return_value=idle_s):
+            return target_bound.free_idle(self.primary)
+
+    def test_a_tree_idle_a_day_loses_its_debug_builds(self):
+        said = self.free(target_bound.IDLE_S + 1)
+        self.assertEqual(len(said), 1)
+        self.assertRegex(said[0], r"^idle: idle a day, debug emptied, \d+\.\d GiB freed$")
+        self.assertEqual({p.name for p in self.debug.iterdir()}, set(cargo_profile.LOCKS), "the locks stay for cargo")
+        self.assertTrue((self.release / "deps" / "libx.rlib").is_file(), "release builds stay")
+        self.assertEqual(self.free(target_bound.IDLE_S + 1), [], "an emptied one is not said again")
+
+    def test_a_recent_or_building_tree_keeps_them(self):
+        self.assertEqual(self.free(target_bound.IDLE_S - 60), [])
+        with cargo_profile.try_lock(self.debug) as held:
+            self.assertTrue(held)
+            self.assertEqual(self.free(target_bound.IDLE_S + 1), [], "cargo builds there")
+        self.assertTrue((self.debug / "deps" / "libx.rlib").is_file())
+
+
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc") and shutil.which("nm"), "macOS's debug map")
 class DebugMap(unittest.TestCase):
     def test_the_objects_an_executable_names(self):  # AC-206
