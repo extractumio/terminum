@@ -54,6 +54,22 @@ fn is_broken(e: &rusqlite::Error) -> bool {
     matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt))
 }
 
+/// The upgrades' copies kept beside the store (AC-119): each is the whole store, so older ones go.
+const BACKUPS_KEPT: usize = 2;
+
+/// Removes the `kanban.sqlite.bak-<version>` copies beside `path` but the newest BACKUPS_KEPT, by version.
+fn prune_backups(path: &Path) {
+    let Some(Ok(entries)) = path.parent().map(std::fs::read_dir) else { return };
+    let mut copies: Vec<(usize, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| Some((e.file_name().to_str()?.strip_prefix("kanban.sqlite.bak-")?.parse().ok()?, e.path())))
+        .collect();
+    copies.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in copies.into_iter().skip(BACKUPS_KEPT) {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
 /// Brings `conn` to `migrations.len()`, after a copy of a store that has a schema already.
 fn upgrade(conn: &mut Connection, path: &Path, migrations: &[&str]) -> rusqlite::Result<()> {
     let version = schema_version(conn)?;
@@ -64,6 +80,7 @@ fn upgrade(conn: &mut Connection, path: &Path, migrations: &[&str]) -> rusqlite:
         let backup = path.with_file_name(format!("kanban.sqlite.bak-{version}"));
         let _ = std::fs::remove_file(&backup);
         conn.execute("VACUUM INTO ?1", [backup.display().to_string()])?;
+        prune_backups(path);
     }
     let tx = conn.transaction()?;
     for sql in &migrations[version..] {

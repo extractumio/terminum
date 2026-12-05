@@ -5,6 +5,24 @@ use serde_json::{json, Value};
 
 use super::*;
 
+/// terminum-kanban.md AC-119: each upgrade copies the store; the two newest copies stay, older ones and other files go
+/// untouched.
+#[test]
+fn ac119_upgrades_keep_the_two_newest_copies() {
+    let dir = crate::testutil::fresh_dir("store-copies");
+    let path = dir.join("kanban.sqlite");
+    std::fs::write(dir.join("kanban.sqlite.bak-x"), b"not ours").unwrap();
+    std::fs::write(dir.join("kanban.sqlite.bad-1"), b"set aside").unwrap();
+    let mut db = Connection::open(&path).unwrap();
+    let steps = ["CREATE TABLE a (x)", "CREATE TABLE b (x)", "CREATE TABLE c (x)", "CREATE TABLE d (x)", "CREATE TABLE e (x)"];
+    for n in 1..=steps.len() {
+        upgrade(&mut db, &path, &steps[..n]).unwrap();
+    }
+    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    names.sort();
+    assert_eq!(names, ["kanban.sqlite", "kanban.sqlite.bad-1", "kanban.sqlite.bak-3", "kanban.sqlite.bak-4", "kanban.sqlite.bak-x"]);
+}
+
 /// A store of before causes were kept, each task FAILED by `mover` with `why` (none: a bare move), then upgraded.
 #[test]
 fn ac296_the_upgrade_gives_old_failures_their_cause() {
