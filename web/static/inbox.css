@@ -74,16 +74,24 @@
 .rpnotes li { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-lg); background: var(--chrome); }
 .rpnotes .by-human { background: var(--chrome-2); }
 .rpnotes .evhead { color: var(--muted-text); font-size: 11.5px; margin-bottom: 2px; }
-.rpdeleted { color: var(--danger-text); }
+.rpdeleted { color: var(--muted-text); }
 .rplinks { color: var(--muted-text); font-size: 12.5px; }
 .rpnone { padding: var(--sp-4); color: var(--muted-text); }
 .rpfoot { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4) calc(var(--sp-2) + env(safe-area-inset-bottom)); background: var(--chrome); }
-.rpfoot:empty { display: none; }
-.rpreply { flex: 1 1 100%; min-height: 64px; max-height: 30vh; resize: vertical; }
-.rpanswering, .rpnoanswer, .rpwhy { flex: 1 1 100%; margin: 0; color: var(--muted-text); font-size: 12.5px; }
+.rpfoot:has(> .rpanswer:empty:only-child) { display: none; }   /* an archived report's, with no answer awaited */
+.rpreply { min-height: 64px; max-height: 30vh; resize: vertical; }
+.rpanswer, .rpwhy, .rpasked { flex: 1 1 100%; margin: 0; color: var(--muted-text); font-size: 12.5px; }
+.rpasked:empty, .rpanswer:empty { display: none; }
+/* Ask, Create task, Archive under the body; Ask's message and agent above them when open (reportacts.js) */
+.rpkeys { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.rpask { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.rpask[hidden] { display: none; }
+.rpaskrow { display: flex; align-items: center; gap: var(--sp-2); }   /* one line: the agent's name shrinks first */
+.rpto { color: var(--muted-text); font-size: 12.5px; }
+.rpagent { min-width: 0; margin-right: auto; text-overflow: ellipsis; }
 .rpanswering { color: var(--t-fg); }
-.rpsaid { flex: 1; margin: 0; color: var(--danger-text); font-size: 12.5px; }
-.rpsaid:empty { visibility: hidden; }
+.rpsaid { margin: 0; color: var(--danger-text); font-size: 12.5px; }
+.rpsaid:empty { display: none; }
 @media (max-width: 860px) { .rphead, .rpbody, .rpfoot { padding-left: var(--sp-3); padding-right: var(--sp-3); } }
 /* a finger's size where the list's group heads have it (controls.css) */
 @media (max-width: 860px), (pointer: coarse) { .inboxfold { height: 40px; } .inboxhead { height: auto; min-height: calc(var(--icon-key-list) + 2 * var(--row-inset)); } }

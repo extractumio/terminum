@@ -2,7 +2,7 @@
 // The Inbox (terminum-reports.md AC-267, AC-269): reports above the Sessions in the board's session list and a phone's
 // sheet, never on the session page; unread in bold, critical in red and first, each with its type and sender; it
 // follows the board's project choice and Find. A press opens the report's pane over the board (reportpane.js). Keys, a
-// right-click or long-press menu and each row's buttons read, unread and delete; a delete is undone from its toast.
+// right-click or long-press menu and each row's buttons read, unread and archive; an archive is undone from its toast.
 import { icon } from "./icons.js";
 import { el, iconButton, plural, projectInk, read, write } from "./listparts.js";
 import { api } from "./kanbanutil.js";
@@ -43,7 +43,7 @@ export function inboxMarks(m) {
   load();
 }
 
-/** Reads the list of the projects shown, or the deleted ones (AC-269); `older`: the next page after the rows read. */
+/** Reads the list of the projects shown, or the archived ones (AC-269); `older`: the next page after the rows read. */
 async function load(older = false) {
   const projects = chosen();
   const q = new URLSearchParams();
@@ -71,7 +71,7 @@ function drawHead() {
   count.textContent = n ? String(n) : "";
   count.title = n ? `${plural(n, "report")} unread` : "";
   box.querySelector(".inboxfold").setAttribute("aria-expanded", String(!st.folded));
-  box.querySelector(".inboxtitle").textContent = st.deleted ? "Inbox · Deleted" : "Inbox";
+  box.querySelector(".inboxtitle").textContent = st.deleted ? "Inbox · Archived" : "Inbox";
   document.getElementById("navbtn")?.classList.toggle("hasunread", n > 0);   // a phone's list button (AC-267)
 }
 
@@ -92,7 +92,7 @@ function draw() {
   more.textContent = st.all ? "Older reports" : `Show all (${rows.length}${st.more ? "+" : ""})`;
   const none = box.querySelector(".inboxnone");
   none.hidden = st.folded || rows.length > 0;
-  none.textContent = st.failed ? `The Inbox could not be read: ${st.failed}` : st.deleted ? "No deleted reports" : "No reports";
+  none.textContent = st.failed ? `The Inbox could not be read: ${st.failed}` : st.deleted ? "No archived reports" : "No reports";
   if (st.focus) list.querySelector(`[data-id="${CSS.escape(st.focus)}"] .report`)?.focus();
 }
 
@@ -108,7 +108,7 @@ function rowOf(r) {
   env.classList.add("renv");
   b.append(env);
   if (r.critical) head.append(icon("triangle-alert", 13));
-  head.append(el("span", "rtitle", r.title), el("span", "rage", st.deleted ? `deleted ${age(r.deleted_at)}` : age(r.created_at)));
+  head.append(el("span", "rtitle", r.title), el("span", "rage", st.deleted ? `archived ${age(r.deleted_at)}` : age(r.created_at)));
   const sum = el("span", "rsum");
   sum.append(kindChip(r));
   if (r.summary && r.summary.toLowerCase() !== r.kind) sum.append(el("span", "rsumtext", r.summary));   // a type's word once
@@ -119,7 +119,7 @@ function rowOf(r) {
   if (st.deleted) acts.append(iconButton("icon rrestore", "corner-left-up", `Restore ${r.id}`, "Restore", () => act(r.id, "restore")));
   else acts.append(
     iconButton("icon rread", r.read ? "mail" : "mail-open", r.read ? `Mark ${r.id} as unread` : `Mark ${r.id} as read`, r.read ? "Mark as unread (U)" : "Mark as read (U)", () => act(r.id, r.read ? "unread" : "read")),
-    iconButton("icon rdelete", "x", `Delete ${r.id}`, "Delete (Backspace)", () => remove(r.id)));
+    iconButton("icon rdelete", "archive", `Archive ${r.id}`, "Archive (Backspace)", () => remove(r.id)));
   li.append(b, acts);
   return li;
 }
@@ -139,7 +139,7 @@ export async function act(id, what, whereSaid = say) {
   load();
 }
 
-/** Report `id` deleted at once, with Undo for 8 seconds (AC-269): whether it went. */
+/** Report `id` archived at once (terminumd's delete), with Undo for 8 seconds (AC-269): whether it went. */
 export async function remove(id, whereSaid = say) {
   st.asks++;                                       // a list read before the delete would bring the row back
   st.rows = st.rows.filter((x) => x.id !== id);
@@ -148,7 +148,7 @@ export async function remove(id, whereSaid = say) {
   catch (e) { whereSaid(`${id}: ${e.message}`); load(); return false; }
   const bar = box.querySelector(".inboxundo");
   clearTimeout(st.undo);
-  bar.replaceChildren(el("span", null, `${id} deleted`), Object.assign(el("button", "textkey", "Undo"), { type: "button", onclick: () => { bar.hidden = true; act(id, "restore"); } }));
+  bar.replaceChildren(el("span", null, `${id} archived`), Object.assign(el("button", "textkey", "Undo"), { type: "button", onclick: () => { bar.hidden = true; act(id, "restore"); } }));
   bar.hidden = false;
   st.undo = setTimeout(() => { bar.hidden = true; }, UNDO_MS);
   return true;
@@ -171,7 +171,7 @@ function say(text) {
 
 const rowData = (li) => st.rows.find((r) => r.id === li?.dataset.id);
 
-/** ↑ ↓ move, Enter opens, Backspace or Delete deletes, U toggles read (AC-267). */
+/** ↑ ↓ move, Enter opens, Backspace or Delete archives, U toggles read (AC-267). */
 function onKey(e) {
   const li = e.target.closest?.(".inboxrow"), r = rowData(li);
   if (!r || e.target.closest(".racts") || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -192,7 +192,7 @@ function openMenu(r, x, y, byFinger) {
     b(r.read ? "Mark as unread" : "Mark as read", "read", () => act(r.id, r.read ? "unread" : "read")),
     r.source.task && b(`Open source task ${r.source.task}`, "task", () => { location.href = taskUrl(r.source.task); }),
     b("Copy link", "copy", () => copyLink(r.id)),
-    b("Delete", "delete", () => remove(r.id)),
+    b("Archive", "delete", () => remove(r.id)),
   ].filter(Boolean)));
   menu.open(x, y, byFinger);
 }
@@ -205,7 +205,7 @@ function mount(at) {
   fold.type = "button";
   fold.append(icon("chevron-down", 12), el("span", "inboxtitle", "Inbox"), el("span", "inboxcount"));
   fold.addEventListener("click", () => { st.folded = !st.folded; write(FOLDED, st.folded); draw(); });
-  const view = iconButton("icon inboxview", "history", "Deleted reports", "Deleted reports: restore one for 30 days", () => {
+  const view = iconButton("icon inboxview", "history", "Archived reports", "Archived reports: restore one within 30 days of archiving", () => {
     st.deleted = !st.deleted; st.all = false; view.setAttribute("aria-pressed", String(st.deleted)); load();
   });
   view.setAttribute("aria-pressed", "false");
@@ -216,7 +216,7 @@ function mount(at) {
   undo.hidden = true;
   undo.setAttribute("role", "status");
   rows.addEventListener("keydown", onKey);
-  menu = menuBox(document.getElementById("reportmenu"), { open: "mail-open", tab: "copy-plus", read: "mail", task: "board", copy: "copy", delete: "x", restore: "corner-left-up" });
+  menu = menuBox(document.getElementById("reportmenu"), { open: "mail-open", tab: "copy-plus", read: "mail", task: "board", copy: "copy", delete: "archive", restore: "corner-left-up" });
   rows.addEventListener("contextmenu", (e) => { const r = rowData(e.target.closest(".inboxrow")); if (r) { e.preventDefault(); openMenu(r, e.clientX, e.clientY, false); } });
   longPress(rows, (e) => rowData(e.target.closest(".inboxrow")), (r, x, y) => openMenu(r, x, y, true));
   box.replaceChildren(head, rows, more, none, undo);

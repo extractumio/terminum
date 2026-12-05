@@ -10,11 +10,10 @@
 // keeps the board: a line under the pool says so, with a link to the session.
 import { askConfirm } from "./dialogs.js";
 import { el, read, write } from "./listparts.js";
-import { sessionUrl } from "./tasklink.js";
+import { sessionLink } from "./tasklink.js";
 import { $, agentColor, api, fileChips, onFiles, onSend, showError, upload } from "./kanbanutil.js";
 
 const DRAFT = "tm.sessiondraft";
-const sessionLink = (key) => Object.assign(el("a", "linklike", "Open the session"), { href: sessionUrl(key) });
 
 /** `getMeta()`: projects and agents, `most` bytes a file may have among them; `dragging()`: the tasks of a drag;
  *  `started()`: a session started, for the pool to read its slots again. */

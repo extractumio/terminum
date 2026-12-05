@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The ways between the session page and the board.
-import { read, write } from "./listparts.js";
+import { el, read, write } from "./listparts.js";
 import { foundBy } from "./marktext.js";
 
 const SELECTION = "tm.taskselection";
@@ -20,6 +20,8 @@ export const sessionHash = (key) => `#/${readable(key)}/`;
 
 /** The session page showing session `key`; `then` "plan": with its Plan pane open; "msg:<id>": that sent
  *  message in view (terminum.md AC-151); "line:<n>:<text>": that text in view, looked for nearest line n (AC-116). */
+/** A link to session `key`'s page. */
+export const sessionLink = (key, words = "Open the session") => Object.assign(el("a", "linklike", words), { href: sessionUrl(key) });
 export const sessionUrl = (key, then) => `/sessions/${then ? `?then=${readable(then).replaceAll("(", "%28").replaceAll(")", "%29")}` : ""}${sessionHash(key)}`;   // a Markdown link holds it whole
 
 /** The words a record's line is found by again: its first line, as a link can carry them. */

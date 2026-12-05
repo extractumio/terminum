@@ -6,8 +6,9 @@
 // mode, an HTML document in a frame without scripts), its files download, nothing of it runs.
 import { icon } from "./icons.js";
 import { el, iconButton } from "./listparts.js";
-import { api, button, download, onSend, renderInto, renderReportInto, stamp } from "./kanbanutil.js";
-import { sessionUrl } from "./tasklink.js";
+import { api, button, download, placeChildren, renderInto, renderReportInto, stamp } from "./kanbanutil.js";
+import { footer } from "./reportacts.js";
+import { withoutOutcome } from "./reportbody.js";
 import { CHANGED_EVENT, act as inboxAct, copyLink, kindChip, remove as inboxRemove } from "./inbox.js";
 import { REPORT_EVENT, age, openReport } from "./reportlink.js";
 
@@ -110,8 +111,7 @@ function head(r, id) {
   const acts = el("div", "rpacts");
   if (r && !r.deleted_at) {
     acts.append(iconButton("icon", r.read ? "mail" : "mail-open", r.read ? "Mark as unread" : "Mark as read", r.read ? "Mark as unread (U)" : "Mark as read",
-      () => act(r, r.read ? "unread" : "read")),
-    iconButton("icon", "x", "Delete", "Delete (Backspace)", () => remove(r)));
+      () => act(r, r.read ? "unread" : "read")));   // Archive stands under the body (reportacts.js)
   }
   if (r) acts.append(iconButton("icon", "copy", "Copy link", "Copy this report's link", () => copyLink(r.id, note)));
   acts.append(iconButton("icon rpclose", "chevron-left", "Close the report", "Close (Esc): the columns again", close));
@@ -145,7 +145,7 @@ function openTask(id) {
 async function draw(r) {
   const body = el("div", "rpbody");
   if (r.deleted_at) {
-    body.append(el("p", "rpdeleted", "Deleted: restore it to keep it."),
+    body.append(el("p", "rpdeleted", "Archived: restore it to keep it."),
       Object.assign(el("button", "textkey", "Restore"), { type: "button", onclick: () => act(r, "restore") }));
   }
   if (r.summary && r.summary.toLowerCase() !== r.kind) body.append(el("p", "rpsummary", r.summary));   // its type's word once
@@ -177,46 +177,12 @@ async function draw(r) {
     notes.append(li);
   }
   if (r.notes.length) body.append(el("h3", null, `Below it · ${r.notes.length}`), notes);
-  pane.replaceChildren(head(r), body, foot(r));
+  // the footer stands while it is built from the same fields: a draft being typed keeps its focus, caret and undo
+  const f = footer(r, pane.querySelector(":scope > .rpfoot"), { reopen: () => open(r.id, true), archive: () => remove(r), now: () => shown });
+  placeChildren(pane, [head(r), body, f]);
   if (same) return;
   rendered = { id: r.id, text: r.body, node: md };
-  await renderReportInto(md, r.body);
-}
-
-/** The reply (AC-270): a field and Send when its task's conversation can go on, its agent's answer awaited said; else
- *  where to answer. A draft outlives the pane's redraws and a refusal, said under it. */
-const drafts = new Map();
-function foot(r) {
-  const f = el("footer", "rpfoot");
-  f.dataset.keyrow = "";
-  if (r.answering) f.append(el("p", "rpanswering", `${r.answering} is answering`));
-  else if (r.no_answer) f.append(el("p", "rpnoanswer", r.no_answer));
-  if (!r.replyable) {
-    const why = el("p", "rpwhy", r.why_not ?? "");
-    if (r.source.incident) why.append(" ", link("Open the incident", () => { location.href = `/supervisor/?incident=${r.source.incident}`; }));
-    else if (r.session) why.append(" ", link("Open its session", () => { location.href = sessionUrl(r.session); }));
-    f.append(why);
-    return f;
-  }
-  const area = el("textarea", "field rpreply");
-  area.placeholder = `Reply to ${r.author_name}: it goes on in ${r.source.task}'s conversation. Markdown.`;
-  area.value = drafts.get(r.id) ?? "";
-  area.addEventListener("input", () => drafts.set(r.id, area.value));
-  const said = el("p", "rpsaid");
-  const send = button("primary", "Send", async () => {
-    send.disabled = true;
-    try {
-      await api(`/api/reports/${encodeURIComponent(r.id)}/reply`, { method: "POST", body: { text: area.value } });
-      drafts.delete(r.id);
-      area.value = "";
-      open(r.id, true);
-    } catch (e) { said.textContent = e.message; }      // the reply stays in its field
-    finally { send.disabled = false; }
-  });
-  send.title = "Send (⌘Enter)";
-  onSend(area, () => send.click());
-  f.append(area, said, send);
-  return f;
+  await renderReportInto(md, withoutOutcome(r.body, r.kind));   // its type is the label beside the title
 }
 
 /** The Inbox's own acts, their refusals said in the pane; the pane reads its report again after. */

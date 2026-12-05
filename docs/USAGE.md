@@ -430,21 +430,28 @@ failed, incident, digest, report) and who sent it ("From Routine Nightly deps ·
   (`/kanban/?report=R_TERM-7`, a link to share). Its body reads as the Files viewer shows a
   document: code highlighted, Mermaid diagrams drawn, an HTML report in a frame without scripts.
   Open 2 seconds, it is read. × or Esc gives the columns back.
-- **Keys** on a row: ↑ ↓, Enter opens, U marks read or unread, Backspace or Delete deletes. A
+- **Keys** on a row: ↑ ↓, Enter opens, U marks read or unread, Backspace or Delete archives. A
   right click (a long press on a phone) and the row's buttons do the same, and Copy link, Open
   source task, Open in new tab.
-- **Delete** hides it at once with Undo; the clock button in the Inbox's head shows the deleted
-  ones, restorable for 30 days, then they go with their files.
+- **Archive** (under the report, on its row, Backspace) hides it at once with Undo; the clock
+  button in the Inbox's head shows the archived ones, restorable for 30 days, then they go with
+  their files.
+- **Create task** under a report opens the new-task window filled with its title and message, the
+  caret above them for your own words.
 - **Alerts**: none, but for a critical report: a red line as a waiting task's, until you read it
   or close the line. With the project's Supervisor on, a critical report opens (or joins) its
   task's incident instead, which alerts once and links it; reading the report acknowledges the
   incident, and acknowledging the incident reads its reports (a snooze leaves them unread). A
   report alerts once: unread again later, it raises nothing. A Supervisor incident's own report
   alerts through the incident alone.
-- **Reply** under a report made in a task's run: Send (⌘Enter) goes on in that task's
-  conversation as Run with your words does; "Opus is answering" until its agent answers below the
-  report (it is unread again) or in a new report that follows it. A report of a session terminum
-  did not start, a digest or an incident's says where to answer instead (an incident: its Talk).
+- **Ask** under a report: your message and the agent to send it to. By default its own
+  conversation, when the report was made in a task's run: Send (⌘Enter) goes on in that task's
+  conversation as Run with your words does; or a new session on one of the project's agents, your
+  message its first prompt with the report's ID, its answer below the report. In its own
+  conversation, "Opus is answering" until its agent answers below the report (it is unread again)
+  or in a new report that follows it. A report of a session terminum did not start, a digest or an
+  incident's offers only new sessions, and says where its own conversation is (an incident: its
+  Talk).
 - **Links**: a session's row wears an envelope with its unread reports, which opens the newest on
   the board; a report's ID in a comment opens it.
 - **Find** on the board finds reports too; the Inbox follows the board's project.
