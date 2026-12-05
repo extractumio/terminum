@@ -192,6 +192,7 @@ def check_settings():
     """What a release needs of this machine, before its long checks. The key itself is looked at by sign()."""
     if "ssh-" not in (SIGNERS.read_text() if SIGNERS.is_file() else ""):
         sys.exit("release-signers holds no release key: run make signing-key and commit it first")
+    signing_key.fingerprint(SIGNERS)   # one key line, said before the long checks, not at publishing
     if off_mac():
         needed, why = ("TM_MAC_RUNNER", "TM_MAC_SIGNER"), "off a Mac a release's macOS builds are made and signed on the maintainer's Macs"
     else:

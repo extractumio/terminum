@@ -36,9 +36,11 @@ def write(pub):
 def fingerprint(signers=REPO / "release-signers"):
     """The release key's SHA256 fingerprint as `signers` names it (a release's signature is checked against that
     file, wherever the key is), for people who check the first install by hand."""
-    words = signers.read_text().splitlines()[-1].split()
-    start = next(i for i, word in enumerate(words) if word.startswith(("ssh-", "ecdsa-", "sk-")))
-    key = " ".join(words[start:start + 2])
+    lines = [line.split() for line in signers.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    starts = [i for i, word in enumerate(lines[0] if len(lines) == 1 else []) if word.startswith(("ssh-", "ecdsa-", "sk-"))]
+    if not starts:
+        sys.exit(f"{signers.name} must hold one line with the release key (make signing-key)")
+    key = " ".join(lines[0][starts[0]:starts[0] + 2])
     return subprocess.run(["ssh-keygen", "-lf", "-"], input=key + "\n", capture_output=True, text=True).stdout.split()[1]
 
 

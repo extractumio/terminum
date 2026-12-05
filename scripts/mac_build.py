@@ -25,7 +25,8 @@ import agents
 import ci_source
 
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3"]
-MACHO = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+# a 64-bit Mach-O's first eight bytes: its magic, then its CPU
+HEADS = {"aarch64-apple-darwin": b"\xcf\xfa\xed\xfe\x0c\x00\x00\x01", "x86_64-apple-darwin": b"\xcf\xfa\xed\xfe\x07\x00\x00\x01"}
 PAIR = ("macos-aarch64", "macos-x86_64")
 BUSY = 3
 SIGNER_WAIT_S = 600
@@ -113,7 +114,7 @@ def taken(answer, path, target):
     if len(words) != 4 or words[:2] != ["terminumd", target] or not words[2].isdigit():
         raise agents.Failed(f"the Mac test runner's answer lacks {target}")
     data = answer.read(int(words[2]))
-    if hashlib.sha256(data).hexdigest() != words[3] or data[:4] not in MACHO:
+    if hashlib.sha256(data).hexdigest() != words[3] or data[:8] != HEADS[target]:
         raise agents.Failed(f"{target} did not arrive whole from the Mac test runner")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -136,9 +137,11 @@ def asked(request, data):
 
 def codesign(binary, release):
     """`binary` (a macOS terminumd) replaced by the signer's signed copy; a release's is timestamped, by a team."""
-    head, _, signed = asked(f"codesign {'release' if release else 'dev'}", binary.read_bytes()).partition(b"\n")
+    sent = binary.read_bytes()
+    head, _, signed = asked(f"codesign {'release' if release else 'dev'}", sent).partition(b"\n")
     words = head.decode(errors="replace").split()
-    if len(words) != 3 or words[0] != "signed" or words[1] != str(len(signed)) or hashlib.sha256(signed).hexdigest() != words[2]:
+    whole = len(words) == 3 and words[0] == "signed" and words[1] == str(len(signed)) and hashlib.sha256(signed).hexdigest() == words[2]
+    if not whole or signed[:8] != sent[:8]:   # the file sent, for the same CPU
         raise agents.Failed(f"the signed {binary.name} did not arrive whole from the Mac signer: not packed")
     with tempfile.NamedTemporaryFile(dir=binary.parent, delete=False) as fresh:
         fresh.write(signed)

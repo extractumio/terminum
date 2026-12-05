@@ -54,17 +54,17 @@ class Lease:
 
 
 def unpack(archive, folder):
-    """The source into `folder`; a member that would land outside it, or is no file, folder or link, refuses all."""
+    """The source into `folder`, member by member: one that would land outside it through the links already
+    unpacked, points outside it, or is no file, folder or link ends the unpacking."""
     root = os.path.realpath(folder)
     with tarfile.open(fileobj=archive, mode="r:gz") as tar:
-        members = tar.getmembers()
-        for member in members:
+        for member in tar:
             target = os.path.realpath(os.path.join(root, member.name))
             link = os.path.realpath(os.path.join(os.path.dirname(target), member.linkname)) if member.issym() else root
             inside = all(p == root or p.startswith(root + os.sep) for p in (target, link))
             if not inside or not (member.isfile() or member.isdir() or member.issym()):
                 raise ValueError(f"the source archive holds {member.name!r}: not unpacked")
-        tar.extractall(root, members)
+            tar.extract(member, root)
 
 
 def waited(command, lease, **options):

@@ -83,7 +83,9 @@ and in its `~/.ssh/authorized_keys`, one line for the Linux machine's key:
 restrict,from="<the Linux machine's address>",command="/usr/bin/python3 /Users/alex/bin/terminum-signer" ssh-ed25519 AAAA…
 ```
 
-`~/.config/terminum-signer/journal` holds a line per signature and per refusal. Moving the release key there is the
+`~/.config/terminum-signer/journal` holds a line per signature and per refusal. The Mac's sshd must accept no `TM_*`
+variable from a client (macOS's default accepts `LANG` and `LC_*` alone), and the keychain named keeps the five-minute
+auto-lock the signer sets: name one kept for releases, never the login keychain. Moving the release key there is the
 maintainer's own step; an agent neither copies it nor types its passphrase ([CLAUDE.md](../CLAUDE.md) §10).
 
 Release notes go in `docs/releases/vX.Y.Z.md`, landed from a worktree before `make release` (what it refuses there: AC-86).

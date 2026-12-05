@@ -15,7 +15,8 @@ It signs bytes and runs nothing it receives:
 Settings: ~/.config/terminum-signer/config, `name = value` lines: identity, keychain,
 keychain_password_file, release_key, lock (a folder; another product's releases on this Mac take
 the same one). The keychain is unlocked only around one signature and locks itself after five
-minutes if this program is killed. Every request is a line in ~/.config/terminum-signer/journal.
+minutes if this program is killed (that setting stays on the keychain named). The account's sshd must
+accept no TM_* variable from a client. Every request is a line in ~/.config/terminum-signer/journal.
 Exit: 0 signed; 1 refused or failed; 3 busy."""
 import getpass
 import hashlib
@@ -23,6 +24,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -71,7 +73,7 @@ def journal(*words):
 def received(limit):
     """Exactly the bytes the request names, from stdin."""
     words = os.environ.get("SSH_ORIGINAL_COMMAND", "").split()
-    size = int(words[-1]) if words and words[-1].isdigit() else 0
+    size = int(words[-1]) if words and re.fullmatch(r"[0-9]{1,10}", words[-1]) else 0
     if not 0 < size <= limit:
         raise Refused(f"a request names its input's size, at most {limit} bytes")
     data = sys.stdin.buffer.read(size)
@@ -102,11 +104,12 @@ class Keychain:
 
     def held(self):
         try:
-            pid = int((self.lock / "pid").read_text().split()[0])
-            os.kill(pid, 0)
+            os.kill(int((self.lock / "pid").read_text().split()[0]), 0)
             return True
+        except PermissionError:
+            return True   # alive, another user's
         except (OSError, ValueError, IndexError):
-            return not (self.lock / "run").is_file()   # being taken just now, by someone
+            return not (self.lock / "run").is_file()   # no `run` yet: being taken just now, by someone
 
     def __enter__(self):
         self.lock.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -117,7 +120,12 @@ class Keychain:
             except FileExistsError:
                 if attempt == 2 or self.held():
                     raise Busy()
-                shutil.rmtree(self.lock, ignore_errors=True)
+                stale = self.lock.with_name(f"{self.lock.name}.stale-{os.getpid()}")
+                try:
+                    self.lock.rename(stale)   # one of two signers that both saw it dead wins; the other is busy
+                except OSError:
+                    raise Busy()
+                shutil.rmtree(stale, ignore_errors=True)
         try:
             (self.lock / "pid").write_text(f"{os.getpid()}\n")
             (self.lock / "run").write_text(f"terminum-signer-{os.getpid()}\n")
@@ -131,7 +139,8 @@ class Keychain:
         return self
 
     def __exit__(self, *_):
-        subprocess.run([SECURITY, "lock-keychain", self.path], capture_output=True)
+        if subprocess.run([SECURITY, "lock-keychain", self.path], capture_output=True).returncode:
+            journal("warning", "lock-keychain failed: the keychain locks itself within five minutes")
         shutil.rmtree(self.lock, ignore_errors=True)
 
 
@@ -161,9 +170,8 @@ def codesign(kind, found):
 def with_key(found, command, **options):
     """`command` (ssh-keygen on the release key) with this program as its askpass: the passphrase comes from the
     unlocked keychain, the key is never put in an agent."""
-    env = {**os.environ, "SSH_ASKPASS": str(Path(__file__).resolve()), "SSH_ASKPASS_REQUIRE": "force",
-           "TM_SIGNER_ASKPASS": found["keychain"]}
-    env.pop("SSH_AUTH_SOCK", None)
+    env = {name: value for name, value in os.environ.items() if not name.startswith("SSH_")}   # no agent; no sign of ssh
+    env.update(SSH_ASKPASS=str(Path(__file__).resolve()), SSH_ASKPASS_REQUIRE="force", TM_SIGNER_ASKPASS=found["keychain"])
     with Keychain(found):
         return subprocess.run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               timeout=60, start_new_session=True, **options)
@@ -207,11 +215,14 @@ def store_passphrase(found):
 
 
 def main():
-    if os.environ.get("TM_SIGNER_ASKPASS"):   # ssh-keygen's question, inside with_key
+    over_ssh = any(name in os.environ for name in ("SSH_ORIGINAL_COMMAND", "SSH_CONNECTION"))
+    if os.environ.get("TM_SIGNER_ASKPASS") and not over_ssh:   # ssh-keygen's question inside with_key, never a client's
         os.execv(SECURITY, [SECURITY, "find-generic-password", "-s", SERVICE, "-a", "terminum", "-w", os.environ["TM_SIGNER_ASKPASS"]])
     forced = "SSH_ORIGINAL_COMMAND" in os.environ
     words = os.environ["SSH_ORIGINAL_COMMAND"].split() if forced else sys.argv[1:]
     verb = words[0] if words else ""
+    for number in (signal.SIGTERM, signal.SIGHUP):   # a dropped client: the keychain is locked, the lock given back
+        signal.signal(number, lambda *_: sys.exit(1))
     try:
         if verb == "codesign" and len(words) == 3:
             codesign(words[1], settings())

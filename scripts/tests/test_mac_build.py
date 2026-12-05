@@ -7,10 +7,12 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -23,11 +25,12 @@ import package  # noqa: E402
 import release  # noqa: E402
 from testrun import short_tmp  # noqa: E402
 
-MACHO = b"\xcf\xfa\xed\xfe"
+MACHO = mac_build.HEADS["aarch64-apple-darwin"]
 CARGO = """case "$1" in
   build) out="$CARGO_TARGET_DIR/$5/release"; mkdir -p "$out"
          [ -z "$FAIL_BUILD" ] || { echo "error: could not compile" >&2; exit 101; }
-         printf '\\317\\372\\355\\376 %s %s %s %s ' "$5" "$TM_AGENT_ID" "$TM_BUILD" "$RUSTUP_TOOLCHAIN" > "$out/terminumd"
+         case "$5" in aarch64*) cpu='\\014' ;; *) cpu='\\007' ;; esac
+         printf "\\317\\372\\355\\376$cpu\\000\\000\\001 %s %s %s %s " "$5" "$TM_AGENT_ID" "$TM_BUILD" "$RUSTUP_TOOLCHAIN" > "$out/terminumd"
          cat ../ui/dist/panel.js >> "$out/terminumd" ;;
 esac"""
 SECURITY = """state="$HOME/keychain"
@@ -98,7 +101,7 @@ class RunnerTest(Fixture):
         got = self.pair()
         self.assertEqual(sorted(got), sorted(mac_build.PAIR))
         for platform, path in got.items():
-            words = path.read_bytes()[4:].split(b" ")
+            words = path.read_bytes()[8:].split(b" ")
             self.assertEqual(words[:4], [b"", agents.TARGETS[platform].encode(), b"aid123", b"v9.0.0"], "built there with this build's ids")
             self.assertEqual(words[4], b"1.98.1", "with this machine's Rust")
             self.assertTrue(path.read_bytes().endswith(b"the panel as built here"), "from the source sent, its panel included")
@@ -124,7 +127,9 @@ class RunnerTest(Fixture):
         good = f"terminumd aarch64-apple-darwin {len(body)} {hashlib.sha256(body).hexdigest()}\n".encode() + body
         self.assertEqual(mac_build.taken(io.BytesIO(good), self.root / "a/terminumd", "aarch64-apple-darwin").read_bytes(), body)
         script = b"#!/bin/sh\n"
+        intel = mac_build.HEADS["x86_64-apple-darwin"] + b"x" * 4   # another CPU's file under this one's name
         for answer in (good[:-3], good.replace(b"aarch64", b"x86_64"), b"",
+                       f"terminumd aarch64-apple-darwin {len(intel)} {hashlib.sha256(intel).hexdigest()}\n".encode() + intel,
                        f"terminumd aarch64-apple-darwin {len(script)} {hashlib.sha256(script).hexdigest()}\n".encode() + script):
             with self.subTest(answer=answer[:40]), self.assertRaises(agents.Failed):
                 mac_build.taken(io.BytesIO(answer), self.root / "b/terminumd", "aarch64-apple-darwin")
@@ -144,6 +149,21 @@ class RunnerTest(Fixture):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 mac_pair_guard.unpack(data, folder)
             self.assertEqual(list(folder.iterdir()), [])
+
+    def test_a_chain_of_links_unpacks_nothing_outside_either(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w:gz") as tar:
+            for name, link in (("a", "."), ("d", "a/.."), ("d/evil", None)):   # each inside, read alone
+                member = tarfile.TarInfo(name)
+                if link:
+                    member.type, member.linkname = tarfile.SYMTYPE, link
+                tar.addfile(member, None if link else io.BytesIO(b""))
+        data.seek(0)
+        folder = self.root / "chained/inner"
+        folder.mkdir(parents=True)
+        with self.assertRaises(ValueError):
+            mac_pair_guard.unpack(data, folder)
+        self.assertEqual([p.name for p in (self.root / "chained").iterdir()], ["inner"], "nothing beside the folder")
 
     def test_a_client_that_goes_quiet_ends_the_build(self):
         lease = mac_pair_guard.Lease()
@@ -303,6 +323,47 @@ class SignerTest(Fixture):
                 done = subprocess.run(["ssh", "mac-signer", request], input=MACHO, capture_output=True)
                 self.assertEqual((done.returncode, done.stdout), (1, b""))
         self.assertNotIn("add-generic-password", self.log() if (self.home / "keychain.log").exists() else "")
+
+    def test_a_client_never_reaches_the_passphrase_question(self):
+        (self.home / "keychain.unlocked").touch()   # as while another signature is being made
+        for env in ({"SSH_ORIGINAL_COMMAND": "sign 1"}, {"SSH_CONNECTION": "192.0.2.7 1 192.0.2.8 22"}):
+            with self.subTest(env=env):
+                done = subprocess.run(["/usr/bin/python3", str(self.signer)], input=b"x", capture_output=True,
+                                      env={**os.environ, "TM_SIGNER_ASKPASS": str(self.home / "release.keychain-db"), **env})
+                self.assertEqual((done.returncode, done.stdout), (1, b""), "an ssh client's variable asks nothing")
+        self.assertNotIn("find-generic-password", self.log() if (self.home / "keychain.log").exists() else "")
+
+    def test_a_dropped_client_still_locks_the_keychain_and_gives_the_lock_back(self):
+        self.command("codesign", 'case "$1" in -dv) ;; *) : > "$HOME/signing"; sleep 30 ;; esac')
+        child = subprocess.Popen(["/usr/bin/python3", str(self.signer)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env={**os.environ, "SSH_ORIGINAL_COMMAND": "codesign release 9"})
+        try:
+            child.stdin.write(MACHO + b"built")
+            child.stdin.flush()
+            for _ in range(100):
+                if (self.home / "signing").exists():
+                    break
+                time.sleep(0.1)
+            self.assertTrue((self.home / "keychain.unlocked").exists(), "unlocked for the signature")
+            child.send_signal(signal.SIGHUP)
+            self.assertEqual(child.wait(timeout=10), 1)
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.stdin.close()
+            child.wait()
+        self.idle()
+
+    def test_release_signers_names_one_key(self):
+        one = self.signers.read_text()
+        self.assertTrue(release.signing_key.fingerprint(self.signers).startswith("SHA256:"))
+        for text in (one + one, "# only a comment\n", one + "\n# a note\n\n"):
+            self.signers.write_text(text)
+            if text.count("ssh-") == 1:
+                self.assertTrue(release.signing_key.fingerprint(self.signers).startswith("SHA256:"))
+            else:
+                with self.assertRaises(SystemExit):
+                    release.signing_key.fingerprint(self.signers)
 
 
 class PackageOffMacTest(unittest.TestCase):
