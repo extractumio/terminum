@@ -383,7 +383,7 @@ impl Projects {
 
 #[path = "projects_app.rs"]
 mod app;
-pub use app::{handle, hello, restarted, seen, raise, tell, tell_read};
+pub use app::{broadcast, handle, hello, restarted, seen, raise, tell, tell_read};
 
 #[cfg(test)]
 #[path = "projects_tests.rs"]

@@ -998,6 +998,7 @@ Scenario: AC-197 happy path — red once, green on its unchanged retry
   Then check_changed.py says the failed run's last lines and runs the step once more with nothing changed
   And when it passes, the step counts as passed and the pass is recorded
   And "PASSED ONLY ON RETRY, the first run red: <step>: name each with its open task" is said in red last by check_changed.py and, with integration off, by make land after "landed"
+  And for a critical run with an early failed assertion followed by passing checks, the last lines name the failed assertion, browser and viewport with its diagnostic and the final count
   And the first run's log stays as .checks/changed.<step>.first.log while the tree stays
 
 Scenario Outline: AC-197 happy path — integration keeps a retry pass where its result is read

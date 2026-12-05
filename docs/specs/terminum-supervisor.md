@@ -731,6 +731,7 @@ Scenario: AC-229 failure — no functioning outbound path
   Given the active notifier exits unsuccessfully on an incident
   When the line handles the failure
   Then self.line_dead is recorded with the channel and exit status, the next channel in order is tried, the bar and Supervisor screen show the failure, the card remains pinned and the local incident can still be acted on
+  And the incident has its thread task (AC-244) when it opens, even while the collector is stalled
 ```
 
 ### AC-230 — Recorded question choices [SHOULD / P1]
@@ -1335,6 +1336,11 @@ Scenario: AC-253 edge — a repeated engine request
   Given an engine request for one detector and kind has a task that is neither DONE, FAILED nor archived on the board engine requests go to
   When a later round, under the same or a later settings revision, proposes the same request
   Then code answers with that change and task and files no other; once the task is DONE, FAILED or archived, the next proposal files a new one
+
+Scenario: AC-253 edge — closed requests in Configuration changes
+  Given an engine or owner request whose task is DONE, FAILED or archived with no owner's choice, an owner's request the owner answered, an open engine request and applied changes
+  When the owner views Configuration changes on the Supervisor screen
+  Then the request whose task closed reads as closed, and the newest 50 changes list open requests and applied or reverted changes before closed requests
 
 Scenario: AC-253 edge — a change that pages or amends the charter
   Given a proposal makes a detector page, or amends the charter
@@ -1961,7 +1967,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-249 — `ac249_agent_rates_and_sample_floor` checks measured run, task and price samples. `webSupervisor` displays a small sample and its interval.
 - [x] AC-250 — `ac250_surface_map_preview_and_diff` covers a multi-task batch, a new and an edited migration, missing diffs and an empty map. `webSupervisor` exercises unsaved preview and errors.
 - [x] AC-251 — `ac251_design_first_and_verify_requires_review_record` covers the mark, blocker, absent-record comment and repeated Verify with a review; `ac251_a_gate_without_an_architecture_review_escalates_at_its_deadline` and `ac251_t3_needs_an_architecture_review_and_the_owners_choice` cover the late card, sign-off and no round. `scripts/e2e_supervisor_design.py` checks the private integration queue, no round, and the same-commit retry after a recorded review.
-- [x] AC-253 — `supervisor::config_tests` checks reproducible replay, versioned tune, coverage and breaker routing, engine routing, one open engine request per detector and kind, and one-key revert. `ac253_the_owners_key_makes_a_rule_added_after_attach_live_without_ratings` and `ac253_the_key_refuses_a_muted_off_or_disabled_detector` check the Make live key, its record, inactivity clock and revert. `webSupervisor` exercises the shadow list, its counts and the owner keys in Chromium and WebKit.
+- [x] AC-253 — `supervisor::config_tests` checks reproducible replay, versioned tune, coverage and breaker routing, engine routing, one open engine request per detector and kind, and one-key revert; `ac253_an_open_engine_request_is_reused_across_rounds_and_revisions` also checks that a DONE or archived request reads as closed and lists after open requests and applied changes, and `ac253_an_answered_owner_request_lists_after_an_open_one` an answered owner request. `ac253_the_owners_key_makes_a_rule_added_after_attach_live_without_ratings` and `ac253_the_key_refuses_a_muted_off_or_disabled_detector` check the Make live key, its record, inactivity clock and revert. `webSupervisor` exercises the shadow list, its counts and the owner keys in Chromium and WebKit.
 - [x] AC-254 — `ac254_mute_authority_and_expiry` checks the reason, owner, escalation and expiration. `ac254_collector_resumes_at_mute_expiry_without_new_events` checks the detector resumes at the boundary on a private store.
 - [x] AC-255 — `ac255_miss_from_owner_and_target_events` checks typed subject matching, shadow and muted evidence, missing proof and source deduplication; `ac255_the_red_target_s_own_signal_is_not_earlier_evidence_of_it` checks matching Verify evidence and unrelated signals on the same task. The watchdog test checks the delivering transaction and the upgrade test checks retained observations.
 - [x] AC-256 — `ac256_supervisor_scorecard_denominators` checks the seeded ledger, all metrics, no rating of findings, and the retention of measured results. `webSupervisor` checks samples and uncertainty on the screen.

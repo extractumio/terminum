@@ -14,7 +14,7 @@ use super::retry_notes;
 use super::store::{self as bs, Batch};
 use crate::tasks::integration::{self, Settings};
 use crate::tasks::ops;
-use crate::tasks::store::Store;
+use crate::tasks::store::{Store, SCHEMA_VERSION};
 
 /// A project's facts for a step: its settings, name and repository.
 pub(super) struct Place {
@@ -26,11 +26,17 @@ pub(super) struct Place {
 }
 
 pub(super) fn place(store: &Store, home: &Path, project: &str) -> Result<Place, String> {
-    store.with(|tx| {
+    store.snapshot(SCHEMA_VERSION, |tx| {
         let s = integration::read(tx, project)?;
         let (name, _, dir) = ops::project_place(tx, project)?;
         Ok(Place { repo: integration::local_dir(&dir), s, name, home: home.to_path_buf() })
     })
+}
+
+/// The target's commit as last fetched, no fetch of its own; none when its branch is not known here.
+pub(super) fn target_last(p: &Place) -> Option<String> {
+    let (remote, branch) = integration::target_parts(&p.s.target)?;
+    git::run(&p.repo, &["rev-parse", &format!("refs/remotes/{remote}/{branch}")]).ok()
 }
 
 /// The target as fetched now.
@@ -61,28 +67,32 @@ pub fn step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) -> Result
     if let Err(e) = super::stages::verify_step(store, runner, home, now) {
         tracing::warn!(event = "integration.verify", error = %e);
     }
-    let work = match store.with(bs::busy)? {
-        Some(b) => advance(store, runner, home, b, now),
-        None => start_next(store, home, now),
+    let (busy, next) = store.snapshot(SCHEMA_VERSION, |tx| match bs::busy(tx)? {
+        Some(b) => Ok((Some(b), None)),
+        None => Ok((None, bs::next_project(tx)?)),
+    })?;
+    let work = match (busy, next) {
+        (Some(b), _) => advance(store, runner, home, b, now),
+        (_, Some(project)) => start_next(store, home, &project, now),
+        _ => Ok(()),
     };
     // after the work, whatever it met: a batch published in this step takes its After's turn in it
     work.and(super::tail::step(store, runner, home, now))
 }
 
-fn start_next(store: &Store, home: &Path, now: i64) -> Result<(), String> {
-    let Some(project) = store.with(bs::next_project)? else { return Ok(()) };
-    let p = place(store, home, &project)?;
+fn start_next(store: &Store, home: &Path, project: &str, now: i64) -> Result<(), String> {
+    let p = place(store, home, project)?;
     // why the queue waits is said, never only logged (CLAUDE.md §1)
     let built = target_now(&p).and_then(|base| {
-        let queue = store.with(|tx| bs::waiting(tx, &project))?;
+        let queue = store.snapshot(SCHEMA_VERSION, |tx| bs::waiting(tx, project))?;
         choose(&p.repo, &base, &queue, p.s.size()).map(|c| (base, c))
     });
     store.with(|tx| match &built {
         Ok((base, choice)) => {
-            bs::waits(tx, &project, None)?;
-            bs::open(tx, &project, &p.s, base, choice, now).map(drop)
+            bs::waits(tx, project, None)?;
+            bs::open(tx, project, &p.s, base, choice, now).map(drop)
         }
-        Err(why) => bs::waits(tx, &project, Some(why)),
+        Err(why) => bs::waits(tx, project, Some(why)),
     })
 }
 
@@ -109,7 +119,7 @@ fn log_of(p: &Place, project: &str, b: &Batch, step: &str) -> PathBuf {
 
 /// The variables every command gets (§9).
 fn vars(store: &Store, p: &Place, b: &Batch, tree: &Path) -> Vec<(&'static str, String)> {
-    let ids: Vec<String> = store.with(|tx| Ok(b.tasks.iter().filter_map(|k| bs::slug(tx, k).ok()).collect())).unwrap_or_default();
+    let ids: Vec<String> = store.snapshot(SCHEMA_VERSION, |tx| Ok(b.tasks.iter().filter_map(|k| bs::slug(tx, k).ok()).collect())).unwrap_or_default();
     vec![("TM_INTEGRATION_BATCH", b.number.to_string()), ("TM_INTEGRATION_ROUND", b.round.to_string()),
         ("TM_INTEGRATION_SHA", b.candidate.clone().unwrap_or_default()), ("TM_INTEGRATION_BASE", b.base.clone()),
         ("TM_INTEGRATION_TARGET", p.s.target.clone()), ("TM_INTEGRATION_TASKS", ids.join(" ")),
@@ -286,7 +296,7 @@ fn red(store: &Store, p: &Place, b: &Batch, why: &str, now: i64) -> Result<(), S
 
 /// An ended batch's agent worktree removed with git; kept in the store while git could not remove it.
 fn tidy(store: &Store, home: &Path) -> Result<(), String> {
-    let done: Vec<(i64, String, String)> = store.with(|tx| ops::rows(tx, "SELECT id, project, agent_tree FROM integration_batches WHERE agent_tree IS NOT NULL AND state IN ('ended', 'given up')", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))?;
+    let done: Vec<(i64, String, String)> = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT id, project, agent_tree FROM integration_batches WHERE agent_tree IS NOT NULL AND state IN ('ended', 'given up')", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))?;
     for (id, project, tree) in done {
         let removed = place(store, home, &project).and_then(|p| git::run(&p.repo, &["worktree", "remove", "--force", &tree]));
         if removed.is_ok() || !Path::new(&tree).exists() {
@@ -340,7 +350,7 @@ const FIX: &str = "fix";
 
 /// The target moved under a green batch, or a task left it: its tasks tried anew on `target`, a new round.
 fn again(store: &Store, p: &Place, b: &Batch, target: &str, now: i64) -> Result<(), String> {
-    let (i_id, tasks) = store.with(|tx| Ok((bs::task_of(tx, b)?.unwrap_or_default(), bs::queued_of(tx, b)?)))?;
+    let (i_id, tasks) = store.snapshot(SCHEMA_VERSION, |tx| Ok((bs::task_of(tx, b)?.unwrap_or_default(), bs::queued_of(tx, b)?)))?;
     // its agent's fixes first: each one's own change picked onto the target as it is now, together one merge named
     // by the integration task (AC-194), then its tasks
     let (fix, fixed, dropped) = if b.fixes.is_empty() {

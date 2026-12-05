@@ -14,7 +14,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, playwright, ranToItsEnd, recordLivePageError, results, runningIn, shownPane, slack, until, within } from "./check.mjs";
+import { check, playwright, ranToItsEnd, recordLivePageError, liveResult, runningIn, shownPane, slack, until, within } from "./check.mjs";
 import { freePort, own, shortTmp } from "./testrun.mjs";
 import { endOnSignal, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
 import { liveDrop, livePaste } from "./e2e_livepaste.mjs";
@@ -495,6 +495,4 @@ try {
 } finally {
   await teardown();
 }
-const failed = results.filter((r) => !r.ok).length;
-console.log(failed ? `FAIL (${failed} of ${results.length})` : `PASS (${results.length} checks)`);
-process.exit(failed ? 1 : 0);
+process.exitCode = liveResult();

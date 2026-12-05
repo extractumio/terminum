@@ -19,8 +19,8 @@ function setup() {
   const collapsed = [];
   const n = { path: "/r", loaded: true, writable: true, total: 2, gen: 1, pages: new Map(), pending: new Set(),
     children: new Map([["a", { idx: 1, node: {} }]]) };
-  const pager = new Pager({ epoch: 0, query: (x) => x, collapse: (p) => collapsed.push(p), touch() {} });
-  return { n, pager, collapsed };
+  const host = { epoch: 0, query: (x) => x, collapse: (p) => collapsed.push(p), touch() {} };
+  return { n, pager: new Pager(host), host, collapsed };
 }
 
 test("an older relocate answering after a newer refresh does not collapse the child", async () => {
@@ -115,19 +115,27 @@ test("AC-35 a failed or missing lookup never returns an index without its row", 
   }
 });
 
-test("AC-35 a locate answer from before a root or forced refresh is discarded", async () => {
-  for (const change of ["root", "refresh"]) {
-    globalThis.__calls = [];
-    const host = { epoch: 0, query: (x) => x, collapse() {}, touch() {} };
-    const { n } = setup();
-    const pager = new Pager(host);
+test("AC-35 a re-root discards a pending locate", async () => {
+  const { n, host, pager } = setup();
+  const found = pager.locate(n, "shots");
+  host.epoch++;
+  globalThis.__calls[0].resolve({ gen: 2, located: 0 });
+  assert.equal(await found, null);
+  assert.equal(globalThis.__calls.length, 1);
+});
+
+test("AC-35 opening a new folder follows a watcher refresh that overtakes its lookup", async () => {
+  for (const refreshFirst of [true, false]) {
+    const { n, pager } = setup();
     const found = pager.locate(n, "shots");
-    if (change === "root") host.epoch++;
-    else n.read = 1;
-    globalThis.__calls[0].resolve({ gen: 2, located: 0 });
-    assert.equal(await found, null, change);
-    assert.equal(globalThis.__calls.length, 1);
-    assert.equal(n.gen, 1);
+    const refresh = pager.load(n, 0, true);
+    const [lookup, listingCall] = globalThis.__calls;
+    const refreshed = listing(3, ["a", "shots"]);
+    if (refreshFirst) { listingCall.resolve(refreshed); await refresh; }
+    lookup.resolve({ gen: 2, located: 0 });
+    if (!refreshFirst) { await tick(); listingCall.resolve(refreshed); await refresh; }
+    assert.equal(await found, 1, "the selected folder uses its refreshed index");
+    assert.equal(globalThis.__calls.length, 2, "the watcher already fetched the row");
   }
 });
 

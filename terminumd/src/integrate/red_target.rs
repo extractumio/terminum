@@ -177,18 +177,27 @@ fn integrate_again(bug: Option<&str>, id: &str) -> String {
     format!("{}: {id} left the queue while it waited behind it, so nothing runs for it. Integrate again to land it.", ended(bug))
 }
 
+/// The same eligibility checks drive the read-only poll and the release in the writer's transaction.
+const HELD_TO_RELEASE: &str = concat!("FROM integration_entries e JOIN tasks t ON t.id = e.task
+            LEFT JOIN project_integration i ON i.project = e.project LEFT JOIN tasks b ON b.id = i.red_bug
+            WHERE e.stage = ?1 AND NOT coalesce(", open!("b"), ", 0)");
+const LEFT_TO_TELL: &str = concat!("FROM integration_held_left h JOIN tasks t ON t.id = h.task JOIN tasks b ON b.id = h.bug WHERE NOT (", open!("b"), ")");
+
+pub(super) fn release_due(tx: &Transaction) -> Result<bool, String> {
+    tx.query_row(&format!("SELECT EXISTS (SELECT 1 {HELD_TO_RELEASE}) OR EXISTS (SELECT 1 {LEFT_TO_TELL})"),
+                 [HELD], |r| r.get(0)).map_err(sql)
+}
+
 /// The tasks held for a red target whose Bug task ended (DONE, FAILED, archived or gone) verified again, each told;
 /// each that left the queue while held behind it, open still, told once to integrate again.
 pub(super) fn release(tx: &Transaction, now: i64) -> Result<(), String> {
-    let held: Vec<(String, String, Option<String>)> = ops::rows(tx, &format!("SELECT e.task, t.slug, b.slug FROM integration_entries e JOIN tasks t ON t.id = e.task
-            LEFT JOIN project_integration i ON i.project = e.project LEFT JOIN tasks b ON b.id = i.red_bug
-            WHERE e.stage = ?1 AND NOT coalesce({OPEN}, 0)"), [HELD], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let held: Vec<(String, String, Option<String>)> = ops::rows(tx, &format!("SELECT e.task, t.slug, b.slug {HELD_TO_RELEASE}"), [HELD], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     for (task, id, bug) in &held {
         tx.execute("UPDATE integration_entries SET stage = 'verifying' WHERE task = ?1", [task]).map_err(sql)?;
         ops::comment(tx, DISPATCHER, id, &format!("{}: {id}'s Prepare and Verify run again.", ended(bug.as_deref())), now)?;
     }
     let to_tell: Vec<(String, String, String, String, bool)> = ops::rows(tx, &format!("SELECT h.task, t.slug, b.id, b.slug, t.status IN ('DONE', 'FAILED') OR t.archived_at IS NOT NULL
-            FROM integration_held_left h JOIN tasks t ON t.id = h.task JOIN tasks b ON b.id = h.bug WHERE NOT ({OPEN})"), [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+            {LEFT_TO_TELL}"), [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
     for (task, id, key, bug, closed) in &to_tell {
         tx.execute("DELETE FROM integration_held_left WHERE task = ?1", [task]).map_err(sql)?;
         if !closed {
