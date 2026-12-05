@@ -143,10 +143,7 @@ def codesign(binary, release):
     whole = len(words) == 3 and words[0] == "signed" and words[1] == str(len(signed)) and hashlib.sha256(signed).hexdigest() == words[2]
     if not whole or signed[:8] != sent[:8]:   # the file sent, for the same CPU
         raise agents.Failed(f"the signed {binary.name} did not arrive whole from the Mac signer: not packed")
-    with tempfile.NamedTemporaryFile(dir=binary.parent, delete=False) as fresh:
-        fresh.write(signed)
-    os.chmod(fresh.name, 0o755)
-    os.replace(fresh.name, binary)
+    binary.write_bytes(signed)
 
 
 def sign(sums):

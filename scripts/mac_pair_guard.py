@@ -32,6 +32,8 @@ class Gone(Exception):
 
 
 class Lease:
+    """As ci_mac_guard.py's (each guard is sent alone, so neither imports the other), with a cap."""
+
     def __init__(self):
         self.stopped = False
         self.last = time.monotonic()
