@@ -54,19 +54,26 @@ fn is_broken(e: &rusqlite::Error) -> bool {
     matches!(e.sqlite_error_code(), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt))
 }
 
-/// The upgrades' copies kept beside the store (AC-119): each is the whole store, so older ones go.
+/// The upgrades' copies kept beside the store (AC-119): the newest BACKUPS_KEPT by version, and any younger than
+/// BACKUPS_FRESH, so a migration's bug noticed days later still finds the store from before it; older ones go.
 const BACKUPS_KEPT: usize = 2;
+const BACKUPS_FRESH: Duration = Duration::from_secs(7 * 86_400);
+const BACKUP_PREFIX: &str = "kanban.sqlite.bak-";
 
-/// Removes the `kanban.sqlite.bak-<version>` copies beside `path` but the newest BACKUPS_KEPT, by version.
+/// Removes the `kanban.sqlite.bak-<version>` copies beside `path` that are neither among the newest BACKUPS_KEPT nor
+/// younger than BACKUPS_FRESH.
 fn prune_backups(path: &Path) {
     let Some(Ok(entries)) = path.parent().map(std::fs::read_dir) else { return };
     let mut copies: Vec<(usize, PathBuf)> = entries
         .flatten()
-        .filter_map(|e| Some((e.file_name().to_str()?.strip_prefix("kanban.sqlite.bak-")?.parse().ok()?, e.path())))
+        .filter_map(|e| Some((e.file_name().to_str()?.strip_prefix(BACKUP_PREFIX)?.parse().ok()?, e.path())))
         .collect();
-    copies.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    copies.sort_unstable_by_key(|c| std::cmp::Reverse(c.0));
     for (_, old) in copies.into_iter().skip(BACKUPS_KEPT) {
-        let _ = std::fs::remove_file(old);
+        let age = std::fs::metadata(&old).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|age| age > BACKUPS_FRESH) {
+            let _ = std::fs::remove_file(old);
+        }
     }
 }
 
@@ -77,7 +84,7 @@ fn upgrade(conn: &mut Connection, path: &Path, migrations: &[&str]) -> rusqlite:
         return Ok(());
     }
     if version > 0 {
-        let backup = path.with_file_name(format!("kanban.sqlite.bak-{version}"));
+        let backup = path.with_file_name(format!("{BACKUP_PREFIX}{version}"));
         let _ = std::fs::remove_file(&backup);
         conn.execute("VACUUM INTO ?1", [backup.display().to_string()])?;
         prune_backups(path);
