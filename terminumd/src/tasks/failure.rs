@@ -33,7 +33,7 @@ pub enum Cause {
     AgentSaid,
     /// its agent: it depends on another task that failed first
     Blocked,
-    /// failed before causes were kept, by words no cause is known for (schema71.sql)
+    /// failed before causes were kept, by words no cause is known for (schema72.sql)
     Unknown,
 }
 

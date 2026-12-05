@@ -8,7 +8,7 @@ use super::*;
 /// A store of before causes were kept, each task FAILED by `mover` with `why` (none: a bare move), then upgraded.
 #[test]
 fn ac296_the_upgrade_gives_old_failures_their_cause() {
-    let path = crate::testutil::fresh_dir("failure-schema71").join("kanban.sqlite");
+    let path = crate::testutil::fresh_dir("failure-schema72").join("kanban.sqlite");
     let mut db = Connection::open(&path).unwrap();
     db.pragma_update(None, "foreign_keys", "ON").unwrap();
     upgrade(&mut db, &path, &MIGRATIONS[..70]).unwrap();
