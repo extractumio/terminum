@@ -93,7 +93,8 @@ Scenario: AC-31 happy path — a marked agent reply reads as one Markdown docume
   Then one Markdown widget spans the opening sentence through the final paragraph, including its pipe tables, drawn tables and closed fences; Copy gives the document without the agent gutter and Raw shows the original rows
   And the file viewer's Markdown engine renders the document with compact headings (at most 1.15 times the prose size), emphasis, lists, tables, links and image descriptions
   And a single line feed in prose starts a new line, including between successive labels and a printed divider; a row wrapped by tmux continues the same line
-  And the next reply, tool result, turn status or prompt stays outside it; a standalone table or fence keeps its own widget
+  And the next reply, tool call, tool result, turn status or prompt stays outside it; a standalone table or fence keeps its own widget
+  And a running tool's call ends it also while Claude Code blinks the call's dot off ("  Bash(…" with its result "  ⎿" after its command, as AC-32 reads it), so the widget is the same in both phases and is not drawn again with every blink
 
 Scenario: AC-31 happy path — files in a rendered terminal reply
   Given a Markdown reply names an existing report by path and includes a local Markdown link and image

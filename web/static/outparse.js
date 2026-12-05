@@ -409,6 +409,7 @@ function agentReply(original, start, links) {
   for (; k < original.length; k++) {
     const row = original[k], t = k === start ? first : row.text.slice(2);
     if (k > start && row.text.trim() && !row.text.startsWith("  ")) break;
+    if (!close && k > start && blinkedCall(original, k)) break;
     if (!close && (/^(?:⎿|└)(?:\s|$)/.test(t) || TURN_END.test(t) || PROMPT.test(t))) break;
     if (k - start >= MAX_LINES) return null;
     if (close) {
@@ -435,6 +436,17 @@ function agentReply(original, start, links) {
   flushProse();
   while (chunks.length && !chunks.at(-1).trim()) { chunks.pop(); display?.pop(); }
   return { boundary: original[k]?.from ?? Infinity, to, display: display?.join("\n"), text: (heading || signs >= 2 || (signs && blocks)) && chunks.join("\n") };
+}
+
+// "  Name(…" is a running tool's call while Claude Code blinks its dot off (600 ms of each 1.2 s),
+// as folds read it (AC-32): only when the tool's result ("  ⎿") follows its command. The reply
+// ends there in both phases, never taking the call in every other frame.
+function blinkedCall(lines, k) {
+  const t = lines[k].text;
+  if (!t.startsWith("  ") || !TOOL_CALL.test(t.slice(2))) return false;
+  let j = k + 1;
+  while (j < lines.length && (lines[j].text.startsWith("    ") || !lines[j].text.trim())) j++;
+  return /^  [⎿└] /.test(lines[j]?.text ?? "");
 }
 
 // A run of Markdown starting at line i: from a sign, on over gaps of at most GAP lines to the

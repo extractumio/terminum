@@ -77,3 +77,16 @@ test("AC-31: an OSC link in a numeric table cell keeps its target and the prose 
   assert.match(region.text, /\| --- \| --: \|/);
   assert.deepEqual(region.links.map(l => l.label), ["card", "1"]);
 });
+
+test("AC-31: a running tool's call ends the reply whether its dot is shown or blinked off", () => {
+  const reply = ["● Meanwhile, TERM-1459:", "", "  - First cause found", "  - Second: a test's fault", "  - Checks **running**", "",
+    "  Pushed e44e33a..78f3d5f.", ""];
+  const tool = (dot) => [`${dot} Bash(until ssh devbox.example 'grep -q x log' 2>/dev/null; do sleep 30;`, "      done; grep -E 'PASS' log)",
+    "  ⎿  Running… (1m 9s · timeout 9m 50s)", "     (ctrl+b ctrl+b (twice) to run in background)"];
+  const plain = (lines) => message(rows(lines).map(r => ({ ...r, styled: false }))).found;
+  const shown = plain([...reply, ...tool("●")]), blinked = plain([...reply, ...tool(" ")]);
+  assert.deepEqual(shown.map(r => [r.kind, r.from, r.to]), [["markdown", 0, 6]]);
+  assert.deepEqual(blinked.map(r => [r.kind, r.from, r.to, r.text]), shown.map(r => [r.kind, r.from, r.to, r.text]), "the same widget in both phases");
+  const prose = plain([...reply.slice(0, -1), "  Name(s) of the parts follow.", "  ## More", "  - one"]);
+  assert.equal(prose[0].to, 9, "indented text that only looks like a call, no result after it, stays in the reply");
+});
