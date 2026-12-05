@@ -31,7 +31,6 @@ import sys
 import time
 
 import cargo_profile
-import target_bound
 from process_cwd import directories, InspectionError, within
 
 KINDS = ("feat", "fix", "test", "docs", "chore")
@@ -380,6 +379,7 @@ def sweep(cwd="."):
         except (Refused, OSError, ValueError):
             if path.exists():  # else a parallel sweep took it
                 lines.append(f"kept {said_name(path)}: in use or holding changes (worktree.py list)")
+    import target_bound   # it imports this module: here, not at the top
     return lines + target_bound.free_idle(primary)
 
 

@@ -1327,11 +1327,12 @@ Scenario: AC-206 happy path — a target cargo did not make is out of Time Machi
   And where the exclusion cannot be written, the tree is still made and the build goes on, the line says "not excluded from Time Machine: <the error>", and no tag is written, so the next bound tries again
 
 Scenario: AC-206 happy path — an idle tree's debug builds go
-  Given a tree in .worktrees (a task's, .worktrees/release or .worktrees/rehearse) with no commit, checkout or staging for a day (its index and its branch's log untouched), its terminumd/target/debug at 8.7 GiB
+  Given a tree in .worktrees (a task's, or .worktrees/release) with no commit, checkout or staging for a day (its index and its branch's log untouched), no process working in it, its terminumd/target/debug at 8.7 GiB
   When `scripts/worktree.py sweep` runs (Claude Code's Stop hook, `worktree.py add`, a landing's Cleanup)
   Then each of its debug build folders is emptied under its locks, which stay, and the sweep says "term-790: idle a day, debug emptied, 8.6 GiB freed"
-  And its release and cross-compiled builds stay, as do its work, branch and files; cargo rebuilds debug when work there goes on, the nightly rehearsal keeps .worktrees/rehearse within a day
-  And a folder cargo holds stays, a tree used within the day is not touched, the primary checkout and the integration candidate's tree never are, and one that cannot be read is left for the next sweep
+  And its release and cross-compiled builds stay, as do its work, branch and files; cargo rebuilds debug when work there goes on
+  And .worktrees/rehearse waits 3 days idle, so the nightly rehearsal (AC-202) finds it warm, and its line says "idle 3 days"
+  And a folder cargo holds stays, a tree used within the day or with a process working in it (its tests may run what debug holds) is not touched, the primary checkout and the integration candidate's tree never are, and one that cannot be read is left for the next sweep
 
 Scenario: AC-206 happy path — one agents' build a platform
   Given dist/agents/linux-x86_64/terminumd, its BUILD naming another agent id (a hash of terminumd's sources) or another build

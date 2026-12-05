@@ -157,16 +157,18 @@ def bound(tree, limit=BOUND_GIB * GIB, say=print, clean=empty, names_of=debug_ma
 
 
 IDLE_S = 86_400   # a tree with no commit, checkout or staging for a day: whoever worked there has moved on
+IDLE_REHEARSE_S = 3 * IDLE_S   # the nightly rehearsal's tree stays warm (AC-202's budgets); freed once it stops
 
 
 def free_idle(primary):
     """The debug build folders (the ones that grow) of each tree in <primary>/.worktrees idle for IDLE_S, emptied under
-    their locks; release and cross-compiled builds stay, a folder cargo holds stays (AC-206). A line a tree freed."""
+    their locks (.worktrees/rehearse idle for IDLE_REHEARSE_S); release and cross-compiled builds stay, a folder cargo
+    holds and a tree a process works in stay (AC-206). A line a tree freed."""
     lines = []
     for tree, branch in worktree.trees(primary).items():
         try:
-            lines += free_tree(tree, branch, Path(primary))
-        except (OSError, ValueError, subprocess.CalledProcessError, worktree.Refused):   # gone meanwhile, or unreadable: the next sweep looks again
+            lines += free_tree(tree, branch, Path(primary).resolve())
+        except (OSError, ValueError, subprocess.CalledProcessError, worktree.Refused, worktree.InspectionError):   # gone, unreadable: next sweep
             continue
     return lines
 
@@ -174,10 +176,11 @@ def free_idle(primary):
 def free_tree(tree, branch, primary):
     """free_idle's work in one tree: the lines it says."""
     target = tree / "terminumd" / "target"
-    if tree.parent != primary / ".worktrees" or not target.is_dir() or worktree.idle_for(tree, branch) < IDLE_S:
+    idle = IDLE_REHEARSE_S if tree.name == "rehearse" else IDLE_S
+    if tree.parent != primary / ".worktrees" or not target.is_dir() or worktree.idle_for(tree, branch) < idle:
         return []
     full = [f for f in build_folders(target) if f.name == "debug" and any(e.name not in cargo_profile.LOCKS for e in f.iterdir())]
-    if not full:
+    if not full or worktree.working_in(tree):   # a process there may run what debug holds (tests, a server)
         return []
     size, emptied = disk_use(target), []
     for folder in full:
@@ -185,7 +188,8 @@ def free_tree(tree, branch, primary):
             if got:
                 empty(folder)
                 emptied.append(folder.relative_to(target).as_posix())
-    return [f"{worktree.said_name(tree)}: idle a day, {', '.join(emptied)} emptied, {gib(size - disk_use(target))} freed"] if emptied else []
+    days = "a day" if idle == IDLE_S else f"{idle // IDLE_S} days"
+    return [f"{worktree.said_name(tree)}: idle {days}, {', '.join(emptied)} emptied, {gib(size - disk_use(target))} freed"] if emptied else []
 
 
 def keep(tree, say=print):
