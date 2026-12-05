@@ -98,12 +98,16 @@ async function claude(page, { tmux, work }, tui) {
   fs.mkdirSync(config);
   fs.writeFileSync(path.join(config, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, projects: { [dir]: { hasTrustDialogAccepted: true } } }));
   const stub = fs.mkdtempSync(path.join(work, "pb-")), stubLog = path.join(stub, "copied.txt");
-  // the user's clipboard is never written: pbcopy is a stub that keeps what it was given
+  // the user's clipboard is never written: pbcopy is a stub that keeps what it was given; on Linux Claude Code
+  // copies with xclip once it sees a display (no display: its own addon), the clipboard then the primary selection,
+  // and with neither when it takes itself for a remote session (SSH_CONNECTION: a check run over ssh)
   fs.writeFileSync(path.join(stub, "pbcopy"), `#!/bin/sh\ncat >> '${stubLog}'\n`, { mode: 0o755 });
-  const env = `PATH='${stub}':"$PATH" EDITOR='vim -u NONE -N' CLAUDE_CONFIG_DIR='${config}' ANTHROPIC_AUTH_TOKEN=no-model-call ANTHROPIC_BASE_URL=http://127.0.0.1:9 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
+  fs.writeFileSync(path.join(stub, "xclip"), `#!/bin/sh\ncase " $* " in *" -o "*) ;; *" clipboard "*) cat >> '${stubLog}' ;; *) cat > /dev/null ;; esac\n`, { mode: 0o755 });
+  const display = process.platform === "linux" ? "DISPLAY=:tm-test " : "";
+  const env = `PATH='${stub}':"$PATH" ${display}EDITOR='vim -u NONE -N' CLAUDE_CONFIG_DIR='${config}' ANTHROPIC_AUTH_TOKEN=no-model-call ANTHROPIC_BASE_URL=http://127.0.0.1:9 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
   // a check run from a Claude Code agent Dispatcher started inherits its CLAUDE_CODE_NO_FLICKER=0 (AC-156),
   // which overrides the tui setting: without it, Claude Code takes the TUI the check names
-  const pane = await open(page, tmux, dir, `claude-${tui}`, `env -u CLAUDE_CODE_NO_FLICKER ${env} claude --safe-mode --tools '' --settings '{"tui":"${tui}"}'`);
+  const pane = await open(page, tmux, dir, `claude-${tui}`, `env -u CLAUDE_CODE_NO_FLICKER -u WAYLAND_DISPLAY -u SSH_CONNECTION ${env} claude --safe-mode --tools '' --settings '{"tui":"${tui}"}'`);
   const ready = await until(async () => {
     const t = tmux("capture-pane", "-p", "-t", pane);
     return t.includes("Safe mode") && /^❯/m.test(t);

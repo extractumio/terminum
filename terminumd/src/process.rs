@@ -49,12 +49,22 @@ fn foreground_of(rows: &str) -> Option<(u32, u64, bool)> {
     Some((lead[0].parse().ok()?, seconds(lead[3]) as u64, rows.iter().any(|r| r[1] == lead[0])))
 }
 
-/// The foreground run of terminal `tty` (`/dev/ttys004`), by `ps` and the kernel's words.
+/// The foreground run of terminal `tty` (`/dev/ttys004`, Linux's `/dev/pts/3`), by `ps` and the kernel's words.
 pub(crate) fn foreground(tty: &str) -> Option<Foreground> {
-    let name = tty.strip_prefix("/dev/").filter(|n| !n.is_empty() && !n.contains(['/', ' ']))?;
-    let rows = ps(&["-t", name, "-o", "pid=,ppid=,tpgid=,etime="])?;
+    let rows = ps(&["-t", tty_name(tty)?, "-o", "pid=,ppid=,tpgid=,etime="])?;
     let (pid, age, children) = foreground_of(&rows)?;
     Some(Foreground { pid, words: argv(pid)?, age, children })
+}
+
+/// The name `ps -t` takes for terminal `tty`: a macOS `ttys004`, or Linux's `pts/<number>`; nothing else.
+fn tty_name(tty: &str) -> Option<&str> {
+    let name = tty.strip_prefix("/dev/")?;
+    let plain = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric());
+    match name.split_once('/') {
+        None => plain(name),
+        Some((dir, number)) => dir == "pts" && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
+    }
+    .then_some(name)
 }
 
 /// `[[dd-]hh:]mm:ss`, as `ps -o etime` and `-o time` say it, in seconds.
@@ -151,5 +161,14 @@ mod tests {
         assert_eq!(foreground_of("100 1 300 1-00:00:01\n300 100 300 2-01:00:00\n"), Some((300, 2 * 86_400 + 3600, false)));
         assert_eq!(foreground_of("100 1 0 00:01\n"), None, "no foreground group");
         assert_eq!(foreground_of(""), None);
+    }
+
+    #[test]
+    fn ac208_a_terminals_name_is_macos_or_linux_alone() {
+        assert_eq!(tty_name("/dev/ttys004"), Some("ttys004"));
+        assert_eq!(tty_name("/dev/pts/3"), Some("pts/3"), "Linux's pseudo-terminals");
+        for bad in ["/dev/", "ttys004", "pts/3", "/dev/pts/", "/dev/pts/3a", "/dev/pts/../x", "/dev/x/1", "/dev/a b", "/dev/-t", "/dev/pts/3/4"] {
+            assert_eq!(tty_name(bad), None, "{bad}");
+        }
     }
 }

@@ -5,7 +5,7 @@
 //! screen or Claude Code's cursor changes; terminumd alone decides: the agent by the pane's program and
 //! its foreground process's words, the run by that process's id, what the run was shown by the pane's
 //! option `@tm-noticed` (it outlives terminumd and ends with the pane), what the user turned off by
-//! settings.json's `agentNoticesOff`. Only this Mac's panes: the run and the shared server are its processes.
+//! settings.json's `agentNoticesOff`. Only terminumd's own machine's panes (a Mac or Linux): the run and the shared server are its processes.
 
 use std::collections::HashSet;
 use std::sync::Arc;
