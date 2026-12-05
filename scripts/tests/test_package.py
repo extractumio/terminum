@@ -167,7 +167,7 @@ class LinuxBuildTest(unittest.TestCase):
     """AC-08: a package's Linux terminumd names the package's build (its installer checks it
     against BUILD), whatever TM_BUILD the shell has and whatever an earlier build cached."""
 
-    def build(self, root, build_id, says=None, zigbuild=None):
+    def build(self, root, build_id, says=None, zigbuild=None, aid="aid1"):
         """agents.build of linux-x86_64 on a Mac, cargo stubbed: the binary it makes holds the
         agent id and the build it was given in TM_BUILD (or `says`); returns (path, cargo runs)."""
         agents, target = package.agents, root / "target"
@@ -182,7 +182,7 @@ class LinuxBuildTest(unittest.TestCase):
         stub = root / "tc/bin/cargo-zigbuild"   # it names its version, as `cargo-zigbuild --version` does
         stub.write_text(f"#!/bin/sh\necho cargo-zigbuild {zigbuild or agents.ZIGBUILD}\n")
         stub.chmod(0o755)
-        with mock.patch.object(agents, "agent_id", return_value="aid1"), mock.patch.object(agents, "run", side_effect=cargo), \
+        with mock.patch.object(agents, "agent_id", return_value=aid), mock.patch.object(agents, "run", side_effect=cargo), \
              mock.patch.object(agents, "DIST", root / "dist"), mock.patch.object(agents, "TERMINUMD", root), \
              mock.patch.object(agents, "TOOLCHAIN", root / "tc"), mock.patch.object(agents, "native", return_value="macos-aarch64"), \
              mock.patch.dict(os.environ, {"TM_BUILD": "checkout-id"}):
@@ -199,6 +199,19 @@ class LinuxBuildTest(unittest.TestCase):
             self.assertEqual(self.build(root, "v1.2.3")[1], [], "the same build: the cached one")
             with self.assertRaises(package.agents.Failed):
                 self.build(root, "v1.2.4", says="checkout-id")   # one that names another build is never packed
+
+    def test_ac206_another_agent_id_is_built_in_the_same_place(self):
+        """One build a platform: another source's replaces it, and an older layout's per-id folders go."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "dist/0123456789ab/linux-x86_64").mkdir(parents=True)   # the per-id layout of before
+            first, _ = self.build(root, "v1")
+            second, runs = self.build(root, "v1", aid="aid2")
+            self.assertEqual(runs, ["v1"], "the same build of another source: built again")
+            self.assertEqual(first, second)
+            self.assertIn(b"\0aid2\0", second.read_bytes())
+            self.assertEqual((second.parent / "BUILD").read_text(), "aid2 v1\n")
+            self.assertEqual(sorted(p.name for p in (root / "dist").iterdir()), ["linux-x86_64"])
 
     def test_an_older_cargo_zigbuild_is_refused_until_make_toolchain(self):
         with tempfile.TemporaryDirectory() as tmp:

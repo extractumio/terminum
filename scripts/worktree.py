@@ -9,16 +9,14 @@
       this one): symlinks to its .toolchain, local.mk, CLAUDE.local.md, project-memory and
       .claude/settings.local.json; clones (copy-on-write where the disk can) of ui/node_modules
       when the lockfiles match and of idle release and debug dependency builds in terminumd/target
-  list            every worktree: branch, uncommitted files, commits not in origin/main,
-      processes working in it
+  list            every worktree: branch, uncommitted files, commits not in origin/main, processes working in it
   remove <slug|path> [--discard]
-      refuse while a process works in the tree, or (without --discard) while it holds
-      uncommitted changes, ignored files that are not build output, or commits on a
-      detached HEAD; then remove the tree, and its branch only when that branch is in
-      origin/main or main (an unmerged branch is kept and named)
-  sweep           remove what is finished and forgotten: a tree in .worktrees whose last move was its
-      own work, all in origin/main or main, idle for an hour, as remove would (never --discard);
-      run by Claude Code's Stop hook (.claude/settings.json) and by add
+      refuse while a process works in the tree, or (without --discard) while it holds uncommitted changes,
+      ignored files that are not build output, or commits on a detached HEAD; then remove the tree, and its
+      branch only when that branch is in origin/main or main (an unmerged branch is kept and named)
+  sweep           remove a tree in .worktrees whose last move was its own work, all in origin/main or main, idle
+      for an hour, as remove would (never --discard); empty the debug builds of one idle a day (target_bound.py);
+      run by Claude Code's Stop hook (.claude/settings.json), by add and by a landing's Cleanup
 
 worktree_fresh.py keeps agents and installs on a fresh origin/main. Nothing here starts, stops or kills a process or container.
 """
@@ -43,7 +41,7 @@ SHARED = (".toolchain", "local.mk", "CLAUDE.local.md", "project-memory", ".claud
 EXCLUDES = ("/.worktrees", *(f"/{name}" for name in SHARED))
 # ignored but rebuilt by make or cargo: removing a tree may drop them
 REBUILT = ("ui/node_modules/", "ui/dist/", "ui/.build-id", "terminumd/target/", "dist/", ".checks/",
-           ".playwright-cli/")
+           ".playwright-cli/", ".ruff_cache/")
 REBUILT_NAMES = ("__pycache__", ".DS_Store")
 IDLE = 3600            # seconds with no commit, no index write: an agent between commands is no process to see
 
@@ -381,7 +379,8 @@ def sweep(cwd="."):
         except (Refused, OSError, ValueError):
             if path.exists():  # else a parallel sweep took it
                 lines.append(f"kept {said_name(path)}: in use or holding changes (worktree.py list)")
-    return lines
+    import target_bound   # it imports this module: here, not at the top
+    return lines + target_bound.free_idle(primary)
 
 
 def kept_files(path):

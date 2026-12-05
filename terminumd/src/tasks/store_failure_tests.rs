@@ -5,6 +5,29 @@ use serde_json::{json, Value};
 
 use super::*;
 
+/// terminum-kanban.md AC-119: each upgrade copies the store; the two newest copies and any under 7 days old stay,
+/// older ones go, other files are left alone.
+#[test]
+fn ac119_upgrades_keep_the_newest_and_recent_copies() {
+    let dir = crate::testutil::fresh_dir("store-copies");
+    let path = dir.join("kanban.sqlite");
+    std::fs::write(dir.join("kanban.sqlite.bak-x"), b"not ours").unwrap();
+    std::fs::write(dir.join("kanban.sqlite.bad-1"), b"set aside").unwrap();
+    let mut db = Connection::open(&path).unwrap();
+    let steps = ["CREATE TABLE a (x)", "CREATE TABLE b (x)", "CREATE TABLE c (x)", "CREATE TABLE d (x)", "CREATE TABLE e (x)"];
+    let week_ago = std::time::SystemTime::now() - Duration::from_secs(8 * 86_400);
+    for n in 1..=steps.len() {
+        upgrade(&mut db, &path, &steps[..n]).unwrap();
+        if n == 2 {   // bak-1 is old, bak-2 recent when the later upgrades run
+            std::fs::File::options().write(true).open(dir.join("kanban.sqlite.bak-1")).unwrap().set_modified(week_ago).unwrap();
+        }
+    }
+    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    names.sort();
+    let want = ["kanban.sqlite", "kanban.sqlite.bad-1", "kanban.sqlite.bak-2", "kanban.sqlite.bak-3", "kanban.sqlite.bak-4", "kanban.sqlite.bak-x"];
+    assert_eq!(names, want, "bak-1 went: neither among the two newest nor recent");
+}
+
 /// A store of before causes were kept, each task FAILED by `mover` with `why` (none: a bare move), then upgraded.
 #[test]
 fn ac296_the_upgrade_gives_old_failures_their_cause() {

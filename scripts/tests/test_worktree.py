@@ -231,6 +231,8 @@ class Worktrees(Repo):
     def test_remove_refuses_ignored_files_that_are_not_build_output(self):
         path, _ = worktree.add("notes", cwd=self.primary)
         (path / "ui/node_modules").mkdir(parents=True, exist_ok=True)
+        (path / ".ruff_cache/0.15.5").mkdir(parents=True)   # ruff's own cache: ignored by its own .gitignore, rebuilt
+        (path / ".ruff_cache/.gitignore").write_text("*\n")
         (path / "local.mk").unlink()
         (path / "local.mk").write_text("the tree's own settings")
         with self.assertRaisesRegex(worktree.Refused, "ignored files that are not build output:\nlocal.mk"):

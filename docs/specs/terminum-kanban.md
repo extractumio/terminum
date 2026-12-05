@@ -910,6 +910,7 @@ Scenario: AC-119 happy path — ready for a central store
 Scenario: AC-119 edge — an older or newer store
   Given a store of an older schema
   Then SQLite's backup makes kanban.sqlite.bak-<version>, and it is upgraded in one transaction
+  And of terminum's copies of that name the two newest versions and any made in the last 7 days stay, older ones are removed: each is the whole store
   Given a store of a newer schema (a downgrade)
   Then the board says "The tasks' store is newer than this terminum: upgrade terminum." and nothing is written; the session list shows tmux groups with a banner, and project actions are refused where taken
 

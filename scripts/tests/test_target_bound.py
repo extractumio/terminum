@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -263,6 +264,72 @@ class Refill(Target, unittest.TestCase):
     def test_no_clone_on_this_disk(self):  # AC-206
         with mock.patch.object(target_bound.worktree, "clone_builds", return_value=False):
             self.assertEqual(self.refill(self.primary), ["debug: no clone on this disk, cargo builds it whole"])
+
+
+class IdleTrees(unittest.TestCase):
+    """AC-206: a tree idle a day has its debug builds emptied by the sweep; its release builds stay."""
+    def setUp(self):
+        self.primary = Path(tempfile.mkdtemp(prefix="tm-idle-", dir=short_tmp()))
+        self.addCleanup(shutil.rmtree, self.primary, ignore_errors=True)
+        self.tree = self.primary / ".worktrees" / "idle"
+        self.debug, self.release = (self.tree / "terminumd" / "target" / name for name in ("debug", "release"))
+        for folder in (self.debug, self.release):
+            (folder / "deps").mkdir(parents=True)
+            (folder / ".cargo-lock").touch()
+            (folder / "deps" / "libx.rlib").write_bytes(os.urandom(64 * KIB))
+
+    def free(self, idle_s):
+        with mock.patch.object(target_bound.worktree, "trees", return_value={self.primary.resolve(): "main", self.tree.resolve(): "fix/idle"}), \
+             mock.patch.object(target_bound.worktree, "idle_for", return_value=idle_s):
+            return target_bound.free_idle(self.primary)
+
+    def test_a_tree_idle_a_day_loses_its_debug_builds(self):
+        said = self.free(target_bound.IDLE_S + 1)
+        self.assertEqual(len(said), 1)
+        self.assertRegex(said[0], r"^idle: idle a day, debug emptied, \d+\.\d GiB freed$")
+        self.assertEqual({p.name for p in self.debug.iterdir()}, set(cargo_profile.LOCKS), "the locks stay for cargo")
+        self.assertTrue((self.release / "deps" / "libx.rlib").is_file(), "release builds stay")
+        self.assertEqual(self.free(target_bound.IDLE_S + 1), [], "an emptied one is not said again")
+
+    def test_a_recent_or_building_tree_keeps_them(self):
+        self.assertEqual(self.free(target_bound.IDLE_S - 60), [])
+        with cargo_profile.try_lock(self.debug) as held:
+            self.assertTrue(held)
+            self.assertEqual(self.free(target_bound.IDLE_S + 1), [], "cargo builds there")
+        self.assertTrue((self.debug / "deps" / "libx.rlib").is_file())
+
+    def test_a_tree_a_process_works_in_keeps_them(self):
+        with mock.patch.object(target_bound.worktree, "working_in", return_value={4242: "cargo test"}):
+            self.assertEqual(self.free(target_bound.IDLE_S + 1), [], "its tests may run what debug holds")
+        self.assertTrue((self.debug / "deps" / "libx.rlib").is_file())
+
+    def test_the_rehearsal_tree_waits_three_days(self):
+        rehearse = self.primary / ".worktrees" / "rehearse"
+        self.tree.rename(rehearse)
+        self.tree, self.debug = rehearse, rehearse / "terminumd" / "target" / "debug"
+        self.assertEqual(self.free(target_bound.IDLE_S + 1), [], "the nightly keeps it warm")
+        self.assertEqual(len(self.free(target_bound.IDLE_REHEARSE_S + 1)), 1)
+
+    def test_a_real_detached_tree_idle_by_its_index(self):
+        """The release tree's shape: detached, no branch log, idle by its index alone; the primary is never touched."""
+        def sh(*args, cwd):
+            subprocess.run(args, cwd=cwd, check=True, capture_output=True)
+        sh("git", "init", "-q", "-b", "main", cwd=self.primary)
+        sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "a", cwd=self.primary)
+        shutil.rmtree(self.primary / ".worktrees")
+        sh("git", "worktree", "add", "-q", "--detach", str(self.tree), "HEAD", cwd=self.primary)
+        for folder in (self.debug, self.primary / "terminumd" / "target" / "debug"):
+            (folder / "deps").mkdir(parents=True)
+            (folder / ".cargo-lock").touch()
+            (folder / "deps" / "libx.rlib").write_bytes(os.urandom(64 * KIB))
+        self.assertEqual(target_bound.free_idle(self.primary), [], "just checked out")
+        index = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "index"], cwd=self.tree,
+                               capture_output=True, text=True, check=True).stdout.strip()
+        old = time.time() - target_bound.IDLE_S - 60
+        os.utime(index, (old, old))
+        self.assertEqual(len(target_bound.free_idle(self.primary)), 1)
+        self.assertFalse((self.debug / "deps").exists())
+        self.assertTrue((self.primary / "terminumd" / "target" / "debug" / "deps" / "libx.rlib").is_file(), "the primary's stays")
 
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("cc") and shutil.which("nm"), "macOS's debug map")
