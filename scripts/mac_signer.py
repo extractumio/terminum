@@ -201,15 +201,25 @@ def sign(found):
         sys.stdout.write(signature.read_text())
 
 
+def forget(found):
+    """The stored passphrase deleted, if there is one (the keychain unlocked)."""
+    subprocess.run([SECURITY, "delete-generic-password", "-s", SERVICE, "-a", "terminum", found["keychain"]],
+                   capture_output=True, timeout=60)
+
+
 def store_passphrase(found):
-    """The maintainer's own step: the passphrase typed here goes to the keychain through security's stdin."""
+    """The maintainer's own step: the passphrase typed here goes to the keychain through security's stdin,
+    over any earlier one; one that does not open the key is not kept."""
     key = release_key(found)
     secret = getpass.getpass(f"Passphrase of {key}: ")
     with Keychain(found):
-        security(f"add-generic-password -U -s {SERVICE} -a terminum -T {SECURITY} -w {quoted(secret)} {quoted(found['keychain'])}")
+        forget(found)
+        security(f"add-generic-password -s {SERVICE} -a terminum -T {SECURITY} -w {quoted(secret)} {quoted(found['keychain'])}")
     shown = with_key(found, ["ssh-keygen", "-y", "-f", str(key)])
     if shown.returncode:
-        raise Refused(f"the stored passphrase does not open {key}: {shown.stderr.strip()}")
+        with Keychain(found):
+            forget(found)
+        raise Refused(f"the passphrase does not open {key}, nothing kept: {shown.stderr.strip()}")
     printed = subprocess.run(["ssh-keygen", "-lf", "-"], input=shown.stdout, capture_output=True, text=True).stdout.split()
     print(f"stored; it opens the key {printed[1] if len(printed) > 1 else '?'}")
 

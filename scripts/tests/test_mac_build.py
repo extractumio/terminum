@@ -38,11 +38,16 @@ printf 'argv: %s\\n' "$*" >> "$state.log"
 case "$1" in
   -i) while read -r line; do
         printf 'stdin: %s\\n' "$line" >> "$state.log"
-        case "$line" in unlock-keychain*'"kc pass"'*) : > "$state.unlocked" ;; esac
+        case "$line" in
+          unlock-keychain*'"kc pass"'*) : > "$state.unlocked" ;;
+          add-generic-password*) [ -e "$state.item" ] && { echo "add-generic-password: returned -25299" >&2; continue; }
+                                 printf '%s\\n' "$line" | sed -E 's/.* -w "([^"]*)".*/\\1/' > "$state.item" ;;
+        esac
       done ;;
   show-keychain-info) [ -e "$state.unlocked" ] ;;
   lock-keychain) rm -f "$state.unlocked" ;;
-  find-generic-password) [ -e "$state.unlocked" ] && printf '%s\\n' "key pass" ;;
+  delete-generic-password) [ -e "$state.unlocked" ] && [ -e "$state.item" ] && rm "$state.item" ;;
+  find-generic-password) [ -e "$state.unlocked" ] && { cat "$state.item" 2>/dev/null || printf '%s\\n' "key pass"; } ;;
 esac"""
 CODESIGN = """case "$1" in
   -dv) echo "Identifier=io.terminum.terminumd" >&2; echo "TeamIdentifier=${FAKE_TEAM:-ABCDE12345}" >&2 ;;
@@ -317,6 +322,23 @@ class SignerTest(Fixture):
         done = self.asks("sign", self.sums.read_bytes())
         self.assertEqual((done.returncode, done.stdout), (1, b""))
         self.assertIn(b"store-passphrase", done.stderr)
+        self.idle()
+
+    def test_a_wrong_passphrase_is_not_kept_and_the_right_one_replaces_an_earlier(self):
+        def store(passphrase):
+            return subprocess.run(["/usr/bin/python3", str(self.signer), "store-passphrase"], input=passphrase + "\n",
+                                  capture_output=True, text=True, start_new_session=True)   # no terminal: getpass reads stdin
+        item = self.home / "keychain.item"
+        wrong = store("not it")
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn("does not open", wrong.stderr)
+        self.assertFalse(item.exists(), "a passphrase that does not open the key is not kept")
+        item.write_text("an earlier one\n")
+        right = store("key pass")
+        self.assertEqual(right.returncode, 0, right.stderr)
+        self.assertIn("stored; it opens the key SHA256:", right.stdout)
+        self.assertEqual(item.read_text(), "key pass\n", "it replaced the earlier item")
+        self.assertNotIn("key pass", "".join(line for line in self.log().splitlines() if line.startswith("argv:")), "never in arguments")
         self.idle()
 
     def test_the_forced_command_takes_two_verbs_and_never_the_maintainers(self):
