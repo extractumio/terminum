@@ -165,15 +165,17 @@ def publish(tag, draft, notes, head="HEAD"):
         return gh("release", "view", tag, "--json", "url", "--jq", ".url").stdout.strip()
 
 
-def check_settings():
-    """What a release needs of this machine, before its long checks. The key itself is looked at by sign()."""
+def check_settings(rehearsing=False):
+    """What a release or rehearsal needs of this machine, before its long checks. The key itself is looked at by
+    sign(), which a rehearsal does not reach: on a Mac it needs no signer."""
     if "ssh-" not in (SIGNERS.read_text() if SIGNERS.is_file() else ""):
         sys.exit("release-signers holds no release key: run make signing-key and commit it first")
     signing_key.fingerprint(SIGNERS)   # one key line, said before the long checks, not at publishing
     if off_mac():
         needed, why = ("TM_MAC_RUNNER", "TM_MAC_SIGNER"), "off a Mac a release's macOS builds are made and signed on the maintainer's Macs"
     else:
-        needed, why = ("TM_CODESIGN_IDENTITY", "TM_MAC_SIGNER"), "a release is signed with the Developer ID here and the release key on the Mac signer"
+        needed = ("TM_CODESIGN_IDENTITY",) + (() if rehearsing else ("TM_MAC_SIGNER",))
+        why = "a release is signed with the Developer ID here and the release key on the Mac signer"
     for name in needed:
         if not os.environ.get(name, "").strip():
             sys.exit(f"{name} is not set: {why} (docs/RELEASING.md)")

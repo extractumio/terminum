@@ -106,7 +106,7 @@ def here(tag, rehearsing):
     repo = Path(__file__).resolve().parent.parent
     if primary_of(repo) == repo:   # its build replaces ui/dist and dist/package under other sessions
         sys.exit("release: the chain runs in its pinned tree: make release (or make rehearse) pins one")
-    release.check_settings()   # before the long run: none of these is any test's fault
+    release.check_settings(rehearsing)   # before the long run: none of these is any test's fault
     release.check_source(tag)
     if not rehearsing:
         release.release_notes(tag)

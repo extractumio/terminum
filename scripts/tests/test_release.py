@@ -217,6 +217,8 @@ class ReleaseTest(unittest.TestCase):
             names = {"TM_CODESIGN_IDENTITY": "Developer ID Application: Alex (ABCDE12345)", "TM_MAC_SIGNER": "mac-signer", missing: " "}
             with mock.patch.object(release, "off_mac", return_value=False), mock.patch.dict(os.environ, names):
                 self.assertIn(f"{missing} is not set", self.refused(release.check_settings))
+        with mock.patch.object(release, "off_mac", return_value=False), mock.patch.dict(os.environ, {"TM_MAC_SIGNER": ""}):
+            release.check_settings(rehearsing=True)   # a rehearsal signs no release: no signer needed on a Mac
 
     def test_a_package_without_both_linux_builds_is_not_released(self):
         with mock.patch.object(release, "check_source", return_value="abc"), mock.patch.object(release, "release_notes", return_value="x"), \

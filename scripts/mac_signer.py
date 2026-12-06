@@ -224,8 +224,11 @@ def fingerprint(public):
 
 
 def store_passphrase(found):
-    """The maintainer's own step: the passphrase typed here is kept; one that does not open the key is not."""
+    """The maintainer's own step: the passphrase typed here is kept; one that does not open the key is not. A stored
+    one that opens the key is never replaced: new-key's is known to no one but the keychain and its backup."""
     key = release_key(found)
+    if not with_key(found, ["ssh-keygen", "-y", "-f", str(key)]).returncode:
+        raise Refused(f"the stored passphrase opens {key} already: nothing changed")
     keep(found, getpass.getpass(f"Passphrase of {key}: "))
     shown = with_key(found, ["ssh-keygen", "-y", "-f", str(key)])
     if shown.returncode:
@@ -240,19 +243,27 @@ def new_key(found):
     passphrase is random and only in the keychain; a key that it does not open goes, with the passphrase."""
     key = Path(found.get("release_key") or "")
     public = Path(f"{key}.pub")
-    if not key.name or key.exists() or public.exists():
-        raise Refused(f"release_key {key or '(unset)'} names a key already: a new one goes to a path of its own")
+    if not key.name:
+        raise Refused("release_key is not set")
+    if key.exists() or public.exists():
+        raise Refused(f"release_key {key} names a key already: a new one goes to a path of its own")
     key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    keep(found, secrets.token_urlsafe(32))
-    made = with_key(found, ["ssh-keygen", "-q", "-t", "ed25519", "-C", NAMESPACE, "-f", str(key)])
-    shown = made if made.returncode else with_key(found, ["ssh-keygen", "-y", "-f", str(key)])
-    line = public.read_text().strip() if public.is_file() else ""
-    if shown.returncode or not line or line.split()[:2] != shown.stdout.split()[:2]:
+    try:
+        keep(found, secrets.token_urlsafe(32))
+        made = with_key(found, ["ssh-keygen", "-q", "-t", "ed25519", "-C", NAMESPACE, "-f", str(key)])
+        shown = made if made.returncode else with_key(found, ["ssh-keygen", "-y", "-f", str(key)])
+        line = public.read_text().strip() if public.is_file() else ""
+        if shown.returncode or not line or line.split()[:2] != shown.stdout.split()[:2]:
+            raise Refused(f"no new key: {shown.stderr.strip() or 'it did not open'}")
+    except BaseException:   # a refusal, a timeout, a busy keychain or a dropped client: nothing half made stays
         key.unlink(missing_ok=True)
         public.unlink(missing_ok=True)
-        with Keychain(found):
-            forget(found)
-        raise Refused(f"no new key: {shown.stderr.strip() or 'it did not open'}")
+        try:
+            with Keychain(found):
+                forget(found)
+        except (Busy, Refused, OSError):
+            journal("warning", "new-key: the stored passphrase of a key not made could not be deleted")
+        raise
     journal("new-key", fingerprint(line))
     print(f"{line}\n{fingerprint(line)}")
 

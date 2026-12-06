@@ -324,11 +324,12 @@ class SignerTest(Fixture):
         self.assertIn(b"store-passphrase", done.stderr)
         self.idle()
 
-    def test_a_wrong_passphrase_is_not_kept_and_the_right_one_replaces_an_earlier(self):
+    def test_a_wrong_passphrase_is_not_kept_the_right_one_replaces_one_that_does_not_open(self):
         def store(passphrase):
             return subprocess.run(["/usr/bin/python3", str(self.signer), "store-passphrase"], input=passphrase + "\n",
                                   capture_output=True, text=True, start_new_session=True)   # no terminal: getpass reads stdin
         item = self.home / "keychain.item"
+        item.write_text("an earlier one\n")
         wrong = store("not it")
         self.assertEqual(wrong.returncode, 1)
         self.assertIn("does not open", wrong.stderr)
@@ -338,6 +339,10 @@ class SignerTest(Fixture):
         self.assertEqual(right.returncode, 0, right.stderr)
         self.assertIn("stored; it opens the key SHA256:", right.stdout)
         self.assertEqual(item.read_text(), "key pass\n", "it replaced the earlier item")
+        again = store("not it")
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("opens", again.stderr)
+        self.assertEqual(item.read_text(), "key pass\n", "one that opens the key is never replaced")
         self.assertNotIn("key pass", "".join(line for line in self.log().splitlines() if line.startswith("argv:")), "never in arguments")
         self.idle()
 
@@ -351,6 +356,11 @@ class SignerTest(Fixture):
         fresh = self.root / "keys" / "release-key-2"
         config = self.config / "config"
         config.write_text(config.read_text().replace(f"release_key = {self.key}", f"release_key = {fresh}"))
+        self.command("security", SECURITY.replace("add-generic-password*)", 'add-generic-password*) echo "error: refused" >&2; continue ;; never)'))
+        failed = new_key()
+        self.assertEqual(failed.returncode, 1)
+        self.assertEqual([path.exists() for path in (fresh, Path(f"{fresh}.pub"))], [False, False], "nothing half made stays")
+        self.command("security", SECURITY)
         made = new_key()
         self.assertEqual(made.returncode, 0, made.stderr)
         line, stored = Path(f"{fresh}.pub").read_text().strip(), (self.home / "keychain.item").read_text().strip()
