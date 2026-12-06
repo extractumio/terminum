@@ -119,3 +119,48 @@ fn the_script_ends_with_its_ssh_and_runs_on_while_it_lasts() {
     let _ = std::fs::remove_dir_all(mark.parent().unwrap());
 }
 
+
+#[test]
+fn an_ended_script_takes_its_probe_and_the_probes_file_along() {
+    // the link drops while a login shell is asked: the script's group gets TERM, as WATCH sends it. The probe's
+    // answer goes to mktemp's file: in TMPDIR on Linux, in the user's temporary folder on macOS (it ignores TMPDIR)
+    use std::os::unix::process::CommandExt;
+    let dir = crate::testutil::temp_root().join(format!("tm-ae-{}", std::process::id()));
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mark = new_marker().unwrap();
+    let slow = dir.join("slow-shell");
+    std::fs::write(&slow, format!("#!/bin/sh\necho {mark}\necho started > \"$HOME/started\"\nexec sleep 30\n")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut child = std::process::Command::new("/bin/sh").arg("-c").arg(script(&new_marker().unwrap(), "install", false))
+        .env_clear().env("HOME", &dir).env("SHELL", &slow).env("TMPDIR", &tmp).env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).process_group(0).spawn().unwrap();
+    for _ in 0..100 {
+        if dir.join("started").exists() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(dir.join("started").exists(), "the probe runs");
+    drop(child.stdin.take());   // terminumd's end closes: WATCH ends the script's group
+    let status = child.wait().unwrap();
+    let darwin = std::process::Command::new("getconf").arg("DARWIN_USER_TEMP_DIR").output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|d| !d.is_empty());
+    let folder = darwin.map(std::path::PathBuf::from).unwrap_or_else(|| tmp.clone());
+    let marked = || -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&folder).unwrap().filter_map(|e| e.ok()).map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("tmp.")))
+            .filter(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains(&mark))).collect()
+    };
+    let probing = || !std::process::Command::new("pgrep").arg("-f").arg(slow.to_str().unwrap()).output().unwrap().stdout.is_empty();
+    // the shell ended first; the subshell running cap takes its trap a moment later
+    for _ in 0..60 {
+        if marked().is_empty() && !probing() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (left, probe) = (marked(), probing());
+    for p in &left { let _ = std::fs::remove_file(p); }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!status.success(), "ended, not finished");
+    assert!(left.is_empty(), "no temporary file stays: {left:?}");
+    assert!(!probe, "the probe went with it");
+}

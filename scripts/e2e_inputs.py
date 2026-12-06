@@ -11,7 +11,9 @@ ever entered there); Dispatcher's launch and prompt are its rows, with its run, 
 """
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from functools import partial
@@ -41,7 +43,13 @@ def rows(t, until_n, timeout=10):
     return wait_for(read, lambda got: len(got) >= until_n, timeout, 0.2, last=True)
 
 
+# a shell function the pane's shell takes for sudo: a process whose name is sudo asks with echo off
+STAND_IN = """sudo() { bash -c 'exec -a sudo bash -c "read -rsp Password: p; echo"'; }"""
+
+
 def main():
+    # sudo that asks nothing for this user (a build machine's rule) opens no prompt to type at; -k: a cached ticket does not count
+    stand_in = int(shutil.which("sudo") is None or subprocess.run(["sudo", "-n", "-k", "true"], capture_output=True, stdin=subprocess.DEVNULL).returncode == 0)
     t = Terminumd(PORT, SOCKET, env={"TM_TEST_HOOKS": "1"})
     work = tempfile.mkdtemp(prefix="tmw-", dir=short_tmp())
     try:
@@ -58,12 +66,14 @@ def main():
         ws.send({"t": "paste", "data": "pasted words", "bracket": True})
         ws.send({"t": "in", "data": "\x15"})       # Ctrl-U: the pasted line goes
         ws.send({"t": "in", "data": " echo private\r"})
+        if stand_in:
+            ws.send({"t": "in", "data": " " + STAND_IN + "\r"})
         ws.send({"t": "in", "data": "sudo -k true\r"})
         asked = screen_with(ws, "assword", 10)
         ws.send({"t": "in", "data": "hunter2"})    # never entered: the row ends by itself, then Ctrl-C
-        got = rows(t, 4, 10)
+        got = rows(t, 4 + stand_in, 10)
         ws.send({"t": "in", "data": "\x03"})
-        got = rows(t, 5, 10)
+        got = rows(t, 5 + stand_in, 10)
         by = {r["text"]: r for r in got}
         typed = by.get("echo hi<Enter>")
         check("AC-147 a page's keys gather in one row until Enter, the keys as sent", typed is not None and typed["kind"] == "typed" and typed["bytes"] == 8, [r["text"] for r in got])
