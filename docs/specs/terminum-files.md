@@ -239,7 +239,7 @@ Scenario: AC-56 edge — closing, competing saves, renames, size
   Then closing a dirty tab asks "Save changes to app.py?" (Save, Don't Save, Cancel); text typed before a closing save finishes stays unsaved in the open tab
   And text typed while a save is in flight stays unsaved; a ⌘S pressed before that save ends saves again once it does, so that text is written too
   And of two pages saving the same etag (symlink aliases included) exactly one succeeds and the other sees the conflict; a save pending across a rename retries on the current path and a stale old-path reply cannot mark it clean
-  And a 9 MB file saves; a body over 6 × the text limit answers 413 as JSON; a 255-byte basename saves with no temp file left; a conflict dialog of one host's file is discarded only for that document when the pane switches hosts
+  And a 9 MB file saves; a body over 6 × the text limit answers 413 as JSON, and terminumd reads the rest of that body (up to 256 MB, 30 s) so the answer reaches the client instead of a reset; a 255-byte basename saves with no temp file left; a conflict dialog of one host's file is discarded only for that document when the pane switches hosts
   And a change by another program while the copy is written is seen just before it replaces the file ("app.py changed on disk"); Overwrite of a file deleted on disk never writes over one another program made there meanwhile ("app.py was made on disk meanwhile"); the copies a stopped terminumd left in a folder (`.fb-*.tmp`, `.tm-upload-*.part`, an hour old) go at its first save or upload
   And a save that recreates a file deleted on disk (Overwrite) takes its "Deleted on disk" banner away
 
