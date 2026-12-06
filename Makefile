@@ -17,7 +17,7 @@
 #                   built package: no release key, nothing public; the nightly full run
 #   make land SLUG=x  a worktree merged, its smoke set (and its targeted checks if not passed), pushed, the checkout updated, the tree deleted
 #   make leftovers  what old test runs left (AC-102); END=1 removes it, as make release does first
-#   make signing-key       the maintainer's release key (once)
+#   make signing-key PUB=<file>  the release key's public half (the Mac signer's new-key prints it)
 #   make test       unit tests (Rust, scripts, UI, page)
 #   make check      the full run, the release's gate, a pass per step and content, on a quiet machine
 #                   (scripts/check_all.py; CHECK_ARGS=--force runs every step, CHECK_ARGS=--timing judges the budgets)
@@ -167,6 +167,6 @@ release-here:
 rehearse-here:
 	python3 scripts/release_turn.py --here --rehearse "$(TAG)"
 
-# the maintainer's release key, once (run it in your own terminal: it asks for a passphrase)
+# the release key's public half into release-signers and install.sh (the key: the Mac signer's new-key)
 signing-key:
-	python3 scripts/signing_key.py
+	python3 scripts/signing_key.py "$(PUB)"
