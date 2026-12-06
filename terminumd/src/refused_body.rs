@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! A body refused for its size (413) is read to its end, within bounds, before the connection
-//! closes: closed with the rest unread, the kernel answers the sender with a reset, which can
-//! discard the 413 before the client reads it (AC-56: "answers 413 as JSON").
+//! A body refused unread (413: too large; 429: two uploads running already) is read to its end,
+//! within bounds, before the connection closes: closed with the rest unread, the kernel answers
+//! the sender with a reset, which can discard the answer before the client reads it (AC-56:
+//! "answers 413 as JSON").
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -32,12 +33,12 @@ impl HttpBody for Held {
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
         match self.0.lock().as_mut() {
             Some(body) => Pin::new(body).poll_frame(cx),
-            None => Poll::Ready(None),
+            None => Poll::Ready(Some(Err(axum::Error::new("the body was taken to be read on")))),
         }
     }
 
     fn is_end_stream(&self) -> bool {
-        self.0.lock().as_ref().is_none_or(HttpBody::is_end_stream)
+        self.0.lock().as_ref().is_some_and(HttpBody::is_end_stream)
     }
 
     fn size_hint(&self) -> SizeHint {
@@ -45,8 +46,9 @@ impl HttpBody for Held {
     }
 }
 
-/// Middleware: an answer of 413 reads the rest of its request's body in the background while it
-/// is sent; every other answer leaves the body as its handler did.
+/// Middleware: an answer of 413 or 429 reads the rest of its request's body in the background while
+/// it is sent; every other answer leaves the body as its handler did. Both come after the sign-in
+/// guard: a request not signed in starts no reading.
 pub async fn read_refused(req: Request, next: Next) -> Response {
     let slot = Arc::new(Mutex::new(None));
     let req = req.map(|body| {
@@ -54,7 +56,7 @@ pub async fn read_refused(req: Request, next: Next) -> Response {
         Body::new(Held(slot.clone()))
     });
     let answer = next.run(req).await;
-    if answer.status() == StatusCode::PAYLOAD_TOO_LARGE
+    if matches!(answer.status(), StatusCode::PAYLOAD_TOO_LARGE | StatusCode::TOO_MANY_REQUESTS)
         && let Some(rest) = slot.lock().take()
     {
         tokio::spawn(drain(rest));
