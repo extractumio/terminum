@@ -19,7 +19,8 @@ from testrun import free_port, own  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT, LOCAL_SOCKET, REMOTE_SOCKET = free_port(), own("tm-test-tlocal"), own("tm-test-tremote")
-STUB = "#!/bin/sh\nexit 0\n"
+# the host's claude: `plugin list --json` answers an empty list, as a real one with no plugins does (its other calls: nothing)
+STUB = "#!/bin/sh\ncase \"$*\" in *'plugin list'*) echo '[]' ;; esac\nexit 0\n"
 
 
 def until(fn, timeout=25):
