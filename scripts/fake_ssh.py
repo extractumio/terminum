@@ -10,7 +10,7 @@ FAKE_SSH_REFUSE_R=1 (for destinations containing FAKE_SSH_REFUSE_R_DEST) refuses
 AllowStreamLocalForwarding no would, and a stale file or a missing folder is refused too: ssh's
 `Warning:` line and the command runs, or with `-o ExitOnForwardFailure=yes` its `Error:` line
 and exit 255 (terminum-remote.md AS-84). Other `-o` options (ControlPath=none…) are ignored. SIGTERM drops
-the link (the remote side's processes end with it). Each run writes its pid into FAKE_SSH_PIDS, so a check can drop
+the link (the remote side's processes end with it: TERM, then KILL 2 s later). Each run writes its pid into FAKE_SSH_PIDS, so a check can drop
 "the link" by killing it. FAKE_SSH_HOLD names a file: while it exists, a run whose command matches
 the regex on its first line appends its own line to it and waits for the file to go (60 s at most),
 so a check can ask for a second operation while the first one's ssh runs. FAKE_SSH_RUNS names a file
@@ -240,11 +240,26 @@ def main():
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE") and not k.startswith("TM_")}
     env.update(HOME=home, PATH=shim + ":" + os.environ.get("PATH", "/usr/bin:/bin"), SHELL="/bin/sh")
     def drop(_sig, _frame):
-        # the link drops: the remote side's processes go with it, as sshd would end them
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        # the link drops: the remote side's processes go with it. TERM first, as a host script's own stdin watcher
+        # sends it on a real host (agentsinstall.rs WATCH), so its traps clean up; what still runs 2 s later is killed
+        def gone():   # not p.poll(): the main thread's p.wait() holds its lock while this handler runs
+            try:
+                os.waitpid(p.pid, os.WNOHANG)
+            except ChildProcessError:
+                pass
+            try:
+                os.killpg(p.pid, 0)
+                return False
+            except ProcessLookupError:
+                return True
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except ProcessLookupError:
+                break
+            end = time.time() + 2
+            while sig == signal.SIGTERM and not gone() and time.time() < end:
+                time.sleep(0.05)
         shutil.rmtree(shim, ignore_errors=True)
         ran(command, start)
         os._exit(255)

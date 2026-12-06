@@ -68,16 +68,19 @@ exec 3<&-"#;
 /// goes whole once it ended or at the cap; without setsid (macOS) its direct children go at the
 /// cap. Not `set -m`: dash and busybox turn job control off without a terminal (`ssh -T`). Ended meanwhile (WATCH, a
 /// dropped link), it takes the command and the file along: `cap` runs in `$(…)`'s subshell, where only its own trap holds.
+/// The file's name comes first (`mktemp -u`) and the shell makes it (noclobber, 0600), so the trap knows it from
+/// before it exists, and holds until the file went: an end while `mktemp` made the file, or between reading and
+/// removing it, would leave it.
 const CAP: &str = r#"cap() {
-  t=$(mktemp) || return 1
-  p=; trap '[ -z "$p" ] || { pkill -9 -P $p; kill -9 -$p || kill -9 $p; } 2>/dev/null; rm -f "$t"; exit 143' HUP TERM
+  p=; t=; trap '[ -z "$p" ] || { pkill -9 -P $p; kill -9 -$p || kill -9 $p; } 2>/dev/null; [ -z "$t" ] || rm -f "$t"; exit 143' HUP TERM
+  t=$(mktemp -u) && (umask 077; set -C; : >"$t") 2>/dev/null || return 1
   if command -v setsid >/dev/null 2>&1; then setsid "$@" </dev/null >"$t" 2>/dev/null &
   else "$@" </dev/null >"$t" 2>/dev/null &
   fi
   p=$!
   (sleep 10; pkill -9 -P $p; kill -9 -$p || kill -9 $p) >/dev/null 2>&1 & k=$!
-  wait $p; r=$?; kill $k 2>/dev/null; kill -9 -$p 2>/dev/null
-  trap - HUP TERM; cat "$t"; rm -f "$t"; return $r
+  wait $p; r=$?; kill $k 2>/dev/null; kill -9 -$p 2>/dev/null; p=
+  cat "$t"; rm -f "$t"; trap - HUP TERM; return $r
 }"#;
 
 /// Each agent's result from the helper's lines after `marker` (rc noise, `\r` and other lines

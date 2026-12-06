@@ -164,3 +164,39 @@ fn an_ended_script_takes_its_probe_and_the_probes_file_along() {
     assert!(left.is_empty(), "no temporary file stays: {left:?}");
     assert!(!probe, "the probe went with it");
 }
+
+#[test]
+fn an_end_while_the_probes_file_is_named_leaves_no_file() {
+    // the link drops while mktemp runs: a mktemp that made its file then would leave it, as nothing knew its name yet
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    let dir = crate::testutil::temp_root().join(format!("tm-an-{}", std::process::id()));
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let stand_in = bin.join("mktemp");
+    std::fs::write(&stand_in, "#!/bin/sh\n[ \"$1\" = -u ] || : > \"$HOME/made\"\necho \"$HOME/probe\"\n: > \"$HOME/started\"\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut child = std::process::Command::new("/bin/sh").arg("-c").arg(script(&new_marker().unwrap(), "install", false))
+        .env_clear().env("HOME", &dir).env("SHELL", "/bin/sh").env("PATH", &path)
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null())
+        .process_group(0).spawn().unwrap();
+    for _ in 0..100 {
+        if dir.join("started").exists() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let started = dir.join("started").exists();
+    drop(child.stdin.take());   // WATCH ends the script's group
+    let status = child.wait().unwrap();
+    let waiting = || !std::process::Command::new("pgrep").arg("-f").arg(stand_in.to_str().unwrap()).output().unwrap().stdout.is_empty();
+    for _ in 0..60 {
+        if !waiting() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let left: Vec<_> = ["made", "probe"].into_iter().filter(|n| dir.join(n).exists()).collect();
+    let still = waiting();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(started, "the probe's file was being named");
+    assert!(!status.success(), "ended, not finished");
+    assert!(left.is_empty(), "no temporary file stays: {left:?}");
+    assert!(!still, "mktemp went with it");
+}
