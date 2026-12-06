@@ -72,10 +72,11 @@ def changed_files(base, cwd=REPO, head=None):
     return sorted(named), merge_base
 
 
-def tree_id(root=REPO):
+def tree_id(root=None):
     """The content of every tracked and new file, not the commit: git's tree of it, written from a copy of the index
     so the tree's own stays as it is. Committing a checked tree keeps its pass, and a clean commit's id is its tree's
-    (own_pass)."""
+    (own_pass). `root`: REPO as it is at the call, so a test's REPO holds."""
+    root = root or REPO
     index = Path(root) / git("rev-parse", "--git-path", "index", cwd=root).strip()
     with tempfile.TemporaryDirectory() as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}

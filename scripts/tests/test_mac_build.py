@@ -69,7 +69,8 @@ class Fixture(unittest.TestCase):
                                            "TM_MAC_RUNNER": "mac-runner", "TM_MAC_SIGNER": "mac-signer"})
         env.start()
         self.addCleanup(env.stop)
-        os.environ.pop("SSH_ORIGINAL_COMMAND", None)
+        for name in ("SSH_ORIGINAL_COMMAND", "SSH_CONNECTION", "SSH_CLIENT"):   # the Mac test runner works over ssh
+            os.environ.pop(name, None)
 
     def command(self, name, script):
         path = self.bin / name
