@@ -82,6 +82,7 @@ pub fn pages(app: Shared) -> Router {
         .merge(crate::interact::routes())
         .fallback(static_file)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .layer(middleware::from_fn(crate::refused_body::read_refused))
         .with_state(app)
 }
 
@@ -93,6 +94,7 @@ pub fn agent(app: Shared) -> Router {
         .route("/api/events", get(crate::panel_api::events))
         .route("/api/paste", post(crate::remote::agent_paste).layer(DefaultBodyLimit::max(crate::page::upload::MAX_BYTES)))
         .layer(middleware::from_fn_with_state(app.clone(), agent_guard))
+        .layer(middleware::from_fn(crate::refused_body::read_refused))
         .with_state(app)
 }
 

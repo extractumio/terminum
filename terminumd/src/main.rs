@@ -45,6 +45,7 @@ mod manager;
 mod midi;
 mod ops;
 mod page;
+mod refused_body;
 mod release;
 mod panel_api;
 mod panel_ws;
