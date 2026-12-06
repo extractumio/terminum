@@ -126,11 +126,21 @@ def start_absent(ws, wid, listed, run, home, said):
     rows, `run` the tmux it is on, `home` the folder it starts in."""
     time.sleep(1.1)
     ws.send({"t": "new", "group": wid})
-    made = ws.until(lambda m: m["t"] == "created" or m["t"] == "error" and "sid" not in m, 8)   # not the shown pane's news
-    rows = wait_layout(ws, lambda gs: (x := listed(gs)) and x["items"], 10)
+    # the answer and the layout with its rows, in either order: under load the layout can come first
+    seen = {"made": None, "rows": None, "last": None}
+    def both(m):
+        if m["t"] == "created" or m["t"] == "error" and "sid" not in m:   # not the shown pane's news
+            seen["made"] = m
+        elif m["t"] == "layout":
+            seen["last"] = listed(m["groups"])
+            seen["rows"] = seen["rows"] or (seen["last"] or {}).get("items")
+        return seen["made"] is not None and (seen["rows"] or seen["made"]["t"] == "error")
+    ws.until(both, 20)
+    made, rows = seen["made"], seen["rows"]
     session = wid.rsplit("/", 1)[1]
     cwd = run("display", "-p", "-t", f"={session}:", "#{pane_current_path}").strip()
-    check(said, made and made["t"] == "created" and rows and cwd and os.path.realpath(cwd) == os.path.realpath(home), [made, cwd, home])
+    check(said, made and made["t"] == "created" and rows and cwd and os.path.realpath(cwd) == os.path.realpath(home),
+          [made, cwd, home, "its group as the last layout showed it:", seen["last"]])
 
 
 class WS:
