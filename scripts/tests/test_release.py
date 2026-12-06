@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import release  # noqa: E402
+from testrun import short_tmp  # noqa: E402
 
 FAKE_GH = """#!/bin/sh
 printf '%s\n' "$(echo "$*" | tr '\n' ' ')" >> "$FAKE_GH_LOG"
@@ -29,7 +30,7 @@ def git(cwd, *args):
 
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="tmrel-", dir="/tmp"))  # short: the agent's socket path
+        self.tmp = Path(tempfile.mkdtemp(prefix="tmrel-", dir=short_tmp()))
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.tmp)]))
         origin, self.work = self.tmp / "origin.git", self.tmp / "work"
         git(self.tmp, "init", "-q", "--bare", "-b", "main", str(origin))
@@ -47,11 +48,8 @@ class ReleaseTest(unittest.TestCase):
         (bin_ / "gh").chmod(0o755)
         self.log = self.tmp / "gh.log"
         self.log.touch()
-        agent = subprocess.run(["ssh-agent", "-s", "-a", str(self.tmp / "agent")], check=True, capture_output=True, text=True).stdout
-        pid = next(line.split("=")[1].split(";")[0] for line in agent.splitlines() if line.startswith("SSH_AGENT_PID"))
-        self.addCleanup(lambda: subprocess.run(["kill", pid]))
         env = mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}", "FAKE_GH_LOG": str(self.log),
-                                           "SSH_AUTH_SOCK": str(self.tmp / "agent"), "TM_CODESIGN_IDENTITY": "Developer ID Application: Test"})
+                                           "TM_CODESIGN_IDENTITY": "Developer ID Application: Test", "TM_MAC_SIGNER": "mac-signer"})
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("FAKE_GH_DRAFT", None)
@@ -62,13 +60,17 @@ class ReleaseTest(unittest.TestCase):
         out = self.tmp / "out"
         out.mkdir()
         for p in [mock.patch.object(release.package, "REPO", self.work), mock.patch.object(release.package, "OUT", out),
-                  mock.patch.object(release.signing_key, "KEY", self.key), mock.patch.object(release, "SIGNERS", signers)]:
+                  mock.patch.object(release.mac_build, "sign", side_effect=self.signer), mock.patch.object(release, "SIGNERS", signers)]:
             p.start()
             self.addCleanup(p.stop)
         self.out = out
 
     def calls(self):
         return self.log.read_text().splitlines()
+
+    def signer(self, sums):
+        """The Mac signer's answer (test_mac_build.py tests the signer itself), by this test's key."""
+        subprocess.run(["ssh-keygen", "-Y", "sign", "-q", "-f", str(self.key), "-n", release.NAMESPACE, str(sums)], check=True)
 
     def refused(self, fn, *args):
         with self.assertRaises(SystemExit) as cm:
@@ -102,21 +104,14 @@ class ReleaseTest(unittest.TestCase):
         del os.environ["FAKE_GH_DRAFT"]
         self.assertFalse(release.check_unpublished("v1.0.0"))
 
-    @unittest.skipUnless(sys.platform == "darwin", "a release is signed on the maintainer's Mac (the key's passphrase in its Keychain)")
-    def test_signing_needs_no_prompt_and_leaves_the_key_out_of_the_agent(self):
+    def test_the_signers_signature_is_checked_and_a_refusal_leaves_none(self):
         sums = self.out / "SHA256SUMS"
         sums.write_text("# release v1.0.0\nabc  x\n")
         release.sign(sums)
         self.assertTrue(release.verify(sums, self.out / "SHA256SUMS.sig"))
-        self.assertNotIn("test", subprocess.run(["ssh-add", "-l"], capture_output=True, text=True).stdout)
-
-    @unittest.skipUnless(sys.platform == "darwin", "a release is signed on the maintainer's Mac (the key's passphrase in its Keychain)")
-    def test_a_key_whose_passphrase_is_not_in_the_keychain_fails_without_asking(self):
-        subprocess.run(["ssh-keygen", "-q", "-p", "-N", "not-in-any-keychain", "-P", "", "-f", str(self.key)], check=True)
-        sums = self.out / "SHA256SUMS"
-        sums.write_text("x\n")
-        self.assertIn("could not load the release key", self.refused(release.sign, sums))
-        self.assertFalse((self.out / "SHA256SUMS.sig").exists())
+        with mock.patch.object(release.mac_build, "sign", side_effect=release.package.agents.Failed("the Mac signer refused `sign`")):
+            self.assertIn("the Mac signer refused", self.refused(release.sign, sums))
+        self.assertFalse((self.out / "SHA256SUMS.sig").exists(), "the earlier signature went first")
 
     def test_publishing_tags_then_fills_a_draft_then_publishes(self):
         for f in (release.package.TARBALL, "install.sh", "SHA256SUMS", "SHA256SUMS.sig"):
@@ -217,10 +212,11 @@ class ReleaseTest(unittest.TestCase):
         self.land("docs", link=external)
         self.assertIn("no release notes", self.refused(release.release_notes, "v1.0.0"), "a linked folder holds no landed notes")
 
-    def test_a_release_needs_the_developer_id(self):
-        os.environ["TM_CODESIGN_IDENTITY"] = " "
-        with mock.patch.object(release, "off_mac", return_value=False):
-            self.assertIn("TM_CODESIGN_IDENTITY is not set", self.refused(release.check_settings))
+    def test_a_release_on_a_mac_needs_the_developer_id_and_the_mac_signer(self):
+        for missing in ("TM_CODESIGN_IDENTITY", "TM_MAC_SIGNER"):
+            names = {"TM_CODESIGN_IDENTITY": "Developer ID Application: Alex (ABCDE12345)", "TM_MAC_SIGNER": "mac-signer", missing: " "}
+            with mock.patch.object(release, "off_mac", return_value=False), mock.patch.dict(os.environ, names):
+                self.assertIn(f"{missing} is not set", self.refused(release.check_settings))
 
     def test_a_package_without_both_linux_builds_is_not_released(self):
         with mock.patch.object(release, "check_source", return_value="abc"), mock.patch.object(release, "release_notes", return_value="x"), \

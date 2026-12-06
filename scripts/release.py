@@ -10,10 +10,8 @@ this order, so that a failure leaves nothing public:
   2. build with dependencies exactly as locked (npm ci, cargo --locked); each macOS terminumd
      signed with the maintainer's Developer ID (TM_CODESIGN_IDENTITY, local.mk) as
      io.terminum.terminumd, so macOS keeps folder grants across upgrades (AC-08)
-  3. sign SHA256SUMS through ssh-agent with the maintainer's key (TM_RELEASE_KEY, see
-     signing_key.py), loaded for two minutes with the passphrase the login Keychain keeps
-     (no prompt) and removed from the agent afterwards; off a Mac the Mac signer signs it
-     (scripts/mac_signer.py); either way checked here against release-signers
+  3. SHA256SUMS signed by the release key on the Mac signer (TM_MAC_SIGNER, scripts/mac_signer.py),
+     from a Mac and from Linux alike, and checked here against release-signers
   4. tag HEAD and push the tag; a draft release gets the package, install.sh, SHA256SUMS
      and SHA256SUMS.sig, and is published only then
 
@@ -112,35 +110,14 @@ def off_mac():
 
 
 def sign(sums):
-    """SHA256SUMS.sig, by the release key here or on the Mac signer, checked as installs will check it."""
+    """SHA256SUMS.sig, by the release key on the Mac signer, checked as installs will check it."""
     sums.with_name("SHA256SUMS.sig").unlink(missing_ok=True)
-    if off_mac():
-        try:
-            mac_build.sign(sums)
-        except package.agents.Failed as e:
-            sys.exit(str(e))
-    else:
-        sign_here(sums)
+    try:
+        mac_build.sign(sums)
+    except package.agents.Failed as e:
+        sys.exit(str(e))
     if not verify(sums, sums.with_name("SHA256SUMS.sig")):
         sys.exit("the signature does not match release-signers: commit the key's public half (make signing-key)")
-
-
-def sign_here(sums):
-    """Sign SHA256SUMS through ssh-agent. The key is in the agent only for this, at most two minutes."""
-    if not signing_key.KEY.is_file():
-        sys.exit(f"no release key at {signing_key.KEY}: run make signing-key once")
-    pub = signing_key.KEY.with_suffix(".pub")
-    # no terminal and no askpass: it fails rather than asks when the Keychain has no passphrase
-    r = subprocess.run(["ssh-add", "-t", "120", "--apple-use-keychain", str(signing_key.KEY)], stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True, start_new_session=True, timeout=30,
-                       env={**os.environ, "SSH_ASKPASS_REQUIRE": "never"})
-    if r.returncode != 0:
-        sys.exit(f"could not load the release key into ssh-agent ({r.stderr.strip()}); once, in a terminal:\n"
-                 f"  ssh-add --apple-use-keychain {signing_key.KEY} && ssh-add -d {pub}")
-    try:
-        run("ssh-keygen", "-Y", "sign", "-q", "-f", str(pub), "-n", NAMESPACE, str(sums))
-    finally:
-        subprocess.run(["ssh-add", "-d", str(pub)], capture_output=True)
 
 
 def release_notes(tag, ref="origin/main"):
@@ -196,7 +173,7 @@ def check_settings():
     if off_mac():
         needed, why = ("TM_MAC_RUNNER", "TM_MAC_SIGNER"), "off a Mac a release's macOS builds are made and signed on the maintainer's Macs"
     else:
-        needed, why = ("TM_CODESIGN_IDENTITY",), "a release is signed with the maintainer's Developer ID"
+        needed, why = ("TM_CODESIGN_IDENTITY", "TM_MAC_SIGNER"), "a release is signed with the Developer ID here and the release key on the Mac signer"
     for name in needed:
         if not os.environ.get(name, "").strip():
             sys.exit(f"{name} is not set: {why} (docs/RELEASING.md)")

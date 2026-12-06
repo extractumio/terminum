@@ -11,6 +11,9 @@ It signs bytes and runs nothing it receives:
                                  back: its signature in the terminum-release namespace
   store-passphrase               the maintainer's, at this Mac, never over the forced command:
                                  asks for the release key's passphrase and keeps it in the keychain
+  new-key                        likewise: a new release key at release_key, where none is, its
+                                 passphrase random and kept in the keychain alone (no one types or
+                                 sees it); back: its public line, for scripts/signing_key.py
 
 Settings: ~/.config/terminum-signer/config, `name = value` lines: identity, keychain,
 keychain_password_file, release_key, lock (a folder; another product's releases on this Mac take
@@ -23,6 +26,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -207,21 +211,50 @@ def forget(found):
                    capture_output=True, timeout=60)
 
 
-def store_passphrase(found):
-    """The maintainer's own step: the passphrase typed here goes to the keychain through security's stdin,
-    over any earlier one; one that does not open the key is not kept."""
-    key = release_key(found)
-    secret = getpass.getpass(f"Passphrase of {key}: ")
+def keep(found, secret):
+    """`secret` the stored passphrase, over any earlier one, through security's stdin."""
     with Keychain(found):
         forget(found)
         security(f"add-generic-password -s {SERVICE} -a terminum -T {SECURITY} -w {quoted(secret)} {quoted(found['keychain'])}")
+
+
+def fingerprint(public):
+    words = subprocess.run(["ssh-keygen", "-lf", "-"], input=public, capture_output=True, text=True).stdout.split()
+    return words[1] if len(words) > 1 else "?"
+
+
+def store_passphrase(found):
+    """The maintainer's own step: the passphrase typed here is kept; one that does not open the key is not."""
+    key = release_key(found)
+    keep(found, getpass.getpass(f"Passphrase of {key}: "))
     shown = with_key(found, ["ssh-keygen", "-y", "-f", str(key)])
     if shown.returncode:
         with Keychain(found):
             forget(found)
         raise Refused(f"the passphrase does not open {key}, nothing kept: {shown.stderr.strip()}")
-    printed = subprocess.run(["ssh-keygen", "-lf", "-"], input=shown.stdout, capture_output=True, text=True).stdout.split()
-    print(f"stored; it opens the key {printed[1] if len(printed) > 1 else '?'}")
+    print(f"stored; it opens the key {fingerprint(shown.stdout)}")
+
+
+def new_key(found):
+    """A new release key where release_key names no file: an old key there is the maintainer's to move. Its
+    passphrase is random and only in the keychain; a key that it does not open goes, with the passphrase."""
+    key = Path(found.get("release_key") or "")
+    public = Path(f"{key}.pub")
+    if not key.name or key.exists() or public.exists():
+        raise Refused(f"release_key {key or '(unset)'} names a key already: a new one goes to a path of its own")
+    key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    keep(found, secrets.token_urlsafe(32))
+    made = with_key(found, ["ssh-keygen", "-q", "-t", "ed25519", "-C", NAMESPACE, "-f", str(key)])
+    shown = made if made.returncode else with_key(found, ["ssh-keygen", "-y", "-f", str(key)])
+    line = public.read_text().strip() if public.is_file() else ""
+    if shown.returncode or not line or line.split()[:2] != shown.stdout.split()[:2]:
+        key.unlink(missing_ok=True)
+        public.unlink(missing_ok=True)
+        with Keychain(found):
+            forget(found)
+        raise Refused(f"no new key: {shown.stderr.strip() or 'it did not open'}")
+    journal("new-key", fingerprint(line))
+    print(f"{line}\n{fingerprint(line)}")
 
 
 def main():
@@ -240,6 +273,8 @@ def main():
             sign(settings())
         elif verb == "store-passphrase" and not forced:
             store_passphrase(settings())
+        elif verb == "new-key" and not forced:
+            new_key(settings())
         else:
             raise Refused("codesign dev|release <bytes> | sign <bytes>")
     except Busy:

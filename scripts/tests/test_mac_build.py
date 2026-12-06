@@ -299,7 +299,7 @@ class SignerTest(Fixture):
         self.idle()
 
     def test_only_a_releases_sums_are_signed_and_the_signature_is_the_release_keys(self):
-        with mock.patch.object(release, "SIGNERS", self.signers), mock.patch.object(release, "off_mac", return_value=True):
+        with mock.patch.object(release, "SIGNERS", self.signers):
             release.sign(self.sums)
             self.assertTrue(release.verify(self.sums, self.sums.with_name("SHA256SUMS.sig")))
         self.assertEqual(self.journal()[-1].split()[2:4], ["sign", "v9.0.0"])
@@ -311,7 +311,7 @@ class SignerTest(Fixture):
             with self.subTest(text=text[:60]):
                 done = self.asks("sign", text.encode())
                 self.assertEqual((done.returncode, done.stdout), (1, b""))
-        with mock.patch.object(release, "SIGNERS", self.signers), mock.patch.object(release, "off_mac", return_value=True), \
+        with mock.patch.object(release, "SIGNERS", self.signers), \
                 mock.patch.object(mac_build, "sign", side_effect=lambda sums: sums.with_name("SHA256SUMS.sig").write_text("no signature")), \
                 self.assertRaises(SystemExit) as wrong:
             release.sign(self.sums)
@@ -341,8 +341,37 @@ class SignerTest(Fixture):
         self.assertNotIn("key pass", "".join(line for line in self.log().splitlines() if line.startswith("argv:")), "never in arguments")
         self.idle()
 
+    def test_a_new_key_goes_where_none_is_its_passphrase_typed_and_shown_nowhere(self):
+        def new_key():
+            return subprocess.run(["/usr/bin/python3", str(self.signer), "new-key"], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, start_new_session=True)
+        refused = new_key()
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("names a key already", refused.stderr, "an old key is never replaced")
+        fresh = self.root / "keys" / "release-key-2"
+        config = self.config / "config"
+        config.write_text(config.read_text().replace(f"release_key = {self.key}", f"release_key = {fresh}"))
+        made = new_key()
+        self.assertEqual(made.returncode, 0, made.stderr)
+        line, stored = Path(f"{fresh}.pub").read_text().strip(), (self.home / "keychain.item").read_text().strip()
+        self.assertEqual(made.stdout.splitlines(), [line, release.signing_key.fingerprint_of(line)])
+        self.assertGreaterEqual(len(stored), 40, "random")
+        argv = "".join(entry for entry in self.log().splitlines() if entry.startswith("argv:"))
+        self.assertNotIn(stored, made.stdout + made.stderr + argv + "".join(self.journal()), "shown nowhere, in no arguments")
+        opens = [subprocess.run(["ssh-keygen", "-y", "-P", passphrase, "-f", str(fresh)], capture_output=True).returncode
+                 for passphrase in (stored, "")]
+        self.assertEqual(opens[0], 0, "the stored passphrase opens it")
+        self.assertNotEqual(opens[1], 0, "and the key is not left open")
+        self.assertEqual(self.journal()[-1].split()[1:4], ["local", "new-key", release.signing_key.fingerprint_of(line)])
+        self.signers.write_text(release.signing_key.signers_line(line) + "\n")
+        with mock.patch.object(release, "SIGNERS", self.signers):
+            release.sign(self.sums)
+        self.assertEqual(new_key().returncode, 1, "a second run never replaces it")
+        self.assertEqual(Path(f"{fresh}.pub").read_text().strip(), line)
+        self.idle()
+
     def test_the_forced_command_takes_two_verbs_and_never_the_maintainers(self):
-        for request in ("store-passphrase", "status", "codesign release", "sign 1 2", "codesign evil 4", ""):
+        for request in ("store-passphrase", "new-key", "status", "codesign release", "sign 1 2", "codesign evil 4", ""):
             with self.subTest(request=request):
                 done = subprocess.run(["ssh", "mac-signer", request], input=MACHO, capture_output=True)
                 self.assertEqual((done.returncode, done.stdout), (1, b""))

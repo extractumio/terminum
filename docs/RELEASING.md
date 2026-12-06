@@ -8,18 +8,20 @@ How releases are built, signed and published. When a release may happen is in
 Installs and upgrades accept a release only if its `SHA256SUMS` is signed by the
 maintainer's release key (an ed25519 ssh key; `ssh-keygen -Y`, built into macOS). Its public
 half is in `release-signers` and in `scripts/install.sh`, and every package carries it, so
-`terminum upgrade` checks with the key of the build already installed. The key is the
-maintainer's one release key, shared with iterm-enhancer: `~/.config/iterm-enhancer/release-key`
-(`TM_RELEASE_KEY` names another), its passphrase in the login Keychain; terminum signs with it
-in its own namespace, `terminum-release`, so a signature of one product never verifies as the
-other's. On a Mac without that key, once, in your own terminal:
+`terminum upgrade` checks with the key of the build already installed. The key is terminum's
+alone, used in the namespace `terminum-release`, and lives on the Mac signer ("The Mac signer"
+below), which signs every release's `SHA256SUMS`, made on a Mac or on Linux: the machine that makes
+releases names it as `TM_MAC_SIGNER` in its `local.mk`. Its passphrase is random and kept only in
+the signer's keychain, so no one types it. A new key, once:
 
 ```bash
-make signing-key        # the key (TM_RELEASE_KEY); writes the public half
-git add release-signers scripts/install.sh && git commit -m "Release key"
-ssh-add --apple-use-keychain ~/.config/iterm-enhancer/release-key \
-  && ssh-add -d ~/.config/iterm-enhancer/release-key.pub              # keep it in the Keychain, not loaded
+~/bin/terminum-signer new-key            # at the signer: refuses where release_key names a key already;
+                                         # prints the public line and its fingerprint
+make signing-key PUB=<file with that line>   # in a worktree: into release-signers and install.sh; commit, land
 ```
+
+Back the key file and its passphrase up offline at once (at the signer, the keychain unlocked:
+`security find-generic-password -s terminum-release-key -a terminum -w <the keychain>`).
 
 Then a release is one command, with no prompt: `make release TAG=vX.Y.Z`. What it refuses and
 does, in order: [terminum-remote.md](specs/terminum-remote.md) AC-86. It needs `make toolchain` once (zig and
@@ -43,10 +45,11 @@ sets no quarantine.
 
 A build's compiler or linker `warning:` is said, by a release and by `make install`, and stops neither.
 
-## From Linux
+## From Linux; the Mac signer
 
 A Linux machine makes the whole package, a rehearsal and a release once its uncommitted `local.mk` names two
-accounts on the maintainer's Macs by their ssh names (what each does and refuses: spec AC-86 "a package made on Linux"):
+accounts on the maintainer's Macs by their ssh names (what each does and refuses: spec AC-86 "a package made on Linux");
+a Mac that makes releases names the signer alone:
 
 ```make
 TM_MAC_RUNNER := mac-runner     # compiles the macOS pair; also runs make test-mac
@@ -56,7 +59,7 @@ TM_MAC_SIGNER := mac-signer     # codesigns the pair, signs a release's SHA256SU
 | Account | Holds | Needs |
 |---|---|---|
 | Mac test runner | no signing identity: it compiles the source it is sent | `rustup`, Python 3; an ssh key of the Linux machine |
-| Mac signer | the Developer ID, the release key | `scripts/mac_signer.py` as the forced command of a key only the Linux machine holds; nothing else of terminum |
+| Mac signer | the Developer ID, the release key | `scripts/mac_signer.py` as the forced command of a key each machine that makes releases holds; nothing else of terminum |
 
 The two are different accounts: what compiles the tree runs its build scripts and its dependencies', so it never
 runs where the keys are. The maintainer sets the signer up once, at that Mac:
@@ -64,7 +67,8 @@ runs where the keys are. The maintainer sets the signer up once, at that Mac:
 ```bash
 install -m 500 scripts/mac_signer.py ~/bin/terminum-signer      # from a commit on origin/main
 mkdir -m 700 -p ~/.config/terminum-signer                       # then its config, below, and the release key
-~/bin/terminum-signer store-passphrase                          # asks for the key's passphrase, keeps it in the keychain
+~/bin/terminum-signer new-key                                   # a new release key ("Signed releases"), or for a key
+                                                                # moved there: store-passphrase asks for its passphrase
 ```
 
 `~/.config/terminum-signer/config`:
@@ -77,25 +81,24 @@ release_key = ~/.config/terminum-signer/release-key
 lock = <the lock folder of other releases on this Mac, if any>
 ```
 
-and in its `~/.ssh/authorized_keys`, one line for the Linux machine's key:
+and in its `~/.ssh/authorized_keys`, one line for each release machine's key:
 
 ```
-restrict,from="<the Linux machine's address>",command="/usr/bin/python3 /Users/alex/bin/terminum-signer" ssh-ed25519 AAAA…
+restrict,from="<that machine's address>",command="/usr/bin/python3 /Users/alex/bin/terminum-signer" ssh-ed25519 AAAA…
 ```
 
 `~/.config/terminum-signer/journal` holds a line per signature and per refusal. The Mac's sshd must accept no `TM_*`
 variable from a client (macOS's default accepts `LANG` and `LC_*` alone), and the keychain named keeps the five-minute
-auto-lock the signer sets: name one kept for releases, never the login keychain. Moving the release key there is the
-maintainer's own step; an agent neither copies it nor types its passphrase ([CLAUDE.md](../CLAUDE.md) §10).
+auto-lock the signer sets: name one kept for releases, never the login keychain. An account that logs in there with a
+shell can sign anything: keep such a key off the release machines. An agent never moves, copies, reads or types the
+key or its passphrase ([CLAUDE.md](../CLAUDE.md) §10).
 
 Release notes go in `docs/releases/vX.Y.Z.md`, landed from a worktree before `make release` (what it refuses there: AC-86).
 
 Who else could ship code to users is in [SECURITY.md](../SECURITY.md) ("The installer and
-releases"). Keep the key and its passphrase backed up: a new key makes existing installs refuse
-upgrades until they are installed again with the one-line installer. A leaked key is replaced
-for both products: a new key in both repositories'
-`release-signers` and `install.sh`, a release of each, and every install of each installed
-again with its one-line installer.
+releases"). A new key makes existing installs refuse `terminum upgrade` ("the release is not signed by the release
+key") until they are installed again with the one-line installer: its release's notes say so first, with the new
+fingerprint. A lost or leaked key is replaced that way: `new-key`, `make signing-key`, a release.
 
 ## Before a release
 
