@@ -66,7 +66,7 @@ def main():
         ws.send({"t": "paste", "data": "pasted words", "bracket": True})
         ws.send({"t": "in", "data": "\x15"})       # Ctrl-U: the pasted line goes
         ws.send({"t": "in", "data": " echo private\r"})
-        if stand_in:   # passwordless sudo opens no prompt: a sudo of the test's own does, named sudo, echo off
+        if stand_in:
             ws.send({"t": "in", "data": " " + STAND_IN + "\r"})
         ws.send({"t": "in", "data": "sudo -k true\r"})
         asked = screen_with(ws, "assword", 10)
