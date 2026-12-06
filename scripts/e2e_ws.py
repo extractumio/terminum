@@ -261,7 +261,9 @@ class Terminumd:
             with open(settings, "w") as f:
                 json.dump({"dispatcher": {"usageCommands": {"claude": "", "codex": ""}}, **self.settings}, f)
         log = open(self.console_path, "a")
-        self.proc = subprocess.Popen([BIN], env=self.env, stdout=log, stderr=log)
+        # its folder its current one, and so each child's from its fork: one it started just before it ended (a
+        # host's ssh) is found by the cleanup's end_naming even before that child runs a line
+        self.proc = subprocess.Popen([BIN], env=self.env, stdout=log, stderr=log, cwd=self.root)
         for _ in range(100):
             if os.path.exists(self.sock):
                 try:
@@ -289,6 +291,9 @@ class Terminumd:
         if left:
             check("AC-102 nothing of the test runs on with its folder after its cleanup", False, left)
         shutil.rmtree(self.root, ignore_errors=True)
+        if os.path.exists(self.root):   # written into while it went: what wrote is named by the guard's LEFT lines
+            stayed = [os.path.relpath(os.path.join(d, n), self.root) for d, _, names in os.walk(self.root) for n in names]
+            check("AC-102 the test's folder goes with its cleanup", False, stayed)
 
     def log(self):
         text = ""

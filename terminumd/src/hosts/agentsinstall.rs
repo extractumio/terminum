@@ -66,16 +66,18 @@ exec 3<&-"#;
 /// it leaves behind holding stdout, e.g. an rc's `sleep 60 &`, cannot keep a pipe open past the
 /// cap), stopped after 10 s. `setsid` (Linux, busybox) starts it in its own process group, which
 /// goes whole once it ended or at the cap; without setsid (macOS) its direct children go at the
-/// cap. Not `set -m`: dash and busybox turn job control off without a terminal (`ssh -T`).
+/// cap. Not `set -m`: dash and busybox turn job control off without a terminal (`ssh -T`). Ended meanwhile (WATCH, a
+/// dropped link), it takes the command and the file along: `cap` runs in `$(…)`'s subshell, where only its own trap holds.
 const CAP: &str = r#"cap() {
   t=$(mktemp) || return 1
+  p=; trap '[ -z "$p" ] || { pkill -9 -P $p; kill -9 -$p || kill -9 $p; } 2>/dev/null; rm -f "$t"; exit 143' HUP TERM
   if command -v setsid >/dev/null 2>&1; then setsid "$@" </dev/null >"$t" 2>/dev/null &
   else "$@" </dev/null >"$t" 2>/dev/null &
   fi
   p=$!
   (sleep 10; pkill -9 -P $p; kill -9 -$p || kill -9 $p) >/dev/null 2>&1 & k=$!
   wait $p; r=$?; kill $k 2>/dev/null; kill -9 -$p 2>/dev/null
-  cat "$t"; rm -f "$t"; return $r
+  trap - HUP TERM; cat "$t"; rm -f "$t"; return $r
 }"#;
 
 /// Each agent's result from the helper's lines after `marker` (rc noise, `\r` and other lines
