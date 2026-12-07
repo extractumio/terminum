@@ -207,7 +207,8 @@ class MacChecks(unittest.TestCase):
             failed, why = release_turn.mac_checks(Path("."))
         ended.assert_called_once_with(4242, release_turn.signal.SIGTERM)
         self.assertFalse(failed)
-        self.assertIn("minutes", why)
+        self.assertEqual(why, "it took over 120 minutes")
+        self.assertGreaterEqual(run.wait.call_args_list[0].args[0], 2 * 3600, "a runner still working past an hour is waited for")
 
 
 if __name__ == "__main__":

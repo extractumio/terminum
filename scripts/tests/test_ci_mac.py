@@ -40,8 +40,8 @@ class CiMacTest(unittest.TestCase):
         self.env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "TM_MAC_RUNNER": "test-runner", "TM_MAC_NODE_BIN": ""}
 
-    def command(self, name, script):
-        p = self.bin / name
+    def command(self, name, script, folder=None):
+        p = (folder or self.bin) / name
         p.write_text("#!/bin/bash\n" + script + "\n")
         p.chmod(0o700)
 
@@ -124,8 +124,23 @@ class CiMacTest(unittest.TestCase):
         self.assertIn("Node 26 required", result.stderr)
         self.assertFalse(self.marker.is_symlink())
 
+    def test_a_compiler_that_does_not_run_is_setup_not_a_failing_test(self):
+        # as an Xcode license not agreed: release_turn.py says it and goes on, no red release
+        shutil.copyfile(SCRIPTS / "ci_mac_checks.sh", self.checks)
+        node_bin = self.root / "node26"
+        node_bin.mkdir()
+        # first on the runner's PATH, ahead of /opt/homebrew/bin
+        self.command("node", 'echo v26.0.0', node_bin)
+        self.command("cc", 'echo "You have not agreed to the Xcode license agreements." >&2; exit 69', node_bin)
+        result = self.client(TM_MAC_NODE_BIN=str(node_bin))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("compiler does not run: You have not agreed to the Xcode license", result.stderr)
+        self.assertNotIn("== ", result.stdout)
+        self.assertFalse(self.marker.is_symlink())
+
     def test_sync_child_holds_lock_if_its_supervisor_dies(self):
-        self.command("rsync", 'echo "$$" > "$HOME/receiver"; while ! test -f "$HOME/end"; do sleep 0.1; done')
+        # bounded at 300 s (CLAUDE.md §6): a run stopped before the cleanup touches `end` leaves it running no longer
+        self.command("rsync", 'echo "$$" > "$HOME/receiver"; for _ in $(seq 3000); do test -f "$HOME/end" && exit 0; sleep 0.1; done')
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode="w:gz"):
             pass
