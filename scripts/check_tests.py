@@ -96,3 +96,21 @@ def runners_of(files, root):
         return []
     return sorted(str(p.relative_to(root)) for p in root.glob("scripts/e2e_*.py")
                   if runnable_e2e(p) and changed & check_modules(p, root))
+
+
+def rust_readers(files, root):
+    """The Rust tests that read one of these changed Rust sources by include_str!, as ac155's scan of terminum's
+    words does: a change to the source runs them, as a change to their own module would."""
+    changed = {f for f in files if f.startswith("terminumd/src/") and f.endswith(".rs")}
+    if not changed:
+        return []
+    found = []
+    for test in (root / "terminumd" / "src").rglob("*.rs"):
+        rel = str(test.relative_to(root))
+        if not is_rust_test(rel):
+            continue
+        read = {str((test.parent / p).resolve().relative_to(root.resolve()))
+                for p in re.findall(r'include_str!\("([^"]+\.rs)"\)', test.read_text(errors="replace"))}
+        if read & changed:
+            found.append(rel)
+    return sorted(found)

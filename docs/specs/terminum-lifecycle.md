@@ -693,6 +693,11 @@ Scenario: AC-104 edge — a page's HTML that terminumd's tests read
   When python3 scripts/check_changed.py runs
   Then its cargo step runs http::page_tests with the critical cargo tests, as a change to web/static/*.html or ui/public/index.html always does
 
+Scenario: AC-104 edge — a Rust source that a Rust test reads
+  Given a tree changed terminumd/src/tasks/closeout.rs, which cli::mcp_meta's tests read by include_str! to check terminum's words to agents
+  When python3 scripts/check_changed.py runs
+  Then its cargo step runs cli::mcp_meta with tasks::closeout and the critical cargo tests, as for every Rust source a `*_tests.rs` reads by include_str!
+
 Scenario: AC-104 edge — an imported helper is not a standalone check
   Given scripts/e2e_ws.py is an imported helper with no top-level main entry point
   When targeted checks select changed files or tests citing AC-102
