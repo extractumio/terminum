@@ -3,6 +3,7 @@
 from the Mac signer. The runner's guard and the signer run here for real, in a private home, behind
 a stand-in `ssh` and stand-ins of the Mac's own `cargo`, `rustup`, `codesign` and `security`; the
 release signature is a real one, by a throwaway key with a passphrase."""
+import contextlib
 import hashlib
 import io
 import os
@@ -398,24 +399,32 @@ class SignerTest(Fixture):
         self.assertNotIn("find-generic-password", self.log() if (self.home / "keychain.log").exists() else "")
 
     def test_a_dropped_client_still_locks_the_keychain_and_gives_the_lock_back(self):
-        self.command("codesign", 'case "$1" in -dv) ;; *) : > "$HOME/signing"; sleep 30 ;; esac')
+        # exec: the stand-in is one process, as codesign is, so the signer's kill of codesign ends all of it
+        signing = self.home / "signing"
+        self.command("codesign", 'case "$1" in -dv) ;; *) echo $$ > "$HOME/pid"; mv "$HOME/pid" "$HOME/signing"; exec sleep 30 ;; esac')
         child = subprocess.Popen(["/usr/bin/python3", str(self.signer)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, env={**os.environ, "SSH_ORIGINAL_COMMAND": "codesign release 9"})
         try:
             child.stdin.write(MACHO + b"built")
             child.stdin.flush()
             for _ in range(100):
-                if (self.home / "signing").exists():
+                if signing.exists():
                     break
                 time.sleep(0.1)
             self.assertTrue((self.home / "keychain.unlocked").exists(), "unlocked for the signature")
             child.send_signal(signal.SIGHUP)
             self.assertEqual(child.wait(timeout=10), 1)
+            with self.assertRaises(ProcessLookupError, msg="the signer ends codesign with itself"):
+                os.kill(int(signing.read_text()), 0)
+            signing.unlink()   # ended: nothing for the cleanup below to end
         finally:
             if child.poll() is None:
                 child.kill()
             child.stdin.close()
             child.wait()
+            if signing.exists():
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(signing.read_text()), signal.SIGKILL)
         self.idle()
 
     def test_release_signers_names_one_key(self):
