@@ -15,20 +15,20 @@ pub const WHY: &str = "A rehearsal copy (terminum relocate --rehearsal): turned 
 /// without channels, every open run let go (its tasks stay where they stand, so the board counts as the source's),
 /// and no integration batch left to follow or tidy (its trees are the live installation's).
 pub fn store(tx: &Transaction, report: &mut Report) -> Result<(), String> {
-    let steps: [(&str, &str); 7] = [
+    let steps: [(&str, &str); 8] = [
         ("schedules paused", "UPDATE schedules SET paused = 1, paused_why = ?1 WHERE paused = 0 AND deleted_at IS NULL"),
         ("projects' Auto-Dispatcher off", "UPDATE projects SET auto_on = 0, auto_off_why = ?1 WHERE auto_on = 1"),
-        ("projects' integration off", "UPDATE project_integration SET is_on = 0 WHERE is_on = 1 AND ?1 IS NOT NULL"),
-        ("projects' Supervisor off", "UPDATE project_supervisor SET enabled = 0 WHERE enabled = 1 AND ?1 IS NOT NULL"),
-        ("open runs let go", "UPDATE runs SET state = 'left' WHERE state NOT IN ('closed', 'left') AND ?1 IS NOT NULL"),
-        ("integration batches given up", "UPDATE integration_batches SET state = 'given up' WHERE state NOT IN ('ended', 'given up') AND ?1 IS NOT NULL"),
-        ("integration trees forgotten", "UPDATE integration_batches SET agent_tree = NULL, pane = NULL WHERE (agent_tree IS NOT NULL OR pane IS NOT NULL) AND ?1 IS NOT NULL"),
+        ("projects' integration off", "UPDATE project_integration SET is_on = 0 WHERE is_on = 1"),
+        ("projects' Supervisor off", "UPDATE project_supervisor SET enabled = 0 WHERE enabled = 1"),
+        ("open runs let go", "UPDATE runs SET state = 'left' WHERE state NOT IN ('closed', 'left')"),
+        ("integration batches given up", "UPDATE integration_batches SET state = 'given up' WHERE state NOT IN ('ended', 'given up')"),
+        ("integration trees forgotten", "UPDATE integration_batches SET agent_tree = NULL, pane = NULL WHERE agent_tree IS NOT NULL OR pane IS NOT NULL"),
+        ("integration checks forgotten", "UPDATE integration_verifies SET pane = NULL, tree = NULL WHERE pane IS NOT NULL OR tree IS NOT NULL"),
     ];
     for (what, statement) in steps {
-        report.add("rehearsal", what, tx.execute(statement, [WHY]).map_err(sql)?);
+        let n = if statement.contains("?1") { tx.execute(statement, [WHY]) } else { tx.execute(statement, []) };
+        report.add("rehearsal", what, n.map_err(sql)?);
     }
-    report.add("rehearsal", "integration checks forgotten",
-        tx.execute("UPDATE integration_verifies SET pane = NULL, tree = NULL WHERE pane IS NOT NULL OR tree IS NOT NULL", []).map_err(sql)?);
     let line: Option<String> = tx.query_row("SELECT settings FROM supervisor_line", [], |r| r.get(0)).ok();
     if let Some(mut line) = line.and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|l| l["channels"].as_array().is_some_and(|c| !c.is_empty())) {
         line["channels"] = json!([]);

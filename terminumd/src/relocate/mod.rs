@@ -106,7 +106,7 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Whether a terminumd answers on the source's socket.
 fn running(state: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect(state.join("terminumd.sock")).is_ok()
+    std::os::unix::net::UnixStream::connect(crate::sock::path(state)).is_ok()
 }
 
 /// Removes the partial copy unless it was published.
@@ -149,8 +149,7 @@ pub fn run(a: &Args) -> Result<Report, String> {
     let mut partial = Partial(tmp.clone());
     let state = tmp.join("state");
     for dir in [&tmp, &state, &state.join("lastlines"), &tmp.join("sessions")] {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        crate::config::private_dir(dir);
+        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let mut report = Report::default();
     store::copy(&src_state.join(STORE), &state.join(STORE))?;

@@ -92,15 +92,11 @@ fn settings_value(v: &mut Value, map: &Map, shown: &Shown, n: &mut Counts, notes
     }
     v["hosts"] = Value::Object(hosts);
     v["attach"] = Value::Object(attach);
-    object_keys(&mut v["themes"]["hosts"], |h| match map.host(h) {
-        Fate::To(new) if new == LOCAL => Fate::Drop,
-        f => f,
-    }, n);
-    if v["themes"].as_object().is_some_and(|t| t.get("hosts").is_some_and(Value::is_null)) {
-        v["themes"].as_object_mut().map(|t| t.remove("hosts"));
-    }
-    if v["themes"].is_null() {
-        v.as_object_mut().map(|o| o.remove("themes"));
+    if let Some(themes) = v.pointer_mut("/themes/hosts") {
+        object_keys(themes, |h| match map.host(h) {
+            Fate::To(new) if new == LOCAL => Fate::Drop,
+            f => f,
+        }, n);
     }
     Ok(())
 }
@@ -129,7 +125,7 @@ pub fn sessions(from: &Path, to: &Path, map: &Map, report: &mut Report) -> Resul
             return Err(format!("sessions/{name}: two projects' folders would be one"));
         }
         super::copy_tree(&e.path(), &dir)?;
-        if meta.as_ref().is_some_and(|m| m["host"] != Value::from(host.as_str())) {
+        if meta.as_ref().is_some_and(|m| m["host"] != host.as_str()) {
             crate::config::write_private(&dir.join("meta.json"), json!({"host": host, "path": path}).to_string().as_bytes()).map_err(|e| e.to_string())?;
             report.add("sessions/", "rewritten", 1);
         }

@@ -15,16 +15,31 @@ pub type Shown = Vec<(String, Vec<String>)>;
 /// Rewrites the state files in `dir` (a copy) by `map`; `private` is the old server's own tmux's id. The sessions
 /// each moved server showed, for the settings' attach lists.
 pub fn relocate(dir: &Path, map: &Map, private: &str, report: &mut Report) -> Result<Shown, String> {
+    // members a file lacks stay absent (never a `null` added)
     edit(dir, "plans.json", report, |v, n| {
-        object_keys(&mut v["current"], |k| map.key(k), n);
-        array(&mut v["archived"], first, |k| map.key(k), n);
-        object_keys(&mut v["servers"], |k| map.prefix(k), n);
+        if let Some(c) = v.get_mut("current") {
+            object_keys(c, |k| map.key(k), n);
+        }
+        if let Some(a) = v.get_mut("archived") {
+            array(a, first, |k| map.key(k), n);
+        }
+        if let Some(s) = v.get_mut("servers") {
+            object_keys(s, |k| map.prefix(k), n);
+        }
     })?;
     edit(dir, "unread.json", report, |v, n| {
-        array(&mut v["unread"], itself, |k| map.key(k), n);
-        object_keys(&mut v["servers"], |k| map.prefix(k), n);
+        if let Some(u) = v.get_mut("unread") {
+            array(u, itself, |k| map.key(k), n);
+        }
+        if let Some(s) = v.get_mut("servers") {
+            object_keys(s, |k| map.prefix(k), n);
+        }
     })?;
-    edit(dir, "workspaces.json", report, |v, n| object_keys(&mut v["panes"], |k| map.state_key(k), n))?;
+    edit(dir, "workspaces.json", report, |v, n| {
+        if let Some(p) = v.get_mut("panes") {
+            object_keys(p, |k| map.state_key(k), n);
+        }
+    })?;
     edit(dir, "scheduled-prompts.json", report, |v, n| array(v, |e| e.get_mut("pane"), |k| map.key(k), n))?;
     let mut shown = Vec::new();
     edit(dir, "layout.json", report, |v, n| shown = layout(v, map, private, n))?;
@@ -53,14 +68,17 @@ impl Counts {
     }
 }
 
-/// Reads `dir/file` (none: nothing to do), lets `f` change it, writes it back (0600) and counts.
+/// Reads `dir/file` (none: nothing to do), lets `f` change it, writes it back (0600) if it changed, and counts.
 pub fn edit(dir: &Path, file: &str, report: &mut Report, f: impl FnOnce(&mut Value, &mut Counts)) -> Result<(), String> {
     let path = dir.join(file);
     let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
     let mut v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut n = Counts::default();
+    let (before, mut n) = (v.clone(), Counts::default());
     f(&mut v, &mut n);
-    crate::config::write_private(&path, v.to_string().as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    // unchanged: the copied bytes stay as they were
+    if v != before {
+        crate::config::write_private(&path, v.to_string().as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     report.add(file, "rewritten", n.0);
     report.add(file, "dropped", n.1);
     Ok(())

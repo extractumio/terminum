@@ -44,26 +44,33 @@ pub fn visit(v: &Value, f: &mut impl FnMut(&str)) {
     }
 }
 
-/// The JSON files of a folder, recursively (`*.json`, and `*.jsonl` a line each).
-fn json_files(dir: &Path, out: &mut Vec<(String, Value)>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            json_files(&p, out);
-            continue;
+/// The JSON files at `path` (a file, or a folder's, recursively; attachments hold none): `*.json`, and `*.jsonl` a
+/// line each.
+fn json_files(path: &Path, out: &mut Vec<(String, Value)>) {
+    if path.is_dir() {
+        if path.file_name().is_some_and(|n| n == "attachments") {
+            return;
         }
-        let Ok(text) = std::fs::read_to_string(&p) else { continue };
-        let name = p.display().to_string();
-        match p.extension().and_then(|x| x.to_str()) {
-            Some("json") => out.extend(serde_json::from_str(&text).ok().map(|v| (name, v))),
-            Some("jsonl") => out.extend(text.lines().filter_map(|l| serde_json::from_str(l).ok()).map(|v| (name.clone(), v))),
-            _ => {}
+        for e in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            json_files(&e.path(), out);
         }
+        return;
+    }
+    let lines = match path.extension().and_then(|x| x.to_str()) {
+        Some("json") => false,
+        Some("jsonl") => true,
+        _ => return,
+    };
+    let Ok(text) = std::fs::read_to_string(path) else { return };
+    let name = path.display().to_string();
+    if lines {
+        out.extend(text.lines().filter_map(|l| serde_json::from_str(l).ok()).map(|v| (name.clone(), v)));
+    } else {
+        out.extend(serde_json::from_str(&text).ok().map(|v| (name, v)));
     }
 }
 
-/// Every server id the JSON files under `dir` name in a structured value.
+/// Every server id the JSON files at `dir` name in a structured value.
 pub fn ids_in_files(dir: &Path) -> BTreeSet<String> {
     let mut files = Vec::new();
     json_files(dir, &mut files);
@@ -84,14 +91,15 @@ fn text_columns(conn: &Connection) -> Result<Vec<(String, String)>, String> {
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
-/// Fails on a structured value naming a server in `gone` in the store at `store` or the JSON under `dirs`; counts
+/// Fails on a structured value naming a server in `gone` in the store at `store` or the JSON at `paths`; counts
 /// free text that mentions one.
-pub fn check(store: &Path, dirs: &[&Path], gone: &BTreeSet<String>, report: &mut Report) -> Result<(), String> {
+pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, report: &mut Report) -> Result<(), String> {
     if gone.is_empty() {
         return Ok(());
     }
     let mut found: Vec<String> = Vec::new();
-    let mentions = |s: &str| gone.iter().any(|id| s.contains(&format!("tmux:{id}:")));
+    let needles: Vec<String> = gone.iter().map(|id| format!("tmux:{id}:")).collect();
+    let mentions = |s: &str| needles.iter().any(|n| s.contains(n.as_str()));
     let conn = Connection::open(store).map_err(sql)?;
     for (table, column) in text_columns(&conn)? {
         let mut st = conn.prepare(&format!("SELECT \"{column}\" FROM \"{table}\" WHERE typeof(\"{column}\") = 'text' AND instr(\"{column}\", ':') > 0")).map_err(sql)?;
@@ -106,8 +114,8 @@ pub fn check(store: &Path, dirs: &[&Path], gone: &BTreeSet<String>, report: &mut
         }
     }
     let mut files = Vec::new();
-    for dir in dirs {
-        json_files(dir, &mut files);
+    for path in paths {
+        json_files(path, &mut files);
     }
     for (name, v) in &files {
         let mut text = 0;

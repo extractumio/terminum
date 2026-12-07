@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, Transaction};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction};
 
 use super::map::{Fate, Map, LOCAL};
 use super::Report;
@@ -32,7 +32,7 @@ enum OnDrop {
     Refuse,
 }
 
-const COLUMNS: [(&str, &str, Kind, OnDrop); 15] = [
+const COLUMNS: [(&str, &str, Kind, OnDrop); 16] = [
     ("runs", "pane_key", Kind::Key, OnDrop::Row),
     ("runs", "host", Kind::HostOrNull, OnDrop::Row),
     ("project_members", "pane_key", Kind::Key, OnDrop::Row),
@@ -48,12 +48,12 @@ const COLUMNS: [(&str, &str, Kind, OnDrop); 15] = [
     ("integration_verifies", "pane", Kind::Key, OnDrop::Null),
     ("servers", "start", Kind::Prefix, OnDrop::Row),
     ("projects", "host", Kind::HostOrNull, OnDrop::Refuse),
+    ("agents", "host", Kind::HostOrNull, OnDrop::Refuse),
 ];
-/// Kept apart: agents' hosts are checked like projects'.
-const AGENTS_HOST: (&str, &str, Kind, OnDrop) = ("agents", "host", Kind::HostOrNull, OnDrop::Refuse);
 
-/// Begins a rewritten value until the column is done; never the first character of a stored place.
-const MARK: char = '\u{1}';
+/// A column's fates, in this connection's temporary tables: its old values (NULL among them) and their new ones
+/// (NULL: the server's own machine), and its dropped values; each column's statements read them by `IS`.
+const FATES: &str = "CREATE TEMP TABLE relocate_to (old TEXT UNIQUE, new TEXT); CREATE TEMP TABLE relocate_drop (old TEXT UNIQUE);";
 
 pub fn sql(e: rusqlite::Error) -> String {
     e.to_string()
@@ -76,8 +76,8 @@ pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
 fn copy_open(from: &Path, to: &Path) -> Result<(), String> {
     let conn = Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("{}: {e}", from.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(sql)?;
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(sql)?;
-    let ours = crate::tasks::store::SCHEMA_VERSION as i64;
+    let version = crate::tasks::store::schema_version(&conn).map_err(sql)?;
+    let ours = crate::tasks::store::SCHEMA_VERSION;
     if version != ours {
         return Err(format!("The store's schema is version {version}; this terminum's is {ours}: relocate with the build that wrote it."));
     }
@@ -88,14 +88,8 @@ fn copy_open(from: &Path, to: &Path) -> Result<(), String> {
 /// Every server id the store names in a structured column.
 pub fn seen(conn: &Connection) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
-    for (table, column, kind, _) in COLUMNS.iter().filter(|c| matches!(c.2, Kind::Key | Kind::Prefix)) {
-        for v in distinct(conn, table, column)? {
-            let id = match kind {
-                Kind::Key => crate::tmux::parse_key(&v).map(|(h, s, _)| format!("{h}:{s}")),
-                _ => v.strip_prefix("tmux:").and_then(|p| p.strip_suffix(':')).map(str::to_string),
-            };
-            ids.extend(id.filter(|id| super::map::split_id(id).is_some()));
-        }
+    for (table, column, _, _) in COLUMNS.iter().filter(|c| matches!(c.2, Kind::Key | Kind::Prefix)) {
+        ids.extend(distinct(conn, table, column)?.iter().filter_map(|v| super::leftover::id_of_key(v)));
     }
     Ok(ids)
 }
@@ -113,8 +107,9 @@ pub fn relocate(path: &Path, map: &Map, rehearsal: bool, report: &mut Report) ->
     let tx = conn.transaction().map_err(sql)?;
     // the Supervisor reads its changes' log as activity: the rewrite is none
     let changes: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM supervisor_changes", [], |r| r.get(0)).map_err(sql)?;
-    for col in COLUMNS.iter().chain([&AGENTS_HOST]) {
-        column(&tx, map, *col, report)?;
+    tx.execute_batch(FATES).map_err(sql)?;
+    for col in COLUMNS {
+        column(&tx, map, col, report)?;
     }
     if rehearsal {
         super::rehearsal::store(&tx, report)?;
@@ -126,10 +121,12 @@ pub fn relocate(path: &Path, map: &Map, rehearsal: bool, report: &mut Report) ->
 
 fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &str, Kind, OnDrop), report: &mut Report) -> Result<(), String> {
     let what = format!("{table}.{column}");
+    tx.execute_batch("DELETE FROM temp.relocate_to; DELETE FROM temp.relocate_drop;").map_err(sql)?;
     let mut values: Vec<Option<String>> = distinct(tx, table, column)?.into_iter().map(Some).collect();
     if kind == Kind::HostOrNull {
         values.push(None);
     }
+    let (mut moved, mut dropped) = (false, false);
     for value in values {
         let fate = match (kind, value.as_deref()) {
             (Kind::Key, Some(v)) => map.key(v),
@@ -138,34 +135,39 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &s
             (Kind::HostOrNull, v) => map.host_or_local(v),
             (_, None) => Fate::Same,
         };
-        let cond = match &value {
-            Some(v) => format!("\"{column}\" = {}", quote(v)),
-            None => format!("\"{column}\" IS NULL"),
-        };
-        let n = match fate {
-            Fate::Same => continue,
-            // marked first: hosts may swap names (a host becomes `local` while `local` becomes a host)
-            Fate::To(new) => tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = ?1 WHERE {cond}"), [format!("{MARK}{new}")]).map_err(sql)?,
-            Fate::Drop if on_drop == OnDrop::Refuse => {
-                let n: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM \"{table}\" WHERE {cond}"), [], |r| r.get(0)).map_err(sql)?;
-                if n == 0 {
-                    continue;
-                }
-                return Err(format!("{n} row(s) of {table} live on dropped host {}: dropping {table} is not built", value.as_deref().unwrap_or(LOCAL)));
-            }
-            Fate::Drop if on_drop == OnDrop::Null => {
-                report.add(&what, "unlinked", tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = NULL WHERE {cond}"), []).map_err(sql)?);
-                continue;
+        match fate {
+            Fate::Same => {}
+            Fate::To(new) => {
+                tx.execute("INSERT INTO temp.relocate_to VALUES (?1, NULLIF(?2, ''))", (&value, new)).map_err(sql)?;
+                moved = true;
             }
             Fate::Drop => {
-                delete(tx, table, &cond, report, 0)?;
-                continue;
+                tx.execute("INSERT INTO temp.relocate_drop VALUES (?1)", [&value]).map_err(sql)?;
+                dropped = true;
             }
-        };
+        }
+    }
+    let c = format!("\"{table}\".\"{column}\"");
+    if dropped {
+        let cond = format!("EXISTS (SELECT 1 FROM temp.relocate_drop WHERE old IS {c})");
+        match on_drop {
+            OnDrop::Refuse => {
+                let first: Option<(Option<String>, i64)> = tx.query_row(&format!("SELECT {c}, COUNT(*) FROM \"{table}\" WHERE {cond} GROUP BY {c} LIMIT 1"), [],
+                    |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+                if let Some((host, n)) = first {
+                    return Err(format!("{n} row(s) of {table} live on dropped host {}: dropping {table} is not built", host.as_deref().unwrap_or(LOCAL)));
+                }
+            }
+            OnDrop::Null => report.add(&what, "unlinked", tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = NULL WHERE {cond}"), []).map_err(sql)?),
+            OnDrop::Row => delete(tx, table, &cond, report, 0)?,
+        }
+    }
+    if moved {
+        // one statement reads each row's old value once: hosts may swap names (a host becomes `local` while `local` becomes a host)
+        let n = tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = (SELECT new FROM temp.relocate_to WHERE old IS {c}) \
+                                     WHERE EXISTS (SELECT 1 FROM temp.relocate_to WHERE old IS {c})"), []).map_err(sql)?;
         report.add(&what, "rewritten", n);
     }
-    tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = NULLIF(substr(\"{column}\", 2), '') WHERE substr(\"{column}\", 1, 1) = ?1"), [MARK.to_string()])
-        .map_err(sql)?;
     Ok(())
 }
 
@@ -194,9 +196,4 @@ pub fn delete(tx: &Transaction, table: &str, cond: &str, report: &mut Report, de
     let n = tx.execute(&format!("DELETE FROM \"{table}\" WHERE {cond}"), []).map_err(sql)?;
     report.add(table, "dropped", n);
     Ok(())
-}
-
-/// An SQL string literal.
-pub fn quote(v: &str) -> String {
-    format!("'{}'", v.replace('\'', "''"))
 }
