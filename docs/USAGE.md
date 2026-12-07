@@ -112,9 +112,14 @@ terminum relocate --from ~/.terminum --to ~/moved --server local:terminum=mac:de
   --server devbox:default=local:default --drop ci
 ```
 
-It writes a new folder and never changes the source; it refuses a running server, unless `--rehearsal` makes
-a copy that can run beside the live one and act on nothing. Sign-ins are not copied: set the password
-again. What moves and what is refused: [terminum-lifecycle.md](specs/terminum-lifecycle.md) AC-297.
+It writes a new folder outside the source and only reads the source; it refuses a running server, unless
+`--rehearsal` makes a copy that can run beside the live one and act on nothing. Start a rehearsal copy as
+`TM_HOME=<the copy> TM_PORT=<a free port> terminumd`, never by `terminum install` or `restart`: it refuses to
+start without `TM_PORT`, with `TM_APP_DIR` or `TM_PASTE_DIR` outside it, or with `TM_TMUX_SOCKET`, each of
+which would point it at the live installation. A dropped host's rows, entries and bookmarks
+go, but free text that mentions it (a task's body, an event, a report) and attachments stay: the report lists
+where. Sign-ins are not copied: set the password again. What moves and what is refused:
+[terminum-lifecycle.md](specs/terminum-lifecycle.md) AC-297.
 
 ## The page
 

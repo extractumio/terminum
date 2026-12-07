@@ -64,7 +64,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-16 | [SHOULD / P1] | The user upgrades, rolls back and uninstalls with one command each, a new build is checked before it goes live, open pages reload themselves keeping unsaved edits, and state written by either build stays readable by both. |
 | AC-17 | [SHOULD / P1] | The user learns from the page that a newer release exists and can copy the command that installs it, skip that release, or stop the check. |
 | AC-96 | [SHOULD / P1] | After tmux restarts (a reboot, a killed server) a session's terminal begins with its last 300 lines from before the restart, and its menu opens them, the number set in settings.json. |
-| AC-102 | [SHOULD / P1] | A release starts from a machine with no leftovers of old test runs: the one test helper that outlives its test and test tmux servers whose socket is gone are ended, dead tmux sockets and test folders are removed, the files Docker Desktop's VM still holds from old bind mounts are released, and what may be someone's work is only named; a test run itself leaves nothing, and a step of `make check` that leaves something fails. |
+| AC-102 | [SHOULD / P1] | A release starts from a machine with no leftovers of old test runs: the one test helper that outlives its test and test tmux servers whose socket is gone are ended, dead tmux sockets and test folders are removed, the files Docker Desktop's VM still holds from old bind mounts are released, and what may be someone's work is only named; a test run itself leaves nothing, and a step of `make check` that leaves something fails, as does a script module, named. |
 | AC-103 | [SHOULD / P1] | The docs keep their shape on every `make test`, and a review of what changed since the last release removes duplicates and superseded requirements before a minor release. |
 | AC-104 | [SHOULD / P1] | A finished worktree lands by itself: its targeted checks green on its own work, then a short smoke set of the basics on one platform, with no timed check, on its merge with what others landed; pushed, the primary checkout brought up to it and the tree deleted, through the integration queue too; a tree left behind goes by the sweep: landed, after 10 minutes idle or at once by its batch's Cleanup; work not landed, untouched 7 days, parked with its branch kept; the full test run is the release's gate, and only failing tests block a release. |
 | AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, waits for the load to stay low for 3 minutes, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
@@ -74,7 +74,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-201 | [SHOULD / P1] | The full run keeps a pass per step and content, shared by every tree, and runs only the steps without one, or the scan alone after a docs-only change; its steps see only an allow-listed environment; a budget over under its own load is said and judged on a quiet machine; a red step of real programs runs its red checks once more, never for a check of code changed since the last full pass or one retried in 3 of the last 7 runs, said in red, in a task and in the release notes; each run and each release leaves a line in a record. |
 | AC-202 | [SHOULD / P1] | A nightly schedule runs every rehearsal step on origin/main, even after a pass on the same content, and judges the budgets on a quiet machine. A red step makes a task naming the commits since the last full pass. A weekly schedule runs /simplify and /docs-review over what landed since its last run, with findings filed as ordinary tasks. Releases require neither schedule. |
 | AC-206 | [SHOULD / P1] | Every checkout (the primary, a worktree, the integration candidate's, `.worktrees/release`, `.worktrees/rehearse`) keeps `terminumd/target` out of Time Machine and under a bound of 20 GiB, kept where a build begins there: over it, the object files no executable of the current build names go first, the current build's stay so the next build is incremental; a target still over has its build folders emptied, debug first, release and the cross-compiled ones last; a build running there is never cleaned under it; a tree in `.worktrees` idle a day has its debug builds emptied; `dist/agents` holds one build a platform. |
-| AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing. |
+| AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; the source is only read; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing. |
 
 ## 5. BDD scenarios
 
@@ -433,6 +433,18 @@ Scenario: AC-102 failure — a step that leaves something fails
   Given a step that passes but leaves a file in its folder, or a process in its private process group or working in that folder or a folder under it
   When it ends
   Then each is printed as "LEFT …", the process is ended by its pid (SIGTERM, then SIGKILL when it is still there 2 s later: an interactive shell ignores SIGTERM), the folder is removed and the step fails
+
+Scenario: AC-102 failure — a script module that leaves a process fails, named, though the step's own guard would find nothing
+  Given python3 scripts/test_scripts.py runs each module under a guard of its own (scripts/check_step.py)
+  And test_leaves.py's test starts "sleep 30" in the background and returns, while test_long.py runs until that sleep is gone
+  When test_leaves.py ends
+  Then its guard prints "LEFT process <pid>: sleep 30" and ends the sleep, and the step prints "FAIL test_leaves.py: 1 tests" and "left a process or file behind when it ended (AC-102)"
+  And test_long.py passes and the step fails, though nothing of test_leaves.py is left for the step's own guard when the step ends
+
+Scenario: AC-102 edge — a process that ends by itself soon after its module is no leftover
+  Given a module's test starts "sleep 2" in the background and returns
+  When the module ends
+  Then its guard waits up to 15 s for it to end, and the module passes
 
 Scenario: AC-102 failure — a failed step's status survives cleanup
   Given a step exits with a nonzero status and leaves a file in its private folder
@@ -1379,11 +1391,11 @@ Moving terminumd to another machine changes what its stored places mean: the old
 Scenario: AC-297 happy path — the old machine becomes a host
   Given terminumd stopped on the Mac, its own tmux "terminum" holding sessions "main" and "api" whose panes are in project "API", a task linked to pane "tmux:local:terminum:%3", its run, its plan, an unread mark, its Files state, a message from it and a host "devbox" with its own panes
   When the user runs "terminum relocate --from ~/.terminum --to /Users/alex/moved --server local:terminum=mac:default --server devbox:default=local:main"
-  Then /Users/alex/moved holds the same state with "tmux:local:terminum:%3" written "tmux:mac:default:%3" and "tmux:devbox:default:%N" written "tmux:local:main:%N" in the store, plans.json, unread.json, workspaces.json, scheduled-prompts.json, layout.json, the lastlines and sessions folders and settings.json, each server keeping its identity (`@terminum-id`)
+  Then /Users/alex/moved holds the same state with "tmux:local:terminum:%3" written "tmux:mac:default:%3" and "tmux:devbox:default:%N" written "tmux:local:main:%N" in the store, plans.json, unread.json, workspaces.json, scheduled-prompts.json, web-bookmarks.json, layout.json, the lastlines and sessions folders and settings.json, each server keeping its identity (`@terminum-id`)
   And a project whose host was the Mac now names host "mac", one on "devbox" none (the server's own machine)
   And settings.json lists "main" and "api" in host mac's attach list (a record "ssh": ["mac"] turned off is added where none was, said in the report), host devbox's record goes and its attached sessions are attached on socket "main" here
   And layout.json keeps no sessions of the server's own tmux: the Mac's are its server "mac:default"'s, with the checkpoint's time
-  And the command prints the counts per table and file and "Sign in again: sign-ins and the password are not copied"
+  And the command prints the counts per table and file, what it left as it is, and "Sign in again: sign-ins and the password are not copied"
   When terminumd starts on the new home with host mac reaching that tmux
   Then the sessions are listed under "API" with their task's link, plan, unread mark and Files state, and its own tmux restored no session of the Mac
 
@@ -1391,18 +1403,28 @@ Scenario: AC-297 happy path — a rehearsal copy
   Given the live terminumd running
   When the user runs "terminum relocate … --rehearsal"
   Then the copy is made from the running store by SQLite's own copy, and in it schedules are paused, Auto-Dispatcher, integration and the Supervisor are off for every project, the critical line has no channel, every open run is let go with its tasks where they stood, no integration batch is left to follow or tidy, and settings.json turns the idle agents' exit, usage asking and restore off, every host off, attaches no tmux of the user's, and gives its own tmux a socket "<socket>-rehearsal-<n>" of its own
-  And terminumd started on it with TM_HOME and a free TM_PORT starts, types, pushes and alerts nothing
+  And terminumd started on it with TM_HOME and a free TM_PORT starts, types, pushes and alerts nothing, and over 20 s beside the running source runs no tmux command on a server the copy's stored keys name and no ssh
+  And started without TM_PORT, with TM_APP_DIR or TM_PASTE_DIR outside the copy, or with TM_TMUX_SOCKET, it refuses to start: "<copy> is a rehearsal copy (terminum relocate --rehearsal): <why>, so it would act on another installation; start it with only TM_HOME and TM_PORT"
+
+Scenario: AC-297 edge — the source is only read
+  Given the source's terminumd writing tasks while a rehearsal copy is made, or starting again on its cleanly closed store while a copy is made
+  Then every write is kept, the store passes `PRAGMA integrity_check`, its terminumd answers, its folder holds the same files, and the -wal and -shm of a terminumd started during the copy are the same files after it
+  And a stopped source's store file and every other file stay byte for byte; its store gains at most an empty -wal and a -shm, which a read of a stopped store leaves and nothing removes
 
 Scenario: AC-297 happy path — a host dropped
   Given host "ci" with panes, messages, inputs, runs, plans and sessions folders
   When the user relocates with "--drop ci"
-  Then every row, entry and folder naming a server of "ci", and its host record, are absent from the copy, a run's own rows with it, a row that only cites it kept without the reference, and the counts are printed: no text of a dropped host reaches the new machine
+  Then every row, entry, bookmark and folder naming a server of "ci", and its host record, are absent from the copy, a run's own rows with it, a row that only cites it kept without the reference, and the counts are printed
+  And no deleted row stays readable in the copy's file: freed pages are zeroed and the messages' search index merged
+  And free text naming a server of "ci" (a task's body, an event's data, a report) and attachments are kept: the report says "free text naming a dropped server is kept as written, in: <table.column (task N)>, …"
   And a project or an agent on "ci" refuses it: "dropping projects is not built"
 
 Scenario: AC-297 failure — refusals, nothing written
   Then relocate refuses, writes nothing and leaves the source as it was, when:
     | Case | It says |
     | the target exists | "<to> exists: relocate writes a new folder" |
+    | the target inside the source, or the source inside the target, on resolved paths | "<to> and <from> hold one another: write the new home outside the source" |
+    | a folder `.<name>.relocating` beside the target without relocate's mark | "<that folder> exists and relocate did not make it: move it away or choose another --to" |
     | the source's terminumd runs, without --rehearsal | "Its terminumd runs: stop it first (a copy of a running server is only a rehearsal: --rehearsal)." |
     | the store's schema is not this build's | "The store's schema is version <n>; this terminum's is <m>: relocate with the build that wrote it." |
     | a server of the old machine is neither mapped nor dropped | "the old machine's servers must be mapped to a host's (--server) or dropped (--drop): …" |
@@ -1460,7 +1482,8 @@ flowchart TD
 
 ## 7. Current behavior and gaps
 
-No known gaps.
+- AC-102: a process a test leaves that ends by itself while its own script module still runs is not found: the guards look when a module and a step end, not when a test ends; tests' stand-ins that wait outlive any module for that reason (CLAUDE.md §6 `guard:`).
+- AC-102: outside `scripts/test_scripts.py`, a step's tests (`cargo test`, `npm test`, `node --test`, each e2e script) are judged only when the step ends, so a process one leaves that ends before then is not found.
 
 ## 8. Recommendation and ownership
 
@@ -1498,7 +1521,7 @@ Last lines `state/lastlines/local@terminum/6db00afe9596fc57_3.json` (AC-96; `…
 | What | Rewritten by the map | Of a dropped server or host |
 |---|---|---|
 | Store: `project_members.pane_key`, `supervisor_panes.pane_key`, `messages.pane`, `inputs.pane`, `user_interaction.pane` | key | row removed |
-| Store: `runs.pane_key`, `runs.host` | key, host (NULL the server's own) | the run removed, with the rows that cannot be without it; a nullable reference to it set NULL |
+| Store: `runs.pane_key`, `runs.host` | key, host (NULL the server's own) | the run removed with `run_tasks`, `usage`, `run_seen` and `supervisor_rounds` rows (their decisions and talks by their ON DELETE); `supervisor_panes.round`, `supervisor_problems.source_round`, `supervisor_rank_proposals.source_round` set NULL; a table referring to runs that this list misses fails the transaction |
 | Store: `tasks.session_key`, `tasks.made_in`, `reports.session_key`, `integration_batches.pane`, `integration_verifies.pane` | key | NULL |
 | Store: `servers.start` (a key prefix → its `@terminum-id`) | prefix | row removed |
 | Store: `messages.host` (`local` the server's own) | host | row removed |
@@ -1506,14 +1529,15 @@ Last lines `state/lastlines/local@terminum/6db00afe9596fc57_3.json` (AC-96; `…
 | `plans.json`, `unread.json` | keys, `servers` prefixes | entries removed |
 | `workspaces.json` | pane keys, web panes' `web:["<host>","<key>"]` | entries removed |
 | `scheduled-prompts.json` | `pane` | entries removed |
+| `web-bookmarks.json` | items' `key`, their `host` following it | item removed, with its text |
 | `layout.json` | `servers` ids and `host`; the top level's sessions move to its server's new id with `at`; `hosts` | removed |
 | `lastlines/<server>/` | folder and each file's `key` | folder removed |
 | `~/.terminum/sessions/<id(host, folder)>/` | folder, `meta.json`'s host, keys in `ends.jsonl`, `quotes.json`, `asked.json` | folder removed |
 | `settings.json` | `hosts` (one becoming the server's own: its record goes, its attach list to `attach`), `attach`, a moved server's sessions to its host's `attach`, `themes.hosts` | removed |
 
-Left as they are: folders and paths (the new machine mirrors them; there is no folder map), `inputs.machine` (the machine's name when the key was sent: the Inputs log shows old rows under the old name), identities (`runs.server_id`, the `@terminum-id` values: the tmux and its identity carry over), free text (task bodies, events' data, messages' text: counted). Copied as they are: `attachments/`, `compactions.json`, `web-bookmarks.json`, `themes/`, `hotkeys.json`, `custom.css`. Not copied, each named in the report: sign-ins and the password (`signins.json`, `web.json`, `web-sessions.json`, `local-sessions.json`), `mac-id` (the copy makes its own, so it never takes the live server's link on a host), runtime files and backups, `projects.json` (read only by older versions), `restore-report.json`, `tmux.conf` (written at start), `integration/` (the queue is empty at a move), logs and builds.
+Left as they are: folders and paths (the new machine mirrors them; there is no folder map), `inputs.machine` (the machine's name when the key was sent: the Inputs log shows old rows under the old name; a row of a dropped host goes by its `pane`), the session list's order of tmux groups (`list_order`'s `g:<host>/<session>`: a moved server's groups go to the end of the list), identities (`runs.server_id`, the `@terminum-id` values: the tmux and its identity carry over), free text (task bodies, events' data, messages' text: counted; where it names a dropped server, listed by table and task), attachments. The report names these in a note. Copied as they are: `attachments/`, `compactions.json`, `themes/`, `hotkeys.json`, `custom.css`. Not copied, each named in the report: sign-ins and the password (`signins.json`, `web.json`, `web-sessions.json`, `local-sessions.json`), `mac-id` (the copy makes its own, so it never takes the live server's link on a host), runtime files and backups, `projects.json` (read only by older versions), `restore-report.json`, `tmux.conf` (written at start), `integration/` (the queue is empty at a move), logs and builds.
 
-The store is copied with `VACUUM INTO` from a read-only connection, never as a file; the copy is written beside the target as `.<name>.relocating` and renamed to it only after the leftover check, removed on any failure (one a killed run left is removed by the next). The rewrite is one transaction; the Supervisor's change log gets nothing from it. A host's server is its `default` socket until a host record names another (`terminum-remote.md`), so a map onto another socket of a host is refused.
+The store is copied with `VACUUM INTO` from a read-only connection, never as a file; nothing beside the source is ever written or removed (a read of a stopped store leaves an empty -wal and a -shm, which a terminumd starting meanwhile owns). The copy is written beside the target as `.<name>.relocating` holding the mark `.relocate`, and renamed to it, the mark removed, only after the leftover check; removed on any failure; one a killed run left, marked, is removed by the next, a folder of that name without the mark refused. Whether the target and the source hold one another is judged by their folders' identity on resolved paths, so a name's case or a link hides nothing. The rewrite is one transaction on a connection with `secure_delete` on, the messages' search index merged after the deletes; the Supervisor's change log gets nothing from it. A rehearsal copy's home holds the file `rehearsal`: terminumd started there refuses no `TM_PORT`, `TM_APP_DIR` or `TM_PASTE_DIR` outside it, and `TM_TMUX_SOCKET`; a source without settings.json gets one, so the copy never runs on the default socket. A host's server is its `default` socket until a host record names another (`terminum-remote.md`), so a map onto another socket of a host is refused.
 
 ### Configuration
 
@@ -1634,7 +1658,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-16 — `scripts/e2e_install.sh`; `ui/test/e2e_panel.mjs` (a Files panel's held reload); `cargo test cli::tests` (`install_tests`, `upgrade_tests`, `refresh_tests`, `import_tests`)
 - [x] AC-17 — `cargo test update::`; `web/test/e2e_tmux.mjs`
 - [x] AC-96 — `scripts/e2e_lastlines.py`; `cargo test lastlines` (a failed write tried again); `web/test/e2e_lastlines.mjs`
-- [x] AC-102 — `scripts/check_step.py` guards each step of `scripts/check_all.py` and `scripts/check_changed.py`; `scripts/tests/test_check_step.py`; `scripts/tests/test_check_cancel.py` (outer cancellation and guard recovery); `scripts/tests/test_child_status.py` (macOS non-reaping wait without the Python wrapper); `scripts/tests/test_process_ownership.py` (metadata only, directory boundaries and query failures on both platforms); `scripts/tests/test_leftovers.py`; `scripts/tests/test_vm_files.py` (the VM's held files); `cargo test cli::tests::the_fake_terminumd_ends_when_its_home_goes`; `scripts/tests/test_testrun.py` (`WithItsFolder`)
+- [x] AC-102 — `scripts/check_step.py` guards each step of `scripts/check_all.py` and `scripts/check_changed.py`, and each module of `scripts/test_scripts.py`; `scripts/tests/test_check_step.py`; `scripts/tests/test_test_scripts.py` (a module's leftover, named, and one that ends within the wait); `scripts/tests/test_check_cancel.py` (outer cancellation and guard recovery); `scripts/tests/test_child_status.py` (macOS non-reaping wait without the Python wrapper); `scripts/tests/test_process_ownership.py` (metadata only, directory boundaries and query failures on both platforms); `scripts/tests/test_leftovers.py`; `scripts/tests/test_vm_files.py` (the VM's held files); `cargo test cli::tests::the_fake_terminumd_ends_when_its_home_goes`; `scripts/tests/test_testrun.py` (`WithItsFolder`)
 - [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile; the sweep's 10 minutes, a batch's Cleanup, parking and bringing back), `scripts/tests/test_land_stages.py` (a queued landing removes its tree)
 - [x] AC-146 — `scripts/tests/test_load_gate.py` (also: two runs' gates and builds, no build started while a gate waits, 15 minutes at most, slot holders named), `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
 - [ ] AC-200 — `scripts/tests/test_release_turn.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release.py`

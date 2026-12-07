@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! A task unanswered in WAIT FOR HUMAN for a day is FAILED (AC-294): nothing waits there without end. Its questions
-//! stay on it, and RUN goes on in its conversation (AC-122).
+//! stay on it, and RUN goes on in its conversation (AC-122). One that asked only to check a finished result fails
+//! too, saying so: no clock makes a task DONE (AC-123), a human does.
 
 use rusqlite::Transaction;
 
@@ -15,6 +16,8 @@ const MOST: i64 = 200;
 
 /// What its history says; its first line is its line's reason (terminum-kanban.md AC-117).
 pub(crate) const WORDS: &str = "No answer in 24 hours.";
+/// Its words for a question that asked only to check a finished result (ask_human's closes, AC-285).
+pub(crate) const UNCHECKED: &str = "No answer in 24 hours to a check of its result, which its agent says is landed: move it to DONE if it holds.";
 
 /// What is due at `now`, FAILED: their IDs. The day counts from the last of its move there, a question on it, a
 /// human's comment or key's answer that has not moved it on, and its return from the archive. Left alone: one answered
@@ -36,7 +39,11 @@ pub fn due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
         if crate::integrate::store::live_by_task(tx, &key)?.is_some() {
             continue;
         }
-        crate::tasks::failure::fail(tx, DISPATCHER, &id, super::Cause::Unanswered, WORDS, now)?;
+        let checks = match crate::tasks::choices::waiting(tx, &ops::get(tx, &id)?)? {
+            Some(question) => crate::tasks::choices::closes(tx, &question)?,
+            None => false,
+        };
+        crate::tasks::failure::fail(tx, DISPATCHER, &id, super::Cause::Unanswered, if checks { UNCHECKED } else { WORDS }, now)?;
         failed.push(id);
     }
     Ok(failed)

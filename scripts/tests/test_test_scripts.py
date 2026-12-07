@@ -12,8 +12,10 @@ import time
 import unittest
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from testrun import short_tmp
+from testrun import short_tmp  # noqa: E402
+from test_check_step import ours  # noqa: E402
 
 RUNNER = Path(__file__).resolve().parents[1] / "test_scripts.py"
 
@@ -124,6 +126,39 @@ class Cases(unittest.TestCase):
         self.assertEqual(child.returncode, 0, output)
         self.assertIn("scripts: 4 tests", output)
         self.assertTrue(all((self.root / letter).exists() for letter in "abcd"))
+
+    def test_a_module_that_leaves_a_process_fails_though_it_is_gone_before_the_step_ends(self):  # AC-102, both cases
+        orphan = self.root / "orphan"
+        self.module("test_leaves.py", f"""import subprocess, unittest
+class Cases(unittest.TestCase):
+    def test_leaves(self): subprocess.run(['sh', '-c', 'sleep 30 >/dev/null 2>&1 & echo $! > {orphan}'], check=True)
+""")
+        # one that ends by itself within the guard's wait is no leftover
+        self.module("test_brief.py", """import subprocess, unittest
+class Cases(unittest.TestCase):
+    def test_brief(self): subprocess.run(['sh', '-c', 'sleep 2 >/dev/null 2>&1 &'], check=True)
+""")
+        # the rest of the step outlasts the orphan, so the step's own guard alone would find nothing
+        self.module("test_long.py", f"""import os, pathlib, time, unittest
+class Cases(unittest.TestCase):
+    def test_outlasts(self):
+        deadline = time.monotonic() + 30
+        while not pathlib.Path({str(orphan)!r}).exists(): time.sleep(0.05)
+        pid = int(pathlib.Path({str(orphan)!r}).read_text())
+        while time.monotonic() < deadline:
+            try: os.kill(pid, 0)
+            except ProcessLookupError: return
+            time.sleep(0.1)
+        self.fail('the orphan outlived its module by 30 s')
+""")
+        self.addCleanup(lambda: orphan.exists() and ours(pid := int(orphan.read_text()), "sleep 30") and os.kill(pid, signal.SIGKILL))
+        result = self.run_modules("--jobs", "2")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("FAIL test_leaves.py: 1 tests", result.stdout)
+        self.assertIn("left a process or file behind when it ended (AC-102)", result.stdout)
+        self.assertIn(f"LEFT process {orphan.read_text().strip()}: sleep 30", result.stdout)
+        self.assertIn("ok   test_long.py: 1 tests", result.stdout)
+        self.assertIn("ok   test_brief.py: 1 tests", result.stdout)
 
     def test_jobs_outside_the_small_bound_are_refused(self):
         for count in ("0", "4", "many"):

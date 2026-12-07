@@ -119,15 +119,28 @@ pub fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+/// The file beside the store `db` ending in `ext` (its -wal, its -shm).
+pub fn beside(db: &Path, ext: &str) -> PathBuf {
+    PathBuf::from(format!("{}{ext}", db.display()))
+}
+
+/// The source as `before`, but for the empty -wal and the -shm a read of a stopped store leaves.
+pub fn unchanged(f: &Fixture, before: &BTreeMap<PathBuf, Vec<u8>>) {
+    let db = f.from.join("state/kanban.sqlite");
+    let mut after = snapshot(&f.from);
+    assert_eq!(after.remove(&beside(&db, "-wal")).map_or(0, |b| b.len()), 0, "no -wal content");
+    after.remove(&beside(&db, "-shm"));
+    let changed: Vec<_> = after.keys().chain(before.keys()).filter(|p| after.get(*p) != before.get(*p)).collect();
+    assert!(changed.is_empty(), "the source's files are never written, removed or added to: {changed:?}");
+}
+
 #[test]
 fn ac297_the_store_follows_the_map_and_drops_a_host() {
     let f = fixture("s");
     let before = snapshot(&f.from);
     let changes = rows(&f.from.join("state/kanban.sqlite"), "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_changes");
     let report = run(&moved(&f)).unwrap().text();
-    let after = snapshot(&f.from);
-    let changed: Vec<_> = after.keys().chain(before.keys()).filter(|p| after.get(*p) != before.get(*p)).collect();
-    assert!(changed.is_empty(), "the source is never written: {changed:?}");
+    unchanged(&f, &before);
     let db = f.to.join("state/kanban.sqlite");
     assert_eq!(rows(&db, "SELECT pane_key FROM project_members ORDER BY place"), ["tmux:mac:default:%3", "tmux:local:main:%1"], "{report}");
     assert_eq!(rows(&db, "SELECT session_key || ' ' || made_in FROM tasks"), ["tmux:mac:default:%3 tmux:mac:default:%3"]);
@@ -199,6 +212,24 @@ fn ac297_refusals_write_nothing() {
     check(&args(&f, &["local:terminum=mac:terminum"], &["local:default", "ci", "devbox"]), "on socket default");
     check(&args(&f, &["local:terminum=devbox:default"], &["local:default", "ci"]), "already names devbox:default");
     check(&args(&f, &["local:terminum=mac:default", "local:default=mac:default"], &[]), "two servers map to mac:default");
+    for inside in [f.from.join("x"), f.from.join("sessions/x"), f.from.join("state/../x")] {
+        let err = run(&Args { to: inside.clone(), ..moved(&f) }).unwrap_err();
+        assert!(err.contains("hold one another: write the new home outside the source"), "{err}");
+        assert!(!f.from.join(".x.relocating").exists() && !f.from.join("sessions/.x.relocating").exists() && !inside.exists(), "nothing written into the source");
+    }
+    // a case-insensitive disk (a Mac's): the source named in other letters is the same folder
+    if f.root.join("H").exists() {
+        assert!(run(&Args { to: f.root.join("H/x"), ..moved(&f) }).unwrap_err().contains("hold one another"), "judged by the folder, not its name's case");
+    }
+    std::os::unix::fs::symlink(&f.from, f.root.join("link")).unwrap();
+    assert!(run(&Args { to: f.root.join("link/x"), ..moved(&f) }).unwrap_err().contains("hold one another"), "judged on resolved paths");
+    // a folder of a copy's name that relocate did not make is never removed
+    let foreign = f.root.join(".moved.relocating");
+    std::fs::create_dir_all(&foreign).unwrap();
+    std::fs::write(foreign.join("mine.txt"), "the user's").unwrap();
+    let err = run(&moved(&f)).unwrap_err();
+    assert!(err.contains("exists and relocate did not make it") && foreign.join("mine.txt").exists() && !f.to.exists(), "{err}");
+    std::fs::remove_dir_all(&foreign).unwrap();
     std::fs::create_dir_all(&f.to).unwrap();
     assert!(run(&moved(&f)).unwrap_err().contains("exists: relocate writes a new folder"));
     std::fs::remove_dir(&f.to).unwrap();
@@ -213,6 +244,17 @@ fn ac297_refusals_write_nothing() {
     Connection::open(&db).unwrap().execute("DELETE FROM meta WHERE key = 'last'", []).unwrap();
     Connection::open(&db).unwrap().pragma_update(None, "user_version", 3).unwrap();
     check(&moved(&f), "The store's schema is version 3");
+}
+
+#[test]
+fn ac297_a_killed_run_s_leftover_is_removed_by_the_next() {
+    let f = fixture("k");
+    let left = f.root.join(".moved.relocating");
+    std::fs::create_dir_all(left.join("state")).unwrap();
+    std::fs::write(left.join(".relocate"), "").unwrap();
+    run(&moved(&f)).unwrap();
+    assert!(!left.exists() && f.to.join("state/kanban.sqlite").is_file());
+    assert!(!f.to.join(".relocate").exists(), "the published home holds no mark");
 }
 
 #[test]

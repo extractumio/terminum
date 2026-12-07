@@ -102,7 +102,7 @@ fn archive(tx: &Transaction, who: &Who, t: &Task, reason: &str, at: i64) -> Resu
     }
     agents(tx, who, t)?;
     if crate::dispatcher::runs::holding(tx, &t.key)?.is_some() {
-        return Err(format!("{id} is what a human ran: finish it, fail it, or ask."));
+        return Err(super::closeout::held(id, &t.status));
     }
     let open: Vec<String> = ops::rows(tx, "SELECT slug FROM tasks WHERE parent = ?1 AND status <> 'DONE' AND archived_at IS NULL LIMIT 1", [&t.key], |r| r.get(0))?;
     if let Some(open) = open.first() {

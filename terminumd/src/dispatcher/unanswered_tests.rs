@@ -13,8 +13,12 @@ fn store(name: &str) -> Store {
 }
 
 fn asked(tx: &Transaction, title: &str, parent: Option<&str>, at: i64) -> Task {
+    asked_with(tx, title, parent, &json!({}), at)
+}
+
+fn asked_with(tx: &Transaction, title: &str, parent: Option<&str>, args: &serde_json::Value, at: i64) -> Task {
     let t = ops::create(tx, HUMAN, NewTask { title: title.into(), parent: parent.map(str::to_string), ..Default::default() }, at).unwrap();
-    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &t, crate::tasks::closeout::ASKED, &json!({}), at).unwrap();
+    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &t, crate::tasks::closeout::ASKED, args, at).unwrap();
     t
 }
 
@@ -143,4 +147,25 @@ fn ac157_run_s_prompts_say_what_an_agent_settles_itself_and_the_day_a_question_h
     for prompt in [super::super::press::ASK, super::super::press::ASK_TOGETHER] {
         assert!(prompt.contains(words), "{prompt}");
     }
+}
+
+/// A task whose agent asked only that the human check its finished result (ask_human's closes, AC-285).
+fn to_check(tx: &Transaction, title: &str, at: i64) -> Task {
+    asked_with(tx, title, None, &json!({"closes": "yes"}), at)
+}
+
+#[test]
+fn ac294_a_result_left_unchecked_fails_saying_so_and_a_finished_task_never_fails() {
+    store("unanswered-closes").with(|tx| {
+        let checked = to_check(tx, "landed, asks for a look", ASKED);
+        let done = ops::create(tx, HUMAN, NewTask { title: "finished".into(), ..Default::default() }, ASKED)?;
+        ops::move_to(tx, HUMAN, &done.id, "DONE", ASKED)?;
+        assert_eq!(due(tx, ASKED + AFTER - 1)?, Vec::<String>::new(), "not yet");
+        assert_eq!(due(tx, ASKED + AFTER)?, vec![checked.id.clone()], "no clock makes a task DONE (AC-123)");
+        assert_eq!((status(tx, &checked).as_str(), status(tx, &done).as_str()), ("FAILED", "DONE"));
+        let history = ops::history(tx, &checked.id)?.to_string();
+        assert!(history.contains(UNCHECKED), "{history}");
+        assert_eq!(due(tx, ASKED + 3 * AFTER)?, Vec::<String>::new(), "a DONE task is never failed by this clock");
+        Ok(())
+    }).unwrap();
 }

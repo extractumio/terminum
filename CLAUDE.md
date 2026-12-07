@@ -106,7 +106,7 @@ one exception: `scripts/leftovers.py`, from `make leftovers END=1`, `make releas
 end everything started (terminumd, tmux servers, ssh stand-ins, browsers, containers, temporary folders) on pass, fail or signal (`finally`, SIGTERM/SIGHUP turned into an exit so it runs: `scripts/e2e_ws.py`)
 containers: inputs copied in (`docker cp`, a tar stream), !bind-mount a checkout, `node_modules`, `.toolchain`: Docker's VM keeps every file a bind mount read open, past the container and the folder; one that could not be avoided: `python3 scripts/vm_files.py --release` after it (AC-102)
 before delivering: look for leftovers of your runs (`ps`, `tmux -L`/`-S` sockets, `docker ps`), end them as above; a leftover is a test bug to fix, not only to end
-guard: `make check` and `make land` run each step under `scripts/check_step.py`, which fails one that leaves something (AC-102)
+guard: `make check` and `make land` run each step under `scripts/check_step.py`, which fails one that leaves something, and `scripts/test_scripts.py` runs each module under it (AC-102); a stand-in that waits ends only when its test ends it or after ≥ 300 s, so a leaked one outlives its module and is found
 test folders: `crate::testutil::temp_root()` (Rust), `short_tmp()`/`shortTmp()` of `scripts/testrun.py`, `web/test/testrun.mjs`; !hard-coded `/tmp`
 real model: where only a real coding agent can show the behavior (whether it follows a prompt's words), a few short runs on a Sonnet model (the cheap one) need no asking; behind a variable of their own (`TM_TEST_REAL_…`), !in `make check`, !a larger model without the maintainer's word
 run the checks, show results; unverified work is unfinished

@@ -11,6 +11,23 @@ use serde::Serialize;
 use crate::listing::mtime_ns;
 use crate::ops::{io, OpError};
 
+/// `path` with its nearest existing ancestor resolved through symlinks and the parts that do not exist yet
+/// appended; None when no ancestor resolves (a part that does not exist followed by `..`).
+pub fn resolved(path: &Path) -> Option<PathBuf> {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    let real = loop {
+        match fs::canonicalize(existing) {
+            Ok(r) => break r,
+            Err(_) => {
+                rest.push(existing.file_name()?.to_owned());
+                existing = existing.parent()?;
+            }
+        }
+    };
+    Some(rest.iter().rev().fold(real, |acc, n| acc.join(n)))
+}
+
 pub const TRUNCATED_BYTES: usize = 1 << 20;
 const SNIFF_BYTES: usize = 8192;
 
@@ -53,22 +70,7 @@ impl Roots {
         if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
             return false;
         }
-        let mut existing = path;
-        let mut rest = Vec::new();
-        let real = loop {
-            match fs::canonicalize(existing) {
-                Ok(r) => break r,
-                Err(_) => match (existing.parent(), existing.file_name()) {
-                    (Some(parent), Some(name)) => {
-                        rest.push(name.to_owned());
-                        existing = parent;
-                    }
-                    _ => return false,
-                },
-            }
-        };
-        let full = rest.iter().rev().fold(real, |acc, n| acc.join(n));
-        self.0.iter().any(|root| full.starts_with(root))
+        resolved(path).is_some_and(|full| self.0.iter().any(|root| full.starts_with(root)))
     }
 
     /// Like `allows`, but for the directory entry itself: a symlink is judged by where the
