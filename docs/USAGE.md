@@ -101,6 +101,21 @@ terminum help                 # every command
 Every browser signs in with the password ([SECURITY.md](../SECURITY.md)). `tmux -L terminum attach`
 in any terminal shows the same sessions.
 
+### Move to another server
+
+Stop terminumd, then make a copy of its state for the new server, with every place renamed: this
+machine's tmux becomes a host's, a host's may become the new server's own, and a host left behind is dropped
+with everything it held.
+
+```bash
+terminum relocate --from ~/.terminum --to ~/moved --server local:terminum=mac:default \
+  --server devbox:default=local:default --drop ci
+```
+
+It writes a new folder and never changes the source; it refuses a running server, unless `--rehearsal` makes
+a copy that can run beside the live one and act on nothing. Sign-ins are not copied: set the password
+again. What moves and what is refused: [terminum-lifecycle.md](specs/terminum-lifecycle.md) AC-297.
+
 ## The page
 
 ### Keyboard shortcuts

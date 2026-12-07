@@ -1404,7 +1404,8 @@ Scenario: AC-297 failure — refusals, nothing written
     | the target exists | "<to> exists: relocate writes a new folder" |
     | the source's terminumd runs, without --rehearsal | "Its terminumd runs: stop it first (a copy of a running server is only a rehearsal: --rehearsal)." |
     | the store's schema is not this build's | "The store's schema is version <n>; this terminum's is <m>: relocate with the build that wrote it." |
-    | a server of the old machine is neither mapped nor dropped, or mapped to `local` | "the old machine's servers must be mapped to a host's (--server) or dropped (--drop): …" |
+    | a server of the old machine is neither mapped nor dropped | "the old machine's servers must be mapped to a host's (--server) or dropped (--drop): …" |
+    | a server of the old machine mapped to `local` | "<old>: a server of the old machine cannot stay `local`: map it to a host's server or drop it" |
     | a target is the new server's own tmux, a server the state already names, another source's target, or a host's socket other than the one its record names | the server and why |
     | an old pane key, key prefix or server id is left in a structured field after the rewrite | "Old places are left in structured fields, so nothing was written:" and the first 20 |
 
