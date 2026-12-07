@@ -23,6 +23,8 @@ mod tests_source;
 mod tests_drop;
 #[cfg(test)]
 mod tests_projects;
+#[cfg(test)]
+mod tests_history;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

@@ -137,9 +137,11 @@ const COUNTED: [(&str, &str); 11] = [
     ("reports", "SELECT project, COUNT(*) FROM reports GROUP BY 1"),
     ("messages", "SELECT project, COUNT(*) FROM messages GROUP BY 1"),
     ("inputs", "SELECT project, COUNT(*) FROM inputs GROUP BY 1"),
-    ("sessions' panes", "SELECT project, COUNT(*) FROM project_members GROUP BY 1"),
+    (MEMBERS, "SELECT project, COUNT(*) FROM project_members GROUP BY 1"),
     ("pool agents", "SELECT project, COUNT(*) FROM agents GROUP BY 1"),
 ];
+
+const MEMBERS: &str = "sessions' panes";
 
 /// Each project's rows by what COUNTED counts: (project id, words) → rows.
 pub type Counts = BTreeMap<(String, &'static str), usize>;
@@ -185,7 +187,9 @@ pub fn compare(store: &std::path::Path, before: &Counts, scope: &Scope, report: 
         let Some(l) = label.get(id) else { continue };
         let kept = after.get(&(id.clone(), *words)).copied().unwrap_or(0);
         report.add(&format!("project {l}"), &format!("{words} kept"), kept);
-        report.add(&format!("project {l}"), &format!("{words} lost"), n.saturating_sub(kept));
+        // a membership is a session's, which does not travel: it is closed, not lost
+        let gone = if *words == MEMBERS { "closed" } else { "lost" };
+        report.add(&format!("project {l}"), &format!("{words} {gone}"), n.saturating_sub(kept));
     }
     Ok(())
 }
