@@ -2,7 +2,7 @@
 // AC-230 and AC-285: a task window's options, each going on at once as an answer; refusals; older questions.
 import path from "node:path";
 import { check, runningIn, until } from "./check.mjs";
-import { drawn, openPage, SIZES, THEME } from "./fake.mjs";
+import { drawn, LIGHT, openPage, SIZES, THEME } from "./fake.mjs";
 
 const ASK = "Why you are needed: choose how long the retry can wait.\n\nRecommended: Wait.\n\nDetails: the first attempt timed out.";
 const LABEL = "<b>Wait</b> **then retry**";
@@ -14,7 +14,6 @@ const TASK = {
   agent: { name: "Agent", conversation: "test-conversation", color: 0 }, active_question: "q1", asked: "q1",
   history: [{ id: "q1", kind: "comment", author_kind: "agent", author_name: "Agent", at: 1, text: ASK, questions: true, question: QUESTION }],
 };
-const LIGHT = { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false };
 
 export async function webQuestionChoices(browser, name) {
   for (const [size, device] of SIZES) {
