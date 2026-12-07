@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::io;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query as Params, State};
+use axum::extract::{Path, Query as Params, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -22,7 +22,7 @@ use crate::http::{blocking, off, refuse, ApiResult};
 
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/task-files", post(upload).layer(DefaultBodyLimit::max(files::MOST_BYTES + 1024)))
+        .route("/api/task-files", crate::refused_body::bounded(post(upload), files::MOST_BYTES + 1024))
         .route("/api/task-files/{id}", get(download).delete(remove_file))
 }
 
