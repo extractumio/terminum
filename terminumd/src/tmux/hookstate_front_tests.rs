@@ -44,3 +44,18 @@ fn ac285_a_shell_or_no_program_found_in_front_binds_nothing() {
     // no hooks at all: names alone
     assert_eq!(h.agent_in_front("tmux:local:terminum:%9", "vim"), None);
 }
+
+#[test]
+fn ac285_a_program_found_after_the_event_binds_only_its_own_session() {
+    let (h, t) = (Hooks::default(), Instant::now());
+    h.apply(K, &ev("claude", "SessionStart", json!({})), t);
+    h.found_front(K, "claude", "s0", "claude-next");
+    h.found_front(K, "codex", "s1", "claude-next");
+    assert_eq!(h.agent_in_front(K, "claude-next"), None, "another session's or agent's answer binds nothing");
+    h.found_front(K, "claude", "s1", "claude-next");
+    assert_eq!(h.agent_in_front(K, "claude-next"), Some("claude"));
+    h.found_front(K, "claude", "s1", "zsh");
+    assert_eq!((h.agent_in_front(K, "zsh"), h.agent_in_front(K, "claude-next")), (None, None), "a shell in front: nothing bound");
+    h.found_front("tmux:local:terminum:%5", "claude", "s1", "claude-next");
+    assert_eq!(h.agent_in_front("tmux:local:terminum:%5", "claude-next"), None, "no record: nothing made");
+}

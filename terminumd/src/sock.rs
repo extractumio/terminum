@@ -117,7 +117,8 @@ async fn hook(State(app): State<Shared>, Json(ev): Json<Value>) -> Response {
 
 /// A hook event for the server it was resolved to (None: no server of the event's).
 pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::server::Server>>, ev: Value) -> Response {
-    let pane = ev["pane"].as_str().unwrap_or("");
+    let pane = ev["pane"].as_str().unwrap_or("").to_string();
+    let pane = pane.as_str();
     let Some(server) = server else { return StatusCode::NO_CONTENT.into_response() };
     if ev["event"] == "Tokens" && ev["round_reading"].is_string() {
         crate::dispatcher::queue(&app, server.key(pane), ev);
@@ -153,13 +154,9 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         }
         return StatusCode::NO_CONTENT.into_response();
     }
-    // the program in front as the main agent's session starts or takes a prompt: its agent's, whatever its name
-    // (AC-285); tmux says it within 5 s, never the sender (null: tmux did not answer)
-    let start = matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) && ev["sub"].as_str().unwrap_or("").is_empty();
-    let front = if start { crate::idle_exit::ask(&server, format!("display -p -t {pane} '#{{pane_current_command}}'")).await.ok() } else { None };
     let mut ev = ev;
-    if start {
-        ev["front"] = json!(front.as_ref().and_then(|rows| rows.first()).map(|r| r.trim()));
+    if let Some(o) = ev.as_object_mut() {
+        o.remove("front");                        // the program in front is tmux's word, never the sender's (AC-285)
     }
     let _dispatch = app.hooks.dispatch.lock();
     if let Some(text) = crate::messages::own::scheduled(&ev) {
@@ -179,6 +176,9 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     }
     if whose != crate::tmux::hookstate::Whose::Stale {
         crate::supervisor::runtime::hook(&app, &key, &ev);
+    }
+    if whose == crate::tmux::hookstate::Whose::Main {
+        ask_front(&app, &server, pane, &key, &ev);
     }
     if changed {
         server.list_changed();
@@ -242,6 +242,23 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
             Json(answer).into_response()
         }
     }
+}
+
+/// The program in front as the main agent's session starts or takes a prompt: its agent's, whatever its name
+/// (AC-285). Asked after the event is applied, so a slow tmux (a slow spell, a host over ssh) never holds the
+/// hook past its client's budget; tmux says it within 5 s, else the program found before stays.
+fn ask_front(app: &Shared, server: &std::sync::Arc<crate::tmux::server::Server>, pane: &str, key: &str, ev: &Value) {
+    if !matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) || !ev["sub"].as_str().unwrap_or("").is_empty() {
+        return;
+    }
+    let (Some(agent), session) = (ev["agent"].as_str(), ev["session"].as_str().unwrap_or("")) else { return };
+    let (app, server, line) = (app.clone(), server.clone(), format!("display -p -t {pane} '#{{pane_current_command}}'"));
+    let (key, agent, session) = (key.to_string(), agent.to_string(), session.to_string());
+    tokio::spawn(async move {
+        if let Ok(rows) = crate::idle_exit::ask(&server, line).await {
+            app.hooks.found_front(&key, &agent, &session, rows.first().map_or("", |r| r.trim()));
+        }
+    });
 }
 
 #[cfg(test)]

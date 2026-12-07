@@ -250,7 +250,7 @@ impl Hooks {
             return Some(false);
         }
         if start && *whose == Whose::Main && let Some(front) = ev["front"].as_str() {
-            r.front = Some(front).filter(|f| !f.is_empty() && !super::titles::is_shell(f)).map(str::to_string);
+            r.front = bound(front);
         }
         let cwd = s(ev, "cwd");
         let main_cwd = cwd.starts_with('/') && s(ev, "sub").is_empty();
@@ -441,13 +441,6 @@ impl Hooks {
         std::mem::take(&mut *self.changed.lock())
     }
 
-    /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
-    /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
-    pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {
-        let hooked = self.recs.lock().get(key).filter(|r| r.front.as_deref() == Some(command)).map(|r| r.agent);
-        hooked.or_else(|| super::titles::agent_of(command))
-    }
-
     /// Pane `key`'s agent and its session, as its hooks last said.
     pub fn session(&self, key: &str) -> Option<(&'static str, String)> {
         self.recs.lock().get(key).map(|r| (r.agent, r.session.clone()))
@@ -489,9 +482,14 @@ impl Hooks {
     }
 }
 
+#[path = "hookstate_front.rs"]
+mod front;
+use front::bound;
+
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]
 mod tests;
 #[cfg(test)]
 #[path = "hookstate_front_tests.rs"]
 mod front_tests;
+
