@@ -11,34 +11,42 @@ fn ev(agent: &str, event: &str, extra: Value) -> Value {
     v
 }
 
+/// A main agent's `event` applied, then the program tmux found in front of its pane bound to it (sock.rs).
+fn found(h: &Hooks, key: &str, agent: &str, event: &str, front: &str) {
+    h.apply(key, &ev(agent, event, json!({})), Instant::now());
+    h.found_front(key, agent, "s1", front);
+}
+
 #[test]
 fn ac285_the_program_its_hooks_found_in_front_is_the_agent_whatever_its_name() {
-    let (h, t) = (Hooks::default(), Instant::now());
-    h.apply(K, &ev("claude", "SessionStart", json!({"front": "claude-next"})), t);
+    let h = Hooks::default();
+    found(&h, K, "claude", "SessionStart", "claude-next");
+    assert!(h.front_found(K), "a prompt asks tmux no more");
     assert_eq!(h.agent_in_front(K, "claude-next"), Some("claude"), "a name no list holds");
     assert_eq!(h.agent_in_front(K, "vim"), None, "another program in front: its editor, a tool");
     assert_eq!(h.agent_in_front(K, "claude-next"), Some("claude"), "back in front");
-    // a prompt finds another program in front: that one is the agent's now
-    h.apply(K, &ev("claude", "UserPromptSubmit", json!({"front": "cc"})), t);
+    // a start finds another program in front: that one is the agent's now
+    found(&h, K, "claude", "SessionStart", "cc");
     assert_eq!((h.agent_in_front(K, "cc"), h.agent_in_front(K, "claude-next")), (Some("claude"), None));
-    // a subagent's start binds nothing
-    h.apply(K, &ev("claude", "SubagentStart", json!({"sub": "w", "front": "python3"})), t);
-    assert_eq!(h.agent_in_front(K, "python3"), None);
     // its session ended: only names are left
-    h.apply(K, &ev("claude", "SessionEnd", json!({})), t);
+    h.apply(K, &ev("claude", "SessionEnd", json!({})), Instant::now());
     assert_eq!((h.agent_in_front(K, "cc"), h.agent_in_front(K, "claude.exe")), (None, Some("claude")));
+    // another session starts: nothing found yet, its prompt asks
+    h.apply(K, &json!({"agent": "claude", "event": "SessionStart", "session": "s2"}), Instant::now());
+    assert!(!h.front_found(K));
 }
 
 #[test]
 fn ac285_a_shell_or_no_program_found_in_front_binds_nothing() {
-    let (h, t) = (Hooks::default(), Instant::now());
+    let h = Hooks::default();
     // the agent runs in the background of a shell: the shell is never the agent
-    h.apply(K, &ev("codex", "SessionStart", json!({"front": "zsh"})), t);
+    found(&h, K, "codex", "SessionStart", "zsh");
     assert_eq!(h.agent_in_front(K, "zsh"), None);
+    assert!(!h.front_found(K), "its prompt asks again");
     assert_eq!(h.agent_in_front(K, "codex"), Some("codex"), "by its name");
-    // no program read (an event made in terminumd, or tmux did not answer): nothing bound
+    // no program read (tmux did not answer): nothing bound
     let other = "tmux:local:terminum:%4";
-    h.apply(other, &ev("claude", "SessionStart", json!({})), t);
+    h.apply(other, &ev("claude", "SessionStart", json!({})), Instant::now());
     assert_eq!(h.agent_in_front(other, "claude-next"), None);
     assert_eq!(h.agent_in_front(other, "2.1.302"), Some("claude"), "by its name");
     // no hooks at all: names alone
@@ -47,8 +55,8 @@ fn ac285_a_shell_or_no_program_found_in_front_binds_nothing() {
 
 #[test]
 fn ac285_a_program_found_after_the_event_binds_only_its_own_session() {
-    let (h, t) = (Hooks::default(), Instant::now());
-    h.apply(K, &ev("claude", "SessionStart", json!({})), t);
+    let h = Hooks::default();
+    h.apply(K, &ev("claude", "SessionStart", json!({})), Instant::now());
     h.found_front(K, "claude", "s0", "claude-next");
     h.found_front(K, "codex", "s1", "claude-next");
     assert_eq!(h.agent_in_front(K, "claude-next"), None, "another session's or agent's answer binds nothing");

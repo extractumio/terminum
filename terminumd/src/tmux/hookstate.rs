@@ -249,9 +249,6 @@ impl Hooks {
         if *whose == Whose::Stale && r.turn != turn {
             return Some(false);
         }
-        if start && *whose == Whose::Main && let Some(front) = ev["front"].as_str() {
-            r.front = bound(front);
-        }
         let cwd = s(ev, "cwd");
         let main_cwd = cwd.starts_with('/') && s(ev, "sub").is_empty();
         if main_cwd && name == "SessionStart" && r.start_cwd.is_empty() {
@@ -484,7 +481,6 @@ impl Hooks {
 
 #[path = "hookstate_front.rs"]
 mod front;
-use front::bound;
 
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]
@@ -492,4 +488,3 @@ mod tests;
 #[cfg(test)]
 #[path = "hookstate_front_tests.rs"]
 mod front_tests;
-

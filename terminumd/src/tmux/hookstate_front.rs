@@ -11,6 +11,11 @@ impl Hooks {
         }
     }
 
+    /// Whether pane `key`'s record holds the program found in front: a prompt then asks tmux no more (AC-285).
+    pub fn front_found(&self, key: &str) -> bool {
+        self.recs.lock().get(key).is_some_and(|r| r.front.is_some())
+    }
+
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
     /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
     pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {
@@ -20,6 +25,6 @@ impl Hooks {
 }
 
 /// A program found in front, bound to the agent's record: never a shell, never nothing (AC-285).
-pub(super) fn bound(front: &str) -> Option<String> {
+fn bound(front: &str) -> Option<String> {
     Some(front).filter(|f| !f.is_empty() && !crate::tmux::titles::is_shell(f)).map(str::to_string)
 }
