@@ -125,7 +125,8 @@ class CiMacTest(unittest.TestCase):
         self.assertFalse(self.marker.is_symlink())
 
     def test_sync_child_holds_lock_if_its_supervisor_dies(self):
-        self.command("rsync", 'echo "$$" > "$HOME/receiver"; while ! test -f "$HOME/end"; do sleep 0.1; done')
+        # bounded at 300 s (CLAUDE.md §6): a run stopped before the cleanup touches `end` leaves it running no longer
+        self.command("rsync", 'echo "$$" > "$HOME/receiver"; for _ in $(seq 3000); do test -f "$HOME/end" && exit 0; sleep 0.1; done')
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode="w:gz"):
             pass
