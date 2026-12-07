@@ -4,6 +4,7 @@
 //! waits for is DONE, with fixed words and their IDs alone; one of them FAILED, archived or gone asks a human.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use rusqlite::Transaction;
 
@@ -101,12 +102,11 @@ pub(crate) fn needing_run(tx: &Transaction, of: Option<&[&str]>, any: bool) -> R
     // a run being started, or one whose agent still holds it in a turn, is no task nobody runs: read once a task
     let mut held: HashMap<String, bool> = HashMap::new();
     for Row { key, id, project, seen, prerequisite, task, moved } in found {
-        let busy = match held.get(&prerequisite) {
-            Some(b) => *b,
-            None => {
-                let b = super::runs::holding(tx, &prerequisite)?.is_some();
-                held.insert(prerequisite, b);
-                b
+        let busy = match held.entry(prerequisite) {
+            Entry::Occupied(e) => *e.get(),
+            Entry::Vacant(e) => {
+                let b = super::runs::holding(tx, e.key())?.is_some();
+                *e.insert(b)
             }
         };
         if busy {
@@ -134,7 +134,7 @@ fn gone(id: &str, blocker: Option<&str>, how: &str) -> Asked {
         Details: {id}'s agent said it could not go on before {named} was DONE (Blocked by on its card says why). Dispatcher goes on with a waiting task by itself only once every task it waits for is DONE; {named} is {how} instead.");
     // the agent hears the option's ID alone ("Go ahead with option without-api-9."), never a label (AC-209)
     let option = blocker.map(|b| format!("without-{}", b.to_ascii_lowercase()))
-        .filter(|o| o.len() <= crate::tasks::choices::ID_MOST && o.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
+        .filter(|o| crate::tasks::choices::option_id(o))
         .unwrap_or_else(|| "without-it".into());
     Asked { words, option, label: format!("Go on without {}", blocker.unwrap_or("it")) }
 }

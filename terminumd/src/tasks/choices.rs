@@ -54,7 +54,7 @@ impl Question {
     }
 }
 
-fn option_id(id: &str) -> bool {
+pub(crate) fn option_id(id: &str) -> bool {
     id.len() <= ID_MOST && id.as_bytes().first().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
         && crate::sent::redact(id) == id
