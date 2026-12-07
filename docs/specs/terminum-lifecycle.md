@@ -25,7 +25,7 @@ A snapshot of what terminum must do, not a record of how it came to be: git hold
 In scope:
 - One-line install, launchd and systemd, signed packages, the upgrade, rollback, restart and uninstall commands, `terminum status`, `terminum folders`.
 - What survives: terminumd's restart (AC-14), a reboot or a killed tmux (AC-15, AC-96), an upgrade or rollback (AC-16).
-- The update notice (AC-17). Tidying before a release (AC-102, AC-103). Landing a worktree (AC-104); a release's full run on a quiet machine (AC-146); a release of a pinned commit in its own tree (AC-200); the full run's passes, retry, environment and record (AC-201); the nightly full run and the weekly review (AC-202); every checkout's build cache under a bound and out of backups (AC-206).
+- The update notice (AC-17). Tidying before a release (AC-102, AC-103). Landing a worktree (AC-104); a release's full run on a quiet machine (AC-146); a release of a pinned commit in its own tree (AC-200); the full run's passes, retry, environment and record (AC-201); the nightly full run and the weekly review (AC-202); every checkout's build cache under a bound and out of backups (AC-206); moving an installation's state to another server (AC-297).
 
 Out of scope (explicit):
 - A native app (AC-11 dropped; terminum.md OQ-04). No notarization and no hardened runtime (`docs/RELEASING.md`).
@@ -74,6 +74,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-201 | [SHOULD / P1] | The full run keeps a pass per step and content, shared by every tree, and runs only the steps without one, or the scan alone after a docs-only change; its steps see only an allow-listed environment; a budget over under its own load is said and judged on a quiet machine; a red step of real programs runs its red checks once more, never for a check of code changed since the last full pass or one retried in 3 of the last 7 runs, said in red, in a task and in the release notes; each run and each release leaves a line in a record. |
 | AC-202 | [SHOULD / P1] | A nightly schedule runs every rehearsal step on origin/main, even after a pass on the same content, and judges the budgets on a quiet machine. A red step makes a task naming the commits since the last full pass. A weekly schedule runs /simplify and /docs-review over what landed since its last run, with findings filed as ordinary tasks. Releases require neither schedule. |
 | AC-206 | [SHOULD / P1] | Every checkout (the primary, a worktree, the integration candidate's, `.worktrees/release`, `.worktrees/rehearse`) keeps `terminumd/target` out of Time Machine and under a bound of 20 GiB, kept where a build begins there: over it, the object files no executable of the current build names go first, the current build's stay so the next build is incremental; a target still over has its build folders emptied, debug first, release and the cross-compiled ones last; a build running there is never cleaned under it; a tree in `.worktrees` idle a day has its debug builds emptied; `dist/agents` holds one build a platform. |
+| AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing. |
 
 ## 5. BDD scenarios
 
@@ -1369,6 +1370,53 @@ Scenario: AC-206 failure — the bound cannot be kept
   Then the line says "target: its bound was not kept: <the error>" and the Check, or the release, goes on
 ```
 
+### AC-297 — An installation's state moved to another server [SHOULD / P1]
+
+Moving terminumd to another machine changes what its stored places mean: the old server's own tmux (`tmux:local:<socket>:`) is no longer the server's own, and a machine that was a host (`tmux:<host>:default:`) becomes it. `terminum relocate` reads a source home (`~/.terminum` and its `state/`) and writes a new home that must not exist, by a map of servers (`--server OLD=NEW`, each `<name>:<socket>`, `local` the server's own machine) and the hosts or servers dropped (`--drop`). What it rewrites, removes and leaves: §9 "Relocation (AC-297)".
+
+```gherkin
+Scenario: AC-297 happy path — the old machine becomes a host
+  Given terminumd stopped on the Mac, its own tmux "terminum" holding sessions "main" and "api" whose panes are in project "API", a task linked to pane "tmux:local:terminum:%3", its run, its plan, an unread mark, its Files state, a message from it and a host "devbox" with its own panes
+  When the user runs "terminum relocate --from ~/.terminum --to /Users/alex/moved --server local:terminum=mac:default --server devbox:default=local:main"
+  Then /Users/alex/moved holds the same state with "tmux:local:terminum:%3" written "tmux:mac:default:%3" and "tmux:devbox:default:%N" written "tmux:local:main:%N" in the store, plans.json, unread.json, workspaces.json, scheduled-prompts.json, layout.json, the lastlines and sessions folders and settings.json, each server keeping its identity (`@terminum-id`)
+  And a project whose host was the Mac now names host "mac", one on "devbox" none (the server's own machine)
+  And settings.json lists "main" and "api" in host mac's attach list (a record "ssh": ["mac"] turned off is added where none was, said in the report), host devbox's record goes and its attached sessions are attached on socket "main" here
+  And layout.json keeps no sessions of the server's own tmux: the Mac's are its server "mac:default"'s, with the checkpoint's time
+  And the command prints the counts per table and file and "Sign in again: sign-ins and the password are not copied"
+  When terminumd starts on the new home with host mac reaching that tmux
+  Then the sessions are listed under "API" with their task's link, plan, unread mark and Files state, and its own tmux restored no session of the Mac
+
+Scenario: AC-297 happy path — a rehearsal copy
+  Given the live terminumd running
+  When the user runs "terminum relocate … --rehearsal"
+  Then the copy is made from the running store by SQLite's own copy, and in it schedules are paused, Auto-Dispatcher, integration and the Supervisor are off for every project, the critical line has no channel, every open run is let go with its tasks where they stood, no integration batch is left to follow or tidy, and settings.json turns the idle agents' exit, usage asking and restore off, every host off, attaches no tmux of the user's, and gives its own tmux a socket "<socket>-rehearsal-<n>" of its own
+  And terminumd started on it with TM_HOME and a free TM_PORT starts, types, pushes and alerts nothing
+
+Scenario: AC-297 happy path — a host dropped
+  Given host "ci" with panes, messages, inputs, runs, plans and sessions folders
+  When the user relocates with "--drop ci"
+  Then every row, entry and folder naming a server of "ci", and its host record, are absent from the copy, a run's own rows with it, a row that only cites it kept without the reference, and the counts are printed: no text of a dropped host reaches the new machine
+  And a project or an agent on "ci" refuses it: "dropping projects is not built"
+
+Scenario: AC-297 failure — refusals, nothing written
+  Then relocate refuses, writes nothing and leaves the source as it was, when:
+    | Case | It says |
+    | the target exists | "<to> exists: relocate writes a new folder" |
+    | the source's terminumd runs, without --rehearsal | "Its terminumd runs: stop it first (a copy of a running server is only a rehearsal: --rehearsal)." |
+    | the store's schema is not this build's | "The store's schema is version <n>; this terminum's is <m>: relocate with the build that wrote it." |
+    | a server of the old machine is neither mapped nor dropped, or mapped to `local` | "the old machine's servers must be mapped to a host's (--server) or dropped (--drop): …" |
+    | a target is the new server's own tmux, a server the state already names, another source's target, or a host's socket other than the one its record names | the server and why |
+    | an old pane key, key prefix or server id is left in a structured field after the rewrite | "Old places are left in structured fields, so nothing was written:" and the first 20 |
+
+Scenario: AC-297 edge — free text names an old server
+  Given a task's body that says "see tmux:local:terminum:%3"
+  Then the text is kept as written and the report counts it under "tasks.body: free text naming an old server"
+
+Scenario: AC-297 edge — host names swap
+  Given the old machine becoming host "mac" while host "devbox" becomes the server's own
+  Then each value is rewritten from its old value once: devbox's rows never become mac's, and the two sessions folders never meet
+```
+
 ## 6. Flow and sequence diagrams
 
 ### Install, run and restart (AC-08, AC-14, AC-16)
@@ -1442,6 +1490,28 @@ Layout checkpoint `~/.terminum/state/layout.json` (AC-15):
 The checkpoint also names its server's identity: `"identity": "6db00afe9596fc57"` at the top for terminum's tmux, in each of `servers` for the others (AC-96).
 
 Last lines `state/lastlines/local@terminum/6db00afe9596fc57_3.json` (AC-96; `…_3.before.json` from before a restart): `{"key": "tmux:local:terminum:%3", "session": "main", "window": "api", "dir": "/Users/alex/work/api", "at": 1792000000, "text": "…"}`.
+
+### Relocation (AC-297)
+
+| What | Rewritten by the map | Of a dropped server or host |
+|---|---|---|
+| Store: `project_members.pane_key`, `supervisor_panes.pane_key`, `messages.pane`, `inputs.pane`, `user_interaction.pane` | key | row removed |
+| Store: `runs.pane_key`, `runs.host` | key, host (NULL the server's own) | the run removed, with the rows that cannot be without it; a nullable reference to it set NULL |
+| Store: `tasks.session_key`, `tasks.made_in`, `reports.session_key`, `integration_batches.pane`, `integration_verifies.pane` | key | NULL |
+| Store: `servers.start` (a key prefix → its `@terminum-id`) | prefix | row removed |
+| Store: `messages.host` (`local` the server's own) | host | row removed |
+| Store: `projects.host`, `agents.host` | host | refused: dropping projects is not built |
+| `plans.json`, `unread.json` | keys, `servers` prefixes | entries removed |
+| `workspaces.json` | pane keys, web panes' `web:["<host>","<key>"]` | entries removed |
+| `scheduled-prompts.json` | `pane` | entries removed |
+| `layout.json` | `servers` ids and `host`; the top level's sessions move to its server's new id with `at`; `hosts` | removed |
+| `lastlines/<server>/` | folder and each file's `key` | folder removed |
+| `~/.terminum/sessions/<id(host, folder)>/` | folder, `meta.json`'s host, keys in `ends.jsonl`, `quotes.json`, `asked.json` | folder removed |
+| `settings.json` | `hosts` (one becoming the server's own: its record goes, its attach list to `attach`), `attach`, a moved server's sessions to its host's `attach`, `themes.hosts` | removed |
+
+Left as they are: folders and paths (the new machine mirrors them; there is no folder map), `inputs.machine` (the machine's name when the key was sent: the Inputs log shows old rows under the old name), identities (`runs.server_id`, the `@terminum-id` values: the tmux and its identity carry over), free text (task bodies, events' data, messages' text: counted). Copied as they are: `attachments/`, `compactions.json`, `web-bookmarks.json`, `themes/`, `hotkeys.json`, `custom.css`. Not copied, each named in the report: sign-ins and the password (`signins.json`, `web.json`, `web-sessions.json`, `local-sessions.json`), `mac-id` (the copy makes its own, so it never takes the live server's link on a host), runtime files and backups, `projects.json` (read only by older versions), `restore-report.json`, `tmux.conf` (written at start), `integration/` (the queue is empty at a move), logs and builds.
+
+The store is copied with `VACUUM INTO` from a read-only connection, never as a file; the copy is written beside the target as `.<name>.relocating` and renamed to it only after the leftover check, removed on any failure (one a killed run left is removed by the next). The rewrite is one transaction; the Supervisor's change log gets nothing from it. A host's server is its `default` socket until a host record names another (`terminum-remote.md`), so a map onto another socket of a host is refused.
 
 ### Configuration
 
@@ -1571,4 +1641,5 @@ All cases are shipped; nothing is staged.
 - [ ] AC-202 — the project's schedules "Nightly full run" and "Weekly review" (terminum's board), `scripts/tests/test_check_all.py` (a rehearsal runs every step with a full pass already recorded), `scripts/tests/test_gate_record.py`
 - [x] AC-197 — `scripts/tests/test_check_changed.py` (`test_ac197_*`), `cargo test integrate::retry_notes`, `cargo test integrate::stages::tests::ac197` (Verify and Check histories, cleanup, a reused tree), `cargo test integrate::retry_live_tests` (real retry commands through private tmux, Verify and Check)
 - [x] AC-103 — `scripts/tests/test_check_docs.py`; `python3 scripts/check_docs.py`
+- [ ] AC-297 — `cargo test relocate::`; `scripts/e2e_relocate.py`
 - [x] AC-196 — `cargo test logs::`, `cargo test cli::tests`, `cargo test sent::`, `scripts/tests/test_check_logs.py`, `scripts/e2e_logs.py`

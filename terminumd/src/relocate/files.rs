@@ -173,7 +173,21 @@ pub fn lastlines(from: &Path, to: &Path, map: &Map, report: &mut Report) -> Resu
             Fate::Same => old.clone(),
         };
         report.add("lastlines/", "rewritten", usize::from(matches!(fate, Fate::To(_))));
-        super::copy_tree(&e.path(), &to.join(&new))?;
+        let dir = to.join(&new);
+        super::copy_tree(&e.path(), &dir)?;
+        // each pane's file names its key
+        for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().to_string();
+            edit(&dir, &name, &mut Report::default(), |v, n| {
+                if let Some(k) = v.get_mut("key") {
+                    let f = k.as_str().map_or(Fate::Same, |k| map.key(k));
+                    n.fate(&f);
+                    if let Fate::To(new) = f {
+                        *k = Value::from(new);
+                    }
+                }
+            })?;
+        }
     }
     Ok(())
 }

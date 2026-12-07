@@ -5,7 +5,7 @@
 //! rehearsal copy's actors turned off. One transaction; nothing it changes reaches the Supervisor as new activity.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, Transaction};
 
@@ -59,8 +59,21 @@ pub fn sql(e: rusqlite::Error) -> String {
     e.to_string()
 }
 
-/// Copies the store at `from` to `to` (which must not exist), after checking its schema is this build's.
+/// Copies the store at `from` to `to` (which must not exist), after checking its schema is this build's. The source
+/// is only read: the -wal and -shm a read of a stopped store makes are removed again once it is closed.
 pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let beside = |ext: &str| PathBuf::from(format!("{}{ext}", from.display()));
+    let made: Vec<PathBuf> = ["-wal", "-shm"].into_iter().map(beside).filter(|p| !p.exists()).collect();
+    let copied = copy_open(from, to);
+    for p in made {
+        if std::fs::metadata(&p).is_ok_and(|m| p.extension().is_some_and(|x| x == "sqlite-shm") || m.len() == 0) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    copied
+}
+
+fn copy_open(from: &Path, to: &Path) -> Result<(), String> {
     let conn = Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("{}: {e}", from.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(sql)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(sql)?;

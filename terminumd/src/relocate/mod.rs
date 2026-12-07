@@ -14,7 +14,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_files;
+mod tests_rehearsal;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -60,7 +60,7 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
 }
 
 /// Counts per table or file and what was done, and notes for the user.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Report {
     counts: BTreeMap<String, BTreeMap<String, usize>>,
     notes: Vec<String>,
