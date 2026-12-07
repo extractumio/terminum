@@ -126,12 +126,16 @@ projects that move (by their ID letters or ids), and this machine's, without the
 
 ```bash
 terminum relocate --from ~/.terminum --to ~/moved --keep-project API --keep-project WEB \
-  --server devbox:default=local:default --drop local:terminum
+  --server devbox:default=local:default --history old
 terminum relocate --from ~/.terminum --to ~/pruned --drop-project API --drop-project WEB --same-machine
 ```
 
-A host no kept project names is dropped from the first copy; drop one only the removed projects used
-from the second with `--drop`. With terminumd stopped, put the pruned copy in place of `~/.terminum`. The two are
+`--history old` keeps what the moved projects did in this machine's own tmux (their runs, messages and
+inputs) as history of a machine "old" the new server never reaches; `--drop local:terminum` instead
+deletes it, and the report says per project how many rows were kept and lost. Work still going on here (a
+run, an integration, a Supervisor round, a task in progress linked to a session here) refuses the copy:
+end it first. A host no kept project names is dropped from the first copy; drop one only the removed
+projects used from the second with `--drop`. With terminumd stopped, put the pruned copy in place of `~/.terminum`. The two are
 separate installations from then on and are never merged back.
 
 ## The page
