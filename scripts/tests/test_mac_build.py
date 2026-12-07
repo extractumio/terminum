@@ -404,6 +404,7 @@ class SignerTest(Fixture):
         self.command("codesign", 'case "$1" in -dv) ;; *) echo $$ > "$HOME/pid"; mv "$HOME/pid" "$HOME/signing"; exec sleep 30 ;; esac')
         child = subprocess.Popen(["/usr/bin/python3", str(self.signer)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, env={**os.environ, "SSH_ORIGINAL_COMMAND": "codesign release 9"})
+        codesign = None
         try:
             child.stdin.write(MACHO + b"built")
             child.stdin.flush()
@@ -411,20 +412,21 @@ class SignerTest(Fixture):
                 if signing.exists():
                     break
                 time.sleep(0.1)
+            codesign = int(signing.read_text())
             self.assertTrue((self.home / "keychain.unlocked").exists(), "unlocked for the signature")
             child.send_signal(signal.SIGHUP)
             self.assertEqual(child.wait(timeout=10), 1)
             with self.assertRaises(ProcessLookupError, msg="the signer ends codesign with itself"):
-                os.kill(int(signing.read_text()), 0)
-            signing.unlink()   # ended: nothing for the cleanup below to end
+                os.kill(codesign, 0)
+            codesign = None   # ended: nothing for the cleanup below to end
         finally:
             if child.poll() is None:
                 child.kill()
             child.stdin.close()
             child.wait()
-            if signing.exists():
+            if codesign:
                 with contextlib.suppress(ProcessLookupError):
-                    os.kill(int(signing.read_text()), signal.SIGKILL)
+                    os.kill(codesign, signal.SIGKILL)
         self.idle()
 
     def test_release_signers_names_one_key(self):
