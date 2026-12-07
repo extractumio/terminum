@@ -253,7 +253,7 @@ pub fn held(id: &str, status: &str) -> String {
     if status == "DONE" { format!("{id} is DONE: it archives by itself after 2 days, and nothing is left to ask.") } else { format!("{id} is what a human ran: finish it, fail it, or ask.") }
 }
 
-/// Why ask_human is refused on a task already DONE (terminum-dispatcher.md AC-157): a question there would only wait a
+/// Why a question to the human is refused on a task already DONE (terminum-dispatcher.md AC-157): a question there would only wait a
 /// day and fail it (AC-294).
 pub fn finished(id: &str, status: &str) -> Option<String> {
     (status == "DONE").then(|| format!("{} A note for the human goes in a comment by execute_tool(\"add_comment\", {{id, text}}) or a report by execute_tool(\"create_report\", {{task, title, summary, body}}). If a step of its work is still open, its result was wrong: say which in a comment, then, unless a human made it DONE, move {id} back to IN PROGRESS by execute_tool(\"move_task\", {{id, to}}) and ask.", held(id, status)))

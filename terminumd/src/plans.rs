@@ -22,7 +22,7 @@ const NO_PLAN_AFTER: u64 = 600;
 const LEAST: u64 = 600;
 const MOST: u64 = 1800;
 /// The reminder; `{when}` is "was last updated N min ago" or "has no plan yet".
-pub const REMINDER: &str = "terminum: this session's plan {when}. Update it now: mark finished items completed with your plan tool (TaskUpdate / update_plan) or call terminum's update_session_plan with the whole plan, the current step and an ETA.";
+const REMINDER: &str = "terminum: this session's plan {when}. Update it now: mark finished items completed with your plan tool (TaskUpdate / update_plan) or call terminum's update_session_plan with the whole plan, the current step and an ETA.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

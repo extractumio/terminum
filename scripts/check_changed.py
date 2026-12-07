@@ -32,7 +32,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_docs import AC  # noqa: E402
-from check_tests import citing, is_rust_test, new_cases, page_checks, runnable_e2e, runners_of, uncited  # noqa: E402
+from check_tests import citing, is_rust_test, new_cases, page_checks, runnable_e2e, runners_of, rust_readers, uncited  # noqa: E402
 import heavy_slots  # noqa: E402
 import live_slots  # noqa: E402
 from check_logs import bounded_log, preserve_attempt, tail as log_tail
@@ -217,7 +217,7 @@ def plan(files, cases, root=REPO, tests_of_cases=None):
     if not code:
         return steps
     cited = citing(cases, root) if tests_of_cases is None else tests_of_cases
-    tests = set(code) | set(cited) | set(runners_of(code, root))
+    tests = set(code) | set(cited) | set(runners_of(code, root)) | set(rust_readers(code, root))
     rust = [f for f in code if f.startswith("terminumd/")]
     modules = {module_of(f) for f in tests if f.startswith("terminumd/src/") and f.endswith(".rs")} - {None}
     if any(EMBEDDED_PAGES.fullmatch(f) for f in code):
