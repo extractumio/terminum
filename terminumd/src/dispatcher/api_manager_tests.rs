@@ -9,6 +9,7 @@ use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 
 use super::*;
+use crate::dispatcher::screen::Screen;
 use crate::tasks::store::{DISPATCHER, Store};
 use crate::tmux::{args::quote, server::Link};
 

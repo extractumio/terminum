@@ -13,10 +13,9 @@ use super::runs::{self, How, Phase, Run, Started};
 use super::press::{again_words, answers_of, bring_back, facts, way, ways, with_open, Facts, Way};
 use super::pool;
 use super::recent::{self, Again};
-use super::screen::Screen;
 use super::goes_on::{from_shell, resume, went_on};
-use super::places::{ad_hoc, launch, linked_panes, pane_of, place};
-use super::{acts, start, store};
+use super::places::{ad_hoc, launch, linked_panes, local, pane_of, place};
+use super::{start, store};
 use crate::app::Shared;
 use crate::tasks::api::{answer, told};
 use crate::tasks::ops::{self, Task};
@@ -24,7 +23,7 @@ use crate::tasks::store::HUMAN;
 
 #[path = "api_offer.rs"]
 mod offer;
-pub(super) use offer::{no_room, wait_if_full};
+pub(super) use offer::{close_idle, no_room, wait_if_full};
 #[path = "api_supervisor.rs"]
 mod supervisor;
 #[path = "api_manager.rs"]
@@ -385,29 +384,12 @@ fn continuation(tx: &rusqlite::Transaction, way: &Way, tasks: &[Task], press: &P
     Ok(words.into())
 }
 
-/// Closes an idle holder for the press that asked: read again here, its screen too: a draft or a question stands in the way (AC-141).
-pub(super) async fn close_idle(app: &Shared, run: &str, for_tasks: &str) -> Result<(), String> {
-    let at = std::time::Instant::now();
-    let wanted = run.to_string();
-    let r = store(app, move |tx| runs::by_id(tx, &wanted)).await?;
-    let (server, pane) = pane_of(app, &r)?;
-    let wanted = r.id.clone();
-    let closable = store(app, move |tx| pool::closable(tx, &runs::by_id(tx, &wanted)?)).await?;
-    let quiet = closable && app.dispatcher.watch.lock().get(&server.key(&pane)).is_none_or(|w| w.subs.is_empty());
-    if !quiet || !matches!(gate::read(&server, &pane, &r.kind).await, Ok(Screen::Empty)) {
-        return Err(format!("{}'s session is no longer idle: it stays.", r.names()));
-    }
-    let stayed = acts::close(app, &r, (&server, &pane), &format!("Session ended: closed for {for_tasks}."), true, at, pool::closable).await?;
-    super::told_all(app, &r);
-    stayed.map_or(Ok(()), |why| Err(format!("{}'s session stays: {why}.", r.names())))
-}
-
 async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<String>) -> Result<Value, String> {
     let t = &tasks[0];
     let (all, said, attached, closing) = (tasks.to_vec(), comment, kept.files.clone(), kept.close.is_some());
     let (a, host, dir, server) = place(app, &t.project, kept.agent.clone()).await?;
-    if kept.how == How::Integration && host.is_some() {   // its worktree is this Mac's (terminum-dispatcher.md AC-291)
-        return Err(format!("{}: {}", a.name, crate::tasks::integration::AGENT_ON_THIS_MAC));
+    if kept.how == How::Integration {   // its worktree is this Mac's (terminum-dispatcher.md AC-291)
+        local(host.as_deref(), || format!("{}: {}", a.name, crate::tasks::integration::AGENT_ON_THIS_MAC))?;
     }
     // a batch's integration task runs in a worktree of its own at the candidate, never the project's folder (AC-194)
     let dir = if kept.how == How::Integration {

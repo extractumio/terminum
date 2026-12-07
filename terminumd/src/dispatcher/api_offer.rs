@@ -5,7 +5,7 @@ use axum::{extract::{Path, Query, State}, response::Response};
 use serde_json::{Value, json};
 
 use super::{Kept, Press, Shared, Task, Way, answer, facts, linked_panes, pool, runs, store, told, ways};
-use super::super::{places::no_folder, press::{also_of, Asked}, waits};
+use super::super::{acts, gate, places::{no_folder, pane_of}, press::{also_of, Asked}, screen::Screen, waits};
 use crate::tasks::{agents::{self, Agent}, ops};
 
 /// What RUN's dialog shows (AC-121, AC-138): the tasks' project's pool, each saying what keeps it busy; an agent named that cannot
@@ -96,4 +96,21 @@ pub(in crate::dispatcher) fn wait_if_full(tx: &rusqlite::Transaction, agent: &Ag
     }
     waits::add(tx, task, &agent.id, project, &serde_json::to_value(body).map_err(|e| e.to_string())?, ops::now())?;
     Ok(Some(Kept::Waits(waits::words(&agent.name, &why))))
+}
+
+/// Closes an idle holder for the press that asked: read again here, its screen too: a draft or a question stands in the way (AC-141).
+pub(in super::super) async fn close_idle(app: &Shared, run: &str, for_tasks: &str) -> Result<(), String> {
+    let at = std::time::Instant::now();
+    let wanted = run.to_string();
+    let r = store(app, move |tx| runs::by_id(tx, &wanted)).await?;
+    let (server, pane) = pane_of(app, &r)?;
+    let wanted = r.id.clone();
+    let closable = store(app, move |tx| pool::closable(tx, &runs::by_id(tx, &wanted)?)).await?;
+    let quiet = closable && app.dispatcher.watch.lock().get(&server.key(&pane)).is_none_or(|w| w.subs.is_empty());
+    if !quiet || !matches!(gate::read(&server, &pane, &r.kind).await, Ok(Screen::Empty)) {
+        return Err(format!("{}'s session is no longer idle: it stays.", r.names()));
+    }
+    let stayed = acts::close(app, &r, (&server, &pane), &format!("Session ended: closed for {for_tasks}."), true, at, pool::closable).await?;
+    super::super::told_all(app, &r);
+    stayed.map_or(Ok(()), |why| Err(format!("{}'s session stays: {why}.", r.names())))
 }
