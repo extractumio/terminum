@@ -51,11 +51,6 @@ pub fn project_of_key(app: &Shared, key: &str) -> Option<(String, String)> {
     reach(app, key).map(|(id, name, _)| (id, name))
 }
 
-/// Whether pane `key` reaches its project only by its host's (a worker: never a manager, never integration's).
-pub fn by_host_only(app: &Shared, key: &str) -> bool {
-    reach(app, key).is_some_and(|(.., by_host)| by_host)
-}
-
 /// What the human set in host `name`'s menu: checked, then written to its record.
 pub fn set(app: &Shared, name: &str, dir: &str, project: &str) -> Result<(), String> {
     let (dir, project) = (dir.trim(), project.trim());
