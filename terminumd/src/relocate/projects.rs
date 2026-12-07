@@ -19,6 +19,8 @@ use crate::tasks::store::DEFAULT_PROJECT;
 pub struct Scope {
     pub keep: bool,
     pub removed: BTreeSet<String>,
+    /// each project's rows in the source, for the report (`count`, `compare`)
+    pub before: Counts,
 }
 
 impl Scope {
@@ -54,7 +56,7 @@ pub fn scope(conn: &Connection, keep: &[String], drop: &[String]) -> Result<Opti
         return Err("the Default project is every installation's own: it cannot be dropped".into());
     }
     let removed = if keep.is_empty() { ids } else { all.into_iter().map(|(id, _)| id).filter(|id| !ids.contains(id)).collect() };
-    Ok(Some(Scope { keep: !keep.is_empty(), removed }))
+    Ok(Some(Scope { keep: !keep.is_empty(), removed, before: Counts::new() }))
 }
 
 /// Every table with a `project` column but the projects themselves.
@@ -100,9 +102,7 @@ pub fn unused_hosts(conn: &Connection, scope: &Scope, panes: &Panes, mut candida
     let mut kept = BTreeSet::new();
     let ids = scope.ids();
     if scope.keep {
-        for (table, column) in super::store::host_columns() {
-            candidates.extend(distinct(conn, table, column)?);
-        }
+        candidates.extend(super::store::hosts(conn)?);
     } else {
         candidates.clear();
         let mut st = conn.prepare("SELECT host FROM projects WHERE id IN (SELECT value FROM json_each(?1)) AND host IS NOT NULL \
@@ -126,47 +126,45 @@ pub fn unused_hosts(conn: &Connection, scope: &Scope, panes: &Panes, mut candida
     Ok(candidates.into_iter().filter(|h| h != LOCAL && !kept.contains(h) && !named(h) && crate::settings::is_name(h)).collect())
 }
 
-/// What the report counts of each project, kept, lost or removed: (words, SQL of (project, count)).
-const COUNTED: [(&str, &str); 11] = [
-    ("tasks", "SELECT project, COUNT(*) FROM tasks GROUP BY 1"),
-    ("schedules", "SELECT project, COUNT(*) FROM schedules GROUP BY 1"),
-    ("runs", "SELECT project, COUNT(*) FROM runs GROUP BY 1"),
-    ("runs' usage rows", "SELECT r.project, COUNT(*) FROM usage u JOIN runs r ON r.id = u.run GROUP BY 1"),
-    ("runs' task links", "SELECT r.project, COUNT(*) FROM run_tasks m JOIN runs r ON r.id = m.run GROUP BY 1"),
-    ("Supervisor rounds", "SELECT project, COUNT(*) FROM supervisor_rounds GROUP BY 1"),
-    ("reports", "SELECT project, COUNT(*) FROM reports GROUP BY 1"),
-    ("messages", "SELECT project, COUNT(*) FROM messages GROUP BY 1"),
-    ("inputs", "SELECT project, COUNT(*) FROM inputs GROUP BY 1"),
-    (MEMBERS, "SELECT project, COUNT(*) FROM project_members GROUP BY 1"),
-    ("pool agents", "SELECT project, COUNT(*) FROM agents GROUP BY 1"),
+/// What the report counts of each project, kept, lost or removed: (words, the rows, their project, whether a row
+/// the copy lacks is lost; a membership is a session's, which does not travel: it is closed).
+const COUNTED: [(&str, &str, &str, bool); 11] = [
+    ("tasks", "tasks", "project", true),
+    ("schedules", "schedules", "project", true),
+    ("runs", "runs", "project", true),
+    ("runs' usage rows", "usage JOIN runs r ON r.id = usage.run", "r.project", true),
+    ("runs' task links", "run_tasks JOIN runs r ON r.id = run_tasks.run", "r.project", true),
+    ("Supervisor rounds", "supervisor_rounds", "project", true),
+    ("reports", "reports", "project", true),
+    ("messages", "messages", "project", true),
+    ("inputs", "inputs", "project", true),
+    ("sessions' panes", "project_members", "project", false),
+    ("pool agents", "agents", "project", true),
 ];
-
-const MEMBERS: &str = "sessions' panes";
 
 /// Each project's rows by what COUNTED counts: (project id, words) → rows.
 pub type Counts = BTreeMap<(String, &'static str), usize>;
 
 fn tally(conn: &Connection) -> Result<Counts, String> {
     let mut out = Counts::new();
-    for (words, query) in COUNTED {
-        let mut st = conn.prepare(query).map_err(sql)?;
-        for row in st.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?))).map_err(sql)? {
-            if let (Some(project), n) = row.map_err(sql)? {
-                out.insert((project, words), n as usize);
-            }
+    for (words, rows, project, _) in COUNTED {
+        let mut st = conn.prepare(&format!("SELECT {project}, COUNT(*) FROM {rows} WHERE {project} IS NOT NULL GROUP BY 1")).map_err(sql)?;
+        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map_err(sql)? {
+            let (id, n) = row.map_err(sql)?;
+            out.insert((id, words), n as usize);
         }
     }
     Ok(out)
 }
 
-/// Says per removed project what goes, with counts; the source's counts, for `compare` after the rewrite.
-pub fn count(conn: &Connection, scope: &Scope, report: &mut Report) -> Result<Counts, String> {
+/// Keeps the source's counts in `scope` and says per removed project what goes.
+pub fn count(conn: &Connection, scope: &mut Scope, report: &mut Report) -> Result<(), String> {
     if scope.keep {
         report.note(format!("rows of no project: {}", SHARED.iter().map(|(t, w)| format!("{t} {w}")).collect::<Vec<_>>().join("; ")));
     }
-    let before = tally(conn)?;
+    scope.before = tally(conn)?;
     let label = labels(conn)?;
-    for ((id, words), n) in before.iter().filter(|((id, _), _)| scope.removed.contains(id)) {
+    for ((id, words), n) in scope.before.iter().filter(|((id, _), _)| scope.removed.contains(id)) {
         if let Some(l) = label.get(id) {
             report.add(&format!("project {l}"), &format!("{words} removed"), *n);
         }
@@ -174,22 +172,21 @@ pub fn count(conn: &Connection, scope: &Scope, report: &mut Report) -> Result<Co
     if scope.keep && scope.removed.contains(DEFAULT_PROJECT) {
         report.note("project default: its content is removed, the project itself stays (every installation has it)".into());
     }
-    Ok(before)
+    Ok(())
 }
 
-/// Says per kept project each table's rows kept and lost, the copy at `store` against the source's `before`: a
-/// loss is seen before the copy is used.
-pub fn compare(store: &std::path::Path, before: &Counts, scope: &Scope, report: &mut Report) -> Result<(), String> {
+/// Says per kept project each table's rows kept and lost, the copy at `store` against the source: a loss is seen
+/// before the copy is used.
+pub fn compare(store: &std::path::Path, scope: &Scope, report: &mut Report) -> Result<(), String> {
     let conn = Connection::open(store).map_err(sql)?;
     let after = tally(&conn)?;
     let label = labels(&conn)?;
-    for ((id, words), n) in before.iter().filter(|((id, _), _)| !scope.removed.contains(id)) {
+    for ((id, words), n) in scope.before.iter().filter(|((id, _), _)| !scope.removed.contains(id)) {
         let Some(l) = label.get(id) else { continue };
         let kept = after.get(&(id.clone(), *words)).copied().unwrap_or(0);
+        let travels = COUNTED.iter().any(|c| c.0 == *words && c.3);
         report.add(&format!("project {l}"), &format!("{words} kept"), kept);
-        // a membership is a session's, which does not travel: it is closed, not lost
-        let gone = if *words == MEMBERS { "closed" } else { "lost" };
-        report.add(&format!("project {l}"), &format!("{words} {gone}"), n.saturating_sub(kept));
+        report.add(&format!("project {l}"), &format!("{words} {}", if travels { "lost" } else { "closed" }), n.saturating_sub(kept));
     }
     Ok(())
 }

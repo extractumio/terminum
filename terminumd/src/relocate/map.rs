@@ -134,14 +134,6 @@ impl Map {
         self.dropped_hosts.contains(host) || self.servers.keys().any(|id| name(id) == host)
     }
 
-    /// Refuses a `--history` name `named(name)` says the source holds as a host.
-    pub fn check_history(&self, named: impl Fn(&str) -> bool) -> Result<(), String> {
-        match self.history.as_deref().filter(|h| named(h)) {
-            Some(h) => Err(format!("--history {h}: the state names a host {h}: name the old machine by a name no host has")),
-            None => Ok(()),
-        }
-    }
-
     /// Whether the old machine's own NULL or `local` stays the server's own machine for runs that were there: no
     /// server of it becomes a host's and it is not the same machine (`--history`, `--drop`).
     pub fn machine_left(&self) -> bool {
@@ -200,8 +192,12 @@ impl Map {
     }
 
     /// Refusals that need what the source holds: `seen` every server id it names, `private` its own tmux's id,
-    /// `host_socket(name)` the tmux socket the source's settings give host `name` (a host's is `default`).
-    pub fn check(&self, seen: &BTreeSet<String>, private: &str, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
+    /// `hosts` every host name it holds, `host_socket(name)` the tmux socket the source's settings give host `name`
+    /// (a host's is `default`).
+    pub fn check(&self, seen: &BTreeSet<String>, private: &str, hosts: &BTreeSet<String>, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
+        if let Some(h) = self.history.as_ref().filter(|h| hosts.contains(*h)) {
+            return Err(format!("--history {h}: the state names a host {h}: name the old machine by a name no host has"));
+        }
         let open: Vec<&str> = seen.iter().filter(|s| name(s) == LOCAL && self.server(s) == Fate::Same).map(String::as_str).collect();
         if !open.is_empty() && !self.same_machine {
             return Err(format!("the old machine's servers must be mapped to a host's (--server) or dropped (--drop): {}", open.join(", ")));

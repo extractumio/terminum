@@ -61,7 +61,7 @@ fn ac297_history_keeps_a_kept_projects_records_of_the_old_machine() {
     let db = f.root.join("new/state/kanban.sqlite");
     let after: Vec<i64> = API.iter().map(|q| count(&db, q)).collect();
     assert_eq!(after, before, "no row of api is lost: {report}");
-    for (table, column) in super::store::history_columns() {
+    for (table, column, _) in super::store::HISTORY.into_iter().filter(|h| h.2) {
         assert_eq!(rows(&db, &format!("SELECT DISTINCT \"{column}\" FROM \"{table}\" WHERE \"{column}\" LIKE 'tmux:old:%'")), [HIST], "{table}.{column} keeps its pane as history");
     }
     assert_eq!(rows(&db, "SELECT COALESCE(pane_key, 'NULL') || ' ' || COALESCE(host, 'NULL') || ' ' || state FROM runs WHERE host IS NULL"), ["NULL NULL closed"],
@@ -85,7 +85,6 @@ fn ac297_history_keeps_a_kept_projects_records_of_the_old_machine() {
         assert!(!text.contains("tmux:old:") && !text.contains(K3), "{file}: a closed pane's state goes: {text}");
     }
     assert!(report.contains("project API: ") && report.contains("2 runs kept") && report.contains("1 sessions' panes closed") && report.contains("2 runs' usage rows kept") && !report.contains(" lost"), "{report}");
-    assert!(report.contains("messages.pane: 2 kept as history"), "{report}");
     assert!(report.contains("history under host old") && report.contains("none of them is restored"), "{report}");
 }
 

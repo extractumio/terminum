@@ -30,41 +30,41 @@ enum OnDrop {
     Null,
     /// a project's or an agent's place: a project goes only by name (--keep-project, --drop-project)
     Refuse,
-    /// a history pane's record (--history): the row stays, its key rewritten to the history server's
-    History,
 }
 
-impl OnDrop {
-    fn name(self) -> &'static str {
-        match self { OnDrop::Row => "row", OnDrop::Null => "null", OnDrop::Refuse => "refuse", OnDrop::History => "history" }
-    }
-}
+const COLUMNS: [(&str, &str, Kind, OnDrop); 16] = [
+    ("runs", "pane_key", Kind::Key, OnDrop::Row),
+    ("runs", "host", Kind::HostOrNull, OnDrop::Row),
+    ("project_members", "pane_key", Kind::Key, OnDrop::Row),
+    ("supervisor_panes", "pane_key", Kind::Key, OnDrop::Row),
+    ("messages", "pane", Kind::Key, OnDrop::Row),
+    ("messages", "host", Kind::Host, OnDrop::Row),
+    ("inputs", "pane", Kind::Key, OnDrop::Row),
+    ("user_interaction", "pane", Kind::Key, OnDrop::Row),
+    ("tasks", "session_key", Kind::Key, OnDrop::Null),
+    ("tasks", "made_in", Kind::Key, OnDrop::Null),
+    ("reports", "session_key", Kind::Key, OnDrop::Null),
+    ("integration_batches", "pane", Kind::Key, OnDrop::Null),
+    ("integration_verifies", "pane", Kind::Key, OnDrop::Null),
+    ("servers", "start", Kind::Prefix, OnDrop::Row),
+    ("projects", "host", Kind::HostOrNull, OnDrop::Refuse),
+    ("agents", "host", Kind::HostOrNull, OnDrop::Refuse),
+];
 
-/// (table, column, what it holds, what a dropped value does, what a history pane's does: a record keeps its row
-/// under the history key, a link goes as terminumd's own do when a server starts anew, live state goes).
-const COLUMNS: [(&str, &str, Kind, OnDrop, OnDrop); 16] = [
-    ("runs", "pane_key", Kind::Key, OnDrop::Row, OnDrop::Null),
-    ("runs", "host", Kind::HostOrNull, OnDrop::Row, OnDrop::Row),
-    ("project_members", "pane_key", Kind::Key, OnDrop::Row, OnDrop::Row),
-    ("supervisor_panes", "pane_key", Kind::Key, OnDrop::Row, OnDrop::Row),
-    ("messages", "pane", Kind::Key, OnDrop::Row, OnDrop::History),
-    ("messages", "host", Kind::Host, OnDrop::Row, OnDrop::Row),
-    ("inputs", "pane", Kind::Key, OnDrop::Row, OnDrop::History),
-    ("user_interaction", "pane", Kind::Key, OnDrop::Row, OnDrop::History),
-    ("tasks", "session_key", Kind::Key, OnDrop::Null, OnDrop::Null),
-    ("tasks", "made_in", Kind::Key, OnDrop::Null, OnDrop::Null),
-    ("reports", "session_key", Kind::Key, OnDrop::Null, OnDrop::Null),
-    ("integration_batches", "pane", Kind::Key, OnDrop::Null, OnDrop::Null),
-    ("integration_verifies", "pane", Kind::Key, OnDrop::Null, OnDrop::Null),
-    ("servers", "start", Kind::Prefix, OnDrop::Row, OnDrop::Row),
-    ("projects", "host", Kind::HostOrNull, OnDrop::Refuse, OnDrop::Refuse),
-    ("agents", "host", Kind::HostOrNull, OnDrop::Refuse, OnDrop::Refuse),
+/// What a history pane (--history) leaves in the columns that differ from a dropped one's: (table, column, whether its
+/// row keeps the history key; else the link goes, as terminumd's own do when a server starts anew). A record keeps
+/// its row under the history key, so it never meets the new server's pane of that number; every other column treats
+/// a history pane as a dropped one (its link NULL, its live state's row removed).
+pub(super) const HISTORY: [(&str, &str, bool); 4] = [
+    ("messages", "pane", true),
+    ("inputs", "pane", true),
+    ("user_interaction", "pane", true),
+    ("runs", "pane_key", false),
 ];
 
 /// A column's fates, in this connection's temporary tables: its old values (NULL among them) and their new ones
-/// (NULL: the server's own machine; `history` 1 for a history pane's record), and its dropped values with what that
-/// does to their rows; each column's statements read them by `IS`.
-const FATES: &str = "CREATE TEMP TABLE relocate_to (old TEXT UNIQUE, new TEXT, history INTEGER); CREATE TEMP TABLE relocate_drop (old TEXT UNIQUE, how TEXT);";
+/// (NULL: the server's own machine), and its dropped values; each column's statements read them by `IS`.
+const FATES: &str = "CREATE TEMP TABLE relocate_to (old TEXT UNIQUE, new TEXT); CREATE TEMP TABLE relocate_drop (old TEXT UNIQUE);";
 
 pub fn sql(e: rusqlite::Error) -> String {
     e.to_string()
@@ -90,23 +90,16 @@ pub fn key_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
     COLUMNS.into_iter().filter(|c| c.2 == Kind::Key).map(|c| (c.0, c.1))
 }
 
-/// The columns whose rows a history pane keeps under its new key.
-#[cfg(test)]
-pub fn history_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
-    COLUMNS.into_iter().filter(|c| c.4 == OnDrop::History).map(|c| (c.0, c.1))
-}
-
 /// The columns that hold a host's name.
 pub fn host_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
     COLUMNS.into_iter().filter(|c| matches!(c.2, Kind::Host | Kind::HostOrNull)).map(|c| (c.0, c.1))
 }
 
-/// Every host name the store at `path` holds in a host column.
-pub fn hosts(path: &Path) -> Result<BTreeSet<String>, String> {
-    let conn = Connection::open(path).map_err(sql)?;
+/// Every host name the store holds in a host column.
+pub fn hosts(conn: &Connection) -> Result<BTreeSet<String>, String> {
     let mut out = BTreeSet::new();
     for (table, column) in host_columns() {
-        out.extend(distinct(&conn, table, column)?);
+        out.extend(distinct(conn, table, column)?);
     }
     Ok(out)
 }
@@ -114,7 +107,7 @@ pub fn hosts(path: &Path) -> Result<BTreeSet<String>, String> {
 /// Every server id the store names in a structured column.
 pub fn seen(conn: &Connection) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
-    for (table, column, _, _, _) in COLUMNS.iter().filter(|c| matches!(c.2, Kind::Key | Kind::Prefix)) {
+    for (table, column, _, _) in COLUMNS.iter().filter(|c| matches!(c.2, Kind::Key | Kind::Prefix)) {
         ids.extend(distinct(conn, table, column)?.iter().filter_map(|v| super::leftover::id_of_key(v)));
     }
     Ok(ids)
@@ -154,27 +147,20 @@ pub fn relocate(path: &Path, map: &Map, scope: Option<&super::projects::Scope>, 
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(sql)
 }
 
-fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop, on_history): (&str, &str, Kind, OnDrop, OnDrop), report: &mut Report) -> Result<(), String> {
+fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &str, Kind, OnDrop), report: &mut Report) -> Result<(), String> {
     let what = format!("{table}.{column}");
     tx.execute_batch("DELETE FROM temp.relocate_to; DELETE FROM temp.relocate_drop;").map_err(sql)?;
     let mut values: Vec<Option<String>> = distinct(tx, table, column)?.into_iter().map(Some).collect();
     if kind == Kind::HostOrNull {
         values.push(None);
     }
-    let (mut moved, mut dropped) = (false, BTreeSet::new());
+    let (mut moved, mut dropped) = (false, false);
+    let history = HISTORY.iter().find(|h| (h.0, h.1) == (table, column)).map(|h| h.2);
     for value in values {
-        let (mut how, mut history) = (on_drop, false);
         let fate = match (kind, value.as_deref()) {
-            (Kind::Key, Some(v)) => match map.history_key(v) {
-                Some(new) if on_history == OnDrop::History => {
-                    history = true;
-                    Fate::To(new)
-                }
-                Some(_) => {
-                    how = on_history;
-                    Fate::Drop
-                }
-                None => map.key(v),
+            (Kind::Key, Some(v)) => match (map.history_key(v), history) {
+                (Some(new), Some(keeps)) => Fate::To(if keeps { new } else { String::new() }),
+                _ => map.key(v),
             },
             (Kind::Prefix, Some(v)) => map.prefix(v),
             (Kind::Host, Some(v)) => map.host(v),
@@ -184,19 +170,19 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop, on_history
         match fate {
             Fate::Same => {}
             Fate::To(new) => {
-                tx.execute("INSERT INTO temp.relocate_to VALUES (?1, NULLIF(?2, ''), ?3)", (&value, new, history)).map_err(sql)?;
+                tx.execute("INSERT INTO temp.relocate_to VALUES (?1, NULLIF(?2, ''))", (&value, new)).map_err(sql)?;
                 moved = true;
             }
             Fate::Drop => {
-                tx.execute("INSERT INTO temp.relocate_drop VALUES (?1, ?2)", (&value, how.name())).map_err(sql)?;
-                dropped.insert(how.name());
+                tx.execute("INSERT INTO temp.relocate_drop VALUES (?1)", [&value]).map_err(sql)?;
+                dropped = true;
             }
         }
     }
     let c = format!("\"{table}\".\"{column}\"");
-    for how in [on_drop, on_history].into_iter().filter(|h| dropped.remove(h.name())) {
-        let cond = format!("EXISTS (SELECT 1 FROM temp.relocate_drop WHERE old IS {c} AND how = '{}')", how.name());
-        match how {
+    if dropped {
+        let cond = format!("EXISTS (SELECT 1 FROM temp.relocate_drop WHERE old IS {c})");
+        match on_drop {
             OnDrop::Refuse => {
                 let first: Option<(Option<String>, i64)> = tx.query_row(&format!("SELECT {c}, COUNT(*) FROM \"{table}\" WHERE {cond} GROUP BY {c} LIMIT 1"), [],
                     |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
@@ -206,18 +192,13 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop, on_history
             }
             OnDrop::Null => report.add(&what, "unlinked", tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = NULL WHERE {cond}"), []).map_err(sql)?),
             OnDrop::Row => delete(tx, table, &cond, report)?,
-            OnDrop::History => unreachable!("a history pane's record is rewritten, never dropped"),
         }
     }
     if moved {
-        let history: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM \"{table}\" WHERE EXISTS (SELECT 1 FROM temp.relocate_to WHERE old IS {c} AND history)"), [],
-            |r| r.get(0)).map_err(sql)?;
-        let history = history as usize;
         // one statement reads each row's old value once: hosts may swap names (a host becomes `local` while `local` becomes a host)
         let n = tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = (SELECT new FROM temp.relocate_to WHERE old IS {c}) \
                                      WHERE EXISTS (SELECT 1 FROM temp.relocate_to WHERE old IS {c})"), []).map_err(sql)?;
-        report.add(&what, "rewritten", n - history);
-        report.add(&what, "kept as history", history);
+        report.add(&what, "rewritten", n);
     }
     Ok(())
 }
@@ -239,7 +220,7 @@ pub(super) const RUN_ROWS: [(&str, &str, &str, &str); 7] = [
 /// The tables a drop deletes rows of by name: the columns' and a run's own.
 #[cfg(test)]
 pub(super) fn deleting() -> BTreeSet<&'static str> {
-    COLUMNS.iter().filter(|c| c.3 == OnDrop::Row || c.4 == OnDrop::Row).map(|c| c.0).chain(RUN_ROWS.iter().filter(|r| r.2 == "dropped").map(|r| r.0)).collect()
+    COLUMNS.iter().filter(|c| c.3 == OnDrop::Row).map(|c| c.0).chain(RUN_ROWS.iter().filter(|r| r.2 == "dropped").map(|r| r.0)).collect()
 }
 
 /// Deletes `table`'s rows where `cond`, a run's own rows with it.
