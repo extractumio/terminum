@@ -16,12 +16,15 @@ names its own server and it runs no ssh. Last, an installation is split: a sourc
 host devbox and project TWO on its own tmux becomes the new server's copy (--keep-project ONE, devbox
 its own) and the old machine's pruned one (--drop-project ONE --same-machine); a terminumd started on
 each at once shows only its own project, task, session and schedule, and runs no tmux command on the
-other's server.
+other's server. ONE also worked on the old machine's own tmux: the new copy keeps that as history
+(--history old): its finished task says what its run there spent, its message is found by its words,
+and the new server runs no ssh and no tmux command for the old machine and restores none of its sessions.
 
     python3 scripts/e2e_relocate.py      (needs terminumd built: cd terminumd && cargo build)
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -197,6 +200,22 @@ def seed_split(db, k_one, k_two, root):
     c.close()
 
 
+def seed_history(db, k_old, root):
+    """ONE's past work on the old machine's own tmux: a member pane, a finished task whose closed run there spent
+    tokens, a message and an input."""
+    c = sqlite3.connect(db)
+    c.execute("INSERT INTO project_members (project, pane_key, place) VALUES ('one', ?, 1)", (k_old,))
+    c.execute("INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body) "
+              "VALUES ('t-old', 9300, 'one', 'DONE', 'P2', 2, 'human', ?, 'ONE done there', '')", (int(time.time()),))
+    c.execute("INSERT INTO runs (id, task, agent_id, kind, command, folder, state, pane_key, project) VALUES ('r-old', 't-old', 'a', 'claude', 'claude', ?, 'closed', ?, 'one')", (root, k_old))
+    c.execute("INSERT INTO run_tasks (run, task) VALUES ('r-old', 't-old')")
+    c.execute("INSERT INTO usage (run, agent_id, at, input, output, cache_write, cache_read) VALUES ('r-old', 'a', 1, 4321, 10, 0, 0)")
+    c.execute("INSERT INTO messages (at, sender, via, pane, host, cwd, project, text) VALUES (1, 'human', 'page', ?, 'local', ?, 'one', 'onehistword typed')", (k_old, root))
+    c.execute("INSERT INTO inputs (at, ended, sender, component, kind, text, bytes, pane, machine, project, version) VALUES (1, 1, 'human', 'page', 'keys', 'ls', 2, ?, 'm', 'one', 'v')", (k_old,))
+    c.commit()
+    c.close()
+
+
 def shown(t):
     """What `t`'s page shows: its projects' ids and panes, its tasks' and schedules' titles."""
     secret = t.signin()
@@ -220,6 +239,7 @@ def split():
         os.makedirs(os.path.join(s.root, "hosthome"))
         s.start()
         tmux_on(SOCK_S, "new-session", "-d", "-s", "twos", "-c", s.root)
+        tmux_on(SOCK_S, "new-session", "-d", "-s", "oneold", "-c", s.root)
         st, body = unix_request(s.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
         ws = s.page()
         ws.send({"t": "addtmux", "server": "devbox:default", "sessions": ["ones"]})
@@ -227,12 +247,16 @@ def split():
         ws.close()
         k_one, k_two = f"tmux:devbox:default:{panes(SOCK_SH, 'ones')[0]}", f"tmux:local:{SOCK_S}:{panes(SOCK_S, 'twos')[0]}"
         s.stop()
+        k_old = f"tmux:local:{SOCK_S}:{panes(SOCK_S, 'oneold')[0]}"
         seed_split(os.path.join(s.app, "kanban.sqlite"), k_one, k_two, s.root)
+        seed_history(os.path.join(s.app, "kanban.sqlite"), k_old, s.root)
         new, old = os.path.join(n.root, "h"), os.path.join(s.root, "pruned")
-        rc1, out1 = relocate(s.home, new, "--keep-project", "ONE", "--server", f"devbox:default=local:{SOCK_SH}", "--drop", f"local:{SOCK_S}")
+        rc1, out1 = relocate(s.home, new, "--keep-project", "ONE", "--server", f"devbox:default=local:{SOCK_SH}", "--history", "old")
         rc2, out2 = relocate(s.home, old, "--drop-project", "ONE", "--same-machine", "--drop", "devbox")
         check("AC-297 split: both copies are made and say per project what was kept and removed",
-              st == 200 and rc1 == 0 and rc2 == 0 and "project ONE: " in out1 and "project TWO: " in out1 and "1 tasks removed" in out2, [body, out1, out2])
+              st == 200 and rc1 == 0 and rc2 == 0 and "project ONE: " in out1 and "project TWO: " in out1 and "2 tasks removed" in out2, [body, out1, out2])
+        check("AC-297 history: the new copy says it kept ONE's run, usage, message and input of the old machine and lost none",
+              all(re.search(rf"(: |, ){w}(,|$)", out1, re.M) for w in ("1 runs kept", "1 runs' usage rows kept", "2 messages kept", "1 inputs kept")) and " lost" not in out1, out1)
         n.home, n.app = new, os.path.join(new, "state")
         s.home, s.app = old, os.path.join(old, "state")
         for t in (n, s):
@@ -240,6 +264,8 @@ def split():
             t.log_path = os.path.join(t.home, "logs", "terminumd.log")
         s.through_fake_ssh(os.path.join(s.root, "hosthome"), SOCK_SH, os.path.join(s.root, "ssh-pids-after"))
         logs = {t: logging_tmux(t) for t in (n, s)}
+        n.through_fake_ssh(os.path.join(n.root, "hosthome"), SOCK_SH, os.path.join(n.root, "ssh-pids-new"))
+        os.makedirs(os.path.join(n.root, "hosthome"))
         n.start()
         s.start(keep_tmux=True)
         k_new = k_one.replace("tmux:devbox:default:", f"tmux:local:{SOCK_SH}:")
@@ -250,7 +276,17 @@ def split():
             check(f"AC-297 split: the {'new server' if t is n else 'pruned old machine'} shows only project {word}, its task, session and schedule",
                   ids == [mine] and key in json.dumps(projects) and f"{word} task" in tasks and f"{gone} task" not in tasks
                   and f"{word} nightly" in schedules and f"{gone} nightly" not in schedules, [ids, projects, tasks[:400], schedules[:400]])
+        secret = n.signin()
+        board = api(n, secret, "/api/tasks?status=DONE")[1]
+        done = [t for t in board.get("tasks") or [] if t["name"] == "ONE done there"]
+        found = api(n, secret, "/api/messages?q=onehistword")[1].get("items", [])
+        k_hist = k_old.replace(f"tmux:local:{SOCK_S}:", f"tmux:old:{SOCK_S}:")
+        check("AC-297 history: the new server's card says what ONE's run on the old machine spent, and the search finds its message",
+              len(done) == 1 and done[0].get("spent", {}).get("input") == 4321 and [m.get("key") for m in found] == [k_hist], [done, found, json.dumps(board)[:600]])
         time.sleep(10)
+        own = tmux_on(n.tmux_socket, "list-sessions", "-F", "#{session_name}").split()
+        check("AC-297 history: the new server restores none of the old machine's sessions and reaches no host over ssh",
+              not {"oneold", "twos"} & set(own) and not os.path.exists(os.path.join(n.root, "ssh-pids-new")), [own, n.log()])
         for t, foreign in ((n, SOCK_S), (s, SOCK_SH)):
             check(f"AC-297 split: the {'new server' if t is n else 'pruned old machine'} runs no tmux command on the other's server",
                   not named(logs[t], (foreign,)), named(logs[t], (foreign,))[:5])

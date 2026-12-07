@@ -5,6 +5,7 @@
 //! to the live installation and act on nothing.
 
 mod files;
+mod history;
 mod home;
 mod leftover;
 pub mod map;
@@ -22,6 +23,8 @@ mod tests_source;
 mod tests_drop;
 #[cfg(test)]
 mod tests_projects;
+#[cfg(test)]
+mod tests_history;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,7 +32,7 @@ use std::path::{Path, PathBuf};
 use map::{Fate, Map, LOCAL};
 
 pub const USAGE: &str = "usage: terminum relocate --from <home> --to <new home> [--server OLD=NEW]... [--drop HOST|SERVER]... \
-    [--keep-project P... | --drop-project P...] [--same-machine] [--rehearsal]";
+    [--keep-project P... | --drop-project P...] [--same-machine | --history NAME] [--rehearsal]";
 
 /// What the copy holds of the source state folder; the store is copied apart. Anything else is named, not copied:
 /// sign-ins and the password (the user signs in again), this machine's id for its hosts' links, runtime files, backups.
@@ -54,6 +57,8 @@ pub struct Args {
     pub drop_projects: Vec<String>,
     /// the server's own machine stays its own: a pruned copy for the same machine
     pub same_machine: bool,
+    /// the old machine's servers neither mapped nor dropped become history under this host name
+    pub history: Option<String>,
     pub rehearsal: bool,
 }
 
@@ -70,6 +75,7 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
             "--keep-project" => a.keep_projects.push(value()?),
             "--drop-project" => a.drop_projects.push(value()?),
             "--same-machine" => a.same_machine = true,
+            "--history" => a.history = Some(value()?),
             "--rehearsal" => a.rehearsal = true,
             _ => return Err(USAGE.into()),
         }
@@ -180,7 +186,7 @@ pub fn run(a: &Args) -> Result<Report, String> {
     if a.same_machine && a.drop_projects.is_empty() {
         return Err("--same-machine makes the old machine's pruned copy: name the projects it drops (--drop-project)".into());
     }
-    let mut map = Map::new(&a.servers, &a.drops, a.same_machine)?;
+    let mut map = Map::new(&a.servers, &a.drops, a.same_machine, a.history.as_deref())?;
     let src_state = a.from.join("state");
     if !src_state.join(STORE).is_file() {
         return Err(format!("{} holds no {STORE}: --from names a terminum home folder (~/.terminum)", src_state.display()));
@@ -225,11 +231,26 @@ pub fn run(a: &Args) -> Result<Report, String> {
     not_copied(&a.from, &[&HOME_FILES[..], &["state", "sessions"]].concat(), "the home folder", &mut report);
     let settings: serde_json::Value = std::fs::read_to_string(tmp.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let private = format!("{LOCAL}:{}", settings["tmux"]["socket"].as_str().unwrap_or(&crate::settings::Settings::default().tmux_socket));
-    let seen = seen(&state, &src_state, &settings, &private)?;
-    let scope = scoped(&state.join(STORE), a, &mut map, &seen, &settings, &mut report)?;
-    map.check(&seen, &private, |h| home::host_socket(&settings, h))?;
+    let (seen, scope) = {
+        let conn = rusqlite::Connection::open(state.join(STORE)).map_err(store::sql)?;
+        let seen = seen(&conn, &state, &src_state, &settings, &private)?;
+        // every host the source names: its servers', its records' and the store's
+        let mut hosts: BTreeSet<String> = seen.iter().map(|id| map::name(id).to_string()).collect();
+        hosts.extend(settings["hosts"].as_object().into_iter().flat_map(|o| o.keys().cloned()));
+        let scope = scoped(&conn, a, &mut map, hosts.clone(), &mut report)?;
+        hosts.extend(store::hosts(&conn)?);
+        map.check(&seen, &private, &hosts, |h| home::host_socket(&settings, h))?;
+        if map.machine_left() && !a.rehearsal {
+            history::live_work(&conn, scope.as_ref().map_or(&BTreeSet::new(), |s| &s.removed))?;
+        }
+        (seen, scope)
+    };
+    if let Some(name) = &a.history {
+        report.note(history::note(name));
+    }
     store::relocate(&state.join(STORE), &map, scope.as_ref(), a.rehearsal, &mut report)?;
-    if scope.is_some() {
+    if let Some(scope) = &scope {
+        projects::compare(&state.join(STORE), scope, &mut report)?;
         projects::attachments(&state, &mut report)?;
     }
     let shown = files::relocate(&state, &map, &private, &mut report)?;
@@ -254,15 +275,12 @@ pub fn run(a: &Args) -> Result<Report, String> {
 }
 
 /// The projects `a` removes, said per project, their panes set in `map`, and in a keep scope the hosts nothing
-/// kept names dropped.
-fn scoped(store: &Path, a: &Args, map: &mut Map, seen: &BTreeSet<String>, settings: &serde_json::Value, report: &mut Report) -> Result<Option<projects::Scope>, String> {
-    let conn = rusqlite::Connection::open(store).map_err(store::sql)?;
-    let Some(scope) = projects::scope(&conn, &a.keep_projects, &a.drop_projects)? else { return Ok(None) };
-    projects::count(&conn, &scope, report)?;
-    let panes = projects::panes(&conn, &scope)?;
-    let mut hosts: BTreeSet<String> = seen.iter().map(|id| map::name(id).to_string()).collect();
-    hosts.extend(settings["hosts"].as_object().into_iter().flat_map(|o| o.keys().cloned()));
-    let unused = projects::unused_hosts(&conn, &scope, &panes, hosts, |h| map.names_host(h))?;
+/// kept names dropped; `hosts` the hosts the source names outside the store.
+fn scoped(conn: &rusqlite::Connection, a: &Args, map: &mut Map, hosts: BTreeSet<String>, report: &mut Report) -> Result<Option<projects::Scope>, String> {
+    let Some(mut scope) = projects::scope(conn, &a.keep_projects, &a.drop_projects)? else { return Ok(None) };
+    projects::count(conn, &mut scope, report)?;
+    let panes = projects::panes(conn, &scope)?;
+    let unused = projects::unused_hosts(conn, &scope, &panes, hosts, |h| map.names_host(h))?;
     if !unused.is_empty() && scope.keep {
         report.note(format!("hosts no kept project, agent or pane names are dropped with their records: {}", unused.join(", ")));
         map.drop_hosts(unused);
@@ -275,9 +293,8 @@ fn scoped(store: &Path, a: &Args, map: &mut Map, seen: &BTreeSet<String>, settin
 
 /// Every server id the source names: in the store's structured columns, the state's JSON, layout.json's servers
 /// and own sessions, the lastlines folders and the attach map's sockets.
-fn seen(state: &Path, src_state: &Path, settings: &serde_json::Value, private: &str) -> Result<BTreeSet<String>, String> {
-    let conn = rusqlite::Connection::open(state.join(STORE)).map_err(store::sql)?;
-    let mut ids = store::seen(&conn)?;
+fn seen(conn: &rusqlite::Connection, state: &Path, src_state: &Path, settings: &serde_json::Value, private: &str) -> Result<BTreeSet<String>, String> {
+    let mut ids = store::seen(conn)?;
     ids.extend(leftover::ids_in_files(state));
     let layout: serde_json::Value = std::fs::read_to_string(state.join("layout.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     ids.extend(layout["servers"].as_object().into_iter().flat_map(|o| o.keys().cloned()));

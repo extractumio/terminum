@@ -31,6 +31,8 @@ pub struct Map {
     panes: Panes,
     /// the old machine's servers stay its own (--same-machine)
     same_machine: bool,
+    /// the name its servers no --server maps and no --drop names are history under (--history)
+    history: Option<String>,
 }
 
 impl Panes {
@@ -66,9 +68,18 @@ fn id_of(arg: &str) -> Result<String, String> {
 }
 
 impl Map {
-    /// From `--server OLD=NEW`, `--drop NAME|ID` and `--same-machine`; Err: a map that cannot be followed.
-    pub fn new(servers: &[String], drops: &[String], same_machine: bool) -> Result<Map, String> {
-        let mut m = Map { same_machine, ..Map::default() };
+    /// From `--server OLD=NEW`, `--drop NAME|ID`, `--same-machine` and `--history NAME`; Err: a map that cannot be
+    /// followed.
+    pub fn new(servers: &[String], drops: &[String], same_machine: bool, history: Option<&str>) -> Result<Map, String> {
+        let mut m = Map { same_machine, history: history.map(str::to_string), ..Map::default() };
+        if let Some(h) = history {
+            if same_machine {
+                return Err("--history keeps the old machine's sessions as history on another server: --same-machine keeps them its own".into());
+            }
+            if h == LOCAL || !crate::settings::is_name(h) {
+                return Err(format!("--history {h}: {}: name the old machine by a name no host has", if h == LOCAL { "the server's own machine is `local`" } else { "not a host's name" }));
+            }
+        }
         for d in drops {
             if d.contains(':') {
                 m.servers.insert(id_of(d)?, None);
@@ -99,6 +110,9 @@ impl Map {
             }
             m.servers.insert(old, Some(new));
         }
+        if let Some(h) = history.filter(|h| m.names_host(h) || targets.iter().any(|t| name(t) == *h)) {
+            return Err(format!("--history {h}: the map names host {h}: name the old machine by a name no host has"));
+        }
         for t in &targets {
             if m.servers.contains_key(t) {
                 return Err(format!("{t} is mapped and mapped to: relocate once for each step"));
@@ -120,11 +134,33 @@ impl Map {
         self.dropped_hosts.contains(host) || self.servers.keys().any(|id| name(id) == host)
     }
 
+    /// Whether the old machine's own NULL or `local` stays the server's own machine for runs that were there: no
+    /// server of it becomes a host's and it is not the same machine (`--history`, `--drop`).
+    pub fn machine_left(&self) -> bool {
+        !self.same_machine && !self.hosts.contains_key(LOCAL)
+    }
+
+    /// The history key of pane key `key` (an old one): `tmux:<history>:<socket>:%N` for a pane of the old machine's
+    /// server that no --server maps and no --drop names and no project scope removes.
+    pub fn history_key(&self, key: &str) -> Option<String> {
+        if self.pane_gone(key) {
+            return None;
+        }
+        self.history_of(key)
+    }
+
+    /// The same by its server alone.
+    fn history_of(&self, key: &str) -> Option<String> {
+        let h = self.history.as_deref()?;
+        let (host, socket, pane) = crate::tmux::parse_key(key)?;
+        (host == LOCAL && !self.servers.contains_key(&format!("{host}:{socket}"))).then(|| format!("tmux:{h}:{socket}:{pane}"))
+    }
+
     /// The panes a project scope removes; set after the server map, whose rewrite of the kept keys it reads.
     pub fn set_panes(&mut self, panes: Panes) {
         self.panes = match panes {
             Panes::Keep(kept, _) => {
-                let after = kept.iter().map(|k| match self.server_key(k) { Fate::To(new) => new, _ => k.clone() }).collect();
+                let after = kept.iter().map(|k| match self.server_key(k) { Fate::To(new) => new, _ => self.history_of(k).unwrap_or_else(|| k.clone()) }).collect();
                 Panes::Keep(kept, after)
             }
             p => p,
@@ -156,8 +192,12 @@ impl Map {
     }
 
     /// Refusals that need what the source holds: `seen` every server id it names, `private` its own tmux's id,
-    /// `host_socket(name)` the tmux socket the source's settings give host `name` (a host's is `default`).
-    pub fn check(&self, seen: &BTreeSet<String>, private: &str, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
+    /// `hosts` every host name it holds, `host_socket(name)` the tmux socket the source's settings give host `name`
+    /// (a host's is `default`).
+    pub fn check(&self, seen: &BTreeSet<String>, private: &str, hosts: &BTreeSet<String>, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
+        if let Some(h) = self.history.as_ref().filter(|h| hosts.contains(*h)) {
+            return Err(format!("--history {h}: the state names a host {h}: name the old machine by a name no host has"));
+        }
         let open: Vec<&str> = seen.iter().filter(|s| name(s) == LOCAL && self.server(s) == Fate::Same).map(String::as_str).collect();
         if !open.is_empty() && !self.same_machine {
             return Err(format!("the old machine's servers must be mapped to a host's (--server) or dropped (--drop): {}", open.join(", ")));
@@ -177,12 +217,13 @@ impl Map {
         Ok(())
     }
 
-    /// A server id's fate.
+    /// A server id's fate; a history server's is Drop: what is not a record of it goes (`history_key`).
     pub fn server(&self, id: &str) -> Fate {
         match self.servers.get(id) {
             Some(Some(new)) => Fate::To(new.clone()),
             Some(None) => Fate::Drop,
             None if self.dropped_hosts.contains(name(id)) => Fate::Drop,
+            None if self.history.is_some() && name(id) == LOCAL => Fate::Drop,
             None => Fate::Same,
         }
     }

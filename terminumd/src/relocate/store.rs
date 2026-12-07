@@ -51,6 +51,17 @@ const COLUMNS: [(&str, &str, Kind, OnDrop); 16] = [
     ("agents", "host", Kind::HostOrNull, OnDrop::Refuse),
 ];
 
+/// What a history pane (--history) leaves in the columns that differ from a dropped one's: (table, column, whether its
+/// row keeps the history key; else the link goes, as terminumd's own do when a server starts anew). A record keeps
+/// its row under the history key, so it never meets the new server's pane of that number; every other column treats
+/// a history pane as a dropped one (its link NULL, its live state's row removed).
+pub(super) const HISTORY: [(&str, &str, bool); 4] = [
+    ("messages", "pane", true),
+    ("inputs", "pane", true),
+    ("user_interaction", "pane", true),
+    ("runs", "pane_key", false),
+];
+
 /// A column's fates, in this connection's temporary tables: its old values (NULL among them) and their new ones
 /// (NULL: the server's own machine), and its dropped values; each column's statements read them by `IS`.
 const FATES: &str = "CREATE TEMP TABLE relocate_to (old TEXT UNIQUE, new TEXT); CREATE TEMP TABLE relocate_drop (old TEXT UNIQUE);";
@@ -82,6 +93,15 @@ pub fn key_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// The columns that hold a host's name.
 pub fn host_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
     COLUMNS.into_iter().filter(|c| matches!(c.2, Kind::Host | Kind::HostOrNull)).map(|c| (c.0, c.1))
+}
+
+/// Every host name the store holds in a host column.
+pub fn hosts(conn: &Connection) -> Result<BTreeSet<String>, String> {
+    let mut out = BTreeSet::new();
+    for (table, column) in host_columns() {
+        out.extend(distinct(conn, table, column)?);
+    }
+    Ok(out)
 }
 
 /// Every server id the store names in a structured column.
@@ -135,9 +155,13 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &s
         values.push(None);
     }
     let (mut moved, mut dropped) = (false, false);
+    let history = HISTORY.iter().find(|h| (h.0, h.1) == (table, column)).map(|h| h.2);
     for value in values {
         let fate = match (kind, value.as_deref()) {
-            (Kind::Key, Some(v)) => map.key(v),
+            (Kind::Key, Some(v)) => match (map.history_key(v), history) {
+                (Some(new), Some(keeps)) => Fate::To(if keeps { new } else { String::new() }),
+                _ => map.key(v),
+            },
             (Kind::Prefix, Some(v)) => map.prefix(v),
             (Kind::Host, Some(v)) => map.host(v),
             (Kind::HostOrNull, v) => map.host_or_local(v),
