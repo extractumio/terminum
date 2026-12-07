@@ -7,9 +7,10 @@ import { ownFile, renderMd } from "./markdown-core";
 import { highlightInto } from "./highlight";
 import "./doc.css";   // dist/renderers.css: a rendered document's look, which a report's pane loads
 
+/** A terminal's Markdown: the same rules, its line feeds kept as breaks and its text kept literal (no typographer). */
+export { terminalMarkdownHtml } from "./markdown-core";
 /** Markdown → HTML, as the panel renders a document; images show as their alt text (the page
  *  loads no image a terminal's text names, local or remote). Links are the page's to handle. */
-export { terminalMarkdownHtml } from "./markdown-core";
 export const markdownHtml = (text: string): string => renderMd(text, { dir: "/", imagePath: () => "" });
 /** A task's Markdown (terminum-kanban.md AC-109): the same rules, and its own files' pictures. */
 /** said: a comment's, its label lines set apart (said.ts, AC-149). */
