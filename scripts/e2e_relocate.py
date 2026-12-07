@@ -7,24 +7,33 @@ host's) with its session "work" attached; then, A stopped, a project holding a p
 linked to one, its run, a plan, an unread mark, a Files state and a message. `terminum relocate`
 moves it: A's own tmux becomes host "mac"'s, devbox's becomes this machine's own. Server B started on
 the result reaches A's tmux as host "mac" and devbox's as its own attached one: it keeps every one of
-them under the new keys and restores none of A's sessions into its own tmux. Then A runs again: a copy
-is refused without --rehearsal, made with it, and started: it reaches no tmux but its own and runs
-no ssh.
+them under the new keys and restores none of A's sessions into its own tmux. Then A runs again, its
+store large enough that a copy lasts a while: a copy is refused without --rehearsal; made with it while
+A writes tasks, A keeps every write, its files and a whole store, and answers; made while A starts
+again on a cleanly closed store, A keeps its -wal and -shm. The copy refuses to start on A's state
+folder, then started beside the running A, for 20 s every tmux command it runs (logged by a wrapper)
+names its own server and it runs no ssh.
 
     python3 scripts/e2e_relocate.py      (needs terminumd built: cd terminumd && cargo build)
 """
 import json
 import os
+import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e_remote import api  # noqa: E402
 from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, unix_request, wait_for  # noqa: E402
 from testrun import adopt, free_port, own  # noqa: E402
 
 SOCK_A, SOCK_B, SOCK_H = own("tm-test-rla"), own("tm-test-rlb"), own("tm-test-rlh")
+# A's own tmux becomes host mac's, host devbox's becomes the new server's own
+MAP = ("--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}")
 
 
 def on_state(t):
@@ -39,9 +48,9 @@ def panes(socket, session):
 
 
 def relocate(home, to, *args):
-    r = subprocess.run([BIN, "relocate", "--from", home, "--to", to, *args], capture_output=True, text=True, timeout=60,
-                       env={k: v for k, v in os.environ.items() if not k.startswith("TM_")})
-    return r.returncode, r.stdout + r.stderr
+    p = relocating(home, to, *args)
+    out = p.communicate(timeout=300)[0]
+    return p.returncode, out
 
 
 def seed(db, k_api, k_work, root):
@@ -67,6 +76,105 @@ def rows(db, q):
     finally:
         c.close()
 
+
+def bulk(db, mb):
+    """About `mb` MB more of the store, in a table of its own: a copy of it lasts a second or two."""
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE IF NOT EXISTS e2e_bulk (b BLOB)")
+    c.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO e2e_bulk SELECT randomblob(2000) FROM n", (mb * 500,))
+    c.commit()
+    c.close()
+
+
+def relocating(home, to, *args):
+    """A relocation started, not waited for."""
+    return subprocess.Popen([BIN, "relocate", "--from", home, "--to", to, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env={k: v for k, v in os.environ.items() if not k.startswith("TM_")})
+
+
+def add_task(t, secret, title):
+    st, body = api(t, secret, "/api/tasks", method="POST", body=json.dumps({"title": title}).encode(),
+                   headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{t.port}"})
+    return st == 200
+
+
+def source_whole(t):
+    """The source's store reads whole and its terminumd answers."""
+    return rows(os.path.join(t.app, "kanban.sqlite"), "PRAGMA integrity_check") == ["ok"] and unix_request(t.sock, "GET", "/health")[0] == 200
+
+
+def busy_copy(a, to, *args):
+    """A rehearsal copy of A while A writes tasks: A keeps each write, its folder's files, its store whole, and answers."""
+    secret = a.signin()
+    before = sorted(os.listdir(a.app))
+    made, stop = [], threading.Event()
+
+    def write():
+        while not stop.is_set():
+            made.append(add_task(a, secret, f"busy {len(made)}"))
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        p = relocating(a.home, to, *args)
+        out = p.communicate(timeout=300)[0]
+    finally:
+        stop.set()
+        writer.join(60)
+    check("AC-297 a rehearsal copy is made from a running source while it writes", p.returncode == 0 and "as a rehearsal copy" in out and len(made) > 1, [out, len(made)])
+    kept = rows(os.path.join(a.app, "kanban.sqlite"), "SELECT COUNT(*) FROM tasks WHERE title LIKE 'busy %'")
+    check("AC-297 the source keeps every write made during the copy, its store whole, its files as they were, and answers",
+          all(made) and kept == [len(made)] and source_whole(a) and sorted(os.listdir(a.app)) == before, [kept, len(made), before, sorted(os.listdir(a.app))])
+
+
+def inodes(db):
+    """The store's -wal and -shm, by their files' identity (None: absent)."""
+    return [os.stat(db + x).st_ino if os.path.exists(db + x) else None for x in ("-wal", "-shm")]
+
+
+def restart_during_copy(a, to):
+    """A stopped, its store closed cleanly, a copy started, A started again while it is made: A keeps its -wal and
+    -shm and its writes."""
+    a.stop()
+    db = os.path.join(a.app, "kanban.sqlite")
+    rows(db, "SELECT COUNT(*) FROM sqlite_master")  # a store closed cleanly: its last connection takes its -wal and -shm
+    check("AC-297 setup: the stopped source's store has no -wal and -shm", inodes(db) == [None, None], os.listdir(a.app))
+    p = relocating(a.home, to, *MAP, "--rehearsal")
+    try:
+        wait_for(lambda: os.path.exists(os.path.join(os.path.dirname(to), "." + os.path.basename(to) + ".relocating", "state", "kanban.sqlite")), bool, 60, 0.005)
+        a.start(keep_tmux=True)
+        during = p.poll() is None
+        files = inodes(db)
+        out = p.communicate(timeout=300)[0]
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    check("AC-297 the source's terminumd started again while the copy was made", during and p.returncode == 0, out)
+    # the same files, not new ones: a -shm made anew beside a running server is a second wal-index
+    kept = inodes(db)
+    wrote = add_task(a, a.signin(), "after the copy")
+    check("AC-297 the restarted source keeps its -wal and -shm, its later writes and a whole store",
+          None not in files and kept == files and wrote
+          and rows(db, "SELECT COUNT(*) FROM tasks WHERE title = 'after the copy'") == [1] and source_whole(a), [files, kept, wrote])
+    shutil.rmtree(to, ignore_errors=True)               # a copy of the large store, no longer needed
+
+
+def logging_tmux(t):
+    """`t` runs tmux only through a wrapper that logs each command line first; the log's path."""
+    folder, log = os.path.join(t.root, "bin"), os.path.join(t.root, "tmux-commands")
+    os.makedirs(folder)
+    wrapper = os.path.join(folder, "tmux")
+    with open(wrapper, "w") as f:
+        f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(log)}\nexec {shlex.quote(shutil.which("tmux"))} "$@"\n')
+    os.chmod(wrapper, 0o700)
+    t.env.update(TM_TMUX=wrapper, PATH=folder + os.pathsep + t.env.get("PATH", ""))
+    return log
+
+
+def named(log, sockets):
+    """The logged tmux commands naming one of `sockets`."""
+    lines = open(log).read().splitlines() if os.path.exists(log) else []
+    return [line for line in lines if any(w == "-L" and nxt in sockets for w, nxt in zip(line.split(), line.split()[1:]))]
 
 def main():
     a = on_state(Terminumd(free_port(), SOCK_A, settings={"tmux": {"socket": SOCK_A}}))
@@ -105,7 +213,7 @@ def main():
             json.dump({"sessions": []}, f)
 
         new_home = os.path.join(b.root, "h")
-        rc, out = relocate(a.home, new_home, "--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}")
+        rc, out = relocate(a.home, new_home, *MAP)
         check("AC-297 relocate moves the stopped state and says its counts and the sign-in", rc == 0 and "project_members.pane_key: 2 rewritten" in out
               and "Sign in again" in out and "signins.json" in out, out)
         k_mac, k_here = k_api.replace(f"tmux:local:{SOCK_A}:", "tmux:mac:default:"), k_work.replace("tmux:devbox:default:", f"tmux:local:{SOCK_H}:")
@@ -143,16 +251,16 @@ def main():
         check("AC-297 B's own tmux restores no session of A", "api" not in own_sessions, own_sessions)
         b.stop()
 
-        # A runs again (B stopped): only a rehearsal copy may be taken
+        # A runs again (B stopped), its store large enough that a copy of it lasts a while: only a rehearsal copy may be taken
+        bulk(os.path.join(a.app, "kanban.sqlite"), 250)
         a.start(keep_tmux=True)
-        rc, out = relocate(a.home, os.path.join(c.root, "h"), f"--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}")
+        rc, out = relocate(a.home, os.path.join(c.root, "h"), *MAP)
         check("AC-297 a running source is refused without --rehearsal, nothing written",
               rc == 1 and "Its terminumd runs: stop it first" in out and not os.path.exists(os.path.join(c.root, "h")), out)
-        rc, out = relocate(a.home, os.path.join(c.root, "h"), "--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}", "--rehearsal")
-        check("AC-297 a rehearsal copy is made from a running source", rc == 0 and "as a rehearsal copy" in out, out)
-        a.stop()
+        busy_copy(a, os.path.join(c.root, "h"), *MAP, "--rehearsal")
+        restart_during_copy(a, os.path.join(c.root, "r"))
 
-        # the rehearsal copy started: its own tmux only, no host, no ssh
+        # the rehearsal copy started while A runs: its own tmux only, no host, no ssh
         c.home, c.app = os.path.join(c.root, "h"), os.path.join(c.root, "h", "state")
         rehearsal = json.load(open(os.path.join(c.home, "settings.json")))
         c.tmux_socket = adopt(rehearsal["tmux"]["socket"])
@@ -160,13 +268,20 @@ def main():
         c.env.pop("TM_TMUX_SOCKET", None)
         c.log_path = os.path.join(c.home, "logs", "terminumd.log")
         c.through_fake_ssh(os.path.join(c.root, "nohome"), SOCK_A, os.path.join(c.root, "ssh-pids"))
-        clients = {s: tmux_on(s, "list-clients").strip() for s in (SOCK_A, SOCK_H)}
+        try:
+            r = subprocess.run([BIN], env={**c.env, "TM_APP_DIR": a.app}, capture_output=True, text=True, timeout=30)
+            refused = (r.returncode, r.stderr)
+        except subprocess.TimeoutExpired:
+            refused = ("it ran", "")
+        check("AC-297 a rehearsal copy refuses to start on another installation's state folder, which stays served",
+              refused[0] == 2 and "is a rehearsal copy" in refused[1] and "TM_APP_DIR" in refused[1] and unix_request(a.sock, "GET", "/health")[0] == 200, refused)
+        commands = logging_tmux(c)
         c.start()
-        time.sleep(4)
-        check("AC-297 the rehearsal copy runs on a tmux of its own, reaches no other and runs no ssh",
-              tmux_on(c.tmux_socket, "list-sessions", "-F", "#{session_name}").strip() != ""
-              and {s: tmux_on(s, "list-clients").strip() for s in (SOCK_A, SOCK_H)} == clients
-              and not os.path.exists(os.path.join(c.root, "ssh-pids")), [c.tmux_socket, clients, c.log()])
+        time.sleep(20)
+        reached = named(commands, (SOCK_A, SOCK_H))
+        check("AC-297 the rehearsal copy runs on a tmux of its own and, over 20 s beside the running source, runs no tmux command on the source's or a host's server and no ssh",
+              tmux_on(c.tmux_socket, "list-sessions", "-F", "#{session_name}").strip() != "" and named(commands, (c.tmux_socket,)) and not reached
+              and not os.path.exists(os.path.join(c.root, "ssh-pids")), [c.tmux_socket, reached, c.log()])
         cdb = os.path.join(c.app, "kanban.sqlite")
         check("AC-297 the rehearsal copy holds no open run and no project with Auto-Dispatcher on",
               set(rows(cdb, "SELECT state FROM runs")) <= {"left", "closed"} and rows(cdb, "SELECT COUNT(*) FROM projects WHERE auto_on = 1") == [0], rows(cdb, "SELECT state FROM runs"))

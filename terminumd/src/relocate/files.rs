@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The state folder's files in a relocation (terminum-lifecycle.md AC-297): plans.json, unread.json,
-//! workspaces.json, scheduled-prompts.json and layout.json rewritten by the map, `lastlines/<server>/` renamed.
+//! workspaces.json, scheduled-prompts.json, web-bookmarks.json and layout.json rewritten by the map, `lastlines/<server>/` renamed.
 
 use std::path::Path;
 
@@ -41,6 +41,23 @@ pub fn relocate(dir: &Path, map: &Map, private: &str, report: &mut Report) -> Re
         }
     })?;
     edit(dir, "scheduled-prompts.json", report, |v, n| array(v, |e| e.get_mut("pane"), |k| map.key(k), n))?;
+    // a bookmark's host follows its pane; one of a dropped server goes, with the text it holds
+    edit(dir, "web-bookmarks.json", report, |v, n| {
+        let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) else { return };
+        items.retain_mut(|e| {
+            let f = e["key"].as_str().map_or(Fate::Same, |k| map.key(k));
+            n.fate(&f);
+            match f {
+                Fate::Same => true,
+                Fate::Drop => false,
+                Fate::To(new) => {
+                    e["host"] = crate::tmux::parse_key(&new).map_or(Value::Null, |(h, _, _)| if h == LOCAL { Value::Null } else { Value::from(h) });
+                    e["key"] = Value::from(new);
+                    true
+                }
+            }
+        });
+    })?;
     let mut shown = Vec::new();
     edit(dir, "layout.json", report, |v, n| shown = layout(v, map, private, n))?;
     Ok(shown)

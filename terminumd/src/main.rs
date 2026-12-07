@@ -244,6 +244,10 @@ async fn serve() {
         return run_agent(socket).await;
     }
     let home = config::tm_home();
+    if let Err(e) = relocate::rehearsal::confined(&home, |k| std::env::var_os(k)) {
+        eprintln!("terminumd: {e}");
+        std::process::exit(2);
+    }
     let writer = logs::writer::Writer::start(home.join("logs/terminumd.log"), logs::DAEMON, Some(home.clone()))
         .unwrap_or_else(|e| { eprintln!("terminumd: cannot open diagnostic log: {e}"); std::process::exit(2) });
     logging(writer);

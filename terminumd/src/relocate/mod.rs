@@ -8,13 +8,17 @@ mod files;
 mod home;
 mod leftover;
 pub mod map;
-mod rehearsal;
+pub mod rehearsal;
 mod store;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_rehearsal;
+#[cfg(test)]
+mod tests_source;
+#[cfg(test)]
+mod tests_drop;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,6 +33,10 @@ const STATE_FILES: [&str; 8] = ["plans.json", "unread.json", "workspaces.json", 
 /// The same of the home folder (`state/`, `sessions/` apart).
 const HOME_FILES: [&str; 4] = ["settings.json", "themes", "hotkeys.json", "custom.css"];
 const STORE: &str = "kanban.sqlite";
+/// What a relocation leaves as it is, said in every report.
+const LEFT: &str = "left as they are: folders and paths (projects.dir, runs.folder, messages.cwd, inputs.cwd, workspaces' roots, \
+    integration trees), inputs.machine (the machine's name when the input was sent), the session list's order of tmux groups \
+    (a moved server's groups go to the end of the list), identities, free text and attachments";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
@@ -91,10 +99,9 @@ impl Report {
 
 /// Copies a file or folder (folders 0700, files with their mode).
 pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
-    use std::os::unix::fs::DirBuilderExt;
     let err = |e: std::io::Error| format!("{}: {e}", from.display());
     if from.is_dir() {
-        std::fs::DirBuilder::new().mode(0o700).create(to).map_err(err)?;
+        mkdir(to, false)?;
         for e in std::fs::read_dir(from).map_err(err)?.flatten() {
             copy_tree(&e.path(), &to.join(e.file_name()))?;
         }
@@ -102,6 +109,28 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     } else {
         std::fs::copy(from, to).map(drop).map_err(err)
     }
+}
+
+/// The file in a copy being built that says relocate made it, so a run removes only its own leftover.
+const MARK: &str = ".relocate";
+
+/// `p` absolute, its existing part resolved (links, `..`), the rest as written.
+fn resolved(p: &Path) -> Result<PathBuf, String> {
+    let abs = std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    crate::files::resolved(&abs).ok_or_else(|| format!("{}: not a folder's path", p.display()))
+}
+
+/// Whether the existing part of resolved path `inner` lies in folder `outer`, judged by the folders' identity:
+/// a path's case on a case-insensitive disk or a hard-linked name does not hide it.
+fn within(inner: &Path, outer: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(o) = std::fs::metadata(outer) else { return false };
+    inner.ancestors().filter_map(|a| std::fs::metadata(a).ok()).any(|m| (m.dev(), m.ino()) == (o.dev(), o.ino()))
+}
+
+/// Makes folder `dir` (0700), with its parents when `all`.
+fn mkdir(dir: &Path, all: bool) -> Result<(), String> {
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(all), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// Whether a terminumd answers on the source's socket.
@@ -143,19 +172,34 @@ pub fn run(a: &Args) -> Result<Report, String> {
     if a.to.exists() {
         return Err(format!("{} exists: relocate writes a new folder", a.to.display()));
     }
-    let name = a.to.file_name().ok_or("--to names no folder")?.to_string_lossy().to_string();
-    let tmp = a.to.with_file_name(format!(".{name}.relocating"));
-    let _ = std::fs::remove_dir_all(&tmp);              // only relocate makes it: one a killed run left
+    let (from, to) = (resolved(&a.from)?, resolved(&a.to)?);
+    if within(&to, &from) || within(&from, &to) {
+        return Err(format!("{} and {} hold one another: write the new home outside the source", to.display(), from.display()));
+    }
+    let name = to.file_name().ok_or("--to names no folder")?.to_string_lossy().to_string();
+    let tmp = to.with_file_name(format!(".{name}.relocating"));
+    if tmp.exists() {
+        if !tmp.join(MARK).is_file() {
+            return Err(format!("{} exists and relocate did not make it: move it away or choose another --to", tmp.display()));
+        }
+        std::fs::remove_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;      // one a killed run left
+    }
+    if let Some(parent) = tmp.parent() {
+        mkdir(parent, true)?;
+    }
+    mkdir(&tmp, false)?;
     let mut partial = Partial(tmp.clone());
+    std::fs::write(tmp.join(MARK), "").map_err(|e| format!("{}: {e}", tmp.display()))?;
     let state = tmp.join("state");
-    for dir in [&tmp, &state, &state.join("lastlines"), &tmp.join("sessions")] {
-        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for dir in [&state, &state.join("lastlines"), &tmp.join("sessions")] {
+        mkdir(dir, false)?;
     }
     let mut report = Report::default();
+    report.note(LEFT.into());
     store::copy(&src_state.join(STORE), &state.join(STORE))?;
-    for (from, to, kept) in [(&src_state, &state, &STATE_FILES[..]), (&a.from, &tmp, &HOME_FILES[..])] {
-        for f in kept.iter().filter(|f| from.join(f).exists()) {
-            copy_tree(&from.join(f), &to.join(f))?;
+    for (src, dst, kept) in [(&src_state, &state, &STATE_FILES[..]), (&a.from, &tmp, &HOME_FILES[..])] {
+        for f in kept.iter().filter(|f| src.join(f).exists()) {
+            copy_tree(&src.join(f), &dst.join(f))?;
         }
     }
     not_copied(&src_state, &[&STATE_FILES[..], &[STORE, "lastlines"]].concat(), "state", &mut report);
@@ -169,12 +213,19 @@ pub fn run(a: &Args) -> Result<Report, String> {
     files::lastlines(&src_state.join("lastlines"), &state.join("lastlines"), &map, &mut report)?;
     home::settings(&tmp, &map, &shown, &mut report)?;
     if a.rehearsal {
+        // a copy without settings would run on the default socket: the live installation's tmux
+        if !tmp.join("settings.json").exists() {
+            crate::config::write_private(&tmp.join("settings.json"), b"{}").map_err(|e| format!("{}: {e}", tmp.display()))?;
+        }
         files::edit(&tmp, "settings.json", &mut Report::default(), |v, _| rehearsal::settings(v, &mut report))?;
+        std::fs::write(tmp.join(rehearsal::MARK), format!("{}\n", rehearsal::WHY)).map_err(|e| format!("{}: {e}", tmp.display()))?;
     }
     home::sessions(&a.from.join("sessions"), &tmp.join("sessions"), &map, &mut report)?;
     let gone: BTreeSet<String> = seen.iter().filter(|id| !matches!(map.server(id), Fate::Same)).cloned().collect();
-    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &mut report)?;
-    std::fs::rename(&tmp, &a.to).map_err(|e| format!("{}: {e}", a.to.display()))?;
+    let dropped: BTreeSet<String> = gone.iter().filter(|id| matches!(map.server(id), Fate::Drop)).cloned().collect();
+    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &dropped, &mut report)?;
+    std::fs::remove_file(tmp.join(MARK)).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &to).map_err(|e| format!("{}: {e}", a.to.display()))?;
     partial.0 = PathBuf::new();
     Ok(report)
 }

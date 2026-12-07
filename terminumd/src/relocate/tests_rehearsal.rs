@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::map::{Fate, Map};
 use super::run;
-use super::tests::{fixture, moved, read, rows, snapshot, K3};
+use super::tests::{fixture, moved, read, rows, K3};
 
 #[test]
 fn ac297_a_rehearsal_copy_acts_on_nothing() {
@@ -42,20 +42,40 @@ fn ac297_a_rehearsal_copy_acts_on_nothing() {
     assert_eq!(st["attach"], json!({}), "no tmux of the user's");
     assert!(st["tmux"]["socket"].as_str().unwrap().starts_with("terminum-rehearsal-"), "{st}");
     assert!(report.contains("schedules paused") || report.contains("open runs let go"), "{report}");
+    assert!(f.to.join(super::rehearsal::MARK).is_file(), "the copy says it is one");
+}
+
+#[test]
+fn ac297_a_rehearsal_copy_refuses_an_environment_pointing_elsewhere() {
+    use super::rehearsal::confined;
+    let f = fixture("e");
+    let mut a = moved(&f);
+    a.rehearsal = true;
+    std::fs::remove_file(f.from.join("settings.json")).unwrap();
+    let report = run(&a).unwrap().text();
+    let socket = read(&f.to.join("settings.json"))["tmux"]["socket"].as_str().unwrap_or_default().to_string();
+    assert!(socket.starts_with("terminum-rehearsal-"), "a source without settings still gets a socket of its own: {socket} {report}");
+    // TM_PORT given unless a case leaves it out
+    let env = |mut pairs: Vec<(&'static str, std::path::PathBuf)>| {
+        if !pairs.iter().any(|p| p.0 == "TM_PORT") {
+            pairs.push(("TM_PORT", "48090".into()));
+        }
+        move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.clone().into_os_string()).filter(|v| !v.is_empty())
+    };
+    let live = f.from.join("state");
+    assert_eq!(confined(&f.to, env(vec![])), Ok(()), "TM_HOME and TM_PORT alone");
+    assert_eq!(confined(&f.to, env(vec![("TM_APP_DIR", f.to.join("state")), ("TM_PASTE_DIR", f.to.join("tmp"))])), Ok(()), "its own folders");
+    for (var, dir, says) in [("TM_APP_DIR", live.clone(), "TM_APP_DIR"), ("TM_PASTE_DIR", f.from.join("tmp"), "TM_PASTE_DIR"),
+                             ("TM_APP_DIR", f.to.join("../h/state"), "outside it"), ("TM_TMUX_SOCKET", "terminum".into(), "TM_TMUX_SOCKET"),
+                             ("TM_PORT", "".into(), "TM_PORT is not set")] {
+        let err = confined(&f.to, env(vec![(var, dir)])).unwrap_err();
+        assert!(err.contains("is a rehearsal copy") && err.contains(says), "{err}");
+    }
+    assert_eq!(confined(&f.from, env(vec![("TM_APP_DIR", live)])), Ok(()), "a home that is no rehearsal copy is not judged");
 }
 
 fn read_line(db: &std::path::Path) -> serde_json::Value {
     serde_json::from_str(&rows(db, "SELECT settings FROM supervisor_line")[0]).unwrap()
-}
-
-#[test]
-fn ac297_a_stopped_source_stays_as_it_was_and_the_copy_never_runs_on_it() {
-    let f = fixture("u");
-    let before = snapshot(&f.from);
-    run(&moved(&f)).unwrap();
-    let after = snapshot(&f.from);
-    assert!(before == after, "nothing of the source changes, no -wal or -shm left");
-    assert!(!f.from.join("state/kanban.sqlite-wal").exists());
 }
 
 #[test]
