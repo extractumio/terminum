@@ -401,7 +401,7 @@ class SignerTest(Fixture):
     def test_a_dropped_client_still_locks_the_keychain_and_gives_the_lock_back(self):
         # exec: the stand-in is one process, as codesign is, so the signer's kill of codesign ends all of it
         signing = self.home / "signing"
-        self.command("codesign", 'case "$1" in -dv) ;; *) echo $$ > "$HOME/pid"; mv "$HOME/pid" "$HOME/signing"; exec sleep 30 ;; esac')
+        self.command("codesign", 'case "$1" in -dv) ;; *) echo $$ > "$HOME/pid"; mv "$HOME/pid" "$HOME/signing"; exec sleep 300 ;; esac')
         child = subprocess.Popen(["/usr/bin/python3", str(self.signer)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, env={**os.environ, "SSH_ORIGINAL_COMMAND": "codesign release 9"})
         codesign = None
