@@ -27,7 +27,7 @@ page: plain JavaScript, ES modules, !bundler
 | Term | Meaning |
 |---|---|
 | terminumd | `terminumd/`: server on `127.0.0.1:48080` (other devices through `tailscale serve`); control-mode client of every tmux server (local, over ssh); screens, history, typing, sessions, listings, file operations, workspaces, watcher, embedded UI |
-| tmux server | where terminals live: private local (`tmux -L terminum`, config `~/.terminum/tmux.conf`, started by terminumd); user's own, sessions attached by name (`terminum tmux attach`, AC-89: !started, !closed by terminumd); per remote host `ssh <host> tmux -C`. tmux is the emulator: terminumd reads its captures (SGR colors, OSC 8 links only), !emulates |
+| tmux server | where terminals live: private local (`tmux -L terminum`, config `~/.terminum/tmux.conf`, started by terminumd); user's own, sessions attached by name (`terminum tmux attach`; what terminumd may start or close there: terminum.md AC-89); per remote host `ssh <host> tmux -C`. tmux is the emulator: terminumd reads its captures (SGR colors, OSC 8 links only), !emulates |
 | Control client | terminumd's `tmux -C attach-session` per tmux session (plus one without output per server): notifications in (`%output`, `%layout-change`, `%window-add`…), commands out (`capture-pane`, `send-keys`, `new-window`…) |
 | terminum command | same binary as terminumd (`terminum help` lists commands), over `~/.terminum/state/terminumd.sock` |
 | Hooks and MCP | `terminum hooks install`: Claude Code's and Codex's hooks, `terminum mcp` server: feed agents' states, plans, notes for the user (`docs/USAGE.md` "Plans, progress and notes") |
