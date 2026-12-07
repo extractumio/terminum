@@ -120,8 +120,8 @@ def under_merges(base, root):
 
 
 def own_pass(base, root=None):
-    """(True, what the checks say, the files to check again) when they keep the pass of the newest commit under the
-    tree's merges of `base` whose content passed (in this tree, or clean in any), else (False, why not, None). Kept
+    """(what the checks say, the files to check again) when they keep the pass of the newest commit under the
+    tree's merges of `base` whose content passed (in this tree, or clean in any), else (why not, None). Kept
     unless `base` changed the checks and the landing themselves (PIPELINE). Checked again: every file but its own
     that is still as it had it and the merged target's that is as the target has it, so one both changed, however
     it merged, one edited in a merge, and one whose change, its own or the target's, a merge dropped. None such:
@@ -129,19 +129,19 @@ def own_pass(base, root=None):
     root = root or REPO
     under = [] if git("status", "--porcelain", cwd=root, check=False).strip() else list(under_merges(base, root))
     if not under:
-        return False, f"no pass on this content, and HEAD is no clean merge of {base}", None
+        return f"no pass on this content, and HEAD is no clean merge of {base}", None
     own = next((commit for commit, ident in under if has_passed(ident, root)), None)
     if not own:   # a pass with a warning, a tree's own, is said with its commit; else the commit merged into last
         marks = ((commit, shared_mark(ident, root, "warned")) for commit, ident in under)
         warned = next((f"its pass on {commit[:9]} {mark.read_text().strip()}: that tree's own" for commit, mark in marks if mark and mark.exists()), None)
-        return False, warned or f"no pass recorded on {under[0][0][:9]}", None
+        return warned or f"no pass recorded on {under[0][0][:9]}", None
     names = lambda *between: set(git("diff", "--name-only", "--no-renames", *between, cwd=root).splitlines())  # noqa: E731
     if hit := names(f"{own}...{base}") & PIPELINE:
-        return False, f"{base} changed the checks since {own[:9]}: {listed(hit)}", None
+        return f"{base} changed the checks since {own[:9]}: {listed(hit)}", None
     ours, theirs = names(f"HEAD^2...{own}"), names(f"{own}...HEAD^2")   # HEAD^2: the target as merged last
     again = sorted((theirs | names(own, "HEAD")) & (ours | names("HEAD^2", "HEAD")))
     said = f"kept: checked again, what the merge of {base} changed with it: {listed(again)}" if again else f"reused: {base} changed none of its files"
-    return True, f"targeted: own pass on {own[:9]} {said}", again
+    return f"targeted: own pass on {own[:9]} {said}", again
 
 
 def listed(files):
@@ -456,9 +456,9 @@ def main(argv):
     ident = tree_id()
     # this content passed, or the commit under its merges of the base: only what a merge changed with it runs (AC-198)
     if not args.force:
-        reused, said, again = (True, f"targeted: passed already on {ident}", []) if has_passed(ident) else own_pass(args.base)
-        print(said if reused else f"targeted: no pass reused: {said}")
-        if reused and not again:
+        said, again = (f"targeted: passed already on {ident}", []) if has_passed(ident) else own_pass(args.base)
+        print(f"targeted: no pass reused: {said}" if again is None else said)
+        if again == []:
             say_late(REPO)
             if note(REPO, "skipped"):
                 print("note: --force runs them")
