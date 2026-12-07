@@ -247,10 +247,16 @@ pub fn missing_words(id: &str, status: &str, names: &[&str]) -> String {
 #[cfg(test)]
 pub const ASKED: &str = "Why you are needed: only you know which API the clients may use.\nRecommended:\n1. v2: v1 goes away in May. Other options: v1.\nDetails: the task moves the clients to one API; v1 and v2 both work today.";
 
-/// Why ask_human is refused on a task already DONE (terminum-dispatcher.md AC-157): its work is over and it archives
-/// by itself (terminum-kanban.md AC-118); a question there would only wait a day and fail it (AC-294).
+/// Why an agent cannot archive or move to TODO a task a human's RUN holds (terminum-kanban.md AC-154): open, it is
+/// finished, failed or asked on; DONE, it archives by itself (terminum-kanban.md AC-118) and nothing is left to ask.
+pub fn held(id: &str, status: &str) -> String {
+    if status == "DONE" { format!("{id} is DONE: it archives by itself after 2 days, and nothing is left to ask.") } else { format!("{id} is what a human ran: finish it, fail it, or ask.") }
+}
+
+/// Why ask_human is refused on a task already DONE (terminum-dispatcher.md AC-157): a question there would only wait a
+/// day and fail it (AC-294).
 pub fn finished(id: &str, status: &str) -> Option<String> {
-    (status == "DONE").then(|| format!("{id} is DONE: nothing is left to ask, and it archives by itself after 2 days. A note for the human goes in a comment by execute_tool(\"add_comment\", {{id, text}}) or a report by execute_tool(\"create_report\", {{task, title, summary, body}}). If a step of its work is still open, its result was wrong: say which in a comment, move {id} back to IN PROGRESS by execute_tool(\"move_task\", {{id, to}}), then ask."))
+    (status == "DONE").then(|| format!("{} A note for the human goes in a comment by execute_tool(\"add_comment\", {{id, text}}) or a report by execute_tool(\"create_report\", {{task, title, summary, body}}). If a step of its work is still open, its result was wrong: say which in a comment, then, unless a human made it DONE, move {id} back to IN PROGRESS by execute_tool(\"move_task\", {{id, to}}) and ask.", held(id, status)))
 }
 
 /// Why an agent's `questions` are refused (AC-157): the parts of QUESTIONS they lack, said with the shape; the task stays

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! A task unanswered in WAIT FOR HUMAN for a day is FAILED (AC-294): nothing waits there without end. Its questions
-//! stay on it, and RUN goes on in its conversation (AC-122). One whose agent asked only that the human check its
-//! finished result (ask_human's closes, AC-285) is DONE instead: its work is landed, and its result stands.
+//! stay on it, and RUN goes on in its conversation (AC-122). One that asked only to check a finished result fails
+//! too, saying so: no clock makes a task DONE (AC-123), a human does.
 
 use rusqlite::Transaction;
 
@@ -16,10 +16,10 @@ const MOST: i64 = 200;
 
 /// What its history says; its first line is its line's reason (terminum-kanban.md AC-117).
 pub(crate) const WORDS: &str = "No answer in 24 hours.";
-/// What the history of one asked only to check its result says of its move to DONE.
-pub(crate) const STANDS: &str = "no answer in 24 hours: its result stands, unchecked by a human";
+/// Its words for a question that asked only to check a finished result (ask_human's closes, AC-285).
+pub(crate) const UNCHECKED: &str = "No answer in 24 hours to a check of its result, which its agent says is landed: move it to DONE if it holds.";
 
-/// What is due at `now`, FAILED, or DONE where `accepts`: their IDs. The day counts from the last of its move there, a question on it, a
+/// What is due at `now`, FAILED: their IDs. The day counts from the last of its move there, a question on it, a
 /// human's comment or key's answer that has not moved it on, and its return from the archive. Left alone: one answered
 /// and queued for its agent (AC-169), which waits for no human; one whose agent waits in its window (AC-124), its run
 /// alive and its slot held either way; one the Supervisor asked on, whose screen lists that decision while it waits
@@ -34,33 +34,25 @@ pub fn due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
         AND COALESCE((SELECT q.author FROM events q WHERE q.task = t.id AND q.kind = 'comment' AND json_extract(q.data, '$.questions') IS NOT NULL
             ORDER BY q.rowid DESC LIMIT 1), '') NOT LIKE 'supervisor:%'
         ORDER BY t.number LIMIT ?2"), (now - AFTER, MOST, HUMAN), |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let mut moved = Vec::new();
+    let mut failed = Vec::new();
     for (key, id) in found {
         if crate::integrate::store::live_by_task(tx, &key)?.is_some() {
             continue;
         }
-        if accepts(tx, &key, &id)? {
-            ops::move_marked(tx, DISPATCHER, &id, "DONE", Some(("unanswered", STANDS)), now)?;
-            super::runs::finished(tx, &key)?;
-        } else {
-            crate::tasks::failure::fail(tx, DISPATCHER, &id, super::Cause::Unanswered, WORDS, now)?;
-        }
-        moved.push(id);
+        let checks = match crate::tasks::choices::waiting(tx, &ops::get(tx, &id)?)? {
+            Some(question) => crate::tasks::choices::closes(tx, &question)?,
+            None => false,
+        };
+        crate::tasks::failure::fail(tx, DISPATCHER, &id, super::Cause::Unanswered, if checks { UNCHECKED } else { WORDS }, now)?;
+        failed.push(id);
     }
-    Ok(moved)
-}
-
-/// Whether task `id` waits on a question that asked only to check its finished result, and Accept and close would
-/// take it: no subtask of its run open (AC-285).
-fn accepts(tx: &Transaction, key: &str, id: &str) -> Result<bool, String> {
-    let Some(question) = crate::tasks::choices::waiting(tx, &ops::get(tx, id)?)? else { return Ok(false) };
-    Ok(crate::tasks::choices::closes(tx, &question)? && super::runs::subtasks_open(tx, key)?.is_empty())
+    Ok(failed)
 }
 
 /// Tried again at the next beat.
 pub(super) async fn beat(app: &Shared) {
     match super::store(app, |tx| due(tx, ops::now())).await {
-        Ok(moved) => moved.iter().for_each(|task| crate::tasks::api::told(app, task)),
+        Ok(failed) => failed.iter().for_each(|task| crate::tasks::api::told(app, task)),
         Err(e) => tracing::warn!(event = "dispatcher.unanswered", error = %e),
     }
 }

@@ -81,7 +81,6 @@ fn ac157_a_finished_task_asks_nothing_and_its_archive_waits_for_itself() {
     assert_eq!(Some(asked), closeout::finished(&id, "DONE"));
     let (status, after) = s.with(|tx| Ok((ops::get(tx, &id)?.status, ops::history(tx, &id)?.as_array().unwrap().len()))).unwrap();
     assert_eq!((status.as_str(), after), ("DONE", before), "it stays DONE, no question kept");
-    assert!(closeout::finished(&id, "DONE").unwrap().contains("move_task"), "a step still open: back to IN PROGRESS, then ask");
     call(&s, &dir, &w, "move_task", json!({"id": id, "to": "IN PROGRESS"})).unwrap();
     assert!(call(&s, &dir, &w, "ask_human", json!({"id": id, "questions": closeout::ASKED})).unwrap().starts_with(&format!("{id} waits for the human")), "reopened, it asks");
 }

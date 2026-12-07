@@ -13,8 +13,12 @@ fn store(name: &str) -> Store {
 }
 
 fn asked(tx: &Transaction, title: &str, parent: Option<&str>, at: i64) -> Task {
+    asked_with(tx, title, parent, &json!({}), at)
+}
+
+fn asked_with(tx: &Transaction, title: &str, parent: Option<&str>, args: &serde_json::Value, at: i64) -> Task {
     let t = ops::create(tx, HUMAN, NewTask { title: title.into(), parent: parent.map(str::to_string), ..Default::default() }, at).unwrap();
-    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &t, crate::tasks::closeout::ASKED, &json!({}), at).unwrap();
+    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &t, crate::tasks::closeout::ASKED, args, at).unwrap();
     t
 }
 
@@ -147,28 +151,20 @@ fn ac157_run_s_prompts_say_what_an_agent_settles_itself_and_the_day_a_question_h
 
 /// A task whose agent asked only that the human check its finished result (ask_human's closes, AC-285).
 fn to_check(tx: &Transaction, title: &str, at: i64) -> Task {
-    let t = ops::create(tx, HUMAN, NewTask { title: title.into(), ..Default::default() }, at).unwrap();
-    crate::tasks::comments::wait_for_owner(tx, DISPATCHER, &t, crate::tasks::closeout::ASKED, &json!({"closes": "yes"}), at).unwrap();
-    t
+    asked_with(tx, title, None, &json!({"closes": "yes"}), at)
 }
 
 #[test]
-fn ac294_a_result_left_unchecked_for_a_day_stands_and_a_finished_task_never_fails() {
-    use crate::dispatcher::runs::{self, Run};
+fn ac294_a_result_left_unchecked_fails_saying_so_and_a_finished_task_never_fails() {
     store("unanswered-closes").with(|tx| {
         let checked = to_check(tx, "landed, asks for a look", ASKED);
         let done = ops::create(tx, HUMAN, NewTask { title: "finished".into(), ..Default::default() }, ASKED)?;
         ops::move_to(tx, HUMAN, &done.id, "DONE", ASKED)?;
-        // one whose run's subtask is open: Accept and close would be refused, so it fails as any
-        let main = to_check(tx, "main, its subtask open", ASKED);
-        let sub = ops::create(tx, HUMAN, NewTask { title: "sub".into(), parent: Some(main.id.clone()), ..Default::default() }, ASKED)?;
-        let like = Run { agent_id: "a".into(), kind: "claude".into(), command: "claude".into(), folder: "/srv".into(), project: "default".into(), ..Default::default() };
-        runs::add(tx, &like, &[main.key.clone(), sub.key.clone()], Default::default(), ASKED)?;
         assert_eq!(due(tx, ASKED + AFTER - 1)?, Vec::<String>::new(), "not yet");
-        assert_eq!(due(tx, ASKED + AFTER)?, vec![checked.id.clone(), main.id.clone()]);
-        assert_eq!((status(tx, &checked).as_str(), status(tx, &done).as_str(), status(tx, &main).as_str()), ("DONE", "DONE", "FAILED"));
+        assert_eq!(due(tx, ASKED + AFTER)?, vec![checked.id.clone()], "no clock makes a task DONE (AC-123)");
+        assert_eq!((status(tx, &checked).as_str(), status(tx, &done).as_str()), ("FAILED", "DONE"));
         let history = ops::history(tx, &checked.id)?.to_string();
-        assert!(history.contains(STANDS) && !history.contains(WORDS), "{history}");
+        assert!(history.contains(UNCHECKED), "{history}");
         assert_eq!(due(tx, ASKED + 3 * AFTER)?, Vec::<String>::new(), "a DONE task is never failed by this clock");
         Ok(())
     }).unwrap();

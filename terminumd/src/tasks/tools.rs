@@ -317,7 +317,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                     return Err(not_without_questions(id));
                 }
                 if to == "TODO" && crate::dispatcher::runs::holding(tx, &t.key)?.is_some() {
-                    return Err(format!("{id} is what the human ran: finish it, fail it, or ask."));
+                    return Err(closeout::held(id, &t.status));
                 }
                 if to == "DONE" {
                     super::finish::after_its_subtasks(tx, &t)?;
