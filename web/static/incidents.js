@@ -270,7 +270,8 @@ if (window.top === window) {
 
   const draw = incidentCards(list, "bar");
   onIncidents((items) => {
-    const unread = items.filter((i) => !i.acknowledged_at);
+    // a snoozed one leaves the bar for its hour (AC-226); the 20-second read brings it back
+    const unread = items.filter((i) => !i.acknowledged_at && !(i.snoozed_until > Date.now() / 1000));
     const hadFocus = bar.contains(document.activeElement);
     draw(unread);
     bar.hidden = !unread.length;

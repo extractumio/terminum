@@ -735,7 +735,8 @@ opens the Supervisor screen with its updates and all-clear. An acknowledged inci
 stays on the board while its cause is active.
 
 Use **Acknowledge** on the Mac or phone to dismiss the bar across signed-in pages.
-**Snooze 1 hour** defers repeats while keeping the bar visible. The timeline records
+**Snooze 1 hour** defers repeats and takes the bar off your pages for that hour; the
+board's card and the Supervisor screen still show the incident. The timeline records
 when you pressed each key. The local bar, card and timeline are available without an
 agent or a delivery command.
 
