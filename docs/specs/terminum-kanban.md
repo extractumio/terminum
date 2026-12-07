@@ -661,6 +661,8 @@ Scenario Outline: AC-154 failure — refused with what to do
     | a human's task's severity or parent, no reason | API-7 is a human's: give the reason for the change. |
     | a title or text, or archive, of a task a human made or reworded | API-7 holds a human's words: they decide its title, text and archive. Comment instead. |
     | the words of a task a human's RUN holds in another session, or its archive | API-7 runs in session %8 at a human's RUN. You can read it and comment. |
+    | archive of a task a human's RUN holds in this session | API-7 is what a human ran: finish it, fail it, or ask. |
+    | archive of such a task already DONE | API-7 is DONE: it archives by itself after 2 days, and nothing is left to ask. |
     | archive with an open subtask | API-31 has an open subtask, API-12: finish it, archive it or take it out first. |
     | archive with no reason | Give the reason it leaves the board. |
     | archive with another field | archive goes alone, with its reason. |
@@ -1596,4 +1598,4 @@ Depends on: nothing more.
 - [x] AC-203 — `web/test/e2e_boardrail.mjs` (`node web/test/e2e_all.mjs webBoardRail`: 1900 px and a phone), the rails' column and a tablet's in `web/test/e2e_boardpanel.mjs`, Routines' strip in `web/test/e2e_liveschedules.mjs`
 - [x] AC-120 — `cargo test tasks::tools` (pages, a host's file), `scripts/e2e_remote_agents.py` (get_file on a host, with files off), `scripts/e2e_remote_sshd_agents.py`
 - [x] AC-145 — `cargo test tasks::tools` (refused with what to do, the template), `cargo test tasks::template`, `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`
-- [x] AC-154 — `cargo test tasks::groom`, `cargo test cli::mcp` (the tool offered, its shape checked, its size)
+- [x] AC-154 — `cargo test tasks::groom`, `cargo test ac157_a_finished_task` (the archive of a task a human's RUN holds, open and DONE), `cargo test cli::mcp` (the tool offered, its shape checked, its size)
