@@ -88,11 +88,15 @@ usage: terminum [command]
   statusline [command…]   Claude Code's status line: its subscription's use for the board's
                           agents, then your own status line command, if any, as it was
   import                  workspaces, bookmarks and hosts of iterm-enhancer
+  relocate --from <home> --to <new home> [--server OLD=NEW]... [--drop HOST|SERVER]... [--rehearsal]
+                          a copy of a stopped server's state made valid for another server
+                          (servers as <name>:<socket>, local: this machine); --rehearsal: a copy
+                          that can run beside the live one and act on nothing
   logs [-n N] [-f]        terminumd's log
   install                 install the package this terminumd came in";
 
-const COMMANDS: [&str; 24] = [
-    "tool", "tools", "tokens", "integration", "supervisor", "status", "folders", "open", "password", "signout", "hosts", "tmux", "hooks", "mcp", "upgrade", "rollback", "restart", "uninstall", "import", "logs", "install", "help", "-h", "--help",
+const COMMANDS: [&str; 25] = [
+    "tool", "tools", "tokens", "integration", "supervisor", "status", "folders", "open", "password", "signout", "hosts", "tmux", "hooks", "mcp", "upgrade", "rollback", "restart", "uninstall", "import", "relocate", "logs", "install", "help", "-h", "--help",
 ];
 
 /// Is this run the command rather than the server?
@@ -128,6 +132,8 @@ pub enum Cmd {
     /// `tokens [add … | remove <name>]`
     Tokens(Vec<String>),
     Integration(Vec<String>),
+    /// `relocate …` (terminum-lifecycle.md AC-297)
+    Relocate(Vec<String>),
     SupervisorReplay { project: String, at: Option<i64> },
     Upgrade(Option<String>),
     Rollback,
@@ -167,6 +173,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "tools" => Ok(Cmd::Tools(rest.to_vec())),
         "tokens" => Ok(Cmd::Tokens(rest.to_vec())),
         "integration" => Ok(Cmd::Integration(rest.to_vec())),
+        "relocate" => crate::relocate::parse(rest).map(|_| Cmd::Relocate(rest.to_vec())).map_err(|e| usage(&e)),
         "supervisor" => {
             let syntax = || usage("usage: terminum supervisor replay --project <ID> [--at <unix-seconds>]");
             match rest {
@@ -269,6 +276,7 @@ pub fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32, String> {
             ctx.say(report.trim_end());
         }
         Cmd::Integration(rest) => return integration::run(ctx, &rest),
+        Cmd::Relocate(rest) => return crate::relocate::command(ctx, &rest),
         Cmd::Version => ctx.say(crate::config::build_id()),
         Cmd::Status => { commands::status(ctx); hooks_tip(ctx); }
         Cmd::Folders => folders::command(ctx)?,

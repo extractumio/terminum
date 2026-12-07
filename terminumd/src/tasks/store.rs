@@ -46,7 +46,7 @@ pub(super) fn message(e: &impl std::fmt::Display) -> String {
     format!("The tasks' store: {e}")
 }
 
-fn schema_version(conn: &Connection) -> rusqlite::Result<usize> {
+pub(crate) fn schema_version(conn: &Connection) -> rusqlite::Result<usize> {
     conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).map(|v| v as usize)
 }
 
