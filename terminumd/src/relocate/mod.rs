@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! `terminum relocate` (terminum-lifecycle.md AC-297): turns a copy of one server's state into a valid state for
+//! another server, offline and never in place. It reads a source home (`~/.terminum` and its `state/`) and writes a
+//! new one beside it, by a map of servers and the servers or hosts dropped; with `--rehearsal` the copy can run next
+//! to the live installation and act on nothing.
+
+mod files;
+mod home;
+mod leftover;
+pub mod map;
+mod rehearsal;
+mod store;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_files;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use map::{Fate, Map, LOCAL};
+
+pub const USAGE: &str = "usage: terminum relocate --from <home> --to <new home> [--server OLD=NEW]... [--drop HOST|SERVER]... [--rehearsal]";
+
+/// What the copy holds of the source state folder; the store is copied apart. Anything else is named, not copied:
+/// sign-ins and the password (the user signs in again), this machine's id for its hosts' links, runtime files, backups.
+const STATE_FILES: [&str; 8] = ["plans.json", "unread.json", "workspaces.json", "scheduled-prompts.json", "layout.json", "compactions.json", "web-bookmarks.json", "attachments"];
+/// The same of the home folder (`state/`, `sessions/` apart).
+const HOME_FILES: [&str; 4] = ["settings.json", "themes", "hotkeys.json", "custom.css"];
+const STORE: &str = "kanban.sqlite";
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Args {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub servers: Vec<String>,
+    pub drops: Vec<String>,
+    pub rehearsal: bool,
+}
+
+pub fn parse(rest: &[String]) -> Result<Args, String> {
+    let mut a = Args::default();
+    let mut it = rest.iter();
+    while let Some(flag) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| USAGE.to_string());
+        match flag.as_str() {
+            "--from" => a.from = PathBuf::from(value()?),
+            "--to" => a.to = PathBuf::from(value()?),
+            "--server" => a.servers.push(value()?),
+            "--drop" => a.drops.push(value()?),
+            "--rehearsal" => a.rehearsal = true,
+            _ => return Err(USAGE.into()),
+        }
+    }
+    if a.from.as_os_str().is_empty() || a.to.as_os_str().is_empty() {
+        return Err(USAGE.into());
+    }
+    Ok(a)
+}
+
+/// Counts per table or file and what was done, and notes for the user.
+#[derive(Default)]
+pub struct Report {
+    counts: BTreeMap<String, BTreeMap<String, usize>>,
+    notes: Vec<String>,
+}
+
+impl Report {
+    pub fn add(&mut self, what: &str, done: &str, n: usize) {
+        if n > 0 {
+            *self.counts.entry(what.to_string()).or_default().entry(done.to_string()).or_default() += n;
+        }
+    }
+
+    pub fn note(&mut self, text: String) {
+        self.notes.push(text);
+    }
+
+    pub fn text(&self) -> String {
+        let mut out: Vec<String> = self.counts.iter().map(|(what, done)| {
+            format!("  {what}: {}", done.iter().map(|(d, n)| format!("{n} {d}")).collect::<Vec<_>>().join(", "))
+        }).collect();
+        if out.is_empty() {
+            out.push("  nothing named a changed server".into());
+        }
+        out.extend(self.notes.iter().map(|n| format!("  note: {n}")));
+        out.join("\n")
+    }
+}
+
+/// Copies a file or folder (folders 0700, files with their mode).
+pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let err = |e: std::io::Error| format!("{}: {e}", from.display());
+    if from.is_dir() {
+        std::fs::DirBuilder::new().mode(0o700).create(to).map_err(err)?;
+        for e in std::fs::read_dir(from).map_err(err)?.flatten() {
+            copy_tree(&e.path(), &to.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(drop).map_err(err)
+    }
+}
+
+/// Whether a terminumd answers on the source's socket.
+fn running(state: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(state.join("terminumd.sock")).is_ok()
+}
+
+/// Removes the partial copy unless it was published.
+struct Partial(PathBuf);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// Names what the copy leaves out of `dir`.
+fn not_copied(dir: &Path, kept: &[&str], where_: &str, report: &mut Report) {
+    let mut left: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| !kept.contains(&n.as_str())).collect();
+    left.sort();
+    if !left.is_empty() {
+        report.note(format!("not copied from {where_}: {}", left.join(", ")));
+    }
+}
+
+/// Relocates `a.from` into `a.to`; the report, or why nothing was written.
+pub fn run(a: &Args) -> Result<Report, String> {
+    let map = Map::new(&a.servers, &a.drops)?;
+    let src_state = a.from.join("state");
+    if !src_state.join(STORE).is_file() {
+        return Err(format!("{} holds no {STORE}: --from names a terminum home folder (~/.terminum)", src_state.display()));
+    }
+    if !a.rehearsal && running(&src_state) {
+        return Err("Its terminumd runs: stop it first (a copy of a running server is only a rehearsal: --rehearsal).".into());
+    }
+    if a.to.exists() {
+        return Err(format!("{} exists: relocate writes a new folder", a.to.display()));
+    }
+    let name = a.to.file_name().ok_or("--to names no folder")?.to_string_lossy().to_string();
+    let tmp = a.to.with_file_name(format!(".{name}.relocating"));
+    let _ = std::fs::remove_dir_all(&tmp);              // only relocate makes it: one a killed run left
+    let mut partial = Partial(tmp.clone());
+    let state = tmp.join("state");
+    for dir in [&tmp, &state, &state.join("lastlines"), &tmp.join("sessions")] {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        crate::config::private_dir(dir);
+    }
+    let mut report = Report::default();
+    store::copy(&src_state.join(STORE), &state.join(STORE))?;
+    for (from, to, kept) in [(&src_state, &state, &STATE_FILES[..]), (&a.from, &tmp, &HOME_FILES[..])] {
+        for f in kept.iter().filter(|f| from.join(f).exists()) {
+            copy_tree(&from.join(f), &to.join(f))?;
+        }
+    }
+    not_copied(&src_state, &[&STATE_FILES[..], &[STORE, "lastlines"]].concat(), "state", &mut report);
+    not_copied(&a.from, &[&HOME_FILES[..], &["state", "sessions"]].concat(), "the home folder", &mut report);
+    let settings: serde_json::Value = std::fs::read_to_string(tmp.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let private = format!("{LOCAL}:{}", settings["tmux"]["socket"].as_str().unwrap_or(&crate::settings::Settings::default().tmux_socket));
+    let seen = seen(&state, &src_state, &settings, &private)?;
+    map.check(&seen, &private, |h| home::host_socket(&settings, h))?;
+    store::relocate(&state.join(STORE), &map, a.rehearsal, &mut report)?;
+    let shown = files::relocate(&state, &map, &private, &mut report)?;
+    files::lastlines(&src_state.join("lastlines"), &state.join("lastlines"), &map, &mut report)?;
+    home::settings(&tmp, &map, &shown, &mut report)?;
+    if a.rehearsal {
+        files::edit(&tmp, "settings.json", &mut Report::default(), |v, _| rehearsal::settings(v, &mut report))?;
+    }
+    home::sessions(&a.from.join("sessions"), &tmp.join("sessions"), &map, &mut report)?;
+    let gone: BTreeSet<String> = seen.iter().filter(|id| !matches!(map.server(id), Fate::Same)).cloned().collect();
+    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &mut report)?;
+    std::fs::rename(&tmp, &a.to).map_err(|e| format!("{}: {e}", a.to.display()))?;
+    partial.0 = PathBuf::new();
+    Ok(report)
+}
+
+/// Every server id the source names: in the store's structured columns, the state's JSON, layout.json's servers
+/// and own sessions, the lastlines folders and the attach map's sockets.
+fn seen(state: &Path, src_state: &Path, settings: &serde_json::Value, private: &str) -> Result<BTreeSet<String>, String> {
+    let conn = rusqlite::Connection::open(state.join(STORE)).map_err(store::sql)?;
+    let mut ids = store::seen(&conn)?;
+    ids.extend(leftover::ids_in_files(state));
+    let layout: serde_json::Value = std::fs::read_to_string(state.join("layout.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    ids.extend(layout["servers"].as_object().into_iter().flat_map(|o| o.keys().cloned()));
+    if layout["sessions"].as_array().is_some_and(|s| !s.is_empty()) {
+        ids.insert(private.to_string());
+    }
+    ids.extend(std::fs::read_dir(src_state.join("lastlines")).into_iter().flatten().flatten().filter_map(|e| files::lastlines_id(&e.file_name().to_string_lossy())));
+    ids.extend(settings["attach"].as_object().into_iter().flat_map(|o| o.keys()).map(|s| format!("{LOCAL}:{s}")));
+    Ok(ids.into_iter().filter(|id| map::split_id(id).is_some()).collect())
+}
+
+/// The command: runs it and says the report.
+pub fn command(ctx: &crate::cli::Ctx, rest: &[String]) -> Result<i32, String> {
+    let a = parse(rest)?;
+    let report = run(&a)?;
+    ctx.say(format!("Relocated {} into {}{}:\n{}", a.from.display(), a.to.display(), if a.rehearsal { " as a rehearsal copy" } else { "" }, report.text()));
+    if !a.rehearsal {
+        ctx.say("Sign in again: sign-ins and the password are not copied (terminum password).");
+    }
+    Ok(0)
+}

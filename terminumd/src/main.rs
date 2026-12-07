@@ -46,6 +46,7 @@ mod midi;
 mod ops;
 mod page;
 mod refused_body;
+mod relocate;
 mod release;
 mod panel_api;
 mod panel_ws;
