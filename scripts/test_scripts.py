@@ -3,7 +3,7 @@
 """AC-104: run the scripts' unittest modules in at most three processes; retain each module's output.
 
   python3 scripts/test_scripts.py [--jobs 1|2|3]
-Each module uses unittest discovery, in a fresh interpreter. Logs and structured results stay in
+Each module uses unittest discovery, in a fresh interpreter, under its own scripts/check_step.py guard. Logs and structured results stay in
 .checks/tm-scripts-<run>/; a missing result, zero tests or a failing module makes the step fail.
 The existing check_step guard owns the whole pool, including cancellation and detached children.
 """
@@ -22,6 +22,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from check_cancel import run_guard  # noqa: E402
 from check_logs import bounded_log, tail  # noqa: E402
+from check_step import LEFT  # noqa: E402
 
 COUNTS = ("tests", "failures", "errors", "skipped", "expected_failures", "unexpected_successes")
 MAX_JOBS = 3
@@ -62,7 +63,10 @@ def pool(start, reports, jobs):
                     break
                 output = outputs.enter_context(ExitStack())
                 log = output.enter_context(bounded_log(SCRIPTS.parent, reports / f"{name}.log"))
-                child = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()),
+                # each module under a guard of its own: what it leaves is named at its end, not only if
+                # still there when the whole step ends (AC-102)
+                child = subprocess.Popen([sys.executable, "-I", str(SCRIPTS / "check_step.py"),
+                                          sys.executable, "-I", str(Path(__file__).resolve()),
                                           "--start-directory", str(start), "--reports", str(reports),
                                           "--module", name], stdout=log, stderr=subprocess.STDOUT)
                 active[name] = (child, time.monotonic(), output)
@@ -89,6 +93,8 @@ def pool(start, reports, jobs):
                 except (OSError, ValueError, KeyError, TypeError):
                     passed = False
                     counts = {"tests": 0}
+                if code == LEFT:
+                    red.insert(0, "left a process or file behind when it ended (AC-102)")
                 print(f"{'ok  ' if passed else 'FAIL'} {name}: {counts['tests']} tests ({elapsed:.2f} s)", flush=True)
                 if not passed:
                     failed.append(name)
