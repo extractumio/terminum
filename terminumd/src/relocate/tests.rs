@@ -119,15 +119,23 @@ pub fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+/// The source as `before`, but for the empty -wal and the -shm a read of a stopped store leaves.
+pub fn unchanged(f: &Fixture, before: &BTreeMap<PathBuf, Vec<u8>>) {
+    let db = f.from.join("state/kanban.sqlite").display().to_string();
+    let mut after = snapshot(&f.from);
+    assert_eq!(after.remove(Path::new(&format!("{db}-wal"))).map_or(0, |b| b.len()), 0, "no -wal content");
+    after.remove(Path::new(&format!("{db}-shm")));
+    let changed: Vec<_> = after.keys().chain(before.keys()).filter(|p| after.get(*p) != before.get(*p)).collect();
+    assert!(changed.is_empty(), "the source's files are never written, removed or added to: {changed:?}");
+}
+
 #[test]
 fn ac297_the_store_follows_the_map_and_drops_a_host() {
     let f = fixture("s");
     let before = snapshot(&f.from);
     let changes = rows(&f.from.join("state/kanban.sqlite"), "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_changes");
     let report = run(&moved(&f)).unwrap().text();
-    let after = snapshot(&f.from);
-    let changed: Vec<_> = after.keys().chain(before.keys()).filter(|p| after.get(*p) != before.get(*p)).collect();
-    assert!(changed.is_empty(), "the source is never written: {changed:?}");
+    unchanged(&f, &before);
     let db = f.to.join("state/kanban.sqlite");
     assert_eq!(rows(&db, "SELECT pane_key FROM project_members ORDER BY place"), ["tmux:mac:default:%3", "tmux:local:main:%1"], "{report}");
     assert_eq!(rows(&db, "SELECT session_key || ' ' || made_in FROM tasks"), ["tmux:mac:default:%3 tmux:mac:default:%3"]);

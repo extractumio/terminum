@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::map::{Fate, Map};
 use super::run;
-use super::tests::{fixture, moved, read, rows, snapshot, K3};
+use super::tests::{fixture, moved, read, rows, K3};
 
 #[test]
 fn ac297_a_rehearsal_copy_acts_on_nothing() {
@@ -46,16 +46,6 @@ fn ac297_a_rehearsal_copy_acts_on_nothing() {
 
 fn read_line(db: &std::path::Path) -> serde_json::Value {
     serde_json::from_str(&rows(db, "SELECT settings FROM supervisor_line")[0]).unwrap()
-}
-
-#[test]
-fn ac297_a_stopped_source_stays_as_it_was_and_the_copy_never_runs_on_it() {
-    let f = fixture("u");
-    let before = snapshot(&f.from);
-    run(&moved(&f)).unwrap();
-    let after = snapshot(&f.from);
-    assert!(before == after, "nothing of the source changes, no -wal or -shm left");
-    assert!(!f.from.join("state/kanban.sqlite-wal").exists());
 }
 
 #[test]

@@ -15,6 +15,8 @@ mod store;
 mod tests;
 #[cfg(test)]
 mod tests_rehearsal;
+#[cfg(test)]
+mod tests_source;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

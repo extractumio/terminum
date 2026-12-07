@@ -5,7 +5,7 @@
 //! rehearsal copy's actors turned off. One transaction; nothing it changes reaches the Supervisor as new activity.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction};
 
@@ -60,20 +60,9 @@ pub fn sql(e: rusqlite::Error) -> String {
 }
 
 /// Copies the store at `from` to `to` (which must not exist), after checking its schema is this build's. The source
-/// is only read: the -wal and -shm a read of a stopped store makes are removed again once it is closed.
+/// is only read, and nothing beside it is ever removed: a read of a stopped store leaves an empty -wal and a -shm
+/// there, which SQLite reads as nothing to recover, while a server starting on it meanwhile owns them.
 pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
-    let beside = |ext: &str| PathBuf::from(format!("{}{ext}", from.display()));
-    let made: Vec<PathBuf> = ["-wal", "-shm"].into_iter().map(beside).filter(|p| !p.exists()).collect();
-    let copied = copy_open(from, to);
-    for p in made {
-        if std::fs::metadata(&p).is_ok_and(|m| p.extension().is_some_and(|x| x == "sqlite-shm") || m.len() == 0) {
-            let _ = std::fs::remove_file(p);
-        }
-    }
-    copied
-}
-
-fn copy_open(from: &Path, to: &Path) -> Result<(), String> {
     let conn = Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("{}: {e}", from.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(sql)?;
     let version = crate::tasks::store::schema_version(&conn).map_err(sql)?;
