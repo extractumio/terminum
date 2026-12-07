@@ -80,7 +80,7 @@ fn read_line(db: &std::path::Path) -> serde_json::Value {
 
 #[test]
 fn ac297_the_map_judges_keys_prefixes_web_keys_and_hosts() {
-    let m = Map::new(&["local:terminum=mac:default".into(), "devbox:default=local:main".into()], &["ci".into(), "local:default".into()]).unwrap();
+    let m = Map::new(&["local:terminum=mac:default".into(), "devbox:default=local:main".into()], &["ci".into(), "local:default".into()], false).unwrap();
     assert_eq!(m.key(K3), Fate::To("tmux:mac:default:%3".into()));
     assert_eq!(m.key("tmux:ci:other:%9"), Fate::Drop, "every server of a dropped host");
     assert_eq!(m.key("tmux:local:default:%1"), Fate::Drop);
@@ -99,7 +99,7 @@ fn ac297_the_map_judges_keys_prefixes_web_keys_and_hosts() {
         (vec!["bad"], vec![], "OLD=NEW"),
         (vec!["local:a=no socket"], vec![], "is no server"),
     ] {
-        let err = Map::new(&servers.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &drops.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_err();
+        let err = Map::new(&servers.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &drops.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false).unwrap_err();
         assert!(err.contains(says), "{err}");
     }
 }

@@ -100,10 +100,11 @@ fn task_of(conn: &Connection, table: &str) -> Result<&'static str, String> {
     Ok(if has { "(SELECT number FROM tasks WHERE id = task)" } else { "NULL" })
 }
 
-/// Fails on a structured value naming a server in `gone` in the store at `store` or the JSON at `paths`; counts
-/// free text that mentions one, and says where free text names one of `dropped` (it is kept, never removed).
-pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &BTreeSet<String>, report: &mut Report) -> Result<(), String> {
-    if gone.is_empty() {
+/// Fails on a structured value naming a server in `gone`, or a pane a project scope removed (`map.pane_left`), in the
+/// store at `store` or the JSON at `paths`; counts free text that mentions a server in `gone`, and says where free
+/// text names one of `dropped` (it is kept, never removed).
+pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &BTreeSet<String>, map: &super::map::Map, report: &mut Report) -> Result<(), String> {
+    if gone.is_empty() && !map.scoped() {
         return Ok(());
     }
     let mut found: Vec<String> = Vec::new();
@@ -111,6 +112,7 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
     let needles = |ids: &BTreeSet<String>| ids.iter().map(|id| format!("tmux:{id}:")).collect::<Vec<_>>();
     let (old, lost) = (needles(gone), needles(dropped));
     let mentions = |s: &str, of: &[String]| of.iter().any(|n| s.contains(n.as_str()));
+    let left = |s: &str| id_of(s).is_some_and(|id| gone.contains(&id)) || map.pane_left(s);
     let conn = Connection::open(store).map_err(sql)?;
     for (table, column) in text_columns(&conn)? {
         let task = task_of(&conn, &table)?;
@@ -118,7 +120,7 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
         let values = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))).map_err(sql)?;
         for v in values {
             let (v, number) = v.map_err(sql)?;
-            if id_of(&v).is_some_and(|id| gone.contains(&id)) {
+            if left(&v) {
                 found.push(format!("{table}.{column}: {v}"));
             } else if mentions(&v, &old) {
                 report.add(&format!("{table}.{column}"), "free text naming an old server", 1);
@@ -136,7 +138,7 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
         let file = name.rsplit('/').next().unwrap_or(name);
         let mut text = 0;
         visit(v, &mut |s| {
-            if id_of(s).is_some_and(|id| gone.contains(&id)) {
+            if left(s) {
                 found.push(format!("{name}: {s}"));
             } else if mentions(s, &old) {
                 text += 1;

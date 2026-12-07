@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! AC-297: a relocation keeps only some projects (the new server's copy) or drops some (the old machine's pruned
+//! copy, `--same-machine`): no row, entry, file or byte of the copy keeps a removed project or its panes, a kept
+//! row's reference into one goes, and the refusals write nothing.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use rusqlite::Connection;
+use serde_json::json;
+
+use super::tests::{args, fixture, read, rows, snapshot, write, Fixture, K3};
+use super::{run, Args};
+use crate::tasks::ops::{self, NewTask};
+use crate::tasks::store::{Store, HUMAN};
+
+/// Words only project "web" holds, and words only Default and a pane of no project hold.
+const WEB: &str = "wbwbq";
+const DEF: &str = "dfdfq";
+/// Project web's panes: one on the old machine's own tmux, one on host "lab", which only web uses.
+const K7: &str = "tmux:local:terminum:%7";
+const LAB: &str = "tmux:lab:default:%4";
+/// A pane of no project.
+const K9: &str = "tmux:local:terminum:%9";
+/// A pane no project has as a member, named only by api's message: api's.
+const K11: &str = "tmux:local:terminum:%11";
+const WEB_FILE: &str = "0123456789abcdef0123456789abcdef";
+const API_FILE: &str = "fedcba9876543210fedcba9876543210";
+/// An upload no task or report holds.
+const LOOSE_FILE: &str = "00000000000000000000000000000001";
+
+/// tests.rs's fixture (project "api", ID letters API) and project "web" (WEB) on host "lab" with a task, its
+/// comment and file, a schedule, a run, a report, a pool agent, messages, an input, its panes' files; Default's
+/// task; an api task blocked by web's, one under web's and one made in web's pane; a message of a pane of no
+/// project; an upload of no task; a sessions folder of web's that holds no entry.
+fn split(tag: &str) -> Fixture {
+    let f = fixture(tag);
+    let state = f.from.join("state");
+    let s = Store::open(state.join("kanban.sqlite"));
+    s.with(|tx| {
+        let sql = super::store::sql;
+        tx.execute_batch(&format!("
+            UPDATE projects SET prefix = 'API' WHERE id = 'api';
+            INSERT INTO projects (id, name, color, host, dir, place, prefix) VALUES ('web', '{WEB} site', 2, 'lab', '/Users/alex/{WEB}', 1, 'WEB');
+            INSERT INTO project_members (project, pane_key, place) VALUES ('web', '{K7}', 5), ('web', '{LAB}', 6);
+            INSERT INTO list_order (place, part) VALUES (0, 'p:api'), (1, 'p:web'), (2, 'g:{WEB}group');
+            INSERT INTO agents (id, project, name, kind, command, color, host) VALUES ('ag-web', 'web', '{WEB}bot', 'claude', 'claude', 1, 'lab');
+            INSERT INTO users (id, kind, name, role) VALUES ('agent:pool:ag-web', 'agent', '{WEB}bot', 'agent');
+            INSERT INTO servers (start, terminum_id) VALUES ('tmux:lab:default:', 'llll');
+            INSERT INTO messages (at, sender, via, pane, host, cwd, project, text) VALUES (3, 'human', 'page', '{K7}', 'local', '/Users/alex/w', 'web', '{WEB} typed'),
+                (3, 'human', 'page', '{LAB}', 'lab', '/Users/alex/w', 'web', '{WEB} on lab'), (3, 'human', 'page', '{K9}', 'local', '/tmp', NULL, '{DEF} loose'),
+                (3, 'human', 'page', '{K11}', 'local', '/tmp', 'api', 'api note');
+            INSERT INTO inputs (at, ended, sender, component, kind, text, bytes, pane, machine, project, version) VALUES (3, 3, 'human', 'page', 'keys', '{WEB} keys', 9, '{LAB}', 'lab', 'web', 'v');
+            INSERT INTO user_interaction (at, ended, kind, surface, target, n, amount, pane, project, device) VALUES (3, 3, 'click', 'list', '{DEF}x', 1, 0, NULL, NULL, 'mac');
+            INSERT INTO supervisor_line_failures (channel, failure) VALUES (1, '{DEF} line');
+            INSERT INTO project_supervisor (project, enabled, generation, enabled_at) VALUES ('web', 1, 1, 1);")).map_err(sql)?;
+        let web = ops::create(tx, HUMAN, NewTask { title: format!("{WEB} title"), text: format!("{WEB} body"), project: Some("web".into()), session: Some(K7.into()), ..Default::default() }, 2)?;
+        crate::tasks::comments::comment(tx, HUMAN, &web.id, &format!("{WEB} comment"), 2)?;
+        let api = ops::create(tx, HUMAN, NewTask { title: "blocked".into(), project: Some("api".into()), ..Default::default() }, 2)?;
+        let under = ops::create(tx, HUMAN, NewTask { title: "under".into(), project: Some("api".into()), ..Default::default() }, 2)?;
+        ops::create(tx, HUMAN, NewTask { title: format!("{DEF} chore"), project: Some("default".into()), ..Default::default() }, 2)?;
+        let like = crate::dispatcher::runs::Run { agent_id: "ag-web".into(), agent_name: format!("{WEB}bot"), project: "web".into(), ..Default::default() };
+        let run = crate::dispatcher::runs::add(tx, &like, std::slice::from_ref(&web.key), Default::default(), 2)?;
+        let api_id: String = tx.query_row("SELECT id FROM tasks WHERE title = 'linked'", [], |r| r.get(0)).map_err(sql)?;
+        tx.execute_batch(&format!("
+            UPDATE runs SET pane_key = '{LAB}', host = 'lab', state = 'working' WHERE id = '{run}';
+            UPDATE tasks SET parent = '{web}' WHERE id = '{under}';
+            UPDATE tasks SET made_in = '{K7}' WHERE id = '{api}';
+            INSERT INTO files (id, name, bytes, mime, at) VALUES ('{LOOSE_FILE}', 'up.txt', 9, 'text/plain', 2);
+            INSERT INTO task_links (task, kind, other, reason, place) VALUES ('{api}', 'blocked_by', '{web}', '', 0);
+            INSERT INTO files (id, task, name, bytes, mime, at) VALUES ('{WEB_FILE}', '{web}', '{WEB}.txt', 5, 'text/plain', 2), ('{API_FILE}', '{api_id}', 'api.txt', 3, 'text/plain', 2);
+            INSERT INTO schedules (id, cron, number, project, title, body, severity, agent_id, budget_seconds, last_due, author, created_at, updated_at)
+                VALUES ('sc-web', '0 3 * * *', 900, 'web', '{WEB} nightly', '{WEB} sweep', 'P2', 'ag-web', 60, 0, 'human', 2, 2);
+            INSERT INTO reports (project, number, slug, title, summary, author, role, session_key, task, created_at, updated_at, body)
+                VALUES ('web', 1, '{WEB}-r', '{WEB} report', 's', 'human', 'worker', '{K7}', '{web}', 2, 2, '{WEB} found');",
+            web = web.key, api = api.key, under = under.key)).map_err(sql)?;
+        Ok(())
+    }).unwrap();
+    drop(s);
+    for (id, text) in [(WEB_FILE, format!("{WEB} bytes")), (API_FILE, "api".into()), (LOOSE_FILE, format!("{WEB}loose"))] {
+        std::fs::create_dir_all(state.join("attachments")).unwrap();
+        std::fs::write(state.join("attachments").join(id), text).unwrap();
+    }
+    let item = |t: &str| json!({"items": [{"text": t}]});
+    write(&state.join("plans.json"), &json!({"version": 1, "current": {K3: item("api plan"), K7: item(&format!("{WEB} plan"))}, "archived": [], "servers": {}}));
+    write(&state.join("unread.json"), &json!({"unread": [K3, K7, LAB], "servers": {}}));
+    write(&state.join("workspaces.json"), &json!({"version": 1, "panes": {K3: {"rev": 2}, LAB: {"rev": 1, "root": format!("/Users/alex/{WEB}")}, "web:[\"\",\"docs\"]": {"rev": 1, "root": format!("/{DEF}")}}}));
+    write(&state.join("scheduled-prompts.json"), &json!([{"pane": K3, "text": "later", "at": 1}, {"pane": K7, "text": format!("{WEB} later"), "at": 1}]));
+    write(&state.join("web-bookmarks.json"), &json!({"version": 4, "items": [{"id": "b7", "key": K7, "n": 1, "text": format!("{WEB} marked"), "host": null, "at": 1}]}));
+    let panes = |ids: &[&str]| json!([{"name": "w", "panes": ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>()}]);
+    write(&state.join("layout.json"), &json!({"version": 2, "at": 100, "identity": "aaaa", "hosts": ["devbox", "ci", "lab"],
+        "sessions": [{"name": "api", "windows": panes(&["%3"])}, {"name": format!("{WEB}s"), "windows": panes(&["%7"])}],
+        "servers": {"lab:default": {"host": "lab", "at": 90, "identity": "llll", "sessions": [{"name": format!("{WEB}l"), "windows": panes(&["%4"])}]}}}));
+    write(&state.join("lastlines/local@terminum/aaaa_7.json"), &json!({"key": K7, "text": format!("{WEB} last")}));
+    write(&state.join("lastlines/lab@default/llll_4.json"), &json!({"key": LAB, "text": format!("{WEB} last")}));
+    let mut st = read(&f.from.join("settings.json"));
+    st["hosts"]["lab"] = json!({"ssh": [format!("{WEB}.example")]});
+    st["themes"]["hosts"]["lab"] = json!("dark");
+    write(&f.from.join("settings.json"), &st);
+    let api_dir = f.from.join("sessions").join(crate::sent::id("local", "/Users/alex/api"));
+    let ends = std::fs::read_to_string(api_dir.join("ends.jsonl")).unwrap() + &json!({"key": K7, "line": 9, "text": format!("{WEB} end")}).to_string() + "\n";
+    std::fs::write(api_dir.join("ends.jsonl"), ends).unwrap();
+    let lab_dir = f.from.join("sessions").join(crate::sent::id("lab", &format!("/Users/alex/{WEB}")));
+    write(&lab_dir.join("meta.json"), &json!({"host": "lab", "path": format!("/Users/alex/{WEB}")}));
+    std::fs::write(lab_dir.join("ends.jsonl"), json!({"key": LAB, "line": 1, "text": format!("{WEB} end")}).to_string() + "\n").unwrap();
+    let bare = f.from.join("sessions").join(crate::sent::id("local", &format!("/Users/alex/docs-{WEB}")));
+    write(&bare.join("meta.json"), &json!({"host": "local", "path": format!("/Users/alex/docs-{WEB}")}));
+    f
+}
+
+fn with(a: Args, keep: &[&str], drop: &[&str], same_machine: bool) -> Args {
+    Args { keep_projects: keep.iter().map(|s| s.to_string()).collect(), drop_projects: drop.iter().map(|s| s.to_string()).collect(), same_machine, ..a }
+}
+
+/// Every (table, column) of the copy's store whose name says it holds a project.
+fn project_columns(c: &Connection) -> Vec<(String, String)> {
+    let mut st = c.prepare("SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p WHERE m.type = 'table' AND (p.name = 'project' OR p.name LIKE '%\\_project' ESCAPE '\\')").unwrap();
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+}
+
+/// No row of the copy references a removed project, nothing dangles, every pane key of the store and the JSON
+/// files is `kept`, and no file holds `words`.
+fn nothing_left(to: &Path, removed: &[&str], kept: &BTreeSet<&str>, words: &[&str]) {
+    let db = to.join("state/kanban.sqlite");
+    let c = Connection::open(&db).unwrap();
+    for (table, column) in project_columns(&c) {
+        for p in removed {
+            let n: i64 = c.query_row(&format!("SELECT COUNT(*) FROM \"{table}\" WHERE \"{column}\" = ?1"), [p], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "{table}.{column} still names removed project {p}");
+        }
+    }
+    let ids: Vec<String> = rows(&db, "SELECT id FROM projects");
+    for p in removed.iter().filter(|p| **p != "default") {
+        assert!(!ids.contains(&p.to_string()) && rows(&db, &format!("SELECT part FROM list_order WHERE part = 'p:{p}'")).is_empty(), "{p}");
+    }
+    let dangling: Vec<String> = c.prepare("PRAGMA foreign_key_check").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().map(Result::unwrap).collect();
+    assert!(dangling.is_empty(), "references to removed rows: {dangling:?}");
+    for (table, column) in super::store::key_columns() {
+        for v in rows(&db, &format!("SELECT \"{column}\" FROM \"{table}\" WHERE \"{column}\" IS NOT NULL")) {
+            assert!(kept.contains(v.as_str()), "{table}.{column} names pane {v}, not a kept one");
+        }
+    }
+    let mut keys = Vec::new();
+    for (path, bytes) in snapshot(to) {
+        for w in words {
+            assert!(!bytes.windows(w.len()).any(|b| b == w.as_bytes()), "{} still holds a removed project's words ({w})", path.display());
+        }
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            super::leftover::visit(&v, &mut |s| keys.extend(crate::tmux::parse_key(s).map(|_| s.to_string())));
+        }
+    }
+    let stray: Vec<_> = keys.iter().filter(|k| !kept.contains(k.as_str())).collect();
+    assert!(stray.is_empty(), "files name panes outside the kept ones: {stray:?}");
+}
+
+#[test]
+fn ac297_keep_only_the_named_projects() {
+    let f = split("ko");
+    let a = with(args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["local:default", "ci"]), &["API"], &[], false);
+    let report = run(&a).unwrap().text();
+    let db = f.to.join("state/kanban.sqlite");
+    assert_eq!(rows(&db, "SELECT id FROM projects ORDER BY id"), ["api", "default"], "Default stays, empty");
+    assert_eq!(rows(&db, "SELECT title FROM tasks ORDER BY title"), ["blocked", "linked", "under"]);
+    assert_eq!(rows(&db, "SELECT COALESCE(parent, 'none') FROM tasks WHERE title = 'under'"), ["none"], "a parent in a removed project is unlinked");
+    assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM task_links"), ["0"], "a link into a removed project goes");
+    assert_eq!(rows(&db, "SELECT COALESCE(made_in, 'none') FROM tasks WHERE title = 'blocked'"), ["none"],
+        "a kept task made in a removed project's pane loses the link, and the pane is not kept for it");
+    assert_eq!(rows(&db, "SELECT part FROM list_order"), ["p:api"], "the tmux groups' places are no kept project's");
+    assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_line_failures"), ["0"]);
+    assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
+    let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1", "tmux:mac:default:%11"].into();
+    assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'api note'"), ["tmux:mac:default:%11"], "a pane of no member project that only api names is api's");
+    nothing_left(&f.to, &["web", "default"], &kept, &[WEB, DEF]);
+    let state = f.to.join("state");
+    assert_eq!(std::fs::read_dir(state.join("attachments")).unwrap().count(), 1, "web's attachment and an upload of no task go, api's stays");
+    assert_eq!(std::fs::read_dir(f.to.join("sessions")).unwrap().count(), 1, "only api's sessions folder stays");
+    let layout = read(&state.join("layout.json"));
+    assert_eq!(layout["servers"]["mac:default"]["sessions"].as_array().unwrap().len(), 1, "{layout}");
+    assert!(layout["servers"].get("lab:default").is_none() && layout["hosts"] == json!([]), "lab is no kept project's: dropped");
+    assert!(read(&f.to.join("settings.json"))["hosts"].get("lab").is_none());
+    assert!(report.contains("hosts no kept project, agent or pane names are dropped with their records: lab"), "{report}");
+    assert!(report.contains("project WEB: ") && report.contains("1 tasks removed") && report.contains("1 schedules removed"), "{report}");
+    assert!(report.contains("project API: ") && report.contains("3 tasks kept"), "{report}");
+    assert!(report.contains("tasks: ") && report.contains(" kept"), "the report names each table's kept rows: {report}");
+}
+
+#[test]
+fn ac297_drop_projects_on_the_same_machine() {
+    let f = split("dp");
+    let before_api = rows(&f.from.join("state/kanban.sqlite"), "SELECT pane_key FROM project_members WHERE project = 'api' ORDER BY place");
+    let a = with(args(&f, &[], &["lab"]), &[], &["web"], true);
+    let report = run(&a).unwrap().text();
+    let db = f.to.join("state/kanban.sqlite");
+    assert_eq!(rows(&db, "SELECT id FROM projects ORDER BY id"), ["api", "default"]);
+    assert_eq!(rows(&db, "SELECT pane_key FROM project_members WHERE project = 'api' ORDER BY place"), before_api, "keys unchanged");
+    assert_eq!(rows(&db, &format!("SELECT title FROM tasks WHERE title LIKE '{DEF}%'")), [format!("{DEF} chore")], "Default's tasks stay");
+    assert_eq!(rows(&db, &format!("SELECT text FROM messages WHERE pane = '{K9}'")), [format!("{DEF} loose")], "a pane of no project stays");
+    assert_eq!(rows(&db, "SELECT part FROM list_order ORDER BY place"), ["p:api".to_string(), format!("g:{WEB}group")], "shared rows stay whole");
+    let kept: BTreeSet<&str> = [K3, "tmux:devbox:default:%1", "tmux:ci:default:%2", K9, K11].into();
+    nothing_left(&f.to, &["web"], &kept, &[&format!("{WEB} "), &format!("{WEB}.example"), &format!("/{WEB}")]);
+    assert_eq!(rows(&db, "SELECT name FROM users WHERE id = 'agent:pool:ag-web'"), [format!("{WEB}bot")], "shared rows stay whole, users among them");
+    let layout = read(&f.to.join("state/layout.json"));
+    assert_eq!(layout["sessions"].as_array().unwrap().len(), 1, "the own tmux keeps api's session only: {layout}");
+    assert_eq!(layout["identity"], "aaaa", "the same machine keeps its own tmux's identity");
+    assert!(layout["servers"].get("lab:default").is_none(), "--drop lab");
+    assert!(report.contains("project WEB: ") && !report.contains("rows of no project"), "{report}");
+    assert_eq!(rows(&db, "SELECT id FROM files WHERE task IS NULL"), [LOOSE_FILE], "an upload of no project stays");
+    let kept_lab = run(&Args { to: f.root.join("p2"), ..with(args(&f, &[], &[]), &[], &["WEB"], true) }).unwrap().text();
+    assert!(kept_lab.contains("hosts only the removed projects used are kept: lab; drop each the other installation now owns (--drop)"), "{kept_lab}");
+}
+
+#[test]
+fn ac297_project_refusals_write_nothing() {
+    let f = split("pr");
+    let base = || args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["local:default", "ci"]);
+    let check = |a: Args, says: &str| {
+        let err = run(&a).err().unwrap_or_else(|| panic!("{says}: refused"));
+        assert!(err.contains(says), "{err}");
+        assert!(!f.to.exists() && !f.root.join(".moved.relocating").exists(), "{says}: nothing written");
+    };
+    check(with(base(), &["API"], &["web"], false), "--keep-project and --drop-project together");
+    check(with(base(), &["NOPE"], &[], false), "no project NOPE: name it by its ID letters or its id");
+    check(with(base(), &[], &["default"], false), "the Default project is every installation's own");
+    check(with(args(&f, &[], &[]), &[], &["web"], false), "the old machine's servers must be mapped");
+    check(with(args(&f, &["local:terminum=mac:default"], &[]), &[], &["web"], true), "--same-machine keeps the old machine's servers");
+    check(with(args(&f, &[], &[]), &["API"], &[], true), "--same-machine makes the old machine's pruned copy: name the projects it drops");
+    let mut onto_lab = base();
+    onto_lab.drops.push("lab".into());
+    check(with(onto_lab, &["web"], &[], false), "1 row(s) of projects live on dropped host lab: keep the host, or remove their projects");
+}
+
+#[test]
+fn ac297_every_table_belongs_to_a_project_or_is_named_shared() {
+    let f = fixture("tc");
+    let c = Connection::open(f.from.join("state/kanban.sqlite")).unwrap();
+    let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'messages\\_fts%' ESCAPE '\\'").unwrap()
+        .query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    let mut owned: BTreeSet<String> = super::projects::project_tables(&c).unwrap().into_iter().collect();
+    owned.insert("projects".into());
+    let refs: Vec<(String, String)> = super::projects::foreign_keys(&c).unwrap().into_iter().map(|f| (f.child, f.parent)).collect();
+    // a table hanging off an owned one, down the foreign keys, goes with its row
+    loop {
+        let more: Vec<String> = refs.iter().filter(|(t, p)| owned.contains(p) && !owned.contains(t)).map(|(t, _)| t.clone()).collect();
+        if more.is_empty() {
+            break;
+        }
+        owned.extend(more);
+    }
+    let shared: BTreeSet<&str> = super::projects::SHARED.iter().map(|s| s.0).collect();
+    let unclassified: Vec<&String> = tables.iter().filter(|t| !owned.contains(*t) && !shared.contains(t.as_str())).collect();
+    assert!(unclassified.is_empty(), "tables of no project, no foreign key to one, not in relocate/projects.rs SHARED: {unclassified:?}");
+    let stale: Vec<&&str> = shared.iter().filter(|t| !tables.iter().any(|n| n == **t) || owned.contains(**t)).collect();
+    assert!(stale.is_empty(), "SHARED names a table that is gone or belongs to a project: {stale:?}");
+    let with_project = super::projects::project_tables(&c).unwrap();
+    for (table, _) in super::store::key_columns() {
+        assert!(with_project.iter().any(|t| t == table), "{table}: a pane-keyed table says whose pane by its project");
+    }
+}

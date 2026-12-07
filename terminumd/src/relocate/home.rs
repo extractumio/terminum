@@ -129,18 +129,27 @@ pub fn sessions(from: &Path, to: &Path, map: &Map, report: &mut Report) -> Resul
             crate::config::write_private(&dir.join("meta.json"), json!({"host": host, "path": path}).to_string().as_bytes()).map_err(|e| e.to_string())?;
             report.add("sessions/", "rewritten", 1);
         }
-        keys_inside(&dir, map, report)?;
+        if keys_inside(&dir, map, report)? {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            report.add("sessions/", "dropped with their project", 1);
+        }
     }
     Ok(())
 }
 
 /// A project folder's files keyed by pane: ends.jsonl (a line each, its `key`), quotes.json and asked.json (by key).
-fn keys_inside(dir: &Path, map: &Map, report: &mut Report) -> Result<(), String> {
+/// Whether they hold no entry, having lost some or in a keep scope: the folder is no kept pane's.
+fn keys_inside(dir: &Path, map: &Map, report: &mut Report) -> Result<bool, String> {
+    let (mut dropped, mut left) = (0, 0);
     for file in ["quotes.json", "asked.json"] {
-        edit(dir, file, report, |v, n| object_keys(v, |k| map.key(k), n))?;
+        edit(dir, file, report, |v, n| {
+            object_keys(v, |k| map.key(k), n);
+            dropped += n.1;
+            left += v.as_object().map_or(0, |o| o.len());
+        })?;
     }
     let path = dir.join("ends.jsonl");
-    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
+    let Ok(text) = std::fs::read_to_string(&path) else { return Ok((dropped > 0 || map.unowned_goes()) && left == 0) };
     let mut lines: Value = Value::Array(text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect());
     let mut n = Counts::default();
     array(&mut lines, |e| e.get_mut("key"), |k| map.key(k), &mut n);
@@ -148,6 +157,6 @@ fn keys_inside(dir: &Path, map: &Map, report: &mut Report) -> Result<(), String>
     crate::config::write_private(&path, out.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     report.add("ends.jsonl", "rewritten", n.0);
     report.add("ends.jsonl", "dropped", n.1);
-    Ok(())
+    Ok((dropped + n.1 > 0 || map.unowned_goes()) && left + lines.as_array().map_or(0, Vec::len) == 0)
 }
 

@@ -28,7 +28,7 @@ enum Kind {
 enum OnDrop {
     Row,
     Null,
-    /// a project's or an agent's place: dropping projects is not built
+    /// a project's or an agent's place: a project goes only by name (--keep-project, --drop-project)
     Refuse,
 }
 
@@ -74,6 +74,16 @@ pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The columns that hold a pane key: each table also has a `project` column, which says whose pane it is.
+pub fn key_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COLUMNS.into_iter().filter(|c| c.2 == Kind::Key).map(|c| (c.0, c.1))
+}
+
+/// The columns that hold a host's name.
+pub fn host_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COLUMNS.into_iter().filter(|c| matches!(c.2, Kind::Host | Kind::HostOrNull)).map(|c| (c.0, c.1))
+}
+
 /// Every server id the store names in a structured column.
 pub fn seen(conn: &Connection) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
@@ -83,14 +93,14 @@ pub fn seen(conn: &Connection) -> Result<BTreeSet<String>, String> {
     Ok(ids)
 }
 
-fn distinct(conn: &Connection, table: &str, column: &str) -> Result<Vec<String>, String> {
+pub(super) fn distinct(conn: &Connection, table: &str, column: &str) -> Result<Vec<String>, String> {
     let mut st = conn.prepare(&format!("SELECT DISTINCT \"{column}\" FROM \"{table}\" WHERE \"{column}\" IS NOT NULL")).map_err(sql)?;
     let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
-/// Rewrites the copy at `path` by `map`; `rehearsal` turns its actors off too.
-pub fn relocate(path: &Path, map: &Map, rehearsal: bool, report: &mut Report) -> Result<(), String> {
+/// Rewrites the copy at `path` by `map`, without the projects `scope` removes; `rehearsal` turns its actors off too.
+pub fn relocate(path: &Path, map: &Map, scope: Option<&super::projects::Scope>, rehearsal: bool, report: &mut Report) -> Result<(), String> {
     let mut conn = Connection::open(path).map_err(sql)?;
     conn.pragma_update(None, "foreign_keys", "ON").map_err(sql)?;
     // what is dropped leaves no readable page: freed pages are zeroed, the search index merged below
@@ -99,8 +109,14 @@ pub fn relocate(path: &Path, map: &Map, rehearsal: bool, report: &mut Report) ->
     // the Supervisor reads its changes' log as activity: the rewrite is none
     let changes: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM supervisor_changes", [], |r| r.get(0)).map_err(sql)?;
     tx.execute_batch(FATES).map_err(sql)?;
+    if let Some(scope) = scope {
+        super::projects::remove(&tx, scope, report)?;
+    }
     for col in COLUMNS {
         column(&tx, map, col, report)?;
+    }
+    if let Some(scope) = scope {
+        super::projects::sweep(&tx, scope, report)?;
     }
     if rehearsal {
         super::rehearsal::store(&tx, report)?;
@@ -147,7 +163,7 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &s
                 let first: Option<(Option<String>, i64)> = tx.query_row(&format!("SELECT {c}, COUNT(*) FROM \"{table}\" WHERE {cond} GROUP BY {c} LIMIT 1"), [],
                     |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
                 if let Some((host, n)) = first {
-                    return Err(format!("{n} row(s) of {table} live on dropped host {}: dropping {table} is not built", host.as_deref().unwrap_or(LOCAL)));
+                    return Err(format!("{n} row(s) of {table} live on dropped host {}: keep the host, or remove their projects (--keep-project, --drop-project)", host.as_deref().unwrap_or(LOCAL)));
                 }
             }
             OnDrop::Null => report.add(&what, "unlinked", tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = NULL WHERE {cond}"), []).map_err(sql)?),
