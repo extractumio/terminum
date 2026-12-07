@@ -865,7 +865,7 @@ Scenario Outline: AC-104 edge — the Mac test runner could not run them
     | no tmux, rustup or Playwright's browsers on it       | the runner could not run them           |
     | its compiler does not run (Xcode's license not agreed) | the runner could not run them         |
     | another run holds its lock for half an hour, or a stale one | the runner is busy, or its lock is stale |
-    | it runs for over an hour (it gets SIGTERM)           | it took over 60 minutes                 |
+    | it runs for over two hours (it gets SIGTERM)         | it took over 120 minutes                |
     | no TM_MAC_RUNNER                                     | no TM_MAC_RUNNER                        |
 
 Scenario: AC-104 failure — a commit the checks did not see
