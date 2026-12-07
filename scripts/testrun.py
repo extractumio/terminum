@@ -112,7 +112,12 @@ def container_name(kind, pid=None):
 
 def own(name):
     """`name` for this run only: `<name>-<pid>` (short: a tmux socket path ends at 104 bytes)."""
+    return adopt(f"{name}-{os.getpid()}")
+
+
+def adopt(socket_name):
+    """A tmux socket this run uses, named by `own` or by the program under test: its file goes at exit once dead."""
     if not _sockets:
         atexit.register(remove_dead_sockets)
-    _sockets.add(f"{name}-{os.getpid()}")
-    return f"{name}-{os.getpid()}"
+    _sockets.add(socket_name)
+    return socket_name
