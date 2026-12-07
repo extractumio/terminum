@@ -125,7 +125,7 @@ pub(super) fn wait_human(q: &Query<'_, '_>) -> Result<Measurements, String> {
             age.evidence.extend(history_evidence.iter().cloned());
             out.readings.push(age);
         } else {
-            out.due_at(age.limits(q.detector.threshold).and_then(|(_, limit)| super::beat::crossing(at, limit, q.window.end)));
+            out.due_at(waiting::next_due(q, &age, at, false));
         }
     }
     Ok(out)
