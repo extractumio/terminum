@@ -331,7 +331,7 @@ pub(crate) struct Checked {
     complete_metrics: Vec<&'static str>,
     measured: MeasuredSubjects,
     observations: signals::Observations,
-    /// When a reading next crosses a limit by age alone (`beat::next_crossing`).
+    /// When a reading next crosses a limit by age alone (`beat::crossing`).
     due: Option<i64>,
 }
 
