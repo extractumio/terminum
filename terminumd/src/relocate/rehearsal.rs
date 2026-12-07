@@ -2,6 +2,8 @@
 //! A rehearsal copy (terminum-lifecycle.md AC-297): started next to the live installation, it acts on nothing. Its
 //! store starts, types, pushes and alerts nothing; its settings reach no live tmux server or host.
 
+use std::path::Path;
+
 use rusqlite::Transaction;
 use serde_json::{json, Value};
 
@@ -10,6 +12,29 @@ use super::Report;
 
 /// What a rehearsal copy says it is, where a stopped actor keeps its reason.
 pub const WHY: &str = "A rehearsal copy (terminum relocate --rehearsal): turned off in the copy.";
+
+/// The file in a rehearsal copy's home that says what it is: terminumd started there checks its environment.
+pub const MARK: &str = "rehearsal";
+
+/// A rehearsal copy at `home` starts only on its own state, sockets and pastes: an environment (`env`) that would
+/// point it at another installation refuses it. A home that is no rehearsal copy is not judged.
+pub fn confined(home: &Path, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<(), String> {
+    if !home.join(MARK).is_file() {
+        return Ok(());
+    }
+    let refuse = |why: String| Err(format!("{} is a rehearsal copy (terminum relocate --rehearsal): {why}, so it would act on another installation; start it with only TM_HOME and TM_PORT", home.display()));
+    let set = |var: &str| env(var).filter(|v| !v.is_empty());
+    if set("TM_TMUX_SOCKET").is_some() {
+        return refuse("TM_TMUX_SOCKET names a tmux other than its own".into());
+    }
+    let inside = super::resolved(home)?;
+    for var in ["TM_APP_DIR", "TM_PASTE_DIR"] {
+        if let Some(dir) = set(var).map(std::path::PathBuf::from) && !super::resolved(&dir)?.starts_with(&inside) {
+            return refuse(format!("{var} {} is outside it", dir.display()));
+        }
+    }
+    Ok(())
+}
 
 /// The store's actors off: schedules paused, Auto-Dispatcher, integration and the Supervisor off, the critical line
 /// without channels, every open run let go (its tasks stay where they stand, so the board counts as the source's),
@@ -61,5 +86,5 @@ pub fn settings(v: &mut Value, report: &mut Report) {
         v["tmux"] = json!({});
     }
     v["tmux"]["socket"] = json!(socket);
-    report.note(format!("the copy's own tmux is socket {socket}; start it with TM_HOME=<the copy> and a free TM_PORT"));
+    report.note(format!("the copy's own tmux is socket {socket}; start it with TM_HOME=<the copy>, a free TM_PORT and no other TM_ variable (it refuses TM_APP_DIR or TM_PASTE_DIR outside it, and TM_TMUX_SOCKET)"));
 }
