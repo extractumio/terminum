@@ -39,10 +39,13 @@ async function readIncidents() {
   }
 }
 
+// a snooze defers repeats and takes the bar off the pages for its hour (AC-226)
+const snoozed = (i, now = Date.now() / 1000) => i.snoozed_until > now;
+
 function publish(next) {
   showError(feedError, "");
   const now = Date.now() / 1000;
-  const revision = JSON.stringify(next.map((i) => [i.id, i.revision, i.project_name, i.snoozed_until > now]));
+  const revision = JSON.stringify(next.map((i) => [i.id, i.revision, i.project_name, snoozed(i, now)]));
   if (published === revision) return;
   rows = next;
   published = revision;
@@ -132,12 +135,12 @@ export function incidentCard(initial, surface) {
   let shownHolds = "", shownAlerts = "", shownReports = "";
   function update(next) {
     i = next;
-    const snoozed = i.snoozed_until > Date.now() / 1000;
+    const deferred = snoozed(i);
     put(title, `${i.project_name} · Incident ${i.id} · ${levelText(i)}`);
     levelTip(title, i);
     put(happened, i.happened);
     const holds = i.holds ?? [];
-    put(state, [i.held, i.needed, snoozed && `Repeats snoozed until ${stamp(i.snoozed_until)}.`, i.no_answer].filter(Boolean).join(" "));
+    put(state, [i.held, i.needed, deferred && `Repeats snoozed until ${stamp(i.snoozed_until)}.`, i.no_answer].filter(Boolean).join(" "));
     const signature = holds.map((h) => h.id).join(",");
     if (signature !== shownHolds) {
       const hadFocus = holdKeys.contains(document.activeElement);
@@ -182,7 +185,7 @@ export function incidentCard(initial, surface) {
     thread.hidden = !i.task;
     if (i.task) thread.href = taskUrl(i.task);
     ack.hidden = Boolean(i.acknowledged_at);
-    snooze.hidden = Boolean(i.acknowledged_at || i.closed_at || snoozed);
+    snooze.hidden = Boolean(i.acknowledged_at || i.closed_at || deferred);
   }
   update(i);
   return { card, update };
@@ -270,7 +273,8 @@ if (window.top === window) {
 
   const draw = incidentCards(list, "bar");
   onIncidents((items) => {
-    const unread = items.filter((i) => !i.acknowledged_at);
+    // the 20-second read brings a snoozed one back when its hour ends
+    const unread = items.filter((i) => !i.acknowledged_at && !snoozed(i));
     const hadFocus = bar.contains(document.activeElement);
     draw(unread);
     bar.hidden = !unread.length;

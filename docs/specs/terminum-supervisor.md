@@ -52,7 +52,7 @@ Open questions: none. §9 defines the defaults.
 | AC-223 | [MUST / P0] | A project's Supervisor screen shows measurements and evidence on a Mac and a phone. |
 | AC-224 | [MUST / P0] | A critical signal or a failed Supervisor or line opens an incident with one timeline per subject. |
 | AC-225 | [MUST / P0] | Within one minute, code shows an incident over every signed-in page, pinned on the board and on the Supervisor screen. |
-| AC-226 | [MUST / P0] | Signed-in incident actions acknowledge or snooze, with an actor and timestamp recorded. |
+| AC-226 | [MUST / P0] | Signed-in incident actions acknowledge or snooze, with an actor and timestamp recorded; a snooze takes the bar off every page until it ends. |
 | AC-227 | [MUST / P0] | Only fixed incident templates leave through the owner's ordered command channels. |
 | AC-228 | [MUST / P0] | Unacknowledged alerts follow a repeat and escalation ladder with narrow quiet-hour exceptions. |
 | AC-229 | [MUST / P0] | Manual and weekly tests check the line; a failed channel raises a signal while local surfaces stay available. |
@@ -651,6 +651,10 @@ Scenario: AC-226 edge — one-hour snooze
   Given an incident has yet to be acknowledged
   When the owner presses Snooze
   Then repeats are deferred one hour, the press is recorded and the hold stays
+  And the bar leaves every signed-in page; with no other incident unacknowledged it is gone
+  And the pinned card and the Supervisor screen still show the incident, saying until when repeats are snoozed
+  When the hour ends with the incident still unacknowledged
+  Then the bar is back on every signed-in page within 20 seconds
 
 Scenario: AC-226 failure — external action rejected
   Given the incident ID is supplied to an unsigned request or to the notifier
@@ -1823,7 +1827,7 @@ An Operator hold names a current signal at level 2 or higher, its detector and r
 
 ### Incident line, decisions and reports
 
-Group related signals on a subject into one active incident, within the line's grouping window (15 minutes by default). The pinned card carries thread and timeline; the bar remains until acknowledged. The fixed text orders what happened, what is held, what is needed, by when and what happens without an answer. Code picks the incident's actions from Acknowledge, Snooze one hour, Investigate now, Keep the hold, Release the hold and This is wrong. Acknowledge stops repeats. Snooze delays repeats one hour and keeps the bar visible. Both preserve any hold. Acknowledged incidents stay pinned while their causes are active. The Supervisor screen keeps the timeline after the card unpins.
+Group related signals on a subject into one active incident, within the line's grouping window (15 minutes by default). The pinned card carries thread and timeline; the bar remains until acknowledged, but for a snooze's hour. The fixed text orders what happened, what is held, what is needed, by when and what happens without an answer. Code picks the incident's actions from Acknowledge, Snooze one hour, Investigate now, Keep the hold, Release the hold and This is wrong. Acknowledge stops repeats. Snooze delays repeats one hour and takes the bar off the pages for that hour; the card and timeline stay. Both preserve any hold. Acknowledged incidents stay pinned while their causes are active. The Supervisor screen keeps the timeline after the card unpins.
 
 The owner configures ordered absolute executables in the signed-in tab. A send runs the executable directly with a fixed environment and deadline, template on standard input and exit status as the only result. Example: `API · incident 27 · level 3. Target red, 2 batches blocked. Integration paused. No answer: pause stays.` Updates, all-clear and answer notices use their own fixed templates. Only approved IDs, counts and a link from the owner's optional base appear. Never insert task prose, home paths or secrets. Quiet hours defer notices except a charter-never breach or reversibility 3. An incident keeps at most one waiting incident or update notice: a change refreshes its counts and urgency, and an all-clear replaces it; quiet-hour eligibility is the waiting notice's own. Acknowledging an incident, or its signals moving on to a new incident, drops its waiting page. Turning a project's Supervisor off or on drops its waiting notices and repeat steps; on, its open, unacknowledged incidents queue once. Sends are at least a second apart. Repeat per incident on the ladder, never sooner than its next step, and from the 30-minute repeat on also send to the next configured channel; there is no daily count cap. An owner test alert exercises delivery. The weekly check supplies the fixed `--check` argument for the executable to exercise its route silently. Failed delivery shows on the bar and screen, produces `self.line_dead` and tries the next channel in order. A configured link base is an HTTPS origin. Commands have send-only authority. All answers, including release of a hold, go through the signed-in page.
 

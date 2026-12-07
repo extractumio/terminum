@@ -117,10 +117,17 @@ export async function liveIncidents(page, opts) {
     const snooze = await until(async () => {
       const primary = await j(timeline);
       const event = primary.rows.find((e) => e.kind === "snoozed");
-      return event?.actor === "human" && event.at > 0
-        && await phone.locator(BAR).getByText(/Repeats snoozed until/).isVisible();
+      return event?.actor === "human" && event.at > 0;
     });
-    check("AC-226 phone Snooze keeps the bar and records who and when", snooze);
+    check("AC-226 phone Snooze records who and when", snooze);
+    await Promise.all([page, phone, screen].map((p) => p.locator(BAR).waitFor({ state: "hidden", timeout: 15000 })));
+    await page.locator('#colswitch button[data-status="WAIT FOR HUMAN"]').click();
+    check("AC-226 Snooze takes the bar off every page, and the pinned card says until when",
+      await pinned.getByText(/Repeats snoozed until/).isVisible());
+    intoStore(app, `UPDATE supervisor_incidents SET snoozed_until = CAST(strftime('%s', 'now') AS INTEGER) - 1 WHERE id = ${Number(id)}`);
+    const back = Date.now();
+    await Promise.all([page, phone].map((p) => p.locator(BAR).locator(`[data-incident="${id}"]`).waitFor({ timeout: 30000 })));
+    check("AC-226 the bar comes back when the snooze ends", Date.now() - back < 30000, `${Math.round((Date.now() - back) / 1000)} seconds`);
     await phone.locator(BAR).getByRole("button", { name: "Acknowledge" }).click();
     await Promise.all([page, phone, screen].map((p) => p.locator(BAR).waitFor({ state: "hidden", timeout: 15000 })));
     const owner = (await j(timeline)).rows.filter((e) => e.actor === "human");
