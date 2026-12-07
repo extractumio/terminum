@@ -124,6 +124,21 @@ class CiMacTest(unittest.TestCase):
         self.assertIn("Node 26 required", result.stderr)
         self.assertFalse(self.marker.is_symlink())
 
+    def test_a_compiler_that_does_not_run_is_setup_not_a_failing_test(self):
+        # as an Xcode license not agreed: release_turn.py says it and goes on, no red release
+        shutil.copyfile(SCRIPTS / "ci_mac_checks.sh", self.checks)
+        node_bin = self.root / "node26"
+        node_bin.mkdir()
+        for name, script in (("node", 'echo v26.0.0'), ("tmux", 'exit 0'),
+                             ("cc", 'echo "You have not agreed to the Xcode license agreements." >&2; exit 69')):
+            (node_bin / name).write_text("#!/bin/bash\n" + script + "\n")
+            (node_bin / name).chmod(0o700)
+        result = self.client(TM_MAC_NODE_BIN=str(node_bin))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("compiler does not run: You have not agreed to the Xcode license", result.stderr)
+        self.assertNotIn("== ", result.stdout)
+        self.assertFalse(self.marker.is_symlink())
+
     def test_sync_child_holds_lock_if_its_supervisor_dies(self):
         self.command("rsync", 'echo "$$" > "$HOME/receiver"; while ! test -f "$HOME/end"; do sleep 0.1; done')
         data = io.BytesIO()
