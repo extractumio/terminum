@@ -337,6 +337,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
             "ask_human" => {
                 let id = arg(args, "id")?;
                 let t = own(tx, who, id)?;
+                if let Some(why) = closeout::finished(id, &t.status) { return Err(why); }
                 if who.supervisor { crate::supervisor::task_policy::check(tx, &t, at)?; }
                 not_queued(tx, &t)?;
                 super::integration_queue::stays_queued(tx, &t)?;

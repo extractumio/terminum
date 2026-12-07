@@ -63,3 +63,25 @@ fn ac166_a_result_whose_headings_exceed_the_comment_limit_stays_open() {
     assert!(history.as_array().unwrap().iter().all(|e| e["kind"] != "comment"));
     assert_eq!(s.with(|tx| ops::get(tx, &id)).unwrap().status, "TODO");
 }
+
+#[test]
+fn ac157_a_finished_task_asks_nothing_and_its_archive_waits_for_itself() {
+    let (s, dir) = fresh("tt-finished");
+    let w = who(Some("api"));
+    let made = call(&s, &dir, &w, "create_task", json!({"title": "Bug: an agents' task a human ran", "severity": "P2"})).unwrap();
+    let id = made.trim_start_matches("Kept as ").split(',').next().unwrap().to_string();
+    s.with(|tx| ops::link(tx, HUMAN, &id, Some(KEY), 2)).unwrap();
+    running(&s, &id, KEY);
+    let archive = json!({"id": id, "archive": "yes", "reason": "landed"});
+    assert_eq!(call(&s, &dir, &w, "update_task", archive.clone()).unwrap_err(), format!("{id} is what a human ran: finish it, fail it, or ask."), "open, its run's: AC-154");
+    call(&s, &dir, &w, "finish_task", json!({"id": id, "result": "Outcome: Done, landed"})).unwrap();
+    assert_eq!(call(&s, &dir, &w, "update_task", archive).unwrap_err(), format!("{id} is DONE: it archives by itself after 2 days, and nothing is left to ask."));
+    let before = s.with(|tx| ops::history(tx, &id)).unwrap().as_array().unwrap().len();
+    let asked = call(&s, &dir, &w, "ask_human", json!({"id": id, "questions": closeout::ASKED})).unwrap_err();
+    assert_eq!(Some(asked), closeout::finished(&id, "DONE"));
+    let (status, after) = s.with(|tx| Ok((ops::get(tx, &id)?.status, ops::history(tx, &id)?.as_array().unwrap().len()))).unwrap();
+    assert_eq!((status.as_str(), after), ("DONE", before), "it stays DONE, no question kept");
+    assert!(closeout::finished(&id, "DONE").unwrap().contains("move_task"), "a step still open: back to IN PROGRESS, then ask");
+    call(&s, &dir, &w, "move_task", json!({"id": id, "to": "IN PROGRESS"})).unwrap();
+    assert!(call(&s, &dir, &w, "ask_human", json!({"id": id, "questions": closeout::ASKED})).unwrap().starts_with(&format!("{id} waits for the human")), "reopened, it asks");
+}
