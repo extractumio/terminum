@@ -217,6 +217,10 @@ fn ac297_refusals_write_nothing() {
         assert!(err.contains("hold one another: write the new home outside the source"), "{err}");
         assert!(!f.from.join(".x.relocating").exists() && !f.from.join("sessions/.x.relocating").exists() && !inside.exists(), "nothing written into the source");
     }
+    // a case-insensitive disk (a Mac's): the source named in other letters is the same folder
+    if f.root.join("H").exists() {
+        assert!(run(&Args { to: f.root.join("H/x"), ..moved(&f) }).unwrap_err().contains("hold one another"), "judged by the folder, not its name's case");
+    }
     std::os::unix::fs::symlink(&f.from, f.root.join("link")).unwrap();
     assert!(run(&Args { to: f.root.join("link/x"), ..moved(&f) }).unwrap_err().contains("hold one another"), "judged on resolved paths");
     // a folder of a copy's name that relocate did not make is never removed

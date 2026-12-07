@@ -55,12 +55,19 @@ fn ac297_a_rehearsal_copy_refuses_an_environment_pointing_elsewhere() {
     let report = run(&a).unwrap().text();
     let socket = read(&f.to.join("settings.json"))["tmux"]["socket"].as_str().unwrap_or_default().to_string();
     assert!(socket.starts_with("terminum-rehearsal-"), "a source without settings still gets a socket of its own: {socket} {report}");
-    let env = |pairs: Vec<(&'static str, std::path::PathBuf)>| move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.clone().into_os_string());
+    // TM_PORT given unless a case leaves it out
+    let env = |mut pairs: Vec<(&'static str, std::path::PathBuf)>| {
+        if !pairs.iter().any(|p| p.0 == "TM_PORT") {
+            pairs.push(("TM_PORT", "48090".into()));
+        }
+        move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.clone().into_os_string()).filter(|v| !v.is_empty())
+    };
     let live = f.from.join("state");
     assert_eq!(confined(&f.to, env(vec![])), Ok(()), "TM_HOME and TM_PORT alone");
     assert_eq!(confined(&f.to, env(vec![("TM_APP_DIR", f.to.join("state")), ("TM_PASTE_DIR", f.to.join("tmp"))])), Ok(()), "its own folders");
     for (var, dir, says) in [("TM_APP_DIR", live.clone(), "TM_APP_DIR"), ("TM_PASTE_DIR", f.from.join("tmp"), "TM_PASTE_DIR"),
-                             ("TM_APP_DIR", f.to.join("../h/state"), "outside it"), ("TM_TMUX_SOCKET", "terminum".into(), "TM_TMUX_SOCKET")] {
+                             ("TM_APP_DIR", f.to.join("../h/state"), "outside it"), ("TM_TMUX_SOCKET", "terminum".into(), "TM_TMUX_SOCKET"),
+                             ("TM_PORT", "".into(), "TM_PORT is not set")] {
         let err = confined(&f.to, env(vec![(var, dir)])).unwrap_err();
         assert!(err.contains("is a rehearsal copy") && err.contains(says), "{err}");
     }

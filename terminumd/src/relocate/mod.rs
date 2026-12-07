@@ -120,6 +120,14 @@ fn resolved(p: &Path) -> Result<PathBuf, String> {
     crate::files::resolved(&abs).ok_or_else(|| format!("{}: not a folder's path", p.display()))
 }
 
+/// Whether the existing part of resolved path `inner` lies in folder `outer`, judged by the folders' identity:
+/// a path's case on a case-insensitive disk or a hard-linked name does not hide it.
+fn within(inner: &Path, outer: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(o) = std::fs::metadata(outer) else { return false };
+    inner.ancestors().filter_map(|a| std::fs::metadata(a).ok()).any(|m| (m.dev(), m.ino()) == (o.dev(), o.ino()))
+}
+
 /// Makes folder `dir` (0700), with its parents when `all`.
 fn mkdir(dir: &Path, all: bool) -> Result<(), String> {
     std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(all), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))
@@ -165,7 +173,7 @@ pub fn run(a: &Args) -> Result<Report, String> {
         return Err(format!("{} exists: relocate writes a new folder", a.to.display()));
     }
     let (from, to) = (resolved(&a.from)?, resolved(&a.to)?);
-    if to.starts_with(&from) || from.starts_with(&to) {
+    if within(&to, &from) || within(&from, &to) {
         return Err(format!("{} and {} hold one another: write the new home outside the source", to.display(), from.display()));
     }
     let name = to.file_name().ok_or("--to names no folder")?.to_string_lossy().to_string();

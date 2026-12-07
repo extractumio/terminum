@@ -11,12 +11,14 @@ them under the new keys and restores none of A's sessions into its own tmux. The
 store large enough that a copy lasts a while: a copy is refused without --rehearsal; made with it while
 A writes tasks, A keeps every write, its files and a whole store, and answers; made while A starts
 again on a cleanly closed store, A keeps its -wal and -shm. The copy refuses to start on A's state
-folder, then started beside the running A, for 20 s it reaches no tmux but its own and runs no ssh.
+folder, then started beside the running A, for 20 s every tmux command it runs (logged by a wrapper)
+names its own server and it runs no ssh.
 
     python3 scripts/e2e_relocate.py      (needs terminumd built: cd terminumd && cargo build)
 """
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -25,7 +27,6 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import check_step  # noqa: E402
 from e2e_remote import api  # noqa: E402
 from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, unix_request, wait_for  # noqa: E402
 from testrun import adopt, free_port, own  # noqa: E402
@@ -158,28 +159,22 @@ def restart_during_copy(a, to):
     shutil.rmtree(to, ignore_errors=True)               # a copy of the large store, no longer needed
 
 
-def watch(pid, sockets, seconds):
-    """What process `pid` and its children did to reach the tmux servers `sockets` or a host, sampled for `seconds`."""
-    reached = set()
-    end = time.time() + seconds
-    while time.time() < end:
-        ps = list(check_step.listing())
-        ours, grew = {pid}, True
-        while grew:
-            grew = False
-            for child, parent, _, command in ps:
-                if parent in ours and child not in ours:
-                    ours.add(child)
-                    grew = True
-                    words = command.split()
-                    if any(w == "-L" and nxt in sockets for w, nxt in zip(words, words[1:])) or "ssh" in command:
-                        reached.add(command)
-        for s in sockets:
-            clients = {int(c) for c in tmux_on(s, "list-clients", "-F", "#{client_pid}").split()}
-            reached.update(f"a client of {s}" for c in clients if c in ours)
-        time.sleep(0.5)
-    return sorted(reached)
+def logging_tmux(t):
+    """`t` runs tmux only through a wrapper that logs each command line first; the log's path."""
+    folder, log = os.path.join(t.root, "bin"), os.path.join(t.root, "tmux-commands")
+    os.makedirs(folder)
+    wrapper = os.path.join(folder, "tmux")
+    with open(wrapper, "w") as f:
+        f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(log)}\nexec {shlex.quote(shutil.which("tmux"))} "$@"\n')
+    os.chmod(wrapper, 0o700)
+    t.env.update(TM_TMUX=wrapper, PATH=folder + os.pathsep + t.env.get("PATH", ""))
+    return log
 
+
+def named(log, sockets):
+    """The logged tmux commands naming one of `sockets`."""
+    lines = open(log).read().splitlines() if os.path.exists(log) else []
+    return [line for line in lines if any(w == "-L" and nxt in sockets for w, nxt in zip(line.split(), line.split()[1:]))]
 
 def main():
     a = on_state(Terminumd(free_port(), SOCK_A, settings={"tmux": {"socket": SOCK_A}}))
@@ -280,10 +275,12 @@ def main():
             refused = ("it ran", "")
         check("AC-297 a rehearsal copy refuses to start on another installation's state folder, which stays served",
               refused[0] == 2 and "is a rehearsal copy" in refused[1] and "TM_APP_DIR" in refused[1] and unix_request(a.sock, "GET", "/health")[0] == 200, refused)
+        commands = logging_tmux(c)
         c.start()
-        reached = watch(c.proc.pid, (SOCK_A, SOCK_H), 20)
-        check("AC-297 the rehearsal copy runs on a tmux of its own and, over 20 s beside the running source, attaches no tmux of the source's or of a host and runs no ssh",
-              tmux_on(c.tmux_socket, "list-sessions", "-F", "#{session_name}").strip() != "" and not reached
+        time.sleep(20)
+        reached = named(commands, (SOCK_A, SOCK_H))
+        check("AC-297 the rehearsal copy runs on a tmux of its own and, over 20 s beside the running source, runs no tmux command on the source's or a host's server and no ssh",
+              tmux_on(c.tmux_socket, "list-sessions", "-F", "#{session_name}").strip() != "" and named(commands, (c.tmux_socket,)) and not reached
               and not os.path.exists(os.path.join(c.root, "ssh-pids")), [c.tmux_socket, reached, c.log()])
         cdb = os.path.join(c.app, "kanban.sqlite")
         check("AC-297 the rehearsal copy holds no open run and no project with Auto-Dispatcher on",

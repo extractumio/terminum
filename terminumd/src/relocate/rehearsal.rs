@@ -24,6 +24,9 @@ pub fn confined(home: &Path, env: impl Fn(&str) -> Option<std::ffi::OsString>) -
     }
     let refuse = |why: String| Err(format!("{} is a rehearsal copy (terminum relocate --rehearsal): {why}, so it would act on another installation; start it with only TM_HOME and TM_PORT", home.display()));
     let set = |var: &str| env(var).filter(|v| !v.is_empty());
+    if set("TM_PORT").is_none() {
+        return refuse("TM_PORT is not set, so it takes the port its settings name: the live installation's".into());
+    }
     if set("TM_TMUX_SOCKET").is_some() {
         return refuse("TM_TMUX_SOCKET names a tmux other than its own".into());
     }
@@ -86,5 +89,5 @@ pub fn settings(v: &mut Value, report: &mut Report) {
         v["tmux"] = json!({});
     }
     v["tmux"]["socket"] = json!(socket);
-    report.note(format!("the copy's own tmux is socket {socket}; start it with TM_HOME=<the copy>, a free TM_PORT and no other TM_ variable (it refuses TM_APP_DIR or TM_PASTE_DIR outside it, and TM_TMUX_SOCKET)"));
+    report.note(format!("the copy's own tmux is socket {socket}; start it as `TM_HOME=<the copy> TM_PORT=<a free port> terminumd` (it refuses no TM_PORT, TM_APP_DIR or TM_PASTE_DIR outside it, and TM_TMUX_SOCKET), never by `terminum install` or `restart`"));
 }
