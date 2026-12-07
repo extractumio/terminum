@@ -240,13 +240,6 @@ impl Prepared<'_> {
                     if checked.mode == Mode::Shadow { "shadow" } else { "new" }, fresh],
                     |r| r.get(0)).map_err(sql)?;
                 if checked.mode == Mode::Live && accepted {
-                    let week = evaluation.at.div_euclid(super::WEEK);
-                    if tx.execute("INSERT OR IGNORE INTO supervisor_signal_weeks VALUES (?1, ?2)",
-                        (&row.key, week)).map_err(sql)? != 0
-                    {
-                        tx.execute("DELETE FROM supervisor_signal_weeks WHERE fingerprint = ?1 AND week < ?2",
-                            (&row.key, week - 7)).map_err(sql)?;
-                    }
                     incidents::observe(tx, incidents::Observation {
                         project: &evaluation.project, rule: checked.rule, fingerprint: &row.key,
                         finding: row.found, evidence: &row.evidence, at: evaluation.at,
