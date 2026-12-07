@@ -4,7 +4,7 @@ import { oneAtATime } from "./dialogs.js";
 import { boardFor } from "./sections.js";
 import { api, loadMeta } from "./msgpage.js";
 import { $, alertLine, button, showError, stamp } from "./kanbanutil.js";
-import { el } from "./listparts.js";
+import { el, plural } from "./listparts.js";
 import { boardUrl, taskUrl } from "./tasklink.js";
 import { drawScorecard } from "./supervisorscorecard.js";
 import { drawRuleOutcomes } from "./supervisoroutcomes.js";
@@ -109,7 +109,7 @@ const problemState = (state) => state === "accepted" ? "Accepted as is" : state.
 function spending(rounds, eligible) {
   return [
     folding("Rounds · last 7 days", () => shown(
-      note(`${numbers.format(rounds.tokens)} tokens over ${rounds.sampled_runs} ${rounds.sampled_runs === 1 ? "round" : "rounds"} with a reading`),
+      note(`${numbers.format(rounds.tokens)} tokens over ${plural(rounds.sampled_runs, "round")} with a reading`),
       rounds.missing_rounds || rounds.partial_rounds || rounds.delayed_rounds
         ? note(`Ended rounds awaiting usage: ${rounds.missing_rounds} without a reading · ${rounds.partial_rounds} with partial usage. First reading after finding or closure: ${rounds.delayed_rounds}.`)
         : null)),

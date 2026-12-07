@@ -2,7 +2,7 @@
 // AC-240, AC-243, AC-253, AC-257: the project's decisions, detectors in shadow, configuration changes and code digest.
 import { oneAtATime } from "./dialogs.js";
 import { alertLine, api, button, renderInto, showError, stamp } from "./kanbanutil.js";
-import { el } from "./listparts.js";
+import { el, plural } from "./listparts.js";
 import { taskUrl } from "./tasklink.js";
 import { actions, part, stack } from "./supervisorfields.js";
 
@@ -91,12 +91,12 @@ function shadowList(shadowed, path, refresh) {
   const items = shadowed.map(({ detector, open }) => {
     const { error, keys, press } = ownerKeys(refresh);
     keys.append(button("textkey", "Make live", () => press(`${path}/detectors/${encodeURIComponent(detector)}/live`)));
-    const found = open ? `${open === 1 ? "1 finding" : `${open} findings`} in shadow: those it finds again are raised once live`
+    const found = open ? `${plural(open, "finding")} in shadow: those it finds again are raised once live`
       : "No finding in shadow";
     return part("li", "sv-stack", el("h3", null, detector), el("p", "msay", found), keys, error);
   });
   return keptOpen(part("details", "sv-panel",
-    el("summary", "sv-touch", `${items.length} ${items.length === 1 ? "detector" : "detectors"} in shadow: their findings raise no incident`),
+    el("summary", "sv-touch", `${plural(items.length, "detector")} in shadow: their findings raise no incident`),
     el("p", "msay", "A live finding acts by its level: only Incident level opens an incident. Configuration changes reverts a key."),
     part("ul", "sv-stack sv-evidence", ...items)), "sv-shadowed");
 }
