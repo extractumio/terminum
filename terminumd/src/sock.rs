@@ -153,14 +153,7 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         }
         return StatusCode::NO_CONTENT.into_response();
     }
-    // the program in front as the main agent's session starts or takes a prompt: its agent's, whatever its name
-    // (AC-285); tmux says it within 5 s, never the sender (null: tmux did not answer)
-    let start = matches!(ev["event"].as_str(), Some("SessionStart" | "UserPromptSubmit")) && ev["sub"].as_str().unwrap_or("").is_empty();
-    let front = if start { crate::idle_exit::ask(&server, format!("display -p -t {pane} '#{{pane_current_command}}'")).await.ok() } else { None };
     let mut ev = ev;
-    if start {
-        ev["front"] = json!(front.as_ref().and_then(|rows| rows.first()).map(|r| r.trim()));
-    }
     let _dispatch = app.hooks.dispatch.lock();
     if let Some(text) = crate::messages::own::scheduled(&ev) {
         app.hooks.scheduled.remember(&key, text);
@@ -179,6 +172,9 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     }
     if whose != crate::tmux::hookstate::Whose::Stale {
         crate::supervisor::runtime::hook(&app, &key, &ev);
+    }
+    if whose == crate::tmux::hookstate::Whose::Main {
+        ask_front(&app, &server, &key, &ev);
     }
     if changed {
         server.list_changed();
@@ -242,6 +238,23 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
             Json(answer).into_response()
         }
     }
+}
+
+/// The program in front as the main agent's session starts, or takes a prompt while none was found: its agent's,
+/// whatever its name (AC-285). Asked after the event is applied, so a slow tmux (a slow spell, a host over ssh)
+/// never holds the hook past its client's budget; tmux says it within 5 s, else the program found before stays.
+fn ask_front(app: &Shared, server: &std::sync::Arc<crate::tmux::server::Server>, key: &str, ev: &Value) {
+    let start = ev["event"] == "SessionStart";
+    if !start && (ev["event"] != "UserPromptSubmit" || app.hooks.front_found(key)) {
+        return;
+    }
+    let field = |k: &str| ev[k].as_str().unwrap_or("").to_string();
+    let (app, server, key, pane, agent, session) = (app.clone(), server.clone(), key.to_string(), field("pane"), field("agent"), field("session"));
+    tokio::spawn(async move {
+        if let Ok(rows) = crate::idle_exit::ask(&server, format!("display -p -t {pane} '#{{pane_current_command}}'")).await {
+            app.hooks.found_front(&key, &agent, &session, rows.first().map_or("", |r| r.trim()));
+        }
+    });
 }
 
 #[cfg(test)]

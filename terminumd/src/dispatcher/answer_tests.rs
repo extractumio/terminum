@@ -162,6 +162,10 @@ async fn ac285_claude_code_under_a_name_no_list_holds_takes_the_answer_by_its_ho
     // its prompt's hook, as `terminum hook` sends it: terminumd reads the program in front from tmux, never the sender's
     let prompt = json!({"agent": "claude", "event": "UserPromptSubmit", "session": "conv-1", "pane": stage.pane, "front": "vim"});
     crate::sock::hook_on(stage.app.clone(), Some(stage.app.tmux.local.clone()), prompt).await;
+    // bound once tmux names it, after the event is applied (TERM-1488)
+    tokio::time::timeout(std::time::Duration::from_secs(6), async {
+        while stage.app.hooks.agent_in_front(&stage.key(), "claude-next").is_none() { tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
+    }).await.expect("tmux names the program in front");
     stage.app.hooks.apply(&stage.key(), &json!({"agent": "claude", "event": "Stop", "session": "conv-1"}), std::time::Instant::now());
     let (status, said) = stage.press(&task.id, json!({"choice": "recommended", "question": question})).await;
     assert_eq!(status, StatusCode::OK, "{said}");

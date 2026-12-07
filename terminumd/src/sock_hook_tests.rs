@@ -169,3 +169,44 @@ async fn ac92_a_session_that_takes_a_message_goes_to_its_projects_top() {
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// AC-285 (TERM-1488): a main agent's start and prompt are applied within the hook client's budget however late
+/// tmux answers; the program in front is bound to its agent once tmux names it.
+#[tokio::test]
+async fn ac285_a_slow_tmux_never_holds_a_start_or_a_prompt() {
+    let Some(tm) = crate::testutil::Tmux::start("hook-slow-front", (80, 24), "sleep 600") else { return };
+    let pane = tm.read(&["display", "-p", "-t", "main", "#{pane_id}"]).trim().to_string();
+    let link = crate::tmux::server::Link::Local { tmux: crate::config::find_program("tmux", "TM_TMUX").unwrap(), socket: tm.socket.clone(), conf: "/dev/null".into() };
+    let (root, app) = crate::testutil::app_linked("hook-slow-front", link);
+    let server = app.tmux.local.clone();
+    server.sync_clients(&["main".into()]).unwrap();
+    let wait = std::time::Duration::from_secs(6);
+    tokio::time::timeout(wait, async {
+        while !server.connected() { tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
+        crate::lists::refresh_server(&app, &server).await;
+    }).await.expect("tmux connected");
+    let key = server.key(&pane);
+    // the hook client's budget (cli/hook.rs) past which it closes the connection and the handler is dropped
+    let budget = std::time::Duration::from_millis(150);
+    let post = |event: &str| hook_on(app.clone(), Some(server.clone()), json!({"agent": "claude", "event": event,
+        "pane": pane, "session": "s1", "turn": "t1", "front": "vim"}));
+    for event in ["SessionStart", "UserPromptSubmit"] {
+        // tmux answers nothing for a second: a slow spell, a host over ssh
+        let s = server.clone();
+        let held = tokio::spawn(async move { s.run("run-shell 'sleep 1'").await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::timeout(budget, post(event)).await.unwrap_or_else(|_| panic!("{event} waited for tmux"));
+        assert!(app.hooks.has(&key), "{event} applied");
+        assert_eq!(app.hooks.agent_in_front(&key, "sleep"), None, "{event}: tmux has not named the program yet, the sender's word is not taken");
+        assert_eq!(app.hooks.agent_in_front(&key, "vim"), None, "{event}: never the sender's program");
+        tokio::time::timeout(wait, async {
+            while app.hooks.agent_in_front(&key, "sleep").is_none() { tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
+        }).await.unwrap_or_else(|_| panic!("{event}: tmux's answer binds the program in front"));
+        held.await.unwrap().unwrap();
+        app.hooks.found_front(&key, "claude", "s1", "");   // unbound again for the next event
+    }
+    assert!(app.hooks.working(&key), "the prompt's turn is working");
+    drop((app, server));
+    drop(tm);
+    std::fs::remove_dir_all(root).unwrap();
+}

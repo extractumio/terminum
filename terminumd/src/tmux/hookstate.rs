@@ -249,9 +249,6 @@ impl Hooks {
         if *whose == Whose::Stale && r.turn != turn {
             return Some(false);
         }
-        if start && *whose == Whose::Main && let Some(front) = ev["front"].as_str() {
-            r.front = Some(front).filter(|f| !f.is_empty() && !super::titles::is_shell(f)).map(str::to_string);
-        }
         let cwd = s(ev, "cwd");
         let main_cwd = cwd.starts_with('/') && s(ev, "sub").is_empty();
         if main_cwd && name == "SessionStart" && r.start_cwd.is_empty() {
@@ -441,13 +438,6 @@ impl Hooks {
         std::mem::take(&mut *self.changed.lock())
     }
 
-    /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
-    /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
-    pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {
-        let hooked = self.recs.lock().get(key).filter(|r| r.front.as_deref() == Some(command)).map(|r| r.agent);
-        hooked.or_else(|| super::titles::agent_of(command))
-    }
-
     /// Pane `key`'s agent and its session, as its hooks last said.
     pub fn session(&self, key: &str) -> Option<(&'static str, String)> {
         self.recs.lock().get(key).map(|r| (r.agent, r.session.clone()))
@@ -488,6 +478,9 @@ impl Hooks {
         self.recs.lock().retain(|k, _| !k.starts_with(prefix) || live.contains(k.as_str()));
     }
 }
+
+#[path = "hookstate_front.rs"]
+mod front;
 
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]
