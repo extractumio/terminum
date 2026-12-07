@@ -88,7 +88,7 @@ usage: terminum [command]
   statusline [command…]   Claude Code's status line: its subscription's use for the board's
                           agents, then your own status line command, if any, as it was
   import                  workspaces, bookmarks and hosts of iterm-enhancer
-  relocate --from <home> --to <new home> [--server OLD=NEW]... [--drop HOST|SERVER]... [--rehearsal]
+  relocate --from <home> --to <new home> [--server OLD=NEW]... [--drop HOST|SERVER]... [--keep-project P... | --drop-project P...] [--same-machine] [--rehearsal]
                           a copy of a stopped server's state made valid for another server
                           (servers as <name>:<socket>, local: this machine); --rehearsal: a copy
                           that can run beside the live one and act on nothing

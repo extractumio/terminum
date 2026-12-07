@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! A relocation's project scope (terminum-lifecycle.md AC-297): `--keep-project` keeps only the named projects,
+//! `--drop-project` removes the named ones. A removed project's rows go with everything that hangs off them by a
+//! foreign key; its panes go as a dropped server's do (the map's `Panes`), so every pane-keyed column and file
+//! follows the same rules. A pane is a project's when a row of that project names it (its membership, a run, a
+//! task's link, a message); it goes when every project that names it goes, and in a keep scope also when none does.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rusqlite::{Connection, Transaction};
+
+use super::map::{name, Panes, LOCAL};
+use super::store::sql;
+use super::Report;
+use crate::tasks::store::{DEFAULT_PROJECT, DISPATCHER, HUMAN};
+
+/// The projects a relocation removes.
+#[derive(Debug)]
+pub struct Scope {
+    pub keep: bool,
+    pub removed: BTreeSet<String>,
+}
+
+/// The scope `keep` or `drop` names (by a project's ID letters or its id), None without either.
+pub fn scope(conn: &Connection, keep: &[String], drop: &[String]) -> Result<Option<Scope>, String> {
+    let named = if keep.is_empty() { drop } else { keep };
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let mut st = conn.prepare("SELECT id, COALESCE(prefix, '') FROM projects ORDER BY place").map_err(sql)?;
+    let all: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
+    let mut ids = BTreeSet::new();
+    for n in named {
+        let Some((id, _)) = all.iter().find(|(id, prefix)| id == n || (!prefix.is_empty() && prefix.eq_ignore_ascii_case(n))) else {
+            let known: Vec<String> = all.iter().map(|(id, p)| if p.is_empty() { id.clone() } else { format!("{p} ({id})") }).collect();
+            return Err(format!("no project {n}: name it by its ID letters or its id; the store holds {}", known.join(", ")));
+        };
+        ids.insert(id.clone());
+    }
+    if keep.is_empty() && ids.contains(DEFAULT_PROJECT) {
+        return Err("the Default project is every installation's own: it cannot be dropped".into());
+    }
+    let removed = if keep.is_empty() { ids } else { all.into_iter().map(|(id, _)| id).filter(|id| !ids.contains(id)).collect() };
+    Ok(Some(Scope { keep: !keep.is_empty(), removed }))
+}
+
+/// Every table with a `project` column but the projects themselves.
+fn project_tables(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut st = conn.prepare("SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'project' ORDER BY 1").map_err(sql)?;
+    let rows = st.query_map([], |r| r.get(0)).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// The panes the scope removes, from the projects each pane-keyed row names.
+pub fn panes(conn: &Connection, scope: &Scope) -> Result<Panes, String> {
+    let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (table, column) in super::store::key_columns() {
+        let mut st = conn.prepare(&format!("SELECT DISTINCT \"{column}\", project FROM \"{table}\" WHERE \"{column}\" IS NOT NULL AND project IS NOT NULL")).map_err(sql)?;
+        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(sql)? {
+            let (pane, project) = row.map_err(sql)?;
+            owners.entry(pane).or_default().insert(project);
+        }
+    }
+    let gone = |projects: &BTreeSet<String>| projects.iter().all(|p| scope.removed.contains(p));
+    let (kept, removed): (Vec<_>, Vec<_>) = owners.into_iter().partition(|(_, p)| !gone(p));
+    Ok(if scope.keep {
+        Panes::Keep(kept.into_iter().map(|(k, _)| k).collect(), BTreeSet::new())
+    } else {
+        Panes::Drop(removed.into_iter().map(|(k, _)| k).collect())
+    })
+}
+
+/// In a keep scope, the hosts no kept project, agent or pane names and the user's map does not name: they are
+/// dropped with their records. `candidates` are the hosts the source names outside the store.
+pub fn unused_hosts(conn: &Connection, scope: &Scope, panes: &Panes, candidates: BTreeSet<String>, named: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
+    let Panes::Keep(kept_panes, _) = panes else { return Ok(Vec::new()) };
+    let mut all = candidates;
+    for q in ["SELECT DISTINCT host FROM projects", "SELECT DISTINCT host FROM agents", "SELECT DISTINCT host FROM runs", "SELECT DISTINCT host FROM messages"] {
+        all.extend(strings(conn, q, &[])?.into_iter().flatten());
+    }
+    let ids: Vec<&str> = scope.removed.iter().map(String::as_str).collect();
+    let mut kept: BTreeSet<String> = kept_panes.iter().filter_map(|k| crate::tmux::parse_key(k).map(|(h, _, _)| h.to_string())).collect();
+    for table in ["projects", "agents"] {
+        let column = if table == "projects" { "id" } else { "project" };
+        let q = format!("SELECT DISTINCT COALESCE(host, '{LOCAL}') FROM {table} WHERE {column} NOT IN (SELECT value FROM json_each(?1))");
+        kept.extend(strings(conn, &q, &ids)?.into_iter().flatten());
+    }
+    Ok(all.into_iter().filter(|h| h != LOCAL && !kept.contains(h) && !named(h) && crate::settings::is_name(h)).collect())
+}
+
+fn strings(conn: &Connection, q: &str, ids: &[&str]) -> Result<Vec<Option<String>>, String> {
+    let mut st = conn.prepare(q).map_err(sql)?;
+    let arg = serde_json::to_string(ids).expect("json");
+    let rows = st.query_map(rusqlite::params_from_iter(q.contains("?1").then_some(arg)), |r| r.get(0));
+    rows.map_err(sql)?.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// What the report counts of each project, kept or removed.
+const COUNTED: [(&str, &str); 7] = [("tasks", "tasks"), ("schedules", "schedules"), ("runs", "runs"), ("reports", "reports"),
+    ("messages", "messages"), ("project_members", "sessions' panes"), ("agents", "pool agents")];
+
+/// Says per project what is kept and what removed, with counts.
+pub fn count(conn: &Connection, scope: &Scope, report: &mut Report) -> Result<(), String> {
+    if scope.keep {
+        report.note(format!("rows of no project: {}", SHARED.iter().map(|(t, w)| format!("{t} {w}")).collect::<Vec<_>>().join("; ")));
+    }
+    let mut st = conn.prepare("SELECT id, COALESCE(prefix, id) FROM projects ORDER BY place").map_err(sql)?;
+    let projects: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
+    for (id, label) in projects {
+        let gone = scope.removed.contains(&id);
+        let what = format!("project {label}");
+        for (table, words) in COUNTED {
+            let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM \"{table}\" WHERE project = ?1"), [&id], |r| r.get(0)).map_err(sql)?;
+            report.add(&what, &format!("{words} {}", if gone { "removed" } else { "kept" }), n as usize);
+        }
+        if gone && id == DEFAULT_PROJECT && scope.keep {
+            report.note(format!("{what}: its content is removed, the project itself stays (every installation has it)"));
+        }
+    }
+    Ok(())
+}
+
+/// The tables that belong to no project and hang off none by a foreign key, and what a keep scope does with
+/// them; a drop scope keeps them whole. A table in none of the three classes (a `project` column, a foreign key,
+/// this list) fails a test (tests_projects.rs).
+pub(super) const SHARED: [(&str, &str); 7] = [
+    ("users", "kept: those a kept row names, the human, Dispatcher and the kept pool agents"),
+    ("meta", "kept: the installation's settings"),
+    ("supervisor_line", "kept: the installation's critical line"),
+    ("servers", "kept: the servers' identities, by the map"),
+    ("list_order", "kept: the kept projects' places; the tmux groups' go"),
+    ("supervisor_line_failures", "removed: the critical line's log"),
+    ("sqlite_sequence", "kept: SQLite's own counters"),
+];
+
+/// A foreign key: (child table, its column, parent table, the parent's column).
+type Fk = (String, String, String, String);
+
+fn foreign_keys(conn: &Connection) -> Result<Vec<Fk>, String> {
+    let mut st = conn.prepare("SELECT m.name, f.\"from\", f.\"table\", COALESCE(f.\"to\", (SELECT p.name FROM pragma_table_info(f.\"table\") p WHERE p.pk = 1)) \
+        FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table'").map_err(sql)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?.unwrap_or_default()))).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// The rows of `fk`'s child whose reference names no row.
+fn dangling((child, from, parent, to): &Fk) -> String {
+    format!("\"{child}\".\"{from}\" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \"{parent}\" p WHERE p.\"{to}\" = \"{child}\".\"{from}\")")
+}
+
+/// The same, apart from those the source already held.
+fn orphans(fk: &Fk) -> String {
+    let (child, from) = (&fk.0, &fk.1);
+    format!("{} AND NOT EXISTS (SELECT 1 FROM temp.relocate_orphans o WHERE o.fk = '{child}.{from}' AND o.value IS \"{child}\".\"{from}\")", dangling(fk))
+}
+
+/// Removes the scope's projects from the store in `tx`: every row with a removed project, each project but Default
+/// (a keep scope empties it), its place in the session list. Foreign keys are checked at commit; `sweep` then
+/// takes what referred to the removed rows.
+pub fn remove(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<(), String> {
+    tx.pragma_update(None, "defer_foreign_keys", "ON").map_err(sql)?;
+    tx.execute_batch("CREATE TEMP TABLE relocate_orphans (fk TEXT, value); CREATE TEMP TABLE relocate_projects (id TEXT PRIMARY KEY);").map_err(sql)?;
+    // references that named no row before the relocation are the source's, never this run's to take
+    for fk in foreign_keys(tx)? {
+        let (child, from) = (&fk.0, &fk.1);
+        tx.execute(&format!("INSERT INTO temp.relocate_orphans SELECT '{child}.{from}', \"{from}\" FROM \"{child}\" WHERE {}", dangling(&fk)), []).map_err(sql)?;
+    }
+    for id in &scope.removed {
+        tx.execute("INSERT INTO temp.relocate_projects VALUES (?1)", [id]).map_err(sql)?;
+    }
+    for table in project_tables(tx)? {
+        let n = tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IN (SELECT id FROM temp.relocate_projects)"), []).map_err(sql)?;
+        report.add(&table, "dropped with their project", n);
+    }
+    let n = tx.execute("DELETE FROM projects WHERE id IN (SELECT id FROM temp.relocate_projects) AND id <> ?1", [DEFAULT_PROJECT]).map_err(sql)?;
+    report.add("projects", "dropped", n);
+    let n = if scope.keep {
+        // logs of no project and no pane are the old installation's (a kept pane's rows go by the map's panes)
+        let mut tables: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        super::store::key_columns().for_each(|(t, c)| tables.entry(t).or_default().push(c));
+        for (table, columns) in tables {
+            let none = columns.iter().map(|c| format!("\"{c}\" IS NULL")).collect::<Vec<_>>().join(" AND ");
+            report.add(table, "dropped: no project", tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IS NULL AND {none}"), []).map_err(sql)?);
+        }
+        report.add("supervisor_line_failures", "dropped: no project", tx.execute("DELETE FROM supervisor_line_failures", []).map_err(sql)?);
+        tx.execute("DELETE FROM list_order WHERE part NOT IN (SELECT 'p:' || id FROM projects)", [])
+    } else {
+        tx.execute("DELETE FROM list_order WHERE part IN (SELECT 'p:' || id FROM temp.relocate_projects)", [])
+    };
+    report.add("list_order", "dropped with their project", n.map_err(sql)?);
+    Ok(())
+}
+
+/// What referred to a removed row: a row of a kept project loses a reference that may be empty (a task's parent,
+/// a report's task); any other row goes with what it referred to (a task's events, files, a link to it), and so on
+/// until nothing refers to a missing row.
+pub fn sweep(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<(), String> {
+    let fks = foreign_keys(tx)?;
+    let has_project: BTreeSet<String> = project_tables(tx)?.into_iter().collect();
+    loop {
+        let mut changed = 0;
+        for fk in &fks {
+            let (child, from) = (&fk.0, &fk.1);
+            let nullable: bool = tx.query_row("SELECT \"notnull\" = 0 AND pk = 0 FROM pragma_table_info(?1) WHERE name = ?2", [child, from], |r| r.get(0)).map_err(sql)?;
+            let (done, statement) = if nullable && has_project.contains(child) {
+                ("unlinked from a removed project", format!("UPDATE \"{child}\" SET \"{from}\" = NULL WHERE {}", orphans(fk)))
+            } else {
+                ("dropped with their project", format!("DELETE FROM \"{child}\" WHERE {}", orphans(fk)))
+            };
+            let n = tx.execute(&statement, []).map_err(sql)?;
+            report.add(child, done, n);
+            changed += n;
+        }
+        if changed == 0 {
+            break;
+        }
+    }
+    if scope.keep {
+        let named: Vec<String> = fks.iter().filter(|f| f.2 == "users").map(|(c, from, _, _)| format!("SELECT \"{from}\" FROM \"{c}\" WHERE \"{from}\" IS NOT NULL")).collect();
+        let n = tx.execute(&format!("DELETE FROM users WHERE id NOT IN (?1, ?2) AND id NOT IN (SELECT 'agent:pool:' || id FROM agents) \
+            AND id NOT IN ({})", named.join(" UNION ")), [HUMAN, DISPATCHER]).map_err(sql)?;
+        report.add("users", "dropped: no kept row names them", n);
+    }
+    // what each table keeps, beside what it lost
+    let mut st = tx.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'messages\\_fts%' ESCAPE '\\' AND name <> 'sqlite_sequence'").map_err(sql)?;
+    let tables: Vec<String> = st.query_map([], |r| r.get(0)).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
+    for table in tables {
+        let n: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |r| r.get(0)).map_err(sql)?;
+        report.add(&table, "kept", n as usize);
+    }
+    Ok(())
+}
+
+/// Removes from the copy's `attachments/` each file no kept task's file row names.
+pub fn attachments(state: &std::path::Path, report: &mut Report) -> Result<(), String> {
+    let conn = Connection::open(state.join(super::STORE)).map_err(sql)?;
+    let ids: BTreeSet<String> = strings(&conn, "SELECT id FROM files", &[])?.into_iter().flatten().collect();
+    for e in std::fs::read_dir(state.join("attachments")).into_iter().flatten().flatten() {
+        if !ids.contains(&*e.file_name().to_string_lossy()) {
+            std::fs::remove_file(e.path()).map_err(|err| format!("{}: {err}", e.path().display()))?;
+            report.add("attachments/", "dropped with their project", 1);
+        }
+    }
+    Ok(())
+}
+
+/// A host's name of each server id in `ids`.
+pub fn hosts_of(ids: &BTreeSet<String>) -> BTreeSet<String> {
+    ids.iter().map(|id| name(id).to_string()).collect()
+}

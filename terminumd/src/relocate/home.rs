@@ -130,8 +130,19 @@ pub fn sessions(from: &Path, to: &Path, map: &Map, report: &mut Report) -> Resul
             report.add("sessions/", "rewritten", 1);
         }
         keys_inside(&dir, map, report)?;
+        if map.scoped() && empty(&dir) {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            report.add("sessions/", "dropped with their project", 1);
+        }
     }
     Ok(())
+}
+
+/// Whether a project folder holds no pane's entry: all went with removed projects.
+fn empty(dir: &Path) -> bool {
+    let text = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+    let none = |f: &str| serde_json::from_str::<Value>(&text(f)).ok().and_then(|v| v.as_object().map(|o| o.is_empty())).unwrap_or(true);
+    text("ends.jsonl").trim().is_empty() && none("quotes.json") && none("asked.json")
 }
 
 /// A project folder's files keyed by pane: ends.jsonl (a line each, its `key`), quotes.json and asked.json (by key).

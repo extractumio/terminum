@@ -8,6 +8,7 @@ mod files;
 mod home;
 mod leftover;
 pub mod map;
+mod projects;
 pub mod rehearsal;
 mod store;
 
@@ -19,13 +20,16 @@ mod tests_rehearsal;
 mod tests_source;
 #[cfg(test)]
 mod tests_drop;
+#[cfg(test)]
+mod tests_projects;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use map::{Fate, Map, LOCAL};
 
-pub const USAGE: &str = "usage: terminum relocate --from <home> --to <new home> [--server OLD=NEW]... [--drop HOST|SERVER]... [--rehearsal]";
+pub const USAGE: &str = "usage: terminum relocate --from <home> --to <new home> [--server OLD=NEW]... [--drop HOST|SERVER]... \
+    [--keep-project P... | --drop-project P...] [--same-machine] [--rehearsal]";
 
 /// What the copy holds of the source state folder; the store is copied apart. Anything else is named, not copied:
 /// sign-ins and the password (the user signs in again), this machine's id for its hosts' links, runtime files, backups.
@@ -44,6 +48,12 @@ pub struct Args {
     pub to: PathBuf,
     pub servers: Vec<String>,
     pub drops: Vec<String>,
+    /// only these projects stay (their ID letters or ids)
+    pub keep_projects: Vec<String>,
+    /// these projects go
+    pub drop_projects: Vec<String>,
+    /// the server's own machine stays its own: a pruned copy for the same machine
+    pub same_machine: bool,
     pub rehearsal: bool,
 }
 
@@ -57,6 +67,9 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
             "--to" => a.to = PathBuf::from(value()?),
             "--server" => a.servers.push(value()?),
             "--drop" => a.drops.push(value()?),
+            "--keep-project" => a.keep_projects.push(value()?),
+            "--drop-project" => a.drop_projects.push(value()?),
+            "--same-machine" => a.same_machine = true,
             "--rehearsal" => a.rehearsal = true,
             _ => return Err(USAGE.into()),
         }
@@ -65,6 +78,17 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
         return Err(USAGE.into());
     }
     Ok(a)
+}
+
+/// Refusals of the arguments alone.
+fn refused(a: &Args) -> Result<(), String> {
+    if !a.keep_projects.is_empty() && !a.drop_projects.is_empty() {
+        return Err("--keep-project and --drop-project together: name the projects that stay, or those that go".into());
+    }
+    if a.same_machine && let Some(s) = a.servers.iter().find(|s| map::name(s) == LOCAL) {
+        return Err(format!("--server {s}: --same-machine keeps the old machine's servers as they are; map only hosts' servers"));
+    }
+    Ok(())
 }
 
 /// Counts per table or file and what was done, and notes for the user.
@@ -161,7 +185,8 @@ fn not_copied(dir: &Path, kept: &[&str], where_: &str, report: &mut Report) {
 
 /// Relocates `a.from` into `a.to`; the report, or why nothing was written.
 pub fn run(a: &Args) -> Result<Report, String> {
-    let map = Map::new(&a.servers, &a.drops)?;
+    refused(a)?;
+    let mut map = Map::new(&a.servers, &a.drops)?;
     let src_state = a.from.join("state");
     if !src_state.join(STORE).is_file() {
         return Err(format!("{} holds no {STORE}: --from names a terminum home folder (~/.terminum)", src_state.display()));
@@ -207,8 +232,12 @@ pub fn run(a: &Args) -> Result<Report, String> {
     let settings: serde_json::Value = std::fs::read_to_string(tmp.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let private = format!("{LOCAL}:{}", settings["tmux"]["socket"].as_str().unwrap_or(&crate::settings::Settings::default().tmux_socket));
     let seen = seen(&state, &src_state, &settings, &private)?;
-    map.check(&seen, &private, |h| home::host_socket(&settings, h))?;
-    store::relocate(&state.join(STORE), &map, a.rehearsal, &mut report)?;
+    let scope = scoped(&state.join(STORE), a, &mut map, &seen, &settings, &mut report)?;
+    map.check(&seen, &private, a.same_machine, |h| home::host_socket(&settings, h))?;
+    store::relocate(&state.join(STORE), &map, scope.as_ref(), a.rehearsal, &mut report)?;
+    if scope.is_some() {
+        projects::attachments(&state, &mut report)?;
+    }
     let shown = files::relocate(&state, &map, &private, &mut report)?;
     files::lastlines(&src_state.join("lastlines"), &state.join("lastlines"), &map, &mut report)?;
     home::settings(&tmp, &map, &shown, &mut report)?;
@@ -223,11 +252,29 @@ pub fn run(a: &Args) -> Result<Report, String> {
     home::sessions(&a.from.join("sessions"), &tmp.join("sessions"), &map, &mut report)?;
     let gone: BTreeSet<String> = seen.iter().filter(|id| !matches!(map.server(id), Fate::Same)).cloned().collect();
     let dropped: BTreeSet<String> = gone.iter().filter(|id| matches!(map.server(id), Fate::Drop)).cloned().collect();
-    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &dropped, &mut report)?;
+    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &dropped, map.scoped().then_some(&|v: &str| map.pane_left(v)), &mut report)?;
     std::fs::remove_file(tmp.join(MARK)).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &to).map_err(|e| format!("{}: {e}", a.to.display()))?;
     partial.0 = PathBuf::new();
     Ok(report)
+}
+
+/// The projects `a` removes, said per project, their panes set in `map`, and in a keep scope the hosts nothing
+/// kept names dropped.
+fn scoped(store: &Path, a: &Args, map: &mut Map, seen: &BTreeSet<String>, settings: &serde_json::Value, report: &mut Report) -> Result<Option<projects::Scope>, String> {
+    let conn = rusqlite::Connection::open(store).map_err(store::sql)?;
+    let Some(scope) = projects::scope(&conn, &a.keep_projects, &a.drop_projects)? else { return Ok(None) };
+    projects::count(&conn, &scope, report)?;
+    let panes = projects::panes(&conn, &scope)?;
+    let mut hosts = projects::hosts_of(seen);
+    hosts.extend(settings["hosts"].as_object().into_iter().flat_map(|o| o.keys().cloned()));
+    let unused = projects::unused_hosts(&conn, &scope, &panes, hosts, |h| map.names_host(h))?;
+    if !unused.is_empty() {
+        report.note(format!("hosts no kept project, agent or pane names are dropped with their records: {}", unused.join(", ")));
+    }
+    map.drop_hosts(unused);
+    map.set_panes(panes);
+    Ok(Some(scope))
 }
 
 /// Every server id the source names: in the store's structured columns, the state's JSON, layout.json's servers
@@ -251,6 +298,9 @@ pub fn command(ctx: &crate::cli::Ctx, rest: &[String]) -> Result<i32, String> {
     let a = parse(rest)?;
     let report = run(&a)?;
     ctx.say(format!("Relocated {} into {}{}:\n{}", a.from.display(), a.to.display(), if a.rehearsal { " as a rehearsal copy" } else { "" }, report.text()));
+    if !a.keep_projects.is_empty() || !a.drop_projects.is_empty() {
+        ctx.say("The copy and its source are separate installations from now on: each numbers its own tasks, schedules and reports, and they are never merged back.");
+    }
     if !a.rehearsal {
         ctx.say("Sign in again: sign-ins and the password are not copied (terminum password).");
     }

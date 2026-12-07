@@ -88,7 +88,7 @@ pub fn fixture(tag: &str) -> Fixture {
 }
 
 pub fn args(f: &Fixture, servers: &[&str], drops: &[&str]) -> Args {
-    Args { from: f.from.clone(), to: f.to.clone(), servers: servers.iter().map(|s| s.to_string()).collect(), drops: drops.iter().map(|s| s.to_string()).collect(), rehearsal: false }
+    Args { from: f.from.clone(), to: f.to.clone(), servers: servers.iter().map(|s| s.to_string()).collect(), drops: drops.iter().map(|s| s.to_string()).collect(), ..Default::default() }
 }
 
 /// The map of the happy path: the old machine becomes host "mac", devbox the server's own, ci dropped.
@@ -262,6 +262,6 @@ fn ac297_a_project_on_a_dropped_host_is_refused() {
     let f = fixture("p");
     Connection::open(f.from.join("state/kanban.sqlite")).unwrap().execute("UPDATE projects SET host = 'ci' WHERE id = 'api'", []).unwrap();
     let err = run(&moved(&f)).unwrap_err();
-    assert!(err.contains("1 row(s) of projects live on dropped host ci: dropping projects is not built"), "{err}");
+    assert!(err.contains("1 row(s) of projects live on dropped host ci: keep the host, or remove their projects"), "{err}");
     assert!(!f.to.exists());
 }

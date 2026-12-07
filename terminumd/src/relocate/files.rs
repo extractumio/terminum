@@ -147,6 +147,13 @@ fn layout(v: &mut Value, map: &Map, private: &str, n: &mut Counts) -> Shown {
     if !v["servers"].is_object() {
         v["servers"] = json!({});
     }
+    if map.scoped() {
+        // members a file lacks stay absent
+        for (id, entry) in v["servers"].as_object_mut().expect("an object").iter_mut() {
+            n.1 += entry.get_mut("sessions").map_or(0, |s| scoped_sessions(s, id, map));
+        }
+        n.1 += v.get_mut("sessions").map_or(0, |s| scoped_sessions(s, private, map));
+    }
     let mut servers = Object::new();
     for (id, mut entry) in std::mem::take(v["servers"].as_object_mut().expect("an object")) {
         let f = map.server(&id);
@@ -161,17 +168,20 @@ fn layout(v: &mut Value, map: &Map, private: &str, n: &mut Counts) -> Shown {
             Fate::Drop => {}
         }
     }
-    let top = v.as_object_mut().map(|o| (o.remove("sessions"), o.remove("identity"))).unwrap_or_default();
-    if let (Some(sessions), identity) = top
-        && sessions.as_array().is_some_and(|a| !a.is_empty()) {
-        let f = map.server(private);
-        n.fate(&f);
-        if let Fate::To(new) = f {
-            shown.push((new.clone(), names(&sessions)));
-            servers.insert(new.clone(), json!({"host": host_of(&new), "at": v["at"].clone(), "identity": identity.unwrap_or_default(), "sessions": sessions}));
+    // a pruned copy for the same machine (--same-machine) keeps its own tmux's sessions where they are
+    if map.server(private) != Fate::Same {
+        let top = v.as_object_mut().map(|o| (o.remove("sessions"), o.remove("identity"))).unwrap_or_default();
+        if let (Some(sessions), identity) = top
+            && sessions.as_array().is_some_and(|a| !a.is_empty()) {
+            let f = map.server(private);
+            n.fate(&f);
+            if let Fate::To(new) = f {
+                shown.push((new.clone(), names(&sessions)));
+                servers.insert(new.clone(), json!({"host": host_of(&new), "at": v["at"].clone(), "identity": identity.unwrap_or_default(), "sessions": sessions}));
+            }
         }
+        v["sessions"] = json!([]);
     }
-    v["sessions"] = json!([]);
     v["servers"] = Value::Object(servers);
     let mut hosts: Vec<Value> = Vec::new();
     for h in v["hosts"].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -184,6 +194,19 @@ fn layout(v: &mut Value, map: &Map, private: &str, n: &mut Counts) -> Shown {
     }
     v["hosts"] = Value::Array(hosts);
     shown
+}
+
+/// Leaves out of a server's restore list each tmux session whose panes all go with removed projects; one that
+/// lists no pane goes in a keep scope (it is no kept project's) and stays in a drop scope. How many went.
+fn scoped_sessions(sessions: &mut Value, server: &str, map: &Map) -> usize {
+    let Some(list) = sessions.as_array_mut() else { return 0 };
+    let before = list.len();
+    list.retain(|s| {
+        let keys: Vec<String> = s["windows"].as_array().into_iter().flatten().flat_map(|w| w["panes"].as_array().into_iter().flatten())
+            .filter_map(|p| p["id"].as_str().map(|id| format!("tmux:{server}:{id}"))).collect();
+        if keys.is_empty() { !map.pane_gone("") } else { !keys.iter().all(|k| map.pane_gone(k)) }
+    });
+    before - list.len()
 }
 
 /// The server id a `lastlines/` folder is named after (`lastlines::folder`: `:` written `@`, which no name holds).
@@ -210,18 +233,25 @@ pub fn lastlines(from: &Path, to: &Path, map: &Map, report: &mut Report) -> Resu
         report.add("lastlines/", "rewritten", usize::from(matches!(fate, Fate::To(_))));
         let dir = to.join(&new);
         super::copy_tree(&e.path(), &dir)?;
-        // each pane's file names its key
+        // each pane's file names its key; a removed pane's goes
         for file in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let name = file.file_name().to_string_lossy().to_string();
+            let mut gone = false;
             edit(&dir, &name, &mut Report::default(), |v, n| {
                 if let Some(k) = v.get_mut("key") {
                     let f = k.as_str().map_or(Fate::Same, |k| map.key(k));
                     n.fate(&f);
-                    if let Fate::To(new) = f {
-                        *k = Value::from(new);
+                    match f {
+                        Fate::To(new) => *k = Value::from(new),
+                        Fate::Drop => gone = true,
+                        Fate::Same => {}
                     }
                 }
             })?;
+            if gone {
+                std::fs::remove_file(file.path()).map_err(|e| format!("{}: {e}", file.path().display()))?;
+                report.add("lastlines/", "files dropped", 1);
+            }
         }
     }
     Ok(())

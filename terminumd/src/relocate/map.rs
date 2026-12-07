@@ -27,6 +27,19 @@ pub struct Map {
     dropped_hosts: BTreeSet<String>,
     /// host name → its new name, from the server map
     hosts: BTreeMap<String, String>,
+    /// the panes a project scope removes (projects.rs), by their old keys
+    panes: Panes,
+}
+
+/// Which panes go with the projects a relocation removes: all but the kept ones, or the named ones.
+#[derive(Debug, Default)]
+pub enum Panes {
+    #[default]
+    All,
+    /// --keep-project: (the kept panes' old keys, the same after the server map)
+    Keep(BTreeSet<String>, BTreeSet<String>),
+    /// --drop-project: the removed panes' old keys
+    Drop(BTreeSet<String>),
 }
 
 /// A server id's (name, socket), each a settings name (letters, digits, `-`, `_`, `.`).
@@ -81,11 +94,56 @@ impl Map {
         Ok(m)
     }
 
+    /// Drops `hosts` whole too (a project scope's hosts no kept project, agent or pane names).
+    pub fn drop_hosts(&mut self, hosts: impl IntoIterator<Item = String>) {
+        self.dropped_hosts.extend(hosts);
+    }
+
+    /// Whether host `host` is named by the user's map, as an old server's or a dropped one.
+    pub fn names_host(&self, host: &str) -> bool {
+        self.dropped_hosts.contains(host) || self.servers.keys().any(|id| name(id) == host)
+    }
+
+    /// The panes a project scope removes; set after the server map, whose rewrite of the kept keys it reads.
+    pub fn set_panes(&mut self, panes: Panes) {
+        self.panes = match panes {
+            Panes::Keep(kept, _) => {
+                let after = kept.iter().map(|k| match self.server_key(k) { Fate::To(new) => new, _ => k.clone() }).collect();
+                Panes::Keep(kept, after)
+            }
+            p => p,
+        };
+    }
+
+    /// Whether pane state key `key` (an old one) goes with a removed project: in a keep scope, any key not kept.
+    pub fn pane_gone(&self, key: &str) -> bool {
+        match &self.panes {
+            Panes::All => false,
+            Panes::Keep(kept, _) => !kept.contains(key),
+            Panes::Drop(gone) => gone.contains(key),
+        }
+    }
+
+    /// Whether a project scope removes panes.
+    pub fn scoped(&self) -> bool {
+        !matches!(self.panes, Panes::All)
+    }
+
+    /// Whether a value of the rewritten copy names a removed pane (the leftover check's).
+    pub fn pane_left(&self, value: &str) -> bool {
+        match &self.panes {
+            Panes::All => false,
+            Panes::Keep(_, after) => crate::tmux::parse_key(value).is_some() && !after.contains(value),
+            Panes::Drop(gone) => gone.contains(value),
+        }
+    }
+
     /// Refusals that need what the source holds: `seen` every server id it names, `private` its own tmux's id,
-    /// `host_socket(name)` the tmux socket the source's settings give host `name` (a host's is `default`).
-    pub fn check(&self, seen: &BTreeSet<String>, private: &str, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
+    /// `host_socket(name)` the tmux socket the source's settings give host `name` (a host's is `default`);
+    /// `same_machine`: the old machine's servers stay its own, unmapped.
+    pub fn check(&self, seen: &BTreeSet<String>, private: &str, same_machine: bool, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
         let open: Vec<&str> = seen.iter().filter(|s| name(s) == LOCAL && self.server(s) == Fate::Same).map(String::as_str).collect();
-        if !open.is_empty() {
+        if !open.is_empty() && !same_machine {
             return Err(format!("the old machine's servers must be mapped to a host's (--server) or dropped (--drop): {}", open.join(", ")));
         }
         for (old, new) in self.servers.iter().filter_map(|(o, n)| Some((o, n.as_ref()?))) {
@@ -129,8 +187,16 @@ impl Map {
         }
     }
 
-    /// A pane key's fate (`tmux:<name>:<socket>:%N`); anything else is Same.
+    /// A pane key's fate (`tmux:<name>:<socket>:%N`): gone with its project, or by its server; anything else is Same.
     pub fn key(&self, key: &str) -> Fate {
+        if crate::tmux::parse_key(key).is_some() && self.pane_gone(key) {
+            return Fate::Drop;
+        }
+        self.server_key(key)
+    }
+
+    /// The same by its server alone.
+    fn server_key(&self, key: &str) -> Fate {
         let Some((host, socket, pane)) = crate::tmux::parse_key(key) else { return Fate::Same };
         self.under(&format!("{host}:{socket}"), |id| format!("tmux:{id}:{pane}"))
     }
@@ -146,6 +212,10 @@ impl Map {
     pub fn state_key(&self, key: &str) -> Fate {
         let Some(inner) = key.strip_prefix("web:") else { return self.key(key) };
         let Ok([host, id]) = serde_json::from_str::<[String; 2]>(inner) else { return Fate::Same };
+        // a web pane is a kept project's only as one of its panes
+        if self.pane_gone(&id) {
+            return Fate::Drop;
+        }
         let host = match self.host(if host.is_empty() { LOCAL } else { &host }) {
             Fate::Drop => return Fate::Drop,
             Fate::To(h) => if h == LOCAL { String::new() } else { h },
