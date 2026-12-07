@@ -17,6 +17,8 @@ mod tests;
 mod tests_rehearsal;
 #[cfg(test)]
 mod tests_source;
+#[cfg(test)]
+mod tests_drop;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -31,6 +33,10 @@ const STATE_FILES: [&str; 8] = ["plans.json", "unread.json", "workspaces.json", 
 /// The same of the home folder (`state/`, `sessions/` apart).
 const HOME_FILES: [&str; 4] = ["settings.json", "themes", "hotkeys.json", "custom.css"];
 const STORE: &str = "kanban.sqlite";
+/// What a relocation leaves as it is, said in every report.
+const LEFT: &str = "left as they are: folders and paths (projects.dir, runs.folder, messages.cwd, inputs.cwd, workspaces' roots, \
+    integration trees), inputs.machine (the machine's name when the input was sent), the session list's order of tmux groups \
+    (a moved server's groups go to the end of the list), identities, free text and attachments";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Args {
@@ -186,6 +192,7 @@ pub fn run(a: &Args) -> Result<Report, String> {
         mkdir(dir, false)?;
     }
     let mut report = Report::default();
+    report.note(LEFT.into());
     store::copy(&src_state.join(STORE), &state.join(STORE))?;
     for (src, dst, kept) in [(&src_state, &state, &STATE_FILES[..]), (&a.from, &tmp, &HOME_FILES[..])] {
         for f in kept.iter().filter(|f| src.join(f).exists()) {
@@ -212,7 +219,8 @@ pub fn run(a: &Args) -> Result<Report, String> {
     }
     home::sessions(&a.from.join("sessions"), &tmp.join("sessions"), &map, &mut report)?;
     let gone: BTreeSet<String> = seen.iter().filter(|id| !matches!(map.server(id), Fate::Same)).cloned().collect();
-    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &mut report)?;
+    let dropped: BTreeSet<String> = gone.iter().filter(|id| matches!(map.server(id), Fate::Drop)).cloned().collect();
+    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &dropped, &mut report)?;
     std::fs::remove_file(tmp.join(MARK)).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &to).map_err(|e| format!("{}: {e}", a.to.display()))?;
     partial.0 = PathBuf::new();

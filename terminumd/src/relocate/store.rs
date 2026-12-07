@@ -93,6 +93,8 @@ fn distinct(conn: &Connection, table: &str, column: &str) -> Result<Vec<String>,
 pub fn relocate(path: &Path, map: &Map, rehearsal: bool, report: &mut Report) -> Result<(), String> {
     let mut conn = Connection::open(path).map_err(sql)?;
     conn.pragma_update(None, "foreign_keys", "ON").map_err(sql)?;
+    // what is dropped leaves no readable page: freed pages are zeroed, the search index merged below
+    conn.pragma_update(None, "secure_delete", "ON").map_err(sql)?;
     let tx = conn.transaction().map_err(sql)?;
     // the Supervisor reads its changes' log as activity: the rewrite is none
     let changes: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM supervisor_changes", [], |r| r.get(0)).map_err(sql)?;
@@ -103,6 +105,7 @@ pub fn relocate(path: &Path, map: &Map, rehearsal: bool, report: &mut Report) ->
     if rehearsal {
         super::rehearsal::store(&tx, report)?;
     }
+    tx.execute("INSERT INTO messages_fts (messages_fts) VALUES ('optimize')", []).map_err(sql)?;
     tx.execute("DELETE FROM supervisor_changes WHERE rowid > ?1", [changes]).map_err(sql)?;
     tx.commit().map_err(sql)?;
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(sql)
@@ -148,7 +151,7 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &s
                 }
             }
             OnDrop::Null => report.add(&what, "unlinked", tx.execute(&format!("UPDATE \"{table}\" SET \"{column}\" = NULL WHERE {cond}"), []).map_err(sql)?),
-            OnDrop::Row => delete(tx, table, &cond, report, 0)?,
+            OnDrop::Row => delete(tx, table, &cond, report)?,
         }
     }
     if moved {
@@ -160,29 +163,28 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &s
     Ok(())
 }
 
-/// Deletes `table`'s rows where `cond`, counting each table's: a row referring to one through a column that may be
-/// NULL keeps its history and loses the reference; one that cannot be without it goes too (a later drop of whole
-/// projects reuses it).
-pub fn delete(tx: &Transaction, table: &str, cond: &str, report: &mut Report, depth: usize) -> Result<(), String> {
-    if depth > 8 {
-        return Err(format!("{table}: references nest deeper than expected"));
-    }
-    let mut st = tx.prepare(
-        "SELECT m.name, p.\"from\", COALESCE(p.\"to\", (SELECT name FROM pragma_table_info(?1) WHERE pk = 1)), p.on_delete, \
-         (SELECT \"notnull\" FROM pragma_table_info(m.name) WHERE name = p.\"from\") \
-         FROM sqlite_master m, pragma_foreign_key_list(m.name) p WHERE m.type = 'table' AND p.\"table\" = ?1").map_err(sql)?;
-    let refs: Vec<(String, String, String, String, bool)> = st.query_map([table], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-        .map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
-    for (child, from, to, on_delete, not_null) in refs {
-        let refers = format!("\"{from}\" IN (SELECT \"{to}\" FROM \"{table}\" WHERE {cond})");
-        match on_delete.as_str() {
-            "SET NULL" | "SET DEFAULT" => {}
-            "CASCADE" => delete(tx, &child, &refers, report, depth + 1)?,
-            _ if not_null => delete(tx, &child, &refers, report, depth + 1)?,
-            _ => report.add(&child, "unlinked", tx.execute(&format!("UPDATE \"{child}\" SET \"{from}\" = NULL WHERE {refers}"), []).map_err(sql)?),
+/// What cannot be without a dropped run goes with it; a reference to it that may be NULL loses it (`{gone}`: the
+/// dropped runs' ids). `supervisor_talks`, `supervisor_decisions` and `supervisor_panes.talk` follow by their own
+/// ON DELETE; a table this list misses fails the transaction (foreign keys on), so nothing is written.
+const RUN_ROWS: [(&str, &str, &str); 7] = [
+    ("supervisor_panes", "unlinked", "UPDATE supervisor_panes SET round = NULL WHERE round IN (SELECT id FROM supervisor_rounds WHERE run IN ({gone}))"),
+    ("supervisor_problems", "unlinked", "UPDATE supervisor_problems SET source_round = NULL WHERE source_round IN ({gone})"),
+    ("supervisor_rank_proposals", "unlinked", "UPDATE supervisor_rank_proposals SET source_round = NULL WHERE source_round IN ({gone})"),
+    ("supervisor_rounds", "dropped", "DELETE FROM supervisor_rounds WHERE run IN ({gone})"),
+    ("run_tasks", "dropped", "DELETE FROM run_tasks WHERE run IN ({gone})"),
+    ("usage", "dropped", "DELETE FROM usage WHERE run IN ({gone})"),
+    ("run_seen", "dropped", "DELETE FROM run_seen WHERE run IN ({gone})"),
+];
+
+/// Deletes `table`'s rows where `cond`, a run's own rows with it.
+fn delete(tx: &Transaction, table: &str, cond: &str, report: &mut Report) -> Result<(), String> {
+    let refused = |e: rusqlite::Error| format!("{table}: {e}: a row refers to its dropped rows where relocate does not look");
+    if table == "runs" {
+        let gone = format!("SELECT id FROM runs WHERE {cond}");
+        for (child, done, statement) in RUN_ROWS {
+            report.add(child, done, tx.execute(&statement.replace("{gone}", &gone), []).map_err(sql)?);
         }
     }
-    let n = tx.execute(&format!("DELETE FROM \"{table}\" WHERE {cond}"), []).map_err(sql)?;
-    report.add(table, "dropped", n);
+    report.add(table, "dropped", tx.execute(&format!("DELETE FROM \"{table}\" WHERE {cond}"), []).map_err(refused)?);
     Ok(())
 }

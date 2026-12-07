@@ -2,7 +2,7 @@
 //! Which servers a state names, and what of the old ones a relocated copy still names (terminum-lifecycle.md
 //! AC-297): a value that IS a pane key, a key prefix, a web pane's key or a server id of a changed or dropped server
 //! is a structured leftover and fails the relocation; text that only CONTAINS such a prefix (a task's body, an
-//! event's data) is counted in the report.
+//! event's data) is counted in the report, and where it names a dropped one, listed there.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -91,25 +91,40 @@ fn text_columns(conn: &Connection) -> Result<Vec<(String, String)>, String> {
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
+/// The task a row of `table` belongs to, as SQL over that row: its number.
+fn task_of(conn: &Connection, table: &str) -> Result<&'static str, String> {
+    if table == "tasks" {
+        return Ok("number");
+    }
+    let has: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = 'task'", [table], |r| r.get(0)).map_err(sql)?;
+    Ok(if has { "(SELECT number FROM tasks WHERE id = task)" } else { "NULL" })
+}
+
 /// Fails on a structured value naming a server in `gone` in the store at `store` or the JSON at `paths`; counts
-/// free text that mentions one.
-pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, report: &mut Report) -> Result<(), String> {
+/// free text that mentions one, and says where free text names one of `dropped` (it is kept, never removed).
+pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &BTreeSet<String>, report: &mut Report) -> Result<(), String> {
     if gone.is_empty() {
         return Ok(());
     }
     let mut found: Vec<String> = Vec::new();
-    let needles: Vec<String> = gone.iter().map(|id| format!("tmux:{id}:")).collect();
-    let mentions = |s: &str| needles.iter().any(|n| s.contains(n.as_str()));
+    let mut kept: Vec<String> = Vec::new();
+    let needles = |ids: &BTreeSet<String>| ids.iter().map(|id| format!("tmux:{id}:")).collect::<Vec<_>>();
+    let (old, lost) = (needles(gone), needles(dropped));
+    let mentions = |s: &str, of: &[String]| of.iter().any(|n| s.contains(n.as_str()));
     let conn = Connection::open(store).map_err(sql)?;
     for (table, column) in text_columns(&conn)? {
-        let mut st = conn.prepare(&format!("SELECT \"{column}\" FROM \"{table}\" WHERE typeof(\"{column}\") = 'text' AND instr(\"{column}\", ':') > 0")).map_err(sql)?;
-        let values = st.query_map([], |r| r.get::<_, String>(0)).map_err(sql)?;
+        let task = task_of(&conn, &table)?;
+        let mut st = conn.prepare(&format!("SELECT \"{column}\", {task} FROM \"{table}\" WHERE typeof(\"{column}\") = 'text' AND instr(\"{column}\", ':') > 0")).map_err(sql)?;
+        let values = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))).map_err(sql)?;
         for v in values {
-            let v = v.map_err(sql)?;
+            let (v, number) = v.map_err(sql)?;
             if id_of(&v).is_some_and(|id| gone.contains(&id)) {
                 found.push(format!("{table}.{column}: {v}"));
-            } else if mentions(&v) {
+            } else if mentions(&v, &old) {
                 report.add(&format!("{table}.{column}"), "free text naming an old server", 1);
+                if mentions(&v, &lost) {
+                    kept.push(number.map_or(format!("{table}.{column}"), |n| format!("{table}.{column} (task {n})")));
+                }
             }
         }
     }
@@ -118,15 +133,24 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, report: &mu
         json_files(path, &mut files);
     }
     for (name, v) in &files {
+        let file = name.rsplit('/').next().unwrap_or(name);
         let mut text = 0;
         visit(v, &mut |s| {
             if id_of(s).is_some_and(|id| gone.contains(&id)) {
                 found.push(format!("{name}: {s}"));
-            } else if mentions(s) {
+            } else if mentions(s, &old) {
                 text += 1;
+                if mentions(s, &lost) {
+                    kept.push(file.to_string());
+                }
             }
         });
-        report.add(name.rsplit('/').next().unwrap_or(name), "free text naming an old server", text);
+        report.add(file, "free text naming an old server", text);
+    }
+    kept.sort();
+    kept.dedup();
+    if !kept.is_empty() {
+        report.note(format!("free text naming a dropped server is kept as written, in: {}", kept.join(", ")));
     }
     if found.is_empty() {
         return Ok(());
