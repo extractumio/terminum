@@ -60,7 +60,10 @@ class OwnPass(unittest.TestCase):
         check_changed.keep_pass(check_changed.tree_id(self.task), self.task)
         self.write(self.main, name, "target\n2\n3\n4\n5\n")
         base = self.commit(self.main, f"target: the task's {name}")
-        subprocess.run(["git", "merge", "-q", "--no-edit", base], cwd=self.task, capture_output=True)   # a conflict: exit 1
+        # a conflict: exit 1; the identity as git() gives it, since a runner with none set refuses the merge at once
+        merge = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-edit", base],
+                               cwd=self.task, capture_output=True, text=True)
+        self.assertEqual(merge.returncode, 1, merge.stderr)
         self.write(self.task, name, text)
         if also:
             self.write(self.task, *also)
