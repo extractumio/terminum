@@ -73,7 +73,7 @@ pub fn pages(app: Shared) -> Router {
         .route("/paste", bounded(post(crate::page::upload::paste), crate::page::upload::MAX_BYTES))
         .route("/upload", bounded(post(crate::page::upload::upload), crate::page::upload::MAX_BYTES))
         .route("/api/os/dropped", post(crate::dragged::os_dropped))   // this Mac's browser only (auth/checks.rs)
-        .route("/api/midi", post(crate::midi::post).layer(DefaultBodyLimit::max(crate::midi::MAX_BYTES)))
+        .route("/api/midi", bounded(post(crate::midi::post), crate::midi::MAX_BYTES))
         .route("/fb", get(|| async { axum::response::Redirect::permanent("/fb/") }))
         .route("/view", get(view))
         .route("/fb/", get(panel))
