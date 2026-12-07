@@ -12,7 +12,11 @@ store large enough that a copy lasts a while: a copy is refused without --rehear
 A writes tasks, A keeps every write, its files and a whole store, and answers; made while A starts
 again on a cleanly closed store, A keeps its -wal and -shm. The copy refuses to start on A's state
 folder, then started beside the running A, for 20 s every tmux command it runs (logged by a wrapper)
-names its own server and it runs no ssh.
+names its own server and it runs no ssh. Last, an installation is split: a source with project ONE on
+host devbox and project TWO on its own tmux becomes the new server's copy (--keep-project ONE, devbox
+its own) and the old machine's pruned one (--drop-project ONE --same-machine); a terminumd started on
+each at once shows only its own project, task, session and schedule, and runs no tmux command on the
+other's server.
 
     python3 scripts/e2e_relocate.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -32,6 +36,7 @@ from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, unix_reque
 from testrun import adopt, free_port, own  # noqa: E402
 
 SOCK_A, SOCK_B, SOCK_H = own("tm-test-rla"), own("tm-test-rlb"), own("tm-test-rlh")
+SOCK_S, SOCK_SH, SOCK_N = own("tm-test-rls"), own("tm-test-rlsh"), own("tm-test-rln")
 # A's own tmux becomes host mac's, host devbox's becomes the new server's own
 MAP = ("--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}")
 
@@ -176,6 +181,86 @@ def named(log, sockets):
     lines = open(log).read().splitlines() if os.path.exists(log) else []
     return [line for line in lines if any(w == "-L" and nxt in sockets for w, nxt in zip(line.split(), line.split()[1:]))]
 
+def seed_split(db, k_one, k_two, root):
+    """Two projects, each with its pane, a task linked to it, a schedule and a message."""
+    c = sqlite3.connect(db)
+    for n, (pid, key) in enumerate((("one", k_one), ("two", k_two))):
+        word = pid.upper()
+        c.execute("INSERT INTO projects (id, name, color, dir, place, prefix) VALUES (?, ?, 1, ?, ?, ?)", (pid, f"{word} site", root, n + 1, word))
+        c.execute("INSERT INTO project_members (project, pane_key, place) VALUES (?, ?, 0)", (pid, key))
+        c.execute("INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body, session_key) "
+                  "VALUES (?, ?, ?, 'TODO', 'P2', 1, 'human', 1, ?, '', ?)", (f"t-{pid}", 9100 + n, pid, f"{word} task", key))
+        c.execute("INSERT INTO schedules (id, number, project, title, body, severity, agent_id, cron, budget_seconds, last_due, author, created_at, updated_at) "
+                  "VALUES (?, ?, ?, ?, 'b', 'P2', 'a', '0 3 1 1 *', 60, 0, 'human', 1, 1)", (f"s-{pid}", 9200 + n, pid, f"{word} nightly"))
+        c.execute("INSERT INTO messages (at, sender, via, pane, host, cwd, project, text) VALUES (1, 'human', 'page', ?, 'local', ?, ?, ?)", (key, root, pid, f"{word} typed"))
+    c.commit()
+    c.close()
+
+
+def shown(t):
+    """What `t`'s page shows: its projects' ids and panes, its tasks' and schedules' titles."""
+    secret = t.signin()
+    ws = t.page(secret)
+    try:
+        projects = ws.until(lambda m: m["t"] == "projects", 20)
+    finally:
+        ws.close()
+    tasks, schedules = api(t, secret, "/api/tasks")[1], api(t, secret, "/api/schedules")[1]
+    return projects, json.dumps(tasks), json.dumps(schedules)
+
+
+def split():
+    """One installation becomes two: the new server keeps ONE, the old machine drops it."""
+    s = on_state(Terminumd(free_port(), SOCK_S, settings={"tmux": {"socket": SOCK_S}}))
+    n = Terminumd(free_port(), SOCK_N)
+    try:
+        end_tmux(SOCK_SH)
+        tmux_on(SOCK_SH, "-f", "/dev/null", "new-session", "-d", "-s", "ones", "-c", s.root)
+        s.through_fake_ssh(os.path.join(s.root, "hosthome"), SOCK_SH, os.path.join(s.root, "ssh-pids"))
+        os.makedirs(os.path.join(s.root, "hosthome"))
+        s.start()
+        tmux_on(SOCK_S, "new-session", "-d", "-s", "twos", "-c", s.root)
+        st, body = unix_request(s.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
+        ws = s.page()
+        ws.send({"t": "addtmux", "server": "devbox:default", "sessions": ["ones"]})
+        ws.until(lambda m: m["t"] in ("tmuxadded", "error"), 10)
+        ws.close()
+        k_one, k_two = f"tmux:devbox:default:{panes(SOCK_SH, 'ones')[0]}", f"tmux:local:{SOCK_S}:{panes(SOCK_S, 'twos')[0]}"
+        s.stop()
+        seed_split(os.path.join(s.app, "kanban.sqlite"), k_one, k_two, s.root)
+        new, old = os.path.join(n.root, "h"), os.path.join(s.root, "pruned")
+        rc1, out1 = relocate(s.home, new, "--keep-project", "ONE", "--server", f"devbox:default=local:{SOCK_SH}", "--drop", f"local:{SOCK_S}")
+        rc2, out2 = relocate(s.home, old, "--drop-project", "ONE", "--same-machine", "--drop", "devbox")
+        check("AC-297 split: both copies are made and say per project what was kept and removed",
+              st == 200 and rc1 == 0 and rc2 == 0 and "project ONE: " in out1 and "project TWO: " in out1 and "1 tasks removed" in out2, [body, out1, out2])
+        n.home, n.app = new, os.path.join(new, "state")
+        s.home, s.app = old, os.path.join(old, "state")
+        for t in (n, s):
+            t.env.update(TM_HOME=t.home, TM_APP_DIR=t.app)
+            t.log_path = os.path.join(t.home, "logs", "terminumd.log")
+        s.through_fake_ssh(os.path.join(s.root, "hosthome"), SOCK_SH, os.path.join(s.root, "ssh-pids-after"))
+        logs = {t: logging_tmux(t) for t in (n, s)}
+        n.start()
+        s.start(keep_tmux=True)
+        k_new = k_one.replace("tmux:devbox:default:", f"tmux:local:{SOCK_SH}:")
+        for t, mine, other, key in ((n, "one", "two", k_new), (s, "two", "one", k_two)):
+            projects, tasks, schedules = shown(t)
+            ids = sorted(p["id"] for p in projects["items"] if p["id"] != "default")
+            word, gone = mine.upper(), other.upper()
+            check(f"AC-297 split: the {'new server' if t is n else 'pruned old machine'} shows only project {word}, its task, session and schedule",
+                  ids == [mine] and key in json.dumps(projects) and f"{word} task" in tasks and f"{gone} task" not in tasks
+                  and f"{word} nightly" in schedules and f"{gone} nightly" not in schedules, [ids, projects, tasks[:400], schedules[:400]])
+        time.sleep(10)
+        for t, foreign in ((n, SOCK_S), (s, SOCK_SH)):
+            check(f"AC-297 split: the {'new server' if t is n else 'pruned old machine'} runs no tmux command on the other's server",
+                  not named(logs[t], (foreign,)), named(logs[t], (foreign,))[:5])
+        check("AC-297 split: the pruned copy runs no ssh to the dropped host", not os.path.exists(os.path.join(s.root, "ssh-pids-after")), s.log())
+    finally:
+        for t in (s, n):
+            t.cleanup()
+        end_tmux(SOCK_SH)
+
+
 def main():
     a = on_state(Terminumd(free_port(), SOCK_A, settings={"tmux": {"socket": SOCK_A}}))
     b = Terminumd(free_port(), SOCK_B)
@@ -289,6 +374,7 @@ def main():
         for t in ends:
             t.cleanup()
         end_tmux(SOCK_H)
+    split()
     return summary()
 
 
