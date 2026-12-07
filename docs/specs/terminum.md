@@ -793,7 +793,7 @@ Scenario: AC-88 edge — a quick shell reply arrives after navigation
 Scenario: AC-89 happy path — attach by name
   Given the user's own tmux (plain "tmux", socket "default") runs session "work"
   When the user presses "Attach tmux sessions" at the list's foot ("On: This Mac"; the sessions running there that are not attached are ticks, one with tmux's destroy-unattached on saying beside its tick "destroy-unattached is on: tmux closes it when terminum is its last client and lets go", the field names one that does not run yet) and ticks "work" (one message attaches all ticked and named, all or none), or runs "terminum tmux attach work"
-  Then settings.json gets "attach": {"default": ["work"]}, terminumd attaches it as a control client (never starting that server, never making or closing a session there), and within 2 s the list shows group "work" with its windows and panes, marked "tmux", its copy button "tmux attach -t =work"
+  Then settings.json gets "attach": {"default": ["work"]}, terminumd attaches it as a control client (never closing a session there, and starting that server or a session there only at the group's [+], below), and within 2 s the list shows group "work" with its windows and panes, marked "tmux", its copy button "tmux attach -t =work"
   And its panes are used as terminum's own: screens, typing, Files, a new window, a split, rename, bookmarks
 Scenario: AC-89 happy path — sizing
   Given "work"'s window is 158×59, the size tmux gave it for the user's own terminal (window-size latest)

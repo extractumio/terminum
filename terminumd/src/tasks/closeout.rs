@@ -240,7 +240,7 @@ pub fn untracked_words(names: &[&str]) -> String {
 /// What finishing answers on a result without them: its words stay a comment, the task where it was, and the agent's
 /// turn goes on to write it again.
 pub fn missing_words(id: &str, status: &str, names: &[&str]) -> String {
-    format!("Not a result: it lacks {}. Your text is kept as a comment and {id} stays {status}. Write each section as a \"## \" heading, its name as given (\"None\" when empty), then call it again.", names.join(", "))
+    format!("Not a result: it lacks {}. Your text is kept as a comment and {id} stays {status}. Write each section as a \"## \" heading, its name as given (\"None\" when empty), outside fenced code, then call it again.", names.join(", "))
 }
 
 /// A question in QUESTIONS' shape, for tests of what happens once an agent asks.

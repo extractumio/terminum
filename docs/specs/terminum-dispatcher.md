@@ -587,7 +587,8 @@ Scenario: AC-123 edge — DONE by a move
 Scenario: AC-123 failure — a result without its sections
   When the agent calls finish_task {id: "API-12", result: "Fixed it."}
   Then its words are a comment by the agent, not its result, and API-12 stays as it was: a session ended next loses no words
-  And the call answers "Not a result: it lacks Outcome, Done, Checked, Not done, Needs a human, New tasks, Tasks changed, Issues and discoveries, Further recommendations. Your text is kept as a comment and API-12 stays IN PROGRESS. Write each section as a line "Name:" or a heading, its name as given ("None" when empty), then call it again.", naming only the sections it lacks, so the agent writes it again in the same turn
+  And the call answers "Not a result: it lacks Outcome, Done, Checked, Not done, Needs a human, New tasks, Tasks changed, Issues and discoveries, Further recommendations. Your text is kept as a comment and API-12 stays IN PROGRESS. Write each section as a "## " heading, its name as given ("None" when empty), outside fenced code, then call it again.", naming only the sections it lacks, so the agent writes it again in the same turn
+  And a section name inside fenced code (``` or ~~~, closed or not) is no section: a result whose only "Checked:" line sits in a code example lacks Checked
 
 Scenario: AC-123 failure — a result of work not done
   When the agent calls finish_task for API-12 with every section, its Outcome beginning "Partly done" or "Not done" on its heading's line or the next (the form asks those words first, in English)
