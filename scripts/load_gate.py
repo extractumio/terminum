@@ -97,19 +97,20 @@ def waiting(cwd):
 def holds_back(cwd, step, say=print, clock=time.monotonic):
     """A tree's cargo step's defer (heavy_slots.slot): why it takes no slot now, while a task's gate waits (waiting),
     LIMIT_S at most, then None."""
-    gates, began = TreeTurn(cwd, GATES), []
+    gates, began, said = TreeTurn(cwd, GATES), None, False
 
     def why():
+        nonlocal began, said
         with gates:
             if gates.take():   # no gate waits
                 return None
-        if not began:
-            began.append(clock())
-        if clock() - began[0] < LIMIT_S:
+        if began is None:
+            began = clock()
+        if clock() - began < LIMIT_S:
             return "a task's timed checks wait for a quiet machine"
-        if len(began) == 1:
+        if not said:
             say(f"slot: {step} waited {MINUTES} for quiet-machine gates: going on")
-            began.append(None)
+            said = True
         return None
     return why
 
