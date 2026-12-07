@@ -24,6 +24,7 @@ and the new server runs no ssh and no tmux command for the old machine and resto
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -255,7 +256,7 @@ def split():
         check("AC-297 split: both copies are made and say per project what was kept and removed",
               st == 200 and rc1 == 0 and rc2 == 0 and "project ONE: " in out1 and "project TWO: " in out1 and "2 tasks removed" in out2, [body, out1, out2])
         check("AC-297 history: the new copy says it kept ONE's run, usage, message and input of the old machine and lost none",
-              all(w in out1 for w in ("1 runs kept", "1 runs' usage rows kept", "2 messages kept", "1 inputs kept")) and " lost" not in out1, out1)
+              all(re.search(rf"(: |, ){w}(,|$)", out1, re.M) for w in ("1 runs kept", "1 runs' usage rows kept", "2 messages kept", "1 inputs kept")) and " lost" not in out1, out1)
         n.home, n.app = new, os.path.join(new, "state")
         s.home, s.app = old, os.path.join(old, "state")
         for t in (n, s):

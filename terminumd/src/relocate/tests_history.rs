@@ -119,6 +119,7 @@ fn ac297_history_refusals_write_nothing() {
         ("UPDATE runs SET state = 'working' WHERE pane_key IS NULL OR pane_key = 'tmux:local:terminum:%3'", "UPDATE runs SET state = 'closed' WHERE host IS NULL", "a run not ended ("),
         ("INSERT INTO integration_batches (project, number, tasks, base_sha, state, created_at) VALUES ('api', 7, '[]', 'b', 'checking', 1)", "DELETE FROM integration_batches",
             "an integration batch not ended (batch 7)"),
+        ("UPDATE supervisor_rounds SET ended_at = NULL", "UPDATE supervisor_rounds SET ended_at = 2", "a Supervisor round not ended (round rd1)"),
         ("UPDATE tasks SET status = 'IN PROGRESS' WHERE title = 'linked'", "UPDATE tasks SET status = 'TODO' WHERE title = 'linked'", "a task IN PROGRESS linked to one of its sessions ("),
     ];
     for (n, (start, end, says)) in live.into_iter().enumerate() {
@@ -131,4 +132,25 @@ fn ac297_history_refusals_write_nothing() {
     c.execute_batch("UPDATE runs SET state = 'working'").unwrap();
     run(&Args { rehearsal: true, ..split(&f, "r", Some("old"), &[]) }).unwrap();
     run(&Args { to: f.root.join("m"), keep_projects: vec!["api".into()], ..args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["local:default"]) }).unwrap();
+}
+
+#[test]
+fn ac297_history_without_a_project_scope_and_beside_a_mapped_server() {
+    let f = history("hm");
+    // the whole installation moves: every project's records of the old machine stay as history
+    let whole = run(&Args { to: f.root.join("w"), history: Some("old".into()), ..args(&f, &["devbox:default=local:main"], &["ci"]) }).unwrap().text();
+    let db = f.root.join("w/state/kanban.sqlite");
+    assert_eq!(rows(&db, "SELECT DISTINCT pane FROM messages WHERE pane LIKE 'tmux:old:%'"), [HIST], "{whole}");
+    assert_eq!(rows(&db, "SELECT COALESCE(host, 'own') FROM projects WHERE id = 'api'"), ["own"]);
+    // one server of the old machine becomes host mac's, the other is history: the machine travels to mac, so its
+    // projects and runs name mac, and the history server's keys are old's
+    let c = Connection::open(f.from.join("state/kanban.sqlite")).unwrap();
+    c.execute("INSERT INTO messages (at, sender, via, pane, host, cwd, project, text) VALUES (3, 'human', 'page', 'tmux:local:default:%5', 'local', '/Users/alex/api', 'api', 'notes')", []).unwrap();
+    drop(c);
+    run(&Args { to: f.root.join("x"), history: Some("old".into()), ..args(&f, &["local:terminum=mac:default", "devbox:default=local:main"], &["ci"]) }).unwrap();
+    let db = f.root.join("x/state/kanban.sqlite");
+    assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'notes'"), ["tmux:old:default:%5"]);
+    assert_eq!(rows(&db, "SELECT DISTINCT pane FROM messages WHERE pane LIKE '%:%3'"), ["tmux:mac:default:%3"]);
+    assert_eq!(rows(&db, "SELECT COALESCE(host, 'own') FROM projects WHERE id = 'api'"), ["mac"]);
+    assert!(read(&f.root.join("x/settings.json"))["hosts"].get("old").is_none());
 }
