@@ -106,6 +106,23 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
+/// The file in a copy being built that says relocate made it, so a run removes only its own leftover.
+const MARK: &str = ".relocate";
+
+/// `p` absolute, its existing part resolved (links, `..`), the rest as written.
+fn resolved(p: &Path) -> Result<PathBuf, String> {
+    let abs = std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let mut rest = Vec::new();
+    let mut at = abs.as_path();
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return Ok(rest.into_iter().rev().fold(real, |p: PathBuf, n| p.join(n)));
+        }
+        rest.push(at.file_name().ok_or_else(|| format!("{}: not a folder's path", p.display()))?);
+        at = at.parent().ok_or_else(|| format!("{}: not a folder's path", p.display()))?;
+    }
+}
+
 /// Whether a terminumd answers on the source's socket.
 fn running(state: &Path) -> bool {
     std::os::unix::net::UnixStream::connect(crate::sock::path(state)).is_ok()
@@ -145,19 +162,34 @@ pub fn run(a: &Args) -> Result<Report, String> {
     if a.to.exists() {
         return Err(format!("{} exists: relocate writes a new folder", a.to.display()));
     }
-    let name = a.to.file_name().ok_or("--to names no folder")?.to_string_lossy().to_string();
-    let tmp = a.to.with_file_name(format!(".{name}.relocating"));
-    let _ = std::fs::remove_dir_all(&tmp);              // only relocate makes it: one a killed run left
+    let (from, to) = (resolved(&a.from)?, resolved(&a.to)?);
+    if to.starts_with(&from) || from.starts_with(&to) {
+        return Err(format!("{} and {} hold one another: write the new home outside the source", to.display(), from.display()));
+    }
+    let name = to.file_name().ok_or("--to names no folder")?.to_string_lossy().to_string();
+    let tmp = to.with_file_name(format!(".{name}.relocating"));
+    if tmp.exists() {
+        if !tmp.join(MARK).is_file() {
+            return Err(format!("{} exists and relocate did not make it: move it away or choose another --to", tmp.display()));
+        }
+        std::fs::remove_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;      // one a killed run left
+    }
+    let mkdir = |dir: &Path, all: bool| std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(all), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()));
+    if let Some(parent) = tmp.parent() {
+        mkdir(parent, true)?;
+    }
+    mkdir(&tmp, false)?;
     let mut partial = Partial(tmp.clone());
+    std::fs::write(tmp.join(MARK), "").map_err(|e| format!("{}: {e}", tmp.display()))?;
     let state = tmp.join("state");
-    for dir in [&tmp, &state, &state.join("lastlines"), &tmp.join("sessions")] {
-        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for dir in [&state, &state.join("lastlines"), &tmp.join("sessions")] {
+        mkdir(dir, false)?;
     }
     let mut report = Report::default();
     store::copy(&src_state.join(STORE), &state.join(STORE))?;
-    for (from, to, kept) in [(&src_state, &state, &STATE_FILES[..]), (&a.from, &tmp, &HOME_FILES[..])] {
-        for f in kept.iter().filter(|f| from.join(f).exists()) {
-            copy_tree(&from.join(f), &to.join(f))?;
+    for (src, dst, kept) in [(&src_state, &state, &STATE_FILES[..]), (&a.from, &tmp, &HOME_FILES[..])] {
+        for f in kept.iter().filter(|f| src.join(f).exists()) {
+            copy_tree(&src.join(f), &dst.join(f))?;
         }
     }
     not_copied(&src_state, &[&STATE_FILES[..], &[STORE, "lastlines"]].concat(), "state", &mut report);
@@ -176,7 +208,8 @@ pub fn run(a: &Args) -> Result<Report, String> {
     home::sessions(&a.from.join("sessions"), &tmp.join("sessions"), &map, &mut report)?;
     let gone: BTreeSet<String> = seen.iter().filter(|id| !matches!(map.server(id), Fate::Same)).cloned().collect();
     leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &mut report)?;
-    std::fs::rename(&tmp, &a.to).map_err(|e| format!("{}: {e}", a.to.display()))?;
+    std::fs::remove_file(tmp.join(MARK)).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &to).map_err(|e| format!("{}: {e}", a.to.display()))?;
     partial.0 = PathBuf::new();
     Ok(report)
 }
