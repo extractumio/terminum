@@ -1407,7 +1407,7 @@ stateDiagram-v2
 
 ### Interfaces
 
-Sign-in: `POST /auth/login {"password"}` → `{"secret"}` (401 `wrong`, 429 `locked` with `retry`, 503 `no_password`); keeping and sending it: AC-09. Errors are `{"error": "<code>", "message": "<text>"}`.
+Sign-in: `POST /auth/login {"password"}` → `{"secret"}` (401 `wrong`, 429 `locked` with `retry`, 503 `no_password`); keeping and sending it: AC-09. Errors are `{"error": "<code>", "message": "<text>"}`. A body refused for its size or because two uploads run (413, 429) on a route that takes large bodies (a save, an upload, a paste, the Files API and its relay to a host) is read on, up to 256 MB or 30 s, so the answer reaches the client instead of a reset; only those routes do it, all behind the sign-in: a request not signed in, `/auth/login` among them, starts no reading.
 
 A forwarded request may do everything but what AC-10 refuses it, so: the page, `/ws` (screens, typing, sessions, bookmarks, search, traces), `/fb/` files (ls, file, raw, fs/*, workspace, prefs), uploads, the page messages `addhost`, `hostaction`, `addtmux`, `detachtmux`, `tmuxsessions`, `restore`, and `/api/hello`, `/auth/check`, `/auth/login`, `/auth/logout`. The `password` and `signout` of every browser are the CLI's, over the socket only, for every client (AC-09). `/fb/api/terminal/*` inserts a path or does a cd.
 
