@@ -29,6 +29,8 @@ pub struct Map {
     hosts: BTreeMap<String, String>,
     /// the panes a project scope removes (projects.rs), by their old keys
     panes: Panes,
+    /// the old machine's servers stay its own (--same-machine)
+    same_machine: bool,
 }
 
 /// Which panes go with the projects a relocation removes: all but the kept ones, or the named ones.
@@ -53,9 +55,9 @@ fn id_of(arg: &str) -> Result<String, String> {
 }
 
 impl Map {
-    /// From `--server OLD=NEW` and `--drop NAME|ID`; Err: a map that cannot be followed.
-    pub fn new(servers: &[String], drops: &[String]) -> Result<Map, String> {
-        let mut m = Map::default();
+    /// From `--server OLD=NEW`, `--drop NAME|ID` and `--same-machine`; Err: a map that cannot be followed.
+    pub fn new(servers: &[String], drops: &[String], same_machine: bool) -> Result<Map, String> {
+        let mut m = Map { same_machine, ..Map::default() };
         for d in drops {
             if d.contains(':') {
                 m.servers.insert(id_of(d)?, None);
@@ -71,6 +73,9 @@ impl Map {
             let (old, new) = (id_of(old)?, id_of(new)?);
             if m.servers.contains_key(&old) || m.dropped_hosts.contains(name(&old)) {
                 return Err(format!("{old} is named twice"));
+            }
+            if same_machine && name(&old) == LOCAL {
+                return Err(format!("--server {pair}: --same-machine keeps the old machine's servers as they are; map only hosts' servers"));
             }
             if name(&old) == LOCAL && name(&new) == LOCAL {
                 return Err(format!("{old}: a server of the old machine cannot stay `local`: map it to a host's server or drop it"));
@@ -124,6 +129,11 @@ impl Map {
         }
     }
 
+    /// Whether a project scope removes what belongs to no project (a keep scope's rule).
+    pub fn unowned_goes(&self) -> bool {
+        matches!(self.panes, Panes::Keep(..))
+    }
+
     /// Whether a project scope removes panes.
     pub fn scoped(&self) -> bool {
         !matches!(self.panes, Panes::All)
@@ -139,11 +149,10 @@ impl Map {
     }
 
     /// Refusals that need what the source holds: `seen` every server id it names, `private` its own tmux's id,
-    /// `host_socket(name)` the tmux socket the source's settings give host `name` (a host's is `default`);
-    /// `same_machine`: the old machine's servers stay its own, unmapped.
-    pub fn check(&self, seen: &BTreeSet<String>, private: &str, same_machine: bool, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
+    /// `host_socket(name)` the tmux socket the source's settings give host `name` (a host's is `default`).
+    pub fn check(&self, seen: &BTreeSet<String>, private: &str, host_socket: impl Fn(&str) -> String) -> Result<(), String> {
         let open: Vec<&str> = seen.iter().filter(|s| name(s) == LOCAL && self.server(s) == Fate::Same).map(String::as_str).collect();
-        if !open.is_empty() && !same_machine {
+        if !open.is_empty() && !self.same_machine {
             return Err(format!("the old machine's servers must be mapped to a host's (--server) or dropped (--drop): {}", open.join(", ")));
         }
         for (old, new) in self.servers.iter().filter_map(|(o, n)| Some((o, n.as_ref()?))) {

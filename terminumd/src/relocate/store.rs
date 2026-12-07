@@ -79,6 +79,11 @@ pub fn key_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
     COLUMNS.into_iter().filter(|c| c.2 == Kind::Key).map(|c| (c.0, c.1))
 }
 
+/// The columns that hold a host's name.
+pub fn host_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COLUMNS.into_iter().filter(|c| matches!(c.2, Kind::Host | Kind::HostOrNull)).map(|c| (c.0, c.1))
+}
+
 /// Every server id the store names in a structured column.
 pub fn seen(conn: &Connection) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
@@ -88,7 +93,7 @@ pub fn seen(conn: &Connection) -> Result<BTreeSet<String>, String> {
     Ok(ids)
 }
 
-fn distinct(conn: &Connection, table: &str, column: &str) -> Result<Vec<String>, String> {
+pub(super) fn distinct(conn: &Connection, table: &str, column: &str) -> Result<Vec<String>, String> {
     let mut st = conn.prepare(&format!("SELECT DISTINCT \"{column}\" FROM \"{table}\" WHERE \"{column}\" IS NOT NULL")).map_err(sql)?;
     let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)

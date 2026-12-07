@@ -9,7 +9,7 @@ use std::path::Path;
 use rusqlite::Connection;
 use serde_json::json;
 
-use super::tests::{args, fixture, read, rows, snapshot, Fixture, K3};
+use super::tests::{args, fixture, read, rows, snapshot, write, Fixture, K3};
 use super::{run, Args};
 use crate::tasks::ops::{self, NewTask};
 use crate::tasks::store::{Store, HUMAN};
@@ -25,11 +25,6 @@ const K9: &str = "tmux:local:terminum:%9";
 const WEB_FILE: &str = "0123456789abcdef0123456789abcdef";
 const API_FILE: &str = "fedcba9876543210fedcba9876543210";
 
-fn write(path: &Path, v: &serde_json::Value) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, v.to_string()).unwrap();
-}
-
 /// tests.rs's fixture (project "api", ID letters API) and project "web" (WEB) on host "lab" with a task, its
 /// comment and file, a schedule, a run, a report, a pool agent, messages, an input, its panes' files; Default's
 /// task; an api task blocked by web's and one under web's; a message of a pane of no project.
@@ -38,7 +33,7 @@ fn split(tag: &str) -> Fixture {
     let state = f.from.join("state");
     let s = Store::open(state.join("kanban.sqlite"));
     s.with(|tx| {
-        let sql = |e: rusqlite::Error| e.to_string();
+        let sql = super::store::sql;
         tx.execute_batch(&format!("
             UPDATE projects SET prefix = 'API' WHERE id = 'api';
             INSERT INTO projects (id, name, color, host, dir, place, prefix) VALUES ('web', '{WEB} site', 2, 'lab', '/Users/alex/{WEB}', 1, 'WEB');
@@ -220,10 +215,9 @@ fn ac297_every_table_belongs_to_a_project_or_is_named_shared() {
     let c = Connection::open(f.from.join("state/kanban.sqlite")).unwrap();
     let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'messages\\_fts%' ESCAPE '\\'").unwrap()
         .query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-    let mut owned: BTreeSet<String> = project_columns(&c).into_iter().filter(|(_, col)| col == "project").map(|(t, _)| t).collect();
+    let mut owned: BTreeSet<String> = super::projects::project_tables(&c).unwrap().into_iter().collect();
     owned.insert("projects".into());
-    let refs: Vec<(String, String)> = c.prepare("SELECT m.name, f.\"table\" FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table'").unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+    let refs: Vec<(String, String)> = super::projects::foreign_keys(&c).unwrap().into_iter().map(|f| (f.child, f.parent)).collect();
     // a table hanging off an owned one, down the foreign keys, goes with its row
     loop {
         let more: Vec<String> = refs.iter().filter(|(t, p)| owned.contains(p) && !owned.contains(t)).map(|(t, _)| t.clone()).collect();
@@ -237,7 +231,8 @@ fn ac297_every_table_belongs_to_a_project_or_is_named_shared() {
     assert!(unclassified.is_empty(), "tables of no project, no foreign key to one, not in relocate/projects.rs SHARED: {unclassified:?}");
     let stale: Vec<&&str> = shared.iter().filter(|t| !tables.iter().any(|n| n == **t) || owned.contains(**t)).collect();
     assert!(stale.is_empty(), "SHARED names a table that is gone or belongs to a project: {stale:?}");
+    let with_project = super::projects::project_tables(&c).unwrap();
     for (table, _) in super::store::key_columns() {
-        assert!(owned.contains(table) && project_columns(&c).iter().any(|(t, col)| t == table && col == "project"), "{table}: a pane-keyed table says whose pane by its project");
+        assert!(with_project.iter().any(|t| t == table), "{table}: a pane-keyed table says whose pane by its project");
     }
 }

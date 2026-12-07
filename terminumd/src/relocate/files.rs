@@ -147,13 +147,11 @@ fn layout(v: &mut Value, map: &Map, private: &str, n: &mut Counts) -> Shown {
     if !v["servers"].is_object() {
         v["servers"] = json!({});
     }
-    if map.scoped() {
-        // members a file lacks stay absent
-        for (id, entry) in v["servers"].as_object_mut().expect("an object").iter_mut() {
-            n.1 += entry.get_mut("sessions").map_or(0, |s| scoped_sessions(s, id, map));
-        }
-        n.1 += v.get_mut("sessions").map_or(0, |s| scoped_sessions(s, private, map));
+    // members a file lacks stay absent
+    for (id, entry) in v["servers"].as_object_mut().expect("an object").iter_mut() {
+        n.1 += entry.get_mut("sessions").map_or(0, |s| scoped_sessions(s, id, map));
     }
+    n.1 += v.get_mut("sessions").map_or(0, |s| scoped_sessions(s, private, map));
     let mut servers = Object::new();
     for (id, mut entry) in std::mem::take(v["servers"].as_object_mut().expect("an object")) {
         let f = map.server(&id);
@@ -169,13 +167,13 @@ fn layout(v: &mut Value, map: &Map, private: &str, n: &mut Counts) -> Shown {
         }
     }
     // a pruned copy for the same machine (--same-machine) keeps its own tmux's sessions where they are
-    if map.server(private) != Fate::Same {
+    let own = map.server(private);
+    if own != Fate::Same {
         let top = v.as_object_mut().map(|o| (o.remove("sessions"), o.remove("identity"))).unwrap_or_default();
         if let (Some(sessions), identity) = top
             && sessions.as_array().is_some_and(|a| !a.is_empty()) {
-            let f = map.server(private);
-            n.fate(&f);
-            if let Fate::To(new) = f {
+            n.fate(&own);
+            if let Fate::To(new) = own {
                 shown.push((new.clone(), names(&sessions)));
                 servers.insert(new.clone(), json!({"host": host_of(&new), "at": v["at"].clone(), "identity": identity.unwrap_or_default(), "sessions": sessions}));
             }
@@ -204,7 +202,7 @@ fn scoped_sessions(sessions: &mut Value, server: &str, map: &Map) -> usize {
     list.retain(|s| {
         let keys: Vec<String> = s["windows"].as_array().into_iter().flatten().flat_map(|w| w["panes"].as_array().into_iter().flatten())
             .filter_map(|p| p["id"].as_str().map(|id| format!("tmux:{server}:{id}"))).collect();
-        if keys.is_empty() { !map.pane_gone("") } else { !keys.iter().all(|k| map.pane_gone(k)) }
+        if keys.is_empty() { !map.unowned_goes() } else { !keys.iter().all(|k| map.pane_gone(k)) }
     });
     before - list.len()
 }

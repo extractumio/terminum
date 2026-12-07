@@ -100,11 +100,11 @@ fn task_of(conn: &Connection, table: &str) -> Result<&'static str, String> {
     Ok(if has { "(SELECT number FROM tasks WHERE id = task)" } else { "NULL" })
 }
 
-/// Fails on a structured value naming a server in `gone`, or a pane a project scope removed (`pane_left`), in the
+/// Fails on a structured value naming a server in `gone`, or a pane a project scope removed (`map.pane_left`), in the
 /// store at `store` or the JSON at `paths`; counts free text that mentions a server in `gone`, and says where free
 /// text names one of `dropped` (it is kept, never removed).
-pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &BTreeSet<String>, pane_left: Option<&dyn Fn(&str) -> bool>, report: &mut Report) -> Result<(), String> {
-    if gone.is_empty() && pane_left.is_none() {
+pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &BTreeSet<String>, map: &super::map::Map, report: &mut Report) -> Result<(), String> {
+    if gone.is_empty() && !map.scoped() {
         return Ok(());
     }
     let mut found: Vec<String> = Vec::new();
@@ -112,7 +112,7 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
     let needles = |ids: &BTreeSet<String>| ids.iter().map(|id| format!("tmux:{id}:")).collect::<Vec<_>>();
     let (old, lost) = (needles(gone), needles(dropped));
     let mentions = |s: &str, of: &[String]| of.iter().any(|n| s.contains(n.as_str()));
-    let left = |s: &str| id_of(s).is_some_and(|id| gone.contains(&id)) || pane_left.is_some_and(|f| f(s));
+    let left = |s: &str| id_of(s).is_some_and(|id| gone.contains(&id)) || map.pane_left(s);
     let conn = Connection::open(store).map_err(sql)?;
     for (table, column) in text_columns(&conn)? {
         let task = task_of(&conn, &table)?;

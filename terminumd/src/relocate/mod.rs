@@ -80,17 +80,6 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-/// Refusals of the arguments alone.
-fn refused(a: &Args) -> Result<(), String> {
-    if !a.keep_projects.is_empty() && !a.drop_projects.is_empty() {
-        return Err("--keep-project and --drop-project together: name the projects that stay, or those that go".into());
-    }
-    if a.same_machine && let Some(s) = a.servers.iter().find(|s| map::name(s) == LOCAL) {
-        return Err(format!("--server {s}: --same-machine keeps the old machine's servers as they are; map only hosts' servers"));
-    }
-    Ok(())
-}
-
 /// Counts per table or file and what was done, and notes for the user.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -185,8 +174,10 @@ fn not_copied(dir: &Path, kept: &[&str], where_: &str, report: &mut Report) {
 
 /// Relocates `a.from` into `a.to`; the report, or why nothing was written.
 pub fn run(a: &Args) -> Result<Report, String> {
-    refused(a)?;
-    let mut map = Map::new(&a.servers, &a.drops)?;
+    if !a.keep_projects.is_empty() && !a.drop_projects.is_empty() {
+        return Err("--keep-project and --drop-project together: name the projects that stay, or those that go".into());
+    }
+    let mut map = Map::new(&a.servers, &a.drops, a.same_machine)?;
     let src_state = a.from.join("state");
     if !src_state.join(STORE).is_file() {
         return Err(format!("{} holds no {STORE}: --from names a terminum home folder (~/.terminum)", src_state.display()));
@@ -233,7 +224,7 @@ pub fn run(a: &Args) -> Result<Report, String> {
     let private = format!("{LOCAL}:{}", settings["tmux"]["socket"].as_str().unwrap_or(&crate::settings::Settings::default().tmux_socket));
     let seen = seen(&state, &src_state, &settings, &private)?;
     let scope = scoped(&state.join(STORE), a, &mut map, &seen, &settings, &mut report)?;
-    map.check(&seen, &private, a.same_machine, |h| home::host_socket(&settings, h))?;
+    map.check(&seen, &private, |h| home::host_socket(&settings, h))?;
     store::relocate(&state.join(STORE), &map, scope.as_ref(), a.rehearsal, &mut report)?;
     if scope.is_some() {
         projects::attachments(&state, &mut report)?;
@@ -252,7 +243,7 @@ pub fn run(a: &Args) -> Result<Report, String> {
     home::sessions(&a.from.join("sessions"), &tmp.join("sessions"), &map, &mut report)?;
     let gone: BTreeSet<String> = seen.iter().filter(|id| !matches!(map.server(id), Fate::Same)).cloned().collect();
     let dropped: BTreeSet<String> = gone.iter().filter(|id| matches!(map.server(id), Fate::Drop)).cloned().collect();
-    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &dropped, map.scoped().then_some(&|v: &str| map.pane_left(v)), &mut report)?;
+    leftover::check(&state.join(STORE), &[&state, &tmp.join("sessions"), &tmp.join("settings.json")], &gone, &dropped, &map, &mut report)?;
     std::fs::remove_file(tmp.join(MARK)).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &to).map_err(|e| format!("{}: {e}", a.to.display()))?;
     partial.0 = PathBuf::new();
@@ -266,7 +257,7 @@ fn scoped(store: &Path, a: &Args, map: &mut Map, seen: &BTreeSet<String>, settin
     let Some(scope) = projects::scope(&conn, &a.keep_projects, &a.drop_projects)? else { return Ok(None) };
     projects::count(&conn, &scope, report)?;
     let panes = projects::panes(&conn, &scope)?;
-    let mut hosts = projects::hosts_of(seen);
+    let mut hosts: BTreeSet<String> = seen.iter().map(|id| map::name(id).to_string()).collect();
     hosts.extend(settings["hosts"].as_object().into_iter().flat_map(|o| o.keys().cloned()));
     let unused = projects::unused_hosts(&conn, &scope, &panes, hosts, |h| map.names_host(h))?;
     if !unused.is_empty() {

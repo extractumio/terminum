@@ -28,7 +28,7 @@ impl Drop for Fixture {
     }
 }
 
-fn write(path: &Path, v: &Value) {
+pub fn write(path: &Path, v: &Value) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, v.to_string()).unwrap();
 }
