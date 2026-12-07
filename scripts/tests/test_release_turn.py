@@ -207,7 +207,15 @@ class MacChecks(unittest.TestCase):
             failed, why = release_turn.mac_checks(Path("."))
         ended.assert_called_once_with(4242, release_turn.signal.SIGTERM)
         self.assertFalse(failed)
-        self.assertIn("minutes", why)
+        self.assertEqual(why, "it took over 120 minutes")
+
+    def test_a_runner_still_working_past_an_hour_is_waited_for(self):
+        run = mock.Mock(pid=4242)
+        run.wait.return_value = 0
+        with mock.patch.dict(os.environ, {"TM_MAC_RUNNER": "runner"}), mock.patch.object(release_turn.subprocess, "Popen", return_value=run):
+            self.assertEqual(release_turn.mac_checks(Path(".")), (False, ""))
+        cap = run.wait.call_args.args[0]
+        self.assertGreaterEqual(cap, 2 * 3600, "the runner's whole suite takes about 75 minutes: the cap leaves room")
 
 
 if __name__ == "__main__":

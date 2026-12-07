@@ -25,7 +25,7 @@ import release  # noqa: E402
 import release_tree  # noqa: E402
 from worktree import primary_of, Refused  # noqa: E402
 
-MAC_CAP_S = 3600   # a runner gone quiet must not hold a release
+MAC_CAP_S = 7200   # a runner gone quiet must not hold a release; its whole suite takes about 75 minutes
 BUSY_WAIT_S, BUSY_RETRY_S = 1800, 60
 # ci_mac.sh's exits that are no failing test, what each says
 COULD_NOT_RUN = {0: "", 2: "the runner could not run them", 3: "the runner is busy, or its lock is stale"}
