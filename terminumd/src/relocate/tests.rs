@@ -119,12 +119,17 @@ pub fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+/// The file beside the store `db` ending in `ext` (its -wal, its -shm).
+pub fn beside(db: &Path, ext: &str) -> PathBuf {
+    PathBuf::from(format!("{}{ext}", db.display()))
+}
+
 /// The source as `before`, but for the empty -wal and the -shm a read of a stopped store leaves.
 pub fn unchanged(f: &Fixture, before: &BTreeMap<PathBuf, Vec<u8>>) {
-    let db = f.from.join("state/kanban.sqlite").display().to_string();
+    let db = f.from.join("state/kanban.sqlite");
     let mut after = snapshot(&f.from);
-    assert_eq!(after.remove(Path::new(&format!("{db}-wal"))).map_or(0, |b| b.len()), 0, "no -wal content");
-    after.remove(Path::new(&format!("{db}-shm")));
+    assert_eq!(after.remove(&beside(&db, "-wal")).map_or(0, |b| b.len()), 0, "no -wal content");
+    after.remove(&beside(&db, "-shm"));
     let changed: Vec<_> = after.keys().chain(before.keys()).filter(|p| after.get(*p) != before.get(*p)).collect();
     assert!(changed.is_empty(), "the source's files are never written, removed or added to: {changed:?}");
 }

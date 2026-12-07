@@ -164,24 +164,31 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &s
 }
 
 /// What cannot be without a dropped run goes with it; a reference to it that may be NULL loses it (`{gone}`: the
-/// dropped runs' ids). `supervisor_talks`, `supervisor_decisions` and `supervisor_panes.talk` follow by their own
-/// ON DELETE; a table this list misses fails the transaction (foreign keys on), so nothing is written.
-const RUN_ROWS: [(&str, &str, &str); 7] = [
-    ("supervisor_panes", "unlinked", "UPDATE supervisor_panes SET round = NULL WHERE round IN (SELECT id FROM supervisor_rounds WHERE run IN ({gone}))"),
-    ("supervisor_problems", "unlinked", "UPDATE supervisor_problems SET source_round = NULL WHERE source_round IN ({gone})"),
-    ("supervisor_rank_proposals", "unlinked", "UPDATE supervisor_rank_proposals SET source_round = NULL WHERE source_round IN ({gone})"),
-    ("supervisor_rounds", "dropped", "DELETE FROM supervisor_rounds WHERE run IN ({gone})"),
-    ("run_tasks", "dropped", "DELETE FROM run_tasks WHERE run IN ({gone})"),
-    ("usage", "dropped", "DELETE FROM usage WHERE run IN ({gone})"),
-    ("run_seen", "dropped", "DELETE FROM run_seen WHERE run IN ({gone})"),
+/// dropped runs' ids): (table, its column referring, done, statement). `supervisor_talks`, `supervisor_decisions`
+/// and `supervisor_panes.talk` follow by their own ON DELETE; a test fails on a reference neither names
+/// (tests_drop.rs), and one missed still fails the transaction (foreign keys on), so nothing is written.
+pub(super) const RUN_ROWS: [(&str, &str, &str, &str); 7] = [
+    ("supervisor_panes", "round", "unlinked", "UPDATE supervisor_panes SET round = NULL WHERE round IN (SELECT id FROM supervisor_rounds WHERE run IN ({gone}))"),
+    ("supervisor_problems", "source_round", "unlinked", "UPDATE supervisor_problems SET source_round = NULL WHERE source_round IN ({gone})"),
+    ("supervisor_rank_proposals", "source_round", "unlinked", "UPDATE supervisor_rank_proposals SET source_round = NULL WHERE source_round IN ({gone})"),
+    ("supervisor_rounds", "run", "dropped", "DELETE FROM supervisor_rounds WHERE run IN ({gone})"),
+    ("run_tasks", "run", "dropped", "DELETE FROM run_tasks WHERE run IN ({gone})"),
+    ("usage", "run", "dropped", "DELETE FROM usage WHERE run IN ({gone})"),
+    ("run_seen", "run", "dropped", "DELETE FROM run_seen WHERE run IN ({gone})"),
 ];
+
+/// The tables a drop deletes rows of by name: the columns' and a run's own.
+#[cfg(test)]
+pub(super) fn deleting() -> BTreeSet<&'static str> {
+    COLUMNS.iter().filter(|c| c.3 == OnDrop::Row).map(|c| c.0).chain(RUN_ROWS.iter().filter(|r| r.2 == "dropped").map(|r| r.0)).collect()
+}
 
 /// Deletes `table`'s rows where `cond`, a run's own rows with it.
 fn delete(tx: &Transaction, table: &str, cond: &str, report: &mut Report) -> Result<(), String> {
     let refused = |e: rusqlite::Error| format!("{table}: {e}: a row refers to its dropped rows where relocate does not look");
     if table == "runs" {
         let gone = format!("SELECT id FROM runs WHERE {cond}");
-        for (child, done, statement) in RUN_ROWS {
+        for (child, _, done, statement) in RUN_ROWS {
             report.add(child, done, tx.execute(&statement.replace("{gone}", &gone), []).map_err(sql)?);
         }
     }

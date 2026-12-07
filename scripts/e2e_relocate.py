@@ -17,6 +17,7 @@ folder, then started beside the running A, for 20 s it reaches no tmux but its o
 """
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -24,11 +25,14 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_step  # noqa: E402
 from e2e_remote import api  # noqa: E402
 from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, unix_request, wait_for  # noqa: E402
 from testrun import adopt, free_port, own  # noqa: E402
 
 SOCK_A, SOCK_B, SOCK_H = own("tm-test-rla"), own("tm-test-rlb"), own("tm-test-rlh")
+# A's own tmux becomes host mac's, host devbox's becomes the new server's own
+MAP = ("--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}")
 
 
 def on_state(t):
@@ -43,9 +47,9 @@ def panes(socket, session):
 
 
 def relocate(home, to, *args):
-    r = subprocess.run([BIN, "relocate", "--from", home, "--to", to, *args], capture_output=True, text=True, timeout=60,
-                       env={k: v for k, v in os.environ.items() if not k.startswith("TM_")})
-    return r.returncode, r.stdout + r.stderr
+    p = relocating(home, to, *args)
+    out = p.communicate(timeout=300)[0]
+    return p.returncode, out
 
 
 def seed(db, k_api, k_work, root):
@@ -133,7 +137,7 @@ def restart_during_copy(a, to):
     db = os.path.join(a.app, "kanban.sqlite")
     rows(db, "SELECT COUNT(*) FROM sqlite_master")  # a store closed cleanly: its last connection takes its -wal and -shm
     check("AC-297 setup: the stopped source's store has no -wal and -shm", inodes(db) == [None, None], os.listdir(a.app))
-    p = relocating(a.home, to, "--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}", "--rehearsal")
+    p = relocating(a.home, to, *MAP, "--rehearsal")
     try:
         wait_for(lambda: os.path.exists(os.path.join(os.path.dirname(to), "." + os.path.basename(to) + ".relocating", "state", "kanban.sqlite")), bool, 60, 0.005)
         a.start(keep_tmux=True)
@@ -151,6 +155,7 @@ def restart_during_copy(a, to):
     check("AC-297 the restarted source keeps its -wal and -shm, its later writes and a whole store",
           None not in files and kept == files and wrote
           and rows(db, "SELECT COUNT(*) FROM tasks WHERE title = 'after the copy'") == [1] and source_whole(a), [files, kept, wrote])
+    shutil.rmtree(to, ignore_errors=True)               # a copy of the large store, no longer needed
 
 
 def watch(pid, sockets, seconds):
@@ -158,17 +163,17 @@ def watch(pid, sockets, seconds):
     reached = set()
     end = time.time() + seconds
     while time.time() < end:
-        ps = [line.split(None, 2) for line in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()]
+        ps = list(check_step.listing())
         ours, grew = {pid}, True
         while grew:
             grew = False
-            for p in ps:
-                if len(p) == 3 and int(p[1]) in ours and int(p[0]) not in ours:
-                    ours.add(int(p[0]))
+            for child, parent, _, command in ps:
+                if parent in ours and child not in ours:
+                    ours.add(child)
                     grew = True
-                    words = p[2].split()
-                    if any(w == "-L" and nxt in sockets for w, nxt in zip(words, words[1:])) or "ssh" in p[2]:
-                        reached.add(p[2])
+                    words = command.split()
+                    if any(w == "-L" and nxt in sockets for w, nxt in zip(words, words[1:])) or "ssh" in command:
+                        reached.add(command)
         for s in sockets:
             clients = {int(c) for c in tmux_on(s, "list-clients", "-F", "#{client_pid}").split()}
             reached.update(f"a client of {s}" for c in clients if c in ours)
@@ -213,7 +218,7 @@ def main():
             json.dump({"sessions": []}, f)
 
         new_home = os.path.join(b.root, "h")
-        rc, out = relocate(a.home, new_home, "--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}")
+        rc, out = relocate(a.home, new_home, *MAP)
         check("AC-297 relocate moves the stopped state and says its counts and the sign-in", rc == 0 and "project_members.pane_key: 2 rewritten" in out
               and "Sign in again" in out and "signins.json" in out, out)
         k_mac, k_here = k_api.replace(f"tmux:local:{SOCK_A}:", "tmux:mac:default:"), k_work.replace("tmux:devbox:default:", f"tmux:local:{SOCK_H}:")
@@ -254,10 +259,10 @@ def main():
         # A runs again (B stopped), its store large enough that a copy of it lasts a while: only a rehearsal copy may be taken
         bulk(os.path.join(a.app, "kanban.sqlite"), 250)
         a.start(keep_tmux=True)
-        rc, out = relocate(a.home, os.path.join(c.root, "h"), f"--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}")
+        rc, out = relocate(a.home, os.path.join(c.root, "h"), *MAP)
         check("AC-297 a running source is refused without --rehearsal, nothing written",
               rc == 1 and "Its terminumd runs: stop it first" in out and not os.path.exists(os.path.join(c.root, "h")), out)
-        busy_copy(a, os.path.join(c.root, "h"), "--server", f"local:{SOCK_A}=mac:default", "--server", f"devbox:default=local:{SOCK_H}", "--rehearsal")
+        busy_copy(a, os.path.join(c.root, "h"), *MAP, "--rehearsal")
         restart_during_copy(a, os.path.join(c.root, "r"))
 
         # the rehearsal copy started while A runs: its own tmux only, no host, no ssh

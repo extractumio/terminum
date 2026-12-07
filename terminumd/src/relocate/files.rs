@@ -51,7 +51,7 @@ pub fn relocate(dir: &Path, map: &Map, private: &str, report: &mut Report) -> Re
                 Fate::Same => true,
                 Fate::Drop => false,
                 Fate::To(new) => {
-                    e["host"] = super::leftover::id_of_key(&new).map_or(Value::Null, |id| host_of(&id));
+                    e["host"] = crate::tmux::parse_key(&new).map_or(Value::Null, |(h, _, _)| if h == LOCAL { Value::Null } else { Value::from(h) });
                     e["key"] = Value::from(new);
                     true
                 }

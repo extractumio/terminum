@@ -99,10 +99,9 @@ impl Report {
 
 /// Copies a file or folder (folders 0700, files with their mode).
 pub fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
-    use std::os::unix::fs::DirBuilderExt;
     let err = |e: std::io::Error| format!("{}: {e}", from.display());
     if from.is_dir() {
-        std::fs::DirBuilder::new().mode(0o700).create(to).map_err(err)?;
+        mkdir(to, false)?;
         for e in std::fs::read_dir(from).map_err(err)?.flatten() {
             copy_tree(&e.path(), &to.join(e.file_name()))?;
         }
@@ -118,15 +117,12 @@ const MARK: &str = ".relocate";
 /// `p` absolute, its existing part resolved (links, `..`), the rest as written.
 fn resolved(p: &Path) -> Result<PathBuf, String> {
     let abs = std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let mut rest = Vec::new();
-    let mut at = abs.as_path();
-    loop {
-        if let Ok(real) = at.canonicalize() {
-            return Ok(rest.into_iter().rev().fold(real, |p: PathBuf, n| p.join(n)));
-        }
-        rest.push(at.file_name().ok_or_else(|| format!("{}: not a folder's path", p.display()))?);
-        at = at.parent().ok_or_else(|| format!("{}: not a folder's path", p.display()))?;
-    }
+    crate::files::resolved(&abs).ok_or_else(|| format!("{}: not a folder's path", p.display()))
+}
+
+/// Makes folder `dir` (0700), with its parents when `all`.
+fn mkdir(dir: &Path, all: bool) -> Result<(), String> {
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(all), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// Whether a terminumd answers on the source's socket.
@@ -180,7 +176,6 @@ pub fn run(a: &Args) -> Result<Report, String> {
         }
         std::fs::remove_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;      // one a killed run left
     }
-    let mkdir = |dir: &Path, all: bool| std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(all), 0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()));
     if let Some(parent) = tmp.parent() {
         mkdir(parent, true)?;
     }

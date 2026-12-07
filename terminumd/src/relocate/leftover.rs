@@ -107,7 +107,7 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
         return Ok(());
     }
     let mut found: Vec<String> = Vec::new();
-    let mut kept: Vec<String> = Vec::new();
+    let mut kept: BTreeSet<String> = BTreeSet::new();
     let needles = |ids: &BTreeSet<String>| ids.iter().map(|id| format!("tmux:{id}:")).collect::<Vec<_>>();
     let (old, lost) = (needles(gone), needles(dropped));
     let mentions = |s: &str, of: &[String]| of.iter().any(|n| s.contains(n.as_str()));
@@ -123,7 +123,7 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
             } else if mentions(&v, &old) {
                 report.add(&format!("{table}.{column}"), "free text naming an old server", 1);
                 if mentions(&v, &lost) {
-                    kept.push(number.map_or(format!("{table}.{column}"), |n| format!("{table}.{column} (task {n})")));
+                    kept.insert(number.map_or(format!("{table}.{column}"), |n| format!("{table}.{column} (task {n})")));
                 }
             }
         }
@@ -141,16 +141,14 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
             } else if mentions(s, &old) {
                 text += 1;
                 if mentions(s, &lost) {
-                    kept.push(file.to_string());
+                    kept.insert(file.to_string());
                 }
             }
         });
         report.add(file, "free text naming an old server", text);
     }
-    kept.sort();
-    kept.dedup();
     if !kept.is_empty() {
-        report.note(format!("free text naming a dropped server is kept as written, in: {}", kept.join(", ")));
+        report.note(format!("free text naming a dropped server is kept as written, in: {}", kept.into_iter().collect::<Vec<_>>().join(", ")));
     }
     if found.is_empty() {
         return Ok(());

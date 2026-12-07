@@ -2,17 +2,12 @@
 //! AC-297: the source is only read. Its store file and state files stay as they were, nothing beside them is
 //! removed, and a server that starts on it while the copy is made keeps its -wal and -shm.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
 use super::run;
-use super::tests::{fixture, moved, rows, snapshot, unchanged};
-
-fn beside(db: &Path, ext: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}{ext}", db.display()))
-}
+use super::tests::{beside, fixture, moved, rows, snapshot, unchanged};
 
 #[test]
 fn ac297_a_stopped_source_stays_as_it_was() {
@@ -36,7 +31,7 @@ fn ac297_a_server_starting_on_the_source_during_the_copy_keeps_its_wal_and_shm()
         let t0 = Instant::now();
         while !copying.exists() {
             assert!(t0.elapsed() < Duration::from_secs(30), "the copy never started");
-            std::thread::sleep(Duration::from_micros(200));
+            std::thread::sleep(Duration::from_millis(1));
         }
         // the source's terminumd starting: it opens the store and writes, its -wal and -shm made now
         let c = Connection::open(&server_db).unwrap();

@@ -2,6 +2,8 @@
 //! AC-297: a dropped host leaves nothing readable in the copy: its rows, a run's own rows, its bookmarks and the
 //! store's freed pages; free text naming it is kept and said where; a bookmark of a moved pane follows it.
 
+use std::collections::BTreeSet;
+
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -9,6 +11,29 @@ use super::run;
 use super::tests::{fixture, moved, read, rows, snapshot, CI, K3};
 
 const WORDS: &str = "qxzzyq";
+
+#[test]
+fn ac297_every_reference_to_a_dropped_row_is_handled() {
+    let f = fixture("g");
+    let c = Connection::open(f.from.join("state/kanban.sqlite")).unwrap();
+    let mut st = c.prepare("SELECT m.name, p.\"from\", p.\"table\", p.on_delete FROM sqlite_master m, pragma_foreign_key_list(m.name) p WHERE m.type = 'table'").unwrap();
+    let refs: Vec<(String, String, String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().map(Result::unwrap).collect();
+    let mut deleted: BTreeSet<String> = super::store::deleting().into_iter().map(str::to_string).collect();
+    // a CASCADE child goes with its row, and so on down
+    loop {
+        let more: Vec<String> = refs.iter().filter(|r| r.3 == "CASCADE" && deleted.contains(&r.2) && !deleted.contains(&r.0)).map(|r| r.0.clone()).collect();
+        if more.is_empty() {
+            break;
+        }
+        deleted.extend(more);
+    }
+    let handled: BTreeSet<(&str, &str)> = super::store::RUN_ROWS.iter().map(|r| (r.0, r.1)).collect();
+    let missed: Vec<String> = refs.iter()
+        .filter(|r| deleted.contains(&r.2) && !matches!(r.3.as_str(), "CASCADE" | "SET NULL" | "SET DEFAULT") && !handled.contains(&(r.0.as_str(), r.1.as_str())))
+        .map(|r| format!("{}.{} -> {}", r.0, r.1, r.2)).collect();
+    assert!(missed.is_empty(), "references to rows a drop deletes that relocate/store.rs RUN_ROWS does not name: {missed:?}");
+    assert!(deleted.contains("supervisor_decisions"), "the walk follows CASCADE: {deleted:?}");
+}
 
 #[test]
 fn ac297_a_dropped_host_leaves_nothing_readable() {
