@@ -103,9 +103,10 @@ fn ac155_every_tool_has_its_card_and_a_valid_example() {
 
 /// Each place terminum's words name `name` outside a call: none may be, but for a listed tool. A call
 /// is `execute_tool("name", {a, b?})`: its arguments the tool's own, every required one there, `?` on
-/// an optional one.
+/// an optional one. A source's `//` comment lines are no words of terminum's: no agent reads them.
 fn uncalled(words: &str, name: &str) -> Vec<String> {
-    let text = words.replace("\\\"", "\"").replace("{{", "{").replace("}}", "}");
+    let spoken: Vec<&str> = words.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
+    let text = spoken.join("\n").replace("\\\"", "\"").replace("{{", "{").replace("}}", "}");
     let schema = &catalog::definition(name).unwrap()["inputSchema"];
     let required: Vec<&str> = schema["required"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     let mut wrong = Vec::new();
@@ -132,6 +133,7 @@ fn uncalled(words: &str, name: &str) -> Vec<String> {
 
 #[test]
 fn ac155_terminum_s_words_call_a_tool_not_listed_by_execute_tool() {
+    // sources by include_str!, never a constant's path: scripts/check_changed.py runs this test when one changes
     let words = [mcp::INSTRUCTIONS, include_str!("../dispatcher/press.rs"), include_str!("../dispatcher/acts.rs"), include_str!("../dispatcher/fire.rs"), include_str!("../tasks/closeout.rs"), include_str!("../plans.rs")];
     let wrong: Vec<String> = mcp::tool_names().into_iter().filter(|n| !DIRECT.contains(n)).flat_map(|n| words.iter().flat_map(move |w| uncalled(w, n))).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -146,6 +148,7 @@ fn ac155_a_name_outside_its_call_or_a_wrong_argument_is_found() {
     assert_eq!(uncalled(r#"execute_tool("get_task", {id, page, task})"#, "get_task").len(), 1, "task is no argument of it");
     assert_eq!(uncalled(r#"execute_tool("get_task", {id?})"#, "get_task").len(), 1, "a required one is not optional");
     assert!(uncalled(r#"execute_tool("get_task", {id, page?})"#, "get_task").is_empty());
+    assert!(uncalled("/// Why get_task answers\n    //! get_task too", "get_task").is_empty(), "a comment is no word to an agent");
 }
 
 #[test]
