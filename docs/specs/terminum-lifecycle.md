@@ -434,17 +434,17 @@ Scenario: AC-102 failure — a step that leaves something fails
   When it ends
   Then each is printed as "LEFT …", the process is ended by its pid (SIGTERM, then SIGKILL when it is still there 2 s later: an interactive shell ignores SIGTERM), the folder is removed and the step fails
 
-Scenario: AC-102 failure — a script module that leaves a process fails, named, though it is gone before the step ends
+Scenario: AC-102 failure — a script module that leaves a process fails, named, though the step's own guard would find nothing
   Given python3 scripts/test_scripts.py runs each module under a guard of its own (scripts/check_step.py)
   And test_leaves.py's test starts "sleep 30" in the background and returns, while test_long.py runs until that sleep is gone
   When test_leaves.py ends
   Then its guard prints "LEFT process <pid>: sleep 30" and ends the sleep, and the step prints "FAIL test_leaves.py: 1 tests" and "left a process or file behind when it ended (AC-102)"
-  And test_long.py passes and the step fails, though nothing of test_leaves.py is left when the step ends
+  And test_long.py passes and the step fails, though nothing of test_leaves.py is left for the step's own guard when the step ends
 
 Scenario: AC-102 edge — a process that ends by itself soon after its module is no leftover
   Given a module's test starts "sleep 2" in the background and returns
   When the module ends
-  Then its guard waits for it up to 15 s, finds nothing, and the module passes
+  Then its guard waits up to 15 s for it to end, and the module passes
 
 Scenario: AC-102 failure — a failed step's status survives cleanup
   Given a step exits with a nonzero status and leaves a file in its private folder
@@ -1471,8 +1471,8 @@ flowchart TD
 
 ## 7. Current behavior and gaps
 
-- AC-102: a process a test leaves that ends by itself while its own script module still runs is not found: the guards look when a module and a step end, not when a test ends. Tests' stand-ins that wait therefore wait 300 s or until their test ends them, so a leaked one outlives its module.
-- AC-102: `cargo test` runs as one process for its step, so a Rust test's process that ends before the step ends is not found.
+- AC-102: a process a test leaves that ends by itself while its own script module still runs is not found: the guards look when a module and a step end, not when a test ends; tests' stand-ins that wait outlive any module for that reason (CLAUDE.md §6 `guard:`).
+- AC-102: outside `scripts/test_scripts.py`, a step's tests (`cargo test`, `npm test`, `node --test`, each e2e script) are judged only when the step ends, so a process one leaves that ends before then is not found.
 
 ## 8. Recommendation and ownership
 
@@ -1646,7 +1646,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-16 — `scripts/e2e_install.sh`; `ui/test/e2e_panel.mjs` (a Files panel's held reload); `cargo test cli::tests` (`install_tests`, `upgrade_tests`, `refresh_tests`, `import_tests`)
 - [x] AC-17 — `cargo test update::`; `web/test/e2e_tmux.mjs`
 - [x] AC-96 — `scripts/e2e_lastlines.py`; `cargo test lastlines` (a failed write tried again); `web/test/e2e_lastlines.mjs`
-- [x] AC-102 — `scripts/check_step.py` guards each step of `scripts/check_all.py` and `scripts/check_changed.py`, and each module of `scripts/test_scripts.py`; `scripts/tests/test_check_step.py`; `scripts/tests/test_test_scripts.py` (a module's leftover, named; one that ends within the wait); `scripts/tests/test_check_cancel.py` (outer cancellation and guard recovery); `scripts/tests/test_child_status.py` (macOS non-reaping wait without the Python wrapper); `scripts/tests/test_process_ownership.py` (metadata only, directory boundaries and query failures on both platforms); `scripts/tests/test_leftovers.py`; `scripts/tests/test_vm_files.py` (the VM's held files); `cargo test cli::tests::the_fake_terminumd_ends_when_its_home_goes`; `scripts/tests/test_testrun.py` (`WithItsFolder`)
+- [x] AC-102 — `scripts/check_step.py` guards each step of `scripts/check_all.py` and `scripts/check_changed.py`, and each module of `scripts/test_scripts.py`; `scripts/tests/test_check_step.py`; `scripts/tests/test_test_scripts.py` (a module's leftover, named, and one that ends within the wait); `scripts/tests/test_check_cancel.py` (outer cancellation and guard recovery); `scripts/tests/test_child_status.py` (macOS non-reaping wait without the Python wrapper); `scripts/tests/test_process_ownership.py` (metadata only, directory boundaries and query failures on both platforms); `scripts/tests/test_leftovers.py`; `scripts/tests/test_vm_files.py` (the VM's held files); `cargo test cli::tests::the_fake_terminumd_ends_when_its_home_goes`; `scripts/tests/test_testrun.py` (`WithItsFolder`)
 - [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile; the sweep's 10 minutes, a batch's Cleanup, parking and bringing back), `scripts/tests/test_land_stages.py` (a queued landing removes its tree)
 - [x] AC-146 — `scripts/tests/test_load_gate.py` (also: two runs' gates and builds, no build started while a gate waits, 15 minutes at most, slot holders named), `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
 - [ ] AC-200 — `scripts/tests/test_release_turn.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release.py`

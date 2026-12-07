@@ -146,11 +146,12 @@ def files_in(folder):
 
 def run(command, folder, cancelled, private_group=False):
     """The check's child, status and group; cancellation reaches cleanup even if it ignores signals."""
+    outer = os.environ.get("TM_TEST_CHILDREN_FILE")   # a guard inside a guard: the outer one reaches the child too, also when cancelled
     env = {**os.environ, "TMPDIR": folder, "TMUX_TMPDIR": folder, "NODE_DISABLE_COMPILE_CACHE": "1", "TM_TEST_CHILDREN_FILE": owned_children.path(folder)}
     child = subprocess.Popen(command, env=env, start_new_session=not private_group)
     owned_children.register(owned_children.path(folder), child.pid)
-    if os.environ.get("TM_TEST_CHILDREN_FILE"):   # a guard inside a guard: the outer one reaches it too, also when cancelled
-        owned_children.register(os.environ["TM_TEST_CHILDREN_FILE"], child.pid)
+    if outer:
+        owned_children.register(outer, child.pid)
     group = os.getpgrp() if private_group else child.pid
     while not cancelled.number:
         status = unreaped_status(child)
