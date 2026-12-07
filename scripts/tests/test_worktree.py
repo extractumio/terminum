@@ -204,27 +204,6 @@ class Worktrees(Repo):
         self.assertFalse((path / "ui/node_modules").exists())
         self.assertIn("make installs it", "\n".join(lines))
 
-    def test_remove_keeps_work_and_never_touches_the_primarys_files(self):
-        path, _ = worktree.add("gone", cwd=self.primary)
-        (path / "new.txt").write_text("unsaved")
-        with self.assertRaisesRegex(worktree.Refused, "uncommitted"):
-            worktree.remove("gone", cwd=self.primary)
-        commit(path, "new.txt", "work")
-        lines = worktree.remove("gone", cwd=self.primary)
-        self.assertFalse(path.exists())
-        self.assertIn("kept branch feat/gone: 1 commits", "\n".join(lines))
-        self.assertEqual((self.primary / ".toolchain/bin/zig").read_text(), "zig")
-        self.assertEqual((self.primary / "local.mk").read_text(), "TM_CODESIGN_IDENTITY=x\n")
-        self.assertEqual((self.primary / "ui/node_modules/pkg/index.js").read_text(), "module")
-
-    def test_remove_deletes_a_merged_branch_and_discard_drops_changes(self):
-        path, _ = worktree.add("done", cwd=self.primary)
-        (path / "scratch.txt").write_text("throwaway")
-        lines = worktree.remove(str(path), discard=True, cwd=self.primary)
-        self.assertFalse(path.exists())
-        self.assertIn("deleted branch feat/done", "\n".join(lines))
-        self.assertNotIn("feat/done", sh(self.primary, "git", "branch"))
-
     def test_add_warns_when_main_has_unpushed_commits(self):
         commit(self.primary, "local.txt")
         path, lines = worktree.add("behind", cwd=self.primary)
@@ -232,29 +211,6 @@ class Worktrees(Repo):
         self.assertFalse((path / "local.txt").exists())
         _, lines = worktree.add("ahead", base="main", cwd=self.primary)
         self.assertNotIn("warning", "\n".join(lines))
-
-    def test_remove_refuses_ignored_files_that_are_not_build_output(self):
-        path, _ = worktree.add("notes", cwd=self.primary)
-        (path / "ui/node_modules").mkdir(parents=True, exist_ok=True)
-        (path / ".ruff_cache/0.15.5").mkdir(parents=True)   # ruff's own cache: ignored by its own .gitignore, rebuilt
-        (path / ".ruff_cache/.gitignore").write_text("*\n")
-        (path / "local.mk").unlink()
-        (path / "local.mk").write_text("the tree's own settings")
-        with self.assertRaisesRegex(worktree.Refused, "ignored files that are not build output:\nlocal.mk"):
-            worktree.remove("notes", cwd=self.primary)
-        (path / "local.mk").unlink()
-        worktree.remove("notes", cwd=self.primary)
-        self.assertFalse(path.exists())
-
-    def test_remove_refuses_commits_on_a_detached_head(self):
-        path, _ = worktree.add("loose", cwd=self.primary)
-        sh(path, "git", "switch", "-q", "--detach")
-        commit(path, "loose.txt")
-        with self.assertRaisesRegex(worktree.Refused, "detached HEAD"):
-            worktree.remove("loose", cwd=self.primary)
-        self.assertIn("detached", "\n".join(worktree.listing(self.primary)))
-        worktree.remove("loose", discard=True, cwd=self.primary)
-        self.assertFalse(path.exists())
 
     def test_a_slug_wins_over_a_folder_of_that_name(self):
         path, _ = worktree.add("ui", cwd=self.primary)
@@ -278,19 +234,6 @@ class Worktrees(Repo):
         self.assertEqual(refused.returncode, 2, refused.stderr)
         self.assertIn("refused in a worktree", refused.stdout)
         self.assertEqual(make(path, TM_INSTALL_FROM_WORKTREE="1").returncode, 0)
-
-    def test_remove_refuses_while_a_process_works_in_the_tree(self):
-        path, _ = worktree.add("busy", cwd=self.primary)
-        sleeper = subprocess.Popen(["sleep", "30"], cwd=path)
-        try:
-            with self.assertRaisesRegex(worktree.Refused, f"{sleeper.pid} sleep"):
-                worktree.remove("busy", cwd=self.primary)
-            self.assertTrue(path.exists())
-        finally:
-            sleeper.kill()
-            sleeper.wait()
-        worktree.remove("busy", cwd=self.primary)
-        self.assertFalse(path.exists())
 
     def test_empty_inventory_needs_no_process_inspection(self):  # AC-104
         with mock.patch.object(worktree, "directories") as query:
@@ -481,12 +424,6 @@ class Worktrees(Repo):
         self.assertIn("invalid gitfile", run.stderr)
         self.assertEqual(sh(self.primary, "git", "rev-parse", "main"), before)
         self.assertIn("A  tracked.txt", sh(self.primary, "git", "status", "--porcelain"))
-
-    def test_remove_refuses_the_primary_and_strangers(self):
-        with self.assertRaisesRegex(worktree.Refused, "primary"):
-            worktree.remove(str(self.primary), cwd=self.primary)
-        with self.assertRaisesRegex(worktree.Refused, "no worktree"):
-            worktree.remove("nothing", cwd=self.primary)
 
     def test_the_command_line_prints_usage_and_refuses_unknown_commands(self):
         run = lambda *a: subprocess.run([sys.executable, str(SCRIPTS / "worktree.py"), *a], cwd=self.primary,

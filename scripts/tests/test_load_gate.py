@@ -15,6 +15,7 @@ SPEC = importlib.util.spec_from_file_location("load_gate", Path(__file__).resolv
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 import heavy_slots  # noqa: E402
+from testrun import short_tmp  # noqa: E402
 
 
 class Machine:
@@ -32,14 +33,17 @@ class Machine:
         return gate.wait(load=self.load, say=self.said.append, clock=lambda: self.now, sleep=self.sleep, **kw)
 
 
-@mock.patch.dict(os.environ, {"TM_GATE_LOAD": "8"})
-class Gate(unittest.TestCase):
+class Home(unittest.TestCase):
+    """A repository of its own for the gates' and slots' files."""
     def setUp(self):
-        home = tempfile.TemporaryDirectory()
+        home = tempfile.TemporaryDirectory(prefix="tm-gate-", dir=short_tmp())
         self.addCleanup(home.cleanup)
         self.home = home.name
         subprocess.run(["git", "init", "-q", self.home], check=True)
 
+
+@mock.patch.dict(os.environ, {"TM_GATE_LOAD": "8"})
+class Gate(Home):
     def test_a_quiet_machine_starts_at_once(self):  # AC-146
         m = Machine(3.2)
         self.assertIsNone(m.wait())
@@ -142,17 +146,13 @@ class Gate(unittest.TestCase):
         self.assertEqual(m.said[0], "gate: load 31 over 8: waiting, a look each minute, 15 minutes at most; slots held: heavy: two cargo")
 
 
-class HeldBack(unittest.TestCase):
+class HeldBack(Home):
     """A tree's cargo step while a task's gate waits for a quiet machine (AC-146)."""
     def setUp(self):
-        home = tempfile.TemporaryDirectory()
-        self.addCleanup(home.cleanup)
-        self.home = home.name
-        subprocess.run(["git", "init", "-q", self.home], check=True)
+        super().setUp()
         self.said = []
-        stack = ExitStack()
-        self.addCleanup(stack.close)
-        self.gate = stack
+        self.waiting_gates = ExitStack()
+        self.addCleanup(self.waiting_gates.close)
 
     def build(self, sleep, landing=False):
         with mock.patch.dict(os.environ, {"TM_HEAVY_SLOTS": "1"}), \
@@ -164,19 +164,19 @@ class HeldBack(unittest.TestCase):
         self.assertEqual(self.said, [])
 
     def test_it_takes_no_slot_while_a_gate_waits_saying_so_once(self):  # AC-146
-        self.gate.enter_context(gate.waiting(self.home))
+        self.waiting_gates.enter_context(gate.waiting(self.home))
         looks = []
 
         def sleep(_):
             looks.append(1)
             if len(looks) == 3:
-                self.gate.close()   # the gate ends
+                self.waiting_gates.close()   # the gate ends
         self.build(sleep)
         self.assertEqual(len(looks), 3, "took its slot once the gate ended")
         self.assertEqual(self.said, ["slot: cargo waits while a task's timed checks wait for a quiet machine"])
 
     def test_the_landings_never_waits_for_a_gate(self):  # AC-146
-        self.gate.enter_context(gate.waiting(self.home))
+        self.waiting_gates.enter_context(gate.waiting(self.home))
         self.build(sleep=self.fail, landing=True)
 
     def test_it_waits_15_minutes_at_most(self):  # AC-146
@@ -190,16 +190,14 @@ class HeldBack(unittest.TestCase):
         self.assertEqual(self.said, ["slot: cargo waited for 15 minutes for quiet-machine gates: going on"], "said once")
 
 
-class OneFullRun(unittest.TestCase):
+class OneFullRun(Home):
     def test_a_second_full_run_waits_for_the_turn_until_the_first_ends(self):  # AC-146
-        with tempfile.TemporaryDirectory() as home:
-            subprocess.run(["git", "init", "-q", home], check=True)
-            with gate.Turn(home) as first:
-                self.assertIsNone(first.busy())
-                with gate.Turn(home) as second:
-                    self.assertIn("another full run", second.busy())
-            with gate.Turn(home) as third:
-                self.assertIsNone(third.busy())
+        with gate.Turn(self.home) as first:
+            self.assertIsNone(first.busy())
+            with gate.Turn(self.home) as second:
+                self.assertIn("another full run", second.busy())
+        with gate.Turn(self.home) as third:
+            self.assertIsNone(third.busy())
 
 
 if __name__ == "__main__":

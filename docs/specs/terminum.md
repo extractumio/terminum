@@ -793,7 +793,7 @@ Scenario: AC-88 edge — a quick shell reply arrives after navigation
 Scenario: AC-89 happy path — attach by name
   Given the user's own tmux (plain "tmux", socket "default") runs session "work"
   When the user presses "Attach tmux sessions" at the list's foot ("On: This Mac"; the sessions running there that are not attached are ticks, one with tmux's destroy-unattached on saying beside its tick "destroy-unattached is on: tmux closes it when terminum is its last client and lets go", the field names one that does not run yet) and ticks "work" (one message attaches all ticked and named, all or none), or runs "terminum tmux attach work"
-  Then settings.json gets "attach": {"default": ["work"]}, terminumd attaches it as a control client (never starting that server, never making or closing a session there), and within 2 s the list shows group "work" with its windows and panes, marked "tmux", its copy button "tmux attach -t =work"
+  Then settings.json gets "attach": {"default": ["work"]}, terminumd attaches it as a control client (never closing a session there, and starting that server or a session there only at the group's [+], below), and within 2 s the list shows group "work" with its windows and panes, marked "tmux", its copy button "tmux attach -t =work"
   And its panes are used as terminum's own: screens, typing, Files, a new window, a split, rename, bookmarks
 Scenario: AC-89 happy path — sizing
   Given "work"'s window is 158×59, the size tmux gave it for the user's own terminal (window-size latest)
@@ -1407,7 +1407,7 @@ stateDiagram-v2
 
 ### Interfaces
 
-Sign-in: `POST /auth/login {"password"}` → `{"secret"}` (401 `wrong`, 429 `locked` with `retry`, 503 `no_password`); keeping and sending it: AC-09. Errors are `{"error": "<code>", "message": "<text>"}`.
+Sign-in: `POST /auth/login {"password"}` → `{"secret"}` (401 `wrong`, 429 `locked` with `retry`, 503 `no_password`); keeping and sending it: AC-09. Errors are `{"error": "<code>", "message": "<text>"}`. A body refused for its size or because two uploads run (413, 429) on a route that takes large bodies (a save, an upload, a paste, the Files API and its relay to a host) is read on, up to 256 MB or 30 s, so the answer reaches the client instead of a reset; only those routes do it, all behind the sign-in: a request not signed in, `/auth/login` among them, starts no reading.
 
 A forwarded request may do everything but what AC-10 refuses it, so: the page, `/ws` (screens, typing, sessions, bookmarks, search, traces), `/fb/` files (ls, file, raw, fs/*, workspace, prefs), uploads, the page messages `addhost`, `hostaction`, `addtmux`, `detachtmux`, `tmuxsessions`, `restore`, and `/api/hello`, `/auth/check`, `/auth/login`, `/auth/logout`. The `password` and `signout` of every browser are the CLI's, over the socket only, for every client (AC-09). `/fb/api/terminal/*` inserts a path or does a cd.
 

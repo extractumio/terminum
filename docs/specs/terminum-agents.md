@@ -973,7 +973,7 @@ Limits a scenario states are not repeated.
 ### Compatibility
 
 An older Codex SessionEnd entry: AC-39.
-Codex's hooks.json written before PostCompact was among terminum's events lacks it: an install or upgrade keeps that file byte for byte (AC-97), so `terminum hooks install codex` adds it, then Codex's /hooks trusts it once (AC-293); Claude Code's plugin gets it with the install's refresh.
+Codex's hooks.json is kept byte for byte on install and upgrade (AC-97): a missing PostCompact is said and added as AC-293's failure scenario says; Claude Code's plugin gets it with the install's refresh.
 
 ### Logging and observability
 

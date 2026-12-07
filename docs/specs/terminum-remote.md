@@ -528,7 +528,7 @@ stateDiagram-v2
 | AC-99 | Never run: a macOS host over real sshd, Dropbear, a ForceCommand account, two Macs on one host over real sshd, real Claude Code and Codex on a host. | no run on record |
 | AC-81 | Key echo over a LAN host and remote file open have targets (§9 Performance) and no measurement: `bench_echo.py` has no host mode. | `scripts/bench_echo.py:30` |
 | AC-81 | The metrics `hosts_attached` and `host_reconnects` do not exist; only the log events of §9 do. | `terminumd/src/hosts/mod.rs:251` |
-| AC-290 | No browser check of the menu item and its dialog, and no run of the [+] on a real host: only the store rules and the tool callers' project have tests. | `terminumd/src/hosts/place_tests.rs` |
+| AC-290 | No browser check of the Folder and project dialog (Save, its refusals) or the header's "→ <project>", and no run of the [+] on a real host: the store rules, the tool callers' project and the host menu's items have tests. | `terminumd/src/hosts/place_tests.rs`, `web/test/e2e_tmux.mjs` |
 
 ## 8. Recommendation and ownership
 
@@ -626,4 +626,4 @@ All cases are shipped; nothing is staged.
 - [x] AC-87 — `scripts/e2e_remote.py`, `scripts/e2e_review.py host`, `cargo test hosts::`, `cargo test hosts_list`
 - [x] AC-99 — `scripts/e2e_remote_agents.py`, `scripts/e2e_remote_turns.py`, `scripts/e2e_remote_cancel.py`, `scripts/e2e_remote_sshd_agents.py`, `cargo test hosts::agents`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test hosts::bounded`, `cargo test links`, `cargo test runlink`, `cargo test hostmode`
 - [x] AC-132 — `cargo test dispatcher::walk::tests::ac132`, `scripts/e2e_isolation.py`, `web/test/e2e_isolation.mjs`, `cargo test tmux::control`, `cargo test lists`, `cargo test page::turns`, `cargo test page::typing`, `cargo test page::reads`, `cargo test tmux::agentstate`
-- [x] AC-290 — `cargo test ac290` (kept and cleared, a member keeps its own project, a deleted project maps nothing, refusals)
+- [x] AC-290 — `cargo test ac290` (kept and cleared, a member keeps its own project, a deleted project maps nothing, refusals); `web/test/e2e_tmux.mjs` (the host menu's "Folder and project…")

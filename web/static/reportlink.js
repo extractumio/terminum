@@ -8,6 +8,9 @@ export const NEW_TASK_EVENT = "tm-newtask";        // the board's new-task windo
 /** The board's address of report `id`. */
 export const reportUrl = (id) => `/kanban/?report=${encodeURIComponent(id)}`;
 
+/** The Supervisor screen's address of incident `id`. */
+export const incidentUrl = (id) => `/supervisor/?incident=${encodeURIComponent(id)}`;
+
 /** Opens report `id`: its pane on the board, else the board with it (AC-268). */
 export function openReport(id) {
   if (!document.body.classList.contains("board-page")) { location.href = reportUrl(id); return; }

@@ -5,13 +5,12 @@
 // the 300 px sidebar and at 390 px, the empty state, `hooks: false` said, and the pane with a banner
 // and a toast. Called by e2e_plans.mjs.
 import { check } from "./check.mjs";
-import { drawn, group, item, openPage, pause, THEME } from "./fake.mjs";
+import { drawn, group, item, LIGHT, openPage, pause } from "./fake.mjs";
 
 const A = "tmux:local:terminum:%1", B = "tmux:local:terminum:%2";
 const LONG = "a-very-long-session-name-that-goes-on-and-on-and-on-and-on";
 const TITLE = "T".repeat(40) + " " + "t".repeat(39), DOING = "d".repeat(60) + " " + "D".repeat(59);
 const HOOKS = "terminum's hooks are not running in this session (Codex: trust them in /hooks).";
-const LIGHT = { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false };
 
 /** WCAG's ratio of a node's text (or a given color) against the first opaque background under it. */
 export const MEASURE = () => {

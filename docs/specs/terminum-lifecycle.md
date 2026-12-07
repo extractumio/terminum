@@ -848,6 +848,11 @@ Scenario: AC-104 edge — an interrupted Mac run gives the next run its turn
   Then the runner ends that run's process group and its private tmux and pane processes before releasing the checkout
   And the next run can take the lock; a live run or a lock from an unknown older client is never taken over by age alone
 
+Scenario: AC-104 edge — a Mac run whose runner ended abruptly
+  Given the runner's own supervisor ended while its check shell, its private tmux or a process working in the checkout still lives
+  When the next Mac run starts
+  Then the checkout stays held while they live: the run exits 3 saying "ci_mac: previous runner still has processes; inspect <folder>", which make release reads as the runner being busy
+
 Scenario Outline: AC-104 edge — the Mac test runner could not run them
   Given <what>
   When make release runs

@@ -75,7 +75,7 @@ class OwnPass(unittest.TestCase):
         return base
 
     def kept(self, base, *files):
-        return (True, f"targeted: own pass on {self.sha[:9]} kept: checked again, what the merge of {base} changed with it: {' '.join(files)}", list(files))
+        return (f"targeted: own pass on {self.sha[:9]} kept: checked again, what the merge of {base} changed with it: {' '.join(files)}", list(files))
 
     def test_a_clean_commits_id_is_its_tree(self):  # AC-198
         self.assertEqual(check_changed.tree_id(self.task), git("rev-parse", "HEAD^{tree}", cwd=self.task)[:16])
@@ -88,25 +88,25 @@ class OwnPass(unittest.TestCase):
 
     def test_the_commits_pass_counts_when_the_target_changed_none_of_its_files(self):  # AC-198
         base = self.merged("b.txt")
-        self.assertEqual(check_changed.own_pass(base, self.task), (True, f"targeted: own pass on {self.sha[:9]} reused: {base} changed none of its files", []))
+        self.assertEqual(check_changed.own_pass(base, self.task), (f"targeted: own pass on {self.sha[:9]} reused: {base} changed none of its files", []))
 
     def test_no_pass_or_a_pass_with_a_warning_elsewhere_counts_for_nothing(self):  # AC-146, AC-197, AC-198
         self.assertEqual(check_changed.own_pass(self.merged("b.txt", passed=False), self.task),
-                         (False, f"no pass recorded on {self.sha[:9]}", None))
+                         (f"no pass recorded on {self.sha[:9]}", None))
         other = self.task.parent / "other"
         git("worktree", "add", "-q", "--detach", str(other), self.sha, cwd=self.main)
         (other / ".checks").mkdir()
         (other / ".checks" / "retried").write_text("targeted: PASSED ON RETRY page\n")
         check_changed.keep_pass(check_changed.tree_id(other), other)
         self.assertEqual(check_changed.own_pass("HEAD^2", self.task),
-                         (False, f"its pass on {self.sha[:9]} passed only on a retry: that tree's own", None))
+                         (f"its pass on {self.sha[:9]} passed only on a retry: that tree's own", None))
 
     def test_a_file_both_changed_is_checked_again_alone_and_a_changed_check_keeps_nothing(self):  # AC-198
         base = self.merged("a.txt", "1\n2\n3\n4\ntarget\n")   # merged by git, no conflict: still neither side's file
         self.assertEqual(check_changed.own_pass(base, self.task), self.kept(base, "a.txt"))
         git("reset", "-q", "--hard", self.sha, cwd=self.task)
         base = self.merged("scripts/land.py")
-        self.assertEqual(check_changed.own_pass(base, self.task), (False, f"{base} changed the checks since {self.sha[:9]}: scripts/land.py", None))
+        self.assertEqual(check_changed.own_pass(base, self.task), (f"{base} changed the checks since {self.sha[:9]}: scripts/land.py", None))
 
     def test_a_conflict_an_agent_resolved_is_checked_again_alone(self):  # AC-198
         base = self.resolved("both\n2\n3\n4\n5\n")
@@ -142,7 +142,7 @@ class OwnPass(unittest.TestCase):
         self.resolved("both\n2\n3\n4\n5\n")
         self.write(self.task, "b.txt", "a fix after the merge\n")
         fix = self.commit(self.task, "a fix")
-        self.assertEqual(check_changed.own_pass(self.later(), self.task), (False, f"no pass recorded on {fix[:9]}", None))
+        self.assertEqual(check_changed.own_pass(self.later(), self.task), (f"no pass recorded on {fix[:9]}", None))
 
     def test_a_warned_pass_under_an_agents_merge_is_named_with_its_commit(self):  # AC-146, AC-197, AC-198
         other = self.task.parent / "other"
@@ -152,21 +152,21 @@ class OwnPass(unittest.TestCase):
         check_changed.keep_pass(check_changed.tree_id(other), other)
         self.merged("b.txt", passed=False)   # the agent's merge
         self.assertEqual(check_changed.own_pass(self.later(), self.task),
-                         (False, f"its pass on {self.sha[:9]} passed only on a retry: that tree's own", None))
+                         (f"its pass on {self.sha[:9]} passed only on a retry: that tree's own", None))
 
     def test_no_pass_under_any_merge_names_the_commit_merged_into(self):  # AC-198
         self.merged("b.txt", passed=False)
         agents = git("rev-parse", "HEAD", cwd=self.task)
-        self.assertEqual(check_changed.own_pass(self.later(), self.task), (False, f"no pass recorded on {agents[:9]}", None))
+        self.assertEqual(check_changed.own_pass(self.later(), self.task), (f"no pass recorded on {agents[:9]}", None))
 
     def test_an_edit_after_the_merge_or_no_merge_reuses_nothing(self):  # AC-198
         base = self.merged("b.txt")
         self.write(self.task, "b.txt", "uncommitted\n")
-        self.assertEqual(check_changed.own_pass(base, self.task), (False, f"no pass on this content, and HEAD is no clean merge of {base}", None),
+        self.assertEqual(check_changed.own_pass(base, self.task), (f"no pass on this content, and HEAD is no clean merge of {base}", None),
                          "uncommitted: not the merge alone")
         git("checkout", "-q", "--", "b.txt", cwd=self.task)
         git("reset", "-q", "--hard", self.sha, cwd=self.task)
-        self.assertFalse(check_changed.own_pass(base, self.task)[0], "no merge of the target")
+        self.assertIsNone(check_changed.own_pass(base, self.task)[1], "no merge of the target")
 
     def test_the_checks_say_the_reuse_and_run_nothing(self):  # AC-198
         base = self.merged("b.txt")
@@ -190,14 +190,14 @@ class OwnPass(unittest.TestCase):
         (other / ".checks" / "skipped").write_text("targeted: SKIPPED timed checks, the machine busy: critical\n")
         check_changed.keep_pass(check_changed.tree_id(other), other)
         base = self.merged("b.txt", passed=False)
-        self.assertEqual(check_changed.own_pass(base, self.task), (False, f"its pass on {self.sha[:9]} skipped timed checks: that tree's own", None))
+        self.assertEqual(check_changed.own_pass(base, self.task), (f"its pass on {self.sha[:9]} skipped timed checks: that tree's own", None))
 
     def test_many_files_changed_are_named_three_and_counted(self):  # AC-198
         checks = ["scripts/check_docs.py", "scripts/check_slots.py", "scripts/check_step.py"]
         for name in checks:
             self.write(self.main, name, "target\n")
         base = self.merged("scripts/land.py")
-        self.assertEqual(check_changed.own_pass(base, self.task)[1],
+        self.assertEqual(check_changed.own_pass(base, self.task)[0],
                          f"{base} changed the checks since {self.sha[:9]}: {' '.join(checks)} and 1 more")
 
     def checks(self, base, whole=("docs/x.md",), force=False):

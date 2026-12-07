@@ -74,7 +74,15 @@ impl RoundMinutes {
 }
 
 /// Drops the fields of removed settings from a stored or imported pack, so an older pack still reads.
-pub(super) fn drop_removed(pack: &mut serde_json::Value) {
+/// `value` deserialized once the removed settings are dropped from it, or from its field `part`.
+pub(super) fn from_value<T: serde::de::DeserializeOwned>(mut value: serde_json::Value, part: Option<&str>) -> serde_json::Result<T> {
+    if let Some(pack) = match part { Some(part) => value.get_mut(part), None => Some(&mut value) } {
+        drop_removed(pack);
+    }
+    serde_json::from_value(value)
+}
+
+fn drop_removed(pack: &mut serde_json::Value) {
     let Some(pack) = pack.as_object_mut() else { return };
     pack.remove("budgets");
     for (part, field) in [("tiers", "independent"), ("guardrails", "decisions_minimum"), ("guardrails", "decisions_standard_errors")] {
@@ -330,14 +338,8 @@ pub(super) fn read(tx: &Transaction, project: &str) -> Result<Saved, String> {
         return Ok(Saved { revision: 0, settings: Settings::default() });
     };
     // schema69 stripped removed fields from stored packs; an older terminumd can write them again.
-    let mut settings: Settings = match serde_json::from_str(&json) {
-        Ok(settings) => settings,
-        Err(_) => {
-            let mut pack: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid saved Supervisor settings.")?;
-            drop_removed(&mut pack);
-            serde_json::from_value(pack).map_err(|_| "Invalid saved Supervisor settings.")?
-        }
-    };
+    let mut settings: Settings = serde_json::from_str(&json).and_then(|pack| from_value(pack, None))
+        .map_err(|_| "Invalid saved Supervisor settings.")?;
     settings.tiers.retain_project(tx, project, false)?;
     if settings.engine_board.as_deref().is_some_and(|id| crate::tasks::ops::check_project(tx, id).is_err()) {
         settings.engine_board = None;

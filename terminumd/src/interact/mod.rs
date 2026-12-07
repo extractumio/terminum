@@ -10,7 +10,7 @@ mod tests;
 
 use std::net::SocketAddr;
 
-use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
+use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::post;
@@ -134,7 +134,7 @@ fn room(taken: &Mutex<(i64, usize)>, now: i64, wanted: usize) -> usize {
 static TAKEN: Mutex<(i64, usize)> = Mutex::new((0, 0));
 
 pub fn routes() -> Router<Shared> {
-    Router::new().route("/api/interactions", post(take).layer(DefaultBodyLimit::max(BODY)))
+    Router::new().route("/api/interactions", crate::refused_body::bounded(post(take), BODY))
 }
 
 /// `mac`, `web` (another device through the tailnet) or `phone`.

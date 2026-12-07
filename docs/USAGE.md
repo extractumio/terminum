@@ -1001,6 +1001,8 @@ terminum tmux detach work                 # terminum forgets it; it goes on runn
 ```
 
 - terminum shows the session as its own and never closes a session there.
+- While the session does not run, its group's [+] starts it (on this Mac with your own tmux config,
+  starting that server if it does not run); terminum never starts it by itself.
 - Its windows are sized to the page that shows them; with no page showing one, it gets tmux's own
   size back.
 - When that whole tmux server is gone (a reboot, a kill), terminum makes the attached sessions

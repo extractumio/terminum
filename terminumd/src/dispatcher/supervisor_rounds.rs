@@ -126,13 +126,9 @@ async fn admit(app: &Shared, project: &str, key: &str) -> Result<(), String> {
     let (p, k) = (project.to_owned(), key.to_owned());
     let (desired, terms) = store(app, move |tx| {
         let candidate = rounds::candidate(tx, &p, &k)?;
-        if ops::project_place(tx, &p)?.1.is_some() {
-            return Err("Supervisor investigations need a local pool agent for pane identity checks.".into());
-        }
+        places::local(ops::project_place(tx, &p)?.1.as_deref(), || places::SUPERVISOR_LOCAL.into())?;
         let agent = crate::tasks::agents::chosen(tx, &candidate.agent, &p)?;
-        if agent.host.is_some() {   // an agent on a host (terminum-dispatcher.md AC-291) is no local one
-            return Err("Supervisor investigations need a local pool agent for pane identity checks.".into());
-        }
+        places::local(agent.host.as_deref(), || places::SUPERVISOR_LOCAL.into())?;   // an agent on a host (AC-291)
         if let Some(full) = pool::Slots::read(tx)?.check_in(tx, &agent, &p, Some(pool::Slot::Supervisor), None)? {
             return Err(full.words);
         }

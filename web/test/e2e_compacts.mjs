@@ -3,13 +3,12 @@
 // terminumd (fake.mjs), at both sizes, dark and light: one dot each in the terminal's left gutter,
 // from its bottom corner up, in fives, readable but quiet, under a bookmark's wavy line; at most 20,
 // its title saying how many; none for a pane that never compacted.
-import { check, runningIn } from "./check.mjs";
-import { drawn, group, item, openPage, pause, shot, SIZES, THEME } from "./fake.mjs";
+import { check, runningIn, until } from "./check.mjs";
+import { drawn, group, item, LIGHT, openPage, shot, SIZES, THEME } from "./fake.mjs";
 
 const SID = "tmux:local:terminum:%1", OTHER = "tmux:local:terminum:%2";
 const layout = (n) => [group("main", [item(SID, "api", { sub: ["claude", "~/work/api"], agent: "claude", shell: false, compactions: n }),
   item(OTHER, "web", { sub: ["zsh", "~/work/web"] })])];
-const LIGHT = { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false };
 
 /** sRGB channel 0…1 → linear, for WCAG luminance (not e2e_planslook.mjs's MEASURE: it takes the background of the
  *  node's parent, #main here, while the dots lie over the terminal's). */
@@ -21,6 +20,8 @@ function channels(css) {
   if (srgb) return srgb.slice(1, 4).map(Number);
   return (/rgba?\((\d+), (\d+), (\d+)/.exec(css) ?? [0, 0, 0, 0]).slice(1, 4).map((v) => v / 255);
 }
+/** Whether a computed color is the theme's "#rrggbb". */
+const same = (css, hex) => channels(css).every((v, i) => Math.abs(v - parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16) / 255) < 0.01);
 const ratio = (a, b) => { const [x, y] = [lum(channels(a)), lum(channels(b))]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 
 const look = (page) => page.evaluate(() => {
@@ -45,7 +46,7 @@ export async function webCompacts(browser, name) {
       const f = await openPage(browser, { device, layout: layout(3), hook: (m, say) => { if (m.t === "sub") say({ t: "theme", sid: m.id, theme }); } });
       const { page } = f;
       await drawn(page);
-      await pause(page, 300);
+      await until(async () => { const r = await look(page); return r.n === 3 && same(r.bg, theme.bg); });
       const three = await look(page);
       await shot(page, `compacts-${size}-${tone}`);
       check(`AC-293 ${size} ${tone}: three compactions, three 4 px dots up from the terminal's bottom left, in its gutter left of the text`,
@@ -62,13 +63,13 @@ export async function webCompacts(browser, name) {
         ];
         for (const [n, what, ok] of cases) {
           f.say({ t: "layout", groups: layout(n) });
-          await pause(page, 300);
+          await until(async () => ok(await look(page)));
           const r = await look(page);
           check(`AC-293 ${size}: ${what}`, ok(r), JSON.stringify(r));
         }
         // a bookmark's wavy line in the gutter (#markline, marks.css) over the dots, not under them
         f.say({ t: "layout", groups: layout(3) });
-        await pause(page, 300);
+        await until(async () => (await look(page)).n === 3);
         const top = await page.evaluate(() => {
           const term = document.getElementById("term"), d = document.querySelector("#compacts i").getBoundingClientRect(), t = term.getBoundingClientRect();
           const line = document.createElement("div");

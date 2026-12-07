@@ -319,11 +319,14 @@ pub(crate) fn checked(body: &Value) -> Result<Given, String> {
 }
 
 async fn new_agent(State(app): State<Shared>, Json(body): Json<Value>) -> Response {
-    let mapped = if body["host"].as_str().is_some_and(|h| !h.trim().is_empty()) { crate::hosts::place::mapped(&app) } else { Default::default() };
-    let given = match checked(&body).and_then(|g| g.host_fits(&g.project, &mapped).map(|()| g)) {
+    let given = match checked(&body) {
         Ok(g) => g,
         Err(e) => return answer::<()>(Err(e)),
     };
+    let mapped = if given.host.is_some() { crate::hosts::place::mapped(&app) } else { Default::default() };
+    if let Err(e) = given.host_fits(&given.project, &mapped) {
+        return answer::<()>(Err(e));
+    }
     let done = store(&app, move |tx| add(tx, &given).map(|id| json!({"id": id}))).await;
     told_projects(&app, done)
 }

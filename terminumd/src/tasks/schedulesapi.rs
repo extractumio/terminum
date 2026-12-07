@@ -95,7 +95,7 @@ async fn preview(State(app): State<Shared>, Json(body): Json<Value>) -> Response
         let next_words: Vec<String> = next.iter().map(|at| super::cron::when_words(*at)).collect();
         use crate::dispatcher::fire::{prompt, Initiator};
         Ok(json!({"next": next, "next_words": next_words, "words": s.words(), "prompt": prompt(&s, "<its new task>", &s.title, &s.body, false, Initiator::Due), "line": line,
-            "place": schedules::place_words(tx, &s.project, |place| agent.as_ref().map_or(Ok(place.clone()), |a| crate::hosts::place::agent_place(&places, a, &s.project, place)))?}))
+            "place": schedules::place_words(tx, &s.project, |place| match &agent { Some(a) => crate::hosts::place::agent_place(&places, a, &s.project, place), None => Ok(place) })?}))
     }).await)
 }
 

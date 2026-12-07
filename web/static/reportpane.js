@@ -6,11 +6,11 @@
 // mode, an HTML document in a frame without scripts), its files download, nothing of it runs.
 import { icon } from "./icons.js";
 import { el, iconButton } from "./listparts.js";
-import { api, button, download, placeChildren, renderInto, renderReportInto, stamp } from "./kanbanutil.js";
-import { footer } from "./reportacts.js";
+import { api, download, placeChildren, renderInto, renderReportInto, stamp } from "./kanbanutil.js";
+import { footer, link } from "./reportacts.js";
 import { withoutOutcome } from "./reportbody.js";
 import { CHANGED_EVENT, act as inboxAct, copyLink, kindChip, remove as inboxRemove } from "./inbox.js";
-import { REPORT_EVENT, age, openReport } from "./reportlink.js";
+import { REPORT_EVENT, age, incidentUrl, openReport } from "./reportlink.js";
 
 const READ_AFTER = 2000;
 const $ = (id) => document.getElementById(id);
@@ -124,13 +124,11 @@ function head(r, id) {
     if (r.updated_at > r.created_at) bits.push(`changed ${stamp(r.updated_at)}`);
     meta.append(el("span", null, bits.join(" · ")));
     if (src.task) meta.append(" · ", link(`Open ${src.task}`, () => openTask(src.task)));
-    else if (src.incident) meta.append(" · ", link(`incident ${src.incident}`, () => { location.href = `/supervisor/?incident=${src.incident}`; }));
+    else if (src.incident) meta.append(" · ", link(`incident ${src.incident}`, () => { location.href = incidentUrl(src.incident); }));
     h.append(meta, el("p", "rpnote"));
   }
   return h;
 }
-
-const link = (text, go) => button("linklike", text, go);
 
 /** A task's window over the board, at its own address, which the board's router reads (kanbanroute.js). */
 function openTask(id) {

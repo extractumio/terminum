@@ -466,7 +466,7 @@ Scenario: AC-276 happy path — an incident, one alert
   And an accepted reply to R_API-8 (AC-270) acknowledges the incident as reading it does; a refused reply acknowledges nothing
 
 Scenario: AC-276 edge — the Supervisor off, or no incident to alert
-  Given API's Supervisor not enabled, or the owner ruled reports.critical wrong (AC-226), or its breaker is open (AC-255)
+  Given API's Supervisor not enabled, or the owner ruled reports.critical wrong (AC-226), or its breaker is open (AC-247)
   Then R_API-8 raises its own line (AC-271), as with no Supervisor at all: one alert, always
 
 Scenario: AC-276 edge — read, the signal clears

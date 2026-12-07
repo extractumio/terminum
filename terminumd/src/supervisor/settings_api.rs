@@ -87,9 +87,8 @@ struct Save {
 }
 
 /// A page loaded before an upgrade may still send removed settings: they are dropped, any other unknown field refused.
-async fn save(State(app): State<Shared>, Path(id): Path<String>, Json(mut raw): Json<Value>) -> Response {
-    if let Some(sent) = raw.get_mut("settings") { settings::drop_removed(sent); }
-    let body: Save = match serde_json::from_value(raw) {
+async fn save(State(app): State<Shared>, Path(id): Path<String>, Json(raw): Json<Value>) -> Response {
+    let body: Save = match settings::from_value(raw, Some("settings")) {
         Ok(body) => body,
         Err(e) => return answer(Err::<Value, String>(format!("Invalid Supervisor settings: {e}"))),
     };
@@ -201,9 +200,7 @@ fn read_pack(file: &str) -> Result<Pack<Settings>, String> {
     if file.len() > MAX_FILE {
         return Err("The Supervisor settings file is larger than 768 KiB.".into());
     }
-    let mut raw: Value = serde_json::from_str(file).map_err(|_| "The file is not a valid Supervisor settings pack.")?;
-    if let Some(saved) = raw.get_mut("settings") { settings::drop_removed(saved); }
-    let pack: Pack<Settings> = serde_json::from_value(raw)
+    let pack: Pack<Settings> = serde_json::from_str(file).and_then(|raw| settings::from_value(raw, Some("settings")))
         .map_err(|_| "The file is not a valid Supervisor settings pack.")?;
     if pack.version != VERSION {
         return Err("This Supervisor settings file version is unsupported.".into());

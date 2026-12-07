@@ -8,13 +8,14 @@
 import { el } from "./listparts.js";
 import { api, button, fillSelect, onSend } from "./kanbanutil.js";
 import { sessionLink, sessionUrl } from "./tasklink.js";
-import { NEW_TASK_EVENT } from "./reportlink.js";
+import { NEW_TASK_EVENT, incidentUrl } from "./reportlink.js";
 import { askWords, taskOf } from "./reportbody.js";
 
 const REPLY = "reply";                             // the agent choice that goes on in the report's own conversation
 const kept = new Map();                            // per report while the page lives: {draft, agent, asked: {name, key}}
 const keptOf = (id) => kept.get(id) ?? kept.set(id, {}).get(id);
-const link = (text, go) => button("linklike", text, go);
+/** A button that reads as a link. */
+export const link = (text, go) => button("linklike", text, go);
 
 /** What a footer is built from: every field it reads but the answer's line, which `answerLine` writes in place. */
 const viewOf = (r) => ({ id: r.id, project: r.project, replyable: !!r.replyable, why_not: r.why_not ?? "", author: r.author_name, task: r.source.task,
@@ -45,7 +46,7 @@ function build(v, { reopen, archive, now }) {
   if (v.archived) return f;                        // Restore stands in its body
   if (!v.replyable && v.why_not) {
     const why = el("p", "rpwhy", v.why_not);
-    if (v.incident) why.append(" ", link("Open the incident", () => { location.href = `/supervisor/?incident=${v.incident}`; }));
+    if (v.incident) why.append(" ", link("Open the incident", () => { location.href = incidentUrl(v.incident); }));
     else if (v.session) why.append(" ", link("Open its session", () => { location.href = sessionUrl(v.session); }));
     f.append(why);
   }

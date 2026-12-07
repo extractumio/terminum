@@ -84,8 +84,8 @@ pub(crate) fn rank(tx: &Transaction, project: &str, key: &str, at: i64) -> Resul
     }).transpose().map(Option::flatten)
 }
 
-/// Whether `task` (its key) is a task the Supervisor made for a register problem (AC-238), as the
-/// supervisor_auto_marks view tells it.
+/// Whether `task` (its key) is a task the Supervisor made for a register problem (AC-238): a row of
+/// supervisor_problem_tasks (the supervisor_auto_marks view reads the same table).
 pub(crate) fn fix_task(tx: &Transaction, task: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_problem_tasks WHERE task = ?1)", [task], |r| r.get(0)).map_err(sql)
 }

@@ -10,10 +10,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::Request;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
+use axum::routing::MethodRouter;
 use http_body_util::BodyExt;
 use hyper::body::{Body as HttpBody, Frame, SizeHint};
 use parking_lot::Mutex;
@@ -46,9 +47,15 @@ impl HttpBody for Held {
     }
 }
 
+/// A route taking large bodies: refuses one over `most` bytes, and its 413 or 429 reads the body on.
+/// Only such routes carry the layer, all behind the sign-in guard: a request not signed in, or one
+/// to another route (`/auth/login` among them), starts no reading.
+pub fn bounded<S: Clone + Send + Sync + 'static>(route: MethodRouter<S>, most: usize) -> MethodRouter<S> {
+    route.layer(DefaultBodyLimit::max(most)).layer(axum::middleware::from_fn(read_refused))
+}
+
 /// Middleware: an answer of 413 or 429 reads the rest of its request's body in the background while
-/// it is sent; every other answer leaves the body as its handler did. Both come after the sign-in
-/// guard: a request not signed in starts no reading.
+/// it is sent; every other answer leaves the body as its handler did.
 pub async fn read_refused(req: Request, next: Next) -> Response {
     let slot = Arc::new(Mutex::new(None));
     let req = req.map(|body| {

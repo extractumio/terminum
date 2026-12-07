@@ -273,7 +273,12 @@ class IdleTrees(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.primary, ignore_errors=True)
         self.tree = self.primary / ".worktrees" / "idle"
         self.debug, self.release = (self.tree / "terminumd" / "target" / name for name in ("debug", "release"))
-        for folder in (self.debug, self.release):
+        self.make_build(self.debug, self.release)
+
+    @staticmethod
+    def make_build(*folders):
+        """A build profile's folder each: cargo's lock and an object."""
+        for folder in folders:
             (folder / "deps").mkdir(parents=True)
             (folder / ".cargo-lock").touch()
             (folder / "deps" / "libx.rlib").write_bytes(os.urandom(64 * KIB))
@@ -318,10 +323,7 @@ class IdleTrees(unittest.TestCase):
         sh("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "a", cwd=self.primary)
         shutil.rmtree(self.primary / ".worktrees")
         sh("git", "worktree", "add", "-q", "--detach", str(self.tree), "HEAD", cwd=self.primary)
-        for folder in (self.debug, self.primary / "terminumd" / "target" / "debug"):
-            (folder / "deps").mkdir(parents=True)
-            (folder / ".cargo-lock").touch()
-            (folder / "deps" / "libx.rlib").write_bytes(os.urandom(64 * KIB))
+        self.make_build(self.debug, self.primary / "terminumd" / "target" / "debug")
         self.assertEqual(target_bound.free_idle(self.primary), [], "just checked out")
         index = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "index"], cwd=self.tree,
                                capture_output=True, text=True, check=True).stdout.strip()

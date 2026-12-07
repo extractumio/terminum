@@ -127,15 +127,12 @@ pub(super) fn refusal(id: &str, status: &str, result: &str, form: &[(&str, &str)
     }
 }
 
-/// Write the form's left-aligned colon labels as Markdown headings (AC-166). Copy body text
-/// verbatim, including labels inside a fenced example and markup following a label.
-pub(super) fn result_document(result: &str, form: &[(&str, &str)]) -> String {
-    let mut document = String::with_capacity(result.len());
+/// Each of `lines` with whether it belongs to a fenced code block (``` or ~~~, its opening and closing lines
+/// included): a label or heading there is an example, no section (AC-166).
+fn fenced<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = (bool, &'a str)> {
     let mut fence = None;
-    for (index, line) in result.split('\n').enumerate() {
-        if index > 0 {
-            document.push('\n');
-        }
+    lines.map(move |line| {
+        let was = fence.is_some();
         let trimmed = line.trim_start_matches(' ');
         if line.len() - trimmed.len() <= 3 && trimmed.starts_with(['`', '~']) {
             let mark = trimmed.as_bytes()[0];
@@ -147,7 +144,24 @@ pub(super) fn result_document(result: &str, form: &[(&str, &str)]) -> String {
                 _ => {}
             }
         }
-        if fence.is_none()
+        (was || fence.is_some(), line)
+    })
+}
+
+/// The lines of `text` outside fenced code blocks, where a section's heading can be.
+fn unfenced(text: &str) -> impl Iterator<Item = &str> {
+    fenced(text.lines()).filter(|(code, _)| !code).map(|(_, line)| line)
+}
+
+/// Write the form's left-aligned colon labels as Markdown headings (AC-166). Copy body text
+/// verbatim, including labels inside a fenced example and markup following a label.
+pub(super) fn result_document(result: &str, form: &[(&str, &str)]) -> String {
+    let mut document = String::with_capacity(result.len());
+    for (index, (code, line)) in fenced(result.split('\n')).enumerate() {
+        if index > 0 {
+            document.push('\n');
+        }
+        if !code
             && let Some((label, body)) = line.split_once(':')
             && let Some((name, _)) = form.iter().find(|(name, _)| name.eq_ignore_ascii_case(label))
         {
@@ -166,14 +180,14 @@ pub(super) fn result_document(result: &str, form: &[(&str, &str)]) -> String {
 }
 
 /// The sections of `form` that `result` lacks, in order (AC-123, AC-166): a section is a line starting, past Markdown's
-/// marks and spaces, with its name in any case, then the line's end, `:`, `*` or `_`.
+/// marks and spaces, with its name in any case, then the line's end, `:`, `*` or `_`; outside fenced code.
 pub fn missing<'a>(result: &str, form: &[(&'a str, &str)]) -> Vec<&'a str> {
     lacking(result, form.iter().map(|(name, _)| *name))
 }
 
 /// Which of `names` no heading of `text` starts with, as `missing` reads them.
 fn lacking<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-    let heads: Vec<&str> = text.lines().map(head).collect();
+    let heads: Vec<&str> = unfenced(text).map(head).collect();
     names.filter(|name| !heads.iter().any(|h| after_name(h, name).is_some())).collect()
 }
 
@@ -182,8 +196,8 @@ fn lacking<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Vec<&'a str>
 fn section(result: &str, name: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
-    for line in result.lines() {
-        let h = head(line);
+    for (code, line) in fenced(result.lines()) {
+        let h = if code { "" } else { head(line) };
         if let Some(rest) = after_name(h, name) {
             inside = true;
             out.push_str(rest);
@@ -226,7 +240,7 @@ pub fn untracked_words(names: &[&str]) -> String {
 /// What finishing answers on a result without them: its words stay a comment, the task where it was, and the agent's
 /// turn goes on to write it again.
 pub fn missing_words(id: &str, status: &str, names: &[&str]) -> String {
-    format!("Not a result: it lacks {}. Your text is kept as a comment and {id} stays {status}. Write each section as a \"## \" heading, its name as given (\"None\" when empty), then call it again.", names.join(", "))
+    format!("Not a result: it lacks {}. Your text is kept as a comment and {id} stays {status}. Write each section as a \"## \" heading, its name as given (\"None\" when empty), outside fenced code, then call it again.", names.join(", "))
 }
 
 /// A question in QUESTIONS' shape, for tests of what happens once an agent asks.
@@ -272,10 +286,10 @@ pub(crate) fn outcome(result: &str) -> Option<&str> {
 
 /// Section `name`'s first content line, on its Markdown heading or the next nonempty line.
 pub(crate) fn section_line<'a>(result: &'a str, name: &str) -> Option<&'a str> {
-    let mut lines = result.lines();
-    let rest = lines.by_ref().find_map(|l| after_name(head(l), name))?;
+    let mut lines = fenced(result.lines());
+    let rest = lines.by_ref().find_map(|(code, l)| if code { None } else { after_name(head(l), name) })?;
     // its words, on its heading's line or the next one: read as text, since "Not done" is also a section's name
-    Some(if rest.trim().is_empty() { lines.find(|l| !l.trim().is_empty()).unwrap_or_default() } else { rest })
+    Some(if rest.trim().is_empty() { lines.map(|(_, l)| l).find(|l| !l.trim().is_empty()).unwrap_or_default() } else { rest })
 }
 
 /// Whether a close-out's Outcome says its work is not done, by its first words in English as the form asks: such a
@@ -378,6 +392,16 @@ mod tests {
         let expected = format!("## Outcome\n**Done**, merged.\n## Done\n{body}## Checked\n- Passed");
         assert_eq!(result_document(&result, &SECTIONS), expected);
         assert_eq!(result_document(&expected, &SECTIONS), expected);
+    }
+
+    #[test]
+    fn ac123_a_label_inside_fenced_code_is_no_section() {
+        let complete = SECTIONS.iter().fold(String::new(), |r, (name, _)| if *name == "Checked" { r } else { format!("{r}{name}: None\n") });
+        let result = complete.replacen("Outcome: None", "Outcome: Done.", 1) + "```\nChecked: an example\n```\n";
+        assert_eq!(missing(&result, &SECTIONS), ["Checked"]);
+        assert!(refusal("T-1", "IN PROGRESS", &result, &SECTIONS).is_some_and(|why| why.contains("lacks Checked")));
+        assert_eq!(section(&result, "Checked"), "");
+        assert_eq!(section_line("~~~\nOutcome: example\n~~~\nOutcome: Done.", "Outcome"), Some("Done."));
     }
 
     #[test]

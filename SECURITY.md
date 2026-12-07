@@ -56,8 +56,9 @@ Three things hold everywhere below:
 | Typing into the wrong terminal | The Files panel's "insert path" and "cd" name their pane; `cd` goes only into an idle shell; nothing sends Enter (`terminum-files.md` AC-60). |
 | Writes outside your files | The Files API writes only under `TM_WRITABLE_ROOTS`, judged on resolved paths; delete moves to the Trash (`terminum-files.md` §9 Security). |
 
-- **Your own tmux server**: terminumd attaches only the sessions you named and never starts that
-  server, makes or closes a session there (`terminum.md` AC-89). **Left**: your `~/.tmux.conf`
+- **Your own tmux server**: terminumd attaches only the sessions you named, never closes a session
+  there, and never starts that server or makes a session there by itself: only your [+] on the group
+  starts a named session that does not run, with your own tmux config (`terminum.md` AC-89). **Left**: your `~/.tmux.conf`
   hooks and plugins see its clients; whoever signs in can type into every attached session.
 - **Remote hosts**: a host is the ssh string you gave, checked against an allowlist: no
   ProxyCommand, no command but terminumd's own (`terminum-remote.md` AC-81 and §9 Security).

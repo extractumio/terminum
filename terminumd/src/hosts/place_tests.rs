@@ -20,7 +20,7 @@ async fn ac290_a_hosts_folder_and_project_are_kept_and_its_panes_reach_the_proje
     set(&app, "devbox", " /srv/api ", &api).unwrap();
     assert_eq!(of(&app, "devbox"), Place { dir: "/srv/api".into(), project: api.clone() });
     assert_eq!(project_of_key(&app, key), Some((api.clone(), "api".into())));
-    assert!(by_host_only(&app, key), "a mapped host's pane is a worker by its host alone");
+    assert!(reach(&app, key).is_some_and(|(.., by_host)| by_host), "a mapped host's pane is a worker by its host alone");
     assert_eq!(project_of_key(&app, "tmux:local:tm-test-place-set:%3"), None, "this Mac's panes are not the host's");
     let text = std::fs::read_to_string(app.cfg.home.join("settings.json")).unwrap();
     assert!(text.contains("\"dir\": \"/srv/api\"") || text.contains("\"dir\":\"/srv/api\""), "{text}");
@@ -39,7 +39,7 @@ async fn ac290_a_member_keeps_its_own_project_and_a_deleted_project_maps_nothing
     let key = "tmux:devbox:default:%4";
     app.projects.lock().add_to(key, &other, None).unwrap();
     assert_eq!(project_of_key(&app, key).map(|p| p.0), Some(other.clone()), "a member's own project wins");
-    assert!(!by_host_only(&app, key));
+    assert!(!reach(&app, key).is_some_and(|(.., by_host)| by_host));
     app.projects.lock().remove(key).ok();
     app.projects.lock().delete(&api).ok();
     assert_eq!(of(&app, "devbox").project, "", "a deleted project maps nothing");

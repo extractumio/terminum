@@ -20,6 +20,7 @@ export const SIZES = [["1400×900", WIDE], ["390×844", PHONE]];
 
 export const THEME = { bg: "#1e1e1e", fg: "#d4d4d4", cursor: "#ffffff", cursorText: "#000000", bold: "#ffffff", useBold: false,
   ansi: Array.from({ length: 16 }, () => "#808080"), font: null, size: 13, dark: true };
+export const LIGHT = { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false };
 export const item = (id, title, extra = {}) => ({ id, title, sub: ["zsh", "~/p"], index: "1", pane: 0, host: null, profile: "local",
   agent: null, shell: true, state: null, window: "@1", alt: false, ...extra });
 export const group = (name, items, extra = {}) => ({ kind: "tmux", label: name, session: null, where: "", host: null,

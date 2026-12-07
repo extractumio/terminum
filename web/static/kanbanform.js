@@ -13,7 +13,8 @@ const DRAFT = "tm.taskdraft";
  *  `slots()`: who is at a limit, as terminumd counts it. */
 export function taskForm({ getMeta, getFilter, onMade, onRun, slots }) {
   const box = $("newbox");
-  let files = [], offered = "", parent = null, from = null, chose = "";   // from: the report a Create task fills it from   // chose: the agent the user picked in this window, "" for none
+  // from: the report a Create task fills it from; chose: the agent the user picked in this window, "" for none
+  let files = [], offered = "", parent = null, from = null, chose = "";
   /** Its Details (AC-199): kept with the draft; folded until opened, open once opened in this window. Its type is
    *  not among them: Type stands beside Severity, none chosen until picked. */
   let attrs = {}, attrsOpen = false;

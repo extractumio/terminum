@@ -289,11 +289,15 @@ def own_work(branch, cwd):
     return False
 
 
+def ours(primary):
+    """(tree, branch) of each tree in .worktrees that still has its folder and is on a branch."""
+    return ((path, branch) for path, branch in trees(primary).items()
+            if path.parent == primary / ".worktrees" and path.exists() and branch)
+
+
 def finished(primary):
     """{tree: branch} of the trees in .worktrees whose own work is all in origin/main or main."""
-    return {path: branch for path, branch in trees(primary).items()
-            if path.parent == primary / ".worktrees" and path.exists() and branch
-            and merged(branch, primary) and own_work(branch, primary)}
+    return {path: branch for path, branch in ours(primary) if merged(branch, primary) and own_work(branch, primary)}
 
 
 def idle_for(path, branch):
@@ -323,9 +327,7 @@ def sweep(cwd="."):
     """Each tree in .worktrees on a branch: its own work landed, removed after IDLE (at once in the Cleanup of the batch
     that landed it); work not landed, parked after PARK: removed, its branch kept. Both as remove would."""
     primary, lines = primary_of(cwd), []
-    for path, branch in trees(primary).items():
-        if path.parent != primary / ".worktrees" or not path.exists() or not branch:
-            continue
+    for path, branch in ours(primary):
         try:
             idle = idle_for(path, branch)
             if idle < IDLE and not os.environ.get("TM_INTEGRATION_SHA"):
