@@ -80,6 +80,11 @@ class Plan(unittest.TestCase):
         for other in ("web/static/banners.js", "web/static/vendor/x.html", "ui/public/other.html"):
             self.assertNotIn("cargo", steps([other]), other)
 
+    def test_a_rust_source_a_test_reads_runs_that_test(self):  # AC-104, AC-155's scan of terminum's words
+        for source in ("terminumd/src/tasks/closeout.rs", "terminumd/src/dispatcher/press.rs", "terminumd/src/plans.rs"):
+            self.assertIn("cli::mcp_meta", steps([source])["cargo"], source)
+        self.assertNotIn("cli::mcp_meta", steps(["terminumd/src/hosts/tunnel.rs"])["cargo"])
+
     def test_a_panel_change_runs_the_panel(self):
         got = steps(["ui/src/tree.ts"])
         self.assertIn("ui-unit", got)
