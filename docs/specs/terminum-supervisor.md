@@ -752,7 +752,7 @@ Scenario: AC-230 happy path — several questions, keys for each
   Then one answer goes with the three options, in order, and records them as one choice (terminum-dispatcher.md AC-285)
 
 Scenario: AC-230 failure — options that leave a question without keys
-  Given the agent's Recommended part numbers two questions ("1. " and "2. " at a line's start, counting from 1; an indented list or a number out of that run is a question's own line)
+  Given the agent's Recommended part numbers two questions ("1. " and "2. " at a line's start, counting from 1, the number bare, bold or italic ("**1.** "); the Recommended line itself counts when it starts with "1. " or its text after "Recommended:" does; an indented list or a number out of that run is a question's own line)
   When it gives options for one of them, or decisions for three
   Then ask_human is refused, naming both counts and asking for one decision per numbered question, and nothing is asked
   And questions given with no options at all are asked as before, answered in words
@@ -1058,6 +1058,11 @@ Scenario: AC-240 edge — drift worth mining
   Given session counters for two API sessions are above their drift threshold
   When the Supervisor reports it
   Then a decision card names the sessions and proposes that the owner run `/retro` on them, and no transcript is read
+
+Scenario: AC-240 edge — one drifting session
+  Given one API session's counters are above its drift threshold
+  When the Supervisor reports it
+  Then no card opens, and the session stands in Decisions waiting with its figures
 
 Scenario: AC-240 failure — decision does not belong to the owner
   Given a round asks to page or open an immediate card for a routine choice below the high-impact gate
@@ -1626,6 +1631,7 @@ These cases have remaining behavior or verification gaps. Section 11 names the c
 |---|---|
 | AC-212 | Named queries and firing and non-firing tests are missing for `drift.misrouted` (still reported unavailable), `drift.rule_break`, `drift.scope`, `arch.spec_drift`, `process.handoff_overdue`, `process.rules_growth` and `process.rule_recurs`. |
 | AC-238 | A fix task's text uses the default task sections even where the project keeps its own template (terminum-kanban.md AC-145). |
+| AC-240 | One drifting session is kept as a question with no task, which Decisions waiting does not list: the item reaches no list. |
 | AC-244 | The owner's manager session started with the Supervisor skill needs the project-scoped signal reader. Talk already has its own scoped path. |
 
 ## 8. Recommendation and ownership
@@ -1763,8 +1769,8 @@ Compare the latest four weeks to the preceding four and show changes against the
 | Setting | Default |
 |---|---|
 | Supervisor switch and level | Off; Operator when enabled. |
-| Tier agents | None selected, so code only; choose the project's pool agents for the small, medium, strong and independent roles. |
-| Round time limit | 30 minutes, settable from 5 to 240: an owner-pressed Investigate round ends at it. It is a round's one limit; no token count stops a round, and Talk has none. A pack saved or exported with the removed budgets or Independent tier still reads; their fields are dropped. |
+| Tier agents | None selected, so code only; choose the project's pool agents for the small, medium and strong roles. |
+| Round time limit | 30 minutes, settable from 5 to 240: an owner-pressed Investigate round ends at it. It is a round's one limit; no token count stops a round, and Talk has none. An imported or saved pack's `budgets` and `tiers.independent` fields are ignored. |
 | Charter | Never list, its checked-fact ties, priorities, indicator targets, allocation target by type and review dates empty. Seven indicators enabled, with no outside indicators required. |
 | Surface map | Empty, so no gate. Preview prior-month task count; size the T3 map toward three to four owner sign-offs per month. |
 | Critical line | The owner's, one set for all their projects: every project's tab shows and edits it and says so, and per-project export and import leave it out. No command or link base. Local bar and card work without them. Default repeats after 10 minutes, 30 minutes, then hourly, and from the 30-minute repeat on also the next channel; a 15-minute grouping window; quiet hours 23:00–08:00 once a channel is configured. |
@@ -1957,7 +1963,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-237 — `ac237_a_round_ends_at_the_projects_time_limit_and_carries_no_token_cap` covers the 30-minute default, the owner's setting and its bounds; `ac237_a_round_past_its_time_limit_ends_though_admission_fails` ends a round with admission's input unreadable; `ac220_a_pack_with_removed_settings_still_reads` reads an older pack. `dispatcher::round_usage` checks missing, partial, final, delayed and duplicate readings against the round that requested them, and that no size of use fails a round. `ac237_a_codex_round_stays_open_for_its_final_reading_and_is_charged` keeps a Codex round's pane open after its finding until its turn-end reading. `e2e_supervisor_rounds.py` ends a real round at its time limit and frees its slot; `webSupervisor` shows the use with no limit. `ac235_an_ended_rounds_failure_signals_are_resolved` resolves a round's self.round_failed when it ends; `ac237_ac253_ac256_the_upgrade_drops_the_removed_rounds_leftovers_and_resolves_ended_rounds_failures` checks the upgrade that drops the removed rounds', budgets' and review's columns and tables and resolves ended rounds' failures.
 - [ ] AC-238 — `ac238_a_fix_task_never_starts_by_itself` checks that Auto-Dispatcher passes a fix task over while another Supervisor card stays eligible, and that run_task refuses it; `ac238_a_checked_breach_s_fix_is_p0_and_an_ordinary_level_three_fix_p1` covers severities with no budget; `ac238_a_fix_task_archived_unrun_frees_its_problem_for_one_new_task` the archive rule; `ac236_ac238_a_round_proposal_needs_a_checked_finding` that a round's proposal makes its task only after a checked finding, and that the task is not eligible. Open: §7.
 - [x] AC-239 — `ac239_marked_task_policy_and_override` covers marked eligibility, advisory ranks and the timed override. The role end-to-end check exercises the Supervisor tools on a private board.
-- [x] AC-240 — `ac240_decision_card_routing` verifies the finding and impact gates, a deferred routine choice and deduplication. `ac240_charter_due_asks_once` covers the charter review date. `ac240_two_drifting_sessions_open_a_retro_card` opens one `/retro` card for two impact 0 sessions above threshold, names a session without figures as not counted, leaves one under its threshold out, asks nothing for a set inside one asked about and puts a third session on the waiting card. `ac240_one_drifting_session_waits_for_the_weekly_list` defers a single session to that week's list. `ac240_standing_rule_weighed_by_its_recurring_question` refuses a rule without a recurring question from its evidence, measures the question's askings before and after acceptance in both directions, leaves out a rule accepted with another option, and reports an unknown effect for a fresh rule and one naming no question.
+- [x] AC-240 — `ac240_decision_card_routing` verifies the finding and impact gates, a deferred routine choice and deduplication. `ac240_charter_due_asks_once` covers the charter review date. `ac240_two_drifting_sessions_open_a_retro_card` opens one `/retro` card for two impact 0 sessions above threshold, names a session without figures as not counted, leaves one under its threshold out, asks nothing for a set inside one asked about and puts a third session on the waiting card. `ac240_one_drifting_session_waits_for_the_weekly_list` opens no card for a single session (its place in Decisions waiting: §7). `ac240_standing_rule_weighed_by_its_recurring_question` refuses a rule without a recurring question from its evidence, measures the question's askings before and after acceptance in both directions, leaves out a rule accepted with another option, and reports an unknown effect for a fresh rule and one naming no question.
 - [x] AC-241 — `ac241_nudge_updates_one_comment` checks a level 0 refusal, a visible comment without a linked agent, and an in-place update. `ac241_a_hold_comments_once_with_its_undo_and_a_retry_or_repeat_adds_none` checks a hold as the only trigger, its fixed first line and undo on a stopped task, and no second comment on a refused retry or the signal's repeat; `ac241_a_shadow_hold_comments_nothing` checks a shadow hold; `ac241_a_hold_s_comment_waits_for_its_linked_agent` checks the notice waiting for the linked agent's next hook. AC-209 covers ordinary hook delivery.
 - [x] AC-243 — `ac243_digest_only_when_new` checks the daily cap, quiet day, five-item bound and retained stale heartbeat. `scripts/e2e_supervisor_comms.py` checks the quiet and live APIs.
 - [ ] AC-244 — `scripts/e2e_supervisor_comms.py` checks the signed-in Talk press, the retained case prompt in private tmux, the hook notice and answer on the incident task. The manager skill path remains open.
