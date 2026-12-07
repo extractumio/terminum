@@ -10,6 +10,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
+
+use crate::refused_body::bounded;
 use serde_json::json;
 
 use crate::app::Shared;
@@ -41,6 +43,8 @@ fn files_api(app: &Shared) -> Router<Shared> {
         .route("/api/watch", put(p::watch))
         .route("/api/health", get(p::health))
         .layer(middleware::from_fn_with_state(app.clone(), crate::remote::route))
+        // a save's or an upload's 413 or 429, the relay's to a remote agent too (remote::route), reads the body on
+        .layer(middleware::from_fn(crate::refused_body::read_refused))
 }
 
 /// The routes of the page's listener.
@@ -66,8 +70,8 @@ pub fn pages(app: Shared) -> Router {
         .route("/auth/check", get(check))
         .route("/auth/login", post(crate::webaccess::login).layer(DefaultBodyLimit::max(crate::auth::web::SMALL_BODY)))
         .route("/auth/logout", post(crate::webaccess::logout))
-        .route("/paste", post(crate::page::upload::paste).layer(DefaultBodyLimit::max(crate::page::upload::MAX_BYTES)))
-        .route("/upload", post(crate::page::upload::upload).layer(DefaultBodyLimit::max(crate::page::upload::MAX_BYTES)))
+        .route("/paste", bounded(post(crate::page::upload::paste), crate::page::upload::MAX_BYTES))
+        .route("/upload", bounded(post(crate::page::upload::upload), crate::page::upload::MAX_BYTES))
         .route("/api/os/dropped", post(crate::dragged::os_dropped))   // this Mac's browser only (auth/checks.rs)
         .route("/api/midi", post(crate::midi::post).layer(DefaultBodyLimit::max(crate::midi::MAX_BYTES)))
         .route("/fb", get(|| async { axum::response::Redirect::permanent("/fb/") }))
@@ -82,7 +86,6 @@ pub fn pages(app: Shared) -> Router {
         .merge(crate::interact::routes())
         .fallback(static_file)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
-        .layer(middleware::from_fn(crate::refused_body::read_refused))
         .with_state(app)
 }
 
@@ -92,9 +95,8 @@ pub fn agent(app: Shared) -> Router {
         // the agent's events for the Mac's relay: never on the page's listener, where a stream
         // would outlive the sign-in it was opened with (AC-09)
         .route("/api/events", get(crate::panel_api::events))
-        .route("/api/paste", post(crate::remote::agent_paste).layer(DefaultBodyLimit::max(crate::page::upload::MAX_BYTES)))
+        .route("/api/paste", bounded(post(crate::remote::agent_paste), crate::page::upload::MAX_BYTES))
         .layer(middleware::from_fn_with_state(app.clone(), agent_guard))
-        .layer(middleware::from_fn(crate::refused_body::read_refused))
         .with_state(app)
 }
 

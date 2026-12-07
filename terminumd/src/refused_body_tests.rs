@@ -62,3 +62,20 @@ fn ac56_after_a_refused_body_the_same_connection_takes_the_next_request() {
     assert!(answer.starts_with("HTTP/1.1 413"), "{answer:.200}");
     assert!(answer.contains("HTTP/1.1 200") && answer.ends_with("saved"), "{answer:.400}");
 }
+
+#[test]
+fn ac56_a_route_without_the_layer_starts_no_reading_of_a_refused_body() {
+    // /auth/login, open to a client not signed in, answers 413 and 429 without the layer: its
+    // refused body is not read on, so such a client cannot make terminumd read 256 MB
+    let router = limited().route("/g", super::bounded(put(|| async { "kept" }), 1 << 20));
+    let (sent, answer) = send(router, 32 << 20);
+    assert!(!sent, "a body refused off the layer was read on; answer: {answer:.200}");
+}
+
+#[test]
+fn ac56_bounded_refuses_over_its_limit_and_reads_the_body_on() {
+    let router = Router::new().route("/f", super::bounded(put(|_: axum::body::Bytes| async { "saved" }), 1 << 20));
+    let (sent, answer) = send(router, 32 << 20);
+    assert!(sent, "the whole body was taken; answer: {answer:.200}");
+    assert!(answer.starts_with("HTTP/1.1 413"), "{answer:.200}");
+}
