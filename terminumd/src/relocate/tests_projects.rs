@@ -22,6 +22,8 @@ const K7: &str = "tmux:local:terminum:%7";
 const LAB: &str = "tmux:lab:default:%4";
 /// A pane of no project.
 const K9: &str = "tmux:local:terminum:%9";
+/// A pane no project has as a member, named only by api's message: api's.
+const K11: &str = "tmux:local:terminum:%11";
 const WEB_FILE: &str = "0123456789abcdef0123456789abcdef";
 const API_FILE: &str = "fedcba9876543210fedcba9876543210";
 /// An upload no task or report holds.
@@ -46,7 +48,8 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO users (id, kind, name, role) VALUES ('agent:pool:ag-web', 'agent', '{WEB}bot', 'agent');
             INSERT INTO servers (start, terminum_id) VALUES ('tmux:lab:default:', 'llll');
             INSERT INTO messages (at, sender, via, pane, host, cwd, project, text) VALUES (3, 'human', 'page', '{K7}', 'local', '/Users/alex/w', 'web', '{WEB} typed'),
-                (3, 'human', 'page', '{LAB}', 'lab', '/Users/alex/w', 'web', '{WEB} on lab'), (3, 'human', 'page', '{K9}', 'local', '/tmp', NULL, '{DEF} loose');
+                (3, 'human', 'page', '{LAB}', 'lab', '/Users/alex/w', 'web', '{WEB} on lab'), (3, 'human', 'page', '{K9}', 'local', '/tmp', NULL, '{DEF} loose'),
+                (3, 'human', 'page', '{K11}', 'local', '/tmp', 'api', 'api note');
             INSERT INTO inputs (at, ended, sender, component, kind, text, bytes, pane, machine, project, version) VALUES (3, 3, 'human', 'page', 'keys', '{WEB} keys', 9, '{LAB}', 'lab', 'web', 'v');
             INSERT INTO user_interaction (at, ended, kind, surface, target, n, amount, pane, project, device) VALUES (3, 3, 'click', 'list', '{DEF}x', 1, 0, NULL, NULL, 'mac');
             INSERT INTO supervisor_line_failures (channel, failure) VALUES (1, '{DEF} line');
@@ -165,7 +168,8 @@ fn ac297_keep_only_the_named_projects() {
     assert_eq!(rows(&db, "SELECT part FROM list_order"), ["p:api"], "the tmux groups' places are no kept project's");
     assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_line_failures"), ["0"]);
     assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
-    let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1"].into();
+    let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1", "tmux:mac:default:%11"].into();
+    assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'api note'"), ["tmux:mac:default:%11"], "a pane of no member project that only api names is api's");
     nothing_left(&f.to, &["web", "default"], &kept, &[WEB, DEF]);
     let state = f.to.join("state");
     assert_eq!(std::fs::read_dir(state.join("attachments")).unwrap().count(), 1, "web's attachment and an upload of no task go, api's stays");
@@ -192,7 +196,7 @@ fn ac297_drop_projects_on_the_same_machine() {
     assert_eq!(rows(&db, &format!("SELECT title FROM tasks WHERE title LIKE '{DEF}%'")), [format!("{DEF} chore")], "Default's tasks stay");
     assert_eq!(rows(&db, &format!("SELECT text FROM messages WHERE pane = '{K9}'")), [format!("{DEF} loose")], "a pane of no project stays");
     assert_eq!(rows(&db, "SELECT part FROM list_order ORDER BY place"), ["p:api".to_string(), format!("g:{WEB}group")], "shared rows stay whole");
-    let kept: BTreeSet<&str> = [K3, "tmux:devbox:default:%1", "tmux:ci:default:%2", K9].into();
+    let kept: BTreeSet<&str> = [K3, "tmux:devbox:default:%1", "tmux:ci:default:%2", K9, K11].into();
     nothing_left(&f.to, &["web"], &kept, &[&format!("{WEB} "), &format!("{WEB}.example"), &format!("/{WEB}")]);
     assert_eq!(rows(&db, "SELECT name FROM users WHERE id = 'agent:pool:ag-web'"), [format!("{WEB}bot")], "shared rows stay whole, users among them");
     let layout = read(&f.to.join("state/layout.json"));
