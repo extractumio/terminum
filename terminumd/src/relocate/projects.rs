@@ -2,8 +2,8 @@
 //! A relocation's project scope (terminum-lifecycle.md AC-297): `--keep-project` keeps only the named projects,
 //! `--drop-project` removes the named ones. A removed project's rows go with everything that hangs off them by a
 //! foreign key; its panes go as a dropped server's do (the map's `Panes`), so every pane-keyed column and file
-//! follows the same rules. A pane is a project's when a row of that project names it (its membership, a run, a
-//! task's link, a message); it goes when every project that names it goes, and in a keep scope also when none does.
+//! follows the same rules. A pane is its member project's; one of no project is the project's whose rows name it (a
+//! run, a task's link, a message). It goes when every project it is goes, and in a keep scope also when it is none's.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ use rusqlite::{Connection, Transaction};
 use super::map::{Panes, LOCAL};
 use super::store::{distinct, sql};
 use super::Report;
-use crate::tasks::store::{DEFAULT_PROJECT, DISPATCHER, HUMAN};
+use crate::tasks::store::DEFAULT_PROJECT;
 
 /// The projects a relocation removes.
 #[derive(Debug)]
@@ -64,13 +64,23 @@ pub(super) fn project_tables(conn: &Connection) -> Result<Vec<String>, String> {
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
-/// The panes the scope removes, from the projects each pane-keyed row names.
+/// The panes the scope removes: a member pane goes with its project, whatever else names it (a task another
+/// project made in it); a pane of no project goes with the projects whose rows name it.
 pub fn panes(conn: &Connection, scope: &Scope) -> Result<Panes, String> {
     let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (table, column) in super::store::key_columns() {
+    let mut members = BTreeSet::new();
+    // memberships first: a member's other rows do not make it another project's
+    let columns = super::store::key_columns().filter(|c| c.0 == "project_members").chain(super::store::key_columns().filter(|c| c.0 != "project_members"));
+    for (table, column) in columns {
+        let member = table == "project_members";
         let mut st = conn.prepare(&format!("SELECT DISTINCT \"{column}\", project FROM \"{table}\" WHERE \"{column}\" IS NOT NULL AND project IS NOT NULL")).map_err(sql)?;
         for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(sql)? {
             let (pane, project) = row.map_err(sql)?;
+            if member {
+                members.insert(pane.clone());
+            } else if members.contains(&pane) {
+                continue;
+            }
             owners.entry(pane).or_default().insert(project);
         }
     }
@@ -83,17 +93,34 @@ pub fn panes(conn: &Connection, scope: &Scope) -> Result<Panes, String> {
     })
 }
 
-/// In a keep scope, the hosts no kept project, pool agent or pane names and the user's map does not name: they are
-/// dropped with their records. `candidates` are the hosts the source names outside the store.
+/// The hosts no kept project, pool agent or pane names and the user's map does not name: in a keep scope they are
+/// dropped with their records; in a drop scope, those the removed projects named are said (a host the other
+/// installation now owns is dropped by --drop). `candidates` are the hosts the source names outside the store.
 pub fn unused_hosts(conn: &Connection, scope: &Scope, panes: &Panes, mut candidates: BTreeSet<String>, named: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
-    let Panes::Keep(kept_panes, _) = panes else { return Ok(Vec::new()) };
-    for (table, column) in super::store::host_columns() {
-        candidates.extend(distinct(conn, table, column)?);
+    let mut kept = BTreeSet::new();
+    let ids = scope.ids();
+    if scope.keep {
+        for (table, column) in super::store::host_columns() {
+            candidates.extend(distinct(conn, table, column)?);
+        }
+    } else {
+        candidates.clear();
+        let mut st = conn.prepare("SELECT host FROM projects WHERE id IN (SELECT value FROM json_each(?1)) AND host IS NOT NULL \
+            UNION SELECT host FROM agents WHERE project IN (SELECT value FROM json_each(?1)) AND host IS NOT NULL").map_err(sql)?;
+        for h in st.query_map([&ids], |r| r.get::<_, String>(0)).map_err(sql)? {
+            candidates.insert(h.map_err(sql)?);
+        }
     }
-    let mut kept: BTreeSet<String> = kept_panes.iter().filter_map(|k| crate::tmux::parse_key(k).map(|(h, _, _)| h.to_string())).collect();
+    for (table, column) in super::store::key_columns() {
+        for key in distinct(conn, table, column)? {
+            if let Some((host, _, _)) = crate::tmux::parse_key(&key) {
+                if panes.gone(&key) { candidates.insert(host.to_string()); } else { kept.insert(host.to_string()); }
+            }
+        }
+    }
     let mut st = conn.prepare(&format!("SELECT COALESCE(host, '{LOCAL}') FROM projects WHERE id NOT IN (SELECT value FROM json_each(?1)) \
         UNION SELECT COALESCE(host, '{LOCAL}') FROM agents WHERE project NOT IN (SELECT value FROM json_each(?1))")).map_err(sql)?;
-    for h in st.query_map([scope.ids()], |r| r.get::<_, String>(0)).map_err(sql)? {
+    for h in st.query_map([&ids], |r| r.get::<_, String>(0)).map_err(sql)? {
         kept.insert(h.map_err(sql)?);
     }
     Ok(candidates.into_iter().filter(|h| h != LOCAL && !kept.contains(h) && !named(h) && crate::settings::is_name(h)).collect())
@@ -127,7 +154,7 @@ pub fn count(conn: &Connection, scope: &Scope, report: &mut Report) -> Result<()
 /// them; a drop scope keeps them whole. A table in none of the three classes (a `project` column, a foreign key,
 /// this list) fails a test (tests_projects.rs).
 pub(super) const SHARED: [(&str, &str); 7] = [
-    ("users", "kept: those a kept row names, the human, Dispatcher and the kept pool agents"),
+    ("users", "kept: the human and system users, the kept pool agents' and the agents a kept row names"),
     ("meta", "kept: the installation's settings"),
     ("supervisor_line", "kept: the installation's critical line"),
     ("servers", "kept: the servers' identities, by the map"),
@@ -200,6 +227,8 @@ pub fn remove(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<()
             report.add(table, "dropped: no project", tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IS NULL AND {none}"), []).map_err(sql)?);
         }
         report.add("supervisor_line_failures", "dropped: no project", tx.execute("DELETE FROM supervisor_line_failures", []).map_err(sql)?);
+        // an upload no task or report holds yet, or a deleted comment's file: no project's
+        report.add("files", "dropped: no project", tx.execute("DELETE FROM files WHERE task IS NULL AND report IS NULL", []).map_err(sql)?);
         tx.execute("DELETE FROM list_order WHERE part NOT IN (SELECT 'p:' || id FROM projects)", [])
     } else {
         tx.execute("DELETE FROM list_order WHERE part IN (SELECT 'p:' || value FROM json_each(?1))", [&ids])
@@ -246,8 +275,8 @@ pub fn sweep(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<(),
     }
     if scope.keep {
         let named: Vec<String> = fks.iter().filter(|f| f.parent == "users").map(|f| format!("SELECT \"{0}\" FROM \"{1}\" WHERE \"{0}\" IS NOT NULL", f.from, f.child)).collect();
-        let n = tx.execute(&format!("DELETE FROM users WHERE id NOT IN (?1, ?2) AND id NOT IN (SELECT 'agent:pool:' || id FROM agents) \
-            AND id NOT IN ({})", named.join(" UNION ")), [HUMAN, DISPATCHER]).map_err(sql)?;
+        let n = tx.execute(&format!("DELETE FROM users WHERE kind = 'agent' AND id NOT IN (SELECT 'agent:pool:' || id FROM agents) \
+            AND id NOT IN ({})", named.join(" UNION ")), []).map_err(sql)?;
         report.add("users", "dropped: no kept row names them", n);
     }
     // what each table keeps, beside what it lost

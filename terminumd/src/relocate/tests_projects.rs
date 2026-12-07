@@ -24,10 +24,13 @@ const LAB: &str = "tmux:lab:default:%4";
 const K9: &str = "tmux:local:terminum:%9";
 const WEB_FILE: &str = "0123456789abcdef0123456789abcdef";
 const API_FILE: &str = "fedcba9876543210fedcba9876543210";
+/// An upload no task or report holds.
+const LOOSE_FILE: &str = "00000000000000000000000000000001";
 
 /// tests.rs's fixture (project "api", ID letters API) and project "web" (WEB) on host "lab" with a task, its
 /// comment and file, a schedule, a run, a report, a pool agent, messages, an input, its panes' files; Default's
-/// task; an api task blocked by web's and one under web's; a message of a pane of no project.
+/// task; an api task blocked by web's, one under web's and one made in web's pane; a message of a pane of no
+/// project; an upload of no task; a sessions folder of web's that holds no entry.
 fn split(tag: &str) -> Fixture {
     let f = fixture(tag);
     let state = f.from.join("state");
@@ -59,6 +62,8 @@ fn split(tag: &str) -> Fixture {
         tx.execute_batch(&format!("
             UPDATE runs SET pane_key = '{LAB}', host = 'lab', state = 'working' WHERE id = '{run}';
             UPDATE tasks SET parent = '{web}' WHERE id = '{under}';
+            UPDATE tasks SET made_in = '{K7}' WHERE id = '{api}';
+            INSERT INTO files (id, name, bytes, mime, at) VALUES ('{LOOSE_FILE}', 'up.txt', 9, 'text/plain', 2);
             INSERT INTO task_links (task, kind, other, reason, place) VALUES ('{api}', 'blocked_by', '{web}', '', 0);
             INSERT INTO files (id, task, name, bytes, mime, at) VALUES ('{WEB_FILE}', '{web}', '{WEB}.txt', 5, 'text/plain', 2), ('{API_FILE}', '{api_id}', 'api.txt', 3, 'text/plain', 2);
             INSERT INTO schedules (id, cron, number, project, title, body, severity, agent_id, budget_seconds, last_due, author, created_at, updated_at)
@@ -69,7 +74,7 @@ fn split(tag: &str) -> Fixture {
         Ok(())
     }).unwrap();
     drop(s);
-    for (id, text) in [(WEB_FILE, format!("{WEB} bytes")), (API_FILE, "api".into())] {
+    for (id, text) in [(WEB_FILE, format!("{WEB} bytes")), (API_FILE, "api".into()), (LOOSE_FILE, format!("{WEB}loose"))] {
         std::fs::create_dir_all(state.join("attachments")).unwrap();
         std::fs::write(state.join("attachments").join(id), text).unwrap();
     }
@@ -95,6 +100,8 @@ fn split(tag: &str) -> Fixture {
     let lab_dir = f.from.join("sessions").join(crate::sent::id("lab", &format!("/Users/alex/{WEB}")));
     write(&lab_dir.join("meta.json"), &json!({"host": "lab", "path": format!("/Users/alex/{WEB}")}));
     std::fs::write(lab_dir.join("ends.jsonl"), json!({"key": LAB, "line": 1, "text": format!("{WEB} end")}).to_string() + "\n").unwrap();
+    let bare = f.from.join("sessions").join(crate::sent::id("local", &format!("/Users/alex/docs-{WEB}")));
+    write(&bare.join("meta.json"), &json!({"host": "local", "path": format!("/Users/alex/docs-{WEB}")}));
     f
 }
 
@@ -153,13 +160,16 @@ fn ac297_keep_only_the_named_projects() {
     assert_eq!(rows(&db, "SELECT title FROM tasks ORDER BY title"), ["blocked", "linked", "under"]);
     assert_eq!(rows(&db, "SELECT COALESCE(parent, 'none') FROM tasks WHERE title = 'under'"), ["none"], "a parent in a removed project is unlinked");
     assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM task_links"), ["0"], "a link into a removed project goes");
+    assert_eq!(rows(&db, "SELECT COALESCE(made_in, 'none') FROM tasks WHERE title = 'blocked'"), ["none"],
+        "a kept task made in a removed project's pane loses the link, and the pane is not kept for it");
     assert_eq!(rows(&db, "SELECT part FROM list_order"), ["p:api"], "the tmux groups' places are no kept project's");
     assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_line_failures"), ["0"]);
     assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
     let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1"].into();
     nothing_left(&f.to, &["web", "default"], &kept, &[WEB, DEF]);
     let state = f.to.join("state");
-    assert_eq!(std::fs::read_dir(state.join("attachments")).unwrap().count(), 1, "web's attachment goes, api's stays");
+    assert_eq!(std::fs::read_dir(state.join("attachments")).unwrap().count(), 1, "web's attachment and an upload of no task go, api's stays");
+    assert_eq!(std::fs::read_dir(f.to.join("sessions")).unwrap().count(), 1, "only api's sessions folder stays");
     let layout = read(&state.join("layout.json"));
     assert_eq!(layout["servers"]["mac:default"]["sessions"].as_array().unwrap().len(), 1, "{layout}");
     assert!(layout["servers"].get("lab:default").is_none() && layout["hosts"] == json!([]), "lab is no kept project's: dropped");
@@ -190,6 +200,9 @@ fn ac297_drop_projects_on_the_same_machine() {
     assert_eq!(layout["identity"], "aaaa", "the same machine keeps its own tmux's identity");
     assert!(layout["servers"].get("lab:default").is_none(), "--drop lab");
     assert!(report.contains("project WEB: ") && !report.contains("rows of no project"), "{report}");
+    assert_eq!(rows(&db, "SELECT id FROM files WHERE task IS NULL"), [LOOSE_FILE], "an upload of no project stays");
+    let kept_lab = run(&Args { to: f.root.join("p2"), ..with(args(&f, &[], &[]), &[], &["WEB"], true) }).unwrap().text();
+    assert!(kept_lab.contains("hosts only the removed projects used are kept: lab; drop each the other installation now owns (--drop)"), "{kept_lab}");
 }
 
 #[test]
@@ -206,7 +219,10 @@ fn ac297_project_refusals_write_nothing() {
     check(with(base(), &[], &["default"], false), "the Default project is every installation's own");
     check(with(args(&f, &[], &[]), &[], &["web"], false), "the old machine's servers must be mapped");
     check(with(args(&f, &["local:terminum=mac:default"], &[]), &[], &["web"], true), "--same-machine keeps the old machine's servers");
-    check(with(args(&f, &[], &["lab"]), &["web"], &[], true), "1 row(s) of projects live on dropped host lab: keep the host, or remove their projects");
+    check(with(args(&f, &[], &[]), &["API"], &[], true), "--same-machine makes the old machine's pruned copy: name the projects it drops");
+    let mut onto_lab = base();
+    onto_lab.drops.push("lab".into());
+    check(with(onto_lab, &["web"], &[], false), "1 row(s) of projects live on dropped host lab: keep the host, or remove their projects");
 }
 
 #[test]

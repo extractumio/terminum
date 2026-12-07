@@ -177,6 +177,9 @@ pub fn run(a: &Args) -> Result<Report, String> {
     if !a.keep_projects.is_empty() && !a.drop_projects.is_empty() {
         return Err("--keep-project and --drop-project together: name the projects that stay, or those that go".into());
     }
+    if a.same_machine && a.drop_projects.is_empty() {
+        return Err("--same-machine makes the old machine's pruned copy: name the projects it drops (--drop-project)".into());
+    }
     let mut map = Map::new(&a.servers, &a.drops, a.same_machine)?;
     let src_state = a.from.join("state");
     if !src_state.join(STORE).is_file() {
@@ -260,10 +263,12 @@ fn scoped(store: &Path, a: &Args, map: &mut Map, seen: &BTreeSet<String>, settin
     let mut hosts: BTreeSet<String> = seen.iter().map(|id| map::name(id).to_string()).collect();
     hosts.extend(settings["hosts"].as_object().into_iter().flat_map(|o| o.keys().cloned()));
     let unused = projects::unused_hosts(&conn, &scope, &panes, hosts, |h| map.names_host(h))?;
-    if !unused.is_empty() {
+    if !unused.is_empty() && scope.keep {
         report.note(format!("hosts no kept project, agent or pane names are dropped with their records: {}", unused.join(", ")));
+        map.drop_hosts(unused);
+    } else if !unused.is_empty() {
+        report.note(format!("hosts only the removed projects used are kept: {}; drop each the other installation now owns (--drop)", unused.join(", ")));
     }
-    map.drop_hosts(unused);
     map.set_panes(panes);
     Ok(Some(scope))
 }

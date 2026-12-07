@@ -138,7 +138,7 @@ pub fn sessions(from: &Path, to: &Path, map: &Map, report: &mut Report) -> Resul
 }
 
 /// A project folder's files keyed by pane: ends.jsonl (a line each, its `key`), quotes.json and asked.json (by key).
-/// Whether they lost entries and hold none now: the folder is no kept pane's.
+/// Whether they hold no entry, having lost some or in a keep scope: the folder is no kept pane's.
 fn keys_inside(dir: &Path, map: &Map, report: &mut Report) -> Result<bool, String> {
     let (mut dropped, mut left) = (0, 0);
     for file in ["quotes.json", "asked.json"] {
@@ -149,7 +149,7 @@ fn keys_inside(dir: &Path, map: &Map, report: &mut Report) -> Result<bool, Strin
         })?;
     }
     let path = dir.join("ends.jsonl");
-    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(dropped > 0 && left == 0) };
+    let Ok(text) = std::fs::read_to_string(&path) else { return Ok((dropped > 0 || map.unowned_goes()) && left == 0) };
     let mut lines: Value = Value::Array(text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect());
     let mut n = Counts::default();
     array(&mut lines, |e| e.get_mut("key"), |k| map.key(k), &mut n);
@@ -157,6 +157,6 @@ fn keys_inside(dir: &Path, map: &Map, report: &mut Report) -> Result<bool, Strin
     crate::config::write_private(&path, out.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     report.add("ends.jsonl", "rewritten", n.0);
     report.add("ends.jsonl", "dropped", n.1);
-    Ok(dropped + n.1 > 0 && left + lines.as_array().map_or(0, Vec::len) == 0)
+    Ok((dropped + n.1 > 0 || map.unowned_goes()) && left + lines.as_array().map_or(0, Vec::len) == 0)
 }
 

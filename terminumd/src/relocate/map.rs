@@ -33,6 +33,17 @@ pub struct Map {
     same_machine: bool,
 }
 
+impl Panes {
+    /// Whether pane key `key` (an old one) goes with a removed project.
+    pub fn gone(&self, key: &str) -> bool {
+        match self {
+            Panes::All => false,
+            Panes::Keep(kept, _) => !kept.contains(key),
+            Panes::Drop(gone) => gone.contains(key),
+        }
+    }
+}
+
 /// Which panes go with the projects a relocation removes: all but the kept ones, or the named ones.
 #[derive(Debug, Default)]
 pub enum Panes {
@@ -122,11 +133,7 @@ impl Map {
 
     /// Whether pane state key `key` (an old one) goes with a removed project: in a keep scope, any key not kept.
     pub fn pane_gone(&self, key: &str) -> bool {
-        match &self.panes {
-            Panes::All => false,
-            Panes::Keep(kept, _) => !kept.contains(key),
-            Panes::Drop(gone) => gone.contains(key),
-        }
+        self.panes.gone(key)
     }
 
     /// Whether a project scope removes what belongs to no project (a keep scope's rule).
