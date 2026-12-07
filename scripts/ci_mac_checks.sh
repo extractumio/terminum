@@ -5,7 +5,7 @@ set -euo pipefail
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH" NO_COLOR=1
 source scripts/ci_mac_node.sh "$1" || exit 4
 command -v tmux >/dev/null || { echo "ci_mac: no tmux on the runner: its tmux checks would be skipped (brew install tmux)" >&2; exit 4; }
-# a runner that cannot compile (as an Xcode license not agreed) is a setup gap, not a failing test
+# a runner that cannot compile (e.g. an Xcode license not agreed) is a setup gap, not a failing test
 cc_said=$(cc --version 2>&1) || { echo "ci_mac: the runner's compiler does not run: $cc_said" >&2; exit 4; }
 # the Rust of the Linux CI, for this run only: the default toolchain of the runner stays as it is
 export RUSTUP_TOOLCHAIN=1.98.1

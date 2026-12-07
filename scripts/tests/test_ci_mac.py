@@ -40,8 +40,8 @@ class CiMacTest(unittest.TestCase):
         self.env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "TM_MAC_RUNNER": "test-runner", "TM_MAC_NODE_BIN": ""}
 
-    def command(self, name, script):
-        p = self.bin / name
+    def command(self, name, script, folder=None):
+        p = (folder or self.bin) / name
         p.write_text("#!/bin/bash\n" + script + "\n")
         p.chmod(0o700)
 
@@ -129,10 +129,9 @@ class CiMacTest(unittest.TestCase):
         shutil.copyfile(SCRIPTS / "ci_mac_checks.sh", self.checks)
         node_bin = self.root / "node26"
         node_bin.mkdir()
-        for name, script in (("node", 'echo v26.0.0'), ("tmux", 'exit 0'),
-                             ("cc", 'echo "You have not agreed to the Xcode license agreements." >&2; exit 69')):
-            (node_bin / name).write_text("#!/bin/bash\n" + script + "\n")
-            (node_bin / name).chmod(0o700)
+        # first on the runner's PATH, ahead of /opt/homebrew/bin
+        self.command("node", 'echo v26.0.0', node_bin)
+        self.command("cc", 'echo "You have not agreed to the Xcode license agreements." >&2; exit 69', node_bin)
         result = self.client(TM_MAC_NODE_BIN=str(node_bin))
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("compiler does not run: You have not agreed to the Xcode license", result.stderr)
