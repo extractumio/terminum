@@ -121,6 +121,19 @@ go, but free text that mentions it (a task's body, an event, a report) and attac
 where. Sign-ins are not copied: set the password again. What moves and what is refused:
 [terminum-lifecycle.md](specs/terminum-lifecycle.md) AC-297.
 
+To split an installation, make two copies from the stopped state: the new server's, keeping only the
+projects that move (by their ID letters or ids), and this machine's, without them:
+
+```bash
+terminum relocate --from ~/.terminum --to ~/moved --keep-project API --keep-project WEB \
+  --server devbox:default=local:default --drop local:terminum
+terminum relocate --from ~/.terminum --to ~/pruned --drop-project API --drop-project WEB --same-machine
+```
+
+A host no kept project names is dropped from the first copy; drop one only the removed projects used
+from the second with `--drop`. With terminumd stopped, put the pruned copy in place of `~/.terminum`. The two are
+separate installations from then on and are never merged back.
+
 ## The page
 
 ### Keyboard shortcuts

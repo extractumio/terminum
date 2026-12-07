@@ -74,7 +74,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-201 | [SHOULD / P1] | The full run keeps a pass per step and content, shared by every tree, and runs only the steps without one, or the scan alone after a docs-only change; its steps see only an allow-listed environment; a budget over under its own load is said and judged on a quiet machine; a red step of real programs runs its red checks once more, never for a check of code changed since the last full pass or one retried in 3 of the last 7 runs, said in red, in a task and in the release notes; each run and each release leaves a line in a record. |
 | AC-202 | [SHOULD / P1] | A nightly schedule runs every rehearsal step on origin/main, even after a pass on the same content, and judges the budgets on a quiet machine. A red step makes a task naming the commits since the last full pass. A weekly schedule runs /simplify and /docs-review over what landed since its last run, with findings filed as ordinary tasks. Releases require neither schedule. |
 | AC-206 | [SHOULD / P1] | Every checkout (the primary, a worktree, the integration candidate's, `.worktrees/release`, `.worktrees/rehearse`) keeps `terminumd/target` out of Time Machine and under a bound of 20 GiB, kept where a build begins there: over it, the object files no executable of the current build names go first, the current build's stay so the next build is incremental; a target still over has its build folders emptied, debug first, release and the cross-compiled ones last; a build running there is never cleaned under it; a tree in `.worktrees` idle a day has its debug builds emptied; `dist/agents` holds one build a platform. |
-| AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; the source is only read; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing. |
+| AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; the source is only read; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing; a copy may keep only some projects, or drop some and stay on the same machine, so one installation splits into two. |
 
 ## 5. BDD scenarios
 
@@ -1385,7 +1385,7 @@ Scenario: AC-206 failure — the bound cannot be kept
 
 ### AC-297 — An installation's state moved to another server [SHOULD / P1]
 
-Moving terminumd to another machine changes what its stored places mean: the old server's own tmux (`tmux:local:<socket>:`) is no longer the server's own, and a machine that was a host (`tmux:<host>:default:`) becomes it. `terminum relocate` reads a source home (`~/.terminum` and its `state/`) and writes a new home that must not exist, by a map of servers (`--server OLD=NEW`, each `<name>:<socket>`, `local` the server's own machine) and the hosts or servers dropped (`--drop`). What it rewrites, removes and leaves: §9 "Relocation (AC-297)".
+Moving terminumd to another machine changes what its stored places mean: the old server's own tmux (`tmux:local:<socket>:`) is no longer the server's own, and a machine that was a host (`tmux:<host>:default:`) becomes it. `terminum relocate` reads a source home (`~/.terminum` and its `state/`) and writes a new home that must not exist, by a map of servers (`--server OLD=NEW`, each `<name>:<socket>`, `local` the server's own machine) and the hosts or servers dropped (`--drop`). `--keep-project` keeps only the named projects, `--drop-project` removes the named ones (each by its ID letters or its id), and `--same-machine` lets the old machine's servers stay its own, so an installation splits into the new server's copy and the old machine's pruned one. What it rewrites, removes and leaves: §9 "Relocation (AC-297)".
 
 ```gherkin
 Scenario: AC-297 happy path — the old machine becomes a host
@@ -1417,7 +1417,7 @@ Scenario: AC-297 happy path — a host dropped
   Then every row, entry, bookmark and folder naming a server of "ci", and its host record, are absent from the copy, a run's own rows with it, a row that only cites it kept without the reference, and the counts are printed
   And no deleted row stays readable in the copy's file: freed pages are zeroed and the messages' search index merged
   And free text naming a server of "ci" (a task's body, an event's data, a report) and attachments are kept: the report says "free text naming a dropped server is kept as written, in: <table.column (task N)>, …"
-  And a project or an agent on "ci" refuses it: "dropping projects is not built"
+  And a project or an agent on "ci" refuses it: "<n> row(s) of projects live on dropped host ci: keep the host, or remove their projects (--keep-project, --drop-project)"
 
 Scenario: AC-297 failure — refusals, nothing written
   Then relocate refuses, writes nothing and leaves the source as it was, when:
@@ -1430,11 +1430,42 @@ Scenario: AC-297 failure — refusals, nothing written
     | a server of the old machine is neither mapped nor dropped | "the old machine's servers must be mapped to a host's (--server) or dropped (--drop): …" |
     | a server of the old machine mapped to `local` | "<old>: a server of the old machine cannot stay `local`: map it to a host's server or drop it" |
     | a target is the new server's own tmux, a server the state already names, another source's target, or a host's socket other than the one its record names | the server and why |
-    | an old pane key, key prefix or server id is left in a structured field after the rewrite | "Old places are left in structured fields, so nothing was written:" and the first 20 |
+    | an old pane key, key prefix or server id, or a removed project's pane, is left in a structured field after the rewrite | "Old places are left in structured fields, so nothing was written:" and the first 20 |
+    | --keep-project and --drop-project together | "--keep-project and --drop-project together: name the projects that stay, or those that go" |
+    | a project the store does not hold | "no project <name>: name it by its ID letters or its id; the store holds …" |
+    | --drop-project of Default | "the Default project is every installation's own: it cannot be dropped" |
+    | --same-machine with a server of the old machine mapped | "--server <pair>: --same-machine keeps the old machine's servers as they are; map only hosts' servers" |
+    | a kept project or its pool agent on a dropped host | "<n> row(s) of projects live on dropped host <host>: keep the host, or remove their projects (--keep-project, --drop-project)" |
 
 Scenario: AC-297 edge — free text names an old server
   Given a task's body that says "see tmux:local:terminum:%3"
   Then the text is kept as written and the report counts it under "tasks.body: free text naming an old server"
+
+Scenario: AC-297 happy path — the new server keeps only its projects
+  Given projects "API" (its panes on the old machine's tmux and host "devbox"), "WEB" (on host "lab", which only it uses) and Default, each with tasks, comments, files, a schedule, runs, reports, a pool agent, messages, inputs, Supervisor data and its panes' plans, unread marks, Files state, bookmarks, last lines, sessions folders and layout entries, and a message of a pane of no project
+  When the user relocates with the map and "--keep-project API"
+  Then the copy holds API and its panes' rows, entries, files and folders under their new keys, and Default's project without its tasks, sessions or messages
+  And no row, entry, file or byte of the copy holds WEB's or Default's words, its panes' keys or a pane of no project, no foreign key dangles, and freed pages are zeroed
+  And of rows of no project it keeps the users a kept row names, the installation's settings and critical line and the servers' identities, and drops the logs (messages, inputs and measures of no kept pane, the critical line's failures) and the tmux groups' places in the list
+  And host "lab" is dropped with its record, its layout entry and its last lines: "hosts no kept project, agent or pane names are dropped with their records: lab"
+  And the command prints, per project, what it kept and removed with counts, per table the rows kept and removed, and "The copy and its source are separate installations from now on: each numbers its own tasks, schedules and reports, and they are never merged back."
+
+Scenario: AC-297 happy path — the old machine pruned on its own machine
+  When the user relocates with "--drop-project WEB --same-machine --drop lab" and no --server
+  Then the copy holds every project but WEB with every key unchanged, its own tmux's layout sessions and identity where they were, and every row of no project, users among them
+  And WEB's rows, its panes' entries, files and folders, its attachments and host "lab" are absent, no byte holds WEB's words, and a tmux session of the layout whose panes were all WEB's is absent
+  And sign-ins and the password are not copied: the user sets the password again
+
+Scenario: AC-297 edge — a link into a removed project
+  Given an API task blocked by a WEB task and an API task under a WEB task
+  When WEB is removed
+  Then the link is absent and the subtask has no parent; a row of a kept project loses a reference into a removed one, and a row of no project of its own goes with what it referred to
+  And free text naming WEB (a task's body, an event's data) is kept as written
+
+Scenario: AC-297 happy path — one installation split in two
+  Given a stopped terminumd with project ONE on host devbox and project TWO on its own tmux
+  When the new server's copy is made with "--keep-project ONE --server devbox:default=local:<socket> --drop local:<its socket>" and the old machine's with "--drop-project ONE --same-machine --drop devbox"
+  Then a terminumd started on each, at once, shows only its own project, its task, its session and its schedule, and runs no tmux command on the other's server and no ssh
 
 Scenario: AC-297 edge — host names swap
   Given the old machine becoming host "mac" while host "devbox" becomes the server's own
@@ -1534,6 +1565,8 @@ Last lines `state/lastlines/local@terminum/6db00afe9596fc57_3.json` (AC-96; `…
 | `lastlines/<server>/` | folder and each file's `key` | folder removed |
 | `~/.terminum/sessions/<id(host, folder)>/` | folder, `meta.json`'s host, keys in `ends.jsonl`, `quotes.json`, `asked.json` | folder removed |
 | `settings.json` | `hosts` (one becoming the server's own: its record goes, its attach list to `attach`), `attach`, a moved server's sessions to its host's `attach`, `themes.hosts` | removed |
+
+**Projects.** A pane is a project's when a row of that project names it (its membership, a run, a task's or a report's link, a message, an input, a measure, a Supervisor pane, an integration pane). `--drop-project` removes the named projects and the panes only they name; `--keep-project` removes every other project, Default's content (its project stays: every installation has it) and every pane no kept project names. A removed pane goes as a dropped server's does in every row above and every file; its last lines' files, its sessions folders' entries (a folder left empty goes), its layout sessions (one with all its panes removed; in a keep scope one listing no pane), and the attachments no kept file row names go with it. In the store, every row with a removed project goes, then, down the foreign keys until nothing refers to a missing row, a row of a kept project loses a nullable reference into a removed one and any other row goes with what it referred to; references that named no row in the source stay as they were. In a keep scope, rows of no project: `users` kept where a kept row names them, plus the human, Dispatcher and the kept pool agents; `meta`, `supervisor_line`, `servers` (by the map) and `sqlite_sequence` kept; messages, inputs and measures of no project and no pane, `supervisor_line_failures` and the tmux groups' places in `list_order` removed; a host no kept project, pool agent or pane names is dropped. In a drop scope every row of no project stays. A table with no `project` column, no foreign key to a table that belongs to a project and no entry in that list fails a test. Each side numbers its own tasks, schedules and reports from its own counters; the two are separate installations from then on and are never merged back. `--same-machine` lifts the refusal of the old machine's unmapped servers and keeps its own tmux's layout sessions where they are; sign-ins and the password are not copied there either.
 
 Left as they are: folders and paths (the new machine mirrors them; there is no folder map), `inputs.machine` (the machine's name when the key was sent: the Inputs log shows old rows under the old name; a row of a dropped host goes by its `pane`), the session list's order of tmux groups (`list_order`'s `g:<host>/<session>`: a moved server's groups go to the end of the list), identities (`runs.server_id`, the `@terminum-id` values: the tmux and its identity carry over), free text (task bodies, events' data, messages' text: counted; where it names a dropped server, listed by table and task), attachments. The report names these in a note. Copied as they are: `attachments/`, `compactions.json`, `themes/`, `hotkeys.json`, `custom.css`. Not copied, each named in the report: sign-ins and the password (`signins.json`, `web.json`, `web-sessions.json`, `local-sessions.json`), `mac-id` (the copy makes its own, so it never takes the live server's link on a host), runtime files and backups, `projects.json` (read only by older versions), `restore-report.json`, `tmux.conf` (written at start), `integration/` (the queue is empty at a move), logs and builds.
 
