@@ -63,12 +63,13 @@ fn routine_report(tx: &Transaction, t: &Task, body: &str, summary: String, autho
     Ok(Some(record::create(tx, new, at)?.1))
 }
 
-/// The Supervisor's daily digest of `project`, its lines as Markdown (terminum-supervisor.md AC-243).
-pub fn digest(tx: &Transaction, project: &str, lines: &[String], at: i64) -> Result<String, String> {
+/// The Supervisor's daily digest of `project`, its summary and Markdown body made by the Supervisor
+/// (terminum-supervisor.md AC-243).
+pub fn digest(tx: &Transaction, project: &str, summary: &str, body: &str, at: i64) -> Result<String, String> {
     let date = crate::tasks::cron::stamp(at).chars().take(10).collect::<String>();
     let author = crate::roles::supervisor::author(tx, project)?;
-    let new = New { project: project.to_string(), title: format!("Supervisor digest, {date}"), summary: format!("{} new signal{}", lines.len(), if lines.len() == 1 { "" } else { "s" }),
-        body: lines.iter().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n"), author, role: role::TERMINUM, kind: kind::DIGEST, ..New::default() };
+    let new = New { project: project.to_string(), title: format!("Supervisor digest, {date}"), summary: summary.into(),
+        body: body.into(), author, role: role::TERMINUM, kind: kind::DIGEST, ..New::default() };
     record::create(tx, new, at).map(|(_, id, _)| id)
 }
 

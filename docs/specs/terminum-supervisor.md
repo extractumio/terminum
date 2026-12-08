@@ -68,7 +68,7 @@ Open questions: none. §9 defines the defaults.
 | AC-239 | [MUST / P0] | Marks, advisory ranks and a 24-hour human or manager override govern Supervisor tasks. |
 | AC-240 | [MUST / P0] | A high-impact owner decision opens a waiting task; lesser decisions are listed on the Supervisor screen. |
 | AC-241 | [SHOULD / P1] | A task receives one Supervisor comment per signal and task, with a fixed first line and the usual hook notice. |
-| AC-243 | [SHOULD / P1] | Code publishes a daily-at-most exception digest only on news and shows the collector's last run. |
+| AC-243 | [SHOULD / P1] | Code publishes a daily-at-most exception digest only on open news, a line per subject, and shows the collector's last run. |
 | AC-244 | [SHOULD / P1] | The incident card carries its thread; Talk opens a human-requested session with one fixed ID prompt. |
 | AC-245 | [MUST / P0] | Operator holds are reversible and visible; project-wide holds open incidents and survive switch-off. |
 | AC-246 | [MUST / P0] | Code judges later outcomes from store evidence and records undecided results. |
@@ -1119,10 +1119,17 @@ Scenario: AC-241 failure — no linked agent
 
 ```gherkin
 Scenario: AC-243 happy path — new signals
-  Given one or more new level 1 or higher signals arrive since the last digest
+  Given one or more new level 1 or higher signals arrive since the last digest, still open when it runs
   When the next daily digest runs
-  Then code sends at most five signal lines with what, number against baseline, action and link to the signal on the Supervisor screen, ending with the collector's last run
+  Then code sends at most five lines, one per subject (a task by its linked ID), each signal on it with what, number against baseline in one unit (minutes in hours when either passes two hours), action and link to the signal on the Supervisor screen, ending with the collector's last run
+  And a line counts the subjects and signals past the five, which the Supervisor screen lists
+  And its summary counts all open signals and their subjects
   And the digest is also a report in the owner's Inbox, not critical (terminum-reports.md AC-272)
+
+Scenario: AC-243 edge — resolved before the digest
+  Given a new signal resolved before the daily digest runs
+  When the digest runs
+  Then the digest leaves it out, and a day of such signals has no digest: a level 3 signal already reached the owner through its incident and holds
 
 Scenario: AC-243 edge — quiet project
   Given there is no new qualifying signal
@@ -1835,7 +1842,7 @@ Decision cards use terminum-dispatcher.md AC-157 and appear on the board and on 
 
 An applied hold, never a shadow one, writes or updates its signal's one comment on the task it names and on its signal's subject's open tasks, naming each of the signal's holds in effect there with its undo. Agent nudges and a human's incident comment to a live round go as comment notices (terminum-dispatcher.md AC-209), never typed; after the round, the comment reaches an agent only through a human's RUN (terminum-dispatcher.md AC-122). Talk uses terminum-dispatcher.md AC-204 with the case ID as its fixed first prompt. The owner can also open a conversation with the Supervisor's skill and its charter, register and open signals (AC-244). A ruling there or on a card goes into project memory as an owner ruling; the Supervisor makes its argument once per evidence set.
 
-The exception digest is code only, at most daily and at most five new level 1 or higher items, each with measure, baseline, action and link, and ends with the collector's last successful run. The screen surfaces limiting problems, with raw Dashboard series referenced. Small samples show intervals and gate only above the agent scorecards' floor below.
+The exception digest is code only, at most daily and at most five subjects with new, still open level 1 or higher signals, each with measure, baseline, action and link, and ends with the collector's last successful run. The screen surfaces limiting problems, with raw Dashboard series referenced. Small samples show intervals and gate only above the agent scorecards' floor below.
 
 ### Architecture review, outcomes and configuration
 
@@ -1969,7 +1976,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-239 — `ac239_marked_task_policy_and_override` covers marked eligibility, advisory ranks and the timed override. The role end-to-end check exercises the Supervisor tools on a private board.
 - [x] AC-240 — `ac240_decision_card_routing` verifies the finding and impact gates, a deferred routine choice and deduplication. `ac240_charter_due_asks_once` covers the charter review date. `ac240_two_drifting_sessions_open_a_retro_card` opens one `/retro` card for two impact 0 sessions above threshold, names a session without figures as not counted, leaves one under its threshold out, asks nothing for a set inside one asked about and puts a third session on the waiting card. `ac240_one_drifting_session_waits_for_the_weekly_list` opens no card for a single session (its place in Decisions waiting: §7). `ac240_standing_rule_weighed_by_its_recurring_question` refuses a rule without a recurring question from its evidence, measures the question's askings before and after acceptance in both directions, leaves out a rule accepted with another option, and reports an unknown effect for a fresh rule and one naming no question.
 - [x] AC-241 — `ac241_nudge_updates_one_comment` checks a level 0 refusal, a visible comment without a linked agent, and an in-place update. `ac241_a_hold_comments_once_with_its_undo_and_a_retry_or_repeat_adds_none` checks a hold as the only trigger, its fixed first line and undo on a stopped task, and no second comment on a refused retry or the signal's repeat; `ac241_a_shadow_hold_comments_nothing` checks a shadow hold; `ac241_a_hold_s_comment_waits_for_its_linked_agent` checks the notice waiting for the linked agent's next hook. AC-209 covers ordinary hook delivery.
-- [x] AC-243 — `ac243_digest_only_when_new` checks the daily cap, quiet day, five-item bound and retained stale heartbeat. `scripts/e2e_supervisor_comms.py` checks the quiet and live APIs.
+- [x] AC-243 — `ac243_digest_only_when_new` checks the daily cap, quiet day, five-subject bound and retained stale heartbeat; `ac243_digest_names_each_subject_once_with_its_link_and_leaves_resolved_out` checks a subject's one line, its task and signal links, hours, the summary's count and a resolved signal left out; `ac243_digest_keeps_one_unit_names_a_session_and_skips_a_day_of_resolved_signals` checks one unit per signal, a session subject and a day with no digest; `ac243_digest_only_when_new` also checks the line past five subjects. `scripts/e2e_supervisor_comms.py` checks the quiet and live APIs.
 - [ ] AC-244 — `scripts/e2e_supervisor_comms.py` checks the signed-in Talk press, the retained case prompt in private tmux, the hook notice and answer on the incident task. The manager skill path remains open.
 - [x] AC-245 — `ac245_hold_undo_and_switch_off` in `scripts/e2e_roles.py` covers the four holds and their undo, audit, project incidents, shadow and switch-off. The same drill checks role refusals. `supervisor::holds_tests` covers grouped runs, retry after a failed launch, incident closure and a seeded runaway raise stopped without a round; `supervisor::runaway_tests` covers the stop of only the raised run and no stop for a level 3 without the raise. `scripts/e2e_supervisor_runaway.py` drives the real detector over a private project: Auto-Dispatcher's run of the fake agent is raised to level 3, a shadow stop leaves it working, an eligible stop gives it up without a round, and after the owner's RUN the unchanged work is not stopped again. `webSupervisor` exercises the hold and incident controls in Chromium and WebKit.
 - [x] AC-246 — `supervisor::outcomes::tests` checks each decision type, three scheduled horizons and `self.unjudged`. `scripts/e2e_supervisor_outcomes.py` exercises the real collector with due decisions in a private store. `ac246_run_counts_each_typed_integration_return_of_its_episode` judges a run wrong on its episode's typed red, conflict or out exit, written by the queue's own writer, and ignore landed exits, earlier attempts and later ones.
