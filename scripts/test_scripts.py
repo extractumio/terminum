@@ -5,9 +5,8 @@
   python3 scripts/test_scripts.py [--jobs 1|2|3]
 Each module uses unittest discovery, in a fresh interpreter, under a scripts/check_step.py guard of its own, so
 what it leaves is named at its end. Logs and structured results stay in .checks/tm-scripts-<run>/, the newest
-three runs' (checks_tidy); a missing
-result, zero tests or a failing module makes the step fail. The step's own guard owns the whole pool, including
-cancellation and detached children.
+three runs' (checks_tidy); a missing result, zero tests or a failing module makes the step fail. The step's own
+guard owns the whole pool, including cancellation and detached children.
 """
 import argparse
 from contextlib import ExitStack

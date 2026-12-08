@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from testrun import short_tmp  # noqa: E402
 import checks_tidy  # noqa: E402
+import gate_record  # noqa: E402
 
-ID = "3f9a21c40b7d5e11"
+ID, OTHER = "3f9a21c40b7d5e11", "0123456789abcdef"
 DAY = 86400
 
 
@@ -23,51 +24,56 @@ class Tidy(unittest.TestCase):
         self.folder = Path(tmp.name)
         self.now = time.time()
 
-    def make(self, name, age_days, folder=False):
+    def make(self, name, age_s, folder=False):
         path = self.folder / name
         if folder:
-            path.mkdir()
+            path.mkdir(parents=True)
             (path / "test_x.py.log").write_text("x\n")
+            os.utime(path / "test_x.py.log", (self.now - age_s,) * 2)
         else:
             path.write_text("2026-11-18 10:02\n")
-        stamp = self.now - age_days * DAY
-        os.utime(path, (stamp, stamp))
+        os.utime(path, (self.now - age_s,) * 2)
         return path
 
     def test_old_passes_go_young_ones_and_other_files_stay(self):
         old = [f"{ID}.ok", f"{ID}.e2e_core.ok", f"changed-{ID}.ok", f"full-{ID}.live.ok", f"changed-{ID}.warned"]
-        for name in old:
-            self.make(name, 8)
-        young = ["0123456789abcdef.ok", "changed-0123456789abcdef.ok"]
-        for name in young:
-            self.make(name, 6)
+        young = [f"{OTHER}.ok", f"changed-{OTHER}.ok"]
         others = [f"{ID}.e2e_core.log", f".{ID}.e2e_core.log.since", "term95-land.pid", "notes.ok", "log-sink.source"]
-        for name in others:
-            self.make(name, 30)
+        for names, age in ((old, 8 * DAY), (young, 6 * DAY), (others, 30 * DAY)):
+            for name in names:
+                self.make(name, age)
         self.assertEqual(checks_tidy.passes(self.folder, now=self.now), sorted(old))
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), sorted(young + others))
 
-    def test_missing_folder_removes_nothing(self):
+    def test_no_folder_removes_nothing(self):
         self.assertEqual(checks_tidy.passes(self.folder / "absent"), [])
+        self.assertEqual(checks_tidy.passes(None), [])
 
-    def test_runs_keep_the_newest_three_and_any_recent_one(self):
-        for n, age in enumerate((10, 9, 8, 7, 6)):
-            self.make(f"tm-scripts-old{n}", age, folder=True)
-        self.make("tm-scripts-busy", 1800 / DAY, folder=True)   # 30 minutes ago: a run may still write it
-        self.make("tm-scripts-new1", 0.001, folder=True)
-        self.make("tm-scripts-new2", 0.002, folder=True)
-        self.make("tm-other", 30, folder=True)
-        gone = checks_tidy.runs(self.folder, now=self.now)
-        self.assertEqual(gone, [f"tm-scripts-old{n}" for n in range(5)])
-        self.assertEqual(sorted(p.name for p in self.folder.iterdir()),
-                         ["tm-other", "tm-scripts-busy", "tm-scripts-new1", "tm-scripts-new2"])
+    def test_a_full_runs_pass_written_tidies_its_folder(self):
+        checks = self.folder / ".checks"
+        checks.mkdir()
+        self.make(f".checks/{OTHER}.e2e_core.ok", 8 * DAY)
+        gate_record.keep(self.folder, ID, {}, "e2e_core")
+        self.assertEqual([p.name for p in checks.iterdir()], [f"{ID}.e2e_core.ok"])
 
-    def test_a_recent_run_beyond_the_three_stays(self):
+    def test_runs_keep_the_newest_three_and_any_written_in_the_last_hour(self):
         for n in range(5):
-            path = self.make(f"tm-scripts-r{n}", 0, folder=True)
-            os.utime(path, (self.now - 60 * (n + 1),) * 2)
-        self.assertEqual(checks_tidy.runs(self.folder, now=self.now), [])
-        self.assertEqual(len(list(self.folder.glob("tm-scripts-*"))), 5)
+            self.make(f"tm-scripts-old{n}", (6 + n) * DAY, folder=True)
+        for n in range(4):   # a run still writing may be any of these
+            self.make(f"tm-scripts-new{n}", 600 * (n + 1), folder=True)
+        self.make("tm-other", 30 * DAY, folder=True)
+        self.assertEqual(checks_tidy.runs(self.folder, now=self.now), [f"tm-scripts-old{n}" for n in range(5)])
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()),
+                         ["tm-other"] + [f"tm-scripts-new{n}" for n in range(4)])
+
+    def test_a_folder_whose_file_is_recent_counts_as_recent(self):
+        for n in range(4):   # by its folder's date alone, busy would be the oldest and go
+            self.make(f"tm-scripts-r{n}", DAY + n, folder=True)
+        busy = self.make("tm-scripts-busy", 2 * DAY, folder=True)
+        (busy / "test_y.py.log").write_text("still writing\n")
+        os.utime(busy, (self.now - 2 * DAY,) * 2)
+        self.assertEqual(checks_tidy.runs(self.folder, now=self.now), ["tm-scripts-r2", "tm-scripts-r3"])
+        self.assertTrue(busy.exists())
 
 
 if __name__ == "__main__":

@@ -174,7 +174,7 @@ def keep_pass(ident, root=None):
         if mark:
             mark.parent.mkdir(parents=True, exist_ok=True)
             mark.write_text(words)
-            checks_tidy.passes(mark.parent)   # older passes go (AC-201)
+            checks_tidy.passes(mark.parent)   # older passes go
 
 
 def is_doc(path):

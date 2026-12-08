@@ -31,7 +31,6 @@ from check_changed import changed_files, is_doc, red, tail, tree_id  # noqa: E40
 from check_tests import runnable_e2e  # noqa: E402
 from check_logs import bounded_log, preserve_attempt  # noqa: E402
 from check_step import LEFT  # noqa: E402
-import checks_tidy  # noqa: E402
 import gate_record  # noqa: E402
 import gate_retry  # noqa: E402
 import load_gate  # noqa: E402
@@ -273,9 +272,6 @@ def main(argv):
     args = parser.parse_args(argv)
     root = REPO
     (root / ".checks").mkdir(exist_ok=True)
-    for folder in (root / ".checks", gate_record.shared_folder(root)):   # passes kept long enough (AC-201)
-        if folder:
-            checks_tidy.passes(folder)
     if args.timing:
         return timing(root)
     ident = tree_id(root)
