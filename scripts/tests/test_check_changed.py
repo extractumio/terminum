@@ -222,7 +222,7 @@ class Run(unittest.TestCase):
             check_changed.run([("cargo", "cargo test"), ("e2e_core", "python3 e2e")], root=self.root, gate=False)
         self.assertEqual([(c.args[1], c.kwargs) for c in slot.call_args_list], [("cargo", {"yields": True})])
 
-    def run_steps(self, steps, busy=None, **kw):
+    def run_steps(self, steps, busy=None, mac=True, **kw):
         def fake(guard, command, **_):
             self.events.append(guard + command)
             return 0
@@ -230,9 +230,18 @@ class Run(unittest.TestCase):
         def gate(_):
             self.events.append("gate")
             return busy
-        with mock.patch.object(check_changed, "run_guard", fake), \
+        with mock.patch.object(check_changed, "run_guard", fake), mock.patch.object(check_changed, "MAC", mac), \
                 mock.patch.object(check_changed, "for_task", gate), mock.patch("sys.stdout"):
             return check_changed.run(steps, root=self.root, **kw)
+
+    def test_off_a_mac_the_pages_measured_on_a_mac_do_not_run_and_say_so_last(self):  # AC-104
+        self.assertEqual(self.run_steps([("cargo", "true"), ("page", "node web/test/e2e_all.mjs webScreen webMarks")], mac=False), [])
+        self.assertEqual([e[-1] for e in self.events if e != "gate"], ["true"], "the page step is not run")
+        said = "targeted: NOT RUN off a Mac, e2e_all.mjs measures a Mac's browsers: webScreen webMarks"
+        self.assertEqual(check_changed.note(self.root, "unmeasured"), said)
+        self.assertIn(said, check_changed.late_notes(self.root))
+        self.run_steps([("page", "node web/test/e2e_all.mjs webScreen")])
+        self.assertIsNone(check_changed.note(self.root, "unmeasured"), "a run on a Mac clears it")
 
     def test_a_machine_still_busy_skips_the_timed_steps_and_says_so_last(self):  # AC-146
         self.assertEqual(self.run_steps([("cargo", "true"), ("page", "true"), ("e2e_hooks", "true")], busy=("load 31 over 16 for 15 minutes", "the machine busy for 15 minutes")), [])

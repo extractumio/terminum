@@ -322,6 +322,8 @@ def main():
         ident_a = tmux_on(SOCK_A, "show", "-sv", "@terminum-id").strip()
         a.stop()
         seed(os.path.join(a.app, "kanban.sqlite"), k_api, k_work, a.root)
+        # the working run's pane carries its mark, as a Dispatcher run's does: an unmarked one is no longer its run's (AC-125)
+        tmux_on(SOCK_A, "set-option", "-p", "-t", k_api.rsplit(":", 1)[1], "@terminum-run", "r-reloc")
         now = int(time.time())
         plan = {"agent": "claude", "session": "s1", "items": [{"id": "1", "text": "Fix it", "status": "in_progress"}], "source": "tool", "incomplete": False,
                 "title": None, "doing": None, "eta_at": None, "eta_given": None, "updated": now, "turn_started": None, "reminded_at": None}

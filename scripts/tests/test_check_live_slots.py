@@ -36,7 +36,7 @@ class Run(unittest.TestCase):
 
         live = ["panel", "page", "critical", "smoke", "e2e_core", "e2e_attach", "e2e_hooks"]
         light = ["security", "docs", "scripts", "ui", "ui-unit", "page-unit", "cargo", "debug-build"]
-        with mock.patch.object(check_changed, "run_guard", guard), mock.patch("sys.stdout"):
+        with mock.patch.object(check_changed, "run_guard", guard), mock.patch.object(check_changed, "MAC", True), mock.patch("sys.stdout"):
             self.assertEqual(check_changed.run([(name, name) for name in live + light], root=self.root, gate=False), [])
         self.assertEqual(actual, {**dict.fromkeys(live, True), **dict.fromkeys(light, False)})
         self.assertFalse(self.held())

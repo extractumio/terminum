@@ -22,6 +22,7 @@ import argparse
 from contextlib import nullcontext
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
@@ -53,6 +54,9 @@ DOCKER = re.compile(r"e2e_remote_sshd")  # needs Docker and built binaries as ar
 SCAN = "env -u TM_PORT -u TM_APP_DIR bash scripts/security_check.sh"
 NICE = "nice -n 10"   # several trees build at once: their builds leave room for the rest
 DEBUG_BUILD = f"cd terminumd && {NICE} cargo build --locked"   # what the e2e checks run; no release build
+
+
+MAC = platform.system() == "Darwin"
 
 
 def cargo_test(modules):
@@ -322,7 +326,8 @@ def retried(name):
 
 
 def note(root, kind):
-    """The note a run left in root's .checks: "skipped" timed steps (AC-146), "retried" ones (AC-197), or None."""
+    """The note a run left in root's .checks: "skipped" timed steps (AC-146), "retried" ones (AC-197), "unmeasured"
+    pages off a Mac (AC-104), or None."""
     try:
         return (root / ".checks" / kind).read_text().strip() or None
     except FileNotFoundError:
@@ -332,7 +337,7 @@ def note(root, kind):
 def late_notes(root):
     """What is said last, red, here and by make land: the report names skipped checks under Not verified
     (AC-146) and each retried one with its open task (AC-197)."""
-    return "\n".join(n for n in (note(root, "skipped"), note(root, "retried")) if n) or None
+    return "\n".join(n for n in (note(root, "skipped"), note(root, "retried"), note(root, "unmeasured")) if n) or None
 
 
 def say_late(root):
@@ -368,6 +373,9 @@ def run(steps, root=REPO, gate=True, nice=False, landing=False):
     failed, skipped, again, busy, asked = [], [], [], None, False
     if gate:   # what needs no quiet machine runs before the wait
         steps = sorted(steps, key=lambda step: timed(step[0]))
+    # e2e_all.mjs measures a Mac's browsers: as in the full run (check_all.py), it runs only on a Mac, said last
+    unmeasured = [] if MAC else [command.split()[2:] for name, command in steps if name == "page"]
+    steps = [step for step in steps if MAC or step[0] != "page"]
     for name, command in steps:
         live = nullcontext()
         if retried(name) and not (busy and timed(name)):
@@ -406,6 +414,11 @@ def run(steps, root=REPO, gate=True, nice=False, landing=False):
                 out.write(f"{name}: the first run's last lines:\n{lines}")
     elif not landing:
         said.unlink(missing_ok=True)   # a targeted run says only its own retries
+    said = logs / "unmeasured"
+    if unmeasured:
+        said.write_text(f"targeted: NOT RUN off a Mac, e2e_all.mjs measures a Mac's browsers: {' '.join(unmeasured[0])}\n")
+    elif not landing:
+        said.unlink(missing_ok=True)
     note = logs / "skipped"
     if skipped:
         note.write_text(f"targeted: SKIPPED timed checks, {busy[1]}: {' '.join(skipped)}\n")

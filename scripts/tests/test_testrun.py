@@ -78,10 +78,11 @@ class Servers(unittest.TestCase):
                     os.kill(pid, 9)
                 os.environ.pop("TMUX_TMPDIR") if saved is None else os.environ.update(TMUX_TMPDIR=saved)
 
-# The child keeps a fake HOME but leaves both the parent's group and the private cwd.
+# The child keeps a fake HOME but leaves both the parent's group and the private cwd; it waits until it is
+# orphaned: adopted by init, or by a subreaper (systemd --user on Linux), never pid 1 there.
 ORPHAN = ("import os, subprocess, sys, time; sys.path.insert(0, sys.argv[3]); import owned_children; "
           "child = subprocess.Popen([sys.executable, '-c', "
-          "'import os, time\\nwhile os.getppid() != 1: time.sleep(0.05)\\n' + sys.argv[1], sys.argv[2]], "
+          "'import os, time\\nparent = os.getppid()\\nwhile os.getppid() == parent: time.sleep(0.05)\\n' + sys.argv[1], sys.argv[2]], "
           "env={**os.environ, 'HOME': sys.argv[2]}, cwd='/', start_new_session=True); "
           "owned_children.register(owned_children.path(sys.argv[2]), child.pid); time.sleep(60)")
 
