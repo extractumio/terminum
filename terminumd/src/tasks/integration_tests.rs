@@ -167,7 +167,7 @@ fn ac186_what_runs_says_each_line_and_where() {
 #[test]
 fn ac139_a_project_integrating_here_keeps_its_server() {
     let s = store("integration-server");
-    let integrating = |s: &Store| s.with(|tx| crate::tasks::projectapi::integrating(tx, "p1"));
+    let integrating = |s: &Store| s.with(|tx| stays_here(tx, "p1"));
     assert!(integrating(&s).is_ok(), "integration off, no batch: it may move");
     s.with(|tx| keep(tx, "p1", &Settings { on: true, ..Settings::default() })).unwrap();
     assert!(integrating(&s).unwrap_err().starts_with("Integration runs on this machine: turn it off"), "on: it stays");
