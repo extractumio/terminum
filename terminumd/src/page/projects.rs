@@ -219,8 +219,9 @@ impl Projects {
         self.kept(|ps| ps.make(Some(name), host, dir))
     }
 
-    /// A project's window (terminum-kanban.md AC-139): its name and folder together; what is not said stays.
-    pub fn edit(&mut self, id: &str, name: Option<&str>, dir: Option<String>) -> Result<(), String> {
+    /// A project's window (terminum-kanban.md AC-139): its name, folder and server (`Some(None)`: this machine)
+    /// together; what is not said stays. Its sessions stay where they run: their keys name their server.
+    pub fn edit(&mut self, id: &str, name: Option<&str>, dir: Option<String>, host: Option<Option<String>>) -> Result<(), String> {
         let name = name.map(name_ok).transpose()?;
         self.ready()?;                                   // the names to compare with are the store's
         if let Some(name) = &name {
@@ -236,6 +237,9 @@ impl Projects {
             }
             if let Some(dir) = dir {
                 p.dir = dir;
+            }
+            if let Some(host) = host {
+                p.host = host;
             }
             Ok(())
         })
@@ -259,7 +263,7 @@ impl Projects {
     }
 
     pub fn rename(&mut self, id: &str, name: &str) -> Result<(), String> {
-        self.edit(id, Some(name), None)
+        self.edit(id, Some(name), None, None)
     }
 
     /// The project goes in one transaction: its sessions are back in their tmux groups, its tasks

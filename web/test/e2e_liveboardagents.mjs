@@ -234,7 +234,9 @@ async function projectWindowChecks(page, opts) {
     await page.waitForSelector("#projectbox[open]");
   };
   await pencil("Fresh");
-  check("AC-139 the pencil on a project's row opens it", await page.inputValue("#projectname") === "Fresh" && await page.isVisible("#projectdelete") && await page.isDisabled("#projecthost"));
+  check("AC-139 the pencil on a project's row opens it", await page.inputValue("#projectname") === "Fresh" && await page.isVisible("#projectdelete") && await page.isEnabled("#projecthost"));
+  const stranger = await j(`/api/task-projects/${fresh}`, "PATCH", { host: "nowhere.example" });
+  check("AC-139 a server terminum does not know is refused, nothing changes", /terminum knows no server nowhere\.example/.test(stranger.error) && (await named("Fresh")).host == null, JSON.stringify(stranger));
   // its folder: 200 characters read whole; the picker lists the server's folders, up and in (AC-139)
   await page.fill("#projectdir", `/${"a".repeat(199)}`);
   check("AC-139 a folder of 200 characters reads whole", await page.$eval("#projectdir", (f) => f.scrollHeight <= f.clientHeight + 1 && f.scrollWidth <= f.clientWidth + 1),

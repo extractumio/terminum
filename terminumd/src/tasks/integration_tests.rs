@@ -163,3 +163,17 @@ fn ac186_what_runs_says_each_line_and_where() {
     assert!(set[4].starts_with("Check runs `make smoke` in ") && set[5].starts_with("Publish runs `scripts/publish.sh` in "), "{set:?}");
     assert_eq!(&set[6..8], ["After runs `make install` in /srv/billing, once a batch.", "Cleanup runs `make prune` in /srv/billing, after After."]);
 }
+
+#[test]
+fn ac139_a_project_integrating_here_keeps_its_server() {
+    let s = store("integration-server");
+    let integrating = |s: &Store| s.with(|tx| stays_here(tx, "p1"));
+    assert!(integrating(&s).is_ok(), "integration off, no batch: it may move");
+    s.with(|tx| keep(tx, "p1", &Settings { on: true, ..Settings::default() })).unwrap();
+    assert!(integrating(&s).unwrap_err().starts_with("Integration runs on this machine: turn it off"), "on: it stays");
+    s.with(|tx| keep(tx, "p1", &Settings::default())).unwrap();
+    s.with(|tx| tx.execute("INSERT INTO integration_batches (project, number, tasks, base_sha, state, created_at) VALUES ('p1', 1, '[]', 'abc', 'checking', 0)", []).map(drop).map_err(sql)).unwrap();
+    assert!(integrating(&s).is_err(), "off, its batch not ended: it stays");
+    s.with(|tx| tx.execute("UPDATE integration_batches SET state = 'ended'", []).map(drop).map_err(sql)).unwrap();
+    assert!(integrating(&s).is_ok(), "the batch ended: it may move");
+}

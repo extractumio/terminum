@@ -208,6 +208,17 @@ pub(crate) fn local_dir(dir: &str) -> PathBuf {
 }
 
 /// Where the candidate is built, for "What runs".
+/// Integration runs only on this machine (AC-186): a project with it on, or a batch not ended, keeps its server until it
+/// is off and done (terminum-kanban.md AC-139), or its queue and batches would wait for good.
+pub fn stays_here(tx: &Transaction, project: &str) -> Result<(), String> {
+    let open: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM integration_batches WHERE project = ?1 AND state NOT IN ('ended', 'given up'))",
+        [project], |r| r.get(0)).map_err(ops::sql)?;
+    if open || read(tx, project)?.on {
+        return Err("Integration runs on this machine: turn it off in the Integration tab, and let its batch end, before choosing another server.".into());
+    }
+    Ok(())
+}
+
 pub fn tree_of(project: &str) -> PathBuf {
     tree_in(&crate::config::tm_home(), project)
 }
