@@ -58,9 +58,8 @@ pub(super) fn subject_name(tx: &Transaction, project: &str, kind: &str, id: &str
 /// either passes two hours), the action taken, a link to it (AC-243).
 pub(super) fn digest_item(project: &str, fp: &str, detector: &str, metric: &str, m: &super::Measure, action: &str) -> String {
     let hours = metric.ends_with("_minutes") && m.value.max(m.baseline) >= 120.0;
-    let (value, baseline) = if hours {
-        (format!("{} h", number((m.value / 60.0).round())), format!("{} h", number((m.baseline / 60.0).round())))
-    } else { (format!("{} ({})", number(m.value), words(metric)), number(m.baseline)) };
+    let h = |minutes: f64| format!("{} h", number((minutes / 60.0).round()));
+    let (value, baseline) = if hours { (h(m.value), h(m.baseline)) } else { (format!("{} ({})", number(m.value), words(metric)), number(m.baseline)) };
     format!("{} {value} against a baseline of {baseline}, {} · [signal]({})", what(detector), action.to_lowercase(), signal_link(project, fp))
 }
 

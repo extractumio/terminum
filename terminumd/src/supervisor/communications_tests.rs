@@ -108,7 +108,7 @@ fn ac243_digest_only_when_new() {
         assert_eq!(result["entries"].as_array().unwrap().len(), 5);
         let (summary, body): (String, String) = tx.query_row("SELECT summary, body FROM reports WHERE kind = 'digest'", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
         assert_eq!(summary, "7 open signals on 7 subjects", "the summary counts what is not shown too");
-        assert!(body.contains("- 2 more subjects (2 signals) on the Supervisor screen"), "{body}");
+        assert!(body.contains("- 2 subjects (2 signals) more on the Supervisor screen"), "{body}");
         assert_eq!(result["last_ok"], NOW - DAY, "the actual stale heartbeat is retained");
         assert_eq!(result["entries"][0]["measure"]["baseline"], 2.0);
         assert!(!digest::publish(tx, PROJECT, NOW + DAY)?, "a quiet day produces nothing");

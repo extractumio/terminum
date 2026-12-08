@@ -290,7 +290,7 @@ fn ac270_a_reply_goes_to_its_task_s_run_else_says_where_to_answer() {
         assert_eq!(super::reply::target(tx, &key)?, Ok(task.clone()), "made in its task's run");
         assert_eq!(super::reply::target(tx, &record::key_of(tx, &bosses)?)?, Err(format!("{bosses} was not made in {task}'s last run: answer in its window, with RUN.")));
         assert_eq!(super::reply::target(tx, &record::key_of(tx, &lone)?)?, Err(format!("{lone} was made in a session terminum did not start: answer in that session.")));
-        let digest = super::sources::digest(tx, "api", &["a line".into()], "The collector's last run: none yet", (1, 1), 30)?;
+        let digest = super::sources::digest(tx, "api", "1 open signal on 1 subject", "- a line", 30)?;
         assert_eq!(super::reply::target(tx, &record::key_of(tx, &digest)?)?, Err(format!("{digest} has no agent to answer: a digest, or a report moved from the board.")));
         let incident = super::sources::incident(tx, "api", 12, "task API-1", "cost", 31)?;
         assert_eq!(super::reply::target(tx, &record::key_of(tx, &incident)?)?, Err("Answer through Talk on incident 12.".into()), "Talk wins for an incident");

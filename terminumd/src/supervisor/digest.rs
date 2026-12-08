@@ -14,8 +14,6 @@ pub(super) struct Entry {
     metric: String,
     measure: Measure,
     action: &'static str,
-    #[serde(skip)]
-    subject: (String, String),
 }
 
 /// Subjects a digest names, each one line with all its signals (AC-243).
@@ -52,30 +50,37 @@ pub(super) fn publish(tx: &Transaction, project: &str, at: i64) -> Result<bool, 
                 "raised" | "recurred" => "Raised for review",
                 _ => "Recorded for review",
             };
-            Ok(Entry { fingerprint: r.get(0)?, detector: r.get(1)?, metric: r.get(2)?, measure: signals::decode(r, 3)?, action,
-                subject: (r.get(5)?, r.get(6)?) })
+            let entry = Entry { fingerprint: r.get(0)?, detector: r.get(1)?, metric: r.get(2)?, measure: signals::decode(r, 3)?, action };
+            Ok(((r.get::<_, String>(5)?, r.get::<_, String>(6)?), entry))
         })?;
+    if found.is_empty() { return Ok(false); }
     // one line per subject: two detectors on one task (starved and an old Bug) are one thing to act on
-    let mut subjects: Vec<(String, String)> = Vec::new();
-    for e in &found {
-        if !subjects.contains(&e.subject) { subjects.push(e.subject.clone()); }
+    let open_signals = found.len();
+    let mut groups: Vec<((String, String), Vec<Entry>)> = Vec::new();
+    for (subject, entry) in found {
+        match groups.iter_mut().find(|(s, _)| *s == subject) {
+            Some((_, entries)) => entries.push(entry),
+            None => groups.push((subject, vec![entry])),
+        }
     }
-    if subjects.is_empty() { return Ok(false); }
-    let (open_signals, open_subjects) = (found.len(), subjects.len());
-    subjects.truncate(SUBJECTS_MOST);
-    let entries: Vec<Entry> = found.into_iter().filter(|e| subjects.contains(&e.subject)).collect();
+    let open_subjects = groups.len();
+    groups.truncate(SUBJECTS_MOST);
     // the digest is also a report in the owner's Inbox (terminum-reports.md AC-272)
-    let mut lines = Vec::new();
-    for subject in &subjects {
-        let said: Vec<String> = entries.iter().filter(|e| &e.subject == subject).map(|e| super::problem_text::digest_item(project, &e.fingerprint, &e.detector,
+    let mut body = String::new();
+    for ((kind, id), entries) in &groups {
+        let said: Vec<String> = entries.iter().map(|e| super::problem_text::digest_item(project, &e.fingerprint, &e.detector,
             &e.metric, &e.measure, e.action)).collect();
-        lines.push(format!("{}: {}", super::problem_text::subject_name(tx, project, &subject.0, &subject.1)?, said.join("; ")));
+        body += &format!("- {}: {}\n", super::problem_text::subject_name(tx, project, kind, id)?, said.join("; "));
     }
-    if open_subjects > subjects.len() {
-        lines.push(format!("{} more subjects ({} signals) on the Supervisor screen", open_subjects - subjects.len(), open_signals - entries.len()));
+    let entries: Vec<Entry> = groups.into_iter().flat_map(|(_, entries)| entries).collect();
+    let plural = |n: usize, word| crate::cli::commands::plural(n as u64, word);
+    if open_subjects > SUBJECTS_MOST {
+        body += &format!("- {} ({}) more on the Supervisor screen\n", plural(open_subjects - SUBJECTS_MOST, "subject"),
+            plural(open_signals - entries.len(), "signal"));
     }
-    let collector = format!("The collector's last run: {}", last_ok.map_or_else(|| "none yet".to_string(), crate::tasks::cron::stamp));
-    crate::reports::sources::digest(tx, project, &lines, &collector, (open_signals, open_subjects), at)?;
+    body += &format!("\nThe collector's last run: {}", last_ok.map_or_else(|| "none yet".to_string(), crate::tasks::cron::stamp));
+    let summary = format!("{} on {}", plural(open_signals, "open signal"), plural(open_subjects, "subject"));
+    crate::reports::sources::digest(tx, project, &summary, &body, at)?;
     let document = serde_json::to_string(&entries).map_err(|e| e.to_string())?;
     tx.execute("INSERT INTO supervisor_digests (project, at, document, last_ok) VALUES (?1, ?2, ?3, ?4)
         ON CONFLICT (project) DO UPDATE SET at = excluded.at, document = excluded.document, last_ok = excluded.last_ok",

@@ -64,7 +64,8 @@ pub fn uptime(seconds: u64) -> String {
     if parts.is_empty() { format!("{s}s") } else { parts.join(" ") }
 }
 
-fn plural(n: u64, word: &str) -> String {
+/// "1 signal", "2 signals".
+pub(crate) fn plural(n: u64, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
