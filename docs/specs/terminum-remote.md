@@ -70,7 +70,7 @@ Open questions:
 | AC-87 | [SHOULD / P1] | Hosts are their ssh destinations: two hosts reporting the same name are two hosts; a host's identity and options live in settings and the `terminum hosts` command manages them. |
 | AC-99 | [SHOULD / P1] | Once a host attaches, coding agents' progress is turned on there by itself, unless the user turned it off for that host: Claude Code and Codex in that host's tmux report status and plans to the host's rows and the Plan pane as local panes do (AC-97), and use their project's tasks (terminum-kanban.md AC-120); a host that cannot forward says why and keeps its files. |
 | AC-132 | [MUST / P0] | One tmux server's hang or slow link never slows another server's list, screens, typing or actions; a slow link is not cut while bytes arrive, and it carries less. |
-| AC-290 | [SHOULD / P1] | A host has a folder and a project, set by the human in its group's menu: its [+] opens a window in the folder, and with a project that window joins it (its manager, terminum-agents.md AC-174), and every other session of the host reaches the project's tasks as a worker (terminum-kanban.md AC-115), never queuing integration; its header names the project. |
+| AC-290 | [SHOULD / P1] | A host has a folder and a project, set by the human in its group's menu: its [+] opens a window in the folder, and with a project that window joins it (its manager, terminum-agents.md AC-174), and every other session of the host reaches the project's tasks as a worker (terminum-kanban.md AC-115), never queuing integration; its header names the project, and while the host is healthy with every session in a project the group is that one line, naming the projects that hold them. |
 
 ## 5. BDD scenarios
 
@@ -473,6 +473,14 @@ Scenario: AC-290 happy path — every session of the host reaches the board
   Then it answers as for a worker of API (terminum-kanban.md AC-115, AC-120): it is never a manager, and its questions and messages to the human name API
   And a pane of devbox the user added to Web stays Web's
 
+Scenario: AC-290 happy path — every session of the host stands in a project
+  Given devbox attached, its project API, and its two sessions both in API
+  Then devbox's group is one line, "devbox  2 sessions in API", with no tmux session name, no list and no chevron; hovering the line says "Sessions of this host in no project reach API's tasks as workers"
+  And with its sessions in Web instead the line is "devbox  2 sessions in Web · → API", and with no session at all "devbox  no sessions · → API"
+  And its buttons ([+], copy, import, ⋯) stay on that line
+  When one of its sessions leaves the project, or devbox drops, fails or stalls, or a filter is typed
+  Then the group shows as before: the tmux session's name, "→ API", its rows, its state and Reconnect
+
 Scenario: AC-290 edge — cleared, or the project deleted
   When the user clears the folder and chooses None
   Then both fields go from devbox's record, [+] opens in devbox's home folder again, and devbox's sessions in no project reach no board at their next call
@@ -528,7 +536,7 @@ stateDiagram-v2
 | AC-99 | Never run: a macOS host over real sshd, Dropbear, a ForceCommand account, two Macs on one host over real sshd, real Claude Code and Codex on a host. | no run on record |
 | AC-81 | Key echo over a LAN host and remote file open have targets (§9 Performance) and no measurement: `bench_echo.py` has no host mode. | `scripts/bench_echo.py:30` |
 | AC-81 | The metrics `hosts_attached` and `host_reconnects` do not exist; only the log events of §9 do. | `terminumd/src/hosts/mod.rs:251` |
-| AC-290 | No browser check of the Folder and project dialog (Save, its refusals) or the header's "→ <project>", and no run of the [+] on a real host: the store rules, the tool callers' project and the host menu's items have tests. | `terminumd/src/hosts/place_tests.rs`, `web/test/e2e_tmux.mjs` |
+| AC-290 | No browser check of the Folder and project dialog (Save, its refusals), and no run of the [+] on a real host: the store rules, the tool callers' project and the host menu's items have tests. | `terminumd/src/hosts/place_tests.rs`, `web/test/e2e_tmux.mjs` |
 
 ## 8. Recommendation and ownership
 
@@ -626,4 +634,4 @@ All cases are shipped; nothing is staged.
 - [x] AC-87 — `scripts/e2e_remote.py`, `scripts/e2e_review.py host`, `cargo test hosts::`, `cargo test hosts_list`
 - [x] AC-99 — `scripts/e2e_remote_agents.py`, `scripts/e2e_remote_turns.py`, `scripts/e2e_remote_cancel.py`, `scripts/e2e_remote_sshd_agents.py`, `cargo test hosts::agents`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test hosts::bounded`, `cargo test links`, `cargo test runlink`, `cargo test hostmode`
 - [x] AC-132 — `cargo test dispatcher::walk::tests::ac132`, `scripts/e2e_isolation.py`, `web/test/e2e_isolation.mjs`, `cargo test tmux::control`, `cargo test lists`, `cargo test page::turns`, `cargo test page::typing`, `cargo test page::reads`, `cargo test tmux::agentstate`
-- [x] AC-290 — `cargo test ac290` (kept and cleared, a member keeps its own project, a deleted project maps nothing, refusals); `web/test/e2e_tmux.mjs` (the host menu's "Folder and project…")
+- [x] AC-290 — `cargo test ac290` (kept and cleared, a member keeps its own project, a deleted project maps nothing, refusals); `web/test/e2e_tmux.mjs` (the host menu's "Folder and project…"); `web/test/e2e_hostline.mjs` (the one line, and the group back on a row of its own, a drop, a failure)
