@@ -1258,6 +1258,8 @@ Scenario: AC-139 edge — its server
   Then Billing's server is devbox and its folder ~/billing: its next RUN, + Session and schedule start there (an agent with a host of its own: terminum-dispatcher.md AC-291), and the session already in it stays, where it runs
   When the user chooses a server terminum does not know
   Then the window says "terminum knows no server devbox: add it to the session list first." and nothing changes
+  When Billing's integration is on, or a batch of it has not ended, and the user chooses another server
+  Then the window says "Integration runs on this machine: turn it off in the Integration tab, and let its batch end, before choosing another server." and nothing changes (terminum-integration.md AC-186)
 
 Scenario: AC-139 edge — no folder
   Given a project with no folder

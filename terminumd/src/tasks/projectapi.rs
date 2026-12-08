@@ -83,9 +83,25 @@ async fn edit_project(State(app): State<Shared>, Path(id): Path<String>, Json(bo
         if !crate::hosts::names(&app).contains(h) {
             return refuse(StatusCode::BAD_REQUEST, format!("terminum knows no server {h}: add it to the session list first."));
         }
+        let p = id.clone();
+        if let Err(e) = store(&app, move |tx| integrating(tx, &p)).await {
+            return refuse(StatusCode::BAD_REQUEST, e);
+        }
     }
     let a = app.clone();
     let done = off(move || a.projects.lock().edit(&id, name.as_deref(), dir, host)).await;
     told_projects(&app, done.map(|()| json!({"ok": true})))
 }
 
+
+/// Integration runs only on this machine (terminum-integration.md AC-186): a project with it on, or a batch not ended,
+/// stays here until it is off and done, or its queue and batches would wait for good.
+pub(crate) fn integrating(tx: &Transaction, project: &str) -> Result<(), String> {
+    let busy: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM project_integration WHERE project = ?1 AND is_on = 1)
+        OR EXISTS (SELECT 1 FROM integration_batches WHERE project = ?1 AND state NOT IN ('ended', 'given up'))", [project], |r| r.get(0))
+        .map_err(super::ops::sql)?;
+    if busy {
+        return Err("Integration runs on this machine: turn it off in the Integration tab, and let its batch end, before choosing another server.".into());
+    }
+    Ok(())
+}
