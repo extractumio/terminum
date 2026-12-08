@@ -4,6 +4,7 @@
 // words; tasks run on one by a press or a drop, several at once, at their project's place; a project's own window.
 // scripts/fake_agent.py speaks by the real hooks and tools.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { boardKit, pressCard, pressRun } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
@@ -235,6 +236,8 @@ async function projectWindowChecks(page, opts) {
   };
   await pencil("Fresh");
   check("AC-139 the pencil on a project's row opens it", await page.inputValue("#projectname") === "Fresh" && await page.isVisible("#projectdelete") && await page.isEnabled("#projecthost"));
+  const machine = os.hostname().split(".")[0].toLowerCase();
+  check("AC-139 the server terminumd runs on is named, not \"This Mac\"", await page.$eval('#projecthost option[value=""]', (o) => o.textContent) === machine, machine);
   const stranger = await j(`/api/task-projects/${fresh}`, "PATCH", { host: "nowhere.example" });
   check("AC-139 a server terminum does not know is refused, nothing changes", /terminum knows no server nowhere\.example/.test(stranger.error) && (await named("Fresh")).host == null, JSON.stringify(stranger));
   // its folder: 200 characters read whole; the picker lists the server's folders, up and in (AC-139)
