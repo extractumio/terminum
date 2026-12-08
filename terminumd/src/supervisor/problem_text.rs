@@ -45,6 +45,26 @@ pub(super) fn task_link(name: &str) -> String {
     format!("[{name}](/kanban/{})", utf8_percent_encode(name, ENCODED))
 }
 
+/// A digest line's subject: a task's linked ID, a session's or another kind's name, or "Project" (AC-243).
+pub(super) fn subject_name(tx: &Transaction, project: &str, kind: &str, id: &str) -> Result<String, String> {
+    Ok(match kind {
+        "project" => "Project".into(),
+        "task" => task_link(&task_name(tx, project, id)?),
+        kind => format!("{} `{id}`", capitalized(&words(kind))),
+    })
+}
+
+/// A minutes measure past two hours reads in hours.
+fn amount(v: f64, metric: &str) -> String {
+    if metric.ends_with("_minutes") && v >= 120.0 { format!("{} h", number((v / 60.0).round())) } else { number(v) }
+}
+
+/// One signal in a digest line: what, its number against its baseline, the action taken, a link to it (AC-243).
+pub(super) fn digest_item(project: &str, fp: &str, detector: &str, metric: &str, m: &super::Measure, action: &str) -> String {
+    format!("{} {} ({}) against a baseline of {}, {} · [signal]({})", what(detector), amount(m.value, metric), words(metric),
+        amount(m.baseline, metric), action.to_lowercase(), signal_link(project, fp))
+}
+
 fn subject(tx: &Transaction, s: &Signal) -> Result<String, String> {
     Ok(match s.subject_kind.as_str() {
         "project" => String::new(),

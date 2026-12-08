@@ -100,7 +100,7 @@ fn ac243_digest_only_when_new() {
     seed(&f, "shadow", "s", 2, "shadow", NOW);
     seed(&f, "quiet", "s", 0, "new", NOW);
     assert!(!f.store.with(|tx| digest::publish(tx, PROJECT, NOW)).unwrap());
-    for i in 0..7 { seed(&f, &format!("news-{i}"), "s", 1, "raised", NOW); }
+    for i in 0..7 { seed(&f, &format!("news-{i}"), &format!("t{i}"), 1, "raised", NOW); }
     f.store.with(|tx| {
         assert!(digest::publish(tx, PROJECT, NOW + 1)?);
         assert!(!digest::publish(tx, PROJECT, NOW + 2)?);
@@ -110,6 +110,37 @@ fn ac243_digest_only_when_new() {
         assert_eq!(result["entries"][0]["measure"]["baseline"], 2.0);
         assert!(!digest::publish(tx, PROJECT, NOW + DAY)?, "a quiet day produces nothing");
         assert!(digest::latest(tx, OTHER)?.is_none());
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac243_digest_names_each_subject_once_with_its_link_and_leaves_resolved_out() {
+    let f = Fixture::new("digest-lines");
+    enabled(&f, NOW - DAY);
+    let task = f.store.with(|tx| ops::create(tx, crate::tasks::store::HUMAN, ops::NewTask { project: Some(PROJECT.into()), title: "Bug: old".into(), ..Default::default() }, NOW - WEEK)).unwrap();
+    let scores = json!({"impact":1,"blast":0,"reversibility":0,"confidence":1.0}).to_string();
+    let age = json!({"value":3803.25,"threshold":1440,"baseline":1440,"window_start":NOW-WEEK,"window_end":NOW}).to_string();
+    for (fp, detector, metric, state) in [("starved", "flow.starved", "todo_minutes", "new"),
+        ("bug-age", "product.user_bug_age", "open_bug_minutes", "new"), ("gone", "flow.starved", "todo_minutes", "resolved")] {
+        let subject = if fp == "gone" { "other" } else { task.key.as_str() };
+        f.write("INSERT INTO supervisor_signals (fingerprint, project, detector, subject_kind, subject_id, metric,
+            evidence, measure, scores, first_seen, last_seen, count, state)
+            VALUES (?1, ?2, ?3, 'task', ?4, ?5, '[]', ?6, ?7, ?8, ?8, 1, ?9)",
+            (fp, PROJECT, detector, subject, metric, &age, &scores, NOW, state));
+    }
+    f.store.with(|tx| {
+        assert!(digest::publish(tx, PROJECT, NOW + 1)?);
+        let (summary, body): (String, String) = tx.query_row("SELECT summary, body FROM reports WHERE kind = 'digest'", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+        assert_eq!(summary, "2 open signals on 1 subject", "{body}");
+        let lines: Vec<&str> = body.lines().filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(lines.len(), 1, "both detectors on one task are one line: {body}");
+        for said in [&format!("[{}](/kanban/{})", task.id, task.id), "Starved 63 h (todo minutes) against a baseline of 24 h",
+            "User bug age 63 h", "signal=starved#signal-starved", "signal=bug-age", "recorded for review"] {
+            assert!(lines[0].contains(said), "{said} in {body}");
+        }
+        assert!(!body.contains("gone"), "a resolved signal is no news: {body}");
+        assert!(body.contains("The collector's last run:"), "{body}");
         Ok(())
     }).unwrap();
 }
