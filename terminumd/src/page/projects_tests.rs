@@ -445,3 +445,19 @@ fn a_fresh_member_the_list_lost_is_read_again_when_it_stops_being_fresh() {
     ps.recheck = None;
     assert_eq!(ps.fresh_left("tmux:local:terminum:", &live), None, "listed: nothing to read again for");
 }
+
+#[test]
+fn ac139_a_projects_server_changes_and_its_sessions_stay() {
+    let (store, json) = stored("projects-server");
+    let mut ps = reloaded(&store, &json);
+    let id = ps.add_new(A, Some("IQ"), None, "/Users/alex/iq".into()).unwrap();
+    ps.edit(&id, None, Some("~/iq".into()), Some(Some("devbox".into()))).unwrap();
+    let p = reloaded(&store, &json).list()[0].clone();
+    assert_eq!((p.host.as_deref(), p.dir.as_str(), p.members.as_slice()), (Some("devbox"), "~/iq", [A.to_string()].as_slice()), "kept, its session still in it");
+    ps.edit(&id, Some("IQ2"), None, None).unwrap();
+    assert_eq!(reloaded(&store, &json).list()[0].host.as_deref(), Some("devbox"), "a server not said stays");
+    ps.edit(&id, None, None, Some(None)).unwrap();
+    assert_eq!(reloaded(&store, &json).list()[0].host, None, "back on this machine");
+    assert!(ps.edit(&id, None, Some("relative".into()), Some(Some("other".into()))).is_err());
+    assert_eq!(reloaded(&store, &json).list()[0].host, None, "refused: nothing changes");
+}

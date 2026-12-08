@@ -48,7 +48,7 @@ async fn new_project(State(app): State<Shared>, Json(body): Json<Value>) -> Resp
     told_projects(&app, done.map(|id| json!({"id": id})))
 }
 
-/// A project's name and folder from its window (AC-139); its server stays: its sessions are there.
+/// A project's name, folder and server from its window (AC-139): a server terminumd knows, "" for this machine.
 async fn edit_project(State(app): State<Shared>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
     let (prefix, template, language) = (text(&body, "prefix"), text(&body, "template"), text(&body, "language"));
     if prefix.is_some() || template.is_some() || language.is_some() {
@@ -70,7 +70,7 @@ async fn edit_project(State(app): State<Shared>, Path(id): Path<String>, Json(bo
             return refuse(StatusCode::BAD_REQUEST, e);
         }
         told(&app, "");                                // every card's ID may have changed
-        if text(&body, "name").is_none() && text(&body, "dir").is_none() {
+        if text(&body, "name").is_none() && text(&body, "dir").is_none() && text(&body, "host").is_none() {
             return told_projects(&app, Ok(json!({"ok": true})));
         }
     }
@@ -78,8 +78,14 @@ async fn edit_project(State(app): State<Shared>, Path(id): Path<String>, Json(bo
         return refuse(StatusCode::BAD_REQUEST, "Default is no real project: it has no name or folder to change.");
     }
     let (name, dir) = (text(&body, "name"), text(&body, "dir"));
+    let host = text(&body, "host").map(|h| Some(h).filter(|h| !h.is_empty()));
+    if let Some(Some(h)) = &host {
+        if !crate::hosts::names(&app).contains(h) {
+            return refuse(StatusCode::BAD_REQUEST, format!("terminum knows no server {h}: add it to the session list first."));
+        }
+    }
     let a = app.clone();
-    let done = off(move || a.projects.lock().edit(&id, name.as_deref(), dir)).await;
+    let done = off(move || a.projects.lock().edit(&id, name.as_deref(), dir, host)).await;
     told_projects(&app, done.map(|()| json!({"ok": true})))
 }
 

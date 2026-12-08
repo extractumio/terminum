@@ -1253,7 +1253,11 @@ Scenario: AC-139 edge — Default
   Then its name, server and folder (~) cannot change; the rest can
 
 Scenario: AC-139 edge — its server
-  Then a project's server is chosen when it is made and stays: its sessions are there
+  Given Billing on this machine, its folder /Users/alex/billing, a session in it
+  When the user chooses devbox as its server, presses the folder key, chooses ~/billing in the picker, which lists devbox's folders, and presses Done
+  Then Billing's server is devbox and its folder ~/billing: its next RUN, + Session and schedule start there (an agent with a host of its own: terminum-dispatcher.md AC-291), and the session already in it stays, where it runs
+  When the user chooses a server terminum does not know
+  Then the window says "terminum knows no server devbox: add it to the session list first." and nothing changes
 
 Scenario: AC-139 edge — no folder
   Given a project with no folder

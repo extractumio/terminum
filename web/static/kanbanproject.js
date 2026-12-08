@@ -85,7 +85,7 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
     shown = p;
     const real = p?.id !== DEFAULT;
     fillSelect($("projecthost"), hostOptions(getMeta().hosts), p?.host ?? "");
-    $("projecthost").disabled = !!p;                 // its sessions are on its server
+    $("projecthost").disabled = !real;               // Default's place is fixed; a project's may move (AC-139)
     $("projectname").value = p?.name ?? "";
     $("projectdir").value = p?.dir ?? "";
     $("projectatonce").value = p?.agent_limit ?? "";
@@ -125,7 +125,7 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
     try {
       if (shown) {
         await api(`/api/task-projects/${shown.id}/agents-at-once`, { method: "PUT", body: atOnce });   // refused first: nothing else changes
-        if (shown.id !== DEFAULT) await api(`/api/task-projects/${shown.id}`, { method: "PATCH", body: { name, dir, ...ownSettings(shown) } });   // the board hears of it
+        if (shown.id !== DEFAULT) await api(`/api/task-projects/${shown.id}`, { method: "PATCH", body: { name, dir, host, ...ownSettings(shown) } });   // the board hears of it
         return box.close();
       }
       // made first, its limit then: refused, the window stays on the new project, saying why
