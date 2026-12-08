@@ -15,6 +15,7 @@ import { arranged } from "./reorder.js";
 import { PROJECT_HUES, el, hueColor, iconButton, plural, pointerKey, projectColor, projectHue } from "./listparts.js";
 import { boardUrl, taskUrl } from "./tasklink.js";
 import { atWork } from "./cardstate.js";
+import { headWords, hostLine } from "./navhost.js";
 
 // A coding agent's state: waiting for the user, failed; working is its bar's pulse (folderBar), done nothing
 // but a quiet terminal mark and that pulse (atWork) while a shell, a monitor or a task it started still runs
@@ -397,7 +398,9 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     const key = groupKey(g);
     const closed = !q && collapsed.has(key);
     const gs = g.state === "absent" && g.host && down.has(g.host) ? down.get(g.host) : g.state;
-    const sec = el("section", `grp tinted ${g.kind}` + (g.host ? " hostgrp" : "") + (gs && gs !== "attached" ? ` ${gs}` : ""));
+    const state = own ? hostState(g) : "";
+    const line = q ? null : hostLine(g, left, state, () => sessionsOf(g.items).map((it) => projectOfSession(groups, projects, it.id)));
+    const sec = el("section", `grp tinted ${g.kind}` + (g.host ? " hostgrp" : "") + (line ? " compact" : "") + (gs && gs !== "attached" ? ` ${gs}` : ""));
     above = groupHue(tinted++, above, below);
     sec.style.setProperty("--proj", hueColor(above));
     if (g.host) sec.style.setProperty("--hostc", hostColor(g.host));
@@ -409,11 +412,10 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     t.type = "button";
     t.setAttribute("aria-expanded", String(!closed));
     t.addEventListener("click", () => onToggle(key));
-    t.append(icon("chevron-down", 14), kindMark("istmux", g.host ? `tmux session on ${g.host}` : "tmux session", [icon("terminal", 12)]), el("span", "label", g.label));
-    if (g.session) t.append(el("span", "tsess", g.session));      // a tmux group: its session's name; the rows name the host
-    else if (g.host && g.host !== g.label) t.append(el("span", "host", g.host));
-    if (g.where) t.append(el("span", "where", g.where));
-    if (g.place?.name) t.append(el("span", "where", `→ ${g.place.name}`));   // the project its sessions reach (terminum-remote.md AC-290)
+    const chevron = icon("chevron-down", 14);
+    if (line) chevron.style.visibility = "hidden";   // nothing to open; kept, so the names line up
+    t.append(chevron, kindMark("istmux", g.host ? `tmux session on ${g.host}` : "tmux session", [icon("terminal", 12)]), el("span", "label", g.label));
+    t.append(...headWords(g, line));
     // its sessions: the rows it lists (a project's are counted there), not the panes and quick shells under them
     const count = sessionCount(sessionsOf(left).length);
     if (closed && items.some((it) => it.id === current)) count.classList.add("on");   // the shown session is inside
@@ -443,7 +445,6 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
       acts.append(m);
     }
     sec.append(h);
-    const state = own ? hostState(g) : "";
     if (state) sec.append(el("p", "gstate", state));   // under the name, wrapped: ssh's words can be long
     if (g.reconnect && onReconnect) {                  // no more tries by itself (AC-81)
       const again = el("button", "reconnect", "Reconnect");
@@ -451,7 +452,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
       again.onclick = () => onReconnect(g);
       sec.append(again);
     }
-    if (!closed) {
+    if (!closed && !line) {
       const ul = el("ul");
       if (g.wid) ul.dataset.wid = g.wid;
       // a tab's panes after its first (a coding agent's subagents) go under it, and a pane's quick
