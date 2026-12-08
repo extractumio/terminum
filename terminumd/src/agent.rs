@@ -174,7 +174,7 @@ pub fn cleanup() {
 }
 
 fn hostname() -> String {
-    crate::config::host_name().and_then(|n| n.split('.').next().map(str::to_string)).unwrap_or_else(|| "unknown".into())
+    crate::config::machine_name().unwrap_or_else(|| "unknown".into())
 }
 
 fn user() -> String {

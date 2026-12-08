@@ -5,7 +5,7 @@
 // browser was not told of yet are said at the terminal's top when the session is shown, as reminders are.
 import { fabPane } from "./fabpane.js";
 import { plural, read, write } from "./listparts.js";
-import { $, api, say, statusBox } from "./kanbanutil.js";
+import { $, api, readMeta, say, statusBox } from "./kanbanutil.js";
 import { taskWindow } from "./kanbanwin.js";
 import { runWindow } from "./kanbanrun.js";
 import { newTaskUrl, taskUrl } from "./tasklink.js";
@@ -106,7 +106,7 @@ export function sessionTasks({ sid, name, toast, placed, panes, projects }) {
   /** The board's task window, made the first time it is asked for. */
   async function open(id) {
     try {
-      meta = await api("/api/tasks/meta");
+      meta = await readMeta();
       if (!windowed) {
         const runs = runWindow({ addAgent: () => { location.href = "/kanban/"; }, noFolder: (_, words) => say(words), done: () => windowed.refresh() });
         windowed = taskWindow({ getMeta: () => meta, runs, openTask: open,

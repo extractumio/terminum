@@ -11,11 +11,19 @@ import { openReport } from "./reportlink.js";
 
 export const COLUMNS = ["TODO", "IN PROGRESS", "WAIT FOR HUMAN", "INTEGRATION", "FAILED", "DONE"];
 export const SEVERITIES = ["P0", "P1", "P2", "P3"];
-export const THIS_MAC = "This Mac";
+/** The machine terminumd runs on, by its name once the board's meta said it (`knowMachine`). */
+let machine = "This machine";
+export const thisMachine = () => machine;
+/** The board's meta (projects, agents, hosts…), its machine's name kept for `thisMachine`. */
+export async function readMeta() {
+  const meta = await api("/api/tasks/meta");
+  if (meta.machine) machine = meta.machine;
+  return meta;
+}
 export const AT_LIMIT = "at its limit: its queue";   // an agent with no room, in a list of agents: Run offers its queue (terminum-dispatcher.md AC-169)
 export const DEFAULT = "default";                  // terminumd's Default project
-/** A server's choices: none is this Mac. */
-export const hostOptions = (hosts) => [["", THIS_MAC], ...hosts.map((h) => [h, h])];
+/** A server's choices: none is the machine terminumd runs on. */
+export const hostOptions = (hosts) => [["", thisMachine()], ...hosts.map((h) => [h, h])];
 /** An agent's color: its place in the projects' palette (terminum-dispatcher.md AC-138). */
 export const agentColor = (a) => hueColor(PROJECT_HUES[(a.color ?? 0) % PROJECT_HUES.length]);
 /** An agent's name; one no longer in the pool whose run kept none. */

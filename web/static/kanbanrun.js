@@ -5,7 +5,7 @@
 // project's (AC-140), said here; the agent dropped on, or the last chosen, already picked: one press. Several tasks
 // go by their numbers; what each says shows here first. Dropped on another agent, a conversation goes on there.
 // Run in a task's window starts at once, this window unopened, when nothing is left for the human to choose (AC-122).
-import { $, AT_LIMIT, THIS_MAC, api, fillAgents, knownAgent, onSend, showError } from "./kanbanutil.js";
+import { $, AT_LIMIT, api, fillAgents, knownAgent, onSend, showError, thisMachine } from "./kanbanutil.js";
 import { oneAtATime } from "./dialogs.js";
 import { taskBoxes } from "./taskboxes.js";
 
@@ -39,7 +39,7 @@ export function runWindow({ addAgent, noFolder, done }) {
     $("runqueue").hidden = !close;
     // the chosen agent's own place: its host's folder, or the project's (terminum-dispatcher.md AC-291)
     const at = chosen()?.place ?? offer;
-    $("runserver").textContent = at.host ?? THIS_MAC;
+    $("runserver").textContent = at.host ?? thisMachine();
     $("runfolder").textContent = at.refused ?? at.dir;
     $("runcommand").textContent = chosen()?.line ?? "";
   }

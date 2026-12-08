@@ -35,7 +35,7 @@ import { boardColumns } from "./kanbancols.js";
 import { columnPanel } from "./kanbanpanel.js";
 import { incidentCards, onIncidents } from "./incidents.js";
 import "./reportpane.js";                        // a report's pane over the board (terminum-reports.md AC-268)
-import { $, COLUMNS, agentChip, api, button, guardQueuedRun, hasFiles, placeChildren, say, sessionLine, showError, signInElsewhere, shortStamp, statusBox, statusTag, timeOf, needBoxes, underParents } from "./kanbanutil.js";
+import { $, COLUMNS, agentChip, api, button, guardQueuedRun, hasFiles, placeChildren, readMeta, say, sessionLine, showError, signInElsewhere, shortStamp, statusBox, statusTag, timeOf, needBoxes, underParents } from "./kanbanutil.js";
 
 const signIn = signInElsewhere();                  // with no sign-in the board goes to /sessions/, whose form signs in
 document.querySelectorAll(".textkey").forEach(textKey);   // the page's own text keys; button()'s have it
@@ -356,7 +356,7 @@ const colors = () => { if (meta.theme) pageColors(withScheme(meta.theme, meta.sc
 async function loadMeta() {
   clearTimeout(metaWait);
   try {
-    meta = await api("/api/tasks/meta");
+    meta = await readMeta();
     failed.meta = "";
     colors();
     const gone = filters().project.filter((p) => !meta.projects.some((x) => x.id === p));

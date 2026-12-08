@@ -4,6 +4,7 @@
 // and speaks by the real hooks and tools; the clock runs 300 times as fast (TM_TEST_CLOCK_SCALE),
 // and a finished session stands 2 of its hours, 24 s times the timing slack, for the checks that act on one (TM_TEST_CLOSE_AFTER).
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardKit, cardInSight, intoStore, lastRunOf, nap, paneAlive, pressRun } from "./boardkit.mjs";
@@ -63,7 +64,7 @@ export async function liveDispatcher(page, opts) {
   const line = await page.textContent("#runcommand");
   check("AC-121 it shows the command in full", line.includes("fake_agent.py"), line);
   check("AC-156 with the inline TUI Dispatcher adds", line.includes(`--settings '{"tui":"default"`), line);
-  check("AC-121 and the server and the folder", await page.textContent("#runserver") === "This Mac" && await page.textContent("#runfolder") === work, await page.textContent("#runfolder"));
+  check("AC-121 and the server and the folder", await page.textContent("#runserver") === os.hostname().split(".")[0].toLowerCase() && await page.textContent("#runfolder") === work, await page.textContent("#runfolder"));
   const prompt = await page.textContent("#runprompt");
   check("AC-121 and the text that will be sent, in its order", /^The human ran task [A-Z][A-Z0-9]*-\d+: Fix the retry loop FINISHES\n\nIts text\.\n\nBefore you call execute_tool\("finish_task", \{id, result\}\), close the task out[\s\S]*\n## Outcome\n[\s\S]*\n\nWhen it is done, call execute_tool\("finish_task", \{id, result\}\)/.test(prompt), prompt);
   check("AC-166 the close-out is in English while the project sets no language", /The result, in the language named "English":/.test(prompt), prompt);

@@ -42,6 +42,11 @@ pub fn host_name() -> Option<String> {
     Some(String::from_utf8_lossy(&buf[..end]).to_lowercase())
 }
 
+/// This machine's short name (its host name to the first dot), as the board names it beside its hosts.
+pub fn machine_name() -> Option<String> {
+    host_name().and_then(|n| n.split('.').next().filter(|s| !s.is_empty()).map(str::to_string))
+}
+
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
 }

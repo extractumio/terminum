@@ -4,7 +4,7 @@
 // each live session with its tasks as links. terminumd's numbers; a window not known, reset or old says so.
 import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
-import { agentColor, button, countOf, statusBox } from "./kanbanutil.js";
+import { agentColor, button, countOf, statusBox, thisMachine } from "./kanbanutil.js";
 
 const HOUR = 3600, WEEK = 7 * 24 * 60;
 const FINISHED = ["DONE", "FAILED"];
@@ -114,7 +114,7 @@ function session(s, { projectName, doing, openTask, openSession, letGo }) {
 export function agentView(a, reading, sessions, ctx) {
   const now = Date.now() / 1000, box = el("div", "agview");
   box.append(el("h3", null, `${agentName(a.kind)} subscription`), stripes(a.kind, reading, now, true));
-  const said = known(reading) ? `${whence(a.kind, reading)} One reading for every ${agentName(a.kind)} agent on ${a.host ?? "this Mac"}.` : reading?.no_limits ? whence(a.kind, reading) : howTo(a.kind);
+  const said = known(reading) ? `${whence(a.kind, reading)} One reading for every ${agentName(a.kind)} agent on ${a.host ?? thisMachine()}.` : reading?.no_limits ? whence(a.kind, reading) : howTo(a.kind);
   box.append(el("p", "hint", said));
   if (reading?.failed) box.append(el("p", "hint agsubfail", failure(reading)));
   box.append(spent(a), el("h3", null, "Sessions"));

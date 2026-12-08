@@ -4,7 +4,7 @@
 // in the picker and the field stays typeable.
 import { icon } from "./icons.js";
 import { el } from "./listparts.js";
-import { $, api, button } from "./kanbanutil.js";
+import { $, api, button, thisMachine } from "./kanbanutil.js";
 import { isFolderEntry as isFolder, settled } from "./panefiles.js";
 
 const PAGE = 500;                      // a listing's page (CLAUDE.md §1): past it, the rest is typed
@@ -50,11 +50,11 @@ export function folderPicker() {
   $("folderok").addEventListener("click", () => { chosen?.(at); box.close(); });
   box.addEventListener("close", () => { asked++; chosen = null; });
 
-  /** Opens on `server` ("" for this Mac) at `dir`, or its home; `pick(path)` when Choose is pressed. */
+  /** Opens on `server` ("" for the machine terminumd runs on) at `dir`, or its home; `pick(path)` when Choose is pressed. */
   async function open(server, dir, pick) {
     host = server;
     chosen = pick;
-    $("folderhead").textContent = `A folder on ${server || "this Mac"}`;
+    $("folderhead").textContent = `A folder on ${server || thisMachine()}`;
     $("folderlist").replaceChildren();
     $("folderpath").textContent = "";
     $("folderok").disabled = true;
