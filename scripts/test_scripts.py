@@ -4,7 +4,8 @@
 
   python3 scripts/test_scripts.py [--jobs 1|2|3]
 Each module uses unittest discovery, in a fresh interpreter, under a scripts/check_step.py guard of its own, so
-what it leaves is named at its end. Logs and structured results stay in .checks/tm-scripts-<run>/; a missing
+what it leaves is named at its end. Logs and structured results stay in .checks/tm-scripts-<run>/, the newest
+three runs' (checks_tidy); a missing
 result, zero tests or a failing module makes the step fail. The step's own guard owns the whole pool, including
 cancellation and detached children.
 """
@@ -24,6 +25,7 @@ sys.path.insert(0, str(SCRIPTS))
 from check_cancel import run_guard  # noqa: E402
 from check_logs import bounded_log, tail  # noqa: E402
 from check_step import LEFT  # noqa: E402
+import checks_tidy  # noqa: E402
 
 COUNTS = ("tests", "failures", "errors", "skipped", "expected_failures", "unexpected_successes")
 MAX_JOBS = 3
@@ -126,6 +128,7 @@ def main(argv=None):
     if args.pool:
         return pool(start, args.reports, args.jobs)
     args.log_root.mkdir(parents=True, exist_ok=True)
+    checks_tidy.runs(args.log_root)
     reports = Path(tempfile.mkdtemp(prefix="tm-scripts-", dir=args.log_root)).resolve()
     if os.environ.get("TM_TEST_CHILDREN_FILE"):
         return pool(start, reports, args.jobs)

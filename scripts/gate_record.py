@@ -35,10 +35,16 @@ def common(root):
         return None
 
 
-def shared(root, name):
-    """A file of git's common folder: terminum-checks/<name>; None outside a git checkout."""
+def shared_folder(root):
+    """Where every tree's passes are kept: git's common folder's terminum-checks; None outside a git checkout."""
     folder = common(Path(root))
-    return folder / "terminum-checks" / name if folder else None
+    return folder / "terminum-checks" if folder else None
+
+
+def shared(root, name):
+    """A file of shared_folder; None outside a git checkout."""
+    folder = shared_folder(root)
+    return folder / name if folder else None
 
 
 def marks(root, ident, step=None):
