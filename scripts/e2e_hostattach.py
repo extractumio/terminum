@@ -221,6 +221,7 @@ def main():
         wait_layout(ws, lambda gs: (x := att(gs, "api")) and x["items"], 15)
         ours = orphan("-u -C new-session -A -f ignore-size -s terminum")
         adopter = parent(ours)     # init; on Linux under systemd --user its subreaper, whose clients AC-81 leaves alone
+        check("AC-81 setup: who adopts an orphan here is known", adopter is not None, ours)
         by_init = adopter == 1
         under_shell = orphan("-u -C attach-session -E -f ignore-size -t work", shell=True)
         flagged = orphan("-C attach -f ignore-size -t api")       # not terminum's command line: by tmux's list alone
@@ -249,15 +250,16 @@ def main():
             check("AC-81 one known by tmux's flags alone (a command line tmux rewrote) is ended too", flagged and flagged not in now, [flagged, now])
         else:
             check(f"AC-81 here orphans go to a subreaper (pid {adopter}, not init): such clients are left alone",
-                  ours and under_shell and flagged and {ours, under_shell, flagged} <= set(now), [ours, under_shell, flagged, now])
+                  all(p and p in now for p in (ours, under_shell, flagged)), [ours, under_shell, flagged, now])
         for _ in range(40):      # the host's answer is read within 10 s
             if logged := [line for line in open(t.log_path).read().splitlines() if "clients.orphans" in line]:
                 break
             time.sleep(0.25)
-        ended = (ours, under_shell, flagged) if by_init else ()
-        named = lambda p: any(str(p) in line for line in logged)
-        check("AC-81 the log names exactly the pids the host ended", (len(logged) == 1 or not ended) and all(map(named, ended))
-              and not any(named(p) for p in {ours, under_shell, flagged, other, alive} - set(ended)), logged)
+        if by_init:
+            check("AC-81 the log names exactly the pids the host ended", len(logged) == 1 and all(str(p) in logged[0] for p in (ours, under_shell, flagged))
+                  and str(other) not in logged[0] and str(alive) not in logged[0], logged)
+        else:
+            check("AC-81 the log names none of them", not any(str(p) in line for line in logged for p in (ours, under_shell, flagged, other, alive)), logged)
         check("AC-81 the script's answer is taken off the host's tmux", "@tm-orphans" not in remote("show-options", "-g"), remote("show-options", "-g"))
         check("AC-81 an orphaned client of another shape is left alone", other and other in now, [other, now])
         check("AC-81 a live client of terminum's shape (another Mac's) is left alone", alive and alive in now, [alive, now])
