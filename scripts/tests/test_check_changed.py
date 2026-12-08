@@ -15,8 +15,9 @@ from testrun import short_tmp
 REPO = Path(__file__).resolve().parents[2]
 
 
-def steps(files, cited=()):
-    return dict(check_changed.plan(files, set(), root=REPO, tests_of_cases=list(cited)))
+def steps(files, cited=(), mac=True):
+    with mock.patch.object(check_changed, "MAC", mac):
+        return dict(check_changed.plan(files, set(), root=REPO, tests_of_cases=list(cited)))
 
 
 class Plan(unittest.TestCase):
@@ -64,6 +65,12 @@ class Plan(unittest.TestCase):
         self.assertIn("webMarks", got["page"])
         self.assertEqual(got["e2e_hooks"], "python3 scripts/e2e_hooks.py")
         self.assertIn("hosts::link", got["cargo"])
+
+    def test_off_a_mac_the_pages_measured_on_a_mac_do_not_run(self):
+        got = steps(["web/static/banners.js"], ["web/test/e2e_screen.mjs"], mac=False)
+        self.assertNotIn("page", got)
+        self.assertIn("page-unit", got)
+        self.assertIn("critical", got)
 
     def test_a_page_change_runs_what_shows_it(self):
         got = steps(["web/static/banners.js"], ["web/test/e2e_screen.mjs"])

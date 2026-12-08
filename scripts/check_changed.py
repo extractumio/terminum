@@ -22,6 +22,7 @@ import argparse
 from contextlib import nullcontext
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
@@ -53,6 +54,9 @@ DOCKER = re.compile(r"e2e_remote_sshd")  # needs Docker and built binaries as ar
 SCAN = "env -u TM_PORT -u TM_APP_DIR bash scripts/security_check.sh"
 NICE = "nice -n 10"   # several trees build at once: their builds leave room for the rest
 DEBUG_BUILD = f"cd terminumd && {NICE} cargo build --locked"   # what the e2e checks run; no release build
+
+
+MAC = platform.system() == "Darwin"
 
 
 def cargo_test(modules):
@@ -245,7 +249,7 @@ def plan(files, cases, root=REPO, tests_of_cases=None):
         steps.append(("panel", "cd ui && node test/e2e_panel.mjs"))
     if web:
         steps.append(("page-unit", "node --test web/test/*.test.mjs"))
-    if named_pages:
+    if named_pages and MAC:     # e2e_all.mjs measures a Mac's browsers, as in the full run (check_all.py)
         steps.append(("page", "node web/test/e2e_all.mjs " + " ".join(named_pages)))
     for f in e2e:
         steps.append((Path(f).stem, f"python3 {f}"))

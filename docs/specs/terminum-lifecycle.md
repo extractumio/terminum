@@ -553,7 +553,7 @@ Scenario: AC-104 edge — worktree inventory survives unknown process ownership
   And a listing takes one shared working-directory snapshot for all its trees
 
 Scenario: AC-104 happy path — targeted checks green, the tree lands
-  Given the worktree fix-paste has its work committed, and scripts/check_changed.py passed on it: the security scan, the tests of the changed files, the tests citing the acceptance cases on the changed lines, and the critical functions, recorded as .checks/changed-<id>.ok, <id> naming the tree's content
+  Given the worktree fix-paste has its work committed, and scripts/check_changed.py passed on it: the security scan, the tests of the changed files, the tests citing the acceptance cases on the changed lines, and the critical functions (the page checks of web/test/e2e_all.mjs only on a Mac, as in the full run: they measure a Mac's browsers), recorded as .checks/changed-<id>.ok, <id> naming the tree's content
   When the agent runs make land SLUG=fix-paste from the primary checkout
   Then the branch is merged with origin/main in the tree
   And the targeted checks do not run again, origin/main having changed none of the files the tree changed
