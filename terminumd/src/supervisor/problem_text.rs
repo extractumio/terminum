@@ -54,15 +54,14 @@ pub(super) fn subject_name(tx: &Transaction, project: &str, kind: &str, id: &str
     })
 }
 
-/// A minutes measure past two hours reads in hours.
-fn amount(v: f64, metric: &str) -> String {
-    if metric.ends_with("_minutes") && v >= 120.0 { format!("{} h", number((v / 60.0).round())) } else { number(v) }
-}
-
-/// One signal in a digest line: what, its number against its baseline, the action taken, a link to it (AC-243).
+/// One signal in a digest line: what, its number against its baseline in one unit (a minutes measure in hours when
+/// either passes two hours), the action taken, a link to it (AC-243).
 pub(super) fn digest_item(project: &str, fp: &str, detector: &str, metric: &str, m: &super::Measure, action: &str) -> String {
-    format!("{} {} ({}) against a baseline of {}, {} · [signal]({})", what(detector), amount(m.value, metric), words(metric),
-        amount(m.baseline, metric), action.to_lowercase(), signal_link(project, fp))
+    let hours = metric.ends_with("_minutes") && m.value.max(m.baseline) >= 120.0;
+    let (value, baseline) = if hours {
+        (format!("{} h", number((m.value / 60.0).round())), format!("{} h", number((m.baseline / 60.0).round())))
+    } else { (format!("{} ({})", number(m.value), words(metric)), number(m.baseline)) };
+    format!("{} {value} against a baseline of {baseline}, {} · [signal]({})", what(detector), action.to_lowercase(), signal_link(project, fp))
 }
 
 fn subject(tx: &Transaction, s: &Signal) -> Result<String, String> {

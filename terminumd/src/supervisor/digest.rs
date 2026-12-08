@@ -58,10 +58,12 @@ pub(super) fn publish(tx: &Transaction, project: &str, at: i64) -> Result<bool, 
     // one line per subject: two detectors on one task (starved and an old Bug) are one thing to act on
     let mut subjects: Vec<(String, String)> = Vec::new();
     for e in &found {
-        if !subjects.contains(&e.subject) && subjects.len() < SUBJECTS_MOST { subjects.push(e.subject.clone()); }
+        if !subjects.contains(&e.subject) { subjects.push(e.subject.clone()); }
     }
+    if subjects.is_empty() { return Ok(false); }
+    let (open_signals, open_subjects) = (found.len(), subjects.len());
+    subjects.truncate(SUBJECTS_MOST);
     let entries: Vec<Entry> = found.into_iter().filter(|e| subjects.contains(&e.subject)).collect();
-    if entries.is_empty() { return Ok(false); }
     // the digest is also a report in the owner's Inbox (terminum-reports.md AC-272)
     let mut lines = Vec::new();
     for subject in &subjects {
@@ -69,8 +71,11 @@ pub(super) fn publish(tx: &Transaction, project: &str, at: i64) -> Result<bool, 
             &e.metric, &e.measure, e.action)).collect();
         lines.push(format!("{}: {}", super::problem_text::subject_name(tx, project, &subject.0, &subject.1)?, said.join("; ")));
     }
+    if open_subjects > subjects.len() {
+        lines.push(format!("{} more subjects ({} signals) on the Supervisor screen", open_subjects - subjects.len(), open_signals - entries.len()));
+    }
     let collector = format!("The collector's last run: {}", last_ok.map_or_else(|| "none yet".to_string(), crate::tasks::cron::stamp));
-    crate::reports::sources::digest(tx, project, &lines, &collector, entries.len(), at)?;
+    crate::reports::sources::digest(tx, project, &lines, &collector, (open_signals, open_subjects), at)?;
     let document = serde_json::to_string(&entries).map_err(|e| e.to_string())?;
     tx.execute("INSERT INTO supervisor_digests (project, at, document, last_ok) VALUES (?1, ?2, ?3, ?4)
         ON CONFLICT (project) DO UPDATE SET at = excluded.at, document = excluded.document, last_ok = excluded.last_ok",
