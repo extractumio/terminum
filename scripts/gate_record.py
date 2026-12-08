@@ -3,7 +3,7 @@
 """What the full runs left (spec AC-201, AC-200): a pass per step and content, kept in the tree and in git's common
 folder for every tree of the repository, so a release reuses the nightly's; and one JSON line per full run and per
 release or rehearsal in git's common folder, `terminum-gate.jsonl`, which the retry rule reads and the next
-post-mortem reads (docs/RELEASING.md).
+post-mortem reads (docs/RELEASING.md). A pass is kept 7 days (checks_tidy).
 
   gate_record.py [N]      the last N lines (default 10), one a line, for a person
   gate_record.py --nightly   the last rehearsal's red steps, budgets over and retries, as tasks to make (AC-202)"""
@@ -14,6 +14,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import checks_tidy  # noqa: E402
 from check_changed import content_id  # noqa: E402
 from worktree import common_dir, git, Refused  # noqa: E402
 
@@ -66,6 +67,7 @@ def keep(root, ident, notes, step=None):
     for mark in marks(root, ident, step):
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text(json.dumps({"at": now(), **notes}) + "\n")
+        checks_tidy.passes(mark.parent)   # older passes go
 
 
 def forget(root, ident, step=None):

@@ -39,6 +39,7 @@ import live_slots  # noqa: E402
 from check_logs import bounded_log, preserve_attempt, tail as log_tail
 from check_cancel import run_guard  # noqa: E402
 from check_step import LEFT  # noqa: E402
+import checks_tidy  # noqa: E402
 from load_gate import for_task, full_run_held  # noqa: E402
 from worktree import common_dir, Refused  # noqa: E402
 from worktree_fresh import PIPELINE  # noqa: E402
@@ -173,6 +174,7 @@ def keep_pass(ident, root=None):
         if mark:
             mark.parent.mkdir(parents=True, exist_ok=True)
             mark.write_text(words)
+            checks_tidy.passes(mark.parent)   # older passes go
 
 
 def is_doc(path):
