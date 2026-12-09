@@ -294,20 +294,22 @@ async function selectionCut(page, ctx) {
 }
 
 /** Page Up and Page Down in Claude Code's default TUI page the page's history (AC-03). */
-async function paged(page) {
+async function paged(page, tmux, pane) {
+  const known = await until(() => page.evaluate(() => /Claude Code/.test(document.querySelector("#sessions .item.on")?.textContent ?? "")), 10000);
   const filled = await page.waitForFunction(() => { const t = document.getElementById("term"); return t.scrollHeight - t.clientHeight > 1000; }, null, { timeout: 10000 }).then(() => true, () => false);
   check("real claude (default): the filler's lines before it are history to page", filled);
   if (!filled) return;
   await page.evaluate(() => { document.getElementById("kbd").focus(); const t = document.getElementById("term"); t.scrollTop = t.scrollHeight; });
   await page.waitForTimeout(300);
   const top = () => page.evaluate(() => document.getElementById("term").scrollTop);
-  const end = await top();
+  const end = await top(), screen = tmux("capture-pane", "-p", "-t", pane);
   await page.keyboard.press("PageUp"); await page.waitForTimeout(300);
   const up = await top();
   await page.keyboard.press("PageDown"); await page.waitForTimeout(300);
   const down = await top();
-  check("real claude (default): Page Up pages the page's history up and Page Down back",
-    up < end - 100 && down > up + 100, JSON.stringify({ end, up, down }));
+  const same = tmux("capture-pane", "-p", "-t", pane) === screen;
+  check("real claude (default): Page Up pages the page's history up and Page Down back, Claude Code gets neither",
+    known && up < end - 100 && down > up + 100 && same, JSON.stringify({ known, end, up, down, same }));
 }
 
 async function claudeDefault(page, ctx) {
@@ -317,7 +319,7 @@ async function claudeDefault(page, ctx) {
     ready && tmux("display", "-p", "-t", pane, "#{alternate_on}#{mouse_any_flag}") === "00", tmux("capture-pane", "-p", "-t", pane).slice(-200));
   if (!ready) return quit(tmux, pane).then(() => close(tmux, pane));
   check("AC-05 live: no full-screen mark for Claude Code's default TUI", !(await marked(page)));
-  await paged(page);   // before the C-l below, which clears the history
+  await paged(page, tmux, pane);   // before the C-l below, which clears the history
   check("AC-208 live: no window for Claude Code in its default TUI", await noNotice(page));
   // AC-31 a table in Claude Code's own output, by its shell mode (no model call): a widget, its head whole, no frame of its rows
   fs.writeFileSync(path.join(dir, "claude-table.txt"), ["┌───┬────────┐", "│ # │ Server │", "│   │ name   │", "├───┼────────┤", "│ 1 │ alpha  │", "└───┴────────┘", "between them",
