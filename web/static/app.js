@@ -121,6 +121,7 @@ const input = new Input({ kbd: $("kbd"), kbdButton: $("kbdbtn"), term: $("term")
   send: (data, path, e) => { if (data === "\r") sent.enter(); send({ t: "in", data, ...trace.keyFields(data, path, e) }); sizing.typed(); if (data.includes("\r")) st.ran = true; },
   options: { appCursor: () => st.appCursor || view.alt, bracketed: () => st.bracketed, ...clipboardSettings(store), shown: () => !!st.sid, sid: () => st.sid, onTyped: (line, path) => { if (path !== "asked") view.typed(); st.undone = false; if (!line) boxMoves.forget(); }, status: toast, pasteImage: files.pasteImage, pickFile,
     tapLink: (x, y) => tapLink(x, y), tapMove: (x, y) => tapMove(x, y), holdMenu: (x, y) => editMenu(x, y), undo: () => undoRedo(false, true), inBox: () => !!boxMoves.state(), cellWidth: () => view.cell(),
+    pageScroll: (d) => view.agent === "claude" && !view.alt && (view.page(d), true),   // Claude Code's default TUI does not page; pagers (git log) and full screens do
     // Ctrl+W deletes a word: in an agent's input box; at a shell's prompt, not after an Enter until the list says the shell is back (nano: search)
     lineMove: (d, repeat) => (findItem(st.groups, st.sid)?.item.agent ? boxMoves.line(d, st.appCursor, repeat) : null),
     wordDeletes: () => { const it = st.sid && findItem(st.groups, st.sid)?.item; return !!(it?.agent ? view.box : it?.shell && !st.ran); } } });

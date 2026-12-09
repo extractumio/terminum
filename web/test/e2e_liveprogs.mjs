@@ -91,8 +91,8 @@ async function mc(page, { tmux, work }) {
 
 const PASTE = "alpha one\nbeta two\ngamma three";
 
-/** Claude Code in its `tui` mode in a new window, its config and working folder this call's: {pane, dir, stubLog}. */
-async function claude(page, { tmux, work }, tui) {
+/** Claude Code in its `tui` mode in a new window (after the shell's `before`), its config and working folder this call's: {pane, dir, stubLog}. */
+async function claude(page, { tmux, work }, tui, before = "") {
   const own = fs.realpathSync(fs.mkdtempSync(path.join(work, "cc-"))), dir = path.join(own, "dir"), config = path.join(own, "config");
   fs.mkdirSync(dir);
   fs.mkdirSync(config);
@@ -107,7 +107,7 @@ async function claude(page, { tmux, work }, tui) {
   const env = `PATH='${stub}':"$PATH" ${display}EDITOR='vim -u NONE -N' CLAUDE_CONFIG_DIR='${config}' ANTHROPIC_AUTH_TOKEN=no-model-call ANTHROPIC_BASE_URL=http://127.0.0.1:9 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`;
   // a check run from a Claude Code agent Dispatcher started inherits its CLAUDE_CODE_NO_FLICKER=0 (AC-156),
   // which overrides the tui setting: without it, Claude Code takes the TUI the check names
-  const pane = await open(page, tmux, dir, `claude-${tui}`, `env -u CLAUDE_CODE_NO_FLICKER -u WAYLAND_DISPLAY -u SSH_CONNECTION ${env} claude --safe-mode --tools '' --settings '{"tui":"${tui}"}'`);
+  const pane = await open(page, tmux, dir, `claude-${tui}`, `${before}env -u CLAUDE_CODE_NO_FLICKER -u WAYLAND_DISPLAY -u SSH_CONNECTION ${env} claude --safe-mode --tools '' --settings '{"tui":"${tui}"}'`);
   const ready = await until(async () => {
     const t = tmux("capture-pane", "-p", "-t", pane);
     return t.includes("Safe mode") && /^❯/m.test(t);
@@ -293,13 +293,29 @@ async function selectionCut(page, ctx) {
   close(tmux, pane);
 }
 
+/** Page Up and Page Down in Claude Code's default TUI page the page's history (AC-03). */
+async function paged(page) {
+  await page.waitForFunction(() => { const t = document.getElementById("term"); return t.scrollHeight - t.clientHeight > 1000; }, null, { timeout: 10000 }).catch(() => {});   // the filler's lines
+  await page.evaluate(() => { document.getElementById("kbd").focus(); const t = document.getElementById("term"); t.scrollTop = t.scrollHeight; });
+  await page.waitForTimeout(300);
+  const top = () => page.evaluate(() => document.getElementById("term").scrollTop);
+  const end = await top();
+  await page.keyboard.press("PageUp"); await page.waitForTimeout(300);
+  const up = await top();
+  await page.keyboard.press("PageDown"); await page.waitForTimeout(300);
+  const down = await top();
+  check("real claude (default): Page Up pages the page's history up and Page Down back",
+    up < end - 100 && down > up + 100, JSON.stringify({ end, up, down }));
+}
+
 async function claudeDefault(page, ctx) {
-  const { pane, dir, ready } = await claude(page, ctx, "default");
+  const { pane, dir, ready } = await claude(page, ctx, "default", "seq -f 'filler %g' 1 300; ");   // a history to page
   const { tmux } = ctx;
   check("real claude (default): it runs on the normal screen with no mouse",
     ready && tmux("display", "-p", "-t", pane, "#{alternate_on}#{mouse_any_flag}") === "00", tmux("capture-pane", "-p", "-t", pane).slice(-200));
   if (!ready) return quit(tmux, pane).then(() => close(tmux, pane));
   check("AC-05 live: no full-screen mark for Claude Code's default TUI", !(await marked(page)));
+  await paged(page);   // before the C-l below, which clears the history
   check("AC-208 live: no window for Claude Code in its default TUI", await noNotice(page));
   // AC-31 a table in Claude Code's own output, by its shell mode (no model call): a widget, its head whole, no frame of its rows
   fs.writeFileSync(path.join(dir, "claude-table.txt"), ["┌───┬────────┐", "│ # │ Server │", "│   │ name   │", "├───┼────────┤", "│ 1 │ alpha  │", "└───┴────────┘", "between them",

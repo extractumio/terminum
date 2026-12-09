@@ -198,6 +198,13 @@ export class TermView {
     this.updateBottom();
   }
 
+  /** Page Up (-1) or Page Down (1) on the history: its height less a row, as a terminal pages; a typed line stops being followed. */
+  page(dir) {
+    this.followUntil = 0;
+    const line = parseFloat(getComputedStyle(this.term).lineHeight) || 16;
+    this.term.scrollTop += dir * Math.max(line, this.term.clientHeight - line);
+  }
+
   atBottom() { return this.end.pinned() || this.term.scrollHeight - this.term.scrollTop - this.term.clientHeight < 8; }
   toBottom() { this.term.scrollTop = this.term.scrollHeight; this.updateBottom(); }
   updateBottom() { this.bottomBtn.hidden = this.atBottom(); }

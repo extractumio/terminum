@@ -273,6 +273,11 @@ Scenario Outline: AC-03 happy path — special keys by name
 Scenario: AC-03 edge — paging with the arrows
   When the user presses Option+↑ or ⌘↑ (Option+↓, ⌘↓)
   Then the pane gets Page Up (Page Down), as tmux's PPage (NPage); with Shift too the arrow goes with its modifiers
+Scenario: AC-03 edge — Page Up and Page Down page the history in Claude Code's default TUI
+  Given the pane runs Claude Code in its default TUI (the normal screen, where it does not page)
+  When the user presses Page Up (Page Down) with the terminal's input holding the keys
+  Then the page's history scrolls up (down) by its height less one row, as a terminal pages its scrollback, and the pane gets nothing
+  But with Shift, Option or Ctrl (the key or the hot keys panel's sticky modifier), from the hot keys panel, in any other pane (a shell, a pager on the normal screen such as git log's less -X, Codex) and on an alternate screen (Claude Code's fullscreen TUI, its Ctrl+G editor, vim) the pane gets them as before; Home and End are unchanged
 Scenario: AC-03 edge — Shift+Insert and Ctrl+Insert
   When the user presses ⇧Insert (⌃Insert) with the terminal's input holding the keys
   Then the browser pastes (copies) as with ⌘V (⌘C): the page's paste and copy take it, as xterm and Windows do
@@ -1636,7 +1641,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 
 - [x] AC-01 — web/test/e2e_tmux.mjs, web/test/e2e_look.mjs, `cargo test manager::tests` (a problem goes on the fast path back), web/test/e2e_rows.mjs, web/test/e2e_header.mjs, web/test/e2e_live.mjs, web/test/dircolors.test.mjs, scripts/e2e_core.py, terminumd/src/tmux/titles_tests.rs
 - [x] AC-02 — `cargo test page::hist::request_tests`, `web/test/e2e_requests.mjs`, `node web/test/e2e_live.mjs requests`, web/test/e2e_tmux.mjs, web/test/e2e_live.mjs, web/test/e2e_livejitter.mjs, web/test/e2e_livelimit.mjs, web/test/e2e_openend.mjs, scripts/e2e_core.py, terminumd/src/page/hist_tests.rs
-- [x] AC-03 — terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
+- [x] AC-03 — terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_pagekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
 - [x] AC-04 — web/test/e2e_screen.mjs, web/test/e2e_switch.mjs, web/test/e2e_resize.mjs, web/test/e2e_livesplit.mjs, web/test/switchgate.test.mjs, scripts/e2e_sizing.py, terminumd/src/screen/rows_tests.rs
 - [x] AC-05 — web/test/e2e_screen.mjs, web/test/e2e_appscreen.mjs, web/test/e2e_codex.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_sizing.py
 - [x] AC-06 — web/test/e2e_screen.mjs, web/test/e2e_progcopy.mjs, web/test/e2e_liveclip.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_core.py

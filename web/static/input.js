@@ -122,6 +122,9 @@ export class Input {
         }, HOLD);
       } else stopChar();
       if ((this.options.insertClipboard() && clipboardInsert(e)) || (this.options.shiftClipboard() && clipboardShift(e) === "v")) return;
+      // Page Up and Page Down page the page's history in Claude Code's default TUI (AC-03); with a modifier, the program's
+      const page = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !this.mods.ctrl && !this.mods.alt ? { PageUp: -1, PageDown: 1 }[e.key] : 0;
+      if (page && this.options.pageScroll?.(page)) { e.preventDefault(); return; }
       let seq = encodeKey(e, this.options.appCursor());
       if (seq === "\x7f" && e.key === "Backspace") seq = this.backspace(e.repeat);   // held: words after a while
       const line = /^Arrow(Up|Down)$/.test(e.key) && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !this.mods.ctrl && !this.mods.alt

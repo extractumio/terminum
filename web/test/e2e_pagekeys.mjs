@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+// Page Up and Page Down (AC-03) against a fake terminumd (fake.mjs): in Claude Code's default TUI
+// they page the page's history and send nothing; with Shift, Option or Ctrl, on Claude Code's
+// alternate screen (its fullscreen TUI) and in a shell's pane (a pager such as git log's less -X
+// on the normal screen pages itself) they go to the pane; Home and End always go to the pane.
+
+import { check, runningIn } from "./check.mjs";
+import { drawn, group, item, line, openPage, pause, SCREEN, SIZES, THEME } from "./fake.mjs";
+
+const HIST = Array.from({ length: 400 }, (_, i) => line(`history line ${i}`));
+const ID = "tmux:local:terminum:%1";
+
+/** The page with one pane (Claude Code's when agent is "claude"), 400 lines of history, the input holding the keys. */
+async function opened(browser, device, agent) {
+  const screen = (sid, alt) => ({ t: "screen", sid, full: true, n: SCREEN.length, cols: 80, rows: SCREEN.length, alt, ch: SCREEN.map((l, i) => [i, l]) });
+  const layout = [group("main", [item(ID, "api", agent ? { agent, shell: false, sub: [agent, "~/work/api"] } : {})])];
+  const f = await openPage(browser, { device, layout, onSub: (msg, say) => {
+    say({ t: "theme", sid: msg.id, theme: THEME });
+    say({ t: "hist", mode: "reset", sid: msg.id, first: 0, oldest: 0, truncated: false, lines: HIST });
+    say(screen(msg.id, false));
+    return true;
+  } });
+  const { page, sent } = f;
+  await drawn(page);
+  await page.evaluate(() => { document.getElementById("kbd").focus(); const t = document.getElementById("term"); t.scrollTop = t.scrollHeight; });
+  await pause(page);
+  const at = () => page.evaluate(() => {
+    const t = document.getElementById("term");
+    return { top: t.scrollTop, height: t.clientHeight, line: parseFloat(getComputedStyle(t).lineHeight) || 16 };
+  });
+  const typed = async (key) => {
+    const from = sent.length;
+    await page.keyboard.press(key);
+    await pause(page);
+    return sent.slice(from).filter((m) => m.t === "in").map((m) => m.data).join("");
+  };
+  return { f, at, typed, fullScreen: async () => { f.say(screen(ID, true)); await pause(page); } };
+}
+
+export async function webPageKeys(browser, name) {
+  for (const [size, device] of SIZES) {
+    runningIn(`${name} ${size}`);
+    const c = await opened(browser, device, "claude");
+    try {
+      const end = await c.at();
+      const upSent = await c.typed("PageUp"), up = await c.at();
+      const want = end.height - end.line;
+      check("AC-03 Page Up in Claude Code's default TUI pages the history up by its height less a row, and sends nothing",
+        upSent === "" && Math.abs(end.top - up.top - want) <= 2, JSON.stringify({ upSent, moved: end.top - up.top, want }));
+      const downSent = await c.typed("PageDown"), down = await c.at();
+      check("AC-03 Page Down pages it down again, and sends nothing",
+        downSent === "" && Math.abs(down.top - up.top - want) <= 2, JSON.stringify({ downSent, moved: down.top - up.top }));
+      // a key the pane gets brings its cursor in sight, as typing does
+      const mods = [await c.typed("Shift+PageUp"), await c.typed("Alt+PageUp"), await c.typed("Control+PageDown")];
+      check("AC-03 with Shift, Option or Ctrl they go to Claude Code", mods.join() === "\x1b[5;2~,\x1b[5;3~,\x1b[6;5~", JSON.stringify(mods));
+      const homeEnd = [await c.typed("Home"), await c.typed("End")];
+      check("AC-03 Home and End go to the pane (the input's start and end)", homeEnd.join() === "\x1b[H,\x1b[F", JSON.stringify(homeEnd));
+      await c.fullScreen();
+      const full = [await c.typed("PageUp"), await c.typed("PageDown")];
+      check("AC-03 on Claude Code's alternate screen (its fullscreen TUI) they go to it", full.join() === "\x1b[5~,\x1b[6~", JSON.stringify(full));
+      check("AC-03 no page errors (Claude Code)", c.f.errors.length === 0, c.f.errors.join("; "));
+    } finally {
+      await c.f.close();
+    }
+    const s = await opened(browser, device, null);
+    try {
+      const before = await s.at(), shell = [await s.typed("PageUp"), await s.typed("PageDown")];
+      check("AC-03 in a shell's pane on the normal screen (a pager such as git log's) they go to the pane",
+        shell.join() === "\x1b[5~,\x1b[6~" && before.top > 0, JSON.stringify({ shell, before: before.top }));
+      check("AC-03 no page errors (shell)", s.f.errors.length === 0, s.f.errors.join("; "));
+    } finally {
+      await s.f.close();
+    }
+  }
+}
