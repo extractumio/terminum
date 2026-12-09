@@ -198,11 +198,14 @@ export class TermView {
     this.updateBottom();
   }
 
-  /** Page Up (-1) or Page Down (1) on the history: its height less a row, as a terminal pages; a typed line stops being followed. */
+  /** Page Up (-1) or Page Down (1) on the history, its height less a row, as a terminal pages, in Claude Code's
+   *  classic TUI alone (it does not page; pagers and full screens do): false elsewhere. A typed line stops being followed. */
   page(dir) {
+    if (this.agent !== "claude" || this.alt) return false;
     this.followUntil = 0;
     const line = parseFloat(getComputedStyle(this.term).lineHeight) || 16;
     this.term.scrollTop += dir * Math.max(line, this.term.clientHeight - line);
+    return true;
   }
 
   atBottom() { return this.end.pinned() || this.term.scrollHeight - this.term.scrollTop - this.term.clientHeight < 8; }

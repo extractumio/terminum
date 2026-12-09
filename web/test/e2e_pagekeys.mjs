@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// Page Up and Page Down (AC-03) against a fake terminumd (fake.mjs): in Claude Code's default TUI
+// Page Up and Page Down (AC-03) against a fake terminumd (fake.mjs): in Claude Code's classic TUI
 // they page the page's history and send nothing; with Shift, Option or Ctrl, with the hot keys
 // panel's sticky Alt or Ctrl, from that panel, on Claude Code's alternate screen (its fullscreen
 // TUI), in Codex's pane and in a shell's (a pager such as git log's less -X on the normal screen
@@ -35,7 +35,8 @@ async function opened(browser, device, agent) {
     await pause(page);
     return sent.slice(from).filter((m) => m.t === "in").map((m) => m.data).join("");
   };
-  return { f, at, typed, fullScreen: async () => { f.say(screen(ID, true)); await pause(page); } };
+  const frame = async (alt) => { f.say(screen(ID, alt)); await pause(page); };
+  return { f, at, typed, frame, fullScreen: () => frame(true) };
 }
 
 export async function webPageKeys(browser, name) {
@@ -46,7 +47,7 @@ export async function webPageKeys(browser, name) {
       const end = await c.at();
       const upSent = await c.typed("PageUp"), up = await c.at();
       const want = end.height - end.line;
-      check("AC-03 Page Up in Claude Code's default TUI pages the history up by its height less a row, and sends nothing",
+      check("AC-03 Page Up in Claude Code's classic TUI pages the history up by its height less a row, and sends nothing",
         upSent === "" && Math.abs(end.top - up.top - want) <= 2, JSON.stringify({ upSent, moved: end.top - up.top, want }));
       const downSent = await c.typed("PageDown"), down = await c.at();
       check("AC-03 Page Down pages it down again, and sends nothing",
@@ -55,6 +56,14 @@ export async function webPageKeys(browser, name) {
       check("AC-03 with Shift, Option or Ctrl they go to Claude Code", mods.join() === "\x1b[5;2~,\x1b[5;3~,\x1b[6;5~", JSON.stringify(mods));
       const homeEnd = [await c.typed("Home"), await c.typed("End")];
       check("AC-03 Home and End go to the pane (the input's start and end)", homeEnd.join() === "\x1b[H,\x1b[F", JSON.stringify(homeEnd));
+      // a key just typed keeps the cursor's row in sight for a while: Page Up ends that, so Claude Code's next frame leaves the page where it is
+      const typedEnd = await c.at();
+      await c.typed("PageUp");
+      const paged = await c.at();
+      await c.frame(false);
+      const framed = await c.at();
+      check("AC-03 Page Up right after a key the pane got stays paged when the next frame comes",
+        paged.top < typedEnd.top - 100 && Math.abs(framed.top - paged.top) <= 2, JSON.stringify({ typedEnd: typedEnd.top, paged: paged.top, framed: framed.top }));
       const tap = (label) => c.f.page.evaluate((l) => [...document.querySelectorAll("button.key")].find((b) => b.textContent === l).click(), label);
       await tap("Alt");
       const sticky = await c.typed("PageUp");
