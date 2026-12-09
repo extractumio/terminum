@@ -213,7 +213,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied }) {
   term.addEventListener("wheel", (e) => {
     if (!wheelOn() || !e.deltaY) return;
     e.preventDefault();
-    const line = parseFloat(getComputedStyle(term).lineHeight) || 16;
+    const line = view.lineHeight();
     lines += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * (view.screen.length || 24) : e.deltaY / line;
     if (Math.abs(lines) < 1) return;
     step(lines < 0 ? "wheelup" : "wheeldown", cellAt(e.clientX, e.clientY), e);
@@ -235,7 +235,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied }) {
     if (!touch.moved && Math.hypot(t.clientX - touch.x, t.clientY - touch.y) < 10) return;
     touch.moved = true;
     e.preventDefault();                           // the swipe is the program's: the alternate screen has no history
-    const line = parseFloat(getComputedStyle(term).lineHeight) || 16;
+    const line = view.lineHeight();
     const at = cellAt(touch.x, touch.y);
     while (Math.abs(t.clientY - touch.rest) >= line) {
       const up = t.clientY > touch.rest;          // a finger moving down shows what is above

@@ -254,7 +254,7 @@ async function selectionCut(page, ctx) {
     ready && tmux("display", "-p", "-t", pane, "#{cursor_flag}") === "0" && await until(() => page.evaluate(() => !!document.querySelector("#screen .inbox .cur")), 5000), tmux("display", "-p", "-t", pane, "#{cursor_flag}"));
   const LONG = "Еще один важный момент: при создании worktree папка project_memory должна быть симлинком на основную рабочую папку проекта, чтобы у всех копий были одинаковые актуальные версии и если они вносили изменения, чтобы они появлялись у всех. Подумай, как обеспечить";
   const shot = () => tmux("capture-pane", "-p", "-t", pane);
-  check("AC-40 real claude: its row knows the agent as soon as a frame shows it", await until(() => page.evaluate(() => /Claude Code/.test(document.querySelector("#sessions .item.on")?.textContent ?? "")), 2000));
+  check("AC-40 real claude: its row knows the agent as soon as a frame shows it", await knowsClaude(page, 2000));
   // the paragraph's rows on the page: its first and last character, each row's height
   const box = () => page.evaluate(() => {
     const rows = [...document.querySelectorAll("#screen .ln")], first = rows.find((l) => l.textContent.includes("Еще один")), last = rows.find((l) => l.textContent.includes("обеспечить"));
@@ -293,9 +293,12 @@ async function selectionCut(page, ctx) {
   close(tmux, pane);
 }
 
-/** Page Up and Page Down in Claude Code's default TUI page the page's history (AC-03). */
+/** The page's row of the shown pane names Claude Code within ms. */
+const knowsClaude = (page, ms) => until(() => page.evaluate(() => /Claude Code/.test(document.querySelector("#sessions .item.on")?.textContent ?? "")), ms);
+
+/** Page Up and Page Down in Claude Code's classic TUI page the page's history (AC-03). */
 async function paged(page, tmux, pane) {
-  const known = await until(() => page.evaluate(() => /Claude Code/.test(document.querySelector("#sessions .item.on")?.textContent ?? "")), 10000);
+  const known = await knowsClaude(page, 10000);
   const filled = await page.waitForFunction(() => { const t = document.getElementById("term"); return t.scrollHeight - t.clientHeight > 1000; }, null, { timeout: 10000 }).then(() => true, () => false);
   check("real claude (default): the filler's lines before it are history to page", filled);
   if (!filled) return;
@@ -303,10 +306,11 @@ async function paged(page, tmux, pane) {
   await page.waitForTimeout(300);
   const top = () => page.evaluate(() => document.getElementById("term").scrollTop);
   const end = await top(), screen = tmux("capture-pane", "-p", "-t", pane);
-  await page.keyboard.press("PageUp"); await page.waitForTimeout(300);
+  await page.keyboard.press("PageUp"); await until(async () => (await top()) < end, 3000);
   const up = await top();
-  await page.keyboard.press("PageDown"); await page.waitForTimeout(300);
+  await page.keyboard.press("PageDown"); await until(async () => (await top()) > up, 3000);
   const down = await top();
+  await page.waitForTimeout(300);   // a key the pane got would have redrawn it by now
   const same = tmux("capture-pane", "-p", "-t", pane) === screen;
   check("real claude (default): Page Up pages the page's history up and Page Down back, Claude Code gets neither",
     known && up < end - 100 && down > up + 100 && same, JSON.stringify({ known, end, up, down, same }));

@@ -203,11 +203,13 @@ export class TermView {
   page(dir) {
     if (this.agent !== "claude" || this.alt) return false;
     this.followUntil = 0;
-    const line = parseFloat(getComputedStyle(this.term).lineHeight) || 16;
+    const line = this.lineHeight();
     this.term.scrollTop += dir * Math.max(line, this.term.clientHeight - line);
     return true;
   }
 
+  /** A row's height in px. */
+  lineHeight() { return parseFloat(getComputedStyle(this.term).lineHeight) || 16; }
   atBottom() { return this.end.pinned() || this.term.scrollHeight - this.term.scrollTop - this.term.clientHeight < 8; }
   toBottom() { this.term.scrollTop = this.term.scrollHeight; this.updateBottom(); }
   updateBottom() { this.bottomBtn.hidden = this.atBottom(); }
