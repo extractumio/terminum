@@ -398,9 +398,10 @@ export class TermView {
       h: this.term.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
   }
 
-  /** One cell's advance at font size px, as the browser lays out the terminal font now loaded:
-   *  measured at that size, since Chromium on Linux rounds each advance to whole pixels (AC-04). */
-  cell(px) {
+  /** One cell's advance at font size px (the drawn one by default), as the browser lays out the terminal
+   *  font now loaded: measured at that size and scale, since Chromium on Linux rounds each advance to whole pixels (AC-04). */
+  cell(px = parseFloat(getComputedStyle(this.term).fontSize)) {
+    if (this.cellsDpr !== devicePixelRatio) { this.cells.clear(); this.cellsDpr = devicePixelRatio; }   // zoom, another display
     const key = Math.round(px * 10);
     let w = this.cells.get(key);
     if (w == null) {
