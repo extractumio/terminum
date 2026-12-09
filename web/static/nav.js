@@ -15,7 +15,7 @@ import { arranged } from "./reorder.js";
 import { PROJECT_HUES, el, hueColor, iconButton, plural, pointerKey, projectColor, projectHue } from "./listparts.js";
 import { boardUrl, taskUrl } from "./tasklink.js";
 import { atWork } from "./cardstate.js";
-import { headWords, hostLine } from "./navhost.js";
+import { headWords, hostLine, hostState, hostsInside, innerLine } from "./navhost.js";
 
 // A coding agent's state: waiting for the user, failed; working is its bar's pulse (folderBar), done nothing
 // but a quiet terminal mark and that pulse (atWork) while a shell, a monitor or a task it started still runs
@@ -237,26 +237,7 @@ export function row(item, current, onPick, movable, child = false, marked = new 
   return li;
 }
 
-/** The servers that stall now (navtools.js `showStall`): server id -> [what, since]; each said in its group (AC-132). */
-export const stalls = new Map();
-
-/** The shown pane's server is cut off or not read yet: its list says nothing of that pane (AC-81, AC-132). */
-export function serverDown(groups, id) {
-  const [, host, socket] = id.split(":");
-  return groups.some((g) => g.server === `${host}:${socket}` && (g.state === "reconnecting" || g.state === "failed"));
-}
-
-/** A host group's state, on a line under its name (AC-81): "" when attached, unless its record
- *  changed and is not used yet (AC-87); terminumd's `why` says "reconnecting (2 s)" or ssh's
- *  last line, which can be long. */
-export function hostState(g) {
-  if (g.state === "attached") return stalls.has(g.server) ? "not responding" : g.why || "";
-  if (g.state === "reconnecting") return g.why || "reconnecting";
-  if (g.state === "failed") return g.why || "failed";
-  if (g.state === "off") return "off";
-  if (g.state === "absent") return g.why || "not running";
-  return "";
-}
+export { hostState, serverDown, stalls } from "./navhost.js";
 
 // A group's header collapses and expands it; while a filter is typed every match is shown. A
 // host's group has a menu of its own (onHost(group, button)), also while it has no rows, and
@@ -327,6 +308,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
   const down = new Map(groups.filter((g) => g.host && !g.attached && g.state && g.state !== "attached").map((g) => [g.host, g.state]));
   let shown = 0;
   const { kids, topsOf, leftOf } = membership(groups, projects);
+  const inside = q ? new Map() : hostsInside(groups, leftOf, (g) => sessionsOf(g.items).map((it) => projectOfSession(groups, projects, it.id)), show);
   let above = null, tinted = 0;                    // the hue of the part drawn last; the groups tinted so far
   // New Window, a header's first button: one [+] for a project and a tmux session's group
   const newButton = (name, where, act) => iconButton("new", "plus", `New window in ${name}`, `A new window in ${where}`, act);
@@ -388,9 +370,10 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
       }
       sec.append(ul);
     }
+    for (const g of inside.get(p.id) ?? []) drawGroup(g, null, null, { sec, p });   // its host, at its foot (AC-290)
     frag.append(sec);
   };
-  const drawGroup = (g, id, below) => {
+  const drawGroup = (g, id, below, into = null) => {
     const left = leftOf(g), items = left.filter((it) => matches(it, q));
     const own = g.host || g.attached;            // a host's group, or a session of the user's tmux (AC-89)
     if (!items.length && !(own && !q)) return;
@@ -399,23 +382,22 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     const closed = !q && collapsed.has(key);
     const gs = g.state === "absent" && g.host && down.has(g.host) ? down.get(g.host) : g.state;
     const state = own ? hostState(g) : "";
-    const line = q ? null : hostLine(g, left, state, () => sessionsOf(g.items).map((it) => projectOfSession(groups, projects, it.id)));
-    const sec = el("section", `grp tinted ${g.kind}` + (g.host ? " hostgrp" : "") + (line ? " compact" : "") + (gs && gs !== "attached" ? ` ${gs}` : ""));
-    above = groupHue(tinted++, above, below);
-    sec.style.setProperty("--proj", hueColor(above));
+    const line = into ? innerLine(g, state, into.p) : q ? null : hostLine(g, left, state, () => sessionsOf(g.items).map((it) => projectOfSession(groups, projects, it.id)));
+    const sec = el("section", `grp ${into ? "hostin" : "tinted"} ${g.kind}` + (g.host ? " hostgrp" : "") + (line ? " compact" : "") + (gs && gs !== "attached" ? ` ${gs}` : ""));
+    if (!into) sec.style.setProperty("--proj", hueColor(above = groupHue(tinted++, above, below)));
     if (g.host) sec.style.setProperty("--hostc", hostColor(g.host));
     if (g.wid) sec.dataset.wid = g.wid;
-    sec.dataset.part = id;
+    if (!into) sec.dataset.part = id;            // inside a project it moves with it
     const h = el("h2");
-    if (g.wid && !q) h.dataset.drag = "part";
+    if (g.wid && !q && !into) h.dataset.drag = "part";
     const t = el("button", "toggle");
     t.type = "button";
     t.setAttribute("aria-expanded", String(!closed));
     t.addEventListener("click", () => onToggle(key));
     const chevron = icon("chevron-down", 14);
-    if (line) chevron.style.visibility = "hidden";   // nothing to open; kept, so the names line up
+    if (line != null) chevron.style.visibility = "hidden";   // nothing to open; kept, so the names line up
     t.append(chevron, kindMark("istmux", g.host ? `tmux session on ${g.host}` : "tmux session", [icon("terminal", 12)]), el("span", "label", g.label));
-    t.append(...headWords(g, line));
+    t.append(...headWords(g, line, !!into));
     // its sessions: the rows it lists (a project's are counted there), not the panes and quick shells under them
     const count = sessionCount(sessionsOf(left).length);
     if (closed && items.some((it) => it.id === current)) count.classList.add("on");   // the shown session is inside
@@ -452,7 +434,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
       again.onclick = () => onReconnect(g);
       sec.append(again);
     }
-    if (!closed && !line) {
+    if (!closed && line == null) {
       const ul = el("ul");
       if (g.wid) ul.dataset.wid = g.wid;
       // a tab's panes after its first (a coding agent's subagents) go under it, and a pane's quick
@@ -474,12 +456,12 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
       }
       sec.append(ul);
     }
-    frag.append(sec);
+    (into?.sec ?? frag).append(sec);
   };
   arranged(groups, projects, order).forEach(({ id, project, group }, i, parts) => {
     if (!show(project)) return;                    // the board's chosen projects (terminum-kanban.md AC-135)
     if (project) drawProject(project, id);
-    else drawGroup(group, id, parts[i + 1]?.project ? projectHue(parts[i + 1].project) : null);
+    else if (![...inside.values()].some((gs) => gs.includes(group))) drawGroup(group, id, parts[i + 1]?.project ? projectHue(parts[i + 1].project) : null);
   });
   // the counts stand in one column: as wide as the header with the most buttons
   list.style.setProperty("--acts-n", String(Math.max(2, ...[...frag.querySelectorAll(".acts")].map((a) => a.childElementCount))));

@@ -10,6 +10,10 @@
 .grp.project:not(:has(.item)) { padding-bottom: 0; }   /* a project with no session: its head alone */
 @media (max-width: 860px), (pointer: coarse) { .grp:is(.project, .tinted) { --name-h: 18px; } }
 .grp.project h2 .label { color: var(--name); }
+/* its host at its foot (terminum-remote.md AC-290): a quieter line in the host's color, no tint of its own */
+.grp.project > .grp.hostin { margin-top: var(--sp-1); }
+.grp.project > .grp.hostin h2 { font-weight: 500; }
+.grp.project > .grp.hostin h2 :is(.label, .gkind) { color: var(--hostc); }
 .grp.project .item.on { background: color-mix(in srgb, var(--proj) 16%, transparent); }   /* the shown session: its project's tint, deeper */
 .grp.project .pbar { opacity: .75; }
 /* a session gliding up to its project's top (listmove.js) passes over the rows it leaves, its own fill opaque */
