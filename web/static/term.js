@@ -36,6 +36,7 @@ export class TermView {
     this.pages = new Requests(send);
     this.theme = null; this.pal = []; this.cols = 0;
     this.recs = new WeakMap();   // row element -> its record (a bookmark's line, AC-57)
+    this.cells = new Map();   // font size (tenths of a px) -> one cell's advance (cell)
     this.end = openEnd({ term, toBottom: () => this.toBottom() });   // a session just opened keeps to its end
     this.reset();
     this.touching = false;
@@ -397,30 +398,40 @@ export class TermView {
       h: this.term.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
   }
 
-  /** One cell's advance per px of font size, for the terminal font now loaded. */
-  charRatio() {
-    if (this.ratio) return this.ratio;
-    const probe = document.createElement("span");
-    probe.textContent = "0".repeat(100);
-    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font-size:100px";
-    this.term.append(probe);
-    this.ratio = probe.getBoundingClientRect().width / 100 / 100;
-    probe.remove();
-    return this.ratio;
+  /** One cell's advance at font size px, as the browser lays out the terminal font now loaded:
+   *  measured at that size, since Chromium on Linux rounds each advance to whole pixels (AC-04). */
+  cell(px) {
+    const key = Math.round(px * 10);
+    let w = this.cells.get(key);
+    if (w == null) {
+      const probe = document.createElement("span");
+      probe.textContent = "0".repeat(100);
+      probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font-size:${key / 10}px`;
+      this.term.append(probe);
+      w = probe.getBoundingClientRect().width / 100;
+      probe.remove();
+      this.cells.set(key, w);
+    }
+    return w;
   }
 
   /** The text size chosen (the page's --size); a pane wider than the view is drawn smaller (app.js). */
   chosenSize() { return parseFloat(getComputedStyle(this.term).getPropertyValue("--size")); }
   /** True when tmux's rows are wider than the visible area at the chosen size. */
-  tooWide() { return this.cols * this.charRatio() * this.chosenSize() > this.inner().w; }
+  tooWide() { return this.cols * this.cell(this.chosenSize()) > this.inner().w; }
   /** The text size that fits the pane's columns in the view's width, at most a little over the chosen size (AC-04). */
-  fitPx() { return Math.min(Math.floor(((this.inner().w - 1) / this.cols / this.charRatio()) * 10) / 10, this.chosenSize() + 4); }
+  fitPx() {
+    const w = this.inner().w - 1;
+    let px = Math.min(Math.floor((w / this.cols / this.cell(100)) * 1000) / 10, this.chosenSize() + 4);
+    while (px > 1 && this.cols * this.cell(px) > w) px = Math.round(px * 10 - 1) / 10;   // whole-pixel advances
+    return px;
+  }
 
   /** Columns and rows that fit the visible area at font size px (the current one by default). */
   gridFit(px = null) {
     const { cs, w, h } = this.inner(), now = parseFloat(cs.fontSize), size = px || now;
     const line = (parseFloat(cs.lineHeight) || now * 1.25) / now * size;
-    return { cols: Math.floor(w / (this.charRatio() * size)), rows: Math.floor(h / line) };
+    return { cols: Math.floor(w / this.cell(size)), rows: Math.floor(h / line) };
   }
 }
 

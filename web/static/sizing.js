@@ -130,7 +130,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied }) {
     let y = rows.findIndex((r) => r.el.getBoundingClientRect().bottom > cy);
     if (y < 0) y = rows.length - 1;
     const box = rows[y].el.getBoundingClientRect();
-    const w = view.charRatio() * parseFloat(getComputedStyle(term).fontSize);
+    const w = view.cell(parseFloat(getComputedStyle(term).fontSize));
     const x = Math.max(0, Math.min((view.cols || 1) - 1, Math.floor((cx - box.left) / w)));
     return { x, y: view.screen.indexOf(rows[y]) };
   }
