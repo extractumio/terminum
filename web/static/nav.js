@@ -308,7 +308,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
   const down = new Map(groups.filter((g) => g.host && !g.attached && g.state && g.state !== "attached").map((g) => [g.host, g.state]));
   let shown = 0;
   const { kids, topsOf, leftOf } = membership(groups, projects);
-  const inside = q ? new Map() : hostsInside(groups, leftOf, (g) => sessionsOf(g.items).map((it) => projectOfSession(groups, projects, it.id)), show);
+  const { inside, placed } = q ? { inside: new Map(), placed: new Set() } : hostsInside(groups, leftOf, (g) => sessionsOf(g.items).map((it) => projectOfSession(groups, projects, it.id)), show);
   let above = null, tinted = 0;                    // the hue of the part drawn last; the groups tinted so far
   // New Window, a header's first button: one [+] for a project and a tmux session's group
   const newButton = (name, where, act) => iconButton("new", "plus", `New window in ${name}`, `A new window in ${where}`, act);
@@ -382,6 +382,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     const closed = !q && collapsed.has(key);
     const gs = g.state === "absent" && g.host && down.has(g.host) ? down.get(g.host) : g.state;
     const state = own ? hostState(g) : "";
+    // its one line instead of a list: a string (maybe "") at a project's foot or for a host all in projects, else null
     const line = into ? innerLine(g, state, into.p) : q ? null : hostLine(g, left, state, () => sessionsOf(g.items).map((it) => projectOfSession(groups, projects, it.id)));
     const sec = el("section", `grp ${into ? "hostin" : "tinted"} ${g.kind}` + (g.host ? " hostgrp" : "") + (line ? " compact" : "") + (gs && gs !== "attached" ? ` ${gs}` : ""));
     if (!into) sec.style.setProperty("--proj", hueColor(above = groupHue(tinted++, above, below)));
@@ -397,7 +398,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     const chevron = icon("chevron-down", 14);
     if (line != null) chevron.style.visibility = "hidden";   // nothing to open; kept, so the names line up
     t.append(chevron, kindMark("istmux", g.host ? `tmux session on ${g.host}` : "tmux session", [icon("terminal", 12)]), el("span", "label", g.label));
-    t.append(...headWords(g, line, !!into));
+    t.append(...headWords(g, line));
     // its sessions: the rows it lists (a project's are counted there), not the panes and quick shells under them
     const count = sessionCount(sessionsOf(left).length);
     if (closed && items.some((it) => it.id === current)) count.classList.add("on");   // the shown session is inside
@@ -461,7 +462,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
   arranged(groups, projects, order).forEach(({ id, project, group }, i, parts) => {
     if (!show(project)) return;                    // the board's chosen projects (terminum-kanban.md AC-135)
     if (project) drawProject(project, id);
-    else if (![...inside.values()].some((gs) => gs.includes(group))) drawGroup(group, id, parts[i + 1]?.project ? projectHue(parts[i + 1].project) : null);
+    else if (!placed.has(group)) drawGroup(group, id, parts[i + 1]?.project ? projectHue(parts[i + 1].project) : null);
   });
   // the counts stand in one column: as wide as the header with the most buttons
   list.style.setProperty("--acts-n", String(Math.max(2, ...[...frag.querySelectorAll(".acts")].map((a) => a.childElementCount))));

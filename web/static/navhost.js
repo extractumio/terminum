@@ -25,23 +25,28 @@ export function hostState(g) {
   return "";
 }
 
+/** Attached and saying nothing: no stall, no record waiting (AC-87), no Reconnect (AC-81). */
+const healthy = (g, said) => g.state === "attached" && !said && !g.reconnect;
+
 /** The hosts drawn at a project's foot (AC-290): a host's group listing no row of its own whose
- *  sessions (`held(g)`: the project of each) all stand in one project the list shows; project id -> groups. */
+ *  sessions (`held(g)`: the project of each) all stand in one project the list shows:
+ *  {inside: project id -> groups, placed: those groups}. */
 export function hostsInside(groups, leftOf, held, show) {
-  const inside = new Map();
+  const inside = new Map(), placed = new Set();
   for (const g of groups) {
     if (!g.host || g.attached || leftOf(g).length) continue;
     const [p, ...rest] = held(g);
     if (!p || rest.some((x) => x !== p) || !show(p)) continue;
     inside.set(p.id, [...(inside.get(p.id) ?? []), g]);
+    placed.add(g);
   }
-  return inside;
+  return { inside, placed };
 }
 
 /** The words of a host at project `p`'s foot: "connected" while healthy (its state says the rest,
  *  under it), then the project its other sessions reach when not `p`. */
 export function innerLine(g, said, p) {
-  const ok = g.state === "attached" && !said && !g.reconnect ? "connected" : "";
+  const ok = healthy(g, said) ? "connected" : "";
   return [ok, g.place?.name && g.place.name !== p.name ? `→ ${g.place.name}` : ""].filter(Boolean).join(" · ");
 }
 
@@ -50,18 +55,18 @@ export function innerLine(g, said, p) {
  *  (`held()`: the project of each), then the project its other sessions reach when not named
  *  already; null while it shows as a group. */
 export function hostLine(g, left, said, held) {
-  if (!g.host || g.attached || left.length || g.state !== "attached" || said || g.reconnect) return null;
+  if (!g.host || g.attached || left.length || !healthy(g, said)) return null;
   const projects = held(), names = [...new Set(projects.map((p) => p?.name).filter(Boolean))];
   const where = projects.length ? `${plural(projects.length, "session")} in ${names.join(", ")}` : "no sessions";
   return g.place?.name && !names.includes(g.place.name) ? `${where} · → ${g.place.name}` : where;
 }
 
-/** What follows a group's name in its header: its one `line` (none `inner`, at a project's foot,
- *  with no words), or the tmux session's name (a host's name where it differs from the label),
+/** What follows a group's name in its header: its one `line` ("" at a project's foot: no words),
+ *  or with none (null) the tmux session's name (a host's name where it differs from the label),
  *  where it is, and the project its sessions reach. */
-export function headWords(g, line, inner = false) {
+export function headWords(g, line) {
   const reach = g.place?.name ? `Sessions of this host in no project reach ${g.place.name}'s tasks as workers` : "";
-  if (line || inner) return line ? [Object.assign(el("span", "where", line), { title: reach })] : [];
+  if (line != null) return line ? [Object.assign(el("span", "where", line), { title: reach })] : [];
   const words = [];
   if (g.session) words.push(el("span", "tsess", g.session));      // a tmux group: its session's name; the rows name the host
   else if (g.host && g.host !== g.label) words.push(el("span", "host", g.host));
