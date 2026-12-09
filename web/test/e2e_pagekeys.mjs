@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // Page Up and Page Down (AC-03) against a fake terminumd (fake.mjs): in Claude Code's default TUI
-// they page the page's history and send nothing; with Shift, Option or Ctrl, on Claude Code's
-// alternate screen (its fullscreen TUI) and in a shell's pane (a pager such as git log's less -X
-// on the normal screen pages itself) they go to the pane; Home and End always go to the pane.
+// they page the page's history and send nothing; with Shift, Option or Ctrl, with the hot keys
+// panel's sticky Alt, from that panel, on Claude Code's alternate screen (its fullscreen TUI) and in a
+// shell's pane (a pager such as git log's less -X on the normal screen pages itself) they go to the
+// pane; Home and End always go to the pane.
 
 import { check, runningIn } from "./check.mjs";
 import { drawn, group, item, line, openPage, pause, SCREEN, SIZES, THEME } from "./fake.mjs";
@@ -55,6 +56,13 @@ export async function webPageKeys(browser, name) {
       check("AC-03 with Shift, Option or Ctrl they go to Claude Code", mods.join() === "\x1b[5;2~,\x1b[5;3~,\x1b[6;5~", JSON.stringify(mods));
       const homeEnd = [await c.typed("Home"), await c.typed("End")];
       check("AC-03 Home and End go to the pane (the input's start and end)", homeEnd.join() === "\x1b[H,\x1b[F", JSON.stringify(homeEnd));
+      const tap = (label) => c.f.page.evaluate((l) => [...document.querySelectorAll("button.key")].find((b) => b.textContent === l).click(), label);
+      await tap("Alt");
+      const sticky = await c.typed("PageUp");
+      const panel = [];
+      for (const label of ["PgUp", "PgDn"]) { const from = c.f.sent.length; await tap(label); await pause(c.f.page); panel.push(c.f.sent.slice(from).filter((m) => m.t === "in").map((m) => m.data).join("")); }
+      check("AC-03 with the hot keys panel's sticky Alt, Page Up goes to Claude Code", sticky === "\x1b\x1b[5~", JSON.stringify(sticky));
+      check("AC-03 the hot keys panel's PgUp and PgDn go to Claude Code", panel.join() === "\x1b[5~,\x1b[6~", JSON.stringify(panel));
       await c.fullScreen();
       const full = [await c.typed("PageUp"), await c.typed("PageDown")];
       check("AC-03 on Claude Code's alternate screen (its fullscreen TUI) they go to it", full.join() === "\x1b[5~,\x1b[6~", JSON.stringify(full));

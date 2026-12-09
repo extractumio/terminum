@@ -273,11 +273,11 @@ Scenario Outline: AC-03 happy path — special keys by name
 Scenario: AC-03 edge — paging with the arrows
   When the user presses Option+↑ or ⌘↑ (Option+↓, ⌘↓)
   Then the pane gets Page Up (Page Down), as tmux's PPage (NPage); with Shift too the arrow goes with its modifiers
-Scenario: AC-03 edge — Page Up and Page Down page the history in Claude Code's default TUI
-  Given the pane runs Claude Code in its default TUI (the normal screen, where it does not page)
+Scenario: AC-03 edge — Page Up and Page Down page the history in Claude Code's classic TUI
+  Given the pane runs Claude Code in its classic TUI (`"tui": "default"`, the normal screen, where it does not page)
   When the user presses Page Up (Page Down) with the terminal's input holding the keys
   Then the page's history scrolls up (down) by its height less one row, as a terminal pages its scrollback, and the pane gets nothing
-  But with Shift, Option or Ctrl (the key or the hot keys panel's sticky modifier), from the hot keys panel, in any other pane (a shell, a pager on the normal screen such as git log's less -X, Codex) and on an alternate screen (Claude Code's fullscreen TUI, its Ctrl+G editor, vim) the pane gets them as before; Home and End are unchanged
+  But with Shift, Option or Ctrl (the key or the hot keys panel's sticky modifier), from the hot keys panel, in any other pane (a shell, a pager on the normal screen such as git log's less -X, Codex) and on an alternate screen (Claude Code's fullscreen TUI, its Ctrl+G editor, vim) the pane gets them; Home and End go to the pane
 Scenario: AC-03 edge — Shift+Insert and Ctrl+Insert
   When the user presses ⇧Insert (⌃Insert) with the terminal's input holding the keys
   Then the browser pastes (copies) as with ⌘V (⌘C): the page's paste and copy take it, as xterm and Windows do

@@ -295,7 +295,9 @@ async function selectionCut(page, ctx) {
 
 /** Page Up and Page Down in Claude Code's default TUI page the page's history (AC-03). */
 async function paged(page) {
-  await page.waitForFunction(() => { const t = document.getElementById("term"); return t.scrollHeight - t.clientHeight > 1000; }, null, { timeout: 10000 }).catch(() => {});   // the filler's lines
+  const filled = await page.waitForFunction(() => { const t = document.getElementById("term"); return t.scrollHeight - t.clientHeight > 1000; }, null, { timeout: 10000 }).then(() => true, () => false);
+  check("real claude (default): the filler's lines before it are history to page", filled);
+  if (!filled) return;
   await page.evaluate(() => { document.getElementById("kbd").focus(); const t = document.getElementById("term"); t.scrollTop = t.scrollHeight; });
   await page.waitForTimeout(300);
   const top = () => page.evaluate(() => document.getElementById("term").scrollTop);

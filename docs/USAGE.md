@@ -205,6 +205,7 @@ settings.json (browsers that did not choose).
 | ⌘F | Search the history |
 | ⌘B | Open or close Files |
 | Option or ⌘ with ↑/↓ | Page up and down |
+| Page Up, Page Down | In Claude Code's classic TUI (`/tui classic`), page the history, which it does not page itself; with Shift, Option or Ctrl, and anywhere else, the program's |
 | ⌘Z, ⌘⇧Z | The program's undo (Claude Code, zsh, bash, fish) and redo (fish) |
 | ⌘X; Backspace, Delete | Cut or delete the text selected in a coding agent's input |
 | Ctrl+Shift+V, Ctrl+Shift+C | Paste clipboard text and copy the terminal selection. On by default on Linux and Windows. Turn off the shortcut pair in Settings to send both keys to the program. |
