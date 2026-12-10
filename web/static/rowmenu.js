@@ -43,6 +43,9 @@ export function longPress(el, at, onHold) {
   el.addEventListener("click", (e) => { if (held) { held = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
 
+/** The row menu's Take Out, its tooltip naming the project it leaves. */
+const takeOut = (b, project) => Object.assign(b, { title: `Take this session out of ${project.name}` });
+
 /** A list's new order (`ul`'s row ids): a project's sessions (AC-92), else a tmux session's windows. */
 export function saveOrder(send, ul, ids) {
   if (ul.dataset.project) send({ t: "project", action: "members", project: ul.dataset.project, keys: ids });
@@ -81,7 +84,7 @@ export function rowMenus({ list, send, item, projects, clone, orderList, groups,
       button("Clone", "clone", () => { hide(); clone(it); }),
       button("New Task…", "newtask", () => { hide(); location.href = newTaskUrl(id, mine?.id); }),
       button("Add to Project…", "project", () => projectMenu(it, mine, x, y)),
-      ...(mine ? [Object.assign(button("Take Out", "unproject", () => { hide(); send({ t: "project", action: "remove", id }); }), { title: `Take this session out of ${mine.name}` })] : []),
+      ...(mine ? [takeOut(button("Take Out", "unproject", () => { hide(); send({ t: "project", action: "remove", id }); }), mine)] : []),
       // as if nobody had opened it since its agent finished, on every page, until it is shown again (AC-93)
       // the Plan pane is the shown session's (AC-97): shown first, then opened
       button("Plan and Tasks…", "plan", () => { hide(); li.querySelector(":scope > .item").click(); document.dispatchEvent(new Event("planopen")); }),

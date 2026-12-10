@@ -4,7 +4,7 @@
 // it, opens a fold it is in, finds the text in the rows or in a widget's rendered text, puts it
 // a third from the terminal's top and marks it with a wavy line on its left. The widgets keep it there while they are drawn
 // around it (widgets.js pin) until the user scrolls, taps, clicks or types.
-import { loose, part, rangeOf, rangeOfText, textNodes } from "./marktext.js";
+import { loose, part, rangeOf, rangeOfText, renderedBody, textNodes } from "./marktext.js";
 
 const WAIT = 15000;            // ms for the bridge's answer
 const CONTEXT = 40;            // lines loaded above the bookmark
@@ -185,7 +185,7 @@ export class Jumper {
     const count = (text) => { let c = 0, i = -1; while ((i = text.toLowerCase().indexOf(needle.toLowerCase(), i + 1)) >= 0) c++; return c; };
     for (const [anchor, h] of this.widgets.hosts) {
       if (h.raw || !h.rows.includes(rec.el)) continue;
-      const body = anchor.shadowRoot?.querySelector(".wg .body");
+      const body = renderedBody(anchor);
       if (!needle || !body) return anchor;                         // its widget, its text drawn there (not yet)
       if (!this.exact) return first(textNodes(body)) || anchor;
       // the rendered text holds the region's matches in order: those on its rows before this one first
