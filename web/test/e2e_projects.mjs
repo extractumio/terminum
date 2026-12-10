@@ -295,7 +295,7 @@ export async function webProjects(browser, name) {
   const inProject = await menuItems(page);
   await page.click('#rowmenu button[data-action="up"]');
   check("AC-92 a project's session moves in the project; its menu removes it from the project",
-    inProject.includes("Remove from Group 1") && JSON.stringify(last(sent, "project")?.keys) === JSON.stringify([ID(3), ID(1)]), JSON.stringify({ inProject, m: last(sent, "project") }));
+    inProject.includes("Take Out") && JSON.stringify(last(sent, "project")?.keys) === JSON.stringify([ID(3), ID(1)]), JSON.stringify({ inProject, m: last(sent, "project") }));
 
   await page.click('#sessions .item[data-id$="%3"]');
   await pause(page, 200);

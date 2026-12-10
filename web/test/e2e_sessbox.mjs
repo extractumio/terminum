@@ -99,6 +99,8 @@ export async function webSessBox(browser, name) {
   let { page } = f;
   await page.click('#agentbar .agentcard[data-agent="a1"] .agsess');
   let d = await dock(page);
+  const tall = await page.evaluate(() => Math.round(document.getElementById("sesstext").getBoundingClientRect().height));
+  check(`AC-204 ${at} its box is six lines tall (7rem) while empty`, tall === 112, String(tall));
   const placed = await page.evaluate(() => { const c = document.querySelector("#agentbar .agentcard").getBoundingClientRect(), k = document.getElementById("sesscompose").getBoundingClientRect(); return k.top >= c.bottom; });
   check(`AC-204 ${at} a card's + Session opens the dock under the pool's cards, for that agent, its box in focus, its key expanded`,
     d.open && placed && d.agent === "Opus reviewer" && d.focus === "sesstext" && JSON.stringify(d.keys) === '["true","false"]' && !(await page.isVisible("#agentbox[open]")), JSON.stringify(d));

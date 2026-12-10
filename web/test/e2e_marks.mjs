@@ -383,7 +383,24 @@ export async function webMarks(browser, name = "") {
   if (picked) await page.click("#markadd");
   const fromWidget = picked && await page.textContent("#marktext");
   check(`${at} text selected in a rendered widget gets [+] too, with its rendered text`, /^A small tool/.test(fromWidget ?? ""), String(fromWidget));
-  if (picked) await page.click('#markbox button[value="cancel"]');
+  if (picked) {
+    await page.fill("#marknote", "in a widget");
+    await page.press("#marknote", "Meta+Enter");
+    await page.waitForFunction(() => !document.getElementById("markbox").open, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => document.getElementById("markline")?.hidden === false, null, { timeout: 3000 }).catch(() => {});
+  }
+  const inWidget = await page.evaluate(() => { const l = document.getElementById("markline"), r = l?.range;
+    return { shown: !!l && !l.hidden && l.getBoundingClientRect().height > 0, shadow: r?.startContainer?.getRootNode() instanceof ShadowRoot, text: r?.toString().slice(0, 20) }; });
+  check(`${at} a bookmark saved from text selected in a rendered widget has its wavy line at once, on the rendered text`,
+    inWidget.shown && inWidget.shadow && /^A small tool/.test(inWidget.text ?? ""), JSON.stringify(inWidget));
+  // a quote asked about there (AC-37): its light blue wavy line too, found in the rendered text
+  const fromRendered = sent.filter((m) => m.t === "mark" && !m.id).at(-1);
+  say({ t: "askedmarks", sid: "S1", items: fromRendered ? [{ n: 9, text: fromRendered.text, line: fromRendered.n }] : [] });
+  await page.waitForFunction(() => [...document.querySelectorAll("#term .askline")].some((l) => !l.hidden), null, { timeout: 3000 }).catch(() => {});
+  const askedThere = await page.evaluate(() => [...document.querySelectorAll("#term .askline")].filter((l) => !l.hidden).map((l) => Math.round(l.getBoundingClientRect().height)));
+  check(`${at} Ask: a quote selected in a rendered widget keeps its wavy line there`, askedThere.length === 1 && askedThere[0] > 0, JSON.stringify({ fromRendered, askedThere }));
+  say({ t: "askedmarks", sid: "S1", items: [] });
+  await page.waitForFunction(() => document.getElementById("toast")?.hidden !== false, null, { timeout: 6000 }).catch(() => {});   // "Bookmarked." gone: the Ask checks read the toast
 
   await askChecks({ page, sent, say, at, layout: LAYOUT, selectRow });   // the dialog (e2e_ask.mjs)
   check(`${at} no page error or CSP violation`, !errors.length && !(await page.evaluate(() => window.csp)).length, JSON.stringify([errors, await page.evaluate(() => window.csp)]));

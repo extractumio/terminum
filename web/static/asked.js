@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // Quotes asked about (AC-37): the text the user asked the agent about (Ask's Add to Chat or Send
 // to Agent) stays marked in the terminal with a light blue wavy line down its left, beside its
-// rows (as a reminder's quote is: reminders.css), where it was selected. terminumd keeps them per
-// pane (`asked`, `askedmarks`), so every page of the pane shows them. Each is found by its text,
+// rows (as a reminder's quote is: reminders.css), where it was selected, also in a widget's
+// rendered text. terminumd keeps them per pane (`asked`, `askedmarks`), so every page of the pane
+// shows them. Each is found by its text,
 // spaces counted as one, at the occurrence nearest the line its selection began on (never its copy
 // in the message sent: Ask's own quote), among the rows within a screen of the visible ones
 // (linkmarks.js); that line is the page's numbering, which a new width, a reload or a pane switch
@@ -10,6 +11,7 @@
 // left gutter (as a bookmark brought into view: markjump.js), the rows' DOM left as it is.
 import { sentCopy } from "./ask.js";
 import { nearRows } from "./linkmarks.js";
+import { renderedBody, rowOf, textNodes } from "./marktext.js";
 import { continues, joinedText } from "./rowtext.js";
 
 const NEAR_LINE = 30;               // lines from where it was selected an occurrence may stand
@@ -55,7 +57,17 @@ export function askedMarks({ term, boxes, view, send, sid }) {
       text += p.text + "\n";
       para = [];
     };
-    for (const row of nearRows(term, boxes)) { para.push(row); if (!continues(row)) take(); }
+    for (const row of nearRows(term, boxes)) {
+      const body = renderedBody(row);
+      if (body) {                            // a widget's rendered text stands for its rows (AC-56): its own paragraph
+        if (para.length) take();
+        for (const node of textNodes(body)) { pieces.push({ node, at: text.length }); text += node.data; }
+        text += "\n";
+        continue;
+      }
+      para.push(row);
+      if (!continues(row)) take();
+    }
     if (para.length) take();
     const { out, at } = squeeze(text);
     const point = (offset, end) => {         // a text offset as a node and an offset in it
@@ -72,7 +84,7 @@ export function askedMarks({ term, boxes, view, send, sid }) {
       let best = null;
       for (let i = out.indexOf(want); i >= 0; i = out.indexOf(want, i + 1)) {
         if (sentCopy(out.slice(Math.max(0, i - 40), i))) continue;   // the quote as sent, in the user's message
-        const a = point(at[i], false), line = a ? view.lineOf(a.node.parentElement?.closest(".ln")) : null;
+        const a = point(at[i], false), line = a ? view.lineOf(rowOf(a.node)) : null;
         if (line == null) continue;
         const far = Math.abs(line - item.line);
         if (far <= reach && (!best || far < best.far)) best = { i, a, far };

@@ -46,6 +46,12 @@ export const foundBy = (item) => (item.by ? item.note : item.text);
 
 export const titleOf = (item, max = 120) => oneLine(item.note, true, 200) || oneLine(item.text, !!item.by, max);
 
+/** A widget's rendered body on its host row (AC-56); none in Raw, where its rows show. */
+export const renderedBody = (row) => (row.classList.contains("wg-host") && !row.classList.contains("wg-raw") ? row.shadowRoot?.querySelector(".wg .body") : null);
+
+/** The row a text node is on: in a widget's shadow root, the row that holds the widget. */
+export const rowOf = (node) => node.parentElement?.closest(".ln") ?? node.getRootNode().host ?? null;
+
 /** The text nodes under `root` (an element or a shadow root's part), in order. */
 export function textNodes(root) {
   const out = [];

@@ -51,6 +51,10 @@ export async function webSections(browser, name) {
     await setWidth(440);
     const roomy = await look(HEAD);
     check("AC-167 a 440 px list: the shown section keeps its word", roomy.words.join() === "Sessions" && roomy.apart && roomy.inside && roomy.lines === 1, JSON.stringify(roomy));
+    await setWidth(620);
+    const wide = await look(HEAD), widths = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} a`)].map((a) => Math.round(a.getBoundingClientRect().width)), HEAD);
+    check("AC-167 a 620 px list: every section's word, the keys of one width, one line with the head's keys",
+      wide.words.join() === "Sessions,Kanban,Dashboard,Messages" && new Set(widths).size === 1 && wide.apart && wide.inside && wide.lines === 1, JSON.stringify({ wide, widths }));
     await setWidth(200);
     const least = await look(HEAD);
     check("AC-167 the narrowest list: the keys go under the sections, none cut or over another", least.shown && least.apart && least.inside && least.lines === 2, JSON.stringify(least));

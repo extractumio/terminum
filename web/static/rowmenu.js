@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The session list's menus: a row's on a right click or a long press (Close Session, Clone, Add to Project,
-// Remove from Project, Mark as Unread or Read, Show Last 300 Lines (AC-96), Diagnostics (AC-100), Split Below, Right and Left (its quick shell, AC-88),
+// Take Out (of its project), Mark as Unread or Read, Show Last 300 Lines (AC-96), Diagnostics (AC-100), Split Below, Right and Left (its quick shell, AC-88),
 // Move to the Top, to the Bottom, Up, Down, Move to Session…; AC-07, AC-92, AC-93), and a project's, on its ⋯ or a right click on its header (New Window, Rename, the same moves among the
 // projects, Delete Project, Close Project; AC-92), and a tmux session's group's, the same way (New Window,
 // moves among the groups, Close Group; AC-07). A move reorders the row among its group's: a project's
@@ -43,6 +43,9 @@ export function longPress(el, at, onHold) {
   el.addEventListener("click", (e) => { if (held) { held = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
 
+/** The row menu's Take Out, its tooltip naming the project it leaves. */
+const takeOut = (b, project) => Object.assign(b, { title: `Take this session out of ${project.name}` });
+
 /** A list's new order (`ul`'s row ids): a project's sessions (AC-92), else a tmux session's windows. */
 export function saveOrder(send, ul, ids) {
   if (ul.dataset.project) send({ t: "project", action: "members", project: ul.dataset.project, keys: ids });
@@ -81,7 +84,7 @@ export function rowMenus({ list, send, item, projects, clone, orderList, groups,
       button("Clone", "clone", () => { hide(); clone(it); }),
       button("New Task…", "newtask", () => { hide(); location.href = newTaskUrl(id, mine?.id); }),
       button("Add to Project…", "project", () => projectMenu(it, mine, x, y)),
-      ...(mine ? [button(`Remove from ${mine.name}`, "unproject", () => { hide(); send({ t: "project", action: "remove", id }); })] : []),
+      ...(mine ? [takeOut(button("Take Out", "unproject", () => { hide(); send({ t: "project", action: "remove", id }); }), mine)] : []),
       // as if nobody had opened it since its agent finished, on every page, until it is shown again (AC-93)
       // the Plan pane is the shown session's (AC-97): shown first, then opened
       button("Plan and Tasks…", "plan", () => { hide(); li.querySelector(":scope > .item").click(); document.dispatchEvent(new Event("planopen")); }),
