@@ -25,7 +25,7 @@
 .sesshead h3 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-label); font-weight: var(--fw-head); }
 #sessagent { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .sessdot { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--ag); }
-#sesstext { box-sizing: border-box; width: 100%; min-height: 0; max-height: 30dvh; padding: var(--sp-2); resize: vertical; field-sizing: content; }
+#sesstext { box-sizing: border-box; width: 100%; min-height: min(7rem, 30dvh); max-height: 30dvh; padding: var(--sp-2); resize: vertical; field-sizing: content; }
 #sesserror { margin: 0; color: var(--danger-text); }
 .sessfoot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .sessfoot .hint { flex: 1 1 auto; min-width: 0; color: var(--muted-text); font-size: var(--fs-meta); }
