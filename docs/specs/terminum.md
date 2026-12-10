@@ -421,7 +421,7 @@ Scenario: AC-07 happy path — Clone and the row's menu
   When the user presses Clone on window "api" (or picks Clone in its menu)
   Then terminumd runs "new-window -a -t @2 -c '/Users/alex/work/api'" (right after it, in its folder, a shell: its program is not copied) and the page shows the new pane within 2 s (the `new` message, a group's window after the shown pane's, stays for scripts); a session of a project gives the project's window, in the session's own folder, not the project's (AC-92); one a second per client, as New window; a host that is not attached offers no Clone
   When the user right-clicks a row, or rests a finger on it (0.35 s) and lifts it without moving
-  Then a modal menu opens there (the page shaded behind it; a press outside closes it and reaches nothing under it; Esc too; below the finger; from the keyboard's menu key or ⇧F10 at the row, ↑ ↓ through it): Close Session first (asked first: "Close the session api? The program running in it (claude) ends."; the keys' focus starts on the item after it), then Clone, Add to Project…, Remove from <project> (in one), Move to the Top, Move Up, Move Down, Move to the Bottom (those its place allows); its head names the session and has × to close it
+  Then a modal menu opens there (the page shaded behind it; a press outside closes it and reaches nothing under it; Esc too; below the finger; from the keyboard's menu key or ⇧F10 at the row, ↑ ↓ through it): Close Session first (asked first: "Close the session api? The program running in it (claude) ends."; the keys' focus starts on the item after it), then Clone, Add to Project…, Take Out (in a project: out of it, its tooltip naming it), Move to the Top, Move Up, Move Down, Move to the Bottom (those its place allows); its head names the session and has × to close it
   And a move reorders the row among its group's rows: a tmux session's windows in tmux ("swap-window"), a project's sessions in the project
 Scenario: AC-07 happy path — rename and reorder
   When the user presses the pencil beside the title, types "deploy" and presses Enter
@@ -1058,7 +1058,7 @@ Scenario: AC-167 happy path — tasks that wait
   Then Kanban's key counts the tasks that wait for the user or failed (terminum-kanban.md AC-117) on the session page and the board; the other pages do not count them
 
 Scenario: AC-167 edge — words where they fit
-  Then a page's head 620 px wide or more shows each section's icon and word; a narrower one, and a list's head from 350 px, the shown section's word and the others' icons; a narrower list's head icons only
+  Then a page's head 620 px wide or more and a list's head 600 px wide or more show each section's icon and word, the keys of one width; a narrower page's head, and a list's head from 350 px, the shown section's word and the others' icons; a narrower list's head icons only
   And in a list too narrow for one line (under about 270 px) the head's keys stand on a line under the sections; none is cut, none over another; the head is then taller, and the list's first group starts under the terminal's top
 
 Scenario: AC-167 edge — the filter gives its room

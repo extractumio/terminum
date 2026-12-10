@@ -78,6 +78,13 @@
 .nav-head .sections a:not([aria-current]), #app #bar > .sections a { --word: none; --sx: var(--sp-2); }
 @container (max-width: 349px) { .nav-head .sections a { --word: none; --sx: var(--sp-2); } }
 @container (max-width: 619px) { .msg-page .sections a:not([aria-current]) { --word: none; --sx: var(--sp-2); } }
+/* room for every word (a page's head from 620 px, a list's head from 600 px: 580 inside its padding): every section its
+   word, the keys of one width, the widest's */
+@container (min-width: 580px) {
+  .nav-head .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .nav-head .sections a, .nav-head .sections a:not([aria-current]) { --word: inline; --sx: var(--sp-1); }
+}
+@container (min-width: 620px) { .msg-page .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; } }
 @media (max-width: 860px) { .sections { flex: 1 1 0; min-width: 0; } }   /* a phone: across its row (the list's sheet, a page's head) */
 /* in a bar beside a hidden list (a computer's): icons, after ☰ */
 #app #bar > .sections { display: none; }
