@@ -50,6 +50,12 @@ export const docState = (page) => page.evaluate(() => ({ ...window.doc,
   widgets: [...document.querySelectorAll("#term .ln.wg-host")].filter((h) => h.shadowRoot?.querySelector('.wg[data-kind="markdown"]')).length,
   last: [...document.querySelectorAll("#term .ln.wg-host")].map((h) => h.shadowRoot?.querySelector('.wg[data-kind="markdown"] h2:last-of-type')?.textContent).find(Boolean) ?? null }));
 
+/** The document's frames as AC-31 wants them once it is drawn: `at` names the run, `what` the document. */
+export function checkDoc(at, what, s) {
+  check(`${at} ${what} growing past the screen: once drawn, no frame shows its rows as text`, s.drawn && s.raw === 0, JSON.stringify(s));
+  check(`${at} … nor an empty widget, nor its diagram as source`, s.empty === 0 && s.diagram && s.undrawn === 0, JSON.stringify(s));
+}
+
 export async function webWidgetGrow(browser, name = "") {
   const at = `AC-31 web app${name}:`;
   for (const agent of [true, false]) {
@@ -62,8 +68,7 @@ export async function webWidgetGrow(browser, name = "") {
     for (const part of parts) { await t.print(o.page, part); await advance(o.page, 300); }
     await advance(o.page, 300);
     const s = await docState(o.page);
-    check(`${at} ${what} growing past the screen: once drawn, no frame shows its rows as text`, s.drawn && s.raw === 0, JSON.stringify(s));
-    check(`${at} … nor an empty widget, nor its diagram as source`, s.empty === 0 && s.diagram && s.undrawn === 0, JSON.stringify(s));
+    checkDoc(at, what, s);
     check(`${at} … and it is one widget with its last line`, s.widgets === 1 && s.last === "Step 11", JSON.stringify(s));
     if (agent) {
       // another reply under it is another document: text until 150 ms unchanged, as any new region

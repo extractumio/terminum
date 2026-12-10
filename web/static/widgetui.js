@@ -173,7 +173,11 @@ const diagrams = new Map(), DIAGRAMS = 50;
 /** A Mermaid diagram as an image (SVG data URL, the panel's own: mermaid.ts), opened full screen on a click. */
 async function diagram(source, dark) {
   const key = `${dark}:${source}`, drawn = diagrams.get(key);
-  if (drawn) return drawn.cloneNode();             // its picture decoded already: drawn in the frame it goes in
+  if (drawn) {
+    diagrams.delete(key);                          // the most recently used go last
+    diagrams.set(key, drawn);
+    return drawn.cloneNode();                      // its picture decoded already: drawn in the frame it goes in
+  }
   const img = await (await renderers()).diagramImage(source, dark);   // in place at its size at once: the page does not move later
   img.dataset.act = "zoom";
   diagrams.set(key, img);

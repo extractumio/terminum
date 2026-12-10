@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { check, shownPane, slack, until } from "./check.mjs";
-import { docState, reply, watchDoc } from "./e2e_widgetgrow.mjs";
+import { checkDoc, docState, reply, watchDoc } from "./e2e_widgetgrow.mjs";
 
 export async function liveWidgetGrow(page, { tmux, work }) {
   const shown = await shownPane(page, { tmux, work });
@@ -30,8 +30,7 @@ export async function liveWidgetGrow(page, { tmux, work }) {
       await until(() => page.evaluate(() => document.getElementById("term").innerText.includes("done-grow")), 60000));
     await until(async () => (await docState(page)).last === "Step 29");
     const s = await docState(page);
-    check("AC-31 live: a real program's Markdown growing past the screen: once drawn, no frame shows its rows as text", s.drawn && s.raw === 0, JSON.stringify(s));
-    check("AC-31 live: … nor an empty widget, nor its diagram as source", s.empty === 0 && s.diagram && s.undrawn === 0, JSON.stringify(s));
+    checkDoc("AC-31 live:", "a real program's Markdown", s);
   } finally {
     try { await page.click(`#sessions .item[data-id$=":${shown}"]`); }
     finally {
