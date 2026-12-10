@@ -120,7 +120,7 @@ const settings = pageSettings({ toast, setLayout: (rows) => { input.setLayout(ro
 const input = new Input({ kbd: $("kbd"), kbdButton: $("kbdbtn"), term: $("term"), panel: $("hotkeys"), pasteDialog: $("pastebox"),
   send: (data, path, e) => { if (data === "\r") sent.enter(); send({ t: "in", data, ...trace.keyFields(data, path, e) }); sizing.typed(); if (data.includes("\r")) st.ran = true; },
   options: { appCursor: () => st.appCursor || view.alt, bracketed: () => st.bracketed, ...clipboardSettings(store), shown: () => !!st.sid, sid: () => st.sid, onTyped: (line, path) => { if (path !== "asked") view.typed(); st.undone = false; if (!line) boxMoves.forget(); }, status: toast, pasteImage: files.pasteImage, pickFile,
-    tapLink: (x, y) => tapLink(x, y), tapMove: (x, y) => tapMove(x, y), holdMenu: (x, y) => editMenu(x, y), undo: () => undoRedo(false, true), inBox: () => !!boxMoves.state(), cellWidth: () => view.charRatio() * parseFloat(getComputedStyle($("term")).fontSize),
+    tapLink: (x, y) => tapLink(x, y), tapMove: (x, y) => tapMove(x, y), holdMenu: (x, y) => editMenu(x, y), undo: () => undoRedo(false, true), inBox: () => !!boxMoves.state(), cellWidth: () => view.cell(),
     // Ctrl+W deletes a word: in an agent's input box; at a shell's prompt, not after an Enter until the list says the shell is back (nano: search)
     lineMove: (d, repeat) => (findItem(st.groups, st.sid)?.item.agent ? boxMoves.line(d, st.appCursor, repeat) : null),
     wordDeletes: () => { const it = st.sid && findItem(st.groups, st.sid)?.item; return !!(it?.agent ? view.box : it?.shell && !st.ran); } } });
@@ -221,7 +221,7 @@ files.bindDrop($("term"));
 
 const tools = navTools({ send, store, onCreated: (m) => { if (!m.stay) pick(m.id); }, current: () => (st.sid && findItem(st.groups, st.sid)) || null, groups: () => st.groups, projects: () => st.projects,
   onResize: () => view.keepBottom(applyFit), onRenamed: () => (computer.matches ? focusTerminal() : document.activeElement?.blur()) });
-dockGrip({ store, cellWidth: () => view.charRatio() * view.chosenSize(), onResize: () => view.keepBottom(applyFit) });   // docked Files' width (AC-70)
+dockGrip({ store, cellWidth: () => view.cell(view.chosenSize()), onResize: () => view.keepBottom(applyFit) });   // docked Files' width (AC-70)
 const menu = paneMenu({ send, pick: (id) => pick(id), signOut: () => conn.signOut(), copy: (text) => input.copySelection(text) });
 const quick = quickShell({ send, store, current: () => (st.sid && findItem(st.groups, st.sid)) || null, item: (id) => findItem(st.groups, id)?.item,
   pick: (id) => pick(id), askConfirm, narrow, notify: toast });
@@ -441,7 +441,7 @@ function applyFit() {
 }
 view.onCols = () => view.keepBottom(applyFit);   // the pane's width changed
 view.onAlt = () => { sizing.sync(); view.keepBottom(applyFit); };
-document.fonts?.addEventListener("loadingdone", () => { view.ratio = 0; view.keepBottom(applyFit); });
+document.fonts?.addEventListener("loadingdone", () => { view.cells.clear(); view.keepBottom(applyFit); });
 
 function syncControls() {
   $("appcur").checked = st.appCursor;
