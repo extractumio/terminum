@@ -167,10 +167,17 @@ function tableElement({ head, rows, align, marks }) {
   return table;
 }
 
+// diagrams drawn, by darkness and source: a document drawn again as it grows takes its image at once (AC-31)
+const diagrams = new Map(), DIAGRAMS = 50;
+
 /** A Mermaid diagram as an image (SVG data URL, the panel's own: mermaid.ts), opened full screen on a click. */
 async function diagram(source, dark) {
+  const key = `${dark}:${source}`, drawn = diagrams.get(key);
+  if (drawn) return drawn.cloneNode();             // its picture decoded already: drawn in the frame it goes in
   const img = await (await renderers()).diagramImage(source, dark);   // in place at its size at once: the page does not move later
   img.dataset.act = "zoom";
+  diagrams.set(key, img);
+  if (diagrams.size > DIAGRAMS) diagrams.delete(diagrams.keys().next().value);
   return img;
 }
 

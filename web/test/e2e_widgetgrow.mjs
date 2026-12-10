@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+// AC-31 a Markdown document drawn on the screen stays drawn while it grows (on the fake bridge of
+// e2e_widgets.mjs, the terminal played by e2e_widgetsteady.mjs): a coding agent's reply or a
+// shell's output, printed a few lines at a time past the screen's height, never shows its rows as
+// text once drawn, nor an empty widget; another document still waits its 150 ms.
+
+import { check } from "./check.mjs";
+import { open } from "./e2e_widgets.mjs";
+import { terminal } from "./e2e_widgetsteady.mjs";
+import { advance } from "./widgettime.mjs";
+
+const filler = (n) => Array.from({ length: n }, (_, i) => `line ${i}`);
+/** A reply of 70 lines in its parts as printed, longer than the 24-row terminal: its head scrolls into
+ *  the history as it grows. A fence comes whole: until its closing line it is no part of the document. */
+export function reply(agent, steps = 12) {
+  const parts = [["⏺ # Plan", "", "  Some **bold** text.", ""], ["  ```mermaid", "  graph TD", "    A-->B", "  ```", ""]];
+  for (let i = 0; i < steps; i++) parts.push([`  ## Step ${i}`, ""], [`  - item ${i} a`, `  - item ${i} b`, ""]);
+  return agent ? parts : parts.map((p) => p.map((t) => t.replace(/^⏺ |^ {2}/, "")));
+}
+
+// in the page, each frame right before it is painted: once the document is drawn, whether a row of
+// it shows as text, its widget is empty, or its diagram went back to its source
+export function watchDoc(texts) {
+  const want = new Set(texts.filter((t) => t.trim())), s = (window.doc = { frames: 0, drawn: false, raw: 0, first: null, empty: 0, undrawn: 0 });
+  const probe = document.createElement("div");
+  probe.style.cssText = "position: fixed; left: -10px; top: 0; height: 1px; width: 1px;";
+  document.body.append(probe);
+  const term = document.getElementById("term");
+  let odd = false;
+  new ResizeObserver(() => {
+    s.frames++;
+    const body = [...term.querySelectorAll(".ln.wg-host:not(.wg-raw)")].map((h) => h.shadowRoot?.querySelector('.wg[data-kind="markdown"] .body')).find(Boolean);
+    if (body?.childElementCount) s.drawn = true;
+    if (!s.drawn) return;
+    const t = term.getBoundingClientRect();
+    const raw = [...term.querySelectorAll(".ln:not(.wg-host):not(.wg-hid)")].find((el) => {
+      const r = el.getBoundingClientRect();
+      return want.has(el.textContent) && r.height && r.bottom > t.top && r.top < t.bottom;
+    });
+    if (raw) { s.raw++; s.first ??= raw.textContent; }
+    if (!body?.childElementCount) s.empty++;
+    const img = body?.querySelector("img.diagram");
+    if (img?.complete && img.naturalWidth) s.diagram = true;
+    else if (s.diagram) s.undrawn++;
+  }).observe(probe);
+  const tick = () => { odd = !odd; probe.style.width = odd ? "2px" : "1px"; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+export const docState = (page) => page.evaluate(() => ({ ...window.doc,
+  widgets: [...document.querySelectorAll("#term .ln.wg-host")].filter((h) => h.shadowRoot?.querySelector('.wg[data-kind="markdown"]')).length,
+  last: [...document.querySelectorAll("#term .ln.wg-host")].map((h) => h.shadowRoot?.querySelector('.wg[data-kind="markdown"] h2:last-of-type')?.textContent).find(Boolean) ?? null }));
+
+export async function webWidgetGrow(browser, name = "") {
+  const at = `AC-31 web app${name}:`;
+  for (const agent of [true, false]) {
+    const what = agent ? "an agent's reply" : "a shell's Markdown";
+    const parts = reply(agent), lines = parts.flat();
+    const o = await open(browser, { history: [], screen: filler(2), clock: true, agent });
+    await o.page.evaluate(watchDoc, lines.slice(lines.indexOf("") + 1));   // the heading may stand outside a shell's document
+    const t = terminal(o.say, filler(2));
+    // a pause past 150 ms after each part: it is drawn after the first, then grows
+    for (const part of parts) { await t.print(o.page, part); await advance(o.page, 300); }
+    await advance(o.page, 300);
+    const s = await docState(o.page);
+    check(`${at} ${what} growing past the screen: once drawn, no frame shows its rows as text`, s.drawn && s.raw === 0, JSON.stringify(s));
+    check(`${at} … nor an empty widget, nor its diagram as source`, s.empty === 0 && s.diagram && s.undrawn === 0, JSON.stringify(s));
+    check(`${at} … and it is one widget with its last line`, s.widgets === 1 && s.last === "Step 11", JSON.stringify(s));
+    if (agent) {
+      // another reply under it is another document: text until 150 ms unchanged, as any new region
+      await t.print(o.page, ["⏺ # Next", "", "  - one", "  - two"]);
+      await advance(o.page, 48);
+      const early = await o.page.evaluate(() => [...document.querySelectorAll("#term .ln.wg-host")].some((h) => h.textContent === "⏺ # Next"));
+      await advance(o.page, 300);
+      const late = await o.page.evaluate(() => [...document.querySelectorAll("#term .ln.wg-host:not(.wg-raw)")].some((h) => h.textContent === "⏺ # Next"));
+      check(`${at} another reply after it waits 150 ms unchanged before it is drawn`, !early && late, JSON.stringify({ early, late }));
+    }
+    check(`${at} no page errors (${what})`, !o.errors.length, o.errors.join(" | "));
+    await o.page.close();
+  }
+}

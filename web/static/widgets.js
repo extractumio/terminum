@@ -18,6 +18,7 @@ const HOLD_MAX = 1000;       // ms at most a drawn table's rows, still coming, s
 const CACHED = 150;          // rendered widgets kept, the least recently shown go first
 const THROTTLE = 100;        // ms between scans of streaming output
 const NEAR = 2;              // screens above and below the view whose history regions are drawn
+const GROWS = new Set(["markdown", "code"]);   // kinds drawn again at once as their text grows (a diagram's or a table's waits)
 
 // FNV-1a: a region is known by its kind, language and text
 function hash(s) {
@@ -40,6 +41,8 @@ function info(r) {
 }
 
 // a dark background ("#rrggbb" or "rgb(r, g, b)") gets Mermaid's dark theme
+const firstLine = (text) => text.split("\n", 1)[0];
+
 function dark(bg = "") {
   const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(bg), rgb = /(\d+)\D+(\d+)\D+(\d+)/.exec(bg);
   const [r, g, b] = hex ? hex.slice(1).map((v) => parseInt(v, 16)) : rgb ? rgb.slice(1).map(Number) : [0, 0, 0];
@@ -95,7 +98,7 @@ export class Widgets {
   reset() {
     this.final = [];             // history regions that no longer change: {rows, key, region}
     this.settledN = null;        // the history line the next scan starts at (null: its first)
-    this.hosts = new Map();      // a region's first row -> {key, raw, rows, live}: what is attached
+    this.hosts = new Map();      // a region's first row -> {key, raw, rows, live, region}: what is attached
     this.held = new Set();       // rows of a table not whole yet (holdOpen)
     this.hold = null;            // the clock of those rows: {top, text, since, at, out}
     this.folds?.reset();
@@ -147,11 +150,13 @@ export class Widgets {
     const stop = v.agent && v.box?.top < 0 ? Math.max(0, histPart + v.box.top) : histPart + (end >= 0 ? end : screen.length);
     const wait = this.lastScan + THROTTLE - performance.now();
     const torn = [...this.hosts.values()].some((h) => h.live && h.rows.some((el) => !el.isConnected));
+    // a drawn region on the screen may be growing: its new rows are drawn in the frame they come, never shown as text
+    const drawnLive = [...this.hosts.values()].filter((h) => h.live && !h.raw && GROWS.has(h.region.kind));
     let rules = 0;                                 // a row's record is new when it changes: each is read once
     for (let i = 0; i < stop; i++) if (rows[i] && (rows[i].wgRule ??= tableRule(info(rows[i]).text) || TABLE_SEP.test(info(rows[i]).text))) rules++;
     const table = wait > 0 && (rules !== this.rules || this.tableWaits != null);
     this.rules = rules;
-    if (!full && !now && wait > 0 && !torn && !table) { this.later = setTimeout(() => this.keepPlace(() => this.update()), wait); return; }
+    if (!full && !now && wait > 0 && !torn && !table && !drawnLive.length) { this.later = setTimeout(() => this.keepPlace(() => this.update()), wait); return; }
     this.lastScan = performance.now();
     // regions wholly in the history before `settled` are final; the screen changes
     const { found, settled, waiting } = scan(rows.map(info), stop, histPart, v.agent);
@@ -172,10 +177,19 @@ export class Widgets {
     // a region whose first line was dropped (trim) is no longer one: its other rows show again
     this.final = this.final.filter((f) => f.rows[0].n >= base);
     // a table that cannot go on is whole: at once, no frame shows its lines; one out of sight meanwhile (`waiting`) no longer than that
-    const ready = (l) => (l.region.kind === "table" && !l.region.table.open) || this.cache.has(this.cacheKey(l.key));
+    // a region drawn on the screen that grew (the same kind and first line, wherever its rows went as the output scrolled)
+    // stays drawn: the widget of its last text gives way to its new one at once, and leaves the cache
+    const grown = (l) => {
+      const was = GROWS.has(l.region.kind) && drawnLive.find((h) => h.region.kind === l.region.kind && firstLine(h.region.text) === firstLine(l.region.text));
+      if (was && was.key !== l.key) this.superseded.add(was.key);
+      return !!was;
+    };
+    const ready = (l) => (l.region.kind === "table" && !l.region.table.open) || this.cache.has(this.cacheKey(l.key)) || grown(l);
     const due = (r) => (r.table?.open && r.from !== waiting ? OPEN_TABLE : STEADY);
     const holding = this.holdOpen(waiting === null ? [] : rows.slice(waiting, stop), at);
+    this.superseded = new Set();
     this.apply([...this.final, ...live.filter((l) => at - this.seen.get(l.key) >= due(l.region) || ready(l))]);
+    for (const k of this.superseded) if (![...this.hosts.values()].some((h) => h.key === k)) { this.cache.delete(this.cacheKey(k)); this.twins.delete(this.cacheKey(k)); }
     clearTimeout(this.steady);
     if (holding || live.some((l) => !ready(l))) this.steady = setTimeout(() => this.keepPlace(() => this.update(false, true)), STEADY);
   }
@@ -244,7 +258,7 @@ export class Widgets {
       const anchor = rows[0].el, raw = this.raw(key, region), els = rows.map((r) => r.el);
       const was = this.hosts.get(anchor);
       if (away.has(item)) { this.far = true; continue; }
-      hosts.set(anchor, { key, raw, rows: els, live });
+      hosts.set(anchor, { key, raw, rows: els, live, region });
       const root = hostOf(anchor, this.click);
       let mine = root.firstElementChild;
       if (!gave && !live && was?.key === key && was.raw === raw && was.rows.length === els.length && was.rows.at(-1) === els.at(-1)
