@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // terminum-dispatcher.md AC-142 against a fake terminumd (fake.mjs): the session list's head key is [+ Session], the
-// board's text key, its word from a 400 px list, the plus alone below; it starts an agent's session in the project in
+// board's text key, its word from a 420 px list, the plus alone below; it starts an agent's session in the project in
 // view (the session shown, the one project the board shows), else a menu of the projects opens; a phone has none.
 import { check, runningIn, until } from "./check.mjs";
 import { drawn, fakeBoard, ORIGIN, openPage, PHONE, WIDE } from "./fake.mjs";

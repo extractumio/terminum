@@ -78,11 +78,13 @@
 .nav-head .sections a:not([aria-current]), #app #bar > .sections a { --word: none; --sx: var(--sp-2); }
 @container (max-width: 349px) { .nav-head .sections a { --word: none; --sx: var(--sp-2); } }
 @container (max-width: 619px) { .msg-page .sections a:not([aria-current]) { --word: none; --sx: var(--sp-2); } }
-/* room for every word (a page's head from 620 px, a list's head from 600 px: 580 inside its padding): every section its
-   word, the keys of one width, the widest's */
-@container (min-width: 580px) {
+/* a list's head with room: the words come back from the left, one section at a time (inside its padding: Sessions and
+   Kanban from 430 px, Dashboard from 500); every word from 590 (a 610 px list), the keys then of one width, the widest's */
+@container (min-width: 430px) { .nav-head .sections a:nth-child(-n + 2) { --word: inline; --sx: var(--sp-1); } }
+@container (min-width: 500px) { .nav-head .sections a:nth-child(3) { --word: inline; --sx: var(--sp-1); } }
+@container (min-width: 590px) {
   .nav-head .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
-  .nav-head .sections a, .nav-head .sections a:not([aria-current]) { --word: inline; --sx: var(--sp-1); }
+  .nav-head .sections a:nth-child(4) { --word: inline; --sx: var(--sp-1); }
 }
 @container (min-width: 620px) { .msg-page .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; } }
 @media (max-width: 860px) { .sections { flex: 1 1 0; min-width: 0; } }   /* a phone: across its row (the list's sheet, a page's head) */
@@ -90,9 +92,9 @@
 #app #bar > .sections { display: none; }
 @media (min-width: 861px) { #app.nav-hidden #bar > .sections { display: inline-flex; } }
 /* the list's head [+ Session] (terminum-dispatcher.md AC-142): the board's text key at the head's height; its word from a
-   400 px list, the plus alone below. Id and class: the keys' rule above weighs (1,1,1) */
+   420 px list, the plus alone below. Id and class: the keys' rule above weighs (1,1,1) */
 .nav-head #navnew.textkey { flex: none; height: var(--icon-key); }
-@container (max-width: 379px) { .nav-head #navnew.textkey { width: var(--icon-key); padding: 0; justify-content: center; } .nav-head #navnew .word { display: none; } }
+@container (max-width: 399px) { .nav-head #navnew.textkey { width: var(--icon-key); padding: 0; justify-content: center; } .nav-head #navnew .word { display: none; } }
 
 /* ---- fields: soft shadows, never a line: a recess at rest; in focus a glow, its fill as at rest (no gradient) ---- */
 :is(.field, .search, .filter, .inline-edit input), #findq { border: 0; border-radius: var(--key-r); color: inherit;

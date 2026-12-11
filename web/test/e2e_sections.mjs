@@ -48,9 +48,12 @@ export async function webSections(browser, name) {
     const narrow = await look(HEAD);
     check("AC-167 a 300 px list: icons, one line with the filter's, New session's and the list's keys, nothing over another",
       narrow.shown && !narrow.words.length && narrow.apart && narrow.inside && narrow.lines === 1, JSON.stringify(narrow));
-    await setWidth(440);
-    const roomy = await look(HEAD);
-    check("AC-167 a 440 px list: the shown section keeps its word", roomy.words.join() === "Sessions" && roomy.apart && roomy.inside && roomy.lines === 1, JSON.stringify(roomy));
+    // as the list narrows the words fold from the right, one section at a time, the head on one line throughout
+    for (const [w, words] of [[400, "Sessions"], [440, "Sessions"], [450, "Sessions,Kanban"], [510, "Sessions,Kanban"], [520, "Sessions,Kanban,Dashboard"], [600, "Sessions,Kanban,Dashboard"]]) {
+      await setWidth(w);
+      const at = await look(HEAD);
+      check(`AC-167 a ${w} px list: the words of ${words}, the others icons, one line`, at.words.join() === words && at.apart && at.inside && at.lines === 1, JSON.stringify(at));
+    }
     await setWidth(620);
     const wide = await look(HEAD), widths = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} a`)].map((a) => Math.round(a.getBoundingClientRect().width)), HEAD);
     check("AC-167 a 620 px list: every section's word, the keys of one width, one line with the head's keys",
