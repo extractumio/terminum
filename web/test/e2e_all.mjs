@@ -38,6 +38,7 @@ import { webWidgetFolds } from "./e2e_widgetfolds.mjs";
 import { webWidgetTables } from "./e2e_widgettables.mjs";
 import { webWidgetPng } from "./e2e_widgetpng.mjs";
 import { webWidgetSteady } from "./e2e_widgetsteady.mjs";
+import { webWidgetGrow } from "./e2e_widgetgrow.mjs";
 import { webTableForms } from "./e2e_tableforms.mjs";
 import { webDialogCenter } from "./e2e_dialogcenter.mjs";
 import { webIdeKeys } from "./e2e_idekeys.mjs";
@@ -106,7 +107,7 @@ import { webDlgKeys } from "./e2e_dlgkeys.mjs";
 import { webHostLine } from "./e2e_hostline.mjs";
 import { webPageKeys } from "./e2e_pagekeys.mjs";
 
-const CHECKS = { webDlgKeys, webInbox, webQuestionChoices, webQuestionSeveral, webAnswerKeys, webSupervisor, webClipboardKeys, webTaskText, webBoardPhone, webBoardPanel, webBoardType, webPhoneWin, webRequestOwners, webRequests, webTerm, webApp, webPageKeys, webMove, webTrace, webCtxTrace, webClip, webWidgets, webWidgetFolds, webWidgetTables, webWidgetPng, webWidgetSteady, webTableForms, webDialogCenter, webMarks, webProgCopy, webTouch, webEdit, webBoxNav,
+const CHECKS = { webDlgKeys, webInbox, webQuestionChoices, webQuestionSeveral, webAnswerKeys, webSupervisor, webClipboardKeys, webTaskText, webBoardPhone, webBoardPanel, webBoardType, webPhoneWin, webRequestOwners, webRequests, webTerm, webApp, webPageKeys, webMove, webTrace, webCtxTrace, webClip, webWidgets, webWidgetFolds, webWidgetTables, webWidgetPng, webWidgetSteady, webWidgetGrow, webTableForms, webDialogCenter, webMarks, webProgCopy, webTouch, webEdit, webBoxNav,
   webSignin, webTmux, webScreen, webLook, webMotion, webCodex, webNotices, webSplit, webSent, webIdeKeys, webScreenFolds, webProjects, webListDrag, webPhoneRow, webRows, webResize, webOpenEnd, webSwitch, webDock, webSheets, webFold, webHeader, webCompacts, webNotes, webFoot, webMarksScope, webListOrder, webPlans, webLastLines, webPlansFind, webPathFold, webMarkNav, webPaneWin, webReview, webTips, webHold, webListPlace, webIsolation, webHostLine, webSections, webDialogSize, webTaskWin, webSaid, webTaskRun, webTaskClose, webExpand, webKanbanSort, webSwitches, webNewTask, webQueueOrder, webIntegrationSlots, webKanbanKept, webCardKeys, webTaskLines, webBannerProj, webNavSession, webBoardRail, webSessBox, webAskFold, webTouchKeys, webTabHead, webDraftFiles };
 const BROWSERS = ["chromium", "webkit"], KNOWN = [...BROWSERS, "firefox"];
 // Checks a user saw fail in Firefox and that need no touch screen (Firefox has no isMobile).
