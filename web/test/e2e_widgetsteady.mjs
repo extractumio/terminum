@@ -44,7 +44,7 @@ export function terminal(say, lines) {
     state.lines.push(...more);
     const to = Math.max(state.sent, state.lines.length + 1 - HEIGHT);
     let receipt;
-    if (to > state.sent) receipt = say({ t: "hist", mode: "append", sid: "S1", first: state.sent, oldest: 0, truncated: false, lines: state.lines.slice(state.sent, to).map((t) => line(t)) });
+    if (to > state.sent) receipt = say({ t: "hist", mode: "append", sid: "S1", first: state.sent, oldest: 0, truncated: false, lines: state.lines.slice(state.sent, to).map((t) => line(t)), screen: true });   // as terminumd: its screen follows
     state.sent = to;
     if (gap) {
       if (receipt && !await until(() => page.evaluate((id) => window.widgetReceipt >= id, receipt)))

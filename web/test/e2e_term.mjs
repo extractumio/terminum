@@ -283,6 +283,17 @@ export async function webTerm(browser) {
     out.stillWaits = lastN() === n - 1;
     await wait(120);
     out.goesAlone = lastN() === n;
+    // terminumd's word: no screen follows (at once), or one does (waited for past 100 ms, then with it)
+    n = lastN() + 1;
+    t.view.onHist({ ...shot(n), screen: false });
+    out.noneFollows = lastN() === n;
+    n = lastN() + 1;
+    t.view.onHist({ ...shot(n), screen: true });
+    await wait(160);
+    out.oneFollowsWaits = lastN() === n - 1;
+    t.view.onScreen(row("late"));
+    await frames();
+    out.oneFollowsWith = lastN() === n;
     // the view frozen while they wait: queued in order, none lost
     n = lastN() + 1;
     t.view.onHist(shot(n));
@@ -310,8 +321,8 @@ export async function webTerm(browser) {
     out.reset = lastN() === 100 && t.view.hist.length === 1 && !t.view.due.length && !t.view.met.length;
     return out;
   });
-  check("AC-31 web: the rows that scrolled wait for the screen after them, only theirs, or 100 ms; frozen they queue in order; older lines pass; a new history drops them",
-    Object.values(due).every(Boolean) && Object.keys(due).length === 11, JSON.stringify(due));
+  check("AC-31 web: the rows that scrolled wait for the screen after them, only theirs, or 100 ms; at once when terminumd says none follows, past 100 ms when it says one does; frozen they queue in order; older lines pass; a new history drops them",
+    Object.values(due).every(Boolean) && Object.keys(due).length === 14, JSON.stringify(due));
   check("AC-52 web: no page errors", !errors.length, errors.join("; "));
   await page.close();
 }

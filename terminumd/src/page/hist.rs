@@ -225,9 +225,10 @@ pub async fn reset(app: &Shared, page: &Page, client: &Control, ctl: &Ctl, key: 
     page.send_json(&m);
 }
 
-/// Rows `from..to` scrolled off the screen: appended to the page's history.
+/// Rows `from..to` scrolled off the screen: appended to the page's history; `then_screen`: a
+/// screen message follows it (the page waits for it before it shows them, AC-31).
 #[allow(clippy::too_many_arguments)]
-pub async fn append(app: &Shared, page: &Page, client: &Control, ctl: &Ctl, key: &str, pane: &str, f: &Fields, from: i64, to: i64) {
+pub async fn append(app: &Shared, page: &Page, client: &Control, ctl: &Ctl, key: &str, pane: &str, f: &Fields, from: i64, to: i64, then_screen: bool) {
     let (top, history, screen, oldest, truncated) = {
         let n = ctl.numbering.lock();
         (n.top().unwrap_or(0), n.history(), n.screen().to_vec(), n.oldest(keep(app)), n.truncated(keep(app)))
@@ -247,7 +248,7 @@ pub async fn append(app: &Shared, page: &Page, client: &Control, ctl: &Ctl, key:
         None => lines,
     };
     page.tracer.lock().hist("append", lines.len(), began);
-    page.send_json(&json!({"t": "hist", "mode": "append", "sid": key, "first": from, "oldest": oldest, "truncated": truncated, "lines": lines}));
+    page.send_json(&json!({"t": "hist", "mode": "append", "sid": key, "first": from, "oldest": oldest, "truncated": truncated, "lines": lines, "screen": then_screen}));
 }
 
 /// Folds among the rows that scrolled off, at most every second (AC-32); `screen`: the rows

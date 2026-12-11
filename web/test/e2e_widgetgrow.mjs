@@ -58,26 +58,27 @@ export function checkDoc(at, what, s) {
 
 export async function webWidgetGrow(browser, name = "") {
   const at = `AC-31 web app${name}:`;
-  for (const agent of [true, false]) {
-    const what = agent ? "an agent's reply" : "a shell's Markdown";
+  // late: each part's screen 150 ms after its history, past the 100 ms a history waits without terminumd's word
+  for (const [agent, late] of [[true, 0], [false, 0], [true, 150], [false, 150]]) {
+    const what = (agent ? "an agent's reply" : "a shell's Markdown") + (late ? ", its screens late" : "");
     const parts = reply(agent), lines = parts.flat();
     const o = await open(browser, { history: [], screen: filler(2), clock: true, agent });
     await o.page.evaluate(watchDoc, lines.slice(lines.indexOf("") + 1));   // the heading may stand outside a shell's document
     const t = terminal(o.say, filler(2));
     // a pause past 150 ms after each part: it is drawn after the first, then grows
-    for (const part of parts) { await t.print(o.page, part); await advance(o.page, 300); }
+    for (const part of parts) { await t.print(o.page, part, late); await advance(o.page, 300); }
     await advance(o.page, 300);
     const s = await docState(o.page);
     checkDoc(at, what, s);
     check(`${at} … and it is one widget with its last line`, s.widgets === 1 && s.last === "Step 11", JSON.stringify(s));
-    if (agent) {
+    if (agent && !late) {
       // another reply under it is another document: text until 150 ms unchanged, as any new region
       await t.print(o.page, ["⏺ # Next", "", "  - one", "  - two"]);
       await advance(o.page, 48);
       const early = await o.page.evaluate(() => [...document.querySelectorAll("#term .ln.wg-host")].some((h) => h.textContent === "⏺ # Next"));
       await advance(o.page, 300);
-      const late = await o.page.evaluate(() => [...document.querySelectorAll("#term .ln.wg-host:not(.wg-raw)")].some((h) => h.textContent === "⏺ # Next"));
-      check(`${at} another reply after it waits 150 ms unchanged before it is drawn`, !early && late, JSON.stringify({ early, late }));
+      const after = await o.page.evaluate(() => [...document.querySelectorAll("#term .ln.wg-host:not(.wg-raw)")].some((h) => h.textContent === "⏺ # Next"));
+      check(`${at} another reply after it waits 150 ms unchanged before it is drawn`, !early && after, JSON.stringify({ early, after }));
     }
     check(`${at} no page errors (${what})`, !o.errors.length, o.errors.join(" | "));
     await o.page.close();
