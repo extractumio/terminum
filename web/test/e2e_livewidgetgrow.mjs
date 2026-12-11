@@ -26,8 +26,8 @@ export async function liveWidgetGrow(page, { tmux, work }) {
     const lines = parts.flat();
     await page.evaluate(watchDoc, lines.slice(lines.indexOf("") + 1));
     tmux("send-keys", "-t", pane, `sh ${script}`, "Enter");
-    check("AC-31 live: the script printing a document in parts ran",
-      await until(() => page.evaluate(() => document.getElementById("term").innerText.includes("done-grow")), 60000));
+    // read in the pane: the page draws its last line inside the document's widget
+    check("AC-31 live: the script printing a document in parts ran", await until(() => tmux("capture-pane", "-p", "-t", pane).includes("done-grow"), 60000));
     await until(async () => (await docState(page)).last === "Step 29");
     const s = await docState(page);
     checkDoc("AC-31 live:", "a real program's Markdown", s);
