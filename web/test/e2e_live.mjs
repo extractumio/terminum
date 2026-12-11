@@ -32,6 +32,7 @@ import { liveListPlace, liveRaise } from "./e2e_livelistplace.mjs";
 import { liveAgentReply } from "./e2e_liveagentreply.mjs";
 import { liveWidgetPng } from "./e2e_livewidgetpng.mjs";
 import { liveWidgetSteady } from "./e2e_livewidgetsteady.mjs";
+import { liveWidgetGrow } from "./e2e_livewidgetgrow.mjs";
 import { liveClip } from "./e2e_liveclip.mjs";
 import { livePrograms } from "./e2e_liveprogs.mjs";
 import { liveKeys } from "./e2e_livekeys.mjs";
@@ -299,6 +300,7 @@ async function wide(browser, name) {
   await liveAgentReply(page, live);
   await liveWidgetPng(page, { tmux, work: WORK });
   await liveWidgetSteady(page, { tmux, work: WORK });
+  await liveWidgetGrow(page, { tmux, work: WORK });
   await liveKeys(page, { tmux, work: WORK });
   await liveClip(page, { tmux, work: WORK });
   await livePrograms(page, { tmux, work: WORK });
