@@ -8,7 +8,8 @@ import { Requests } from "./requests.js";
 import { queueHist } from "./histq.js";
 
 const LOAD_OLDER_AT = 300;   // px from the top that triggers loading older lines
-const SCREEN_DUE = 100;      // ms the history's message waits for the screen's, none if the screen did not change
+const SCREEN_DUE = 100;      // ms the history's message waits for the screen's, from a terminumd that does not say whether one follows
+const SCREEN_LOST = 2000;    // ms it waits for a screen terminumd said follows (a busy page runs a timer before a message that came)
 // blocks.js adds to TermView the rows' blocks and the agent's input box (addBlocks: blockCuts,
 // its block methods), kept apart for the 500-line cap
 
@@ -231,7 +232,11 @@ export class TermView {
     // for a frame over the widget it is part of (widgets.js, AC-31)
     if (m.mode === "append") {
       this.due.push(m);                              // each applied by itself: the cap cuts at each (trim)
-      this.dueTimer ??= setTimeout(() => this.screenLate(), SCREEN_DUE);
+      if (m.screen === false) { clearTimeout(this.dueTimer); this.screenLate(true); return; }   // none follows
+      this.dueTimer ??= setTimeout(() => {
+        if (m.screen) console.warn(`terminum: no screen ${SCREEN_LOST} ms after the rows that scrolled (AC-31)`);
+        this.screenLate();
+      }, m.screen ? SCREEN_LOST : SCREEN_DUE);
       return;
     }
     if (m.mode === "reset") { this.pages.cancel(); clearTimeout(this.dueTimer); this.dueTimer = null; this.met = []; this.due = []; this.queued = []; }
@@ -263,14 +268,15 @@ export class TermView {
     for (const m of met) this.applyHist(m);
   }
 
-  /** No screen came after the rows that scrolled: it did not change (a line printed again). */
-  screenLate() {
+  /** No screen came after the rows that scrolled: it did not change (a line printed again); `none`:
+   *  terminumd said so, else one may still come. */
+  screenLate(none = false) {
     this.dueTimer = null;
     if (this.frozen() || this.term.hidden) { this.dueToQueue(); this.resume(); return; }
     this.dueMet();
     if (this.pending) { this.flush(); return; }      // a slow frame: its screen is here
     this.applyMet();
-    this.rescan = true;                              // should a screen come after all, what this saw was not so
+    if (!none) this.rescan = true;                   // should a screen come after all, what this saw was not so
     this.keepBottom(() => this.onRows?.(false));
   }
 
