@@ -68,7 +68,7 @@ export async function webWidgetGrow(browser, name = "") {
     const t = terminal(o.say, filler(2));
     // a pause past 150 ms after each part: it is drawn after the first, then grows
     for (const part of parts) {
-      for (const lines of single ? part.map((l) => [l]) : [part]) await t.print(o.page, lines, late);
+      for (const chunk of single ? part.map((l) => [l]) : [part]) await t.print(o.page, chunk, late);
       await advance(o.page, 300);
     }
     await advance(o.page, 300);

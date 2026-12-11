@@ -43,7 +43,7 @@ function info(r) {
 // a region drawn again at once as its text grows is known by its kind and first line (a diagram or a table waits: null)
 const head = (r) => (GROWS.has(r.kind) ? `${r.kind}:${r.text.split("\n", 1)[0]}` : null);
 // a drawn region grew into r: at its first line, or above it (a heading before it joined it as more came, AC-31)
-const grewInto = (h, r) => h.head === head(r) || (GROWS.has(r.kind) && h.head.startsWith(`${r.kind}:`) && r.text.split("\n").includes(h.head.slice(r.kind.length + 1)));
+const grewInto = (h, r) => GROWS.has(r.kind) && r.text.split("\n").some((line) => h.head === `${r.kind}:${line}`);
 
 // a dark background ("#rrggbb" or "rgb(r, g, b)") gets Mermaid's dark theme
 
