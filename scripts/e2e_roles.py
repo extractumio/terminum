@@ -106,9 +106,12 @@ def main():
         # a session the human opens in the project from the list: its manager too, the crown on its row
         signed = t.page(secret)
         signed.send({"t": "projectwindow", "project": project, "dir": ""})
-        made = signed.until(lambda m: m["t"] in ("created", "error"), 15) or {}
+        # the list may name the new row, crowned, before the reply: the last list seen meanwhile counts
+        lists = []
+        made = signed.until(lambda m: m["t"] in ("created", "error") or (m["t"] == "layout" and lists.append(m["groups"])), 15) or {}
         opened_key = made.get("id")
-        crowned = wait_layout(signed, lambda gs: any(it["id"] == opened_key and it.get("manager") for g in gs for it in g["items"]), 10)
+        crowned_in = lambda gs: any(it["id"] == opened_key and it.get("manager") for g in gs for it in g["items"])  # noqa: E731
+        crowned = lists[-1] if lists and crowned_in(lists[-1]) else wait_layout(signed, crowned_in, 10)
         check("AC-174 a session the human opens in a project is its manager, its row crowned", made.get("t") == "created" and crowned is not None, made)
         signed.close()
 
