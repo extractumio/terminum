@@ -42,6 +42,8 @@ function info(r) {
 
 // a region drawn again at once as its text grows is known by its kind and first line (a diagram or a table waits: null)
 const head = (r) => (GROWS.has(r.kind) ? `${r.kind}:${r.text.split("\n", 1)[0]}` : null);
+// a drawn region grew into r: at its first line, or above it (a heading before it joined it as more came, AC-31)
+const grewInto = (h, r) => h.head === head(r) || (GROWS.has(r.kind) && h.head.startsWith(`${r.kind}:`) && r.text.split("\n").includes(h.head.slice(r.kind.length + 1)));
 
 // a dark background ("#rrggbb" or "rgb(r, g, b)") gets Mermaid's dark theme
 
@@ -182,9 +184,9 @@ export class Widgets {
     for (const k of this.seen.keys()) if (!live.some((l) => l.key === k)) this.seen.delete(k);
     // a region whose first line was dropped (trim) is no longer one: its other rows show again
     this.final = this.final.filter((f) => f.rows[0].n >= base);
-    // a region drawn on the screen that grew (the same kind and first line, wherever its rows went as the output scrolled)
+    // a region drawn on the screen that grew (the same kind, its first line still in it, wherever its rows went as the output scrolled)
     // stays drawn: the widget of its last text gives way to its new one at once
-    const grownFrom = new Map(live.map((l) => [l, drawnLive.find((h) => h.head === head(l.region))]).filter(([, h]) => h));
+    const grownFrom = new Map(live.map((l) => [l, drawnLive.find((h) => grewInto(h, l.region))]).filter(([, h]) => h));
     // a table that cannot go on is whole: at once, no frame shows its lines; one out of sight meanwhile (`waiting`) no longer than that
     const ready = (l) => (l.region.kind === "table" && !l.region.table.open) || this.cache.has(this.cacheKey(l.key)) || grownFrom.has(l);
     const due = (r) => (r.table?.open && r.from !== waiting ? OPEN_TABLE : STEADY);

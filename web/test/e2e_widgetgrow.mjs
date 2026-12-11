@@ -58,15 +58,19 @@ export function checkDoc(at, what, s) {
 
 export async function webWidgetGrow(browser, name = "") {
   const at = `AC-31 web app${name}:`;
-  // late: each part's screen 150 ms after its history, past the 100 ms a history waits without terminumd's word
-  for (const [agent, late] of [[true, 0], [false, 0], [true, 150], [false, 150]]) {
-    const what = (agent ? "an agent's reply" : "a shell's Markdown") + (late ? ", its screens late" : "");
+  // late: each part's screen 150 ms after its history, past the 100 ms a history waits without terminumd's word;
+  // single: a line at a time, as tmux may pass a part on: its heading joins the document drawn under it
+  for (const [agent, late, single] of [[true, 0], [false, 0], [true, 150], [false, 150], [false, 0, true], [false, 150, true]]) {
+    const what = (agent ? "an agent's reply" : "a shell's Markdown") + (late ? ", its screens late" : "") + (single ? ", a line at a time" : "");
     const parts = reply(agent), lines = parts.flat();
     const o = await open(browser, { history: [], screen: filler(2), clock: true, agent });
     await o.page.evaluate(watchDoc, lines.slice(lines.indexOf("") + 1));   // the heading may stand outside a shell's document
     const t = terminal(o.say, filler(2));
     // a pause past 150 ms after each part: it is drawn after the first, then grows
-    for (const part of parts) { await t.print(o.page, part, late); await advance(o.page, 300); }
+    for (const part of parts) {
+      for (const lines of single ? part.map((l) => [l]) : [part]) await t.print(o.page, lines, late);
+      await advance(o.page, 300);
+    }
     await advance(o.page, 300);
     const s = await docState(o.page);
     checkDoc(at, what, s);
