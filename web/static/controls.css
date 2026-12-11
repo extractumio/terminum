@@ -84,7 +84,7 @@
 @container (min-width: 500px) { .nav-head .sections a:nth-child(3) { --word: inline; --sx: var(--sp-1); } }
 @container (min-width: 590px) {
   .nav-head .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
-  .nav-head .sections a:nth-child(n) { --word: inline; --sx: var(--sp-1); }
+  .nav-head .sections a:nth-child(4) { --word: inline; --sx: var(--sp-1); }
 }
 @container (min-width: 620px) { .msg-page .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; } }
 @media (max-width: 860px) { .sections { flex: 1 1 0; min-width: 0; } }   /* a phone: across its row (the list's sheet, a page's head) */
