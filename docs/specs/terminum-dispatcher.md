@@ -1233,7 +1233,7 @@ Scenario: AC-142 happy path — the agents offered as tiles
 
 Scenario: AC-142 happy path — the session list's head key
   Given a computer (a phone's list has no head key)
-  Then the session list's head, on the session page and the board, holds [+ Session]: the board's text key, the head's 30 px high, between the filter and the list's hide key; from a 400 px list it reads "+ Session", narrower the plus alone at 30×30; its name for a screen reader "New agent session" at every width
+  Then the session list's head, on the session page and the board, holds [+ Session]: the board's text key, the head's 30 px high, between the filter and the list's hide key; from a 420 px list it reads "+ Session", narrower the plus alone at 30×30; its name for a screen reader "New agent session" at every width
   When the user presses it
   Then it is + Session for the project in view: the shown session's project on the session page (as the list places it), the one project the board shows on the board; with none in view a menu "A session of an agent in" lists the projects with their marks, Esc closing it with the focus back on the key
   And the plain tmux session (a shell in the home folder) keeps its key, New session, at the session page's list foot; the head's key never opens its form

@@ -1058,7 +1058,8 @@ Scenario: AC-167 happy path — tasks that wait
   Then Kanban's key counts the tasks that wait for the user or failed (terminum-kanban.md AC-117) on the session page and the board; the other pages do not count them
 
 Scenario: AC-167 edge — words where they fit
-  Then a page's head 620 px wide or more and a list's head 600 px wide or more show each section's icon and word, the keys of one width; a narrower page's head, and a list's head from 350 px, the shown section's word and the others' icons; a narrower list's head icons only
+  Then a page's head 620 px wide or more and a list's head 610 px wide or more show each section's icon and word, the keys of one width; a narrower page's head, and a list's head from 370 px, the shown section's word and the others' icons; a narrower list's head icons only
+  And as a list narrows the words fold from the right, one section at a time: Messages first (under 610 px), then Dashboard (under 520 px), then Sessions and Kanban (under 450 px), the shown one's last; none of them wraps the head to a second line
   And in a list too narrow for one line (under about 270 px) the head's keys stand on a line under the sections; none is cut, none over another; the head is then taller, and the list's first group starts under the terminal's top
 
 Scenario: AC-167 edge — the filter gives its room
