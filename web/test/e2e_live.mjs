@@ -6,7 +6,10 @@
 // Chromium and WebKit, at a wide (1400×900) and a phone (390×844) size. smoke: a landing's (AC-104):
 // signing in, the list, a pane drawn, typing and Files, at the wide size only.
 //
-//   node web/test/e2e_live.mjs [chromium|webkit] [board|smoke|incidents]
+// The full run's steps: noboards (all but the board's suites) and board (those alone); a red board suite is said by
+// name ("red suites: …") and runs alone by it (AC-201).
+//
+//   node web/test/e2e_live.mjs [chromium|webkit] [board|noboards|smoke|incidents|<suite…>]
 //     (needs terminumd built: cd terminumd && cargo build; and ui built: cd ui && npm run build)
 
 import { execFileSync, spawn } from "node:child_process";
@@ -14,7 +17,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { check, playwright, ranToItsEnd, recordLivePageError, liveResult, runningIn, shownPane, slack, until, within } from "./check.mjs";
+import { check, inSuite, playwright, ranToItsEnd, recordLivePageError, liveResult, runningIn, shownPane, slack, until, within } from "./check.mjs";
 import { freePort, own, shortTmp } from "./testrun.mjs";
 import { endOnSignal, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
 import { liveDrop, livePaste } from "./e2e_livepaste.mjs";
@@ -22,7 +25,6 @@ import { liveQuick } from "./e2e_livequick.mjs";
 import { liveSplit, observeWidths } from "./e2e_livesplit.mjs";
 import { liveView } from "./e2e_liveview.mjs";
 import { liveRequests } from "./e2e_liverequests.mjs";
-import { liveBoardSignin } from "./e2e_livesignin.mjs";
 import { liveFolds } from "./e2e_livefolds.mjs";
 import { liveJitter } from "./e2e_livejitter.mjs";
 import { liveLinks } from "./e2e_livelinks.mjs";
@@ -37,30 +39,16 @@ import { liveClip } from "./e2e_liveclip.mjs";
 import { livePrograms } from "./e2e_liveprogs.mjs";
 import { liveKeys } from "./e2e_livekeys.mjs";
 import { livePlans } from "./e2e_liveplans.mjs";
-import { liveNotes } from "./e2e_livenotes.mjs";
-import { liveBoardSort } from "./e2e_liveboardsort.mjs";
-import { liveBoard, liveBoardPhone } from "./e2e_liveboard.mjs";
-import { liveBoardEdge, liveBoardScale } from "./e2e_liveboardedge.mjs";
-import { liveBoardSessions, liveBoardSessionsPhone } from "./e2e_liveboardsession.mjs";
-import { liveBoardAgents, liveIncidents } from "./e2e_liveboardagents.mjs";
-import { liveMain } from "./e2e_livemain.mjs";
-import { liveBoardBusy } from "./e2e_liveboardbusy.mjs";
-import { liveBoardTasks } from "./e2e_liveboardtasks.mjs";
-import { liveBoardIds } from "./e2e_liveboardids.mjs";
-import { liveBoardAttrs } from "./e2e_liveattrs.mjs";
-import { liveDispatcher, liveDispatcherReal } from "./e2e_livedispatcher.mjs";
-import { liveBackground } from "./e2e_livebackground.mjs";
 import { layoutKept } from "./e2e_livelayout.mjs";
-import { liveArchived } from "./e2e_livearchived.mjs";
-import { liveWaitingRun } from "./e2e_livewaiting.mjs";
-import { liveHistory, liveHistoryPhone } from "./e2e_livehistory.mjs";
-import { liveFolded, liveSchedules } from "./e2e_liveschedules.mjs";
-import { liveQueue } from "./e2e_livequeue.mjs";
+import { BOARDS, BY_NAME, liveBoardSignin, liveNotes, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
 import { liveIntegrationSlots } from "./e2e_liveintegrationslots.mjs";
-import { liveAuto, livePrerequisite } from "./e2e_liveauto.mjs";
-import { liveIconKeys } from "./e2e_liveiconkeys.mjs";
 import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
-  AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE } from "./e2e_livemodes.mjs";
+  AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, NO_BOARDS } from "./e2e_livemodes.mjs";
+const NAMED = process.argv.slice(2).filter((a) => /^live[A-Z]/.test(a));   // board suites by name, alone: the full run's retry
+if (NAMED.some((n) => !BY_NAME[n])) {
+  console.error(`unknown suite: ${NAMED.filter((n) => !BY_NAME[n]).join(", ")}\nsuites: ${Object.keys(BY_NAME).join(" ")}`);
+  process.exit(2);
+}
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const BIN = process.env.TERMINUMD_BIN ?? path.join(ROOT, "terminumd/target/debug/terminumd");
 // this run's: checks in several worktrees at once never meet, and purge() ends only this run's server
@@ -169,12 +157,17 @@ async function wide(browser, name) {
     await page.waitForFunction(() => document.querySelectorAll("#sessions .item").length > 0, null, { timeout: 30000 });
   };
   const live = { base: BASE, signIn, tmux, work: WORK, bin: BIN, home: HOME, app: APP, stop, start, shots: process.env.TM_TEST_SHOTS };
-  /** The board's suites, each on a page of its own */
-  const edge = [0, 1].map((part) => (p, o) => liveBoardEdge(p, { ...o, part }));
-  const boards = async (suites = [liveBoard, liveBoardSort, ...edge, liveBoardSessions, liveBoardAgents, liveBoardBusy, liveBoardSignin, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveBackground, liveArchived, liveHistory, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise]) => {
-    for (const suite of suites) { await renew(); await suite(page, live); }
+  /** Each suite on a fresh page, its failures its own: one that throws is said, the next runs */
+  const boards = async (suites = BOARDS) => {
+    for (const suite of suites) {
+      inSuite(suite.name);
+      await renew();
+      try { await suite(page, live); } catch (e) { ranToItsEnd(e, `${suite.name} ran to its end`); }
+    }
+    inSuite("");
   };
   await renew();
+  if (NAMED.length) { await boards(NAMED.map((n) => BY_NAME[n])); return ctx; }
   if (REPLY_ALONE) { await liveAgentReply(page, live); return ctx; }
   if (INCIDENTS_ALONE) { await liveIncidents(page, live); return ctx; }
   if (INTEGRATION_SLOTS_ALONE) { await boards([liveIntegrationSlots]); return ctx; }
@@ -230,8 +223,7 @@ async function wide(browser, name) {
     return ctx;
   }
   if (BOARD_ALONE || NOTES_ALONE) {
-    await liveNotes(page, live);
-    if (!NOTES_ALONE) await boards();
+    await boards(NOTES_ALONE ? [liveNotes] : [liveNotes, ...BOARDS]);
     return ctx;
   }
   check("AC-09 the page signs in with the password; its address holds no secret", new URL(page.url()).pathname === "/sessions/" && !new URL(page.url()).search);
@@ -305,8 +297,7 @@ async function wide(browser, name) {
   await liveClip(page, { tmux, work: WORK });
   await livePrograms(page, { tmux, work: WORK });
   await livePlans(page, { tmux, work: WORK, bin: BIN, home: HOME, app: APP, stop, start, signIn, name });
-  await liveNotes(page, { tmux, work: WORK, bin: BIN, home: HOME, app: APP });
-  await boards();
+  if (!NO_BOARDS) await boards([liveNotes, ...BOARDS]);
   await renew();   // the board's last page holds as much again as the checks below need
   await page.click("#term");
   await page.keyboard.type("vim -u NONE -N");
@@ -480,7 +471,7 @@ try {
     const browser = await pw[name].launch(NO_SIGNALS);
     try {
       const ctx = await wide(browser, name);
-      if (!SHORT && !SIGNIN_ALONE && !BACKGROUND_ALONE && !SPLIT_ALONE) await phone(browser, name);
+      if (!SHORT && !SIGNIN_ALONE && !BACKGROUND_ALONE && !SPLIT_ALONE && !NAMED.length) await phone(browser, name);
       await ctx.close();
     } catch (e) {
       ranToItsEnd(e);

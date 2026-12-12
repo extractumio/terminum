@@ -118,7 +118,7 @@ A release promotes a commit that already passed the full run (spec AC-200, AC-20
   holds them, so they may land after the pin.
 - **Only failing tests stop it.** The full run waits for a quiet machine, one at a time (`scripts/load_gate.py`, spec
   AC-146); a release finding the nightly's run in the turn waits for its end and reuses its passes. A red step of real
-  programs runs its red checks once more (AC-201); one that passes only then is said in red, printed as a task for
+  programs runs its red checks or board suites once more (AC-201); one that passes only then is said in red, printed as a task for
   the run's agent, and named in the release notes. A Mac test runner that could not run its checks (asleep, busy for
   half an hour, a dropped link, over two hours) is said at the end and in the notes under Not verified.
 - **A red release:** nothing is public. The fix is made in a tree from the pin (`python3 scripts/worktree.py add <slug>
