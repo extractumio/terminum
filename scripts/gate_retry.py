@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """The full run's one retry, kept honest (spec AC-201): once every step had its first run, a red step of real programs
-(an e2e script, panel, live, docker, page) runs once more, unchanged: page its red checks alone, by name, the others
-whole. A check gets no retry when its code changed since the newest full pass (check_changed's plan for those files
+(an e2e script, panel, live per browser, docker, page) runs once more, unchanged: page its red checks alone, by name,
+the others whole. A check gets no retry when its code changed since its step last passed (the newer of the newest full
+pass and the newest recorded run that passed the step, on HEAD's line: check_changed's plan for the files changed since
 names it, its suite's files changed, or its red lines name a case they touched), nor when it was retried in 3 of the
 last 7 recorded runs that ran it; a leftover never retries; red twice is red. A crash of a program the checks drive
 (a crash report, tmux's server gone) is said as such. What passed only on its retry is said in red last, kept in the
@@ -18,7 +19,7 @@ import gate_record  # noqa: E402
 from worktree import git  # noqa: E402
 
 # the suites of real programs, and the files that are their code beside what check_changed's plan names
-SUITES = {"panel": ("ui/test/e2e_panel",), "live": ("web/test/e2e_live",), "page": (),
+SUITES = {"panel": ("ui/test/e2e_panel",), "live-chromium": ("web/test/e2e_live",), "live-webkit": ("web/test/e2e_live",), "page": (),
           "docker": ("scripts/e2e_remote_sshd", "scripts/check_docker")}
 CRASH_REPORTS = Path.home() / "Library" / "Logs" / "DiagnosticReports"
 CRASHERS = ("tmux", "node", "terminumd", "WebKit", "com.apple.WebKit", "Chromium", "chrome", "Google Chrome")
@@ -67,12 +68,26 @@ def crash(began, said, reports=None):
     return ", ".join(names) or None
 
 
+def last_pass(root, step, runs):
+    """(the commit `step` last passed on, what passed there) on HEAD's line: the newer of the newest full pass and the
+    newest recorded run that passed the step; else the newest v* tag; ("", "") with none."""
+    found = gate_record.newest_full_pass(root, "HEAD")
+    candidates = [(found[0], "full pass")] if found else []
+    candidates += [(run["commit"], f"pass of {step}") for run in reversed(runs)
+                   if run.get("commit") and run.get("steps", {}).get(step, {}).get("result") == "pass"][:1]
+    behind = {c: git("rev-list", "--count", f"{c}..HEAD", cwd=root, check=False) for c, _ in candidates}
+    candidates = [(c, what) for c, what in candidates if behind[c].returncode == 0
+                  and git("merge-base", "--is-ancestor", c, "HEAD", cwd=root, check=False).returncode == 0]
+    if candidates:
+        return min(candidates, key=lambda c: int(behind[c[0]].stdout))
+    return git("describe", "--tags", "--abbrev=0", "--match", "v*", cwd=root, check=False).stdout.strip(), "full pass"
+
+
 class Changes:
-    """What changed since the newest full pass (else the newest v* tag): its files, the cases they touch, and the
-    targeted plan's step names and page checks for them (check_changed.plan, AC-104)."""
-    def __init__(self, root):
-        found = gate_record.newest_full_pass(root, "HEAD")
-        self.base = found[0] if found else git("describe", "--tags", "--abbrev=0", "--match", "v*", cwd=root, check=False).stdout.strip()
+    """What changed since `base` (a step's last pass): its files, the cases they touch, and the targeted plan's step
+    names and page checks for them (check_changed.plan, AC-104)."""
+    def __init__(self, root, base, what="full pass"):
+        self.base, self.what = base, what
         self.files, self.cases, self.names, self.pages = [], set(), set(), set()
         if not self.base:
             return
@@ -86,7 +101,7 @@ class Changes:
         """Why `check` is a check of what changed, or None."""
         if not self.base:
             return None
-        since = f"since {self.base[:9]}'s full pass"
+        since = f"since {self.base[:9]}'s {self.what}"
         suite = SUITES.get(step) or ()
         if (step in self.names if step != "page" else check in self.pages) or suite and any(f.startswith(suite) for f in self.files):
             return f"its code changed {since}"
@@ -96,7 +111,7 @@ class Changes:
 
 class Retry:
     def __init__(self, root):
-        self.root, self.changes, self.runs = root, None, None
+        self.root, self.changes, self.runs = root, {}, None
         self.passed = []   # (check, the task's text)
 
     def why_not(self, step, check, said):
@@ -104,9 +119,10 @@ class Retry:
             self.runs = gate_record.read(self.root, "gate")
         if gate_record.retried_lately(self.runs, named(step, check)):
             return f"retried in {gate_record.LOST_AFTER} of the last {gate_record.OF_LAST} runs"
-        if self.changes is None:
-            self.changes = Changes(self.root)
-        return self.changes.of(step, check, said)
+        base = last_pass(self.root, step, self.runs)
+        if base not in self.changes:
+            self.changes[base] = Changes(self.root, *base)
+        return self.changes[base].of(step, check, said)
 
     def decide(self, step, command, log, began):
         """(the retry's command or None, the checks, the step's record entry), said as it goes."""

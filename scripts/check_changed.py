@@ -77,10 +77,10 @@ def changed_files(base, cwd=REPO, head=None):
     return sorted(named), merge_base
 
 
-def tree_id(root=None):
+def tree_id(root=None, full=False):
     """The content of every tracked and new file, not the commit: git's tree of it, written from a copy of the index
     so the tree's own stays as it is. Committing a checked tree keeps its pass, and a clean commit's id is its tree's
-    (own_pass). `root`: REPO as it is at the call, so a test's REPO holds."""
+    (own_pass). `root`: REPO as it is at the call, so a test's REPO holds; `full`: git's whole tree hash (step_keys.py)."""
     root = root or REPO
     index = Path(root) / git("rev-parse", "--git-path", "index", cwd=root).strip()
     with tempfile.TemporaryDirectory() as tmp:
@@ -92,7 +92,8 @@ def tree_id(root=None):
             git("update-index", "--no-assume-unchanged", "-z", "--stdin", cwd=root, env=env, input="\0".join(hidden) + "\0")
         # a nested repository without a commit cannot be added: left out, the rest still counted
         git("add", "-A", "--ignore-errors", cwd=root, env=env, check=False)
-        return content_id(git("write-tree", cwd=root, env=env).strip())
+        tree = git("write-tree", cwd=root, env=env).strip()
+        return tree if full else content_id(tree)
 
 
 def content_id(tree):
