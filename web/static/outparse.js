@@ -27,6 +27,8 @@ const PROMPT = /^(?:\S+@[\w.-]+[:\s].*?[$#%>][\uFE0E\uFE0F]?(?:\s|$)|[$%❯➜λ
 // the end of the output: a prompt, a line a program colored (a prompt's other lines usually are),
 // a coding agent's next message or tool result (⏺ or ●, ⎿), or a drawn table (a widget of its own)
 const ends = (lines, k) => lines[k].styled || PROMPT.test(lines[k].text) || lines[k].replyAt != null || /^\s*[⏺●⎿]/.test(lines[k].text) || tableTop(lines, k, MAX_LINES);
+// a line of plain output: not blank, not where output ends (a prompt, a colored line…)
+const prose = (lines, k) => k >= 0 && k < lines.length && !!lines[k].text.trim() && !ends(lines, k);
 const REPLY = /^[⏺●•][\uFE0E\uFE0F]? /u;
 const TOOL_CALL = /^[\w.-]+\(/;
 const TURN_END = /^Worked for \d+(?:ms|[smhd])\b/;
@@ -263,7 +265,7 @@ export function scan(rows, end = rows.length, changes = rows.length, agent = fal
     }
     if (DIAGRAM.test(lines[i].text) && !lines[i - 1]?.text.trim()) {
       let j = i;
-      while (j + 1 < lines.length && lines[j + 1].text.trim() && !ends(lines, j + 1)) j++;
+      while (prose(lines, j + 1)) j++;
       if (j > i) { add("mermaid", i, j, "mermaid", body(lines, i, j), true); i = j; }
     }
   }
@@ -336,9 +338,9 @@ function fenced(lines, i) {
 function sign(lines, i) {
   const t = lines[i].text.trimStart();           // indented as a tool's output is
   if (HEADING.test(t)) {
-    // a heading stands after a blank line (or first in a tool's output); "#" lines in a run of code are its comments
-    const prev = lines[i].first ? "" : lines[i - 1]?.text ?? "";
-    return prev.trim() || HEADING.test((lines[i + 1]?.text ?? "").trimStart()) ? "" : "heading";
+    // a heading stands after a blank line or where output begins (first in a tool's output, or after
+    // its command's prompt: `clear` puts that line right above it, AC-31); "#" lines in a run of code are its comments
+    return (!lines[i].first && prose(lines, i - 1)) || HEADING.test((lines[i + 1]?.text ?? "").trimStart()) ? "" : "heading";
   }
   if (TABLE_SEP.test(t)) return "table";
   if (FENCE.test(t)) return "fence";
@@ -475,9 +477,8 @@ function markdownRun(lines, i) {
   const strong = kinds.has("heading") || kinds.has("table") || kinds.has("fence");
   if (!strong || kinds.size < 2 || signs < 3 || codeish > filled * 0.3) return { ok: false, to: last, open };
   let to = last;                                                  // the paragraph after the last sign
-  const prose = (k) => k < lines.length && lines[k].text.trim() && !ends(lines, k);
-  if (to + 1 < lines.length && !lines[to + 1].text.trim() && prose(to + 2)) to++;   // after a blank line
-  while (prose(to + 1)) to++;
+  if (to + 1 < lines.length && !lines[to + 1].text.trim() && prose(lines, to + 2)) to++;   // after a blank line
+  while (prose(lines, to + 1)) to++;
   return { ok: true, to, open };
 }
 
