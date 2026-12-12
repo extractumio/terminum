@@ -477,3 +477,32 @@ test("AC-31 scan says where a table not whole yet starts", () => {
   assert.equal(scan(open, open.length).waiting, 1);
   assert.equal(scan(["text", "more"].map((t) => L(t)), 2).waiting, null);
 });
+
+test("AC-31 Codex's table: columns under a ━ rule, rows between ─ rules, no bars", () => {
+  const lines = [
+    "• Done.", "", "  ## Results", "", "   Area          Result", "  ━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━", "   Samples       23 → 0 of 230",
+    "  ────────────  ────────────────", "   Hi-hat        open hat fixed,", "                 note 22 closes it",
+    "  ────────────  ────────────────", "   Studio 🟢     a set of 736 clips, longer than its rule", "",
+    "   Metric   Eval 7", "  ━━━━━━━  ━━━━━━━", "   F1       80,79%", "   FP/min    41,24", "  after the table", "", "› ",
+  ];
+  const r = scan(lines.map((t) => L(t)), lines.length - 1);
+  const tables = r.found.filter((f) => f.kind === "table");
+  assert.deepEqual(tables.map((t) => [t.from, t.to]), [[4, 11], [13, 16]], "each table from its head to its last row");
+  assert.deepEqual(tables[0].table.head, ["Area", "Result"]);
+  assert.deepEqual(tables[0].table.rows, [["Samples", "23 → 0 of 230"], ["Hi-hat", "open hat fixed, note 22 closes it"], ["Studio 🟢", "a set of 736 clips, longer than its rule"]],
+    "a wrapped cell is one again; a wide character takes two cells; the last column may be longer than its rule");
+  assert.deepEqual(tables[1].table.rows, [["F1", "80,79%"], ["FP/min", "41,24"]], "without rules a row per line");
+  assert.deepEqual(tables[1].table.align, ["", "right"]);
+  const reply = scan(lines.map((t) => L(t)), lines.length - 1, lines.length, true).found;
+  assert.deepEqual(reply.map((f) => [f.kind, f.from, f.to]), [["markdown", 0, 17]], "a reply with a heading is one document, its tables in it");
+  assert.match(reply[0].text, /\| Area \| Result \|\n *\| --- \| --- \|\n *\| Samples \| 23 → 0 of 230 \|/, "in a reply, a Markdown table");
+  assert.doesNotMatch(reply[0].text, /━|──/, "its rules are not shown");
+});
+
+test("AC-31 a ━ rule under a line it does not fit, or of one run, makes no table", () => {
+  const kinds = (lines) => scan(lines.map((t) => L(t))).found.map((f) => f.kind);
+  assert.deepEqual(kinds(["   a long line of prose here", "  ━━━━━━  ━━━━━━", "   x       y", ""]), [], "the head crosses the gap");
+  assert.deepEqual(kinds(["   Title", "  ━━━━━━━━━", "   x", ""]), [], "one run: a heading's underline");
+  assert.deepEqual(kinds(["   a     b", "  ━━━━  ━━━━", ""]), [], "a head without rows");
+  assert.ok(insideBox("  ────  ────", "   x     y") && insideBox("   x     y", "  ━━━━  ━━━━"), "a line of it goes on the table above");
+});

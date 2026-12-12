@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // Tables a program drew with rules (AC-31): Claude Code's and rich's ┌─┬─┐, tabulate's grids,
-// mysql's +---+. Pure: outparse.js finds them, widgetui.js shows their cells as an HTML table,
-// whose cells wrap at any width where the drawn rules break apart. A line of a box that does not
-// fit the grid makes it no table: it stays text. A table that lost its top or bottom rule (scrolled
-// away, lost by the terminal, cut off where it was copied) is known by the rest of its grid.
+// mysql's +---+, Codex's columns under a ━━ rule. Pure: outparse.js finds them, widgetui.js shows
+// their cells as an HTML table, whose cells wrap at any width where the drawn rules break apart. A
+// line of a box that does not fit the grid makes it no table: it stays text. A table that lost its
+// top or bottom rule (scrolled away, lost by the terminal, cut off where it was copied) is known by
+// the rest of its grid.
 
 // rules: a left end, runs of a horizontal line between junctions, a right end
 const RULE = {
@@ -33,7 +34,7 @@ const asciiLine = (text) => { const t = (text ?? "").trim(); return ASCII.test(t
 /** Whether line `text` goes on the table of `prev`, the line before it: a scan starting there would
  *  take a row of it for a head (a box's bottom rule ends it: a table right under it is another). */
 export const insideBox = (text, prev) => (boxLine(text) && boxLine(prev) && !BOX.end.test((prev ?? "").replace(LEAD, "").trimEnd()))
-  || (asciiLine(text) && asciiLine(prev));
+  || (asciiLine(text) && asciiLine(prev)) || gapLine(text) || gapLine(prev);
 /** Whether a line is a whole rule of a table of two columns or more: a table is being drawn, not a
  *  tree or a panel, whose lines start alike. */
 export const tableRule = (text) => {
@@ -67,8 +68,52 @@ function cutTop(lines, i, max) {
 }
 
 /** Whether line i of `lines` starts a drawn table of two columns or more: its top rule, or (none
- *  there) what cutTop takes for its first line. */
-export const tableTop = (lines, i, max) => isTop(bare(lines[i].text)) || !!cutTop(lines, i, max);
+ *  there) what cutTop takes for its first line, or the head of a table drawn by its columns. */
+export const tableTop = (lines, i, max) => isTop(bare(lines[i].text)) || !!cutTop(lines, i, max) || !!spans(lines, i);
+
+// Codex's table: a head line, a rule of one ━ run per column, its runs apart by spaces; its rows,
+// each a line or lines between rules of ─ runs where the head's are; no bars, no top or bottom
+// rule. Its columns are where its runs are, in terminal cells (a wide character takes two).
+const GAP_RULE = { head: /^\s*━+(?: +━+)+\s*$/, row: /^\s*─+(?: +─+)+\s*$/ };
+const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+// a line as its cells: a wide character, then "" for its second cell
+const cellsOf = (text) => (WIDE.test(text) ? [...text].flatMap((c) => (WIDE.test(c) ? [c, ""] : [c])) : [...text]);
+// the runs of a gap rule: [start, end) of each, in cells (a rule's characters take one each)
+const runs = (text) => [...text.matchAll(/[━─]+/g)].map((m) => [m.index, m.index + m[0].length]);
+/** The columns ([start, end) in cells) of a table drawn by its columns whose head is line i, or null. */
+function spans(lines, i) {
+  const head = lines[i]?.text, rule = lines[i + 1]?.text;
+  if (!head?.trim() || !rule || !GAP_RULE.head.test(rule)) return null;
+  const cols = runs(rule);
+  return fits(head, cols) ? cols : null;
+}
+// whether a line keeps to the columns: nothing before the first or between two (the last may be
+// longer than its rule)
+function fits(text, cols) {
+  const last = cols.at(-1)[0];
+  return cellsOf(text).every((c, x) => c === "" || c === " " || x >= last || cols.some(([s, e]) => x >= s && x < e));
+}
+const gapLine = (text) => /^\s*(?:━+(?: +━+)+|─+(?: +─+)+)\s*$/.test(text ?? "");
+const sameRuns = (a, b) => a.length === b.length && a.every(([s, e], k) => s === b[k][0] && e === b[k][1]);
+
+/** The table drawn by its columns whose head is line i, as drawnTable gives it, or undefined. It
+ *  ends at a blank line or a line off its columns; with no line after it, it may go on (open). */
+function columnTable(lines, i, max) {
+  const cols = spans(lines, i);
+  if (!cols) return undefined;
+  const split = (t) => { const c = cellsOf(t); return cols.map(([s], k) => c.slice(s, cols[k + 1]?.[0]).join("").trim()); };
+  const parts = [[split(lines[i].text)], []];
+  let j = i + 2;
+  for (; j < lines.length && j - i < max; j++) {
+    const t = lines[j].text;
+    if (GAP_RULE.row.test(t) && sameRuns(runs(t), cols)) { if (!parts.at(-1).length) break; parts.push([]); continue; }
+    if (!t.trim() || !fits(t, cols)) break;
+    parts.at(-1).push(split(t));
+  }
+  if (!parts.at(-1).length) parts.pop();
+  if (parts.length < 2) return undefined;
+  return { ...grid(parts, j - 1, false, true), open: j >= lines.length };
+}
 
 /** The table from line i of `lines` ([{text}]): {to (its last line), head (cells, or null), rows
  *  (cells), align ("right" for a column of numbers, else ""), open (it may go on: an ASCII rule with
@@ -82,6 +127,8 @@ export const tableTop = (lines, i, max) => isTop(bare(lines[i].text)) || !!cutTo
  *  the rows a line whose first cell is empty goes on the row above (box tables only: mysql and its
  *  kind never wrap a cell, and an empty first value is a row of its own). */
 export function drawnTable(lines, i, max) {
+  const columned = columnTable(lines, i, max);
+  if (columned) return columned;
   const first = bare(lines[i].text), topped = isTop(first), top = topped ? first : cutTop(lines, i, max);
   if (!top) return undefined;
   const ascii = top[0] === "+", n = width(top), midFirst = !topped && BOX.mid.test(first);
