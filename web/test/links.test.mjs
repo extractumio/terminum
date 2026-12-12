@@ -61,3 +61,10 @@ test("an OSC 8 link's address: http and https open, a local file:// is its path,
   for (const bad of ["javascript:alert(1)", "data:text/html,x", "ssh://devbox.example", "file://devbox.example/etc/hosts", "not a url", "file:///%E0%A4%A"])
     assert.equal(hrefToken(bad), null, bad);
 });
+
+test("Codex's sandbox: link names a file on its host: the path after it is the link (AC-35)", () => {
+  const text = "• Посмотреть видео (sandbox:/mnt/data/Terminum.mp4) — и прототип (sandbox:/mnt/data/Terminum.html), file:/tmp/a.txt";
+  assert.deepEqual(tokens(text).map((t) => [t.value, text.slice(t.start, t.end)]),
+    [["/mnt/data/Terminum.mp4", "/mnt/data/Terminum.mp4"], ["/mnt/data/Terminum.html", "/mnt/data/Terminum.html"], ["/tmp/a.txt", "/tmp/a.txt"]]);
+  assert.equal(tokenAt("other:/x/a.md", 0)?.value, "other:/x/a.md", "another word before a colon stays the name's");
+});

@@ -14,6 +14,9 @@ const NAMED = new Set(["Makefile", "Dockerfile", "Gemfile", "Rakefile", "Procfil
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/g;
 const PATH_RUN = /[\w.~/@+\-%=,:]+/g;      // what a printed path is made of (no spaces, quotes or brackets)
+// before an absolute path, a scheme that names this host's file: Codex's "sandbox:/mnt/data/a.mp4"
+// (its file is on the host Codex runs on), "file:/x"
+const SCHEME = /^(?:sandbox|file):(?=\/[^/])/;
 const TRAIL = /[.,;:!?)\]}>'"`]+$/;           // sentence punctuation after an address or a path
 
 /** Every web address and file path in `text`, in order: {kind: "url"|"path", value, line?,
@@ -30,7 +33,7 @@ export function tokens(text) {
     const a = m.index, b = a + m[0].length;
     if (urls.some((u) => a < u.end && b > u.start)) continue;
     const trimmed = m[0].replace(TRAIL, "");
-    let word = trimmed.replace(/^[:=,]+/, "");
+    let word = trimmed.replace(/^[:=,]+/, "").replace(SCHEME, "");
     const start = a + trimmed.length - word.length, end = start + word.length;
     let line = null;
     const at = word.match(/^(.*?):(\d+)(?::\d+)?$/);           // path:line or path:line:col
