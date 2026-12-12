@@ -28,5 +28,6 @@ export const PREREQUISITE_ALONE = process.argv.includes("prerequisite");
 
 export const REPLY_ALONE = process.argv.includes("agent-reply");
 export const NO_BOARDS = process.argv.includes("noboards");   // all but the board's suites: the full run's other step
+export const BOARDS_STEP = process.argv.includes("boards");   // the board's suites alone, the wide size only: the full run's step
 export const INCIDENTS_ALONE = process.argv.includes("incidents");
 export const SHORT = PREREQUISITE_ALONE || SMOKE || LINKS_ALONE || FOLDS_ALONE || INCIDENTS_ALONE || REPLY_ALONE;   // a few checks, the wide size only

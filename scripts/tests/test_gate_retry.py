@@ -111,8 +111,8 @@ class Deciding(Repo, unittest.TestCase):
     def test_red_board_suites_run_again_alone_by_name(self):  # AC-201
         self.commit("docs/x.md")
         command, checks, _ = self.decide("live-boards-webkit", "FAIL [webkit 1400×900] AC-120 x", "red suites: liveQueue liveBoardEdge1",
-                                         command="node web/test/e2e_live.mjs webkit board")
-        self.assertEqual((command, checks), ("node web/test/e2e_live.mjs webkit board liveQueue liveBoardEdge1", ["liveQueue", "liveBoardEdge1"]),
+                                         command="node web/test/e2e_live.mjs webkit boards")
+        self.assertEqual((command, checks), ("node web/test/e2e_live.mjs webkit boards liveQueue liveBoardEdge1", ["liveQueue", "liveBoardEdge1"]),
                          "the step's own command and the suites' names")
         self.retry.passed_on_retry("live-boards-webkit", checks, log(self.root, "FAIL x"))
         self.assertIn("green alone on its retry: look at their order first", self.retry.passed[0][1])

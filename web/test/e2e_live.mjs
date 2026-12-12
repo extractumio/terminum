@@ -6,10 +6,10 @@
 // Chromium and WebKit, at a wide (1400×900) and a phone (390×844) size. smoke: a landing's (AC-104):
 // signing in, the list, a pane drawn, typing and Files, at the wide size only.
 //
-// The full run's steps: noboards (all but the board's suites) and board (those alone); a red board suite is said by
-// name ("red suites: …") and runs alone by it (AC-201).
+// The full run's steps: noboards (all but the board's suites) and boards (those alone, the wide size only; board adds
+// the phone's board suites and its scale budgets); a red board suite is said by name ("red suites: …") and runs alone by it (AC-201).
 //
-//   node web/test/e2e_live.mjs [chromium|webkit] [board|noboards|smoke|incidents|<suite…>]
+//   node web/test/e2e_live.mjs [chromium|webkit] [board|boards|noboards|smoke|incidents|<suite…>]
 //     (needs terminumd built: cd terminumd && cargo build; and ui built: cd ui && npm run build)
 
 import { execFileSync, spawn } from "node:child_process";
@@ -43,7 +43,7 @@ import { layoutKept } from "./e2e_livelayout.mjs";
 import { BOARDS, BY_NAME, liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
 import { liveIntegrationSlots } from "./e2e_liveintegrationslots.mjs";
 import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
-  AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, NO_BOARDS } from "./e2e_livemodes.mjs";
+  AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, NO_BOARDS, BOARDS_STEP } from "./e2e_livemodes.mjs";
 const NAMED = process.argv.slice(2).filter((a) => /^live[A-Z]/.test(a));   // board suites by name, alone: the full run's retry
 const unknown = NAMED.filter((n) => !Object.hasOwn(BY_NAME, n));
 if (unknown.length) {
@@ -228,7 +228,7 @@ async function wide(browser, name) {
     await boards([liveBoardTasks, liveBoardIds, liveBoardAttrs]);
     return ctx;
   }
-  if (BOARD_ALONE || NOTES_ALONE) {
+  if (BOARD_ALONE || NOTES_ALONE || BOARDS_STEP) {
     await boards(NOTES_ALONE ? ["liveNotes"] : Object.keys(BY_NAME));
     return ctx;
   }
@@ -479,7 +479,7 @@ try {
     const browser = await pw[name].launch(NO_SIGNALS);
     try {
       const ctx = await wide(browser, name);
-      if (!SHORT && !SIGNIN_ALONE && !BACKGROUND_ALONE && !SPLIT_ALONE && !NAMED.length) await phone(browser, name);
+      if (!SHORT && !SIGNIN_ALONE && !BACKGROUND_ALONE && !SPLIT_ALONE && !BOARDS_STEP && !NAMED.length) await phone(browser, name);
       await ctx.close();
     } catch (e) {
       inSuite("");   // a run ended mid-suite is no suite's: the step runs again whole

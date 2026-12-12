@@ -163,7 +163,8 @@ export function boardKit(page, { base, tmux, work, bin, home, app }) {
   const backToSessions = async () => {
     await page.goto(`${base}/sessions/`);
     await page.waitForFunction(() => document.querySelectorAll("#sessions .item").length > 0, null, { timeout: 10000 });
-    await page.click("#sessions .item");
+    // the row's own press: lines of tasks that need a human, drawn after the list, move its rows under a pointer
+    await page.$eval("#sessions .item", (b) => b.click());
     await page.waitForSelector("#term", { state: "visible", timeout: 5000 });
   };
   /** The new task's window, in Default when the board leaves none chosen: other suites' projects stand on it (AC-106). */

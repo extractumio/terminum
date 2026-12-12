@@ -1216,7 +1216,7 @@ Scenario: AC-200 edge — the pinned commit's own code runs
 Scenario: AC-201 happy path — a second run runs the red step only
   Given make check on content 3f9a21c40b7d5e11 passed every step but live-webkit
   When make check runs again on the same content
-  Then it says "skip test: passed on 2026-11-18 10:02" for each step that passed (each e2e script is one, live two per browser: live-chromium, live-webkit for all but the board's suites (`e2e_live.mjs <browser> noboards`), live-boards-chromium, live-boards-webkit for those (`board`)) and runs the build first, then live-webkit alone
+  Then it says "skip test: passed on 2026-11-18 10:02" for each step that passed (each e2e script is one, live two per browser: live-chromium, live-webkit for all but the board's suites (`e2e_live.mjs <browser> noboards`), live-boards-chromium, live-boards-webkit for those at the wide size (`boards`)) and runs the build first, then live-webkit alone
   And live-webkit green, it says "check: PASS on 3f9a21c40b7d5e11" and keeps the whole run's pass
   And make check --force (CHECK_ARGS=--force) runs every step
 
@@ -1285,7 +1285,7 @@ Scenario: AC-201 edge — a budget under the full run's own load
 Scenario: AC-201 happy path — a flaky check passes on its retry
   Given the full run's live-webkit step fails, the page step fails in webBoardPanel, and live-boards-chromium in its suite liveQueue
   When every step had its first run
-  Then each runs once more, unchanged and one after the other: live-webkit's whole suite, node web/test/e2e_all.mjs webBoardPanel alone (e2e_all.mjs says its red checks last: "red checks: webBoardPanel"), and node web/test/e2e_live.mjs chromium board liveQueue (each board suite runs on a page of its own, its page's errors its own, one that throws is said and the next runs; e2e_live.mjs says "red suites: liveQueue" when every failure was in a board suite, else the step runs whole, a run ended mid-suite too; a suite run alone has a fresh terminumd and board, without what the suites before it left, so its task says it was green alone and to look at their order first); each e2e script is a step of its own, retried alone
+  Then each runs once more, unchanged and one after the other: live-webkit's whole suite, node web/test/e2e_all.mjs webBoardPanel alone (e2e_all.mjs says its red checks last: "red checks: webBoardPanel"), and node web/test/e2e_live.mjs chromium boards liveQueue (each board suite runs on a page of its own, its page's errors its own, one that throws is said and the next runs; e2e_live.mjs says "red suites: liveQueue" when every failure was in a board suite, else the step runs whole, a run ended mid-suite too; a suite run alone has a fresh terminumd and board, without what the suites before it left, so its task says it was green alone and to look at their order first); each e2e script is a step of its own, retried alone
   And each prints "note page failed (webBoardPanel), run once more unchanged; the first run's last lines:" with them, the first run's log kept as .checks/<id>.page.first.log
   And when both pass, the steps count as passed, "ok page (412 s) on its retry", and the run's last lines say, red, "PASSED ONLY ON RETRY, the first run red: live-webkit, page webBoardPanel: name each with its open task, here and in the release notes"
   And for each it prints the task for the run's agent to make, or to comment on when one is open: "Bug: flaky in the full run: page webBoardPanel", P2, with the first run's last lines

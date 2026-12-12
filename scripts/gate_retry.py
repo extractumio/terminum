@@ -21,7 +21,7 @@ from worktree import git  # noqa: E402
 # the suites of real programs, and the files that are their code beside what check_changed's plan names
 # the full run's live steps (check_all.py's), two per browser: the board's suites a step of their own
 LIVE_STEPS = {f"live{part}-{b}": f"node web/test/e2e_live.mjs {b} {mode}" for b in ("chromium", "webkit")
-              for part, mode in (("", "noboards"), ("-boards", "board"))}
+              for part, mode in (("", "noboards"), ("-boards", "boards"))}
 SUITES = {"panel": ("ui/test/e2e_panel",), "page": (), "docker": ("scripts/e2e_remote_sshd", "scripts/check_docker"),
           **dict.fromkeys(LIVE_STEPS, ("web/test/e2e_live",))}
 NAMES_RED = ("red checks:", "red suites:")   # e2e_all.mjs's checks, e2e_live.mjs's board suites: each runs alone by its name
