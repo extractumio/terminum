@@ -121,6 +121,16 @@ test("Starship's prompt: a colored line, then a clock and ❯; the next one a mi
   assert.deepEqual(got, [{ kind: "markdown", from: 3, to: 6 }, { kind: "mermaid", from: 10, to: 11 }, { kind: "markdown", from: 16, to: 21 }]);
 });
 
+test("AC-31 a heading right under its command's prompt (`clear` put that line there) starts the document, the prompt there or not yet", () => {
+  const doc = "# Plan\n\nSome **bold** text.\n\n## Step 0\n\n- item a\n- item b\n";
+  const first = (text) => regions(rows(text)).map((r) => r.text.split("\n", 1)[0]);
+  assert.deepEqual(first(doc), ["# Plan"], "the screen alone");
+  assert.deepEqual(first("alex@devbox ~/app % sh plan.sh\n" + doc), ["# Plan"], "its prompt's line arrived above it");
+  const colored = [L("~/app via 🦀 v1.98", { styled: true }), ...rows(doc)];
+  assert.deepEqual(regions(colored, colored.length).map((r) => r.text.split("\n", 1)[0]), ["# Plan"], "a colored line ends output too");
+  assert.deepEqual(first("make: done\n# not a heading\n- a `b`\n- c\n"), [], "after a line of output a '#' line is no heading");
+});
+
 test("a document a coding agent's tool printed, indented: found, and its text without the indentation", () => {
   const out = ["  ⎿  # Releasing", "", "     How releases are signed, see [CLAUDE.md](../CLAUDE.md).", "",
     "     ## Signed releases", "", "     Installs check `SHA256SUMS`:", "", "     ```bash", "     make signing-key", "     ```", "",

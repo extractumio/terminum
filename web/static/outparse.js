@@ -336,9 +336,10 @@ function fenced(lines, i) {
 function sign(lines, i) {
   const t = lines[i].text.trimStart();           // indented as a tool's output is
   if (HEADING.test(t)) {
-    // a heading stands after a blank line (or first in a tool's output); "#" lines in a run of code are its comments
-    const prev = lines[i].first ? "" : lines[i - 1]?.text ?? "";
-    return prev.trim() || HEADING.test((lines[i + 1]?.text ?? "").trimStart()) ? "" : "heading";
+    // a heading stands after a blank line or where output begins (first in a tool's output, or after
+    // its command's prompt: `clear` puts that line right above it, AC-31); "#" lines in a run of code are its comments
+    const after = !lines[i].first && i > 0 && lines[i - 1].text.trim() && !ends(lines, i - 1);
+    return after || HEADING.test((lines[i + 1]?.text ?? "").trimStart()) ? "" : "heading";
   }
   if (TABLE_SEP.test(t)) return "table";
   if (FENCE.test(t)) return "fence";
