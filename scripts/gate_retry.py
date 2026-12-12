@@ -141,9 +141,11 @@ class Retry:
         return command if checks == [step] else f"{command} {' '.join(checks)}", checks, entry
 
     def passed_on_retry(self, step, checks, first):
-        for name in (named(step, check) for check in checks):
+        for check in checks:
+            name = named(step, check)
+            alone = "" if check == step else " (red among the step's others, green alone on its retry: look at their order first)"
             self.passed.append((name, f"TASK for this run's agent: create_task, or add_comment on the open "
-                                f"task titled \"Bug: flaky in the full run: {name}\" (P2), with the first run's "
+                                f"task titled \"Bug: flaky in the full run: {name}\" (P2){alone}, with the first run's "
                                 f"last lines:\n{tail(first)}"))
 
     def say_last(self):

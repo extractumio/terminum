@@ -69,9 +69,9 @@ class Deciding(Repo, unittest.TestCase):
         self.reports.start()
         self.addCleanup(self.reports.stop)
 
-    def decide(self, step, *lines):
+    def decide(self, step, *lines, command="node web/test/e2e_all.mjs"):
         with mock.patch("builtins.print"):
-            return self.retry.decide(step, "node web/test/e2e_all.mjs", log(self.root, *lines), time.time())
+            return self.retry.decide(step, command, log(self.root, *lines), time.time())
 
     def test_a_flaky_check_of_untouched_code_runs_once_more(self):  # AC-201
         self.commit("docs/x.md")
@@ -110,9 +110,12 @@ class Deciding(Repo, unittest.TestCase):
 
     def test_red_board_suites_run_again_alone_by_name(self):  # AC-201
         self.commit("docs/x.md")
-        command, checks, _ = self.decide("live-boards-webkit", "FAIL [webkit 1400×900] AC-120 x\nred suites: liveQueue liveBoardEdge1")
-        self.assertEqual((command, checks), ("node web/test/e2e_all.mjs liveQueue liveBoardEdge1", ["liveQueue", "liveBoardEdge1"]),
+        command, checks, _ = self.decide("live-boards-webkit", "FAIL [webkit 1400×900] AC-120 x", "red suites: liveQueue liveBoardEdge1",
+                                         command="node web/test/e2e_live.mjs webkit board")
+        self.assertEqual((command, checks), ("node web/test/e2e_live.mjs webkit board liveQueue liveBoardEdge1", ["liveQueue", "liveBoardEdge1"]),
                          "the step's own command and the suites' names")
+        self.retry.passed_on_retry("live-boards-webkit", checks, log(self.root, "FAIL x"))
+        self.assertIn("green alone on its retry: look at their order first", self.retry.passed[0][1])
         self.assertEqual(gate_retry.named("live-boards-webkit", "liveQueue"), "live-boards-webkit liveQueue")
 
     def test_a_board_suite_of_changed_code_gets_no_retry(self):  # AC-201

@@ -22,6 +22,11 @@ test("AC-201 a failure in no suite names none: the step runs again whole", () =>
   assert.doesNotMatch(run.stdout, /red suites/);
 });
 
+test("AC-201 a run ended mid-suite names none: the suites after it never ran", () => {
+  const run = said(`inSuite("liveQueue"); check("a", false); inSuite("liveDispatcher"); inSuite(""); check("ran to its end", false)`);
+  assert.doesNotMatch(run.stdout, /red suites/);
+});
+
 test("AC-201 a green run names no suite", () => {
   const run = said(`inSuite("liveQueue"); check("a", true)`);
   assert.doesNotMatch(run.stdout, /red suites/);

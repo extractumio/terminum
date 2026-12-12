@@ -157,12 +157,16 @@ async function wide(browser, name) {
     await page.waitForFunction(() => document.querySelectorAll("#sessions .item").length > 0, null, { timeout: 30000 });
   };
   const live = { base: BASE, signIn, tmux, work: WORK, bin: BIN, home: HOME, app: APP, stop, start, shots: process.env.TM_TEST_SHOTS };
-  /** Each suite on a fresh page, its failures its own: one that throws is said, the next runs */
+  /** Each suite on a fresh page, its failures and its page's errors its own: one that throws is said, the next runs;
+   *  a page that cannot open (terminumd left down) ends the run in no suite, so the step runs again whole */
   const boards = async (suites = BOARDS) => {
     for (const suite of suites) {
-      inSuite(suite.name);
+      inSuite("");
       await renew();
+      const before = errors.length;
+      inSuite(suite.name);
       try { await suite(page, live); } catch (e) { ranToItsEnd(e, `${suite.name} ran to its end`); }
+      check(`${suite.name}: no page errors`, errors.length === before, errors.slice(before, before + 3).join(" | "));
     }
     inSuite("");
   };
@@ -298,7 +302,7 @@ async function wide(browser, name) {
   await livePrograms(page, { tmux, work: WORK });
   await livePlans(page, { tmux, work: WORK, bin: BIN, home: HOME, app: APP, stop, start, signIn, name });
   if (!NO_BOARDS) await boards([liveNotes, ...BOARDS]);
-  await renew();   // the board's last page holds as much again as the checks below need
+  await renew();   // a page of its own: the board's last one held as much again as the checks below need
   await page.click("#term");
   await page.keyboard.type("vim -u NONE -N");
   await page.keyboard.press("Enter");
@@ -474,6 +478,7 @@ try {
       if (!SHORT && !SIGNIN_ALONE && !BACKGROUND_ALONE && !SPLIT_ALONE && !NAMED.length) await phone(browser, name);
       await ctx.close();
     } catch (e) {
+      inSuite("");   // a run ended mid-suite is no suite's: the step runs again whole
       ranToItsEnd(e);
     } finally { await browser.close(); }
     check("the next browser starts on the layout this one left: terminumd kept it", await until(() => layoutKept(tmux, APP), 10000));
