@@ -21,6 +21,7 @@ import { liveFolded, liveSchedules } from "./e2e_liveschedules.mjs";
 import { liveQueue } from "./e2e_livequeue.mjs";
 import { liveAuto, livePrerequisite } from "./e2e_liveauto.mjs";
 import { liveIconKeys } from "./e2e_liveiconkeys.mjs";
+import { liveRaise } from "./e2e_livelistplace.mjs";
 
 /** The board's suites, each on a page of its own */
 export const BOARDS = [liveBoard, liveBoardSort, ...[0, 1].map((part) => Object.defineProperty((p, o) => liveBoardEdge(p, { ...o, part }), "name", { value: `liveBoardEdge${part}` })),
