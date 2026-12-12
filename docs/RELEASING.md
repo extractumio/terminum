@@ -105,14 +105,15 @@ fingerprint. A lost or leaked key is replaced that way: `new-key`, `make signing
 A release promotes a commit that already passed the full run (spec AC-200, AC-201, AC-202):
 
 - **Every night** the project's schedule "Nightly full run" runs `make rehearse` on `origin/main` (every step) and then
-  `make check CHECK_ARGS=--timing` there; a red step is a task. Its passes, a pass per step and content kept in git's
-  common folder, are what a release reuses.
+  `make check CHECK_ARGS=--timing` there; a red step is a task. Its passes, a pass per step kept in git's common
+  folder and keyed by the files the step reads and the machine's tools (`scripts/step_keys.py`), are what a release
+  reuses; a fix reruns only the steps that read what it changed.
 - **`make release TAG=vX.Y.Z`** fetches and pins the newest commit of `origin/main` whose content passed in the last 48
   hours, or differs from one only in docs, else `origin/main`; `PIN=<commit>` pins another commit of `origin/main`. It says what it pinned and how many commits
   since the last full pass. In `.worktrees/release`, detached at the pin and kept between runs, the pinned commit's own
   code runs the rest: leftovers cleared (`scripts/leftovers.py --end`, spec AC-102), the full run (only the steps
-  without a pass; after a docs-only change the scan alone), the Mac test runner's checks when `TM_MAC_RUNNER` is set
-  (a pass kept per content too), the build, the signature, the tag on the pin, the publication. Landings, Afters and
+  without a pass; after a docs-only change the scan alone) and, beside it from its start, the Mac test runner's checks
+  when `TM_MAC_RUNNER` is set (their output in `.checks/<id>.mac.log`, a pass kept per content but docs), the build, the signature, the tag on the pin, the publication. Landings, Afters and
   installs go on meanwhile; nothing of a release is in the primary checkout. Its notes are read as `origin/main`
   holds them, so they may land after the pin.
 - **Only failing tests stop it.** The full run waits for a quiet machine, one at a time (`scripts/load_gate.py`, spec

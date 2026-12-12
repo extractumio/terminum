@@ -31,10 +31,10 @@ class Reading(unittest.TestCase):
     def test_page_names_its_red_checks_the_others_are_their_suite(self):  # AC-201
         said = ["FAIL [webkit] x", "red checks: webBoardPanel webTerm", "FAIL (2 of 90)"]
         self.assertEqual(gate_retry.red_checks("page", said), ["webBoardPanel", "webTerm"])
-        self.assertEqual(gate_retry.red_checks("live", said), ["live"])
+        self.assertEqual(gate_retry.red_checks("live-webkit", said), ["live-webkit"])
         self.assertEqual(gate_retry.red_checks("page", ["thrown"]), ["page"], "none named: the suite")
-        self.assertEqual([gate_retry.retried(s) for s in ("e2e_hooks", "live", "panel", "docker", "page", "test", "install")],
-                         [True] * 5 + [False] * 2)
+        self.assertEqual([gate_retry.retried(s) for s in ("e2e_hooks", "live-chromium", "live-webkit", "panel", "docker", "page", "test", "install")],
+                         [True] * 6 + [False] * 2)
 
     def test_the_whole_log_is_read_every_segment(self):  # AC-201
         path = log(self.dir, *[f"line {n}" for n in range(1000)], "red checks: webTerm")
@@ -86,7 +86,7 @@ class Deciding(Repo, unittest.TestCase):
 
     def test_no_retry_when_a_red_line_names_a_case_the_change_touched(self):  # AC-201
         self.commit("terminumd/src/hooks.rs", "// AC-39\nfn x() {}\n")
-        command, _, entry = self.decide("live", "FAIL [chromium] AC-39 the hook's state shows")
+        command, _, entry = self.decide("live-chromium", "FAIL [chromium] AC-39 the hook's state shows")
         self.assertIsNone(command)
         self.assertIn("AC-39 changed since", entry["cause"])
 
@@ -105,7 +105,18 @@ class Deciding(Repo, unittest.TestCase):
 
     def test_a_whole_suite_runs_again_as_it_ran(self):  # AC-201
         self.commit("docs/x.md")
-        self.assertEqual(self.decide("live", "FAIL [webkit] x")[:2], ("node web/test/e2e_all.mjs", ["live"]))
+        self.assertEqual(self.decide("live-webkit", "FAIL [webkit] x")[:2], ("node web/test/e2e_all.mjs", ["live-webkit"]))
+
+    def test_a_step_that_passed_after_the_full_pass_counts_from_its_own_pass(self):  # AC-201
+        self.commit("web/test/e2e_boardpanel.mjs", "// AC-111 changed\n")
+        later = self.commit("docs/y.md")
+        gate_record.append(self.repo, {"kind": "gate", "commit": later, "steps": {"page": {"result": "pass"}, "e2e_hooks": {"result": "fail"}}})
+        self.commit("docs/z.md")
+        command, _, _ = self.decide("page", "red checks: webBoardPanel")
+        self.assertEqual(command, "node web/test/e2e_all.mjs webBoardPanel", "its code is as page passed it")
+        self.commit("scripts/e2e_hooks.py", "# AC-39 changed\nif __name__ == \"__main__\":\n    pass\n")
+        command, _, entry = self.decide("e2e_hooks", "FAIL x")
+        self.assertIn(f"since {self.passed[:9]}'s full pass", entry["cause"], "e2e_hooks was red there: the full pass is its last")
 
     def test_steps_of_no_real_program_never_retry(self):  # AC-201
         for step in ("test", "clippy", "install", "security", "build"):

@@ -60,15 +60,20 @@ def uncited(cases, root):
     return sorted(c for c in cases if not re.search(rf"\bAC-{c}\b", tests))
 
 
+def imported_modules(tree):
+    """The module names a parsed Python file imports, wherever it imports them (step_keys.py's too)."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module)
+    return names
+
+
 def imported_checks(path):
     """The `*_checks` module names a Python file imports, wherever it imports them."""
-    names = []
-    for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
-        if isinstance(node, ast.Import):
-            names += [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            names.append(node.module)
-    return {n for n in names if n.endswith("_checks")}
+    return {n for n in imported_modules(ast.parse(path.read_text(), filename=str(path))) if n.endswith("_checks")}
 
 
 def check_modules(path, root):

@@ -12,7 +12,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_all import FRESH_H, is_gate_doc  # noqa: E402
+from check_all import FRESH_H  # noqa: E402
+from step_keys import is_gate_doc  # noqa: E402
 import gate_record  # noqa: E402
 import target_bound  # noqa: E402
 from worktree import count, fetched, git, link, Refused, trees, Turn  # noqa: E402

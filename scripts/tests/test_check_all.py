@@ -38,7 +38,9 @@ class Gate(Repo, unittest.TestCase):
         patches = [mock.patch.object(check_all, "REPO", self.repo), mock.patch.object(check_all, "attempt", self.attempt),
                    mock.patch.object(check_all.load_gate, "wait", lambda busy: busy() or self.busy),
                    mock.patch.object(gate_retry, "CRASH_REPORTS", self.root / "none"), mock.patch("builtins.print", self.say),
-                   mock.patch.object(check_all.platform, "system", return_value="Linux")]
+                   mock.patch.object(check_all.platform, "system", return_value="Linux"),
+                   mock.patch.object(check_all.step_keys, "fingerprint", lambda root, env=None: self.tools)]
+        self.tools = "tmux 3.5a | node v22"
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -48,6 +50,10 @@ class Gate(Repo, unittest.TestCase):
         patch = mock.patch.object(check_all.platform, "system", return_value="Darwin")
         patch.start()
         self.addCleanup(patch.stop)
+
+    def key(self, step):
+        """A step's pass key on the tree as it is (step_keys.py)."""
+        return check_all.step_keys.keys(self.repo, check_all.steps(self.repo, "x"))[step]
 
     def say(self, *words, **_):
         self.said.append(" ".join(str(w) for w in words))
@@ -79,7 +85,7 @@ class Gate(Repo, unittest.TestCase):
         self.assertEqual(self.check("--force"), 0)
         self.assertEqual(self.ran, ["build", *STEPS])
 
-    def test_a_docs_only_change_since_a_full_pass_runs_the_scan_alone(self):  # AC-201
+    def test_docs_that_change_no_verdict_keep_every_pass_but_the_scans(self):  # AC-201
         self.assertEqual(self.check(), 0)
         self.commit("docs/releases/v1.0.0.md")
         self.assertEqual(self.check(), 0)
@@ -112,9 +118,9 @@ class Gate(Repo, unittest.TestCase):
 
             def take(turn, wait=False):
                 if wait and not ended:   # the nightly ends, its passes kept
-                    ident = check_all.tree_id(self.repo)
-                    for step in [None, *STEPS]:
-                        gate_record.keep(self.repo, ident, {}, step)
+                    gate_record.keep(self.repo, check_all.tree_id(self.repo), {})
+                    for step in STEPS:
+                        gate_record.keep(self.repo, self.key(step), {}, step)
                     ended.append(True)
                 return bool(ended)
             with mock.patch.object(load_gate.Turn, "take", take):
@@ -145,9 +151,8 @@ class Gate(Repo, unittest.TestCase):
         self.assertEqual(self.check("--by", "rehearse"), 0)
         self.assertEqual(self.ran, ["build", *STEPS])
         ident = check_all.tree_id(self.repo)
-        for step in [None, *STEPS]:
-            for mark in gate_record.marks(self.repo, ident, step):
-                mark.write_text(json.dumps({"at": "2026-01-01 00:00"}))
+        for mark in [*gate_record.marks(self.repo, ident), *(m for step in STEPS for m in gate_record.marks(self.repo, self.key(step), step))]:
+            mark.write_text(json.dumps({"at": "2026-01-01 00:00"}))
         self.assertEqual(self.check(), 0)
         self.assertEqual(self.ran, [], "by hand an old pass counts")
         self.assertEqual(self.check("--by", "release"), 0)
@@ -170,7 +175,7 @@ class Gate(Repo, unittest.TestCase):
         self.assertIn("ok   page (6 s) on its retry", self.said)
         self.assertIn("PASSED ONLY ON RETRY, the first run red: page webBoardPanel", "\n".join(self.said))
         ident = check_all.tree_id(self.repo)
-        self.assertEqual(gate_record.passed(self.repo, ident, "page")["retried"], ["page webBoardPanel"])
+        self.assertEqual(gate_record.passed(self.repo, self.key("page"), "page")["retried"], ["page webBoardPanel"])
         self.red = set()
         self.check()
         self.assertEqual(gate_record.passed(self.repo, ident)["retried"], ["page webBoardPanel"], "the release names it")
@@ -189,17 +194,53 @@ class Gate(Repo, unittest.TestCase):
         self.lines["e2e_hooks"] = ["TIMING over budget (judged on a quiet machine): AC-39 a hook (median): 62 ms, budget 50 ms"]
         self.check()
         ident = check_all.tree_id(self.repo)
-        self.assertEqual(len(gate_record.passed(self.repo, ident, "e2e_hooks")["timing"]), 1)
+        self.assertEqual(len(gate_record.passed(self.repo, self.key("e2e_hooks"), "e2e_hooks")["timing"]), 1)
         self.assertEqual(len(gate_record.passed(self.repo, ident)["timing"]), 1, "the whole run's pass says it too")
 
     def test_each_run_leaves_a_line_in_the_record(self):  # AC-201
-        self.red = {"live"}
+        self.red = {"live-webkit"}
         self.check("--by", "release")
         entry = gate_record.read(self.repo, "gate")[-1]
         self.assertEqual((entry["by"], entry["result"], entry["commit"]), ("release", "fail", self.head))
-        self.assertEqual(entry["steps"]["live"]["result"], "fail")
-        self.assertEqual(entry["steps"]["live"]["cause"], "failed twice", "live retried, red again")
-        self.assertEqual(self.ran.count("live"), 2)
+        self.assertEqual(entry["steps"]["live-webkit"]["result"], "fail")
+        self.assertEqual(entry["steps"]["live-webkit"]["cause"], "failed twice", "live retried, red again")
+        self.assertEqual(entry["steps"]["live-webkit"]["key"], self.key("live-webkit"))
+        self.assertEqual(self.ran.count("live-webkit"), 2)
+        self.assertEqual(self.ran.count("live-chromium"), 1, "the other browser's step is its own")
+
+    def test_a_change_to_one_steps_test_runs_that_step_alone(self):  # AC-201
+        self.commit("scripts/e2e_ws.py", "def check():\n    pass\n")
+        self.commit("scripts/e2e_core.py", 'import e2e_ws\nif __name__ == "__main__":\n    pass\n')
+        self.commit("scripts/e2e_hooks.py", 'if __name__ == "__main__":\n    pass  # e2e_ws.py, a word in a comment\n')
+        self.assertEqual(self.check(), 0)
+        self.commit("scripts/e2e_core.py", 'import e2e_ws\nif __name__ == "__main__":\n    print("more")\n')
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.ran, ["build", "test", "e2e_core", "security"], "make test and the scan read every file")
+        self.commit("scripts/e2e_ws.py", "def check():\n    return 1\n")
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.ran, ["build", "test", "e2e_core", "security"], "its helper by import; not e2e_hooks, whose comment names it")
+        self.commit("web/static/app.js", "x\n")
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.ran, ["build", *(n for n, _ in check_all.steps(self.repo, "x"))], "a file of the product counts for every step")
+
+    def test_other_tools_run_every_step_again_but_the_scan(self):  # AC-201
+        self.assertEqual(self.check(), 0)
+        self.commit("docs/x.md")
+        self.tools = "tmux 3.6 | node v22"
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.ran, ["build", *STEPS])
+        self.tools = "tmux 3.5a | node v22"
+        self.commit("docs/y.md")
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.ran, ["security"], "the first tools' passes still count")
+
+    def test_a_forced_run_red_where_a_pass_counted_says_its_key_may_miss_an_input(self):  # AC-201, AC-202
+        self.assertEqual(self.check(), 0)
+        self.red = {"clippy"}
+        self.assertEqual(self.check("--by", "rehearse"), 1)
+        self.assertIn(f"STALE KEY? clippy is red on key {self.key('clippy')}", "\n".join(self.said))
+        self.assertTrue(gate_record.read(self.repo, "gate")[-1]["steps"]["clippy"]["stale"])
+        self.assertIsNone(gate_record.passed(self.repo, self.key("clippy"), "clippy"), "the red forgets the pass")
 
 
 class Budget(unittest.TestCase):
