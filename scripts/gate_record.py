@@ -6,7 +6,8 @@ release or rehearsal in git's common folder, `terminum-gate.jsonl`, which the re
 post-mortem reads (docs/RELEASING.md). A pass is kept 7 days (checks_tidy).
 
   gate_record.py [N]      the last N lines (default 10), one a line, for a person
-  gate_record.py --nightly   the last rehearsal's red steps, budgets over and retries, as tasks to make (AC-202)"""
+  gate_record.py --nightly   the last rehearsal's red steps, budgets over, retries and red steps on a key a pass had
+                             (a key missing an input, AC-201), as tasks to make (AC-202)"""
 import functools
 import json
 from pathlib import Path
@@ -166,6 +167,10 @@ def nightly(root):
                      + (f"; crash: {step['crash']}" if step.get("crash") else "") + f"; log .checks/{run.get('content')}.{name}.log;"
                      f" commits since the last full pass:\n{since}")
     for name, step in run.get("steps", {}).items():
+        if step.get("stale") and step.get("result") != "pass":
+            lines.append(f"TASK: Bug: the full run's step {name} is red on a key that passed on {step['stale']} (P1): its pass key "
+                         "(scripts/step_keys.py) misses a file or tool it reads, or the step is flaky; find what it reads that the key "
+                         f"leaves out; key {step.get('key', '?')}, log .checks/{run.get('content')}.{name}.log")
         lines += [f"TIMING ({name}): {line}" for line in step.get("timing", [])]
         lines += [f"RETRIED: {check}" for check in step.get("retried", [])]
     return lines

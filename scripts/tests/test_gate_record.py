@@ -122,11 +122,14 @@ class Record(Repo, unittest.TestCase):
         self.pass_whole(self.head)
         landed = self.commit("b.txt")
         self.run_with({"live": {"result": "fail", "cause": "failed twice", "crash": "tmux's server gone"},
+                       "clippy": {"result": "fail", "cause": "failed", "stale": "2026-12-11 02:40", "key": "ab12cd34ef56ab78"},
                        "page": {"result": "pass", "retried": ["page webBoardPanel"], "timing": ["TIMING over budget: x"]}},
                       by="rehearse", commit=landed)
         said = "\n".join(gate_record.nightly(self.repo))
         self.assertIn(f"TASK: Bug: the nightly full run is red at live on {landed[:9]} (P1): failed twice; crash: tmux's server gone", said)
         self.assertIn(git("log", "--oneline", "-1", cwd=self.repo), said, "the commits since the last full pass")
+        self.assertIn("TASK: Bug: the full run's step clippy is red on a key that passed on 2026-12-11 02:40 (P1)", said)
+        self.assertIn("key ab12cd34ef56ab78", said)
         self.assertIn("RETRIED: page webBoardPanel", said)
         self.assertIn("TIMING (page): TIMING over budget: x", said)
 

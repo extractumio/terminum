@@ -70,8 +70,8 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, waits for the load to stay low for 3 minutes, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
 | AC-196 | [SHOULD / P1] | Every diagnostic log has a bounded size and period under one rotation mechanism; active writers follow rotations without losing records. |
 | AC-197 | [SHOULD / P1] | A worktree's step that runs real programs (panel, page, critical, smoke, an e2e script) and fails runs once more, unchanged, while the run is otherwise green: passing then, the targeted checks or the smoke set count it, say the first run's last lines and say it in red last; red again, or a leftover, it is red; other steps have no retry, and the full run retries by AC-201. |
-| AC-200 | [SHOULD / P1] | A release promotes a commit: `make release` pins the newest commit of origin/main that passed the full run in 48 hours, or differs from one only in docs, else origin/main, or `PIN=`, and runs its full run, the Mac test runner's checks, the build and the tag in a tree of its own detached at it, by that commit's own code, while landings, Afters and installs go on; a fix for a red release lands first and is pinned. |
-| AC-201 | [SHOULD / P1] | The full run keeps a pass per step and content, shared by every tree, and runs only the steps without one, or the scan alone after a docs-only change; its steps see only an allow-listed environment; a budget over under its own load is said and judged on a quiet machine; a red step of real programs runs its red checks once more, never for a check of code changed since the last full pass or one retried in 3 of the last 7 runs, said in red, in a task and in the release notes; each run and each release leaves a line in a record; a pass is kept 7 days, scripts' test reports for the newest 3 runs. |
+| AC-200 | [SHOULD / P1] | A release promotes a commit: `make release` pins the newest commit of origin/main that passed the full run in 48 hours, or differs from one only in docs, else origin/main, or `PIN=`, and runs its full run with the Mac test runner's checks beside it, the build and the tag in a tree of its own detached at it, by that commit's own code, while landings, Afters and installs go on; a fix for a red release lands first and is pinned. |
+| AC-201 | [SHOULD / P1] | The full run keeps a pass per step, keyed by the files the step reads and the machine's tools, shared by every tree, and runs only the steps without one (live one per browser), so docs read by no step keep every pass but the scan's and a fixed step runs again alone; a forced run red on a key that passed is said; its steps see only an allow-listed environment; a budget over under its own load is said and judged on a quiet machine; a red step of real programs runs its red checks once more, never for a check of code changed since its step last passed or one retried in 3 of the last 7 runs, said in red, in a task and in the release notes; each run and each release leaves a line in a record; a pass is kept 7 days, scripts' test reports for the newest 3 runs. |
 | AC-202 | [SHOULD / P1] | A nightly schedule runs every rehearsal step on origin/main, even after a pass on the same content, and judges the budgets on a quiet machine. A red step makes a task naming the commits since the last full pass. A weekly schedule runs /simplify and /docs-review over what landed since its last run, with findings filed as ordinary tasks. Releases require neither schedule. |
 | AC-206 | [SHOULD / P1] | Every checkout (the primary, a worktree, the integration candidate's, `.worktrees/release`, `.worktrees/rehearse`) keeps `terminumd/target` out of Time Machine and under a bound of 20 GiB, kept where a build begins there: over it, the object files no executable of the current build names go first, the current build's stay so the next build is incremental; a target still over has its build folders emptied, debug first, release and the cross-compiled ones last; a build running there is never cleaned under it; a tree in `.worktrees` idle a day has its debug builds emptied; `dist/agents` holds one build a platform. |
 | AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; the source is only read; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing; a copy may keep only some projects, or drop some and stay on the same machine, so one installation splits into two; the old machine's own sessions may stay as history, never reached. |
@@ -829,8 +829,8 @@ Scenario Outline: AC-104 — what a change is checked with
 Scenario: AC-104 happy path — the full run is the release's gate
   When the maintainer runs make release TAG=v0.32.0
   Then in the tree it pinned (AC-200), on a quiet machine (AC-146), the full check runs on that content, a pass per step (AC-201): make test, clippy, the Panel, the live page, every e2e script, Docker's, the install, the page's browser checks, the security scan
-  And then the Mac test runner's checks, when TM_MAC_RUNNER is set, kept as a pass of that content too
-  And a failing test in any of them stops the release
+  And the Mac test runner's checks beside it from its start, when TM_MAC_RUNNER is set, their output in .checks/<id>.mac.log, kept as a pass of their own key (the content but docs, AC-201)
+  And both run to their end, each result said, and a failing test in any of them stops the release: "release: failing tests here and on the Mac test runner stop it: nothing is public" when both are red
 
 Scenario: AC-104 failure — failing tests on the Mac test runner are never read as a runner that could not run them
   Given make test fails on the Mac test runner, which makes the remote run exit 2
@@ -1008,7 +1008,7 @@ Scenario: AC-146 edge — a task's timed checks beside a full run
   When a task's targeted checks, or a queued task's Verify, reach their first timed step
   Then they wait for nothing: each timed step prints "SKIP page: a full run holds the machine" and the last line, red, is "targeted: SKIPPED timed checks, a full run held the machine: page e2e_hooks", said again as above
   And their other steps run, a cargo step under nice while a release runs (AC-104)
-  When that release has ended its full run and runs the Mac test runner's checks or its build, holding no full run's turn
+  When that release has ended its full run and waits for the Mac test runner's checks or runs its build, holding no full run's turn
   Then a task's timed checks wait for a quiet machine as above: a release past its full run holds nothing back
 
 Scenario: AC-146 edge — the access check waits for a login answer under load
@@ -1151,7 +1151,7 @@ Scenario: AC-200 happy path — the commit the nightly passed
   When the maintainer runs make release TAG=v0.33.0, from any checkout
   Then it fetches and prints "release: pinned 9b7e0d3c1: docs only since 4f2a91c07's full pass (2026-11-18 03:12); 1 commits since 4f2a91c07's full pass"
   And it makes, or takes, .worktrees/release detached at 9b7e0d3c1 and runs the rest there by that commit's own code (make release-here): leftovers, the full run, the Mac test runner's checks, the build, the signature, the tag on 9b7e0d3c1, the publication
-  And the full run runs the security scan alone and says "skip <step>: a docs-only change since 4f2a91c07's full pass" for every other step (AC-201)
+  And the full run runs the security scan alone and says "skip <step>: passed on 2026-11-18 03:12" for every other step: docs no step reads leave each step's key as it was (AC-201)
   And the release notes are read as origin/main holds them, landed text, so notes that landed after code after the nightly's pass are found though the pin predates them; a link there is refused
 
 Scenario Outline: AC-200 — what is pinned
@@ -1212,11 +1212,26 @@ Scenario: AC-200 edge — the pinned commit's own code runs
 
 ```gherkin
 Scenario: AC-201 happy path — a second run runs the red step only
-  Given make check on content 3f9a21c40b7d5e11 passed every step but live
+  Given make check on content 3f9a21c40b7d5e11 passed every step but live-webkit
   When make check runs again on the same content
-  Then it says "skip test: passed on 2026-11-18 10:02" for each step that passed (each e2e script is one) and runs the build first, then live alone
-  And live green, it says "check: PASS on 3f9a21c40b7d5e11" and keeps the whole run's pass
+  Then it says "skip test: passed on 2026-11-18 10:02" for each step that passed (each e2e script is one, live one per browser: live-chromium, live-webkit) and runs the build first, then live-webkit alone
+  And live-webkit green, it says "check: PASS on 3f9a21c40b7d5e11" and keeps the whole run's pass
   And make check --force (CHECK_ARGS=--force) runs every step
+
+Scenario: AC-201 happy path — a fix reruns the steps that read it
+  Given the full run passed on 4f2a91c07 but scripts/e2e_roles.py was red, and its fix changes scripts/e2e_roles.py alone
+  When the full run runs on the fix's content
+  Then it runs the build, e2e_roles and the security scan, and says "skip <step>: passed on …" for every other step
+  Because a step's pass is keyed (scripts/step_keys.py) by the files it reads, every file but docs that change no verdict and the test files nothing of the step names (web/test/, ui/test/, scripts/tests/, a Python e2e script, a `*_checks` module, a script's test), and this machine's OS, Python, tmux, node, rustc and Playwright's browsers
+  And a test file counts for a step when its entry files (those its command names; make test's: the unit tests) name it by a Python import or by its file name in code, or a file they name does, through scripts that are no tests too; a name in a comment or a docstring is no read
+  And a change to a file that is no test (terminumd, the page, the panel, a script that runs the checks) runs every step, the scan reads every file, docs too
+  And another tmux, node, rustc, Python, OS or browser build here runs every step but the scan again
+
+Scenario: AC-201 edge — a key that misses an input
+  Given clippy passed on its key ab12cd34ef56ab78 on 2026-12-11 02:40
+  When a forced run (the nightly's rehearsal, make check --force) finds clippy red on that same key
+  Then it prints, red, "STALE KEY? clippy is red on key ab12cd34ef56ab78, which passed on 2026-12-11 02:40: its key misses an input, or it is flaky"
+  And the record keeps it as the step's stale, the red forgets the pass, and the nightly's report makes it a task (AC-202)
 
 Scenario: AC-201 happy path — a pass is the repository's, not the tree's
   Given the nightly passed every step on content 3f9a21c40b7d5e11 in .worktrees/rehearse
@@ -1264,11 +1279,11 @@ Scenario: AC-201 edge — a budget under the full run's own load
   And outside the full run, by hand or in a task's targeted checks, the budget fails as before
 
 Scenario: AC-201 happy path — a flaky check passes on its retry
-  Given the full run's live step fails, and the page step fails in webBoardPanel
+  Given the full run's live-webkit step fails, and the page step fails in webBoardPanel
   When every step had its first run
-  Then each runs once more, unchanged and one after the other: live's whole suite, and node web/test/e2e_all.mjs webBoardPanel alone (e2e_all.mjs says its red checks last: "red checks: webBoardPanel"); each e2e script is a step of its own, retried alone
+  Then each runs once more, unchanged and one after the other: live-webkit's whole suite, and node web/test/e2e_all.mjs webBoardPanel alone (e2e_all.mjs says its red checks last: "red checks: webBoardPanel"); each e2e script is a step of its own, retried alone
   And each prints "note page failed (webBoardPanel), run once more unchanged; the first run's last lines:" with them, the first run's log kept as .checks/<id>.page.first.log
-  And when both pass, the steps count as passed, "ok page (412 s) on its retry", and the run's last lines say, red, "PASSED ONLY ON RETRY, the first run red: live, page webBoardPanel: name each with its open task, here and in the release notes"
+  And when both pass, the steps count as passed, "ok page (412 s) on its retry", and the run's last lines say, red, "PASSED ONLY ON RETRY, the first run red: live-webkit, page webBoardPanel: name each with its open task, here and in the release notes"
   And for each it prints the task for the run's agent to make, or to comment on when one is open: "Bug: flaky in the full run: page webBoardPanel", P2, with the first run's last lines
   And the step's pass keeps the retried checks, so a release on that content, by this run or reusing its pass, names them in its notes under "Passed only on retry, the first run red"
 
@@ -1280,6 +1295,7 @@ Scenario Outline: AC-201 failure — no retry
     | what                                                                                          | why                                                   |
     | the change since the newest full pass changed web/test/e2e_boardpanel.mjs, which webBoardPanel runs | its code changed since 4f2a91c07's full pass      |
     | a red line names AC-111, and a change since the newest full pass touched AC-111                | AC-111 changed since 4f2a91c07's full pass            |
+    | page passed in a later run on 7c8d9e0f1 (its other steps red there), and the change since touched webBoardPanel's file | its code changed since 7c8d9e0f1's pass of page: a step counts from its own last pass on HEAD's line, the newer of the two |
     | e2e_hooks was retried in 3 of the last 7 recorded full runs that ran it                         | retried in 3 of the last 7 runs                       |
     | the step passed but left a process or a file (exit 3, AC-102)                                  | (no note: a leftover is red)                          |
     | the step runs no real program: test, clippy, install, security, the build                     | (no note)                                             |
@@ -1310,6 +1326,7 @@ Scenario: AC-202 happy path — the nightly
   And green, the content's passes are what make release reuses the next day, and the result says the commit
   And red, it makes one task per red step, or comments on an open one of that title, "Bug: the nightly full run is red at <step> on <commit>", P1, naming the cause, the first run's last lines and the commits since the last full pass (git log --oneline <its commit>..<pin>); a red --timing makes one for each budget over
   And a check passed only on its retry is a task as AC-201 says
+  And a step red on a key that passed (AC-201 "a key that misses an input") is a task "Bug: the full run's step <step> is red on a key that passed on <time>", P1: find what the step reads that its key leaves out
 
 Scenario: AC-202 edge — a rehearsal passes on the nightly's pin
   Given a separate rehearsal holds .worktrees/rehearse at origin/main when the nightly fires

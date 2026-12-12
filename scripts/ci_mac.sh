@@ -5,7 +5,7 @@
 # (no builds, dependencies, local files or state) goes to <runner>:~/ci/terminum; there run
 # make test, the launchd test under its own label, the Files panel's and the page's browser
 # checks (WebKit on macOS is the iPhone's engine). Nothing is installed there: the runner's own
-# terminum, if any, is never touched. `make release` runs it after the full checks.
+# terminum, if any, is never touched. `make release` runs it beside the full checks.
 # Exit: 0 passed; 1 tests failed; 2 they could not run (no answer, a link that dropped, setup); 3 busy.
 #
 #   make test-mac            or   TM_MAC_RUNNER=mac-runner make test-mac
