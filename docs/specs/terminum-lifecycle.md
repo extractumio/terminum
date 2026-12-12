@@ -829,8 +829,10 @@ Scenario Outline: AC-104 — what a change is checked with
 Scenario: AC-104 happy path — the full run is the release's gate
   When the maintainer runs make release TAG=v0.32.0
   Then in the tree it pinned (AC-200), on a quiet machine (AC-146), the full check runs on that content, a pass per step (AC-201): make test, clippy, the Panel, the live page, every e2e script, Docker's, the install, the page's browser checks, the security scan
-  And the Mac test runner's checks beside it from its start, when TM_MAC_RUNNER is set, their output in .checks/<id>.mac.log, kept as a pass of their own key (the content but docs, AC-201)
+  And the Mac test runner's checks beside it from its start, when TM_MAC_RUNNER is set, their output in .checks/<id>.mac.log, kept as a pass of their own key (the content but docs, AC-201) that a release reuses for 48 hours and a rehearsal never
   And both run to their end, each result said, and a failing test in any of them stops the release: "release: failing tests here and on the Mac test runner stop it: nothing is public" when both are red
+  And a busy build server (AC-146) stops the Mac's run at once; a signal that ends the chain ends it too
+  And a runner busy with another run's checks (a rehearsal's started beside it) is tried again each minute for as long as one run takes, and another run's pass of the same key counts
 
 Scenario: AC-104 failure — failing tests on the Mac test runner are never read as a runner that could not run them
   Given make test fails on the Mac test runner, which makes the remote run exit 2
@@ -1221,10 +1223,11 @@ Scenario: AC-201 happy path — a second run runs the red step only
 Scenario: AC-201 happy path — a fix reruns the steps that read it
   Given the full run passed on 4f2a91c07 but scripts/e2e_roles.py was red, and its fix changes scripts/e2e_roles.py alone
   When the full run runs on the fix's content
-  Then it runs the build, e2e_roles and the security scan, and says "skip <step>: passed on …" for every other step
-  Because a step's pass is keyed (scripts/step_keys.py) by the files it reads, every file but docs that change no verdict and the test files nothing of the step names (web/test/, ui/test/, scripts/tests/, a Python e2e script, a `*_checks` module, a script's test), and this machine's OS, Python, tmux, node, rustc and Playwright's browsers
-  And a test file counts for a step when its entry files (those its command names; make test's: the unit tests) name it by a Python import or by its file name in code, or a file they name does, through scripts that are no tests too; a name in a comment or a docstring is no read
-  And a change to a file that is no test (terminumd, the page, the panel, a script that runs the checks) runs every step, the scan reads every file, docs too
+  Then it runs the build, test, e2e_roles and the security scan, and says "skip <step>: passed on …" for every other step
+  Because a step's pass is keyed (scripts/step_keys.py) by the files it reads, every file but docs and the test files nothing of the step names (web/test/, ui/test/, scripts/tests/, a Python e2e script, a `*_checks` module, a script's test), and this machine's OS, Python, tmux, node, rustc and Playwright's browsers
+  And a test file counts for a step when its entry files (those its command names) name it by a Python import or by its file name in code (a module, a script, a fixture such as ./loose_cases.json), or a file they name does, through scripts that are no tests too; a name in a comment or a docstring is no read
+  And a change to a file that is no test (terminumd, the page, the panel, a script that runs the checks) runs every step; make test reads every file but docs (its unit tests read the test files by glob), the scan every file, docs too
+  And docs are files under docs/ and Markdown at the top of the repository, but those the package carries: a Markdown file elsewhere (an agent's skill terminumd builds in) is read
   And another tmux, node, rustc, Python, OS or browser build here runs every step but the scan again
 
 Scenario: AC-201 edge — a key that misses an input
@@ -1262,6 +1265,7 @@ Scenario Outline: AC-201 edge — what counts as docs
     | docs/RELEASING.md, docs/releases/v0.33.0.md | the security scan alone                   |
     | README.md (the package carries it)       | every step                                    |
     | .claude/skills/x/SKILL.md                | every step                                    |
+    | terminumd/assets/skills/x/SKILL.md (built into terminumd) | every step                   |
     | scripts/land.py                          | every step                                    |
 
 Scenario: AC-201 security — a step sees only the allow-list

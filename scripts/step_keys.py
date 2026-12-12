@@ -7,10 +7,12 @@ change outside a step keeps its pass and a fixed step runs again alone.
   test) counts for a step when its entry files name it by its stem, or a file they name does, a script that is no
   test file included: an e2e script's helper, a page check's import, a runner that starts another. Every other file
   (terminumd, the page, the panel, the scripts that run the checks) counts for every step.
-- A step's entry files: those its command names (`node web/test/e2e_live.mjs chromium`: web/test/e2e_live.mjs);
-  `make test`'s, the unit tests (ENTRIES).
-- The scan (`security`) reads every file, docs too; the Mac test runner's checks (`mac`) every file but docs, and
-  their tools are the runner's: no fingerprint of this machine's.
+- A step's entry files: those its command names (`node web/test/e2e_live.mjs chromium`: web/test/e2e_live.mjs).
+- The scan (`security`) reads every file, docs too; `make test` (`test`) every file but docs: its unit tests read the
+  test files by glob (check_tests.py's citing); the Mac test runner's checks (`mac`) every file but docs, and their
+  tools are the runner's: no fingerprint of this machine's.
+- Docs: files under docs/ and Markdown at the top, but those the package carries (an allow-list: a Markdown file
+  elsewhere, an agent's skill built into terminumd, is read).
 - The fingerprint: the OS, Python, tmux, node, rustc and the browsers Playwright installed here: a pass on other tools
   is no pass (a release still counts only passes younger than 48 hours: check_all.FRESH_H).
 
@@ -26,15 +28,14 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_changed import is_doc, tree_id  # noqa: E402
+from check_changed import tree_id  # noqa: E402
 from package import COPY  # noqa: E402
 from worktree import git  # noqa: E402
 
 TESTS = re.compile(r"(web/test/|ui/test/|scripts/tests/).*|scripts/(e2e_\w+|\w+_checks|test_\w+)\.py")
-ENTRIES = {"test": re.compile(r"(web/test/|ui/test/)[^/]+\.test\.mjs|scripts/tests/.*|scripts/test_\w+\.py")}
 EVERY = ("security",)          # docs too
-ALL_BUT_DOCS = ("mac",)        # and no fingerprint: the runner's tools are its own
-FILE_NAME = re.compile(r"\b([\w-]+)\.(mjs|js|py|sh)\b")
+ALL_BUT_DOCS = ("test", "mac")  # the Mac's with no fingerprint: the runner's tools are its own
+FILE_NAME = re.compile(r"\b([\w-]+)\.([A-Za-z0-9]+)\b")   # a module, a script, a fixture ("./loose_cases.json")
 COMMENT = re.compile(r"/\*[\s\S]*?\*/|^[ \t]*(?://|#).*$", re.M)
 TOOLS = (["tmux", "-V"], ["node", "--version"], ["rustc", "--version"])
 
@@ -62,8 +63,8 @@ def code_of(path, text):
 
 
 def is_gate_doc(path):
-    """Docs that change no test's verdict: not a file the package carries, nor an agent's skill or setting."""
-    return is_doc(path) and path not in COPY and not path.startswith((".claude/", "skills/"))
+    """Docs that change no test's verdict: docs/, Markdown at the top, but a file the package carries."""
+    return (path.startswith("docs/") or "/" not in path and path.endswith(".md")) and path not in COPY
 
 
 def files(root):
@@ -126,8 +127,6 @@ class Reads:
         return seen
 
     def entries(self, name, command):
-        if name in ENTRIES:
-            return [p for p in self.content if ENTRIES[name].fullmatch(p)]
         words = [w.strip("'\"") for w in (command or "").split()]
         return [p for p in self.content if any(("/" in w or "." in w) and (p == w or p.endswith("/" + w)) for w in words)]
 
@@ -154,7 +153,7 @@ def keys(root, steps, env=None):
             continue
         kept = [p for p in content if not is_gate_doc(p)]
         if name in ALL_BUT_DOCS:
-            found[name] = key(content, kept)
+            found[name] = key(content, kept, "" if name == "mac" else (tools := tools or fingerprint(root, env)))
             continue
         tests = reads.tests_of(name, command)
         tools = tools or fingerprint(root, env)

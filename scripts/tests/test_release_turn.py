@@ -49,8 +49,12 @@ class Chain(Repo, unittest.TestCase):
     def ident(self):
         return gate_record.content_of(self.repo, self.head)
 
-    def mac_checks(self, repo, log, started=None):
+    def mac_checks(self, repo, log, started=None, again=None):
         self.mac_runs += 1
+        if self.mac == "busy":   # a runner busy until the chain stops asking
+            while again():
+                pass
+            return False, release_turn.COULD_NOT_RUN[3]
         self.mac_order = len(self.calls)   # the full run's call not made yet: it starts first
         log.write_text("FAIL [webkit 1400×900] AC-31 live: x\nFAIL (1 of 2673)\n" if self.mac[0] else "PASS (2673 checks)\n")
         return self.mac
@@ -76,6 +80,41 @@ class Chain(Repo, unittest.TestCase):
         self.assertEqual(self.chain(), 1)
         self.assertIn("release: the build server is not available for a release: for 15 minutes: nothing is public", self.said)
         self.assertEqual((self.released, self.last()["result"]), ([], "busy"))
+
+    def test_a_busy_build_server_stops_the_macs_run_at_once(self):  # AC-146, AC-200
+        self.gate, self.mac = 75, "busy"
+        with mock.patch.object(release_turn, "BUSY_RETRY_S", 0.01):
+            self.assertEqual(self.chain(), 1)
+        self.assertEqual(self.last()["mac"], "stopped: the build server was busy")
+
+    def test_a_busy_runner_counts_another_runs_pass_of_this_content(self):  # AC-200
+        self.mac = "busy"
+        key = release_turn.step_keys.keys(self.repo, [("mac", None)])["mac"]
+        with mock.patch.object(release_turn, "BUSY_RETRY_S", 0.01), \
+                mock.patch.object(release_turn.gate_record, "young", return_value=True):
+            threading_timer = __import__("threading").Timer(0.05, lambda: gate_record.keep(self.repo, key, {}, "mac"))
+            threading_timer.start()
+            self.assertEqual(self.chain(), 0)
+            threading_timer.join()
+        self.assertEqual(self.last()["mac"], "pass", "the rehearsal beside it passed the same content")
+
+    def test_a_signal_ends_the_macs_run_then_takes_its_course(self):  # AC-200, AC-102
+        handlers = []
+        real = self.fake_run
+
+        def gate(cmd, **kwargs):
+            if cmd[1:2] == ["scripts/check_all.py"]:
+                handlers.append(release_turn.signal.getsignal(release_turn.signal.SIGTERM))
+            return real(cmd, **kwargs)
+        with mock.patch.object(release_turn.subprocess, "run", gate), mock.patch.object(release_turn.MacRun, "stop") as stop:
+            self.chain()
+            stop.reset_mock()
+            with mock.patch.object(release_turn.os, "kill") as sent, mock.patch.object(release_turn.signal, "signal") as set_to:
+                handlers[0](release_turn.signal.SIGTERM, None)
+        stop.assert_called_once()
+        set_to.assert_called_once_with(release_turn.signal.SIGTERM, release_turn.signal.SIG_DFL)
+        sent.assert_called_once_with(os.getpid(), release_turn.signal.SIGTERM)
+        self.assertIsNot(release_turn.signal.getsignal(release_turn.signal.SIGTERM), handlers[0], "the chain's handler goes with it")
 
     def test_failing_tests_here_or_on_the_mac_stop_it_and_are_recorded(self):  # AC-104, AC-201
         self.gate = 1
@@ -111,6 +150,11 @@ class Chain(Repo, unittest.TestCase):
         self.head = self.commit("web/static/app.js")
         self.chain()
         self.assertEqual(self.mac_runs, 2)
+        self.chain(rehearsing=True)
+        self.assertEqual(self.mac_runs, 3, "a rehearsal runs them whatever was kept")
+        with mock.patch.object(release_turn.gate_record, "young", return_value=False):
+            self.chain()
+        self.assertEqual(self.mac_runs, 4, "a release counts a pass younger than 48 hours alone")
 
     def test_a_runner_that_could_not_run_them_is_said_and_stops_nothing(self):  # AC-104
         self.mac = (False, "the runner could not run them")
@@ -241,11 +285,12 @@ class MacChecks(unittest.TestCase):
 
     def test_a_chain_that_stops_ends_the_macs_run(self):  # AC-200
         mac = release_turn.MacRun.__new__(release_turn.MacRun)
-        mac.thread = mock.Mock(is_alive=mock.Mock(return_value=True))
+        mac.thread, mac.stopping = mock.Mock(is_alive=mock.Mock(return_value=True)), release_turn.threading.Event()
         mac.run = mock.Mock(pid=4343, poll=mock.Mock(return_value=None))
         with mock.patch.object(release_turn.os, "killpg") as ended:
             mac.stop()
         ended.assert_called_once_with(4343, release_turn.signal.SIGTERM)
+        self.assertTrue(mac.stopping.is_set(), "no next try on a busy runner")
         mac.run.poll.return_value = 0
         with mock.patch.object(release_turn.os, "killpg") as ended:
             mac.stop()

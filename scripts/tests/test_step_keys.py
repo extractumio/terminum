@@ -21,7 +21,8 @@ class Keys(Repo, unittest.TestCase):
     def setUp(self):
         self.make_repo()
         self.commit("web/test/e2e_live.mjs", 'import { liveMain } from "./e2e_livemain.mjs";\n// e2e_old.mjs, gone\n')
-        self.commit("web/test/e2e_livemain.mjs", "export const liveMain = 1;\n")
+        self.commit("web/test/e2e_livemain.mjs", 'export const liveMain = new URL("./frames-60.json", import.meta.url);\n')
+        self.commit("web/test/frames-60.json", "[]\n")
         self.commit("web/test/e2e_old.mjs", "x\n")
         self.commit("web/test/outparse.test.mjs", "x\n")
         self.commit("scripts/e2e_ws.py", '"""Helpers; scripts/e2e_old.py was here."""\nRUN = "scripts/runner.py"\n')
@@ -45,16 +46,17 @@ class Keys(Repo, unittest.TestCase):
 
     def test_a_steps_test_files_are_those_its_code_names(self):  # AC-201
         reads = step_keys.Reads(self.repo, step_keys.files(self.repo))
-        self.assertEqual(sorted(reads.tests_of(*LIVE)), ["web/test/e2e_live.mjs", "web/test/e2e_livemain.mjs"],
-                         "by its import; a comment's name is no read")
+        self.assertEqual(sorted(reads.tests_of(*LIVE)), ["web/test/e2e_live.mjs", "web/test/e2e_livemain.mjs", "web/test/frames-60.json"],
+                         "by its import, a fixture by its name; a comment's name is no read")
         self.assertEqual(sorted(reads.tests_of(*CORE)), ["scripts/e2e_core.py", "scripts/e2e_spawned.py", "scripts/e2e_ws.py"],
                          "its helper by import, a script its helper names, and what that one starts; no docstring's name")
-        self.assertIn("web/test/outparse.test.mjs", reads.tests_of("test", "make test"), "make test's: the unit tests")
 
     def test_a_test_file_changes_only_the_keys_of_steps_that_read_it(self):  # AC-201
-        self.assertEqual(self.changed_by("web/test/e2e_livemain.mjs"), ["live-webkit", "mac", "security"])
-        self.assertEqual(self.changed_by("scripts/e2e_spawned.py"), ["e2e_core", "mac", "security"])
-        self.assertEqual(self.changed_by("web/test/e2e_old.mjs"), ["mac", "security"], "no step's code names it")
+        self.assertEqual(self.changed_by("web/test/frames-60.json"), ["live-webkit", "mac", "security", "test"])
+        self.assertEqual(self.changed_by("web/test/e2e_livemain.mjs"), ["live-webkit", "mac", "security", "test"])
+        self.assertEqual(self.changed_by("scripts/e2e_spawned.py"), ["e2e_core", "mac", "security", "test"])
+        self.assertEqual(self.changed_by("web/test/e2e_old.mjs"), ["mac", "security", "test"],
+                         "no step's code names it; make test's unit tests read every test file by glob")
 
     def test_a_product_file_changes_every_key(self):  # AC-201
         self.assertEqual(self.changed_by("web/static/app.js"), sorted(n for n, _ in STEPS))
@@ -64,6 +66,8 @@ class Keys(Repo, unittest.TestCase):
         self.assertEqual(self.changed_by("docs/RELEASING.md"), ["security"])
         self.assertEqual(self.changed_by("README.md"), sorted(n for n, _ in STEPS), "the package carries it")
         self.assertEqual(self.changed_by(".claude/skills/x/SKILL.md"), sorted(n for n, _ in STEPS))
+        self.assertEqual(self.changed_by("terminumd/assets/skills/x/SKILL.md"), sorted(n for n, _ in STEPS),
+                         "Markdown below the top is no doc: terminumd builds one in")
 
     def test_other_tools_change_this_machines_keys(self):  # AC-201
         before = self.keys()

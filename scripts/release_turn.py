@@ -19,6 +19,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_all import FRESH_H  # noqa: E402
 from check_changed import tree_id  # noqa: E402
 import gate_record  # noqa: E402
 import gate_retry  # noqa: E402
@@ -29,14 +30,16 @@ import step_keys  # noqa: E402
 from worktree import primary_of, Refused  # noqa: E402
 
 MAC_CAP_S = 7200   # a hung suite must not hold a release (a dead link: ssh's keepalive); the whole suite takes about 75 minutes
-BUSY_WAIT_S, BUSY_RETRY_S = 1800, 60
+# a busy runner (another release's or a rehearsal's checks, started at the same time) is waited for as long as one run
+BUSY_WAIT_S, BUSY_RETRY_S = MAC_CAP_S, 60
 # ci_mac.sh's exits that are no failing test, what each says
 COULD_NOT_RUN = {0: "", 2: "the runner could not run them", 3: "the runner is busy, or its lock is stale"}
 
 
-def mac_checks(repo, log, started=lambda run: None):
+def mac_checks(repo, log, started=lambda run: None, again=lambda: time.sleep(BUSY_RETRY_S) or True):
     """The checks on the Mac test runner (scripts/ci_mac.sh), their output in `log`: (failing tests, why they did not
-    run); `started` gets each run's process, so the chain can end it."""
+    run); `started` gets each run's process, so the chain can end it; `again`, between tries on a busy runner, waits
+    and says whether to try again."""
     if not os.environ.get("TM_MAC_RUNNER"):
         return False, "no TM_MAC_RUNNER"
     busy_until = time.monotonic() + BUSY_WAIT_S
@@ -50,21 +53,21 @@ def mac_checks(repo, log, started=lambda run: None):
             os.killpg(run.pid, signal.SIGTERM)   # its ssh too
             run.wait()
             return False, f"it took over {MAC_CAP_S // 60} minutes"
-        if status != 3 or time.monotonic() >= busy_until:   # another run, as a rehearsal, may just be ending
+        if status != 3 or time.monotonic() >= busy_until or not again():   # another run may just be ending
             return status not in COULD_NOT_RUN, COULD_NOT_RUN.get(status, "")
-        time.sleep(BUSY_RETRY_S)
 
 
 class MacRun:
     """The Mac test runner's checks beside the full run, from its start (another machine: this one's load is not its,
     and a red there is known as early as one here), in a thread; a pass kept per key (step_keys.py: the content but
-    docs), so a fix elsewhere keeps it."""
-    def __init__(self, repo, ident, say):
+    docs), so a fix elsewhere keeps it; a release reuses one younger than 48 hours, a rehearsal none. While the runner
+    is busy it looks again for a pass on its key: another run's checks of the same content count."""
+    def __init__(self, repo, ident, say, rehearsing=False):
         self.repo, self.say, self.run, self.result = repo, say, None, (False, "")
         self.key = step_keys.keys(repo, [("mac", None)])["mac"]
         self.log = repo / ".checks" / f"{ident}.mac.log"
-        self.thread = None
-        if gate_record.passed(repo, self.key, "mac"):
+        self.thread, self.stopping = None, threading.Event()
+        if not rehearsing and self.kept():
             say("release: the Mac test runner's checks passed on this content already")
             return
         self.log.parent.mkdir(exist_ok=True)
@@ -73,14 +76,23 @@ class MacRun:
         self.thread = threading.Thread(target=self.checks, daemon=True)
         self.thread.start()
 
+    def kept(self):
+        notes = gate_record.passed(self.repo, self.key, "mac")
+        return notes is not None and gate_record.young(notes, FRESH_H)
+
     def checks(self):
-        failed, why = mac_checks(self.repo, self.log, self.started)
+        failed, why = mac_checks(self.repo, self.log, self.started, self.again)
         if not failed and not why:
             gate_record.keep(self.repo, self.key, {}, "mac")
+        elif why == COULD_NOT_RUN[3] and self.kept():
+            failed, why = False, ""   # another run's checks of this content passed meanwhile
         self.result = (failed, why)
 
     def started(self, run):
         self.run = run
+
+    def again(self):
+        return not self.stopping.wait(BUSY_RETRY_S) and not self.kept()
 
     def wait(self):
         """(failing tests, why they did not run), once they ended; their red lines said."""
@@ -96,9 +108,11 @@ class MacRun:
         return self.result
 
     def stop(self):
-        """Ends a run still going (the chain stopped): its process group, its ssh too."""
-        if self.thread and self.thread.is_alive() and self.run and self.run.poll() is None:
-            os.killpg(self.run.pid, signal.SIGTERM)
+        """Ends a run still going (the chain stopped, or ended before them): no next try, its process group, its ssh too."""
+        self.stopping.set()
+        if self.thread and self.thread.is_alive():
+            if self.run and self.run.poll() is None:
+                os.killpg(self.run.pid, signal.SIGTERM)
             self.thread.join(30)
 
 
@@ -118,17 +132,29 @@ def chain(repo, tag, rehearsing, say=print):
         return code
 
     subprocess.run([sys.executable, "scripts/leftovers.py", "--end"], cwd=repo)
-    mac = MacRun(repo, ident, say)
+    mac = MacRun(repo, ident, say, rehearsing)
+
+    def stopped(signum, frame):   # the Mac's run ends with the chain; the rest as the signal would have it
+        mac.stop()
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+    signals = {s: signal.signal(s, stopped) for s in (signal.SIGTERM, signal.SIGHUP)}
     try:
         # its turn, a quiet machine, the passes it can reuse: the full run's own (AC-146, AC-201)
         status = subprocess.run([sys.executable, "scripts/check_all.py", "--by", by], cwd=repo).returncode
+        if status == load_gate.BUSY:
+            mac.stop()
+            entry["mac"] = "stopped: the build server was busy"
+            say(f"release: the build server is not available for a release: {load_gate.MINUTES}: nothing is public", file=sys.stderr)
+            return ended("busy", 1)
+        if status:
+            say("release: failing tests here: the Mac test runner's checks run to their end, then it stops", file=sys.stderr)
         failed, why = mac.wait()
     finally:
         mac.stop()
+        for s, handler in signals.items():
+            signal.signal(s, handler)
     entry["mac"] = "red" if failed else why or "pass"
-    if status == load_gate.BUSY:
-        say(f"release: the build server is not available for a release: {load_gate.MINUTES}: nothing is public", file=sys.stderr)
-        return ended("busy", 1)
     if status or failed:
         where = " and ".join(w for w, red_here in (("here", status), ("on the Mac test runner", failed)) if red_here)
         say(f"release: failing tests {where} stop it: nothing is public", file=sys.stderr)
