@@ -40,13 +40,14 @@ import { livePrograms } from "./e2e_liveprogs.mjs";
 import { liveKeys } from "./e2e_livekeys.mjs";
 import { livePlans } from "./e2e_liveplans.mjs";
 import { layoutKept } from "./e2e_livelayout.mjs";
-import { BOARDS, BY_NAME, liveBoardSignin, liveNotes, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
+import { BOARDS, BY_NAME, liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
 import { liveIntegrationSlots } from "./e2e_liveintegrationslots.mjs";
 import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
   AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, NO_BOARDS } from "./e2e_livemodes.mjs";
 const NAMED = process.argv.slice(2).filter((a) => /^live[A-Z]/.test(a));   // board suites by name, alone: the full run's retry
-if (NAMED.some((n) => !BY_NAME[n])) {
-  console.error(`unknown suite: ${NAMED.filter((n) => !BY_NAME[n]).join(", ")}\nsuites: ${Object.keys(BY_NAME).join(" ")}`);
+const unknown = NAMED.filter((n) => !Object.hasOwn(BY_NAME, n));
+if (unknown.length) {
+  console.error(`unknown suite: ${unknown.join(", ")}\nsuites: ${Object.keys(BY_NAME).join(" ")}`);
   process.exit(2);
 }
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -159,19 +160,20 @@ async function wide(browser, name) {
   const live = { base: BASE, signIn, tmux, work: WORK, bin: BIN, home: HOME, app: APP, stop, start, shots: process.env.TM_TEST_SHOTS };
   /** Each suite on a fresh page, its failures and its page's errors its own: one that throws is said, the next runs;
    *  a page that cannot open (terminumd left down) ends the run in no suite, so the step runs again whole */
-  const boards = async (suites = BOARDS) => {
+  const boards = async (suites = BOARDS) => {   // names of BY_NAME, or suites of their own
     for (const suite of suites) {
+      const [name, run] = typeof suite === "string" ? [suite, BY_NAME[suite]] : [suite.name, suite];
       inSuite("");
       await renew();
       const before = errors.length;
-      inSuite(suite.name);
-      try { await suite(page, live); } catch (e) { ranToItsEnd(e, `${suite.name} ran to its end`); }
-      check(`${suite.name}: no page errors`, errors.length === before, errors.slice(before, before + 3).join(" | "));
+      inSuite(name);
+      try { await run(page, live); } catch (e) { ranToItsEnd(e, `${name} ran to its end`); }
+      check(`${name}: no page errors`, errors.length === before, errors.slice(before, before + 3).join(" | "));
     }
     inSuite("");
   };
+  if (NAMED.length) { await boards(NAMED); return ctx; }
   await renew();
-  if (NAMED.length) { await boards(NAMED.map((n) => BY_NAME[n])); return ctx; }
   if (REPLY_ALONE) { await liveAgentReply(page, live); return ctx; }
   if (INCIDENTS_ALONE) { await liveIncidents(page, live); return ctx; }
   if (INTEGRATION_SLOTS_ALONE) { await boards([liveIntegrationSlots]); return ctx; }
@@ -227,7 +229,7 @@ async function wide(browser, name) {
     return ctx;
   }
   if (BOARD_ALONE || NOTES_ALONE) {
-    await boards(NOTES_ALONE ? [liveNotes] : [liveNotes, ...BOARDS]);
+    await boards(NOTES_ALONE ? ["liveNotes"] : Object.keys(BY_NAME));
     return ctx;
   }
   check("AC-09 the page signs in with the password; its address holds no secret", new URL(page.url()).pathname === "/sessions/" && !new URL(page.url()).search);
@@ -301,8 +303,10 @@ async function wide(browser, name) {
   await liveClip(page, { tmux, work: WORK });
   await livePrograms(page, { tmux, work: WORK });
   await livePlans(page, { tmux, work: WORK, bin: BIN, home: HOME, app: APP, stop, start, signIn, name });
-  if (!NO_BOARDS) await boards([liveNotes, ...BOARDS]);
-  await renew();   // a page of its own: the board's last one held as much again as the checks below need
+  if (!NO_BOARDS) {
+    await boards(Object.keys(BY_NAME));
+    await renew();   // the board's last page holds as much again as the checks below need
+  }
   await page.click("#term");
   await page.keyboard.type("vim -u NONE -N");
   await page.keyboard.press("Enter");

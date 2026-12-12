@@ -23,9 +23,10 @@ import { liveAuto, livePrerequisite } from "./e2e_liveauto.mjs";
 import { liveIconKeys } from "./e2e_liveiconkeys.mjs";
 import { liveRaise } from "./e2e_livelistplace.mjs";
 
-/** The board's suites, each on a page of its own */
-export const BOARDS = [liveBoard, liveBoardSort, ...[0, 1].map((part) => Object.defineProperty((p, o) => liveBoardEdge(p, { ...o, part }), "name", { value: `liveBoardEdge${part}` })),
-  liveBoardSessions, liveBoardAgents, liveBoardBusy, liveBoardSignin, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveBackground, liveArchived, liveHistory,
-  liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise];
-export const BY_NAME = Object.fromEntries([liveNotes, ...BOARDS].map((s) => [s.name, s]));
-export { liveBoardSignin, liveNotes, liveBoardSort, liveBoard, liveBoardPhone, liveBoardEdge, liveBoardScale, liveBoardSessions, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys };
+const edge = (part) => (p, o) => liveBoardEdge(p, { ...o, part });
+/** The board's suites in their order, by the name a run starts one alone with (the full run's retry): each on a page of its own */
+export const BY_NAME = { liveNotes, liveBoard, liveBoardSort, liveBoardEdge0: edge(0), liveBoardEdge1: edge(1), liveBoardSessions, liveBoardAgents,
+  liveBoardBusy, liveBoardSignin, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveBackground, liveArchived, liveHistory, liveFolded,
+  liveSchedules, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise };
+export const BOARDS = Object.keys(BY_NAME).filter((n) => n !== "liveNotes");
+export { liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys };
