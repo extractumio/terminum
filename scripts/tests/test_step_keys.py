@@ -46,9 +46,9 @@ class Keys(Repo, unittest.TestCase):
 
     def test_a_steps_test_files_are_those_its_code_names(self):  # AC-201
         reads = step_keys.Reads(self.repo, step_keys.files(self.repo))
-        self.assertEqual(sorted(reads.tests_of(*LIVE)), ["web/test/e2e_live.mjs", "web/test/e2e_livemain.mjs", "web/test/frames-60.json"],
+        self.assertEqual(sorted(reads.tests_of(LIVE[1])), ["web/test/e2e_live.mjs", "web/test/e2e_livemain.mjs", "web/test/frames-60.json"],
                          "by its import, a fixture by its name; a comment's name is no read")
-        self.assertEqual(sorted(reads.tests_of(*CORE)), ["scripts/e2e_core.py", "scripts/e2e_spawned.py", "scripts/e2e_ws.py"],
+        self.assertEqual(sorted(reads.tests_of(CORE[1])), ["scripts/e2e_core.py", "scripts/e2e_spawned.py", "scripts/e2e_ws.py"],
                          "its helper by import, a script its helper names, and what that one starts; no docstring's name")
 
     def test_a_test_file_changes_only_the_keys_of_steps_that_read_it(self):  # AC-201

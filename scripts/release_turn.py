@@ -156,9 +156,10 @@ def chain(repo, tag, rehearsing, say=print):
             signal.signal(s, handler)
     entry["mac"] = "red" if failed else why or "pass"
     if status or failed:
-        where = " and ".join(w for w, red_here in (("here", status), ("on the Mac test runner", failed)) if red_here)
-        say(f"release: failing tests {where} stop it: nothing is public", file=sys.stderr)
-        return ended("red: " + " and ".join(w for w, red_here in (("the full run", status), ("the Mac test runner", failed)) if red_here), 1)
+        red_in = [(where, what) for where, what, red_here in (("here", "the full run", status),
+                                                               ("on the Mac test runner", "the Mac test runner", failed)) if red_here]
+        say(f"release: failing tests {' and '.join(w for w, _ in red_in)} stop it: nothing is public", file=sys.stderr)
+        return ended("red: " + " and ".join(w for _, w in red_in), 1)
     retried = (gate_record.passed(repo, ident) or {}).get("retried", [])
     entry["retried"] = retried
     said = f"the Mac test runner's checks did not run: {why}" if why else ""

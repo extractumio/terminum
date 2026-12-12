@@ -29,12 +29,15 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_changed import tree_id  # noqa: E402
+from check_tests import imported_modules  # noqa: E402
 from package import COPY  # noqa: E402
 from worktree import git  # noqa: E402
 
 TESTS = re.compile(r"(web/test/|ui/test/|scripts/tests/).*|scripts/(e2e_\w+|\w+_checks|test_\w+)\.py")
-EVERY = ("security",)          # docs too
-ALL_BUT_DOCS = ("test", "mac")  # the Mac's with no fingerprint: the runner's tools are its own
+# what a step reads beside the rest (every file but docs and test files, by name): (docs, every test file, this machine's tools)
+POLICY = {"security": (True, True, False), "test": (False, True, True),
+          "mac": (False, True, False)}   # the Mac runner's tools are its own
+BY_NAME = (False, False, True)
 FILE_NAME = re.compile(r"\b([\w-]+)\.([A-Za-z0-9]+)\b")   # a module, a script, a fixture ("./loose_cases.json")
 COMMENT = re.compile(r"/\*[\s\S]*?\*/|^[ \t]*(?://|#).*$", re.M)
 TOOLS = (["tmux", "-V"], ["node", "--version"], ["rustc", "--version"])
@@ -51,15 +54,8 @@ def code_of(path, text):
         return set(), text
     docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
             and n.body and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
-    modules, strings = set(), []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules |= {a.name for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            modules.add(node.module)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
-            strings.append(node.value)
-    return modules, "\n".join(strings)
+    strings = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
+    return imported_modules(tree), "\n".join(strings)
 
 
 def is_gate_doc(path):
@@ -98,11 +94,10 @@ class Reads:
     """Which test files each step reads, by the names in the files of the content."""
     def __init__(self, root, content):
         self.root, self.content = root, content
-        # what a step's files may name: the tests, and the scripts that are none (a helper may start a test)
-        self.tests = sorted(p for p in content if TESTS.fullmatch(p) or p.startswith("scripts/") and p.endswith((".py", ".sh")))
-        self.by_stem = {}
-        for p in self.tests:
-            self.by_stem.setdefault(Path(p).stem, []).append(p)
+        self.by_stem = {}   # what a step's files may name: the tests, and the scripts that are none (a helper may start a test)
+        for p in sorted(content):
+            if TESTS.fullmatch(p) or p.startswith("scripts/") and p.endswith((".py", ".sh")):
+                self.by_stem.setdefault(Path(p).stem, []).append(p)
 
     @functools.lru_cache(maxsize=None)
     def named(self, path):
@@ -126,12 +121,12 @@ class Reads:
             todo += [t for t in self.named(path) if t not in seen]
         return seen
 
-    def entries(self, name, command):
+    def entries(self, command):
         words = [w.strip("'\"") for w in (command or "").split()]
         return [p for p in self.content if any(("/" in w or "." in w) and (p == w or p.endswith("/" + w)) for w in words)]
 
-    def tests_of(self, name, command):
-        return {t for t in self.closure(self.entries(name, command)) if TESTS.fullmatch(t)}
+    def tests_of(self, command):
+        return {t for t in self.closure(self.entries(command)) if TESTS.fullmatch(t)}
 
 
 def key(content, paths, extra=""):
@@ -142,34 +137,27 @@ def key(content, paths, extra=""):
 
 
 def keys(root, steps, env=None):
-    """{name: its pass key} for [(name, command)]; a name in EVERY or ALL_BUT_DOCS needs no command."""
+    """{name: its pass key} for [(name, command)]; a step of POLICY needs no command."""
     root = Path(root)
     content = files(root)
-    reads, tools = Reads(root, content), None
+    reads = Reads(root, content)
+    tools = functools.cache(lambda: fingerprint(root, env))
     found = {}
     for name, command in steps:
-        if name in EVERY:
-            found[name] = key(content, content)
-            continue
-        kept = [p for p in content if not is_gate_doc(p)]
-        if name in ALL_BUT_DOCS:
-            found[name] = key(content, kept, "" if name == "mac" else (tools := tools or fingerprint(root, env)))
-            continue
-        tests = reads.tests_of(name, command)
-        tools = tools or fingerprint(root, env)
-        found[name] = key(content, [p for p in kept if p in tests or not TESTS.fullmatch(p)], tools)
+        docs, every_test, tooled = POLICY.get(name, BY_NAME)
+        tests = () if every_test else reads.tests_of(command)
+        read = [p for p in content if (docs or not is_gate_doc(p)) and (every_test or p in tests or not TESTS.fullmatch(p))]
+        found[name] = key(content, read, tools() if tooled else "")
     return found
 
 
 def main():
     import check_all
     root = Path(__file__).resolve().parent.parent
-    content = files(root)
-    reads = Reads(root, content)
-    tests = [p for p in content if TESTS.fullmatch(p)]
-    found = keys(root, check_all.steps(root, "x"))
-    for name, command in check_all.steps(root, "x"):
-        print(f"{found[name]}  {name}: {len(reads.tests_of(name, command))} of {len(tests)} test files")
+    steps = check_all.steps(root, "x")
+    reads, found = Reads(root, files(root)), keys(root, steps)
+    for name, command in steps:
+        print(f"{found[name]}  {name}" + ("" if name in POLICY else f": {len(reads.tests_of(command))} test files by name"))
     return 0
 
 

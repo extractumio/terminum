@@ -112,7 +112,7 @@ class Deciding(Repo, unittest.TestCase):
         later = self.commit("docs/y.md")
         gate_record.append(self.repo, {"kind": "gate", "commit": later, "steps": {"page": {"result": "pass"}, "e2e_hooks": {"result": "fail"}}})
         self.commit("docs/z.md")
-        command, _, entry = self.decide("page", "red checks: webBoardPanel")
+        command, _, _ = self.decide("page", "red checks: webBoardPanel")
         self.assertEqual(command, "node web/test/e2e_all.mjs webBoardPanel", "its code is as page passed it")
         self.commit("scripts/e2e_hooks.py", "# AC-39 changed\nif __name__ == \"__main__\":\n    pass\n")
         command, _, entry = self.decide("e2e_hooks", "FAIL x")

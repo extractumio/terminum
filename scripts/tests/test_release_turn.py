@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -92,10 +93,10 @@ class Chain(Repo, unittest.TestCase):
         key = release_turn.step_keys.keys(self.repo, [("mac", None)])["mac"]
         with mock.patch.object(release_turn, "BUSY_RETRY_S", 0.01), \
                 mock.patch.object(release_turn.gate_record, "young", return_value=True):
-            threading_timer = __import__("threading").Timer(0.05, lambda: gate_record.keep(self.repo, key, {}, "mac"))
-            threading_timer.start()
+            timer = threading.Timer(0.05, lambda: gate_record.keep(self.repo, key, {}, "mac"))
+            timer.start()
             self.assertEqual(self.chain(), 0)
-            threading_timer.join()
+            timer.join()
         self.assertEqual(self.last()["mac"], "pass", "the rehearsal beside it passed the same content")
 
     def test_a_signal_ends_the_macs_run_then_takes_its_course(self):  # AC-200, AC-102

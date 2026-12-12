@@ -36,7 +36,6 @@ import gate_record  # noqa: E402
 import gate_retry  # noqa: E402
 import load_gate  # noqa: E402
 import step_keys  # noqa: E402
-from step_keys import is_gate_doc  # noqa: E402,F401  (release_tree.py's)
 from worktree import git  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
