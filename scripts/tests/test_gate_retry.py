@@ -31,7 +31,8 @@ class Reading(unittest.TestCase):
     def test_page_names_its_red_checks_the_others_are_their_suite(self):  # AC-201
         said = ["FAIL [webkit] x", "red checks: webBoardPanel webTerm", "FAIL (2 of 90)"]
         self.assertEqual(gate_retry.red_checks("page", said), ["webBoardPanel", "webTerm"])
-        self.assertEqual(gate_retry.red_checks("live-webkit", said), ["live-webkit"])
+        self.assertEqual(gate_retry.red_checks("live-boards-webkit", ["FAIL x", "red suites: liveQueue"]), ["liveQueue"])
+        self.assertEqual(gate_retry.red_checks("live-webkit", ["FAIL x"]), ["live-webkit"])
         self.assertEqual(gate_retry.red_checks("page", ["thrown"]), ["page"], "none named: the suite")
         self.assertEqual([gate_retry.retried(s) for s in ("e2e_hooks", "live-chromium", "live-webkit", "panel", "docker", "page", "test", "install")],
                          [True] * 6 + [False] * 2)
@@ -68,9 +69,9 @@ class Deciding(Repo, unittest.TestCase):
         self.reports.start()
         self.addCleanup(self.reports.stop)
 
-    def decide(self, step, *lines):
+    def decide(self, step, *lines, command="node web/test/e2e_all.mjs"):
         with mock.patch("builtins.print"):
-            return self.retry.decide(step, "node web/test/e2e_all.mjs", log(self.root, *lines), time.time())
+            return self.retry.decide(step, command, log(self.root, *lines), time.time())
 
     def test_a_flaky_check_of_untouched_code_runs_once_more(self):  # AC-201
         self.commit("docs/x.md")
@@ -106,6 +107,22 @@ class Deciding(Repo, unittest.TestCase):
     def test_a_whole_suite_runs_again_as_it_ran(self):  # AC-201
         self.commit("docs/x.md")
         self.assertEqual(self.decide("live-webkit", "FAIL [webkit] x")[:2], ("node web/test/e2e_all.mjs", ["live-webkit"]))
+
+    def test_red_board_suites_run_again_alone_by_name(self):  # AC-201
+        self.commit("docs/x.md")
+        command, checks, _ = self.decide("live-boards-webkit", "FAIL [webkit 1400×900] AC-120 x", "red suites: liveQueue liveBoardEdge1",
+                                         command="node web/test/e2e_live.mjs webkit boards")
+        self.assertEqual((command, checks), ("node web/test/e2e_live.mjs webkit boards liveQueue liveBoardEdge1", ["liveQueue", "liveBoardEdge1"]),
+                         "the step's own command and the suites' names")
+        self.retry.passed_on_retry("live-boards-webkit", checks, log(self.root, "FAIL x"))
+        self.assertIn("green alone on its retry: look at their order first", self.retry.passed[0][1])
+        self.assertEqual(gate_retry.named("live-boards-webkit", "liveQueue"), "live-boards-webkit liveQueue")
+
+    def test_a_board_suite_of_changed_code_gets_no_retry(self):  # AC-201
+        self.commit("web/test/e2e_livequeue.mjs", "// changed\n")
+        command, _, entry = self.decide("live-boards-chromium", "FAIL x\nred suites: liveQueue")
+        self.assertIsNone(command)
+        self.assertIn("liveQueue: its code changed since", entry["cause"])
 
     def test_a_step_that_passed_after_the_full_pass_counts_from_its_own_pass(self):  # AC-201
         self.commit("web/test/e2e_boardpanel.mjs", "// AC-111 changed\n")

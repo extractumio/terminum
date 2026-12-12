@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """The full run's one retry, kept honest (spec AC-201): once every step had its first run, a red step of real programs
-(an e2e script, panel, live per browser, docker, page) runs once more, unchanged: page its red checks alone, by name,
-the others whole. A check gets no retry when its code changed since its step last passed (the newer of the newest full
+(an e2e script, panel, live and its board's suites per browser, docker, page) runs once more, unchanged: the checks or
+suites a step names red ("red checks:", "red suites:") alone, by name, the others whole. A check gets no retry when its code changed since its step last passed (the newer of the newest full
 pass and the newest recorded run that passed the step, on HEAD's line: check_changed's plan for the files changed since
 names it, its suite's files changed, or its red lines name a case they touched), nor when it was retried in 3 of the
 last 7 recorded runs that ran it; a leftover never retries; red twice is red. A crash of a program the checks drive
@@ -19,8 +19,12 @@ import gate_record  # noqa: E402
 from worktree import git  # noqa: E402
 
 # the suites of real programs, and the files that are their code beside what check_changed's plan names
-SUITES = {"panel": ("ui/test/e2e_panel",), "live-chromium": ("web/test/e2e_live",), "live-webkit": ("web/test/e2e_live",), "page": (),
-          "docker": ("scripts/e2e_remote_sshd", "scripts/check_docker")}
+# the full run's live steps (check_all.py's), two per browser: the board's suites a step of their own
+LIVE_STEPS = {f"live{part}-{b}": f"node web/test/e2e_live.mjs {b} {mode}" for b in ("chromium", "webkit")
+              for part, mode in (("", "noboards"), ("-boards", "boards"))}
+SUITES = {"panel": ("ui/test/e2e_panel",), "page": (), "docker": ("scripts/e2e_remote_sshd", "scripts/check_docker"),
+          **dict.fromkeys(LIVE_STEPS, ("web/test/e2e_live",))}
+NAMES_RED = ("red checks:", "red suites:")   # e2e_all.mjs's checks, e2e_live.mjs's board suites: each runs alone by its name
 CRASH_REPORTS = Path.home() / "Library" / "Logs" / "DiagnosticReports"
 CRASHERS = ("tmux", "node", "terminumd", "WebKit", "com.apple.WebKit", "Chromium", "chrome", "Google Chrome")
 SERVER_GONE = re.compile(r"server exited unexpectedly|lost server")
@@ -43,12 +47,8 @@ def lines(log):
 
 
 def red_checks(step, said):
-    """The checks a red step names: page's (e2e_all.mjs's "red checks:" line); else the step itself."""
-    if step == "page":
-        named = next((line.split(":", 1)[1].split() for line in reversed(said) if line.startswith("red checks:")), [])
-        if named:
-            return named
-    return [step]
+    """The checks or suites a red step names on its last NAMES_RED line; else the step itself."""
+    return next((line.split(":", 1)[1].split() for line in reversed(said) if line.startswith(NAMES_RED)), []) or [step]
 
 
 def named(step, check):
@@ -141,12 +141,14 @@ class Retry:
         print(f"note {step} failed ({' '.join(checks)}), run once more unchanged; the first run's last lines:", flush=True)
         print(tail(log), end="", flush=True)
         entry["cause"] = "failed twice"
-        return command if checks == [step] else "node web/test/e2e_all.mjs " + " ".join(checks), checks, entry
+        return command if checks == [step] else f"{command} {' '.join(checks)}", checks, entry
 
     def passed_on_retry(self, step, checks, first):
-        for name in (named(step, check) for check in checks):
+        for check in checks:
+            name = named(step, check)
+            alone = "" if check == step else " (red among the step's others, green alone on its retry: look at their order first)"
             self.passed.append((name, f"TASK for this run's agent: create_task, or add_comment on the open "
-                                f"task titled \"Bug: flaky in the full run: {name}\" (P2), with the first run's "
+                                f"task titled \"Bug: flaky in the full run: {name}\" (P2){alone}, with the first run's "
                                 f"last lines:\n{tail(first)}"))
 
     def say_last(self):

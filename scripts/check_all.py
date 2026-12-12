@@ -57,8 +57,7 @@ def steps(root, ident):
     found = [("test", "make test"),
              ("clippy", "cd terminumd && cargo clippy --locked --all-targets -- -D warnings"),
              ("panel", "cd ui && node test/e2e_panel.mjs"),
-             ("live-chromium", "node web/test/e2e_live.mjs chromium"),
-             ("live-webkit", "node web/test/e2e_live.mjs webkit"),
+             *gate_retry.LIVE_STEPS.items(),
              *((p.stem, f"python3 scripts/{p.name}") for p in e2e),
              ("docker", f"python3 scripts/check_docker.py {ident}"),
              ("install", "TERMINUMD_BIN=terminumd/target/debug/terminumd bash scripts/e2e_install.sh")]
