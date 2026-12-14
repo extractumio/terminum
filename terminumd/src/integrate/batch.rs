@@ -23,6 +23,8 @@ pub struct Choice {
     pub chosen: Vec<Queued>,
     /// the candidate's commit: the target and a merge commit a chosen task; none with none chosen
     pub candidate: Option<String>,
+    /// AC-302. Test and runner inputs on this candidate, independent of product sources.
+    pub workload: Option<String>,
     /// back to their agents: (task, why), a conflict with the target in its files
     pub returned: Vec<(Queued, Conflict)>,
     /// queued still: (task, the IDs it waits for)
@@ -121,6 +123,11 @@ pub fn choose(repo: &Path, base: &str, queue: &[Queued], size: usize) -> Result<
                 }
             },
         }
+    }
+    if c.chosen.len() == 1 {
+        c.workload = git(repo, &["ls-tree", "-z", &cur, "--", "Makefile", "scripts", "web/test", "ui/test"])
+            .ok().filter(|o| o.status.success() && !o.stdout.is_empty())
+            .map(|o| crate::auth::crypto::sha256_hex(&o.stdout));
     }
     if !c.chosen.is_empty() {
         c.candidate = Some(cur);

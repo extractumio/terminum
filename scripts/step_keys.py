@@ -136,6 +136,38 @@ def key(content, paths, extra=""):
     return digest.hexdigest()[:16]
 
 
+def rust_tests(root, content):
+    """Include standalone suites and inline test sections independently of product code."""
+    for path in sorted(content):
+        if not path.startswith("terminumd/") or not path.endswith(".rs"):
+            continue
+        if path.endswith(("_tests.rs", "/tests.rs")) or Path(path).stem.startswith("tests_") or "/tests/" in path:
+            yield path, content[path]
+            continue
+        code = (root / path).read_text(errors="replace")
+        if "#[test]" in code or "#[tokio::test" in code:
+            marker = re.search(r"#\[(?:cfg\(test\)|test\]|tokio::test)", code)
+            yield path, code[marker.start():]
+
+
+def workloads(root, steps):
+    """AC-302. Identify the exercise independently of the implementation being timed."""
+    root = Path(root)
+    content = files(root)
+    reads = Reads(root, content)
+    tools = fingerprint(root)
+    found = {}
+    for name, command in steps:
+        paths = reads.closure(reads.entries(command))
+        version = f"v1|{tools}|{name}|{command}"
+        if name == "test":
+            version += repr(list(rust_tests(root, content)))
+            paths.update(p for p in content if TESTS.fullmatch(p) or p == "Makefile"
+                         or p.endswith(".test.mjs"))
+        found[name] = key(content, paths, version)
+    return found
+
+
 def keys(root, steps, env=None):
     """{name: its pass key} for [(name, command)]; a step of POLICY needs no command."""
     root = Path(root)

@@ -87,6 +87,9 @@ async function fixture(page, theme) {
     if (suffix === "/screen") return json(route, { project_name: "API service",
       ...scorecardFixture(DATE),
       attention: [{ kind: "task", subject: "API-41", total: 1, evidence: [{ rule: "flow.starved", signal: "0" }] }],
+      value: { signals: 4, useful: 1, unjudged: 2, attempts: 2, verified: 1, runs: 2, agent_seconds: 90,
+        dollars: null, ci_seconds: 180, wait_seconds: 120, expensive: [{ metric: "panel.seconds", baseline: 600, goal: 510 }],
+        blockers: [{ task: "API-9", waiting: 2, ci: true }] },
       experiments: [{ task: "API-42", metric: "echo_ms", status: "DONE", baseline: 70, goal: 50, observed: 43, samples: 2, verdict: "improved", commit: "a".repeat(40) }],
       agent_rates: [{ task_type: "Debt", agent: "mine", agent_name: "API agent",
         failure: SMALL_RATE, return: MISSING_RATE, questions: SMALL_RATE, cost: SMALL_RATE }],
@@ -296,10 +299,20 @@ async function screen(page, suffix, phone) {
   const undo = hold.getByRole("button", { name: "RUN", exact: true });
   await undo.waitFor();
   await keep.waitFor();
+  check("AC-302 measured benefit, unknown price, expensive steps and stalled P1 links",
+    (await page.locator("#sv-value").innerText()).includes("1/4 (25%)")
+    && (await page.locator("#sv-value").innerText()).includes("price unavailable")
+    && (await page.locator("#sv-expensive").innerText()).includes("panel.seconds")
+    && await page.locator("#sv-blockers a").first().getAttribute("href") === "/kanban/API-9");
   check("AC-298 a verified experiment and grouped issue precede collapsed history",
     await page.locator("#sv-experiments").getByText(/improved/).isVisible()
     && await page.locator("#sv-attention a").first().getAttribute("href") === "/kanban/API-41"
     && !await page.locator("#sv-signals").isVisible());
+  if (process.env.TM_TEST_SHOTS) {
+    await page.locator("#sv-experiment-title").evaluate((h) => h.scrollIntoView());
+    await shot(page, `supervisor-value-${suffix}`);
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
   await shot(page, `supervisor-holds-${suffix}`);
   check("AC-245 holds show their reason, signal and one undo with the incident's keys",
     await hold.getByText(LITERAL, { exact: true }).isVisible() && await hold.locator("img").count() === 0

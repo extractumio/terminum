@@ -98,14 +98,15 @@ pub(super) fn verify(q: &Query<'_, '_>) -> Result<Measurements, String> {
 pub(super) fn diffs(q: &Query<'_, '_>) -> Result<Measurements, String> {
     if !catalog::integration_on(q.tx, q.project)? { return Ok(Measurements::missing(INTEGRATION_OFF)); }
     let Some((id, arch)) = probe_rules::architecture(q)? else { return Ok(Measurements::missing(ARCH_MISSING)); };
-    let kinds = rows(q.tx, "SELECT id, type FROM tasks WHERE project = ?1 AND type IS NOT NULL
+    let kinds = rows(q.tx, "SELECT id, type, archived_at IS NULL AND status NOT IN ('DONE','FAILED')
+        FROM tasks WHERE project = ?1 AND type IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task = tasks.id AND e.kind = 'project' AND e.at >= ?2)",
-        (q.project, q.window.before), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        (q.project, q.window.before), |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, bool>(2)?))))?
         .into_iter().collect::<BTreeMap<_, _>>();
     let mut baseline = BTreeMap::<&str, Vec<f64>>::new();
     for diff in &arch.diffs {
         if (q.window.before..q.window.start).contains(&diff.at)
-            && let Some(kind) = kinds.get(&diff.task)
+            && let Some((kind, _)) = kinds.get(&diff.task)
         {
             baseline.entry(kind).or_default().push(diff.lines as f64);
         }
@@ -120,7 +121,7 @@ pub(super) fn diffs(q: &Query<'_, '_>) -> Result<Measurements, String> {
     }).collect::<BTreeMap<_, _>>();
     for diff in &arch.diffs {
         if !q.window.current(diff.at) { continue; }
-        if let Some(&limit) = kinds.get(&diff.task).and_then(|kind| limits.get(kind.as_str())) {
+        if let Some(&limit) = kinds.get(&diff.task).filter(|(_, active)| *active).and_then(|(kind, _)| limits.get(kind.as_str())) {
             out.readings.push(Reading::new("task", &diff.task, "changed_lines", diff.lines as f64,
                 vec![Evidence::Tasks(diff.task.clone()), Evidence::SupervisorProbes(id)],
                 Source::Unsized("A diff's size is in no weekly project total; the rework a large diff causes is sized by flow.returned.")).history(vec![limit]));

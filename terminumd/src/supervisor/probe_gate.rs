@@ -15,6 +15,8 @@ struct GateLine {
     commit: Option<String>,
     #[serde(default)]
     metrics: BTreeMap<String, f64>,
+    #[serde(default)]
+    workloads: BTreeMap<String, String>,
     at: String,
     at_unix: Option<i64>,
     by: Option<String>,
@@ -47,6 +49,8 @@ pub(super) struct Sample {
     pub at: i64,
     pub commit: String,
     pub value: f64,
+    #[serde(default)]
+    pub workload: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -104,16 +108,18 @@ fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
         if at > through { continue; }
         let performance = row.kind == "performance";
         if let Some(sha) = row.commit.filter(|s| crate::integrate::git::is_commit(s)) {
-            let mut add = |name: String, value: f64| {
+            let mut add = |component: &str, name: String, value: f64| {
                 let series = samples.entry(name).or_default();
                 if value.is_finite() && value >= 0. && series.last().is_none_or(|last| last.at < at) {
-                    series.push(Sample { at, commit: sha.clone(), value });
+                    let workload = row.workloads.get(component).filter(|id|
+                        id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())).cloned().unwrap_or_default();
+                    series.push(Sample { at, commit: sha.clone(), value, workload });
                 }
             };
             if performance {
                 for (metric, value) in row.metrics {
                     if matches!(metric.as_str(), "echo_ms" | "listing_ms" | "page_ms" | "rss_mb") {
-                        add(metric, value);
+                        add(&metric, metric.clone(), value);
                     }
                 }
             } else if row.by.as_deref() == Some("rehearse") {
@@ -121,10 +127,10 @@ fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
                     if !tracked(name) { continue; }
                     match step.result.as_deref() {
                         Some("pass") if step.retried.is_empty() => {
-                            add(format!("{name}.failure"), 0.);
-                            if let Some(seconds) = step.seconds { add(format!("{name}.seconds"), seconds); }
+                            add(name, format!("{name}.failure"), 0.);
+                            if let Some(seconds) = step.seconds { add(name, format!("{name}.seconds"), seconds); }
                         }
-                        Some("fail" | "pass") => add(format!("{name}.failure"), 1.),
+                        Some("fail" | "pass") => add(name, format!("{name}.failure"), 1.),
                         _ => (),
                     }
                 }
@@ -147,8 +153,30 @@ fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
     Ok(Gate { since, nightly_since, events, samples, history: vec![] })
 }
 
-pub(super) async fn collect(dir: &Path, at: i64) -> Result<Gate, Failure> {
-    let path = common_dir(dir).await?.join("terminum-gate.jsonl");
+/// Keep the latest uninterrupted workload, including boundaries on failed runs with no timing.
+pub(super) fn trim(series: &mut Vec<Sample>) {
+    if let Some(last) = series.last() {
+        let start = series.iter().rposition(|s| s.workload != last.workload).map_or(0, |i| i+1);
+        series.drain(..start);
+    }
+}
+
+fn comparable(samples: &mut BTreeMap<String, Vec<Sample>>) {
+    for series in samples.values_mut() { trim(series); }
+    let starts: Vec<_> = samples.iter().filter_map(|(name,series)| {
+        Some((format!("{}.seconds",name.strip_suffix(".failure")?),series.first()?.at))
+    }).collect();
+    for (name,start) in starts {
+        if let Some(series) = samples.get_mut(&name) { series.retain(|s| s.at >= start); }
+    }
+}
+
+pub(super) async fn path(dir: &Path) -> Result<std::path::PathBuf, Failure> {
+    Ok(common_dir(dir).await?.join("terminum-gate.jsonl"))
+}
+
+pub(super) async fn collect(dir: &Path, resolved: Option<&Path>, at: i64) -> Result<Gate, Failure> {
+    let path = match resolved { Some(p) => p.to_owned(), None => path(dir).await? };
     let mut gate = tokio::task::spawn_blocking(move || read(&path, at)).await.map_err(|_| Failure::Invalid)??;
     if !gate.samples.is_empty() {
         let history = super::probe_git::git(dir, &["rev-list", "--first-parent", "-1024", "HEAD"]).await?;
@@ -158,5 +186,6 @@ pub(super) async fn collect(dir: &Path, at: i64) -> Result<Gate, Failure> {
             series.retain(|sample| main.contains(&sample.commit));
         }
     }
+    comparable(&mut gate.samples);
     Ok(gate)
 }

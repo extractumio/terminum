@@ -2617,7 +2617,9 @@ CREATE TABLE auto_starts (task TEXT NOT NULL REFERENCES tasks, round TEXT REFERE
 
 AC-298 in `terminum-supervisor.md` defines the separate owner-only `improve` boolean.
 Its measured P1 exception to the severity filter requires Supervisor tasks enabled.
-Ordinary tasks of the same priority precede measured tasks.
+AC-302 requires P2 selection for automatic optimization. With Supervisor and measured
+dispatch enabled, eligible P1 tasks open at least a day with active dependants or held
+integrations precede their peers. Within each group ordinary tasks precede measured tasks.
 
 
 `state`: `starting`, `asking` (its own question before the box), `typed` (the prompt is in, not yet taken), `working`, `ending` (a limit's end decided, not yet done: done again after a restart, called off by new work or Give up), `gone` (only the shell remains), `left` (a human's program runs there, or it was given up), `closed`; another label in the store is an error, not a run in a state of its own. Its clocks are seconds seen to pass, added walk by walk, so a gap adds nothing (AC-131). A restart reads them, and every other fact here, from the store. The pane option `@terminum-run <run id>` is read back just before every type, signal and close: a mismatch does nothing, drops the link and says so; a restarted server's pane has none. A run keeps the command it started with, so an agent's later change holds for its next run.

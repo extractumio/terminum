@@ -215,7 +215,28 @@ function readHolds() {
   return holdsRead;
 }
 
+// AC-302. A missing price or an empty denominator is unknown.
+function drawValue(value) {
+  if (!value) return;
+  const { signals, useful, unjudged, attempts, verified, agent_seconds, dollars, runs } = value;
+  const minutes = (s) => numbers.format(Math.round(s / 6) / 10);
+  const rate = signals ? `${useful}/${signals} (${percent.format(useful / signals)})` : "no signals";
+  const price = dollars == null ? "price unavailable" : `estimated $${dollars.toFixed(2)}`;
+  $("sv-value").replaceChildren(
+    el("strong", null, "Last 30 days"),
+    note(`Useful signals · ${rate} · ${unjudged} unjudged. Each signal needs a positive verdict and no negative verdict.`),
+    note(`Verified improvements · ${verified} of ${attempts} started · ${runs ? minutes(agent_seconds) + " agent min · " + price : "no run costs recorded"}`),
+    note(`Estimated savings in the first two confirming runs · ${minutes(value.ci_seconds)} CI min · ${minutes(value.wait_seconds)} min of integration wait. Actual developer time is unknown.`));
+  const options = value.expensive.map(({ metric, baseline, goal }) =>
+    note(`${metric} · Five stable runs ≥ ${minutes(baseline)} min · Target ≤ ${minutes(goal)} min`));
+  $("sv-expensive").replaceChildren(...(options.length ? [el("strong", null, "Optimization opportunities"), ...options,
+    note("Automatic optimization requires P2 and measured repairs in Auto-Dispatch.")] : []));
+  $("sv-blockers").replaceChildren(...value.blockers.map(({ task, waiting, ci }) => actions(
+    reference(task), note(`P1 open at least a day · ${plural(waiting, "task")} waiting${ci ? " · CI blocked" : ""}`))));
+}
+
 function drawWork(data) {
+  drawValue(data.value);
   const experiments = data.experiments ?? [];
   const cards = experiments.map((entry) => {
     const { task, status, metric, verdict, baseline, goal, observed, samples, commit } = entry;
@@ -224,8 +245,10 @@ function drawWork(data) {
       : status === "DONE" && !commit ? "awaiting evidence" : verdict.replaceAll("_", " ");
     const latest = observed == null ? "awaiting measurement" : numbers.format(observed);
     return part("article", "sv-panel sv-stack",
-      actions(reference(task), el("strong", null, metric), note(state)),
+      actions(reference(task), el("strong", null, metric), note(entry.optimization ? `Optimization · ${state}` : state)),
       note(`Baseline ${numbers.format(baseline)} · Target ≤ ${numbers.format(goal)} · Latest ${latest}`),
+      ...(entry.saved_seconds == null ? [] : [note(`First confirming pair · ${numbers.format(entry.saved_seconds)} seconds saved (estimate)`)]),
+      note(entry.workload ? `Workload ${entry.workload.slice(0, 10)}` : "Workload unknown"),
       note(commit ? `Integrated ${commit.slice(0, 10)} · ${plural(samples, "sample")}` : status));
   });
   $("sv-experiments").replaceChildren(...(cards.length ? cards : [note("No measured repairs yet. Auto-Dispatch controls automatic starts.")]));

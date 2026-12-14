@@ -296,3 +296,22 @@ fn ac240_standing_rule_weighed_by_its_recurring_question() {
         Ok(())
     }).unwrap();
 }
+
+#[test]
+fn ac302_two_actions_on_one_signal_never_double_its_credit() {
+    let f=Fixture::new("value-signals");
+    for key in ["one","two"] { seed(&f,key,key,1,"new",NOW); }
+    f.write("INSERT INTO supervisor_actions (id,project,detector,response,kind,source,fingerprint,target,at)
+        VALUES (1,?1,'drift.diff_outlier','R2','cause','cause','one','one',?2),
+               (2,?1,'drift.diff_outlier','R2','fix','fix','one','one',?2)",(PROJECT,NOW));
+    f.write("INSERT INTO supervisor_outcomes VALUES (1,1,?1,'right','ok'),(2,1,?1,'right','ok')",[NOW]);
+    f.store.with(|tx| {
+        let value=super::experiment_value::read(tx,PROJECT,NOW)?;
+        assert_eq!(value["signals"],2);
+        assert_eq!(value["useful"],1);
+        assert_eq!(value["unjudged"],1);
+        tx.execute("INSERT INTO supervisor_outcomes VALUES (2,0,?1,'wrong','reviewed')",[NOW]).map_err(sql)?;
+        assert_eq!(super::experiment_value::read(tx,PROJECT,NOW)?["useful"],0);
+        Ok(())
+    }).unwrap();
+}

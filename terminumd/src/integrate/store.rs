@@ -254,8 +254,13 @@ pub fn open(tx: &Transaction, project: &str, s: &Settings, base: &str, c: &Choic
         severity: Some("P1".into()), owner: Some(DISPATCHER.into()), integration: true, ..Default::default() }, at)?;
     let keys: Vec<String> = c.chosen.iter().map(|q| q.task.clone()).collect();
     let state = if s.check.is_empty() { "green" } else { "checking" };
-    tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, candidate_sha, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-               rusqlite::params![project, number, task.key.clone(), serde_json::to_string(&keys).unwrap_or_default(), base, candidate, state, at]).map_err(sql)?;
+    let workload = c.workload.as_ref().map(|hash| {
+        let inputs = [hash, &s.target, &s.check, &s.publish, &s.after, &s.cleanup];
+        crate::auth::crypto::sha256_hex(serde_json::json!(inputs).to_string().as_bytes())
+    }).unwrap_or_default();
+    tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, candidate_sha, state, created_at, workload)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+               rusqlite::params![project, number, task.key.clone(), serde_json::to_string(&keys).unwrap_or_default(), base, candidate, state, at, workload]).map_err(sql)?;
     let id = tx.last_insert_rowid();
     tx.execute("INSERT INTO integration_rounds (batch, round, tasks, base_sha, candidate_sha, result) VALUES (?1, 1, ?2, ?3, ?4, 'built')",
                rusqlite::params![id, serde_json::to_string(&keys).unwrap_or_default(), base, candidate]).map_err(sql)?;

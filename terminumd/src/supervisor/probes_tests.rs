@@ -47,7 +47,7 @@ async fn ac260_probe_valid_invalid_timeout() {
     let command = format!("test \"${{LANG}}:${{PATH}}:${{HOME-unset}}\" = C:/usr/bin:/bin:unset && printf '%s\\n' '{line}'");
     f.write("INSERT INTO supervisor_probe_commands VALUES (?1, 'workspaces', ?2)", (PROJECT, &command));
     let approved = job(&f, "custom:workspaces", NOW);
-    let sample = || collect(&approved.source, approved.dir.as_deref(), NOW, vec![]);
+    let sample = || collect(&approved, NOW, vec![]);
     let valid = sample().await.unwrap();
     let repeated = sample().await.unwrap();
     assert_eq!(repeated, valid);
@@ -64,7 +64,7 @@ async fn ac260_probe_valid_invalid_timeout() {
 
     f.write("UPDATE supervisor_probe_commands SET command='printf junk' WHERE project=?1", [PROJECT]);
     let failed = job(&f, "custom:workspaces", NOW + 1);
-    let result = collect(&failed.source, failed.dir.as_deref(), NOW + 1, vec![]).await;
+    let result = collect(&failed, NOW + 1, vec![]).await;
     assert_eq!(result, Err(Failure::Invalid));
     assert!(f.store.with(|tx| publish(tx, &approved, NOW + DAY, Err(Failure::Invalid))).unwrap().is_none(),
         "a command replaced while in flight cannot publish");
@@ -81,7 +81,7 @@ async fn ac260_probe_valid_invalid_timeout() {
     assert!(f.store.snapshot(SCHEMA, |tx| Ok(fresh_custom(tx)?.is_none())).unwrap(), "a failed run leaves no fresh sample");
 
     let gate = job(&f, GATE, NOW + 2);
-    let unavailable = collect(&gate.source, gate.dir.as_deref(), NOW + 2, vec![]).await;
+    let unavailable = collect(&gate, NOW + 2, vec![]).await;
     assert_eq!(unavailable, Err(Failure::Unavailable));
     assert!(f.store.with(|tx| publish(tx, &gate, NOW + 2, unavailable)).unwrap().is_some());
     assert_eq!(f.store.snapshot(SCHEMA, |tx| Ok(statuses(tx, PROJECT, NOW + 2)?.into_iter()
@@ -107,14 +107,14 @@ async fn ac262_outside_fields_and_deduplication() {
     }
     f.write("INSERT INTO supervisor_probe_commands VALUES (?1, 'feedback', ?2)", (PROJECT, format!("printf '%s\\n' '{line}'")));
     let first = job(&f, "custom:feedback", NOW);
-    let observed = collect(&first.source, first.dir.as_deref(), NOW, vec![]).await.unwrap();
+    let observed = collect(&first, NOW, vec![]).await.unwrap();
     assert_eq!(observed.data, "[]");
     assert_eq!(observed.reports, custom_output(br#"{"outside_text":"Hello.","reference":42}"#, NOW, true).unwrap().reports);
     let created = f.store.with(|tx| publish(tx, &first, NOW, Ok(observed))).unwrap().unwrap();
     assert_eq!(created.len(), 1);
 
     let later = job(&f, "custom:feedback", NOW + DAY);
-    let again = collect(&later.source, later.dir.as_deref(), NOW + DAY, vec![]).await.unwrap();
+    let again = collect(&later, NOW + DAY, vec![]).await.unwrap();
     assert!(f.store.with(|tx| publish(tx, &later, NOW + DAY, Ok(again))).unwrap().unwrap().is_empty());
     f.store.snapshot(SCHEMA, |tx| {
         use crate::tasks::ops;
@@ -130,7 +130,7 @@ async fn ac262_outside_fields_and_deduplication() {
 
     let at = NOW + 2 * DAY;
     let pending = job(&f, "custom:feedback", at);
-    let report = collect(&pending.source, pending.dir.as_deref(), at, vec![]).await.unwrap();
+    let report = collect(&pending, at, vec![]).await.unwrap();
     f.store.with(|tx| settings::write(tx, PROJECT, options.revision,
         knobs("https://example.net/"), false)).unwrap();
     let current = job(&f, "custom:feedback", at);
@@ -177,7 +177,7 @@ async fn ac262_outside_indicator_uses_its_probe_and_guard() {
     let script = format!("printf '%s\\n' '{}'", points.into_iter().map(|p| p.to_string()).collect::<Vec<_>>().join("\n"));
     f.write("INSERT INTO supervisor_probe_commands VALUES (?1, 'store', ?2)", (PROJECT, script));
     let source = job(&f, "custom:store", at);
-    let received = collect(&source.source, source.dir.as_deref(), at, vec![]).await.unwrap();
+    let received = collect(&source, at, vec![]).await.unwrap();
     f.store.with(|tx| publish(tx, &source, at, Ok(received))).unwrap();
     let settings = serde_json::from_value(json!({
         "Downloads":{"probe":"store","metric":"downloads","higher_is_better":true,"guard":"errors","guard_higher_is_better":false},
@@ -234,7 +234,7 @@ async fn ac261_git_release_metrics_and_owner_split() {
     let release = job(&f, GIT, NOW);
     let inputs = f.store.snapshot(SCHEMA, |tx| integrated(tx, PROJECT, NOW)).unwrap();
     assert_eq!(inputs.len(), 2);
-    let data = collect(&release.source, release.dir.as_deref(), NOW, inputs).await.unwrap();
+    let data = collect(&release, NOW, inputs).await.unwrap();
     let observation: probe_git::Releases = serde_json::from_str(&data.data).unwrap();
     assert_eq!(observation.tags[observation.tasks["feature"].first_tag.unwrap()].name, "v1.1.0");
     assert_eq!(observation.tasks["unreleased"].first_tag, None);
@@ -317,7 +317,7 @@ async fn ac260_standard_architecture_and_gate_detectors() {
     std::fs::write(path, format!("{}\n{}\n{{", rows[0], rows[1])).unwrap();
     for source in [ARCH, GATE] {
         let job = job(&f, source, NOW);
-        let result = collect(&job.source, job.dir.as_deref(), NOW, Vec::new()).await.unwrap();
+        let result = collect(&job, NOW, Vec::new()).await.unwrap();
         assert!(!result.data.contains("ignored prose"));
         assert!(f.store.with(|tx| publish(tx, &job, NOW, Ok(result))).unwrap().is_some());
     }
@@ -367,4 +367,58 @@ fn ac212_ac221_hotspot_baseline_ranks_the_projects_fixed_files() {
     assert_eq!(fired("with docs", ranked), ["src/hot.rs", "src/hotter.rs"], "docs fixed with every Bug neither fire nor push code out");
     let small = [files("small", 39, 100, 100, 1), files("top", 1, 1_000, 100, 5)].concat();
     assert!(fired("under floor", small).is_empty(), "a top score under the floor never fires");
+}
+
+#[test]
+fn ac302_diff_history_survives_closure_only_live_subjects_alert() {
+    let f = Fixture::new("diff-history");
+    enabled(&f, f.path.parent().unwrap());
+    f.integration(true);
+    let mut arch = probe_arch::Architecture { since: NOW - 90*DAY, ..Default::default() };
+    for (task, days, lines, status) in [("prior",40,50,"DONE"),("closed",2,900,"DONE"),
+        ("archived",2,800,"TODO"),("active",1,1000,"TODO")] {
+        f.task(task,Some("Bug"),"P1",status,NOW-60*DAY);
+        arch.diffs.push(probe_arch::TaskDiff { at: NOW-days*DAY, task: task.into(), lines });
+    }
+    f.write("UPDATE tasks SET archived_at=?1 WHERE id IN ('prior','archived')",[NOW]);
+    publish_sample(&f,ARCH,NOW,serde_json::to_string(&arch).unwrap());
+    let result=f.live(Rule::DiffOutlier,NOW);
+    let findings=&result.detectors[0].findings;
+    assert_eq!(findings.iter().map(|s| s.subject_id.as_str()).collect::<Vec<_>>(),["active"]);
+    signals::record(&f.store,&result).unwrap();
+    f.transition("active",NOW+1,"TODO","DONE");
+    assert!(f.live(Rule::DiffOutlier,NOW+1).detectors[0].findings.is_empty());
+    f.store.with(|tx| {
+        let state:String=tx.query_row("SELECT state FROM supervisor_signals WHERE subject_id='active'",[],|r|r.get(0)).map_err(sql)?;
+        assert_eq!(state,"resolved");
+        Ok(())
+    }).unwrap();
+}
+
+#[tokio::test]
+async fn ac302_watch_append_between_daily_passes() {
+    use std::io::Write;
+    let f = Fixture::new("watch-gate");
+    let dir = f.path.parent().unwrap();
+    enabled(&f,dir);
+    git(dir,NOW,&["init","-q"]);
+    git(dir,NOW,&["commit","--allow-empty","-qm","fixture"]);
+    let sha=git(dir,NOW,&["rev-parse","HEAD"]);
+    let mut file=std::fs::File::create(dir.join(".git/terminum-gate.jsonl")).unwrap();
+    let mut append=|at,version:&str| writeln!(file,"{}",json!({"kind":"gate","at":"","at_unix":at,
+        "commit":sha.trim(),"by":"rehearse","steps":{"panel":{"result":"pass","seconds":52}},
+        "workloads":{"panel":version}})).unwrap();
+    let mut watches=watch::Watches::new();
+    for (i,v) in ["1111111111111111","2222222222222222","2222222222222222"].iter().enumerate() {
+        let at=NOW+i as i64;
+        append(at,v);
+        let (j,stamp)=watch::changed(vec![job(&f,GATE,at)],&mut watches).await.pop().unwrap();
+        assert_eq!(j.daily,i==0);
+        let result=collect(&j,at,vec![]).await.unwrap();
+        let gate:probe_gate::Gate=serde_json::from_str(&result.data).unwrap();
+        assert_eq!(gate.samples["panel.seconds"].len(),if i==2 {2} else {1});
+        f.store.with(|tx| publish(tx,&j,at,Ok(result))).unwrap().unwrap();
+        watches.insert(j.project,stamp.unwrap());
+        assert!(watch::changed(vec![job(&f,GATE,at)],&mut watches).await.is_empty());
+    }
 }

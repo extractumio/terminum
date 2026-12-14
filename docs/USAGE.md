@@ -762,12 +762,31 @@ with a Check command. The worker has 30 minutes. One repair runs at a time, at m
 automatic starts per project in 24 hours within the normal dispatch quota.
 
 A second confirmed failure on the integration target can use its existing Dispatcher bug.
-The daily gate probe checks selected nightly steps, including Supervisor checks, single-task
+The probe checks for new results every 15 seconds and keeps a daily fallback.
+It reads selected nightly steps, including Supervisor checks, single-task
 integration durations and the quiet timing run's debug measurements. The latter uses 200 keys
 and 20 private servers listing 10,000 files. Compare results on the same runner and load.
 A slowdown needs two samples at least 30% above the preceding three-sample median and
 a material absolute increase. The target is within 10% of that median.
-An unsuccessful or missing measurement cannot establish an improvement.
+Changing the test workload starts a fresh baseline. Unversioned history remains available for
+statistics. An unsuccessful, missing or incompatible measurement cannot establish an improvement.
+
+**Open issues** links P1 tasks waiting at least a day that hold other work. Dispatcher can
+recheck its own unchanged red target when work is waiting, even without a nightly record.
+An untouched confirmed target Bug remains subject to the measured repair limits. Other P1
+prerequisites get priority within allowed severities. A title alone never authorizes a start.
+
+**Optimization opportunities** lists up to five expensive steps, highest cost first. Five
+comparable clean runs must each take at least five minutes and vary by at most 20% of the
+minimum. The goal is 15% below the minimum. Automatic optimization also needs **P2** selected
+in Auto-Dispatch, which enables ordinary P2 work too. Repairs take priority.
+
+The 30-day summary counts distinct non-shadow signals first seen in that period. Useful signals
+have at least one favorable latest action verdict and no adverse verdict. Unjudged signals
+remain in the denominator. The same period selects started experiments, including failed
+attempts. Agent minutes use consumed run budgets. Model prices require usage for every run.
+Estimated CI and integration wait savings compare the first confirming pair with the
+baseline once per verified repair. Actual developer time saved is unknown.
 
 **Measured improvements** links the task and shows the goal, baseline, published commit and
 latest observed result. Two qualifying samples after publication on the local first-parent

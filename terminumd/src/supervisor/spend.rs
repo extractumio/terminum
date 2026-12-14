@@ -28,9 +28,16 @@ pub(super) struct UsageReport {
 }
 
 pub(super) fn usage_reports(tx: &rusqlite::Transaction, project: &str, start: i64, end: i64) -> Result<Vec<UsageReport>, String> {
+    reports_for_runs(tx,project,start,end,None)
+}
+
+pub(super) fn reports_for_runs(tx: &rusqlite::Transaction, project: &str, start: i64, end: i64,
+    runs: Option<&[&String]>) -> Result<Vec<UsageReport>, String> {
+    let ids = runs.map(|ids| serde_json::json!(ids).to_string());
+    let filter = if ids.is_some() { "u.run IN (SELECT value FROM json_each(?4))" } else { "?4 IS NULL" };
     rows(tx, &format!("SELECT u.at, u.run, u.rowid, u.model, {} FROM usage u JOIN runs r ON r.id = u.run
-        WHERE r.project = ?1 AND u.at BETWEEN ?2 AND ?3 ORDER BY u.at, u.rowid", usage::TOTALS),
-        (project, start, end), |r| {
+        WHERE r.project = ?1 AND u.at BETWEEN ?2 AND ?3 AND {filter} ORDER BY u.at, u.rowid", usage::TOTALS),
+        (project, start, end,ids), |r| {
             let tokens = usage::totals_at(r, 4)?;
             let model: Option<String> = r.get(3)?;
             Ok(UsageReport { at: r.get(0)?, run: r.get(1)?, id: r.get(2)?,

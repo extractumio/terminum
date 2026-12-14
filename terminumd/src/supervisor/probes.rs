@@ -180,7 +180,13 @@ pub(super) fn custom_configs(tx: &Transaction, project: &str) -> Result<BTreeMap
     }).collect())
 }
 
+#[path = "probe_watch.rs"]
+mod watch;
+
 struct Job {
+    gate_path: Option<PathBuf>,
+    daily: bool,
+    batch: i64,
     project: String,
     generation: i64,
     dir: Option<PathBuf>,
@@ -207,13 +213,18 @@ fn due(tx: &Transaction, at: i64) -> Result<Vec<Job>, String> {
             let at_last = tx.query_row("SELECT max(at) FROM supervisor_probe_samples
                 WHERE project = ?1 AND source = ?2 AND config = ?3 AND at <= ?4",
                 (&project, source.name(), &config, at), |r| r.get::<_, Option<i64>>(0)).map_err(sql)?;
-            if at_last.is_none_or(|old| at - old >= DAY) {
-                jobs.push((at_last.unwrap_or(0), Job { project: project.clone(), generation, dir: dir.clone(), source, config }));
+            let daily = at_last.is_none_or(|old| at - old >= DAY);
+            if daily || source == Source::Gate {
+                let batch = if source == Source::Gate {
+                    tx.query_row("SELECT coalesce(max(id),0) FROM integration_batches WHERE project=?1 AND state='ended' AND round=1 AND json_array_length(tasks)=1",
+                        [&project], |r| r.get(0)).map_err(sql)?
+                } else { 0 };
+                jobs.push((at_last.unwrap_or(0), Job { gate_path: None, daily, batch, project: project.clone(), generation, dir: dir.clone(), source, config }));
             }
         }
     }
     jobs.sort_by_key(|(last, _)| *last);
-    Ok(jobs.into_iter().take(32).map(|(_, job)| job).collect())
+    Ok(jobs.into_iter().map(|(_, job)| job).collect())
 }
 
 fn integrated(tx: &Transaction, project: &str, at: i64) -> Result<Vec<Integrated>, String> {
@@ -243,14 +254,14 @@ async fn encode(data: impl Serialize + Send + 'static) -> Result<String, Failure
     }).await.map_err(|_| Failure::Invalid)?
 }
 
-async fn collect(source: &Source, dir: Option<&Path>, at: i64, integrated: Vec<Integrated>) -> Result<Observation, Failure> {
-    let dir = dir.ok_or(Failure::Unavailable)?;
+async fn collect(job: &Job, at: i64, integrated: Vec<Integrated>) -> Result<Observation, Failure> {
+    let dir = job.dir.as_deref().ok_or(Failure::Unavailable)?;
     if !tokio::fs::metadata(dir).await.is_ok_and(|info| info.is_dir()) { return Err(Failure::Unavailable); }
     if integrated.len() > 2048 { return Err(Failure::Output); }
-    let data = match source {
+    let data = match &job.source {
         Source::Git => encode(probe_git::collect(dir, at, integrated).await?).await,
         Source::Architecture(cap) => encode(probe_arch::collect(dir, at, integrated, *cap).await?).await,
-        Source::Gate => encode(probe_gate::collect(dir, at).await?).await,
+        Source::Gate => encode(probe_gate::collect(dir, job.gate_path.as_deref(), at).await?).await,
         Source::Custom { command, feedback, .. } => {
             let bytes = probe_command::shell(dir, command, TIMEOUT, LIMIT).await?;
             return tokio::task::spawn_blocking({
@@ -262,7 +273,7 @@ async fn collect(source: &Source, dir: Option<&Path>, at: i64, integrated: Vec<I
     Ok(Observation { data, reports: Vec::new() })
 }
 
-async fn run_job(app: Shared, job: Job) -> Result<(), String> {
+async fn run_job(app: Shared, job: Job) -> Result<bool, String> {
     let reader = app.clone();
     let at = now();
     let loaded = off(move || {
@@ -274,33 +285,39 @@ async fn run_job(app: Shared, job: Job) -> Result<(), String> {
         })?;
         Ok((job, inputs))
     }).await?;
-    let (job, Some(inputs)) = loaded else { return Ok(()); };
-    let result = timeout(Duration::from_secs(28), collect(&job.source, job.dir.as_deref(), at, inputs))
+    let (job, Some(inputs)) = loaded else { return Ok(false); };
+    let result = timeout(Duration::from_secs(28), collect(&job, at, inputs))
         .await.unwrap_or(Err(Failure::Timeout));
     let writer = app.clone();
     if let Some(tasks) = off(move || writer.tasks.with(|tx| publish(tx, &job, at, result))).await? {
         if !tasks.is_empty() { crate::tasks::api::told(&app, ""); }
         app.supervisor.wake();
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn publish(tx: &Transaction, job: &Job, at: i64, result: Result<Observation, Failure>) -> Result<Option<Vec<String>>, String> {
     if !job.eligible(tx)? { return Ok(None); }
     let previous = latest_row(tx, &job.project, job.source.name(), &job.config, at)?;
-    let (state, data, reports) = match result {
+    let (state, mut data, reports) = match result {
         Ok(observation) => (MEASURED, Some(observation.data), observation.reports),
         Err(error) => (error.code(), None, Vec::new()),
     };
+    let mut measured_gate = None;
+    if job.source == Source::Gate && let Some(raw) = &data {
+        let mut gate = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        super::experiments::integration_times(tx, &job.project, &mut gate, at)?;
+        data = Some(serde_json::to_string(&gate).map_err(|e| e.to_string())?);
+        measured_gate = Some(gate);
+    }
     let id = tx.query_row("INSERT OR IGNORE INTO supervisor_probe_samples (project, source, config, at, state, data)
         VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
         (&job.project, job.source.name(), &job.config, at, state, &data), |r| r.get::<_, i64>(0)).optional().map_err(sql)?;
     let Some(id) = id else { return Ok(None); };
     let mut tasks = Vec::new();
     if matches!(job.source, Source::Gate) {
-        if let Some(raw) = data {
-            let mut gate = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-            super::experiments::integration_times(tx,&job.project,&mut gate,at)?;
+        if let Some(gate) = measured_gate {
             tasks.extend(super::experiments::observe(tx, &job.project, &gate, at)?);
         } else {
             super::experiments::invalidate(tx, &job.project)?;
@@ -321,16 +338,27 @@ fn publish(tx: &Transaction, job: &Job, at: i64, result: Result<Observation, Fai
 }
 
 pub(crate) async fn run(app: Shared) {
+    let mut watches = watch::Watches::new();
     let mut clock = interval(PROBE_BEAT);
     clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         clock.tick().await;
         let reader = app.clone();
         match off(move || reader.tasks.snapshot(SCHEMA, |tx| due(tx, now()))).await {
-            Ok(jobs) => stream::iter(jobs.into_iter().map(|job| run_job(app.clone(), job))).buffer_unordered(4)
-                .for_each(|result| async {
-                    if let Err(error) = result { tracing::warn!(event = "supervisor.probe_collection", %error); }
-                }).await,
+            Ok(jobs) => {
+                let ready = watch::changed(jobs, &mut watches).await;
+                let mut results = stream::iter(ready.into_iter().map(|(job, stamp)| {
+                    let app = app.clone();
+                    async move { (job.project.clone(), stamp, run_job(app, job).await) }
+                })).buffer_unordered(4);
+                while let Some((project, stamp, result)) = results.next().await {
+                    match (result, stamp) {
+                        (Ok(true), Some(stamp)) => { watches.insert(project, stamp); }
+                        (Err(error), _) => tracing::warn!(event = "supervisor.probe_collection", %error),
+                        _ => (),
+                    }
+                }
+            }
             Err(error) => tracing::warn!(event = "supervisor.probe_schedule", %error),
         }
     }

@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import gate_record
+import step_keys
 from testrun import short_tmp
 from worktree import git
 
@@ -42,7 +43,9 @@ def main():
         listing = collect(["bash", "scripts/bench_ls.sh", directory, "20"])
     if git("status", "--porcelain", cwd=root) or git("rev-parse", "HEAD", cwd=root) != commit:
         raise RuntimeError("The benchmark checkout changed")
-    gate_record.append(root, {"kind": "performance", "commit": commit, "metrics": readings(echo, listing)})
+    metrics = readings(echo, listing)
+    workloads = step_keys.workloads(root, [(name, "scripts/measure_product.py") for name in metrics])
+    gate_record.append(root, {"kind": "performance", "commit": commit, "metrics": metrics, "workloads": workloads})
 
 
 if __name__ == "__main__":

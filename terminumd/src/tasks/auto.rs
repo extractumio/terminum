@@ -362,6 +362,9 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                    WHERE t.project = ?1 AND NOT (?8 AND m.eligible)),
                  to_do AS (SELECT id, parent, status, severity, session_key FROM tasks WHERE parent IS NOT NULL AND archived_at IS NULL AND status <> 'DONE'),
                  c AS (SELECT t.slug, t.id, t.severity, t.rank, a.id AS agent, n.waiter, x.task IS NOT NULL AS measured,
+                   (?10 AND ?8 AND t.severity='P1' AND t.created_at<=?11 AND
+                     EXISTS (SELECT 1 FROM project_supervisor WHERE project=?1 AND enabled) AND
+                     EXISTS (SELECT 1 FROM supervisor_blocked_work w WHERE w.project=?1 AND w.blocker=t.id)) AS stalled,
                    COALESCE((SELECT max(e.at) FROM events e WHERE e.task IN (SELECT t.id UNION ALL SELECT k.id FROM to_do k WHERE k.parent = t.id)
                      AND e.kind IN ('made', 'move', 'edit')), 0) AS changed,
                    COALESCE((SELECT max(e.at) FROM events e JOIN users u ON u.id = e.author WHERE e.task IN (SELECT t.id UNION ALL SELECT k.id FROM to_do k WHERE k.parent = t.id)
@@ -370,7 +373,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                  LEFT JOIN supervisor_experiments x ON x.task=t.id
                  WHERE (NOT ?9 OR n.task IS NOT NULL) AND t.project = ?1 AND t.status = 'TODO' AND t.archived_at IS NULL AND t.session_key IS NULL AND (?3 IS NULL OR t.slug = ?3)
                    AND (t.severity IN (SELECT value FROM json_each(?5))
-                     OR (?10 AND x.project=?1)
+                     OR (?10 AND x.project=?1 AND NOT x.optimization)
                      OR EXISTS (SELECT 1 FROM to_do k WHERE k.parent = t.id AND k.severity IN (SELECT value FROM json_each(?5))))
                    AND t.id NOT IN (SELECT task FROM blocked_marks)
                    AND NOT EXISTS (SELECT 1 FROM task_links l JOIN tasks blocker ON blocker.id = l.other
@@ -387,8 +390,8 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                  SELECT c.slug, c.id, c.agent, c.changed, c.waiter, c.measured FROM c WHERE c.changed <= ?6
                    AND NOT EXISTS (SELECT 1 FROM auto_starts s WHERE s.task = c.id AND s.at > c.by_human)
                    AND NOT EXISTS (SELECT 1 FROM passed p WHERE p.slug = c.slug AND p.at >= c.by_human)
-                 ORDER BY c.severity, c.measured, c.rank LIMIT ?4"),
-        (project, &s.default, only, (CANDIDATES_MOST * 2) as i64, json!(s.severities).to_string(), now - s.wait * 60 / scale, if s.by_order() { i64::MAX } else { (now - PASSED / scale + 1).max(s.on_at) }, s.supervisor_tasks, matches!(selection, Selection::Prerequisite), s.improve),
+                 ORDER BY c.severity, c.stalled DESC, c.measured, c.rank LIMIT ?4"),
+        (project, &s.default, only, (CANDIDATES_MOST * 2) as i64, json!(s.severities).to_string(), now - s.wait * 60 / scale, if s.by_order() { i64::MAX } else { (now - PASSED / scale + 1).max(s.on_at) }, s.supervisor_tasks, matches!(selection, Selection::Prerequisite), s.improve, now-86400),
         |r| Ok((Candidate { id: r.get(0)?, key: r.get(1)?, agent: r.get(2)?, changed: r.get(3)?, waiter: r.get(4)? }, r.get(5)?)))?;
     let mut out = Vec::new();
     let mut choosing_experiment = false;
