@@ -117,7 +117,8 @@ fn a_line_too_long_is_dropped_to_its_newline() {
 #[test]
 fn ac137_no_tool_reaches_a_projects_agents() {
     assert_eq!(tool_names(), ["update_session_plan", "get_session_plan", "list_tasks", "get_task", "create_task", "update_task", "link_task", "take_task", "move_task", "ask_human", "wait_for_task", "add_comment", "attach_file", "get_file", "finish_task", "integrate", "withdraw_integration", "integration_status", "integration_return", "integration_recheck", "integration_add_fix", "dispatch_task", "request_design_review", "record_design_review",
-                             "create_report", "append_to_report", "attach_report_file", "get_report", "list_reports", "update_report", "delete_report"],
+                             "create_report", "append_to_report", "attach_report_file", "get_report", "list_reports", "update_report", "delete_report",
+                             "send_feedback", "list_feedback", "list_intents"],
                "dispatch_task starts a task on a pool agent (AC-170). The catalog provides no tool that changes the pool");
 }
 
@@ -202,6 +203,7 @@ fn outside_a_pane_each_tool_says_so_and_nothing_is_sent() {
                 "integration_recheck" => json!({}),
                 "integration_add_fix" => json!({"commit": "abc"}),
                 "link_task" => json!({"id": "T-1", "list": "blocked_by", "task": "T-2"}),
+                "send_feedback" => json!({"category": "issue", "text": "a"}),
                 "request_design_review" | "record_design_review" =>
                     serde_json::from_str(crate::cli::mcp_catalog::card(t).unwrap().example).unwrap(),
                 _ => json!({"id": "T-1"}),
@@ -455,4 +457,20 @@ fn ac155_a_tools_first_refusal_carries_its_card_once() {
     assert_eq!(text(&r), DOWN);
     let (r, _) = tool("execute_tool", args, &e, no("Give it a type: Feature, Bug, Debt or Story."));
     assert!(text(&r).contains("How to call it: create_task("));
+}
+
+/// AC-301: an intent leaves the arguments and goes beside them, for a listed tool and through execute_tool alike.
+#[test]
+fn ac301_an_intent_goes_beside_the_arguments() {
+    let ok = || Ok((200, Some(json!({"text": "ok"}))));
+    let (r, sent) = tool("get_task", json!({"id": "T-1", "intent": "read its acceptance cases"}), &in_pane(), ok());
+    let sent = sent.unwrap();
+    assert_eq!((r["isError"].clone(), sent["args"].clone(), sent["intent"].clone()), (json!(false), json!({"id": "T-1"}), json!("read its acceptance cases")));
+    let (_, sent) = tool("execute_tool", json!({"name": "list_tasks", "arguments": {"status": "TODO", "intent": "look for a duplicate"}}), &in_pane(), ok());
+    let sent = sent.unwrap();
+    assert_eq!((sent["tool"].clone(), sent["args"].clone(), sent["intent"].clone()), (json!("list_tasks"), json!({"status": "TODO"}), json!("look for a duplicate")));
+    // none given, or no text: none sent, the call as before
+    for args in [json!({"id": "T-1"}), json!({"id": "T-1", "intent": 7})] {
+        assert!(tool("get_task", args, &in_pane(), ok()).1.unwrap().get("intent").is_none());
+    }
 }

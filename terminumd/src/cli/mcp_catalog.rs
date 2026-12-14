@@ -7,19 +7,21 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::feedback::intents;
 use crate::roles::{Role, supervisor::START_ARGS};
 use crate::supervisor::Level;
 
 use super::mcp_search::{Doc, Index};
 
 /// The areas, in the order search_tools lists them, each with what it holds.
-pub const AREAS: [(&str, &str); 6] = [
+pub const AREAS: [(&str, &str); 7] = [
     ("plan", "this session's steps, current step, ETA"),
     ("tasks", "list, read, create, change priority, parent or text, archive, take, move, ask the human, finish"),
     ("reports", "for the human's Inbox: create, append, attach, read, list"),
     ("comments", "on a task"),
     ("files", "on a task: attach, get"),
     ("supervisor", "this project’s case, signals, metrics and finding"),
+    ("feedback", "to terminum's owner: what got in your way, what to improve"),
 ];
 
 pub struct Card {
@@ -94,6 +96,12 @@ pub const CARDS: &[Card] = &[
         example: r#"{"id": "R_TERM-7", "critical": "no"}"# },
     Card { name: "delete_report", area: "reports", keywords: "delete a report, remove from the inbox, withdraw a report",
         example: r#"{"id": "R_TERM-7"}"# },
+    Card { name: "send_feedback", area: "feedback", keywords: "send feedback, give feedback to terminum's owner, friction, a tool misled me, confusing, unclear description, wasted time, got in my way, annoying, complain, suggest an improvement, improve terminum, propose a better tool, missing tool",
+        example: r#"{"category": "issue", "text": "get_task answered all 40 comments when I needed only the text: a page of the text alone would have saved the reading.", "tool": "get_task"}"# },
+    Card { name: "list_feedback", area: "feedback", keywords: "read agents' feedback, what agents complain about, friction reported, suggestions from agents, which tool misleads, feedback by tool",
+        example: r#"{"category": "issue", "days": "14"}"# },
+    Card { name: "list_intents", area: "feedback", keywords: "why agents call a tool, intents given with calls, what agents try to achieve, purpose of calls, how a tool is used",
+        example: r#"{"tool": "get_task", "limit": "20"}"# },
 ];
 
 /// The cards a role finds (AC-174, AC-231).
@@ -135,6 +143,10 @@ pub fn definitions() -> &'static [Value] {
         let mut all = super::mcp::catalog();
         all.extend(super::mcp_manager::tools());
         all.extend(super::mcp_supervisor::tools());
+        // AC-301: the tools that take an intent say so, each in its own schema
+        for d in all.iter_mut().filter(|d| d["name"].as_str().is_some_and(|n| intents::TOOLS.contains(&n))) {
+            d["inputSchema"]["properties"][intents::FIELD] = serde_json::json!({"type": "string", "maxLength": intents::MOST, "description": intents::ASKS});
+        }
         all
     })
 }

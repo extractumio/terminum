@@ -336,7 +336,7 @@ fn ac270_a_reply_s_run_makes_no_report_of_its_result() {
         Ok(())
     }).unwrap();
     let said = call(&s, &dir, KEY, "finish_task", json!({"id": task, "result": ROUTINE})).unwrap();
-    let id = said.split("Inbox as ").nth(1).unwrap().trim_end_matches('.').to_string();
+    let id = said.split("Inbox as ").nth(1).unwrap().split('.').next().unwrap().to_string();
     // the human replies: RUN takes it with a run of its own, the report marked replied, and the Dispatcher moves its
     // task on later, past the gate
     s.with(|tx| {

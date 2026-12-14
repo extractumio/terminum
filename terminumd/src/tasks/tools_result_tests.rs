@@ -4,7 +4,8 @@
 use super::*;
 
 fn call_raw(s: &Store, dir: &Path, w: &Who, args: Value) -> String {
-    run(s, dir, w, "finish_task", &args).map(|(t, _)| t).unwrap()
+    // without its last words on feedback, the same after every DONE (terminum-agents.md AC-300)
+    super::without_feedback(run(s, dir, w, "finish_task", &args).map(|(t, _)| t).unwrap())
 }
 
 #[test]

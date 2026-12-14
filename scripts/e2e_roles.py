@@ -128,6 +128,27 @@ def main():
         check("AC-178 a call that names the manager's pane from another pane is refused", rc == "1" and "does not come from the manager's own pane" in out, out)
         check("AC-178 and nothing was done", any(a["name"] == "Fake" for a in call("/api/tasks/meta")[1]["agents"]), "")
 
+        # feedback and a call's intent (AC-300, AC-301), through the real command and terminumd
+        out, rc = typed(plain, tool("send_feedback", category="issue", text="list_tasks said nothing of Default"))
+        check("AC-300 a worker sends feedback from its pane", rc == "0" and out.startswith("Kept as feedback "), out)
+        out, rc = typed(plain, tool("list_feedback"))
+        check("AC-300 a worker does not read feedback", rc == "1" and 'No tool is named "list_feedback"' in out, out)
+        typed(boss, tool("send_feedback", category="suggestion", text="list_agents could say who is free", tool="list_agents"))
+        out, rc = typed(boss, tool("list_feedback"))
+        check("AC-300 a manager reads its project's feedback alone, counted by tool",
+              rc == "0" and '"text":"list_agents could say who is free"' in out and '"count":1' in out and "said nothing of Default" not in out, out)
+        before, rc = typed(boss, tool("list_runs"))
+        out, rc = typed(boss, tool("list_runs", intent="see what runs before starting more"))
+        check("AC-301 a call with an intent answers as without it", rc == "0" and out == before, out)
+        kept = wait_for(lambda: typed(boss, tool("list_intents"))[0], lambda o: "see what runs before starting more" in o, 10, 0.5, last=True) or ""
+        check("AC-301 the manager reads the intent with its tool and outcome", '"tool":"list_runs"' in kept and '"ok":true' in kept and '"refused":0' in kept, kept)
+        out, rc = typed(boss, tool("get_session", session="no such session", intent="read a session that is not there"))
+        kept = wait_for(lambda: typed(boss, tool("list_intents", tool="get_session"))[0], lambda o: "not there" in o, 10, 0.5, last=True) or ""
+        check("AC-301 a refused call's intent is kept as refused", rc == "1" and '"ok":false' in kept and '"refused":1' in kept, (out, kept))
+        typed(plain, f"TMUX_PANE={shlex.quote(boss)} {tool('list_runs', intent='from another pane')}")
+        out, rc = typed(boss, tool("list_intents"))
+        check("AC-301 a call not taken as the pane's own keeps no intent", rc == "0" and "from another pane" not in out, out)
+
         # tokens: made outside every pane only
         out, rc = typed(boss, f"{shlex.quote(BIN)} tokens add inner --role manager --project Managed")
         check("AC-181 a session of terminum, a manager's too, makes no token", rc == "1" and "outside terminum" in out, out)

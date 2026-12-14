@@ -12,7 +12,7 @@ use super::ops::{self, Task};
 use crate::plans::rules;
 
 /// `args.id`'s result `args.result`, written by `me`: what the agent is told, and the tasks it changed.
-pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i64) -> Result<(String, Vec<String>), String> {
+pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i64, auto_round: bool) -> Result<(String, Vec<String>), String> {
     let id = arg(args, "id")?;
     if args.get("report").is_some_and(|r| !r.is_null()) {
         return Err(GONE_REPORT.into());
@@ -50,6 +50,10 @@ pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i6
     let untracked = closeout::untracked(tx, &result)?;
     if !untracked.is_empty() {
         said.push(closeout::untracked_words(&untracked));
+    }
+    // an agent's own task done: where it learns to say what got in its way (terminum-agents.md AC-300)
+    if !who.supervisor && !auto_round {
+        said.push(crate::feedback::tools::AT_FINISH.into());
     }
     Ok((said.join(" "), changed))
 }

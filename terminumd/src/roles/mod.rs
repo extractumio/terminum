@@ -229,7 +229,7 @@ fn in_project(tx: &Transaction, boss: &Boss, id: &str) -> Result<crate::tasks::o
 }
 
 /// An argument's text, trimmed; none when it is absent or empty.
-fn opt<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn opt<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -243,7 +243,7 @@ fn text(args: &Value, key: &str, was: Option<&str>) -> Option<String> {
 }
 
 /// A whole number an argument holds as text, within `range`.
-fn number(args: &Value, key: &str, range: std::ops::RangeInclusive<i64>) -> Result<Option<i64>, String> {
+pub(crate) fn number(args: &Value, key: &str, range: std::ops::RangeInclusive<i64>) -> Result<Option<i64>, String> {
     match opt(args, key) {
         None => Ok(None),
         Some(s) => s.parse().ok().filter(|n| range.contains(n)).map(Some).ok_or_else(|| format!("{key}: a whole number from {} to {}", range.start(), range.end())),

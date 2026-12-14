@@ -16,7 +16,7 @@ use super::query::{self, Query};
 use super::store::{Store, DEFAULT_PROJECT};
 use crate::plans::rules;
 
-pub const NAMES: [&str; 29] = ["list_tasks", "get_task", "create_task", "update_task", "link_task", "take_task", "move_task", "ask_human", "wait_for_task", "add_comment", "attach_file", "get_file", "finish_task", "integrate", "withdraw_integration", "integration_status", "integration_return", "integration_recheck", "integration_add_fix", "dispatch_task", crate::supervisor::design_gates::BRIEF, crate::supervisor::design_gates::RECORD, "create_report", "append_to_report", "attach_report_file", "get_report", "list_reports", "update_report", "delete_report"];
+pub const NAMES: [&str; 32] = ["list_tasks", "get_task", "create_task", "update_task", "link_task", "take_task", "move_task", "ask_human", "wait_for_task", "add_comment", "attach_file", "get_file", "finish_task", "integrate", "withdraw_integration", "integration_status", "integration_return", "integration_recheck", "integration_add_fix", "dispatch_task", crate::supervisor::design_gates::BRIEF, crate::supervisor::design_gates::RECORD, "create_report", "append_to_report", "attach_report_file", "get_report", "list_reports", "update_report", "delete_report", "send_feedback", "list_feedback", "list_intents"];
 /// All Auto-Dispatcher's round may call (terminum-dispatcher.md AC-170): it reads, starts by dispatch_task and finishes
 /// its own; a tool added later is not its until named here.
 const A_ROUNDS: [&str; 4] = ["list_tasks", "get_task", "get_file", "finish_task"];
@@ -215,12 +215,16 @@ pub fn run_with(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &V
 
 fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, open_most: i64, noted: &mut Option<(String, String)>) -> Result<(String, Vec<String>), String> {
     let auto_round = store.with(|tx| super::auto::round_in_pane(tx, &who.key))?;
-    if let Some((_, own)) = auto_round && (!A_ROUNDS.contains(&tool) || (tool == "finish_task" && args["id"].as_str() != Some(&own.id))) {
+    if let Some((_, own)) = &auto_round && (!A_ROUNDS.contains(&tool) || (tool == "finish_task" && args["id"].as_str() != Some(&own.id))) {
         return Err(format!("Auto-Dispatcher's round reads tasks, starts them with dispatch_task and finishes its own, {}: {tool} is not its.", own.id));
     }
     if crate::reports::tools::NAMES.contains(&tool) {
         store.with(|tx| check_supervisor(tx, who, tool))?;
         return crate::reports::tools::run(store, state_dir, who, tool, args);
+    }
+    if crate::feedback::tools::NAMES.contains(&tool) {
+        store.with(|tx| check_supervisor(tx, who, tool))?;
+        return crate::feedback::tools::run(store, who, tool, args);
     }
     match tool {
         "attach_file" => return attach_file(store, state_dir, who, args),
@@ -373,7 +377,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 *noted = Some((id.to_string(), event));
                 Ok((format!("Comment kept on {id}."), vec![id.to_string()]))
             }
-            "finish_task" => super::finish::finish(tx, who, args, &me()?, at),
+            "finish_task" => super::finish::finish(tx, who, args, &me()?, at, auto_round.is_some()),
             "get_file" => {
                 if who.dir.is_none() {
                     return Err("A task's file reaches a host through its link: terminum's own route sends it.".into());

@@ -76,8 +76,8 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
     manager, rc = typed(boss, f"{binary} tools")
     catalog = names(manager)
     assert rc == "0" and {"get_task", "send_to_session", "integrate"} <= catalog, manager
-    check("AC-231 the authorization matrix covers all 53 published tools",
-          len(catalog) == 53 and not {"get_supervisor_review", "get_supervisor_audit", "record_reflection"} & catalog, sorted(catalog))
+    check("AC-231 the authorization matrix covers all 56 published tools",
+          len(catalog) == 56 and not {"get_supervisor_review", "get_supervisor_audit", "record_reflection"} & catalog, sorted(catalog))
 
     # The mark wins even though this pane was opened by the human in the project.
     found = wire("probe", {})
@@ -97,7 +97,9 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
           rc == 0 and "call as a manager" in manager_tools and names(manager_tools) == catalog - {"request_design_review", "record_design_review"})
 
     # the report tools follow the level (terminum-reports.md AC-280)
-    observer = {"list_tasks", "get_task", "get_case_file", "list_signals", "get_signal", "get_metric", "record_finding", "get_report", "list_reports"}
+    # and what agents told is read at every level (terminum-agents.md AC-300, AC-301)
+    observer = {"list_tasks", "get_task", "get_case_file", "list_signals", "get_signal", "get_metric", "record_finding", "get_report", "list_reports",
+                "list_feedback", "list_intents"}
     advisor = observer | {"create_report", "append_to_report", "attach_report_file", "add_comment", "ask_human", "open_problem", "update_problem", "propose_rank", "propose_decision",
                           "post_incident_answer", "hand_to_human", "replay_config_change", "propose_config_change"}
     hold_tools = {"hold", "release_hold"}

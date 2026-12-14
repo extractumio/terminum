@@ -55,6 +55,21 @@ pub async fn agent(State(app): State<Shared>, seen: axum::http::Extensions, Json
 /// A tool call for the server it was resolved to (None: no server of the call's). `local`: the calling process,
 /// when it came on this Mac's socket (a host's link names none).
 pub async fn agent_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::server::Server>>, body: Value, local: Option<Peer>) -> Json<Value> {
+    // a call's intent is kept once its answer is made, for a caller terminumd took as the pane's own session
+    // (terminum-agents.md AC-301)
+    let mut taken = false;
+    let Some(intent) = crate::feedback::intents::asked(&body) else { return answer_on(app, server, body, local, &mut taken).await };
+    let key = server.as_ref().zip(body["pane"].as_str()).map(|(s, pane)| s.key(pane));
+    let reply = answer_on(app.clone(), server, body, local, &mut taken).await;
+    if let Some(key) = key.filter(|_| taken) {
+        crate::feedback::intents::keep(&app, key, intent, reply.0["error"] != true);
+    }
+    reply
+}
+
+/// The call's answer; `taken`: the caller was taken as its pane's session, no Supervisor's (whose project is its
+/// mark's, never its pane's).
+async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::server::Server>>, body: Value, local: Option<Peer>, taken: &mut bool) -> Json<Value> {
     let pane = body["pane"].as_str().unwrap_or("");
     let Some(server) = server.filter(|s| s.session_of(pane).is_some()) else { return answer(NOT_IN_PANE, true) };
     let key = server.key(pane);
@@ -85,8 +100,10 @@ pub async fn agent_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::se
             Some(peer) => roles::peer::in_pane(peer, &server, pane).await,
             None => true,
         };
+        *taken = from_pane;
         return said(roles::in_pane(&app, &caller.key, from_pane, caller.other, &tool, &args).await);
     }
+    *taken = true;
     if matches!(tool.as_str(), crate::supervisor::design_gates::BRIEF | crate::supervisor::design_gates::RECORD)
         && (caller.other || local.is_none_or(|peer| peer.0.is_none()) || !roles::peer::in_pane(local.unwrap(), &server, pane).await)
     {
