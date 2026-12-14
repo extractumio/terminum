@@ -13,7 +13,8 @@ CREATE TABLE agent_feedback (
   created_at INTEGER NOT NULL,
   text TEXT NOT NULL
 );
-CREATE INDEX agent_feedback_project ON agent_feedback (project, created_at);
+-- ids rise with time: the newest first, a window's start and the oldest to drop are all found by (project, id)
+CREATE INDEX agent_feedback_project ON agent_feedback (project, id);
 CREATE INDEX agent_feedback_session ON agent_feedback (session_key, created_at);
 
 CREATE TABLE tool_intents (
@@ -25,4 +26,4 @@ CREATE TABLE tool_intents (
   created_at INTEGER NOT NULL,
   text TEXT NOT NULL
 );
-CREATE INDEX tool_intents_project ON tool_intents (project, created_at);
+CREATE INDEX tool_intents_project ON tool_intents (project, id);

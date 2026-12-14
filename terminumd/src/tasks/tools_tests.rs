@@ -45,7 +45,11 @@ fn call(s: &Store, dir: &Path, w: &Who, tool: &str, mut args: Value) -> Result<S
         args["result"] = json!(closed_out(head));
     }
     // finish_task's last words on feedback, the same after every DONE, are left out (terminum-agents.md AC-300)
-    run(s, dir, w, tool, &args).map(|(t, _)| t.strip_suffix(crate::feedback::tools::AT_FINISH).map_or(t.clone(), |t| t.trim_end().to_string()))
+    run(s, dir, w, tool, &args).map(|(t, _)| without_feedback(t))
+}
+
+fn without_feedback(said: String) -> String {
+    said.strip_suffix(crate::feedback::tools::AT_FINISH).map(|s| s.trim_end().to_string()).unwrap_or(said)
 }
 
 #[test]

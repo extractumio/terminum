@@ -142,6 +142,12 @@ def main():
         check("AC-301 a call with an intent answers as without it", rc == "0" and out == before, out)
         kept = wait_for(lambda: typed(boss, tool("list_intents"))[0], lambda o: "see what runs before starting more" in o, 10, 0.5, last=True) or ""
         check("AC-301 the manager reads the intent with its tool and outcome", '"tool":"list_runs"' in kept and '"ok":true' in kept and '"refused":0' in kept, kept)
+        out, rc = typed(boss, tool("get_session", session="no such session", intent="read a session that is not there"))
+        kept = wait_for(lambda: typed(boss, tool("list_intents", tool="get_session"))[0], lambda o: "not there" in o, 10, 0.5, last=True) or ""
+        check("AC-301 a refused call's intent is kept as refused", rc == "1" and '"ok":false' in kept and '"refused":1' in kept, (out, kept))
+        typed(plain, f"TMUX_PANE={shlex.quote(boss)} {tool('list_runs', intent='from another pane')}")
+        out, rc = typed(boss, tool("list_intents"))
+        check("AC-301 a call not taken as the pane's own keeps no intent", rc == "0" and "from another pane" not in out, out)
 
         # tokens: made outside every pane only
         out, rc = typed(boss, f"{shlex.quote(BIN)} tokens add inner --role manager --project Managed")

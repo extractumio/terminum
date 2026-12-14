@@ -22,6 +22,13 @@ pub const ASKS: &str = "Optional. One sentence: what you are trying to achieve w
 /// A project's intents kept: the newest.
 const KEPT: i64 = 5000;
 
+/// A call's arguments without their intent, and the intent when it is text: what `terminum mcp` sends apart.
+pub fn beside(args: &Value) -> (Value, Option<String>) {
+    let mut rest = args.clone();
+    let intent = rest.as_object_mut().and_then(|given| given.remove(FIELD));
+    (rest, intent.and_then(|i| i.as_str().map(str::to_string)))
+}
+
 /// The intent a call carries beside its arguments, for a tool that takes one: (tool, text).
 pub fn asked(body: &Value) -> Option<(String, String)> {
     let tool = body["tool"].as_str().filter(|t| TOOLS.contains(t))?;
@@ -55,11 +62,11 @@ pub fn record(tx: &Transaction, project: &str, key: &str, tool: &str, text: &str
 pub(super) fn list(tx: &Transaction, project: &str, args: &Value, at: i64) -> Result<String, String> {
     let page = Page::of(args, at)?;
     const WHERE: &str = "project = ?1 AND created_at > ?2 AND (?3 IS NULL OR tool = ?3)";
-    let filter = (project, page.since, opt(args, "tool"));
+    let tool = opt(args, "tool");
     let by_tool = objects(tx, &format!("SELECT json_object('tool', tool, 'count', count(*), 'refused', sum(ok = 0)) FROM tool_intents
-        WHERE {WHERE} GROUP BY tool ORDER BY count(*) DESC, tool"), filter)?;
+        WHERE {WHERE} GROUP BY tool ORDER BY count(*) DESC, tool"), (project, page.since, tool))?;
     let intents = objects(tx, &format!("SELECT json_object('id', id, 'at', created_at, 'tool', tool, 'ok', json(iif(ok, 'true', 'false')),
         'session', session_key, 'text', text) FROM tool_intents WHERE {WHERE} ORDER BY id DESC LIMIT ?4"),
-        (filter.0, filter.1, filter.2, page.limit))?;
+        (project, page.since, tool, page.limit))?;
     Ok(answer(json!({"days": page.days, "by_tool": by_tool, "intents": intents})))
 }

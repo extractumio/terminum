@@ -116,7 +116,7 @@ fn ac300_a_wrong_call_is_refused_in_words_and_nothing_is_kept() {
         assert_eq!(call(&s, &dir, KEY, tool, json!({})).unwrap_err(), crate::roles::not_yours(tool));
     }
     for (args, want) in [(json!({"days": "0"}), "days: a whole number from 1 to 365"), (json!({"limit": "201"}), "limit: a whole number from 1 to 200"),
-        (json!({"category": "praise"}), "category: one of issue, suggestion, not \"praise\"")] {
+        (json!({"category": "praise"}), "category: one of issue, suggestion")] {
         assert_eq!(call(&s, &dir, MANAGER, "list_feedback", args).unwrap_err(), want);
     }
 }
@@ -172,6 +172,10 @@ fn ac301_an_intent_is_taken_beside_the_arguments_of_the_tools_that_ask() {
     for none in [json!(" "), json!(7), Value::Null] {
         assert_eq!(intents::asked(&json!({"tool": "get_task", "args": {}, "intent": none})), None);
     }
+    // `terminum mcp` takes it out of any tool's arguments, text or not
+    assert_eq!(intents::beside(&json!({"id": "API-1", "intent": "why"})), (json!({"id": "API-1"}), Some("why".into())));
+    assert_eq!(intents::beside(&json!({"id": "API-1", "intent": 7})), (json!({"id": "API-1"}), None));
+    assert_eq!(intents::beside(&json!({"id": "API-1"})), (json!({"id": "API-1"}), None));
 }
 
 #[test]

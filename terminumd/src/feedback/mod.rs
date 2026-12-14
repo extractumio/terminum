@@ -8,6 +8,7 @@ pub mod tools;
 
 use serde_json::Value;
 
+use crate::roles::{number, opt};
 use crate::tasks::ops::{rows, sql};
 use rusqlite::Transaction;
 
@@ -24,27 +25,15 @@ struct Page {
 
 impl Page {
     fn of(args: &Value, at: i64) -> Result<Self, String> {
-        let days = number(args, "days", 30, 365)?;
-        Ok(Self { since: at - days * DAY, days, limit: number(args, "limit", 50, 200)? })
+        let days = number(args, "days", 1..=365)?.unwrap_or(30);
+        Ok(Self { since: at - days * DAY, days, limit: number(args, "limit", 1..=200)?.unwrap_or(50) })
     }
-}
-
-/// A whole number from 1 to `most` an argument holds as text, else `default`.
-fn number(args: &Value, key: &str, default: i64, most: i64) -> Result<i64, String> {
-    match args[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-        None => Ok(default),
-        Some(s) => s.parse().ok().filter(|n| (1..=most).contains(n)).ok_or_else(|| format!("{key}: a whole number from 1 to {most}")),
-    }
-}
-
-fn opt<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
 /// Keeps `table`'s newest `kept` rows of `project`.
 fn prune(tx: &Transaction, table: &str, project: &str, kept: i64) -> Result<(), String> {
-    tx.execute(&format!("DELETE FROM {table} WHERE project = ?1 AND id <= (
-        SELECT id FROM {table} WHERE project = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)"), (project, kept)).map(drop).map_err(sql)
+    tx.prepare_cached(&format!("DELETE FROM {table} WHERE project = ?1 AND id <= (
+        SELECT id FROM {table} WHERE project = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)")).and_then(|mut q| q.execute((project, kept))).map(drop).map_err(sql)
 }
 
 /// A list's answer: the data line, then its JSON.

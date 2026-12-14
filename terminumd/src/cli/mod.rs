@@ -40,6 +40,11 @@ mod tests;
 
 pub use ctx::Ctx;
 
+/// Whether `name` is a tool `terminum mcp` offers some caller: the catalog's, or one of the three that find and run them.
+pub(crate) fn known_tool(name: &str) -> bool {
+    mcp_catalog::definition(name).is_some() || mcp_meta::META.contains(&name)
+}
+
 const ADD_USAGE: &str = "usage: terminum hosts add [<name>] '<ssh destination and options>'";
 
 const USAGE: &str = "\

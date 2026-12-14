@@ -715,9 +715,10 @@ Scenario: AC-301 edge — what is kept
   When a call gives no intent, one that is no string or one empty after cleaning
   Then the call runs as before and nothing is kept
   When a tool outside the list is called with an intent among its arguments
-  Then the tool runs without it and nothing is kept
+  Then `terminum mcp` takes it out as for any tool, the tool runs without it and nothing is kept
   And a token's call keeps none: `terminum tool` sends a token's arguments alone (AC-181)
-  And the intent of a call terminumd refused is kept with `ok` false; a call `terminum mcp` refused for its arguments, and one from no pane of terminum, keep none
+  And the intent of a call its tool refused is kept with `ok` false; a call `terminum mcp` refused for its arguments, one from no pane of terminum, and one terminumd did not take as the pane's own session (AC-178, terminum-supervisor.md AC-231) keep none
+  And a Supervisor session's call keeps none: its project is its mark's, never its pane's
 ```
 
 ### AC-207 — Codex under a shared app-server [MUST / P0]

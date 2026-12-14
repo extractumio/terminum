@@ -6,10 +6,11 @@ use rusqlite::Transaction;
 use serde_json::{json, Value};
 
 use super::{answer, objects, opt, prune, Page};
+use crate::reports::tools::{project_of, role_of};
 use crate::plans::rules;
 use crate::reports::record::role;
 use crate::tasks::ops::{self, rows, sql};
-use crate::tasks::store::{Store, DEFAULT_PROJECT};
+use crate::tasks::store::Store;
 use crate::tasks::tools::{arg, visible, Who};
 
 pub const NAMES: [&str; 3] = ["send_feedback", "list_feedback", "list_intents"];
@@ -29,11 +30,11 @@ pub const AT_FINISH: &str = "What in terminum, its tools or this project's rules
 pub fn run(store: &Store, who: &Who, tool: &str, args: &Value) -> Result<(String, Vec<String>), String> {
     let at = ops::now();
     store.with(|tx| {
-        let manager = who.supervisor || crate::roles::task_write_start(tx, &who.key)?.is_some();
+        let rank = role_of(tx, who)?;
         match tool {
             "send_feedback" if who.supervisor => Err("The Supervisor reports by its findings, not by send_feedback.".into()),
-            "send_feedback" => send(tx, who, if manager { role::MANAGER } else { role::WORKER }, args, at),
-            _ if !manager => Err(crate::roles::not_yours(tool)),
+            "send_feedback" => send(tx, who, rank, args, at),
+            _ if rank == role::WORKER => Err(crate::roles::not_yours(tool)),
             "list_feedback" => list(tx, &project_of(who), args, at),
             "list_intents" => super::intents::list(tx, &project_of(who), args, at),
             other => Err(format!("No feedback tool {other}")),
@@ -41,14 +42,12 @@ pub fn run(store: &Store, who: &Who, tool: &str, args: &Value) -> Result<(String
     }).map(|text| (text, Vec::new()))
 }
 
-fn project_of(who: &Who) -> String {
-    who.project.clone().unwrap_or_else(|| DEFAULT_PROJECT.to_string())
-}
-
-/// Whether `name` is a tool of terminum's an agent may have called.
-fn known_tool(name: &str) -> bool {
-    crate::tasks::tools::NAMES.contains(&name) || crate::roles::MANAGER_TOOLS.contains(&name)
-        || ["update_session_plan", "get_session_plan", "search_tools", "get_tool_info", "execute_tool"].contains(&name)
+/// A feedback's category, one of the two; none when the call gives none.
+fn category(args: &Value) -> Result<Option<&str>, String> {
+    match opt(args, "category") {
+        Some(c) if !CATEGORIES.contains(&c) => Err(format!("category: one of {}", CATEGORIES.join(", "))),
+        given => Ok(given),
+    }
 }
 
 /// The task a feedback is of: the one named, a worker's own alone; else the one task the session runs, if one.
@@ -69,10 +68,7 @@ fn task_of(tx: &Transaction, who: &Who, rank: &str, args: &Value) -> Result<Opti
 }
 
 fn send(tx: &Transaction, who: &Who, rank: &str, args: &Value, at: i64) -> Result<String, String> {
-    let category = arg(args, "category")?;
-    if !CATEGORIES.contains(&category) {
-        return Err(format!("category: one of {}", CATEGORIES.join(", ")));
-    }
+    let category = category(args)?.ok_or("category is required")?;
     let text = rules::clean(arg(args, "text")?);
     if text.is_empty() {
         return Err("text is required".into());
@@ -81,7 +77,7 @@ fn send(tx: &Transaction, who: &Who, rank: &str, args: &Value, at: i64) -> Resul
         return Err(format!("text is over {TEXT_MOST} characters: say the one thing, shorter."));
     }
     let tool = opt(args, "tool");
-    if let Some(name) = tool.filter(|name| !known_tool(name)) {
+    if let Some(name) = tool.filter(|name| !crate::cli::known_tool(name)) {
         return Err(format!("tool: {name:?} is no tool of terminum's. Leave it out, or give a name search_tools finds."));
     }
     let task = task_of(tx, who, rank, args)?;
@@ -100,17 +96,13 @@ fn send(tx: &Transaction, who: &Who, rank: &str, args: &Value, at: i64) -> Resul
 /// A project's feedback in the window, newest first, and its counts by tool and category over the whole window.
 fn list(tx: &Transaction, project: &str, args: &Value, at: i64) -> Result<String, String> {
     let page = Page::of(args, at)?;
-    let category = opt(args, "category");
-    if let Some(c) = category.filter(|c| !CATEGORIES.contains(c)) {
-        return Err(format!("category: one of {}, not {c:?}", CATEGORIES.join(", ")));
-    }
+    let (category, tool) = (category(args)?, opt(args, "tool"));
     const WHERE: &str = "f.project = ?1 AND f.created_at > ?2 AND (?3 IS NULL OR f.category = ?3) AND (?4 IS NULL OR f.tool = ?4)";
-    let filter = (project, page.since, category, opt(args, "tool"));
     let by_tool = objects(tx, &format!("SELECT json_object('tool', f.tool, 'category', f.category, 'count', count(*)) FROM agent_feedback f
-        WHERE {WHERE} GROUP BY f.tool, f.category ORDER BY count(*) DESC, f.tool, f.category"), filter)?;
+        WHERE {WHERE} GROUP BY f.tool, f.category ORDER BY count(*) DESC, f.tool, f.category"), (project, page.since, category, tool))?;
     let feedback = objects(tx, &format!("SELECT json_object('id', f.id, 'at', f.created_at, 'category', f.category, 'tool', f.tool, 'task', t.slug,
         'agent', f.agent, 'role', f.role, 'session', f.session_key, 'text', f.text)
         FROM agent_feedback f LEFT JOIN tasks t ON t.id = f.task WHERE {WHERE} ORDER BY f.id DESC LIMIT ?5"),
-        (filter.0, filter.1, filter.2, filter.3, page.limit))?;
+        (project, page.since, category, tool, page.limit))?;
     Ok(answer(json!({"days": page.days, "by_tool": by_tool, "feedback": feedback})))
 }
