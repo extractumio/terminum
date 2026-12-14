@@ -497,6 +497,11 @@ failed, incident, digest, report) and who sent it ("From Routine Nightly deps ·
   comments by `append_to_report`); a worker only on its own task, at most 10 an hour; a manager or
   the Supervisor also changes or deletes reports of its project. A report's ID, R_TERM-7, is in
   the project's count of task IDs.
+- Agents tell you what got in their way in terminum, its tools or the project's rules by
+  `send_feedback` (an issue or a suggestion), and may give an `intent` with the calls whose
+  arguments do not say why. Nothing answers either and no page lists them: ask the project's
+  manager session to read them ("list the agents' feedback", `list_feedback`, `list_intents`), or
+  run `terminum tool list_feedback` in it.
 
 ### Integration
 

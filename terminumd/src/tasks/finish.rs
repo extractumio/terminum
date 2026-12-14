@@ -51,6 +51,10 @@ pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i6
     if !untracked.is_empty() {
         said.push(closeout::untracked_words(&untracked));
     }
+    // an agent's own task done: where it learns to say what got in its way (terminum-agents.md AC-300)
+    if !who.supervisor && super::auto::round_in_pane(tx, &who.key)?.is_none() {
+        said.push(crate::feedback::tools::AT_FINISH.into());
+    }
     Ok((said.join(" "), changed))
 }
 

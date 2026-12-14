@@ -55,6 +55,17 @@ pub async fn agent(State(app): State<Shared>, seen: axum::http::Extensions, Json
 /// A tool call for the server it was resolved to (None: no server of the call's). `local`: the calling process,
 /// when it came on this Mac's socket (a host's link names none).
 pub async fn agent_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::server::Server>>, body: Value, local: Option<Peer>) -> Json<Value> {
+    // a call's intent is kept once its answer is made, whoever answered it (terminum-agents.md AC-301)
+    let intent = crate::feedback::intents::asked(&body);
+    let key = server.as_ref().zip(body["pane"].as_str()).filter(|(s, pane)| s.session_of(pane).is_some()).map(|(s, pane)| s.key(pane));
+    let reply = answer_on(app.clone(), server, body, local).await;
+    if let (Some(intent), Some(key)) = (intent, key) {
+        crate::feedback::intents::keep(&app, key, intent, reply.0["error"] != true);
+    }
+    reply
+}
+
+async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::server::Server>>, body: Value, local: Option<Peer>) -> Json<Value> {
     let pane = body["pane"].as_str().unwrap_or("");
     let Some(server) = server.filter(|s| s.session_of(pane).is_some()) else { return answer(NOT_IN_PANE, true) };
     let key = server.key(pane);

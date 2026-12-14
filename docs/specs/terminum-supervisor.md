@@ -1828,7 +1828,7 @@ A signed-in switch starts a scan within seconds: read available integrations, co
 
 | Authority | Allowed |
 |---|---|
-| Observer | Read its project signals, metrics and tasks, and record scoped findings and reports. Record a proposal concerning project rules or settings for review. Code delivers incidents. |
+| Observer | Read its project signals, metrics and tasks, what its agents sent as feedback and gave as intents (list_feedback, list_intents: `terminum-agents.md` AC-300, AC-301), and record scoped findings and reports. Record a proposal concerning project rules or settings for review. Code delivers incidents. |
 | Advisor | Observer plus `open_problem`, `update_problem`, `propose_decision`, `propose_rank`, `request_review`, `propose_config_change` and, in a `flow.stuck` round alone, `hand_to_human` (AC-213): its questions only, its task the signal's, moved to WAIT FOR HUMAN while its session's row shows nobody at work on it. Code makes fix tasks for the ranked register's high-impact problems after a checked finding or deterministic seed (AC-238). Advisors can comment; mark design first under AC-251. |
 | Operator | Advisor plus `hold`, `release_hold`, `run_task`, `promote_queued_task`, `stop_task`, `list_runs` and `get_dashboard`, under their scope, rule and signal checks. Its `run_task` takes the task ID and agent alone, refuses the Supervisor's own fix tasks (AC-238), and starts the task as Auto-Dispatcher's started task, told only its ID in fixed words (terminum-dispatcher.md AC-170); its `stop_task` applies a stop-run hold through Give up (terminum-dispatcher.md AC-138) and takes the signal and reason. No word of the caller reaches a pane. |
 

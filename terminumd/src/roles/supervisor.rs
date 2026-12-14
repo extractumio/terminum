@@ -14,6 +14,7 @@ const OPERATOR_TOOLS: &[&str] = &["run_task", "promote_queued_task", "stop_task"
 
 pub(crate) fn task_tool(tool: &str) -> bool {
     OBSERVER_TOOLS.contains(&tool) || ADVISOR_TOOLS.contains(&tool) || crate::reports::tools::NAMES.contains(&tool)
+        || crate::feedback::tools::READS.contains(&tool)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,13 +65,14 @@ impl Role {
         match self {
             Self::Token { .. } if matches!(tool, supervisor::design_gates::RECORD | supervisor::design_gates::BRIEF) => false,
             Self::Manager | Self::Token { manager: true } => true,
-            Self::Worker | Self::Token { manager: false } => !super::MANAGER_TOOLS.contains(&tool) && !crate::reports::tools::MANAGERS.contains(&tool),
+            Self::Worker | Self::Token { manager: false } => !super::MANAGER_TOOLS.contains(&tool) && !crate::reports::tools::MANAGERS.contains(&tool)
+                && !crate::feedback::tools::READS.contains(&tool),
             Self::Supervisor(None) => false,
             Self::Supervisor(Some(level)) => {
                 // reports by level (terminum-reports.md AC-280): an Observer reads them, an Advisor also writes them, an
                 // Operator also changes and deletes them
                 use crate::reports::tools::{MANAGERS, READS, WRITES};
-                OBSERVER_TOOLS.contains(&tool) || READS.contains(&tool)
+                OBSERVER_TOOLS.contains(&tool) || READS.contains(&tool) || crate::feedback::tools::READS.contains(&tool)
                     || (level != Level::Observer && (ADVISOR_TOOLS.contains(&tool) || WRITES.contains(&tool)))
                     || (level == Level::Operator && (OPERATOR_TOOLS.contains(&tool) || MANAGERS.contains(&tool)))
             }

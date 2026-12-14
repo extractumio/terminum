@@ -23,6 +23,7 @@ mod cli;
 mod config;
 mod dragged;
 mod events;
+mod feedback;
 mod files;
 mod folders;
 mod fslock;

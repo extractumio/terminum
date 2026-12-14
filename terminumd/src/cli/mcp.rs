@@ -318,6 +318,10 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
     }
     let Some((socket, pane)) = pane_of(env) else { return text_result(not_in_pane(env), true) };
     let mut body = json!({"socket": socket, "socket_path": socket_path(env), "pane": pane, "tool": tool, "args": passed});
+    // an intent goes beside the arguments, never among them (AC-301): terminumd keeps it, no tool reads it
+    if let Some(intent) = args.get(crate::feedback::intents::FIELD).filter(|i| i.is_string()) {
+        body[crate::feedback::intents::FIELD] = intent.clone();
+    }
     if let Some(s) = session.map(|s| crate::termtext::clean(s, false).chars().take(100).collect::<String>()).filter(|s| !s.is_empty()) {
         body["session"] = json!(s);
     }

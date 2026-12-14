@@ -14,7 +14,7 @@ fn misses(cases: &[(&str, &str)], found: impl Fn(&[String], &str) -> bool) -> St
 
 /// What an agent asks, and the tool it must get first: the search's specification. A new tool
 /// adds its phrasings here.
-const GOLDEN: [(&str, &str); 47] = [
+const GOLDEN: [(&str, &str); 51] = [
     ("change a task's priority", "update_task"),
     ("bump the severity of a ticket", "update_task"),
     ("reprioritize an issue", "update_task"),
@@ -62,7 +62,36 @@ const GOLDEN: [(&str, &str); 47] = [
     ("update my plan", "update_session_plan"),
     ("report progress and the ETA", "update_session_plan"),
     ("what is my plan", "get_session_plan"),
+    ("give feedback to terminum's owner", "send_feedback"),
+    ("this tool's description is confusing", "send_feedback"),
+    ("suggest an improvement to terminum", "send_feedback"),
+    ("a tool misled me and wasted time", "send_feedback"),
 ];
+
+/// What a manager asks of what agents told (AC-300, AC-301).
+#[test]
+fn ac300_a_manager_finds_what_agents_told_and_a_worker_does_not() {
+    for (query, want) in [("read agents' feedback", "list_feedback"), ("why agents call a tool", "list_intents")] {
+        assert_eq!(catalog::index(Role::Manager).search(query, 3).first().map(String::as_str), Some(want), "{query}");
+        assert!(!catalog::index(Role::Worker).search(query, 5).iter().any(|got| got == want), "{query}: a worker finds no {want}");
+    }
+}
+
+/// Each tool of the list shows an optional intent in its schema and signature, no other tool does (AC-301).
+#[test]
+fn ac301_the_tools_that_take_an_intent_say_so() {
+    use crate::feedback::intents::{FIELD, TOOLS};
+    for d in catalog::definitions() {
+        let (name, schema) = (d["name"].as_str().unwrap(), &d["inputSchema"]);
+        assert_eq!(schema["properties"].get(FIELD).is_some(), TOOLS.contains(&name), "{name}");
+        assert!(!schema["required"].as_array().unwrap().iter().any(|r| r == FIELD), "{name}: never required");
+    }
+    for name in TOOLS {
+        assert!(catalog::definition(name).is_some(), "{name} is a tool");
+    }
+    let out = search(&json!({"query": "read a task"}), Role::Worker).unwrap();
+    assert!(out.contains("get_task(id, intent?, page?)"), "{out}");
+}
 
 /// Looser phrasings: the tool is among the first three, the agent choosing by their lines.
 const NEAR: [(&str, &str); 10] = [
