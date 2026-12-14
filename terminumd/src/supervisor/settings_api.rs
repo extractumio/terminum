@@ -97,7 +97,7 @@ async fn save(State(app): State<Shared>, Path(id): Path<String>, Json(raw): Json
         let saved = settings::write(tx, &id, body.revision, body.settings, false)?;
         view(tx, &id, saved)
     }).await;
-    if result.is_ok() { app.supervisor.wake(); }
+    if result.is_ok() { app.supervisor.wake(); super::probes::wake(); }
     answer(result)
 }
 
@@ -273,7 +273,7 @@ struct Approval {
 }
 
 async fn confirm(State(app): State<Shared>, Path((id, probe)): Path<(String, String)>, Json(body): Json<Approval>) -> Response {
-    answer(store(&app, move |tx| {
+    let result = store(&app, move |tx| {
         check_project(tx, &id)?;
         let command: String = tx.query_row("DELETE FROM supervisor_probe_candidates
             WHERE project = ?1 AND probe = ?2 AND approval = ?3 RETURNING command",
@@ -288,7 +288,9 @@ async fn confirm(State(app): State<Shared>, Path((id, probe)): Path<(String, Str
         tx.execute("INSERT INTO supervisor_probe_commands (project, probe, command) VALUES (?1, ?2, ?3)
             ON CONFLICT (project, probe) DO UPDATE SET command = excluded.command", (&id, &probe, command)).map_err(sql)?;
         view(tx, &id, settings::read(tx, &id)?)
-    }).await)
+    }).await;
+    if result.is_ok() { super::probes::wake(); }
+    answer(result)
 }
 
 async fn discard(State(app): State<Shared>, Path((id, probe)): Path<(String, String)>) -> Response {

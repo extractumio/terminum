@@ -108,7 +108,7 @@ async fn set(State(app): State<Shared>, Path(id): Path<String>, Json(switch): Js
         let _scope = runtime.scopes.lock();
         if let Some(generation) = set_enabled(&app.tasks, &id, switch.enabled, now())? {
             runtime.sensors.set(&id, generation, switch.enabled);
-            runtime.wake();
+            runtime.wake(); super::probes::wake();
         }
         let holds = app.tasks.snapshot(SCHEMA, |tx| super::holds::list(tx, &id))?;
         Ok(serde_json::json!({ "enabled": switch.enabled, "holds": holds }))
