@@ -88,7 +88,8 @@ def measured_repair(t, call, now):
                                 "supervisor_tasks": True, "severities": ["P0"], "wait_minutes": 0})
     call(root + "/supervisor", "PUT", {"enabled": True})
     rows = wait_for(lambda: call(root + "/supervisor/screen")["experiments"],
-                    lambda rows: rows and rows[0]["verdict"] == "running" and prompts.exists(), 60, 0.4, last=True)
+                    lambda rows: rows and rows[0]["verdict"] == "running" and prompts.exists(), 15, 0.4, last=True)
+    # 15 s, under the probe beat and the Dispatcher's: a switch wakes the probes and a repair task wakes the Dispatcher (TERM-1676)
     call(root + "/auto", "PUT", {"on": False})
     check("AC-298 two failed rehearsals reach one measured P1 through real Auto-Dispatch in P0-only mode",
           len(rows) == 1 and rows[0]["metric"] == "panel.failure" and rows[0]["verdict"] == "running"

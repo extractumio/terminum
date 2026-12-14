@@ -25,6 +25,12 @@ const RETAIN: i64 = 90 * DAY;
 const FRESH: i64 = 2 * DAY;
 pub(super) const OVERDUE: &str = "sample overdue";
 const PROBE_BEAT: Duration = Duration::from_secs(15);
+/// A switch, a settings save or a confirmed command: the scheduler looks for due probes now, not at its next beat.
+static WOKEN: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub(crate) fn wake() {
+    WOKEN.notify_one();
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -279,7 +285,7 @@ async fn run_job(app: Shared, job: Job) -> Result<(), String> {
         .await.unwrap_or(Err(Failure::Timeout));
     let writer = app.clone();
     if let Some(tasks) = off(move || writer.tasks.with(|tx| publish(tx, &job, at, result))).await? {
-        if !tasks.is_empty() { crate::tasks::api::told(&app, ""); }
+        if !tasks.is_empty() { crate::tasks::api::told(&app, ""); app.dispatcher.soon(); }
         app.supervisor.wake();
     }
     Ok(())
@@ -324,7 +330,7 @@ pub(crate) async fn run(app: Shared) {
     let mut clock = interval(PROBE_BEAT);
     clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
-        clock.tick().await;
+        tokio::select! { _ = clock.tick() => {} () = WOKEN.notified() => {} }
         let reader = app.clone();
         match off(move || reader.tasks.snapshot(SCHEMA, |tx| due(tx, now()))).await {
             Ok(jobs) => stream::iter(jobs.into_iter().map(|job| run_job(app.clone(), job))).buffer_unordered(4)
