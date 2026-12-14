@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! A red target looked at again by terminumd (`terminum-integration.md` AC-198): its Bug task's steps run once more on
-//! the target itself, 30 minutes after it was found red, then again only when the target moves. Green there, the red
+//! the target itself, 30 minutes after it was found red, then when the target moves or AC-302 refreshes a stalled P1. Green there, the red
 //! did not hold: Dispatcher ends the Bug task DONE with that run as its evidence, and its held tasks' Verify runs again
 //! (`red_target::release`). Red there, the Bug task stays, for an agent or a human. A step that is red, then green on a
 //! re-run, twice within a week gets a Bug task of its own, which holds nothing.
@@ -54,10 +54,16 @@ pub(super) struct Due {
 
 /// The looks due now, read with the Verify beat's own read.
 pub(super) fn due(tx: &Transaction, now: i64) -> Result<Vec<Due>, String> {
-    ops::rows(tx, &format!("SELECT r.project, b.id, b.slug, b.number, r.steps, r.of_sha, r.ran_sha FROM integration_red r
+    let mut due = ops::rows(tx, &format!("SELECT r.project, b.id, b.slug, b.number, r.steps, r.of_sha, r.ran_sha FROM integration_red r
             JOIN project_integration i ON i.project = r.project JOIN tasks b ON b.id = i.red_bug
             WHERE i.is_on = 1 AND {} AND r.next_at <= ?1 AND NOT EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = b.id)", open!("b")),
-        [now], |r| Ok(Due { project: r.get(0)?, bug: r.get(1)?, id: r.get(2)?, number: r.get(3)?, steps: r.get(4)?, of: r.get(5)?, ran_sha: r.get(6)? }))
+        [now], |r| Ok(Due { project: r.get(0)?, bug: r.get(1)?, id: r.get(2)?, number: r.get(3)?, steps: r.get(4)?, of: r.get(5)?, ran_sha: r.get(6)? }))?;
+    for entry in &mut due {
+        if entry.ran_sha.is_some() && crate::supervisor::experiments::recheck_stalled(tx, &entry.project, &entry.bug, now)? {
+            entry.ran_sha = None;
+        }
+    }
+    Ok(due)
 }
 
 /// The target's commit as its remote says, without a fetch: a red that stands costs no fetch.
@@ -66,7 +72,7 @@ fn remote_sha(repo: &Path, target: &str) -> Option<String> {
     git::run(repo, &["ls-remote", remote, &format!("refs/heads/{branch}")]).ok()?.split_whitespace().next().map(str::to_string)
 }
 
-/// The looks `due` started, at most `room`; how many started. A target already run red runs nothing until it moves.
+/// The looks `due` started, at most `room`; how many started. A stalled P1 can request fresh evidence on an unchanged target.
 pub(super) fn start_due(store: &Store, runner: &dyn Runner, home: &Path, due: Vec<Due>, room: usize, now: i64) -> Result<usize, String> {
     let mut started = 0;
     for d in due.into_iter().take(room) {

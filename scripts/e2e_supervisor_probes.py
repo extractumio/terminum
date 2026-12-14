@@ -72,7 +72,7 @@ def measured_repair(t, call, now):
     with (repo / ".git" / "terminum-gate.jsonl").open("w") as log:
         for at in (now - DAY, now - 60):
             print(json.dumps({"kind": "gate", "at": "", "at_unix": at, "commit": sha, "by": "rehearse",
-                              "steps": {"panel": {"result": "fail"}}}), file=log)
+                              "workloads": {"panel": "1111111111111111"}, "steps": {"panel": {"result": "fail"}}}), file=log)
     project = call("/api/task-projects", "POST", {"name": "Repair fixture", "dir": str(repo)})["id"]
     root = f"/api/task-projects/{project}"
     fake = Path(__file__).resolve().with_name("fake_agent.py")

@@ -228,6 +228,12 @@ impl Prepared<'_> {
                 WHERE fingerprint = ?1 AND ruling_evidence IS NOT NULL AND ruling_evidence IS NOT ?2
                   AND EXISTS (SELECT 1 FROM supervisor_problems p WHERE p.id = y.problem AND p.state = 'accepted')").map_err(sql)?;
             for row in findings {
+                // AC-302. The task can close between the measurement snapshot and this write.
+                if rule == "drift.diff_outlier" && !tx.query_row("SELECT EXISTS (SELECT 1 FROM tasks
+                    WHERE id=?1 AND project=?2 AND archived_at IS NULL AND status NOT IN ('DONE','FAILED'))",
+                    (&row.found.subject_id, &evaluation.project), |r| r.get::<_,bool>(0)).map_err(sql)? {
+                    continue;
+                }
                 let ruled: bool = ruling.query_row((&row.key, &row.evidence), |r| r.get(0)).map_err(sql)?;
                 if ruled { continue; }
                 let counted = matches!(row.found.source, Source::Count(_));

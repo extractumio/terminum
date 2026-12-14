@@ -35,6 +35,29 @@ class Keys(Repo, unittest.TestCase):
         self.addCleanup(patch.stop)
         self.tools = "tmux 3.5a"
 
+    def test_ac302_workloads_follow_helpers_and_commands_but_survive_product_edits(self):
+        def read():
+            return step_keys.workloads(self.repo, [LIVE, CORE])
+        old = read()
+        self.commit("web/static/app.js", "changed()\n")
+        self.assertEqual(old, read())
+        self.commit("scripts/e2e_ws.py", "changed()\n")
+        self.assertNotEqual(old[CORE[0]], read()[CORE[0]])
+        self.assertEqual(old[LIVE[0]], read()[LIVE[0]])
+        self.assertNotEqual(old[LIVE[0]], step_keys.workloads(self.repo, [(LIVE[0], LIVE[1] + " wide")])[LIVE[0]])
+
+    def test_ac302_inline_test_workload_ignores_the_function_under_test(self):
+        def read():
+            return step_keys.workloads(self.repo, [("test", "make test")])["test"]
+        path = "terminumd/src/module.rs"
+        suite = "#[cfg(test)]\nmod tests { #[test] fn checks() {} }\n"
+        self.commit(path, "fn f() {}\n" + suite)
+        old = read()
+        self.commit(path, "fn f() -> bool { true }\n" + suite)
+        self.assertEqual(old, read())
+        self.commit(path, "fn f() {}\n" + suite.replace("checks", "another"))
+        self.assertNotEqual(old, read())
+
     def keys(self):
         return step_keys.keys(self.repo, STEPS)
 

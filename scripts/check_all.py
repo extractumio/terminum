@@ -211,12 +211,13 @@ def gate(root, ident, by, force, fresh_h):
 def finish(root, ident, by, runs, kept, keys, seconds, retry):
     whole = keep(root, ident, runs, kept, keys)
     failed = [name for name, entry in runs.items() if entry["result"] != "pass"]
-    changed = not failed and tree_id(root) != ident
+    changed = tree_id(root) != ident
     if not failed and not changed:
         gate_record.keep(root, ident, whole)
     head = git("rev-parse", "HEAD", cwd=root)
-    gate_record.append(root, {"kind": "gate", "by": by, "content": ident,
-                              "commit": head if ident == gate_record.content_of(root, head) else None,
+    workloads = step_keys.workloads(root, [(name, cmd) for name, cmd in steps(root, ident) if name in runs]) if by == "rehearse" and not changed else {}
+    gate_record.append(root, {"kind": "gate", "workloads": workloads, "by": by, "content": ident,
+                              "commit": head if not changed and ident == gate_record.content_of(root, head) else None,
                               "result": "fail" if failed else "changed" if changed else "pass", "ran": len(runs),
                               "seconds": seconds, "steps": runs})
     retry.say_last()
