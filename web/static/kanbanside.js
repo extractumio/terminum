@@ -25,7 +25,7 @@ const copy = async (got) => say((await copyText(got)).said);
 /** `chosen()`: the projects shown; a task's mark opens its window by `openTask`; `send(m)`: to terminumd;
  *  `newSession(p)`: + Session, a session of an agent in project `p` (terminum-dispatcher.md AC-142); `project(id)`: the
  *  board's project of that id; `agents()`: every pool's agents, `readings()`: the subscriptions' readings, for the list's limits
- *  of the one project shown, else this machine's (terminum-dispatcher.md AC-303). */
+ *  of the one project shown, else this machine's (terminum-dispatcher.md AC-304). */
 export function boardSessions({ chosen, openTask, send, narrow, newSession, project, agents, readings }) {
   const st = { groups: [], projects: [], listOrder: [] };
   const list = $("sessions"), collapsed = new Set(store.get("collapsed", []));   // the session page's: one list, one memory

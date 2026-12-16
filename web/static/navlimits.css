@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
-/* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-303): a title, then a part per
+/* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-304): a title, then a part per
    subscription or agent: its head and a line a window: name, bar, percent, note. The bar's fill is what is used, in
    AC-168's green, yellow and red; its tick where the window stands in its time. */
 #navlimits { flex: none; margin: var(--sp-2) 10px 0; padding: var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2);

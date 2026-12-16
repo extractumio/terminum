@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// terminum-dispatcher.md AC-303 against a fake terminumd (fake.mjs): under the session list, the limits of the
+// terminum-dispatcher.md AC-304 against a fake terminumd (fake.mjs): under the session list, the limits of the
 // project in view (the shown session's): its agents' kinds' subscription windows, a bar each with its fill, its tick
 // and when it runs out or resets, and its agents' own token limits; none in view: this machine's kinds; a new
 // reading redraws it; nothing read: nothing shown.
@@ -40,29 +40,29 @@ export async function webNavLimits(browser, name) {
   f.say({ t: "projects", items: PROJECTS, order: [] });
   const api = await until(async () => (await shown(page)).scope === "API") && await shown(page);
   const [sub, own] = api?.parts ?? [], [five, week] = sub?.rows ?? [];
-  check(`AC-303 ${at} the shown session's project: its kind's subscription once for its two agents, between the list and its foot, the shortest window first`,
+  check(`AC-304 ${at} the shown session's project: its kind's subscription once for its two agents, between the list and its foot, the shortest window first`,
     api && !api.hidden && api.between && api.parts.length === 2 && sub.who === "Claude Code" && sub.where === "" && !sub.stale && five.name === "5h" && week.name === "week", JSON.stringify(api));
-  check(`AC-303 ${at} a window running out before its reset: its fill and yellow, its tick where the window stands, "out ~" in the danger color, its title saying when`,
+  check(`AC-304 ${at} a window running out before its reset: its fill and yellow, its tick where the window stands, "out ~" in the danger color, its title saying when`,
     five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.tick === 40 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
-  check(`AC-303 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && week.tick === 50 && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /it lasts/.test(week.title), JSON.stringify(week));
-  check(`AC-303 ${at} an agent's own token limits: its week and month in percent, one over its limit said so`,
+  check(`AC-304 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && week.tick === 50 && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /it lasts/.test(week.title), JSON.stringify(week));
+  check(`AC-304 ${at} an agent's own token limits: its week and month in percent, one over its limit said so`,
     own && own.who === "Second Claude" && own.where === "tokens" && JSON.stringify(own.rows.map((r) => [r.name, r.pct, r.note, r.level])) === '[["week","25%","","low"],["month","118%","over","high"]]' && own.rows[1].fill === 100, JSON.stringify(own));
   // a session in no project: this machine's kinds
   await page.click(`#sessions .item[data-id="${ID(2)}"]`).catch(() => page.click("#sessions .item:nth-of-type(2)"));
   const mac = await until(async () => (await shown(page)).scope === "mac.example") && await shown(page);
-  check(`AC-303 ${at} no project in view: this machine's kinds that were read, no agent's own`, mac && mac.parts.length === 1 && mac.parts[0].who === "Claude Code", JSON.stringify(mac));
+  check(`AC-304 ${at} no project in view: this machine's kinds that were read, no agent's own`, mac && mac.parts.length === 1 && mac.parts[0].who === "Claude Code", JSON.stringify(mac));
   // a new reading comes
   subscriptions = { claude: { at: now, via: "usage", windows: [{ minutes: 300, used: 96, resets_at: now + 3 * H }] } };
   f.say({ t: "subscriptions", subscriptions });
   const told = await until(async () => (await shown(page)).parts[0]?.rows[0]?.pct === "96%") && await shown(page);
-  check(`AC-303 ${at} terminumd's new reading redraws it: over 90% red`, told && told.parts[0].rows.length === 1 && told.parts[0].rows[0].level === "high", JSON.stringify(told));
+  check(`AC-304 ${at} terminumd's new reading redraws it: over 90% red`, told && told.parts[0].rows.length === 1 && told.parts[0].rows[0].level === "high", JSON.stringify(told));
   // a host's project: its host's reading, old and its window reset since
   f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
   const none = await until(async () => (await shown(page)).hidden) && await shown(page);
-  check(`AC-303 ${at} nothing read for what is in view: nothing shown, no room taken`, none && none.hidden && none.h === 0, JSON.stringify(none));
+  check(`AC-304 ${at} nothing read for what is in view: nothing shown, no room taken`, none && none.hidden && none.h === 0, JSON.stringify(none));
   f.say({ t: "projects", items: [PROJECTS[0], { ...PROJECTS[1], members: [ID(2)] }], order: [] });
   const host = await until(async () => (await shown(page)).scope === "Docs") && await shown(page);
-  check(`AC-303 ${at} a host's project: its host's reading under the host's name, faded when over an hour old, a window reset since said so, a month named`,
+  check(`AC-304 ${at} a host's project: its host's reading under the host's name, faded when over an hour old, a window reset since said so, a month named`,
     host && host.parts.length === 1 && host.parts[0].who === "Codex" && host.parts[0].where === "devbox.example" && host.parts[0].stale
       && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note, r.tick])) === '[["month","0%","reset",null]]', JSON.stringify(host));
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));

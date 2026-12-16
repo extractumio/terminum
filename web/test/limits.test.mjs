@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// terminum-dispatcher.md AC-303 (and AC-168's names and levels): a window's pace and whose limits a project has.
+// terminum-dispatcher.md AC-304 (and AC-168's names and levels): a window's pace and whose limits a project has.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { label, level, limitsOf, pace } from "../static/limits.js";
@@ -11,7 +11,7 @@ test("AC-168: a window's name by its length, its level by its use", () => {
   assert.deepEqual([0, 39, 40, 90, 91].map(level), ["low", "low", "mid", "mid", "high"]);
 });
 
-test("AC-303: a window runs out before its reset at the pace it had, or lasts", () => {
+test("AC-304: a window runs out before its reset at the pace it had, or lasts", () => {
   const start = 1_000_000, w = (used) => ({ minutes: 300, used, resets_at: start + 5 * H });
   // 60% in its first two hours: 30% an hour, the rest gone 80 minutes later, before the reset
   const fast = pace(w(60), start + 2 * H, start + 2 * H);
@@ -28,7 +28,7 @@ test("AC-303: a window runs out before its reset at the pace it had, or lasts", 
   assert.equal(pace(w(100), start + H, start + 2 * H).out, start + 2 * H, "used up: out now");
 });
 
-test("AC-303: failure and edge: a reset window, no reset time, too early to say, nothing used", () => {
+test("AC-304: failure and edge: a reset window, no reset time, too early to say, nothing used", () => {
   const start = 1_000_000, w = { minutes: 300, used: 50, resets_at: start + 5 * H };
   assert.deepEqual(pace(w, start + H, start + 6 * H), { reset: true, elapsed: null, out: null });
   assert.deepEqual(pace({ ...w, resets_at: null }, start, start), { reset: false, elapsed: null, out: null });
@@ -39,7 +39,7 @@ test("AC-303: failure and edge: a reset window, no reset time, too early to say,
   assert.ok(pace(week, start + 24 * H, start + 24 * H).out < week.resets_at, "30% in a day: out before the week ends");
 });
 
-test("AC-303: the project's agents' kinds on their machines, each once; none in view: this machine's", () => {
+test("AC-304: the project's agents' kinds on their machines, each once; none in view: this machine's", () => {
   const reading = (used) => ({ at: 5, via: "usage", windows: [{ minutes: 300, used, resets_at: null }] });
   const readings = { claude: reading(10), codex: { failed: { at: 1, why: "no" } }, hosts: { "devbox.example": { claude: reading(70) } } };
   const agents = [{ id: "a", project: "p", kind: "claude", host: null }, { id: "b", project: "p", kind: "claude", host: null },

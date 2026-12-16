@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// The limits under the session list (terminum-dispatcher.md AC-303): for the project in view, its agents' kinds'
+// The limits under the session list (terminum-dispatcher.md AC-304): for the project in view, its agents' kinds'
 // subscription windows on the machines they start on (none in view: this machine's), and its agents' own token
 // limits. A bar a window: its fill what is used, a tick where the window stands in its time (a fill past the tick
 // runs ahead of it), then when it runs out at that pace, or when it resets. Nothing known: nothing shown.

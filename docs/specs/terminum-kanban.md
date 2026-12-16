@@ -794,6 +794,11 @@ Scenario: AC-117 happy path — banner and count
   And a subtask counts on its own as a card of its own; a parent standing in TODO with a subtask open counts as no card, its line stays (AC-112)
   And a task in TODO that waits for a prerequisite nobody runs while its project's Auto-Dispatch is off has a line in WAIT FOR HUMAN's yellow, "API-12 waits for your RUN of API-9", counted in the touch screen's counter, never in the board's count of cards (terminum-dispatcher.md AC-210)
 
+Scenario: AC-117 happy path — short and long lines as tiles
+  Given a computer, and lines "API-1 waits for you", "API-2 waits for you" and one of API-3 longer than the terminal is wide
+  Then the two short ones stand on one row, each a tile as wide as its words; the long one keeps to a row of its own, cut by an ellipsis, never wider than the terminal
+  And a failed task's tile wears FAILED's red tint, a waiting one's the waiting yellow's; each keeps its × on its right
+
 Scenario: AC-117 happy path — the line names its project
   Given API-12 of project "Terminum"
   Then its line reads "Terminum: API-12 waits for you" with the stripe and name of terminum-agents.md AC-39's reminder, on both pages
@@ -1590,7 +1595,7 @@ Depends on: nothing more.
 - [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back; a task in progress fails when its session closes), `cargo test tasks::marks` (`terminumd/src/dispatcher/closed.rs`), `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardedge.mjs`
 - [x] AC-115 — `cargo test tasks::tools`, `cargo test tasks::ops::tests::ac115` and `cargo test settings::tests::ac115` (the agents' limit: 10000 by default, as configured, wrong values), `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`, `web/test/e2e_livearchived.mjs` (archived moves and results refused; unchanged history)
 - [x] AC-116 — `web/test/e2e_livenotes.mjs` (Convert to task from the list and the bar, Cancel, a refusal, Create, pressed twice, two tabs at once, the link to its line; `node web/test/e2e_live.mjs notes`)
-- [x] AC-117 — `cargo test tasks::marks`, `web/test/e2e_livedispatcher.mjs`, `web/test/e2e_tasklines.mjs`, `web/test/e2e_bannerproj.mjs` (its project), `web/test/e2e_askfold.mjs` (the counters), `web/test/e2e_boardphone.mjs` (the board's counters, their pulse)
+- [x] AC-117 — `cargo test tasks::marks`, `web/test/e2e_livedispatcher.mjs`, `web/test/e2e_tasklines.mjs` (the tiles too), `web/test/e2e_bannerproj.mjs` (its project), `web/test/e2e_askfold.mjs` (the counters), `web/test/e2e_boardphone.mjs` (the board's counters, their pulse)
 - [x] AC-118 — `cargo test tasks::archiving`, `web/test/e2e_liveboardtasks.mjs`
 - [x] AC-282 — `web/test/e2e_dlgkeys.mjs` (⌘⇧↩ sends and runs, Close closes, a refused one stays), `web/test/e2e_liveboardpool.mjs` (the real page: ⌘⇧L archives and closes the window, Bring back keeps it)
 - [x] AC-119 — `cargo test tasks::store`

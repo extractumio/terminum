@@ -20,7 +20,7 @@ export function pageTasks({ box, embedded, say, show, projects, here, menu }) {
   nameOnce(box);
   const counts = asksFold({ box, counters: document.getElementById("askcount") });   // the waiting agents' lines too (waiting.js)
   return {
-    /** The list's limits, of the shown session's project (terminum-dispatcher.md AC-303); none where the page is embedded. */
+    /** The list's limits, of the shown session's project (terminum-dispatcher.md AC-304); none where the page is embedded. */
     limits: embedded ? null : pageLimits({ box: document.getElementById("navlimits"), inView: here }),
     /** The session asked for, before any list. */
     asked,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// Limits as the board's stripes and the list's widget say them (terminum-dispatcher.md AC-168, AC-303): a
+// Limits as the board's stripes and the list's widget say them (terminum-dispatcher.md AC-168, AC-304): a
 // subscription window's name and level, how it goes against its time (where it stands in its window, and when it
 // runs out at the pace it had so far), and whose limits a project in view has. Pure: terminumd's numbers in.
 
@@ -32,7 +32,7 @@ export function pace(w, at, now) {
   return { reset: false, elapsed, out: out < w.resets_at ? Math.max(out, now) : null };
 }
 
-/** Whose limits the list shows (AC-303). With `project` in view: its agents' kinds on the machines they start on,
+/** Whose limits the list shows (AC-304). With `project` in view: its agents' kinds on the machines they start on,
  *  and its agents that have a limit of their own; with none: the kinds read on this machine. `subs`:
  *  [{kind, host ("" for this machine), reading}], only those with windows; `own`: [{agent, bars: [{label, used}]}],
  *  an agent's tokens of the last 7 and 30 days in percent of its limit (AC-143). */
