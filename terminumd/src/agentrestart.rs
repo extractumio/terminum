@@ -26,7 +26,7 @@ use crate::tmux::Server;
 /// The line that starts the Codex of `words` (a process's) again in its own process: `codex`, its
 /// options as the idle exit's resume reads them (AC-153), the conversation it was started in, and
 /// `--no-daemon`. None where the options cannot be read or hold a secret, where a word is not plain
-/// (letters, digits, `_@%+=:,./-`: what every shell reads as itself, so no control character either),
+/// (letters, digits, `_@%+=:,./-`, no `=` or `%` first: what every shell reads as itself, so no control character either),
 /// where they name a remote server (Codex refuses that with `--no-daemon`), and for a Codex that would not attach.
 pub fn line(words: &[String]) -> Option<String> {
     let rest = &words[program_at(words, "codex")? + 1..];
@@ -36,7 +36,9 @@ pub fn line(words: &[String]) -> Option<String> {
     let opts = crate::agentopts::resumed("codex", rest)?;
     let all: Vec<String> = std::iter::once("codex".to_string()).chain(opts).chain(crate::agentopts::codex_session(rest)).chain([NO_DAEMON.to_string()]).collect();
     let line = all.join(" ");
-    (all.iter().all(|w| crate::termtext::posix_word(w) == *w) && crate::sent::redact(&line) == line).then_some(line)
+    // a leading `=` is zsh's command path, a leading `%` fish's process
+    let plain = |w: &String| crate::termtext::posix_word(w) == *w && !w.starts_with(['=', '%']);
+    (all.iter().all(plain) && crate::sent::redact(&line) == line).then_some(line)
 }
 
 /// Why the pane takes no restart, by what tmux says of it (agentnotice's fields); none when it may.
@@ -59,7 +61,7 @@ pub fn offered(f: &[String], words: &[String]) -> Option<String> {
 }
 
 /// Why the next key may not go, read just before it: none while process `pid` still runs in front of a pane in
-/// no mode and not Dispatcher's, no human typed since `at`, and its screen shows an empty box and no turn at work.
+/// no mode and not Dispatcher's, no human typed since `at`, and its screen shows an empty box and nowhere "esc to interrupt".
 async fn holds(app: &Shared, server: &Server, pane: &str, key: &str, pid: u32, at: Instant) -> Option<String> {
     let (f, run) = match crate::agentnotice::read(server, pane).await {
         Ok(read) => read,
@@ -80,8 +82,9 @@ async fn holds(app: &Shared, server: &Server, pane: &str, key: &str, pid: u32, a
         return Some("you typed in it meanwhile".into());
     }
     match screen::read("codex", &rows) {
-        Screen::Empty if screen::interrupt_ready("codex", &rows) => None,
-        Screen::Empty => Some("Codex is at work: press Restart once it is idle".into()),
+        // stricter than the gate's `interrupt_ready`: no hook says this Codex is idle, so its words anywhere count
+        Screen::Empty if !screen::says_interrupt(&rows) => None,
+        Screen::Empty => Some("Codex is at work (its screen says \"esc to interrupt\"): press Restart once it is idle".into()),
         Screen::Holds(_) => Some("its box holds a draft: send or clear it first".into()),
         Screen::Asks => Some("it asks a question: answer it first".into()),
         Screen::Unknown => Some("its screen is not known".into()),

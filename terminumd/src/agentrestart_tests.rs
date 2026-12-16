@@ -33,7 +33,7 @@ fn ac306_no_line_where_it_cannot_be_told_or_would_not_help() {
     assert_eq!(l("codex --yolo --api-key=opensesame-value"), None, "a secret among its options");
     assert_eq!(l("codex resume --last fix the tests").as_deref(), Some("codex resume --last --no-daemon"), "its prompt is never typed");
     // nothing is quoted (the shell in front may be fish or tcsh): a word any shell could read as more than itself gives no line
-    for word in ["my session", "a\nb", "\\';rm -rf x;'", "$(id)", "`id`", "a;b", "~x", "a!b", "x*", ""] {
+    for word in ["my session", "a\nb", "\\';rm -rf x;'", "$(id)", "`id`", "a;b", "~x", "a!b", "x*", "=ls", "%self", ""] {
         assert_eq!(line(&["codex".to_string(), "resume".into(), word.into()]), None, "{word:?}");
         assert_eq!(line(&["codex".to_string(), "-m".into(), word.into()]), None, "{word:?} as an option's value");
     }
@@ -102,9 +102,10 @@ async fn ac306_a_codex_that_does_not_end_gets_no_line() {
 /// A Codex under a shared server sends no hooks: its work is read from its screen alone, the row saying nothing.
 #[tokio::test]
 async fn ac306_a_codex_at_work_by_its_screen_is_not_interrupted() {
-    let script = r#"$|=1; $SIG{INT}=sub { print "\e[8;1HINTERRUPTED" }; print "\e[2J\e[H\xe2\x80\xa2 Working (3s \xe2\x80\xa2 esc to interrupt)\n\n\xe2\x80\xba \e[2mAsk Codex to do anything\e[0m\n"; sleep 1 while 1"#;
+    // Codex names what it reasons about where "Working" stood
+    let script = r#"$|=1; $SIG{INT}=sub { print "\e[8;1HINTERRUPTED" }; print "\e[2J\e[H\xe2\x80\xa2 Planning the fix (3s \xe2\x80\xa2 \e[2mesc\e[0m to interrupt)\n\n\xe2\x80\xba \e[2mAsk Codex to do anything\e[0m\n"; sleep 1 while 1"#;
     let program = format!("perl -e {}", crate::tmux::args::quote(script));
-    let Some(s) = Stage::with("restart-busy", "codex", (60, 12), &program, |t| t.contains("Working"), std::time::Duration::from_secs(5)).await else { return };
+    let Some(s) = Stage::with("restart-busy", "codex", (60, 12), &program, |t| t.contains("Planning"), std::time::Duration::from_secs(5)).await else { return };
     let got = press(&s, front(&s).await, "echo started").await;
     assert!(got.as_ref().is_err_and(|e| e.contains("at work")), "{got:?}\n{}", s.screen());
     assert!(!is_shell(&s.command()) && !s.screen().contains("INTERRUPTED"), "no key reached it:\n{}", s.screen());

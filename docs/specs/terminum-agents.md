@@ -817,7 +817,7 @@ Scenario: AC-208 edge — what gets no window
 Scenario: AC-306 happy path — Restart starts it again in its own process
   Given %4's Codex got the window "This Codex runs without terminum" (AC-208), started as `codsp` (`codex --no-alt-screen --yolo`) from the pane's shell
   And the window's last lines say what Restart does and show the line it types, `codex --no-alt-screen --yolo --no-daemon`, with its Copy
-  When the human presses Restart, with that Codex's screen showing an empty box and no turn at work (no "esc to interrupt" status: a Codex under a shared server sends no hooks, so its row's state says nothing)
+  When the human presses Restart, with that Codex's screen showing an empty box and no turn at work ("esc to interrupt" nowhere on it: a Codex under a shared server sends no hooks, so its row's state says nothing)
   Then the window closes and terminumd types into %4, on its typing queue as a human's input: Ctrl+C, Ctrl+C, then `/exit` and Enter while Codex still runs in front, the idle exit's keys (AC-153)
   And once the pane's shell is in front again it types that line and Enter, and Codex starts in its own process: its MCP servers and hooks are %4's, and its row shows its state and plan
   And each key and the line stand in the input log as the human's, by component "restart" (AC-147)
@@ -828,13 +828,13 @@ Scenario: AC-306 happy path — the conversation it was started in
   And a Codex started without `resume` or `fork` starts a new conversation; the window says so, and that the one left stays saved (`codex resume`)
 
 Scenario: AC-306 failure — the press types nothing, or nothing more
-  When the human presses Restart and, at the press or before any key: the page shows another pane; the pane's foreground run is no longer the Codex the window was about (`@tm-noticed` names its process); that Codex has a `-c`, `--config` or `--no-daemon`, or a process of its own under it, or no shared server runs; the pane holds Dispatcher's mark or is in a tmux mode; a human typed into the pane since the press; Codex's screen shows a turn at work, a question, a draft in its box, or is not known
+  When the human presses Restart and, at the press or before any key: the page shows another pane; the pane's foreground run is no longer the Codex the window was about (`@tm-noticed` names its process); that Codex has a `-c`, `--config` or `--no-daemon`, or a process of its own under it, or no shared server runs; the pane holds Dispatcher's mark or is in a tmux mode; a human typed into the pane meanwhile; Codex's screen says "esc to interrupt" (a turn at work, under any status words), shows a question, a draft in its box, or is not known
   Then no further key is typed and the page says "Codex was not restarted: <why>" where errors show
   And a Codex that still runs after Ctrl+C twice and `/exit` gets no line
   And when Codex ended but no idle shell is in front, or tmux refused the line, the error names the line to start it by hand
 
 Scenario: AC-306 edge — where no Restart is offered
-  Then the window has no Restart, and names none, when the run's options cannot be read or hold a secret (AC-208's "the program's name alone"), when a word of the line is not plain (letters, digits, `_@%+=:,./-`: the shell in front may be any, fish or tcsh too, so nothing is quoted; a session named `my session`, a model `a;b`), when it names `--remote` (Codex refuses it with `--no-daemon`), when Codex is the pane's own program (no shell under it: quitting it would close the pane), or the pane is Dispatcher's
+  Then the window has no Restart, and names none, when the run's options cannot be read or hold a secret (AC-208's "the program's name alone"), when a word of the line is not plain (letters, digits, `_@%+=:,./-`, no `=` or `%` first: the shell in front may be any, fish or tcsh too, so nothing is quoted; a session named `my session`, a model `a;b`), when it names `--remote` (Codex refuses it with `--no-daemon`), when Codex is the pane's own program (no shell under it: quitting it would close the pane), or the pane is Dispatcher's
   And the full-screen windows have none
   And terminumd stops no app-server and changes no setting of Codex's
 ```

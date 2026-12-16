@@ -258,7 +258,7 @@ Only on your press of Restart in that Codex's window. terminumd types the idle e
 pane your page shows, each only while that same process is in front with an empty box and no turn
 at work on its screen, then one line into the pane's shell: `codex`, the options and the `resume`
 session it reads from that Codex's own process, and `--no-daemon`. Every word must be one any shell
-reads as itself (letters, digits, `_@%+=:,./-`): nothing is quoted, and a run with another word, or
+reads as itself (letters, digits, `_@%+=:,./-`, no `=` or `%` first): nothing is quoted, and a run with another word, or
 a secret's shape, gets no Restart. It types no prompt and no text from the page
 (`terminum-agents.md` AC-306).
 
