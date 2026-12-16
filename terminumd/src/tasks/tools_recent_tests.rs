@@ -34,5 +34,4 @@ fn ac115_the_tasks_made_or_changed_in_the_last_hours_newest_first() {
     for bad in ["0", "8761", "a day", "-1", "1.5"] {
         assert_eq!(call(&s, &dir, &w, "list_tasks", json!({"hours": bad})).unwrap_err(), "hours: a whole number from 1 to 8760");
     }
-
 }

@@ -46,12 +46,20 @@ pub struct Query {
     pub board: bool,
     /// the archived ones instead of the board's (AC-118)
     pub archived: bool,
-    /// only those made, or changed (edited, commented, moved, finished), after these times; either given: the newest first
-    pub made_after: Option<i64>,
-    pub changed_after: Option<i64>,
+    /// only those touched (edited, commented, moved, finished) after this time, or with `since_made` those made after
+    /// it; the newest first
+    pub since: Option<i64>,
+    pub since_made: bool,
     pub sort: Sort,
     pub after: i64,
     pub limit: i64,
+}
+
+impl Query {
+    /// The time `since` is compared with, and sorted by.
+    fn since_column(&self) -> &'static str {
+        if self.since_made { "t.created_at" } else { "t.updated_at" }
+    }
 }
 
 /// `text` for a LIKE with `ESCAPE '\\'`: found as it is.
@@ -127,10 +135,8 @@ fn filter_of(q: &Query) -> (String, Vec<String>) {
     if let Some(pane) = &q.made_in {
         text.push_str(&format!(" AND t.made_in = {}", bind(&mut args, pane.as_str())));
     }
-    for (column, after) in [("t.created_at", q.made_after), ("t.updated_at", q.changed_after)] {
-        if let Some(at) = after {
-            text.push_str(&format!(" AND {column} > {}", bind(&mut args, at.to_string())));
-        }
+    if let Some(at) = q.since {
+        text.push_str(&format!(" AND {} > {}", q.since_column(), bind(&mut args, at.to_string())));
     }
     if !q.todo_subtasks {
         text.push_str(" AND (t.parent IS NULL OR t.status <> 'TODO')");
@@ -150,8 +156,8 @@ pub(crate) const LIST_MOST: i64 = 200;
 pub fn list(tx: &Transaction, q: &Query) -> Result<Vec<Task>, String> {
     let (filter, args) = filter_of(q);
     let limit = if q.limit <= 0 { LIST_MOST } else { q.limit.min(LIST_MOST) };
-    let order = if q.archived { "t.archived_at DESC" } else if q.changed_after.is_some() { "t.updated_at DESC, t.number DESC" }
-        else if q.made_after.is_some() { "t.created_at DESC, t.number DESC" }
+    let recent = format!("{} DESC, t.number DESC", q.since_column());
+    let order = if q.archived { "t.archived_at DESC" } else if q.since.is_some() { &recent }
         else if q.statuses == [super::ops::INTEGRATION] { QUEUE_ORDER } else { match q.sort {
         Sort::Ranked => "t.severity, t.rank",
         Sort::Recent => "t.updated_at DESC, t.number DESC",

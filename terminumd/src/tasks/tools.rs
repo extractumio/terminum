@@ -420,15 +420,14 @@ fn data(who: &Who) -> &'static str {
 fn list_tasks(store: &Store, who: &Who, args: &Value) -> Result<String, String> {
     // the last hours' tasks (a year's at most): those touched since, or with hours_of "created" those made since
     let since = crate::roles::number(args, "hours", 1..=8760)?.map(|hours| ops::now() - hours * 3600);
-    let made = args["hours_of"] == "created";
     let q = Query {
         reach: (!who.supervisor).then(|| (who.key.clone(), who.project.clone())),
         projects: who.project.iter().filter(|_| who.supervisor).cloned().collect(),
         statuses: args["status"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
         severities: args["severity"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
         todo_subtasks: true,
-        made_after: since.filter(|_| made),
-        changed_after: since.filter(|_| !made),
+        since,
+        since_made: args["hours_of"] == "created",
         ..Default::default()
     };
     let tasks = store.with(|tx| {
