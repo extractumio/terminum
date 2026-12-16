@@ -14,7 +14,7 @@ const SCHEDULE: (&str, bool, usize) = ("schedule", true, 24);
 const SESSION: (&str, bool, usize) = ("session", true, 200);
 /// What a paste into a session holds at most.
 pub const SEND_MOST: usize = 20_000;
-const YES_NO: [&str; 2] = ["yes", "no"];
+pub(super) const YES_NO: [&str; 2] = ["yes", "no"];
 
 /// An agent's fields but its name: the same on a new one and on a change.
 const AGENT_FIELDS: [(&str, bool, usize); 6] = [("kind", false, 10), ("command", false, 4000), ("effort", false, 10), ("at_once", false, 3), ("week_limit", false, 12), ("month_limit", false, 12)];

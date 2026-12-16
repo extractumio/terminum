@@ -33,6 +33,8 @@ pub struct Card {
     pub example: &'static str,
 }
 
+const RESULT_EXAMPLE: &str = r###"{"id":"TERM-12","result":"## Outcome\nDone, committed on the task branch.\n## Done\nRestored the list position on refresh.\n## Checked\nRefreshed a scrolled list and verified the first visible row.\n## Not done\nNone.\n## Needs a human\nNone.\n## New tasks\nNone.\n## Tasks changed\nNone.\n## Issues and discoveries\nNone.\n## Further recommendations\nNone."}"###;
+
 pub const CARDS: &[Card] = &[
     Card { name: "update_session_plan", area: "plan", keywords: "update my plan, report progress, mark a step completed, set the current step and ETA, checklist, todo list",
         example: r#"{"items": [{"text": "Read the code", "status": "completed"}, {"text": "Write the fix", "status": "in_progress"}], "doing": "Write the fix", "eta_minutes": 20}"# },
@@ -50,9 +52,9 @@ pub const CARDS: &[Card] = &[
         example: r#"{"id": "TERM-12", "list": "blocked_by", "task": "TERM-9", "reason": "needs the new store column first"}"# },
     Card { name: "take_task", area: "tasks", keywords: "take a task, claim, assign to me, pick up, start working on a task",
         example: r#"{"id": "TERM-12"}"# },
-    Card { name: "move_task", area: "tasks", keywords: "move a task to another column, change its status, in progress, wait for a human, escalate, blocked, give up, failed, postpone, put back to todo",
-        example: r#"{"id": "TERM-12", "to": "WAIT FOR HUMAN"}"# },
-    Card { name: "ask_human", area: "tasks", keywords: "ask the human, ask the user, a question, need a human, a human must decide, need a decision, clarify, which option, wait for an answer, human in the loop, blocked on a choice",
+    Card { name: "move_task", area: "tasks", keywords: "move a task to another column, change its status, in progress, give up, failed, postpone, put back to todo",
+        example: r#"{"id": "TERM-12", "to": "IN PROGRESS"}"# },
+    Card { name: "ask_human", area: "tasks", keywords: "ask the human, ask the user, a question, need a human, a human must decide, need a decision, clarify, which option, wait for an answer, human in the loop, blocked on a choice, block the task waiting for a person, escalate",
         example: r#"{"id": "TERM-12", "questions": "Why you are needed: dropping API v1 breaks two clients, and only you know if they may break.\nRecommended:\n1. Keep v1 a month: they move by then. Other options: drop it now.\nDetails: TERM-12 removes API v1; v2 is done on a branch. Two clients still call v1; dropping it breaks them today.", "kind": "strategic", "options": [{"id": "keep", "label": "Keep v1 a month"}, {"id": "drop", "label": "Drop v1 now"}], "recommended": "keep"}"# },
     Card { name: "wait_for_task", area: "tasks", keywords: "wait until a blocker is done, blocked by a ticket, depends on, dependency, needs its change first, prerequisite not done, resume me when it lands, hold until, start a prerequisite, worker dependency",
         example: r#"{"id": "TERM-12", "on": "TERM-9", "why": "TERM-12 reads the store column TERM-9 adds; it goes on once TERM-9 lands."}"# },
@@ -63,9 +65,9 @@ pub const CARDS: &[Card] = &[
     Card { name: "get_file", area: "files", keywords: "get a task's file, download an attachment, open an attached document, its path",
         example: r#"{"task": "TERM-12", "name": "report.md"}"# },
     Card { name: "finish_task", area: "tasks", keywords: "finish my task, mark it done, complete, close, resolve, report the result, wrap up",
-        example: r###"{"id": "TERM-12", "result": "## Outcome\nDone, merged.\n\n## Done\nFixed in tasks/ops.rs ..."}"### },
+        example: RESULT_EXAMPLE },
     Card { name: "integrate", area: "tasks", keywords: "land, merge my work, integrate, ship, publish to main, push, queue for integration, make land, deliver the commit",
-        example: r###"{"id": "TERM-12", "result": "## Outcome\nDone ..."}"### },
+        example: RESULT_EXAMPLE },
     Card { name: "withdraw_integration", area: "tasks", keywords: "take out of the integration queue, cancel the landing, withdraw, unqueue, stop integrating",
         example: r#"{"id": "TERM-12"}"# },
     Card { name: "integration_status", area: "tasks", keywords: "integration queue, landing queue, my place in the queue, batch, what is being checked, merge queue status",
