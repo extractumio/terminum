@@ -12,6 +12,7 @@ const SECTIONS = [
   { id: "kanban", label: "Kanban", icon: "board", title: "Tasks and their sessions", pages: ["supervisor"] },
   { id: "dashboard", label: "Dashboard", icon: "chart-line", title: "How much you drive sessions" },
   { id: "history", label: "Messages", icon: "messages-square", title: "What you sent, and what schedules ran", pages: ["scheduled"] },
+  { id: "hub", label: "Hub", icon: "mail", title: "Message Hub and service requests" },
 ];
 
 /** Draws the switcher into each `nav.sections` of the page, the section of the page's address marked as shown:

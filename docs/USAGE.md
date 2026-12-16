@@ -1068,6 +1068,70 @@ that depend on present-day slots, links or priorities. Replay opens the tasks st
 read-only, even before the Supervisor is enabled, and starts no agent. The report contains
 private project data.
 
+## Message Hub
+
+Open **Hub** at `/hub/`. All signed-in browsers see these conversations. The Kanban Inbox holds task reports.
+Use the gear to add a named connection for each account or service. Choose **API** for your own plugin,
+**Webhook** to forward answers, or **Slack**, **Jira**, **Gmail** for a provider bridge. Store the one-time
+credential in your service's secret manager. The connection is enabled immediately. A provider needs its
+bridge running separately on the server.
+
+**Inbox** ranks conversations by impact, severity and urgency. New connections can reach P2. Raise the
+ceiling under the gear for a trusted alert source. **Why P2?** shows the winning event and offers a manual
+override. Search matches message text and titles. **Needs reply** filters conversations with pending questions.
+Use **Reply here** for a specific question. Check the recipient, then send text or confirm a choice.
+**No reply** closes just that request. The sender sees `cancelled`. Drafts stay in this page until reload or close.
+Open the file name for an inert text preview. Archive a conversation once requests and uncertain deliveries are resolved.
+New events return it to Inbox. Revoke a connection to disable its credential and cancel pending questions.
+Delete removes its Hub history. Remove adapter state separately after stopping it.
+
+### A service or custom plugin
+
+Use HTTP on the local Unix socket `~/.terminum/state/hub.sock`. Include the connection credential as an
+Authorization bearer and set Content-Type to application/json for POST. Keep the bearer out of URLs and
+command lines. For a remote producer, run a trusted relay locally. There is no public ingest route.
+
+| Method and path | Contract |
+|---|---|
+| POST `/v1/messages` | Send the [example event](specs/terminum-hub.md#9-technical-details-and-specifications). Keep the returned `id`. Identical retries return 200. Changed payload under the same event_id returns 409. |
+| GET `/v1/messages/{id}/response` | Poll for `state` and, when answered, `answer.id`, `answer.value` and `answer.at`. A choice returns its ID. |
+| POST `/v1/messages/{id}/cancel` | Send `{}` to cancel a pending request. |
+| GET `/v1/answers` | Up to 100 saved, unclaimed answer message IDs for this connection. |
+| POST `/v1/messages/{id}/claim` | Send `{}` once before forwarding a saved answer. Only a successful claim permits forwarding. |
+| POST `/v1/messages/{id}/receipt` | Send `{"status":"delivered"}` or `{"status":"failed"}` after a definite result. Reconcile uncertain outcomes with the provider before recording a receipt. |
+
+Use UTC Unix seconds. Send at most 64 KiB of JSON including an optional `file` with `name` and `text`.
+Each connection accepts 10,000 events. The next new event gets 429. Use one stable thread_key per topic.
+Fields `impact`, `severity` and `urgency` each range from 0 to 3. Use `due_at` for priority, `expires_at`
+to stop accepting answers. A simple notification omits `response`. Free text uses `{"kind":"text"}`.
+
+For MCP use the stdio command `terminum hub mcp` with `TM_HUB_TOKEN` injected into that process only.
+Call `hub_post_message` with the event object, then `hub_get_response` or `hub_cancel_request` with its `id`.
+The regular agent profile does not expose these tools.
+
+### Running an adapter
+
+From the checkout run `python3 scripts/hub/bridge.py --once` for one pass, or omit `--once` for polling.
+Use Python 3.11 or later. Give the process one line of JSON on standard input through a private launcher.
+Include `kind` as shown below and `hub_token`. For providers include a current OAuth `access_token`.
+The operator supplies and renews grants. Replies require `write` set to true and provider write permissions.
+Use a small scope. The first run binds the configuration to this connection. Credential renewal is allowed.
+Use a new connection to change the audience or enable writes.
+
+| kind | Configuration and coverage |
+|---|---|
+| Slack | User token, `team` and `user` IDs, `channels` array of conversation IDs, optional `threads` object mapping channel IDs to arrays of root timestamp strings. Reads selected histories plus explicitly listed threads. Replies go to the thread root. Grant history for selected conversation types and chat:write for replies. |
+| Jira | Jira Cloud `cloud` ID, `account` ID, narrow `jql`, optional `high_priority_ids` array of strings. Reads issue updates and unrestricted comments. Replies are public issue comments. Grant read:jira-user, read:jira-work and, to reply, write:jira-work. |
+| Gmail | Primary `address`, optional `aliases` array, `label` ID (default INBOX). Reads raw mail with gmail.readonly. Replies with gmail.send to one unambiguous Reply-To or From address. Imports one small text attachment when present. |
+| Webhook | Fixed public HTTPS `endpoint` on port 443 without query or fragment and `signing_secret` of at least 32 bytes. POST body contains message `id` and `answer`. Verify Hub-Signature as hex HMAC-SHA256 of Hub-Timestamp, a dot, Hub-Delivery, a dot and the exact body bytes. Reject stale timestamps and deduplicate by Hub-Delivery. Return 2xx to acknowledge. |
+
+Slack and Gmail start at the first scan unless `since` specifies an earlier Unix second. Jira scans the JQL
+result, including existing visible comments. Providers poll about every 65 seconds, webhooks every 10.
+These are partial feeds. Review the original for missing files, edits, changes in access and gaps. Monitor
+adapter exit status. On a refusal, expired grant or rate limit, fix access or wait for the provider's retry
+window before restarting with the same configuration. **Answer saved** means the service can read it.
+**Unconfirmed** requires checking the remote system. The adapter will not send it again automatically.
+
 ## History and dashboard
 
 Both live in `~/.terminum/state/kanban.sqlite`, kept 180 days.

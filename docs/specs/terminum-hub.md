@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Version | 1.0 |
-| Status | draft for implementation |
+| Status | internal pilot |
 | Author | Terminum |
 | Date and change log | See the git history of this specification. |
 
@@ -127,6 +127,12 @@ Scenario: AC-311 happy path — file
   Then the text is readable beside the conversation or over it on a phone
   And closing it restores the draft for the selected message only
 
+Scenario: AC-311 edge — an older request
+  Given a pending question followed by 53 informational events in its thread
+  When the owner opens that conversation
+  Then the winning request is visible alongside the latest page
+  And No reply cancels that question without sending a response
+
 Scenario: AC-311 failure — changed view
   When a user filter removes the current conversation
   Then the old editor and file close and the draft stays associated with its message
@@ -155,6 +161,11 @@ Scenario: AC-312 failure — changed access
 Scenario: AC-313 happy path — registered destination
   When a configured bridge claims a saved decision and receives a positive receipt
   Then its service can mark that answer delivered and the owner sees the status
+
+Scenario: AC-313 edge — local state loss
+  Given a bridge has registered its destination
+  When a restart tries to bind a different destination to the same connection
+  Then the server rejects the change before any claim
 
 Scenario: AC-313 failure — lost receipt
   When a bridge stops after claiming or loses a provider response
@@ -185,8 +196,8 @@ The adapter can fetch an answer after disconnecting. No request waits on a human
 
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
-| AC-307, AC-309, AC-311 | Page | Board reports and sent messages have separate lifecycles. | web/static/sections.js:10 |
-| AC-308, AC-310 | Service | Agent roles grant no service identity. | terminumd/src/cli/mcp.rs:1 |
+| AC-307, AC-309, AC-311 | Page | Drafts survive selection changes in the open page only. File preview covers one plain text attachment. | web/static/hub.js:13 |
+| AC-308, AC-310 | Service | 10,000 events per connection. Remote producers need a local relay. | terminumd/src/hub/service.rs:32 |
 | AC-312, AC-313 | Connectors | Real tenant access needs DEP-308. Provider web login for public distribution remains OQ-307. | SECURITY.md:12 |
 
 Follow-up coverage under AC-312 includes reply-all with visible To and Cc, Jira transitions with current
@@ -202,7 +213,7 @@ Loading third-party code inside the terminal server would give it the owner's te
 ## 9. Technical details and specifications
 
 **Isolation (AS-307).** Private hub.sock accepts HTTP with a per-connection bearer only. Store its SHA-256 verifier.
-Keep this socket separate from the CLI socket and the owner routes under /api/hub/. No request bodies or
+Keep this socket separate from the CLI socket and the owner routes under /api/hub. No request bodies or
 credentials in logs. Revocation prevents new work, preserves history until explicit deletion and cannot recall an answer already pulled.
 Deleting a connection removes its history and verifier. Recreating the name creates a separate namespace.
 The DB opens on demand. A store failure returns 503 in Hub and leaves other sections usable.
@@ -235,7 +246,9 @@ informational event supersedes the older one, so send unrelated digests under a 
 An immediate request has effective urgency 3. Closed requests fall back to P3 and only represent
 a thread with no open request or informational event. Show each pending question with its own reply target.
 Sort rows by effective priority, earliest due time (missing last), pending first, then newest receive sequence.
-A new event restores an archived conversation. The interface lets the owner see why, mark read and archive or restore.
+A new event restores an archived conversation. The interface explains the rank, marks visible events read and supports archive and restore.
+No reply cancels a single pending request. It races with an answer under the same lock.
+Load the most recent 50 messages plus the selected request if older. Older pages are available on demand.
 
 **Safety.** The text and one optional plain text file within the 64 KiB limit are inert. No path resolution or remote resources.
 A send names an immutable message ID and client intent. Confirm choices using the owner-set service name,
@@ -248,7 +261,10 @@ and destination, revalidate before publishing, exclude self and reject ambiguous
 Slack uses channel and root timestamp, Jira uses the stable issue ID, Gmail uses the selected message and thread headers.
 A bridge uses POST /v1/messages/{id}/claim then POST /v1/messages/{id}/receipt
 with delivered or failed. A claim belongs only to that connection. Block archive while unconfirmed.
-The bridge owns its checkpoint and reports incomplete coverage. No inference from matching subjects or task names.
+GET /v1/probe identifies the connection. POST /v1/bind pins a hash of the operator configuration on first use.
+GET /v1/answers returns up to 100 unclaimed answer message IDs scoped to the caller.
+The bridge owns its checkpoint. On failure it stops with a diagnostic. The [operator guide](../USAGE.md#message-hub)
+lists partial coverage. Provider checkpoints and pending events require separate cleanup after revocation. No inference from matching subjects or task names.
 A webhook is a fixed operator destination, never supplied by a message. Provider-specific OAuth setup, permissions,
 partial sync and retention must be reviewed before handling personal data.
 
@@ -261,10 +277,10 @@ partial sync and retention must be reviewed before handling personal data.
 
 ## 11. Checklist with Definition of Done
 
-- [ ] AC-307 — Verify isolated connections, revocation and no ordinary agent access.
-- [ ] AC-308 — Test service retries over both transports and wrong callers.
-- [ ] AC-309 — Test score boundaries, ties, multiple open questions and a new deadline.
-- [ ] AC-310 — Test expiry, cancellation and competing answers against persistent storage.
-- [ ] AC-311 — Exercise the signed-in page, drafts, attachments and filtering on both layouts.
-- [ ] AC-312 — Test each adapter with isolated fixtures and separately with authorized pilot accounts.
-- [ ] AC-313 — Test successful delivery, lost acknowledgment and restart without replay.
+- [x] AC-307 — Isolated connections and revoked discovery in web/test/e2e_livehub.mjs.
+- [x] AC-308 — Cross-transport retries and wrong callers in web/test/e2e_livehub.mjs.
+- [x] AC-309 — deadlines_and_mixed_thread in terminumd/src/hub/tests.rs and web/test/e2e_livehub.mjs.
+- [x] AC-310 — competing_answers_and_single_claim and invalid_or_expired in terminumd/src/hub/tests.rs.
+- [x] AC-311 — Signed-in drafts, files and filtering on both layouts in web/test/e2e_livehub.mjs.
+- [ ] AC-312 — Isolated fixtures in scripts/tests/test_hub.py. Pilot accounts require DEP-308.
+- [x] AC-313 — Delivery and receipt loss in scripts/tests/test_hub.py and terminumd/src/hub/tests.rs.

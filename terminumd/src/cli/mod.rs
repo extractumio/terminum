@@ -22,6 +22,7 @@ mod install;
 mod integration;
 mod launch;
 mod mcp;
+mod hub;
 mod mcp_catalog;
 mod mcp_manager;
 mod mcp_supervisor;
@@ -75,6 +76,7 @@ usage: terminum [command]
   hooks [install|remove] [claude|codex]
                           the coding agents found and terminum's hooks in them: exact
                           states, prompts and reminders (no agent named: every one found)
+  hub mcp                 isolated service tools for Hub, with TM_HUB_TOKEN
   mcp                     the MCP server a coding agent starts (plans, notes: hooks install)
   tools [search <words> | info <name>…]
                           the tools `terminum mcp` offers, for the role you call as
@@ -101,8 +103,8 @@ usage: terminum [command]
   logs [-n N] [-f]        terminumd's log
   install                 install the package this terminumd came in";
 
-const COMMANDS: [&str; 25] = [
-    "tool", "tools", "tokens", "integration", "supervisor", "status", "folders", "open", "password", "signout", "hosts", "tmux", "hooks", "mcp", "upgrade", "rollback", "restart", "uninstall", "import", "relocate", "logs", "install", "help", "-h", "--help",
+const COMMANDS: [&str; 26] = [
+    "tool", "tools", "tokens", "integration", "supervisor", "status", "folders", "open", "password", "signout", "hosts", "tmux", "hooks", "mcp", "hub", "upgrade", "rollback", "restart", "uninstall", "import", "relocate", "logs", "install", "help", "-h", "--help",
 ];
 
 /// Is this run the command rather than the server?
@@ -131,6 +133,7 @@ pub enum Cmd {
     HostHooks(hostmode::HostArgs),
     /// `mcp`: the MCP server a coding agent starts, on stdin and stdout (AC-97, AC-98)
     Mcp,
+    HubMcp,
     /// `tool <name> [json | -]`: one of its tools, from a shell (AC-181)
     Tool(String, Option<String>),
     /// `tools [search … | info …]`
@@ -170,6 +173,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "uninstall" => none(Cmd::Uninstall),
         "import" => none(Cmd::Import),
         "install" => none(Cmd::Install),
+        "hub" if rest == ["mcp"] => Ok(Cmd::HubMcp),
         "mcp" => none(Cmd::Mcp),
         "tool" => match rest {
             [name] => Ok(Cmd::Tool(name.clone(), None)),
@@ -273,6 +277,7 @@ fn as_user() -> Result<(), String> {
 pub fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32, String> {
     match cmd {
         Cmd::Help => ctx.say(USAGE),
+        Cmd::HubMcp => return hub::run(ctx),
         Cmd::Mcp => return Ok(mcp::main()),
         Cmd::Tool(name, args) => return tool::tool(ctx, &name, args.as_deref()),
         Cmd::Tools(rest) => return tool::tools(ctx, &rest),

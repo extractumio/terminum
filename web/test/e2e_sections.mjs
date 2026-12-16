@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The sections' switcher (terminum.md AC-167, sections.js) on the session page against a fake terminumd
-// (fake.mjs), at both sizes: its four sections in the list's head with the shown one marked, words where
+// (fake.mjs), at both sizes: its five sections in the list's head with the shown one marked, words where
 // they fit and icons where not, the filter folded to a key beside it, its copy in the header while the
 // list is hidden, a phone's sheet. The other pages' are checked live (e2e_livehistory.mjs, e2e_liveboardsession.mjs).
 import { check, runningIn } from "./check.mjs";
@@ -16,8 +16,8 @@ export async function webSections(browser, name) {
     const { page } = f;
     await drawn(page);
     const links = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} a`)].map((a) => [a.getAttribute("href"), a.getAttribute("aria-label"), a.getAttribute("aria-current"), !!a.title]), HEAD);
-    check("AC-167 the list's head holds the four sections in their order, the session page's marked, each named and told",
-      JSON.stringify(links) === JSON.stringify([["/sessions/", "Sessions", "page", true], ["/kanban/", "Kanban", null, true], ["/dashboard/", "Dashboard", null, true], ["/history/", "Messages", null, true]]), JSON.stringify(links));
+    check("AC-167 the list's head holds the five sections in their order, the session page's marked, each named and told",
+      JSON.stringify(links) === JSON.stringify([["/sessions/", "Sessions", "page", true], ["/kanban/", "Kanban", null, true], ["/dashboard/", "Dashboard", null, true], ["/history/", "Messages", null, true], ["/hub/", "Hub", null, true]]), JSON.stringify(links));
     check("AC-167 the header's tools hold no way to another section", await page.evaluate(() => document.querySelectorAll("#tools a, #menu a[href^='/']").length) === 0);
     /** What shows of the switcher in `sel`: its words, and whether it and the head's keys stand apart inside the list. */
     const look = (sel) => page.evaluate((sel) => {
@@ -57,7 +57,7 @@ export async function webSections(browser, name) {
     await setWidth(620);
     const wide = await look(HEAD), widths = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} a`)].map((a) => Math.round(a.getBoundingClientRect().width)), HEAD);
     check("AC-167 a 620 px list: every section's word, the keys of one width, one line with the head's keys",
-      wide.words.join() === "Sessions,Kanban,Dashboard,Messages" && new Set(widths).size === 1 && wide.apart && wide.inside && wide.lines === 1, JSON.stringify({ wide, widths }));
+      wide.words.join() === "Sessions,Kanban,Dashboard,Messages,Hub" && new Set(widths).size === 1 && wide.apart && wide.inside && wide.lines === 1, JSON.stringify({ wide, widths }));
     await setWidth(200);
     const least = await look(HEAD);
     check("AC-167 the narrowest list: the keys go under the sections, none cut or over another", least.shown && least.apart && least.inside && least.lines === 2, JSON.stringify(least));
