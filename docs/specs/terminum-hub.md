@@ -1,0 +1,270 @@
+# terminum — Message Hub
+
+## 0. Metadata
+
+| Field | Value |
+|---|---|
+| Version | 1.0 |
+| Status | draft for implementation |
+| Author | Terminum |
+| Date and change log | See the git history of this specification. |
+
+## 1. Overview
+
+An owner has to watch several inboxes. Alex opens Hub, sees a payment alert before a newer digest,
+reads its thread and attached log, and answers one request. The sender can collect the decision after a restart.
+
+## 2. Scope and non-goals
+
+One owner's external conversations on one server. Keep Kanban reports and the Messages history independent.
+No global permission for agents, cross-account thread matching, command execution, public listener, automatic AI,
+general plugin loader or generic form language. Adapters run separately so the server needs no provider secrets.
+No promise of a complete mirror, exactly-once remote delivery, or multi-user isolation.
+
+## 3. Assumptions, dependencies, open questions
+
+| ID | Assumption | Owner | Status |
+|---|---|---|---|
+| AS-307 | Signed-in browsers and the server OS account are trusted. | Owner | required |
+
+| ID | Dependency | Owner | Status |
+|---|---|---|---|
+| DEP-307 | Private state directory, SQLite and Unix sockets. | Server | present |
+| DEP-308 | Provider app permissions and managed OAuth credentials. | Operator | required for live access |
+
+| ID | Question | Owner | Status | Decision |
+|---|---|---|---|---|
+| OQ-307 | Who runs OAuth for a public distribution? | Maintainer | open | Internal pilot uses operator-managed grants. |
+
+## 4. Acceptance cases
+
+| ID | Priority | Case |
+|---|---|---|
+| AC-307 | [MUST / P0] | The owner adds and disables isolated connections in Hub settings. |
+| AC-308 | [MUST / P0] | A service posts once and reads only its own results over HTTP or MCP. |
+| AC-309 | [MUST / P0] | The Inbox ranks conversations by impact, severity and urgency and explains each rank. |
+| AC-310 | [MUST / P0] | The owner answers a particular request once, even across tabs and restarts. |
+| AC-311 | [SHOULD / P1] | The reader shows history, drafts and inert attachments on computers and phones. |
+| AC-312 | [SHOULD / P1] | Slack, Jira Cloud and Gmail adapters feed selected conversations and route replies. |
+| AC-313 | [SHOULD / P1] | A registered bridge delivers decisions without guessing after a timeout. |
+
+## 5. BDD scenarios
+
+### AC-307 — Connections [MUST / P0]
+
+```gherkin
+Scenario: AC-307 happy path — two workspaces
+  Given a signed-in owner on /hub/
+  When the owner adds Studio and Partners under the gear
+  Then each gets its own random credential shown once and a priority ceiling of P2
+  And no connector is started by the browser
+
+Scenario: AC-307 failure — revocation
+  Given a pending request and an open MCP session for Studio
+  When the owner revokes Studio
+  Then its next call gets 401 and the pending request is cancelled
+  And Partners keeps working and old Studio messages cannot receive new replies
+```
+
+### AC-308 — Ingress [MUST / P0]
+
+```gherkin
+Scenario: AC-308 happy path — retry across transports
+  Given Studio posts event build-847 using the example in section 9
+  When it repeats the request through hub_post_message
+  Then both results carry the same message ID and only one row exists
+
+Scenario: AC-308 failure — collision or wrong caller
+  When Studio reuses build-847 with different text
+  Then it gets 409 and the original remains unchanged
+  And Partners gets 404 for Studio's result and an unauthenticated caller gets 401
+
+Scenario: AC-308 edge — malformed request
+  When a choice ID repeats or the request specifies a callback URL
+  Then the service gets 400 or 422 without a new row
+```
+
+### AC-309 — Attention [MUST / P0]
+
+```gherkin
+Scenario: AC-309 happy path — deadline
+  Given a trusted P0-capable source with a critical 2/3/1 alert due in 31 minutes
+  When 30 minutes remain
+  Then the next list shows P0, ahead of a newer digest, with the three scores and ceiling
+  And opening the conversation does not resolve it
+
+Scenario: AC-309 edge — unrelated updates
+  Given two pending requests in build-847 and a later digest
+  When the owner answers the most urgent one
+  Then the remaining pending request supplies the row's summary and reply target
+  And a P2-only sender cannot promote its message to P0 by text or hints
+```
+
+### AC-310 — Replies [MUST / P0]
+
+```gherkin
+Scenario: AC-310 happy path — pull
+  When the owner confirms Hold for build-847
+  Then the requesting service can read answered and hold by message ID after restart
+  And the page says the answer is saved, without claiming external execution
+
+Scenario: AC-310 failure — concurrent decision
+  When two browsers choose different answers to the same request
+  Then exactly one commits and the other gets 409 with its draft intact
+  And a retry of the same accepted intent and answer returns the saved result
+
+Scenario: AC-310 edge — expiry
+  When server time reaches expires_at at the reply transaction after acquiring its write lock
+  Then the reply gets 409 and the service sees expired even without a timer
+  And an earlier cancellation remains cancelled
+```
+
+### AC-311 — Reading [SHOULD / P1]
+
+```gherkin
+Scenario: AC-311 happy path — file
+  When the owner opens checkout.md while drafting an answer
+  Then the text is readable beside the conversation or over it on a phone
+  And closing it restores the draft for the selected message only
+
+Scenario: AC-311 failure — changed view
+  When a user filter removes the current conversation
+  Then the old editor and file close and the draft stays associated with its message
+  And an older response cannot redraw them
+  And archiving a thread with an outstanding request returns 409
+```
+
+### AC-312 — Providers [SHOULD / P1]
+
+```gherkin
+Scenario: AC-312 happy path — explicit destinations
+  Given a channel thread, an issue and an email in three configured accounts
+  When the owner answers each
+  Then the adapter addresses the channel root, the issue by ID and the selected email recipient respectively
+  And replies from the owner do not generate new requests
+
+Scenario: AC-312 failure — changed access
+  When the selected account or reply address no longer matches the original
+  Then the adapter refuses delivery and shows failed
+  And it never changes identity or broadens the audience
+```
+
+### AC-313 — Delivery [SHOULD / P1]
+
+```gherkin
+Scenario: AC-313 happy path — registered destination
+  When a configured bridge claims a saved decision and receives a positive receipt
+  Then its service can mark that answer delivered and the owner sees the status
+
+Scenario: AC-313 failure — lost receipt
+  When a bridge stops after claiming or loses a provider response
+  Then the owner sees an unconfirmed delivery
+  And restart cannot claim the same decision again
+```
+
+## 6. Flow and sequence diagrams
+
+```mermaid
+sequenceDiagram
+  participant A as Adapter or MCP
+  participant H as Hub
+  participant U as Owner
+  A->>H: Post immutable event
+  H-->>A: Committed ID
+  U->>H: Read ranked thread
+  U->>H: Confirm one message
+  A->>H: Pull result
+  H-->>A: Saved answer
+  A->>H: Claim and report delivery if forwarding
+```
+
+AC-307 through AC-313 share the same transaction boundary. Only the signed-in owner answers.
+The adapter can fetch an answer after disconnecting. No request waits on a human.
+
+## 7. Current behavior and gaps
+
+| Cases | Surface | Gap or limit | Evidence |
+|---|---|---|---|
+| AC-307, AC-309, AC-311 | Page | Board reports and sent messages have separate lifecycles. | web/static/sections.js:10 |
+| AC-308, AC-310 | Service | Agent roles grant no service identity. | terminumd/src/cli/mcp.rs:1 |
+| AC-312, AC-313 | Connectors | Real tenant access needs DEP-308. Provider web login for public distribution remains OQ-307. | SECURITY.md:12 |
+
+Follow-up coverage under AC-312 includes reply-all with visible To and Cc, Jira transitions with current
+required fields, scoped provider file retrieval, edits and deletion, access-loss reconciliation and gap recovery.
+Never expose these operations before their destination and permissions can be verified.
+
+## 8. Recommendation and ownership
+
+The server owns a separate database, authorization and ordering. The page owns presentation.
+The operator runs one adapter per account. A process using the service API is the plugin boundary.
+Loading third-party code inside the terminal server would give it the owner's terminal privileges.
+
+## 9. Technical details and specifications
+
+**Isolation (AS-307).** Private hub.sock accepts HTTP with a per-connection bearer only. Store its SHA-256 verifier.
+Keep this socket separate from the CLI socket and the owner routes under /api/hub/. No request bodies or
+credentials in logs. Revocation prevents new work, preserves history until explicit deletion and cannot recall an answer already pulled.
+Deleting a connection removes its history and verifier. Recreating the name creates a separate namespace.
+The DB opens on demand. A store failure returns 503 in Hub and leaves other sections usable.
+
+**Example** POST /v1/messages, JSON up to 64 KiB, timestamps in Unix seconds UTC.
+
+```json
+{"event_id":"build-847","thread_key":"build","title":"Release 847","text":"Open the window?",
+ "impact":2,"severity":1,"urgency":2,"response":{"kind":"choice","choices":[{"id":"hold","label":"Hold"},{"id":"open","label":"Open"}]}}
+```
+
+A co-located process connects to hub.sock (remote services need a local relay).
+MCP reads TM_HUB_TOKEN from the client process environment. A revoked caller sees no tools and a tool error.
+Sample the clock and check the credential after acquiring the database write lock. Cancel and revoke affect
+pending rows only. Replay identical accepted intents after expiry, reject all other attempts with 409.
+The service identity comes only from the credential. event_id is the idempotency key for the life of that connection.
+The first commit returns 201. Equivalent normalized data returns 200 with the same ID. Messages are immutable.
+thread_key defaults to event_id. Response kinds are none (default), text and choice (2–8 distinct options).
+A due_at affects ordering only. An optional expires_at closes a request. GET /v1/messages/{id}/response
+returns the state (none, pending, expired, cancelled or answered) and any saved answer. POST /v1/messages/{id}/cancel
+cancels a pending request. The stdio profile `terminum hub mcp` offers hub_post_message, hub_get_response and
+hub_cancel_request only for a valid connection. Access is checked on every call. Ordinary agent tools have no Hub access.
+
+**Rank.** Scores range from 0 to 3. Defaults are 1 for missing scores. Impact measures reach, severity measures damage,
+urgency measures delay. Raise urgency to at least 2 within four hours and 3 within 30 minutes, including overdue.
+P0 needs critical=true, impact ≥2, severity 3 and urgency 3. P1 needs total ≥7, severity 3 or an immediate request.
+P2 needs total ≥4 or a request. Otherwise P3. Apply the connection ceiling, then the owner's per-message override.
+Compare all pending requests with the latest informational event. Each thread_key is one topic. A newer
+informational event supersedes the older one, so send unrelated digests under a separate key.
+An immediate request has effective urgency 3. Closed requests fall back to P3 and only represent
+a thread with no open request or informational event. Show each pending question with its own reply target.
+Sort rows by effective priority, earliest due time (missing last), pending first, then newest receive sequence.
+A new event restores an archived conversation. The interface lets the owner see why, mark read and archive or restore.
+
+**Safety.** The text and one optional plain text file within the 64 KiB limit are inert. No path resolution or remote resources.
+A send names an immutable message ID and client intent. Confirm choices using the owner-set service name,
+original question and stable choice ID. Check state and identity inside the write transaction.
+The service can collect a saved answer repeatedly. Only a successful one-time claim permits a forwarding attempt.
+A lost receipt is unconfirmed until reconciled. A backup must be restored with bridges stopped and pending replies reviewed.
+
+**Provider boundary.** Internal pilot adapters poll explicitly selected channels, issues or labels. Pin the account
+and destination, revalidate before publishing, exclude self and reject ambiguous recipients and restricted comments.
+Slack uses channel and root timestamp, Jira uses the stable issue ID, Gmail uses the selected message and thread headers.
+A bridge uses POST /v1/messages/{id}/claim then POST /v1/messages/{id}/receipt
+with delivered or failed. A claim belongs only to that connection. Block archive while unconfirmed.
+The bridge owns its checkpoint and reports incomplete coverage. No inference from matching subjects or task names.
+A webhook is a fixed operator destination, never supplied by a message. Provider-specific OAuth setup, permissions,
+partial sync and retention must be reviewed before handling personal data.
+
+## 10. Delivery stages
+
+| Stage | Cases | What the owner can do |
+|---|---|---|
+| Stage 1 | AC-307, AC-308, AC-309, AC-310 | Answer a ranked service request and have its sender collect it. |
+| Stage 2 | AC-311, AC-312, AC-313 | Read attachments and answer connected services through an adapter. |
+
+## 11. Checklist with Definition of Done
+
+- [ ] AC-307 — Verify isolated connections, revocation and no ordinary agent access.
+- [ ] AC-308 — Test service retries over both transports and wrong callers.
+- [ ] AC-309 — Test score boundaries, ties, multiple open questions and a new deadline.
+- [ ] AC-310 — Test expiry, cancellation and competing answers against persistent storage.
+- [ ] AC-311 — Exercise the signed-in page, drafts, attachments and filtering on both layouts.
+- [ ] AC-312 — Test each adapter with isolated fixtures and separately with authorized pilot accounts.
+- [ ] AC-313 — Test successful delivery, lost acknowledgment and restart without replay.
