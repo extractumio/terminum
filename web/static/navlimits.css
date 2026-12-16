@@ -16,6 +16,7 @@
 .limhead { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
 .limwho { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .limwhere { flex: none; color: var(--muted); font-size: var(--fs-micro); }
+.limsaid { flex: none; margin-left: auto; color: var(--muted); }   /* a kind with no windows: why, where its bars would end */
 .limdot { flex: none; width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; }
 .limrow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .limtrack { position: relative; height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); }

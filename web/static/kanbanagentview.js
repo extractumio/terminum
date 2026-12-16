@@ -45,7 +45,7 @@ const noLimits = (kind, reading) => (reading?.no_limits ? `Its account has no su
 export const failure = (reading) => (reading?.failed ? `Its usage command failed ${dayTime(reading.failed.at)}: ${reading.failed.why}.` : "");
 
 /** Where its reading came from and when (AC-168). */
-const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, reading) : known(reading) ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}.` : "Not read yet.");
+export const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, reading) : known(reading) ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}.` : "Not read yet.");
 
 /** Its stripes: on its rectangle, or `full` in its window with when each resets. */
 export function stripes(kind, reading, now, full = false) {
