@@ -147,9 +147,15 @@ impl Readings {
 
     /// `kind`'s usage command on `host` said at `at` that the account has no subscription limits: a state that
     /// ends the failure and shows over any older reading. Whether it began now: pages and the log are told then.
+    /// Not so while a session's reading is under a week old: the account has limits, its usage command only
+    /// cannot read them (Claude Code signed in by a long-lived token answers a cost line), and the reading stands.
     pub fn no_limits(&self, host: &str, kind: &str, at: i64) -> bool {
         let mut all = self.0.lock();
         let e = all.entry((host.to_string(), kind.to_string())).or_default();
+        if e.reading.as_ref().is_some_and(|(was_at, _, via)| *via == Via::Session && at - was_at < WEEK as i64 * 60) {
+            e.failed = None;
+            return false;
+        }
         let began = e.no_limits.is_none() || e.failed.is_some();
         (e.no_limits, e.failed) = (Some(at), None);
         began
@@ -341,7 +347,12 @@ mod tests {
         assert!(r.heard("", "claude", w.clone(), 4100, Via::Session), "a session's windows end it: news");
         assert_eq!(r.last("", "claude"), Last::Read);
         assert!(r.shown()["claude"]["no_limits"].is_null());
-        assert!(r.no_limits("", "claude", 4200), "it begins again: news again");
+        assert!(!r.no_limits("", "claude", 4200), "a session said windows: its usage command cannot read them, they stand");
+        assert_eq!(r.shown()["claude"]["windows"][0]["used"], 52.0);
+        let later = 4100 + WEEK as i64 * 60;
+        assert!(r.no_limits("", "claude", later), "no session said any for a week: it begins again, news again");
+        r.heard("", "claude", w.clone(), later + 50, Via::Usage);
+        assert!(r.no_limits("", "claude", later + 100), "a usage command's own reading does not hold it back");
         r.failed("", "claude", "timed out".into(), 4300);
         assert_eq!(r.last("", "claude"), Last::Failed, "a failed ask: not known now, asked in ten minutes");
         assert!(r.no_limits("", "claude", 4400), "its answer ends the failure and is news");

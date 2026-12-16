@@ -2,6 +2,8 @@
 //! What a kind's usage command says (`terminum-dispatcher.md` AC-168), read into a subscription's windows:
 //! Claude Code's `claude -p /usage --output-format json`, its `usage_report.rate_limits.limits`; Codex's
 //! `codex app-server`, its answer to `account/rateLimits/read`. Neither is a model call: no tokens are spent.
+//! Where Claude Code's answer has no meters (signed in by a long-lived token it answers a cost line alone), its second
+//! question (`claude_ping`) is one word to its smallest model, whose `rate_limit_event` names the account's windows.
 
 use serde_json::Value;
 
@@ -13,6 +15,25 @@ pub const CODEX_ASK: &str = concat!(
     r#"{"jsonrpc":"2.0","method":"initialized"}"#, "\n",
     r#"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read"}"#, "\n",
 );
+
+/// What says a Claude Code usage line is the one whose answer may lack meters, and what its second question puts
+/// there: one word to the smallest model, no tools, its messages a line each (the `rate_limit_event` among them).
+const USAGE_ASK: &str = "-p /usage --output-format json";
+const PING_ASK: &str = "-p ok --model haiku --tools '' --output-format stream-json --verbose";
+
+/// Claude Code's second question for usage line `line`, the same program and flags: none for another kind's line
+/// or one that asks otherwise.
+pub fn claude_ping(kind: &str, line: &str) -> Option<String> {
+    (kind == "claude" && line.contains(USAGE_ASK)).then(|| line.replacen(USAGE_ASK, PING_ASK, 1))
+}
+
+/// A `rate_limit_event`'s windows: `rate_limit_info.unifiedWindows`, `five_hour` and `seven_day`, each a
+/// `utilization` of 0 to 1 and `resetsAt` in seconds; a model's own scope beside them is left out, as a meter's.
+fn of_event(v: &Value) -> Vec<Window> {
+    let all = &v["rate_limit_info"]["unifiedWindows"];
+    [("five_hour", FIVE_HOURS), ("seven_day", WEEK)].iter()
+        .filter_map(|(k, minutes)| window(*minutes, all[*k]["utilization"].as_f64().map(|u| u * 100.0), all[*k]["resetsAt"].as_i64())).collect()
+}
 
 /// A window as a command says it, judged as an event's; a use past its limit is 100%.
 fn window(minutes: u64, used: Option<f64>, resets_at: Option<i64>) -> Option<Window> {
@@ -40,7 +61,8 @@ fn meter(kind: &str) -> Option<u64> {
 }
 
 /// `claude -p /usage --output-format json`'s output: its messages as one JSON array (or one object, or a line
-/// each); the windows of the first `usage_report` that has any. Ok with none: the account has no subscription
+/// each); the windows of the first `usage_report` that has any, else of its last `rate_limit_event` that has any
+/// (the second question's answer). Ok with none: the account has no subscription
 /// (an API key, Bedrock or Vertex: a finished run, its `result` message, and no meters), a lasting state; Err says
 /// why a command that failed has none, an error's answer, an unfinished run or meters it cannot read included.
 pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
@@ -61,6 +83,9 @@ pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
         if !found.is_empty() {
             return Ok(found);
         }
+    }
+    if let Some(found) = values.iter().rev().map(of_event).find(|w| !w.is_empty()) {
+        return Ok(found);
     }
     let said = values.iter().find_map(|v| v["result"].as_str().or(v["message"]["content"][0]["text"].as_str())).unwrap_or("");
     let line = first_line(said, 120);
@@ -157,6 +182,23 @@ mod tests {
         assert_eq!(of_claude(&out).unwrap(), vec![Window { minutes: FIVE_HOURS, used: 34.0, resets_at: Some(1794492000) }, Window { minutes: WEEK, used: 52.0, resets_at: Some(1794794400) }]);
         let week_only = claude_out(json!([{"kind": "weekly_all", "percent": 52, "resets_at": null, "scope": null}]));
         assert_eq!(of_claude(&week_only).unwrap(), vec![Window { minutes: WEEK, used: 52.0, resets_at: None }], "no five-hour meter: one");
+    }
+
+    #[test]
+    fn ac168_claude_s_second_question_reads_its_rate_limit_event() {
+        let line = "/Users/alex/bin/claude -p /usage --output-format json --setting-sources local";
+        assert_eq!(claude_ping("claude", line).unwrap(), "/Users/alex/bin/claude -p ok --model haiku --tools '' --output-format stream-json --verbose --setting-sources local");
+        assert_eq!(claude_ping("claude", "my-usage --json"), None, "a line of the user's own asks once");
+        assert_eq!(claude_ping("codex", line), None);
+        let event = |windows: Value| json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "rateLimitType": "seven_day", "unifiedWindows": windows,
+            "usageScopes": {"others": {"m": {"utilization": 0.61, "resets_at": 1797818400}}}}});
+        let out = |windows: Value| [json!({"type": "system", "subtype": "init"}), event(windows), json!({"type": "result", "result": "ok", "total_cost_usd": 0.0004})]
+            .iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+        let week = out(json!({"seven_day": {"utilization": 0.36, "resetsAt": 1797818400, "status": "allowed"}}));
+        assert_eq!(of_claude(&week).unwrap(), vec![Window { minutes: WEEK, used: 36.0, resets_at: Some(1797818400) }], "a week alone, a model's own scope left out");
+        let both = out(json!({"five_hour": {"utilization": 0.125, "resetsAt": 1797700000}, "seven_day": {"utilization": 1.2, "resetsAt": 1797818400}}));
+        assert_eq!(of_claude(&both).unwrap(), vec![Window { minutes: FIVE_HOURS, used: 12.5, resets_at: Some(1797700000) }, Window { minutes: WEEK, used: 100.0, resets_at: Some(1797818400) }]);
+        assert_eq!(of_claude(&out(json!({}))), Ok(Vec::new()), "an answer and no windows: an API key's, no limits");
     }
 
     #[test]
