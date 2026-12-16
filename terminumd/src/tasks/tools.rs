@@ -418,19 +418,24 @@ fn data(who: &Who) -> &'static str {
 
 /// The rows under the store's lock, their text off it: the walk and hooks wait on that lock.
 fn list_tasks(store: &Store, who: &Who, args: &Value) -> Result<String, String> {
+    // the last hours' tasks (a year's at most): those touched since, or with hours_of "created" those made since
+    let since = crate::roles::number(args, "hours", 1..=8760)?.map(|hours| ops::now() - hours * 3600);
+    let made = args["hours_of"] == "created";
     let q = Query {
         reach: (!who.supervisor).then(|| (who.key.clone(), who.project.clone())),
         projects: who.project.iter().filter(|_| who.supervisor).cloned().collect(),
         statuses: args["status"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
         severities: args["severity"].as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
         todo_subtasks: true,
+        made_after: since.filter(|_| made),
+        changed_after: since.filter(|_| !made),
         ..Default::default()
     };
     let tasks = store.with(|tx| {
         check_supervisor(tx, who, "list_tasks")?;
         query::list(tx, &q)
     })?;
-    let more = if tasks.len() as i64 == super::query::LIST_MOST { "\nThe first 200: ask by status or severity for others." } else { "" };
+    let more = if tasks.len() as i64 == super::query::LIST_MOST { "\nThe first 200: ask by status, severity or hours for others." } else { "" };
     // an empty list there is no empty board: said, so a run in Default does not report one (AC-115)
     let own = if who.project.is_none() { NO_PROJECT } else { "" };
     Ok(format!("{}{own}\n{}{more}", data(who), json!(tasks)))

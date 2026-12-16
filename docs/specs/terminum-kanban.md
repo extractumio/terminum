@@ -549,6 +549,15 @@ Scenario: AC-115 happy path — others of the project
   Then the task moves, its author the agent, its session as it was: a project's tasks do not depend on sessions
   And inside a human's RUN too: an agent finishes the subtasks it did, each with its result, then its own task
 
+Scenario: AC-115 happy path — the recent ones
+  Given API-3 made two days ago and finished an hour ago, API-4 made an hour ago, and API-5 untouched for a week
+  When the agent calls list_tasks {hours: "24"}
+  Then the list holds API-3 and API-4, the one touched last first: a task is touched when it is edited, commented, moved or finished
+  When it calls list_tasks {hours: "24", hours_of: "created"}, or list_tasks {status: "DONE", hours: "24"}
+  Then the list holds API-4 alone, the newest made first; or API-3 alone: the tasks finished in a day
+  And hours are a whole number from 1 to 8760, as a number or its digits; any other is refused: "hours: a whole number from 1 to 8760"; hours_of is "updated" (the default) or "created"
+  And a list that holds 200 tasks says under them "The first 200: ask by status, severity or hours for others."
+
 Scenario: AC-115 failure — another session's running task
   Given API-13 of the same project, which a human's RUN holds in session %8 (terminum-dispatcher.md AC-121): from RUN until Dispatcher closes that session or lets it go, its turn ended or not
   When the agent of another session calls move_task or finish_task on it

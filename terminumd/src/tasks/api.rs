@@ -144,8 +144,6 @@ async fn board(State(app): State<Shared>, Params(q): Params<HashMap<String, Stri
         severities: csv(&q, "severity"),
         statuses: csv(&q, "status"),
         owner: q.get("owner").filter(|o| !o.is_empty()).cloned(),
-        number: None,
-        reach: None,
         text: q.get("q").cloned(),
         made_in: q.get("made_in").filter(|m| !m.is_empty()).cloned(),
         todo_subtasks: q.get("subtasks").is_some_and(|c| c == "1"),
@@ -154,6 +152,7 @@ async fn board(State(app): State<Shared>, Params(q): Params<HashMap<String, Stri
         sort,
         after: q.get("after").and_then(|a| a.parse().ok()).unwrap_or(0),
         limit: q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(0),
+        ..Default::default()
     };
     let with_counts = q.get("counts").is_some_and(|c| c == "1");
     let one = q.get("id").cloned();
