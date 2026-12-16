@@ -2,7 +2,8 @@
 // The limits under the session list (terminum-dispatcher.md AC-304): for the project in view, its agents' kinds'
 // subscription windows on the machines they start on (none in view: this machine's), and its agents' own token
 // limits. A bar a window: its fill what is used, a tick where the window stands in its time (a fill past the tick
-// runs ahead of it), then when it runs out at that pace, or when it resets. A kind with no windows says why in its
+// runs ahead of it), then when it runs out at that pace, or when it resets. A subscription's head is its mark beside
+// its lines, its name in the hover; with two machines in view each keeps its name and host over its lines. A kind with no windows says why in its
 // head: its account has no limits, or its usage command failed. Nothing known: nothing shown.
 import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
@@ -50,10 +51,10 @@ function windowLine(w, reading, now) {
 export function navLimits({ box, inView, agents, readings }) {
   function draw() {
     const p = inView(), now = Date.now() / 1000, { subs, own } = limitsOf(p, agents(), readings());
-    const parts = [];
+    const parts = [], oneHost = new Set(subs.map((s) => s.host)).size < 2;   // else a part's host's name tells it apart
     for (const s of subs) {
       const windows = s.reading.at != null ? s.reading.windows ?? [] : [], who = agentName(s.kind) ?? s.kind;
-      const part = el("div", `limpart${windows.length && now - s.reading.at > HOUR ? " stale" : ""}`), head = el("div", "limhead");
+      const part = el("div", `limpart${windows.length && now - s.reading.at > HOUR ? " stale" : ""}${windows.length && oneHost ? " marked" : ""}`), head = el("div", "limhead");
       head.append(agentMark({ agent: s.kind }, 12), el("span", "limwho", who), el("span", "limwhere", s.host || ""));
       if (!windows.length) head.append(el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
       head.title = windows.length ? `${who}'s subscription on ${s.host || thisMachine()}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()

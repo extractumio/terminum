@@ -1512,7 +1512,7 @@ Scenario: AC-292 failure — the command is not there on the host
 ```gherkin
 Scenario: AC-304 happy path — the project in view
   Given the session shown is api's, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
-  Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once: its mark and name, then a line a window, the shortest first: its name (5h, week, month, else its hours or days), a bar, the percent used, a note
+  Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once: its mark, its name in the mark's hover, and beside it a line a window, the shortest first: its name (5h, week, month, else its hours or days), a bar, the percent used, a note
   And the bar's fill is what is used, in AC-168's green, yellow and red; a tick stands where the window is in its time, so a fill past the tick runs ahead of it
   And the board shows the same for the one project it shows
 
@@ -1529,7 +1529,8 @@ Scenario: AC-304 happy path — an agent's own limits
 
 Scenario: AC-304 edge — a host's project, no project, old and reset readings
   Given project docs whose agents start on devbox (AC-291)
-  Then its part shows devbox's reading (AC-292) and names devbox beside the kind
+  Then its part shows devbox's reading (AC-292), devbox named in its mark's hover
+  And where the kinds in view are read on two machines, each part has a line of its own over its lines with its kind's name and its host
   When the session shown is in no project, or the board shows several
   Then the widget names this machine and holds the kinds read on it, no agent's own limits
   And a reading over an hour old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time shows its percent alone
