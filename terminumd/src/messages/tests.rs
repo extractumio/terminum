@@ -38,7 +38,11 @@ fn ac90_the_folder_s_history_by_age_its_pane_s_places_and_quote_numbers() {
     assert_eq!((oldest["agent"].as_str(), oldest["line"].as_i64(), oldest["at"].as_i64(), oldest["key"].as_str()), (Some("claude"), Some(120), Some(1), Some("k1")));
     assert_eq!(s.with(|tx| nth_of_folder(tx, "local", "/Users/alex/api", usize::MAX)).unwrap(), (3, None));
     let places = s.with(|tx| of_pane(tx, "k1", 10)).unwrap();
-    assert_eq!(places, [("see Quote #7 and Quote #0041".to_string(), 180, false), ("fix the tests\nand the lint".to_string(), 120, true)], "only those with a line");
+    assert_eq!(places, [("see Quote #7 and Quote #0041".to_string(), Some(180), false), ("fix the tests\nand the lint".to_string(), Some(120), true)], "a shell's only with a line");
+    let mut asked = msg(3_500, "k1", "> the retry loop\n> never resets");
+    asked.agent = Some("codex".into());
+    put(&s, &[asked]);
+    assert_eq!(s.with(|tx| of_pane(tx, "k1", 1)).unwrap(), [("> the retry loop\n> never resets".to_string(), None, true)], "an agent's prompt also without one (AC-90)");
     assert_eq!(s.with(|tx| highest_quote(tx, "k1")).unwrap(), 41);
     assert_eq!(s.with(|tx| highest_quote(tx, "k2")).unwrap(), 0);
     let mut older = msg(500, "k1", "kept before, added later");

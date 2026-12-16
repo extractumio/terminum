@@ -101,16 +101,23 @@ test("Claude Code's cursor left below its footer: the caret last seen in the box
   assert.equal(parkedCaret(rows("-.-" + ".".repeat(13) + " "), 16, null), null, "far below the box: output");
 });
 
+test("Codex's box between two rules (measured: codex 0.178 in tmux): its prompt, not its menu's chosen item", () => {
+  const codex = (s, txt = "› Ask Codex to do anything") => rows(s).map((r) => ({ ...r, txt: r.txt === "❯\u00a0hi" ? txt : r.txt }));
+  assert.deepEqual(inputBox(codex("..-.-.. "), 3), { top: 2, bottom: 4, end: 6 });
+  assert.deepEqual(inputBox(codex("..-..-.. "), 4), { top: 2, bottom: 5, end: 7 }, "a wrapped input");
+  assert.equal(inputBox(codex("..-.-..", "› 1. Trust and continue"), 3), null, "a menu");
+});
+
 test("Codex's box: its prompt row on a background of its own between two blank rows, its footer below", async () => {
   const { codexBox, codexStatus } = await import("../static/agentbox.js");
   // measured (codex in tmux, its alternate screen): output, a blank row, "› Ask Codex…" on rgb(30,30,30), a blank row, two status lines
   const r = (txt, bg = null) => ({ rule: false, blank: !txt.trim(), txt, bg });
   const screen = () => [r("• Done."), r(""), r(""), r("› Ask Codex to do anything", "#1e1e1e"), r(""),
     r("  GPT-6.1 high · ~/p · main · Ready · Context 61% left"), r("  ← for agents · ? for shortcuts")];
-  assert.deepEqual(codexBox(screen(), 3), { top: 2, bottom: 4, end: 6, codex: true });
+  assert.deepEqual(codexBox(screen(), 3), { top: 2, bottom: 4, end: 6, bare: true });
   const long = screen();
   long.splice(4, 0, r("  and a second line", "#1e1e1e"));
-  assert.deepEqual(codexBox(long, 4), { top: 2, bottom: 5, end: 7, codex: true }, "a long input: its rows of the same background");
+  assert.deepEqual(codexBox(long, 4), { top: 2, bottom: 5, end: 7, bare: true }, "a long input: its rows of the same background");
   assert.equal(codexBox(screen(), 5), null, "the cursor in the footer");
   const plain = screen(); plain[3].bg = null;
   assert.equal(codexBox(plain, 3), null, "no background of its own");
@@ -118,10 +125,10 @@ test("Codex's box: its prompt row on a background of its own between two blank r
   assert.equal(codexBox(other, 3), null, "not its prompt");
   // measured (codex 0.177 in tmux): a line ended in the input, the cursor on its empty next row, which comes blank
   const empty = screen(); empty.splice(4, 0, r(""));
-  assert.deepEqual(codexBox(empty, 4), { top: 2, bottom: 5, end: 7, codex: true }, "the cursor on an empty line of the input");
+  assert.deepEqual(codexBox(empty, 4), { top: 2, bottom: 5, end: 7, bare: true }, "the cursor on an empty line of the input");
   const gap = screen(); gap.splice(4, 0, r(""), r("  third line", "#1e1e1e"));
-  assert.deepEqual(codexBox(gap, 3), { top: 2, bottom: 6, end: 8, codex: true }, "an empty line between two typed ones");
-  assert.deepEqual(codexBox(gap, 4), { top: 2, bottom: 6, end: 8, codex: true }, "the cursor on that empty line");
+  assert.deepEqual(codexBox(gap, 3), { top: 2, bottom: 6, end: 8, bare: true }, "an empty line between two typed ones");
+  assert.deepEqual(codexBox(gap, 4), { top: 2, bottom: 6, end: 8, bare: true }, "the cursor on that empty line");
   assert.equal(codexBox(screen(), 1), null, "a blank row of the output: no prompt row above it");
   const parked = screen(); parked.push(r(""));
   assert.equal(codexBox(parked, 7), null, "the cursor on a blank row under the footer");

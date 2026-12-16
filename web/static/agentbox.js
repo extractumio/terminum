@@ -7,10 +7,10 @@
 // input: the box's first row is the prompt. Pure: rows are {rule, blank, txt}, as term.js knows them.
 
 const FOOTER = 12;       // the most rows below the box: status lines, or a list it opened
-// the input's first row: "❯" (older Claude Code: ">"), or "!" for a shell command, then a space
-// (Claude Code: a no-break one) or nothing (trimmed); a menu's chosen item ("❯ 1. Yes") has a
-// plain space and its number
-const PROMPT = /^[❯>›!](\s|$)/, ITEM = /^[❯>] +\d+\./;
+// the input's first row: "❯" (older Claude Code: ">"; Codex: "›"), or "!" for a shell command,
+// then a space (Claude Code: a no-break one) or nothing (trimmed); a menu's chosen item
+// ("❯ 1. Yes") has a plain space and its number
+const PROMPT = /^[❯>›!](\s|$)/, ITEM = /^[❯>›] +\d+\./;
 const NEXT = /^( {2}|$)/;   // the input's next rows: under the prompt's two columns, or blank
 const CODEX = /^›(\s|$)/;    // Codex's prompt
 
@@ -83,12 +83,13 @@ export function parkedCaret(rows, cursor, seen, above, status = () => false) {
   return seenCaret(rows, seen, at) ?? { row: bottom - 1, col: Math.max(2, rows[bottom - 1].end ?? 0) };
 }
 
-/** Codex's input (measured: codex 0.16x to 0.178 in tmux): no rules, its prompt row "› " on a
- *  background of its own (the rows above and below it, of that background too, come blank: tmux
- *  drops a row's trailing blanks, so an empty line of the input comes blank as well, the cursor's
- *  own among them), its footer below. {top, bottom, end, codex} as inputBox's, top and bottom
- *  those blank rows; null when the cursor is not in it. rows: as inputBox's, with bg (the
- *  background all of a row's text shares, null for none or the default). */
+/** Codex's input without rules (measured: codex 0.16x to 0.178 in tmux; where it draws it between
+ *  two rules instead, it is inputBox's): its prompt row "› " on a background of its own (the rows
+ *  above and below it, of that background too, come blank: tmux drops a row's trailing blanks, so
+ *  an empty line of the input comes blank as well, the cursor's own among them), its footer below.
+ *  {top, bottom, end, bare (it draws no rules)} as inputBox's, top and bottom those blank rows;
+ *  null when the cursor is not in it. rows: as inputBox's, with bg (the background all of a row's
+ *  text shares, null for none or the default). */
 export function codexBox(rows, cursor) {
   const mine = (r, bg) => r.blank || r.bg === bg;
   if (!rows[cursor] || (rows[cursor].bg == null && !rows[cursor].blank)) return null;
@@ -106,7 +107,7 @@ export function codexBox(rows, cursor) {
   if (top < 0 || bottom >= rows.length || !rows[top].blank || !rows[bottom].blank) return null;
   let end = rows.length - 1;
   while (end > bottom && rows[end].blank) end--;
-  return end - bottom > FOOTER ? null : { top, bottom, end, codex: true };
+  return end - bottom > FOOTER ? null : { top, bottom, end, bare: true };
 }
 /** A line of Codex's footer that only says how things stand ("model · folder · branch · Ready"):
  *  its words change while it works, so it is known by its form. */

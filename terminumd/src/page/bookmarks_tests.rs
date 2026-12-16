@@ -78,7 +78,16 @@ fn an_agents_prompt_on_its_prompt_row_only() {
         _ => format!("out {n}"),
     })).collect();
     let p = |hint| Wanted { text: "закоммить и релизни".into(), hint, prompt: true };
-    assert_eq!(find_each(&rows, &[p(Some(310)), p(None), Wanted { prompt: false, ..p(Some(310)) }]), [Some(100), Some(100), Some(300)]);
+    assert_eq!(find_each(&rows, &[p(Some(310)), Wanted { prompt: false, ..p(Some(310)) }]), [Some(100), Some(300)]);
+    assert_eq!(find_each(&rows, &[p(None)]), [Some(100)]);
+    // kept without a line (Ask's, Dispatcher's; Codex's "› "): the same words sent twice, newest first
+    let twice: Vec<(i64, String)> = [(10, "› continue"), (11, "• Done."), (20, "› continue"), (21, "  continue with the lint")].map(|(n, t)| (n, t.to_string())).into();
+    let c = |hint| Wanted { text: "continue".into(), hint, prompt: true };
+    assert_eq!(find_each(&twice, &[c(None), c(None), c(None)]), [Some(20), Some(10), None]);
+    assert_eq!(find_each(&twice, &[c(None), c(Some(20))]), [Some(10), Some(20)], "one with a line keeps its row");
+    let longer: Vec<(i64, String)> = [(10, "› fix the tests"), (20, "› fix the tests in api too")].map(|(n, t)| (n, t.to_string())).into();
+    let l = |text: &str| Wanted { text: text.into(), hint: None, prompt: true };
+    assert_eq!(find_each(&longer, &[l("fix the tests"), l("fix the tests in api too")]), [Some(10), Some(20)], "a short one leaves a longer one its row");
     let gone = Wanted { text: "never asked here".into(), hint: None, prompt: true };
     assert_eq!(find_each(&rows, &[gone]), [None]);
 }

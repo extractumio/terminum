@@ -147,14 +147,16 @@ async fn asked(app: &Shared, page: &Arc<Page>, msg: &Value, key: &str, host: &st
 const MARKS: usize = 200;
 
 /// Where the shown pane's newest MARKS messages stand now: each found by its text nearest the
-/// line it was sent on (one not found is left out); read beside typing.
+/// line it was sent on, an agent's prompt kept without a line on its transcript's last such
+/// prompt row (one not found is left out); read beside typing.
 async fn marks(app: &Shared, page: &Arc<Page>) {
     let Some((key, server, pane, ctl)) = super::find::shown(page) else { return };
     let Ok((_, s, path)) = super::client::shown_cwd(page).await else { return };
     let (a, host, k) = (app.clone(), s.name.clone(), key.clone());
     let (sent, ends) = tokio::task::spawn_blocking(move || {
         let sent = a.tasks.with(|tx| crate::messages::of_pane(tx, &k, MARKS)).unwrap_or_else(|e| { tracing::warn!(event = "sentmarks.unread", error = %e); Vec::new() });
-        (sent, a.sent.ends_of_pane(&host, &path, &k, MARKS))
+        let ends = a.sent.ends_of_pane(&host, &path, &k, MARKS).into_iter().map(|(t, l, p)| (t, Some(l), p)).collect::<Vec<_>>();
+        (sent, ends)
     }).await.unwrap_or_default();
     let (items, ends): (Vec<Value>, Vec<Value>) = if sent.is_empty() && ends.is_empty() { Default::default() } else {
         let rows = match super::find::rows_of(&server, &pane, &ctl, app.cfg.history, None).await {
@@ -165,9 +167,9 @@ async fn marks(app: &Shared, page: &Arc<Page>) {
             let rows: Vec<(i64, String)> = rows.into_iter().map(|(n, t, _)| (n, t)).collect();
             // each as its transcript shows it (a folded paste left out: crate::sent::findable)
             // an agent's prompt only on its prompt row (find_each), not where it is quoted
-            let placed = |list: Vec<(String, i64, bool)>| -> Vec<Value> {
+            let placed = |list: Vec<(String, Option<i64>, bool)>| -> Vec<Value> {
                 let texts: Vec<super::bookmarks_find::Wanted> = list.into_iter()
-                    .map(|(t, l, prompt)| super::bookmarks_find::Wanted { text: crate::sent::findable(&t), hint: Some(l), prompt })
+                    .map(|(t, hint, prompt)| super::bookmarks_find::Wanted { text: crate::sent::findable(&t), hint, prompt })
                     .filter(|w| !w.text.is_empty()).collect();
                 super::bookmarks_find::find_each(&rows, &texts).into_iter().zip(texts)
                     .filter_map(|(n, w)| Some(json!({"n": n?, "prompt": w.prompt, "text": w.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(120).collect::<String>()})))

@@ -104,7 +104,7 @@ export class Blocks {
     const was = this.box, rule = (i) => (i < 0 ? this.hist.at(i) : rows[i])?.el.classList.contains("rule");
     if (!at && cursor < 0 && was && was.end < rows.length && rule(was.top) && rule(was.bottom)) at = was;
     this.box = at;
-    rows.forEach((r, i) => r.el.classList.toggle("boxedge", !!at?.codex && (i === at.top || i === at.bottom)));   // drawn as the rules it has not
+    rows.forEach((r, i) => r.el.classList.toggle("boxedge", !!at?.bare && (i === at.top || i === at.bottom)));   // drawn as the rules it has not
     this.relinkBox(at ? rows.slice(Math.max(0, at.top + 1), at.bottom) : []);
     if (!at) return null;
     if (cursor > at.top && cursor < at.bottom) this.caret = { top: at.top, bottom: at.bottom, row: cursor, col: cursorCol(rows[cursor].data), txt: rows[cursor].txt };
@@ -114,7 +114,7 @@ export class Blocks {
     // the footer waits behind ⓘ but for a "/" or "@" list the input opened (those rows are never learnt)
     const typed = cursor > at.top && cursor < at.bottom ? [...rows[cursor].txt].slice(2, Math.max(2, cursorCol(rows[cursor].data))).join("") : "";
     const list = listOpen(typed, cursor === at.top + 1);
-    for (const r of below) r.el.classList.toggle("status", !list || !!this.idle?.has(statusKey(r.txt)) || (!!at.codex && codexStatus(r.txt)));
+    for (const r of below) r.el.classList.toggle("status", !list || !!this.idle?.has(statusKey(r.txt)) || (this.agent === "codex" && codexStatus(r.txt)));
     return at;
   }
   /** The history's k-th row from its end as inputBox's (the top of an input taller than the screen). */
