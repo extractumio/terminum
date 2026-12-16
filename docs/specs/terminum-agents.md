@@ -345,6 +345,21 @@ Scenario: AC-155 happy path — listed, found, run
   When the agent calls execute_tool {name: "update_task", arguments: {id: "TERM-12", severity: "P1"}}
   Then the call is checked and goes to terminumd as a tools/call of update_task would, with the session of the outer call, and its answer is that tool's own
 
+Scenario: AC-155 happy path — the catalog follows the server
+  When an agent asks get_tool_info for a listed meta tool alongside catalog names
+  Then it gets their definitions together, with the same role limits as tools/list
+  And the examples for finish_task and integrate satisfy the ordinary result form
+  And move_task offers only its own destinations, a wait for a person leads to ask_human, and list_tasks still filters every column
+
+Scenario: AC-155 edge — measuring a call
+  When either client calls execute_tool, get_tool_info or a direct tool
+  Then the local rotating log counts the outer call once, including local refusals, with the client family, role, build, catalog name, schema fingerprint, outcome and JSON reply bytes
+  And a successful schema request counts once per distinct tool in it
+  And within five minutes for one connection, session and tool, retries count changed arguments separately from unchanged ones and count repeat schema reads
+  And success records elapsed milliseconds from the first attempt and ends that series
+  And no argument, session identifier, free-form name, request ID, error text or answer is logged
+  And a log failure leaves the reply alone
+
 Scenario: AC-155 happy path — the index
   Given the catalog: each tool's name (counted thrice), its card's keywords (twice), its area, title, description and arguments' names
   When a query is searched
@@ -1071,7 +1086,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-93 — `cargo test page::unread`, `cargo test page::turns`, `scripts/e2e_hooks.py`, `web/test/e2e_projects.mjs`
 - [x] AC-97 — `cargo test plans`, `cargo test page::plans`, `cargo test cli::` (`terminumd/src/cli/mcp_tests.rs`, `hookplan_tests.rs`, `tests/refresh_tests.rs`), `web/test/plans.test.mjs`, `web/test/e2e_plans.mjs`, `web/test/e2e_plansfind.mjs`, `web/test/e2e_planslook.mjs`, `web/test/e2e_liveplans.mjs`
 - [x] AC-98 — `cargo test agentapi`, `cargo test agentmarks`, `cargo test page::bookmarks`, `web/test/e2e_marksscope.mjs`
-- [x] AC-155 — `cargo test cli::mcp` (`terminumd/src/cli/mcp_meta_tests.rs`, `mcp_search.rs`, `mcp_tests.rs`, `mcp_tasks.rs`), `cargo test tasks::tools` (`ac145_an_agent_s_text_follows_its_project_s_template`), `web/test/e2e_liveplans.mjs`
+- [x] AC-155 — `cargo test cli::mcp` (`terminumd/src/cli/mcp_meta_tests.rs`, `mcp_search.rs`, `mcp_tests.rs`, `mcp_tasks.rs`, `mcp_metrics.rs`), `cargo test tasks::tools` (`ac145_an_agent_s_text_follows_its_project_s_template`), `web/test/e2e_liveplans.mjs`
 - [x] AC-174 — `cargo test roles`, `cargo test tasks::ops` (a run's pane across a restore), `cargo test cli::mcp` (`mcp_tests.rs`, `mcp_manager.rs`), `scripts/e2e_roles.py`
 - [x] AC-178 — `cargo test roles`, `scripts/e2e_roles.py` (a pane naming the manager's)
 - [x] AC-179 — `cargo test roles`, `cargo test dispatcher::press`, `cargo test ac179_`, `scripts/e2e_roles.py`

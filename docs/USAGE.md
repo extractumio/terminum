@@ -279,6 +279,42 @@ out.
   turns both back on (settings.json's `agentNoticesOff`). vim, mc and other programs never get one;
   nor do a host's panes.
 
+### MCP call metrics
+
+New `terminum mcp` processes write one JSON line per answered tool call to
+`~/.terminum/logs/mcp-calls.jsonl` on the machine running the client. A running process keeps
+its build until the client reconnects. Files rotate daily or at 10 MiB, with up to seven
+archives for seven days. Argument values, session IDs, response text and unknown names stay out.
+
+To measure the error rate for calls reaching this server, use jq in the logs folder. The first
+table groups by client and build. The second ranks failures by inner tool, role and schema.
+
+```sh
+cd "${TM_HOME:-$HOME/.terminum}/logs"
+jq -rs '
+  map(select(.outer == "execute_tool")) |
+  (group_by(.client,.build)[] |
+    length as $n | (map(select(.error)) | length) as $e |
+    [.[0].client, .[0].build, $n, $e, 100*$e/$n]),
+  (map(select(.error)) | group_by(.client,.build,.role,.tool,.schema,.outcome) |
+    sort_by(-length)[] |
+    [.[0].client, .[0].build, .[0].role, .[0].tool, .[0].schema, .[0].outcome, length]) |
+  @tsv' mcp-calls.jsonl*
+```
+
+`client` is the recognized handshake family or `unknown`. The external namespace and calls
+blocked by the client are invisible here. Compare like tools, roles and builds. `schema` is
+the first 16 hex digits of SHA-256 over the role's input schema, or null when unavailable.
+`missing` lists absent required fields and `extra_fields` counts unrecognized keys.
+`error` counts MCP errors, including local validation and server refusals. A `comment_only`
+outcome means the server kept a comment but left the task open.
+
+Retries are estimates over five minutes in one connection, role, session (when supplied)
+and tool. Success resets the counters. `attempt`, `corrections` (changed submissions after a
+failure) and `schema_repeats` (schema reads after the first) are cumulative. `success_ms`
+includes time between attempts. `duration_ms` and `response_bytes` cover one call and its
+JSON-RPC reply excluding the newline. A request for several schemas counts as one call.
+
 ## Tasks
 
 The board: `/kanban/` (Kanban among the sections, top left). A task has an ID (TERM-7), a type, a

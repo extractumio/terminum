@@ -4,6 +4,7 @@
 
 use serde_json::{json, Map, Value};
 
+use super::mcp_manager::YES_NO;
 use crate::tasks::ops::{COLUMNS, COMMENT_MOST, INTEGRATION, SEVERITIES, TEXT_MOST};
 use crate::tasks::attrs::{LINK_MOST, LINKS_MOST, LISTS as LISTS_OF, REASON_MOST, TARGET_MOST, TYPES};
 use crate::tasks::tools::TEXT_FILE_MOST;
@@ -105,9 +106,9 @@ pub(super) fn fields_of(tools: &[Tool], tool: &str, args: &Value, faults: &mut V
     out
 }
 
-/// The columns a move goes to: INTEGRATION only by integrate (terminum-integration.md AC-187).
+/// Only integrate and ask_human enter their respective columns (AC-187, AC-157).
 fn moves() -> Vec<&'static str> {
-    COLUMNS.into_iter().filter(|c| *c != INTEGRATION).collect()
+    COLUMNS.into_iter().filter(|c| *c != INTEGRATION && *c != "WAIT FOR HUMAN").collect()
 }
 
 /// The arguments terminumd gets (only the known fields), or every reason they are refused, one a
@@ -129,7 +130,11 @@ pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
     }
     for (field, allowed) in [("to", moves()), ("status", COLUMNS.to_vec())] {
         if out.get(field).and_then(Value::as_str).is_some_and(|c| !allowed.contains(&c)) {
-            faults.push(format!("{field}: one of {}", allowed.join(", ")));
+            if field == "to" && out[field] == "WAIT FOR HUMAN" {
+                faults.push("Use ask_human with id and questions to wait for a person.".into());
+            } else {
+                faults.push(format!("{field}: one of {}", allowed.join(", ")));
+            }
         }
     }
     if tool == "finish_task" && args.get("report").is_some_and(|r| !r.is_null()) {
@@ -152,7 +157,7 @@ pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
     if out.get("type").and_then(Value::as_str).is_some_and(|t| !t.is_empty() && crate::tasks::attrs::check_type(t).is_err()) {
         faults.push(format!("type: one of {}", TYPES.map(|(name, _)| name).join(", ")));
     }
-    if out.get("critical").and_then(Value::as_str).is_some_and(|c| !["yes", "no"].contains(&c)) {
+    if out.get("critical").and_then(Value::as_str).is_some_and(|c| !YES_NO.contains(&c)) {
         faults.push("critical: \"yes\" or \"no\"".into());
     }
     if matches!(tool, "attach_file" | "attach_report_file") && !out.contains_key("path") && !(out.contains_key("name") && out.contains_key("text")) {
@@ -195,7 +200,8 @@ pub(super) fn listed(tools: &[Tool]) -> Vec<Value> {
                 "status" => json!({"type": "string", "enum": COLUMNS}),
                 "to" => json!({"type": "string", "enum": moves()}),
                 "severity" => json!({"type": "string", "enum": SEVERITIES}),
-                "archive" | "remove" | "report" | "closes" => json!({"type": "string", "enum": ARCHIVE}),
+                "archive" | "remove" | "unread" | "closes" => json!({"type": "string", "enum": ARCHIVE}),
+                "critical" => json!({"type": "string", "enum": YES_NO}),
                 "list" => json!({"type": "string", "enum": LISTS}),
                 "category" => json!({"type": "string", "enum": CATEGORIES}),
                 "hours_of" => json!({"type": "string", "enum": HOURS_OF}),
@@ -203,6 +209,7 @@ pub(super) fn listed(tools: &[Tool]) -> Vec<Value> {
                 "type" => json!({"type": "string", "enum": std::iter::once("").chain(TYPES.map(|(name, _)| name)).collect::<Vec<_>>()}),
                 f => match super::mcp_manager::values(f) {
                     Some(values) => json!({"type": "string", "enum": values}),
+                    None if NUMBERS.contains(&f) => json!({"type": ["string", "integer"]}),
                     None => json!({"type": "string"}),
                 },
             });
@@ -235,12 +242,12 @@ mod tests {
         assert_eq!(checked("create_task", &json!({"title": "Bug: t", "text": "x", "severity": "P7"})).unwrap_err(), "severity: one of P0, P1, P2, P3");
         assert_eq!(checked("create_task", &json!({"title": "Bug: t", "text": "x"})).unwrap_err(), "severity is required");
         assert_eq!(checked("create_task", &json!({"title": 3, "text": "x", "severity": "P9"})).unwrap_err(), "title must be a string\nseverity: one of P0, P1, P2, P3");
-        assert_eq!(checked("move_task", &json!({"id": "T-1", "to": "SOON"})).unwrap_err(), "to: one of TODO, IN PROGRESS, WAIT FOR HUMAN, FAILED, DONE");
+        assert_eq!(checked("move_task", &json!({"id": "T-1", "to": "SOON"})).unwrap_err(), "to: one of TODO, IN PROGRESS, FAILED, DONE");
         assert_eq!(checked("list_tasks", &json!({"hours": 24})).unwrap(), json!({"hours": "24"}));
         assert_eq!(checked("list_tasks", &json!({"hours": "24", "hours_of": "moved"})).unwrap_err(), "hours_of: one of updated, created");
         assert_eq!(checked("list_tasks", &json!({"status": "todo"})).unwrap_err(), "status: one of TODO, IN PROGRESS, WAIT FOR HUMAN, INTEGRATION, FAILED, DONE");
         // INTEGRATION is no move's: integrate puts a task there (terminum-integration.md AC-187)
-        assert_eq!(checked("move_task", &json!({"id": "T-1", "to": "INTEGRATION"})).unwrap_err(), "to: one of TODO, IN PROGRESS, WAIT FOR HUMAN, FAILED, DONE");
+        assert_eq!(checked("move_task", &json!({"id": "T-1", "to": "INTEGRATION"})).unwrap_err(), "to: one of TODO, IN PROGRESS, FAILED, DONE");
         // a page's number may come as a number
         assert_eq!(checked("get_task", &json!({"id": "T-1", "page": 2})).unwrap(), json!({"id": "T-1", "page": "2"}));
         assert_eq!(checked("get_task", &json!({"id": "T-1", "page": "2"})).unwrap(), json!({"id": "T-1", "page": "2"}));
