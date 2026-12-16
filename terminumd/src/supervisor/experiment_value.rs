@@ -25,7 +25,7 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64) -> Result<Value, St
         FROM supervisor_experiments WHERE project=?1 AND started BETWEEN ?2 AND ?3",
         (project,start,at), |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(sql)?;
     let runs = rows(tx,"SELECT DISTINCT r.id,r.budget_used FROM supervisor_experiments x
-        JOIN run_tasks t ON t.task=x.task JOIN runs r ON r.id=t.run AND r.project=x.project
+        JOIN supervisor_experiment_runs r ON r.task=x.task
         WHERE x.project=?1 AND x.started BETWEEN ?2 AND ?3", (project,start,at),
         |r| Ok((r.get::<_,String>(0)?, r.get::<_,i64>(1)?)))?;
     let mut prices = std::collections::HashMap::<String,Option<f64>>::new();
@@ -37,14 +37,15 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64) -> Result<Value, St
         }
     }
     let dollars: Option<f64> = runs.iter().map(|(id,_)| prices.get(id).copied().flatten()).sum();
-    let expensive = probes::read(tx,project,probes::GATE,at)?
-        .map(|(_,gate)| experiments::expensive(&gate,at)).unwrap_or_default();
+    let latest = probes::read(tx,project,probes::GATE,at)?;
+    let gate = latest.as_ref().map(|(_,g)| g);
+    let expensive = gate.map(|g| experiments::expensive(tx,project,g,at)).transpose()?.unwrap_or_default();
     Ok(json!({
         "signals":total, "useful":useful, "unjudged":unjudged,
         "attempts":attempts, "verified":verified, "ci_seconds":ci, "wait_seconds":wait,
         "agent_seconds":runs.iter().map(|(_,s)| *s).sum::<i64>(), "runs":runs.len(),
         "dollars":dollars.filter(|_| !runs.is_empty()), "expensive":expensive,
-        "blockers":blockers(tx,project,at)?
+        "blockers":blockers(tx,project,at)?, "reviews":reviews(tx,project,at,gate)?
     }))
 }
 
@@ -54,4 +55,75 @@ fn blockers(tx: &Transaction, project: &str, at: i64) -> Result<Vec<Value>, Stri
         WHERE b.project=?1 AND t.status='TODO' AND t.archived_at IS NULL AND t.severity='P1' AND t.created_at<=?2
         GROUP BY t.id ORDER BY impact DESC,t.created_at LIMIT 10", (project,at-DAY),
         |r| Ok(json!({"task":r.get::<_,String>(0)?,"waiting":r.get::<_,i64>(1)?,"ci":r.get::<_,bool>(2)?})))
+}
+
+// AC-303. Titles can select evidence for a human. They cannot authorize a transition.
+fn nightly(title: &str) -> Option<(&str,&str)> {
+    let title = title.strip_prefix("bug: ").unwrap_or(title);
+    let (step, rest) = title.strip_prefix("the nightly full run is red at ")?.split_once(" on ")?;
+    let pin = rest.strip_suffix(" (p1)").unwrap_or(rest);
+    (super::probe_gate::tracked(step) && pin.len()==9 && pin.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then_some((step,pin))
+}
+
+fn review(title:&str, since:i64, now:i64, gate:Option<&super::probe_gate::Gate>) -> Value {
+    let lower=title.to_ascii_lowercase();
+    let nightly=nightly(&lower);
+    let external=lower.contains("ci on main");
+    let steps=if external { super::probe_gate::related_steps(&lower) }
+        else { nightly.into_iter().map(|(step,_)| step).collect() };
+    let mut checks=Vec::new();
+    let mut suggest=false;
+    if let Some(gate)=gate {
+        for step in steps {
+            let Some([..,a,b])=gate.samples.get(&format!("{step}.failure")).map(Vec::as_slice) else { continue };
+            if a.at<=since || !experiments::recent_pair(a,b,now) { continue; }
+            let green=a.value==0. && b.value==0.;
+            if let Some((_,pin))=nightly && green {
+                let mut matching=gate.history.iter().enumerate().filter(|(_,sha)| sha.starts_with(pin));
+                if let Some((index,_))=matching.next() && matching.next().is_none() {
+                    suggest=[a,b].iter().all(|s| gate.history[..=index].contains(&s.commit));
+                }
+            }
+            checks.push(json!({"step":step,"green":green,"first":a.at,"last":b.at,"commit":b.commit}));
+        }
+    }
+    json!({"checks":checks,"suggest":suggest,"external":external})
+}
+
+fn reviews(tx:&Transaction, project:&str, now:i64, gate:Option<&super::probe_gate::Gate>) -> Result<Vec<Value>,String> {
+    rows(tx,"WITH stale AS (
+        SELECT coalesce(t.slug,t.id) AS slug,t.title,max(t.updated_at,coalesce((SELECT max(at) FROM events WHERE task=t.id),0)) AS activity
+        FROM tasks t WHERE t.project=?1 AND t.severity='P1' AND t.status='TODO'
+          AND t.archived_at IS NULL AND t.updated_at<=?2 AND t.session_key IS NULL
+          AND NOT EXISTS (SELECT 1 FROM project_integration WHERE project=t.project AND red_bug=t.id)
+    ) SELECT slug,title,activity FROM stale WHERE activity<=?2 ORDER BY activity,slug LIMIT 50",
+        (project,now-DAY), |r| {
+            let since=r.get(2)?;
+            let title:String=r.get(1)?;
+            let mut item=review(&title,since,now,gate);
+            item["task"]=json!(r.get::<_,String>(0)?);
+            item["title"]=json!(title);
+            item["days"]=json!((now-since)/DAY);
+            Ok(item)
+        })
+}
+
+#[test]
+fn ac303_only_the_matching_nightly_can_suggest_closure() {
+    use super::probe_gate::{Gate,Sample};
+    let sample=|at| Sample {at,commit:"b".repeat(40),value:0.,workload:"c".repeat(16)};
+    let mut gate=Gate {since:0,nightly_since:None,events:vec![],history:vec!["b".repeat(40),"a".repeat(40)],
+        samples:[("panel.failure".into(),vec![sample(DAY),sample(2*DAY)])].into()};
+    let title="Bug: the nightly full run is red at panel on aaaaaaaaa (P1)";
+    let check=|title:&str,since,gate:&Gate| review(title,since,2*DAY,Some(gate));
+    assert_eq!(check(title,0,&gate)["suggest"],true);
+    assert_eq!(check(title,DAY,&gate)["suggest"],false);
+    let ci=check("Bug: CI on main is red in e2e_panel and e2e_live",0,&gate);
+    assert_eq!(ci["checks"][0]["green"],true);
+    assert_eq!(ci["suggest"],false);
+    assert_eq!(check(&format!("{title} and CI on main is red in e2e_live"),0,&gate)["suggest"],false);
+    assert_eq!(super::probe_gate::related_steps("e2e_live").len(),4);
+    gate.samples.get_mut("panel.failure").unwrap()[0].value=1.;
+    assert_eq!(check(title,0,&gate)["suggest"],false);
 }

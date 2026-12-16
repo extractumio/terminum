@@ -14,20 +14,32 @@ struct Opportunity<'a> {
     commit: &'a str,
     workload: &'a str,
     optimization: bool,
+    runs: usize,
+    ready: bool,
+    effort: f64,
+}
+
+impl Opportunity<'_> {
+    fn weekly(&self) -> f64 { (self.baseline-self.goal)*self.runs as f64 }
+    fn score(&self) -> f64 {
+        if self.optimization { self.weekly()/self.effort } else { self.baseline }
+    }
+}
+
+pub(super) fn recent_pair(a:&Sample, b:&Sample, now:i64) -> bool {
+    a.at >= now-super::WEEK && b.at >= now-2*DAY && b.at <= now && b.at > a.at
+        && !b.workload.is_empty() && a.workload == b.workload
 }
 
 fn opportunity<'a>(metric: &'a str, series: &'a [Sample], now: i64) -> Option<Opportunity<'a>> {
     let [prior @ .., a, b] = series else { return None };
-    if a.at < now - 7 * DAY || b.at < now - 2 * DAY || b.at > now || b.at <= a.at { return None; }
-    if b.workload.is_empty() || a.workload != b.workload { return None; }
-    let mut baseline = a.value.min(b.value);
-    let mut optimization = false;
-    let goal = if metric.ends_with(".failure") {
-        if baseline != 1. { return None; }
-        0.
-    } else {
-        let [.., x, y, z] = prior else { return None };
-        if x.at < now - 21 * DAY || [x,y,z].iter().any(|s| s.workload != b.workload) { return None; }
+    if !recent_pair(a,b,now) { return None; }
+    let baseline = a.value.min(b.value);
+    let mut o = Opportunity { metric, baseline, goal:0., at:b.at, commit:&b.commit, workload:&b.workload,
+        optimization:false, runs:0, ready:true, effort:1800. };
+    if metric.ends_with(".failure") { return (baseline==1.).then_some(o); }
+    let mut stable = None;
+    if let [..,x,y,z] = prior && x.at>=now-21*DAY && [x,y,z].iter().all(|s| s.workload==b.workload) {
         let reference = super::impact::percentile(&mut [x.value, y.value, z.value], 50)?;
         let floor = match metric {
             "echo_ms" | "page_ms" => 5.,
@@ -36,28 +48,43 @@ fn opportunity<'a>(metric: &'a str, series: &'a [Sample], now: i64) -> Option<Op
             _ => 30.,
         };
         if baseline >= reference + floor && baseline >= reference * 1.3 {
-            reference * 1.1
-        } else {
-            if !metric.ends_with(".seconds") { return None; }
-            let values = [x.value, y.value, z.value, a.value, b.value];
-            baseline = values.into_iter().fold(baseline, f64::min);
-            if baseline < 300. || values.iter().any(|v| *v > baseline * 1.2) { return None; }
-            optimization = true;
-            baseline * 0.85
+            o.goal = reference * 1.1;
+            return Some(o);
         }
-    };
-    Some(Opportunity { metric, baseline, goal, at: b.at, commit: &b.commit, workload: &b.workload, optimization })
+        let values = [x.value, y.value, z.value, a.value, b.value];
+        let minimum = values.into_iter().fold(baseline, f64::min);
+        if minimum >= 300. && values.iter().all(|v| *v <= minimum*1.2) { stable=Some(minimum); }
+    }
+    if !metric.ends_with(".seconds") || baseline<300. { return None; }
+    o.optimization = true;
+    o.ready = stable.is_some();
+    o.baseline = stable.unwrap_or(baseline);
+    o.goal = o.baseline * 0.85;
+    o.runs = series.iter().filter(|s| s.workload==b.workload && s.at>=now-super::WEEK).count();
+    Some(o)
 }
 
-fn enabled(tx: &Transaction, project: &str) -> Result<bool, String> {
-    let active: bool = tx.query_row("SELECT EXISTS (
-        SELECT 1 FROM projects p JOIN project_supervisor s ON s.project=p.id
-        JOIN project_integration i ON i.project=p.id WHERE p.id=?1 AND p.auto_on AND p.auto_improve
-        AND p.auto_supervisor AND s.enabled AND i.is_on AND length(trim(i.check_line))>0 AND NOT i.paused AND p.auto_default IS NOT NULL)",
-        [project], |r| r.get(0)).map_err(sql)?;
-    if !active { return Ok(false); }
-    let saved = settings::read(tx, project)?.settings;
-    Ok(saved.level == Level::Operator && saved.gate_enabled())
+#[derive(Default)]
+struct Permissions { repair:bool, optimize:bool }
+
+impl Permissions {
+    fn allows(&self, optimization:bool) -> bool {
+        if optimization { self.optimize } else { self.repair }
+    }
+}
+
+fn permissions(tx: &Transaction, project: &str) -> Result<Permissions, String> {
+    let active = tx.query_row("SELECT p.auto_improve,p.auto_optimize
+        FROM projects p JOIN project_supervisor s ON s.project=p.id
+        JOIN project_integration i ON i.project=p.id WHERE p.id=?1 AND p.auto_on
+        AND (p.auto_improve OR p.auto_optimize) AND p.auto_supervisor AND s.enabled AND i.is_on
+        AND length(trim(i.check_line))>0 AND NOT i.paused AND p.auto_default IS NOT NULL",
+        [project], |r| Ok(Permissions { repair:r.get(0)?,optimize:r.get(1)? })).optional().map_err(sql)?;
+    if let Some(active) = active {
+        let saved = settings::read(tx, project)?.settings;
+        if saved.level == Level::Operator && saved.gate_enabled() { return Ok(active); }
+    }
+    Ok(Permissions::default())
 }
 
 /// Automatic selection and the transaction taking the slot share this test.
@@ -67,8 +94,7 @@ pub(crate) fn allowed(tx: &Transaction, project: &str, task: &str, now: i64) -> 
         SELECT 1 FROM supervisor_experiments x JOIN tasks t ON t.id=x.task
         WHERE x.project=?1 AND t.project=?1 AND t.id=?2 AND t.parent IS NULL
           AND t.status='TODO' AND t.archived_at IS NULL AND t.budget_seconds=1800
-          AND (NOT x.optimization OR EXISTS (SELECT 1 FROM projects p, json_each(p.auto_severities) j
-              WHERE p.id=x.project AND j.value='P2' AND t.severity='P2'))
+          AND t.severity=CASE WHEN x.optimization THEN 'P2' ELSE 'P1' END
           AND (NOT x.red_target OR EXISTS (SELECT 1 FROM project_integration WHERE project=?1 AND red_bug=t.id))
           AND x.started IS NULL AND x.verdict='queued' AND x.evidence_at>0 AND x.evidence_at>=?3
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task=t.id AND e.rowid>x.creation_event)
@@ -79,7 +105,13 @@ pub(crate) fn allowed(tx: &Transaction, project: &str, task: &str, now: i64) -> 
               AND k.archived_at IS NULL)
           AND (SELECT count(*) FROM supervisor_experiments b WHERE b.project=x.project AND b.started>?4)<2)",
         (project, task, now-2*DAY, now-DAY), |r| r.get(0)).map_err(sql)?;
-    Ok(eligible && enabled(tx, project)?)
+    Ok(eligible && authorized(tx, project, task)?)
+}
+
+fn authorized(tx: &Transaction, project: &str, task: &str) -> Result<bool, String> {
+    let optimization = tx.query_row("SELECT optimization FROM supervisor_experiments WHERE project=?1 AND task=?2",
+        (project,task), |r| r.get(0)).map_err(sql)?;
+    Ok(permissions(tx,project)?.allows(optimization))
 }
 
 pub(crate) fn measured(tx: &Transaction, key: &str) -> Result<bool, String> {
@@ -89,6 +121,12 @@ pub(crate) fn measured(tx: &Transaction, key: &str) -> Result<bool, String> {
 pub(crate) fn started(tx: &Transaction, key: &str, at: i64) -> Result<(), String> {
     tx.execute("UPDATE supervisor_experiments SET started=?2, verdict='running' WHERE task=?1 AND started IS NULL",
         (key, at)).map(drop).map_err(sql)
+}
+
+pub(crate) fn submitted(tx:&Transaction, task:&str, commit:&str) -> Result<(),String> {
+    let full = crate::integrate::git::is_commit(commit).then_some(commit);
+    tx.execute("UPDATE supervisor_experiments SET submitted_sha=?2 WHERE task=?1 AND candidate IS NULL",
+        (task,full)).map(drop).map_err(sql)
 }
 
 fn commission(tx: &Transaction, project: &str, o: Opportunity, at: i64) -> Result<Option<String>, String> {
@@ -124,20 +162,28 @@ fn commission(tx: &Transaction, project: &str, o: Opportunity, at: i64) -> Resul
     Ok(Some(task.id))
 }
 
-fn clean_pair(gate: &Gate, metric: &str) -> bool {
+// A failed or retried run has no timing. Never bridge that gap with two fast runs.
+fn clean_window(gate: &Gate, metric: &str, start: i64, end: i64, count: usize) -> bool {
     if metric=="integration.seconds" { return true; }
     let Some(step) = metric.strip_suffix(".seconds") else { return true };
-    let Some([.., a, b]) = gate.samples.get(&format!("{step}.failure")).map(Vec::as_slice) else { return false };
+    let Some(results) = gate.samples.get(&format!("{step}.failure")) else { return false };
+    let mut window = results.iter().filter(|s| (start..=end).contains(&s.at));
+    window.clone().count()==count && window.all(|s| s.value==0.)
+}
+
+fn clean_pair(gate: &Gate, metric: &str) -> bool {
     let Some([.., x, y]) = gate.samples.get(metric).map(Vec::as_slice) else { return false };
-    a.value == 0. && b.value == 0. && (a.at,b.at)==(x.at,y.at)
+    if let Some(step) = metric.strip_suffix(".seconds") && step!="integration"
+        && gate.samples.get(&format!("{step}.failure")).and_then(|v| v.last()).is_none_or(|s| s.at!=y.at) {
+        return false;
+    }
+    clean_window(gate,metric,x.at,y.at,2)
 }
 
 fn evaluate(tx: &Transaction, project: &str, gate: &Gate) -> Result<(), String> {
-    let experiments = rows(tx, "SELECT x.task,x.metric,x.baseline,x.goal,b.candidate_sha,e.at,x.verdict,x.workload
-        FROM supervisor_experiments x JOIN tasks t ON t.id=x.task AND t.project=x.project AND t.status='DONE'
-        JOIN events e ON e.task=x.task AND e.author='dispatcher' AND e.kind='comment' AND json_extract(e.data,'$.left')='landed'
-        JOIN integration_batches b ON b.id=json_extract(e.data,'$.batch') AND b.project=x.project
-        WHERE x.project=?1 AND b.candidate_sha IS NOT NULL AND x.verdict NOT IN ('regressed','unchanged','recurred','workload_changed','unversioned')",
+    let experiments = rows(tx, "SELECT task,metric,baseline,goal,candidate,published_at,verdict,workload
+        FROM supervisor_experiments WHERE project=?1 AND candidate IS NOT NULL AND published_at IS NOT NULL
+          AND verdict IN ('insufficient_data','improved')",
         [project], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,
             r.get::<_,String>(4)?,r.get::<_,i64>(5)?,r.get::<_,String>(6)?,r.get::<_,String>(7)?)))?;
     let index_of: std::collections::HashMap<_,_> = gate.history.iter().enumerate().map(|(i,s)|(s,i)).collect();
@@ -146,36 +192,35 @@ fn evaluate(tx: &Transaction, project: &str, gate: &Gate) -> Result<(), String> 
         let observed: Vec<_> = gate.samples.get(&metric).into_iter().flatten()
             .filter(|s| s.at > landed && index_of.get(&s.commit).is_some_and(|i| i<=index)).collect();
         if workload.is_empty() && previous != "improved" {
-            tx.execute("UPDATE supervisor_experiments SET candidate=?2,observed=NULL,samples=0,verdict='unversioned'
-                WHERE task=?1", (&task,&candidate)).map_err(sql)?;
+            tx.execute("UPDATE supervisor_experiments SET observed=NULL,samples=0,verdict='unversioned'
+                WHERE task=?1", [&task]).map_err(sql)?;
             continue;
         }
         if observed.iter().any(|s| s.workload != workload) {
             if previous != "improved" {
-                tx.execute("UPDATE supervisor_experiments SET candidate=?2,observed=NULL,samples=0,verdict='workload_changed'
-                    WHERE task=?1", (&task,&candidate)).map_err(sql)?;
+                tx.execute("UPDATE supervisor_experiments SET observed=NULL,samples=0,verdict='workload_changed'
+                    WHERE task=?1", [&task]).map_err(sql)?;
             }
             continue;
         }
         let value = observed.last().map(|s| s.value);
-        let clean = clean_pair(gate, &metric);
-        let verdict = match observed.as_slice() {
-            _ if !clean && previous == "improved" => continue,
-            _ if !clean => "insufficient_data",
-            [.., a, b] if a.value <= goal && b.value <= goal => "improved",
-            [.., a, b] if a.value > goal && b.value > goal => {
-                if previous == "improved" { "recurred" }
-                else if a.value.min(b.value) > baseline { "regressed" } else { "unchanged" }
+        let mut verdict = previous.as_str();
+        let mut saved = None;
+        for pair in observed.windows(2) {
+            let (a,b) = (pair[0],pair[1]);
+            if !clean_window(gate,&metric,a.at,b.at,2) { continue; }
+            if a.value <= goal && b.value <= goal && verdict != "improved" {
+                verdict = "improved";
+                if metric.ends_with(".seconds") { saved = Some((2.*baseline-a.value-b.value).max(0.)); }
+            } else if a.value > goal && b.value > goal {
+                verdict = if verdict == "improved" { "recurred" }
+                    else if a.value.min(b.value) > baseline { "regressed" } else { "unchanged" };
+                break;
             }
-            _ if previous == "improved" => continue,
-            _ => "insufficient_data",
-        };
-        // Count only the first qualifying pair. Refreshes and later observations add no credit.
-        let saved = (verdict == "improved" && metric.ends_with(".seconds")).then(||
-            observed.iter().rev().take(2).map(|s| baseline - s.value).sum::<f64>().max(0.));
-        tx.execute("UPDATE supervisor_experiments SET candidate=?2,observed=?3,samples=?4,verdict=?5,
-            saved_seconds=coalesce(saved_seconds,?6) WHERE task=?1",
-            params![task,candidate,value,observed.len() as i64,verdict,saved]).map_err(sql)?;
+        }
+        tx.execute("UPDATE supervisor_experiments SET observed=?2,samples=?3,verdict=?4,
+            saved_seconds=coalesce(saved_seconds,?5) WHERE task=?1",
+            params![task,value,observed.len() as i64,verdict,saved]).map_err(sql)?;
     }
     Ok(())
 }
@@ -200,7 +245,7 @@ pub(super) fn integration_times(tx: &Transaction, project:&str, gate:&mut Gate, 
 /// A second red on the target already owns a Dispatcher Bug. Adopt only that untouched task.
 pub(crate) fn confirmed_red(tx:&Transaction, project:&str, task:&str, steps:&[String], now:i64) -> Result<(),String> {
     let [step] = steps else { return Ok(()) };
-    if !super::probe_gate::tracked(step) || !enabled(tx,project)? { return Ok(()); }
+    if !super::probe_gate::tracked(step) || !permissions(tx,project)?.repair { return Ok(()); }
     let metric=format!("{step}.failure");
     let slug:Option<String>=tx.query_row("SELECT t.slug FROM tasks t JOIN project_integration i ON i.red_bug=t.id
         WHERE t.project=?1 AND i.project=?1 AND t.id=?2 AND t.status='TODO' AND t.archived_at IS NULL
@@ -235,20 +280,41 @@ pub(crate) fn recheck_stalled(tx: &Transaction, project: &str, task: &str, now: 
           AND NOT EXISTS (SELECT 1 FROM run_tasks WHERE task=t.id)
           AND NOT EXISTS (SELECT 1 FROM supervisor_experiments WHERE task=t.id))",
         (project,task,now-DAY), |r| r.get(0)).map_err(sql)?;
-    Ok(blocked && enabled(tx,project)?)
+    Ok(blocked && permissions(tx,project)?.repair)
 }
 
-fn candidates(gate: &Gate, now: i64) -> Vec<Opportunity<'_>> {
-    let mut found: Vec<_> = gate.samples.iter().filter_map(|(name, series)| opportunity(name, series, now))
-        .filter(|o| clean_pair(gate,o.metric)).collect();
+// AC-303. A preview never authorizes a start. A failure splits clean timing windows.
+fn candidates<'a>(tx:&Transaction, project:&str, gate:&'a Gate, now:i64) -> Result<Vec<Opportunity<'a>>,String> {
+    let mut found = Vec::new();
+    for (metric,series) in &gate.samples {
+        if !clean_pair(gate,metric) { continue; }
+        let Some(mut o) = opportunity(metric,series,now) else { continue };
+        if o.optimization && o.ready {
+            o.ready = clean_window(gate,metric,series[series.len()-5].at,o.at,5);
+        }
+        found.push(o);
+    }
+    if found.iter().any(|o| o.optimization) {
+        let costs = rows(tx,"SELECT metric,avg(seconds) FROM (
+            SELECT x.metric,x.task,sum(r.budget_used) seconds FROM supervisor_experiments x
+            JOIN supervisor_experiment_runs r ON r.task=x.task
+            WHERE x.project=?1 AND x.started BETWEEN ?2 AND ?3 AND x.optimization
+              AND x.verdict NOT IN ('running','queued') GROUP BY x.task HAVING seconds>0
+            ) GROUP BY metric", (project,now-30*DAY,now), |r| Ok((r.get::<_,String>(0)?,r.get::<_,f64>(1)?)))?;
+        for o in &mut found {
+            if let Some((_,effort))=costs.iter().find(|(metric,_)| metric==o.metric) { o.effort = *effort; }
+        }
+    }
     found.sort_by(|a,b| (a.optimization,!a.metric.ends_with(".failure"))
-        .cmp(&(b.optimization,!b.metric.ends_with(".failure"))).then_with(|| b.baseline.total_cmp(&a.baseline)));
-    found
+        .cmp(&(b.optimization,!b.metric.ends_with(".failure"))).then_with(|| b.score().total_cmp(&a.score())));
+    Ok(found)
 }
 
-pub(super) fn expensive(gate: &Gate, at: i64) -> Vec<Value> {
-    candidates(gate,at).into_iter().filter(|o| o.optimization).take(5)
-        .map(|o| json!({"metric":o.metric,"baseline":o.baseline,"goal":o.goal})).collect()
+pub(super) fn expensive(tx:&Transaction, project:&str, gate:&Gate, at:i64) -> Result<Vec<Value>,String> {
+    Ok(candidates(tx,project,gate,at)?.into_iter().filter(|o| o.optimization).take(5)
+        .map(|o| json!({"metric":o.metric,"baseline":o.baseline,"goal":o.goal,"ready":o.ready,
+            "runs":o.runs,"weekly":o.weekly(),"effort":o.effort,
+            "payback":(o.effort/(o.baseline-o.goal)).ceil() as i64})).collect())
 }
 
 pub(super) fn invalidate(tx: &Transaction, project:&str) -> Result<(), String> {
@@ -259,7 +325,8 @@ pub(super) fn invalidate(tx: &Transaction, project:&str) -> Result<(), String> {
 pub(super) fn observe(tx: &Transaction, project: &str, gate: &Gate, now: i64) -> Result<Option<String>, String> {
     evaluate(tx, project, gate)?;
     invalidate(tx,project)?;
-    if !enabled(tx, project)? { return Ok(None); }
+    let permission = permissions(tx,project)?;
+    if !permission.repair && !permission.optimize { return Ok(None); }
     // Retire untouched, never-started episodes only on positive evidence of a new workload.
     let queued = rows(tx,"SELECT x.task,x.metric,x.workload,x.episode FROM supervisor_experiments x
         JOIN tasks t ON t.id=x.task AND t.project=x.project WHERE x.project=?1 AND NOT x.red_target
@@ -274,11 +341,10 @@ pub(super) fn observe(tx: &Transaction, project: &str, gate: &Gate, now: i64) ->
             tx.execute("UPDATE supervisor_experiments SET verdict='workload_changed' WHERE task=?1",[task]).map_err(sql)?;
         }
     }
-    let allow_optimization = crate::tasks::auto::setting(tx,project)?.severities.iter().any(|s| s=="P2");
-    let candidates = candidates(gate, now);
+    let candidates = candidates(tx,project,gate,now)?;
     let mut created = None;
     for o in candidates {
-        if o.optimization && !allow_optimization { continue; }
+        if !o.ready || !permission.allows(o.optimization) { continue; }
         let prior = tx.query_row("SELECT task, verdict FROM supervisor_experiments WHERE project=?1 AND metric=?2
             AND workload=?3 AND verdict NOT IN ('workload_changed','unversioned') ORDER BY episode DESC LIMIT 1", (project,o.metric,o.workload), |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))
             .optional().map_err(sql)?;
@@ -294,14 +360,17 @@ pub(super) fn observe(tx: &Transaction, project: &str, gate: &Gate, now: i64) ->
 }
 
 pub(super) fn report(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
-    rows(tx, "SELECT x.metric,t.slug,t.status,x.baseline,x.goal,x.observed,x.samples,x.candidate,x.verdict,t.archived_at,x.evidence_at,x.workload,x.optimization,x.saved_seconds
+    rows(tx, "SELECT x.metric,t.slug,t.status,x.baseline,x.goal,x.observed,x.samples,x.candidate,x.verdict,t.archived_at,x.evidence_at,x.workload,x.optimization,x.saved_seconds,
+        (SELECT slug FROM tasks WHERE id=x.published_task AND id!=x.task),
+        (SELECT sum(budget_used) FROM supervisor_experiment_runs WHERE task=x.task)
         FROM supervisor_experiments x JOIN tasks t ON t.id=x.task AND t.project=x.project
         WHERE x.project=?1 ORDER BY x.episode DESC LIMIT 50", [project], |r| Ok(json!({
             "metric":r.get::<_,String>(0)?, "task":r.get::<_,String>(1)?, "status":r.get::<_,String>(2)?,
             "baseline":r.get::<_,f64>(3)?, "goal":r.get::<_,f64>(4)?, "observed":r.get::<_,Option<f64>>(5)?,
             "samples":r.get::<_,i64>(6)?, "commit":r.get::<_,Option<String>>(7)?, "verdict":r.get::<_,String>(8)?,
             "archived":r.get::<_,Option<i64>>(9)?.is_some(), "evidence_at":r.get::<_,i64>(10)?, "workload":r.get::<_,String>(11)?,
-            "optimization":r.get::<_,bool>(12)?, "saved_seconds":r.get::<_,Option<f64>>(13)?
+            "optimization":r.get::<_,bool>(12)?, "saved_seconds":r.get::<_,Option<f64>>(13)?,
+            "via":r.get::<_,Option<String>>(14)?, "effort":r.get::<_,Option<i64>>(15)?
         })))
 }
 
@@ -320,7 +389,7 @@ pub(crate) fn guard(store: &crate::tasks::store::Store, project:&str, tasks:&[St
     let map = store.snapshot(super::SCHEMA, |tx| {
         for key in tasks {
             if measured(tx,key)? {
-                if !enabled(tx,project)? { return Err("Measured repairs are disabled. Return this change for owner review.".into()); }
+                if !authorized(tx,project,key)? { return Err("Automatic work of this type is disabled. Return this change for owner review.".into()); }
                 return Ok(Some(settings::read(tx,project)?.settings.charter.surfaces));
             }
         }

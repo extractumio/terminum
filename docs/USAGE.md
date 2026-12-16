@@ -776,10 +776,18 @@ recheck its own unchanged red target when work is waiting, even without a nightl
 An untouched confirmed target Bug remains subject to the measured repair limits. Other P1
 prerequisites get priority within allowed severities. A title alone never authorizes a start.
 
-**Optimization opportunities** lists up to five expensive steps, highest cost first. Five
+**Optimization opportunities** lists up to five expensive steps, ranked by potential savings per agent minute. Five
 comparable clean runs must each take at least five minutes and vary by at most 20% of the
-minimum. The goal is 15% below the minimum. Automatic optimization also needs **P2** selected
-in Auto-Dispatch, which enables ordinary P2 work too. Repairs take priority.
+minimum. The goal is 15% below the minimum. Two expensive runs give a preview. Weekly potential uses observed clean runs over seven
+days (up to 32). Estimated break-even uses mean agent time for the step over 30 days, or the 30-minute budget without history.
+In **Project Settings → Auto-Dispatch**, enable **Optimize expensive steps** for measured
+optimizations on the next gate collection. Leave ordinary P2 off to exclude unrelated work.
+Repairs take priority. Both types share the same concurrency and daily limits.
+
+Review inactive P1s in **Open issues**. Two matching nightly passes after the last activity
+can suggest closure. Reproduce external CI failures on their original runner before closing.
+**Unpublished** means no trusted landing is known. A later publication of the exact submitted
+commit through another task in this project links that task and resumes measurement.
 
 The 30-day summary counts distinct non-shadow signals first seen in that period. Useful signals
 have at least one favorable latest action verdict and no adverse verdict. Unjudged signals
@@ -793,8 +801,8 @@ latest observed result. Two qualifying samples after publication on the local fi
 line confirm a repair. This measures the outcome on that line, where later changes may also
 contribute. The probe checks up to 1,024 commits and 32 samples per metric.
 Review failed, edited or inconclusive work manually. A protected change requires a separate
-reviewed task. Switching off automatic repairs prevents new starts and publication of pending
-measured work. Running sessions remain available.
+reviewed task. Switching off either permission prevents new starts and publication of pending
+work of that type. Running sessions remain available.
 
 #### Decisions and incident conversations
 

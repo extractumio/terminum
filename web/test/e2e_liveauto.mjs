@@ -61,6 +61,8 @@ export async function liveAuto(page, live) {
   check("AC-170 how tasks are picked is a choice of two, each saying what it does", (await page.$$eval("#automode .choice", (l) => l.map((c) => c.querySelector("input[type=radio]") && c.querySelector(".choicetext")?.textContent.length > 20))).join() === "true,true"
     && /choose one/.test(await page.textContent("#automode legend")));
   check("AC-298 measured P1 repairs require their own permission", made0.improve === false && !await page.isChecked("#autoimprove"));
+  check("AC-303 optimizations start disabled", made0.optimize === false && !await page.isChecked("#autooptimize"));
+  await page.check("#autooptimize");
   await page.check("#autoimprove");
   await shot("auto-window");
   await page.selectOption("#autoagent", picker);
@@ -69,6 +71,7 @@ export async function liveAuto(page, live) {
   check("AC-170 turned on, its switch says so and names the agent", await until(async () => (await state()) === "true ON") && /Auto picker picks Autos's TODO tasks/.test(await page.getAttribute("#autoswitch", "title")), await state());
 
   check("AC-298 the project keeps explicit consent", (await setting()).improve === true);
+  check("AC-303 optimization consent is saved separately", (await setting()).optimize === true);
   // a round starts both on the default agent, no press
   const said = async (id, words) => (await task(id)).history.find((h) => words.test(h.text ?? ""));
   const started = async (id) => (await said(id, /^Auto-Dispatcher's round \S+ started it on /))?.text;

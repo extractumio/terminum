@@ -6,7 +6,7 @@ use crate::tasks::query::{counts, list, Query};
 use crate::tasks::store::{Store, DISPATCHER};
 
 fn store(name: &str) -> Store {
-    Store::open(crate::testutil::fresh_dir(name).join("kanban.sqlite"))
+    Store::open(crate::testutil::fresh_store_path(name))
 }
 
 fn new(s: &Store, title: &str, severity: &str) -> Task {

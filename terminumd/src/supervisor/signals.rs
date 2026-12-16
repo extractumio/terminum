@@ -175,6 +175,12 @@ pub(super) fn prepare(evaluation: &Evaluation) -> Result<Prepared<'_>, String> {
 impl Prepared<'_> {
     pub(super) fn write(self, tx: &Transaction, seed_attachment: bool) -> Result<(), String> {
         let Self { evaluation, batches } = self;
+        // A task transition or migration can resolve the signal before this pass.
+        for rule in rows(tx, "SELECT DISTINCT s.detector FROM supervisor_incident_signals m
+            JOIN supervisor_signals s USING(fingerprint) JOIN supervisor_operational_rules op USING(detector)
+            WHERE s.project=?1 AND s.state='resolved'", [&evaluation.project], |r| r.get::<_,String>(0))? {
+            incidents::clear_resolved(tx,&evaluation.project,super::Rule::named(&rule)?,evaluation.at)?;
+        }
         let mut upsert = tx.prepare_cached(&format!("INSERT INTO supervisor_signals
             (fingerprint, project, detector, subject_kind, subject_id, metric, evidence, measure, scores, first_seen, last_seen, count, state)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, 1, ?11)
@@ -227,11 +233,14 @@ impl Prepared<'_> {
             let mut follow = tx.prepare_cached("UPDATE supervisor_problem_signals AS y SET ruling_evidence = ?2
                 WHERE fingerprint = ?1 AND ruling_evidence IS NOT NULL AND ruling_evidence IS NOT ?2
                   AND EXISTS (SELECT 1 FROM supervisor_problems p WHERE p.id = y.problem AND p.state = 'accepted')").map_err(sql)?;
+            let mut closed = tx.prepare_cached("SELECT EXISTS (
+                    SELECT 1 FROM tasks JOIN supervisor_operational_rules op ON op.detector=?3
+                    WHERE (id=?1 OR slug=?1) AND project=?2
+                      AND (archived_at IS NOT NULL OR status='DONE' OR (status='FAILED' AND op.retire_failed)))").map_err(sql)?;
             for row in findings {
                 // AC-302. The task can close between the measurement snapshot and this write.
-                if rule == "drift.diff_outlier" && !tx.query_row("SELECT EXISTS (SELECT 1 FROM tasks
-                    WHERE id=?1 AND project=?2 AND archived_at IS NULL AND status NOT IN ('DONE','FAILED'))",
-                    (&row.found.subject_id, &evaluation.project), |r| r.get::<_,bool>(0)).map_err(sql)? {
+                if row.found.subject_kind == "task" && closed.query_row(
+                    (&row.found.subject_id, &evaluation.project,rule), |r| r.get::<_,bool>(0)).map_err(sql)? {
                     continue;
                 }
                 let ruled: bool = ruling.query_row((&row.key, &row.evidence), |r| r.get(0)).map_err(sql)?;

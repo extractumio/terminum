@@ -89,6 +89,7 @@ Open questions: none. §9 defines the defaults.
 | AC-284 | [MUST / P0] | A project's manager writes its Supervisor's charter only while the Supervisor is off and the charter is empty or the manager's draft the owner has not saved, marked in the tab until the owner's Save; the write keeps the level, tiers, round time limit, detectors, mutes, probes and engine board, and gives no command authority. |
 | AC-298 | [MUST / P0] | Measured improvements use the existing Dispatcher, one attempt per episode and verified outcomes. |
 | AC-302 | [MUST / P0] | Compare like workloads, handle blocked work and show measured value. |
+| AC-303 | [MUST / P0] | Attribute reviewed changes, review stale tasks and rank independent optimizations. |
 
 ## 5. BDD scenarios
 
@@ -1639,7 +1640,7 @@ Scenario: AC-302 edge — sustained cost
   Given five clean comparable runs of a step taking at least five minutes each
   When their maximum is within 20 percent of their minimum
   Then show an optimization with a target 15 percent below the minimum
-  And automatic optimization also requires P2 in the project's allowed severities
+  And automatic optimization requires the owner's optimization permission
   And the screen separates verified savings, repair effort and useful signal counts
 
 Scenario: AC-302 failure — changed workload or closed task
@@ -1647,6 +1648,36 @@ Scenario: AC-302 failure — changed workload or closed task
   When Supervisor reviews the run
   Then it cannot qualify against an earlier version or prove an earlier repair
   And closing or archiving a task retires diff alerts and keeps its statistical contribution
+```
+
+### AC-303 — Attribute improvements and review stale work [MUST / P0]
+
+```gherkin
+Scenario: AC-303 happy path — reviewed repair
+  Given a measured task submitted a commit and a separate task publishes it in the same project
+  When two comparable clean measurements on the published candidate or its descendants meet the goal
+  Then link both tasks and credit only the first confirming pair
+  And include distinct agent runs from both tasks in the cost
+
+Scenario: AC-303 failure — missing proof
+  Given a closed or archived experiment without a publication
+  Then mark it unpublished even without a new observation
+  And ignore an earlier, superseded, abbreviated or other-project commit
+  And accept a later exact publication without restarting the task
+
+Scenario: AC-303 edge — old P1
+  Given a P1 awaiting work without activity for a day
+  Then show one review with the latest applicable checks
+  And suggest closure only for a uniquely identified nightly step with two fresh comparable passes
+  And leave the decision to the owner even when CI is green
+  And retire closed tasks' operational signals while retaining records and critical reports
+
+Scenario: AC-303 edge — bounded optimization
+  Given two clean expensive timings
+  Then show potential savings for the observed week and estimated runs to recover agent time
+  And require five stable samples and separate authorization for automatic optimization
+  And preserve the ordinary severity filter for unrelated tasks
+  And an identical completion notification adds no gate sample
 ```
 
 ## 6. Flow and sequence diagrams
@@ -1976,7 +2007,7 @@ process running as the same user.
 
 The ledger is the audit record. Log stable event names with project and record IDs, decision, counts and reason codes; omit task bodies, command input, credentials and transcripts. For example, `level=warn event=supervisor.channel_failed project=API incident=27 channel=2 reason=timeout`. Operator-visible health is the last successful beat, skipped sources, refused findings, active incidents and holds. Bound collection batches and probe output, keep detector work off the async workers, enforce the minute incident target with an independent clock and use private seeded stores, tmux and command stand-ins for tests.
 
-### Measured improvements (AC-298, AC-302)
+### Measured improvements (AC-298, AC-302, AC-303)
 
 The gate probe accepts fixed step IDs, numeric observations and commits on the local
 first-parent line. Rehearsal failures include retries. The last two failures or two slow
@@ -1987,8 +2018,8 @@ The goal is two clean runs within 110% of the reference or two passes for a fail
 Single-task first-round integration time includes the batch's final processing.
 On each 15-second sweep, compare the gate file's identity, length and modification time
 in the Git common directory and the latest qualifying ended batch. Collect changed sources
-within the existing probe bounds. Keep daily collection as a fallback. Only a published
-observation advances the watch. Diff size uses historical closed work as reference only.
+within the existing probe bounds. Keep daily collection as a fallback. A published
+observation or an identical non-daily snapshot advances the watch. Diff size uses historical closed work as reference only.
 
 Keep the contiguous suffix of the latest workload after first-parent filtering. Identify
 rehearsal steps by command, tools and test inputs, product measurements by benchmark inputs
@@ -1996,7 +2027,19 @@ and tools, and single-task batches by stage commands and candidate test and runn
 Exclude unversioned measurements from admission and proof. A newer workload retires an
 untouched pending episode. Retain the task and history. Five clean timings at least 300 s
 each, maximum at most 120% of minimum, qualify for a P2 optimization targeting 85% of minimum.
-Require explicit P2 eligibility in addition to the measured permission. Rank after repairs.
+The owner grants optimization separately from repairs and ordinary P2 work. Preserve
+existing repair plus P2 opt-ins on upgrade. Recheck consent at selection, start and publication.
+Rank after repairs by potential seconds saved over clean runs in seven days divided by
+estimated effort. Use mean consumed agent time for the step over 30 days or the 30-minute budget without history. Show observed
+costs and break-even runs separately. The latest 32 samples bound the frequency estimate.
+
+Keep the latest submitted full commit for each experiment. Prefer its own Dispatcher landing.
+An exact subsequent publication through another task in that project may establish the
+candidate. The published candidate anchors first-parent proof. A closed experiment without
+publication stops pending work. Missing workload or ancestry cannot establish savings.
+A stale P1 review uses task activity, fixed nightly step names and the two latest clean
+versioned outcomes after that activity. A retry or unrelated green run cannot prove recovery.
+External CI and ambiguous titles need manual reproduction. Keep red-target rechecks with Dispatcher.
 
 For signals first seen over 30 days, divide distinct non-shadow signals with a right and no
 wrong latest action verdict by all distinct non-shadow signals. Show unjudged counts.
@@ -2005,7 +2048,7 @@ estimated priced usage. Missing prices stay unknown. Count only the first confir
 estimated seconds saved against baseline for an improved time metric. Separate CI time from
 integration wait, a proxy for potential developer time. Actual human time remains unknown.
 
-The severity exception in Auto-Dispatch allows only measured P1 repairs and a confirmed
+The severity exception in Auto-Dispatch allows measured P2 optimizations, P1 repairs and a confirmed
 target Bug with a single tracked failing step. AC-238 register tasks stay manual.
 The owner switch, Operator, an enabled gate probe, a default worker, active integration
 with Check, task integrity, evidence freshness and quota hold at selection and slot acquisition.
@@ -2087,4 +2130,5 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-284 — `cargo test supervisor::charter`, `cargo test roles::setup`; `webSupervisor` in `web/test/e2e_supervisor.mjs` covers the draft's mark
 
 - [x] AC-298 — `experiments::tests` covers admission, deduplication, the target Bug, scope, slowdown floors, recovery, post-publication proof and recurrence. `test_measure_product.py` checks benchmark parsing. `webSupervisor` covers the operational queue and `liveAuto` the project permission.
+- [x] AC-303 — `ac303_` and `webSupervisor` cover publication, review, permissions, costs and signal retirement.
 - [x] AC-302 — `ac302_` tests cover changed workloads, gate appends, diff retirement, P1 admission and priority, optimization, attribution and verification. `test_step_keys.py` checks workload identities. `webSupervisor` checks the summary and links.

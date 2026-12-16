@@ -21,7 +21,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub fn new(name: &str) -> Self {
-        Self::in_path(crate::testutil::fresh_dir(&format!("supervisor-{name}")).join("kanban.sqlite"))
+        Self::in_path(crate::testutil::fresh_store_path(&format!("supervisor-{name}")))
     }
 
     pub fn in_path(path: PathBuf) -> Self {

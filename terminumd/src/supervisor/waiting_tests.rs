@@ -166,3 +166,16 @@ fn ac213_p0_waiting_hours_out_of_range_are_refused() {
         (0, json!({"level2_hours": 24.0, "level3_hours": 24.0})), "the saved settings stay as they were");
     f.save_settings(json!({"p0_waiting": {"level2_hours": 720, "level3_hours": 1}})).unwrap();
 }
+
+#[test]
+fn ac303_closed_p0_reconciles_its_incident_on_the_next_pass() {
+    let f=project("closed-p0");
+    f.task("p0",Some("Bug"),"P0","TODO",NOW-3*DAY);
+    f.live(Rule::Starved,NOW).record(&f.store).unwrap();
+    let open=|| f.store.with(|tx| tx.query_row("SELECT count(*) FROM supervisor_incidents
+        WHERE closed_at IS NULL",[],|r|r.get::<_,i64>(0)).map_err(crate::tasks::ops::sql)).unwrap();
+    assert_eq!(open(),1);
+    f.transition("p0",NOW+1,"TODO","DONE");
+    f.live(Rule::Starved,NOW+2).record(&f.store).unwrap();
+    assert_eq!(open(),0);
+}

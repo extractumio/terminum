@@ -232,6 +232,11 @@ pub(super) fn follow(store: &Store, runner: &dyn Runner, p: &Place, b: Batch, no
         }
         let label = format!("batch-{}.{}.{step}", b.number, b.round);
         let v = vars(store, p, &b, &integration::tree_in(&p.home, &b.project));
+        // AC-303. The owner's consent may change between ticks or while a lost window is retried.
+        if stage == Publish && let Err(why) = crate::supervisor::experiments::guard(
+            store,&b.project,&b.tasks,&p.repo,&b.base,b.candidate.as_deref().unwrap_or_default()) {
+            return not_published(store,&b,&why,now);
+        }
         return match runner.start(&label, &folder, line, &v) {
             Ok(pane) => store.with(|tx| bs::set_pane(tx, b.id, Some(&pane), now)),
             Err(why) => red(store, p, &b, &format!("The {step} did not start: {why}"), now),
@@ -337,11 +342,11 @@ fn publish(store: &Store, p: &Place, b: Batch, now: i64) -> Result<(), String> {
     if target != b.base {
         return again(store, p, &b, &target, now);
     }
-    if let Err(why) = crate::supervisor::experiments::guard(store,&b.project,&b.tasks,&p.repo,&target,&candidate) {
-        return not_published(store,&b,&why,now);
-    }
     if !p.s.publish.is_empty() {
         return store.with(|tx| bs::set_state(tx, b.id, "publishing", None, now));
+    }
+    if let Err(why) = crate::supervisor::experiments::guard(store,&b.project,&b.tasks,&p.repo,&target,&candidate) {
+        return not_published(store,&b,&why,now);
     }
     let (remote, branch) = integration::target_of(&p.s.target)?;
     // never forced: no "+", the remote refuses what is not a fast-forward

@@ -421,4 +421,16 @@ async fn ac302_watch_append_between_daily_passes() {
         watches.insert(j.project,stamp.unwrap());
         assert!(watch::changed(vec![job(&f,GATE,at)],&mut watches).await.is_empty());
     }
+    // AC-303. A summary after the step record changes the file, but adds no measurement.
+    for at in [NOW+3,NOW+DAY+2] {
+        let j=job(&f,GATE,at);
+        let result=collect(&j,at,vec![]).await.unwrap();
+        f.store.with(|tx| {
+            assert!(publish(tx,&j,at,Ok(result))?.is_some());
+            let n:i64=tx.query_row("SELECT count(*) FROM supervisor_probe_samples WHERE source=?1",
+                [GATE],|r|r.get(0)).map_err(sql)?;
+            assert_eq!(n, if j.daily {4} else {3});
+            Ok(())
+        }).unwrap();
+    }
 }

@@ -172,3 +172,20 @@ pub fn logs() -> (Logs, tracing::subscriber::DefaultGuard) {
     let sub = tracing_subscriber::fmt().with_ansi(false).with_writer(move || to.clone()).finish();
     (logs, tracing::subscriber::set_default(sub))
 }
+
+/// AC-201. Migrate one empty private database per test process. Closing its only
+/// connection checkpoints the WAL before any fixture copies the main file.
+/// Store creation, upgrade, corruption and recovery tests still start from scratch.
+pub fn fresh_store_path(name: &str) -> PathBuf {
+    static EMPTY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let template = EMPTY.get_or_init(|| {
+        let path = fresh_dir("empty-store").join("kanban.sqlite");
+        let store = crate::tasks::store::Store::open(path.clone());
+        assert_eq!(store.problem(), None);
+        drop(store);
+        path
+    });
+    let path = fresh_dir(name).join("kanban.sqlite");
+    std::fs::copy(template, &path).unwrap();
+    path
+}

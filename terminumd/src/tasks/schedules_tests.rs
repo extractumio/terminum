@@ -6,7 +6,7 @@ use crate::tasks::store::{Store, HUMAN};
 const NOW: i64 = 1_794_256_500;
 
 fn open(name: &str) -> Store {
-    Store::open(crate::testutil::fresh_dir(name).join("kanban.sqlite"))
+    Store::open(crate::testutil::fresh_store_path(name))
 }
 
 fn agent(tx: &Transaction, id: &str, at_once: i64) {
