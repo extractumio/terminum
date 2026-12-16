@@ -281,7 +281,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #asks .ask[hidden] { display: none; }
 #asks .go:hover .what { text-decoration: underline; }
 /* where the lines are not folded (askfold.css): tiles, each as wide as its words, as many on a row as fit; one
-   longer than the row is cut by an ellipsis; a project's name once for its tiles in a row (terminum-kanban.md AC-117) */
+   longer than the row is cut by an ellipsis; a tile after one of the same project leaves the name out (terminum-kanban.md AC-117) */
 @media (hover: hover) and (min-width: 861px) {
   #asks { flex-flow: row wrap; align-content: flex-start; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-1) 16px; }
   #asks .ask { flex: 0 1 auto; max-width: 100%; border: 1px solid color-mix(in srgb, var(--waiting) 24%, var(--t-bg)); border-radius: var(--r-sm); }

@@ -109,7 +109,7 @@ async function load(reset = false) {
     counts = parts[0].counts;
     slotsCame(parts[0].slots);
     readings = parts[0].readings ?? readings;
-    agents.draw();
+    agents.draw(); side.limits.draw();
     failed.tasks = "";
     banner();
     draw();

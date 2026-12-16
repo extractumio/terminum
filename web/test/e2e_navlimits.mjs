@@ -4,7 +4,7 @@
 // and when it runs out or resets, and its agents' own token limits; none in view: this machine's kinds; a new
 // reading redraws it; nothing read: nothing shown.
 import { check, runningIn, until } from "./check.mjs";
-import { drawn, openPage, WIDE } from "./fake.mjs";
+import { drawn, fakeBoard, openPage, ORIGIN, PHONE, WIDE } from "./fake.mjs";
 
 const ID = (n) => `tmux:local:terminum:%${n}`;
 const H = 3600;
@@ -17,7 +17,7 @@ const json = (r, data) => r.fulfill({ status: 200, contentType: "application/jso
 
 const shown = (page) => page.evaluate(() => {
   const box = document.getElementById("navlimits"), list = document.getElementById("sessions").getBoundingClientRect(), foot = document.querySelector(".nav-foot").getBoundingClientRect(), r = box.getBoundingClientRect();
-  return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= foot.top + 1, h: Math.round(r.height),
+  return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
     parts: [...box.querySelectorAll(".limpart")].map((p) => ({ who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"),
       rows: [...p.querySelectorAll(".limrow")].map((l) => { const t = l.querySelector(".limtrack"), tick = l.querySelector(".limtick");
         return { name: l.querySelector(".limname").textContent, pct: l.querySelector(".limpct").textContent, note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
@@ -67,4 +67,29 @@ export async function webNavLimits(browser, name) {
       && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note, r.tick])) === '[["month","0%","reset",null]]', JSON.stringify(host));
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
   await f.close();
+
+  // the board: the one project it shows, else this machine
+  const claude = { claude: { at: now, via: "session", windows: [{ minutes: 300, used: 60, resets_at: now + 3 * H }] } };
+  const b = await openPage(browser, { device: WIDE, url: "/kanban/?project=pa" });
+  await fakeBoard(b.page, { meta: () => ({ projects: PROJECTS.map(({ members, ...p }) => p), users: [], sessions: [], hosts: [], last_agents: {}, agents: AGENTS, machine: "mac.example" }), tasks: () => [], counts: {}, subscriptions: () => claude });
+  await b.page.goto(`${ORIGIN}/kanban/?project=pa`);
+  await b.page.waitForSelector("#navnew", { state: "visible" });
+  const board = await until(async () => (await shown(b.page)).parts.length === 2) && await shown(b.page);
+  check(`AC-304 ${at} the board with one project shown: its limits under the list, the subscription and the agent's own`,
+    board && !board.hidden && board.between && board.parts.length === 2 && board.parts[0].rows[0].pct === "60%" && board.parts[1].who === "Second Claude", JSON.stringify(board));
+  check(`no page error ${at} Kanban`, b.errors.length === 0, b.errors.join("; "));
+  await b.close();
+
+  // a phone has none
+  runningIn(`${name} 390×844`);
+  const p = await openPage(browser, { device: PHONE });
+  await p.page.route("**/api/tasks/meta", (r) => json(r, { projects: PROJECTS.map(({ members, ...q }) => q), users: [], sessions: [], hosts: [], last_agents: {}, agents: AGENTS, machine: "mac.example" }));
+  await p.page.route("**/api/tasks?*", (r) => json(r, { tasks: [], counts: {}, slots: { agents: {}, full: [], full_projects: [] }, subscriptions: claude }));
+  await p.page.reload();
+  await drawn(p.page);
+  p.say({ t: "projects", items: PROJECTS, order: [] });
+  const drawnThere = await until(() => p.page.evaluate(() => !!document.querySelector("#navlimits .limpart")));
+  const phone = await p.page.evaluate(() => getComputedStyle(document.getElementById("navlimits")).display);
+  check(`AC-304 (${name} 390×844) a phone shows no widget, though it was read`, drawnThere && phone === "none", JSON.stringify({ drawnThere, phone }));
+  await p.close();
 }

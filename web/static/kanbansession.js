@@ -40,10 +40,11 @@ function offer(p, meta, now) {
  *  its agents or why it has none below. {project, agent} for the tile pressed, or null for Cancel, × and Esc. */
 function pickAgent(p, projects, meta, now) {
   const box = $("agentpick"), list = $("agentpicklist"), why = $("agentpickwhy"), sel = $("agentpickproject");
+  if (box.open) return null;                       // a second press while it stands: one window, one start
   const show = (q) => {
     const o = offer(q, meta, now), agents = o.agents ?? [];
     list.replaceChildren(...agents.map((a) => tile(a, now, a.id === o.last)));
-    box.style.setProperty("--across", Math.max(1, Math.ceil(agents.length / Math.ceil(agents.length / MOST_ACROSS))));
+    box.style.setProperty("--across", agents.length ? Math.ceil(agents.length / Math.ceil(agents.length / MOST_ACROSS)) : 1);
     why.textContent = o.why ?? "";
     why.hidden = !o.why;
     return list.firstChild;

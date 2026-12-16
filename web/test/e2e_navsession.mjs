@@ -8,7 +8,7 @@ import { drawn, fakeBoard, ORIGIN, openPage, PHONE, WIDE } from "./fake.mjs";
 
 const ID = (n) => `tmux:local:terminum:%${n}`;
 const PROJECTS = [{ id: "pa", name: "API", color: 0, host: null, dir: "/workspace/api", members: [ID(1)] },
-  { id: "pb", name: "Docs", color: 3, host: null, dir: "/workspace/docs", members: [] }];
+  { id: "pb", name: "Docs", color: 3, host: null, dir: "/workspace/docs", members: [] }, { id: "pc", name: "Notes", color: 5, host: null, dir: "/workspace/notes", members: [] }];
 const META = { projects: PROJECTS.map(({ members, ...p }) => p), users: [], sessions: [], hosts: [], last_agents: {},
   agents: [{ id: "a1", project: "pa", name: "Claude", kind: "claude", color: 0, line: "claude", at_once: 2 },
     { id: "a2", project: "pb", name: "Codex", kind: "codex", color: 1, line: "codex", at_once: 1 }] };
@@ -60,10 +60,14 @@ export async function webNavSession(browser, name) {
     tiles: [...document.querySelectorAll("#agentpicklist .agentcard")].map((t) => t.value), why: document.getElementById("agentpickwhy").hidden ? "" : document.getElementById("agentpickwhy").textContent }));
   const first = await until(() => page.evaluate(() => document.getElementById("agentpick").open)) && await pick();
   check(`AC-142 ${at} several projects: the window says the shown session's project, chosen among all, and its agents; nothing started yet`,
-    first && first.shown && first.project === "API" && JSON.stringify(first.projects) === '["API","Docs"]' && JSON.stringify(first.tiles) === '["a1"]' && posts.length === 0, JSON.stringify({ first, posts }));
+    first && first.shown && first.project === "API" && JSON.stringify(first.projects) === '["API","Docs","Notes"]' && JSON.stringify(first.tiles) === '["a1"]' && posts.length === 0, JSON.stringify({ first, posts }));
   await page.selectOption("#agentpickproject", "pb");
   const other = await pick();
   check(`AC-142 ${at} another project chosen there: its agents`, other.project === "Docs" && JSON.stringify(other.tiles) === '["a2"]' && !other.why, JSON.stringify(other));
+  await page.selectOption("#agentpickproject", "pc");
+  const bare = { ...await pick(), w: await page.evaluate(() => Math.round(document.getElementById("agentpick").getBoundingClientRect().width)) };
+  check(`AC-142 ${at} a project with no agents chosen there: why it has none to start, no tile, the window still as wide as a tile`,
+    bare.tiles.length === 0 && /Notes has no agents/.test(bare.why) && bare.w > 200, JSON.stringify(bare));
   await page.selectOption("#agentpickproject", "pa");
   await page.click('#agentpicklist .agentcard[value="a1"]');
   check(`AC-142 ${at} an agent pressed: terminumd asked for that agent's session in the project said, the page goes to it`,
@@ -88,7 +92,7 @@ export async function webNavSession(browser, name) {
     head: document.querySelector("#rowmenu .mhead span")?.textContent, rows: [...document.querySelectorAll('#rowmenu [data-action="join"]')].map((b) => b.textContent),
     dots: document.querySelectorAll("#rowmenu .picon").length, expanded: document.getElementById("navnew").getAttribute("aria-expanded") }));
   check(`AC-142 ${at} a menu "A session of an agent in", a row per project with its mark, the key sunk`,
-    menu?.head === "A session of an agent in" && JSON.stringify(menu.rows) === '["API","Docs"]' && menu.dots === 2 && menu.expanded === "true", JSON.stringify(menu));
+    menu?.head === "A session of an agent in" && JSON.stringify(menu.rows) === '["API","Docs","Notes"]' && menu.dots === 3 && menu.expanded === "true", JSON.stringify(menu));
   await page.keyboard.press("Escape");
   await until(() => page.evaluate(() => document.getElementById("navnew").getAttribute("aria-expanded") === "false"));   // "close" comes after Esc
   const back = await page.evaluate(() => ({ open: document.getElementById("rowmenu").open, focus: document.activeElement?.id, expanded: document.getElementById("navnew").getAttribute("aria-expanded") }));

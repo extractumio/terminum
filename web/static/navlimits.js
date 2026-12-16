@@ -12,8 +12,8 @@ const HOUR = 3600, DAY = 24 * HOUR;
 const CLOCK = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hour12: false });
 const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "short" });
 const WHOLE = new Intl.DateTimeFormat("en", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-/** A time as the widget has room for it: today's by the clock, a later one by its day. */
-const short = (s, now) => (s - now < 20 * HOUR ? CLOCK.format(s * 1000) : WEEKDAY.format(s * 1000));
+/** A time as the widget has room for it: today's by the clock, a later day's by its day. */
+const short = (s, now) => (new Date(s * 1000).toDateString() === new Date(now * 1000).toDateString() ? CLOCK.format(s * 1000) : WEEKDAY.format(s * 1000));
 /** How long: "40 min", "3 h", "2 days". */
 const span = (s) => (s < 90 * 60 ? `${Math.max(1, Math.round(s / 60))} min` : s < 2 * DAY ? `${Math.round(s / HOUR)} h` : `${Math.round(s / DAY)} days`);
 
@@ -91,6 +91,6 @@ export function pageLimits({ box, inView }) {
     } catch { /* the list's own state says a server out of reach; the last numbers stay */ }
   };
   void read();
-  setInterval(read, 600_000);
+  setInterval(() => { if (!document.hidden) void read(); }, 600_000);
   return { draw: w.draw, heard(subscriptions) { readings = subscriptions ?? {}; w.draw(); } };
 }

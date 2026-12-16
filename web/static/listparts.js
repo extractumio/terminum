@@ -79,8 +79,8 @@ export function tagProject(line, p) {
   return cut === p.name ? "" : p.name;
 }
 
-/** In `box`'s lines, which follow a line of the same project (`sameproj`): as tiles its name is said once for
- *  those in a row, their stripes saying the rest (style.css; terminum-kanban.md AC-117). */
+/** In `box`'s lines, which follow a line of the same project (`sameproj`): as tiles such a one leaves the name
+ *  out, its stripe saying it (style.css; terminum-kanban.md AC-117). */
 export function nameOnce(box) {
   const mark = () => {
     let last = null;
