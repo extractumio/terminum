@@ -5,6 +5,7 @@
 // (AC-170), memory limits and integration (terminum-integration.md AC-186), the pool's keys beside them. The bar's
 // cog opens it for the one project shown. terminumd checks what is kept and says what is wrong.
 import { oneAtATime } from "./dialogs.js";
+import { ciPanel } from "./kanbanci.js";
 import { folderPicker } from "./kanbanfolder.js";
 import { integrationWindow } from "./kanbanintegration.js";
 import { supervisorWindow } from "./kanbansupervisor.js";
@@ -15,7 +16,7 @@ import { $, DEFAULT, api, fillSelect, hostOptions, oneProject, say as toast } fr
  *  `shownProjects()`: the projects the board shows. */
 export function projectWindow({ getMeta, reload, agents, archived, auto, deleteProject, chosen, shownProjects }) {
   const box = $("projectbox"), picker = folderPicker(), integration = integrationWindow({ getMeta });
-  const supervisor = supervisorWindow({ getMeta });
+  const supervisor = supervisorWindow({ getMeta }), ci = ciPanel(box);
   let shown = null;
 
   const say = (text) => { $("projecterror").textContent = text; $("projecterror").hidden = !text; };
@@ -45,7 +46,7 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
     $("limitsglobal").onclick = () => kept({ warn: null, end: null });
   }
 
-  /** The window's tabs (General, Agents, Auto-Dispatch, Integration, Supervisor, Memory limits, Archived): one shown, each filled as it is
+  /** The window's tabs (General, Agents, Auto-Dispatch, CI/CD, Integration, Supervisor, Memory limits, Archived): one shown, each filled as it is
    *  chosen; a new project has General alone. Done and Delete are General's. */
   const tabs = [...$("projecttabs").querySelectorAll("[role=tab]")], panels = [...box.querySelectorAll(".projpanel")];
   function show(tab) {
@@ -58,6 +59,8 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
     $("integrationok").hidden = tab !== "integration";
     $("limitsok").hidden = $("limitsglobal").hidden = tab !== "limits";
     $("projectdelete").hidden = !general || !shown || shown.id === DEFAULT;
+    if (tab === "ci") ci.open(shown.id);
+    else ci.hide();
     if (tab === "auto") auto.fill(shown);
     if (tab === "limits") openLimits(shown.id);
     if (tab === "integration") integration.open(shown.id);
@@ -145,6 +148,7 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
   });
 
   box.addEventListener("close", supervisor.reset);
+  box.addEventListener("close", ci.hide);
   $("projectok").addEventListener("click", keep);
   $("autook").addEventListener("click", oneAtATime(box, async () => { if (await auto.save()) box.close(); }));
   /** The bar's cog: the window of the one project shown; several: which one is the human's to say. */

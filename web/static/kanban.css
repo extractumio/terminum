@@ -332,3 +332,31 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 .batchrow small { color: var(--muted-text); }
 .batchresult.good { color: var(--fg); }
 .batchresult.bad { color: var(--danger-text); }
+
+/* CI/CD (AC-314). Within the project window the list scrolls under its own controls. */
+#projectbox:has(#cipanel:not([hidden])) { --w-max: 960px; }
+#cipanel, .cicontent, .cilist { min-height: 0; flex: 1 1 0; overflow-wrap: anywhere; }
+.cicontent, .cilist, .ciitem, .cijobs { display: flex; flex-direction: column; gap: var(--sp-2); }
+.cilist { overflow: auto; padding: var(--sp-1); }
+.cilist > * { flex: none; }
+.cirow { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.cirow > .seg { flex-wrap: wrap; }
+.cicontent > .cirow:first-child > .cilink { flex-basis: 7em; }
+#cipanel { overflow: auto; }
+.cicontent { min-height: 16em; }
+.cilist { min-height: 8em; }
+.cirow > .cilink, .cijob { flex: 1 1 12em; min-width: 0; }
+.cilink { color: var(--accent); text-decoration: underline; text-underline-offset: var(--sp-0); }
+.cilink:hover { color: var(--t-fg); }
+.cimeta { color: var(--muted-text); }
+.ciitem { padding: var(--sp-3); background: var(--surface-1); border-radius: var(--r-md); }
+.ciitem > .cirow > .cilink { font-weight: var(--key-weight); }
+.cijobs { background: var(--surface-0); border-radius: var(--r-sm); padding: var(--sp-2); }
+.cistate { display: inline-flex; gap: var(--sp-2); align-items: center; }
+.cistate::before { content: ""; width: var(--sp-2); height: var(--sp-2); border-radius: 50%; background: var(--signal, var(--muted)); }
+.cistate.busy { --signal: var(--waiting); }
+.cistate.bad { --signal: var(--danger); }
+.cistate.good { --signal: var(--ok); }
+@media (pointer: coarse) {
+  #cipanel :is(.cilink, .seg button) { display: inline-flex; align-items: center; min-height: var(--key-h-touch); }
+}

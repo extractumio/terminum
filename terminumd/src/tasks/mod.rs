@@ -7,6 +7,7 @@ pub mod archiving;
 pub mod attrs;
 pub mod auto;
 pub(crate) mod choices;
+mod ci;
 pub mod closeout;
 mod columns;
 pub mod comments;

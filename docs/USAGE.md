@@ -348,6 +348,19 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
   runs the task.
 - **Projects**: the key in the head chooses one; the pencil on its row, or New project…, opens its
   window.
+- **CI/CD** opens in the project window (Kanban → project cog → CI/CD). Install and sign in
+  to `gh` with `gh auth login` for GitHub.com or `glab` with `glab auth login` for GitLab.com
+  as the user running terminumd, on that machine. Choose the provider, enter `owner/repository`
+  or `group/subgroup/project` and press **Connect**. Every browser signed in to Terminum can use
+  that account. Restrict its repository permissions accordingly.
+  - **Pipelines** shows running and recent runs. **Jobs** shows the step or stage and links to
+    the provider for logs. **Cancel run** stops a run. **Retry** reruns a GitHub workflow or
+    retries failed or canceled GitLab jobs. The view refreshes every 30 seconds while visible.
+  - **Pull requests** or **Merge requests** lists open requests with matching commits from
+    those runs. A merge-result pipeline may use another SHA. Follow the request link to review
+    the diff and all checks. **Merge** submits the reviewed head. **Reject** closes the request
+    without merging or deleting its branch. Review the confirmation before either action.
+  - **Disconnect** removes the project's link. The CLI stays signed in.
 - **Agents** stand over the columns. Each project has its own pool (the Agents tab of its window).
   An agent's window: its subscription stripes and reset times, its tokens of 7 and 30 days, its
   live sessions with their tasks.

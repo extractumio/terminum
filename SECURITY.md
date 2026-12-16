@@ -35,6 +35,20 @@ Three things hold everywhere below:
   `TM_NO_LAUNCHD`, another program can serve a page there that reads the stored sign-in and asks
   for the password, through `tailscale serve` too: **do not open the page then**.
 
+## Project CI/CD
+
+Every signed-in browser can connect a repository accessible to the server's GitHub or GitLab
+CLI account and exercise that account's permissions. Use a dedicated account with the least
+access needed. The board keeps only the provider and repository path. The CLI handles sign-in.
+No project command runs. Each request uses a fixed host, a checked path and an operation
+chosen by terminumd. The page renders selected fields as text and builds links to those hosts.
+It receives neither job logs nor raw CLI diagnostics.
+
+The board asks before a remote decision. The server checks the connection and reads the item
+again. A merge also sends its head SHA to the provider. The target branch, a close, or a pipeline
+operation can still race a change between the check and the write. A timeout can follow a
+successful write. Check the provider before retrying. Repository rules and permissions apply.
+
 ## What the page shows
 
 - **Terminal output and files are text to the page**: CSP `script-src 'self'`, no eval; Markdown

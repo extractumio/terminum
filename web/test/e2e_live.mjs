@@ -22,6 +22,7 @@ import { freePort, own, shortTmp } from "./testrun.mjs";
 import { endOnSignal, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
 import { liveDrop, livePaste } from "./e2e_livepaste.mjs";
 import { liveQuick } from "./e2e_livequick.mjs";
+import { ciPrograms } from "./e2e_liveci.mjs";
 import { liveSplit, observeWidths } from "./e2e_livesplit.mjs";
 import { liveView } from "./e2e_liveview.mjs";
 import { liveRequests } from "./e2e_liverequests.mjs";
@@ -106,6 +107,7 @@ async function start(clock = process.env.TM_TEST_CLOCK_SCALE ?? "300") {
   // AC-102: pane programs (mc included) keep their temporary files inside this run's teardown.
   // a finished session stands 24 s times the slack, a timing budget like the checks' own: a busy machine slows the checks, not this close
   const env = { ...process.env, TMPDIR: tmp, TM_TEST_CLOCK_SCALE: clock, TM_TEST_CLOSE_AFTER: String(slack(7200)), TM_TEST_HOOKS: "1", TM_HOME: HOME, TM_APP_DIR: APP, TM_PORT: String(PORT), TM_TMUX_SOCKET: SOCKET, TM_LOG: process.env.TM_TEST_LOG ?? "warn", TM_BUILD_ID: UI_BUILD, TM_OSASCRIPT: OSASCRIPT };
+  Object.assign(env, ciPrograms(tmp));
   delete env.TMUX;
   proc = spawn(BIN, [], { env, stdio: ["ignore", "ignore", "inherit"] });
   for (let i = 0; i < 100; i++) {
