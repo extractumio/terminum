@@ -164,15 +164,18 @@ async function wide(browser, name) {
     for (const suite of suites) {
       const [name, run] = typeof suite === "string" ? [suite, BY_NAME[suite]] : [suite.name, suite];
       inSuite("");
+      const began = performance.now();
       await renew();
       const before = errors.length;
       inSuite(name);
       try { await run(page, live); } catch (e) { ranToItsEnd(e, `${name} ran to its end`); }
+      console.log(`Board suite ${name} took ${Math.round(performance.now() - began)} ms including page setup`);
       check(`${name}: no page errors`, errors.length === before, errors.slice(before, before + 3).join(" | "));
     }
     inSuite("");
   };
   if (NAMED.length) { await boards(NAMED); return ctx; }
+  if (BOARD_ALONE || NOTES_ALONE || BOARDS_STEP) { await boards(NOTES_ALONE ? ["liveNotes"] : Object.keys(BY_NAME)); return ctx; }
   await renew();
   if (REPLY_ALONE) { await liveAgentReply(page, live); return ctx; }
   if (INCIDENTS_ALONE) { await liveIncidents(page, live); return ctx; }
@@ -226,10 +229,6 @@ async function wide(browser, name) {
   }
   if (TASKS_ALONE) {
     await boards([liveBoardTasks, liveBoardIds, liveBoardAttrs]);
-    return ctx;
-  }
-  if (BOARD_ALONE || NOTES_ALONE || BOARDS_STEP) {
-    await boards(NOTES_ALONE ? ["liveNotes"] : Object.keys(BY_NAME));
     return ctx;
   }
   check("AC-09 the page signs in with the password; its address holds no secret", new URL(page.url()).pathname === "/sessions/" && !new URL(page.url()).search);
@@ -472,10 +471,10 @@ async function phone(browser, name) {
 }
 try {
   purge();
-  await start();
   const pw = await playwright();
   const which = process.argv.slice(2).filter((a) => ["chromium", "webkit"].includes(a));
   for (const name of which.length ? which : ["chromium", "webkit"]) {
+    await start();
     const browser = await pw[name].launch(NO_SIGNALS);
     try {
       const ctx = await wide(browser, name);
@@ -492,7 +491,6 @@ try {
     fs.rmSync(path.join(HOME, "custom.css"), { force: true });
     // the next browser starts on an empty board with no records: a check finds its own by name
     for (const f of fs.readdirSync(APP)) if (/^(kanban|web-bookmarks)/.test(f)) fs.rmSync(path.join(APP, f), { recursive: true, force: true });
-    await start();
   }
 } finally {
   await teardown();
