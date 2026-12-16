@@ -1490,8 +1490,8 @@ Scenario: AC-304 failure — nothing to show
   Then the widget is not shown and takes no room; a kind without a reading has no part, never a made-up 0%
   When a kind in view has no windows because its account has no subscription limits (AC-168), or because its usage command failed before any reading
   Then its part is its name with "no limits", or "not read", and no bar; its hover says what the usage command said and when
-  When a kind was read and its account reports no five-hour window, or none of a day or longer
-  Then that line stands in its place with an empty bar and "none", so every kind reads as the same two lines
+  When a kind was read and its account reports no five-hour window, or no week
+  Then that window has no line: only the windows the account reports are drawn
   And it is a computer's: a touch screen, a window narrower than 861 px or 520 px high or lower shows none, so the list keeps its room
 ```
 
