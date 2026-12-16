@@ -311,6 +311,25 @@ impl Projects {
         })
     }
 
+    /// Project `id`'s sessions that `keys` names, in that order, in the places they hold among its members: one not
+    /// named (a session a page's list leaves out, terminum-dispatcher.md AC-305) keeps its place.
+    pub fn arrange(&mut self, id: &str, keys: &[String]) -> Result<(), String> {
+        self.kept(|ps| {
+            let members = &mut ps.find(id)?.members;
+            let mut named: Vec<&String> = Vec::new();
+            for k in keys.iter().filter(|k| members.contains(k)) {
+                if !named.contains(&k) {
+                    named.push(k);
+                }
+            }
+            let mut next = named.clone().into_iter();
+            for m in members.iter_mut().filter(|m| named.iter().any(|k| k == m)) {
+                *m = next.next().expect("as many places as names").clone();
+            }
+            Ok(())
+        })
+    }
+
     /// Pane `key` took a message (its agent's prompt, a human's or Dispatcher's): it goes to the top of
     /// its project, the others keeping their order, kept as `members` keeps it. True when it moved.
     pub fn raise(&mut self, key: &str) -> Result<bool, String> {

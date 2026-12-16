@@ -68,6 +68,8 @@ pub struct PageSettings {
     pub color_scheme: Option<String>,
     /// the header and Files show the folder the pane's coding agent works in (AC-51)
     pub follow_agent: bool,
+    /// the session list has the sessions Dispatcher runs tasks in (terminum-dispatcher.md AC-305)
+    pub task_sessions: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,7 +116,7 @@ impl Default for Settings {
                 hosts: BTreeMap::from([("*".to_string(), "remote".to_string())]),
                 sessions: BTreeMap::new(),
             },
-            page: PageSettings { text_size: 13, markdown_size: 14, widgets: true, folds: true, color_scheme: None, follow_agent: true },
+            page: PageSettings { text_size: 13, markdown_size: 14, widgets: true, folds: true, color_scheme: None, follow_agent: true, task_sessions: false },
             hosts: Map::new(),
             attach: BTreeMap::new(),
             memory_warn_gib: 4.0,
@@ -134,7 +136,7 @@ impl Settings {
     pub fn page_json(&self) -> Value {
         let p = &self.page;
         json!({"textSize": p.text_size, "markdownSize": p.markdown_size, "history": self.tmux_history, "lastLines": if self.restore { self.last_lines } else { 0 },
-               "widgets": p.widgets, "folds": p.folds, "colorScheme": p.color_scheme, "followAgent": p.follow_agent,
+               "widgets": p.widgets, "folds": p.folds, "colorScheme": p.color_scheme, "followAgent": p.follow_agent, "taskSessions": p.task_sessions,
                "agentExitDays": self.agent_exit_days, "agentNoticesOff": self.agent_notices_off, "messages": self.messages})
     }
 }
@@ -350,6 +352,7 @@ fn apply(s: &mut Settings, key: &str, v: &Value, m: &mut Msgs) {
                     "widgets" => boolean(v, "page.widgets", &mut p.widgets, m),
                     "folds" => boolean(v, "page.folds", &mut p.folds, m),
                     "followAgent" => boolean(v, "page.followAgent", &mut p.follow_agent, m),
+                    "taskSessions" => boolean(v, "page.taskSessions", &mut p.task_sessions, m),
                     _ => m.bad(format!("unknown key page.{k}")),
                 }
             }

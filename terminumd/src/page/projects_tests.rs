@@ -354,6 +354,11 @@ fn order_members_rename_and_after() {
     assert_eq!(ps.of(A).unwrap().members, [A, C, B], "a clone goes right after its session");
     ps.members(&p1, &[B.into(), A.into()]).unwrap();
     assert_eq!(ps.of(A).unwrap().members, [B, A, C]);
+    // a page's new order names the rows its list has: one it leaves out keeps its place (terminum-dispatcher.md AC-305)
+    ps.arrange(&p1, &[C.into(), "tmux:local:terminum:%77".into(), B.into(), C.into()]).unwrap();
+    assert_eq!(ps.of(A).unwrap().members, [C, A, B], "A, not named, stays second; a stranger and a repeat change nothing");
+    ps.arrange(&p1, &[B.into(), A.into(), C.into()]).unwrap();
+    assert_eq!(ps.of(A).unwrap().members, [B, A, C]);
     ps.rename(&p1, "  API  ").unwrap();
     assert_eq!(ps.of(A).unwrap().name, "API");
     assert!(ps.rename(&p1, " ").is_err() && ps.rename(&p1, "a\u{7}").is_err());

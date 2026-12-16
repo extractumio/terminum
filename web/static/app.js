@@ -8,7 +8,7 @@ import "./pop.js";                                  // where a window flies out 
 import { Input } from "./input.js";
 import { kbdPlacer } from "./kbdplace.js";
 import { pageTasks } from "./pagetasks.js";
-import { findItem, listParts, projectOfSession, renderNav, seeWaits, serverDown, setTaskMarks, taskMarksOf } from "./nav.js";
+import { findItem, listed, listParts, projectOfSession, renderNav, seeWaits, serverDown, setTaskMarks, taskMarksOf } from "./nav.js";
 import { pageHeader } from "./header.js";
 import { banner } from "./banners.js";
 import { sessionDrawer } from "./drawer.js";
@@ -279,7 +279,7 @@ function onMessage(m) {
   rail?.seen(m);
   asked.seen(m); rowMenu.seen(m); tools.seen(m); prefs.seen(m); tasks.limits?.seen(m);
   switch (m.t) {
-    case "layout": st.groups = m.groups; tasks.layout(m.groups); place.note(); seeWaits(st.groups, st.sid); st.ran = false; if (!embedded) reminders.layout(m.groups); drawNav(); reminded.draw(); ask.sync(); tools.layoutCame(m.groups); views.forget(m.groups); break;
+    case "layout": st.groups = m.groups; tasks.layout(m.groups); place.note(); seeWaits(st.groups, st.sid); st.ran = false; if (!embedded) reminders.layout(listed(m.groups, st.sid)); drawNav(); reminded.draw(); ask.sync(); tools.layoutCame(m.groups); views.forget(m.groups); break;
     case "theme": themeSent = m.theme; applyTheme(schemes.over(m.theme)); break;
     case "hist":                                    // a reset: another pane, or its scrollback cleared
       if (m.mode === "reset") widgets.folds.reset();
@@ -315,7 +315,7 @@ function cloneRow(item) { send({ t: "clone", id: item.id }); }
 const orderList = listOrderer(st, () => arranged(drawnGroups(), st.projects, st.listOrder).map((p) => p.id), send, () => drawNav());
 const rowMenu = rowMenus({ list: $("sessions"), send, item: itemOf, projects: () => st.projects, clone: cloneRow, orderList,
   lastLines: () => settings.page().lastLines ?? 0, copy: (text) => input.copySelection(text), say: (text) => toast(text, 5000),
-  groups: () => st.groups, split: (it, side) => { pick(it.id); quick.open(side); }, keepFolded: (from, to) => { if (st.collapsed.has(from)) { st.collapsed.add(to); store.set("collapsed", [...st.collapsed]); } } });
+  groups: () => listed(st.groups, st.sid), split: (it, side) => { pick(it.id); quick.open(side); }, keepFolded: (from, to) => { if (st.collapsed.has(from)) { st.collapsed.add(to); store.set("collapsed", [...st.collapsed]); } } });
 
 // a finger resting on the keyboard button or held on the input offers Paste, Undo and Redo (AC-03)
 const editMenu = undoTouch({ button: $("kbdbtn"), field: $("kbd"), menu: rowMenu, undo: undoRedo, paste: () => input.pasteFromClipboard(), can: editChoices({ term: $("term"), item: () => itemOf(st.sid), undone: () => !!st.undone,
@@ -344,7 +344,7 @@ const reminded = reminderBox({ marks: bookmarks });
 listFoot({ store });
 const fold = fabFold({ away: () => { $("kbd").blur(); if (!$("hotkeys").hidden) showKeys(false); } });   // a phone's floating buttons under ⟨…⟩ (AC-18)
 bookmarks.onPlaced = () => { fold.sync(); tasks.placeCounts(); sent.place(); reminded.place(); };
-const drawnGroups = () => ordered(st.groups, store.get("groupOrder", [])), place = listPlace({ sid: () => st.sid, parts: () => listParts(drawnGroups(), st.projects, st.listOrder) });
+const drawnGroups = () => ordered(listed(st.groups, st.sid), store.get("groupOrder", [])), place = listPlace({ sid: () => st.sid, parts: () => listParts(drawnGroups(), st.projects, st.listOrder) });
 function drawNav() {
   if (embedded) return showCurrent(findItem(st.groups, st.sid) || null);
   reminders.show(st.sid);

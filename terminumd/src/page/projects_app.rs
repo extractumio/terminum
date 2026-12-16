@@ -169,7 +169,7 @@ pub async fn handle(app: &Shared, page: &Page, msg: &Value) {
             "rename" => ps.rename(project.as_deref().unwrap_or(""), &name),
             "delete" => ps.delete(project.as_deref().unwrap_or("")),
             "order" => ps.order(&order),
-            "members" => ps.members(project.as_deref().unwrap_or(""), &keys),
+            "members" => ps.arrange(project.as_deref().unwrap_or(""), &keys),
             _ => Err(format!("Not a project action: {action}")),
         }
     }).await;
