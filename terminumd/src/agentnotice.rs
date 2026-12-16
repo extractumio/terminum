@@ -31,8 +31,14 @@ pub const KINDS: [&str; 2] = [CODEX_SHARED, FULL_SCREEN];
 const SETTLED: u64 = 5;
 /// How long Claude Code's hidden cursor must hold: a program redrawing hides it too (the page's `!`, AC-05).
 const TUI_HOLD: Duration = Duration::from_millis(400);
-/// What is read of the pane, tab-separated; the option last (the user's tmux may hold anything there).
-const FIELDS: &str = "#{alternate_on}\t#{cursor_flag}\t#{pane_current_command}\t#{pane_tty}\t#{@tm-noticed}";
+/// What is read of the pane, tab-separated; the texts last (the user's tmux may hold anything there).
+const FIELDS: &str = "#{alternate_on}\t#{cursor_flag}\t#{pane_current_command}\t#{pane_tty}\t#{pane_in_mode}\t#{@terminum-run}\t#{@tm-noticed}\t#{pane_start_command}";
+/// FIELDS' places: the program, in a tmux mode, Dispatcher's mark, the run shown its windows, the pane's own command.
+pub(crate) const COMMAND: usize = 2;
+pub(crate) const IN_MODE: usize = 4;
+pub(crate) const RUN: usize = 5;
+pub(crate) const NOTICED: usize = 6;
+pub(crate) const START: usize = 7;
 
 /// `claude` or `codex` when the pane's program is one (a `node` Codex too) and its foreground process's
 /// words name the same; anything else is no agent of this case (vim, mc, a shell, OpenCode).
@@ -82,11 +88,11 @@ pub fn ask(app: &Shared, page: &Arc<Page>, server: &Arc<Server>, key: &str) {
     });
 }
 
-/// The pane's fields (alternate screen, cursor, program, tty, mark) and its foreground run, read now.
-async fn read(server: &Server, pane: &str) -> Result<(Vec<String>, Option<Foreground>), String> {
+/// The pane's fields (FIELDS) and its foreground run, read now.
+pub(crate) async fn read(server: &Server, pane: &str) -> Result<(Vec<String>, Option<Foreground>), String> {
     let said = tmux(server, format!("display -p -t {pane} '{FIELDS}'")).await?;
-    let f: Vec<String> = said.first().ok_or("no answer")?.splitn(5, '\t').map(str::to_string).collect();
-    if f.len() < 5 {
+    let f: Vec<String> = said.first().ok_or("no answer")?.splitn(START + 1, '\t').map(str::to_string).collect();
+    if f.len() <= START {
         return Err("short answer".into());
     }
     let tty = f[3].clone();
@@ -96,7 +102,7 @@ async fn read(server: &Server, pane: &str) -> Result<(Vec<String>, Option<Foregr
 
 async fn look(app: &Shared, page: &Page, server: &Server, pane: &str, key: &str) -> Result<(), String> {
     let (mut f, mut run) = read(server, pane).await?;
-    let wait = match run.as_ref().and_then(|r| agent(&f[2], &r.words).map(|a| (a, r))) {
+    let wait = match run.as_ref().and_then(|r| agent(&f[COMMAND], &r.words).map(|a| (a, r))) {
         // a young Codex may not have started its own MCP servers yet; Claude Code's hidden cursor must hold
         Some(("codex", r)) if r.age < SETTLED && may_attach(&r.words) => Some(Duration::from_secs(SETTLED - r.age)),
         Some(("claude", _)) if f[0] == "1" && f[1] == "0" => Some(TUI_HOLD),
@@ -110,9 +116,9 @@ async fn look(app: &Shared, page: &Page, server: &Server, pane: &str, key: &str)
             return Ok(());
         }
     }
-    let Some((agent, run)) = run.and_then(|r| agent(&f[2], &r.words).map(|a| (a, r))) else { return Ok(()) };
+    let Some((agent, run)) = run.and_then(|r| agent(&f[COMMAND], &r.words).map(|a| (a, r))) else { return Ok(()) };
     // what this run was shown and what the user turned off go first: the look for a shared server reads every process
-    let skip = |k: &&str| noticed(&f[4], run.pid).contains(k) || app.looks.settings.read().agent_notices_off.iter().any(|o| o == k);
+    let skip = |k: &&str| noticed(&f[NOTICED], run.pid).contains(k) || app.looks.settings.read().agent_notices_off.iter().any(|o| o == k);
     let (alt, cursor_on) = (f[0] == "1", f[1] == "1");
     let shared = agent == "codex" && !skip(&CODEX_SHARED) && may_attach(&run.words) && !run.children;
     let server_pid = if shared { tokio::task::spawn_blocking(codex::running).await.map_err(|e| e.to_string())? } else { None };
@@ -134,7 +140,9 @@ async fn look(app: &Shared, page: &Page, server: &Server, pane: &str, key: &str)
     let started = started(agent, &run.words);
     for kind in new {
         tracing::info!(event = "notice.shown", key, kind, pid = run.pid);
-        page.send_json(&window(key, kind, agent, server_pid, &started));
+        // the restart it offers (AC-306): where the pane would take one now; the press checks again
+        let restart = if kind == CODEX_SHARED { crate::agentrestart::offered(&f, &run.words) } else { None };
+        page.send_json(&window(key, kind, agent, server_pid, &started, restart.as_deref()));
     }
     Ok(())
 }
@@ -147,7 +155,8 @@ pub fn started(agent: &str, words: &[String]) -> Vec<String> {
 }
 
 /// The page's `notice` message: its words, each command a part of its own to copy, built on `started`.
-pub fn window(key: &str, kind: &str, agent: &str, server_pid: Option<u32>, started: &[String]) -> Value {
+/// `restart`: the line the window's Restart would start the run with again (AC-306), where it offers one.
+pub fn window(key: &str, kind: &str, agent: &str, server_pid: Option<u32>, started: &[String], restart: Option<&str>) -> Value {
     let text = |t: String| json!({"text": t});
     let cmd = |c: &str| json!({"cmd": c});
     // the run's words with `more` after them, every word quoted alike
@@ -155,7 +164,7 @@ pub fn window(key: &str, kind: &str, agent: &str, server_pid: Option<u32>, start
         let words = started.iter().map(String::as_str).chain(more.split(' '));
         cmd(&crate::termtext::posix_line(words))
     };
-    let (title, parts) = match (kind, agent) {
+    let (title, mut parts) = match (kind, agent) {
         (CODEX_SHARED, _) => ("This Codex runs without terminum", vec![
             text(format!("This Codex attached to a shared codex app-server{}, which a Codex app or an earlier Codex started. \
 That server runs terminum's tools and hooks away from this pane, so terminum cannot tell this pane's Codex: no state or plan on its row, \
@@ -188,7 +197,12 @@ its earlier output.".into()),
             text("or set alternate_screen = \"never\" under [tui] in ~/.codex/config.toml.".into()),
         ]),
     };
-    json!({"t": "notice", "id": key, "kind": kind, "title": title, "parts": parts})
+    if let Some(line) = restart {
+        parts.extend([text("Or press Restart: terminum quits this Codex while it is idle with an empty box (Ctrl+C twice, then /exit) and types \
+this into the pane's shell. A conversation it was not started in by resume starts anew; the one you leave stays saved (codex resume).".into()), cmd(line)]);
+    }
+    // `restart` null: no Restart
+    json!({"t": "notice", "id": key, "kind": kind, "title": title, "parts": parts, "restart": restart})
 }
 
 #[cfg(test)]

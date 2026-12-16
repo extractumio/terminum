@@ -41,18 +41,18 @@ fn ac153_a_pane_is_due_only_after_its_days_unopened_and_safe_to_type_into() {
 /// A stand-in agent drawing `kind`'s empty box (or `draft` in it). `how`: `cc` ends on the second
 /// Ctrl+C, `exit` only on the line /exit, `stuck` never. Codex's says "ctrl + c again to quit" after
 /// the first, as Codex does.
-struct Stage {
+pub(crate) struct Stage {
     tm: crate::testutil::Tmux,
-    server: Arc<Server>,
-    pane: String,
-    key: String,
-    app: Shared,
+    pub server: Arc<Server>,
+    pub pane: String,
+    pub key: String,
+    pub app: Shared,
     root: std::path::PathBuf,
     kind: &'static str,
 }
 
 impl Stage {
-    async fn new(name: &str, kind: &'static str, how: &str, draft: &str) -> Option<Stage> {
+    pub(crate) async fn new(name: &str, kind: &'static str, how: &str, draft: &str) -> Option<Stage> {
         let box_ = match kind {
             "codex" => format!(r#"\xe2\x80\xba {}\n"#, if draft.is_empty() { "\\e[2mAsk Codex to do anything\\e[0m" } else { draft }),
             _ => format!(r#"$r\n\xe2\x9d\xaf {draft}\n$r\n"#),
@@ -62,7 +62,7 @@ impl Stage {
     }
 
     /// `program` run by the pane's shell, ready once its screen says so.
-    async fn with(name: &str, kind: &'static str, size: (u16, u16), program: &str, ready: impl Fn(&str) -> bool, within: Duration) -> Option<Stage> {
+    pub(crate) async fn with(name: &str, kind: &'static str, size: (u16, u16), program: &str, ready: impl Fn(&str) -> bool, within: Duration) -> Option<Stage> {
         let tm = crate::testutil::Tmux::start(name, size, "/bin/sh")?;
         let pane = tm.read(&["new-window", "-d", "-P", "-F", "#{pane_id}", "/bin/sh"]).trim().to_string();
         tm.read(&["send-keys", "-t", &pane, "-l", &program.replace("{dir}", tm.dir.to_str().unwrap())]);
@@ -88,10 +88,10 @@ impl Stage {
         s.tm.read(&["set-option", "-p", "-t", &s.pane, "@terminum-seen", "1000"]);
         Some(s)
     }
-    fn command(&self) -> String {
+    pub(crate) fn command(&self) -> String {
         self.tm.read(&["display", "-p", "-t", &self.pane, "#{pane_current_command}"]).trim().to_string()
     }
-    fn screen(&self) -> String {
+    pub(crate) fn screen(&self) -> String {
         self.tm.read(&["capture-pane", "-p", "-t", &self.pane])
     }
     /// The steps of keys that went, and whether the agent ended.

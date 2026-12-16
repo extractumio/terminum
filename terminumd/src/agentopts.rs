@@ -47,23 +47,41 @@ const CODEX: Table = Table {
     left_out: &["--last", "--all", "--include-non-interactive", "--worktree", "-i", "--image"],
 };
 
-/// Codex's subcommand among `words` (after the program): the first bare word that is no option's value
-/// (`codex -m gpt-5 exec`: `exec`); none before `--` or where only options are given.
-pub fn codex_subcommand(words: &[String]) -> Option<&str> {
+/// Where Codex's subcommand stands among `words` (after the program): the first bare word that is no
+/// option's value (`codex -m gpt-5 exec`: `exec`); none before `--` or where only options are given.
+fn codex_subcommand_at(words: &[String]) -> Option<usize> {
     let mut i = 0;
     while let Some(w) = words.get(i) {
-        i += 1;
         if w == "--" {
             return None;
         }
         if !w.starts_with('-') {
-            return Some(w);
+            return Some(i);
         }
-        if CODEX.value.contains(&w.as_str()) || CODEX.many.contains(&w.as_str()) {
-            i += 1;
-        }
+        i += if CODEX.value.contains(&w.as_str()) || CODEX.many.contains(&w.as_str()) { 2 } else { 1 };
     }
     None
+}
+
+/// Codex's subcommand among `words` (after the program): `codex_subcommand_at`'s word.
+pub fn codex_subcommand(words: &[String]) -> Option<&str> {
+    codex_subcommand_at(words).map(|at| words[at].as_str())
+}
+
+/// The conversation `words` (after the program) started Codex in, as the words that start it there
+/// again: `resume` or `fork` with `--last` where given (a bare word is then the prompt), else with the
+/// session they name (`resume 3f2a`: the first bare word after the subcommand that is no option's
+/// value; the next one is the prompt), else alone (its picker); none for a new conversation.
+pub fn codex_session(words: &[String]) -> Vec<String> {
+    let Some(at) = codex_subcommand_at(words).filter(|at| matches!(words[*at].as_str(), "resume" | "fork")) else { return Vec::new() };
+    let after = &words[at + 1..];
+    let mut out = vec![words[at].clone()];
+    if after.iter().take_while(|w| *w != "--").any(|w| w == "--last") {
+        out.push("--last".into());
+    } else if let Some(i) = codex_subcommand_at(after) {
+        out.push(after[i].clone());
+    }
+    out
 }
 
 /// `words` (after the program) as `agent`'s options for its resume, None where that cannot be told
@@ -135,6 +153,20 @@ mod hookopts_tests {
         assert_eq!(r("codex", "--dangerously-bypass-approvals-and-sandbox -i a.png b.png -c k=v fix it").as_deref(),
                    Some("--dangerously-bypass-approvals-and-sandbox -c k=v"));
         assert_eq!(r("codex", "resume --last --all").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn ac306_the_conversation_a_codex_was_started_in_is_named_again() {
+        let s = |line: &str| codex_session(&line.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>()).join(" ");
+        assert_eq!(s("resume 3f2a --yolo"), "resume 3f2a");
+        assert_eq!(s("--yolo -m gpt-5 resume -c k=v 3f2a go on"), "resume 3f2a", "options before it, a value and the prompt after");
+        assert_eq!(s("resume --last --all"), "resume --last");
+        assert_eq!(s("resume --last fix the tests"), "resume --last", "with --last a bare word is the prompt, never typed");
+        assert_eq!(s("resume"), "resume", "its picker");
+        assert_eq!(s("fork 3f2a"), "fork 3f2a");
+        for fresh in ["", "--yolo", "fix the resume flow", "--yolo -- resume 3f2a", "-m resume"] {
+            assert_eq!(s(fresh), "", "{fresh:?}: a new conversation");
+        }
     }
 
     #[test]

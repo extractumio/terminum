@@ -33,7 +33,7 @@ const FIELDS: &str = "#{@terminum-seen}\t#{@terminum-run}\t#{pane_in_mode}\t#{pa
 /// Between the two Ctrl+C: inside the agents' window for a second press (Claude Code's is under a second).
 const PRESS_GAP: Duration = Duration::from_millis(300);
 /// How long after the agent ended its summary is written: its shell's prompt comes first.
-const PROMPT_FIRST: Duration = Duration::from_millis(300);
+pub(crate) const PROMPT_FIRST: Duration = Duration::from_millis(300);
 /// How long the look waits for a tmux answer: a host that does not answer delays only its own panes.
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -70,7 +70,7 @@ enum Due {
 /// Whether the pane's own program is a bare shell (none named: tmux's default, a shell; flags such
 /// as `-l` only, no command): an agent that is its own program, or a shell's `-c` command, takes its pane, and
 /// maybe its session, with it when it ends.
-fn shell_root(start: &str) -> bool {
+pub(crate) fn shell_root(start: &str) -> bool {
     let mut words = start.trim().trim_matches('"').split_whitespace();
     words.next().is_none_or(|first| is_shell(first) && words.all(|w| w.starts_with('-')))   // a `-c`'s command is a word
 }
@@ -175,7 +175,7 @@ async fn ended(server: &Server, pane: &str) -> bool {
 }
 
 /// `keys` into `pane`, in order.
-async fn send(server: &Server, pane: &str, keys: &[&str]) -> Result<(), String> {
+pub(crate) async fn send(server: &Server, pane: &str, keys: &[&str]) -> Result<(), String> {
     for k in keys {
         ask(server, format!("send-keys -t {pane} {k}")).await.map_err(|e| format!("tmux did not take it: {e}"))?;
     }
@@ -183,18 +183,20 @@ async fn send(server: &Server, pane: &str, keys: &[&str]) -> Result<(), String> 
 }
 
 /// Ctrl+C, Ctrl+C, then `/exit` and Enter while the agent stays; each key only while `holds` says
-/// none. Whether it ended, or why not, and how many steps of keys went.
-async fn end(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, kind: &str, first: &Pane, at: Instant) -> (usize, Result<(), String>) {
-    let _held = server.typing(pane).lock_owned().await;
+/// none. Whether it ended, or why not, and how many steps of keys went. The caller holds the pane's typing queue.
+pub(crate) async fn quit<F, Fut>(app: &Shared, server: &Arc<Server>, pane: &str, who: crate::inputs::Who, program: &str, holds: F) -> (usize, Result<(), String>)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
     // (as logged, tmux's keys, whether the agent may have ended after them)
     let steps: [(&str, &[&str], bool); 3] = [("<C-c>", &["C-c"], false), ("<C-c>", &["C-c"], true), ("/exit<Enter>", &["-l /exit", "Enter"], true)];
     for (i, (words, keys, may_end)) in steps.into_iter().enumerate() {
-        if let Some(why) = holds(app, server, pane, key, kind, first, at).await {
+        if let Some(why) = holds().await {
             return (i, Err(if i == 0 { why } else { format!("after {i} key(s): {why}") }));
         }
         let sent = send(server, pane, keys).await;
-        let who = crate::inputs::Who { sender: crate::tasks::store::DISPATCHER, component: "idleexit", ..Default::default() };
-        crate::inputs::wrote(app, who, "keys", server, pane, words, sent.clone().err(), None);
+        crate::inputs::wrote(app, who.clone(), "keys", server, pane, words, sent.clone().err(), None);
         if let Err(e) = sent {
             return (i, Err(e));
         }
@@ -204,7 +206,14 @@ async fn end(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, kind: &s
             return (i + 1, Ok(()));
         }
     }
-    (steps.len(), Err(format!("{} still runs after Ctrl+C twice and /exit", first.command)))
+    (steps.len(), Err(format!("{program} still runs after Ctrl+C twice and /exit")))
+}
+
+/// The idle exit's keys (`quit`), each only while `holds` says none.
+async fn end(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, kind: &str, first: &Pane, at: Instant) -> (usize, Result<(), String>) {
+    let _held = server.typing(pane).lock_owned().await;
+    let who = crate::inputs::Who { sender: crate::tasks::store::DISPATCHER, component: "idleexit", ..Default::default() };
+    quit(app, server, pane, who, &first.command, || holds(app, server, pane, key, kind, first, at)).await
 }
 
 /// The summary of the agent that ended, written into its pane once its shell is back (none where the pane went).
@@ -294,4 +303,4 @@ pub async fn run(app: Shared) {
 
 #[cfg(test)]
 #[path = "idle_exit_tests.rs"]
-mod tests;
+pub(crate) mod tests;

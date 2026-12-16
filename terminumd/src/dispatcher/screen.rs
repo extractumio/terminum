@@ -98,7 +98,15 @@ pub fn read(kind: &str, raw: &[String]) -> Screen {
     }
 }
 
-pub(super) fn interrupt_ready(kind: &str, raw: &[String]) -> bool {
+/// Whether the screen says "esc to interrupt" anywhere, as an agent at work does in its status line, whatever
+/// that line's first words are (Codex names what it reasons about there); an agent's own text may say it too.
+pub fn says_interrupt(raw: &[String]) -> bool {
+    let text: Vec<String> = raw.iter().map(|raw| row_of(raw).text).collect();
+    text.join(" ").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().contains("esc to interrupt")
+}
+
+/// Whether `kind`'s screen shows an empty box and no turn at work (no status saying "esc to interrupt").
+pub fn interrupt_ready(kind: &str, raw: &[String]) -> bool {
     if read(kind, raw) != Screen::Empty {
         return false;
     }

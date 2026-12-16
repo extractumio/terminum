@@ -87,34 +87,45 @@ fn cmds(v: &Value) -> Vec<String> {
 #[test]
 fn ac208_each_window_names_what_is_lost_and_the_commands_to_copy() {
     let plain = started("codex", &w("codex"));
-    let shared = window("tmux:local:terminum:%4", CODEX_SHARED, "codex", Some(77), &plain);
+    let shared = window("tmux:local:terminum:%4", CODEX_SHARED, "codex", Some(77), &plain, None);
     assert_eq!((shared["t"].as_str(), shared["id"].as_str(), shared["kind"].as_str()), (Some("notice"), Some("tmux:local:terminum:%4"), Some(CODEX_SHARED)));
     assert_eq!(cmds(&shared), ["codex -c tui.alternate_screen=never", "codex --no-daemon", "codex features disable daemon_auto_start", "codex app-server daemon stop"]);
     let words = shared["parts"].to_string();
     assert!(words.contains("(process 77)") && words.contains("task board") && words.contains("start it again"), "{words}");
-    let claude = window("k", FULL_SCREEN, "claude", None, &started("claude", &w("claude")));
+    let claude = window("k", FULL_SCREEN, "claude", None, &started("claude", &w("claude")), None);
     assert_eq!((claude["title"].as_str(), cmds(&claude)), (Some("Claude Code runs full screen"), vec!["/tui classic".to_string(), r#"claude --settings '{"tui":"default"}'"#.to_string()]));
     assert!(claude["parts"].to_string().contains("\\\"tui\\\": \\\"default\\\""));
-    let codex = window("k", FULL_SCREEN, "codex", None, &plain);
+    let codex = window("k", FULL_SCREEN, "codex", None, &plain, None);
     assert_eq!((codex["title"].as_str(), cmds(&codex)), (Some("Codex runs full screen"), vec!["codex -c tui.alternate_screen=never".to_string()]));
     assert!(codex["parts"].to_string().contains("scrollback"));
+}
+
+#[test]
+fn ac306_the_window_names_its_restart_only_where_one_is_offered() {
+    let plain = started("codex", &w("codex"));
+    let with = window("k", CODEX_SHARED, "codex", Some(77), &plain, Some("codex resume 3f2a --no-daemon"));
+    assert_eq!(with["restart"].as_str(), Some("codex resume 3f2a --no-daemon"));
+    assert_eq!(cmds(&with).last().map(String::as_str), Some("codex resume 3f2a --no-daemon"), "the line it types, to read and copy");
+    assert!(with["parts"].to_string().contains("Or press Restart"));
+    let without = window("k", CODEX_SHARED, "codex", Some(77), &plain, None);
+    assert!(without["restart"].is_null() && !without["parts"].to_string().contains("Restart"), "{without}");
 }
 
 #[test]
 fn ac208_the_commands_start_the_agent_again_as_this_run_was_started() {
     // the user's alias or function (codsp) runs the real program with its options: those, not a plain codex; its prompt left out
     let run = w("/opt/homebrew/lib/node_modules/@openai/codex/vendor/bin/codex --no-alt-screen --dangerously-bypass-approvals-and-sandbox -m gpt-5 fix the tests");
-    assert_eq!(cmds(&window("k", CODEX_SHARED, "codex", None, &started("codex", &run)))[..2],
+    assert_eq!(cmds(&window("k", CODEX_SHARED, "codex", None, &started("codex", &run), None))[..2],
                ["codex --no-alt-screen --dangerously-bypass-approvals-and-sandbox -m gpt-5 -c tui.alternate_screen=never",
                 "codex --no-alt-screen --dangerously-bypass-approvals-and-sandbox -m gpt-5 --no-daemon"]);
     // a node Codex, a resumed one (the session it picked is no option to repeat), a value that needs quoting
     assert_eq!(started("codex", &w("node /x/codex/bin/codex.js resume 3f2a --yolo")), ["codex", "--yolo"]);
     let quoted = vec!["claude".to_string(), "--append-system-prompt".into(), "be brief".into(), "--model".into(), "opus".into()];
-    assert_eq!(cmds(&window("k", FULL_SCREEN, "claude", None, &started("claude", &quoted)))[1],
+    assert_eq!(cmds(&window("k", FULL_SCREEN, "claude", None, &started("claude", &quoted), None))[1],
                r#"claude --append-system-prompt 'be brief' --model opus --settings '{"tui":"default"}'"#);
     // a run with --settings of its own: no line that would drop it, only /tui classic
     let own = started("claude", &w("claude --settings /Users/alex/s.json --verbose"));
-    assert_eq!(cmds(&window("k", FULL_SCREEN, "claude", None, &own)), ["/tui classic"]);
+    assert_eq!(cmds(&window("k", FULL_SCREEN, "claude", None, &own, None)), ["/tui classic"]);
     // a secret among the options, or words that cannot be read: the program's name alone
     assert_eq!(started("codex", &w("codex --yolo --api-key=opensesame-value")), ["codex"]);
     assert_eq!(started("codex", &w("vim")), ["codex"]);
