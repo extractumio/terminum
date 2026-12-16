@@ -17,9 +17,17 @@ pub struct Down;
 /// (status, parsed JSON or None) of one request; a POST always carries a JSON body. `timeout`
 /// is the whole call's: connect, write and every read share it.
 pub fn call(sock: &Path, method: &str, path: &str, body: Option<&Value>, timeout: Duration) -> Result<(u16, Option<Value>), Down> {
+    request(sock, method, path, body, timeout, None)
+}
+
+pub(super) fn request(sock: &Path, method: &str, path: &str, body: Option<&Value>, timeout: Duration, bearer: Option<&str>) -> Result<(u16, Option<Value>), Down> {
     let end = Instant::now() + timeout;
     let mut s = crate::runlink::connect_within(sock, timeout).map_err(|_| Down)?;
     let mut req = format!("{method} {path} HTTP/1.0\r\nHost: localhost\r\n");
+    if let Some(token) = bearer {
+        if !token.bytes().all(|c| c.is_ascii_hexdigit()) { return Err(Down); }
+        req.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
     let data = if method == "GET" { None } else { Some(body.cloned().unwrap_or_else(|| json!({})).to_string()) };
     if let Some(d) = &data {
         req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", d.len()));

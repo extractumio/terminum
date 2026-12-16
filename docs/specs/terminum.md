@@ -102,7 +102,7 @@ Open questions:
 | AC-151 | [SHOULD / P1] | The Message history at `/history/`, Messages among the sections (AC-167): every message kept, a reading column beside a rail of quick filters with counts; each row says when, who sent it (the user, Dispatcher, a manager) to which agent or a shell, in which session, project and tasks, right over its text; found by its words, the best matches first (BM25) or newest first by day, narrowed by kind, sender, days (a strip of a column a day), project, session and task, all in the address; a message opens its session there, its tasks, shows what was sent around it, copies. |
 | AC-152 | [SHOULD / P1] | The Dashboard at `/dashboard/` has four tabs, You, Tasks (AC-176), System (AC-171) and Costs (AC-172), over one period (a day, 2 weeks, a month, a quarter, a year) and one project or all. You shows how much the user works here, how engaged and how loaded, never counting Dispatcher: active time, active days, engagement (the share of active minutes they acted or read in, from the interaction log, AC-175), the longest stretch, switches between sessions, board actions, how long tasks waited for them, off hours, the phone's share, each against the span before; active time by project, context switching against the usual, the working day, the week's hours, the projects, the sessions at once, the board actions. |
 | AC-165 | [MUST / P0] | One question at a time: a dialog asked while another is open (the page's, the Files panel's) waits for that one's answer, so one Enter, Esc or press answers one question; a window that keeps something sends it once, Enter again and Esc waiting until terminumd answered. |
-| AC-167 | [MUST / P0] | One switcher of the sections (Sessions, Kanban, Dashboard, Messages) stands first in every page's top left corner, the shown one marked, any other one press away; words where they fit, icons where not; the session list's filter folds to a key beside it. |
+| AC-167 | [MUST / P0] | One switcher of the sections (Sessions, Kanban, Dashboard, Messages, Hub) stands first in every page's top left corner, the shown one marked, any other one press away; words where they fit, icons where not; the session list's filter folds to a key beside it. |
 | AC-171 | [SHOULD / P1] | The Dashboard's System tab shows the sessions Dispatcher started and how their tasks ended, the failures by reason (tasks, writes, schedules' firings), the agents' load, a session's length, the schedules' firings. |
 | AC-172 | [SHOULD / P1] | The Dashboard's Costs tab shows what the sessions Dispatcher started spent: dollars at list prices and tokens by agent, project and model, a task's cost, and each agent's use against its limits. |
 | AC-173 | [SHOULD / P1] | Every dialog has the size its use needs: one to type in or to read takes 80% of the width and height of the window it opens over (the dialog under it, the terminal, else the browser's window), its text field taking the rest; a question or a form stays as tall as its content; each kind between a floor and a ceiling; every dialog's buttons stay in sight at its foot while its content scrolls. |
@@ -1051,7 +1051,7 @@ Scenario: AC-165 edge — Enter again while it is kept
 
 ```gherkin
 Scenario: AC-167 happy path — one switcher on every page
-  Given the sections Sessions (`/sessions/`), Kanban (`/kanban/`), Dashboard (`/dashboard/`) and Messages (`/history/`, and its page `/scheduled/`)
+  Given the sections Sessions (`/sessions/`), Kanban (`/kanban/`), Dashboard (`/dashboard/`) Messages (`/history/`, and its page `/scheduled/`) and Hub (`/hub/`)
   Then every page holds them as one segmented control of links in that order, first in its top left corner: in the session list's head on the session page and the board, in the page's head on the others
   And the section shown is marked, one press opens any other, each key says its name to a reader and what it holds in its tooltip
   And no other key or menu row of a page leads to a section
@@ -1064,7 +1064,7 @@ Scenario: AC-167 happy path — tasks that wait
 
 Scenario: AC-167 edge — words where they fit
   Then a page's head 620 px wide or more and a list's head 610 px wide or more show each section's icon and word, the keys of one width; a narrower page's head, and a list's head from 370 px, the shown section's word and the others' icons; a narrower list's head icons only
-  And as a list narrows the words fold from the right, one section at a time: Messages first (under 610 px), then Dashboard (under 520 px), then Sessions and Kanban (under 450 px), the shown one's last; none of them wraps the head to a second line
+  And as a list narrows the words fold from the right, one section at a time: Hub and Messages first (under 610 px), then Dashboard (under 520 px), then Sessions and Kanban (under 450 px), the shown one's last; none of them wraps the head to a second line
   And in a list too narrow for one line (under about 270 px) the head's keys stand on a line under the sections; none is cut, none over another; the head is then taller, and the list's first group starts under the terminal's top
 
 Scenario: AC-167 edge — the filter gives its room

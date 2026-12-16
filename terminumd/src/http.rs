@@ -207,6 +207,7 @@ mod page_tests {
         let pages = [
             ("index.html", include_str!("../../web/static/index.html")),
             ("kanban.html", include_str!("../../web/static/kanban.html")),
+            ("hub.html", include_str!("../../web/static/hub.html")),
             ("history.html", include_str!("../../web/static/history.html")),
             ("dashboard.html", include_str!("../../web/static/dashboard.html")),
             ("scheduled.html", include_str!("../../web/static/scheduled.html")),

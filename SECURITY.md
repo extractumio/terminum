@@ -48,6 +48,25 @@ Three things hold everywhere below:
   and Copy shows only its line count and first line: **check what you paste** (Ask and [+] show
   it whole).
 
+## Message Hub
+
+Every signed-in browser can read and answer all Hub conversations, including over Tailscale. Connect only
+data suitable for that audience. The page renders message text and one plain attachment as inert text.
+Sender, author, priority hints and destination labels are assertions of the connected service. Check the
+owner-assigned connection name before acting. A choice records an answer. The sender controls any external effect.
+
+The private `hub.sock` accepts per-connection bearer credentials. It grants no browser, CLI or terminal access.
+Trust the OS account and local processes. A process running as the same user can already access the private
+state directory. Keep adapter grants separate from terminal environments. The server stores hashed verifiers
+and plaintext messages and answers in `hub.sqlite`. A stopped provider adapter can leave addresses, destination
+IDs and pending posts in `hub-<connection-id>.sqlite` in the same folder. After revocation remove that file
+separately. Deletion does not erase backups. Stop bridges before restoring state and reconcile deliveries first.
+
+Only the operator selects a fixed webhook endpoint. Never forward a URL supplied by an event. The bridge
+validates public resolution, connects to the checked address with TLS hostname verification, signs requests
+and refuses redirects. Do not retry an uncertain send. Revocation cannot retract work already claimed.
+See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
+
 ## Terminals and files
 
 | Threat | Defense |

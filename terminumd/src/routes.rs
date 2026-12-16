@@ -81,6 +81,7 @@ pub fn pages(app: Shared) -> Router {
         .nest("/fb", files_api(&app))
         .merge(crate::tasks::api::routes())
         .merge(crate::reports::api::routes())
+        .merge(crate::hub::pages())
         .merge(crate::messages::api::routes())
         .merge(crate::dashboard::routes())
         .merge(crate::interact::routes())

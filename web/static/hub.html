@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<meta name="build" content="__BUILD__">
+<base href="/">
+<title>Message Hub · terminum</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="controls.css">
+<link rel="stylesheet" href="shapes.css">
+<link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="grain.css">
+<link rel="stylesheet" href="msgpage.css">
+<link rel="stylesheet" href="hub.css">
+<style id="customcss"></style>
+</head>
+<body class="msg-page hub-page">
+<main id="mpage">
+  <header id="bar" class="wavebar">
+    <h1 class="mtitle">Message Hub</h1>
+    <nav class="sections seg" aria-label="Sections"></nav>
+    <span class="mgrow"></span>
+    <span id="hubstatus" class="msum" role="status"></span>
+    <button id="hubsettings" class="icon" type="button" title="Hub settings" aria-label="Hub settings" aria-haspopup="dialog"><svg class="lu" viewBox="0 0 24 24" aria-hidden="true" style="--s:16px"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></button>
+  </header>
+  <div id="huberror" class="merr" role="alert" hidden></div>
+  <div id="hub" class="hub">
+    <aside class="hub-list">
+      <div class="hrow"><h2 class="mgrow">Inbox <span id="total" class="msum"></span></h2>
+        <button type="button" class="icon" id="reload" aria-label="Refresh" title="Refresh conversations"></button>
+      </div>
+      <input id="query" type="search" class="field" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" maxlength="128">
+      <select class="field" id="source" aria-label="Filter by connection"></select>
+      <div id="hubviews" class="seg" role="group" aria-label="Conversations"></div>
+      <div id="threads" class="hscroll"></div>
+      <div class="hrow" id="paging"></div>
+    </aside>
+    <section class="hub-reader" id="reader" aria-label="Conversation"></section>
+    <aside class="hub-file" id="preview" aria-label="File preview" hidden></aside>
+  </div>
+</main>
+<dialog id="hubbox" class="dlg hub-box" aria-labelledby="boxlabel"></dialog>
+<script type="module" src="grain.js"></script>
+<script type="module" src="hub.js"></script>
+</body>
+</html>

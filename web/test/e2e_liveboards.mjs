@@ -16,6 +16,7 @@ import { liveDispatcher, liveDispatcherReal } from "./e2e_livedispatcher.mjs";
 import { liveBackground } from "./e2e_livebackground.mjs";
 import { liveArchived } from "./e2e_livearchived.mjs";
 import { liveWaitingRun } from "./e2e_livewaiting.mjs";
+import { liveHub } from "./e2e_livehub.mjs";
 import { liveHistory, liveHistoryPhone } from "./e2e_livehistory.mjs";
 import { liveFolded, liveSchedules } from "./e2e_liveschedules.mjs";
 import { liveQueue } from "./e2e_livequeue.mjs";
@@ -25,7 +26,7 @@ import { liveRaise } from "./e2e_livelistplace.mjs";
 
 const edge = (part) => (p, o) => liveBoardEdge(p, { ...o, part });
 /** The board's suites in their order, by the name a run starts one alone with (the full run's retry): each on a page of its own */
-export const BY_NAME = { liveNotes, liveBoard, liveBoardSort, liveBoardEdge0: edge(0), liveBoardEdge1: edge(1), liveBoardSessions, liveBoardAgents,
+export const BY_NAME = { liveNotes, liveHub, liveBoard, liveBoardSort, liveBoardEdge0: edge(0), liveBoardEdge1: edge(1), liveBoardSessions, liveBoardAgents,
   liveBoardBusy, liveBoardSignin, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveBackground, liveArchived, liveHistory, liveFolded,
   liveSchedules, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise };
 export const BOARDS = Object.keys(BY_NAME).filter((n) => n !== "liveNotes");

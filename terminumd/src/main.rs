@@ -29,6 +29,7 @@ mod files;
 mod folders;
 mod fslock;
 mod hosts;
+mod hub;
 mod integrate;
 mod hotkeys;
 mod http;
@@ -283,6 +284,7 @@ async fn serve() {
     let cfg = Config { port: env.port, agent: false, service, text_max: env.text_max,
         history: env.history as i64, dir: dir.clone(), home: home.clone(), agent_token: String::new() };
     let app = build_app(cfg, &env, looks, link, &env.tmux_socket);
+    hub::start(app.clone());
     agentmarks::import_notes(&mut app.bookmarks.lock(), &dir);   // 0.23's notes are agents' bookmarks now (AC-98)
     page::bookmarks::adopt(&app);   // a file before version 3: its bookmarks take their projects
     tracing::info!(event = "start", port = env.port, pid = std::process::id(), build = config::build_id(), socket = %env.tmux_socket);

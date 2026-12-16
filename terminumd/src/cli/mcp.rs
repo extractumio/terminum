@@ -107,7 +107,7 @@ pub fn env_of(get: impl Fn(&str) -> Option<String>) -> Env {
 
 /// The next line (lossy UTF-8, without its newline), None at EOF or a read error; a line over
 /// MAX_LINE comes back as "" plus a marker the parser refuses.
-fn read_line(r: &mut impl BufRead) -> Option<String> {
+pub(super) fn read_line(r: &mut impl BufRead) -> Option<String> {
     let mut buf = Vec::new();
     let n = r.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf).ok()?;
     if n == 0 {
@@ -126,11 +126,11 @@ fn read_line(r: &mut impl BufRead) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).trim_end_matches(['\n', '\r']).to_string())
 }
 
-fn error(id: &Value, code: i64, message: &str) -> Option<String> {
+pub(super) fn error(id: &Value, code: i64, message: &str) -> Option<String> {
     Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}).to_string())
 }
 
-fn result(id: &Value, result: Value) -> Option<String> {
+pub(super) fn result(id: &Value, result: Value) -> Option<String> {
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string())
 }
 
@@ -246,13 +246,17 @@ fn socket_path(env: &Env) -> String {
     env.tmux.as_deref().and_then(|t| t.split(',').next()).unwrap_or("").chars().take(300).collect()
 }
 
+pub(super) fn handshake(params: &Value, name: &str) -> Value {
+    let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+    let version = VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(DEFAULT_VERSION);
+    json!({"protocolVersion": version, "capabilities": {"tools": {}},
+                       "serverInfo": {"name": name, "version": crate::config::build_id()}})
+}
+
 /// Outside a pane a sink knows (`in_pane` false) the session pays for no instructions and no tools
 /// (under a shared Codex app-server, one tool: AC-207).
 fn initialize(params: &Value, in_pane: bool, role: Role) -> Value {
-    let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
-    let version = VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(DEFAULT_VERSION);
-    let mut r = json!({"protocolVersion": version, "capabilities": {"tools": {}},
-                       "serverInfo": {"name": "terminum", "version": crate::config::build_id()}});
+    let mut r = handshake(params, "terminum");
     if in_pane {
         r["instructions"] = match role {
             Role::Worker | Role::Token { manager: false } => json!(INSTRUCTIONS),
