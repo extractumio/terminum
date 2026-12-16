@@ -7,7 +7,7 @@ import { agentName, metaLine } from "./nav.js";
 import { agentFace } from "./kanbanagentview.js";
 import { el } from "./listparts.js";
 import { sessionUrl } from "./tasklink.js";
-import { $, agentsOf, api, say, slotsUsed } from "./kanbanutil.js";
+import { $, agentsOf, api, fillSelect, say, showError, slotsUsed } from "./kanbanutil.js";
 
 const MOST_ACROSS = 4;                             // tiles on a line: more go to the next, rows kept even
 
@@ -45,14 +45,13 @@ function pickAgent(p, projects, meta, now) {
     const o = offer(q, meta, now), agents = o.agents ?? [];
     list.replaceChildren(...agents.map((a) => tile(a, now, a.id === o.last)));
     box.style.setProperty("--across", agents.length ? Math.ceil(agents.length / Math.ceil(agents.length / MOST_ACROSS)) : 1);
-    why.textContent = o.why ?? "";
-    why.hidden = !o.why;
+    showError(why, o.why);
     return list.firstChild;
   };
   $("agentpicktitle").textContent = projects.length ? "A new session" : `A session in ${p.name}`;
   $("agentpickin").hidden = !projects.length;
-  sel.replaceChildren(...projects.map((q) => Object.assign(el("option", "", q.name), { value: q.id, selected: q.id === p.id })));
-  const chosen = () => projects.find((q) => String(q.id) === sel.value) ?? p;
+  fillSelect(sel, projects.map((q) => [q.id, q.name]), p.id);
+  const chosen = () => projects.find((q) => q.id === sel.value) ?? p;
   sel.onchange = () => show(chosen());
   const first = show(p);
   box.returnValue = "";

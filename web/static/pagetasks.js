@@ -6,7 +6,6 @@ import { findItem, serverDown } from "./nav.js";
 import { taskLines } from "./tasklines.js";
 import { asksFold } from "./askfold.js";
 import { navSession, pageStarter } from "./navsession.js";
-import { nameOnce } from "./listparts.js";
 import { pageLimits } from "./navlimits.js";
 
 /** `box` holds the lines; `projects()`: the list's projects, which name a task's line; `here()`: the project of the
@@ -17,7 +16,6 @@ export function pageTasks({ box, embedded, say, show, projects, here, menu }) {
   if (!embedded) addEventListener("popstate", () => { const id = addressedSession(); if (id) show(id); });
   const lines = taskLines(box, (id) => { location.href = taskUrl(id); }, (text) => say(text, 6000), (id) => projects().find((p) => p.id === id));
   if (!embedded) navSession({ inView: here, menu, start: pageStarter() });
-  nameOnce(box);
   const counts = asksFold({ box, counters: document.getElementById("askcount") });   // the waiting agents' lines too (waiting.js)
   return {
     /** The list's limits, of the shown session's project (terminum-dispatcher.md AC-304); none where the page is embedded. */

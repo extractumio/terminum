@@ -6,6 +6,7 @@
 // counter with a line not looked at since it came wears a ring whose glow pulses slowly (askfold.css). A tap opens its lines as a sheet (fabpane.js placeModal); a tap outside,
 // Esc, a line pressed or its last line going closes it. The lines keep their own ways (×, open, terminumd).
 import { floats, FLOATING } from "./fold.js";
+import { markSameProject } from "./listparts.js";
 import { placeModal } from "./fabpane.js";
 
 const $ = (id) => document.getElementById(id);
@@ -44,6 +45,7 @@ export function asksFold({ box, counters }) {
 
   /** The counters as the lines stand now; folding only where the buttons float. */
   function sync() {
+    markSameProject(box);                          // the tiles' look where the lines are not folded (style.css)
     const on = floats();
     body.classList.toggle("asksfold", on);
     if (!on) close();

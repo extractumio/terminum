@@ -6,8 +6,8 @@ import { sessionStarter } from "./kanbansession.js";
 import { api, say } from "./kanbanutil.js";
 import { pointerKey } from "./listparts.js";
 
-/** `inView()`: the project in view, or null; `menu(key, pick)`: the projects' menu under the key; `start(p, inferred)`:
- *  inferred when the project was not the user's press but the one in view. */
+/** `inView()`: the project in view, or null; `menu(key, pick)`: the projects' menu under the key; `start(p, choose)`:
+ *  choose when the project was not the user's press but the one in view (kanbansession.js). */
 export function navSession({ inView, menu, start }) {
   const key = pointerKey(document.getElementById("navnew"));   // a pointer's press leaves no focus ring
   const titled = () => {

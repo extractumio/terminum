@@ -79,7 +79,7 @@ const st = {
 const itemOf = (id) => findItem(st.groups, id)?.item ?? null;
 
 // ---------- connection (conn.js) ----------
-const conn = connection({ parse: (data) => trace.parse(data), onMessage: (m) => (m.t === "subscriptions" ? tasks.limits?.heard(m.subscriptions) : onMessage(m)), status,
+const conn = connection({ parse: (data) => trace.parse(data), onMessage: (m) => onMessage(m), status,
   busy: () => [$("files"), ...$("filewin").querySelectorAll("iframe")].some((f) => { try { return f.contentWindow?.fbBusy?.(); } catch { return false; } }),
   onOpen: (ws) => {
     trace.connected(send, ws);
@@ -277,7 +277,7 @@ function onMessage(m) {
   if (answer(m)) return;
   bookmarks.seen(m);
   rail?.seen(m);
-  asked.seen(m); rowMenu.seen(m); tools.seen(m); prefs.seen(m);
+  asked.seen(m); rowMenu.seen(m); tools.seen(m); prefs.seen(m); tasks.limits?.seen(m);
   switch (m.t) {
     case "layout": st.groups = m.groups; tasks.layout(m.groups); place.note(); seeWaits(st.groups, st.sid); st.ran = false; if (!embedded) reminders.layout(m.groups); drawNav(); reminded.draw(); ask.sync(); tools.layoutCame(m.groups); views.forget(m.groups); break;
     case "theme": themeSent = m.theme; applyTheme(schemes.over(m.theme)); break;
@@ -301,7 +301,7 @@ function onMessage(m) {
     case "plan": case "plannew": showCurrent.plan.onMessage(m); break;   // the Plan pane (AC-97)
     case "sentone": case "sentnew": sent.onMessage(m); break;
     case "taskchange": madeHere.heard(m); break;   // the tasks made in the session shown (terminum-kanban.md AC-150)
-    case "projects": st.projects = Array.isArray(m.items) ? m.items : []; st.listOrder = Array.isArray(m.order) ? m.order : []; place.note(); bookmarks.changed(); reminders.draw(); tasks.limits?.draw(); break;   // the list, the projects the list below it names, the lines' names
+    case "projects": st.projects = Array.isArray(m.items) ? m.items : []; st.listOrder = Array.isArray(m.order) ? m.order : []; place.note(); bookmarks.changed(); reminders.draw(); break;   // the list, the projects the list below it names, the lines' names
     case "taskmarks": setTaskMarks(m); bookmarks.changed(); tasks.marks(m); break;   // the rows' marks, the Plan button (terminum-kanban.md AC-113)
     case "created": if (!m.stay) pick(m.id); if (m.note) toast(m.note, 6000); break;
   }

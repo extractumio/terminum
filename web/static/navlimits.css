@@ -17,7 +17,7 @@
 .limwho { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .limwhere { flex: none; color: var(--muted); font-size: var(--fs-micro); }
 .limdot { flex: none; width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; }
-.limrow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.limrow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .limtrack { position: relative; height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); }
 .limfill { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
 .limtrack.mid .limfill { background: var(--waiting); }

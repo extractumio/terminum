@@ -14,7 +14,7 @@ import { copyText } from "./touchcopy.js";
 import { icon } from "./icons.js";
 import { navSession } from "./navsession.js";
 import { navLimits } from "./navlimits.js";
-import { $, DEFAULT, button, say, thisMachine } from "./kanbanutil.js";
+import { $, DEFAULT, button, say } from "./kanbanutil.js";
 
 let opened = null;                                 // the session a press last opened
 const openSession = (key) => { opened = key; location.href = sessionUrl(key); };
@@ -41,8 +41,9 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
     keepFolded: (from, to) => { if (collapsed.has(from)) { collapsed.add(to); store.set("collapsed", [...collapsed]); } } });
   // + Session: the list head's, for the one project shown, else a menu of them; a phone's (no head key) under the
   // project's sessions, while it is the one project shown
-  navSession({ inView: () => (chosen().length === 1 ? project(chosen()[0]) : null), menu: menus.sessionMenu, start: (p) => newSession(p) });   // the one project shown is the user's choice: no asking
-  const adhoc = button("textkey narrow-only", "Session", () => newSession(project(chosen()[0])));
+  const inView = () => (chosen().length === 1 ? project(chosen()[0]) ?? null : null);   // the one project shown: the user's choice, so + Session asks no project
+  navSession({ inView, menu: menus.sessionMenu, start: newSession });
+  const adhoc = button("textkey narrow-only", "Session", () => newSession(inView()));
   Object.assign(adhoc, { id: "adhocsession", title: "A session of an agent in this project, no task" });
   adhoc.setAttribute("aria-label", "New session");
   adhoc.prepend(icon("plus", 14));
@@ -96,7 +97,7 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
   }
   /** Asked as the list's own menu asks. */
   const deleteProject = (id) => { const p = st.projects.find((x) => x.id === id); if (p) menus.deleteProject(p); };
-  const limits = navLimits({ box: $("navlimits"), inView: () => (chosen().length === 1 ? project(chosen()[0]) ?? null : null), agents, readings, machine: thisMachine });
+  const limits = navLimits({ box: $("navlimits"), inView, agents, readings });
   return { draw, seen, deleteProject, limits };
 }
 

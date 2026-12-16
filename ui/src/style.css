@@ -87,7 +87,7 @@ button.icon[hidden] { display: none; }
 .goto-list .opt .p { flex: 1; min-width: 0; padding: 3px 0; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .goto-list .opt .p b { font-weight: 600; }
 .goto-list .opt .forget { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; color: inherit; opacity: 0; cursor: pointer; font: inherit; line-height: 1; }
-.goto-list .opt:hover .forget, .goto-list .opt.on .forget, .goto-list .forget:focus-visible { opacity: .6; }
+.goto-list .opt:hover .forget, .goto-list .opt.on .forget { opacity: .6; }
 .goto-list .opt .forget:hover { opacity: 1; background: var(--bg-hover); }
 @media (hover: none) { .goto-list .opt .forget { opacity: .6; } .goto-list .opt .p { padding: 7px 0; } }
 

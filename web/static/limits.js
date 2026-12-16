@@ -47,8 +47,8 @@ export function limitsOf(project, agents, readings) {
     if (reading?.at != null && reading.windows?.length) subs.push({ kind, host, reading });
   }
   subs.sort((a, b) => a.host.localeCompare(b.host) || a.kind.localeCompare(b.kind));
-  const part = (used, limit) => (limit ? [(used / (limit * 1e6)) * 100] : []);
   const own = mine.filter((a) => a.week_limit || a.month_limit).map((a) => ({ agent: a,
-    bars: [...part(a.spent?.week ?? 0, a.week_limit).map((used) => ({ label: "week", used })), ...part(a.spent?.month ?? 0, a.month_limit).map((used) => ({ label: "month", used }))] }));
+    bars: [["week", a.spent?.week, a.week_limit], ["month", a.spent?.month, a.month_limit]].filter(([, , limit]) => limit)
+      .map(([label, used, limit]) => ({ label, used: ((used ?? 0) / (limit * 1e6)) * 100 })) }));
   return { subs, own };
 }

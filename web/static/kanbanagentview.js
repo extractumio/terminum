@@ -19,7 +19,8 @@ export function agentFace(a, busy = false) {
 }
 
 const DAY_TIME = new Intl.DateTimeFormat("en", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-const dayTime = (s) => DAY_TIME.format(s * 1000);
+/** A time as a limit's line says it: "Thu 14:40". */
+export const dayTime = (s) => DAY_TIME.format(s * 1000);
 
 /** The rows its stripes show at `now` (seconds): its windows, and a five-hour and a week row when the reading lacks one. */
 function rows(reading, now) {
@@ -41,7 +42,7 @@ const known = (reading) => reading?.at != null;
 const noLimits = (kind, reading) => (reading?.no_limits ? `Its account has no subscription limits (an API key, Bedrock or Vertex), as ${agentName(kind)}'s usage command said ${dayTime(reading.no_limits.at)}.` : "");
 
 /** Why its usage command last failed, as a sentence; none when it did not (AC-168). */
-const failure = (reading) => (reading?.failed ? `Its usage command failed ${dayTime(reading.failed.at)}: ${reading.failed.why}.` : "");
+export const failure = (reading) => (reading?.failed ? `Its usage command failed ${dayTime(reading.failed.at)}: ${reading.failed.why}.` : "");
 
 /** Where its reading came from and when (AC-168). */
 const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, reading) : known(reading) ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}.` : "Not read yet.");

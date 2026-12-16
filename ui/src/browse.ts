@@ -36,7 +36,6 @@ export class Browse {
   private why = $("goto-why");
   private list = $("goto-list");
   private asked = 0;   // the newest Enter: an older check's answer is dropped
-  private known: string[] = [];   // the folders opened before, as the list was read
   private shownRows: string[] = [];
   private on = -1;                // the row ↓ ↑ stand on, -1: the field's own text
 
@@ -59,8 +58,7 @@ export class Browse {
       const row = (e.target as HTMLElement).closest<HTMLElement>(".opt"), path = row?.dataset.p;
       if (!path) return;
       if ((e.target as HTMLElement).closest(".forget")) {
-        this.known = kept().filter((p) => p !== path);
-        keep(this.known);
+        keep(kept().filter((p) => p !== path));
         return this.draw();
       }
       void this.submit(path);
@@ -81,7 +79,6 @@ export class Browse {
     this.say("");
     this.list.hidden = true;
     if (!on) return;
-    this.known = kept();
     const shown = this.host.shown();
     this.field.value = shown === "/" ? "/" : shown + "/";
     this.field.focus();
@@ -91,7 +88,7 @@ export class Browse {
 
   /** The folders opened before that the field's text may mean, each by its name and where it is. */
   private draw() {
-    this.shownRows = matchFolders(this.known, this.field.value, this.host.shown(), PIN_HOME);
+    this.shownRows = matchFolders(kept(), this.field.value, this.host.shown(), PIN_HOME);
     this.on = -1;
     const hint = document.createElement("div");
     hint.className = "hint";
@@ -118,7 +115,7 @@ export class Browse {
   private stand(at: number) {
     this.list.querySelector(".opt.on")?.classList.remove("on");
     this.on = at;
-    const row = at < 0 ? null : this.list.querySelector<HTMLElement>(`#goto-opt-${at}`);
+    const row = at < 0 ? null : this.list.children[at + 1] as HTMLElement;   // after the hint
     row?.classList.add("on");
     row?.scrollIntoView({ block: "nearest" });
     if (row) this.field.setAttribute("aria-activedescendant", row.id); else this.field.removeAttribute("aria-activedescendant");
