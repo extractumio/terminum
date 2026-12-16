@@ -316,15 +316,10 @@ impl Projects {
     pub fn arrange(&mut self, id: &str, keys: &[String]) -> Result<(), String> {
         self.kept(|ps| {
             let members = &mut ps.find(id)?.members;
-            let mut named: Vec<&String> = Vec::new();
-            for k in keys.iter().filter(|k| members.contains(k)) {
-                if !named.contains(&k) {
-                    named.push(k);
-                }
-            }
-            let mut next = named.clone().into_iter();
-            for m in members.iter_mut().filter(|m| named.iter().any(|k| k == m)) {
-                *m = next.next().expect("as many places as names").clone();
+            let mut seen = HashSet::new();
+            let named: Vec<&String> = keys.iter().filter(|k| members.contains(k) && seen.insert(*k)).collect();
+            for (m, k) in members.iter_mut().filter(|m| seen.contains(&&**m)).zip(named) {
+                *m = k.clone();
             }
             Ok(())
         })

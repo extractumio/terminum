@@ -12,7 +12,7 @@ import { closeSession } from "./navtools.js";
 import { icon } from "./icons.js";
 import { menuBox } from "./menubox.js";
 import { plural, projectColor } from "./listparts.js";
-import { findItem, groupKey, groupRows, taskMarksOf, tasksOfProject } from "./nav.js";
+import { groupKey, groupRows, taskMarksOf, tasksOfProject } from "./nav.js";
 import { newTaskUrl } from "./tasklink.js";
 import { lastLinesView } from "./lastlines.js";
 import { diagnostics } from "./diag.js";
@@ -204,7 +204,8 @@ export function rowMenus({ list, send, item, projects, clone, orderList, groups,
    *  end, after asking; the project stays). */
   function headMenu(p, b, x, y) {
     if (b && box.open && box.dataset.for === p.id) return hide();
-    const here = p.members.filter((k) => findItem(groups(), k));   // as listed: none the list leaves out (terminum-dispatcher.md AC-305)
+    const listed = new Set(groups().flatMap((g) => g.items.map((it) => it.id)));
+    const here = p.members.filter((k) => listed.has(k));   // as listed: none the list leaves out (terminum-dispatcher.md AC-305)
     const { i, last, move } = mover(`p:${p.id}`);
     const closeAll = async () => {
       hide();

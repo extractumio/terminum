@@ -79,9 +79,13 @@ export async function liveDispatcher(page, opts) {
   const settings = path.join(opts.home, "settings.json"), was = fs.existsSync(settings) ? fs.readFileSync(settings, "utf8") : null;
   const rowIn = (where) => page.isVisible(`#sessions ${where} .item[data-id="${key}"]`);
   const unlisted = !(await rowIn(""));
-  fs.writeFileSync(settings, JSON.stringify({ ...JSON.parse(was || "{}"), page: { ...JSON.parse(was || "{}").page, taskSessions: true } }));
-  check("AC-121 it is a member of the project", await until(() => rowIn(`section.project[data-pid="${project}"]`)));
-  if (was === null) fs.rmSync(settings); else fs.writeFileSync(settings, was);
+  const kept = JSON.parse(was || "{}");
+  fs.writeFileSync(settings, JSON.stringify({ ...kept, page: { ...kept.page, taskSessions: true } }));
+  try {
+    check("AC-121 it is a member of the project", await until(() => rowIn(`section.project[data-pid="${project}"]`)));
+  } finally {
+    if (was === null) fs.rmSync(settings); else fs.writeFileSync(settings, was);
+  }
   check("AC-305 a real run's row is in the list with Show task sessions on, and out of it by default", unlisted && await until(async () => !(await rowIn(""))), String(unlisted));
   check("AC-121 the agent takes it: IN PROGRESS", await hasStatus(first, "IN PROGRESS", 15000) || await status(first) === "DONE", await status(first));
   check("AC-123 finish_task is DONE", await hasStatus(first, "DONE", 15000), await history(first));

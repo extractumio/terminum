@@ -217,14 +217,14 @@ impl Dispatcher {
     fn track_pane(&self, key: &str, run: &str, project: &str, tasked: bool) {
         let was = self.panes.lock().insert(key.to_owned(), LivePane { run: run.to_owned(), project: project.to_owned(), round_receipt: None, tasked });
         if was.is_some_and(|p| p.tasked) != tasked {
-            self.rows_changed.store(true, std::sync::atomic::Ordering::Relaxed);   // its row is a task's from now on, or no more (AC-305)
+            self.rows_differ();   // its row is a task's from now on, or no more (AC-305)
         }
     }
 
     fn release_pane(&self, key: &str, run: &str) {
         let mut panes = self.panes.lock();
         if panes.get(key).is_some_and(|pane| pane.run == run) && panes.remove(key).is_some_and(|pane| pane.tasked) {
-            self.rows_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.rows_differ();
         }
     }
 
@@ -235,6 +235,10 @@ impl Dispatcher {
     }
 
     /// Whether the managers' panes or those of tasks' runs changed since this was last asked: the list is read again then.
+    fn rows_differ(&self) {
+        self.rows_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub fn rows_changed(&self) -> bool {
         self.rows_changed.swap(false, std::sync::atomic::Ordering::Relaxed)
     }
@@ -245,7 +249,7 @@ impl Dispatcher {
         let released = crate::supervisor::holds::run_launched(tx, run, ops::now())?;
         self.track_pane(key, &r.id, &r.project, !r.ad_hoc());
         if r.manages() && self.managers.lock().insert(key.to_string()) {
-            self.rows_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.rows_differ();
         }
         Ok((r, released))
     }
@@ -266,7 +270,7 @@ impl Dispatcher {
         let mut held = self.managers.lock();
         if *held != managers {
             *held = managers;
-            self.rows_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.rows_differ();
         }
     }
 
@@ -278,8 +282,8 @@ impl Dispatcher {
         rt.spawn(async move {
             let b = a.clone();
             let read = store(&a, move |tx| crate::roles::managers(tx, &runs::live(tx)?).map(|m| b.dispatcher.hold_managers(m))).await;
-            if read.is_ok() && a.dispatcher.rows_changed() {
-                a.dirty.notify_one();                    // the rows say which sessions are managers
+            if read.is_ok() {
+                taskrows::told(&a);                      // the rows say which sessions are managers
             }
         });
     }

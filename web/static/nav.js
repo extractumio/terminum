@@ -484,4 +484,4 @@ export function findItem(groups, id) {
   return null;
 }
 
-export { listed, showTaskSessions } from "./tasksessions.js";   // the list with or without tasks' sessions (terminum-dispatcher.md AC-305)
+export { listed } from "./tasksessions.js";   // the list with or without tasks' sessions (terminum-dispatcher.md AC-305), for app.js at its line cap

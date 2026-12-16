@@ -10,7 +10,7 @@
 // agent's folder (follow.js).
 import { followSwitch, onFollow } from "./follow.js";
 import { agentNotices } from "./agentnotices.js";
-import { showTaskSessions } from "./nav.js";
+import { showTaskSessions } from "./tasksessions.js";
 
 const $ = (id) => document.getElementById(id);
 const MD_MIN = 10, MD_MAX = 32;

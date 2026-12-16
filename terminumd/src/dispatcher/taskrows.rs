@@ -2,7 +2,7 @@
 //! Which rows of the session list are sessions of tasks' runs (AC-305): a page lists them only when Settings'
 //! "Show task sessions" is on, or while it shows one of them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -12,17 +12,12 @@ use crate::app::Shared;
 impl Dispatcher {
     /// The panes the live runs hold, as just read; the list is read again when those of tasks' runs changed.
     pub(super) fn hold_panes(&self, panes: HashMap<String, LivePane>) {
-        let tasked = |all: &HashMap<String, LivePane>| all.iter().filter(|(_, p)| p.tasked).map(|(k, _)| k.clone()).collect::<HashSet<_>>();
+        let lacks = |a: &HashMap<String, LivePane>, b: &HashMap<String, LivePane>| a.iter().any(|(k, p)| p.tasked && !b.get(k).is_some_and(|q| q.tasked));
         let mut held = self.panes.lock();
-        if tasked(&held) != tasked(&panes) {
-            self.rows_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+        if lacks(&held, &panes) || lacks(&panes, &held) {
+            self.rows_differ();
         }
         *held = panes;
-    }
-
-    /// Whether pane `key` holds a run with tasks that Dispatcher has not let go of.
-    fn runs_task(&self, key: &str) -> bool {
-        self.panes.lock().get(key).is_some_and(|p| p.tasked)
     }
 }
 
@@ -38,7 +33,7 @@ pub async fn read_first(app: &Shared) {
     }
 }
 
-/// The list is read again now when the panes of tasks' runs changed: a window opened, a run let go of.
+/// The list is read again now when its rows' marks changed: a task's run's window opened or was let go of, a manager's session came or went.
 pub(super) fn told(app: &Shared) {
     if app.dispatcher.rows_changed() {
         app.dirty.notify_one();
@@ -53,29 +48,30 @@ fn window_of(it: &Value) -> Option<(&str, &str)> {
 /// The list's rows of the sessions Dispatcher runs tasks in say so (AC-305): `taskRun`, the key of the run's pane,
 /// on that pane, on its window's other panes (its agent's subagents) and on their quick shells.
 pub fn mark(app: &Shared, groups: &mut [Value]) {
-    let (mut windows, mut of) = (HashMap::new(), HashMap::new());
-    let items = |groups: &[Value]| groups.iter().flat_map(|g| g["items"].as_array().into_iter().flatten()).cloned().collect::<Vec<_>>();
-    let all = items(groups);
-    for it in &all {
-        if let (Some(key), Some(window)) = (it["id"].as_str().filter(|key| app.dispatcher.runs_task(key)), window_of(it)) {
-            windows.insert(window, key);
+    let mut of: HashMap<String, String> = HashMap::new();
+    {
+        let panes = app.dispatcher.panes.lock();
+        let items: Vec<&Value> = groups.iter().flat_map(|g| g["items"].as_array().into_iter().flatten()).collect();
+        let windows: HashMap<(&str, &str), &str> = items.iter().filter_map(|it| {
+            let key = it["id"].as_str().filter(|key| panes.get(*key).is_some_and(|p| p.tasked))?;
+            Some((window_of(it)?, key))
+        }).collect();
+        for it in &items {
+            if let (Some(key), Some(run)) = (it["id"].as_str(), window_of(it).and_then(|w| windows.get(&w))) {
+                of.insert(key.to_string(), run.to_string());
+            }
         }
-    }
-    for it in &all {
-        if let (Some(key), Some(run)) = (it["id"].as_str(), window_of(it).and_then(|w| windows.get(&w))) {
-            of.insert(key, *run);
-        }
-    }
-    for it in &all {
-        if let (Some(key), Some(run)) = (it["id"].as_str(), it["quickOf"].as_str().and_then(|pane| of.get(pane).copied())) {
-            of.insert(key, run);
+        for it in &items {
+            if let (Some(key), Some(run)) = (it["id"].as_str(), it["quickOf"].as_str().and_then(|pane| of.get(pane).cloned())) {
+                of.insert(key.to_string(), run);
+            }
         }
     }
     for it in groups.iter_mut().flat_map(|g| g["items"].as_array_mut().into_iter().flatten()) {
-        let run = it["id"].as_str().and_then(|key| of.get(key)).map(|run| Value::String(run.to_string()));
+        let run = it["id"].as_str().and_then(|key| of.get(key)).cloned();
         let Some(o) = it.as_object_mut() else { continue };
         match run {
-            Some(run) => { o.insert("taskRun".into(), run); }
+            Some(run) => { o.insert("taskRun".into(), run.into()); }
             None => { o.remove("taskRun"); }
         }
     }
