@@ -221,3 +221,16 @@ fn ac155_execute_tool_runs_a_catalog_tool_only() {
     assert!(target(&json!({"name": "add_comment", "arguments": "x"}), Role::Worker).unwrap_err().starts_with("arguments must be an object"));
     assert!(target(&json!({}), Role::Worker).unwrap_err().starts_with("name is required"));
 }
+
+#[test]
+fn ac155_a_field_whose_example_is_a_number_may_come_as_one() {
+    // an agent sends a count as a number: a field the catalog shows with digits is taken either way
+    for card in super::super::mcp_catalog::CARDS {
+        let example: Value = serde_json::from_str(card.example).unwrap();
+        for (field, value) in example.as_object().into_iter().flatten() {
+            if value.as_str().is_some_and(|v| v.parse::<f64>().is_ok()) {
+                assert!(super::super::mcp_tasks::NUMBERS.contains(&field.as_str()), "{}: {field} is no number's field", card.name);
+            }
+        }
+    }
+}

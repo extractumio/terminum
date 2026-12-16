@@ -377,7 +377,7 @@ Scenario: AC-155 failure — a call that breaks a tool's rules
   And under it, this once in the session, "How to call it: " and the tool's signature, whole description and example call, the words get_tool_info gives, for any catalog tool's refusal (a manager's too)
   When the session's next call of create_task is refused, or it had read the card with get_tool_info
   Then the refusal comes without the card; a call terminum did not answer (AC-97's "not running", not in a pane) shows none and spends no card; a refusal of the task's state ("not found", a human's words) spends it as well
-  And create_task's text is required in its schema as in its checks; get_task's page may be sent as a number
+  And create_task's text is required in its schema as in its checks; a field that holds a number (get_task's page, a list's limit and days, a limit of the project's setup) may be sent as a number or as its digits
 ```
 
 ### AC-174 — Managers and workers [MUST / P0]
