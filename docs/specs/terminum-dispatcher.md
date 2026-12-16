@@ -1397,6 +1397,7 @@ Scenario: AC-168 edge — an account with no subscription limits
   Then that is a lasting state, not a failed ask: both stripes say "no limits", and the agent's window says in the normal color "its account has no subscription limits", with when its usage command said so
   And terminumd's log says it once, at `info`, when the state begins, not at each ask
   And it is asked again hourly at most, also while a run of its kind works on a task or after one of its tasks ended
+  But where a session of that kind said windows within the last week, the account has limits its usage command cannot read (Claude Code signed in by a long-lived token answers the same cost line): the session's reading stands and nothing says "no limits"
   When a later ask or a session of that kind reads windows
   Then the stripes show them and the state ends, said once more when it begins again
   When a later ask fails (no answer, a timeout)
@@ -1488,6 +1489,8 @@ Scenario: AC-304 failure — nothing to show
   Then the widget is not shown and takes no room; a kind without a reading has no part, never a made-up 0%
   When a kind in view has no windows because its account has no subscription limits (AC-168), or because its usage command failed before any reading
   Then its part is its name with "no limits", or "not read", and no bar; its hover says what the usage command said and when
+  When a kind was read and its account reports no five-hour window, or none of a day or longer
+  Then that line stands in its place with an empty bar and "none", so every kind reads as the same two lines
   And it is a computer's: a touch screen, a window narrower than 861 px or 520 px high or lower shows none, so the list keeps its room
 ```
 
