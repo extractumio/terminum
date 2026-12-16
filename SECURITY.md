@@ -35,19 +35,6 @@ Three things hold everywhere below:
   `TM_NO_LAUNCHD`, another program can serve a page there that reads the stored sign-in and asks
   for the password, through `tailscale serve` too: **do not open the page then**.
 
-## What the page shows
-
-- **Terminal output and files are text to the page**: CSP `script-src 'self'`, no eval; Markdown
-  with raw HTML off, Mermaid in strict mode; links never navigate the page; SVG only as an image;
-  HTML files in a sandboxed frame without scripts (`terminum-terminal.md` and `terminum-files.md`,
-  §9 Security).
-- **A program's clipboard writes (OSC 52)** reach a page only just after your mouse release in
-  that full-screen pane, and only as Copy, [+] and Ask: nothing is copied or typed until you press
-  one (`terminum.md` AC-06 and §9 Security). **Left**: a program that writes the clipboard over
-  and over can have its own text offered after your release, in place of what you dragged over,
-  and Copy shows only its line count and first line: **check what you paste** (Ask and [+] show
-  it whole).
-
 ## Project CI/CD
 
 Every signed-in browser can connect a repository accessible to the server's GitHub or GitLab
@@ -61,6 +48,19 @@ The board asks before a remote decision. The server checks the connection and re
 again. A merge also sends its head SHA to the provider. The target branch, a close, or a pipeline
 operation can still race a change between the check and the write. A timeout can follow a
 successful write. Check the provider before retrying. Repository rules and permissions apply.
+
+## What the page shows
+
+- **Terminal output and files are text to the page**: CSP `script-src 'self'`, no eval; Markdown
+  with raw HTML off, Mermaid in strict mode; links never navigate the page; SVG only as an image;
+  HTML files in a sandboxed frame without scripts (`terminum-terminal.md` and `terminum-files.md`,
+  §9 Security).
+- **A program's clipboard writes (OSC 52)** reach a page only just after your mouse release in
+  that full-screen pane, and only as Copy, [+] and Ask: nothing is copied or typed until you press
+  one (`terminum.md` AC-06 and §9 Security). **Left**: a program that writes the clipboard over
+  and over can have its own text offered after your release, in place of what you dragged over,
+  and Copy shows only its line count and first line: **check what you paste** (Ask and [+] show
+  it whole).
 
 ## Terminals and files
 
