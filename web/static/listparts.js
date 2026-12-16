@@ -79,6 +79,22 @@ export function tagProject(line, p) {
   return cut === p.name ? "" : p.name;
 }
 
+/** In `box`'s lines, which follow a line of the same project (`sameproj`): as tiles its name is said once for
+ *  those in a row, their stripes saying the rest (style.css; terminum-kanban.md AC-117). */
+export function nameOnce(box) {
+  const mark = () => {
+    let last = null;
+    for (const c of box.children) {
+      if (c.hidden) continue;
+      const p = c.classList.contains("inproject") ? c.querySelector(".proj")?.textContent : null;
+      c.classList.toggle("sameproj", p != null && p === last);
+      last = p;
+    }
+  };
+  new MutationObserver(mark).observe(box, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "class"] });
+  mark();
+}
+
 /** A reminder not resolved (AC-91). */
 export const openReminder = (i) => !!i.remind && !i.resolved;
 /** pane id -> {mark, remind}: the list's marks of a session with bookmarks or open reminders. */
