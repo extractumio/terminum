@@ -315,7 +315,7 @@
   <form method="dialog" id="projectform">
     <div class="dhead"><h2 id="projecthead">New project</h2><button class="icon x" type="button" title="Close (Esc)" aria-label="Close"><svg class="lu" viewBox="0 0 24 24" aria-hidden="true" style="--s:16px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
     <div id="projecttabs" class="seg projtabs" role="tablist" aria-label="The project's settings">
-      <button id="projecttabgeneral" type="button" role="tab" data-tab="general" aria-selected="true">General</button><button id="projecttabagents" type="button" role="tab" data-tab="agents" aria-selected="false">Agents</button><button id="projecttabauto" type="button" role="tab" data-tab="auto" aria-selected="false">Auto-Dispatch</button><button id="projectintegration" type="button" role="tab" data-tab="integration" aria-selected="false">Integration</button><button id="projectsupervisor" type="button" role="tab" data-tab="supervisor" aria-selected="false" aria-controls="supervisorpanel">Supervisor</button><button id="projectlimits" type="button" role="tab" data-tab="limits" aria-selected="false">Memory limits</button><button id="projectarchived" type="button" role="tab" data-tab="archived" aria-selected="false">Archived</button>
+      <button id="projecttabgeneral" type="button" role="tab" data-tab="general" aria-selected="true">General</button><button id="projecttabagents" type="button" role="tab" data-tab="agents" aria-selected="false">Agents</button><button id="projecttabauto" type="button" role="tab" data-tab="auto" aria-selected="false">Auto-Dispatch</button><button id="projectci" type="button" role="tab" data-tab="ci" aria-selected="false" aria-controls="cipanel">CI/CD</button><button id="projectintegration" type="button" role="tab" data-tab="integration" aria-selected="false">Integration</button><button id="projectsupervisor" type="button" role="tab" data-tab="supervisor" aria-selected="false" aria-controls="supervisorpanel">Supervisor</button><button id="projectlimits" type="button" role="tab" data-tab="limits" aria-selected="false">Memory limits</button><button id="projectarchived" type="button" role="tab" data-tab="archived" aria-selected="false">Archived</button>
     </div>
     <section class="projpanel" data-tab="general" role="tabpanel">
     <div id="projectfields">
@@ -372,6 +372,7 @@
       </dl>
       <p id="autoerror" role="alert" hidden></p>
     </section>
+    <section id="cipanel" class="projpanel" data-tab="ci" role="tabpanel" aria-labelledby="projectci" hidden></section>
     <section id="integrationpanel" class="projpanel" data-tab="integration" role="tabpanel" hidden>
       <p id="integrationtext" class="colempty">Finished tasks queue their commits; terminum merges up to the batch's size that merge cleanly, runs Check once on the candidate, and publishes only a candidate whose check was green. A red one goes to the agent below.</p>
       <p id="integrationelsewhere" role="status" hidden>Integration runs for projects on the machine terminum runs on.</p>

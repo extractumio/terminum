@@ -85,6 +85,7 @@ Open questions: none.
 | AC-149 | [MUST / P0] | A task's window sets the task apart from its subtasks and from its comments and history, read as a conversation: a comment's kind shows by its bar, oldest first, the comment field last; what the human must react to (questions, a result, a failure) stands first, the field under it; tasks, subtasks and comments say when they were made and changed. |
 | AC-150 | [SHOULD / P1] | The session page counts the tasks made in the shown session, says new ones as reminders are said, lists them and opens the board's own task window. |
 | AC-203 | [SHOULD / P1] | The board names its three sections, Agent Pool, Routines and Task Management, on rails at their left; the pool's and the routines' rails fold their section to one strip that keeps its add key; each block's add tile stands right after its last card. |
+| AC-306 | [SHOULD / P1] | A project links to GitHub or GitLab for its runs, jobs and open requests, with confirmed decisions. |
 
 ## 5. BDD scenarios
 
@@ -1443,6 +1444,33 @@ Scenario: AC-203 edge — a phone
   Then in the sheet Agent Pool and Routines are flat 44 px heads that fold their section the same way; Task Management's rail is not shown, its name kept for screen readers
 ```
 
+### AC-306 — CI/CD in a project [SHOULD / P1]
+
+```gherkin
+Scenario: AC-306 happy path — see what is being tested
+  Given a signed-in user opens CI/CD in a project's window
+  When they connect a GitHub.com or GitLab.com repository by path
+  Then that project keeps the connection and shows running and recent pipelines, refs, commit IDs and open pull or merge requests
+  And Jobs shows the selected run's jobs, statuses and current GitHub steps or GitLab stages
+  And Refresh reads again, also every 30 seconds while visible
+
+Scenario: AC-306 happy path — a decision
+  When the user confirms Merge or Reject for an open request, or Cancel or Retry for a pipeline
+  Then terminumd checks the repository and current item before acting once
+  And a merge sends the reviewed head SHA, Reject closes without merging, and the view refreshes
+
+Scenario: AC-306 failure — a refusal or a stale view
+  Given access fails, the connection changes or a request changes head or target
+  Then the failed operation says why, without CLI output, and a stale decision sends no write
+  And a canceled confirmation sends no write
+
+Scenario: AC-306 edge — scope and limits
+  Given a long-running pipeline older than the recent page
+  Then it can still appear in the running page, once only
+  And each list names its limit and links to the provider
+  And leaving the tab stops refreshing, Disconnect forgets the link, and another project's link stays its own
+```
+
 ## 6. Flow and sequence diagrams
 
 ```mermaid
@@ -1581,6 +1609,13 @@ Pages hear over the page's WebSocket: `taskchange {id, history?}` (`""` for seve
 
 **Compatibility.** `projects.json` is read once and left in place (AC-110): going back to an older terminum finds it, as of that moment, with nothing to do by hand; tasks stay unused in the store.
 
+**CI/CD (AC-306).** The signed-in board alone reads and sets a project's link at
+`/api/task-projects/{id}/ci` (GET, PUT), reads `/jobs/{run}` and posts to `/action` under it.
+The provider CLI runs on terminumd's machine. Fixed hosts, checked paths and integer IDs
+determine requests and links. Read up to 30 open requests, 30 running and 20 recent runs,
+and 100 jobs per selected run. A matching head SHA identifies runs of the same commit.
+See SECURITY.md for authority and the interval between a check and a write.
+
 ## 10. Delivery stages
 
 | Stage | Cases | What a user can do |
@@ -1612,7 +1647,7 @@ Depends on: nothing more.
 - [x] AC-296 — `cargo test tasks::failure` (each cause, an agent's move with and without its reason, `waits_for`, a failure kept as it failed, one anew, the reason's own line, no move to FAILED but by `fail`), `cargo test dispatcher::runs` (a run that ends before its agent takes its tasks), `cargo test tasks::store::failure_tests` (the upgrade), `cargo test tasks::tools` (`move_task`, `get_task`), `cargo test tasks::marks` (the line's reason), `web/test/e2e_taskwin.mjs` (`node web/test/e2e_all.mjs webTaskWin`: what leads, the three labels, the card's color, long steps), `web/test/e2e_liveboard.mjs` (`node web/test/e2e_live.mjs board`: the real page and terminumd, a task whose session closed)
 - [x] AC-133 — `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)
 - [x] AC-134 — `web/test/e2e_liveboardsession.mjs`, `cargo test page::plans`
-- [x] AC-139 — `cargo test page::projects`, `cargo test tasks::folder`, `web/test/e2e_liveboardagents.mjs` (a 200-character folder, the picker up, in, Cancel and Choose), `web/test/e2e_boardtype.mjs` (the cog with one project and with several, six tabs inside a phone)
+- [x] AC-139 — `cargo test page::projects`, `cargo test tasks::folder`, `web/test/e2e_liveboardagents.mjs` (a 200-character folder, the picker up, in, Cancel and Choose), `web/test/e2e_boardtype.mjs` (the cog with one project and with several, tabs inside a phone)
 - [x] AC-135 — `web/test/e2e_liveboardsession.mjs`, `web/test/e2e_liveboard.mjs`
 - [x] AC-148 — `cargo test tasks::slugs`, `cargo test tasks::store` (an older store), `web/test/e2e_liveboardids.mjs`
 - [x] AC-149 — `web/test/e2e_liveboardids.mjs`, `web/test/e2e_taskwin.mjs` (the parts, the kinds' bars, what leads, a change while open), `ui/test/said.test.mjs` and `web/test/e2e_said.mjs` (label lines as sections)
@@ -1621,3 +1656,4 @@ Depends on: nothing more.
 - [x] AC-120 — `cargo test tasks::tools` (pages, a host's file), `scripts/e2e_remote_agents.py` (get_file on a host, with files off), `scripts/e2e_remote_sshd_agents.py`
 - [x] AC-145 — `cargo test tasks::tools` (refused with what to do, the template), `cargo test tasks::template`, `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`
 - [x] AC-154 — `cargo test tasks::groom`, `cargo test ac157_a_finished_task` (the archive of a task a human's RUN holds, open and DONE), `cargo test cli::mcp` (the tool offered, its shape checked, its size)
+- [ ] AC-306 — `cargo test tasks::ci`, `web/test/e2e_ci.mjs`, `web/test/e2e_liveci.mjs`

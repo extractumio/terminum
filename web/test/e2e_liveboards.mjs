@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The live runner's board suites (e2e_live.mjs): each runs on a page of its own and can run alone by its name.
 import { liveBoardSignin } from "./e2e_livesignin.mjs";
+import { liveCi } from "./e2e_liveci.mjs";
 import { liveNotes } from "./e2e_livenotes.mjs";
 import { liveBoardSort } from "./e2e_liveboardsort.mjs";
 import { liveBoard, liveBoardPhone } from "./e2e_liveboard.mjs";
@@ -27,6 +28,6 @@ const edge = (part) => (p, o) => liveBoardEdge(p, { ...o, part });
 /** The board's suites in their order, by the name a run starts one alone with (the full run's retry): each on a page of its own */
 export const BY_NAME = { liveNotes, liveBoard, liveBoardSort, liveBoardEdge0: edge(0), liveBoardEdge1: edge(1), liveBoardSessions, liveBoardAgents,
   liveBoardBusy, liveBoardSignin, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveBackground, liveArchived, liveHistory, liveFolded,
-  liveSchedules, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise };
+  liveSchedules, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise, liveCi };
 export const BOARDS = Object.keys(BY_NAME).filter((n) => n !== "liveNotes");
 export { liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys };

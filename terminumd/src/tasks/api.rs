@@ -27,6 +27,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/tasks/meta", get(meta))
         .route("/api/tasks/start-empty", post(start_empty))
         .merge(super::projectapi::routes())
+        .merge(super::ci::routes())
         .merge(super::agents::routes())
         .merge(super::limits::routes())
         .merge(super::integration::routes())
