@@ -8,6 +8,8 @@ use crate::tasks::store::HUMAN;
 mod archive;
 #[path = "tools_result_tests.rs"]
 mod result;
+#[path = "tools_recent_tests.rs"]
+mod recent;
 
 const KEY: &str = "tmux:local:terminum:%7";
 const OTHER: &str = "tmux:local:terminum:%8";
@@ -203,7 +205,7 @@ fn ac115_a_list_is_cut_after_an_agent_s_reach_and_says_so() {
     for n in 0..200 {
         s.with(|tx| ops::create(tx, HUMAN, NewTask { title: format!("in api {n}"), project: Some("api".into()), ..Default::default() }, 1)).unwrap();
     }
-    assert!(call(&s, &dir, &who(Some("api")), "list_tasks", json!({})).unwrap().ends_with("ask by status or severity for others."));
+    assert!(call(&s, &dir, &who(Some("api")), "list_tasks", json!({})).unwrap().ends_with("ask by status, severity or hours for others."));
 }
 
 #[test]

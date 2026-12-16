@@ -38,7 +38,7 @@ pub const CARDS: &[Card] = &[
         example: r#"{"items": [{"text": "Read the code", "status": "completed"}, {"text": "Write the fix", "status": "in_progress"}], "doing": "Write the fix", "eta_minutes": 20}"# },
     Card { name: "get_session_plan", area: "plan", keywords: "show my plan, read the stored plan, what is left, current progress",
         example: "{}" },
-    Card { name: "list_tasks", area: "tasks", keywords: "list tasks, see the board, open tasks, backlog, what to do next, filter by status or severity, find a task",
+    Card { name: "list_tasks", area: "tasks", keywords: "list tasks, see the board, open tasks, backlog, what to do or work on next, filter by status or severity, find a task, see the last day",
         example: r#"{"status": "TODO", "severity": "P1"}"# },
     Card { name: "get_task", area: "tasks", keywords: "read a task, open a ticket, task details, its comments and files, the assignment",
         example: r#"{"id": "TERM-12"}"# },
