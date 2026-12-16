@@ -14,6 +14,7 @@ mod agent;
 mod agentapi;
 mod agentmarks;
 mod agentnotice;
+mod agentrestart;
 mod agentopts;
 mod api_fs;
 mod app;

@@ -252,6 +252,14 @@ Enter into a pane whose Claude Code or Codex is idle at an empty box, that nobod
 days and that is not Dispatcher's. What the agent ran in the background ends with it
 (`terminum-agents.md` AC-153).
 
+### Restart of a Codex under a shared app-server
+
+Only on your press of Restart in that Codex's window. terminumd types the idle exit's keys into the
+pane your page shows, while that Codex is idle at an empty box, then one line into the pane's shell:
+`codex`, the options and the `resume` session it reads from that Codex's own process, and
+`--no-daemon`, each word quoted. It types no prompt, no text from the page and no line holding a
+secret's shape or a control character (`terminum-agents.md` AC-306).
+
 ## What is kept on disk
 
 | What | How it is kept, and what is left |

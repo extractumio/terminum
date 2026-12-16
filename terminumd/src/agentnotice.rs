@@ -132,9 +132,11 @@ async fn look(app: &Shared, page: &Page, server: &Server, pane: &str, key: &str)
     let all: Vec<&str> = KINDS.into_iter().filter(|k| was.contains(k) || kinds.contains(k)).collect();
     tmux(server, format!("set-option -p -t {pane} @tm-noticed '{} {}'", run.pid, all.join(","))).await?;
     let started = started(agent, &run.words);
+    // the restart it offers (AC-306): where the pane would take one now; the press checks again
+    let restart = if new.contains(&CODEX_SHARED) { crate::agentrestart::offered(server, pane, &run.words).await } else { None };
     for kind in new {
         tracing::info!(event = "notice.shown", key, kind, pid = run.pid);
-        page.send_json(&window(key, kind, agent, server_pid, &started));
+        page.send_json(&window(key, kind, agent, server_pid, &started, restart.as_deref().filter(|_| kind == CODEX_SHARED)));
     }
     Ok(())
 }
@@ -147,7 +149,8 @@ pub fn started(agent: &str, words: &[String]) -> Vec<String> {
 }
 
 /// The page's `notice` message: its words, each command a part of its own to copy, built on `started`.
-pub fn window(key: &str, kind: &str, agent: &str, server_pid: Option<u32>, started: &[String]) -> Value {
+/// `restart`: the line the window's Restart would start the run with again (AC-306), where it offers one.
+pub fn window(key: &str, kind: &str, agent: &str, server_pid: Option<u32>, started: &[String], restart: Option<&str>) -> Value {
     let text = |t: String| json!({"text": t});
     let cmd = |c: &str| json!({"cmd": c});
     // the run's words with `more` after them, every word quoted alike
@@ -155,7 +158,7 @@ pub fn window(key: &str, kind: &str, agent: &str, server_pid: Option<u32>, start
         let words = started.iter().map(String::as_str).chain(more.split(' '));
         cmd(&crate::termtext::posix_line(words))
     };
-    let (title, parts) = match (kind, agent) {
+    let (title, mut parts) = match (kind, agent) {
         (CODEX_SHARED, _) => ("This Codex runs without terminum", vec![
             text(format!("This Codex attached to a shared codex app-server{}, which a Codex app or an earlier Codex started. \
 That server runs terminum's tools and hooks away from this pane, so terminum cannot tell this pane's Codex: no state or plan on its row, \
@@ -188,7 +191,14 @@ its earlier output.".into()),
             text("or set alternate_screen = \"never\" under [tui] in ~/.codex/config.toml.".into()),
         ]),
     };
-    json!({"t": "notice", "id": key, "kind": kind, "title": title, "parts": parts})
+    let mut said = json!({"t": "notice", "id": key, "kind": kind, "title": title});
+    if let Some(line) = restart {
+        parts.extend([text("Or press Restart: terminum quits this Codex while it is idle with an empty box (Ctrl+C twice, then /exit) and types \
+this into the pane's shell. A conversation it was not started in by resume starts anew; the one you leave stays saved (codex resume).".into()), cmd(line)]);
+        said["restart"] = json!(line);
+    }
+    said["parts"] = json!(parts);
+    said
 }
 
 #[cfg(test)]
