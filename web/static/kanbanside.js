@@ -39,7 +39,7 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
     keepFolded: (from, to) => { if (collapsed.has(from)) { collapsed.add(to); store.set("collapsed", [...collapsed]); } } });
   // + Session: the list head's, for the one project shown, else a menu of them; a phone's (no head key) under the
   // project's sessions, while it is the one project shown
-  navSession({ inView: () => (chosen().length === 1 ? project(chosen()[0]) : null), menu: menus.sessionMenu, start: newSession });
+  navSession({ inView: () => (chosen().length === 1 ? project(chosen()[0]) : null), menu: menus.sessionMenu, start: (p) => newSession(p) });   // the one project shown is the user's choice: no asking
   const adhoc = button("textkey narrow-only", "Session", () => newSession(project(chosen()[0])));
   Object.assign(adhoc, { id: "adhocsession", title: "A session of an agent in this project, no task" });
   adhoc.setAttribute("aria-label", "New session");

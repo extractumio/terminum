@@ -9,3 +9,5 @@
 .agline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-meta) var(--term-font, monospace); color: var(--muted); }
 .aglast { margin-left: auto; flex: none; font-size: var(--fs-meta); color: var(--muted); }
 .agentpick .item .s, .agline { padding-left: 20px; }
+#agentpickin { margin-bottom: var(--sp-2); }
+#agentpickwhy { margin-top: var(--sp-2); }
