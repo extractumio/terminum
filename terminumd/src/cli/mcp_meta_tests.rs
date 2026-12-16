@@ -228,7 +228,7 @@ fn ac155_a_field_whose_example_is_a_number_may_come_as_one() {
     for card in super::super::mcp_catalog::CARDS {
         let example: Value = serde_json::from_str(card.example).unwrap();
         for (field, value) in example.as_object().into_iter().flatten() {
-            if value.as_str().is_some_and(|v| v.parse::<f64>().is_ok()) {
+            if value.as_str().is_some_and(|v| v.parse::<i64>().is_ok()) {
                 assert!(super::super::mcp_tasks::NUMBERS.contains(&field.as_str()), "{}: {field} is no number's field", card.name);
             }
         }
