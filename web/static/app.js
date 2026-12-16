@@ -10,7 +10,7 @@ import { kbdPlacer } from "./kbdplace.js";
 import { pageTasks } from "./pagetasks.js";
 import { findItem, listParts, projectOfSession, renderNav, seeWaits, serverDown, setTaskMarks, taskMarksOf } from "./nav.js";
 import { pageHeader } from "./header.js";
-import { banner } from "./banners.js";
+import { banner, codexNotice } from "./banners.js";
 import { sessionDrawer } from "./drawer.js";
 import { sentHistory } from "./sent.js";
 import { sessionTasks } from "./sessiontasks.js";
@@ -181,7 +181,7 @@ function tapMove(x, y) {
 
 // On a touch screen the invisible keyboard field lies over the cursor's row (kbdplace.js).
 const placeKbd = kbdPlacer({ touch, mouseOn: () => sizing.mouseOn() });
-view.onDrawn = () => { sizing.syncTui(); placeKbd(); marks(); asked.redraw(); Jumper.drawn(); trace.drawn(); };
+view.onDrawn = () => { codexNotice(view, gate); sizing.syncTui(); placeKbd(); marks(); asked.redraw(); Jumper.drawn(); trace.drawn(); };
 new ResizeObserver(() => placeKbd()).observe($("term"));   // a banner above it moved the terminal: the field follows, never over the banner
 
 // Code, Markdown and diagrams in the output as widgets (AC-56).
@@ -381,7 +381,7 @@ function select(id, force = false) {
   view.pages.cancel();
   widgets.folds.cancel();
   recent.shown(id);
-  status("");                                      // an error about the pane shown before
+  status(""); codexNotice();                       // messages about the pane shown before
   if (tools.renaming()) tools.endRename();         // a name being typed was for that pane
   gate.start(id, () => { view.reset(); view.end.pin(); });   // pinned: its last line, however late the layout settles
   trace.opening(id);
@@ -441,7 +441,7 @@ function applyFit() {
   $("term").style.fontSize = px >= SIZE_MIN ? `${px}px` : "";
 }
 view.onCols = () => view.keepBottom(applyFit);   // the pane's width changed
-view.onAlt = () => { sizing.sync(); view.keepBottom(applyFit); };
+view.onAlt = () => { codexNotice(view, gate); sizing.sync(); view.keepBottom(applyFit); };
 document.fonts?.addEventListener("loadingdone", () => { view.cells.clear(); view.keepBottom(applyFit); });
 
 function syncControls() {

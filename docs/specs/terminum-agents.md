@@ -801,6 +801,19 @@ Scenario: AC-208 failure — the choice is not kept
   When the user closes a window with "Do not show again" ticked
   Then terminumd's message shows as an error on the page and the kind stays on
 
+Scenario: AC-208 happy path — Codex asks to review new or changed hooks
+  Given the shown pane runs Codex and its screen shows the hook review prompt or pending reviews in /hooks
+  Then a dismissible banner below the header explains how to review individual commands for session status and how to check the separate MCP connection
+  And it leaves the choices visible, sends no keys, grants no trust and quotes no terminal output
+  When the user closes the banner it stays closed through redraws of that warning
+  When the warning leaves the screen, the foreground agent changes or the page switches panes the banner clears
+
+Scenario: AC-208 failure — Codex reports a failed terminum MCP connection
+  When Codex shows terminum's startup failure or timeout, or lists terminum as failed in /mcp
+  Then the banner directs the user to check the server for plans and board tools
+  And a later connected result clears that failure
+  And a warning count alone, another server's failure and ordinary input show no banner
+
 Scenario: AC-208 edge — what gets no window
   Then no window shows for: vim, mc, htop, less, a tmux inside, an unknown program on the alternate screen, a shell, OpenCode; any program terminum does not take for Claude Code or Codex by the pane's program and its foreground process's words
   And none for Claude Code or Codex in its inline mode (Claude Code's "tui": "default"; Codex with `-c tui.alternate_screen=never`), nor for a Codex started with `-c`, `--config` or `--no-daemon` or while no shared server runs, nor for `codex exec`
@@ -1097,6 +1110,6 @@ All cases are shipped; nothing is staged.
 - [x] AC-300 — `cargo test feedback` (`terminumd/src/feedback/tests.rs`), `cargo test cli::mcp` (`mcp_meta_tests.rs`: found by its phrasings, a manager's lists), `scripts/e2e_roles.py` (sent from a worker's pane, read from the manager's)
 - [x] AC-301 — `cargo test feedback` (`ac301_`), `cargo test cli::mcp` (`mcp_tests.rs`: beside the arguments; `mcp_meta_tests.rs`: the schemas), `scripts/e2e_roles.py` (kept through `terminum tool`)
 - [x] AC-207 — `cargo test codexdaemon` (a shell with a shared server's words starts the real binary's checks, a pane in its environment), `cargo test cli::`
-- [x] AC-208 — `cargo test agentnotice`, `cargo test process::tests`, `web/test/e2e_notices.mjs`, `web/test/e2e_liveprogs.mjs` (real Claude Code in both TUIs, real Codex `--no-daemon` on and off the alternate screen, vim)
+- [x] AC-208 — `cargo test agentnotice`, `cargo test process::tests`, `web/test/e2e_notices.mjs`, `web/test/e2e_codex.mjs` (hook review and MCP warnings), `web/test/e2e_liveprogs.mjs` (real Claude Code in both TUIs, real Codex `--no-daemon` on and off the alternate screen, vim)
 - [x] AC-293 — `cargo test tmux::compactions`, `cargo test cli::` (`hooks_tests.rs`: PostCompact in both agents, the line for Codex's older hooks), `scripts/e2e_hooks.py` (both agents' payloads through `terminum hook`, kept across a restart), `web/test/e2e_compacts.mjs`
 - [x] AC-153 — `cargo test idle_exit` (keys and the summary on a private tmux with a stand-in agent), `cargo test idle_summary`, `cargo test hookargv`, `cargo test hookopts`, `cargo test tmux::hookstate`, `cargo test settings`, `web/test/e2e_header.mjs`

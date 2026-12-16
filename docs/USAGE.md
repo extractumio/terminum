@@ -252,14 +252,18 @@ settings.json (browsers that did not choose).
 out.
 
 - **Hooks**: Claude Code (terminum's plugin, added with `claude plugin`) and Codex (entries in
-  `~/.codex/hooks.json`: trust them once in Codex's `/hooks`) tell terminum when they work, wait
-  for an approval or an answer, stop, fail or run subagents. Without hooks terminum reads their
-  screens.
+  `~/.codex/hooks.json`) tell terminum when they work, wait for an approval or an answer, stop,
+  fail or run subagents. Without hooks terminum reads their screens.
+  When Codex asks to review new or changed hooks, a banner appears under the session header.
+  Choose **Review hooks** (or open `/hooks` later). Press Enter on each event to inspect the
+  full command and path. Press **t** in the individual hook's details only if you recognize
+  and trust the command. The event list's **t** trusts all hooks, including other programs'.
 - **MCP server** (`terminum mcp`): the agent keeps its plan and works the board. Claude Code gets
   it through the plugin; Codex as one block in `~/.codex/config.toml` between `# >>> terminum: MCP
   server …` and `# <<< terminum` (the file backed up first, nothing else changed). An
   `[mcp_servers.terminum]` of your own, or a file changed during the install, is refused. Restart
-  running Codex sessions.
+  running Codex sessions. Check `/mcp` for `terminum: connected` independently of hook review.
+  If startup fails, open the warning with F2 and check `/mcp verbose` for details.
 - **Its tools**: the list holds only `search_tools`, `get_tool_info`, `execute_tool` and
   `update_session_plan`; every other tool is found by its action and run through `execute_tool`
   (`execute_tool("finish_task", {id, result})`). Outside a terminum pane the server offers no
