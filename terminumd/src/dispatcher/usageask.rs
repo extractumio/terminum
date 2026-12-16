@@ -145,10 +145,11 @@ pub async fn beat(app: &Shared) {
         let (busy, line) = (Busy(app.clone(), slot), line.unwrap_or_default());
         tokio::spawn(async move {
             let app = busy.0.clone();
-            let got = match &recipe {
-                None => ask(&kind, &line, &crate::config::app_dir().join("usage"), MOST_TIME).await,
-                Some(r) => ask_on(r, &host, &kind, &line, MOST_TIME).await,
-            };
+            let mut got = ask_where(&recipe, &host, &kind, &line).await;
+            // Claude Code with no meters to say: its second question, a word to its smallest model (usageread.rs)
+            if let (Ok(none), Some(ping)) = (&got, usageread::claude_ping(&kind, &line)) && none.is_empty() {
+                got = ask_where(&recipe, &host, &kind, &ping).await;
+            }
             drop(busy);
             let at = ops::now();
             match got {
@@ -171,6 +172,14 @@ pub async fn beat(app: &Shared) {
                 }
             }
         });
+    }
+}
+
+/// `kind`'s `line` asked on this Mac, or on `host` over its `recipe`.
+async fn ask_where(recipe: &Option<Vec<String>>, host: &str, kind: &str, line: &str) -> Result<Vec<Window>, String> {
+    match recipe {
+        None => ask(kind, line, &crate::config::app_dir().join("usage"), MOST_TIME).await,
+        Some(r) => ask_on(r, host, kind, line, MOST_TIME).await,
     }
 }
 

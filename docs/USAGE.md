@@ -615,7 +615,9 @@ reading for every agent of its kind. Its window says when each resets.
 | "no limits" | The account has no subscription (an API key, Bedrock, Vertex); asked hourly at most |
 | Faded | Read over an hour ago |
 
-- **The usage command** reads them with no model call, so no tokens: when terminumd starts, every
+- **The usage command** reads them with no model call, so no tokens (one exception: Claude Code
+  signed in by a long-lived token says no meters there, so it is then asked one word on its
+  smallest model, a few thousand of its tokens an ask): when terminumd starts, every
   10 minutes while a run of that kind works, when one of its tasks ends, hourly otherwise. A
   failure shows in the agent's window; the last reading stays, and it asks again every 10 minutes.
 - **Defaults**: `claude -p /usage --output-format json --no-session-persistence
