@@ -42,7 +42,7 @@ fn ac153_a_pane_is_due_only_after_its_days_unopened_and_safe_to_type_into() {
 /// Ctrl+C, `exit` only on the line /exit, `stuck` never. Codex's says "ctrl + c again to quit" after
 /// the first, as Codex does.
 pub(crate) struct Stage {
-    pub tm: crate::testutil::Tmux,
+    tm: crate::testutil::Tmux,
     pub server: Arc<Server>,
     pub pane: String,
     pub key: String,
@@ -62,7 +62,7 @@ impl Stage {
     }
 
     /// `program` run by the pane's shell, ready once its screen says so.
-    async fn with(name: &str, kind: &'static str, size: (u16, u16), program: &str, ready: impl Fn(&str) -> bool, within: Duration) -> Option<Stage> {
+    pub(crate) async fn with(name: &str, kind: &'static str, size: (u16, u16), program: &str, ready: impl Fn(&str) -> bool, within: Duration) -> Option<Stage> {
         let tm = crate::testutil::Tmux::start(name, size, "/bin/sh")?;
         let pane = tm.read(&["new-window", "-d", "-P", "-F", "#{pane_id}", "/bin/sh"]).trim().to_string();
         tm.read(&["send-keys", "-t", &pane, "-l", &program.replace("{dir}", tm.dir.to_str().unwrap())]);

@@ -108,7 +108,7 @@ fn ac306_the_window_names_its_restart_only_where_one_is_offered() {
     assert_eq!(cmds(&with).last().map(String::as_str), Some("codex resume 3f2a --no-daemon"), "the line it types, to read and copy");
     assert!(with["parts"].to_string().contains("Or press Restart"));
     let without = window("k", CODEX_SHARED, "codex", Some(77), &plain, None);
-    assert!(without.get("restart").is_none() && !without["parts"].to_string().contains("Restart"), "{without}");
+    assert!(without["restart"].is_null() && !without["parts"].to_string().contains("Restart"), "{without}");
 }
 
 #[test]

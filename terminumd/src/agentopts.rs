@@ -63,21 +63,25 @@ fn codex_subcommand_at(words: &[String]) -> Option<usize> {
     None
 }
 
-/// Codex's subcommand among `words` (after the program), or its prompt's first word.
+/// Codex's subcommand among `words` (after the program): `codex_subcommand_at`'s word.
 pub fn codex_subcommand(words: &[String]) -> Option<&str> {
     codex_subcommand_at(words).map(|at| words[at].as_str())
 }
 
 /// The conversation `words` (after the program) started Codex in, as the words that start it there
-/// again: `resume` or `fork` with the session they name (`resume 3f2a`), `--last`, or alone (its
-/// picker); none for a new conversation. The session is the first bare word after the subcommand
-/// that is no option's value: the next one is the prompt.
+/// again: `resume` or `fork` with `--last` where given (a bare word is then the prompt), else with the
+/// session they name (`resume 3f2a`: the first bare word after the subcommand that is no option's
+/// value; the next one is the prompt), else alone (its picker); none for a new conversation.
 pub fn codex_session(words: &[String]) -> Vec<String> {
     let Some(at) = codex_subcommand_at(words).filter(|at| matches!(words[*at].as_str(), "resume" | "fork")) else { return Vec::new() };
     let after = &words[at + 1..];
-    let named = codex_subcommand_at(after).map(|i| after[i].clone());
-    let last = || after.iter().take_while(|w| *w != "--").any(|w| w == "--last").then(|| "--last".to_string());
-    std::iter::once(words[at].clone()).chain(named.or_else(last)).collect()
+    let mut out = vec![words[at].clone()];
+    if after.iter().take_while(|w| *w != "--").any(|w| w == "--last") {
+        out.push("--last".into());
+    } else if let Some(i) = codex_subcommand_at(after) {
+        out.push(after[i].clone());
+    }
+    out
 }
 
 /// `words` (after the program) as `agent`'s options for its resume, None where that cannot be told
@@ -157,6 +161,7 @@ mod hookopts_tests {
         assert_eq!(s("resume 3f2a --yolo"), "resume 3f2a");
         assert_eq!(s("--yolo -m gpt-5 resume -c k=v 3f2a go on"), "resume 3f2a", "options before it, a value and the prompt after");
         assert_eq!(s("resume --last --all"), "resume --last");
+        assert_eq!(s("resume --last fix the tests"), "resume --last", "with --last a bare word is the prompt, never typed");
         assert_eq!(s("resume"), "resume", "its picker");
         assert_eq!(s("fork 3f2a"), "fork 3f2a");
         for fresh in ["", "--yolo", "fix the resume flow", "--yolo -- resume 3f2a", "-m resume"] {

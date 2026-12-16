@@ -255,10 +255,12 @@ days and that is not Dispatcher's. What the agent ran in the background ends wit
 ### Restart of a Codex under a shared app-server
 
 Only on your press of Restart in that Codex's window. terminumd types the idle exit's keys into the
-pane your page shows, while that Codex is idle at an empty box, then one line into the pane's shell:
-`codex`, the options and the `resume` session it reads from that Codex's own process, and
-`--no-daemon`, each word quoted. It types no prompt, no text from the page and no line holding a
-secret's shape or a control character (`terminum-agents.md` AC-306).
+pane your page shows, each only while that same process is in front with an empty box and no turn
+at work on its screen, then one line into the pane's shell: `codex`, the options and the `resume`
+session it reads from that Codex's own process, and `--no-daemon`. Every word must be one any shell
+reads as itself (letters, digits, `_@%+=:,./-`): nothing is quoted, and a run with another word, or
+a secret's shape, gets no Restart. It types no prompt and no text from the page
+(`terminum-agents.md` AC-306).
 
 ## What is kept on disk
 

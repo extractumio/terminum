@@ -98,7 +98,8 @@ pub fn read(kind: &str, raw: &[String]) -> Screen {
     }
 }
 
-pub(super) fn interrupt_ready(kind: &str, raw: &[String]) -> bool {
+/// Whether `kind`'s screen shows an empty box and no turn at work (no status saying "esc to interrupt").
+pub fn interrupt_ready(kind: &str, raw: &[String]) -> bool {
     if read(kind, raw) != Screen::Empty {
         return false;
     }

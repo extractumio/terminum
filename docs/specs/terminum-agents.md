@@ -817,24 +817,24 @@ Scenario: AC-208 edge — what gets no window
 Scenario: AC-306 happy path — Restart starts it again in its own process
   Given %4's Codex got the window "This Codex runs without terminum" (AC-208), started as `codsp` (`codex --no-alt-screen --yolo`) from the pane's shell
   And the window's last lines say what Restart does and show the line it types, `codex --no-alt-screen --yolo --no-daemon`, with its Copy
-  When the human presses Restart, with that Codex idle and its box shown empty
-  Then the window closes and terminumd types into %4, on its typing queue: Ctrl+C, Ctrl+C, then `/exit` and Enter while Codex still runs in front, as the idle exit does (AC-153)
+  When the human presses Restart, with that Codex's screen showing an empty box and no turn at work (no "esc to interrupt" status: a Codex under a shared server sends no hooks, so its row's state says nothing)
+  Then the window closes and terminumd types into %4, on its typing queue as a human's input: Ctrl+C, Ctrl+C, then `/exit` and Enter while Codex still runs in front, the idle exit's keys (AC-153)
   And once the pane's shell is in front again it types that line and Enter, and Codex starts in its own process: its MCP servers and hooks are %4's, and its row shows its state and plan
   And each key and the line stand in the input log as the human's, by component "restart" (AC-147)
 
 Scenario: AC-306 happy path — the conversation it was started in
   Given the Codex was started as `codex resume 3f2a9c1e --yolo "go on"`, `codex --yolo resume --last`, `codex resume` or `codex fork 3f2a9c1e`
-  Then the line is `codex --yolo resume 3f2a9c1e --no-daemon`, `codex --yolo resume --last --no-daemon`, `codex resume --no-daemon` (its picker) or `codex fork 3f2a9c1e --no-daemon`: its options as AC-153's resume reads them, then the subcommand and the session it named, each word quoted for the shell, never its prompt
+  Then the line is `codex --yolo resume 3f2a9c1e --no-daemon`, `codex --yolo resume --last --no-daemon`, `codex resume --no-daemon` (its picker) or `codex fork 3f2a9c1e --no-daemon`: its options as AC-153's resume reads them, then the subcommand and the session it named, never its prompt (`codex resume --last fix the tests`: `codex resume --last --no-daemon`)
   And a Codex started without `resume` or `fork` starts a new conversation; the window says so, and that the one left stays saved (`codex resume`)
 
 Scenario: AC-306 failure — the press types nothing, or nothing more
-  When the human presses Restart and, at the press or before any key: the page shows another pane; the pane's foreground run is no longer the Codex the window was about (`@tm-noticed` names its process); that Codex has a `-c`, `--config` or `--no-daemon`, or a process of its own under it, or no shared server runs; the pane holds Dispatcher's mark or is in a tmux mode; Codex is at work, asks a question, holds a draft in its box, or its screen is not known
+  When the human presses Restart and, at the press or before any key: the page shows another pane; the pane's foreground run is no longer the Codex the window was about (`@tm-noticed` names its process); that Codex has a `-c`, `--config` or `--no-daemon`, or a process of its own under it, or no shared server runs; the pane holds Dispatcher's mark or is in a tmux mode; a human typed into the pane since the press; Codex's screen shows a turn at work, a question, a draft in its box, or is not known
   Then no further key is typed and the page says "Codex was not restarted: <why>" where errors show
   And a Codex that still runs after Ctrl+C twice and `/exit` gets no line
   And when Codex ended but no idle shell is in front, or tmux refused the line, the error names the line to start it by hand
 
 Scenario: AC-306 edge — where no Restart is offered
-  Then the window has no Restart, and names none, when the run's options cannot be read or hold a secret or a control character (AC-208's "the program's name alone"), when it names `--remote` (Codex refuses it with `--no-daemon`), when Codex is the pane's own program (no shell under it: quitting it would close the pane), or the pane is Dispatcher's
+  Then the window has no Restart, and names none, when the run's options cannot be read or hold a secret (AC-208's "the program's name alone"), when a word of the line is not plain (letters, digits, `_@%+=:,./-`: the shell in front may be any, fish or tcsh too, so nothing is quoted; a session named `my session`, a model `a;b`), when it names `--remote` (Codex refuses it with `--no-daemon`), when Codex is the pane's own program (no shell under it: quitting it would close the pane), or the pane is Dispatcher's
   And the full-screen windows have none
   And terminumd stops no app-server and changes no setting of Codex's
 ```
@@ -989,7 +989,7 @@ sequenceDiagram
 | AC-174 | Whether a real Claude Code or Codex in a manager's session takes up its tools from the instructions was not run. | `scripts/e2e_roles.py` (a shell stands in) |
 | AC-207 | A real Codex attached to a real shared app-server is not run in a test: a shell with the server's words stands in for it; the session list shows nothing for such a Codex but its screen's state (the user is told by AC-208's window). | `terminumd/src/cli/codexdaemon.rs` |
 | AC-208 | A Codex with no MCP server configured, not attached, while a shared server runs and `daemon_auto_start` is off, has no process under it either and gets the window. A Codex's own Ctrl+G editor over its inline TUI, before its run's window showed, reads as its full screen. | `terminumd/src/agentnotice.rs`, `terminumd/src/process.rs`, `terminumd/src/process/codex.rs` |
-| AC-306 | A real Codex attached to a real shared app-server is not restarted in a test: the idle exit's stand-in drawing Codex's composer is quit and a line typed into its shell; which run a press is about (`@tm-noticed`, the shared server's process) is not run on a real server. A line typed ahead into the shell while Codex ends stands before the restart's. | `terminumd/src/agentrestart.rs` |
+| AC-306 | A real Codex attached to a real shared app-server is not restarted in a test: the idle exit's stand-in drawing Codex's composer is quit and a line typed into its shell; which run a press is about (`@tm-noticed`, the shared server's process) is not run on a real server. A line typed ahead into the shell while Codex ends stands before the restart's. The line starts with the word `codex`, as the window's commands do: what the shell finds by that name (its PATH, an alias), without the variables the run was started with (`CODEX_HOME=… codex`). | `terminumd/src/agentrestart.rs` |
 
 ## 8. Recommendation and ownership
 
@@ -1016,7 +1016,7 @@ sequenceDiagram
 | `GET /health` on the socket | adds `hooks: {claude\|codex: <Unix seconds last heard>}` |
 | `terminum mcp` | MCP over stdio, one JSON-RPC message a line, at most 1 MiB; protocol versions 2025-11-25, 2025-06-18, 2025-03-26 (default 2025-06-18); serverInfo name `terminum`; the pane from `TMUX` and `TMUX_PANE`, the session from `_meta.sessionId` |
 | WebSocket, page → terminumd | `unread {id, on}` (AC-93); `notices {on, kind?}`: a kind (`codexShared`, `fullScreen`) or, with none, both, on or off (AC-208); `noticerestart {id}`: Restart pressed in the window of the shown pane `id` (AC-306) |
-| WebSocket `notice` | terminumd → the page whose frames of the pane made the look: `{id, kind, title, parts: [{text} \| {cmd}], restart?}`, one a kind, shown even when that page has moved to another pane (AC-208); `restart`: the line its Restart would type, only where one is offered (AC-306) |
+| WebSocket `notice` | terminumd → the page whose frames of the pane made the look: `{id, kind, title, parts: [{text} \| {cmd}], restart}`, one a kind, shown even when that page has moved to another pane (AC-208); `restart`: the line its Restart would type, null where none is offered (AC-306) |
 | The list's item | may carry `tool`, `why`, `subagents`, `plan`, `unread`, `compactions` (AC-293) |
 | WebSocket `plan` | page asks for a pane's plan; the answer's `plan` has title, doing, items, done, total, pct, eta and more, `hooks` and `finished` (AC-97) |
 
@@ -1095,7 +1095,7 @@ Limits a scenario states are not repeated.
 - `terminum mcp` listens on no port: it speaks MCP over the agent's stdin and stdout and forwards each call to terminumd's private socket, or on a host to a Mac's link. A worker's tools write only terminumd's plan and the store, never tmux or the pane. What terminumd tells a session (a stale plan, a human's move of its task) is fixed words with numbers, a column and a user name, given through the hook's answer, never typed. Left: `terminum mcp` names the pane from the agent's environment (`TMUX_PANE`), and a process of the same user can name another.
 - Under a shared Codex app-server (AC-207) the environment's TMUX_PANE names no caller: `terminum mcp`, `terminum hook codex` and `terminum tool` take no pane there, so one pane's role never passes to the server's other clients.
 - The idle exit (AC-153) types only Ctrl+C, `/exit` and Enter, fixed by terminumd, and only as that scenario allows; it is off until the user sets the days.
-- Restart (AC-306) types only on a human's press in the window of the pane that human's page shows: the idle exit's keys, then one line terminumd builds from the run's own process (the word `codex`, the options AC-153's resume keeps, `resume` or `fork` with the session named, `--no-daemon`), each word quoted for the shell, none with a control character or a secret's shape, never a prompt and never text from the page, whose message carries the pane's key alone.
+- Restart (AC-306) types only on a human's press in the window of the pane that human's page shows: the idle exit's keys, each only while the process the window named is in front (read again before every key), then one line terminumd builds from that process's own words (the word `codex`, the options AC-153's resume keeps, `resume` or `fork` with the session named, `--no-daemon`): only plain words, which every shell reads as themselves, so nothing is quoted and no shell's quoting rules are trusted; none with a secret's shape, never a prompt and never text from the page, whose message carries the pane's key alone.
 - Its summary is written to `#{pane_tty}` by `run-shell` on the tmux server's host, through its `/bin/sh`: output, never input; a fixed `printf '%s\n'`, each line one POSIX-quoted argument (never the format) with `#` doubled for run-shell's format, control and invisible characters shown as escapes; `terminum hook` reads the agent's command line with `ps` from its own ancestors, redacted, and terminumd keeps at most 300 characters of it.
 
 ### Compatibility
@@ -1129,6 +1129,6 @@ All cases are shipped; nothing is staged.
 - [x] AC-301 — `cargo test feedback` (`ac301_`), `cargo test cli::mcp` (`mcp_tests.rs`: beside the arguments; `mcp_meta_tests.rs`: the schemas), `scripts/e2e_roles.py` (kept through `terminum tool`)
 - [x] AC-207 — `cargo test codexdaemon` (a shell with a shared server's words starts the real binary's checks, a pane in its environment), `cargo test cli::`
 - [x] AC-208 — `cargo test agentnotice`, `cargo test process::tests`, `web/test/e2e_notices.mjs`, `web/test/e2e_liveprogs.mjs` (real Claude Code in both TUIs, real Codex `--no-daemon` on and off the alternate screen, vim)
-- [x] AC-306 — `cargo test agentrestart` (the line; the keys on a private tmux with a stand-in Codex: quit and typed, a draft, a working one, one that does not end), `cargo test hookopts`, `web/test/e2e_notices.mjs`
+- [x] AC-306 — `cargo test agentrestart` (the line; the keys on a private tmux with a stand-in Codex: quit and typed, a draft, one at work by its screen, another process in front, one that does not end), `cargo test hookopts`, `web/test/e2e_notices.mjs`
 - [x] AC-293 — `cargo test tmux::compactions`, `cargo test cli::` (`hooks_tests.rs`: PostCompact in both agents, the line for Codex's older hooks), `scripts/e2e_hooks.py` (both agents' payloads through `terminum hook`, kept across a restart), `web/test/e2e_compacts.mjs`
 - [x] AC-153 — `cargo test idle_exit` (keys and the summary on a private tmux with a stand-in agent), `cargo test idle_summary`, `cargo test hookargv`, `cargo test hookopts`, `cargo test tmux::hookstate`, `cargo test settings`, `web/test/e2e_header.mjs`

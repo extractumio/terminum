@@ -129,7 +129,7 @@ fn idle_agents(app: &Shared) -> Vec<(String, String, String)> {
     }).collect()
 }
 
-pub(crate) fn busy(app: &Shared, key: &str) -> bool {
+fn busy(app: &Shared, key: &str) -> bool {
     app.hooks.working(key) || find_item(&app.layout.read(), key).and_then(idle_agent).is_none()
 }
 
