@@ -74,8 +74,8 @@ mod tests {
     #[test]
     fn ac237_only_a_rounds_main_runtime_is_asked_before_turn_end() {
         let dispatcher = Dispatcher::default();
-        dispatcher.track_pane("ordinary", "task-run", "project");
-        dispatcher.track_pane("marked", "round", "project");
+        dispatcher.track_pane("ordinary", "task-run", "project", true);
+        dispatcher.track_pane("marked", "round", "project", false);
         dispatcher.panes.lock().get_mut("marked").unwrap().round_receipt = Some("receipt".into());
         let request = |pane, event, version, whose| dispatcher.token_request(pane,
             &json!({"session":"conversation","event":event,"round_usage":version}), whose, || false);

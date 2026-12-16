@@ -296,6 +296,7 @@ async fn serve() {
     hosts::sync(&app);
     attach::sync(&app);
     webaccess::apply(&app);
+    dispatcher::taskrows::read_first(&app).await;      // before the first list: which rows are tasks' sessions (AC-305)
     tokio::spawn(manager::run(app.clone()));
     tokio::spawn(dispatcher::walking(app.clone()));
     tokio::spawn(reports::sweeping(app.clone()));

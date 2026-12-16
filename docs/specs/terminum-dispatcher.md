@@ -71,6 +71,7 @@ Open questions:
 | AC-124 | [MUST / P0] | An agent that waits for a human for 2 minutes puts its task in WAIT FOR HUMAN, and it returns once the agent goes on. |
 | AC-125 | [MUST / P0] | Dispatcher closes a session it started 5 minutes after DONE or FAILED, only with the agent idle, keeps the screen's last rows when there is no result, writes each session's start and end on the task, and acts only on sessions it started and marked. |
 | AC-299 | [SHOULD / P1] | The row of a session Dispatcher will close (AC-125) keeps its done tasks' marks and shows a clock with the time left; a wait held or past its end shows the clock alone and says why. |
+| AC-305 | [SHOULD / P1] | The session list leaves out the sessions Dispatcher runs tasks in unless Settings' "Show task sessions" is on (off by default); such a session opens from its task's card and stands in a page's list while that page shows it. |
 | AC-126 | [MUST / P0] | A task's optional time budget counts only IN PROGRESS; the agent hears it at the start and 3% before its end, at least 2 minutes; at the limit Dispatcher ends the agent and what it can reach of its subagents and the task is FAILED. |
 | AC-127 | [SHOULD / P1] | A subagent silent and idle for 10 minutes gets the main agent one request to deal with it; at 20 minutes Dispatcher ends it where it can; where it cannot, the task is FAILED and RUN goes on in its session. Both clocks pause while the run waits for a human or a prerequisite task. |
 | AC-128 | [SHOULD / P1] | A card shows the session's CPU, memory and running time; memory over 4 GiB warns the agent, over 8 GiB ends the session as FAILED, set globally and per project, and the window that sets them says what is measured and that nothing stops a process between two readings. |
@@ -775,6 +776,55 @@ Scenario Outline: AC-299 edge — nothing closes
 Scenario: AC-299 edge — out of reach
   Given the session's server is out of reach
   Then its row has no clock: nothing is known of its close
+```
+
+### AC-305 — The session list with or without tasks' sessions [SHOULD / P1]
+
+```gherkin
+Scenario: AC-305 happy path — off by default
+  Given settings.json names no page.taskSessions
+  And Dispatcher runs API-12 in a session of project api, beside a session the user opened there
+  Then Settings' switch "Show task sessions" is off
+  And the session list, the session page's and the board's, has the user's session and not API-12's; its project's and its tmux group's counts are of the sessions listed
+  And API-12's session is left out with its window's other panes (its agent's subagents) and their quick shells
+  And its row is out of the list once Dispatcher linked its window to API-12, before its agent takes its prompt, not at the next walk
+  And a terminumd started anew tells no list before it read its runs
+  And the lines of sessions that wait or failed (terminum-agents.md AC-39) are of the sessions the list has; API-12's waiting shows on its card
+
+Scenario: AC-305 happy path — opened from its task's card
+  Given "Show task sessions" is off
+  And API-12, IN PROGRESS, WAIT FOR HUMAN, FAILED or DONE, with its session still open
+  Then its card on the board shows its session's row (terminum-kanban.md AC-134)
+  When the user presses that row
+  Then the session page shows the session
+  And while that page shows it, its row stands in its list at its place, with its window's panes, selected; no other task's session does
+  When the user shows another session
+  Then its row leaves the list
+
+Scenario: AC-305 happy path — turned on
+  When the user turns "Show task sessions" on
+  Then settings.json keeps page.taskSessions true
+  And every page's list, on every browser, has the tasks' sessions too, as any session's rows
+  When the user turns it off
+  Then they leave every page's list again
+
+Scenario: AC-305 edge — which sessions
+  Then a session is a task's while a run with tasks holds its pane: started by Run, a drop on an agent, a new task's Run, a schedule, Auto-Dispatcher or integration
+  And + Session's, a Supervisor round's and Talk's, and every session the user opened, are listed whatever the setting
+  And a session Dispatcher let go of is the user's from then on and listed: at once after Give up or Let go, by the next walk otherwise (a window it could not close)
+  And RUN going on in the shell of a session let go of makes it a task's again: out of the list
+  And a session listed or not, its tasks' marks, its card and Dispatcher's work on it are the same
+
+Scenario: AC-305 edge — what the list's actions reach
+  Given "Show task sessions" is off
+  Then Close Group and Close Project count and close only the sessions the list has
+  And when the shown session closes, the session shown next (terminum.md AC-92) is one the list has
+  And a drag's or a menu's new order moves the rows listed among the places they hold; a project's members and a tmux session's windows the list leaves out keep theirs
+  And Delete Project asks with the count of the sessions listed; every member goes to Default
+
+Scenario: AC-305 failure — a wrong value
+  Given settings.json has "page": {"taskSessions": "yes"}
+  Then a toast says "settings.json: page.taskSessions must be true or false" and the switch is off
 ```
 
 ### AC-126 — The time budget [MUST / P0]
@@ -2786,6 +2836,8 @@ Only the following pass: a task's ID with fixed words, never a title or a commen
 
 **What a closing row shows** (AC-299, `terminumd/src/dispatcher/closing.rs`, `web/static/closing.js`). Read from the runs after each walk and at each task's change, kept in memory, put on the session list's items; the list is told again only when it changed: `"closing": {"tasks": ["API-12"], "at": 1794350300, "wait": 300}`. `at`: the wait's end in seconds since the epoch, the run's `last_walk` plus what `closing_for` leaves of the wait, so it stands still between walks while the wait runs; null while a page in sight and in front shows the pane. `wait`: the whole wait in seconds. The page counts by its own clock.
 
+**Which rows are a task's session** (AC-305, `terminumd/src/dispatcher/taskrows.rs`, `web/static/tasksessions.js`). The panes of the live runs with tasks are kept in memory with the runs a walk reads, and at a window's opening; the session list's items of such a pane, of its window's other panes and of their quick shells carry `"taskRun": "<the run's pane's key>"`. The list is read again when those panes change. terminumd tells every page every session, so a card's row and a session's address work whatever the setting; the page leaves the marked items out of its list unless `settings`' `page.taskSessions` is true, but those whose `taskRun` is the shown session's; the list's menus, the session shown next and the waiting lines go by that list. A page's order of a project's members (`project {action: "members"}`) places the keys it names among the places they hold. The switch sends `tasksessions {on}` over the WebSocket; terminumd writes `page.taskSessions` in settings.json (terminum.md §9), whose change tells every page.
+
 **Logging.** `dispatcher: API-12 run 3 FAILED: budget 3600 s used, SIGTERM pid 48213, SIGKILL none`; `dispatcher: API-12 run 3 not delivered: screen not known (claude 2.3)`.
 
 **Performance.** A walk over 50 running tasks, p95 < 200 ms locally and < 2 s per host; measured by `scripts/bench_board.py`. No frame budget of `terminum.md` slips.
@@ -2817,6 +2869,7 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-124 — `cargo test dispatcher::plan`, `web/test/e2e_livedispatcher.mjs`
 - [x] AC-125 — `cargo test dispatcher::plan`, `cargo test dispatcher::acts` (a close decided before a human's input; a draft in the box), `web/test/e2e_livedispatcher.mjs` (a draft typed by tmux)
 - [x] AC-299 — `cargo test dispatcher::closing` (which sessions, the wait's end, the rows' word, the list read again), `web/test/e2e_all.mjs webClosing` (the marks, the clock in each state, its count, both browsers and sizes), `web/test/e2e_liveboardpool.mjs` (a finished session's row in a private terminumd)
+- [x] AC-305 — `cargo test dispatcher::taskrows` (the run's window, its panes and quick shells; the list read again), `cargo test settings` (the key, its default, a wrong value), `web/test/e2e_tasksessions.mjs` (`node web/test/e2e_all.mjs webTaskSessions`: the list off and on, a session opened by its address, Close Group and Close Project, the next session shown, the board's list and its cards' rows, both browsers and sizes), `cargo test projects` (a page's order of the members it lists), `web/test/e2e_livedispatcher.mjs` (a real run's row in a private terminumd, in a landing's smoke too: out of the list by default, in its project with `page.taskSessions` on)
 - [x] AC-126 — `cargo test dispatcher::plan`, `cargo test tasks::tell` (words not heard go again), `cargo test dispatcher::acts` (an end decided before a human's input), `web/test/e2e_livedispatcher.mjs`, `SECURITY.md` carries Dispatcher's signals
 - [x] AC-127 — `cargo test dispatcher::plan`, `cargo test dispatcher::hooks`, `cargo test tmux::hookstate`, `cargo test ac127` (clock pause and mixed run), `web/test/e2e_livedispatcher.mjs` (active run), `web/test/e2e_livesubagents.mjs` (human and prerequisite waits)
 - [x] AC-128 — `cargo test dispatcher`, `cargo test tasks::agents`, `web/test/e2e_livedispatcher.mjs`, its window's words and global placeholders in `web/test/e2e_liveboardagents.mjs`

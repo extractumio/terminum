@@ -254,10 +254,10 @@ async fn ac174_the_list_s_rows_say_which_sessions_are_managers() {
         groups[0]["items"].clone()
     };
     assert_eq!(rows(), json!([{"id": BOSS, "manager": true}, {"id": WORKER}, {"id": PLAIN}]), "only a + Session's session, and a row that was one says so no more");
-    assert!(app.dispatcher.managers_changed() && !app.dispatcher.managers_changed(), "the list is read again once");
+    assert!(app.dispatcher.rows_changed() && !app.dispatcher.rows_changed(), "the list is read again once");
     app.tasks.with(|tx| { let r = runs::in_pane(tx, BOSS)?.unwrap(); runs::let_go(tx, &r.id).map(drop) }).unwrap();
     assert_eq!(rows(), json!([{"id": BOSS}, {"id": WORKER}, {"id": PLAIN}]), "let go, its row has no mark");
-    assert!(app.dispatcher.managers_changed());
+    assert!(app.dispatcher.rows_changed());
 }
 
 /// Pane `key` a member of `project`, as the human's + in the list or Add to Project leaves it.

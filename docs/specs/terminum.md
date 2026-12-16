@@ -1534,6 +1534,7 @@ Sign-ins `state/signins.json` (AC-09): `{"items": [{"sha256": "…", "id": "…"
 | `page.markdownSize` | `14` | `16` | rendered Markdown's size, 10–32 px (AC-19) |
 | `page.colorScheme` | none | `"Nord"` | the menu's color scheme (AC-12) |
 | `page.followAgent` | `true` | `false` | the menu's "Follow the agent's folder" for a browser with no choice (AC-01) |
+| `page.taskSessions` | `false` | `true` | the menu's "Show task sessions": the session list also has the sessions Dispatcher runs tasks in (terminum-dispatcher.md AC-305) |
 | `TM_APP_DIR` | `~/.terminum/state` | `/tmp/tm-test` | state folder; tests use a private one |
 | `TM_LOG` | `info` | `debug` | log level |
 | `web.json` | no password | `{"allow_hosts": ["proxy.example"]}` | the password's hash (`terminum password`) and names another proxy forwards besides `*.ts.net` (AC-09, AC-10) |

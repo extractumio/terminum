@@ -204,7 +204,8 @@ export function rowMenus({ list, send, item, projects, clone, orderList, groups,
    *  end, after asking; the project stays). */
   function headMenu(p, b, x, y) {
     if (b && box.open && box.dataset.for === p.id) return hide();
-    const here = p.members.filter((k) => item(k));
+    const listed = new Set(groups().flatMap((g) => g.items.map((it) => it.id)));
+    const here = p.members.filter((k) => listed.has(k));   // as listed: none the list leaves out (terminum-dispatcher.md AC-305)
     const { i, last, move } = mover(`p:${p.id}`);
     const closeAll = async () => {
       hide();

@@ -7,6 +7,7 @@ import { sessionDrawer } from "./drawer.js";
 import { listTools } from "./listtools.js";
 import { colored, el, markedSessions, read, write } from "./listparts.js";
 import { findItem, renderNav, row, setTaskMarks } from "./nav.js";
+import { listed, showTaskSessions } from "./tasksessions.js";
 import { arranged, bindReorder, listOrderer, ordered } from "./reorder.js";
 import { rowMenus, saveOrder } from "./rowmenu.js";
 import { sessionUrl } from "./tasklink.js";
@@ -31,13 +32,13 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
   const list = $("sessions"), collapsed = new Set(store.get("collapsed", []));   // the session page's: one list, one memory
   const marks = new Map();
   let drawn = "", lastLines = 0;
-  const drawnGroups = () => ordered(st.groups, store.get("groupOrder", []));
+  const drawnGroups = () => ordered(listed(st.groups, null), store.get("groupOrder", []));
   const item = (id) => findItem(st.groups, id)?.item ?? null;
   const clone = (it) => send({ t: "clone", id: it.id });
   const tools = listTools({ send, store, groups: () => st.groups, projects: () => st.projects });
   const orderList = listOrderer(st, () => arranged(drawnGroups(), st.projects, st.listOrder).map((p) => p.id), send, () => draw(true));
   const menus = rowMenus({ list, send, item, projects: () => st.projects, clone, orderList, lastLines: () => lastLines, copy, say,
-    groups: () => st.groups,
+    groups: () => listed(st.groups, null),
     keepFolded: (from, to) => { if (collapsed.has(from)) { collapsed.add(to); store.set("collapsed", [...collapsed]); } } });
   // + Session: the list head's, for the one project shown, else a menu of them; a phone's (no head key) under the
   // project's sessions, while it is the one project shown
@@ -90,7 +91,7 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
       case "marks": marks.clear(); for (const i of m.items ?? []) marks.set(i.id, i); draw(); return;
       case "mark": marks.set(m.item.id, m.item); draw(); return;
       case "unmark": marks.delete(m.id); draw(); return;
-      case "settings": lastLines = m.page?.lastLines ?? 0; return;
+      case "settings": lastLines = m.page?.lastLines ?? 0; if (showTaskSessions(m.page?.taskSessions)) draw(true); return;
       case "note": say(m.msg); return;
       case "error": if (m.msg) say(m.msg); return;
     }

@@ -168,6 +168,11 @@ separate installations from then on and are never merged back.
 | The header's ⋯ | Settings. |
 | Tip of the day | At the list's foot on a computer: Next, × (until tomorrow), Turn off. Settings brings it back. |
 
+The list has your own sessions. A session Dispatcher runs a task in is not listed: open it from its
+task's card on the board (the session's row on the card), and it stands in the list while you look
+at it. Settings' **Show task sessions** lists them too, on every browser (`page.taskSessions` in
+settings.json). A session you gave up on or let go of is yours again, and listed.
+
 Claude Code in a worktree: its row, the header's folder, the Files tree and the paths it prints
 follow it. Off: Settings' Follow the agent's folder (this browser); `page.followAgent` in
 settings.json (browsers that did not choose).
