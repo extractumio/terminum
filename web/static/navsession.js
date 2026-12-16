@@ -6,7 +6,8 @@ import { sessionStarter } from "./kanbansession.js";
 import { api, say } from "./kanbanutil.js";
 import { pointerKey } from "./listparts.js";
 
-/** `inView()`: the project in view, or null; `menu(key, pick)`: the projects' menu under the key; `start(p)`. */
+/** `inView()`: the project in view, or null; `menu(key, pick)`: the projects' menu under the key; `start(p, choose)`:
+ *  choose when the project was not the user's press but the one in view (kanbansession.js). */
 export function navSession({ inView, menu, start }) {
   const key = pointerKey(document.getElementById("navnew"));   // a pointer's press leaves no focus ring
   const titled = () => {
@@ -18,7 +19,7 @@ export function navSession({ inView, menu, start }) {
   key.addEventListener("focus", titled);
   key.onclick = () => {
     const p = inView();
-    if (p) start(p); else menu(key, start);
+    if (p) start(p, true); else menu(key, (q) => start(q));
   };
 }
 
@@ -26,13 +27,13 @@ export function navSession({ inView, menu, start }) {
 export function pageStarter() {
   let meta = {}, slots = { full: [], full_projects: [] };
   const start = sessionStarter({ getMeta: () => meta, slots: () => slots, addAgent: () => { location.href = "/kanban/"; }, askFolder: (_, words) => say(words) });
-  return async (p) => {
+  return async (p, choose) => {
     try {
       const [m, page] = await Promise.all([api("/api/tasks/meta"), api("/api/tasks?counts=1&limit=1")]);
       meta = m;
       slots = page.slots ?? slots;
     } catch (e) { return say(e.message); }
     const known = meta.projects?.find((x) => x.id === p.id);
-    return known ? start(known) : say(`${p.name}: no such project.`);
+    return known ? start(known, choose) : say(`${p.name}: no such project.`);
   };
 }

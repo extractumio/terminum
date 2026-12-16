@@ -10,7 +10,7 @@ const FOOTER = 12;       // the most rows below the box: status lines, or a list
 // the input's first row: "❯" (older Claude Code: ">"), or "!" for a shell command, then a space
 // (Claude Code: a no-break one) or nothing (trimmed); a menu's chosen item ("❯ 1. Yes") has a
 // plain space and its number
-const PROMPT = /^[❯>!](\s|$)/, ITEM = /^[❯>] +\d+\./;
+const PROMPT = /^[❯>›!](\s|$)/, ITEM = /^[❯>] +\d+\./;
 const NEXT = /^( {2}|$)/;   // the input's next rows: under the prompt's two columns, or blank
 const CODEX = /^›(\s|$)/;    // Codex's prompt
 
@@ -83,19 +83,27 @@ export function parkedCaret(rows, cursor, seen, above, status = () => false) {
   return seenCaret(rows, seen, at) ?? { row: bottom - 1, col: Math.max(2, rows[bottom - 1].end ?? 0) };
 }
 
-/** Codex's input (measured: codex 0.16x in tmux, its alternate screen): no rules, its prompt row
- *  "› " on a background of its own (the rows above and below it, of that background too, come
- *  blank: tmux drops a row's trailing blanks), its footer below. {top, bottom, end, codex} as
- *  inputBox's, top and bottom those blank rows; null when the cursor is not in it. rows: as
- *  inputBox's, with bg (the background all of a row's text shares, null for none or the default). */
+/** Codex's input (measured: codex 0.16x to 0.178 in tmux): no rules, its prompt row "› " on a
+ *  background of its own (the rows above and below it, of that background too, come blank: tmux
+ *  drops a row's trailing blanks, so an empty line of the input comes blank as well, the cursor's
+ *  own among them), its footer below. {top, bottom, end, codex} as inputBox's, top and bottom
+ *  those blank rows; null when the cursor is not in it. rows: as inputBox's, with bg (the
+ *  background all of a row's text shares, null for none or the default). */
 export function codexBox(rows, cursor) {
-  const bg = rows[cursor]?.bg;
+  const mine = (r, bg) => r.blank || r.bg === bg;
+  if (!rows[cursor] || (rows[cursor].bg == null && !rows[cursor].blank)) return null;
+  // the prompt row: the nearest above (or the cursor's) through the input's rows and empty lines alone
+  let first = cursor;
+  while (first >= 0 && rows[first].blank) first--;
+  const bg = rows[first]?.bg;
   if (bg == null) return null;
-  let first = cursor, last = cursor;
-  while (first > 0 && rows[first - 1].bg === bg) first--;              // a long input: its rows, of the same background
-  while (last + 1 < rows.length && rows[last + 1].bg === bg) last++;
+  while (first >= 0 && mine(rows[first], bg) && !(rows[first].bg === bg && CODEX.test(rows[first].txt))) first--;
+  if (first < 0 || !mine(rows[first], bg)) return null;
+  // its last row: the cursor's, or a row of that background below it past empty lines
+  let last = cursor;
+  for (let i = cursor + 1; i < rows.length && mine(rows[i], bg); i++) if (!rows[i].blank) last = i;
   const top = first - 1, bottom = last + 1;
-  if (!CODEX.test(rows[first].txt) || top < 0 || bottom >= rows.length || !rows[top].blank || !rows[bottom].blank) return null;
+  if (top < 0 || bottom >= rows.length || !rows[top].blank || !rows[bottom].blank) return null;
   let end = rows.length - 1;
   while (end > bottom && rows[end].blank) end--;
   return end - bottom > FOOTER ? null : { top, bottom, end, codex: true };

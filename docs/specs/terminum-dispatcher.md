@@ -86,6 +86,7 @@ Open questions:
 | AC-143 | [SHOULD / P1] | An agent's window shows what it spent in the last 7 and 30 days, against its limits if it has them; a limit is shown, it stops nothing. |
 | AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, a failed usage command, and an account with no subscription limits, say so, never a made-up 0%. |
 | AC-292 | [SHOULD / P1] | AC-168's stripes are each machine's: a host's agent shows its host's account, read from that host's sessions and from its kind's usage command run on the host over ssh while its link is up; this Mac's agents keep this Mac's. |
+| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar with what is used, where the window stands in its time and when it runs out at the pace it had or resets, then its agents' own token limits; nothing read shows nothing. |
 | AC-144 | [MUST / P0] | Task, project, agent, a run's process and its tmux pane each live their own life: each outlives the others' restart or deletion as the table says, and what is lost is said. |
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
@@ -1280,6 +1281,7 @@ Scenario: AC-142 happy path — the session list's head key
   Then the session list's head, on the session page and the board, holds [+ Session]: the board's text key, the head's 30 px high, between the filter and the list's hide key; from a 420 px list it reads "+ Session", narrower the plus alone at 30×30; its name for a screen reader "New agent session" at every width
   When the user presses it
   Then it is + Session for the project in view: the shown session's project on the session page (as the list places it), the one project the board shows on the board; with none in view a menu "A session of an agent in" lists the projects with their marks, Esc closing it with the focus back on the key
+  And on the session page with several projects the key itself names none, so its window "A new session" always opens, also for a pool of one agent: a Project field holds the shown session's project, chosen among all the projects, over that project's agents; another project chosen there shows its agents, or why it has none to start (no folder, no agents, a limit reached); nothing starts before an agent is pressed
   And the plain tmux session (a shell in the home folder) keeps its key, New session, at the session page's list foot; the head's key never opens its form
   And on a computer the board's list shows no second + Session under the project's sessions
 
@@ -1451,6 +1453,40 @@ Scenario: AC-292 edge — the host out of reach, or a restart
 Scenario: AC-292 failure — the command is not there on the host
   When Claude Code's usage command ends with exit 127 on devbox
   Then only Fixer's stripes say "Its usage command failed …: its program was not found on devbox's login PATH: set dispatcher.usageCommands with its full path."
+```
+
+### AC-304 — The limits under the session list [SHOULD / P1]
+
+```gherkin
+Scenario: AC-304 happy path — the project in view
+  Given the session shown is api's, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
+  Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once: its mark and name, then a line a window, the shortest first: its name (5h, week, month, else its hours or days), a bar, the percent used, a note
+  And the bar's fill is what is used, in AC-168's green, yellow and red; a tick stands where the window is in its time, so a fill past the tick runs ahead of it
+  And the board shows the same for the one project it shows
+
+Scenario: AC-304 happy path — when it runs out
+  Given Claude Code's five hours read at 60% with two of them gone and three to its reset
+  Then its note says "out ~" and the time 80 minutes on, in the danger color: the window used up at the pace it had from its start to its reading, before it resets; the line's title says in how long, when, and how long before the reset
+  Given its week read at 20% with half of it gone
+  Then its note says "resets" and its day (today's by the clock): at that pace it lasts
+  And the ticks and notes move with the clock, each minute, between readings; a new reading from terminumd redraws them at once
+
+Scenario: AC-304 happy path — an agent's own limits
+  Given api's agent Fixer with a week limit of 40 and a month limit of 100 million tokens (AC-143), 10 and 118 million spent
+  Then after the subscriptions a part names Fixer by its color, "tokens": week 25%, month 118% in red with "over"; an agent with no limit has no part
+
+Scenario: AC-304 edge — a host's project, no project, old and reset readings
+  Given project docs whose agents start on devbox (AC-291)
+  Then its part shows devbox's reading (AC-292) and names devbox beside the kind
+  When the session shown is in no project, or the board shows several
+  Then the widget names this machine and holds the kinds read on it, no agent's own limits
+  And a reading over an hour old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time shows its percent alone
+  And less than 10 minutes or 3% of a window gone, whichever is longer, says no pace yet: "resets" alone
+
+Scenario: AC-304 failure — nothing to show
+  When none of the kinds in view was read (not asked yet, an account with no subscription limits, a usage command that failed before any reading) and no agent in view has a limit
+  Then the widget is not shown and takes no room; a kind without a reading has no part, never a made-up 0%
+  And it is a computer's: a touch screen, a window narrower than 861 px or 520 px high or lower shows none, so the list keeps its room
 ```
 
 ### AC-144 — Each lives its own life [MUST / P0]
@@ -2549,6 +2585,7 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 | AC-156 | A real Codex task run end to end, while a Codex app's shared app-server runs, is not run: only the started line's process tree and screen are checked. | `terminumd/src/tasks/agents.rs` |
 | AC-168 | One reading per kind on each machine (AC-292): two accounts of one kind there (another `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in an agent's command) show whichever read last; the usage command reads the account of that machine's user. A model's own week (Claude Code's `weekly_scoped`, e.g. Fable's) is not shown: the stripes are the account's. A project whose own place is a host has its agents' stripes read on this Mac (AC-292 keys a reading by the agent's own server). | `terminumd/src/dispatcher/subscriptions.rs` |
 | AC-291 | No browser check of the Server field and RUN's window for a host's agent; a moved conversation's rule has no test of its own. | `web/static/kanbanagents.js`, `terminumd/src/dispatcher/press.rs` |
+| AC-304 | The pace is the window's average from its start to its reading, the start taken as its reset time less its length: a burst late in a window is seen only as its average rises, and no history of readings is kept (terminum.md AC-172). A kind's second account on one machine shows whichever read last (AC-168). The session page reads the pools every 10 minutes: an agent's tokens are that old at most. | `web/static/limits.js`, `web/static/navlimits.js` |
 | AC-292 | The usage command over ssh has no test: neither a stand-in for ssh nor a real host ran it; the Supervisor's samples read this Mac's windows alone. | `terminumd/src/dispatcher/usageask.rs`, `terminumd/src/supervisor/samples.rs` |
 | AC-129 | A Codex session is priced as a whole at its last turn's model, and a request over 272K input tokens at the lower price. | `terminumd/src/cli/hooktokens.rs`, `terminumd/src/dispatcher/usage.rs` |
 | AC-185 | Whether a real agent keeps the order, fails what depends on a failed task and asks as the prompt says is its own: terminumd holds only the main task's end (finish_task) and what AC-123 does with a task left in progress. A main task's next RUN starts a new session: the earlier conversation goes on only by a RUN of one subtask (AC-157). | `terminumd/src/dispatcher/press.rs` |
@@ -2783,10 +2820,11 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-140 — `cargo test tasks::agents`, `cargo test tasks::store`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs`, `scripts/e2e_remote_tasks.py`
 - [x] AC-291 — `cargo test ac291` (an agent's host fits its project; its place, refusals), `cargo test schedules::tests` (a schedule's place words), `cargo test tasks::agents`, `cargo test dispatcher::pool`
 - [x] AC-141 — `cargo test dispatcher::pool`, `cargo test dispatcher::plan`, `cargo test tasks::limits`, `web/test/e2e_liveboardpool.mjs` (an empty-box offer, a draft typed before its press, refusal preserving the pane/draft/unqueued task, then an empty-box close)
-- [x] AC-142 — `cargo test dispatcher::runs`, `cargo test dispatcher::plan`, `cargo test tasks::tools`, `web/test/e2e_liveboardagents.mjs` (the tiles: `web/test/e2e_liveboardpool.mjs`), `web/test/e2e_navsession.mjs` (the list's head key)
+- [x] AC-142 — `cargo test dispatcher::runs`, `cargo test dispatcher::plan`, `cargo test tasks::tools`, `web/test/e2e_liveboardagents.mjs` (the tiles: `web/test/e2e_liveboardpool.mjs`), `web/test/e2e_navsession.mjs` (the list's head key, its project said and changed in the window)
 - [x] AC-204 — `cargo test dispatcher::firstprompt` (the words and files checked), `web/test/e2e_liveboardpool.mjs` (typed once through the gate, a refused control character), `web/test/e2e_sessbox.mjs` (`node web/test/e2e_all.mjs webSessBox`: the dock, files, dropped tasks, the draft, the fold at Start, the board kept with its line and link, a refusal, a miss)
 - [x] AC-143 — `cargo test dispatcher::usage`, `cargo test tasks::agents`, `web/test/e2e_liveboardagents.mjs`
 - [x] AC-168 — `cargo test subscriptions`, `cargo test usageask`, `cargo test usageread`, `cargo test settings::tests::ac168`, `cargo test cli::statusline`, `cargo test cli::hooktokens`, `scripts/e2e_hooks.py`, `web/test/e2e_liveboardsubs.mjs` (a stripe under 40% green, over 90% red)
+- [x] AC-304 — `web/test/limits.test.mjs`, `web/test/e2e_navlimits.mjs` (the session page, the board, a phone has none)
 - [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
 - [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, each press's comment kept, the asking conversation required, each refusal of its gate, Close, Accept and close and its refusals, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test -- hookstate::front_tests ac285_a_slow_tmux` (the program in front bound by its hooks whatever its name, never a shell nor another session's, a prompt asking only while none was found; a start or a prompt applied within the hook's budget while tmux answers a second late), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception

@@ -130,7 +130,7 @@ Scenario: AC-39 edge — a turn's end is never lost
 
 Scenario: AC-39 happy path — reminders
   When an agent in a pane not shown has waited 2.5 s
-  Then "<title> waits for your answer" stands at the terminal's top under the banners: a line across its whole width for each waiting session (three at most on a computer, the third with "+N more"; where the floating buttons float they fold into `terminum-kanban.md` AC-117's two counters), its ? in the waiting yellow on a faint tint of it (no card, no shadow), starting where the terminal's text does, its words cut by an ellipsis where they would not fit; a click opens that pane, × closes it; it goes 2.5 s after the pane stops waiting or when shown; a reminder closed or seen comes back only when the pane asks again
+  Then "<title> waits for your answer" stands at the terminal's top under the banners: a tile for each waiting session, as wide as its words, as many on a row as fit, the first starting where the terminal's text does (three at most on a computer, the third with "+N more"; where the floating buttons float they fold into `terminum-kanban.md` AC-117's two counters, opened there as lines across the sheet), its ? in the waiting yellow on a faint tint of it (no card, no shadow), its words cut by an ellipsis where they would not fit its row; a tile that follows one of the same project leaves its project's name out, its stripe saying it; a click opens that pane, × closes it; it goes 2.5 s after the pane stops waiting or when shown; a reminder closed or seen comes back only when the pane asks again
 
 Scenario: AC-39 happy path — a reminder names its project
   Given the waiting session belongs to project "Terminum" (as the list places it: a window's other panes and quick shells go with their session)

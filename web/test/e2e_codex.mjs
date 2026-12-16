@@ -75,6 +75,28 @@ export async function webCodex(browser, name) {
       const g = G(typed), a = G(typed.slice(0, typed.indexOf("😀"))).length, b = G(typed.slice(0, typed.indexOf("bug"))).length;
       check("Codex: Backspace over a selection in its input (an emoji in it) deletes exactly it",
         selected && keys.length === 1 && keys[0] === "\x1b[D".repeat(g.length - b) + "\x7f".repeat(b - a), JSON.stringify({ selected, keys }));
+      // measured (codex 0.177): a line ended with Ctrl+J, the cursor on its empty next row, which tmux gives blank
+      const two = codex("fix the line now");
+      two[3].r.pop();
+      two.splice(4, 0, { r: [["  ", null, null, 0], [" ", null, null, 256]], e: true });
+      frame(two);
+      await shownText("line now");
+      await pause(page, 1700);                                   // past the wait for the cut above to show (boxnav.js ARRIVE)
+      const at = f.sent.length;
+      const picked = await page.evaluate(() => {
+        const walk = document.createTreeWalker(document.getElementById("screen"), NodeFilter.SHOW_TEXT);
+        let t = walk.nextNode();
+        while (t && !t.data.includes("line now")) t = walk.nextNode();
+        if (!t) return false;
+        const r = document.createRange(); r.setStart(t, t.data.indexOf("line")); r.setEnd(t, t.data.indexOf("now"));
+        document.activeElement?.blur(); getSelection().removeAllRanges(); getSelection().addRange(r);
+        return !!document.querySelector("#screen .blk.inbox .cur");
+      });
+      await page.keyboard.press("Delete");
+      await pause(page, 200);
+      const sent = f.sent.slice(at).filter((m) => m.t === "in" && m.data).map((m) => m.data);
+      check("Codex: Delete over a selection deletes it with the cursor on an empty line of the input (AC-40)",
+        picked && sent.length === 1 && sent[0] === "\x1b[D".repeat(4) + "\x7f".repeat(5), JSON.stringify({ picked, sent }));
     }
     check("Codex: no page errors", !f.errors.length, f.errors.join(" | "));
     await f.close();

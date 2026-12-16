@@ -274,12 +274,23 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
   color: color-mix(in srgb, var(--proj) 75%, var(--t-fg)); }
 #asks .go { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 16px; text-align: left; font-size: 13px; }   /* #term's 16 px */
 #asks .what { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#asks .state { flex: 0 0 16px; height: 16px; }
+#asks .state { flex: 0 0 16px; width: 16px; height: 16px; }   /* its width too: WebKit sizes a tile by it, not by the basis, and would cut the words by the difference */
 #asks .more { flex: none; color: var(--muted); font-size: 12px; }
 #asks .more:empty { display: none; }
 #asks .x { margin-right: var(--sp-1); }   /* an icon key (controls.css) */
 #asks .ask[hidden] { display: none; }
 #asks .go:hover .what { text-decoration: underline; }
+/* where the lines are not folded (askfold.css): tiles, each as wide as its words, as many on a row as fit; one
+   longer than the row is cut by an ellipsis; a tile after one of the same project leaves the name out (terminum-kanban.md AC-117) */
+@media (hover: hover) and (min-width: 861px) {
+  #asks { flex-flow: row wrap; align-content: flex-start; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-1) 16px; }
+  #asks .ask { flex: 0 1 auto; max-width: 100%; border: 1px solid color-mix(in srgb, var(--waiting) 24%, var(--t-bg)); border-radius: var(--r-sm); }
+  #asks .ask:has(.state.failed) { background: color-mix(in srgb, var(--danger-fill) 9%, var(--t-bg)); border-color: color-mix(in srgb, var(--danger-fill) 30%, var(--t-bg)); }
+  #asks .go { padding: 3px 2px 3px 10px; }
+  #asks .ask .x { width: 22px; height: 22px; margin: 0 2px; background: none; box-shadow: none; opacity: .6; }
+  #asks .ask:hover .x, #asks .ask .x:focus-visible { opacity: 1; }
+  #asks .ask.sameproj .proj { display: none; }   /* said by the tile before it (listparts.js nameOnce) */
+}
 
 /* ---------- terminal ---------- */
 #term { flex: 1; overflow: auto; padding: 4px 18px 4px 16px;   /* a bookmark's wavy line in the left gutter (markjump.js) */   /* the text stops 6 px before the marks on the right edge */ background: var(--t-bg); color: var(--t-fg); outline: none;

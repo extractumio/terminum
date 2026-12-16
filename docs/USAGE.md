@@ -21,7 +21,8 @@ install commands: [README](../README.md). Exact behavior and limits: the specs
   `midi.soundfont` in settings.json.
 - Open folder (the header's folder-and-magnifier button): type a full path, `~/…` or a path
   relative to the shown folder, Return: the tree shows it instead of the session's folder, also
-  after a `cd`, until Back (the arrow beside it).
+  after a `cd`, until Back (the arrow beside it). The folders opened so are listed under the field,
+  the newest first: press one, or ↓ ↑ and Return; typed words narrow the list, × forgets one.
 - Esc in View returns to the terminal; Esc in the tree hides it and keeps the keys there (Enter,
   Esc, ↓, Enter… walks the files).
 - Wide window: docked beside the terminal, open or closed per session, width by dragging its
@@ -305,6 +306,10 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
 - **Agents** stand over the columns. Each project has its own pool (the Agents tab of its window).
   An agent's window: its subscription stripes and reset times, its tokens of 7 and 30 days, its
   live sessions with their tasks.
+- **Limits** under the session list, on both pages: for the project in view (none: this machine),
+  a bar for each subscription window (5h, week, a month when the account has one): the fill is
+  what is used, the tick where the window stands in its time, the note when it runs out at that
+  pace ("out ~14:40") or resets; then the agents' own token limits. Hover a line for the details.
 - **Sections**: Agent Pool, Routines and Task Management, each named on a rail at its left. The
   pool's and Routines' rails fold their section to one strip that keeps its +; each section's +
   tile follows its last card.

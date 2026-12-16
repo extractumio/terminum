@@ -6,6 +6,7 @@ import { findItem, serverDown } from "./nav.js";
 import { taskLines } from "./tasklines.js";
 import { asksFold } from "./askfold.js";
 import { navSession, pageStarter } from "./navsession.js";
+import { pageLimits } from "./navlimits.js";
 
 /** `box` holds the lines; `projects()`: the list's projects, which name a task's line; `here()`: the project of the
  *  session shown, or null, and `menu(key, pick)` the projects' menu: the list head's [+ Session] (terminum-dispatcher.md AC-142). */
@@ -17,6 +18,8 @@ export function pageTasks({ box, embedded, say, show, projects, here, menu }) {
   if (!embedded) navSession({ inView: here, menu, start: pageStarter() });
   const counts = asksFold({ box, counters: document.getElementById("askcount") });   // the waiting agents' lines too (waiting.js)
   return {
+    /** The list's limits, of the shown session's project (terminum-dispatcher.md AC-304); none where the page is embedded. */
+    limits: embedded ? null : pageLimits({ box: document.getElementById("navlimits"), inView: here }),
     /** The session asked for, before any list. */
     asked,
     /** The first list with rows says whether it is there; the page then goes on as after any closing. */

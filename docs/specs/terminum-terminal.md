@@ -637,6 +637,8 @@ Scenario: AC-40 happy path — a selection in the input deleted
 Scenario: AC-40 happy path — Codex's input
   Given the shown pane runs Codex (its prompt "›" on a background of its own, a blank row above and below it, its footer below: model · folder · branch · state · context)
   Then its input is a box as Claude Code's: on a computer between two thin lines; on a phone a panel, its footer behind ⓘ also while Codex works (its state word changes); taps, ↑ ↓ and slides move its cursor as in Claude Code's
+  And it stays that box with empty lines in it (tmux gives an empty line as a blank row without the input's background), the cursor's own among them: a line the user ended, the cursor on the empty row after it, still deletes a selection in the text above
+  And where Codex draws its input between two rules instead (no background color answered by the terminal), that is its box too
 
 Scenario: AC-40 edge — the cursor below the footer
   Given Claude Code left the terminal's cursor on a blank row below its footer after a redraw of its own, or on one of its status lines (the pane resized: the hot keys opened)
