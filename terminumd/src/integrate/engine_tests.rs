@@ -442,3 +442,22 @@ fn a_held_ref_is_known_in_older_and_newer_gits_words() {
     assert!(!ref_held("fatal: unable to access 'https://example.invalid/': Could not resolve host"));
     assert!(!ref_held("error: reference already exists"));
 }
+
+#[test]
+fn ac303_custom_publish_checks_consent_when_its_command_starts() {
+    let w=world("consent-publish",Settings { publish:"true".into(),..Settings::default() });
+    let task=queued(&w,1,"b.txt","b\n");
+    let r=Sh::default();
+    go(&w,&r,2);
+    assert_eq!(batch(&w).state,"publishing");
+    w.s.with(|tx| {
+        let t=ops::get(tx,&task)?;
+        tx.execute("INSERT INTO supervisor_experiments(project,task,metric,episode,baseline,goal,evidence_at,
+            creation_event,optimization) VALUES ('api',?1,'panel.seconds',1,600,510,1,1,1)",[t.key]).map_err(sql)?;
+        tx.execute("UPDATE projects SET auto_optimize=0 WHERE id='api'",[]).map(drop).map_err(sql)
+    }).unwrap();
+    go(&w,&r,1);
+    assert_eq!(batch(&w).state,"not published");
+    assert!(batch(&w).why.unwrap().contains("Automatic work of this type is disabled"));
+    assert!(r.lines.lock().unwrap().is_empty());
+}

@@ -2617,7 +2617,7 @@ CREATE TABLE auto_starts (task TEXT NOT NULL REFERENCES tasks, round TEXT REFERE
 
 AC-298 in `terminum-supervisor.md` defines the separate owner-only `improve` boolean.
 Its measured P1 exception to the severity filter requires Supervisor tasks enabled.
-AC-302 requires P2 selection for automatic optimization. With Supervisor and measured
+AC-303 grants measured P2 work its own owner-only `optimize` switch, independent of ordinary P2 and repairs. With Supervisor and measured
 dispatch enabled, eligible P1 tasks open at least a day with active dependants or held
 integrations precede their peers. Within each group ordinary tasks precede measured tasks.
 

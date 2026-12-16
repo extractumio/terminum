@@ -227,12 +227,63 @@ function drawValue(value) {
     note(`Useful signals · ${rate} · ${unjudged} unjudged. Each signal needs a positive verdict and no negative verdict.`),
     note(`Verified improvements · ${verified} of ${attempts} started · ${runs ? minutes(agent_seconds) + " agent min · " + price : "no run costs recorded"}`),
     note(`Estimated savings in the first two confirming runs · ${minutes(value.ci_seconds)} CI min · ${minutes(value.wait_seconds)} min of integration wait. Actual developer time is unknown.`));
-  const options = value.expensive.map(({ metric, baseline, goal }) =>
-    note(`${metric} · Five stable runs ≥ ${minutes(baseline)} min · Target ≤ ${minutes(goal)} min`));
+  const options = value.expensive.map(({ metric, baseline, goal, ready, runs, weekly, payback, effort }) =>
+    part("article", "sv-panel sv-stack",
+      actions(el("strong", null, metric), note(ready ? "Five stable runs" : "Preview · awaiting five stable runs")),
+      note(`Minimum ${minutes(baseline)} min · Target ≤ ${minutes(goal)} min · ${minutes(weekly)} min potential over ${plural(runs, "run")} in 7 days`),
+      note(`Estimated break-even · ${plural(payback, "run")} at target for ${minutes(effort)} agent min`)));
   $("sv-expensive").replaceChildren(...(options.length ? [el("strong", null, "Optimization opportunities"), ...options,
-    note("Automatic optimization requires P2 and measured repairs in Auto-Dispatch.")] : []));
-  $("sv-blockers").replaceChildren(...value.blockers.map(({ task, waiting, ci }) => actions(
-    reference(task), note(`P1 open at least a day · ${plural(waiting, "task")} waiting${ci ? " · CI blocked" : ""}`))));
+    note("Estimates use up to 32 comparable runs and average effort over 30 days, or a 30 min budget. Auto-Dispatch checks the Optimize expensive steps permission on the next collection.")] : []));
+}
+
+function drawIssues({ value, attention = [] }) {
+  const issues = new Map(attention.map(item => [item.kind + "/" + item.subject, item]));
+  const reviews = new Map((value?.reviews ?? []).map(item => [item.task, item]));
+  const age = ({ rule }) => rule === "flow.starved" || rule === "product.user_bug_age";
+  const row = (task, extra) => {
+    const key = "task/" + task;
+    const evidence = issues.get(key)?.evidence ?? [];
+    issues.delete(key);
+    const review = reviews.get(task);
+    const detail = [];
+    if (review) {
+      reviews.delete(task);
+      detail.push(note(`${review.title} · ${plural(review.days, "day")} inactive`));
+      for (const c of review.checks) {
+        detail.push(note(`${c.step} · ${c.green ? "two clean passes" : "failure or retry"} · ${stamp(c.first)} – ${stamp(c.last)} · ${c.commit.slice(0, 9)}`));
+      }
+      detail.push(note(review.suggest ? "Review for closure after two matching nightly passes."
+        : review.external ? "Verify on the original CI runner before closing."
+        : "Reproduce the original issue before closing."));
+    }
+    const symptoms = review ? evidence.filter(age) : [];
+    if (symptoms.length) detail.push(part("details", "sv-stack", el("summary", null, "Age signals"), actions(...links(symptoms))));
+    const visible = review ? evidence.filter(item => !age(item)) : evidence;
+    return part("article", "sv-stack", actions(reference(task), ...extra, ...links(visible)), ...detail);
+  };
+  function links(evidence) {
+    return evidence.map(({ rule, signal }) => {
+      const link = el("a", "textkey", rule);
+      link.href = signalHref(signal);
+      return link;
+    });
+  }
+  const blocked = (value?.blockers ?? []).map(({ task, waiting, ci }) => row(task,
+    [note(`P1 open at least a day · ${plural(waiting, "task")} waiting${ci ? " · CI blocked" : ""}`)]));
+  $("sv-blockers").replaceChildren(...blocked);
+  const rows = [], pending = [];
+  for (const [task, review] of reviews) {
+    const active = issues.get("task/" + task)?.evidence.some(item => !age(item));
+    (review.checks.length || review.external || active ? rows : pending).push(row(task, [note("P1")]));
+  }
+  for (const { kind, subject, evidence } of issues.values()) {
+    rows.push(actions(kind === "task" ? reference(subject) : el("strong", null, kind === "project" ? "Project" : subject), ...links(evidence)));
+  }
+  if (pending.length) rows.push(part("details", "sv-stack",
+    el("summary", null, `P1 awaiting reproduction (${pending.length})`), ...pending));
+  if (attention.length && attention[0].total > attention.length) rows.push(note(`Showing ${attention.length} of ${attention[0].total} signal subjects. See history for all signals.`));
+  $("sv-attention").replaceChildren(...rows);
+  if (!rows.length && !blocked.length) $("sv-attention").append(note("No open issues."));
 }
 
 function drawWork(data) {
@@ -240,29 +291,21 @@ function drawWork(data) {
   const experiments = data.experiments ?? [];
   const cards = experiments.map((entry) => {
     const { task, status, metric, verdict, baseline, goal, observed, samples, commit } = entry;
-    const state = status === "FAILED" ? "failed" : entry.archived && status !== "DONE" ? "archived"
-      : verdict === "queued" && entry.evidence_at === 0 ? "waiting for fresh evidence"
-      : status === "DONE" && !commit ? "awaiting evidence" : verdict.replaceAll("_", " ");
-    const latest = observed == null ? "awaiting measurement" : numbers.format(observed);
+    const state = verdict === "queued" && entry.evidence_at === 0 ? "waiting for fresh evidence"
+      : verdict.replaceAll("_", " ");
+    const latest = observed == null ? "unavailable" : numbers.format(observed);
     return part("article", "sv-panel sv-stack",
-      actions(reference(task), el("strong", null, metric), note(entry.optimization ? `Optimization · ${state}` : state)),
+      actions(reference(task), note(entry.archived ? "Archived" : status), el("strong", null, metric), note(entry.optimization ? `Optimization · ${state}` : state)),
       note(`Baseline ${numbers.format(baseline)} · Target ≤ ${numbers.format(goal)} · Latest ${latest}`),
       ...(entry.saved_seconds == null ? [] : [note(`First confirming pair · ${numbers.format(entry.saved_seconds)} seconds saved (estimate)`)]),
+      ...(entry.via ? [actions(note("Published via"), reference(entry.via))] : []),
+      ...(entry.effort == null ? [] : [note(`Agent cost · ${numbers.format(entry.effort)} seconds` +
+        (entry.saved_seconds > 0 && verdict === "improved" ? ` · Estimated break-even in ${plural(Math.ceil(2 * entry.effort / entry.saved_seconds), "run")} at this pace` : ""))]),
       note(entry.workload ? `Workload ${entry.workload.slice(0, 10)}` : "Workload unknown"),
-      note(commit ? `Integrated ${commit.slice(0, 10)} · ${plural(samples, "sample")}` : status));
+      ...(commit ? [note(`Integrated ${commit.slice(0, 10)} · ${plural(samples, "sample")}`)] : []));
   });
   $("sv-experiments").replaceChildren(...(cards.length ? cards : [note("No measured repairs yet. Auto-Dispatch controls automatic starts.")]));
-  const issues = data.attention ?? [];
-  const rows = issues.map(({ kind, subject, evidence }) => {
-    const links = evidence.map(({ rule, signal }) => {
-      const link = el("a", "textkey", rule);
-      link.href = signalHref(signal);
-      return link;
-    });
-    return actions(kind === "task" ? reference(subject) : el("strong", null, kind === "project" ? "Project" : subject), ...links);
-  });
-  if (issues.length && issues[0].total > issues.length) rows.push(note(`Showing ${issues.length} of ${issues[0].total} subjects. See history for all signals.`));
-  $("sv-attention").replaceChildren(...(rows.length ? rows : [note("No open issues.")]));
+  drawIssues(data);
 }
 
 function addSignals(data) {

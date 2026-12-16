@@ -86,11 +86,13 @@ async function fixture(page, theme) {
     if (configuration.makesLive(suffix, method)) return json(route, { change: 8 });
     if (suffix === "/screen") return json(route, { project_name: "API service",
       ...scorecardFixture(DATE),
-      attention: [{ kind: "task", subject: "API-41", total: 1, evidence: [{ rule: "flow.starved", signal: "0" }] }],
+      attention: [{ kind: "task", subject: "API-41", total: 1, evidence: [{ rule: "flow.starved", signal: "0" }, { rule: "product.user_bug_age", signal: "1" }] }],
       value: { signals: 4, useful: 1, unjudged: 2, attempts: 2, verified: 1, runs: 2, agent_seconds: 90,
-        dollars: null, ci_seconds: 180, wait_seconds: 120, expensive: [{ metric: "panel.seconds", baseline: 600, goal: 510 }],
+        dollars: null, ci_seconds: 180, wait_seconds: 120, expensive: [{ metric: "panel.seconds", baseline: 600, goal: 510, ready: false, weekly: 180, effort: 1800, payback: 20, runs: 2 }],
+        reviews: [{ task: "API-41", days: 3, title: "Nightly panel failure", suggest: true,
+          checks: [{ step: "panel", green: true, first: DATE - 3600, last: DATE, commit: "a".repeat(40) }] }],
         blockers: [{ task: "API-9", waiting: 2, ci: true }] },
-      experiments: [{ task: "API-42", metric: "echo_ms", status: "DONE", baseline: 70, goal: 50, observed: 43, samples: 2, verdict: "improved", commit: "a".repeat(40) }],
+      experiments: [{ task: "API-42", metric: "echo_ms", status: "FAILED", archived: true, baseline: 70, goal: 50, observed: 43, samples: 2, verdict: "improved", via: "API-45", effort: 60, commit: "a".repeat(40) }],
       agent_rates: [{ task_type: "Debt", agent: "mine", agent_name: "API agent",
         failure: SMALL_RATE, return: MISSING_RATE, questions: SMALL_RATE, cost: SMALL_RATE }],
       ...configuration.screen(),
@@ -304,6 +306,12 @@ async function screen(page, suffix, phone) {
     && (await page.locator("#sv-value").innerText()).includes("price unavailable")
     && (await page.locator("#sv-expensive").innerText()).includes("panel.seconds")
     && await page.locator("#sv-blockers a").first().getAttribute("href") === "/kanban/API-9");
+  check("AC-303 one review per task, linked publication and preview",
+    await page.locator('#sv-attention a[href="/kanban/API-41"]').count() === 1
+    && (await page.locator("#sv-attention").innerText()).includes("Review for closure")
+    && await page.locator("#sv-attention details:not([open]) a").count() === 2
+    && (await page.locator("#sv-expensive").innerText()).includes("20 runs")
+    && await page.locator('#sv-experiments a[href="/kanban/API-45"]').isVisible());
   check("AC-298 a verified experiment and grouped issue precede collapsed history",
     await page.locator("#sv-experiments").getByText(/improved/).isVisible()
     && await page.locator("#sv-attention a").first().getAttribute("href") === "/kanban/API-41"
