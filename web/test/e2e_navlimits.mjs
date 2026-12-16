@@ -55,8 +55,8 @@ export async function webNavLimits(browser, name) {
   subscriptions = { claude: { at: now, via: "usage", windows: [{ minutes: 300, used: 96, resets_at: now + 3 * H }] } };
   f.say({ t: "subscriptions", subscriptions });
   const told = await until(async () => (await shown(page)).parts[0]?.rows[0]?.pct === "96%") && await shown(page);
-  check(`AC-304 ${at} terminumd's new reading redraws it: over 90% red; the week its account does not report says "none", no percent`,
-    told && told.parts[0].rows.length === 2 && told.parts[0].rows[0].level === "high" && told.parts[0].rows[1].name === "week" && told.parts[0].rows[1].note === "none" && told.parts[0].rows[1].pct === "", JSON.stringify(told));
+  check(`AC-304 ${at} terminumd's new reading redraws it: over 90% red; the week its account does not report has no line`,
+    told && told.parts[0].rows.length === 1 && told.parts[0].rows[0].level === "high", JSON.stringify(told));
   // a host's project: its host's reading, old and its window reset since
   f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
   const none = await until(async () => (await shown(page)).hidden) && await shown(page);
@@ -72,7 +72,7 @@ export async function webNavLimits(browser, name) {
   const host = await until(async () => (await shown(page)).scope === "Docs") && await shown(page);
   check(`AC-304 ${at} a host's project: its host's reading under the host's name, faded when over an hour old, a window reset since said so, a month named`,
     host && host.parts.length === 1 && host.parts[0].who === "Codex" && host.parts[0].where === "devbox.example" && host.parts[0].stale
-      && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note, r.tick])) === '[["5h","","none",null],["month","0%","reset",null]]', JSON.stringify(host));
+      && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note, r.tick])) === '[["month","0%","reset",null]]', JSON.stringify(host));
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
   await f.close();
 
