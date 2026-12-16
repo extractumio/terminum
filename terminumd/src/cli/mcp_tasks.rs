@@ -81,8 +81,10 @@ const TOOLS: [Tool; 32] = [
 /// What list_tasks' hours count from: a task's last touch (edited, commented, moved, finished; the default), or its making.
 const HOURS_OF: [&str; 2] = ["updated", "created"];
 
-/// Fields whose value is a whole number: an agent may send it as a number or as its digits.
-const NUMBERS: [&str; 6] = ["page", "lines", "at_once", "once_at", "budget_minutes", "days"];
+/// Fields whose value is a number: an agent may send it as a number or as its digits (a test holds every such field
+/// of the catalog's examples to this list).
+pub(super) const NUMBERS: [&str; 13] = ["hours", "page", "lines", "at_once", "once_at", "budget_minutes", "days", "limit", "agents_at_once",
+    "memory_warn_gib", "memory_end_gib", "week_limit", "month_limit"];
 
 /// `tool`'s known string fields of `args`, each within its limit; what is wrong goes to `faults`
 /// (a number's field may come as a number).
@@ -234,6 +236,7 @@ mod tests {
         assert_eq!(checked("create_task", &json!({"title": "Bug: t", "text": "x"})).unwrap_err(), "severity is required");
         assert_eq!(checked("create_task", &json!({"title": 3, "text": "x", "severity": "P9"})).unwrap_err(), "title must be a string\nseverity: one of P0, P1, P2, P3");
         assert_eq!(checked("move_task", &json!({"id": "T-1", "to": "SOON"})).unwrap_err(), "to: one of TODO, IN PROGRESS, WAIT FOR HUMAN, FAILED, DONE");
+        assert_eq!(checked("list_tasks", &json!({"hours": 24})).unwrap(), json!({"hours": "24"}));
         assert_eq!(checked("list_tasks", &json!({"hours": "24", "hours_of": "moved"})).unwrap_err(), "hours_of: one of updated, created");
         assert_eq!(checked("list_tasks", &json!({"status": "todo"})).unwrap_err(), "status: one of TODO, IN PROGRESS, WAIT FOR HUMAN, INTEGRATION, FAILED, DONE");
         // INTEGRATION is no move's: integrate puts a task there (terminum-integration.md AC-187)
@@ -241,6 +244,11 @@ mod tests {
         // a page's number may come as a number
         assert_eq!(checked("get_task", &json!({"id": "T-1", "page": 2})).unwrap(), json!({"id": "T-1", "page": "2"}));
         assert_eq!(checked("get_task", &json!({"id": "T-1", "page": "2"})).unwrap(), json!({"id": "T-1", "page": "2"}));
+        // and a list's limit and days, each as a number or as its digits
+        for limit in [json!(5), json!("5")] {
+            assert_eq!(checked("list_reports", &json!({"limit": limit})).unwrap(), json!({"limit": "5"}));
+            assert_eq!(checked("list_feedback", &json!({"limit": limit, "days": 7})).unwrap(), json!({"limit": "5", "days": "7"}));
+        }
         // so may get_session's lines (TERM-160); an ID never
         let mut faults = Vec::new();
         let out = fields_of(&super::super::mcp_manager::TOOLS, "get_session", &json!({"session": "s", "lines": 80}), &mut faults);
