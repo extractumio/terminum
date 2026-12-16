@@ -107,9 +107,11 @@ pub fn by_id(tx: &Transaction, id: i64) -> Result<Option<Value>, String> {
     tx.query_row(&format!("SELECT {} FROM messages WHERE id = ?1", columns("")), [id], item).optional().map_err(sql)
 }
 
-/// The `most` newest messages sent in pane `pane` with a line: (text, line, an agent's prompt), newest first.
-pub fn of_pane(tx: &Transaction, pane: &str, most: usize) -> Result<Vec<(String, i64, bool)>, String> {
-    let mut st = tx.prepare_cached("SELECT text, line, agent IS NOT NULL AND agent != '' FROM messages WHERE pane = ?1 AND line IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?2").map_err(sql)?;
+/// The `most` newest messages sent in pane `pane` that can be placed: (text, line, an agent's prompt), newest
+/// first; one without a line (no page saw it typed: Ask's, Dispatcher's, another device's) only an agent's
+/// prompt, which its transcript's prompt rows place.
+pub fn of_pane(tx: &Transaction, pane: &str, most: usize) -> Result<Vec<(String, Option<i64>, bool)>, String> {
+    let mut st = tx.prepare_cached("SELECT text, line, agent IS NOT NULL AND agent != '' FROM messages WHERE pane = ?1 AND (line IS NOT NULL OR (agent IS NOT NULL AND agent != '')) ORDER BY at DESC, id DESC LIMIT ?2").map_err(sql)?;
     let rows = st.query_map((pane, most as i64), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
 }

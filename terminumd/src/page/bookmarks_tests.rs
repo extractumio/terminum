@@ -79,6 +79,10 @@ fn an_agents_prompt_on_its_prompt_row_only() {
     })).collect();
     let p = |hint| Wanted { text: "закоммить и релизни".into(), hint, prompt: true };
     assert_eq!(find_each(&rows, &[p(Some(310)), p(None), Wanted { prompt: false, ..p(Some(310)) }]), [Some(100), Some(100), Some(300)]);
+    // kept without a line (Ask's, Dispatcher's; Codex's "› "): the same words sent twice, newest first
+    let twice: Vec<(i64, String)> = [(10, "› continue"), (11, "• Done."), (20, "› continue"), (21, "  continue with the lint")].map(|(n, t)| (n, t.to_string())).into();
+    let c = |hint| Wanted { text: "continue".into(), hint, prompt: true };
+    assert_eq!(find_each(&twice, &[c(None), c(None), c(None), c(Some(10))]), [Some(20), Some(10), None, Some(10)]);
     let gone = Wanted { text: "never asked here".into(), hint: None, prompt: true };
     assert_eq!(find_each(&rows, &[gone]), [None]);
 }

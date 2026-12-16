@@ -114,7 +114,7 @@ export class Blocks {
     // the footer waits behind ⓘ but for a "/" or "@" list the input opened (those rows are never learnt)
     const typed = cursor > at.top && cursor < at.bottom ? [...rows[cursor].txt].slice(2, Math.max(2, cursorCol(rows[cursor].data))).join("") : "";
     const list = listOpen(typed, cursor === at.top + 1);
-    for (const r of below) r.el.classList.toggle("status", !list || !!this.idle?.has(statusKey(r.txt)) || (!!at.codex && codexStatus(r.txt)));
+    for (const r of below) r.el.classList.toggle("status", !list || !!this.idle?.has(statusKey(r.txt)) || (this.agent === "codex" && codexStatus(r.txt)));
     return at;
   }
   /** The history's k-th row from its end as inputBox's (the top of an input taller than the screen). */

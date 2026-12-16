@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // Codex in a pane (AC-40) against a fake terminumd (fake.mjs), at a wide and a phone size: its
 // own full screen (the alternate screen) stays in Lines mode, its input (the "›" row on a
-// background of its own) is a box drawn between two lines as Claude Code's, and on a phone its
+// background of its own, or between two rules) is a box drawn between two lines as Claude Code's,
+// where Enter tells what it sends (AC-90), and on a phone its
 // footer waits behind ⓘ, also while it is typed into or works. Backspace over a selection in its
 // input deletes exactly it (AC-40).
 
@@ -76,6 +77,21 @@ export async function webCodex(browser, name) {
       check("Codex: Backspace over a selection in its input (an emoji in it) deletes exactly it",
         selected && keys.length === 1 && keys[0] === "\x1b[D".repeat(g.length - b) + "\x7f".repeat(b - a), JSON.stringify({ selected, keys }));
     }
+    // codex 0.178 (measured in tmux): its input between two rules, no background, as Claude Code's
+    const rule = line("─".repeat(60));
+    const ruled = [line("• Done: 56 tests pass."), blank, rule, { r: [["›", null, null, 1], [" explain the retry", null, null, 0], [" ", null, null, 256]], e: true }, rule,
+      line("  GPT-6.1 high · ~/p · main · Ready · Context 61% left"), line("  ← for agents · ? for shortcuts")];
+    f.say({ t: "screen", sid: SID, full: true, n: ruled.length, cols: 60, rows: ruled.length, alt: false, ch: ruled.map((r, i) => [i, r]) });
+    await shownText("explain the retry");
+    await pause(page, 200);
+    const boxed = await look(), k = f.sent.length;
+    await page.focus("#kbd");
+    await page.keyboard.press("Enter");
+    await pause(page, 150);
+    const after = f.sent.slice(k), told = after.find((m) => m.t === "sent");
+    check("Codex: its input between two rules is its box too, and Enter there tells its text and the line it began on, before the key (AC-90)",
+      boxed.box && boxed.edges === 0 && told?.text === "explain the retry" && told.agent === "codex" && Number.isInteger(told.line)
+      && after.findIndex((m) => m.t === "sent") < after.findIndex((m) => m.t === "in"), JSON.stringify({ boxed, after }));
     check("Codex: no page errors", !f.errors.length, f.errors.join(" | "));
     await f.close();
   }

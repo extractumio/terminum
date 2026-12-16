@@ -95,6 +95,13 @@ test("Claude Code's cursor left below its footer: the caret last seen in the box
   assert.equal(parkedCaret(rows("-.-" + ".".repeat(13) + " "), 16, null), null, "far below the box: output");
 });
 
+test("Codex's box between two rules (measured: codex 0.178 in tmux): its prompt, not its menu's chosen item", () => {
+  const codex = (s, txt = "› Ask Codex to do anything") => rows(s).map((r) => ({ ...r, txt: r.txt === "❯\u00a0hi" ? txt : r.txt }));
+  assert.deepEqual(inputBox(codex("..-.-.. "), 3), { top: 2, bottom: 4, end: 6 });
+  assert.deepEqual(inputBox(codex("..-..-.. "), 4), { top: 2, bottom: 5, end: 7 }, "a wrapped input");
+  assert.equal(inputBox(codex("..-.-..", "› 1. Trust and continue"), 3), null, "a menu");
+});
+
 test("Codex's box: its prompt row on a background of its own between two blank rows, its footer below", async () => {
   const { codexBox, codexStatus } = await import("../static/agentbox.js");
   // measured (codex in tmux, its alternate screen): output, a blank row, "› Ask Codex…" on rgb(30,30,30), a blank row, two status lines
