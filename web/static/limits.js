@@ -34,7 +34,8 @@ export function pace(w, at, now) {
 
 /** Whose limits the list shows (AC-304). With `project` in view: its agents' kinds on the machines they start on,
  *  and its agents that have a limit of their own; with none: the kinds read on this machine. `subs`:
- *  [{kind, host ("" for this machine), reading}], only those with windows; `own`: [{agent, bars: [{label, used}]}],
+ *  [{kind, host ("" for this machine), reading}], those with windows, and those terminumd said have none (an
+ *  account with no limits, a usage command that failed): they say so; `own`: [{agent, bars: [{label, used}]}],
  *  an agent's tokens of the last 7 and 30 days in percent of its limit (AC-143). */
 export function limitsOf(project, agents, readings) {
   const mine = project ? agents.filter((a) => a.project === project.id) : [];
@@ -44,7 +45,7 @@ export function limitsOf(project, agents, readings) {
     const key = `${host}\n${kind}`, reading = (host ? readings?.hosts?.[host] : readings)?.[kind];
     if (seen.has(key)) continue;
     seen.add(key);
-    if (reading?.at != null && reading.windows?.length) subs.push({ kind, host, reading });
+    if ((reading?.at != null && reading.windows?.length) || reading?.no_limits || reading?.failed) subs.push({ kind, host, reading });
   }
   subs.sort((a, b) => a.host.localeCompare(b.host) || a.kind.localeCompare(b.kind));
   const own = mine.filter((a) => a.week_limit || a.month_limit).map((a) => ({ agent: a,

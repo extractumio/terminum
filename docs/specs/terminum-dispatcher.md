@@ -86,7 +86,7 @@ Open questions:
 | AC-143 | [SHOULD / P1] | An agent's window shows what it spent in the last 7 and 30 days, against its limits if it has them; a limit is shown, it stops nothing. |
 | AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, a failed usage command, and an account with no subscription limits, say so, never a made-up 0%. |
 | AC-292 | [SHOULD / P1] | AC-168's stripes are each machine's: a host's agent shows its host's account, read from that host's sessions and from its kind's usage command run on the host over ssh while its link is up; this Mac's agents keep this Mac's. |
-| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar with what is used, where the window stands in its time and when it runs out at the pace it had or resets, then its agents' own token limits; nothing read shows nothing. |
+| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar with what is used, where the window stands in its time and when it runs out at the pace it had or resets, then its agents' own token limits; a kind whose account has no subscription limits, or whose usage command failed before any reading, says so in one line with no bar; nothing known shows nothing. |
 | AC-144 | [MUST / P0] | Task, project, agent, a run's process and its tmux pane each live their own life: each outlives the others' restart or deletion as the table says, and what is lost is said. |
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
@@ -1484,8 +1484,10 @@ Scenario: AC-304 edge — a host's project, no project, old and reset readings
   And less than 10 minutes or 3% of a window gone, whichever is longer, says no pace yet: "resets" alone
 
 Scenario: AC-304 failure — nothing to show
-  When none of the kinds in view was read (not asked yet, an account with no subscription limits, a usage command that failed before any reading) and no agent in view has a limit
+  When none of the kinds in view was asked yet and no agent in view has a limit
   Then the widget is not shown and takes no room; a kind without a reading has no part, never a made-up 0%
+  When a kind in view has no windows because its account has no subscription limits (AC-168), or because its usage command failed before any reading
+  Then its part is its name with "no limits", or "not read", and no bar; its hover says what the usage command said and when
   And it is a computer's: a touch screen, a window narrower than 861 px or 520 px high or lower shows none, so the list keeps its room
 ```
 

@@ -60,6 +60,13 @@ export async function webNavLimits(browser, name) {
   f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
   const none = await until(async () => (await shown(page)).hidden) && await shown(page);
   check(`AC-304 ${at} nothing read for what is in view: nothing shown, no room taken`, none && none.hidden && none.h === 0, JSON.stringify(none));
+  f.say({ t: "subscriptions", subscriptions: { claude: { no_limits: { at: now - 60 } }, codex: { failed: { at: now - 60, why: "codex app-server: not signed in" } } } });
+  const said = await until(async () => !(await shown(page)).hidden) && await page.evaluate(() => [...document.querySelectorAll("#navlimits .limpart")].map((p) => ({
+    who: p.querySelector(".limwho").textContent, said: p.querySelector(".limsaid")?.textContent, rows: p.querySelectorAll(".limrow").length, title: p.querySelector(".limhead").title })));
+  check(`AC-304 ${at} a kind with no windows says why and draws no bar: an account with no limits, a usage command that failed`,
+    said && said.length === 2 && said[0].who === "Claude Code" && said[0].said === "no limits" && said[0].rows === 0 && /no subscription limits/.test(said[0].title)
+      && said[1].who === "Codex" && said[1].said === "not read" && said[1].rows === 0 && /failed .*not signed in/.test(said[1].title), JSON.stringify(said));
+  f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
   f.say({ t: "projects", items: [PROJECTS[0], { ...PROJECTS[1], members: [ID(2)] }], order: [] });
   const host = await until(async () => (await shown(page)).scope === "Docs") && await shown(page);
   check(`AC-304 ${at} a host's project: its host's reading under the host's name, faded when over an hour old, a window reset since said so, a month named`,

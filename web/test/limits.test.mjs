@@ -45,11 +45,12 @@ test("AC-304: the project's agents' kinds on their machines, each once; none in 
   const agents = [{ id: "a", project: "p", kind: "claude", host: null }, { id: "b", project: "p", kind: "claude", host: null },
     { id: "c", project: "p", kind: "codex", host: null }, { id: "d", project: "q", kind: "claude", host: "devbox.example", week_limit: 2, spent: { week: 1_000_000, month: 3_000_000 } }];
   const p = limitsOf({ id: "p" }, agents, readings);
-  assert.deepEqual(p.subs.map((s) => [s.host, s.kind, s.reading.windows[0].used]), [["", "claude", 10]], "Codex was not read: no row");
+  assert.deepEqual(p.subs.map((s) => [s.host, s.kind, s.reading.windows?.[0].used]), [["", "claude", 10], ["", "codex", undefined]], "Codex's command failed: it says so");
+  assert.deepEqual(limitsOf({ id: "p" }, agents, { claude: { no_limits: { at: 3 } } }).subs.map((s) => s.kind), ["claude"], "no limits is said; Codex, not asked yet, has no part");
   assert.deepEqual(p.own, []);
   const q = limitsOf({ id: "q" }, agents, readings);
   assert.deepEqual(q.subs.map((s) => [s.host, s.kind, s.reading.windows[0].used]), [["devbox.example", "claude", 70]]);
   assert.deepEqual(q.own.map((o) => [o.agent.id, o.bars]), [["d", [{ label: "week", used: 50 }]]]);
-  assert.deepEqual(limitsOf(null, agents, readings).subs.map((s) => [s.host, s.kind]), [["", "claude"]]);
+  assert.deepEqual(limitsOf(null, agents, readings).subs.map((s) => [s.host, s.kind]), [["", "claude"], ["", "codex"]]);
   assert.deepEqual(limitsOf(null, agents, {}), { subs: [], own: [] });
 });
