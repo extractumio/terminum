@@ -86,6 +86,7 @@ import { webCardKeys } from "./e2e_cardkeys.mjs";
 import { webTaskLines } from "./e2e_tasklines.mjs";
 import { webBannerProj } from "./e2e_bannerproj.mjs";
 import { webNavSession } from "./e2e_navsession.mjs";
+import { webNavLimits } from "./e2e_navlimits.mjs";
 import { webBoardRail } from "./e2e_boardrail.mjs";
 import { webSessBox } from "./e2e_sessbox.mjs";
 import { webAskFold } from "./e2e_askfold.mjs";
@@ -109,7 +110,7 @@ import { webHostLine } from "./e2e_hostline.mjs";
 import { webPageKeys } from "./e2e_pagekeys.mjs";
 
 const CHECKS = { webDlgKeys, webInbox, webQuestionChoices, webQuestionSeveral, webAnswerKeys, webSupervisor, webClipboardKeys, webTaskText, webBoardPhone, webBoardPanel, webBoardType, webPhoneWin, webRequestOwners, webRequests, webTerm, webApp, webPageKeys, webMove, webTrace, webCtxTrace, webClip, webWidgets, webWidgetFolds, webWidgetTables, webWidgetPng, webWidgetSteady, webWidgetGrow, webTableForms, webDialogCenter, webMarks, webProgCopy, webTouch, webEdit, webBoxNav,
-  webSignin, webTmux, webScreen, webLook, webMotion, webCodex, webNotices, webSplit, webSent, webIdeKeys, webScreenFolds, webProjects, webListDrag, webPhoneRow, webRows, webResize, webOpenEnd, webSwitch, webDock, webSheets, webFold, webHeader, webCompacts, webNotes, webFoot, webMarksScope, webClosing, webListOrder, webPlans, webLastLines, webPlansFind, webPathFold, webMarkNav, webPaneWin, webReview, webTips, webHold, webListPlace, webIsolation, webHostLine, webSections, webDialogSize, webTaskWin, webSaid, webTaskRun, webTaskClose, webExpand, webKanbanSort, webSwitches, webNewTask, webQueueOrder, webIntegrationSlots, webKanbanKept, webCardKeys, webTaskLines, webBannerProj, webNavSession, webBoardRail, webSessBox, webAskFold, webTouchKeys, webTabHead, webDraftFiles };
+  webSignin, webTmux, webScreen, webLook, webMotion, webCodex, webNotices, webSplit, webSent, webIdeKeys, webScreenFolds, webProjects, webListDrag, webPhoneRow, webRows, webResize, webOpenEnd, webSwitch, webDock, webSheets, webFold, webHeader, webCompacts, webNotes, webFoot, webMarksScope, webClosing, webListOrder, webPlans, webLastLines, webPlansFind, webPathFold, webMarkNav, webPaneWin, webReview, webTips, webHold, webListPlace, webIsolation, webHostLine, webSections, webDialogSize, webTaskWin, webSaid, webTaskRun, webTaskClose, webExpand, webKanbanSort, webSwitches, webNewTask, webQueueOrder, webIntegrationSlots, webKanbanKept, webCardKeys, webTaskLines, webBannerProj, webNavSession, webNavLimits, webBoardRail, webSessBox, webAskFold, webTouchKeys, webTabHead, webDraftFiles };
 const BROWSERS = ["chromium", "webkit"], KNOWN = [...BROWSERS, "firefox"];
 // Checks a user saw fail in Firefox and that need no touch screen (Firefox has no isMobile).
 const FIREFOX_TOO = ["webProgCopy"];

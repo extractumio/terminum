@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
+/* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-303): a title, then a part per
+   subscription or agent: its head and a line a window: name, bar, percent, note. The bar's fill is what is used, in
+   AC-168's green, yellow and red; its tick where the window stands in its time. */
+#navlimits { flex: none; margin: var(--sp-2) 10px 0; padding: var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2);
+  border-radius: var(--r-lg); background: var(--surface-2); font-size: var(--fs-micro); color: var(--muted); font-variant-numeric: tabular-nums; }
+#navlimits[hidden] { display: none; }
+.limtitle { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; font-weight: var(--fw-head); letter-spacing: .04em; text-transform: uppercase; }
+.limscope { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.limpart { display: grid; grid-template-columns: 38px minmax(40px, 1fr) 34px 74px; column-gap: var(--sp-2); row-gap: 3px; align-items: center; }
+.limpart.stale { opacity: .55; }   /* read over an hour ago, as the board's stripes */
+.limhead { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
+.limwho { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.limwhere { flex: none; color: var(--muted); font-size: var(--fs-micro); }
+.limdot { flex: none; width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; }
+.limrow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.limtrack { position: relative; height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); }
+.limfill { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
+.limtrack.mid .limfill { background: var(--waiting); }
+.limtrack.high .limfill { background: var(--danger); }
+.limtick { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--t-fg); opacity: .75; }
+.limpct { text-align: right; color: var(--t-fg); }
+.limnote { text-align: right; white-space: nowrap; }
+.limnote.bad { color: var(--danger-text); }
+/* a short window: the session list keeps its room */
+@media (max-height: 520px) { #navlimits { display: none; } }

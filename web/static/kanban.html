@@ -33,6 +33,7 @@
 <link rel="stylesheet" href="taskattrs.css">
 <link rel="stylesheet" href="dialogsize.css">
 <link rel="stylesheet" href="agentpick.css">
+<link rel="stylesheet" href="navlimits.css">
 <link rel="stylesheet" href="expand.css">
 <link rel="stylesheet" href="sheets.css">
 <link rel="stylesheet" href="phone.css">
@@ -94,6 +95,8 @@
       <p id="tiptext"></p>
       <div class="tipacts"><button id="tipoff" type="button" title="Turn tips off (Settings turns them on)">Turn off</button><button id="tipnext" type="button">Next</button></div>
     </section>
+    <!-- The limits of the agents of the project in view (terminum-dispatcher.md AC-303, navlimits.js) -->
+    <section id="navlimits" aria-label="Agents' limits" hidden></section>
     <!-- the foot (AC-07): on a computer folded to one row of its buttons' icons, a toggle (foot.css; foot.js copies them) -->
     <div class="nav-foot">
       <button id="foottoggle" class="footpeek" type="button" aria-expanded="false" aria-controls="footmenu" aria-label="Session tools" title="Session tools"><span class="icons" aria-hidden="true"><span id="markpeek" class="count"></span></span><svg class="tri" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5 7.5 5 3 8.5z" fill="currentColor"/></svg></button>

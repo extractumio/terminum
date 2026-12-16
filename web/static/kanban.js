@@ -272,7 +272,7 @@ function send(m) {
 }
 const openSession = (key) => { location.href = sessionUrl(key); };
 const folds = foldedCards((id) => openTask(id));
-const side = boardSessions({ chosen: () => filters().project, openTask, send, narrow, newSession: (p) => p && newSession(projectOf(p.id) ?? p), project: projectOf });
+const side = boardSessions({ chosen: () => filters().project, openTask, send, narrow, newSession: (p) => p && newSession(projectOf(p.id) ?? p), project: projectOf, agents: () => meta.agents ?? [], readings: () => readings });
 const runs = runWindow({ addAgent: (project) => agents.add(project), noFolder: askFolder, done: (waits) => { if (waits) say(waits); readSoon(); } });
 const composer = sessionComposer({ getMeta: () => meta, dragging: () => dragging, started: readSoon });
 const agents = agentsSection({ getMeta: () => meta, chosen: () => filters().project, reload: loadMeta, slots: () => slots, liveRow: (key) => liveRows.get(key), composer,
@@ -385,7 +385,7 @@ const auto = autoDispatcher({ getMeta: () => meta, shownProjects, reload: loadMe
 const project = projectWindow({ getMeta: () => meta, reload: loadMeta, agents, archived: archivedWindow({ openTask }), auto, deleteProject: side.deleteProject,
   chosen: (id) => bar.setFilters({ project: [id] }), shownProjects });
 /** What goes by the pool and the projects shown. */
-const drawPool = () => { agents.draw(); scheduled.draw(); project.refresh(); auto.draw(); };
+const drawPool = () => { agents.draw(); side.limits.draw(); scheduled.draw(); project.refresh(); auto.draw(); };
 const needs = taskLines($("asks"), (id) => openTask(id), say, projectOf);
 const windowed = taskWindow({ getMeta: () => meta, runs, openTask, newSubtask: (t) => form.open({ parent: t.id, project: t.project }), openSchedule: (key) => scheduled.openKey(key) });
 const address = taskAddress({ windowed, needs });
@@ -475,7 +475,7 @@ async function listen(retry = false, tried = () => {}) {
       agents.draw();
       for (const c of document.querySelectorAll(".card")) showUsage(c, c.dataset.id);
     }
-    else if (m.t === "subscriptions") { readings = m.subscriptions; agents.draw(); }
+    else if (m.t === "subscriptions") { readings = m.subscriptions; agents.draw(); side.limits.draw(); }
     else if (m.t === "settings") { meta.scheme = m.page.colorScheme; colors(); }
     else if (m.t === "boardtheme") { meta.theme = m.theme; colors(); }
     else if (m.t === "projects") { clearTimeout(ws.wait); ws.wait = setTimeout(async () => { await loadMeta(); form.refresh(); again(); }, 500); }

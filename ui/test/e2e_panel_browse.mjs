@@ -79,8 +79,6 @@ export async function panelBrowse(page) {
   const keptNow = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith("tm.folders:")).map(([, v]) => JSON.parse(v).map((p) => p.split("/").pop())));
   check("AC-275 × forgets a folder, the field kept", (await rows()).length === 0 && await page.isVisible("#goto") && JSON.stringify(keptNow) === '[["docs"]]', JSON.stringify(keptNow));
   await page.press("#goto", "Escape");
-  await page.click("#browse");
-  await page.fill("#goto", "");
   await page.click("#back");
   await page.waitForSelector(row("src"));
   await page.click("#browse");

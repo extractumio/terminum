@@ -5,8 +5,9 @@
 import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
 import { agentColor, button, countOf, statusBox, thisMachine } from "./kanbanutil.js";
+import { label, level } from "./limits.js";
 
-const HOUR = 3600, WEEK = 7 * 24 * 60;
+const HOUR = 3600;
 const FINISHED = ["DONE", "FAILED"];
 
 /** An agent's card's bar in its color and its head, its mark and name: the board's rectangle and + Session's tile (AC-142). */
@@ -15,12 +16,6 @@ export function agentFace(a, busy = false) {
   bar.style.setProperty("--dot", agentColor(a));
   head.append(agentMark({ agent: a.kind }), el("span", "t", a.name));
   return [bar, head];
-}
-
-/** A window's name by its length: 5h, week, 1d… */
-function label(minutes) {
-  if (minutes === WEEK) return "week";
-  return minutes % 1440 === 0 ? `${minutes / 1440}d` : `${Math.round(minutes / 60)}h`;
 }
 
 const DAY_TIME = new Intl.DateTimeFormat("en", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -50,9 +45,6 @@ const failure = (reading) => (reading?.failed ? `Its usage command failed ${dayT
 
 /** Where its reading came from and when (AC-168). */
 const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, reading) : known(reading) ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}.` : "Not read yet.");
-
-/** A window's use: green under 40%, yellow to 90%, red over it (AC-168). */
-const level = (pct) => (pct > 90 ? "high" : pct >= 40 ? "mid" : "low");
 
 /** Its stripes: on its rectangle, or `full` in its window with when each resets. */
 export function stripes(kind, reading, now, full = false) {

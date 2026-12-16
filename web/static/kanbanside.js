@@ -13,7 +13,8 @@ import { sessionUrl } from "./tasklink.js";
 import { copyText } from "./touchcopy.js";
 import { icon } from "./icons.js";
 import { navSession } from "./navsession.js";
-import { $, DEFAULT, button, say } from "./kanbanutil.js";
+import { navLimits } from "./navlimits.js";
+import { $, DEFAULT, button, say, thisMachine } from "./kanbanutil.js";
 
 let opened = null;                                 // the session a press last opened
 const openSession = (key) => { opened = key; location.href = sessionUrl(key); };
@@ -23,8 +24,9 @@ const copy = async (got) => say((await copyText(got)).said);
 
 /** `chosen()`: the projects shown; a task's mark opens its window by `openTask`; `send(m)`: to terminumd;
  *  `newSession(p)`: + Session, a session of an agent in project `p` (terminum-dispatcher.md AC-142); `project(id)`: the
- *  board's project of that id. */
-export function boardSessions({ chosen, openTask, send, narrow, newSession, project }) {
+ *  board's project of that id; `agents()`: every pool's agents, `readings()`: the subscriptions' readings, for the list's limits
+ *  of the one project shown, else this machine's (terminum-dispatcher.md AC-303). */
+export function boardSessions({ chosen, openTask, send, narrow, newSession, project, agents, readings }) {
   const st = { groups: [], projects: [], listOrder: [] };
   const list = $("sessions"), collapsed = new Set(store.get("collapsed", []));   // the session page's: one list, one memory
   const marks = new Map();
@@ -94,7 +96,8 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
   }
   /** Asked as the list's own menu asks. */
   const deleteProject = (id) => { const p = st.projects.find((x) => x.id === id); if (p) menus.deleteProject(p); };
-  return { draw, seen, deleteProject };
+  const limits = navLimits({ box: $("navlimits"), inView: () => (chosen().length === 1 ? project(chosen()[0]) ?? null : null), agents, readings, machine: thisMachine });
+  return { draw, seen, deleteProject, limits };
 }
 
 /** A card's strip: its session's own row and what the agent says it does now; `project` colors its bar. */
