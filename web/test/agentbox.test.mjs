@@ -110,6 +110,13 @@ test("Codex's box: its prompt row on a background of its own between two blank r
   assert.equal(codexBox(plain, 3), null, "no background of its own");
   const other = screen(); other[3].txt = "$ ls";
   assert.equal(codexBox(other, 3), null, "not its prompt");
+  // measured (codex 0.177 in tmux): a line ended in the input, the cursor on its empty next row, which comes blank
+  const empty = screen(); empty.splice(4, 0, r(""));
+  assert.deepEqual(codexBox(empty, 4), { top: 2, bottom: 5, end: 7, codex: true }, "the cursor on an empty line of the input");
+  const gap = screen(); gap.splice(4, 0, r(""), r("  third line", "#1e1e1e"));
+  assert.deepEqual(codexBox(gap, 3), { top: 2, bottom: 6, end: 8, codex: true }, "an empty line between two typed ones");
+  assert.deepEqual(codexBox(gap, 4), { top: 2, bottom: 6, end: 8, codex: true }, "the cursor on that empty line");
+  assert.equal(codexBox(screen(), 1), null, "a blank row of the output: no prompt row above it");
   const tight = screen(); tight[2] = r("text above");
   assert.equal(codexBox(tight, 3), null, "no blank row above it");
   assert.ok(codexStatus(screen()[5].txt) && codexStatus(screen()[6].txt) && !codexStatus("  /model  choose the model"));
