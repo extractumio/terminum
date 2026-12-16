@@ -38,7 +38,7 @@ pub fn definitions(role: Role) -> Vec<Value> {
                 "query": {"type": "string", "maxLength": QUERY_MOST, "description": "The action: verb and object, e.g. \"move a task under another task\"."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": LIMIT_MOST, "description": format!("At most this many tools (default {LIMIT}).")}}}}),
         json!({"name": "get_tool_info", "title": "Describe terminum's tools",
-            "description": "terminum's tools' whole definitions by name, as search_tools found them: description, inputSchema, hints and an example call for execute_tool.",
+            "description": "Get schemas for 1–5 tools by name, with examples for execute_tool.",
             "annotations": read,
             "inputSchema": {"type": "object", "required": ["names"], "properties": {
                 "names": {"type": "array", "minItems": 1, "maxItems": NAMES_MOST, "items": {"type": "string"}}}}}),
@@ -139,13 +139,18 @@ e.g. \"create a task\". The tools by area: {}.", areas(true, role)));
     Ok(format!("Tools for {query:?}, best first (? optional):\n{}\nRun one: execute_tool {{name, arguments}}; get_tool_info {{names}} gives its whole description, schema and an example.", lines.join("\n")))
 }
 
+pub fn names(args: &Value) -> Option<Vec<&str>> {
+    match args.get("names") {
+        Some(Value::String(n)) => Some(vec![n]),
+        Some(Value::Array(a)) if !a.is_empty() && a.len() <= NAMES_MOST => a.iter().map(Value::as_str).collect(),
+        _ => None,
+    }
+}
+
 /// get_tool_info: its text and the tools it described, or why not.
 pub fn describe(args: &Value, role: Role) -> Result<(String, Vec<&'static str>), String> {
-    let names: Vec<&str> = match args.get("names") {
-        Some(Value::String(n)) => vec![n.as_str()],
-        Some(Value::Array(a)) if !a.is_empty() && a.len() <= NAMES_MOST && a.iter().all(Value::is_string) => a.iter().filter_map(Value::as_str).collect(),
-        _ => return Err(format!("names is required: 1–{NAMES_MOST} tool names from search_tools")),
-    };
+    let names = names(args).ok_or_else(|| format!("names is required: 1–{NAMES_MOST} tool names from search_tools"))?;
+    let public = std::cell::OnceCell::new();
     let (mut out, mut described) = (Vec::new(), Vec::new());
     for n in names {
         match catalog::definition_for(role, n) {
@@ -153,7 +158,7 @@ pub fn describe(args: &Value, role: Role) -> Result<(String, Vec<&'static str>),
                 out.push(info(role, d));
                 described.extend(catalog::card(n).map(|c| c.name));
             }
-            None if META.contains(&n) => return Err(format!("{n} is listed by tools/list already.")),
+            None if META.contains(&n) => out.extend(public.get_or_init(|| definitions(role)).iter().filter(|d| d["name"] == n).cloned()),
             None => return Err(unknown(n, role)),
         }
     }

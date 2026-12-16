@@ -4,7 +4,7 @@
 //! only the protocol. Its four tools check their arguments here, then go (POST /agent, 2 s) to the
 //! first sink that knows the pane tmux names in the agent's environment (TMUX, TMUX_PANE): the
 //! local terminumd, else a Mac's link on a host (sinks.rs); terminumd keeps the plan and the
-//! notes, this process keeps nothing. Tools and instructions are offered unless the sinks say
+//! notes, this process logs only call metrics (AC-155). Tools and instructions are offered unless the sinks say
 //! they do not know the pane (one `probe` to each at initialize, 2 s in all): a terminumd
 //! restarting or a host's link down when the agent starts never hides them for its session.
 
@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use super::sockhttp::Down;
+use super::mcp_metrics::{Metrics, Outcome, Reply};
 use crate::roles::Role;
 
 const BUDGET: Duration = Duration::from_secs(2);
@@ -84,11 +85,14 @@ pub fn main() -> i32 {
     };
     let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
+    let mut metrics = Metrics::default();
     while let Some(line) = read_line(&mut stdin) {
-        if let Some(out) = answer(&line, &env, &forward)
-            && (writeln!(stdout, "{out}").is_err() || stdout.flush().is_err()) {
+        if let Some(out) = respond(&line, &env, &forward, &mut metrics) {
+            if writeln!(stdout, "{out}").is_err() || stdout.flush().is_err() {
                 break;
             }
+            metrics.write();
+        }
     }
     0
 }
@@ -130,8 +134,13 @@ fn result(id: &Value, result: Value) -> Option<String> {
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string())
 }
 
-/// The answer to one input line, None for a notification, a response or a blank line.
+#[cfg(test)]
 pub fn answer(line: &str, env: &Env, forward: Forward) -> Option<String> {
+    respond(line, env, forward, &mut Metrics::default())
+}
+
+/// The answer to one input line, None for a notification, a response or a blank line.
+fn respond(line: &str, env: &Env, forward: Forward, metrics: &mut Metrics) -> Option<String> {
     if line.trim().is_empty() {
         return None;
     }
@@ -151,6 +160,7 @@ pub fn answer(line: &str, env: &Env, forward: Forward) -> Option<String> {
     let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
     match method {
         "initialize" => {
+            metrics.initialize(&params);
             let in_pane = knows(env, forward);
             result(id, initialize(&params, in_pane, env.role.get()))
         }
@@ -166,17 +176,23 @@ pub fn answer(line: &str, env: &Env, forward: Forward) -> Option<String> {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let session = params.pointer("/_meta/sessionId").and_then(Value::as_str);
-            if env.shared && name == super::codexdaemon::TOOL {
-                return result(id, text_result(super::codexdaemon::said(), false));
-            }
-            if super::mcp_meta::META.contains(&name) {
-                return result(id, meta(name, &args, session, env, forward));
-            }
-            let elevated = super::mcp_catalog::manager_only(name) && role(env, forward) != Role::Worker;
-            if !PLAN_TOOLS.contains(&name) && !TASK_TOOLS.contains(&name) && !elevated {
-                return error(id, -32602, &format!("Unknown tool {name:?}: search_tools finds terminum's tools by what they do"));
-            }
-            result(id, call(name, &args, session, env, forward))
+            let start = std::time::Instant::now();
+            let reply = if env.shared && name == super::codexdaemon::TOOL {
+                Some(text_result(super::codexdaemon::said(), Outcome::Ok))
+            } else if super::mcp_meta::META.contains(&name) {
+                Some(meta(name, &args, session, env, forward))
+            } else if PLAN_TOOLS.contains(&name) || TASK_TOOLS.contains(&name)
+                || (super::mcp_catalog::manager_only(name) && role(env, forward) != Role::Worker) {
+                Some(call(name, &args, session, env, forward))
+            } else {
+                None
+            };
+            let (out, outcome) = match reply {
+                Some((value, outcome)) => (result(id, value)?, outcome),
+                None => (error(id, -32602, &format!("Unknown tool {name:?}: search_tools finds terminum's tools by what they do"))?, Outcome::Lookup),
+            };
+            metrics.record(&params, advertised_role(env), outcome, start, out.len());
+            Some(out)
         }
         _ => error(id, -32601, &format!("Method not found: {method}")),
     }
@@ -258,8 +274,8 @@ fn not_in_pane(env: &Env) -> &'static str {
     if env.shared { super::codexdaemon::said() } else { NOT_IN_PANE }
 }
 
-fn text_result(text: &str, is_error: bool) -> Value {
-    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+fn text_result(text: &str, outcome: Outcome) -> Reply {
+    (json!({"content": [{"type": "text", "text": text}], "isError": outcome.is_error()}), outcome)
 }
 
 /// The tmux socket's name and the pane of the agent's environment, None outside a tmux pane.
@@ -272,10 +288,10 @@ pub fn pane_of(env: &Env) -> Option<(String, String)> {
 }
 
 /// A meta tool's result (mcp_meta.rs): search and describe answer here, execute_tool goes as its tool.
-fn meta(name: &str, args: &Value, session: Option<&str>, env: &Env, forward: Forward) -> Value {
+fn meta(name: &str, args: &Value, session: Option<&str>, env: &Env, forward: Forward) -> Reply {
     use super::mcp_meta as m;
     if pane_of(env).is_none() {
-        return text_result(not_in_pane(env), true);
+        return text_result(not_in_pane(env), Outcome::Outside);
     }
     // the role chooses what search and describe show; running a tool every session has asks nothing
     let asks = name != "execute_tool" || args.get("name").and_then(Value::as_str).is_some_and(super::mcp_catalog::manager_only);
@@ -292,25 +308,25 @@ fn meta(name: &str, args: &Value, session: Option<&str>, env: &Env, forward: For
         }),
     };
     match answer {
-        Ok(text) => text_result(&text, false),
-        Err(why) => text_result(&why, true),
+        Ok(text) => text_result(&text, Outcome::Ok),
+        Err(why) => text_result(&why, Outcome::Arguments),
     }
 }
 
 /// A tools/call's result: refused here, or terminumd's answer. terminum not reached says so alone.
-pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward: Forward) -> Value {
+pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward: Forward) -> Reply {
     // an intent goes beside the arguments, never among them (AC-301): terminumd keeps it, no tool reads it
     let (args, intent) = &crate::feedback::intents::beside(args);
     let role = env.role.get();
     if role.is_supervisor() && tool == "run_task"
         && let Err(why) = crate::roles::supervisor::run_args(args)
     {
-        return refusal(tool, &why, env);
+        return refusal(tool, &why, env, Outcome::Arguments);
     }
     let scoped_stop = tool == "stop_task" && (role.is_supervisor() || args.get("signal").is_some());
     let mut passed = match if scoped_stop { Ok(args.clone()) } else { checked(tool, args) } {
         Ok(a) => a,
-        Err(why) => return refusal(tool, &why, env),
+        Err(why) => return refusal(tool, &why, env, Outcome::Arguments),
     };
     // Preserve field presence for the server's narrower run_task check, including a stale role probe.
     if tool == "run_task" && let (Some(given), Some(kept)) = (args.as_object(), passed.as_object_mut()) {
@@ -318,7 +334,7 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
             kept.entry(field).or_insert(Value::Null);
         }
     }
-    let Some((socket, pane)) = pane_of(env) else { return text_result(not_in_pane(env), true) };
+    let Some((socket, pane)) = pane_of(env) else { return text_result(not_in_pane(env), Outcome::Outside) };
     let mut body = json!({"socket": socket, "socket_path": socket_path(env), "pane": pane, "tool": tool, "args": passed});
     if let Some(intent) = intent {
         body[crate::feedback::intents::FIELD] = json!(intent);
@@ -327,26 +343,27 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
         body["session"] = json!(s);
     }
     match forward(&body) {
-        Err(Down) => text_result(DOWN, true),
+        Err(Down) => text_result(DOWN, Outcome::Unavailable),
         Ok((200, Some(a))) if a.get("text").is_some_and(Value::is_string) => {
             let text = a["text"].as_str().unwrap_or("");
-            if a["error"] != true || matches!(a["role"].as_str(), Some("supervisor")) {
-                text_result(text, a["error"] == true)
+            let outcome = Outcome::server(tool, text, a["error"] == true);
+            if outcome == Outcome::Refused && a["role"] != "supervisor" {
+                refusal(tool, text, env, outcome)
             } else {
-                refusal(tool, text, env)
+                text_result(text, outcome)
             }
         }
-        Ok((status, a)) => text_result(&format!("terminum refused the call: {}", super::sockhttp::message(a.as_ref(), status)), true),
+        Ok((status, a)) => text_result(&format!("terminum refused the call: {}", super::sockhttp::message(a.as_ref(), status)), Outcome::Transport),
     }
 }
 
 /// A tool's refusal, with its card under it the first time in this session unless the session read
 /// it (AC-155).
-fn refusal(tool: &str, why: &str, env: &Env) -> Value {
+fn refusal(tool: &str, why: &str, env: &Env, outcome: Outcome) -> Reply {
     let role = advertised_role(env);
     let card_role = if role.is_supervisor() { role } else { Role::Manager };
     let card = env.carded.borrow_mut().insert(tool.to_string()).then(|| super::mcp_meta::card_text(card_role, tool)).flatten();
-    text_result(&card.map_or_else(|| why.to_string(), |c| format!("{why}\n\n{c}")), true)
+    text_result(&card.map_or_else(|| why.to_string(), |c| format!("{why}\n\n{c}")), outcome)
 }
 
 /// `v`'s string field `k`, cleaned (rules::clean), of at most `max` characters (None: absent
@@ -454,15 +471,15 @@ pub fn catalog() -> Vec<Value> {
         tool("update_session_plan", "Update the session's plan",
             "Store this session's plan, which terminum shows to the user. Send the whole plan each call, never a patch: \
 every item with status pending, in_progress, completed or blocked. doing: the current step. eta_minutes: your estimate \
-of the minutes left. With your own plan tool its items count; this call then stores doing, eta_minutes and title.",
+of the minutes left (1–1440, omit when finished). With your own plan tool its items count; this call then stores doing, eta_minutes and title.",
             json!({
-                "items": {"type": "array", "minItems": 1, "maxItems": 50, "description": "The whole plan, in order.",
+                "items": {"type": "array", "minItems": 1, "maxItems": rules::ITEMS_MOST, "description": "The whole plan, in order.",
                     "items": {"type": "object", "required": ["text", "status"], "properties": {
-                        "text": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "text": {"type": "string", "minLength": 1, "maxLength": rules::ITEM_TEXT},
                         "status": {"type": "string", "enum": STATUSES}}}},
-                "doing": {"type": "string", "maxLength": 120, "description": "The current step."},
-                "eta_minutes": {"type": "integer", "minimum": 1, "maximum": 1440},
-                "title": {"type": "string", "maxLength": 80}}),
+                "doing": {"type": "string", "maxLength": rules::DOING, "description": "The current step."},
+                "eta_minutes": {"type": "integer", "minimum": 1, "maximum": rules::ETA_MOST},
+                "title": {"type": "string", "maxLength": rules::TITLE}}),
             json!(["items"])),
         tool("get_session_plan", "Get the session's plan",
             "This session's plan as terminum stores it: [x] completed, [>] in progress, [ ] pending, [!] blocked.",

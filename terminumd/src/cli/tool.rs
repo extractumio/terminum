@@ -49,7 +49,7 @@ fn call(ctx: &Ctx, who: &Caller, tool: &str, args: &Value) -> Result<(String, bo
             }
         }
         Caller::Pane(env) => {
-            let said = mcp::call(tool, args, None, env, &forward);
+            let (said, _) = mcp::call(tool, args, None, env, &forward);
             Ok((text(&said["content"][0]["text"]), said["isError"] == true))
         }
     }

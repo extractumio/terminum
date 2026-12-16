@@ -46,7 +46,7 @@ const GOLDEN: [(&str, &str); 51] = [
     ("wait until another task is done", "wait_for_task"),
     ("it needs the change of TERM-9 first", "wait_for_task"),
     ("start a prerequisite for my worker", "wait_for_task"),
-    ("block the task waiting for a person", "move_task"),
+    ("block the task waiting for a person", "ask_human"),
     ("move my task to another column", "move_task"),
     ("change a task's status to failed", "move_task"),
     ("mark my task done", "finish_task"),
@@ -98,7 +98,7 @@ const NEAR: [(&str, &str); 10] = [
     ("prioritize this bug higher", "update_task"),
     ("split a task into subtasks", "update_task"),
     ("group tasks under an epic", "update_task"),
-    ("escalate to the user", "move_task"),
+    ("escalate to the user", "ask_human"),
     ("give up on the task, it failed", "move_task"),
     ("postpone a task", "move_task"),
     ("what should I work on next", "list_tasks"),
@@ -184,7 +184,7 @@ fn ac155_a_name_outside_its_call_or_a_wrong_argument_is_found() {
 fn ac155_search_answers_signatures_or_the_areas() {
     let out = search(&json!({"query": "move my task to another column"}), Role::Worker).unwrap();
     assert!(out.starts_with("Tools for \"move my task to another column\", best first"), "{out}");
-    assert!(out.contains("1. move_task(id, to: TODO|IN PROGRESS|WAIT FOR HUMAN|FAILED|DONE, waits_for?, why?) [tasks]: Moves a task of your project to another column (status): yours, or one no human's RUN holds elsewhere."), "{out}");
+    assert!(out.contains("1. move_task(id, to: TODO|IN PROGRESS|FAILED|DONE, waits_for?, why?) [tasks]: Moves a task of your project to another column (status): yours, or one no human's RUN holds elsewhere."), "{out}");
     assert!(out.contains("execute_tool"), "{out}");
     let none = search(&json!({"query": "zzz qqq"}), Role::Worker).unwrap();
     assert!(none.starts_with("No tool matches \"zzz qqq\"") && none.contains("files (on a task: attach, get): attach_file, get_file"), "{none}");
@@ -232,5 +232,55 @@ fn ac155_a_field_whose_example_is_a_number_may_come_as_one() {
                 assert!(super::super::mcp_tasks::NUMBERS.contains(&field.as_str()), "{}: {field} is no number's field", card.name);
             }
         }
+    }
+}
+
+#[test]
+fn ac155_examples_agree_with_the_server() {
+    use crate::tasks::closeout::{missing, not_done, SECTIONS};
+    for name in ["finish_task", "integrate"] {
+        let example = example_call(Role::Worker, catalog::card(name).unwrap());
+        let result = example["arguments"]["result"].as_str().unwrap();
+        assert_eq!(missing(result, &SECTIONS), Vec::<&str>::new(), "{name}");
+        assert!(!not_done(result));
+    }
+}
+
+#[test]
+fn ac155_only_ask_human_can_start_a_wait() {
+    let example = example_call(Role::Worker, catalog::card("move_task").unwrap());
+    assert_ne!(example["arguments"]["to"], "WAIT FOR HUMAN");
+    for (tool, field, allowed) in [("move_task", "to", false), ("list_tasks", "status", true)] {
+        let values = &catalog::definition(tool).unwrap()["inputSchema"]["properties"][field]["enum"];
+        assert_eq!(values.as_array().unwrap().contains(&json!("WAIT FOR HUMAN")), allowed);
+    }
+    assert!(mcp::checked("move_task", &json!({"id":"T-1","to":"WAIT FOR HUMAN"})).unwrap_err().contains("ask_human"));
+}
+
+#[test]
+fn ac155_describe_the_public_wrappers_in_a_batch() {
+    let args = json!({"names":["execute_tool","get_task","get_tool_info","search_tools"]});
+    let (text, cards) = describe(&args, Role::Worker).unwrap();
+    let defs: Vec<Value> = serde_json::from_str(&text).unwrap();
+    assert_eq!(cards, ["get_task"]);
+    for d in definitions(Role::Worker) {
+        assert!(defs.contains(&d));
+    }
+    assert!(describe(&json!({"names":["execute_tool","run_task"]}), Role::Worker).is_err());
+}
+
+#[test]
+fn ac155_field_types_cover_the_values_the_checker_accepts() {
+    for (name, field, choices) in [
+        ("list_reports", "unread", json!(["yes"])),
+        ("update_report", "critical", json!(["yes", "no"])),
+        ("create_report", "critical", json!(["yes", "no"])),
+    ] {
+        let properties = &catalog::definition(name).unwrap()["inputSchema"]["properties"];
+        assert_eq!(properties[field]["enum"], choices);
+    }
+    for (name, field) in [("get_task", "page"), ("list_feedback", "days"), ("get_session", "lines")] {
+        let properties = &catalog::definition(name).unwrap()["inputSchema"]["properties"];
+        assert_eq!(properties[field]["type"], json!(["string", "integer"]));
     }
 }
