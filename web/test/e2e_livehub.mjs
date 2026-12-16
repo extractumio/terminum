@@ -77,7 +77,10 @@ export async function liveHub(page, { base, app, home, bin, shots }) {
   await page.locator(".hub-entry").filter({ hasText: "Retry checkout?" }).click({ timeout: 5000 });
   await click("No reply");
   await click("Close request");
-  check("AC-310 dismissal sends no reply", (await service(token, "messages/" + followup.data.id + "/response")).data.state === "cancelled");
+  // Dismiss closes the dialog only after the owner POST commits. A click alone can race the service read.
+  await page.locator("#hubbox").waitFor({ state: "hidden", timeout: 5000 });
+  const result = await service(token, "messages/" + followup.data.id + "/response");
+  check("AC-310 dismissal sends no reply", result.status === 200 && result.data.state === "cancelled" && result.data.answer === null);
   await click("Back");
   await page.fill("#query", "Unrelated");
   await page.getByText("No matching conversations.").waitFor({ timeout: 5000 });
