@@ -56,4 +56,34 @@ export async function panelBrowse(page) {
   await within("AC-275 ~/… is the pane's home", (ms) => page.waitForSelector(row("docs/guide.md"), { timeout: ms }));
   await page.click("#back");
   await page.waitForSelector(row("src"));
+
+  // the folders opened before, under the field: the newest first, each once, the home as ~
+  const rows = () => page.$$eval("#goto-list:not([hidden]) .opt", (els) => els.map((e) => e.textContent.replace("×", "")));
+  await page.click("#browse");
+  check("AC-275 the field lists the folders opened before, each once", JSON.stringify(await rows()) === '["~/docs"]', JSON.stringify(await rows()));
+  await go("src");
+  await page.waitForSelector(row("src/main.rs"));
+  await page.click("#browse");
+  check("AC-275 … never the folder shown", JSON.stringify(await rows()) === '["~/docs"]', JSON.stringify(await rows()));
+  await page.press("#goto", "ArrowDown");
+  check("AC-275 ↓ stands on a listed folder", await page.getAttribute("#goto", "aria-activedescendant") === "goto-opt-0" && await page.isVisible("#goto-list .opt.on"));
+  await page.press("#goto", "Enter");
+  await within("AC-275 … Enter shows it", (ms) => page.waitForSelector(row("docs/guide.md"), { timeout: ms }));
+  await page.click("#browse");
+  check("AC-275 the one shown before is first in the list", JSON.stringify(await rows()) === '["~/src"]', JSON.stringify(await rows()));
+  await page.fill("#goto", "zzz");
+  const none = await rows();
+  await page.fill("#goto", "SR");
+  check("AC-275 typed words narrow the list, case ignored", none.length === 0 && JSON.stringify(await rows()) === '["~/src"]', JSON.stringify([none, await rows()]));
+  await page.click("#goto-list .opt .forget");
+  const keptNow = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith("tm.folders:")).map(([, v]) => JSON.parse(v).map((p) => p.split("/").pop())));
+  check("AC-275 × forgets a folder, the field kept", (await rows()).length === 0 && await page.isVisible("#goto") && JSON.stringify(keptNow) === '[["docs"]]', JSON.stringify(keptNow));
+  await page.press("#goto", "Escape");
+  await page.click("#back");
+  await page.waitForSelector(row("src"));
+  await page.click("#browse");
+  await page.click('#goto-list .opt:has-text("docs")');
+  await within("AC-275 a press on a listed folder shows it", (ms) => page.waitForSelector(row("docs/guide.md"), { timeout: ms }));
+  await page.click("#back");
+  await page.waitForSelector(row("src"));
 }

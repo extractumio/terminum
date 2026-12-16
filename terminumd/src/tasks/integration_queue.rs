@@ -127,6 +127,7 @@ fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, m
                 ON CONFLICT (task) DO UPDATE SET commit_sha = ?3, result = ?4, author = ?5, stage = ?7, waits_for = NULL", rusqlite::params![t.key, t.project, commit, result, me, at, stage]).map_err(sql)?;
     // queued again: a red target's end that it left has nothing to tell it (AC-198)
     tx.execute("DELETE FROM integration_held_left WHERE task = ?1", [&t.key]).map_err(sql)?;
+    crate::supervisor::experiments::submitted(tx,&t.key,commit)?;
     let short = short(commit);
     if t.status == INTEGRATION {
         ops::log(tx, &t.key, me, "queue", &format!("Queued {short} for integration into {} in its place.", s.target), None, at).map(drop)

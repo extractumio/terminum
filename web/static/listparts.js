@@ -71,12 +71,25 @@ export function shortName(name, most = 32) {
 export function tagProject(line, p) {
   let tag = line.querySelector(".proj");
   line.classList.toggle("inproject", !!p);
-  if (!p) { line.style.removeProperty("--proj"); tag?.remove(); return ""; }
+  if (!p) { line.style.removeProperty("--proj"); delete line.dataset.proj; tag?.remove(); return ""; }
+  line.dataset.proj = p.id;
   const cut = shortName(p.name), ink = projectInk(p), words = textForm(`${cut}:`);
   if (line.style.getPropertyValue("--proj") !== ink) line.style.setProperty("--proj", ink);
   if (!tag) { tag = el("span", "proj"); line.querySelector(".what").before(tag); }
   if (tag.textContent !== words) tag.textContent = words;
   return cut === p.name ? "" : p.name;
+}
+
+/** In `box`'s lines, which follow a line of the same project (`sameproj`): as tiles such a one leaves the name
+ *  out, its stripe saying it (style.css; terminum-kanban.md AC-117). Called as the box changes (askfold.js). */
+export function markSameProject(box) {
+  let last = null;
+  for (const c of box.children) {
+    if (c.hidden) continue;
+    const p = c.dataset.proj ?? null;
+    c.classList.toggle("sameproj", p != null && p === last);
+    last = p;
+  }
 }
 
 /** A reminder not resolved (AC-91). */

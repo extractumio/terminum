@@ -19,6 +19,11 @@ fn sample(at: i64, value: f64) -> Sample {
     Sample {at, value, workload:"a".repeat(16), commit:"a".repeat(40)}
 }
 
+fn published_batch(f:&Fixture) {
+    f.write("INSERT INTO integration_batches (id,project,number,tasks,base_sha,candidate_sha,state,created_at)
+        VALUES(1,?1,1,'[]','base',?2,'published',?3)",(PROJECT,"b".repeat(40),NOW));
+}
+
 fn gate() -> Gate {
     Gate { since:NOW-DAY,nightly_since:None,events:vec![],history:vec!["a".repeat(40),"b".repeat(40)],
         samples:[("panel.failure".to_string(),vec![sample(NOW-DAY,1.),sample(NOW,1.)])].into() }
@@ -66,8 +71,7 @@ fn ac298_published_candidate_requires_fresh_comparable_evidence() {
         Ok(key)
     }).unwrap();
     f.transition(&task,NOW+1,"TODO","DONE");
-    f.write("INSERT INTO integration_batches (id,project,number,tasks,base_sha,candidate_sha,state,created_at)
-        VALUES(1,?1,1,'[]','base',?2,'published',?3)",(PROJECT,"b".repeat(40),NOW));
+    published_batch(&f);
     f.event(&task,NOW+1,"dispatcher","comment","",Some(json!({"left":"landed","batch":1,"commit":"c".repeat(40)})));
     f.store.with(|tx| {
         for (i,(value,expected)) in [(0.,"insufficient_data"),(0.,"improved"),(1.,"improved"),(1.,"recurred")].into_iter().enumerate() {
@@ -148,8 +152,7 @@ fn ac302_changed_workload_does_not_authorize_or_verify_a_repair() {
         Ok(key)
     }).unwrap();
     f.transition(&key,NOW+1,"TODO","DONE");
-    f.write("INSERT INTO integration_batches (id,project,number,tasks,base_sha,candidate_sha,state,created_at)
-        VALUES(1,?1,1,'[]','base',?2,'published',?3)",(PROJECT,"b".repeat(40),NOW));
+    published_batch(&f);
     f.event(&key,NOW+1,"dispatcher","comment","",Some(json!({"left":"landed","batch":1})));
     f.store.with(|tx| {
         for (i,row) in g.samples.get_mut("panel.failure").unwrap().iter_mut().enumerate() {
@@ -172,20 +175,25 @@ fn ac302_changed_workload_does_not_authorize_or_verify_a_repair() {
 }
 
 #[test]
-fn ac302_expensive_stable_work_requires_p2_and_counts_only_the_first_verified_pair() {
+fn ac302_expensive_stable_work_requires_opt_in_and_counts_only_the_first_verified_pair() {
     let f=fixture("stable-cost");
     f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
     let mut g=gate();
     g.samples.clear();
     g.samples.insert("integration.seconds".into(),(0..5).map(|i| sample(NOW-4+i,600.)).collect());
     let key=f.store.with(|tx| {
-        assert_eq!(expensive(&g,NOW)[0]["goal"],510.);
+        assert_eq!(expensive(tx,PROJECT,&g,NOW)?[0]["goal"],510.);
         assert!(observe(tx,PROJECT,&g,NOW)?.is_none());
-        tx.execute("UPDATE projects SET auto_severities='[\"P2\"]' WHERE id=?1",[PROJECT]).map_err(sql)?;
+        tx.execute("UPDATE projects SET auto_optimize=1,auto_improve=0 WHERE id=?1",[PROJECT]).map_err(sql)?;
         let slug=observe(tx,PROJECT,&g,NOW)?.unwrap();
         let key=ops::get(tx,&slug)?.key;
         assert!(allowed(tx,PROJECT,&key,NOW)?);
-        tx.execute("UPDATE projects SET auto_severities='[\"P0\"]' WHERE id=?1",[PROJECT]).map_err(sql)?;
+        ops::create(tx,"human",NewTask {title:"Unrelated work".into(),severity:Some("P2".into()),
+            project:Some(PROJECT.into()),..Default::default()},NOW)?;
+        let picks=auto::candidates(tx,PROJECT,&auto::setting(tx,PROJECT)?,NOW,None)?;
+        assert_eq!(picks.len(),1);
+        assert_eq!(picks[0].id,slug);
+        tx.execute("UPDATE projects SET auto_optimize=0 WHERE id=?1",[PROJECT]).map_err(sql)?;
         assert!(!allowed(tx,PROJECT,&key,NOW)?);
         started(tx,&key,NOW)?;
         Ok(key)
@@ -193,8 +201,7 @@ fn ac302_expensive_stable_work_requires_p2_and_counts_only_the_first_verified_pa
     f.run(&key,"attempt","worker",NOW);
     f.write("UPDATE runs SET budget_used=90 WHERE id='attempt'",[]);
     f.transition(&key,NOW+1,"TODO","DONE");
-    f.write("INSERT INTO integration_batches (id,project,number,tasks,base_sha,candidate_sha,state,created_at)
-        VALUES(1,?1,1,'[]','base',?2,'published',?3)",(PROJECT,"b".repeat(40),NOW));
+    published_batch(&f);
     f.event(&key,NOW+1,"dispatcher","comment","",Some(json!({"left":"landed","batch":1})));
     f.store.with(|tx| {
         for (i,v) in [500.,490.,450.].into_iter().enumerate() {
@@ -205,6 +212,10 @@ fn ac302_expensive_stable_work_requires_p2_and_counts_only_the_first_verified_pa
             assert_eq!(value["agent_seconds"],90);
             assert!(value["dollars"].is_null());
         }
+        // A delayed sweep with all three samples still credits the first pair.
+        tx.execute("UPDATE supervisor_experiments SET verdict='insufficient_data',saved_seconds=NULL",[]).map_err(sql)?;
+        evaluate(tx,PROJECT,&g)?;
+        assert_eq!(report(tx,PROJECT)?[0]["saved_seconds"],210.);
         Ok(())
     }).unwrap();
 }
@@ -263,6 +274,94 @@ fn ac302_a_fresh_regression_can_replace_unstarted_superseded_evidence() {
         assert_ne!(old,new);
         assert!(!allowed(tx,PROJECT,&ops::get(tx,&old)?.key,NOW+2)?);
         assert!(allowed(tx,PROJECT,&ops::get(tx,&new)?.key,NOW+2)?);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac303_only_the_latest_full_submission_can_follow_a_reviewed_task() {
+    let f=fixture("reviewed");
+    f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
+    f.task("review",Some("Bug"),"P1","DONE",NOW);
+    f.task_in("other","foreign",Some("Bug"),"P1","DONE",NOW);
+    f.write("UPDATE tasks SET slug='FIX-90' WHERE id='review'",[]);
+    let mut g=gate();
+    let task=f.store.with(|tx| {
+        let id=observe(tx,PROJECT,&g,NOW)?.unwrap();
+        let key=ops::get(tx,&id)?.key;
+        started(tx,&key,NOW)?;
+        Ok(key)
+    }).unwrap();
+    published_batch(&f);
+    let publish=|key,sha:String| f.event(key,NOW+1,"dispatcher","comment","",
+        Some(json!({"left":"landed","batch":1,"commit":sha})));
+    publish("review","d".repeat(40));
+    f.store.with(|tx| {
+        submitted(tx,&task,&"c".repeat(40))?;
+        submitted(tx,&task,&"d".repeat(40))
+    }).unwrap();
+    f.transition(&task,NOW+1,"TODO","DONE");
+    publish("review","c".repeat(40));
+    publish("review","d".repeat(9));
+    publish("foreign","d".repeat(40));
+    let result=||f.store.with(|tx| Ok(report(tx,PROJECT)?.remove(0))).unwrap();
+    assert_eq!(result()["verdict"],"unpublished");
+    publish("review","d".repeat(40));
+    f.run("review","extra","worker",NOW+1);
+    f.write("INSERT INTO run_tasks (task,run) VALUES (?1,'extra')",[&task]);
+    f.write("UPDATE runs SET budget_used=81 WHERE id='extra'",[]);
+    f.store.with(|tx| {
+        g.samples.insert("panel.failure".into(),vec![sample(NOW+2,0.),sample(NOW+3,0.)]);
+        evaluate(tx,PROJECT,&g)?;
+        let value=super::super::experiment_value::read(tx,PROJECT,NOW+10)?;
+        assert_eq!(value["agent_seconds"],81);
+        Ok(())
+    }).unwrap();
+    assert_eq!(result()["verdict"],"improved");
+    assert_eq!(result()["effort"],81);
+    assert_eq!(result()["commit"],"b".repeat(40));
+    assert_ne!(result()["via"],Value::Null);
+}
+
+#[test]
+fn ac303_preview_is_advisory_and_frequency_can_outweigh_duration() {
+    let f=fixture("cost-ranking");
+    f.write("UPDATE projects SET auto_optimize=1 WHERE id=?1",[PROJECT]);
+    let mut g=gate();
+    g.samples.clear();
+    g.samples.insert("integration.seconds".into(),vec![sample(NOW-1,900.),sample(NOW,700.)]);
+    f.store.with(|tx| {
+        let options=expensive(tx,PROJECT,&g,NOW)?;
+        assert_eq!(options[0]["ready"],false);
+        assert_eq!(options[0]["weekly"],210.);
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_none());
+        for (metric,v) in [("panel.seconds",400.),("panel.failure",0.)] {
+            g.samples.insert(metric.into(),(0..10).map(|i| sample(NOW-9+i,v)).collect());
+        }
+        let options=expensive(tx,PROJECT,&g,NOW)?;
+        assert_eq!(options[0]["metric"],"panel.seconds");
+        assert_eq!(options[0]["payback"],30);
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_some());
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac303_closed_signals_are_history_but_reports_keep_their_own_lifetime() {
+    let f=fixture("operational");
+    f.task("old",Some("Bug"),"P1","TODO",NOW-3*DAY);
+    f.write("UPDATE tasks SET slug='FIX-1' WHERE id='old'",[]);
+    f.store.with(|tx| {
+        let v=super::super::experiment_value::read(tx,PROJECT,NOW)?;
+        assert_eq!(v["reviews"][0]["task"],"FIX-1");
+        for (detector,id) in [("flow.rerun_after_done","old"),("flow.cost_outlier","FIX-1"),
+                              ("flow.failed_repeat","old"),("reports.critical","old")] {
+            super::super::signals::diagnostic(tx,PROJECT,detector,("task",id,"test"),&[],(2.,1.),NOW)?;
+        }
+        tx.execute("UPDATE tasks SET archived_at=?1 WHERE id='old'",[NOW]).map_err(sql)?;
+        let n:i64=tx.query_row("SELECT count(*) FROM supervisor_signals WHERE state='resolved'",[],|r|r.get(0)).map_err(sql)?;
+        assert_eq!(n,3);
+        assert_eq!(super::super::experiment_value::read(tx,PROJECT,NOW)?["reviews"],json!([]));
         Ok(())
     }).unwrap();
 }

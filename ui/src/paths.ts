@@ -41,3 +41,17 @@ export function typedFolder(text: string, base: string, home: string | null): { 
   if (t.startsWith("~")) return { error: "Only your own home (~ or ~/…) is known here: type a full path" };
   return { path: resolvePath(base || "/", t) };
 }
+
+/** The folders opened before (AC-275), the newest first: `path` put first, once, at most `most`. */
+export const rememberFolder = (list: string[], path: string, most = 12) => [path, ...list.filter((p) => p !== path)].slice(0, most);
+
+/** A path as the list says it: the home as `~`. */
+export const tildePath = (path: string, home: string | null) => (home && home !== "/" && isUnder(path, home) ? "~" + path.slice(home.length) : path);
+
+/** Those of `list` the typed text may mean: all for none typed or the shown folder as the field
+ *  opens with it, else the ones holding every typed word, case ignored; never `shown` itself. */
+export function matchFolders(list: string[], typed: string, shown: string, home: string | null): string[] {
+  const t = typed.trim().toLowerCase(), opened = shown === "/" ? "/" : shown + "/";
+  const words = !t || typed === opened ? [] : t.split(/\s+/);
+  return list.filter((p) => p !== shown && words.every((w) => p.toLowerCase().includes(w) || tildePath(p, home).toLowerCase().includes(w)));
+}

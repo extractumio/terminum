@@ -70,6 +70,24 @@ export async function webTaskLines(browser, name) {
     check(`AC-117 ${at} none failed: only the yellow one, its words for one`, await until(async () => JSON.stringify((await badges())?.map((b) => [b.kind, b.n, b.title])) === '[["waiting","1","1 task waits for you"]]'), JSON.stringify(await badges()));
     f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 0, failed: 0, lines: [] });
     check(`AC-117 ${at} none at all: no count`, await until(async () => (await badges())?.length === 0), JSON.stringify(await badges()));
+    if (!size.startsWith("390")) {
+      // tiles: short lines share a row, a long one is cut within the row; a project's name once for its tiles in a row
+      const P = [{ id: "pa", name: "API", color: 0, host: null, dir: "/workspace/api", members: [] }, { id: "pb", name: "Docs", color: 3, host: null, dir: "/workspace/docs", members: [] }];
+      f.say({ t: "projects", items: P, order: [] });
+      const of = (id, words, project) => ({ id, failed: false, words, key: `k${id}`, project });
+      f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 4, failed: 0, lines: [of("A-1", "A-1 waits for you", "pa"), of("A-2", "A-2 waits for you", "pa"),
+        of("D-1", `D-1 waits for your RUN of ${"D-2, ".repeat(80)}D-3`, "pb"), of("A-3", "A-3 waits for you", "pa")] });
+      const tiles = await until(async () => (await page.$$("#asks .taskline")).length === 4) && await page.evaluate(() => {
+        const box = document.getElementById("asks").getBoundingClientRect();
+        return [...document.querySelectorAll("#asks .taskline")].map((c) => { const r = c.getBoundingClientRect(), w = c.querySelector(".what"), p = c.querySelector(".proj");
+          return { top: Math.round(r.top), w: Math.round(r.width), in: r.left >= box.left && r.right <= box.right + 1, cut: w.scrollWidth > w.clientWidth, name: p && p.offsetWidth ? p.textContent : "" }; });
+      });
+      check(`AC-117 ${at} tiles: two short lines share a row, each as wide as its words; a long one keeps within the row, cut by an ellipsis`,
+        tiles && tiles[0].top === tiles[1].top && tiles[0].w < 400 && !tiles[0].cut && tiles[2].top > tiles[1].top && tiles[2].in && tiles[2].cut && tiles[3].top > tiles[2].top, JSON.stringify(tiles));
+      check(`AC-117 ${at} tiles: a project's name once for its tiles in a row, again after another project's`,
+        tiles && tiles.map((t) => t.name.replace(/[^A-Za-z]/g, "")).join() === "API,,Docs,API", JSON.stringify(tiles));
+      f.say({ t: "taskmarks", marks: {}, counts: {}, waiting: 0, failed: 0, lines: [] });
+    }
     const stored = await page.evaluate(() => Object.keys(localStorage).filter((k) => /taskseen/.test(k)).join());
     check(`AC-117 ${at} nothing of the lines is kept in this browser`, stored === "", stored);
     check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));

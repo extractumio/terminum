@@ -6,7 +6,7 @@ use crate::tasks::ops::{self, NewTask};
 use crate::tasks::store::{Store, HUMAN};
 
 fn store(name: &str) -> Store {
-    let s = Store::open(crate::testutil::fresh_dir(name).join("kanban.sqlite"));
+    let s = Store::open(crate::testutil::fresh_store_path(name));
     s.with(|tx| {
         tx.execute_batch("INSERT INTO projects (id, name, color, dir, place) VALUES ('t', 'Terminum', 0, '/Users/alex/work/terminum/', 0), ('q', 'Q', 1, '~/iquantize', 1);").map_err(sql)?;
         fill(tx)

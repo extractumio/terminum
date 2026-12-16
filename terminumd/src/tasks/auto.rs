@@ -47,6 +47,7 @@ pub struct Setting {
     pub mode: String,
     pub supervisor_tasks: bool,
     pub improve: bool,
+    pub optimize: bool,
 }
 
 /// The two ways of picking.
@@ -70,12 +71,12 @@ pub const PASSED: i64 = DAY;
 /// The longest wait, in minutes: a day.
 pub const WAIT_MOST: i64 = 24 * 60;
 
-const SETTING: &str = "SELECT auto_agent, auto_default, auto_off_why, auto_on_at, id, auto_on, auto_severities, auto_wait_minutes, auto_day_most, auto_mode, auto_supervisor, auto_improve FROM projects";
+const SETTING: &str = "SELECT auto_agent, auto_default, auto_off_why, auto_on_at, id, auto_on, auto_severities, auto_wait_minutes, auto_day_most, auto_mode, auto_supervisor, auto_improve, auto_optimize FROM projects";
 
 fn setting_of(r: &rusqlite::Row) -> rusqlite::Result<(String, Setting)> {
     let severities: String = r.get(6)?;
     Ok((r.get(4)?, Setting { agent: r.get(0)?, default: r.get(1)?, off_why: r.get(2)?, on_at: r.get(3)?, on: r.get(5)?,
-        severities: serde_json::from_str(&severities).unwrap_or_default(), wait: r.get(7)?, day_most: r.get(8)?, mode: r.get(9)?, supervisor_tasks: r.get(10)?, improve: r.get(11)? }))
+        severities: serde_json::from_str(&severities).unwrap_or_default(), wait: r.get(7)?, day_most: r.get(8)?, mode: r.get(9)?, supervisor_tasks: r.get(10)?, improve: r.get(11)?, optimize: r.get(12)? }))
 }
 
 pub fn setting(tx: &Transaction, project: &str) -> Result<Setting, String> {
@@ -91,7 +92,7 @@ pub fn order_on(tx: &Transaction, project: &str) -> Result<bool, String> {
 impl Setting {
     /// What the board shows of it: its switch, the picking agent, the default one, what it takes, why it is off.
     pub fn shown(&self) -> Value {
-        json!({"on": self.on, "agent": self.agent, "default": self.default, "severities": self.severities, "wait_minutes": self.wait, "day_most": self.day_most, "mode": self.mode, "supervisor_tasks": self.supervisor_tasks, "improve": self.improve, "off_why": self.off_why})
+        json!({"on": self.on, "agent": self.agent, "default": self.default, "severities": self.severities, "wait_minutes": self.wait, "day_most": self.day_most, "mode": self.mode, "supervisor_tasks": self.supervisor_tasks, "improve": self.improve, "optimize": self.optimize, "off_why": self.off_why})
     }
 
     /// This setting with what a human's `body` changes: a field it does not hold stays, so the board's switch sends
@@ -115,6 +116,9 @@ impl Setting {
         }
         if let Some(mode) = body.get("mode") {
             s.mode = mode.as_str().filter(|m| [AGENT, ORDER].contains(m)).ok_or(format!("mode: {AGENT} or {ORDER}"))?.to_string();
+        }
+        if let Some(allow) = body.get("optimize") {
+            s.optimize = allow.as_bool().ok_or("Optimization requires true or false")?;
         }
         if let Some(allow) = body.get("improve") {
             s.improve = allow.as_bool().ok_or("Measured improvements: true or false")?;
@@ -179,8 +183,8 @@ pub fn set(tx: &Transaction, project: &str, new: &Setting, at: i64) -> Result<()
     }
     let was = setting(tx, project)?;
     let on_at = if new.on && !was.on { at } else { was.on_at };
-    tx.execute("UPDATE projects SET auto_on = ?2, auto_agent = ?3, auto_default = ?4, auto_off_why = CASE WHEN ?2 THEN NULL ELSE auto_off_why END, auto_on_at = ?5, auto_severities = ?6, auto_wait_minutes = ?7, auto_day_most = ?8, auto_mode = ?9, auto_supervisor = ?10, auto_improve = ?11 WHERE id = ?1",
-        (project, new.on, agent, default, on_at, json!(new.severities).to_string(), new.wait, new.day_most, &new.mode, new.supervisor_tasks, new.improve)).map(drop).map_err(sql)
+    tx.execute("UPDATE projects SET auto_on = ?2, auto_agent = ?3, auto_default = ?4, auto_off_why = CASE WHEN ?2 THEN NULL ELSE auto_off_why END, auto_on_at = ?5, auto_severities = ?6, auto_wait_minutes = ?7, auto_day_most = ?8, auto_mode = ?9, auto_supervisor = ?10, auto_improve = ?11, auto_optimize = ?12 WHERE id = ?1",
+        (project, new.on, agent, default, on_at, json!(new.severities).to_string(), new.wait, new.day_most, &new.mode, new.supervisor_tasks, new.improve, new.optimize)).map(drop).map_err(sql)
 }
 
 /// It turns itself off for `project`, saying why: only a human turns it on again. Its agents stay chosen.
@@ -373,7 +377,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                  LEFT JOIN supervisor_experiments x ON x.task=t.id
                  WHERE (NOT ?9 OR n.task IS NOT NULL) AND t.project = ?1 AND t.status = 'TODO' AND t.archived_at IS NULL AND t.session_key IS NULL AND (?3 IS NULL OR t.slug = ?3)
                    AND (t.severity IN (SELECT value FROM json_each(?5))
-                     OR (?10 AND x.project=?1 AND NOT x.optimization)
+                     OR (x.project=?1 AND CASE WHEN x.optimization THEN ?12 ELSE ?10 END)
                      OR EXISTS (SELECT 1 FROM to_do k WHERE k.parent = t.id AND k.severity IN (SELECT value FROM json_each(?5))))
                    AND t.id NOT IN (SELECT task FROM blocked_marks)
                    AND NOT EXISTS (SELECT 1 FROM task_links l JOIN tasks blocker ON blocker.id = l.other
@@ -391,7 +395,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                    AND NOT EXISTS (SELECT 1 FROM auto_starts s WHERE s.task = c.id AND s.at > c.by_human)
                    AND NOT EXISTS (SELECT 1 FROM passed p WHERE p.slug = c.slug AND p.at >= c.by_human)
                  ORDER BY c.severity, c.stalled DESC, c.measured, c.rank LIMIT ?4"),
-        (project, &s.default, only, (CANDIDATES_MOST * 2) as i64, json!(s.severities).to_string(), now - s.wait * 60 / scale, if s.by_order() { i64::MAX } else { (now - PASSED / scale + 1).max(s.on_at) }, s.supervisor_tasks, matches!(selection, Selection::Prerequisite), s.improve, now-86400),
+        (project, &s.default, only, (CANDIDATES_MOST * 2) as i64, json!(s.severities).to_string(), now - s.wait * 60 / scale, if s.by_order() { i64::MAX } else { (now - PASSED / scale + 1).max(s.on_at) }, s.supervisor_tasks, matches!(selection, Selection::Prerequisite), s.improve, now-86400, s.optimize),
         |r| Ok((Candidate { id: r.get(0)?, key: r.get(1)?, agent: r.get(2)?, changed: r.get(3)?, waiter: r.get(4)? }, r.get(5)?)))?;
     let mut out = Vec::new();
     let mut choosing_experiment = false;
@@ -412,7 +416,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
         }
         if held { continue; }
         if measured {
-            if choosing_experiment || !s.improve || keys.len()!=1 ||
+            if choosing_experiment || keys.len()!=1 ||
                 !crate::supervisor::experiments::allowed(tx, project, &c.key, now)? { continue; }
             choosing_experiment = true;
         }

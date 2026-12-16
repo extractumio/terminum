@@ -21,7 +21,8 @@ install commands: [README](../README.md). Exact behavior and limits: the specs
   `midi.soundfont` in settings.json.
 - Open folder (the header's folder-and-magnifier button): type a full path, `~/…` or a path
   relative to the shown folder, Return: the tree shows it instead of the session's folder, also
-  after a `cd`, until Back (the arrow beside it).
+  after a `cd`, until Back (the arrow beside it). The folders opened so are listed under the field,
+  the newest first: press one, or ↓ ↑ and Return; typed words narrow the list, × forgets one.
 - Esc in View returns to the terminal; Esc in the tree hides it and keeps the keys there (Enter,
   Esc, ↓, Enter… walks the files).
 - Wide window: docked beside the terminal, open or closed per session, width by dragging its
@@ -305,6 +306,10 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
 - **Agents** stand over the columns. Each project has its own pool (the Agents tab of its window).
   An agent's window: its subscription stripes and reset times, its tokens of 7 and 30 days, its
   live sessions with their tasks.
+- **Limits** under the session list, on both pages: for the project in view (none: this machine),
+  a bar for each subscription window (5h, week, a month when the account has one): the fill is
+  what is used, the tick where the window stands in its time, the note when it runs out at that
+  pace ("out ~14:40") or resets; then the agents' own token limits. Hover a line for the details.
 - **Sections**: Agent Pool, Routines and Task Management, each named on a rail at its left. The
   pool's and Routines' rails fold their section to one strip that keeps its +; each section's +
   tile follows its last card.
@@ -776,10 +781,18 @@ recheck its own unchanged red target when work is waiting, even without a nightl
 An untouched confirmed target Bug remains subject to the measured repair limits. Other P1
 prerequisites get priority within allowed severities. A title alone never authorizes a start.
 
-**Optimization opportunities** lists up to five expensive steps, highest cost first. Five
+**Optimization opportunities** lists up to five expensive steps, ranked by potential savings per agent minute. Five
 comparable clean runs must each take at least five minutes and vary by at most 20% of the
-minimum. The goal is 15% below the minimum. Automatic optimization also needs **P2** selected
-in Auto-Dispatch, which enables ordinary P2 work too. Repairs take priority.
+minimum. The goal is 15% below the minimum. Two expensive runs give a preview. Weekly potential uses observed clean runs over seven
+days (up to 32). Estimated break-even uses mean agent time for the step over 30 days, or the 30-minute budget without history.
+In **Project Settings → Auto-Dispatch**, enable **Optimize expensive steps** for measured
+optimizations on the next gate collection. Leave ordinary P2 off to exclude unrelated work.
+Repairs take priority. Both types share the same concurrency and daily limits.
+
+Review inactive P1s in **Open issues**. Two matching nightly passes after the last activity
+can suggest closure. Reproduce external CI failures on their original runner before closing.
+**Unpublished** means no trusted landing is known. A later publication of the exact submitted
+commit through another task in this project links that task and resumes measurement.
 
 The 30-day summary counts distinct non-shadow signals first seen in that period. Useful signals
 have at least one favorable latest action verdict and no adverse verdict. Unjudged signals
@@ -793,8 +806,8 @@ latest observed result. Two qualifying samples after publication on the local fi
 line confirm a repair. This measures the outcome on that line, where later changes may also
 contribute. The probe checks up to 1,024 commits and 32 samples per metric.
 Review failed, edited or inconclusive work manually. A protected change requires a separate
-reviewed task. Switching off automatic repairs prevents new starts and publication of pending
-measured work. Running sessions remain available.
+reviewed task. Switching off either permission prevents new starts and publication of pending
+work of that type. Running sessions remain available.
 
 #### Decisions and incident conversations
 

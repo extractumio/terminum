@@ -533,6 +533,15 @@ Scenario: AC-275 happy path — a typed folder replaces the pane's
   When the user presses Back
   Then the tree shows the pane's folder now, from the start, and Back hides
 
+Scenario: AC-275 happy path — the folders opened before
+  Given the user opened "/Users/alex/work/web" and then "/var/log" by Open folder
+  When the user presses Open folder again
+  Then under the field a list "Opened before" holds them, the newest first, each once, the home said as "~" ("~/work/web"), never the folder shown now
+  When the user presses one, or moves to it with ↓ ↑ and presses Return
+  Then the tree shows it, as a typed path would; one that can no longer be listed says why under the field
+  And typed words narrow the list to the folders holding each of them, case ignored; × on a row forgets that folder, the field kept
+  And the list is this browser's, per host, 12 folders at most, the oldest leaving first
+
 Scenario: AC-275 edge — what a path can be
   Then a full path, "~" or "~/…" (the pane's home on its host, as the page names it), and a path relative to the shown folder are taken, "." and ".." resolved
   And "~bob/…" and a "~" whose home the page did not name say "type a full path" under the field
@@ -745,7 +754,7 @@ A crash never leaves a half-written file.
 | AC-72 | Not built: a listing row has no git field and nothing runs git. | `terminumd/src/listing.rs:86` |
 | AC-73 | Not built: a row dragged inside the tree is not taken as a move. | `ui/src/tree-drop.ts:7` |
 | AC-95 | A hidden part file stays in the folder if terminumd dies during an upload's write. | `terminumd/src/ops.rs:224` |
-| AC-275 | A cd that reaches terminumd while the write of a just-chosen folder is in flight wins the race (`stale_rev`): the tree goes back to the pane's folder. View's Reveal in tree is offered by the pane's folder, not the chosen one (the page does not hear of it): a file outside the chosen folder says "Not in this tree". | `ui/src/main.ts:saveOnce`, `web/static/views.js:tellRoot` |
+| AC-275 | The folders opened before are kept in the browser (`localStorage`, per host): another browser or device has its own list, and a private window keeps none past its visit. A cd that reaches terminumd while the write of a just-chosen folder is in flight wins the race (`stale_rev`): the tree goes back to the pane's folder. View's Reveal in tree is offered by the pane's folder, not the chosen one (the page does not hear of it): a file outside the chosen folder says "Not in this tree". | `ui/src/main.ts:saveOnce`, `web/static/views.js:tellRoot` |
 
 ## 8. Recommendation and ownership
 

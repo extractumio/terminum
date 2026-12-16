@@ -91,3 +91,35 @@ fn ac237_ac253_ac256_the_upgrade_drops_the_removed_rounds_leftovers_and_resolves
     let broken: i64 = db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
     assert_eq!(broken, 0);
 }
+
+#[test]
+fn ac303_upgrade_preserves_only_existing_permissions_and_queued_full_commits() {
+    let path=crate::testutil::fresh_dir("store-schema76").join("kanban.sqlite");
+    let mut db=Connection::open(&path).unwrap();
+    db.pragma_update(None,"foreign_keys","ON").unwrap();
+    upgrade(&mut db,&path,&MIGRATIONS[..75]).unwrap();
+    db.execute_batch(r#"
+        UPDATE projects SET auto_improve=1,auto_severities='["P0"]';
+        INSERT INTO projects(id,name,color,dir,place,auto_improve,auto_severities)
+          VALUES ('prior','Prior',1,'',1,1,'["P2"]');
+        INSERT INTO tasks(id,number,project,status,severity,rank,owner,updated_at,title,body) VALUES
+          ('original',1,'default','INTEGRATION','P1',1,'human',1,'Repair',''),
+          ('review',2,'default','DONE','P1',2,'human',1,'Review','');
+        INSERT INTO supervisor_experiments(project,metric,episode,task,baseline,goal,evidence_at,creation_event,workload)
+          VALUES ('default','panel.failure',1,'original',1,0,1,1,'abcdef');
+        INSERT INTO integration_entries(task,project,commit_sha,result,author,queued_at)
+          VALUES ('original','default',printf('%040d',1),'','human',1);
+    "#).unwrap();
+    upgrade(&mut db,&path,&MIGRATIONS).unwrap();
+    db.execute_batch(r#"
+        DELETE FROM integration_entries;
+        UPDATE tasks SET status='DONE' WHERE id='original';
+        INSERT INTO integration_batches(id,project,number,tasks,base_sha,candidate_sha,state,created_at)
+          VALUES (1,'default',1,'["review"]','base',printf('%040d',2),'published',2);
+        INSERT INTO events(id,task,at,author,kind,data) VALUES ('pub','review',2,'dispatcher','comment',
+          json_object('left','landed','batch',1,'commit',printf('%040d',1)));
+    "#).unwrap();
+    let one=|sql|db.query_row(sql,[],|r|r.get::<_,String>(0)).unwrap();
+    assert_eq!(one("SELECT group_concat(id) FROM projects WHERE auto_optimize"),"prior");
+    assert_eq!(one("SELECT published_task FROM supervisor_experiments"),"review");
+}

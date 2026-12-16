@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+// terminum-dispatcher.md AC-304 against a fake terminumd (fake.mjs): under the session list, the limits of the
+// project in view (the shown session's): its agents' kinds' subscription windows, a bar each with its fill, its tick
+// and when it runs out or resets, and its agents' own token limits; none in view: this machine's kinds; a new
+// reading redraws it; nothing read: nothing shown.
+import { check, runningIn, until } from "./check.mjs";
+import { drawn, fakeBoard, openPage, ORIGIN, PHONE, WIDE } from "./fake.mjs";
+
+const ID = (n) => `tmux:local:terminum:%${n}`;
+const H = 3600;
+const PROJECTS = [{ id: "pa", name: "API", color: 0, host: null, dir: "/workspace/api", members: [ID(1)] },
+  { id: "pb", name: "Docs", color: 3, host: "devbox.example", dir: "/workspace/docs", members: [] }];
+const AGENTS = [{ id: "a1", project: "pa", name: "Claude", kind: "claude", color: 0, line: "claude", at_once: 2, host: null, spent: { week: 0, month: 0 } },
+  { id: "a2", project: "pa", name: "Second Claude", kind: "claude", color: 1, line: "claude", at_once: 1, host: null, week_limit: 40, month_limit: 100, spent: { week: 10e6, month: 118e6 } },
+  { id: "a3", project: "pb", name: "Codex", kind: "codex", color: 2, line: "codex", at_once: 1, host: "devbox.example", spent: { week: 0, month: 0 } }];
+const json = (r, data) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(data) });
+
+const shown = (page) => page.evaluate(() => {
+  const box = document.getElementById("navlimits"), list = document.getElementById("sessions").getBoundingClientRect(), foot = document.querySelector(".nav-foot").getBoundingClientRect(), r = box.getBoundingClientRect();
+  return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
+    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"),
+      rows: [...p.querySelectorAll(".limrow")].map((l) => { const t = l.querySelector(".limtrack"), tick = l.querySelector(".limtick");
+        return { name: l.querySelector(".limname").textContent, pct: l.querySelector(".limpct").textContent, note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
+          level: t.className.replace("limtrack ", ""), fill: Math.round(l.querySelector(".limfill").getBoundingClientRect().width / t.getBoundingClientRect().width * 100),
+          tick: tick ? Math.round(parseFloat(tick.style.left)) : null, title: l.title }; }) })) };
+});
+
+export async function webNavLimits(browser, name) {
+  runningIn(`${name} 1400×900`);
+  const at = `(${name})`, now = Math.floor(Date.now() / 1000);
+  // Claude Code here: 60% of five hours with 2 of them gone (out 80 minutes on, before its reset), 20% of a week half gone (it lasts)
+  let subscriptions = { claude: { at: now, via: "session", windows: [{ minutes: 10080, used: 20, resets_at: now + 84 * H }, { minutes: 300, used: 60, resets_at: now + 3 * H }] },
+    hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } };
+  const f = await openPage(browser, { device: WIDE });
+  const { page } = f;
+  await page.route("**/api/tasks/meta", (r) => json(r, { projects: PROJECTS.map(({ members, ...p }) => p), users: [], sessions: [], hosts: [], last_agents: {}, agents: AGENTS, machine: "mac.example" }));
+  await page.route("**/api/tasks?*", (r) => json(r, { tasks: [], counts: {}, slots: { agents: {}, full: [], full_projects: [] }, subscriptions }));
+  await page.reload();
+  await drawn(page);
+  f.say({ t: "projects", items: PROJECTS, order: [] });
+  const api = await until(async () => (await shown(page)).scope === "API") && await shown(page);
+  const [sub, own] = api?.parts ?? [], [five, week] = sub?.rows ?? [];
+  check(`AC-304 ${at} the shown session's project: its kind's subscription once for its two agents, between the list and its foot, the shortest window first`,
+    api && !api.hidden && api.between && api.parts.length === 2 && sub.who === "Claude Code" && sub.where === "" && !sub.stale && five.name === "5h" && week.name === "week", JSON.stringify(api));
+  check(`AC-304 ${at} a window running out before its reset: its fill and yellow, its tick where the window stands, "out ~" in the danger color, its title saying when`,
+    five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.tick === 40 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
+  check(`AC-304 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && week.tick === 50 && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /it lasts/.test(week.title), JSON.stringify(week));
+  check(`AC-304 ${at} an agent's own token limits: its week and month in percent, one over its limit said so`,
+    own && own.who === "Second Claude" && own.where === "tokens" && JSON.stringify(own.rows.map((r) => [r.name, r.pct, r.note, r.level])) === '[["week","25%","","low"],["month","118%","over","high"]]' && own.rows[1].fill === 100, JSON.stringify(own));
+  // a session in no project: this machine's kinds
+  await page.click(`#sessions .item[data-id="${ID(2)}"]`).catch(() => page.click("#sessions .item:nth-of-type(2)"));
+  const mac = await until(async () => (await shown(page)).scope === "mac.example") && await shown(page);
+  check(`AC-304 ${at} no project in view: this machine's kinds that were read, no agent's own`, mac && mac.parts.length === 1 && mac.parts[0].who === "Claude Code", JSON.stringify(mac));
+  // a new reading comes
+  subscriptions = { claude: { at: now, via: "usage", windows: [{ minutes: 300, used: 96, resets_at: now + 3 * H }] } };
+  f.say({ t: "subscriptions", subscriptions });
+  const told = await until(async () => (await shown(page)).parts[0]?.rows[0]?.pct === "96%") && await shown(page);
+  check(`AC-304 ${at} terminumd's new reading redraws it: over 90% red`, told && told.parts[0].rows.length === 1 && told.parts[0].rows[0].level === "high", JSON.stringify(told));
+  // a host's project: its host's reading, old and its window reset since
+  f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
+  const none = await until(async () => (await shown(page)).hidden) && await shown(page);
+  check(`AC-304 ${at} nothing read for what is in view: nothing shown, no room taken`, none && none.hidden && none.h === 0, JSON.stringify(none));
+  f.say({ t: "projects", items: [PROJECTS[0], { ...PROJECTS[1], members: [ID(2)] }], order: [] });
+  const host = await until(async () => (await shown(page)).scope === "Docs") && await shown(page);
+  check(`AC-304 ${at} a host's project: its host's reading under the host's name, faded when over an hour old, a window reset since said so, a month named`,
+    host && host.parts.length === 1 && host.parts[0].who === "Codex" && host.parts[0].where === "devbox.example" && host.parts[0].stale
+      && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note, r.tick])) === '[["month","0%","reset",null]]', JSON.stringify(host));
+  check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
+  await f.close();
+
+  // the board: the one project it shows, else this machine
+  const claude = { claude: { at: now, via: "session", windows: [{ minutes: 300, used: 60, resets_at: now + 3 * H }] } };
+  const b = await openPage(browser, { device: WIDE, url: "/kanban/?project=pa" });
+  await fakeBoard(b.page, { meta: () => ({ projects: PROJECTS.map(({ members, ...p }) => p), users: [], sessions: [], hosts: [], last_agents: {}, agents: AGENTS, machine: "mac.example" }), tasks: () => [], counts: {}, subscriptions: () => claude });
+  await b.page.goto(`${ORIGIN}/kanban/?project=pa`);
+  await b.page.waitForSelector("#navnew", { state: "visible" });
+  const board = await until(async () => (await shown(b.page)).parts.length === 2) && await shown(b.page);
+  check(`AC-304 ${at} the board with one project shown: its limits under the list, the subscription and the agent's own`,
+    board && !board.hidden && board.between && board.parts.length === 2 && board.parts[0].rows[0].pct === "60%" && board.parts[1].who === "Second Claude", JSON.stringify(board));
+  check(`no page error ${at} Kanban`, b.errors.length === 0, b.errors.join("; "));
+  await b.close();
+
+  // a phone has none
+  runningIn(`${name} 390×844`);
+  const p = await openPage(browser, { device: PHONE });
+  await p.page.route("**/api/tasks/meta", (r) => json(r, { projects: PROJECTS.map(({ members, ...q }) => q), users: [], sessions: [], hosts: [], last_agents: {}, agents: AGENTS, machine: "mac.example" }));
+  await p.page.route("**/api/tasks?*", (r) => json(r, { tasks: [], counts: {}, slots: { agents: {}, full: [], full_projects: [] }, subscriptions: claude }));
+  await p.page.reload();
+  await drawn(p.page);
+  p.say({ t: "projects", items: PROJECTS, order: [] });
+  const drawnThere = await until(() => p.page.evaluate(() => !!document.querySelector("#navlimits .limpart")));
+  const phone = await p.page.evaluate(() => getComputedStyle(document.getElementById("navlimits")).display);
+  check(`AC-304 (${name} 390×844) a phone shows no widget, though it was read`, drawnThere && phone === "none", JSON.stringify({ drawnThere, phone }));
+  await p.close();
+}

@@ -277,7 +277,7 @@ function onMessage(m) {
   if (answer(m)) return;
   bookmarks.seen(m);
   rail?.seen(m);
-  asked.seen(m); rowMenu.seen(m); tools.seen(m); prefs.seen(m);
+  asked.seen(m); rowMenu.seen(m); tools.seen(m); prefs.seen(m); tasks.limits?.seen(m);
   switch (m.t) {
     case "layout": st.groups = m.groups; tasks.layout(m.groups); place.note(); seeWaits(st.groups, st.sid); st.ran = false; if (!embedded) reminders.layout(m.groups); drawNav(); reminded.draw(); ask.sync(); tools.layoutCame(m.groups); views.forget(m.groups); break;
     case "theme": themeSent = m.theme; applyTheme(schemes.over(m.theme)); break;
@@ -377,7 +377,7 @@ const showCurrent = pageHeader({ narrow, copy: (text) => input.copySelection(tex
 function select(id, force = false) {
   if (id) tasks.address(id);
   if (id === st.sid && !force && view.screen.length) return;
-  st.sid = id; document.body.dataset.sid = id ?? ""; store.set("sid", id); place.note(); seeWaits(st.groups, id);
+  st.sid = id; document.body.dataset.sid = id ?? ""; store.set("sid", id); place.note(); tasks.limits?.draw(); seeWaits(st.groups, id);
   view.pages.cancel();
   widgets.folds.cancel();
   recent.shown(id);

@@ -315,6 +315,12 @@ fn publish(tx: &Transaction, job: &Job, at: i64, result: Result<Observation, Fai
         let mut gate = serde_json::from_str(raw).map_err(|e| e.to_string())?;
         super::experiments::integration_times(tx, &job.project, &mut gate, at)?;
         data = Some(serde_json::to_string(&gate).map_err(|e| e.to_string())?);
+        // A rehearsal summary can follow the step record without changing any evidence.
+        if let Some(last) = &previous && last.state == MEASURED && at - last.at < DAY
+            && tx.query_row("SELECT data IS ?2 FROM supervisor_probe_samples WHERE id=?1",
+                (last.id,&data), |r| r.get::<_,bool>(0)).map_err(sql)? {
+            return Ok(Some(Vec::new()));
+        }
         measured_gate = Some(gate);
     }
     let id = tx.query_row("INSERT OR IGNORE INTO supervisor_probe_samples (project, source, config, at, state, data)

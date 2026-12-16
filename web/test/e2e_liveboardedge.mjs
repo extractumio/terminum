@@ -24,6 +24,29 @@ export async function liveBoardEdge(page, { base, tmux, work, bin, home, app, st
   const drag = async (id, column) => page.dragAndDrop(card(id), await page.isVisible(`.col[data-status="${column}"]`) ? `.col[data-status="${column}"]` : ".colpanel");
   const colIds = () => page.evaluate(() => [...document.querySelectorAll('.col[data-status="TODO"] .card')].map((c) => c.dataset.id).join());
   const above = async (a, b) => { const ids = (await colIds()).split(","); return ids.includes(a) && ids.includes(b) && ids.indexOf(a) < ids.indexOf(b); };
+  // AC-133. Hold the original response bytes until the newer view is visible.
+  // Delaying the request itself could return the new state twice.
+  async function outOfOrder(pattern, first, next) {
+    let held, response;
+    const intercept = async (route) => {
+      if (held) return route.continue();
+      held = route;
+      response = await route.fetch();
+    };
+    await page.route(pattern, intercept);
+    try {
+      await first();
+      if (!await until(() => response)) throw new Error("Missing first response");
+      await next();
+      const received = page.waitForEvent("requestfinished", (r) => r === held.request());
+      await held.fulfill({ response });
+      await received;
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    } finally {
+      await page.unroute(pattern, intercept);
+      await response?.dispose();
+    }
+  }
   const probes = {
     async no_move_by_a_drag() {
       const id = await make("dropped on another column"); await open();
@@ -108,39 +131,38 @@ export async function liveBoardEdge(page, { base, tmux, work, bin, home, app, st
     },
     async stale_answer() {
       const id = await make("newest wins"); await open();
-      let held = true;
-      await page.route("**/api/tasks?*", async (r) => { if (held && r.request().url().includes("status=DONE")) { held = false; await nap(1200); } await r.continue(); });
-      await j(`/api/tasks/${id}`, "PATCH", { severity: "P1" });   // a load, whose DONE answer is held
-      await nap(300);
-      await j(`/api/tasks/${id}`, "PATCH", { status: "DONE" });   // a newer load shows it in DONE
-      await nap(1800); await page.unroute("**/api/tasks?*");
+      await outOfOrder("**/api/tasks?*status=DONE*", () => j(`/api/tasks/${id}`, "PATCH", { severity: "P1" }), async () => {
+        await j(`/api/tasks/${id}`, "PATCH", { status: "DONE" });
+        await page.waitForSelector(`.col[data-status="DONE"] ${card(id)}`, { state: "attached" });
+      });
       check("an older answer never stands over a newer one", await colOf(id) === "DONE", await colOf(id));
     },
     async slow_open_of_two_tasks() {
       const a = await make("first opened"), b = await make("second opened"); await open();
-      let hold = true;
-      await page.route(`**/api/tasks/${a}`, async (r) => { if (hold) { hold = false; await nap(900); } await r.continue(); });
-      await showColumnOf(page, a); await page.click(card(a)); await page.click(card(a)); await nap(50);   // a folded card: shown whole, then opened (AC-159)
-      await page.evaluate((s) => { document.querySelector(s).click(); document.querySelector(s).click(); }, card(b));
-      await nap(1300); await page.unroute(`**/api/tasks/${a}`);
+      await outOfOrder(`**/api/tasks/${a}`, async () => {
+        await showColumnOf(page, a);
+        await page.click(card(a)); await page.click(card(a));   // unfold, then open (AC-159)
+      }, async () => {
+        await page.evaluate((s) => { document.querySelector(s).click(); document.querySelector(s).click(); }, card(b));
+        await page.waitForFunction((id) => document.querySelector("#tasktitle").textContent.startsWith(id + " "), b);
+      });
       const title = await page.textContent("#tasktitle");
       check("a slow window opened first does not replace the one opened last", title.startsWith(`${b} `) && page.url().includes(b), `${title} ${page.url()}`);
       await page.click("#taskclose");
     },
     async enter_in_title() {
       await open(); await newTask(); await page.fill("#newtitle", "made by Enter"); await page.press("#newtitle", "Enter");
-      await nap(500);
       const made = await until(async () => (await j("/api/tasks?q=made%20by%20Enter")).tasks?.length === 1, 1500);
       check("Enter in the title creates the task", made, `box open: ${await isOpen("#newbox")}`);
       if (await isOpen("#newbox")) await page.click("#newdiscard");
     },
     async double_create() {
       await open(); await newTask(); await page.fill("#newtitle", "double create");
-      await page.evaluate(() => { const b = document.querySelector("#newcreate"); b.click(); b.click(); }); await nap(800);
+      await page.evaluate(() => { const b = document.querySelector("#newcreate"); b.click(); b.click(); }); await page.waitForSelector("#newbox[open]", { state: "detached" });
       check("a double press makes one task", (await j("/api/tasks?q=double%20create")).tasks?.length === 1);
     },
     async discard_asks() {
-      await open(); await page.click("#newtask"); await page.fill("#newtitle", "typed for a while"); await page.click("#newdiscard"); await nap(300);
+      await open(); await page.click("#newtask"); await page.fill("#newtitle", "typed for a while"); await page.click("#newdiscard"); await page.waitForSelector("#confirmbox[open]");
       const asked = await isOpen("#confirmbox");
       check("Discard of typed text asks first", asked);
       if (asked) await page.keyboard.press("Escape"); await nap(200);
@@ -159,17 +181,17 @@ export async function liveBoardEdge(page, { base, tmux, work, bin, home, app, st
       if (await isOpen("#newbox")) { await page.click("#newcreate"); await nap(300); }
     },
     async edit_conflict() {
-      const id = await make("two editors", { text: "first words" }); await page.goto(`${base}/kanban/${id}`); await page.waitForSelector("#taskbox[open]"); await nap(300);
+      const id = await make("two editors", { text: "first words" }); await page.goto(`${base}/kanban/${id}`); await page.waitForSelector("#taskbox[open]");
       await page.click('.tasktext button[aria-label="Edit"]'); await page.fill(".tasktext textarea", "my long edit");
       await j(`/api/tasks/${id}`, "PATCH", { text: "someone else's words" });
-      await page.click('.tasktext button:has-text("Save")'); await nap(500);
+      await page.click('.tasktext button:has-text("Save")'); await page.waitForSelector("#confirmbox[open]");
       const text = (await j(`/api/tasks/${id}`)).text;
       const asked = await isOpen("#confirmbox");
       check("saving over another's edit asks, nothing lost", asked && text === "someone else's words", JSON.stringify({ asked, text }));
       if (asked) await page.keyboard.press("Escape"); await nap(150); await page.click("#taskclose").catch(() => {});
     },
     async unsaved_edit_asks() {
-      const id = await make("an edit not saved", { text: "words" }); await page.goto(`${base}/kanban/${id}`); await page.waitForSelector("#taskbox[open]"); await nap(300);
+      const id = await make("an edit not saved", { text: "words" }); await page.goto(`${base}/kanban/${id}`); await page.waitForSelector("#taskbox[open]");
       await page.click('.tasktext button[aria-label="Edit"]'); await page.fill(".tasktext textarea", "half a thought");
       await page.keyboard.press("Escape"); await nap(300);
       check("Esc with an edit not saved asks", await isOpen("#confirmbox"));
@@ -188,7 +210,7 @@ export async function liveBoardEdge(page, { base, tmux, work, bin, home, app, st
     async enter_on_the_run_key() {
       const id = await make("Enter on its key"); await open();
       await showRun(page, id);
-      await page.focus(`${card(id)} .crun`); await page.keyboard.press("Enter"); await nap(400);
+      await page.focus(`${card(id)} .crun`); await page.keyboard.press("Enter"); await page.waitForSelector("#runbox[open]");
       const seen = await page.evaluate(() => ({ run: document.querySelector("#runbox").open, win: document.querySelector("#taskbox").open }));
       check("Enter on a card's run key opens the run window alone", seen.run && !seen.win, JSON.stringify(seen));
       await page.keyboard.press("Escape"); await nap(200); await page.evaluate(() => document.querySelector("#taskbox").close());

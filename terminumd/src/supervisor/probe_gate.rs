@@ -86,6 +86,22 @@ pub(super) fn tracked(name: &str) -> bool {
                         | "e2e_hooks" | "e2e_isolation" | "e2e_supervisor_probes" | "e2e_supervisor_rounds")
 }
 
+/// External CI names identify related nightly checks only.
+pub(super) fn related_steps(title:&str) -> Vec<&str> {
+    let mut steps=Vec::new();
+    for word in title.split(|c:char| !c.is_ascii_alphanumeric() && c!='_' && c!='-') {
+        match word {
+            "e2e_panel" => steps.push("panel"),
+            "e2e_live" => steps.extend(["live-chromium","live-webkit","live-boards-chromium","live-boards-webkit"]),
+            _ if tracked(word) => steps.push(word),
+            _ => (),
+        }
+    }
+    steps.sort_unstable();
+    steps.dedup();
+    steps
+}
+
 fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
     let mut file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path).map_err(|err| if err.kind() == std::io::ErrorKind::NotFound { Failure::Unavailable } else { Failure::Invalid })?;
