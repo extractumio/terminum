@@ -214,6 +214,18 @@ pub fn set_agent_exit(app: &Shared, page: &Page, msg: &Value) {
     }
 }
 
+/// `tasksessions {on}` from the page's menu: kept in settings.json as page.taskSessions, told to every page, whose
+/// lists show or leave out the sessions of tasks' runs (terminum-dispatcher.md AC-305).
+pub fn set_task_sessions(app: &Shared, page: &Page, msg: &Value) {
+    let Some(on) = msg["on"].as_bool() else {
+        return crate::page::client::error(page, "Show task sessions must be on or off", None);
+    };
+    let path = app.looks.home.join("settings.json");
+    if let Err(e) = crate::settings::save_object(&path, "page", |p| { p.insert("taskSessions".into(), json!(on)); }) {
+        crate::page::client::error(page, e, None);
+    }
+}
+
 /// `notices {on, kind?}` from a window's "Do not show again" or Settings' "Agent notices": that kind, or
 /// both, off or on again; kept in settings.json, which tells every page.
 pub fn set_agent_notices(app: &Shared, page: &Page, msg: &Value) {

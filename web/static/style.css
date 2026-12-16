@@ -246,7 +246,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 
 :is(#status, #boardbanner) { background: var(--danger-fill); color: #fff; padding: 6px 12px; }
 #restored { background: var(--ok-fill); color: #fff; padding: 4px 12px; }
-#stall, #sized { background: var(--warn-fill); color: #fff; padding: 6px 12px; }
+#stall, #sized, #codexnotice { background: var(--warn-fill); color: var(--danger-ink); padding: 6px 12px; }
 /* over the terminal's top rows, taking no room: a line that comes and goes never resizes a
    pane, which would make its program redraw (AC-132) */
 #over { position: relative; height: 0; z-index: 9; flex: none; }   /* over the floating buttons, its × in reach; under the drawer */

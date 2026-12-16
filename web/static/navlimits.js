@@ -28,7 +28,7 @@ function line(name, used, { elapsed = null, note = "", bad = false, title = "" }
     tick.style.left = `${elapsed * 100}%`;
     track.append(tick);
   }
-  row.append(el("span", "limname", name), track, el("span", "limpct", note === "none" ? "" : `${Math.round(used)}%`), el("span", `limnote${bad ? " bad" : ""}`, note));
+  row.append(el("span", "limname", name), track, el("span", "limpct", `${Math.round(used)}%`), el("span", `limnote${bad ? " bad" : ""}`, note));
   row.title = title;
   return row;
 }
@@ -58,12 +58,7 @@ export function navLimits({ box, inView, agents, readings }) {
       if (!windows.length) head.append(el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
       head.title = windows.length ? `${who}'s subscription on ${s.host || thisMachine()}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
         : `${who} on ${s.host || thisMachine()}. ${s.reading.no_limits ? whence(s.kind, s.reading) : failure(s.reading)}`;
-      const lines = windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, s.reading, now));
-      // every kind the same two lines, as the board's stripes: a window its account does not report says so
-      const none = (name) => line(name, 0, { note: "none", title: `${name}: ${who}'s account reports no such window.` });
-      if (windows.length && !windows.some((w) => w.minutes < DAY / 60)) lines.unshift(none("5h"));
-      if (windows.length && !windows.some((w) => w.minutes >= DAY / 60)) lines.push(none("week"));
-      part.append(head, ...lines);
+      part.append(head, ...windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, s.reading, now)));
       parts.push(part);
     }
     for (const o of own) {

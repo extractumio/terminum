@@ -131,7 +131,7 @@ async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String,
     }
     let key = o.server.key(&pane);
     let project = o.project.map_or(crate::tasks::store::DEFAULT_PROJECT, |(id, _)| id);
-    app.dispatcher.track_pane(&key, o.run, project);    // its agent's first hooks
+    app.dispatcher.track_pane(&key, o.run, project, !o.tasks.is_empty());    // its agent's first hooks
     let on = if o.server.is_local() { "on this Mac".to_string() } else { format!("on {}", o.server.name) };
     let (a, run, tasks, words, k, round_project) = (app.clone(), o.run.to_string(), o.tasks.to_vec(), format!("Session started: {} in window {place}, {on}.", o.program), key.clone(), project.to_owned());
     let linked = store(app, move |tx| {
@@ -140,7 +140,7 @@ async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String,
         }
         if staged {
             crate::supervisor::rounds::mark(tx, &run, &k)?;
-            a.dispatcher.track_pane(&k, &run, &round_project);
+            a.dispatcher.track_pane(&k, &run, &round_project, false);
             a.dispatcher.remember_round(tx, &k, &run)?;
             runs::change(tx, &run, |r| r.pane_key = Some(k.clone()))?;
             return Ok(false);
@@ -149,6 +149,7 @@ async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String,
         say(tx, &r, &words)?;
         Ok(released)
     }).await;
+    super::taskrows::told(app);                        // a task's session's row says so at once (AC-305)
     match linked {
         Ok(true) => app.supervisor.incident_changed(),
         Ok(false) => {}

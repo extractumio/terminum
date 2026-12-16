@@ -20,6 +20,7 @@ mod recent;
 mod carry;
 pub mod closed;
 pub mod closing;
+pub mod taskrows;
 mod places;
 mod firstprompt;
 mod queue;
@@ -91,9 +92,10 @@ pub struct Dispatcher {
     /// held, so a walk's read and a window's opening each see the other whole
     panes: Mutex<HashMap<String, LivePane>>,
     /// those of them a + Session's run holds: their sessions are their projects' managers, which the list's rows
-    /// say (terminum-agents.md AC-174); and whether they changed since the list was last asked to be read again
+    /// say (terminum-agents.md AC-174); and whether they, or the panes of tasks' runs (AC-305), changed since the
+    /// list was last asked to be read again
     managers: Mutex<HashSet<String>>,
-    managers_changed: std::sync::atomic::AtomicBool,
+    rows_changed: std::sync::atomic::AtomicBool,
     closing: closing::Held,
     /// hooks' events, in the order they came (AC-131)
     events: hooks::Events,
@@ -129,6 +131,8 @@ struct LivePane {
     round_receipt: Option<String>,
     run: String,
     project: String,
+    /// its run has tasks: neither + Session's nor a Supervisor round's (AC-305)
+    tasked: bool,
 }
 
 /// What is known of a watched pane beyond the store; a restart learns it anew.
@@ -210,14 +214,17 @@ impl Dispatcher {
         self.panes.lock().get(key).map(|pane| pane.project.clone())
     }
 
-    fn track_pane(&self, key: &str, run: &str, project: &str) {
-        self.panes.lock().insert(key.to_owned(), LivePane { run: run.to_owned(), project: project.to_owned(), round_receipt: None });
+    fn track_pane(&self, key: &str, run: &str, project: &str, tasked: bool) {
+        let was = self.panes.lock().insert(key.to_owned(), LivePane { run: run.to_owned(), project: project.to_owned(), round_receipt: None, tasked });
+        if was.is_some_and(|p| p.tasked) != tasked {
+            self.rows_differ();   // its row is a task's from now on, or no more (AC-305)
+        }
     }
 
     fn release_pane(&self, key: &str, run: &str) {
         let mut panes = self.panes.lock();
-        if panes.get(key).is_some_and(|pane| pane.run == run) {
-            panes.remove(key);
+        if panes.get(key).is_some_and(|pane| pane.run == run) && panes.remove(key).is_some_and(|pane| pane.tasked) {
+            self.rows_differ();
         }
     }
 
@@ -227,18 +234,22 @@ impl Dispatcher {
         self.managers.lock().contains(key)
     }
 
-    /// Whether the managers' panes changed since this was last asked: the list is read again then.
-    pub fn managers_changed(&self) -> bool {
-        self.managers_changed.swap(false, std::sync::atomic::Ordering::Relaxed)
+    /// Whether the managers' panes or those of tasks' runs changed since this was last asked: the list is read again then.
+    fn rows_differ(&self) {
+        self.rows_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn rows_changed(&self) -> bool {
+        self.rows_changed.swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Pane `key` holds `run` from now on, in the transaction that says so (AC-131).
     fn pane_opened(&self, tx: &rusqlite::Transaction, run: &str, key: &str) -> Result<(runs::Run, bool), String> {
         let r = runs::change(tx, run, |r| r.pane_key = Some(key.to_string()))?;
         let released = crate::supervisor::holds::run_launched(tx, run, ops::now())?;
-        self.track_pane(key, &r.id, &r.project);
+        self.track_pane(key, &r.id, &r.project, !r.ad_hoc());
         if r.manages() && self.managers.lock().insert(key.to_string()) {
-            self.managers_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.rows_differ();
         }
         Ok((r, released))
     }
@@ -247,9 +258,10 @@ impl Dispatcher {
     pub(crate) fn read_runs(&self, tx: &rusqlite::Transaction) -> Result<Vec<runs::Run>, String> {
         let all = runs::live(tx)?;
         let mut receipts = round_usage::live_receipts(tx)?;
-        *self.panes.lock() = all.iter().filter_map(|r| {
-            r.pane_key.clone().map(|key| (key, LivePane { run: r.id.clone(), project: r.project.clone(), round_receipt: receipts.remove(&r.id) }))
+        let panes = all.iter().filter_map(|r| {
+            r.pane_key.clone().map(|key| (key, LivePane { run: r.id.clone(), project: r.project.clone(), round_receipt: receipts.remove(&r.id), tasked: !r.ad_hoc() }))
         }).collect();
+        self.hold_panes(panes);
         self.hold_managers(crate::roles::managers(tx, &all)?);
         Ok(all)
     }
@@ -258,7 +270,7 @@ impl Dispatcher {
         let mut held = self.managers.lock();
         if *held != managers {
             *held = managers;
-            self.managers_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.rows_differ();
         }
     }
 
@@ -270,8 +282,8 @@ impl Dispatcher {
         rt.spawn(async move {
             let b = a.clone();
             let read = store(&a, move |tx| crate::roles::managers(tx, &runs::live(tx)?).map(|m| b.dispatcher.hold_managers(m))).await;
-            if read.is_ok() && a.dispatcher.managers_changed() {
-                a.dirty.notify_one();                    // the rows say which sessions are managers
+            if read.is_ok() {
+                taskrows::told(&a);                      // the rows say which sessions are managers
             }
         });
     }
@@ -461,10 +473,10 @@ mod typed_tests {
     #[test]
     fn ac218_hook_scope_drops_a_released_run_without_erasing_its_replacement() {
         let dispatcher = super::Dispatcher::default();
-        dispatcher.track_pane("pane", "old", "api");
+        dispatcher.track_pane("pane", "old", "api", true);
         dispatcher.release_pane("pane", "old");
         assert_eq!(dispatcher.pane_project("pane"), None);
-        dispatcher.track_pane("pane", "new", "web");
+        dispatcher.track_pane("pane", "new", "web", true);
         dispatcher.release_pane("pane", "old");
         assert_eq!(dispatcher.pane_project("pane").as_deref(), Some("web"));
     }

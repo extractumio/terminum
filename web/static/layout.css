@@ -82,6 +82,7 @@ body:not([data-shown="term"]) #bottom, body:not([data-shown="term"]) #paused { d
 body.wide #main { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto auto auto auto auto minmax(0, 1fr) auto; }
 body.wide #main > * { grid-column: 1 / 2; }   /* both lines: an absolute child's auto end is the edge */
 body.wide #bar { grid-row: 1; }
+body.wide #codexnotice { grid-row: 2; }
 body.wide #restored { grid-row: 3; }
 body.wide #sized { grid-row: 5; }
 body.wide #asks { grid-row: 7; }

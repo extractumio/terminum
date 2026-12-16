@@ -23,7 +23,7 @@ export async function webCodex(browser, name) {
   for (const [size, device] of SIZES) {
     runningIn(`${name} ${size}`);
     const phone = size.startsWith("390");
-    const f = await openPage(browser, { device, layout: LAYOUT });
+    const f = await openPage(browser, { device, layout: LAYOUT, onSub: (m) => m.id === "second" });
     const { page } = f;
     await drawn(page);
     const frame = (rows) => f.say({ t: "screen", sid: SID, full: true, n: rows.length, cols: 60, rows: rows.length, alt: true, ch: rows.map((r, i) => [i, r]) });
@@ -114,8 +114,52 @@ export async function webCodex(browser, name) {
     check("Codex: its input between two rules is its box too, and Enter there tells its text and the line it began on, before the key (AC-90)",
       boxed.box && boxed.edges === 0 && told?.text === "explain the retry" && told.agent === "codex" && Number.isInteger(told.line)
       && after.findIndex((m) => m.t === "sent") < after.findIndex((m) => m.t === "in"), JSON.stringify({ boxed, after }));
+    await setupNotices(f, frame, phone);
     check("Codex: no page errors", !f.errors.length, f.errors.join(" | "));
     await f.close();
   }
   runningIn(name);
+}
+
+// AC-208. Codex 0.178 in tmux, including lines wrapped at 45 columns.
+async function setupNotices(f, frame, phone) {
+  const { page, sent } = f, start = sent.length;
+  const notice = page.locator("#codexnotice");
+  const show = async (...lines) => {
+    frame(lines.map((s) => line(s)));
+    await page.waitForFunction((s) => document.querySelector("#screen").textContent === s, lines.join(""), { timeout: 3000 });
+    return notice.isVisible();
+  };
+  const review = ["  Hooks need review", "  11 hooks are new or changed.", "› 1. Review hooks", "  2. Trust all and continue"];
+  const opened = await show(...review);
+  const fits = await notice.evaluate((b) => {
+    const r = b.getBoundingClientRect(), x = b.querySelector("button")?.getBoundingClientRect();
+    return r.top >= document.querySelector("#bar").getBoundingClientRect().bottom && r.bottom <= document.querySelector("#term").getBoundingClientRect().top + 1
+      && r.right <= innerWidth && b.scrollWidth <= b.clientWidth && x && (!matchMedia("(pointer: coarse)").matches || Math.min(x.width, x.height) >= 44);
+  });
+  const advice = await notice.textContent();
+  check("AC-208: hook review above the terminal, reachable close, hook and MCP instructions", opened && fits && advice.includes("/hooks") && advice.includes("/mcp"));
+  if (opened) await notice.locator("button").click();
+  check("AC-208: dismissal survives a redraw", !(await show(...review, "  enter confirm · esc skip")));
+  check("AC-208: the event list warns against blanket trust", await show("  ⚠ 11 hooks need review before they can", "  run.", "  t trust all · enter review · esc close")
+    && (await notice.textContent()).includes("Enter"));
+  check("AC-208: returning to a dismissed prompt replaces event-list instructions", await show(...review) && (await notice.textContent()) === advice);
+  check("AC-208: individual hook, no command echoed", await show("  1 hook needs review before it can run.", "  Command   sample-command", "  t trust · esc back")
+    && !(await notice.textContent()).includes("sample-command"));
+  check("AC-208: input and unrelated warnings clear the hint", !(await show("› Hooks need review", "  ⚠ 1 warning · f2 to view", "  MCP client for `other` failed to start")));
+  check("AC-208: a wrapped startup failure and a timeout point to /mcp", await show("  MCP client for `terminum` failed to", "  start: example")
+    && (await notice.textContent()).includes("/mcp") && await show("⚠ MCP client for `terminum` timed out after 10 seconds."));
+  const failed = "  • terminum: failed (0 tools)";
+  check("AC-208: latest /mcp result wins", await show(failed) && !(await show(failed, "  • terminum: connected (4 tools)")));
+  const layout = (agent) => f.say({ t: "layout", groups: [group("main", [item(SID, "first", { agent }), item("second", "second", { agent: "codex" })])] });
+  await show(...review);
+  layout(null);
+  await notice.waitFor({ state: "hidden", timeout: 3000 });
+  layout("codex");
+  await notice.waitFor({ state: "visible", timeout: 3000 });
+  check("AC-208: advice follows the foreground agent and never types into the pane", !sent.slice(start).some((m) => ["in", "paste"].includes(m.t)));
+  if (!phone) {
+    await page.click("#sessions .item[data-id='second']");
+    check("AC-208: switching panes clears the hint before the next screen", !await notice.isVisible() && (await page.locator("#screen").textContent()).includes("Hooks need review"));
+  }
 }

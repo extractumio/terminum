@@ -130,6 +130,7 @@ pub async fn handle(app: &Shared, page: &Arc<Page>, msg: Value) {
         "notices" => crate::looks::set_agent_notices(app, page, &msg),
         // quits and starts an agent: seconds, so the page's loop goes on
         "noticerestart" => action(app, page, msg, |a, p, m, _| async move { crate::agentrestart::handle(&a, &p, m["id"].as_str().unwrap_or("")).await }),
+        "tasksessions" => crate::looks::set_task_sessions(app, page, &msg),
         "restoreseen" => crate::restore::seen(app),
         "unread" => super::unread::set(app, &s("id"), msg["on"].as_bool().unwrap_or(true)),
         "lastlines" => {
