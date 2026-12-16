@@ -333,7 +333,7 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 .batchresult.good { color: var(--fg); }
 .batchresult.bad { color: var(--danger-text); }
 
-/* CI/CD (AC-306). Within the project window the list scrolls under its own controls. */
+/* CI/CD (AC-314). Within the project window the list scrolls under its own controls. */
 #projectbox:has(#cipanel:not([hidden])) { --w-max: 960px; }
 #cipanel, .cicontent, .cilist { min-height: 0; flex: 1 1 0; overflow-wrap: anywhere; }
 .cicontent, .cilist, .ciitem, .cijobs { display: flex; flex-direction: column; gap: var(--sp-2); }

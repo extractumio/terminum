@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! The only outbound requests for AC-306. Project files and provider URLs never select a command or host.
+//! The only outbound requests for AC-314. Project files and provider URLs never select a command or host.
 use std::process::Stdio;
 use std::time::Duration;
 use serde_json::{Value, json};

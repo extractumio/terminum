@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// AC-306. Real board and private terminumd. Strict stand-ins for both provider CLIs, no network.
+// AC-314. Real board and private terminumd. Strict stand-ins for both provider CLIs, no network.
 import fs from "node:fs";
 import path from "node:path";
 import { boardKit } from "./boardkit.mjs";
@@ -78,27 +78,27 @@ export async function liveCi(page, opts) {
   for (const provider of ["github", "gitlab"]) {
     const gh = provider === "github", repo = { provider, path: gh ? "org/service" : "org/group/service" };
     const saved = await j(url, "PUT", { previous, repo });
-    check(`AC-306 ${provider} connects`, saved.ok, saved.error);
+    check(`AC-314 ${provider} connects`, saved.ok, saved.error);
     if (!saved.ok) continue;
     const { runs, requests, errors } = await j(url);
-    check("AC-306 running and recent jobs are deduplicated and descriptions stay out", !errors.length && runs.map((r) => r.id).join() === "14,13,15" && requests.length === 2 && requests[1].sha === null && !("body" in requests[0]), JSON.stringify(errors));
+    check("AC-314 running and recent jobs are deduplicated and descriptions stay out", !errors.length && runs.map((r) => r.id).join() === "14,13,15" && requests.length === 2 && requests[1].sha === null && !("body" in requests[0]), JSON.stringify(errors));
     await page.click("#projectcog");
     await page.click("#projectci");
     await page.waitForSelector(".cijob", { timeout: 8000 });
-    check("AC-306 the board shows the provider's current step or stage", (await page.innerText(".cijob")).includes(gh ? "WebKit" : "browser"));
+    check("AC-314 the board shows the provider's current step or stage", (await page.innerText(".cijob")).includes(gh ? "WebKit" : "browser"));
     await page.keyboard.press("Escape");
     const refused = await j(url + "/jobs/15?" + new URLSearchParams(repo));
-    check("AC-306 a provider error is visible without raw diagnostics", refused.code === 400 && !refused.error.includes("diagnostic"));
+    check("AC-314 a provider error is visible without raw diagnostics", refused.code === 400 && !refused.error.includes("diagnostic"));
     const decide = (action, item) => j(url + "/action", "POST", { repo, action, ...item });
     const pr = requests[0];
-    check("AC-306 stale decisions refused", (await decide("merge", { ...pr, sha: "c".repeat(40) })).code === 400 &&
+    check("AC-314 stale decisions refused", (await decide("merge", { ...pr, sha: "c".repeat(40) })).code === 400 &&
       (await decide("reject", { ...pr, target: "other" })).code === 400);
-    if (previous) check("AC-306 a relink invalidates the previous decision", (await decide("reject", { ...pr, repo: previous })).code === 400);
+    if (previous) check("AC-314 a relink invalidates the previous decision", (await decide("reject", { ...pr, repo: previous })).code === 400);
     for (const action of ["merge", "reject", "cancel", "retry"]) {
       const result = await decide(action, action === "cancel" ? runs[0] : action === "retry" ? runs[2] : pr);
-      check(`AC-306 ${provider} sends ${action} to the right endpoint`, result.ok, result.error);
+      check(`AC-314 ${provider} sends ${action} to the right endpoint`, result.ok, result.error);
     }
     previous = repo;
   }
-  check("AC-306 disconnect persists", (await j(url, "PUT", { previous, repo: null })).ok && (await j(url)).repo === null);
+  check("AC-314 disconnect persists", (await j(url, "PUT", { previous, repo: null })).ok && (await j(url)).repo === null);
 }

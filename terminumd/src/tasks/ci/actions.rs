@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-306. Check the reviewed item again before sending a single provider write.
+//! AC-314. Check the reviewed item again before sending a single provider write.
 use serde::Deserialize;
 use serde_json::Value;
 use super::Repo;
@@ -111,7 +111,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn ac306_decisions_require_open_unchanged_requests_and_a_confirmed_result() {
+    fn ac314_decisions_require_open_unchanged_requests_and_a_confirmed_result() {
         for gh in [true, false] {
             let hash = "b".repeat(40);
             let mut item = if gh {
@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn ac306_pipeline_actions_follow_status_and_attempt() {
+    fn ac314_pipeline_actions_follow_status_and_attempt() {
         for gh in [true, false] {
             let hash = "e".repeat(40);
             let mut run = json!({"id":7,"sha":hash,"head_sha":hash,"status":"running","run_attempt":2});

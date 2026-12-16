@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! AC-314. Validate the project link before any provider call.
 use super::*;
 
 pub(super) fn repo(gh: bool) -> Repo {
@@ -7,7 +8,7 @@ pub(super) fn repo(gh: bool) -> Repo {
 }
 
 #[test]
-fn ac306_repository_paths_and_project_isolation() {
+fn ac314_repository_paths_and_project_isolation() {
     Repo { provider: "github".into(), path: "org/.github".into() }.validate().unwrap();
     for gh in [true, false] {
         let mut r = repo(gh);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// CI/CD in the project's window (terminum-kanban.md AC-306).
+// CI/CD in the project's window (terminum-kanban.md AC-314).
 import { askConfirm, oneAtATime } from "./dialogs.js";
 import { el, part } from "./listparts.js";
 import { $, alertLine, api, button, fillSelect, showError, stamp } from "./kanbanutil.js";
