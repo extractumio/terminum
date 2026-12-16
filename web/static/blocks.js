@@ -104,7 +104,7 @@ export class Blocks {
     const was = this.box, rule = (i) => (i < 0 ? this.hist.at(i) : rows[i])?.el.classList.contains("rule");
     if (!at && cursor < 0 && was && was.end < rows.length && rule(was.top) && rule(was.bottom)) at = was;
     this.box = at;
-    rows.forEach((r, i) => r.el.classList.toggle("boxedge", !!at?.codex && (i === at.top || i === at.bottom)));   // drawn as the rules it has not
+    rows.forEach((r, i) => r.el.classList.toggle("boxedge", !!at?.bare && (i === at.top || i === at.bottom)));   // drawn as the rules it has not
     this.relinkBox(at ? rows.slice(Math.max(0, at.top + 1), at.bottom) : []);
     if (!at) return null;
     if (cursor > at.top && cursor < at.bottom) this.caret = { top: at.top, bottom: at.bottom, row: cursor, col: cursorCol(rows[cursor].data), txt: rows[cursor].txt };

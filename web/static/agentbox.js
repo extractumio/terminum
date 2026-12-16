@@ -86,7 +86,7 @@ export function parkedCaret(rows, cursor, seen, above, status = () => false) {
 /** Codex's input without rules (measured: codex 0.16x in tmux, its alternate screen; 0.178 draws
  *  it between two rules, inputBox's): its prompt row
  *  "› " on a background of its own (the rows above and below it, of that background too, come
- *  blank: tmux drops a row's trailing blanks), its footer below. {top, bottom, end, codex} as
+ *  blank: tmux drops a row's trailing blanks), its footer below. {top, bottom, end, bare (it draws no rules)} as
  *  inputBox's, top and bottom those blank rows; null when the cursor is not in it. rows: as
  *  inputBox's, with bg (the background all of a row's text shares, null for none or the default). */
 export function codexBox(rows, cursor) {
@@ -99,7 +99,7 @@ export function codexBox(rows, cursor) {
   if (!CODEX.test(rows[first].txt) || top < 0 || bottom >= rows.length || !rows[top].blank || !rows[bottom].blank) return null;
   let end = rows.length - 1;
   while (end > bottom && rows[end].blank) end--;
-  return end - bottom > FOOTER ? null : { top, bottom, end, codex: true };
+  return end - bottom > FOOTER ? null : { top, bottom, end, bare: true };
 }
 /** A line of Codex's footer that only says how things stand ("model · folder · branch · Ready"):
  *  its words change while it works, so it is known by its form. */

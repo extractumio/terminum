@@ -113,7 +113,8 @@ fn hint_row<S>(rows: &[(i64, S)], hint: i64) -> usize {
 /// One text looked for by find_each: its line's hint (none: the end), and whether it is a coding
 /// agent's prompt (found only on a row its transcript starts with "❯ ", "› " or "> ": the same
 /// words quoted in an answer or a tool's output are not it; without a hint, the last such row no
-/// text before it in the list took without one: the same words sent twice stand at two rows).
+/// other prompt of the list took, those with a hint first, then the longest, then in the list's
+/// order: the same words sent twice stand at two rows).
 pub struct Wanted {
     pub text: String,
     pub hint: Option<i64>,
@@ -135,22 +136,30 @@ pub fn find_each<S: AsRef<str>>(rows: &[(i64, S)], texts: &[Wanted]) -> Vec<Opti
     }
     let j = Joined::of(rows);
     let prompts: Vec<usize> = (0..rows.len()).filter(|&k| prompt_row(rows[k].1.as_ref())).collect();
+    // those with a line first, then the longest: one without takes the last row left, and a
+    // short one ("fix the tests") not the row of a longer one that starts with it
+    let wholes: Vec<String> = texts.iter().map(|w| loose(&w.text).chars().take(PRINT).collect()).collect();
+    let mut order: Vec<usize> = (0..texts.len()).collect();
+    order.sort_by_key(|&i| (texts[i].hint.is_none(), std::cmp::Reverse(wholes[i].len())));
     let mut taken = std::collections::HashSet::new();
-    texts.iter().map(|w| {
-        let whole: String = loose(&w.text).chars().take(PRINT).collect();
+    let mut at = vec![None; texts.len()];
+    for i in order {
+        let (w, whole, hinted) = (&texts[i], &wholes[i], texts[i].hint.is_some());
         if whole.chars().count() < FEWEST {
-            return None;
+            continue;
         }
         let k = w.hint.map_or(rows.len() - 1, |h| hint_row(rows, h));
-        if w.prompt {
-            // the prompt rows its whole print starts at, the one nearest the hint
-            let here = prompts.iter().copied().filter(|&p| j.text[j.bytes[p]..].starts_with(&whole));
-            let at = if w.hint.is_some() { here.min_by_key(|&p| p.abs_diff(k)) } else { here.filter(|p| !taken.contains(p)).last().inspect(|&p| { taken.insert(p); }) };
-            return at.map(|p| rows[p].0);
+        if !w.prompt {
+            at[i] = j.nearest(whole, k).map(|(_, b)| rows[j.row_at(b)].0);
+            continue;
         }
-        let (_, b) = j.nearest(&whole, k)?;
-        Some(rows[j.row_at(b)].0)
-    }).collect()
+        // the prompt rows its whole print starts at: the one nearest the hint
+        let here = |p: &usize| j.text[j.bytes[*p]..].starts_with(whole.as_str());
+        let row = if hinted { prompts.iter().copied().filter(here).min_by_key(|&p| p.abs_diff(k)) }
+            else { prompts.iter().rev().copied().find(|p| !taken.contains(p) && here(p)) };
+        at[i] = row.inspect(|&p| { taken.insert(p); }).map(|p| rows[p].0);
+    }
+    at
 }
 
 /// Lines first..end (end exclusive) read first: NEAR either side of a bookmark's line.

@@ -108,10 +108,10 @@ test("Codex's box: its prompt row on a background of its own between two blank r
   const r = (txt, bg = null) => ({ rule: false, blank: !txt.trim(), txt, bg });
   const screen = () => [r("• Done."), r(""), r(""), r("› Ask Codex to do anything", "#1e1e1e"), r(""),
     r("  GPT-6.1 high · ~/p · main · Ready · Context 61% left"), r("  ← for agents · ? for shortcuts")];
-  assert.deepEqual(codexBox(screen(), 3), { top: 2, bottom: 4, end: 6, codex: true });
+  assert.deepEqual(codexBox(screen(), 3), { top: 2, bottom: 4, end: 6, bare: true });
   const long = screen();
   long.splice(4, 0, r("  and a second line", "#1e1e1e"));
-  assert.deepEqual(codexBox(long, 4), { top: 2, bottom: 5, end: 7, codex: true }, "a long input: its rows of the same background");
+  assert.deepEqual(codexBox(long, 4), { top: 2, bottom: 5, end: 7, bare: true }, "a long input: its rows of the same background");
   assert.equal(codexBox(screen(), 5), null, "the cursor in the footer");
   const plain = screen(); plain[3].bg = null;
   assert.equal(codexBox(plain, 3), null, "no background of its own");
