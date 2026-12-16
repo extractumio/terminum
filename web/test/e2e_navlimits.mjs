@@ -18,7 +18,7 @@ const json = (r, data) => r.fulfill({ status: 200, contentType: "application/jso
 const shown = (page) => page.evaluate(() => {
   const box = document.getElementById("navlimits"), list = document.getElementById("sessions").getBoundingClientRect(), foot = document.querySelector(".nav-foot").getBoundingClientRect(), r = box.getBoundingClientRect();
   return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
-    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"),
+    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limrow") ? Math.round(p.querySelector(".limrow").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
       rows: [...p.querySelectorAll(".limrow")].map((l) => { const t = l.querySelector(".limtrack"), tick = l.querySelector(".limtick");
         return { name: l.querySelector(".limname").textContent, pct: l.querySelector(".limpct").textContent, note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
           level: t.className.replace("limtrack ", ""), fill: Math.round(l.querySelector(".limfill").getBoundingClientRect().width / t.getBoundingClientRect().width * 100),
@@ -42,6 +42,8 @@ export async function webNavLimits(browser, name) {
   const [sub, own] = api?.parts ?? [], [five, week] = sub?.rows ?? [];
   check(`AC-304 ${at} the shown session's project: its kind's subscription once for its two agents, between the list and its foot, the shortest window first`,
     api && !api.hidden && api.between && api.parts.length === 2 && sub.who === "Claude Code" && sub.where === "" && !sub.stale && five.name === "5h" && week.name === "week", JSON.stringify(api));
+  check(`AC-304 ${at} compact: a subscription's mark stands beside its first line, its name in the hover alone; an agent's own limits keep its name over them`,
+    sub && !sub.named && sub.rowTop === 0 && own && own.named && own.rowTop > 8, JSON.stringify([sub?.named, sub?.rowTop, own?.named, own?.rowTop]));
   check(`AC-304 ${at} a window running out before its reset: its fill and yellow, its tick where the window stands, "out ~" in the danger color, its title saying when`,
     five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.tick === 40 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
   check(`AC-304 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && week.tick === 50 && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /it lasts/.test(week.title), JSON.stringify(week));
