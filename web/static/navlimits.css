@@ -21,6 +21,8 @@
 .limhead { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
 .limhead > :first-child { flex: none; width: 14px; height: 14px; margin: 0; display: grid; place-items: center; }   /* every mark in one box */
 .limpart.marked :is(.limwho, .limwhere) { display: none; }
+/* Claude Code's drawing starts 106.667 of its file's 512 down (Codex's fills its box): up by that, its top at the bars' */
+.limpart.marked .limhead img[src$="claude.svg"] { transform: translateY(-20.83%); }
 .limwho { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .limwhere { flex: none; color: var(--muted); font-size: var(--fs-micro); }
 .limsaid { flex: none; margin-left: auto; color: var(--muted); }   /* a kind with no windows: why, where its bars would end */
