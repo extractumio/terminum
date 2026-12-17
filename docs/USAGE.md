@@ -852,6 +852,12 @@ Repairs take priority. Both types share the same concurrency and daily limits.
 
 Review inactive P1s in **Open issues**. Two matching nightly passes after the last activity
 can suggest closure. Reproduce external CI failures on their original runner before closing.
+
+With **Repair measured regressions**, an Operator can start a P1 after one direct failure
+of the rehearsal’s blocking check (the Mac suite in Terminum). If a queued failure clears
+before work starts, the Operator can close its own untouched Bug after two fresh passes of
+the original check on the same workload. The task records the commits and times. This
+counts as recovery without a repair. A matching title alone only supports a suggestion.
 **Unpublished** means no trusted landing is known. A later publication of the exact submitted
 commit through another task in this project links that task and resumes measurement.
 

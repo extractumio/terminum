@@ -90,6 +90,7 @@ Open questions: none. §9 defines the defaults.
 | AC-298 | [MUST / P0] | Measured improvements use the existing Dispatcher, one attempt per episode and verified outcomes. |
 | AC-302 | [MUST / P0] | Compare like workloads, handle blocked work and show measured value. |
 | AC-303 | [MUST / P0] | Attribute reviewed changes, review stale tasks and rank independent optimizations. |
+| AC-315 | [MUST / P0] | Repair a blocking check and close only proven unattended recoveries. |
 
 ## 5. BDD scenarios
 
@@ -1669,7 +1670,7 @@ Scenario: AC-303 edge — old P1
   Given a P1 awaiting work without activity for a day
   Then show one review with the latest applicable checks
   And suggest closure only for a uniquely identified nightly step with two fresh comparable passes
-  And leave the decision to the owner even when CI is green
+  And leave the decision to the owner unless AC-315 proves recovery
   And retire closed tasks' operational signals while retaining records and critical reports
 
 Scenario: AC-303 edge — bounded optimization
@@ -1678,6 +1679,33 @@ Scenario: AC-303 edge — bounded optimization
   And require five stable samples and separate authorization for automatic optimization
   And preserve the ordinary severity filter for unrelated tasks
   And an identical completion notification adds no gate sample
+```
+
+### AC-315 — Blocking checks and unattended recovery [MUST / P0]
+
+```gherkin
+Scenario: AC-315 happy path — release blocked outside the main suite
+  Given an authorized Operator with measured repairs and only ordinary P0 dispatch
+  When a fresh direct versioned rehearsal blocker fails on the project line
+  Then commission one measured P1 immediately under the existing repair limits
+  And neither a local pass nor an unavailable, reused or unversioned check proves recovery
+
+Scenario: AC-315 happy path — recovery before work starts
+  Given a queued Supervisor P1 Bug bound to the original failure, commit and workload
+  When that check passes twice after creation on the same first-parent line and workload
+  Then the authorized Operator records the evidence and moves the untouched task to DONE once
+  And counts no improvement or savings and permits a fresh failure episode
+
+Scenario: AC-315 failure — uncertain scope or evidence
+  Given a manual or agent-authored task, a linked, edited, assigned or started task, or disabled repair
+  Then the Operator leaves it alone even if the title matches
+  And one pass, a retry, a commit behind any later failure or a changed workload cannot authorize closure
+  And a pending human RUN protects every task in that request
+
+Scenario: AC-315 edge — recurrence
+  Given a verified repair or an untouched task closed on proof of recovery
+  When the blocking check fails again on fresh evidence
+  Then allow a new repair under the same authorization and budget limits
 ```
 
 ## 6. Flow and sequence diagrams
@@ -2007,7 +2035,7 @@ process running as the same user.
 
 The ledger is the audit record. Log stable event names with project and record IDs, decision, counts and reason codes; omit task bodies, command input, credentials and transcripts. For example, `level=warn event=supervisor.channel_failed project=API incident=27 channel=2 reason=timeout`. Operator-visible health is the last successful beat, skipped sources, refused findings, active incidents and holds. Bound collection batches and probe output, keep detector work off the async workers, enforce the minute incident target with an independent clock and use private seeded stores, tmux and command stand-ins for tests.
 
-### Measured improvements (AC-298, AC-302, AC-303)
+### Measured improvements (AC-298, AC-302, AC-303, AC-315)
 
 The gate probe accepts fixed step IDs, numeric observations and commits on the local
 first-parent line. Rehearsal failures include retries. The last two failures or two slow
@@ -2040,6 +2068,14 @@ publication stops pending work. Missing workload or ancestry cannot establish sa
 A stale P1 review uses task activity, fixed nightly step names and the two latest clean
 versioned outcomes after that activity. A retry or unrelated green run cannot prove recovery.
 External CI and ambiguous titles need manual reproduction. Keep red-target rechecks with Dispatcher.
+
+A direct rehearsal blocker has a separate series, `release.failure`. A fresh failure
+qualifies on its own. The rehearsal producer identifies the Mac suite and its tools.
+Only a queued failure commissioned by this Operator with measured repair still enabled
+can close automatically. Require its original recorded failure and two latest clean
+passes after creation, ordered on the first-parent line within the same freshness
+windows as admission. Record both times and commits as recovered without an agent.
+Exclude integration targets, manual tasks, other agents, changed scope and linked work.
 
 For signals first seen over 30 days, divide distinct non-shadow signals with a right and no
 wrong latest action verdict by all distinct non-shadow signals. Show unjudged counts.
@@ -2130,5 +2166,6 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-284 — `cargo test supervisor::charter`, `cargo test roles::setup`; `webSupervisor` in `web/test/e2e_supervisor.mjs` covers the draft's mark
 
 - [x] AC-298 — `experiments::tests` covers admission, deduplication, the target Bug, scope, slowdown floors, recovery, post-publication proof and recurrence. `test_measure_product.py` checks benchmark parsing. `webSupervisor` covers the operational queue and `liveAuto` the project permission.
+- [x] AC-315 — `ac315_` and `test_release_turn.py` cover source identity, immediate repair, recovery and refusals.
 - [x] AC-303 — `ac303_` and `webSupervisor` cover publication, review, permissions, costs and signal retirement.
 - [x] AC-302 — `ac302_` tests cover changed workloads, gate appends, diff retirement, P1 admission and priority, optimization, attribution and verification. `test_step_keys.py` checks workload identities. `webSupervisor` checks the summary and links.
