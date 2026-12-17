@@ -80,27 +80,29 @@
 .sections .word { display: var(--word, inline); }
 :is(.nav-head, .msg-page #bar) { container-type: inline-size; }
 .nav-head .sections a:not([aria-current]), #app #bar > .sections a { --word: none; }
-@container (max-width: 349px) { .nav-head .sections a { --word: none; } }
 @container (max-width: 619px) { .msg-page .sections a:not([aria-current]) { --word: none; } }
+/* Keep the same inset as Files around each word. Compact icon keys keep the row usable at 270px. */
 @media (min-width: 861px) {
-  @container (max-width: 279px) {
-    .nav-head .sections { gap: var(--sp-1); }
-    .sections a { min-width: var(--icon-key-sm); }
+  .nav-head { padding-inline: var(--sp-1); gap: var(--sp-1); }
+  .nav-head .sections { gap: var(--sp-1); }
+  .nav-head .sections a { --sx: var(--segment-px); gap: var(--sp-1); font-size: var(--fs-meta); min-width: var(--icon-key); }
+  .nav-head .sections a:not([aria-current]) { --sx: 0px; }
+  @container (max-width: 361px) { .nav-head .sections a { --sx: 0px; --word: none; } }
+  @media (pointer: fine) {
+    @container (max-width: 279px) { .nav-head .sections a { min-width: var(--icon-key-sm); } }
   }
-  .nav-head .sections a:not([aria-current]) { --sx: var(--sp-1); }
-  @container (max-width: 349px) { .nav-head .sections a { --sx: var(--sp-1); } }
-}
-/* a list's head with room: the words come back from the left, one section at a time (inside its padding: Sessions and
-   Kanban from 430 px, Dashboard from 500); every word from 590 (a 610 px list), the keys then of one width, the widest's */
-@container (min-width: 430px) { .nav-head .sections a:nth-child(-n + 2) { --word: inline; --sx: var(--sp-1); } }
-@container (min-width: 500px) { .nav-head .sections a:nth-child(3) { --word: inline; --sx: var(--sp-1); } }
-@container (min-width: 590px) {
-  .nav-head .sections { gap: var(--sp-1); display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
-  .nav-head .sections a { font-size: var(--fs-meta); padding-inline: 0; gap: var(--sp-0); }
-  .nav-head .sections a:nth-child(n + 4) { --word: inline; --sx: var(--sp-1); }
+  @container (min-width: 452px) { .nav-head .sections a:nth-child(-n + 2) { --word: inline; --sx: var(--segment-px); } }
+  @container (min-width: 542px) { .nav-head .sections a:nth-child(3) { --word: inline; --sx: var(--segment-px); } }
+  @container (min-width: 632px) { .nav-head .sections a:nth-child(n + 4) { --word: inline; --sx: var(--segment-px); } }
 }
 @container (min-width: 620px) { .msg-page .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; } }
-@media (max-width: 860px) { .sections { gap: var(--sp-1); flex: 1 1 0; min-width: 0; } }   /* a phone: across its row (the list's sheet, a page's head) */
+@media (max-width: 860px) {
+  .sections { gap: var(--sp-1); flex: 1 1 0; min-width: 0; }
+  @container (max-width: 349px) { .nav-head .sections a { --word: none; } }
+}
+@media (min-width: 861px) and (pointer: coarse) {
+  .nav-head .sections { max-width: 100%; flex-wrap: wrap; }
+}
 /* in a bar beside a hidden list (a computer's): icons, after ☰ */
 #app #bar > .sections { display: none; }
 @media (min-width: 861px) { #app.nav-hidden #bar > .sections { display: inline-flex; } }
@@ -108,12 +110,9 @@
    420 px list, the plus alone below. Id and class: the keys' rule above weighs (1,1,1) */
 .nav-head #navnew.textkey { flex: none; height: var(--icon-key); }
 @media (min-width: 861px) {
-  .nav-head #navnew.textkey { padding-inline: var(--sp-0); gap: var(--sp-0); font-size: var(--fs-small); }
-  @container (min-width: 400px) and (max-width: 589px) {
-    .nav-head .sections a { padding-inline: var(--sp-0); gap: var(--sp-0); }
-  }
+  .nav-head #navnew.textkey { padding-inline: var(--segment-px); gap: var(--sp-1); font-size: var(--fs-meta); }
 }
-@container (max-width: 399px) { .nav-head #navnew.textkey { width: var(--icon-key); padding: 0; justify-content: center; } .nav-head #navnew .word { display: none; } }
+@container (max-width: 411px) { .nav-head #navnew.textkey { width: var(--icon-key); padding: 0; justify-content: center; } .nav-head #navnew .word { display: none; } }
 
 /* ---- fields: soft shadows, never a line: a recess at rest; in focus a glow, its fill as at rest (no gradient) ---- */
 :is(.field, .search, .filter, .inline-edit input), #findq { border: 0; border-radius: var(--key-r); color: inherit;
@@ -268,22 +267,22 @@ table.keyhelp td.keys { width: 11em; padding-right: 12px; white-space: nowrap; }
 table.keyhelp kbd { font: var(--fs-small) ui-monospace, Menlo, monospace; background: var(--surface-4); border-radius: var(--r-xs); padding: 1px 6px; }
 table.keyhelp .nokey { color: var(--muted-text); }
 
-/* Pane splitters share one handle. The page layout places the hit area over the existing gap. */
-#navgrip, #hubgrip { position: absolute; inset: 0 -6px 0 auto; width: 12px; }
-.splitter { position: relative; cursor: col-resize; touch-action: none; outline: none; }
-.splitter[aria-orientation="horizontal"] { cursor: row-resize; }
-.splitter::before, .splitter::after { content: ""; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
-.splitter::before { width: 12px; height: 100%; }
-.splitter::after { width: var(--sp-1); height: var(--h-touch); border-radius: var(--key-r);
-  background: var(--muted); box-shadow: var(--m-edge-ctl); }
-.splitter[aria-orientation="horizontal"]::before { width: 100%; height: 12px; }
-.splitter[aria-orientation="horizontal"]::after { width: var(--h-touch); height: var(--sp-1); }
-@media (pointer: coarse) {
-  .splitter[aria-orientation="vertical"]::before { width: 24px; }
-  .splitter[aria-orientation="horizontal"]::before { height: 24px; }
+/* The band is the separator. Only a coarse pointer needs a larger hit area. */
+.splitter {
+  position: relative; flex: none; width: var(--split-band); cursor: col-resize; touch-action: none;
+  background: linear-gradient(var(--m-well-ring), var(--m-well-ring)), var(--surface-0);
 }
-.splitter:is(:focus-visible, .resizing)::after { background: var(--accent); }
-@media (hover: hover) { .splitter:hover::after { background: var(--accent); } }
+.splitter[aria-orientation="horizontal"] { width: auto; height: var(--split-band); cursor: row-resize; }
+.splitter:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (pointer: coarse) {
+  .splitter::before { content: ""; position: absolute; inset: 0 -6px; }
+  .splitter[aria-orientation="horizontal"]::before { inset: -6px 0; }
+}
+.splitter.resizing::after {
+  content: ""; position: absolute; inset: 0; margin: auto;
+  width: var(--sp-1); height: var(--h-touch); border-radius: var(--key-r); background: var(--accent);
+}
+.splitter.resizing[aria-orientation="horizontal"]::after { width: var(--h-touch); height: var(--sp-1); }
 body[data-resizing] { user-select: none; -webkit-user-select: none; }
 body[data-resizing="col"] { cursor: col-resize; }
 body[data-resizing="row"] { cursor: row-resize; }

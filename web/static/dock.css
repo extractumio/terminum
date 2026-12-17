@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
 /* Docked Files' width (AC-70): the separator between the terminal and Files (dock.js). */
 #dockgrip { display: none; }
-/* on the chrome band left of Files (layout.css "1400px and wider"), over the terminal's column edge */
+/* Files reserves the same space inside its width (layout.css). */
 body.docked #main > #dockgrip { display: block; grid-column: 2; grid-row: 1 / -1; justify-self: start; position: relative;
-  z-index: 6; width: 12px; margin-left: -3px; }
+  z-index: 6; }

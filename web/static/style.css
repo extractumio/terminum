@@ -32,7 +32,10 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #app.nav-hidden { grid-template-columns: 0 1fr; }
 #app.nav-hidden #nav { visibility: hidden; }
 #nav { position: relative; }
-#navgrip { z-index: 6; }
+#navgrip { position: absolute; inset: 0 auto 0 100%; z-index: 6; }
+@media (min-width: 861px) {
+  body:not(.embed) #app:not(.nav-hidden) { column-gap: var(--split-band); }
+}
 
 /* ---------- navigator ---------- */
 #nav { background: var(--chrome); display: flex; flex-direction: column;
@@ -239,7 +242,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #tools { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 #tools .divider { width: 1px; height: 22px; background: var(--line); }
 .seg { display: inline-flex; }   /* its look: controls.css */
-.seg :is(button, a) { height: 26px; padding: 0 11px; font-size: var(--fs-label); color: var(--muted); display: flex; align-items: center; gap: 6px; text-decoration: none; }
+.seg :is(button, a) { height: 26px; padding: 0 var(--segment-px); font-size: var(--fs-label); color: var(--muted); display: flex; align-items: center; gap: 6px; text-decoration: none; }
 @media (hover: hover) { .seg :is(button, a):hover { color: var(--t-fg); background-color: var(--surface-3); } }
 #views button:disabled { opacity: .35; cursor: default; }
 

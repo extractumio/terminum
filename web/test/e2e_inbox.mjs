@@ -6,6 +6,7 @@
 // a document (code highlighted, Mermaid drawn, an HTML document in a frame without scripts, no file read but its own);
 // the session page with no Inbox, its row's envelope opening the board with the report; the type as the label alone, no
 // Outcome section; under the body Ask (the report's conversation, or a new session on an agent), Create task and Archive.
+import { checkBand } from "./splitband.mjs";
 import { check, until } from "./check.mjs";
 import { drawn, fakeBoard, openPage, ORIGIN, PHONE, serveRenderers, shot, THEME, WIDE } from "./fake.mjs";
 
@@ -100,7 +101,7 @@ async function resizeInbox(browser, device, w) {
       const box = (id) => document.getElementById(id).getBoundingClientRect();
       const inbox = box("inbox"), sessions = box("sessions"), grip = box("inboxgrip");
       return { inbox: Math.round(inbox.height), sessions: Math.round(sessions.height),
-        fits: sessions.bottom <= box("nav").bottom + 1, centered: Math.abs(grip.y + grip.height / 2 - inbox.bottom + 4) <= 1 };
+        fits: sessions.bottom <= box("nav").bottom + 1, centered: grip.top === inbox.bottom && grip.bottom === sessions.top };
     });
     const drag = async (delta) => {
       const b = await grip.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
@@ -109,11 +110,8 @@ async function resizeInbox(browser, device, w) {
       await page.mouse.move(x, y + delta, { steps: 6 });
       await page.mouse.up();
     };
-    check(`AC-267 ${w}: the horizontal handle matches the sidebar handle`, await grip.evaluate((el) => {
-      const handle = getComputedStyle(el, "::after");
-      return handle.width === "44px" && handle.height === "4px" && getComputedStyle(el).cursor === "row-resize" &&
-        el.getAttribute("aria-orientation") === "horizontal" && el.title === document.getElementById("navgrip").title;
-    }));
+    await checkBand(page, "#inboxgrip", "AC-267");
+    if (!device.isMobile) await checkBand(page, "#navgrip", "AC-135");
     const natural = await measure();
     await page.locator("#inbox").evaluate((el) => { el.scrollTop = 90; });
     await grip.click();
@@ -181,13 +179,13 @@ async function onBoard(browser, device, w) {
     const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return c.startsWith("color(") ? m.map((v) => v * 255) : m; };
     const lum = (c) => rgb(c).slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
     const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-    const inbox = getComputedStyle(document.getElementById("inbox"));
+    const inbox = document.getElementById("inbox").getBoundingClientRect();
     const env = (id) => { const e = document.querySelector(`.inboxrow[data-id="${id}"] .renv`); return e && { open: e.innerHTML.includes("M21.2 8.4"), color: getComputedStyle(e).color }; };
     const kinds = [...document.querySelectorAll(".inboxrow .rkind")].map((k) => { const c = getComputedStyle(k); return { fill: c.backgroundColor, ratio: ratio(c.color, c.backgroundColor) }; });
-    return { gap: parseFloat(inbox.borderBottomWidth), gapColor: inbox.borderBottomColor, board: getComputedStyle(document.body).backgroundColor,
+    return { gap: document.getElementById("sessions").getBoundingClientRect().top - inbox.bottom,
       unread: env("R_API-7"), read: env("R_API-6"), dot: getComputedStyle(document.querySelector(".inboxrow .report"), "::before").content, kinds };
   });
-  check(`AC-267 ${w}: the Inbox a panel of its own, the board's gap above the Sessions' panel`, looks.gap >= 8 && looks.gapColor === looks.board, JSON.stringify(looks));
+  check(`AC-267 ${w}: the Inbox a panel of its own, the board's gap above the Sessions' panel`, looks.gap === 12, JSON.stringify(looks));
   check(`AC-267 ${w}: an envelope in the project's color, closed while unread, open once read, no dot`, looks.unread && !looks.unread.open && looks.read?.open
     && looks.unread.color === looks.read.color && looks.unread.color !== "rgb(0, 0, 0)" && looks.dot === "none", JSON.stringify(looks));
   check(`AC-267 ${w}: each type a filled tag whose words read on it (4.5:1)`, looks.kinds.length === 3 && looks.kinds.every((k) => !/rgba\(0, 0, 0, 0\)|transparent/.test(k.fill) && k.ratio >= 4.5)
@@ -198,6 +196,12 @@ async function onBoard(browser, device, w) {
   await page.waitForSelector("#reportpane:not([hidden]) .rptitle", { timeout: 8000 });
   await until(async () => (await look(page)).body === "serde", 4000);
   g = await look(page);
+  if (!narrow) {
+    check("AC-267 an open report leaves the separator exposed", await page.locator("#navgrip").evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === el;
+    }));
+  }
   const over = narrow ? g.pane.t <= (g.board?.t ?? g.pane.t) + 1 : g.pane.t <= (g.pool ?? g.board).t + 1 && g.pane.t >= 40 && g.pane.l <= g.board.l + 1 && g.pane.r >= g.board.r - 1;
   check(`AC-268 ${w}: the report's pane covers the board's right part, its address names it`, over && new URL(page.url()).searchParams.get("report") === "R_API-7" && g.docW <= g.win, JSON.stringify(g));
   // the board's bar stays usable: its project list opens over the pane, never under it

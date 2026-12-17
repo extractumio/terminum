@@ -4,6 +4,7 @@
 // shell's command from the page land in the store; words find them by rank, filters narrow them in
 // the address, Back undoes one; Open in session shows the pane at the message; the Dashboard counts
 // the human's only and a day leads to the same count in the history.
+import { checkBand } from "./splitband.mjs";
 import path from "node:path";
 import { boardKit, intoStore, nap } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
@@ -47,7 +48,11 @@ export async function liveHistory(page, opts) {
   // Enter tells what the screen shows at the cursor: the typed line, once it is drawn (one more
   // than before, counted on the drawn screen: the browser before this one typed the same line here)
   await page.waitForFunction(() => document.querySelectorAll("#screen .ln").length > 3, null, { timeout: 8000 });
-  const typed = () => page.evaluate(() => document.getElementById("screen").innerText.split("echo history probe words").length - 1);
+  // A wider session list can push the last character onto a second tmux row. Only a hard end
+  // separates commands, including when Open in session brings the line back at a different width.
+  const typed = () => page.evaluate(() => [...document.querySelectorAll("#screen .ln")]
+    .map((row) => row.innerText + (row.classList.contains("eol") ? "\n" : ""))
+    .join("").split("echo history probe words").length - 1);
   const before = await typed();
   await page.keyboard.type("echo history probe words");
   check("AC-151 the typed line is drawn before its Enter", await until(() => typed().then((n) => n > before)));
@@ -85,6 +90,11 @@ export async function liveHistory(page, opts) {
   check("AC-151 a shell's command says You, to a shell", /^\d\d:\d\d\|You\|→\|Shell\|/.test(shellHead.words) && /by-human/.test(shellHead.who), JSON.stringify(shellHead));
   const wide = await page.evaluate(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(); return { main: r("hmain").width, rail: r("hrail"), left: r("hmain").left, window: innerWidth }; });
   check("AC-151 the list is a reading column beside the quick filters' rail, however wide the window", wide.main <= 900 && wide.rail.width > 200 && wide.rail.right <= wide.left && wide.window >= 1400, JSON.stringify(wide));
+  await checkBand(page, "#historygrip", "AC-151");
+  await page.locator("#historygrip").press("ArrowRight");
+  check("AC-151 Right expands the filters", await page.locator("#hrail").evaluate((el) => el.offsetWidth) === wide.rail.width + 16);
+  await page.locator("#historygrip").dblclick();
+  check("AC-151 double click restores the rail width", await page.locator("#hrail").evaluate((el) => el.offsetWidth) === wide.rail.width);
   const railCounts = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll("#hrail .frow")].filter((r) => r.querySelector(".fnum")).map((r) => [r.querySelector(".pname").textContent, Number(r.querySelector(".fnum").textContent.replaceAll(",", ""))])));
   const all = await railCounts(), total = Number((await page.textContent("#hsum")).replace(/\D/g, ""));
   check("AC-151 the rail counts what each choice would show: prompts and commands, each agent, each sender", all.Prompts + all.Commands === total && all["Claude Code"] + all.Codex === all.Prompts && all.You + all.Dispatcher + all.Manager === total
@@ -173,7 +183,7 @@ export async function liveHistory(page, opts) {
   await page.click("#results .msg.open .macts a");
   await page.waitForURL(/\/sessions\//);
   check("AC-151 the session page opens without its hand-off in the address", await until(() => !page.url().includes("then="), 8000), page.url());
-  check("AC-151 the message is brought into view where it was sent", await until(() => page.evaluate(() => [...document.querySelectorAll("#screen .ln")].some((l) => l.textContent.includes("echo history probe words"))), 8000));
+  check("AC-151 the message is brought into view where it was sent", await until(() => typed().then((n) => n > 0), 8000));
   // the line may stand on the screen already: the answer to the ask comes on its own time
   check("AC-151 the jump asked for the message by its id", await until(() => jumped.length > 0) && jumped.every((m) => m.item?.text === "echo history probe words"), JSON.stringify(jumped).slice(0, 300));
 
@@ -379,7 +389,7 @@ export async function liveHistoryPhone(page, { base, shots }) {
     if (shots) await page.screenshot({ path: path.join(shots, `${p}-phone.png`), fullPage: true });
   }
   await page.goto(`${base}/history/`);
-  check("AC-151 the phone's filters stand behind one key", await page.isVisible("#hfilters") && !(await page.isVisible("#fsender")));
+  check("AC-151 the phone's filters stand behind one key", await page.isVisible("#hfilters") && !(await page.isVisible("#historygrip")) && !(await page.isVisible("#fsender")));
   await page.click("#hfilters");
   const rail = await page.evaluate(() => [...document.querySelectorAll("#hrail :is(.frow, input, button)")].map((r) => Math.round(r.getBoundingClientRect().height)));
   check("AC-151 Filters shows the quick filters, each row, field and key a finger's size, with no sideways scroll", await page.isVisible("#fsender") && rail.length >= 9 && rail.every((h) => h >= 44)

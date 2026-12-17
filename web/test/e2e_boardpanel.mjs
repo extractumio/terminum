@@ -17,7 +17,7 @@ Object.assign(tasks["IN PROGRESS"][0], { id: "APIX-355", parent: "APIX-214", age
 // an agent's name longer than any card, and a live session whose long title shows no state's mark (AC-105, AC-134)
 const ROWKEY = "tmux:local:terminum:%9", LONG = "devbox.example:Claude Opus 5.5 xhigh, the pool's agent with a name longer than any card";
 Object.assign(tasks["IN PROGRESS"][2], { agent: { id: "a0", name: LONG, color: 0 }, session: { key: ROWKEY, closed: false } });
-const layout = [...LAYOUT, group("cards", [item(ROWKEY, "APIX-355 reading pane: extend it to the right edge of the card", { agent: "claude" })])];
+const layout = [...LAYOUT, group("cards", [item(ROWKEY, "APIX-355 reading pane: extend it to the right edge of the card even when no session state icon is shown", { agent: "claude" })])];
 const counts = { ...CARDS };
 const agents = ["Opus", "Sonnet", "Fable", "Codex"].map((name, i) => ({ id: `a${i}`, project: "api", name, kind: i === 3 ? "codex" : "claude", at_once: 2 }));
 const meta = (integration) => ({ projects: [{ id: "api", name: "API", color: 0, integration }], users: [], sessions: [], hosts: [], theme: THEME, agents });

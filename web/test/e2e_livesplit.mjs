@@ -37,11 +37,19 @@ const drawn = (page) => page.evaluate((line) => {
     if (all.slice(start, end + 1).map((r) => r.textContent).join("").trim() === line) rows = all.slice(start, end + 1);
   }
   const lines = new Map(), range = document.createRange();
+  // With pre-wrap a space after the last digit can hang into the padding. Measure from the first
+  // digit to the last on each visual line, including all spaces between them and across tmux rows.
   for (const r of rows) {
-    range.selectNodeContents(r);
-    for (const b of range.getClientRects()) {
-      const k = Math.round(b.top), l = lines.get(k) ?? { left: Infinity, right: -Infinity };
-      lines.set(k, { left: Math.min(l.left, b.left), right: Math.max(l.right, b.right) });
+    const texts = document.createTreeWalker(r, NodeFilter.SHOW_TEXT);
+    for (let node; (node = texts.nextNode());) {
+      for (const word of node.data.matchAll(/\S+/g)) {
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        for (const b of range.getClientRects()) {
+          const k = Math.round(b.top), l = lines.get(k) ?? { left: Infinity, right: -Infinity };
+          lines.set(k, { left: Math.min(l.left, b.left), right: Math.max(l.right, b.right) });
+        }
+      }
     }
   }
   return { rows: rows.length, widest: Math.round(Math.max(0, ...[...lines.values()].map((l) => l.right - l.left))),

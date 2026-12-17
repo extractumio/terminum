@@ -57,7 +57,8 @@
   #current .tline > :is(#rename, #curplan, .copydir) { margin-block: calc(-1 * var(--title-in)); }
   #current .tline .copydir { --ik: var(--icon-key); margin-left: 2px; }
   #curbar { height: calc(var(--title-in) + 22px + 3px + 16px); }
-  #bar :is(.sections a, #views button) { height: calc(var(--icon-key) - 2 * var(--sp-0)); }
+  #bar .sections a { height: var(--icon-key); }
+  #bar #views button { height: calc(var(--icon-key) - 2 * var(--sp-0)); }
 }
 /* wide screens: the terminal is always shown; Files and File are toggles beside it */
 body.wide #views { background: none; padding: 0; gap: var(--sp-1); }
@@ -92,10 +93,10 @@ body.wide #hotkeys { grid-row: 9; }
 /* Positioned children are placed in the terminal's column, not over the docked Files. */
 body.wide #toast, body.wide #paused, body.wide #bottom, body.wide #fabs { grid-row: 1 / -1; }
 /* docked Files is set apart by a band of the chrome (a splitter by background), not a line */
-body.docked #sidehead { display: flex; grid-column: 2; grid-row: 1; min-height: var(--h-bar); border-left: 6px solid var(--chrome); }
+body.docked #sidehead { display: flex; grid-column: 2; grid-row: 1; min-height: var(--h-bar); border-left: var(--split-band) solid transparent; }
 #files.moving { visibility: hidden; }   /* another session's folder on its way (views.js) */
 body.docked #files, body.docked #viewnote { grid-column: 2; grid-row: 2 / -1; width: var(--side-w);
-  height: auto; align-self: stretch; border-left: 6px solid var(--chrome); }
+  height: auto; align-self: stretch; border-left: var(--split-band) solid transparent; }
 body.wide #filewin { position: absolute; grid-row: 8; z-index: 7; top: 12px; right: 16px; bottom: 16px;
   width: min(820px, calc(100% - 32px)); border-radius: var(--r-xl); overflow: hidden;
   background: var(--chrome); box-shadow: var(--shadow-far); }
