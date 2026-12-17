@@ -64,6 +64,7 @@ class MacRun:
     is busy it looks again for a pass on its key: another run's checks of the same content count."""
     def __init__(self, repo, ident, say, rehearsing=False):
         self.repo, self.say, self.run, self.result = repo, say, None, (False, "")
+        self.direct, self.tools = None, None
         self.key = step_keys.keys(repo, [("mac", None)])["mac"]
         self.log = repo / ".checks" / f"{ident}.mac.log"
         self.thread, self.stopping = None, threading.Event()
@@ -82,6 +83,8 @@ class MacRun:
 
     def checks(self):
         failed, why = mac_checks(self.repo, self.log, self.started, self.again)
+        if not why:
+            self.direct = "fail" if failed else "pass"
         if not failed and not why:
             gate_record.keep(self.repo, self.key, {}, "mac")
         elif why == COULD_NOT_RUN[3] and self.kept():
@@ -102,6 +105,9 @@ class MacRun:
             self.thread.join()
             failed, why = self.result
             said = gate_retry.lines(self.log)
+            tools = [line.split()[1] for line in said if re.fullmatch(r"mac-tools [0-9a-f]{16}", line)]
+            if len(tools) == 1:
+                self.tools = tools[0]
             red_lines = [line for line in said if line.startswith("FAIL")][:30]
             self.say(f"release: the Mac test runner's checks: {'red' if failed else why or 'passed'}"
                      + ("".join(f"\n  {line}" for line in red_lines or said[-15:]) if failed or why else ""))
@@ -155,6 +161,10 @@ def chain(repo, tag, rehearsing, say=print):
         for s, handler in signals.items():
             signal.signal(s, handler)
     entry["mac"] = "red" if failed else why or "pass"
+    if rehearsing and mac.direct:
+        entry["blocking_check"] = mac.direct
+        if mac.tools and tree_id(repo) == ident == gate_record.content_of(repo, head):
+            entry["workloads"] = {"release": step_keys.mac_workload(repo, mac.tools)}
     if status or failed:
         red_in = [(where, what) for where, what, red_here in (("here", "the full run", status),
                                                                ("on the Mac test runner", "the Mac test runner", failed)) if red_here]

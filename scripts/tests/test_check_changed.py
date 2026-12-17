@@ -65,6 +65,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(got["e2e_hooks"], "python3 scripts/e2e_hooks.py")
         self.assertIn("hosts::link", got["cargo"])
 
+    def test_notice_appearance_is_checked_even_off_mac(self):  # AC-104, AC-306
+        with mock.patch.object(check_changed, "MAC", False):
+            for path in ("web/static/index.html", "web/static/agentnotices.js", "web/test/e2e_look.mjs"):
+                self.assertEqual(steps([path])["notice"], "node web/test/e2e_all.mjs chromium webLook webNotices")
+            self.assertNotIn("notice", steps(["web/static/kanban.html"]))
+
     def test_a_page_change_runs_what_shows_it(self):
         got = steps(["web/static/banners.js"], ["web/test/e2e_screen.mjs"])
         self.assertIn("page-unit", got)

@@ -34,11 +34,11 @@ fn ac298_one_attempt_rechecks_consent_scope_and_freshness() {
     let f=fixture("improve-pick");
     f.store.with(|tx| {
         let g=gate();
-        assert_eq!(observe(tx,PROJECT,&g,NOW)?,None);
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_empty());
         let switch=|on:bool|tx.execute("UPDATE projects SET auto_improve=?1 WHERE id=?2",(on,PROJECT)).map_err(sql);
         switch(true)?;
-        let slug=observe(tx,PROJECT,&g,NOW)?.unwrap();
-        assert_eq!(observe(tx,PROJECT,&g,NOW)?,None);
+        let slug=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_empty());
         let c=auto::candidates(tx,PROJECT,&auto::setting(tx,PROJECT)?,NOW,None)?;
         assert_eq!(c.len(),1);
         assert_eq!(c[0].id,slug);
@@ -64,7 +64,7 @@ fn ac298_published_candidate_requires_fresh_comparable_evidence() {
     f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
     let mut g=gate();
     let task=f.store.with(|tx| {
-        let id=observe(tx,PROJECT,&g,NOW)?.unwrap();
+        let id=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
         let key=ops::get(tx,&id)?.key;
         started(tx,&key,NOW)?;
         assert!(!allowed(tx,PROJECT,&key,NOW)?);
@@ -112,7 +112,7 @@ fn ac298_a_failed_check_and_a_newer_good_reading_cancel_admission() {
     let f = fixture("improve-lost");
     f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
     f.store.with(|tx| {
-        let slug=observe(tx,PROJECT,&gate(),NOW)?.unwrap();
+        let slug=observe(tx,PROJECT,&gate(),NOW)?.pop().unwrap();
         let task=ops::get(tx,&slug)?;
         assert!(allowed(tx,PROJECT,&task.key,NOW)?);
         invalidate(tx,PROJECT)?;
@@ -126,11 +126,15 @@ fn ac298_reuse_only_the_confirmed_dispatcher_bug() {
     let f=fixture("improve-red");
     f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
     f.store.with(|tx| {
+        let previous=observe(tx,PROJECT,&gate(),NOW)?.pop().unwrap();
+        let mut clean=gate();
+        clean.samples.get_mut("panel.failure").unwrap().extend([sample(NOW+1,0.),sample(NOW+2,0.)]);
+        assert_eq!(observe(tx,PROJECT,&clean,NOW+2)?,[previous]);
         let t=ops::create(tx,"dispatcher",NewTask{title:"Bug: main red".into(),severity:Some("P1".into()),..Default::default()},NOW)?;
         tx.execute("UPDATE project_integration SET red_bug=?1 WHERE project=?2",(&t.key,PROJECT)).map_err(sql)?;
         confirmed_red(tx,PROJECT,&t.key,&["unrecognized".into()],NOW)?;
         assert!(!measured(tx,&t.key)?);
-        confirmed_red(tx,PROJECT,&t.key,&["panel".into()],NOW)?;
+        confirmed_red(tx,PROJECT,&t.key,&["panel".into()],NOW+3)?;
         assert!(allowed(tx,PROJECT,&t.key,NOW)?);
         assert_eq!(report(tx,PROJECT)?[0]["task"],t.id);
         Ok(())
@@ -143,11 +147,11 @@ fn ac302_changed_workload_does_not_authorize_or_verify_a_repair() {
     f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
     let mut g=gate();
     let key=f.store.with(|tx| {
-        let id=observe(tx,PROJECT,&g,NOW)?.unwrap();
+        let id=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
         let key=ops::get(tx,&id)?.key;
         let s=g.samples.get_mut("panel.failure").unwrap();
         for row in s { row.workload="b".repeat(16); }
-        assert!(observe(tx,PROJECT,&g,NOW)?.is_none());
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_empty());
         assert!(!allowed(tx,PROJECT,&key,NOW)?);
         Ok(key)
     }).unwrap();
@@ -183,9 +187,9 @@ fn ac302_expensive_stable_work_requires_opt_in_and_counts_only_the_first_verifie
     g.samples.insert("integration.seconds".into(),(0..5).map(|i| sample(NOW-4+i,600.)).collect());
     let key=f.store.with(|tx| {
         assert_eq!(expensive(tx,PROJECT,&g,NOW)?[0]["goal"],510.);
-        assert!(observe(tx,PROJECT,&g,NOW)?.is_none());
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_empty());
         tx.execute("UPDATE projects SET auto_optimize=1,auto_improve=0 WHERE id=?1",[PROJECT]).map_err(sql)?;
-        let slug=observe(tx,PROJECT,&g,NOW)?.unwrap();
+        let slug=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
         let key=ops::get(tx,&slug)?.key;
         assert!(allowed(tx,PROJECT,&key,NOW)?);
         ops::create(tx,"human",NewTask {title:"Unrelated work".into(),severity:Some("P2".into()),
@@ -265,12 +269,12 @@ fn ac302_a_fresh_regression_can_replace_unstarted_superseded_evidence() {
     f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
     f.store.with(|tx| {
         let mut g=gate();
-        let old=observe(tx,PROJECT,&g,NOW)?.unwrap();
+        let old=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
         for row in g.samples.get_mut("panel.failure").unwrap() {
             row.workload="b".repeat(16);
             row.at+=2;
         }
-        let new=observe(tx,PROJECT,&g,NOW+2)?.unwrap();
+        let new=observe(tx,PROJECT,&g,NOW+2)?.pop().unwrap();
         assert_ne!(old,new);
         assert!(!allowed(tx,PROJECT,&ops::get(tx,&old)?.key,NOW+2)?);
         assert!(allowed(tx,PROJECT,&ops::get(tx,&new)?.key,NOW+2)?);
@@ -287,7 +291,7 @@ fn ac303_only_the_latest_full_submission_can_follow_a_reviewed_task() {
     f.write("UPDATE tasks SET slug='FIX-90' WHERE id='review'",[]);
     let mut g=gate();
     let task=f.store.with(|tx| {
-        let id=observe(tx,PROJECT,&g,NOW)?.unwrap();
+        let id=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
         let key=ops::get(tx,&id)?.key;
         started(tx,&key,NOW)?;
         Ok(key)
@@ -334,14 +338,14 @@ fn ac303_preview_is_advisory_and_frequency_can_outweigh_duration() {
         let options=expensive(tx,PROJECT,&g,NOW)?;
         assert_eq!(options[0]["ready"],false);
         assert_eq!(options[0]["weekly"],210.);
-        assert!(observe(tx,PROJECT,&g,NOW)?.is_none());
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_empty());
         for (metric,v) in [("panel.seconds",400.),("panel.failure",0.)] {
             g.samples.insert(metric.into(),(0..10).map(|i| sample(NOW-9+i,v)).collect());
         }
         let options=expensive(tx,PROJECT,&g,NOW)?;
         assert_eq!(options[0]["metric"],"panel.seconds");
         assert_eq!(options[0]["payback"],30);
-        assert!(observe(tx,PROJECT,&g,NOW)?.is_some());
+        assert!(!observe(tx,PROJECT,&g,NOW)?.is_empty());
         Ok(())
     }).unwrap();
 }
@@ -362,6 +366,113 @@ fn ac303_closed_signals_are_history_but_reports_keep_their_own_lifetime() {
         let n:i64=tx.query_row("SELECT count(*) FROM supervisor_signals WHERE state='resolved'",[],|r|r.get(0)).map_err(sql)?;
         assert_eq!(n,3);
         assert_eq!(super::super::experiment_value::read(tx,PROJECT,NOW)?["reviews"],json!([]));
+        Ok(())
+    }).unwrap();
+}
+
+// AC-315. Exercise admission, decision and task history in the same store as dispatch.
+#[test]
+fn ac315_direct_blocker_dispatches_once_and_recovers_without_credit() {
+    let f = fixture("blocker-recovery");
+    f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
+    f.store.with(|tx| {
+        let mut g = gate();
+        g.samples = [(BLOCKER.into(),vec![sample(NOW,1.)])].into();
+        assert!(observe(tx,PROJECT,&g,NOW+3*DAY)?.is_empty());
+        let slug = observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
+        let task = ops::get(tx,&slug)?;
+        assert_eq!(task.severity,"P1");
+        assert_eq!(auto::candidates(tx,PROJECT,&auto::setting(tx,PROJECT)?,NOW,None)?[0].id,slug);
+        assert!(observe(tx,PROJECT,&g,NOW)?.is_empty());
+        for i in 1..=2 {
+            g.samples.get_mut(BLOCKER).unwrap().push(sample(NOW+i,0.));
+            let closed = observe(tx,PROJECT,&g,NOW+i)?;
+            assert!(!allowed(tx,PROJECT,&task.key,NOW+i)?);
+            if i==1 { assert!(closed.is_empty()); } else { assert_eq!(closed,[slug.as_str()]); }
+        }
+        assert_eq!(ops::get(tx,&slug)?.status,"DONE");
+        assert!(observe(tx,PROJECT,&g,NOW+3)?.is_empty());
+        let result = &report(tx,PROJECT)?[0];
+        assert_eq!(result["verdict"],"recovered");
+        assert!(result["saved_seconds"].is_null());
+        let note:String=tx.query_row("SELECT text FROM events WHERE task=?1 AND kind='move'
+            AND json_extract(data,'$.recovered')=1",[&task.key],|r|r.get(0)).map_err(sql)?;
+        for at in [NOW+1,NOW+2] {
+            assert!(note.contains(&format!("at {at} on {}", "a".repeat(40))));
+        }
+        g.samples.get_mut(BLOCKER).unwrap().truncate(1);
+        assert!(observe(tx,PROJECT,&g,NOW+4)?.is_empty());
+        g.samples.get_mut(BLOCKER).unwrap().push(sample(NOW+5,1.));
+        assert_ne!(observe(tx,PROJECT,&g,NOW+5)?.pop().unwrap(),slug);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac315_recovery_requires_original_evidence_consent_and_no_intervention() {
+    let f = fixture("strict-recovery");
+    f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
+    f.store.with(|tx| {
+        let mut g=gate();
+        let slug=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
+        let task=ops::get(tx,&slug)?;
+        let human=ops::create(tx,"human",NewTask {title:task.title.clone(),project:Some(PROJECT.into()),
+            severity:Some("P1".into()),kind:Some("Bug".into()),..Default::default()},NOW)?;
+        g.samples.get_mut("panel.failure").unwrap().extend([sample(NOW+1,0.),sample(NOW+2,0.)]);
+        for (index, bad) in [(1,sample(NOW,0.)),(2,sample(NOW+1,1.)),
+            (2,Sample{workload:"c".repeat(16),..sample(NOW+1,0.)}),
+            (1,Sample{commit:"b".repeat(40),..sample(NOW,1.)}),
+            (3,Sample{commit:"b".repeat(40),..sample(NOW+2,0.)})] {
+            let swap = |g:&mut Gate, s| std::mem::replace(&mut g.samples.get_mut("panel.failure").unwrap()[index],s);
+            let saved = swap(&mut g,bad);
+            assert!(observe(tx,PROJECT,&g,NOW+2)?.is_empty());
+            swap(&mut g,saved);
+        }
+        tx.execute("UPDATE projects SET auto_improve=0",[]).map_err(sql)?;
+        assert!(observe(tx,PROJECT,&g,NOW+2)?.is_empty());
+        tx.execute("UPDATE projects SET auto_improve=1",[]).map_err(sql)?;
+        tx.execute("INSERT INTO task_links(task,kind,other,place) VALUES (?1,'blocked_by',?2,0)",(&human.key,&task.key)).map_err(sql)?;
+        assert!(observe(tx,PROJECT,&g,NOW+2)?.is_empty());
+        tx.execute("DELETE FROM task_links",[]).map_err(sql)?;
+        crate::dispatcher::waits::add(tx,&task,"worker",PROJECT,&json!({}),NOW+1)?;
+        assert!(observe(tx,PROJECT,&g,NOW+2)?.is_empty());
+        tx.execute("DELETE FROM run_waits",[]).map_err(sql)?;
+        g.history.insert(0,"c".repeat(40));
+        let series=g.samples.get_mut("panel.failure").unwrap();
+        series.insert(2,Sample{commit:"c".repeat(40),..sample(NOW+1,1.)});
+        series[3].at=NOW+2;
+        series[4].at=NOW+3;
+        assert!(observe(tx,PROJECT,&g,NOW+3)?.is_empty());
+        g.samples.get_mut("panel.failure").unwrap().remove(2);
+        ops::comment(tx,"human",&slug,"Investigating",NOW+1)?;
+        assert!(observe(tx,PROJECT,&g,NOW+3)?.is_empty());
+        for id in [slug,human.id] { assert_eq!(ops::get(tx,&id)?.status,"TODO"); }
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac315_verified_blocker_reopens_on_one_direct_failure() {
+    let f=fixture("blocker-recurrence");
+    f.write("UPDATE projects SET auto_improve=1 WHERE id=?1",[PROJECT]);
+    let mut g=gate();
+    g.samples = [(BLOCKER.into(),vec![sample(NOW,1.)])].into();
+    let task=f.store.with(|tx| {
+        let slug=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
+        let key=ops::get(tx,&slug)?.key;
+        started(tx,&key,NOW)?;
+        Ok(key)
+    }).unwrap();
+    f.transition(&task,NOW+1,"TODO","DONE");
+    published_batch(&f);
+    f.event(&task,NOW+1,"dispatcher","comment","",Some(json!({"left":"landed","batch":1})));
+    f.store.with(|tx| {
+        g.samples.get_mut(BLOCKER).unwrap().extend([sample(NOW+2,0.),sample(NOW+3,0.)]);
+        assert!(observe(tx,PROJECT,&g,NOW+3)?.is_empty());
+        assert_eq!(report(tx,PROJECT)?[0]["verdict"],"improved");
+        g.samples.get_mut(BLOCKER).unwrap().push(sample(NOW+4,1.));
+        assert_eq!(observe(tx,PROJECT,&g,NOW+4)?.len(),1);
+        assert_eq!(report(tx,PROJECT)?[1]["verdict"],"recurred");
         Ok(())
     }).unwrap();
 }

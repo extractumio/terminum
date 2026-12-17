@@ -434,3 +434,25 @@ async fn ac302_watch_append_between_daily_passes() {
         }).unwrap();
     }
 }
+
+// AC-315. Only a direct rehearsal result feeds the blocking suite.
+#[tokio::test]
+async fn ac315_gate_separates_blocking_suite_from_local_steps() {
+    use std::io::Write;
+    let f = Fixture::new("gate-blocker");
+    let dir = f.path.parent().unwrap();
+    git(dir,NOW,&["init","-q"]);
+    git(dir,NOW,&["commit","--allow-empty","-qm","fixture"]);
+    let sha=git(dir,NOW,&["rev-parse","HEAD"]);
+    let mut file=std::fs::File::create(dir.join(".git/terminum-gate.jsonl")).unwrap();
+    for (i,(kind,outcome)) in [("rehearse","fail"),("gate","pass"),("release","pass"),
+        ("rehearse","busy"),("rehearse","pass")].into_iter().enumerate() {
+        writeln!(file,"{}",json!({"kind":kind,"at":"","at_unix":NOW+i as i64,"by":"rehearse",
+            "commit":sha.trim(),"blocking_check":outcome,"steps":{"release":{"result":"pass"}},
+            "workloads":{"release":"abcdef1234567890"}})).unwrap();
+    }
+    let g=probe_gate::collect(dir,None,NOW+5).await.unwrap();
+    let series=&g.samples["release.failure"];
+    assert_eq!(series.iter().map(|s| (s.at,s.value)).collect::<Vec<_>>(),[(NOW,1.),(NOW+4,0.)]);
+    assert_eq!(series[0].workload,"abcdef1234567890");
+}

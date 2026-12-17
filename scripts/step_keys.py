@@ -150,6 +150,18 @@ def rust_tests(root, content):
             yield path, code[marker.start():]
 
 
+def suite_paths(content):
+    return {p for p in content if TESTS.fullmatch(p) or p == "Makefile" or p.endswith(".test.mjs")}
+
+
+def mac_workload(root, tools):
+    """AC-315. The rehearsal's blocking suite, independent of the product and local tools."""
+    content = files(root)
+    paths = suite_paths(content) | {p for p in content if p.endswith(("package.json", "package-lock.json", "Cargo.lock"))
+                                    or p in ("scripts/ci_mac_checks.sh", "scripts/ci_mac_node.sh")}
+    return key(content, paths, f"mac-v1|{tools}|{list(rust_tests(root, content))}")
+
+
 def workloads(root, steps):
     """AC-302. Identify the exercise independently of the implementation being timed."""
     root = Path(root)
@@ -162,8 +174,7 @@ def workloads(root, steps):
         version = f"v1|{tools}|{name}|{command}"
         if name == "test":
             version += repr(list(rust_tests(root, content)))
-            paths.update(p for p in content if TESTS.fullmatch(p) or p == "Makefile"
-                         or p.endswith(".test.mjs"))
+            paths.update(suite_paths(content))
         found[name] = key(content, paths, version)
     return found
 

@@ -152,16 +152,24 @@ def retried_lately(runs, check):
 def nightly(root):
     """For the nightly's agent (AC-202): the last rehearsal's full run, each red step with its cause and the commits
     since the newest full pass before it, one task each."""
-    runs = [run for run in read(root, "gate") if run.get("by") == "rehearse"]
-    if not runs:
+    summary = {}
+    for run in reversed(read(root)):
+        if run.get("kind") == "gate" and run.get("by") == "rehearse":
+            break
+        if run.get("kind") == "rehearse":
+            summary = run
+    else:
         return ["nightly: no rehearsal's full run in the record"]
-    run = runs[-1]
     commit = run.get("commit")
     before = newest_full_pass(root, f"{commit}~1") if commit else None
     since = git("log", "--oneline", f"{before[0]}..{commit}", cwd=root) if before else "(no full pass before it in the record)"
     commit = commit or "HEAD"
     red = {k: s for k, s in run.get("steps", {}).items() if s.get("result") != "pass"}
     lines = [f"nightly: {run.get('result')} on {commit[:9]} at {run.get('at')}, {len(run.get('steps', {}))} steps run"]
+    if (summary.get("commit") == commit and summary.get("content") == run.get("content")
+            and summary.get("blocking_check") == "fail"):
+        lines.append(f"BLOCKER: Mac test runner on {commit[:9]} (P1), Supervisor metric release.failure, "
+                     f"log .checks/{run.get('content')}.mac.log.")
     for name, step in red.items():
         lines.append(f"TASK: Bug: the nightly full run is red at {name} on {commit[:9]} (P1): {step.get('cause', 'failed')}"
                      + (f"; crash: {step['crash']}" if step.get("crash") else "") + f"; log .checks/{run.get('content')}.{name}.log;"

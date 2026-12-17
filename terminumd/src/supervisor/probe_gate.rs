@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{probe_command::Failure, probe_git::common_dir};
 
+pub(super) const BLOCKER: &str = "release.failure";
 const LIMIT: u64 = 2 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -20,6 +21,7 @@ struct GateLine {
     at: String,
     at_unix: Option<i64>,
     by: Option<String>,
+    blocking_check: Option<String>,
     result: Option<String>,
     #[serde(default)]
     steps: BTreeMap<String, Step>,
@@ -119,7 +121,12 @@ fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
     let mut samples = BTreeMap::<String, Vec<Sample>>::new();
     for line in lines.by_ref().filter(|line| line.ends_with(b"\n")) {
         let row: GateLine = serde_json::from_slice(line).map_err(|_| Failure::Invalid)?;
-        if row.kind != "gate" && row.kind != "performance" { continue; }
+        let blocker = match (row.kind.as_str(), row.blocking_check.as_deref()) {
+            ("rehearse", Some("fail")) => Some(1.),
+            ("rehearse", Some("pass")) => Some(0.),
+            ("gate" | "performance", _) => None,
+            _ => continue,
+        };
         let at = row.at_unix.or_else(|| legacy_time(&row.at)).filter(|t| *t > 0).ok_or(Failure::Invalid)?;
         if at > through { continue; }
         let performance = row.kind == "performance";
@@ -132,7 +139,9 @@ fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
                     series.push(Sample { at, commit: sha.clone(), value, workload });
                 }
             };
-            if performance {
+            if let Some(value) = blocker {
+                add("release", BLOCKER.into(), value);
+            } else if performance {
                 for (metric, value) in row.metrics {
                     if matches!(metric.as_str(), "echo_ms" | "listing_ms" | "page_ms" | "rss_mb") {
                         add(&metric, metric.clone(), value);
@@ -152,7 +161,7 @@ fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
                 }
             }
         }
-        if performance { continue; }
+        if performance || blocker.is_some() { continue; }
         since = Some(since.map_or(at, |old: i64| old.min(at)));
         let nightly = row.by.as_deref() == Some("rehearse");
         if nightly { nightly_since = Some(nightly_since.map_or(at, |old: i64| old.min(at))); }

@@ -252,6 +252,8 @@ def plan(files, cases, root=REPO, tests_of_cases=None):
         steps.append(("panel", "cd ui && node test/e2e_panel.mjs"))
     if web:
         steps.append(("page-unit", "node --test web/test/*.test.mjs"))
+    if not MAC and {"web/static/index.html", "web/static/agentnotices.js", "web/test/e2e_look.mjs", "web/test/e2e_notices.mjs"}.intersection(code):
+        steps.append(("notice", "node web/test/e2e_all.mjs chromium webLook webNotices"))
     if named_pages:
         steps.append(("page", "node web/test/e2e_all.mjs " + " ".join(named_pages)))
     for f in e2e:
