@@ -1053,6 +1053,7 @@ Scenario: AC-165 edge — Enter again while it is kept
 Scenario: AC-167 happy path — one switcher on every page
   Given the sections Sessions (`/sessions/`), Kanban (`/kanban/`), Dashboard (`/dashboard/`) Messages (`/history/`, and its page `/scheduled/`) and Hub (`/hub/`)
   Then every page holds them as one segmented control of links in that order, first in its top left corner: in the session list's head on the session page and the board, in the page's head on the others
+  And each link has a visible key surface at rest with at least 4 px between adjacent keys, including when labels fold
   And the section shown is marked, one press opens any other, each key says its name to a reader and what it holds in its tooltip
   And no other key or menu row of a page leads to a section
 

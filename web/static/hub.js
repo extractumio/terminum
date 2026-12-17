@@ -3,7 +3,8 @@
 import { pageColors } from "./contrast.js";
 import { withScheme } from "./schemes.js";
 import { $, api } from "./msgpage.js";
-import { el, part, iconButton } from "./listparts.js";
+import { widthGrip } from "./dock.js";
+import { el, part, iconButton, read, write } from "./listparts.js";
 import { icon } from "./icons.js";
 import { button, fillSelect, shortStamp, stamp } from "./kanbanutil.js";
 import { settings, why, hub, confirmChoice, dismiss } from "./hubsettings.js";
@@ -16,6 +17,28 @@ const sourceOf = (row) => sources.find((s) => s.id === row.source);
 const rank = (r) => el("span", "hrank hp" + r.priority, "P" + r.priority);
 const key = (name, fn) => button("textkey", name, fn);
 const small = (text) => el("span", "msum", text);
+
+// Keep a share of the space left after a file opens. A narrower viewport never overwrites it.
+function readerWidth() {
+  const grip = $("hubgrip"), panes = $("hubpanes");
+  const min = 300, listMin = 280, saved = read("hubReaderShare");
+  grip.setAttribute("aria-valuemin", String(min));
+  let share = Number.isFinite(saved) && saved > 0 && saved < 1 ? saved : 0.5;
+  function set(px, save) {
+    const total = panes.clientWidth;
+    if (!grip.offsetWidth || !total) return;
+    const max = total - listMin, width = Math.max(min, Math.min(max, px));
+    panes.style.setProperty("--reader-w", width + "px");
+    grip.setAttribute("aria-valuenow", String(Math.round(width)));
+    if (save) write("hubReaderShare", share = width / total);
+  }
+  widthGrip(grip, () => reader.getBoundingClientRect().width, set, () => set(panes.clientWidth / 2, true));
+  new ResizeObserver(() => {
+    if (!grip.offsetWidth) return;
+    grip.setAttribute("aria-valuemax", String(panes.clientWidth - listMin));
+    set(panes.clientWidth * share, false);
+  }).observe(panes);
+}
 
 function report(e) {
   $("huberror").textContent = e?.message ?? "";
@@ -259,6 +282,7 @@ async function openThread(row, keep = false) {
   } catch (e) { if (ticket === reading) report(e); }
 }
 
+readerWidth();
 $("hubsettings").onclick = () => settings(sources, refresh);
 $("reload").append(icon("history"));
 $("reload").onclick = () => { report(); refresh(); };
