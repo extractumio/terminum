@@ -32,8 +32,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #app.nav-hidden { grid-template-columns: 0 1fr; }
 #app.nav-hidden #nav { visibility: hidden; }
 #nav { position: relative; }
-#navgrip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 6; touch-action: none; }
-#navgrip:hover, #navgrip:focus-visible { background: color-mix(in srgb, var(--accent) 45%, transparent); outline: none; }
+#navgrip { z-index: 6; }
 
 /* ---------- navigator ---------- */
 #nav { background: var(--chrome); display: flex; flex-direction: column;

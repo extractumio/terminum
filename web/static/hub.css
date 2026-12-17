@@ -6,12 +6,7 @@ body.hub-page { overflow: hidden; min-height: 0; }
 .hub { display: flex; flex: 1; min-height: 0; position: relative; }
 #hubpanes { display: grid; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) var(--reader-w, 50%);
   grid-template-rows: minmax(0, 1fr); }
-#hubgrip { position: absolute; inset: 0 -6px 0 auto; width: 12px; z-index: 1; cursor: col-resize;
-  touch-action: none; display: grid; place-items: center; }
-#hubgrip::after { content: ""; width: var(--sp-1); height: var(--h-touch); border-radius: var(--key-r);
-  background: var(--muted); box-shadow: var(--m-edge-ctl); }
-#hubgrip:is(:focus-visible, :active)::after { background: var(--accent); }
-@media (hover: hover) { #hubgrip:hover::after { background: var(--accent); } }
+#hubgrip { z-index: 1; }
 .hub :is(h2,h3,p,pre) { margin: 0; }
 .hub h2 { font-size: var(--fs-title); font-weight: var(--fw-head); }
 .hub h3 { font-size: var(--fs-small); }

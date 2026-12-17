@@ -13,6 +13,7 @@ import { taskUrl } from "./tasklink.js";
 import { age, openReport, reportUrl } from "./reportlink.js";
 import { onTaskMarks } from "./nav.js";
 import { copyText } from "./touchcopy.js";
+import { splitter } from "./splitter.js";
 
 const SHOWN = 8;                                   // rows before "Show all"
 const FOLDED = "inbox.folded";
@@ -70,6 +71,7 @@ function drawHead() {
   const n = unreadCount(), count = box.querySelector(".inboxcount");
   count.textContent = n ? String(n) : "";
   count.title = n ? `${plural(n, "report")} unread` : "";
+  document.getElementById("inboxgrip").hidden = st.folded;
   box.querySelector(".inboxfold").setAttribute("aria-expanded", String(!st.folded));
   box.querySelector(".inboxtitle").textContent = st.deleted ? "Inbox · Archived" : "Inbox";
   document.getElementById("navbtn")?.classList.toggle("hasunread", n > 0);   // a phone's list button (AC-267)
@@ -197,6 +199,48 @@ function openMenu(r, x, y, byFinger) {
   menu.open(x, y, byFinger);
 }
 
+// This handle sits outside the scrolling reports. Only an explicit resize fixes their share.
+function inboxGrip(head) {
+  const grip = el("div");
+  grip.id = "inboxgrip";
+  grip.tabIndex = 0;
+  grip.setAttribute("role", "separator");
+  grip.setAttribute("aria-orientation", "horizontal");
+  grip.setAttribute("aria-controls", "inbox");
+  grip.setAttribute("aria-label", "Inbox height");
+  box.after(grip);
+
+  const key = "inbox.share", saved = read(key);
+  let share = Number.isFinite(saved) && saved > 0 && saved < 1 ? saved : null;
+  const nav = document.getElementById("nav");
+  const size = () => box.getBoundingClientRect().height;
+  let total = 0, min, max;
+  function set(px, save) {
+    if (!total) return;
+    const height = Math.round(Math.max(min, Math.min(max, px)));
+    box.style.setProperty("--inbox-h", height + "px");
+    if (save) write(key, share = height / total);
+  }
+  function restore() {
+    // The old pane heights may exceed a newly shortened window. Leave room for both scrolling lists.
+    total = Math.max(0, Math.floor(nav.getBoundingClientRect().bottom - box.getBoundingClientRect().top));
+    min = Math.min(head.offsetHeight + 48, Math.floor(total / 2));
+    max = Math.max(min, total - 120);
+    grip.setAttribute("aria-valuemin", String(min));
+    grip.setAttribute("aria-valuemax", String(max));
+    if (share) set(share * total, false);
+    else box.style.removeProperty("--inbox-h");
+  }
+  splitter(grip, { size, set, cancel: restore, reset: () => { share = null; write(key, null); restore(); } });
+  const layout = new ResizeObserver(restore);
+  layout.observe(nav);
+  layout.observe(nav.querySelector(".nav-head"));
+  layout.observe(head);
+  new ResizeObserver(([entry]) => {
+    grip.setAttribute("aria-valuenow", String(Math.round(entry.borderBoxSize[0].blockSize)));
+  }).observe(box, { box: "border-box" });
+}
+
 function mount(at) {
   box = at;
   box.classList.add("inbox");
@@ -220,6 +264,8 @@ function mount(at) {
   rows.addEventListener("contextmenu", (e) => { const r = rowData(e.target.closest(".inboxrow")); if (r) { e.preventDefault(); openMenu(r, e.clientX, e.clientY, false); } });
   longPress(rows, (e) => rowData(e.target.closest(".inboxrow")), (r, x, y) => openMenu(r, x, y, true));
   box.replaceChildren(head, rows, more, none, undo);
+  inboxGrip(head);
+  drawHead();
   // the board's project and Find live in its address: a change there reads or filters again
   setInterval(() => {
     if (document.visibilityState !== "visible") return;

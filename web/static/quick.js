@@ -8,6 +8,7 @@
 // magnifier, one below.
 import { Requests } from "./requests.js";
 import { frameTo } from "./listparts.js";
+import { splitter } from "./splitter.js";
 
 const $ = (id) => document.getElementById(id);
 const DEFAULT = 1 / 3, LEAST = 0.12, MOST = 0.8;
@@ -112,30 +113,15 @@ export function quickShell({ send, store, current, item, pick, askConfirm, narro
   };
 
   // its edge: dragged (the terminals resize once a second at most, terminumd waits for the end)
+  const dimension = () => side === "bottom" ? "height" : "width";
   const grip = $("quickgrip");
-  const shareAt = (e) => {
-    const r = row.getBoundingClientRect();
-    return side === "left" ? (e.clientX - r.left) / r.width : side === "right" ? (r.right - e.clientX) / r.width : (r.bottom - e.clientY) / r.height;
-  };
-  grip.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    grip.setPointerCapture(e.pointerId);
-    row.classList.add("dragging");
-    const move = (ev) => setShare(shareAt(ev), false);
-    const end = (ev) => {
-      if (ev.type === "pointerup") setShare(shareAt(ev), true);
-      row.classList.remove("dragging");
-      for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) grip.removeEventListener(t, f);
-    };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", end);
-    grip.addEventListener("pointercancel", end);
-  });
-  grip.addEventListener("keydown", (e) => {
-    const grow = side === "left" ? { ArrowRight: 1, ArrowLeft: -1 } : side === "right" ? { ArrowLeft: 1, ArrowRight: -1 } : { ArrowUp: 1, ArrowDown: -1 };
-    if (!grow[e.key]) return;
-    e.preventDefault();
-    setShare(store.get(`quickShare.${side}`, DEFAULT) + grow[e.key] * 0.05, true);
+  grip.setAttribute("aria-valuemin", String(LEAST * 100));
+  grip.setAttribute("aria-valuemax", String(MOST * 100));
+  splitter(grip, {
+    size: () => $("quick").getBoundingClientRect()[dimension()],
+    reverse: () => side !== "left",
+    set: (px, save) => setShare(px / row.getBoundingClientRect()[dimension()], save),
+    reset: () => setShare(DEFAULT, true),
   });
 
   /** Whether this page is looked at (the embedded page streams while its pane's page does). */

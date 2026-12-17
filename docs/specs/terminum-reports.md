@@ -195,6 +195,16 @@ Scenario: AC-267 happy path — folds like a group
   When the user presses the Inbox's head
   Then the Inbox folds to its head with its count, and stays folded after a reload, as a group of sessions does
 
+Scenario: AC-267 happy path — divide the sidebar
+  Given an expanded Inbox on the board or its phone sheet
+  Then the gap above Sessions has the same centered drag handle as the session list's edge, turned horizontally
+  When the user drags it up or down or presses Up or Down with the handle focused
+  Then the Inbox and Sessions change height together and each can still scroll
+  And this browser restores their split after reload, folding and unfolding, and a change of window size
+  And the folded Inbox has no handle
+  When the user double-clicks the handle
+  Then the Inbox sizes to its reports again, up to 45% of the sidebar
+
 Scenario: AC-267 happy path — keys
   Given the focus on an Inbox row
   Then ↑ and ↓ move it, Enter opens the report (AC-268), Backspace or Delete archives it (AC-269), U toggles read and unread
@@ -608,7 +618,7 @@ All stages are built.
 
 - [x] AC-265 — `cargo test reports` (`ac265_…`: the shared count, a report's ID refused by task tools, limits in words, a result's type and summary, the types of reports kept before them), `ui/test/report-doc.test.mjs` (a body's format)
 - [x] AC-266 — `cargo test reports` (`ac266_…`: a worker's own and its 10 an hour, several tasks, a manager's change and delete, finish_task's report refused), `cargo test cli::mcp_tasks` (the call's shape), `cargo test roles` (`ac231_…`: the tools by role)
-- [x] AC-267 — `web/test/e2e_all.mjs` (`webInbox`: a panel of its own; a row's envelope, its type's tag that reads, summary and sender; none on the session page), `web/test/contrast.test.mjs` (a tag's words read on every fill), Chromium and WebKit, wide and phone; `cargo test http::page_tests` (the session list alike on both pages but the board's Inbox)
+- [x] AC-267 — `web/test/e2e_all.mjs` (`webInbox`: a resizable panel of its own; a row's envelope, its type's tag that reads, summary and sender; none on the session page), `web/test/contrast.test.mjs` (a tag's words read on every fill), Chromium and WebKit, wide and phone; `cargo test http::page_tests` (the session list alike on both pages but the board's Inbox)
 - [x] AC-268 — `web/test/e2e_all.mjs` (`webInbox`: the pane over the board, its address, Esc, a phone's sheet, code highlighted and a Mermaid diagram drawn, an HTML body in its frame without scripts, no file read but its own, no Outcome section beside its type's label, Ask, Create task and Archive under the body, Create task's window filled with the caret above and the focus back after), `web/test/reportbody.test.mjs` (the Outcome left out in each form terminumd reads, or kept; Create task's text, an HTML report's summary, a long body cut), `ui/test/report-doc.test.mjs` (its own files' pictures only)
 - [x] AC-269 — `cargo test reports` (`ac269_…`: read, unread, deleted, restored, purged at 30 days with its files), `web/test/e2e_all.mjs` (`webInbox`: read after 2 s, U, Backspace, Archive under the body, Undo, the menu's Archive)
 - [x] AC-270 — `cargo test reports` (`ac270_…`: where a reply goes or why not, Talk for an incident, its fixed words, answering, unread again on an answer, no answer, no second report from its run), `web/test/e2e_all.mjs` (`webInbox`: Ask's agents and its default, Send, ⌘Enter, a refusal kept in its field, a new session's prompt with the report's ID only, a session's refusal kept, one started without its prompt said once and never opened twice, a draft keeping its focus through a redraw, the focus on Ask once sent, where to answer instead and the project's last used agent chosen), `web/test/reportbody.test.mjs` (Ask's first prompt), `web/test/e2e_liveschedules.mjs` (a real reply through RUN and its gate, its words on the task, no second report); `CLAUDE.md` §2, `SECURITY.md` and the dispatcher's gate list name the reply, reviewed by the `pragmatic` agent

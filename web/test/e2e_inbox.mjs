@@ -75,6 +75,87 @@ const look = (page) => page.evaluate(() => {
     paneTitle: document.querySelector(".rptitle > span:not(.rpcritical)")?.textContent, body: document.querySelector(".rpmarkdown strong")?.textContent, docW: document.documentElement.scrollWidth, win: innerWidth };
 });
 
+// AC-267. Enough reports for the Inbox to scroll. The handle must stay on the gap as the rows scroll.
+async function resizeInbox(browser, device, w) {
+  const f = await openPage(browser, { device, secret: "a".repeat(64), stored: "a".repeat(64) });
+  const { page } = f;
+  try {
+    await drawn(page);
+    await fakeBoard(page, { meta, tasks: () => [], counts: {} });
+    const st = reports(page);
+    st.rows.push(...Array.from({ length: 10 }, (_, i) => report(`R_API-${i + 10}`)));
+    const ready = async () => {
+      await page.waitForFunction(() => document.body.dataset.socket === "open");
+      st.marks(f.say);
+      f.say({ t: "projects", items: [{ ...meta().projects[0], host: null, dir: "/Users/alex/work/api",
+        members: [1, 2, 3].map((n) => "tmux:local:terminum:%" + n) }] });
+      if (device.isMobile) await page.click("#navbtn");
+      await page.waitForSelector(".inboxrow");
+      await page.waitForSelector("#sessions .item", { timeout: 5000 });
+    };
+    await page.goto(`${ORIGIN}/kanban/?project=api`);
+    await ready();
+    const grip = page.locator("#inboxgrip");
+    const measure = () => page.evaluate(() => {
+      const box = (id) => document.getElementById(id).getBoundingClientRect();
+      const inbox = box("inbox"), sessions = box("sessions"), grip = box("inboxgrip");
+      return { inbox: Math.round(inbox.height), sessions: Math.round(sessions.height),
+        fits: sessions.bottom <= box("nav").bottom + 1, centered: Math.abs(grip.y + grip.height / 2 - inbox.bottom + 4) <= 1 };
+    });
+    const drag = async (delta) => {
+      const b = await grip.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + delta, { steps: 6 });
+      await page.mouse.up();
+    };
+    check(`AC-267 ${w}: the horizontal handle matches the sidebar handle`, await grip.evaluate((el) => {
+      const handle = getComputedStyle(el, "::after");
+      return handle.width === "44px" && handle.height === "4px" && getComputedStyle(el).cursor === "row-resize" &&
+        el.getAttribute("aria-orientation") === "horizontal" && el.title === document.getElementById("navgrip").title;
+    }));
+    const natural = await measure();
+    await page.locator("#inbox").evaluate((el) => { el.scrollTop = 90; });
+    await grip.click();
+    check(`AC-267 ${w}: the handle stays in the gap and clicking keeps automatic height`,
+      (await measure()).centered && !await page.evaluate(() => localStorage.getItem("inbox.share")));
+    await drag(-80);
+    const shorter = await measure();
+    check(`AC-267 ${w}: dragging up gives the space to Sessions`, shorter.inbox === natural.inbox - 80 &&
+      shorter.sessions === natural.sessions + 80 && shorter.centered, JSON.stringify({ natural, shorter }));
+    await grip.press("ArrowDown");
+    const chosen = (await measure()).inbox;
+    check(`AC-267 ${w}: Down grows the Inbox`, chosen === shorter.inbox + 16, String(chosen));
+    await page.click(".inboxfold");
+    check(`AC-267 ${w}: folding releases space and hides the handle`, !await grip.isVisible() && (await measure()).inbox < chosen);
+    await page.click(".inboxfold");
+    check(`AC-267 ${w}: expanding restores the split`, (await measure()).inbox === chosen);
+    await page.reload();
+    await ready();
+    check(`AC-267 ${w}: a reload restores the split`, await until(async () => (await measure()).inbox === chosen));
+    await shot(page, `split-inbox-${w}`);
+    if (!device.isMobile) {
+      await drag(505);
+      const tall = await measure();
+      await page.setViewportSize({ width: 1400, height: 400 });
+      check("AC-267 shortening the window leaves Sessions accessible", await until(async () => {
+        const small = await measure();
+        return small.fits && small.sessions >= 120 && small.inbox >= 80;
+      }));
+      await page.setViewportSize(device.viewport);
+      check("AC-267 enlarging the window restores the tall Inbox", tall.inbox > natural.inbox && await until(async () => (await measure()).inbox === tall.inbox));
+    }
+    await grip.dblclick();
+    check(`AC-267 ${w}: a double click restores automatic height`, (await measure()).inbox === natural.inbox);
+    await page.click(".inboxview");
+    await page.waitForSelector(".inboxnone");
+    const empty = await measure();
+    await grip.press("ArrowUp");
+    check(`AC-267 ${w}: Up cannot enlarge an empty Inbox`, (await measure()).inbox <= empty.inbox);
+    check(`AC-267 ${w}: no resizing errors`, !f.errors.length, f.errors.join(" | "));
+  } finally { await f.close(); }
+}
+
 async function onBoard(browser, device, w) {
   const f = await openPage(browser, { device, secret: "a".repeat(64), stored: "a".repeat(64) });
   const { page } = f;
@@ -296,6 +377,7 @@ async function fromSessions(browser, w, device) {
 
 export async function webInbox(browser) {
   for (const [w, device] of [["1400×900", WIDE], ["390×844", PHONE]]) {
+    await resizeInbox(browser, device, w);
     await onBoard(browser, device, w);
     await fromSessions(browser, w, device);
   }

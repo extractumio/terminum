@@ -30,6 +30,12 @@ export async function webDock(browser, name) {
   };
   const sizes = (from) => sent.slice(from).filter((m) => m.t === "size").map((m) => m.cols);
 
+  const handles = await page.evaluate(() => ["navgrip", "dockgrip"].map((id) => {
+    const e = document.getElementById(id), handle = getComputedStyle(e, "::after");
+    return [handle.width, handle.height, handle.backgroundColor, getComputedStyle(e).cursor, e.title];
+  }));
+  check("AC-135 AC-70 the sidebar and Files have the same visible vertical handle", handles[0][0] === "4px" &&
+    handles[0][1] === "44px" && handles[0][3] === "col-resize" && JSON.stringify(handles[0]) === JSON.stringify(handles[1]), JSON.stringify(handles));
   const s0 = await state();
   const from = sent.length;
   await drag(-120);
@@ -92,6 +98,23 @@ export async function webDock(browser, name) {
   const back = await state();
   check("AC-70 a narrower window clamps Files again; the chosen width comes back when it widens",
     narrow.now < chosen.now && narrow.now <= Math.round(narrow.main * 0.6) && back.now === chosen.now, JSON.stringify({ chosen, narrow, back }));
+  const nav = page.locator("#navgrip");
+  const width = async () => (await page.locator("#nav").boundingBox()).width;
+  await nav.press("ArrowRight");
+  check("AC-135 Right widens the session list by 16px", await width() === 316);
+  const b = await nav.boundingBox(), x = b.x + 2;
+  await nav.evaluate((el) => el.addEventListener("pointerdown", (e) => { el.dataset.pid = e.pointerId; }, { once: true }));
+  await page.mouse.move(x, 100);
+  await page.mouse.down();
+  await page.mouse.move(x + 54, 100, { steps: 4 });
+  await page.waitForFunction(() => document.getElementById("nav").offsetWidth === 370, null, { timeout: 3000 });
+  await nav.evaluate((el) => el.releasePointerCapture(Number(el.dataset.pid)));
+  await page.mouse.move(x + 55, 100);
+  await page.mouse.up();
+  check("AC-135 losing capture cancels the drag and releases the page", await width() === 316 &&
+    await page.evaluate(() => !document.body.dataset.resizing && localStorage.getItem("navWidth") === "316"));
+  await nav.dblclick();
+  check("AC-135 double click restores the default session list width", await width() === 300 && await nav.getAttribute("aria-valuenow") === "300");
   check("AC-70 no page errors (dock)", !f.errors.length, f.errors.join(" | "));
   await f.close();
 }

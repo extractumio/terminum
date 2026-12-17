@@ -62,6 +62,13 @@ export async function webSplit(browser, name) {
     return { right: document.getElementById("termrow").classList.contains("right"), beside: q.left >= t.right - 1 && Math.abs(q.top - t.top) < 2 }; });
   check("split: a quick shell on the right stands right of the terminal", side.right && side.beside, JSON.stringify(side));
 
+  const quickWidth = async () => (await page.locator("#quick").boundingBox()).width;
+  const initial = await quickWidth();
+  await page.locator("#quickgrip").press("ArrowLeft");
+  check("AC-88 Left expands a quick shell on the right", Math.abs(await quickWidth() - initial - 16) < 1);
+  await page.locator("#quickgrip").dblclick();
+  check("AC-88 double-click restores the quick shell's third", Math.abs(await quickWidth() - initial) < 1);
+
   // a working session's bar pulses, also with Reduce Motion (the checks run with it): a fade, nothing moves
   const pulse = await page.evaluate(() => ({ list: [...document.querySelectorAll("#sessions .pbar.busy")].map((b) => getComputedStyle(b).animationName),
     header: [...document.querySelectorAll("#curbar .pbar.busy")].map((b) => getComputedStyle(b).animationName) }));
