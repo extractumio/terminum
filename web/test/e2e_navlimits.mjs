@@ -19,9 +19,10 @@ const shown = (page) => page.evaluate(() => {
   const box = document.getElementById("navlimits"), list = document.getElementById("sessions").getBoundingClientRect(), foot = document.querySelector(".nav-foot").getBoundingClientRect(), r = box.getBoundingClientRect();
   return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
     titleGap: box.querySelector(".limpart") ? Math.round(box.querySelector(".limpart").getBoundingClientRect().top - box.querySelector(".limtitle").getBoundingClientRect().bottom) : null,
-    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ top: Math.round(p.getBoundingClientRect().top), left: Math.round(p.getBoundingClientRect().left), right: Math.round(p.getBoundingClientRect().right), who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limrow") ? Math.round(p.querySelector(".limrow").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
-      rows: [...p.querySelectorAll(".limrow")].map((l) => { const t = l.querySelector(".limtrack");
-        return { name: l.querySelector(".limname").textContent, pct: l.querySelector(".limpct").textContent, note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
+    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ top: Math.round(p.getBoundingClientRect().top), left: Math.round(p.getBoundingClientRect().left), right: Math.round(p.getBoundingClientRect().right), who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limwin") ? Math.round(p.querySelector(".limwin").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
+      mark: ((m) => ({ mid: Math.round(m.top + m.height / 2), w: Math.round(m.width), h: Math.round(m.height) }))(p.querySelector(".limhead > :first-child").getBoundingClientRect()), mid: Math.round(p.getBoundingClientRect().top + p.getBoundingClientRect().height / 2),
+      rows: [...p.querySelectorAll(".limwin")].map((l) => { const t = l.querySelector(".limtrack");
+        return { name: l.querySelector(".limname").textContent, pct: `${/(\d+)%/.exec(l.title)?.[1] ?? 0}%`, pcts: l.querySelectorAll(".limpct").length, trackTop: Math.round(t.getBoundingClientRect().top), capTop: Math.round(l.querySelector(".limcap").getBoundingClientRect().top), under: l.querySelector(".limname").getBoundingClientRect().top >= t.getBoundingClientRect().bottom && Math.round(l.querySelector(".limname").getBoundingClientRect().left) === Math.round(t.getBoundingClientRect().left) && Math.round(l.querySelector(".limnote").getBoundingClientRect().right) === Math.round(t.getBoundingClientRect().right), note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
           level: t.className.replace("limtrack ", ""), fill: Math.round(l.querySelector(".limfill").getBoundingClientRect().width / t.getBoundingClientRect().width * 100),
           track: Math.round(t.getBoundingClientRect().width), ticks: l.querySelectorAll(".limtick").length, title: l.title }; }) })) };
 });
@@ -43,16 +44,18 @@ export async function webNavLimits(browser, name) {
   const [sub, own] = api?.parts ?? [], [five, week] = sub?.rows ?? [];
   check(`AC-304 ${at} the shown session's project: its kind's subscription once for its two agents, between the list and its foot, the shortest window first`,
     api && !api.hidden && api.between && api.parts.length === 2 && sub.who === "Claude Code" && sub.where === "" && !sub.stale && five.name === "5h" && week.name === "week", JSON.stringify(api));
-  check(`AC-304 ${at} compact: a subscription's mark stands beside its first line, its name in the hover alone; an agent's own limits keep its name over them`,
-    sub && !sub.named && sub.rowTop === 0 && own && own.named && own.rowTop > 8, JSON.stringify([sub?.named, sub?.rowTop, own?.named, own?.rowTop]));
+  check(`AC-304 ${at} compact: a subscription's mark stands beside its first line, its name in the hover alone, its two windows on one line, each name and note under its bar's ends, the percent in the hover; an agent's own limits keep its name over them`,
+    sub && !sub.named && sub.rowTop === 0 && five.trackTop === week.trackTop && five.capTop === week.capTop && sub.rows.every((r) => r.under && !r.pcts) && own && own.named && own.rowTop > 8, JSON.stringify([sub?.named, sub?.rowTop, own?.named, own?.rowTop]));
   const laid = (v) => JSON.stringify(v && [v.titleGap, ...v.parts.map((q) => [q.top, q.left, q.right, q.rows.map((r) => r.track)])]);
   const readable = (v) => v.parts.every((q) => q.rows.every((r) => r.track >= 32));
   check(`AC-304 ${at} a narrow list: one part under another, each bar wide enough to read, the title clear of the first`,
     sub && own && own.top > sub.top && readable(api) && api.titleGap >= 6, laid(api));
-  await page.evaluate(() => document.documentElement.style.setProperty("--nav-w", "450px"));
-  const wide = await until(async () => { const v = await shown(page); return v.parts[0].top === v.parts[1].top; }) && await shown(page);
+  await page.evaluate(() => document.documentElement.style.setProperty("--nav-w", "560px"));
+  const wide = await until(async () => { const v = await shown(page); return v.parts[0].right <= v.parts[1].left; }) && await shown(page);
   check(`AC-304 ${at} a list wide enough: the parts side by side on one line, neither over the other, each bar still wide enough to read`,
     wide && wide.parts[0].right <= wide.parts[1].left && readable(wide) && wide.h < api.h, laid(wide));
+  check(`AC-304 ${at} side by side on one grid: a mark in a box of one size at its part's middle, the bars' ends where their captions' are`,
+    wide && wide.parts[0].mark.w === 14 && wide.parts[0].mark.h === 14 && Math.abs(wide.parts[0].mark.mid - wide.parts[0].mid) <= 1 && wide.parts.every((q) => q.rows.every((r) => r.under)), JSON.stringify(wide?.parts.map((q) => [q.mark, q.mid, q.rows.map((r) => [r.trackTop, r.capTop, r.under])])));
   await page.evaluate(() => document.documentElement.style.removeProperty("--nav-w"));
   check(`AC-304 ${at} a window running out before its reset: its fill and yellow, no mark on its bar, "out ~" in the danger color, its title saying when`,
     five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.ticks === 0 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
@@ -75,7 +78,7 @@ export async function webNavLimits(browser, name) {
   check(`AC-304 ${at} nothing read for what is in view: nothing shown, no room taken`, none && none.hidden && none.h === 0, JSON.stringify(none));
   f.say({ t: "subscriptions", subscriptions: { claude: { no_limits: { at: now - 60 } }, codex: { failed: { at: now - 60, why: "codex app-server: not signed in" } } } });
   const said = await until(async () => !(await shown(page)).hidden) && await page.evaluate(() => [...document.querySelectorAll("#navlimits .limpart")].map((p) => ({
-    who: p.querySelector(".limwho").textContent, said: p.querySelector(".limsaid")?.textContent, rows: p.querySelectorAll(".limrow").length, title: p.querySelector(".limhead").title })));
+    who: p.querySelector(".limwho").textContent, said: p.querySelector(".limsaid")?.textContent, rows: p.querySelectorAll(".limwin").length, title: p.querySelector(".limhead").title })));
   check(`AC-304 ${at} a kind with no windows says why and draws no bar: an account with no limits, a usage command that failed`,
     said && said.length === 2 && said[0].who === "Claude Code" && said[0].said === "no limits" && said[0].rows === 0 && /no subscription limits/.test(said[0].title)
       && said[1].who === "Codex" && said[1].said === "not read" && said[1].rows === 0 && /failed .*not signed in/.test(said[1].title), JSON.stringify(said));

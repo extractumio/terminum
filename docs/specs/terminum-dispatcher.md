@@ -87,7 +87,7 @@ Open questions:
 | AC-143 | [SHOULD / P1] | An agent's window shows what it spent in the last 7 and 30 days, against its limits if it has them; a limit is shown, it stops nothing. |
 | AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, a failed usage command, and an account with no subscription limits, say so, never a made-up 0%. |
 | AC-292 | [SHOULD / P1] | AC-168's stripes are each machine's: a host's agent shows its host's account, read from that host's sessions and from its kind's usage command run on the host over ssh while its link is up; this Mac's agents keep this Mac's. |
-| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar with what is used and when it runs out at the pace it had or resets, then its agents' own token limits, side by side where the list has the width; a kind whose account has no subscription limits, or whose usage command failed before any reading, says so in one line with no bar; nothing known shows nothing. |
+| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar filled by what is used, with its name and when it runs out at the pace it had or resets, then its agents' own token limits, side by side where the list has the width; a kind whose account has no subscription limits, or whose usage command failed before any reading, says so in one line with no bar; nothing known shows nothing. |
 | AC-144 | [MUST / P0] | Task, project, agent, a run's process and its tmux pane each live their own life: each outlives the others' restart or deletion as the table says, and what is lost is said. |
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
@@ -1512,14 +1512,15 @@ Scenario: AC-292 failure — the command is not there on the host
 ```gherkin
 Scenario: AC-304 happy path — the project in view
   Given the session shown is api's, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
-  Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once, side by side on one line while each keeps a bar wide enough to read, else one under another: its mark, its name in the mark's hover, and beside it a line a window, the shortest first: its name (5h, week, month, else its hours or days), a bar, the percent used, a note
-  And the bar's fill is what is used, in AC-168's green, yellow and red, with no other mark on it; the line's hover says how much of the window's time has passed
+  Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once, side by side on one line while each keeps a bar wide enough to read, else one under another: its mark, its name in the mark's hover, and beside it its windows on one line, the shortest first: a window is a bar and, under the bar's ends, its name (5h, week, month, else its hours or days) and a note; the percent used is in the window's hover
+  And every mark stands in a box of one size at the middle of its part, and the bars and the captions of parts on one line share their tops
+  And the bar's fill is what is used, in AC-168's green, yellow and red, with no other mark on it; the window's hover says how much of its time has passed
   And the title stands clear of the first line under it
   And the board shows the same for the one project it shows
 
 Scenario: AC-304 happy path — when it runs out
   Given Claude Code's five hours read at 60% with two of them gone and three to its reset
-  Then its note says "out ~" and the time 80 minutes on, in the danger color: the window used up at the pace it had from its start to its reading, before it resets; the line's title says in how long, when, and how long before the reset
+  Then its note says "out ~" and the time 80 minutes on, in the danger color: the window used up at the pace it had from its start to its reading, before it resets; the window's hover says in how long, when, and how long before the reset
   Given its week read at 20% with half of it gone
   Then its note says "resets" and its day (today's by the clock): at that pace it lasts
   And the notes move with the clock, each minute, between readings; a new reading from terminumd redraws them at once
@@ -1531,10 +1532,10 @@ Scenario: AC-304 happy path — an agent's own limits
 Scenario: AC-304 edge — a host's project, no project, old and reset readings
   Given project docs whose agents start on devbox (AC-291)
   Then its part shows devbox's reading (AC-292), devbox named in its mark's hover
-  And where the kinds in view are read on two machines, each part has a line of its own over its lines with its kind's name and its host
+  And where the kinds in view are read on two machines, each part has a line of its own over its windows with its kind's name and its host
   When the session shown is in no project, or the board shows several
   Then the widget names this machine and holds the kinds read on it, no agent's own limits
-  And a reading over an hour old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time shows its percent alone
+  And a reading over an hour old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time has no note
   And less than 10 minutes or 3% of a window gone, whichever is longer, says no pace yet: "resets" alone
 
 Scenario: AC-304 failure — nothing to show
