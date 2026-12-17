@@ -366,8 +366,8 @@ PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
   live sessions with their tasks.
 - **Limits** under the session list, on both pages: for the project in view (none: this machine),
   a bar for each subscription window (5h, week, a month when the account has one): the fill is
-  what is used, the tick where the window stands in its time, the note when it runs out at that
-  pace ("out ~14:40") or resets; then the agents' own token limits. A kind whose account has no subscription limits
+  what is used, the note when it runs out at the pace it had ("out ~14:40") or resets; then the
+  agents' own token limits, side by side where the list is wide enough. A kind whose account has no subscription limits
   says "no limits", one whose usage command failed "not read". Hover a line for the details.
 - **Sections**: Agent Pool, Routines and Task Management, each named on a rail at its left. The
   pool's and Routines' rails fold their section to one strip that keeps its +; each section's +

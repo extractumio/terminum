@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The limits under the session list (terminum-dispatcher.md AC-304): for the project in view, its agents' kinds'
 // subscription windows on the machines they start on (none in view: this machine's), and its agents' own token
-// limits. A bar a window: its fill what is used, a tick where the window stands in its time (a fill past the tick
-// runs ahead of it), then when it runs out at that pace, or when it resets. A subscription's head is its mark beside
-// its lines, its name in the hover; with two machines in view each keeps its name and host over its lines. A kind with no windows says why in its
-// head: its account has no limits, or its usage command failed. Nothing known: nothing shown.
+// limits, side by side where the list has the width. A bar a window: its fill what is used, then when it runs out at
+// the pace it had, or when it resets; the hover says how much of its time has passed. A subscription's head is its
+// mark beside its lines, its name in the hover; with two machines in view each keeps its name and host over its
+// lines. A kind with no windows says why in its head: its account has no limits, or its usage command failed.
+// Nothing known: nothing shown.
 import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
 import { label, level, limitsOf, pace } from "./limits.js";
@@ -19,16 +20,11 @@ const short = (s, now) => (new Date(s * 1000).toDateString() === new Date(now * 
 /** How long: "40 min", "3 h", "2 days". */
 const span = (s) => (s < 90 * 60 ? `${Math.max(1, Math.round(s / 60))} min` : s < 2 * DAY ? `${Math.round(s / HOUR)} h` : `${Math.round(s / DAY)} days`);
 
-/** A bar's line: its name, the bar with its fill and tick, the percent, a note. */
-function line(name, used, { elapsed = null, note = "", bad = false, title = "" } = {}) {
+/** A bar's line: its name, the bar with its fill, the percent, a note. */
+function line(name, used, { note = "", bad = false, title = "" } = {}) {
   const row = el("div", "limrow"), track = el("span", `limtrack ${level(used)}`), fill = el("span", "limfill");
   fill.style.width = `${Math.min(100, Math.max(0, used))}%`;
   track.append(fill);
-  if (elapsed != null) {
-    const tick = el("span", "limtick");
-    tick.style.left = `${elapsed * 100}%`;
-    track.append(tick);
-  }
   row.append(el("span", "limname", name), track, el("span", "limpct", `${Math.round(used)}%`), el("span", `limnote${bad ? " bad" : ""}`, note));
   row.title = title;
   return row;
@@ -39,10 +35,10 @@ function windowLine(w, reading, now) {
   const p = pace(w, reading.at, now), name = label(w.minutes);
   if (p.reset) return line(name, 0, { note: "reset", title: `${name}: it started anew ${dayTime(w.resets_at)}; not read since.` });
   const said = `${name}: ${Math.round(w.used)}% used`, resets = w.resets_at == null ? "" : `, resets ${dayTime(w.resets_at)}`;
-  if (p.out == null) return line(name, w.used, { elapsed: p.elapsed, note: w.resets_at == null ? "" : `resets ${short(w.resets_at, now)}`,
+  if (p.out == null) return line(name, w.used, { note: w.resets_at == null ? "" : `resets ${short(w.resets_at, now)}`,
     title: `${said}${resets}${p.elapsed == null ? "" : `. ${Math.round(p.elapsed * 100)}% of its time has passed: at this pace it lasts`}.` });
   const left = p.out - now;
-  return line(name, w.used, { elapsed: p.elapsed, bad: true, note: left < 60 ? "used up" : `out ~${short(p.out, now)}`,
+  return line(name, w.used, { bad: true, note: left < 60 ? "used up" : `out ~${short(p.out, now)}`,
     title: `${said}${resets}. ${left < 60 ? "Used up" : `At the pace it had so far it runs out in about ${span(left)} (${dayTime(p.out)})`}, ${span(w.resets_at - p.out)} before it resets.` });
 }
 
@@ -74,9 +70,11 @@ export function navLimits({ box, inView, agents, readings }) {
     if (!parts.length) return box.replaceChildren();
     const head = el("div", "limtitle");
     head.append(el("span", null, "Limits"), el("span", "limscope", p ? p.name : thisMachine()));
-    box.replaceChildren(head, ...parts);
+    const row = el("div", "limparts");
+    row.append(...parts);
+    box.replaceChildren(head, row);
   }
-  setInterval(() => { if (!box.hidden && !document.hidden) draw(); }, 60_000);   // the ticks and forecasts move with the clock
+  setInterval(() => { if (!box.hidden && !document.hidden) draw(); }, 60_000);   // the forecasts move with the clock
   return { draw };
 }
 

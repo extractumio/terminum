@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // terminum-dispatcher.md AC-304 against a fake terminumd (fake.mjs): under the session list, the limits of the
-// project in view (the shown session's): its agents' kinds' subscription windows, a bar each with its fill, its tick
+// project in view (the shown session's): its agents' kinds' subscription windows, a bar each with its fill
 // and when it runs out or resets, and its agents' own token limits; none in view: this machine's kinds; a new
 // reading redraws it; nothing read: nothing shown.
 import { check, runningIn, until } from "./check.mjs";
@@ -18,11 +18,12 @@ const json = (r, data) => r.fulfill({ status: 200, contentType: "application/jso
 const shown = (page) => page.evaluate(() => {
   const box = document.getElementById("navlimits"), list = document.getElementById("sessions").getBoundingClientRect(), foot = document.querySelector(".nav-foot").getBoundingClientRect(), r = box.getBoundingClientRect();
   return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
-    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limrow") ? Math.round(p.querySelector(".limrow").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
-      rows: [...p.querySelectorAll(".limrow")].map((l) => { const t = l.querySelector(".limtrack"), tick = l.querySelector(".limtick");
+    titleGap: box.querySelector(".limpart") ? Math.round(box.querySelector(".limpart").getBoundingClientRect().top - box.querySelector(".limtitle").getBoundingClientRect().bottom) : null,
+    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ top: Math.round(p.getBoundingClientRect().top), left: Math.round(p.getBoundingClientRect().left), right: Math.round(p.getBoundingClientRect().right), who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limrow") ? Math.round(p.querySelector(".limrow").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
+      rows: [...p.querySelectorAll(".limrow")].map((l) => { const t = l.querySelector(".limtrack");
         return { name: l.querySelector(".limname").textContent, pct: l.querySelector(".limpct").textContent, note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
           level: t.className.replace("limtrack ", ""), fill: Math.round(l.querySelector(".limfill").getBoundingClientRect().width / t.getBoundingClientRect().width * 100),
-          tick: tick ? Math.round(parseFloat(tick.style.left)) : null, title: l.title }; }) })) };
+          track: Math.round(t.getBoundingClientRect().width), ticks: l.querySelectorAll(".limtick").length, title: l.title }; }) })) };
 });
 
 export async function webNavLimits(browser, name) {
@@ -44,9 +45,18 @@ export async function webNavLimits(browser, name) {
     api && !api.hidden && api.between && api.parts.length === 2 && sub.who === "Claude Code" && sub.where === "" && !sub.stale && five.name === "5h" && week.name === "week", JSON.stringify(api));
   check(`AC-304 ${at} compact: a subscription's mark stands beside its first line, its name in the hover alone; an agent's own limits keep its name over them`,
     sub && !sub.named && sub.rowTop === 0 && own && own.named && own.rowTop > 8, JSON.stringify([sub?.named, sub?.rowTop, own?.named, own?.rowTop]));
-  check(`AC-304 ${at} a window running out before its reset: its fill and yellow, its tick where the window stands, "out ~" in the danger color, its title saying when`,
-    five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.tick === 40 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
-  check(`AC-304 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && week.tick === 50 && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /it lasts/.test(week.title), JSON.stringify(week));
+  const laid = (v) => JSON.stringify(v && [v.titleGap, ...v.parts.map((q) => [q.top, q.left, q.right, q.rows.map((r) => r.track)])]);
+  const readable = (v) => v.parts.every((q) => q.rows.every((r) => r.track >= 32));
+  check(`AC-304 ${at} a narrow list: one part under another, each bar wide enough to read, the title clear of the first`,
+    sub && own && own.top > sub.top && readable(api) && api.titleGap >= 6, laid(api));
+  await page.evaluate(() => document.documentElement.style.setProperty("--nav-w", "450px"));
+  const wide = await until(async () => { const v = await shown(page); return v.parts[0].top === v.parts[1].top; }) && await shown(page);
+  check(`AC-304 ${at} a list wide enough: the parts side by side on one line, neither over the other, each bar still wide enough to read`,
+    wide && wide.parts[0].right <= wide.parts[1].left && readable(wide) && wide.h < api.h, laid(wide));
+  await page.evaluate(() => document.documentElement.style.removeProperty("--nav-w"));
+  check(`AC-304 ${at} a window running out before its reset: its fill and yellow, no mark on its bar, "out ~" in the danger color, its title saying when`,
+    five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.ticks === 0 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
+  check(`AC-304 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /50% of its time has passed: at this pace it lasts/.test(week.title), JSON.stringify(week));
   check(`AC-304 ${at} an agent's own token limits: its week and month in percent, one over its limit said so`,
     own && own.who === "Second Claude" && own.where === "tokens" && JSON.stringify(own.rows.map((r) => [r.name, r.pct, r.note, r.level])) === '[["week","25%","","low"],["month","118%","over","high"]]' && own.rows[1].fill === 100, JSON.stringify(own));
   // a session in no project: this machine's kinds
@@ -74,7 +84,7 @@ export async function webNavLimits(browser, name) {
   const host = await until(async () => (await shown(page)).scope === "Docs") && await shown(page);
   check(`AC-304 ${at} a host's project: its host's reading under the host's name, faded when over an hour old, a window reset since said so, a month named`,
     host && host.parts.length === 1 && host.parts[0].who === "Codex" && host.parts[0].where === "devbox.example" && host.parts[0].stale
-      && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note, r.tick])) === '[["month","0%","reset",null]]', JSON.stringify(host));
+      && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note])) === '[["month","0%","reset"]]', JSON.stringify(host));
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
   await f.close();
 
