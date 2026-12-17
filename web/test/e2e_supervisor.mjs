@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 import { check, runningIn, until } from "./check.mjs";
-import { drawn, fakeBoard, openPage, ORIGIN, SIZES, serveRenderers, shot, THEME } from "./fake.mjs";
+import { drawn, fakeBoard, openPage, ORIGIN, SIZES, serveRenderers, shot, THEME, LIGHT } from "./fake.mjs";
 import { surfacePreview } from "./e2e_surface_preview.mjs";
 import { scorecardFixture, checkScorecard, outsideSettings, checkOutsideSave, SMALL_RATE, MISSING_RATE } from "./e2e_supervisor_scorecard.mjs";
 import { configFixture, checkConfiguration } from "./e2e_supervisor_config.mjs";
@@ -327,7 +327,7 @@ async function screen(page, suffix, phone) {
     && await hold.getByRole("link", { name: /Signal/ }).getAttribute("href") === "?project=api&signal=0#signal-0"
     && await release.isVisible() && await integrationHold.getByRole("button", { name: "Resume integration" }).isVisible());
   check("AC-276 the incident card links the report it alerts for, to the board's reading pane",
-    await incidentHold.getByRole("link", { name: "R_API-8", exact: true }).getAttribute("href") === "/kanban/?report=R_API-8");
+    await incidentHold.getByRole("link", { name: "View report R_API-8", exact: true }).getAttribute("href") === "/kanban/?report=R_API-8");
   if (phone) {
     for (const key of [undo, keep, release]) {
       check("AC-245 a hold key fits a finger and its card fits the phone",
@@ -479,7 +479,7 @@ export async function webSupervisor(browser, engine) {
     const phone = device.hasTouch;
     runningIn(`${engine} ${size}`);
     const suffix = `${engine}-${phone ? "phone" : "wide"}`;
-    const theme = phone ? { ...THEME, bg: "#ffffff", fg: "#1f2328", dark: false } : THEME;
+    const theme = phone ? LIGHT : THEME;
     const f = await openPage(browser, { device: { ...device, timezoneId: "America/Los_Angeles" }, hook(m, say) {
       if (m.t === "sub") say({ t: "theme", sid: m.id, theme });
     } });

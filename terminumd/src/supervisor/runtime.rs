@@ -17,7 +17,7 @@ use crate::tasks::{api::answer, ops::{check_project, now, rows, sql}, store::Sto
 use super::{DAY, Evaluation, EvaluationInputs, Evidence, Reading, Rule, SCHEMA, Window,
     attach, beat::{self, Beats}, evaluate_snapshot, flow, incidents, rounds, samples, sensors::{Pending, Sensors}, settings, settings_api, signals};
 
-const BEAT: i64 = 10;
+pub(super) const BEAT: i64 = 10;
 const DEAD_AFTER: i64 = 3 * BEAT;
 
 #[derive(Default)]

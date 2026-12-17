@@ -12,8 +12,8 @@
   border: 0;
   padding: var(--sp-2);
   border-radius: var(--r-lg);
-  background: var(--danger-fill);
-  color: var(--danger-ink);
+  background: var(--surface-1);
+  color: var(--t-fg);
   box-shadow: var(--shadow-far);
   font-family: var(--ui);
   text-align: start;
@@ -28,7 +28,12 @@
   font-size: var(--fs-body);
   overflow-wrap: anywhere;
 }
-.incident-bar .incident-card { background: var(--danger-fill); box-shadow: none; }
+.incident-bar .incident-card { box-shadow: none; }
+.incident-bar:not(:has(.incident-resolved)), .incident-bar .incident-card:not(.incident-resolved) {
+  background: var(--danger-fill);
+  color: var(--danger-ink);
+}
+.incident-resolved { color: var(--t-fg); }
 .incident-card :is(p, h3) { margin: 0; }
 .incident-title { display: block; font-size: var(--fs-body); font-weight: var(--fw-head); }
 .incident-state, .incident-error { font-size: var(--fs-small); }
@@ -40,7 +45,9 @@
 .incident-actions .textkey { text-decoration: none; }
 .incident-actions .btn { display: inline-flex; align-items: center; min-height: var(--key-h); }
 .incident-bar .textkey { --kf: var(--surface-3); --kc: var(--t-fg); }
-.incident-bar .textkey:focus-visible { outline-color: var(--danger-ink); }
+.incident-bar .incident-card:not(.incident-resolved) .textkey:focus-visible { outline-color: var(--danger-ink); }
+.incident-reports { display: contents; }
+.incident-review .incident-actions { margin-top: var(--sp-2); }
 .incident-card summary { cursor: pointer; }
 .incident-events { margin: 0; padding-inline-start: var(--sp-4); }
 .incident-events li { padding-block: var(--sp-1); }

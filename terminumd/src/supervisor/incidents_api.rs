@@ -38,6 +38,8 @@ pub(super) struct Incident {
     pub snoozed_until: Option<i64>,
     revision: i64,
     pub happened: String,
+    headline: Option<&'static str>,
+    resolved: bool,
     task: Option<String>,
     held: String,
     holds: Vec<IncidentHold>,
@@ -80,9 +82,13 @@ const SUMMARY: &str = "SELECT i.id, i.project, p.name, m.level,
       (SELECT event FROM supervisor_incident_signals WHERE incident = i.id ORDER BY level DESC, event DESC LIMIT 1),
       (SELECT id FROM supervisor_incident_events WHERE incident = i.id AND value IS NOT NULL ORDER BY id DESC LIMIT 1))";
 
+pub(super) fn monitoring_gap(value: f64) -> String {
+    format!("Supervisor went at least {:.0} seconds without a monitoring update.", value * super::runtime::BEAT as f64)
+}
+
 fn measurement(metric: &str, value: f64, threshold: f64) -> String {
     match metric {
-        "missed_beats" => format!("Supervisor collector missed {value:.0} heartbeats."),
+        "missed_beats" => monitoring_gap(value),
         "failed_deliveries" => format!("Critical line failed {value:.0} deliveries."),
         "critical_reports" if value == 1.0 => "A critical report is unread.".into(),
         "critical_reports" => format!("{value:.0} critical reports are unread."),
@@ -94,15 +100,11 @@ fn incident(row: &Row<'_>) -> rusqlite::Result<Incident> {
     let closed_at: Option<i64> = row.get(5)?;
     let acknowledged_at: Option<i64> = row.get(6)?;
     let continued: Option<i64> = row.get(13)?;
-    let measured = measurement(&row.get::<_, String>(9)?, row.get(10)?, row.get(11)?);
+    let metric: String = row.get(9)?;
+    let measured = measurement(&metric, row.get(10)?, row.get(11)?);
     let count: i64 = row.get(12)?;
     let failure: Option<String> = row.get(14)?;
     let detail = failure.map_or_else(String::new, |status| format!(" {status}"));
-    let status = match (closed_at, continued) {
-        (_, Some(id)) => format!("Continued in incident {id}. "),
-        (Some(_), None) => "All-clear. ".into(),
-        (None, None) => String::new(),
-    };
     let raw: Vec<(i64, String)> = super::signals::decode(row, 16)?;
     let holds: Vec<_> = raw.into_iter().map(|(id, kind)| IncidentHold {
         id, label: super::holds::Kind::read(&kind).label(),
@@ -111,17 +113,45 @@ fn incident(row: &Row<'_>) -> rusqlite::Result<Incident> {
     let alerts = raw.into_iter().map(|(id, detector, metric, response, wrong)|
         IncidentAlert { id, detector, metric, response, wrong: wrong != 0 }).collect();
     let reports = super::signals::decode(row, 18)?;
-    let held = if holds.is_empty() { "No hold in effect.".into() } else {
-        holds.iter().map(|h| format!("{}.", h.label)).collect::<Vec<_>>().join(" ")
+    let no_follow_up = continued.is_none() && holds.is_empty();
+    let resolved = closed_at.is_some() && no_follow_up;
+    let monitoring = metric == "missed_beats" && count == 1 && no_follow_up;
+    let held = if resolved || monitoring { String::new() }
+        else if holds.is_empty() { "No hold in effect.".into() }
+        else { holds.iter().map(|h| format!("{}.", h.label)).collect::<Vec<_>>().join(" ") };
+    let headline = match (resolved, monitoring) {
+        (true, true) => Some("Monitoring restored"),
+        (true, false) => Some("Resolved"),
+        (false, true) => Some("Monitoring delayed"),
+        _ => None,
+    };
+    let happened = if let Some(id) = continued {
+        format!("Continued in incident {id}. {measured}")
+    } else if monitoring && resolved {
+        format!("{measured} Project status may have been out of date.")
+    } else if monitoring {
+        measured
+    } else {
+        format!("{measured} {count} {} recorded.{detail}", if count == 1 { "signal" } else { "signals" })
+    };
+    let (needed, no_answer) = if !holds.is_empty() {
+        ("Keep or release the hold.", "Without an answer the hold stays.")
+    } else if resolved {
+        ("No action needed.", "")
+    } else if monitoring {
+        ("Project status may be out of date.", "If the delay persists, open Timeline and investigate.")
+    } else if acknowledged_at.is_some() {
+        ("Acknowledged.", "")
+    } else {
+        ("Acknowledge when seen.", "No automatic action without an answer.")
     };
     let level = row.get(3)?;
     Ok(Incident {
         id: row.get(0)?, project: row.get(1)?, project_name: row.get(2)?, level, level_word: super::impact::level_word(level),
         opened_at: row.get(4)?, closed_at, acknowledged_at, snoozed_until: row.get(7)?, revision: row.get(8)?,
-        happened: format!("{status}{measured} {count} {} recorded.{detail}", if count == 1 { "signal" } else { "signals" }),
+        headline, resolved, happened,
         task: row.get(15)?,
-        held, needed: if !holds.is_empty() { "Keep or release the hold." } else if acknowledged_at.is_some() { "Acknowledged." } else { "Acknowledge when seen." },
-        no_answer: if holds.is_empty() { "No automatic action without an answer." } else { "Without an answer the hold stays." },
+        held, needed, no_answer,
         holds, alerts, reports,
     })
 }

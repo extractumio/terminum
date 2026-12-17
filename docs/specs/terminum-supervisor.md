@@ -636,10 +636,21 @@ Scenario: AC-225 edge — status message order
   When the incident renders
   Then fixed words state what happened with counts, the hold, the requested action and by when, then that the hold stays without an answer
 
+Scenario: AC-225 edge — recovery before acknowledgment
+  Given Supervisor has missed three collection intervals
+  Then the alert and its report explain how long monitoring has been delayed, the possible stale status and the next step
+  When monitoring resumes before the owner acknowledges the incident
+  Then the bar changes from a red alert to a neutral status with a recovery time and Mark as read
+  And the project Supervisor shows that recovery inline without a duplicate overlay
+  And Review incident keeps diagnostics and investigation available on demand
+  And an active incident remains first and red even beside an unread recovery
+  And a continuation or a remaining hold never claims recovery
+  And Mark as read appends acknowledgment, preserves earlier events and reads the linked reports
+
 Scenario: AC-225 failure — no agent and no channel
   Given API has neither a round agent nor a configured channel
   When its target signal opens an incident
-  Then the bar, card and timeline still appear and the bar remains until acknowledgment
+  Then the bar, card and timeline still appear and the notice remains available until acknowledgment
 ```
 
 ### AC-226 — Incident acknowledgment and snooze [MUST / P0]
@@ -1917,7 +1928,7 @@ An Operator hold names a current signal at level 2 or higher, its detector and r
 
 ### Incident line, decisions and reports
 
-Group related signals on a subject into one active incident, within the line's grouping window (15 minutes by default). The pinned card carries thread and timeline; the bar remains until acknowledged, but for a snooze's hour. The fixed text orders what happened, what is held, what is needed, by when and what happens without an answer. Code picks the incident's actions from Acknowledge, Snooze one hour, Investigate now, Keep the hold, Release the hold and This is wrong. Acknowledge stops repeats. Snooze delays repeats one hour and takes the bar off the pages for that hour; the card and timeline stay. Both preserve any hold. Acknowledged incidents stay pinned while their causes are active. The Supervisor screen keeps the timeline after the card unpins.
+Group related signals on a subject into one active incident, within the line's grouping window (15 minutes by default). The pinned card carries thread and timeline; the alert remains until acknowledged, except during snooze. An all-clear without a hold becomes a neutral notice with Mark as read. Its own Supervisor screen shows that notice inline. Active alerts come first. The fixed text orders what happened, what is held, what is needed, by when and what happens without an answer. Code picks the incident's actions from Acknowledge, Snooze one hour, Investigate now, Keep the hold, Release the hold and This is wrong. Acknowledge stops repeats. Snooze delays repeats one hour and takes the bar off the pages for that hour; the card and timeline stay. Both preserve any hold. Acknowledged incidents stay pinned while their causes are active. The Supervisor screen keeps the timeline after the card unpins.
 
 The owner configures ordered absolute executables in the signed-in tab. A send runs the executable directly with a fixed environment and deadline, template on standard input and exit status as the only result. Example: `API · incident 27 · level 3. Target red, 2 batches blocked. Integration paused. No answer: pause stays.` Updates, all-clear and answer notices use their own fixed templates. Only approved IDs, counts and a link from the owner's optional base appear. Never insert task prose, home paths or secrets. Quiet hours defer notices except a charter-never breach or reversibility 3. An incident keeps at most one waiting incident or update notice: a change refreshes its counts and urgency, and an all-clear replaces it; quiet-hour eligibility is the waiting notice's own. Acknowledging an incident, or its signals moving on to a new incident, drops its waiting page. Turning a project's Supervisor off or on drops its waiting notices and repeat steps; on, its open, unacknowledged incidents queue once. Sends are at least a second apart. Repeat per incident on the ladder, never sooner than its next step, and from the 30-minute repeat on also send to the next configured channel; there is no daily count cap. An owner test alert exercises delivery. The weekly check supplies the fixed `--check` argument for the executable to exercise its route silently. Failed delivery shows on the bar and screen, produces `self.line_dead` and tries the next channel in order. A configured link base is an HTTPS origin. Commands have send-only authority. All answers, including release of a hold, go through the signed-in page.
 
@@ -2092,7 +2103,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-222 — `webSupervisor` in `web/test/e2e_supervisor.mjs` and `liveSupervisor` in `web/test/e2e_livesupervisor.mjs` cover the settings tab, switch, project pool, draft after refusal, portable settings, line test and surface preview.
 - [x] AC-223 — `webSupervisor` covers the scoreboard, holds, scorecard, investigation and paged literal evidence at desktop and phone widths in Chromium and WebKit. `liveSupervisor` verifies the two-project collector and screen.
 - [x] AC-224 — `ac224_incident_grouping_and_clear` and `ac224_distinct_fingerprints_share_subject_and_clear_independently` cover grouping, level changes, missing input and recovery; `ac213_a_waiting_p0_task_reaches_the_owner_and_resolves_when_it_leaves_todo` checks that an age that only grew adds no timeline event. `liveIncidents` covers an actual collector outage and recovery. `e2e_supervisor.py` checks delivery failure. `e2e_supervisor_target.py` checks in a private terminumd, its red target's Bug task and re-run notice seeded in the store, that a red not yet run again stays quiet, a confirmed one tied to a never line opens one level 3 incident, and its Bug task's end gives the all-clear on it.
-- [x] AC-225 — `liveIncidents` in `web/test/e2e_liveincidents.mjs` drills a level 3 signal with two signed-in browsers and standalone Files, the pinned card and its timeline. Hold labels and action keys are exercised under AC-245.
+- [x] AC-225 — `liveIncidents` in `web/test/e2e_liveincidents.mjs` drills a level 3 signal with two signed-in browsers and standalone Files, the pinned card and its timeline, with recovery before and after acknowledgment. `webIncidentRecovery` covers simultaneous alerts and recoveries. Hold labels and action keys are exercised under AC-245.
 - [x] AC-226 — `ac226_owner_keys_are_audited_once_and_do_not_clear_the_cause` and `liveIncidents` cover snooze, acknowledgment, the recorded actor and time, and refusal without sign-in.
 - [x] AC-227 — `ac227_bounded_channel_stdin_and_exit` and `ac227_templates_exclude_case_prose_and_use_only_a_validated_origin` cover execution and the four templates. `scripts/e2e_supervisor.py` exercises signed-in configuration, the watchdog's notice and its all-clear. `e2e_supervisor_comms.py` covers the thread that queues the answer notice.
 - [x] AC-228 — `ac228_repeat_escalation_snooze_and_acknowledgment`, `ac228_acknowledged_incident_updates_keep_the_cool_down` and `ac228_quiet_hours_defer_ordinary_notices_and_keep_all_incidents` exercise the ladder, update cool-down and quiet hours. `ac228_an_incident_that_cleared_during_quiet_hours_sends_one_all_clear`, `ac228_a_waiting_notice_takes_quiet_hours_eligibility_from_its_own_latest_state`, `ac228_a_waiting_page_goes_only_while_the_owner_still_needs_it` and `ac228_a_supervisor_turned_back_on_pages_its_open_incidents_once` cover the stale backlog after quiet hours and after the Supervisor is turned back on.

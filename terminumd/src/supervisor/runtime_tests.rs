@@ -282,6 +282,12 @@ async fn ac219_independent_watchdog_reports_three_misses_once_and_honors_recover
     let fault = supervisor::signals(s, PROJECT).unwrap().pop().unwrap();
     assert_eq!((&*fault.detector, fault.level, fault.count), ("self.collector_dead", 3, 1));
     assert_eq!(fault.evidence, [Evidence::SupervisorHeartbeat { project: PROJECT.into(), last_ok: Some(NOW) }]);
+    // AC-225. The same unread incident changes from an active alert to a recovery.
+    let notice = || s.snapshot(SCHEMA, |tx| Ok(json!(supervisor::incidents_api::pending(tx)?[0]))).unwrap();
+    let alert = notice();
+    assert_eq!(alert["headline"],"Monitoring delayed");
+    assert_eq!(alert["resolved"],false);
+    assert!(alert["happened"].as_str().unwrap().contains("at least 30 seconds"));
     let raised: Option<i64> = s.with(|tx| tx.query_row("SELECT raised_at FROM supervisor_miss_checks
         WHERE project = ?1 AND source = 'watchdog'", [PROJECT], |r| r.get(0)).map_err(sql)).unwrap();
     assert_eq!(raised, Some(NOW + 3 * BEAT), "the delivering watchdog transaction counts as timely");
@@ -290,6 +296,13 @@ async fn ac219_independent_watchdog_reports_three_misses_once_and_honors_recover
     collect_project(&app, &ready(s), || NOW + 3 * BEAT).unwrap();
     report_dead(s, &app.supervisor.beats, &live, live.last_ok, NOW + 3 * BEAT).unwrap();
     assert_eq!(supervisor::signals(s, PROJECT).unwrap()[0].state, State::Resolved);
+    let restored = notice();
+    assert_eq!(restored["id"], alert["id"]);
+    assert_eq!(restored["headline"],"Monitoring restored");
+    assert_eq!(restored["resolved"],true);
+    assert_eq!(restored["needed"],"No action needed.");
+    assert_eq!(restored["no_answer"],"");
+    assert!(restored["happened"].as_str().unwrap().contains("may have been out of date"));
 }
 
 // AC-219: the watchdog's own tick late by about the collector's silence is a stall of the whole process, said

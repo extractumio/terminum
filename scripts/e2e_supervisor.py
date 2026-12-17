@@ -139,7 +139,10 @@ def main():
               fault["last_ok"] >= last_ok and read("SELECT last_ok FROM project_supervisor WHERE project = ?", (api_id,)) == [(fault["last_ok"],)]
               and signals(api_id).get("self.collector_dead") == 1 and not signals(web_id))
         last_ok = fault["last_ok"]
-        opened = wait_for(lambda: incident("missed"), bool, 15)
+        opened = wait_for(lambda: incident("without a monitoring update"), bool, 15)
+        check("AC-225 a live monitoring delay describes its impact and a next step",
+              opened["headline"] == "Monitoring delayed" and not opened["resolved"]
+              and "out of date" in opened["needed"] and "investigate" in opened["no_answer"])
         incident_id = opened["id"]
         alert = (f"Critical incident {incident_id} · Incident level. Active signals: 1. Acknowledge in Terminum.\n"
                  f"https://terminum.example/supervisor/?project={api_id}&incident={incident_id}#incident-{incident_id}\n")
