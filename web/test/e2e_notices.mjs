@@ -22,7 +22,10 @@ const FULL = { t: "notice", id: CODEX, kind: "fullScreen", title: "Codex runs fu
 const box = (page) => page.evaluate(() => {
   const d = document.getElementById("noticebox"), r = d.getBoundingClientRect(), close = document.getElementById("noticeclose").getBoundingClientRect();
   const restart = document.getElementById("noticerestart");
-  return { restart: !restart.hidden, restartH: restart.getBoundingClientRect().height, open: d.open, title: document.getElementById("noticetitle").textContent, focus: document.activeElement?.id ?? "",
+  const primary = d.querySelectorAll(".actions button.primary");
+  const closePrimary = primary.length === 1 && primary[0].id === "noticeclose"
+    && getComputedStyle(primary[0]).backgroundColor === getComputedStyle(document.querySelector("#newsess .primary")).backgroundColor;
+  return { closePrimary, restart: !restart.hidden, restartH: restart.getBoundingClientRect().height, open: d.open, title: document.getElementById("noticetitle").textContent, focus: document.activeElement?.id ?? "",
     cmds: [...d.querySelectorAll(".noticecmd code")].map((c) => c.textContent), copies: d.querySelectorAll(".noticecmd button").length,
     ticked: document.getElementById("noticeoff").checked, inside: r.left >= 0 && r.right <= innerWidth + 0.5 && r.top >= 0 && r.bottom <= innerHeight + 0.5,
     closeH: Math.round(close.height), wide: document.documentElement.scrollWidth <= innerWidth };
@@ -74,6 +77,7 @@ export async function webNotices(browser, name) {
     const after = await box(page);
     check("AC-306 a window with a restart line has Restart, focus still on Close" + (phone ? ", a finger's size" : "") + "; a window without has none",
       !one.restart && !two.restart && three.restart && three.focus === "noticeclose" && three.inside && (!phone || three.restartH >= 40), JSON.stringify(three));
+    check("AC-306 Close alone has the primary fill, with or without Restart", one.closePrimary && two.closePrimary && three.closePrimary);
     check("AC-306 Restart asks terminumd for that pane once, closes the window and turns nothing off",
       asked.length === 1 && asked[0].id === CODEX && !after.open && f.sent.filter((m) => m.t === "notices").length === 1, JSON.stringify(asked));
 

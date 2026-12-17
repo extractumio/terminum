@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::tasks::ops::{self, NewTask, rows, sql};
-use super::{DAY, probe_gate::{Gate, Sample}, settings::{self, Level}};
+use super::{DAY, probe_gate::{BLOCKER, Gate, Sample}, settings::{self, Level}};
 
 struct Opportunity<'a> {
     metric: &'a str,
@@ -26,17 +26,23 @@ impl Opportunity<'_> {
     }
 }
 
+fn fresh(b: &Sample, now: i64) -> bool {
+    !b.workload.is_empty() && (now-2*DAY..=now).contains(&b.at)
+}
+
 pub(super) fn recent_pair(a:&Sample, b:&Sample, now:i64) -> bool {
-    a.at >= now-super::WEEK && b.at >= now-2*DAY && b.at <= now && b.at > a.at
-        && !b.workload.is_empty() && a.workload == b.workload
+    a.at >= now-super::WEEK && fresh(b, now) && b.at > a.at && a.workload == b.workload
 }
 
 fn opportunity<'a>(metric: &'a str, series: &'a [Sample], now: i64) -> Option<Opportunity<'a>> {
-    let [prior @ .., a, b] = series else { return None };
+    let (b, prior) = series.split_last()?;
+    let mut o = Opportunity { metric, baseline:b.value, goal:0., at:b.at, commit:&b.commit, workload:&b.workload,
+        optimization:false, runs:0, ready:true, effort:1800. };
+    if metric == BLOCKER { return (fresh(b,now) && b.value==1.).then_some(o); }
+    let (a, prior) = prior.split_last()?;
     if !recent_pair(a,b,now) { return None; }
     let baseline = a.value.min(b.value);
-    let mut o = Opportunity { metric, baseline, goal:0., at:b.at, commit:&b.commit, workload:&b.workload,
-        optimization:false, runs:0, ready:true, effort:1800. };
+    o.baseline = baseline;
     if metric.ends_with(".failure") { return (baseline==1.).then_some(o); }
     let mut stable = None;
     if let [..,x,y,z] = prior && x.at>=now-21*DAY && [x,y,z].iter().all(|s| s.workload==b.workload) {
@@ -141,11 +147,14 @@ fn commission(tx: &Transaction, project: &str, o: Opportunity, at: i64) -> Resul
     let by = crate::roles::supervisor::author(tx, project)?;
     let metric = o.metric;
     let (action, kind, severity, count) = if o.optimization {
-        ("Optimize sustained cost of", "Debt", "P2", "Five")
-    } else { ("Repair repeated regression in", "Bug", "P1", "Two") };
+        ("Optimize sustained cost of", "Debt", "P2", "Five comparable runs")
+    } else if metric == BLOCKER {
+        ("Repair blocking check", "Bug", "P1", "One direct rehearsal")
+    } else { ("Repair repeated regression in", "Bug", "P1", "Two comparable runs") };
     let title = format!("{action} {metric}");
-    let text = format!("{count} comparable runs show {metric} at or above {:.2}. Latest commit {}. Target ≤ {:.2}.\n\n\
-        Reproduce on the same input before changing code. Identify the shared cause, including repeated work in the Supervisor itself. \
+    let source = if metric == BLOCKER { "Inspect the rehearsal summary and the blocking runner log for this commit. " } else { "" };
+    let text = format!("{count} with {metric} at or above {:.2}. Latest commit {}. Target ≤ {:.2}.\n\n\
+        {source}Reproduce on the same input before changing code. Identify the shared cause, including repeated work in the Supervisor itself. \
         If it cannot be reproduced or needs a policy, security, migration or architectural change, stop and ask the owner. \
         Add an early regression check. Preserve coverage, budgets, selection rules and measurement code. \
         Compare the baseline and patch under the same load. Integrate only a passing, measured improvement through the project queue. \
@@ -155,6 +164,11 @@ fn commission(tx: &Transaction, project: &str, o: Opportunity, at: i64) -> Resul
         project: Some(project.into()), severity: Some(severity.into()), owner: Some(by.clone()), ..Default::default() }, at)?;
     ops::set_budget(tx, &by, &task.id, Some(30), at)?;
     super::task_policy::mark_card(tx, &task)?;
+    if metric.ends_with(".failure") {
+        let source = json!({"failure_commit":o.commit});
+        let note = format!("Source: {metric} at {} on {} (workload {}).", o.at, o.commit, o.workload);
+        ops::log(tx, &task.key, &by, "comment", &note, Some(&source), at)?;
+    }
     tx.execute("INSERT INTO supervisor_experiments
         (project,metric,episode,task,baseline,goal,evidence_at,creation_event,workload,optimization)
         VALUES (?1,?2,?3,?4,?5,?6,?3,(SELECT max(rowid) FROM events WHERE task=?4),?7,?8)",
@@ -218,6 +232,9 @@ fn evaluate(tx: &Transaction, project: &str, gate: &Gate) -> Result<(), String> 
                 break;
             }
         }
+        if metric == BLOCKER && verdict == "improved" && value == Some(1.) {
+            verdict = "recurred";
+        }
         tx.execute("UPDATE supervisor_experiments SET observed=?2,samples=?3,verdict=?4,
             saved_seconds=coalesce(saved_seconds,?5) WHERE task=?1",
             params![task,value,observed.len() as i64,verdict,saved]).map_err(sql)?;
@@ -252,7 +269,7 @@ pub(crate) fn confirmed_red(tx:&Transaction, project:&str, task:&str, steps:&[St
           AND t.parent IS NULL AND t.severity='P1' AND t.budget_seconds IS NULL
           AND NOT EXISTS (SELECT 1 FROM events WHERE task=t.id AND author!='dispatcher')
           AND NOT EXISTS (SELECT 1 FROM supervisor_experiments x WHERE x.project=?1 AND x.metric=?3
-             AND x.verdict NOT IN ('improved','recurred','workload_changed','unversioned'))",
+             AND x.verdict NOT IN ('improved','recurred','recovered','workload_changed','unversioned'))",
         (project,task,&metric),|r|r.get(0)).optional().map_err(sql)?;
     let Some(id)=slug else {return Ok(())};
     let target: Option<String> = tx.query_row("SELECT ran_sha FROM integration_red WHERE project=?1",
@@ -287,7 +304,7 @@ pub(crate) fn recheck_stalled(tx: &Transaction, project: &str, task: &str, now: 
 fn candidates<'a>(tx:&Transaction, project:&str, gate:&'a Gate, now:i64) -> Result<Vec<Opportunity<'a>>,String> {
     let mut found = Vec::new();
     for (metric,series) in &gate.samples {
-        if !clean_pair(gate,metric) { continue; }
+        if metric.ends_with(".seconds") && !clean_pair(gate,metric) { continue; }
         let Some(mut o) = opportunity(metric,series,now) else { continue };
         if o.optimization && o.ready {
             o.ready = clean_window(gate,metric,series[series.len()-5].at,o.at,5);
@@ -305,8 +322,8 @@ fn candidates<'a>(tx:&Transaction, project:&str, gate:&'a Gate, now:i64) -> Resu
             if let Some((_,effort))=costs.iter().find(|(metric,_)| metric==o.metric) { o.effort = *effort; }
         }
     }
-    found.sort_by(|a,b| (a.optimization,!a.metric.ends_with(".failure"))
-        .cmp(&(b.optimization,!b.metric.ends_with(".failure"))).then_with(|| b.score().total_cmp(&a.score())));
+    found.sort_by(|a,b| (a.metric != BLOCKER,a.optimization,!a.metric.ends_with(".failure"))
+        .cmp(&(b.metric != BLOCKER,b.optimization,!b.metric.ends_with(".failure"))).then_with(|| b.score().total_cmp(&a.score())));
     Ok(found)
 }
 
@@ -322,11 +339,13 @@ pub(super) fn invalidate(tx: &Transaction, project:&str) -> Result<(), String> {
         .map(drop).map_err(sql)
 }
 
-pub(super) fn observe(tx: &Transaction, project: &str, gate: &Gate, now: i64) -> Result<Option<String>, String> {
+pub(super) fn observe(tx: &Transaction, project: &str, gate: &Gate, now: i64) -> Result<Vec<String>, String> {
     evaluate(tx, project, gate)?;
     invalidate(tx,project)?;
     let permission = permissions(tx,project)?;
-    if !permission.repair && !permission.optimize { return Ok(None); }
+    let mut changed = Vec::new();
+    if !permission.repair && !permission.optimize { return Ok(changed); }
+    if permission.repair { changed = recovery::recover(tx,project,gate,now)?; }
     // Retire untouched, never-started episodes only on positive evidence of a new workload.
     let queued = rows(tx,"SELECT x.task,x.metric,x.workload,x.episode FROM supervisor_experiments x
         JOIN tasks t ON t.id=x.task AND t.project=x.project WHERE x.project=?1 AND NOT x.red_target
@@ -345,18 +364,19 @@ pub(super) fn observe(tx: &Transaction, project: &str, gate: &Gate, now: i64) ->
     let mut created = None;
     for o in candidates {
         if !o.ready || !permission.allows(o.optimization) { continue; }
-        let prior = tx.query_row("SELECT task, verdict FROM supervisor_experiments WHERE project=?1 AND metric=?2
-            AND workload=?3 AND verdict NOT IN ('workload_changed','unversioned') ORDER BY episode DESC LIMIT 1", (project,o.metric,o.workload), |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))
+        let prior = tx.query_row("SELECT task, verdict, evidence_at FROM supervisor_experiments WHERE project=?1 AND metric=?2
+            AND workload=?3 AND verdict NOT IN ('workload_changed','unversioned') ORDER BY episode DESC LIMIT 1", (project,o.metric,o.workload), |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?)))
             .optional().map_err(sql)?;
-        if let Some((task, state)) = prior {
+        if let Some((task, state, last)) = prior {
             if state == "queued" {
                 tx.execute("UPDATE supervisor_experiments SET evidence_at=?2 WHERE task=?1 AND NOT red_target AND optimization=?3", (task,o.at,o.optimization)).map_err(sql)?;
             }
-            if state != "recurred" { continue; }
+            if state != "recurred" && !(state == "recovered" && o.at > last) { continue; }
         }
         if created.is_none() { created = commission(tx, project, o, now)?; }
     }
-    Ok(created)
+    changed.extend(created);
+    Ok(changed)
 }
 
 pub(super) fn report(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
@@ -404,6 +424,9 @@ pub(crate) fn guard(store: &crate::tasks::store::Store, project:&str, tasks:&[St
     }
     Ok(())
 }
+
+#[path="experiment_recovery.rs"]
+mod recovery;
 
 #[cfg(test)]
 #[path="experiment_tests.rs"]

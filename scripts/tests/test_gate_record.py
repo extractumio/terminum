@@ -117,6 +117,19 @@ class Record(Repo, unittest.TestCase):
             self.run_with({"page": {"result": "pass"}})
         self.assertFalse(lately(), "two of the last seven")
 
+    def test_ac315_nightly_names_the_blocker_once_without_a_second_task(self):
+        def local():
+            gate_record.append(self.repo, {"kind": "gate", "by": "rehearse", "commit": self.head,
+                                           "content": "suite", "steps": {}, "result": "pass"})
+        local()
+        gate_record.append(self.repo, {"kind": "rehearse", "commit": self.head, "content": "suite",
+                                       "blocking_check": "fail"})
+        report = "\n".join(gate_record.nightly(self.repo))
+        self.assertIn("BLOCKER: Mac test runner", report)
+        self.assertNotIn("TASK:", report)
+        local()
+        self.assertNotIn("BLOCKER:", "\n".join(gate_record.nightly(self.repo)))
+
     def test_the_nightly_report_names_each_red_step_and_the_commits_since_the_last_pass(self):  # AC-202
         self.assertEqual(gate_record.nightly(self.repo), ["nightly: no rehearsal's full run in the record"])
         self.pass_whole(self.head)

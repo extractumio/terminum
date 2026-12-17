@@ -58,6 +58,8 @@ class Chain(Repo, unittest.TestCase):
             return False, release_turn.COULD_NOT_RUN[3]
         self.mac_order = len(self.calls)   # the full run's call not made yet: it starts first
         log.write_text("FAIL [webkit 1400×900] AC-31 live: x\nFAIL (1 of 2673)\n" if self.mac[0] else "PASS (2673 checks)\n")
+        with log.open("a") as out:
+            print("mac-tools 0123456789abcdef", file=out)
         return self.mac
 
     def release(self, tag, head, said="", rehearsing=False, retried=()):
@@ -134,6 +136,29 @@ class Chain(Repo, unittest.TestCase):
         self.assertEqual(self.chain(), 1)
         self.assertEqual(self.last()["result"], "red: the full run and the Mac test runner")
         self.assertIn("release: failing tests here and on the Mac test runner stop it: nothing is public", self.said)
+
+    def test_ac315_only_direct_rehearsals_prove_a_blocker(self):  # AC-315
+        self.mac = (True, "")
+        self.assertEqual(self.chain(True), 1)
+        self.assertEqual(self.last()["blocking_check"], "fail")
+        version = self.last()["workloads"]["release"]
+        self.mac = (False, "")
+        self.assertEqual(self.chain(True), 0)
+        self.assertEqual(self.last()["blocking_check"], "pass")
+        self.assertEqual(self.last()["workloads"]["release"], version)
+        self.assertEqual(self.chain(), 0)
+        self.assertNotIn("blocking_check", self.last())
+        self.mac = (False, "runner unavailable")
+        self.assertEqual(self.chain(True), 0)
+        self.assertNotIn("blocking_check", self.last())
+
+    def test_ac315_changed_content_cannot_verify_a_commit(self):
+        def changed(*args):
+            (self.repo / "a.txt").write_text("different content")
+            return self.mac_checks(*args)
+        with mock.patch.object(release_turn, "mac_checks", changed):
+            self.assertEqual(self.chain(True), 0)
+        self.assertNotIn("workloads", self.last())
 
     def test_the_mac_runners_checks_start_before_the_full_run(self):  # AC-200
         self.chain()

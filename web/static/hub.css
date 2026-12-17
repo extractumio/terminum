@@ -3,13 +3,20 @@
 body.hub-page { overflow: hidden; min-height: 0; }
 .hub-page #mpage { height: 100dvh; min-height: 0; }
 .hub-page .merr { padding: var(--sp-2) var(--gutter); }
-.hub { display: grid; flex: 1; min-height: 0; grid-template-columns: clamp(300px, 26%, 380px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr); position: relative; }
+.hub { display: flex; flex: 1; min-height: 0; position: relative; }
+#hubpanes { display: grid; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) var(--reader-w, 50%);
+  grid-template-rows: minmax(0, 1fr); }
+#hubgrip { position: absolute; inset: 0 -6px 0 auto; width: 12px; z-index: 1; cursor: col-resize;
+  touch-action: none; display: grid; place-items: center; }
+#hubgrip::after { content: ""; width: var(--sp-1); height: var(--h-touch); border-radius: var(--key-r);
+  background: var(--muted); box-shadow: var(--m-edge-ctl); }
+#hubgrip:is(:focus-visible, :active)::after { background: var(--accent); }
+@media (hover: hover) { #hubgrip:hover::after { background: var(--accent); } }
 .hub :is(h2,h3,p,pre) { margin: 0; }
 .hub h2 { font-size: var(--fs-title); font-weight: var(--fw-head); }
 .hub h3 { font-size: var(--fs-small); }
 .hub-list, .hub-reader, .hub-file { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: var(--sp-2); }
-.hub-list { background: var(--chrome); padding: var(--sp-2); }
+.hub-list { position: relative; background: var(--chrome); padding: var(--sp-2); }
 .hub-list .seg button { flex: 1 1 auto; justify-content: center; padding: 0 var(--sp-2); white-space: nowrap; }
 .hub-list .field { font: var(--fs-small) var(--ui); padding: var(--sp-2) var(--field-px); width: 100%; }
 .hrow { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex-wrap: wrap; }
@@ -49,13 +56,14 @@ body.hub-page { overflow: hidden; min-height: 0; }
 .hub-box .hsetting select { width: auto; }
 .hub .hback { display: none; }
 @media (min-width: 1100px) {
-  .hub:has(.hub-file:not([hidden])) { grid-template-columns: clamp(300px,26%,380px) minmax(0,1fr) clamp(280px,28%,420px); }
+  .hub-file { flex: 0 0 clamp(280px, 28%, 420px); }
 }
 @media (max-width: 1099px) {
   .hub-file { position: absolute; inset: 0 0 0 auto; width: min(440px,100%); z-index: 1; }
 }
 @media (max-width: 860px) {
-  .hub { grid-template-columns: 100%; }
+  #hubpanes { grid-template-columns: 100%; }
+  #hubgrip { display: none; }
   .hub .hback { display: inline-flex; }
   .hub.open .hub-list, .hub:not(.open) .hub-reader, .hub-page #bar .mgrow, .hub-page #bar .msum { display: none; }
   .hub .hwrap, .hub .field, .hub-box .field, .hub-list .seg button { min-height: var(--h-touch); }

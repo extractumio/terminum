@@ -11,6 +11,10 @@ cc_said=$(cc --version 2>&1) || { echo "ci_mac: the runner's compiler does not r
 export RUSTUP_TOOLCHAIN=1.98.1
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal >/dev/null || exit 4
 echo "== $(hostname) $(sw_vers -productVersion), load $(sysctl -n vm.loadavg)"
+# AC-315. Only a digest of the runner tools enters the measurement.
+python3 -c 'from pathlib import Path
+from scripts.step_keys import fingerprint, key
+print("mac-tools", key({}, [], fingerprint(Path.cwd())))' || echo "Mac workload unavailable"
 make test
 (cd terminumd && TM_LAUNCHD_TEST=1 cargo test --locked --test launchd)
 (cd ui && npx playwright-core install chromium webkit >/dev/null) || exit 4

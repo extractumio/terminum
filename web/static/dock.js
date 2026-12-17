@@ -40,30 +40,7 @@ export function dockGrip({ store, cellWidth, onResize }) {
     if (shown) onResize();                         // a Files not docked leaves the terminal as it is
   }
   set(want, false);
-  grip.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    grip.setPointerCapture(e.pointerId);
-    const right = $("main").getBoundingClientRect().right, off = side() - (right - e.clientX);   // no jump where it is held
-    document.body.classList.add("docksizing");   // the iframes let the pointer through (dock.css)
-    const at = (ev) => right - ev.clientX + off;
-    let frame = 0, last = null;                    // one width a frame, however many moves
-    const move = (ev) => { last = ev; if (!frame) frame = requestAnimationFrame(() => { frame = 0; set(at(last), false); }); };
-    const end = (ev) => {
-      cancelAnimationFrame(frame);
-      if (ev.type === "pointerup") set(at(ev), true);
-      document.body.classList.remove("docksizing");
-      for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) grip.removeEventListener(t, f);
-    };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", end);
-    grip.addEventListener("pointercancel", end);
-  });
-  grip.addEventListener("keydown", (e) => {
-    const step = { ArrowLeft: SIDE.step, ArrowRight: -SIDE.step }[e.key];   // left widens Files
-    if (step) { e.preventDefault(); set(side() + step, true); }
-  });
-  grip.addEventListener("dblclick", () => set(SIDE.def, true));
+  widthGrip(grip, side, set, () => set(SIDE.def, true));
   // another window width or Files docked again: the chosen width, within that width's bounds
   let docked = document.body.classList.contains("docked"), mainW = 0;
   new ResizeObserver(() => { if ($("main").clientWidth !== mainW) { mainW = $("main").clientWidth; set(want, false); } }).observe($("main"));
@@ -72,4 +49,38 @@ export function dockGrip({ store, cellWidth, onResize }) {
     docked = !docked;
     if (docked) set(want, false);
   }).observe(document.body, { attributeFilter: ["class"] });
+}
+
+/** Left edge of a right pane (Files and Hub). Preview while dragging and save on release. */
+export function widthGrip(grip, width, set, reset) {
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const initial = width() + e.clientX;   // no jump where it is held
+    document.body.classList.add("docksizing");   // the iframes let the pointer through (dock.css)
+    const at = (ev) => initial - ev.clientX;
+    let frame = 0, last = null;                    // one width a frame, however many moves
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      last = ev;
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; set(at(last), false); });
+    };
+    const end = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      cancelAnimationFrame(frame);
+      if (ev.type === "pointerup") set(at(ev), true);
+      document.body.classList.remove("docksizing");
+      for (const [t, f] of [["pointermove", move], ["pointerup", end], ["pointercancel", end], ["lostpointercapture", end]]) grip.removeEventListener(t, f);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+    grip.addEventListener("lostpointercapture", end);
+  });
+  grip.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: SIDE.step, ArrowRight: -SIDE.step }[e.key];   // left widens the right pane
+    if (step) { e.preventDefault(); set(width() + step, true); }
+  });
+  grip.addEventListener("dblclick", reset);
 }

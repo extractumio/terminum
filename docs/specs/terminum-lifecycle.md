@@ -561,6 +561,11 @@ Scenario: AC-104 happy path — targeted checks green, the tree lands
   And on green it is pushed to origin main, never forced
   And the primary checkout is fast-forwarded to it, the tree is deleted by scripts/delete_worktree.sh, and it prints "landed 4f2a91c07 on origin/main"
 
+Scenario: AC-104 edge — notice actions
+  Given a change to the session page markup, notice logic or notice appearance check
+  When targeted checks run off a Mac
+  Then Chromium runs the notice appearance check before integration
+
 Scenario: AC-104 failure — a red check lands nothing
   Given a targeted check of the worktree fails, or a check of its smoke set
   When make land runs
@@ -1344,6 +1349,11 @@ Scenario: AC-202 — what a nightly red teaches the landing
   Given a nightly red step the landing's checks could have caught (its code changed by one landing, its check outside that landing's targeted checks and smoke set)
   When the task that fixes it lands
   Then it also adds a landing check, or an entry of check_changed.py's mapping, that would have caught it (CLAUDE.md §8)
+
+Scenario: AC-202 edge — the Mac suite blocks publication
+  Given a rehearsal runs the Mac suite directly
+  Then record its result and workload as the blocking check for AC-315
+  And omit that proof for an unavailable runner or a reused pass
 
 Scenario: AC-202 happy path — the weekly review
   Given the project's schedule "Weekly review", Mondays at 06:00
