@@ -5,6 +5,7 @@
 // stands right of the terminal; a working session's bar pulses also with Reduce Motion; the
 // text is the theme's size, − and + a step on it, also when an older page kept a size of its own.
 
+import { checkBand } from "./splitband.mjs";
 import { check, runningIn } from "./check.mjs";
 import { drawn, group, item, openPage, pause, PHONE, THEME, WIDE, pressFab } from "./fake.mjs";
 
@@ -62,6 +63,7 @@ export async function webSplit(browser, name) {
     return { right: document.getElementById("termrow").classList.contains("right"), beside: q.left >= t.right - 1 && Math.abs(q.top - t.top) < 2 }; });
   check("split: a quick shell on the right stands right of the terminal", side.right && side.beside, JSON.stringify(side));
 
+  await checkBand(page, "#quickgrip", "AC-88");
   const quickWidth = async () => (await page.locator("#quick").boundingBox()).width;
   const initial = await quickWidth();
   await page.locator("#quickgrip").press("ArrowLeft");

@@ -21,23 +21,24 @@ const small = (text) => el("span", "msum", text);
 // Keep a share of the space left after a file opens. A narrower viewport never overwrites it.
 function readerWidth() {
   const grip = $("hubgrip"), panes = $("hubpanes");
+  let total = 0;
   const min = 300, listMin = 280, saved = read("hubReaderShare");
   grip.setAttribute("aria-valuemin", String(min));
   let share = Number.isFinite(saved) && saved > 0 && saved < 1 ? saved : 0.5;
   function set(px, save) {
-    const total = panes.clientWidth;
-    if (!grip.offsetWidth || !total) return;
+    if (!total) return;
     const max = total - listMin, width = Math.max(min, Math.min(max, px));
     panes.style.setProperty("--reader-w", width + "px");
     grip.setAttribute("aria-valuenow", String(Math.round(width)));
     if (save) write("hubReaderShare", share = width / total);
   }
   splitter(grip, { size: () => reader.getBoundingClientRect().width, set, reverse: () => true,
-    reset: () => set(panes.clientWidth / 2, true) });
+    reset: () => set(total / 2, true) });
   new ResizeObserver(() => {
-    if (!grip.offsetWidth) return;
-    grip.setAttribute("aria-valuemax", String(panes.clientWidth - listMin));
-    set(panes.clientWidth * share, false);
+    total = grip.offsetWidth ? panes.clientWidth - grip.offsetWidth : 0;
+    if (!total) return;
+    grip.setAttribute("aria-valuemax", String(total - listMin));
+    set(total * share, false);
   }).observe(panes);
 }
 

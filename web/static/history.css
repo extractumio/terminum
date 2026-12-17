@@ -4,8 +4,9 @@
    on one line that starts with its time, right over what was sent in the terminal's font. */
 #hpage { --rail-w: 232px; --read-w: 900px; }   /* the rail; the widest a list of prose reads: about 100 characters of the terminal's font */
 #mpage { --strip-ink: color-mix(in srgb, var(--t-fg) 30%, var(--t-bg)); --row-on: color-mix(in srgb, var(--accent) 16%, var(--chrome)); }
-#hpage { display: grid; grid-template-columns: var(--rail-w) minmax(0, var(--read-w)); grid-template-areas: "pages tools" "rail main";
-  column-gap: var(--sp-6); row-gap: var(--sp-3); align-items: start; padding: var(--sp-2) var(--gutter) 0; }
+#hpage { display: grid; grid-template-columns: var(--rail-w) var(--split-band) minmax(0, var(--read-w));
+  grid-template-rows: auto 1fr; grid-template-areas: "pages split tools" "rail split main"; column-gap: calc((var(--sp-6) - var(--split-band)) / 2); row-gap: var(--sp-3); align-items: start; padding: var(--sp-2) var(--gutter) 0; }
+#historygrip { grid-area: split; position: sticky; top: calc(var(--h-bar) + var(--sp-2)); height: calc(100dvh - var(--h-bar) - var(--sp-2)); }
 #hpage > .mpages { grid-area: pages; justify-self: start; }
 #htools { grid-area: tools; padding: 0; }   /* the tools' line (msgpage.css .mtools), in the list's column */
 #htools .search { flex: 1 1 260px; height: var(--key-h); }
@@ -97,7 +98,8 @@
 /* a narrow window, a touch screen: one column; the rail behind Filters, its groups side by side while they fit; a
    row's project and tasks on a line of their own, nothing indented under the time */
 @media (max-width: 1100px), (pointer: coarse) {
-  #hpage { grid-template-columns: minmax(0, var(--read-w)); grid-template-areas: "pages" "tools" "rail" "main"; }
+  #historygrip { display: none; }
+  #hpage { grid-template-rows: auto; grid-template-columns: minmax(0, var(--read-w)); grid-template-areas: "pages" "tools" "rail" "main"; }
   #htools .search { flex-basis: 100%; }
   #htools .search input { font-size: 16px; }        /* iOS does not zoom */
   #htools #hfilters { display: inline-flex; }

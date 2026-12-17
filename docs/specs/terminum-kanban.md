@@ -1199,7 +1199,9 @@ Scenario: AC-135 happy path — the session page's list
   And the list is one with the board's right part: its own surface and head, as on the session page
 
 Scenario: AC-135 happy path — one width
-  Given the list uses the shared Page splitter with a centered handle and accent on hover, focus and drag
+  Given the session list and board use the shared 12 px splitter band between panes
+  Then the indicator is hidden at rest and on hover, centered on the band while pressed, and hidden on release or cancellation
+  And keyboard focus marks the band without showing the drag indicator
   When the user drags the list's edge on the board or the session page or uses Left or Right on it
   Then the other page has the same width, at once if it is open
   And double-click restores the default width of 300 px on both

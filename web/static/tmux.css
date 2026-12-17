@@ -83,7 +83,6 @@ body:not([data-shown="term"]) #termrow { display: none; }
   background: var(--chrome); }
 #quick .qtitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #quickframe { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--t-bg); }
-#quickgrip { flex: 0 0 6px; background: var(--chrome); }
 #quickbtn[aria-pressed="true"] { color: var(--accent); }
 
 /* a page in embed mode is only a terminal: the quick shell inside its pane's page */

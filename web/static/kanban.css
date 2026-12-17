@@ -10,6 +10,10 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 .board-page :is(.nav-foot, #tip) { display: none; }
 .board-page #bar { flex: none; z-index: 9; padding-left: var(--gutter); padding-right: var(--gutter); }   /* on the columns' edges; its lists over the report's pane (8), under the phone's list sheet (10) */
 .board-page #sessions { padding-bottom: var(--gutter); }
+/* With the list open, its splitter occupies the board's left gutter. */
+@media (min-width: 861px) {
+  #app:not(.nav-hidden) :is(#agentbar, #schedbar, #board) { padding-left: 0; }
+}
 /* + Session under the one project's sessions shown, a key of its own width (terminum-dispatcher.md AC-142) */
 #sessions > #adhocsession { align-self: flex-start; }
 /* keys that do not fit go to a line of their own, never under the board's keys on the right */
@@ -29,6 +33,7 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
   #bar #filtersbtn { display: inline-flex; }
   #picks { flex-basis: 100%; }
   #picks:not(.open) { display: none; }
+  .board-page .colhead > .search { min-width: 72px; }   /* a narrow TODO track leaves room for the 44px sort keys */
 }
 #boardacts { display: flex; gap: var(--sp-2); margin-left: auto; }
 

@@ -922,6 +922,13 @@ Scenario: AC-151 happy path — words
   And the best matches stand under no day's head: each row's time says its day too ("Tue 14:32", "3 Nov 14:32")
   And the field's ? says how words are matched: whole or by their start, never their other forms
 
+Scenario: AC-151 happy path — width of the filters
+  Given the Messages page shows filters beside the reading column
+  When the owner drags the shared splitter band or uses its arrow keys
+  Then the rail changes width and keeps it across reloads in this browser
+  And double-click restores the default width
+  And the single-column view has no splitter
+
 Scenario: AC-151 happy path — quick filters and the address
   Given the rail's groups: Type (Prompts, under it each agent that has any, Commands), From (You, Dispatcher, Manager when it has any), When (Today, Last 7 days, Last 30 days, from and to), Project (each that has any, most first; "No project")
   When the user presses a row
@@ -1064,8 +1071,9 @@ Scenario: AC-167 happy path — tasks that wait
   Then Kanban's key counts the tasks that wait for the user or failed (terminum-kanban.md AC-117) on the session page and the board; the other pages do not count them
 
 Scenario: AC-167 edge — words where they fit
-  Then a page's head 620 px wide or more and a list's head 610 px wide or more show each section's icon and word, the keys of one width; a narrower page's head, and a list's head from 370 px, the shown section's word and the others' icons; a narrower list's head icons only
-  And as a list narrows the words fold from the right, one section at a time: Hub and Messages first (under 610 px), then Dashboard (under 520 px), then Sessions and Kanban (under 450 px), the shown one's last; none of them wraps the head to a second line
+  Then a page's head 620 px wide or more shows each icon and word on equal-width keys
+  And the session list gives its labelled section keys and [+ Session] the same horizontal padding as Files
+  And on a computer the list fits all five labels at 640 px, dropping Hub and Messages below that, Dashboard below 550 px, the other section's word below 460 px and the current section's below 370 px
   And in a list too narrow for one line (under about 270 px) the head's keys stand on a line under the sections; none is cut, none over another; the head is then taller, and the list's first group starts under the terminal's top
 
 Scenario: AC-167 edge — the filter gives its room

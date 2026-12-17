@@ -124,7 +124,7 @@ Scenario: AC-310 edge — expiry
 ```gherkin
 Scenario: AC-311 happy path — reader width
   Given a window wider than 860 px and no saved Hub split
-  Then the Inbox and reader each occupy half the space available beside any docked preview
+  Then the Inbox and reader each occupy half the space left by the shared splitter band and any docked preview
   When the owner drags the divider horizontally or focuses it and uses Left or Right
   Then the reader changes width and keeps its share across reloads in this browser
   And both panes stay usable as the window changes size or a file opens

@@ -71,7 +71,6 @@ function drawHead() {
   const n = unreadCount(), count = box.querySelector(".inboxcount");
   count.textContent = n ? String(n) : "";
   count.title = n ? `${plural(n, "report")} unread` : "";
-  document.getElementById("inboxgrip").hidden = st.folded;
   box.querySelector(".inboxfold").setAttribute("aria-expanded", String(!st.folded));
   box.querySelector(".inboxtitle").textContent = st.deleted ? "Inbox · Archived" : "Inbox";
   document.getElementById("navbtn")?.classList.toggle("hasunread", n > 0);   // a phone's list button (AC-267)
@@ -223,8 +222,8 @@ function inboxGrip(head) {
   }
   function restore() {
     // The old pane heights may exceed a newly shortened window. Leave room for both scrolling lists.
-    total = Math.max(0, Math.floor(nav.getBoundingClientRect().bottom - box.getBoundingClientRect().top));
-    min = Math.min(head.offsetHeight + 48, Math.floor(total / 2));
+    total = Math.max(0, Math.floor(nav.getBoundingClientRect().bottom - box.getBoundingClientRect().top - grip.offsetHeight));
+    min = Math.min(head.offsetHeight + 40, Math.floor(total / 2));
     max = Math.max(min, total - 120);
     grip.setAttribute("aria-valuemin", String(min));
     grip.setAttribute("aria-valuemax", String(max));

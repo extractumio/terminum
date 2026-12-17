@@ -14,6 +14,8 @@
   --sp-5: 20px;   /* dialog text → its buttons; the last field → the buttons on a touch screen */
   --sp-6: 24px;   /* section breaks */
   --gutter: var(--sp-3);
+  --split-band: var(--sp-3);
+  --segment-px: 11px;   /* between the ends of a labelled segment and its icon and word */
 
   /* ---- surfaces: elevation by background, never by a line; only --t-fg mixed into --t-bg ---- */
   --surface-0: var(--t-bg);                                         /* the terminal, Files, View */

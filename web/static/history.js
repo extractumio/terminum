@@ -4,12 +4,30 @@
 // kind, sender, days and project (the rail, historyrail.js), by session and task (a row's keys); the day
 // strip says when; a row opens its session at that message. Every choice is in the address: Back undoes
 // one, a link shows the same.
-import { el } from "./listparts.js";
+import { el, read, write } from "./listparts.js";
+import { splitter } from "./splitter.js";
 import { columns } from "./charts.js";
 import { button, showError } from "./kanbanutil.js";
 import { messageRow } from "./historyrows.js";
 import { drawChips, drawRail } from "./historyrail.js";
 import { $, NONE, addDays, api, dayLabel, loadMeta, monthOf, readQuery, today, writeQuery } from "./msgpage.js";
+
+function railWidth() {
+  const grip = $("historygrip"), page = $("hpage"), key = "history.railWidth";
+  const min = parseFloat(getComputedStyle(page).getPropertyValue("--rail-w")), max = 420;
+  grip.setAttribute("aria-valuemin", String(min));
+  grip.setAttribute("aria-valuemax", String(max));
+  function set(px, save) {
+    const width = Math.round(Math.max(min, Math.min(max, px)));
+    page.style.setProperty("--rail-w", width + "px");
+    grip.setAttribute("aria-valuenow", String(width));
+    if (save) write(key, width);
+  }
+  const saved = read(key);
+  set(Number.isFinite(saved) ? saved : min, false);
+  splitter(grip, { size: () => $("hrail").getBoundingClientRect().width, set, reset: () => set(min, true) });
+}
+railWidth();
 
 const KEYS = ["q", "sort", "from", "to", "project", "sender", "kind", "pane", "task"];
 /** The filters a chip lets go, all at once by Clear filters. */

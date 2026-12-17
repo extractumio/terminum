@@ -4,6 +4,7 @@
 // once the drag rests; kept across a reload; within 260 px and 60% of the column; ← → and a double
 // click (terminum-files.md AC-70).
 
+import { checkBand } from "./splitband.mjs";
 import { check, runningIn } from "./check.mjs";
 import { drawn, openPage, pause, WIDE } from "./fake.mjs";
 
@@ -30,12 +31,8 @@ export async function webDock(browser, name) {
   };
   const sizes = (from) => sent.slice(from).filter((m) => m.t === "size").map((m) => m.cols);
 
-  const handles = await page.evaluate(() => ["navgrip", "dockgrip"].map((id) => {
-    const e = document.getElementById(id), handle = getComputedStyle(e, "::after");
-    return [handle.width, handle.height, handle.backgroundColor, getComputedStyle(e).cursor, e.title];
-  }));
-  check("AC-135 AC-70 the sidebar and Files have the same visible vertical handle", handles[0][0] === "4px" &&
-    handles[0][1] === "44px" && handles[0][3] === "col-resize" && JSON.stringify(handles[0]) === JSON.stringify(handles[1]), JSON.stringify(handles));
+  await checkBand(page, "#navgrip", "AC-135");
+  await checkBand(page, "#dockgrip", "AC-70");
   const s0 = await state();
   const from = sent.length;
   await drag(-120);

@@ -4,6 +4,7 @@
 // shell's command from the page land in the store; words find them by rank, filters narrow them in
 // the address, Back undoes one; Open in session shows the pane at the message; the Dashboard counts
 // the human's only and a day leads to the same count in the history.
+import { checkBand } from "./splitband.mjs";
 import path from "node:path";
 import { boardKit, intoStore, nap } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
@@ -85,6 +86,11 @@ export async function liveHistory(page, opts) {
   check("AC-151 a shell's command says You, to a shell", /^\d\d:\d\d\|You\|→\|Shell\|/.test(shellHead.words) && /by-human/.test(shellHead.who), JSON.stringify(shellHead));
   const wide = await page.evaluate(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(); return { main: r("hmain").width, rail: r("hrail"), left: r("hmain").left, window: innerWidth }; });
   check("AC-151 the list is a reading column beside the quick filters' rail, however wide the window", wide.main <= 900 && wide.rail.width > 200 && wide.rail.right <= wide.left && wide.window >= 1400, JSON.stringify(wide));
+  await checkBand(page, "#historygrip", "AC-151");
+  await page.locator("#historygrip").press("ArrowRight");
+  check("AC-151 Right expands the filters", await page.locator("#hrail").evaluate((el) => el.offsetWidth) === wide.rail.width + 16);
+  await page.locator("#historygrip").dblclick();
+  check("AC-151 double click restores the rail width", await page.locator("#hrail").evaluate((el) => el.offsetWidth) === wide.rail.width);
   const railCounts = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll("#hrail .frow")].filter((r) => r.querySelector(".fnum")).map((r) => [r.querySelector(".pname").textContent, Number(r.querySelector(".fnum").textContent.replaceAll(",", ""))])));
   const all = await railCounts(), total = Number((await page.textContent("#hsum")).replace(/\D/g, ""));
   check("AC-151 the rail counts what each choice would show: prompts and commands, each agent, each sender", all.Prompts + all.Commands === total && all["Claude Code"] + all.Codex === all.Prompts && all.You + all.Dispatcher + all.Manager === total
@@ -379,7 +385,7 @@ export async function liveHistoryPhone(page, { base, shots }) {
     if (shots) await page.screenshot({ path: path.join(shots, `${p}-phone.png`), fullPage: true });
   }
   await page.goto(`${base}/history/`);
-  check("AC-151 the phone's filters stand behind one key", await page.isVisible("#hfilters") && !(await page.isVisible("#fsender")));
+  check("AC-151 the phone's filters stand behind one key", await page.isVisible("#hfilters") && !(await page.isVisible("#historygrip")) && !(await page.isVisible("#fsender")));
   await page.click("#hfilters");
   const rail = await page.evaluate(() => [...document.querySelectorAll("#hrail :is(.frow, input, button)")].map((r) => Math.round(r.getBoundingClientRect().height)));
   check("AC-151 Filters shows the quick filters, each row, field and key a finger's size, with no sideways scroll", await page.isVisible("#fsender") && rail.length >= 9 && rail.every((h) => h >= 44)
