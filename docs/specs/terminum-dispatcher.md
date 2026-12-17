@@ -1513,7 +1513,7 @@ Scenario: AC-292 failure — the command is not there on the host
 Scenario: AC-304 happy path — the project in view
   Given the session shown is api's, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
   Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once, side by side on one line while each keeps a bar wide enough to read, else one under another: its mark, its name in the mark's hover, and beside it its windows on one line, the shortest first: a window is a bar and, under the bar's ends, its name (5h, week, month, else its hours or days) and a note; the percent used is in the window's hover
-  And every mark stands in a box of one size, its top at its bars' top, and the bars and the captions of parts on one line share their tops
+  And every mark stands in a box of one size, its top at its bars' top (a mark whose drawing starts lower in its file, Claude Code's, is raised by that much), and the bars and the captions of parts on one line share their tops
   And the bar's fill is what is used, in AC-168's green, yellow and red, with no other mark on it
   And the title stands 12px clear of the first line under it
   And the board shows the same for the one project it shows
