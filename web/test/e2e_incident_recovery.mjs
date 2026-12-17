@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-225. The same popover can contain both an active alert and an unread recovery.
-import { check, runningIn } from "./check.mjs";
-import { drawn, LIGHT, openPage, shot, SIZES, THEME } from "./fake.mjs";
+import { check } from "./check.mjs";
+import { drawn, openPage, shot } from "./fake.mjs";
 import { INCIDENT, DATE, HOLD } from "./e2e_supervisor_fixtures.mjs";
 
 async function incidentRecovery(page, suffix, phone) {
@@ -44,17 +44,13 @@ async function incidentRecovery(page, suffix, phone) {
   } finally { await page.unroute(feed, send); }
 }
 
-export async function webIncidentRecovery(browser, engine) {
-  for (const [size, device] of SIZES) {
-    runningIn(`${engine} ${size}`);
-    const theme = device.hasTouch ? LIGHT : THEME;
-    const f = await openPage(browser, { device, secret: "a".repeat(64), stored: "a".repeat(64), hook(m, say) {
-      if (m.t === "sub") say({ t: "theme", sid: m.id, theme });
-    } });
-    try {
-      await drawn(f.page);
-      await incidentRecovery(f.page, `${engine}-${device.hasTouch ? "phone" : "wide"}`, device.hasTouch);
-      check("AC-225 no page errors", !f.errors.length, f.errors.join("\n"));
-    } finally { await f.close(); }
-  }
+export async function webIncidentRecovery(browser, device, suffix, theme) {
+  const f = await openPage(browser, { device, secret: "a".repeat(64), stored: "a".repeat(64), hook(m, say) {
+    if (m.t === "sub") say({ t: "theme", sid: m.id, theme });
+  } });
+  try {
+    await drawn(f.page);
+    await incidentRecovery(f.page, suffix, device.hasTouch);
+    check("AC-225 no page errors", !f.errors.length, f.errors.join("\n"));
+  } finally { await f.close(); }
 }

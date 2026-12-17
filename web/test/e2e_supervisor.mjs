@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+import { webIncidentRecovery } from "./e2e_incident_recovery.mjs";
 import { check, runningIn, until } from "./check.mjs";
 import { drawn, fakeBoard, openPage, ORIGIN, SIZES, serveRenderers, shot, THEME, LIGHT } from "./fake.mjs";
 import { surfacePreview } from "./e2e_surface_preview.mjs";
@@ -476,10 +477,10 @@ async function screen(page, suffix, phone) {
 }
 export async function webSupervisor(browser, engine) {
   for (const [size, device] of SIZES) {
-    const phone = device.hasTouch;
     runningIn(`${engine} ${size}`);
-    const suffix = `${engine}-${phone ? "phone" : "wide"}`;
-    const theme = phone ? LIGHT : THEME;
+    const suffix = `${engine}-${device.hasTouch ? "phone" : "wide"}`;
+    const theme = device.hasTouch ? LIGHT : THEME;
+    await webIncidentRecovery(browser, device, suffix, theme);
     const f = await openPage(browser, { device: { ...device, timezoneId: "America/Los_Angeles" }, hook(m, say) {
       if (m.t === "sub") say({ t: "theme", sid: m.id, theme });
     } });
@@ -488,8 +489,8 @@ export async function webSupervisor(browser, engine) {
       const settings = await fixture(f.page, theme);
       await f.page.goto(`${ORIGIN}/kanban/?project=api`);
       await f.page.waitForFunction(() => document.body.dataset.socket === "open");
-      await settingsTab(f.page, settings, suffix, phone);
-      await screen(f.page, suffix, phone);
+      await settingsTab(f.page, settings, suffix, device.hasTouch);
+      await screen(f.page, suffix, device.hasTouch);
       check("AC-222 AC-223 no page error", f.errors.length === 0, f.errors.join("\n"));
     } catch (e) {
       await shot(f.page, `supervisor-failure-${suffix}`);
