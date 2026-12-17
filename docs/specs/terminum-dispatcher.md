@@ -1479,7 +1479,7 @@ Scenario: AC-168 edge — not known, reset, old
   Then both stripes are empty and say "not known", and its window says how one comes: its usage command, `terminum statusline` in Claude Code's status line, a Codex turn's end
   When a window's reset time passes
   Then its stripe is empty and says "reset", not 0%
-  When the last reading is over an hour old
+  When the last reading is over two hours old, so an hourly one was missed
   Then the stripes fade, and their hover says "as of 14:05"
 
 Scenario: AC-168 failure — what is no reading
@@ -1513,7 +1513,7 @@ Scenario: AC-292 failure — the command is not there on the host
 Scenario: AC-304 happy path — the project in view
   Given the session shown is api's, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
   Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once, side by side on one line while each keeps a bar wide enough to read, else one under another: its mark, its name in the mark's hover, and beside it its windows on one line, the shortest first: a window is a bar and, under the bar's ends, its name (5h, week, month, else its hours or days) and a note; the percent used is in the window's hover
-  And every mark stands in a box of one size at the middle of its part, and the bars and the captions of parts on one line share their tops
+  And every mark stands in a box of one size, its top at its bars' top, and the bars and the captions of parts on one line share their tops
   And the bar's fill is what is used, in AC-168's green, yellow and red, with no other mark on it; the window's hover says how much of its time has passed
   And the title stands clear of the first line under it
   And the board shows the same for the one project it shows
@@ -1535,7 +1535,7 @@ Scenario: AC-304 edge — a host's project, no project, old and reset readings
   And where the kinds in view are read on two machines, each part has a line of its own over its windows with its kind's name and its host
   When the session shown is in no project, or the board shows several
   Then the widget names this machine and holds the kinds read on it, no agent's own limits
-  And a reading over an hour old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time has no note
+  And a reading over two hours old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time has no note
   And less than 10 minutes or 3% of a window gone, whichever is longer, says no pace yet: "resets" alone
 
 Scenario: AC-304 failure — nothing to show

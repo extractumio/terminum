@@ -11,7 +11,7 @@ import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
 import { label, level, limitsOf, pace } from "./limits.js";
 import { agentColor, api, readMeta, thisMachine } from "./kanbanutil.js";
-import { dayTime, failure, whence } from "./kanbanagentview.js";
+import { dayTime, failure, old, whence } from "./kanbanagentview.js";
 
 const HOUR = 3600, DAY = 24 * HOUR;
 const CLOCK = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -63,7 +63,7 @@ export function navLimits({ box, inView, agents, readings }) {
     const parts = [], oneHost = new Set(subs.map((s) => s.host)).size < 2;   // else a part's host's name tells it apart
     for (const s of subs) {
       const windows = s.reading.at != null ? s.reading.windows ?? [] : [], who = agentName(s.kind) ?? s.kind;
-      const part = el("div", `limpart${windows.length && now - s.reading.at > HOUR ? " stale" : ""}${windows.length && oneHost ? " marked" : ""}`), head = el("div", "limhead");
+      const part = el("div", `limpart${windows.length && old(s.reading, now) ? " stale" : ""}${windows.length && oneHost ? " marked" : ""}`), head = el("div", "limhead");
       head.append(agentMark({ agent: s.kind }, 12), el("span", "limwho", who), el("span", "limwhere", s.host || ""));
       if (!windows.length) head.append(el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
       head.title = windows.length ? `${who}'s subscription on ${s.host || thisMachine()}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
