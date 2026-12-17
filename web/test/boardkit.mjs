@@ -14,8 +14,8 @@ export const nap = (ms) => new Promise((r) => setTimeout(r, ms));
  *  the FTS triggers need a trusted schema (rusqlite's default, not every SQLite build's). */
 export const intoStore = (app, sql) => execFileSync("python3", ["-I", "-c", `import sqlite3, sys
 store = sqlite3.connect(sys.argv[1], timeout=15)
-store.executescript("PRAGMA trusted_schema = ON; " + sys.argv[2])
-store.close()`, path.join(app, "kanban.sqlite"), sql]);
+store.executescript("PRAGMA trusted_schema = ON; " + sys.stdin.buffer.read().decode("utf-8"))
+store.close()`, path.join(app, "kanban.sqlite")], { input: sql });
 /** Who started the newest run of task `slug` (of no task: + Session's) and how, as the private store keeps them
  *  (terminum-dispatcher.md AC-183): "user way". */
 export function startOf(app, slug = null) {
