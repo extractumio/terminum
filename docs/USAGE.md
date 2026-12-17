@@ -895,7 +895,11 @@ incident to open the strong-tier agent on this Mac with the incident's case ID.
 evidence. New evidence can raise the signal again.
 
 A critical live signal, failed collector or failed delivery command opens an incident. Related signals within
-15 minutes share a timeline. Signed-in pages show a red bar until you acknowledge it.
+15 minutes share a timeline. Red means an active alert or a hold that needs attention.
+If the issue clears before acknowledgment, a neutral notice shows when it cleared.
+**Mark as read** dismisses that notice and marks its linked reports read. The project’s
+Supervisor screen shows the recovery inline. A monitoring delay means Supervisor missed
+updates and its view may be stale. The application itself can still be healthy.
 The project board pins the incident at the top of **WAIT FOR HUMAN**, and **Timeline**
 opens the Supervisor screen with its updates and all-clear. An acknowledged incident
 stays on the board while its cause is active.

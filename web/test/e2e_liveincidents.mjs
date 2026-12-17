@@ -71,7 +71,14 @@ export async function liveIncidents(page, opts) {
       Boolean(id) && await page.locator('.col[data-status="WAIT FOR HUMAN"] .cards > .card').count() === 1);
     const material = page.locator(BAR).locator(`[data-incident="${id}"]`);
     check("AC-225 fixed words give the measured failure, hold, requested action and disposition in order",
-      /missed \d+ heartbeats.*No hold in effect\. Acknowledge when seen\. No automatic action/s.test(await material.innerText()));
+      /Monitoring delayed.*at least \d+ seconds without a monitoring update.*Project status may be out of date.*investigate/s.test(await material.innerText()));
+
+    const reportLink = material.getByRole("link", { name: /^View report / });
+    const report = new URL(await reportLink.getAttribute("href"), base).searchParams.get("report");
+    const readReport = () => j(`/api/reports/${encodeURIComponent(report)}`);
+    const initial = await readReport();
+    check("AC-225 the linked report explains the delay before acknowledgment",
+      initial.read === false && initial.summary.includes("without a monitoring update"));
 
     const buttons = phone.locator(BAR).getByRole("button");
     const ink = await phone.locator(BAR).locator(".incident-brief").evaluate((brief) =>
@@ -106,10 +113,12 @@ export async function liveIncidents(page, opts) {
       signedOut === 204 && await until(() => watch.isClosed()),
       `logout HTTP ${signedOut}, socket closed ${watch.isClosed()}`);
 
+    // Release the standalone WebKit page before opening another content process.
+    await files.close();
     const screen = await page.context().newPage();
     await screen.goto(`${base}${await pinned.getByRole("link", { name: "Timeline" }).getAttribute("href")}`);
     const entry = screen.locator(`#incident-${id}`);
-    await entry.locator(".incident-events li").filter({ hasText: /Incident level.*missed \d+ heartbeats/ }).waitFor();
+    await entry.locator(".incident-events li").filter({ hasText: /Incident level.*without a monitoring update/ }).waitFor();
     check("AC-225 the Supervisor screen opens the same incident's timeline above the scoreboard",
       await entry.isVisible() && await screen.locator("#sv-content > section").first().getByRole("heading", { level: 2 }).textContent() === "Incidents");
 
@@ -128,11 +137,44 @@ export async function liveIncidents(page, opts) {
     const back = Date.now();
     await Promise.all([page, phone].map((p) => p.locator(BAR).locator(`[data-incident="${id}"]`).waitFor({ timeout: 30000 })));
     check("AC-226 the bar comes back when the snooze ends", Date.now() - back < 30000, `${Math.round((Date.now() - back) / 1000)} seconds`);
-    await phone.locator(BAR).getByRole("button", { name: "Acknowledge" }).click();
+    // AC-225. The same watchdog can recover on either side of the owner's press.
+    const recover = async () => {
+      intoStore(app, "DROP TRIGGER stall_incident_collector");
+      stalled = false;
+      await entry.getByText(/All-clear\. Every linked signal cleared\./).waitFor({ timeout: 30000 });
+    };
+    const early = wideName === "chromium";
+    if (early) {
+      const color = () => material.evaluate((node) => getComputedStyle(node).backgroundColor);
+      const red = await color();
+      await recover();
+      await material.getByText("Monitoring restored", { exact: false }).waitFor();
+      await screen.locator(BAR).waitFor({ state: "hidden" });
+      check("AC-225 unread recovery is neutral and inline on the project screen",
+        await color() !== red && await material.getByRole("status").isVisible()
+        && await material.getByText(/Cleared .*No action needed/).isVisible()
+        && await entry.getByRole("button", { name: "Mark as read" }).isVisible()
+        && !/Snooze|No automatic action|No hold in effect/.test(await material.innerText()));
+      const review = entry.getByText("Review incident", { exact: true });
+      const investigate = entry.getByRole("button", { name: "Investigate now" });
+      check("AC-225 recovery keeps diagnostics out of the primary actions", await review.isVisible() && !await investigate.count());
+      await review.click();
+      check("AC-225 the owner can still investigate a recovery", await investigate.isVisible());
+      await review.click();
+      if (shots) {
+        await Promise.all([
+          page.screenshot({ path: path.join(shots, "restored-wide.png") }),
+          phone.screenshot({ path: path.join(shots, "restored-phone.png") }),
+          screen.screenshot({ path: path.join(shots, "restored-screen.png") }),
+        ]);
+      }
+    }
+    await phone.locator(BAR).getByRole("button", { name: early ? "Mark as read" : "Acknowledge" }).click();
     await Promise.all([page, phone, screen].map((p) => p.locator(BAR).waitFor({ state: "hidden", timeout: 15000 })));
+    check("AC-276 acknowledging the incident marks its report read", (await readReport()).read === true);
     const owner = (await j(timeline)).rows.filter((e) => e.actor === "human");
     check("AC-226 phone Acknowledge clears the bar across pages and records one owner action",
-      owner.map((e) => e.kind).join() === "acknowledged,snoozed" && owner[0].at >= owner[1].at && await pinned.isVisible());
+      owner.map((e) => e.kind).join() === "acknowledged,snoozed" && owner[0].at >= owner[1].at && (early || await pinned.isVisible()));
     check("AC-165 owner actions leave the draft dialog and typed text intact",
       await phone.locator("dialog[open]").count() === 1 && await phone.inputValue("#newtitle") === "Draft beside the drill");
     await phone.keyboard.press("Escape");
@@ -141,9 +183,7 @@ export async function liveIncidents(page, opts) {
     check("AC-165 Escape closes just the draft and reopening restores it",
       await phone.locator("dialog[open]").count() === 1 && await phone.inputValue("#newtitle") === "Draft beside the drill");
 
-    intoStore(app, "DROP TRIGGER stall_incident_collector");
-    stalled = false;
-    await entry.getByText(/All-clear\. Every linked signal cleared\./).waitFor({ timeout: 30000 });
+    if (!early) await recover();
     check("AC-224 collector recovery appends the all-clear to the same timeline and unpins the acknowledged card",
       await entry.isVisible() && await until(async () => !(await pinned.count()), 15000));
     await screen.close();

@@ -52,6 +52,7 @@ fn ac224_incident_grouping_and_clear() {
     assert_eq!(rows.len(), 2);
     assert_ne!(second, first);
     assert_eq!(rows[1].closed_at, Some(NOW + 3000));
+    assert_eq!(serde_json::json!(rows[1])["resolved"],false, "a continuation is still active");
     assert_eq!(events(store, first)[0].words, format!("Continued in incident {second}."));
 
     live(NOW + 3001, vec![finding("target", 2, 3)]);
@@ -72,8 +73,11 @@ fn ac224_distinct_fingerprints_share_subject_and_clear_independently() {
     let f = Fixture::new("incident-subject");
     let store = &f.store;
     let mut another_metric = finding("target", 3, 2);
-    another_metric.metric = "another_metric";
+    another_metric.metric = "missed_beats";
     record(store, PROJECT, NOW, Mode::Live, vec![finding("target", 3, 1), another_metric], false);
+    let grouped = &all(store)[0];
+    assert!(grouped.happened.contains("2 signals recorded"));
+    assert!(serde_json::json!(grouped)["headline"].is_null());
     record(store, OTHER, NOW, Mode::Live, vec![finding("target", 3, 1)], false);
     record(store, PROJECT, NOW + 1, Mode::Live, vec![finding("target", 3, 1)], false);
     let all = all(store);
@@ -82,7 +86,7 @@ fn ac224_distinct_fingerprints_share_subject_and_clear_independently() {
     let ours = all.iter().find(|i| i.project == PROJECT).unwrap();
     assert_eq!(events(store, ours.id).iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["cleared", "signal", "signal"]);
     assert!(ours.happened.contains("failed 1 deliveries"));
-    assert!(!ours.happened.contains("another metric"));
+    assert!(!ours.happened.contains("monitoring update"));
     assert!(!ours.happened.contains("target"));
 }
 

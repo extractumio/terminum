@@ -4,7 +4,7 @@ import { held, prove, protocols, socketUrl } from "./signin.js";
 import { sessionUrl, taskUrl } from "./tasklink.js";
 import { openReport, reportUrl } from "./reportlink.js";
 import { oneAtATime } from "./dialogs.js";
-import { api, button, placeChildren, showError, stamp } from "./kanbanutil.js";
+import { $, api, button, placeChildren, showError, stamp } from "./kanbanutil.js";
 import { el, part, textKey } from "./listparts.js";
 import { levelText, levelTip } from "./supervisorfields.js";
 
@@ -47,7 +47,7 @@ function publish(next) {
   const now = Date.now() / 1000;
   const revision = JSON.stringify(next.map((i) => [i.id, i.revision, i.project_name, snoozed(i, now)]));
   if (published === revision) return;
-  rows = next;
+  rows = next.sort((a, b) => Number(!!a.resolved) - Number(!!b.resolved));
   published = revision;
   for (const heard of listeners) heard(rows);
 }
@@ -61,7 +61,6 @@ export function incidentCard(initial, surface) {
   const title = el(surface === "bar" ? "span" : "h3", "incident-title");
   const happened = el("span");
   const brief = part("div", "incident-brief", title, happened);
-  if (surface === "bar") brief.setAttribute("role", "alert");
   const state = el("p", "incident-state");
   const error = el("p", "incident-error");
   error.setAttribute("role", "alert");
@@ -93,6 +92,7 @@ export function incidentCard(initial, surface) {
   card.append(keys);
   const thread = el("a", KEY, "Thread");
   textKey(thread);
+  let collapseReview;
   if (surface !== "bar") {
     const feedback = el("p", "incident-state");
     feedback.setAttribute("role", "status");
@@ -121,6 +121,14 @@ export function incidentCard(initial, surface) {
     }));
     keys.append(investigate, talk, thread);
     card.append(feedback);
+    collapseReview = () => {
+      const review = part("details", "incident-review", el("summary", "sv-touch", "Review incident"));
+      const focus = document.activeElement;
+      review.open = alertKeys.contains(focus) || [investigate, talk, thread].includes(focus);
+      feedback.after(review);
+      review.append(alertKeys, part("div", "incident-actions", investigate, talk, thread));
+      if (review.open) focus.focus({ preventScroll: true });
+    };
   }
   if (surface !== "screen") {
     const link = el("a", KEY, "Timeline");
@@ -129,18 +137,28 @@ export function incidentCard(initial, surface) {
     keys.append(link);
   }
   // its reports, each opening in the board's reading pane (terminum-reports.md AC-276)
-  const reportKeys = part("div", "incident-actions");
-  card.append(reportKeys);
+  const reportKeys = el("span", "incident-reports");
+  keys.append(reportKeys);
   const put = (node, words) => { if (node.textContent !== words) node.textContent = words; };
   let shownHolds = "", shownAlerts = "", shownReports = "";
   function update(next) {
     i = next;
     const deferred = snoozed(i);
-    put(title, `${i.project_name} · Incident ${i.id} · ${levelText(i)}`);
+    card.classList.toggle("incident-resolved", !!i.resolved);
+    if (i.resolved && collapseReview) {
+      collapseReview();
+      collapseReview = null;
+    }
+    if (surface === "bar") brief.setAttribute("role", i.resolved ? "status" : "alert");
+    const subject = surface === "bar" && i.headline ? i.project_name : `${i.project_name} · Incident ${i.id}`;
+    put(title, i.headline ? `${i.headline} · ${subject}` : `${subject} · ${levelText(i)}`);
+    put(ack, i.resolved ? "Mark as read" : "Acknowledge");
     levelTip(title, i);
     put(happened, i.happened);
     const holds = i.holds ?? [];
-    put(state, [i.held, i.needed, deferred && `Repeats snoozed until ${stamp(i.snoozed_until)}.`, i.no_answer].filter(Boolean).join(" "));
+    const info = i.resolved ? [`Cleared ${stamp(i.closed_at)}.`, i.needed]
+      : [i.held, i.needed, deferred && `Repeats snoozed until ${stamp(i.snoozed_until)}.`, i.no_answer];
+    put(state, info.filter(Boolean).join(" "));
     const signature = holds.map((h) => h.id).join(",");
     if (signature !== shownHolds) {
       const hadFocus = holdKeys.contains(document.activeElement);
@@ -173,7 +191,7 @@ export function incidentCard(initial, surface) {
     const reports = i.reports ?? [], reportSignature = reports.join(",");
     if (reportSignature !== shownReports) {
       reportKeys.replaceChildren(...reports.map((id) => {
-        const link = el("a", KEY, id);
+        const link = el("a", KEY, `View report ${id}`);
         link.href = reportUrl(id);
         textKey(link);
         link.addEventListener("click", (e) => { e.preventDefault(); openReport(id); });
@@ -187,7 +205,6 @@ export function incidentCard(initial, surface) {
     ack.hidden = Boolean(i.acknowledged_at);
     snooze.hidden = Boolean(i.acknowledged_at || i.closed_at || deferred);
   }
-  update(i);
   return { card, update };
 }
 
@@ -237,7 +254,7 @@ if (window.top === window) {
 
   const list = el("div", "incident-list");
   const bar = part("aside", "incident-bar", feedError, list);
-  bar.setAttribute("aria-label", "Critical Supervisor incidents");
+  bar.setAttribute("aria-label", "Supervisor incidents");
   bar.setAttribute("popover", "manual");
   bar.hidden = true;
   document.body.prepend(bar);
@@ -272,9 +289,10 @@ if (window.top === window) {
   });
 
   const draw = incidentCards(list, "bar");
+  const inlineProject = $("sv-incidents") && new URLSearchParams(location.search).get("project");
   onIncidents((items) => {
     // the 20-second read brings a snoozed one back when its hour ends
-    const unread = items.filter((i) => !i.acknowledged_at && !snoozed(i));
+    const unread = items.filter((i) => !i.acknowledged_at && !snoozed(i) && !(i.resolved && i.project === inlineProject));
     const hadFocus = bar.contains(document.activeElement);
     draw(unread);
     bar.hidden = !unread.length;

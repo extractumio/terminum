@@ -79,13 +79,19 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
         // its critical report in the Inbox, alerting through the incident alone (terminum-reports.md AC-271, AC-272);
         // an author's finding is a report already (AC-276)
         if !rule.authored() {
-            let mut why = format!("{} on {}: {} against a threshold of {}", rule.id(), finding.metric, value, threshold);
+            let (subject, mut why) = if rule == Rule::CollectorDead {
+                let gap = super::incidents_api::monitoring_gap(value);
+                ("Monitoring delay".to_string(), format!("{gap} Project status may have been out of date. Check the timeline for recovery."))
+            } else {
+                (format!("{} {}", finding.subject_kind, finding.subject_id),
+                    format!("{} on {}: {} against a threshold of {}", rule.id(), finding.metric, value, threshold))
+            };
             // What held a waiting P0 task (AC-213), so the owner knows what to fix.
             for reason in finding.score_raises.iter().filter_map(|r| r.reason.as_deref()) {
                 why.push_str(". ");
                 why.push_str(reason);
             }
-            crate::reports::sources::incident(tx, project, incident, &format!("{} {}", finding.subject_kind, finding.subject_id), &why, at)?;
+            crate::reports::sources::incident(tx, project, incident, &subject, &why, at)?;
         }
     }
     if rule.authored() {
