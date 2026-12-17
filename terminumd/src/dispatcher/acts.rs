@@ -66,7 +66,7 @@ pub(super) async fn close(app: &Shared, run: &Run, (server, pane): (&Arc<Server>
     let wanted = run.id.clone();
     if !store(app, move |tx| {
         let r = runs::by_id(tx, &wanted)?;
-        Ok(still(tx, &r)? && !runs::others_open(tx, &r)?)
+        Ok(still(tx, &r)? && !super::pool::others_open(tx, &r)?)
     }).await? {
         return Ok(Some("it is no longer idle".into()));
     }

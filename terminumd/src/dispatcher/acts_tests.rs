@@ -147,7 +147,7 @@ async fn ac185_a_separate_task_keeps_a_waiting_pane_open() {
     let extra = s.app.tasks.with(|tx| {
         let task = ops::create(tx, HUMAN, ops::NewTask { title: "Taken separately".into(), ..Default::default() }, 1)?;
         ops::link(tx, HUMAN, &task.id, Some(&key), 2)?;
-        assert!(runs::others_open(tx, &waiting)?);
+        assert!(super::super::pool::others_open(tx, &waiting)?);
         Ok(task.id)
     }).unwrap();
     let still = |_: &rusqlite::Transaction, r: &Run| Ok(plan::asked_closes(r));

@@ -29,10 +29,19 @@ pub struct Holder {
     pub tasks: String,
 }
 
+/// Whether the pane holds an open task taken separately from this run.
+pub fn others_open(tx: &Transaction, run: &Run) -> Result<bool, String> {
+    let Some(key) = &run.pane_key else { return Ok(false) };
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM tasks t
+        WHERE t.session_key = ?1 AND t.status NOT IN ('DONE', 'FAILED') AND t.archived_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM run_tasks m WHERE m.run = ?2 AND m.task = t.id))",
+        (key, &run.id), |x| x.get(0)).map_err(ops::sql)
+}
+
 /// Whether a session may be closed for a slot, as the store knows it: its run idle (`plan::idle_holder`) and
 /// no task taken in it still open. What its pane shows is read just before the close.
 pub fn closable(tx: &Transaction, r: &Run) -> Result<bool, String> {
-    Ok(plan::idle_holder(r) && !runs::others_open(tx, r)?)
+    Ok(plan::idle_holder(r) && !others_open(tx, r)?)
 }
 
 /// A holder and what it does, as the store knows it, in the words of a limit (AC-141): only one "idle" can be closed for

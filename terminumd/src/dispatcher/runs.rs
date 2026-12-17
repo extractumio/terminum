@@ -338,15 +338,6 @@ pub fn holding_agent(tx: &Transaction, agent: &str) -> Result<Option<Run>, Strin
     Ok(live(tx)?.into_iter().find(|r| r.agent_id == agent && r.holds_slot()))
 }
 
-/// Whether the pane holds an open task taken separately from this run.
-pub fn others_open(tx: &Transaction, run: &Run) -> Result<bool, String> {
-    let Some(key) = &run.pane_key else { return Ok(false) };
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM tasks t
-        WHERE t.session_key = ?1 AND t.status NOT IN ('DONE', 'FAILED') AND t.archived_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM run_tasks m WHERE m.run = ?2 AND m.task = t.id))",
-        (key, &run.id), |x| x.get(0)).map_err(sql)
-}
-
 
 pub(crate) fn by_id(tx: &Transaction, id: &str) -> Result<Run, String> {
     one(tx, "r.id = ?1", id).map_err(sql)

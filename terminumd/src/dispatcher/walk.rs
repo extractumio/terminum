@@ -123,7 +123,7 @@ fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, 
     if read.ended && !hooks.working(&read.key) {
         r.open_tools = 0;
     }
-    facts.others_open = plan::close_near(&r, dt) && runs::others_open(tx, &r)?;
+    facts.others_open = plan::close_near(&r, dt) && super::pool::others_open(tx, &r)?;
     r.last_walk = now;
     let mut acts = plan::step(&mut r, &facts);
     if seen > GAP {
