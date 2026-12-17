@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
-use crate::app::Shared;
+use crate::app::{Files, Shared};
 use crate::http::{err, ApiResult};
 use crate::termtext;
 use crate::workspace::{Pane, Refused};
@@ -46,7 +46,7 @@ pub fn state(app: &Shared) -> Value {
 }
 
 /// An agent's event stream (the Mac's terminumd relays its fs-change events, AC-82).
-pub async fn events(State(app): State<Shared>) -> Sse<impl Stream<Item = Result<SseEvent, std::io::Error>>> {
+pub async fn events(State(app): State<Files>) -> Sse<impl Stream<Item = Result<SseEvent, std::io::Error>>> {
     let first = SseEvent::default().event("state").data(json!({"agent": true}).to_string());
     let rx = BroadcastStream::new(app.bus.subscribe()).map(|e| {
         e.map(|e| SseEvent::default().event(e.name()).data(e.data())).map_err(|e| std::io::Error::other(format!("event stream lost changes: {e}")))
@@ -153,10 +153,7 @@ pub struct WatchBody {
 }
 
 /// An agent watches what the Mac shows of its host (AC-61): root, expanded folders, open files.
-pub async fn watch(State(app): State<Shared>, Json(b): Json<WatchBody>) -> ApiResult {
-    if !app.cfg.agent {
-        return Err(err(StatusCode::NOT_FOUND, "not_found", "only an agent takes a watch list"));
-    }
+pub async fn watch(State(app): State<Files>, Json(b): Json<WatchBody>) -> ApiResult {
     if let Some(w) = &app.watcher {
         w.set(crate::watcher::wanted(&b.root, &b.expanded, b.files.into_iter()));
     }
@@ -182,12 +179,20 @@ pub async fn remote_action(State(app): State<Shared>, UrlPath(action): UrlPath<S
 
 /// An agent's health (the Mac's checks it through the tunnel).
 pub async fn health(State(app): State<Shared>) -> Json<Value> {
+    stats(&app.files, app.store.len(), app.denied.load(Ordering::Relaxed))
+}
+
+pub async fn agent_health(State(files): State<Files>) -> Json<Value> {
+    stats(&files, 0, 0)
+}
+
+fn stats(app: &Files, workspaces: usize, denied: u64) -> Json<Value> {
     let (cache_bytes, cache_dirs) = app.cache.stats();
     Json(json!({
         "uptime_s": app.started.elapsed().as_secs(), "build": crate::config::build_id(), "agent_id": crate::agent::AGENT_ID,
-        "cache_bytes": cache_bytes, "cache_dirs": cache_dirs, "workspaces": app.store.len(),
+        "cache_bytes": cache_bytes, "cache_dirs": cache_dirs, "workspaces": workspaces,
         "watched_dirs": app.watcher.as_ref().map_or(0, |w| w.len()), "writable_roots": app.roots.list(),
-        "denied_requests": app.denied.load(Ordering::Relaxed),
+        "denied_requests": denied,
     }))
 }
 

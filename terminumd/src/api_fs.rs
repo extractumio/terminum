@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::http::{abs, blocking, err, op_err, ApiResult};
 use crate::ops::{self, OpError};
-use crate::{files, listing, listing_sort, Shared};
+use crate::{files, listing, listing_sort, app::Files};
 
 #[derive(Deserialize)]
 pub struct LsQuery {
@@ -38,7 +38,7 @@ fn yes() -> bool {
     true
 }
 
-pub async fn ls(State(app): State<Shared>, Query(q): Query<LsQuery>) -> ApiResult {
+pub async fn ls(State(app): State<Files>, Query(q): Query<LsQuery>) -> ApiResult {
     let path = abs(&q.path)?;
     let mut page = app.cache.page(&path, q.offset, q.limit, &q.filter, q.hidden, q.sort, q.locate.as_deref()).await;
     page.writable = blocking(move || app.roots.allows(&path)).await?;
@@ -51,7 +51,7 @@ pub struct PathQuery {
 }
 
 /// Text and metadata of a file; `If-None-Match: <etag>` answers 304 when unchanged.
-pub async fn file(State(app): State<Shared>, Query(q): Query<PathQuery>, headers: HeaderMap) -> ApiResult {
+pub async fn file(State(app): State<Files>, Query(q): Query<PathQuery>, headers: HeaderMap) -> ApiResult {
     let path = abs(&q.path)?;
     if let Some(tag) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
         let now = tokio::fs::metadata(&path).await.map_err(|e| op_err(ops::io(e, &path)))?;
@@ -59,7 +59,7 @@ pub async fn file(State(app): State<Shared>, Query(q): Query<PathQuery>, headers
             return Ok(StatusCode::NOT_MODIFIED.into_response());
         }
     }
-    let v = blocking(move || files::read_view(&path, app.cfg.text_max, &app.roots)).await?.map_err(op_err)?;
+    let v = blocking(move || files::read_view(&path, app.text_max, &app.roots)).await?.map_err(op_err)?;
     Ok(Json(v).into_response())
 }
 
@@ -104,11 +104,11 @@ pub fn save_body_limit(text_max: u64) -> usize {
     (text_max as usize).saturating_mul(6) + (64 << 10)
 }
 
-pub async fn save_file(State(app): State<Shared>, Query(q): Query<PathQuery>, headers: HeaderMap, body: Result<Json<SaveBody>, JsonRejection>) -> ApiResult {
+pub async fn save_file(State(app): State<Files>, Query(q): Query<PathQuery>, headers: HeaderMap, body: Result<Json<SaveBody>, JsonRejection>) -> ApiResult {
     let path = abs(&q.path)?;
     // a body over the limit is refused as JSON like every other error (AC-08)
     let Json(b) = body.map_err(|e| err(e.status(), "bad_body", e.body_text()))?;
-    if b.text.len() as u64 > app.cfg.text_max {
+    if b.text.len() as u64 > app.text_max {
         return Err(err(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Larger than the text limit — not saved"));
     }
     let if_match = headers
@@ -144,7 +144,7 @@ pub struct CreateBody {
     name: String,
 }
 
-async fn create(app: Shared, b: CreateBody, dir: bool) -> ApiResult {
+async fn create(app: Files, b: CreateBody, dir: bool) -> ApiResult {
     let parent = abs(&b.parent)?;
     let (app2, at) = (app.clone(), parent.clone());
     let p = blocking(move || if dir { ops::mkdir(&app2.roots, &at, &b.name) } else { ops::touch(&app2.roots, &at, &b.name) })
@@ -155,11 +155,11 @@ async fn create(app: Shared, b: CreateBody, dir: bool) -> ApiResult {
     Ok((StatusCode::CREATED, Json(json!({"path": p.display().to_string()}))).into_response())
 }
 
-pub async fn fs_mkdir(State(app): State<Shared>, Json(b): Json<CreateBody>) -> ApiResult {
+pub async fn fs_mkdir(State(app): State<Files>, Json(b): Json<CreateBody>) -> ApiResult {
     create(app, b, true).await
 }
 
-pub async fn fs_touch(State(app): State<Shared>, Json(b): Json<CreateBody>) -> ApiResult {
+pub async fn fs_touch(State(app): State<Files>, Json(b): Json<CreateBody>) -> ApiResult {
     create(app, b, false).await
 }
 
@@ -173,7 +173,7 @@ pub struct UploadQuery {
 
 /// `POST /api/fs/upload?dir=&name=[&both=1]`: a file dropped on the tree (AC-95), its bytes as
 /// the body (at most page::upload::MAX_BYTES, read once an upload slot is free), saved as a new file in `dir`.
-pub async fn fs_upload(State(app): State<Shared>, Query(q): Query<UploadQuery>, body: Body) -> ApiResult {
+pub async fn fs_upload(State(app): State<Files>, Query(q): Query<UploadQuery>, body: Body) -> ApiResult {
     let dir = abs(&q.dir)?;
     let _slot = crate::page::upload::Slot::take()
         .ok_or_else(|| err(StatusCode::TOO_MANY_REQUESTS, "busy", "Two uploads are running already"))?;
@@ -192,7 +192,7 @@ pub struct RenameBody {
     name: String,
 }
 
-pub async fn fs_rename(State(app): State<Shared>, Json(b): Json<RenameBody>) -> ApiResult {
+pub async fn fs_rename(State(app): State<Files>, Json(b): Json<RenameBody>) -> ApiResult {
     let path = abs(&b.path)?;
     let (app2, from) = (app.clone(), path.clone());
     let to = blocking(move || ops::rename(&app2.roots, &from, &b.name)).await?.map_err(op_err)?;
@@ -206,7 +206,7 @@ pub struct TrashBody {
     paths: Vec<String>,
 }
 
-pub async fn fs_trash(State(app): State<Shared>, Json(b): Json<TrashBody>) -> ApiResult {
+pub async fn fs_trash(State(app): State<Files>, Json(b): Json<TrashBody>) -> ApiResult {
     let paths = b.paths.iter().map(|p| abs(p)).collect::<Result<Vec<_>, _>>()?;
     let (app2, list) = (app.clone(), paths.clone());
     let errors = blocking(move || ops::trash(&app2.roots, &list)).await?;

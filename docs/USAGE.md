@@ -1334,7 +1334,7 @@ terminum hosts off|on|retry|remove|files-remove devbox
 
 - **A host** is its ssh string (options `-p -l -i -J -4 -6 -C`). terminumd holds its tmux session
   `terminum` (and the sessions you attach) over ssh, reconnecting after a drop.
-- **Set up by itself** once the host attaches: the Files helper (6 MB in `~/.terminum/bin`), then
+- **Set up by itself** once the host attaches: the dedicated Files helper (`~/.terminum/bin/terminumd-agent`), then
   terminum's hooks and MCP server in Claude Code and Codex there; both follow this Mac's terminum
   at each upgrade. Codex asks once to trust the hooks in `/hooks`; restart agent sessions already
   running there.

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""Build terminumd for remote hosts (AC-86): one script on the Mac and on the runner. On a host
-terminumd runs as the files agent (`terminumd --agent`).
+"""Build terminumd and its dedicated SSH helper for each platform (AC-86).
 
 Apple targets build with cargo, off a Mac on the Mac test runner (mac_build.py); Linux targets build static (musl) with cargo-zigbuild and
 zig from the `ziglang` wheel, both pinned and kept in ./.toolchain. Output goes to
-dist/agents/<platform>/terminumd, one a platform, and is reused while the agent id (a hash of
+dist/agents/<platform>/{terminumd,terminumd-agent} and is reused while the agent id (a hash of
 terminumd's sources and manifests) and the build it names (`--version`), both in its BUILD file
 beside it, are unchanged; else it is built anew in its place.
 
@@ -21,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -28,6 +28,7 @@ TERMINUMD = REPO / "terminumd"
 # the runner keeps it in its home (TM_TOOLCHAIN): checkout cleans the repository every run
 TOOLCHAIN = Path(os.environ.get("TM_TOOLCHAIN") or REPO / ".toolchain")
 DIST = REPO / "dist/agents"
+BINARIES = ("terminumd", "terminumd-agent")
 ZIG = "0.15.2"            # the ziglang wheel (zig as linker for the Linux targets)
 ZIGBUILD = "0.24.0"       # cargo-zigbuild (0.24 drops rustc's -Wl,-O1, which zig 0.12+ warns about)
 TARGETS = {"macos-aarch64": "aarch64-apple-darwin", "macos-x86_64": "x86_64-apple-darwin",
@@ -133,42 +134,53 @@ def build(platforms, build_id=None):
     env = tool_env()
     bid = build_id or env.get("TM_BUILD") or f"agent-{aid}"
     env.update(TM_AGENT_ID=aid, TM_BUILD=bid)
-    out, remote = {}, {}
+    out = {}
     for p in platforms:
         if p not in TARGETS:
             raise Failed(f"unknown platform {p} (one of {', '.join(TARGETS)})")
         dest = DIST / p / "terminumd"
         stamp = dest.with_name("BUILD")  # the agent id and build the cached one names: another is built anew
-        if not dest.is_file() or not stamp.is_file() or stamp.read_text().strip() != f"{aid} {bid}":
-            target = TARGETS[p]
-            if p.startswith("linux-"):  # the same way on the Mac and on the Linux runner
-                if zigbuild_version() != ZIGBUILD:
-                    raise Failed(f"the Linux toolchain is missing or not cargo-zigbuild {ZIGBUILD}: run make toolchain")
-                run(["cargo", "zigbuild", "--locked", "--release", "--target", target], env=env)
-            elif native().startswith("macos-"):
-                run(["cargo", "build", "--locked", "--release", "--target", target], env=env)
-            elif p not in remote:  # off a Mac: both of its builds at once, on the Mac test runner (mac_build.py)
-                import mac_build
-                remote = mac_build.pair(bid, aid, {q: DIST / q / ".terminumd.built" for q in mac_build.PAIR})
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name(".terminumd.new")  # checked before it is cached under its id
-            if p in remote:
-                remote.pop(p).replace(tmp)
-            else:
-                shutil.copy2(TERMINUMD / "target" / target / "release/terminumd", tmp)
-            if p == native():  # asked, else found in its bytes
+        out[p] = dest
+        if stamp.is_file() and stamp.read_text().strip() == f"{aid} {bid}" and all(dest.with_name(n).is_file() for n in BINARIES):
+            continue
+        target = TARGETS[p]
+        if p.startswith("linux-"):  # the same way on the Mac and on the Linux runner
+            if zigbuild_version() != ZIGBUILD:
+                raise Failed(f"the Linux toolchain is missing or not cargo-zigbuild {ZIGBUILD}: run make toolchain")
+            run(["cargo", "zigbuild", "--locked", "--release", "--target", target], env=env)
+        elif native().startswith("macos-"):
+            run(["cargo", "build", "--locked", "--release", "--target", target], env=env)
+        else:  # Both Apple targets arrive in one run. Cache both, even if only one was requested.
+            import mac_build
+            with tempfile.TemporaryDirectory() as tmp:
+                pair = mac_build.pair(bid, aid, {q: Path(tmp) / q for q in mac_build.PAIR})
+                for q, source in pair.items():
+                    cache_pair(source, DIST / q, q, aid, bid)
+            continue
+        cache_pair(TERMINUMD / "target" / target / "release", dest.parent, p, aid, bid)
+    drop_others(DIST)
+    return out
+
+
+def cache_pair(source, folder, platform, aid, bid):
+    """Invalidate the old stamp before replacing either executable, even on a failed build."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "BUILD").unlink(missing_ok=True)
+    for name in BINARIES:
+        tmp = folder / f".{name}.new"
+        try:
+            shutil.copy2(source / name, tmp)
+            if platform == native():
                 got = says(tmp)
             else:
                 data = tmp.read_bytes()
                 got = tuple(x if x.encode() in data else "none" for x in (aid, bid))
             if got != (aid, bid):
-                tmp.unlink()
-                raise Failed(f"{target} terminumd says agent id {got[0]}, build {got[1]}; expected {aid}, {bid}")
-            tmp.replace(dest)
-            stamp.write_text(f"{aid} {bid}\n")
-        out[p] = dest
-    drop_others(DIST)
-    return out
+                raise Failed(f"{TARGETS[platform]} {name} says agent id {got[0]}, build {got[1]}; expected {aid}, {bid}")
+            tmp.replace(folder / name)
+        finally:
+            tmp.unlink(missing_ok=True)
+    (folder / "BUILD").write_text(f"{aid} {bid}\n")
 
 
 def drop_others(dist):

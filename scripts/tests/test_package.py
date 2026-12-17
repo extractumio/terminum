@@ -178,6 +178,7 @@ class LinuxBuildTest(unittest.TestCase):
             out = target / agents.TARGETS["linux-x86_64"] / "release/terminumd"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(f"\0{env['TM_AGENT_ID']}\0{says or env['TM_BUILD']}\0".encode())
+            out.with_name("terminumd-agent").write_bytes(out.read_bytes() + b"helper")
         (root / "tc/bin").mkdir(parents=True, exist_ok=True)
         stub = root / "tc/bin/cargo-zigbuild"   # it names its version, as `cargo-zigbuild --version` does
         stub.write_text(f"#!/bin/sh\necho cargo-zigbuild {zigbuild or agents.ZIGBUILD}\n")
@@ -197,6 +198,8 @@ class LinuxBuildTest(unittest.TestCase):
             self.assertEqual(runs, ["v1.2.3"], "the package's build, not the one cached for this agent id")
             self.assertIn(b"\0v1.2.3\0", path.read_bytes())
             self.assertEqual(self.build(root, "v1.2.3")[1], [], "the same build: the cached one")
+            path.with_name("terminumd-agent").unlink()
+            self.assertEqual(self.build(root, "v1.2.3")[1], ["v1.2.3"], "AC-86: incomplete cache rebuilt")
             with self.assertRaises(package.agents.Failed):
                 self.build(root, "v1.2.4", says="checkout-id")   # one that names another build is never packed
 
@@ -251,16 +254,27 @@ class LinuxBuildTest(unittest.TestCase):
         aid = package.agents.agent_id()
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "terminumd"
-            binary.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo v9 || echo {aid}\n')
+            binary.write_text(f'#!/bin/sh\n# server\n[ "$1" = --version ] && echo v9 || echo {aid}\n')
             binary.chmod(0o755)
             with mock.patch.object(package.agents, "this_platform", return_value="macos-aarch64"), \
                  mock.patch.object(package, "build_macos", return_value={"macos-aarch64": binary}), \
                  mock.patch.object(package.agents, "build", return_value={}), \
                  mock.patch.object(package, "soundfont", return_value=Path(tmp)), \
                  mock.patch.object(package, "SOUNDFONT", {}):
+                helper = binary.with_name("terminumd-agent")
+                helper.write_text(binary.read_text())
+                helper.chmod(0o755)
+                with self.assertRaisesRegex(package.agents.Failed, "as large as the server"):
+                    package.stage("v9", Path(tmp) / "out", only_stage=True)
+                small = binary.read_text().replace("# server\n", "")
+                helper.write_text(small)
                 with self.assertRaises(package.agents.Failed) as e:
                     package.stage("v8", Path(tmp) / "out", only_stage=True)
                 self.assertIn("build v9; expected", str(e.exception))
+                helper.write_text(small.replace("v9", "v8"))
+                with self.assertRaisesRegex(package.agents.Failed, "terminumd-agent says"):
+                    package.stage("v9", Path(tmp) / "out", only_stage=True)
+                helper.write_text(small)
                 self.assertTrue(package.stage("v9", Path(tmp) / "out", only_stage=True).is_dir())
 
     def test_rust_host_reads_rustcs_host_line(self):

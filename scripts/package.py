@@ -6,7 +6,8 @@ in it needs an interpreter: the Mac's terminumd is the installer, the server and
 
     BUILD, AGENT_ID                   which build this is; which terminumd sources
     agents/<platform>/terminumd       terminumd (the page embedded) for macOS arm64/x86_64 and
-                                      Linux x86_64/arm64, the Linux pair for remote hosts' files
+                                      Linux x86_64/arm64
+    agents/<platform>/terminumd-agent SSH helper for that platform
     release-signers, LICENSE files    the release key upgrades check; the licenses, NOTICE (marks)
     soundfonts/                       the General MIDI SoundFont MIDI files play with (AC-64,
                                       DEP-06) and its license: fetched once into .toolchain/
@@ -207,19 +208,25 @@ def stage(build, out, given=None, only_stage=False, release=False):
     identity, unsigned = None, False
     here, aid = agents.this_platform(), agents.agent_id()
     for platform, path in binaries(build, given, only_stage, release).items():
-        dest = pkg / "agents" / platform / "terminumd"
-        dest.parent.mkdir(parents=True)
-        shutil.copy2(path, dest)
-        os.chmod(dest, 0o755)
-        if not given and platform == here:
-            says_its_build(dest, build, aid)
-        if not platform.startswith("macos-") or not (release or is_macho(dest)):
-            continue
-        if here.startswith("linux-"):
-            unsigned = not signed_elsewhere(dest, release) or unsigned
-        else:
-            identity = identity or signer(release)
-            codesign(dest, identity, release)
+        if not given:
+            helper = path.with_name("terminumd-agent")
+            if not helper.is_file() or helper.stat().st_size >= path.stat().st_size:
+                raise agents.Failed(f"{platform}: missing helper or helper as large as the server: not packed")
+        folder = pkg / "agents" / platform
+        folder.mkdir(parents=True)
+        for name in (("terminumd",) if given else agents.BINARIES):
+            dest = folder / name
+            shutil.copy2(path if given else path.with_name(name), dest)
+            os.chmod(dest, 0o755)
+            if not given and platform == here:
+                says_its_build(dest, build, aid)
+            if not platform.startswith("macos-") or not (release or is_macho(dest)):
+                continue
+            if here.startswith("linux-"):
+                unsigned = not signed_elsewhere(dest, release) or unsigned
+            else:
+                identity = identity or signer(release)
+                codesign(dest, identity, release)
     if unsigned:
         print("warning: TM_MAC_SIGNER is not set: the macOS terminumd keeps its linker's ad hoc signature; macOS asks "
               "again for protected folders after an upgrade", file=sys.stderr)

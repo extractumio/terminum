@@ -27,7 +27,7 @@ const SEND: Duration = Duration::from_secs(10);
 const MAX_MESSAGE: usize = 4096;
 
 pub async fn socket(State(app): State<Shared>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    let rx = app.bus.subscribe(); // before the first state, so nothing falls between them
+    let rx = app.files.bus.subscribe(); // before the first state, so nothing falls between them
     let offered = headers.get("sec-websocket-protocol").and_then(|v| v.to_str().ok()).unwrap_or("");
     let ws = if offered.split(',').any(|p| p.trim() == "tm") { ws.protocols(["tm"]) } else { ws };
     let credential = crate::auth::checks::credential_of(&headers).unwrap_or_default();

@@ -38,7 +38,7 @@ Assumptions:
 | ID | Assumption | Owner | Status |
 |---|---|---|---|
 | AS-81 | `ssh -T -o BatchMode=yes <options> -- <destination> 'tmux -u -C new-session -A -f ignore-size -s terminum'` gives a control-mode client over ssh whose stdout is line-based and whose `%output` arrives within the link's latency; `pause-after` flow control (`refresh-client -f pause-after=2`) keeps a slow link from backing up. | Claude | verified with `scripts/fake_ssh.py` (`scripts/e2e_remote.py`) and over a real sshd (`scripts/e2e_remote_sshd.py`) |
-| AS-82 | The agent (`terminumd --agent --socket <path>`) serves a Unix socket on the host, takes its token on stdin and exits on stdin EOF. | Claude | verified over a real sshd (`scripts/e2e_remote_sshd.py`) |
+| AS-82 | The agent (`terminumd-agent --agent --socket <path>`) serves a Unix socket on the host, takes its token on stdin and exits on stdin EOF. | Claude | verified over a real sshd (`scripts/e2e_remote_sshd.py`) |
 | AS-83 | The hosts in the owner's use are Ubuntu and Debian x86_64 and arm64 and macOS arm64. | Owner | stated |
 | AS-84 | OpenSSH's `-R <host path>:<Mac path>` (AC-99): (a) every refusal (`AllowStreamLocalForwarding no`, `DisableForwarding yes`, Alpine's stock `AllowTcpForwarding no`, a missing folder, a stale file) prints the same line: with `ExitOnForwardFailure=no` `Warning: remote port forwarding failed for listen path <path>` (hidden by `LogLevel=ERROR`), exit 0, the command runs; with `=yes` `Error: …`, exit 255, the command never runs; the client cannot tell them apart, so the helper checks its `--link` socket itself; `DisableForwarding yes` also refuses the Files tunnel's own `-L` (Files fail with it), and `AllowStreamLocalForwarding no` forbids both directions by sshd's definition, so only a refusal of `-R` alone (`AllowStreamLocalForwarding local`) keeps Files working; (b) sshd binds the socket (0600, the user's) before the remote command starts (10 of 10 also with `=no`), never creates its folder, and leaves the file after the connection ends; (c) a stale file is refused (sshd: `Address in use`) and the client's `StreamLocalBindUnlink=yes` does not help: a fresh random name per connection; (d) `-o ControlPath=none` makes no mux master, yet a user config's `RemoteForward` still applies and, failing on the second login, ends the ssh under `ExitOnForwardFailure=yes` (hence `=no`); a mux client's `-R` outlives the client under ControlPersist; a user ControlPath of 104 bytes or more fails the ssh; `ClearAllForwardings=yes` drops the command line's `-R` too (never used); (e) the Mac-side target needs a `/` (a bare name: `Bad remote forwarding specification`, exit 255) and at most 104 bytes; a request takes about 0.7–1.0 ms on loopback; (f) a login shell's rc output (lines above the interactive guard of Debian's `.bashrc`) precedes the command's stdout, `exec /bin/sh -c` included, and `-tt` adds `\r` to each line: output is read after a marker line. Dropbear has no stream-local forwarding, so it refuses Files' `-L` as well as `-R`. | Claude | verified against real sshd: OpenSSH 9.7p1 (Alpine 3.20) and 9.2p1 (Debian 12), client OpenSSH 9.9p2 (macOS); the `-L` refusal under `DisableForwarding yes` seen (`scripts/e2e_remote_sshd_agents.py`, Alpine: Files "unreachable", connection closed); Dropbear not tested; a macOS host's sshd not verified (Remote Login off on the Mac at hand) |
 | AS-85 | A control client of a newer tmux than its running server may get no answer at all while plain commands work (client 3.8, server 3.4): a new binary needs that server restarted. | Owner | measured |
@@ -244,15 +244,23 @@ Scenario: AC-85 failure — not enabled or too slow
 ```gherkin
 Scenario: AC-86 happy path — build on the Mac
   When the maintainer runs "make agents"
-  Then "scripts/agents.py" (DEP-82) builds terminumd for aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-musl and aarch64-unknown-linux-musl (static Linux builds), and reuses a build while its agent id and build are unchanged
+  Then "scripts/agents.py" (DEP-82) builds terminumd and terminumd-agent for aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-musl and aarch64-unknown-linux-musl (static Linux builds), and reuses a build while its agent id and build are unchanged
   And what the package holds is `terminum-lifecycle.md` §9 Package
+
+Scenario: AC-86 remote payload
+  Given a build for the host's platform
+  When Files or coding agents are enabled or refreshed
+  Then only terminumd-agent is sent, with the server's agent id and build
+  And it serves file operations, events, watch, health and paste through the authenticated tunnel and runs the host hooks and MCP
+  And it carries no browser assets, SQLite engine or MIDI renderer and cannot start the main server or installer
+  And missing helpers fail with "no helper for <platform> in this build" even on a host of the server's own platform
 
 Scenario: AC-86 alternative — a package made on Linux
   Given a Linux machine whose local.mk names "TM_MAC_RUNNER" (the Mac test runner) and "TM_MAC_SIGNER" (the Mac signer), each by its ssh name
   When "make agents", "make package", "make rehearse" or "make release" runs there
   Then the Mac test runner compiles both Apple targets ("scripts/mac_pair_guard.py", sent with the command) from the tree's staged source and the Files panel as built on the Linux machine, with that machine's Rust version, build and agent id: one build at a time (busy: said, nothing packed), ended with its processes when the client is silent for 90 seconds, closes its end or 30 minutes pass
   And each file is kept only when it arrives whole (its length and SHA-256), is a Mach-O and names that build and agent id; the Linux pair is built on the Linux machine, as on the Mac
-  And the Mac signer ("scripts/mac_signer.py": the forced command of an ssh key only the machines that make releases hold, on a Mac account that holds the Developer ID and the release key) codesigns each macOS terminumd as io.terminum.terminumd, a release's and a rehearsal's with a secure timestamp and a Team ID it checks, and signs a release's SHA256SUMS in the namespace "terminum-release" only in the shape the package writes (its "# release vX.Y.Z" line, then the sums of its three files)
+  And the Mac signer ("scripts/mac_signer.py": the forced command of an ssh key only the machines that make releases hold, on a Mac account that holds the Developer ID and the release key) codesigns each macOS server and helper as io.terminum.terminumd, a release's and a rehearsal's with a secure timestamp and a Team ID it checks, and signs a release's SHA256SUMS in the namespace "terminum-release" only in the shape the package writes (its "# release vX.Y.Z" line, then the sums of its three files)
   And the signer runs nothing it receives, takes no other request over that key, unlocks its keychain only around one signature and under the lock other releases on that Mac take (busy: the Linux machine waits up to 10 minutes, then fails), never puts the release key in an agent, and writes each signature and each refusal to its journal with the client's address and the SHA-256 of what it signed
   And the Linux machine checks the release signature against release-signers as installs do, before anything is public
   And without "TM_MAC_SIGNER" a package that is no release keeps its macOS builds as the linker left them, said; a release or a rehearsal names the missing "TM_MAC_RUNNER" or "TM_MAC_SIGNER" before its long checks, and a release made on a Mac names a missing "TM_MAC_SIGNER" likewise
@@ -546,7 +554,7 @@ stateDiagram-v2
 
 ## 8. Recommendation and ownership
 
-**Recommended approach.** terminumd owns both ssh processes of a host: the tmux control client and the helper's tunnel. Both start from one allowlisted recipe, checked before any shell sees it. The helper is terminumd itself in agent mode; coding agents' events ride on the helper's ssh as a reverse forward.
+**Recommended approach.** terminumd owns both ssh processes of a host: the tmux control client and the helper's tunnel. Both start from one allowlisted recipe, checked before any shell sees it. The helper links only the remote entry points from the same Rust library as terminumd; coding agents' events ride on the helper's ssh as a reverse forward.
 
 **Rejected alternative.** One ssh with file traffic multiplexed over the control channel: tmux's control protocol is line-based text, so file bodies would need their own framing.
 
@@ -636,7 +644,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-83 — `scripts/e2e_remote.py`, `scripts/e2e_remote_turns.py` (agents on or off beside Files' enable or removal, both orders), `scripts/e2e_remote_sshd.py`, `cargo test hosts::tunnel`, `cargo test hosts::consent`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test remote::tests` (an ended connection lets go of its own only)
 - [x] AC-84 — `scripts/e2e_remote_sshd.py`, `scripts/e2e_remote.py`
 - [x] AC-85 — `scripts/e2e_remote.py`
-- [x] AC-86 — `scripts/tests/test_release.py`, `scripts/tests/test_package.py`, `scripts/tests/test_mac_build.py` (the runner's guard and the signer run for real behind stand-ins of ssh, cargo, codesign and security)
+- [x] AC-86 — `cargo test ac86`, `scripts/e2e_remote.py`, `scripts/e2e_remote_sshd.py`, `scripts/tests/test_release.py`, `scripts/tests/test_package.py`, `scripts/tests/test_mac_build.py` (the runner's guard and the signer run for real behind stand-ins of ssh, cargo, codesign and security)
 - [x] AC-87 — `scripts/e2e_remote.py`, `scripts/e2e_review.py host`, `cargo test hosts::`, `cargo test hosts_list`
 - [x] AC-99 — `scripts/e2e_remote_agents.py`, `scripts/e2e_remote_turns.py`, `scripts/e2e_remote_cancel.py`, `scripts/e2e_remote_sshd_agents.py`, `cargo test hosts::agents`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test hosts::bounded`, `cargo test links`, `cargo test runlink`, `cargo test hostmode`
 - [x] AC-132 — `cargo test dispatcher::walk::tests::ac132`, `scripts/e2e_isolation.py`, `web/test/e2e_isolation.mjs`, `cargo test tmux::control`, `cargo test lists`, `cargo test page::turns`, `cargo test page::typing`, `cargo test page::reads`, `cargo test tmux::agentstate`

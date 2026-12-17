@@ -238,7 +238,7 @@ def main():
     try:
         wrapper = host_or_skip(start_host, work)
         import e2e_ws
-        e2e_ws.BIN = stage(work, sys.argv[1], sys.argv[2])
+        e2e_ws.BIN = stage(work, sys.argv[1], sys.argv[2], on_host("uname -m").strip())
         t = Terminumd(PORT, SOCKET, env={"TM_SSH": wrapper})
         t.start()
         secret = t.signin()

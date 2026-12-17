@@ -294,6 +294,11 @@ def main():
         check("AC-83 an added host, no tick and no click: the helper is copied and files are enabled",
               st == 200 and remote.get("state") == "up" and rec.get("files") == "enabled"
               and os.path.exists(os.path.join(remote_home, ".terminum/bin/terminumd-agent")), (remote, rec))
+        import e2e_ws
+        helper = os.path.join(remote_home, ".terminum/bin/terminumd-agent")
+        result = subprocess.run([helper, "help"], capture_output=True, timeout=5)
+        check("AC-86 only the standalone helper is copied, without the server CLI",
+              os.stat(helper).st_size < os.stat(e2e_ws.BIN).st_size and result.returncode == 2 and b"unsupported command" in result.stderr)
         listing = None
         for _ in range(60):
             st, listing = api(t, secret, f"/fb/api/ls?path={remote_home}", host="devbox")

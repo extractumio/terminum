@@ -302,7 +302,7 @@ async fn relay_events(app: Shared, host: String, generation: u64) {
             .expect("static request");
         let connected = send(&agent, req).await.ok().filter(|(res, _)| res.status() == StatusCode::OK);
         if let Some((res, _connection)) = connected {
-            app.bus.send(Event::Rescan { host: Some(host.clone()) });
+            app.files.bus.send(Event::Rescan { host: Some(host.clone()) });
             let mut body = res.into_body();
             let (mut buf, mut event) = (Vec::new(), String::new());
             // SSE stays open; its heartbeat must still produce bytes while the host is alive.
@@ -318,7 +318,7 @@ async fn relay_events(app: Shared, host: String, generation: u64) {
                         event = e.trim().to_string();
                     } else if let (Some(d), "fs-change") = (line.strip_prefix("data:"), event.as_str())
                         && let Some(e) = fs_change(&host, d) {
-                            app.bus.send(e);
+                            app.files.bus.send(e);
                         }
                 }
                 if app.remotes.get(&host).is_none_or(|a| a.generation != generation) {
