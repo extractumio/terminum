@@ -31,17 +31,21 @@
   </header>
   <div id="huberror" class="merr" role="alert" hidden></div>
   <div id="hub" class="hub">
-    <aside class="hub-list">
-      <div class="hrow"><h2 class="mgrow">Inbox <span id="total" class="msum"></span></h2>
-        <button type="button" class="icon" id="reload" aria-label="Refresh" title="Refresh conversations"></button>
-      </div>
-      <input id="query" type="search" class="field" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" maxlength="128">
-      <select class="field" id="source" aria-label="Filter by connection"></select>
-      <div id="hubviews" class="seg" role="group" aria-label="Conversations"></div>
-      <div id="threads" class="hscroll"></div>
-      <div class="hrow" id="paging"></div>
-    </aside>
-    <section class="hub-reader" id="reader" aria-label="Conversation"></section>
+    <div id="hubpanes">
+      <aside class="hub-list">
+        <div class="hrow"><h2 class="mgrow">Inbox <span id="total" class="msum"></span></h2>
+          <button type="button" class="icon" id="reload" aria-label="Refresh" title="Refresh conversations"></button>
+        </div>
+        <input id="query" type="search" class="field" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" maxlength="128">
+        <select class="field" id="source" aria-label="Filter by connection"></select>
+        <div id="hubviews" class="seg" role="group" aria-label="Conversations"></div>
+        <div id="threads" class="hscroll"></div>
+        <div class="hrow" id="paging"></div>
+        <div id="hubgrip" role="separator" aria-orientation="vertical" aria-label="Reader width" aria-controls="reader"
+          title="Drag or use arrow keys to resize. Double-click to reset." tabindex="0"></div>
+      </aside>
+      <section class="hub-reader" id="reader" aria-label="Conversation"></section>
+    </div>
     <aside class="hub-file" id="preview" aria-label="File preview" hidden></aside>
   </div>
 </main>

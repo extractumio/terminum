@@ -71,14 +71,22 @@
 /* ---- the sections' switcher (sections.js, terminum.md AC-167): a segmented control of links, first in every page's
    top left corner: the session list's head, or the page's bar where no list shows. Where its words do not fit a
    section is its icon; the shown one keeps its word longest ---- */
-.sections { flex: none; }
-.sections a { position: relative; flex: none; justify-content: center; padding: 0 var(--sx, 11px); }
+.sections { flex: none; gap: var(--icon-gap); padding: 0; background: none; box-shadow: none; }
+.sections a { position: relative; flex: none; justify-content: center; padding: 0 var(--sx, var(--sp-2));
+  height: var(--icon-key); min-width: 26px; border-radius: var(--key-r); color: var(--icon-ink);
+  background-color: var(--surface-2); background-image: var(--m-matte); box-shadow: var(--m-edge-ctl); }
+.sections.seg a[aria-current="page"] { color: var(--key-primary-ink); background-color: var(--key-primary-fill); }
+.sections a:active { box-shadow: var(--m-well); }
 .sections .word { display: var(--word, inline); }
 :is(.nav-head, .msg-page #bar) { container-type: inline-size; }
-.nav-head .sections a:not([aria-current]), #app #bar > .sections a { --word: none; --sx: var(--sp-2); }
-@container (max-width: 349px) { .nav-head .sections a { --word: none; --sx: var(--sp-2); } }
-@container (max-width: 619px) { .msg-page .sections a:not([aria-current]) { --word: none; --sx: var(--sp-2); } }
+.nav-head .sections a:not([aria-current]), #app #bar > .sections a { --word: none; }
+@container (max-width: 349px) { .nav-head .sections a { --word: none; } }
+@container (max-width: 619px) { .msg-page .sections a:not([aria-current]) { --word: none; } }
 @media (min-width: 861px) {
+  @container (max-width: 279px) {
+    .nav-head .sections { gap: var(--sp-1); }
+    .sections a { min-width: var(--icon-key-sm); }
+  }
   .nav-head .sections a:not([aria-current]) { --sx: var(--sp-1); }
   @container (max-width: 349px) { .nav-head .sections a { --sx: var(--sp-1); } }
 }
@@ -87,12 +95,12 @@
 @container (min-width: 430px) { .nav-head .sections a:nth-child(-n + 2) { --word: inline; --sx: var(--sp-1); } }
 @container (min-width: 500px) { .nav-head .sections a:nth-child(3) { --word: inline; --sx: var(--sp-1); } }
 @container (min-width: 590px) {
-  .nav-head .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .nav-head .sections { gap: var(--sp-1); display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
   .nav-head .sections a { font-size: var(--fs-meta); padding-inline: 0; gap: var(--sp-0); }
   .nav-head .sections a:nth-child(n + 4) { --word: inline; --sx: var(--sp-1); }
 }
 @container (min-width: 620px) { .msg-page .sections { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; } }
-@media (max-width: 860px) { .sections { flex: 1 1 0; min-width: 0; } }   /* a phone: across its row (the list's sheet, a page's head) */
+@media (max-width: 860px) { .sections { gap: var(--sp-1); flex: 1 1 0; min-width: 0; } }   /* a phone: across its row (the list's sheet, a page's head) */
 /* in a bar beside a hidden list (a computer's): icons, after ☰ */
 #app #bar > .sections { display: none; }
 @media (min-width: 861px) { #app.nav-hidden #bar > .sections { display: inline-flex; } }
@@ -100,10 +108,9 @@
    420 px list, the plus alone below. Id and class: the keys' rule above weighs (1,1,1) */
 .nav-head #navnew.textkey { flex: none; height: var(--icon-key); }
 @media (min-width: 861px) {
-  .nav-head #navnew.textkey { padding-inline: var(--sp-1); gap: var(--sp-1); font-size: var(--fs-small); }
+  .nav-head #navnew.textkey { padding-inline: var(--sp-0); gap: var(--sp-0); font-size: var(--fs-small); }
   @container (min-width: 400px) and (max-width: 589px) {
     .nav-head .sections a { padding-inline: var(--sp-0); gap: var(--sp-0); }
-
   }
 }
 @container (max-width: 399px) { .nav-head #navnew.textkey { width: var(--icon-key); padding: 0; justify-content: center; } .nav-head #navnew .word { display: none; } }
@@ -260,3 +267,6 @@ table.keyhelp td { padding: 3px 0; vertical-align: baseline; }
 table.keyhelp td.keys { width: 11em; padding-right: 12px; white-space: nowrap; }
 table.keyhelp kbd { font: var(--fs-small) ui-monospace, Menlo, monospace; background: var(--surface-4); border-radius: var(--r-xs); padding: 1px 6px; }
 table.keyhelp .nokey { color: var(--muted-text); }
+
+/* Files and Hub both capture a pointer while resizing the right pane (dock.js). */
+body.docksizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }

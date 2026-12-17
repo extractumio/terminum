@@ -122,6 +122,19 @@ Scenario: AC-310 edge — expiry
 ### AC-311 — Reading [SHOULD / P1]
 
 ```gherkin
+Scenario: AC-311 happy path — reader width
+  Given a window wider than 860 px and no saved Hub split
+  Then the Inbox and reader each occupy half the space available beside any docked preview
+  When the owner drags the divider horizontally or focuses it and uses Left or Right
+  Then the reader changes width and keeps its share across reloads in this browser
+  And both panes stay usable as the window changes size or a file opens
+  And double-clicking the divider restores equal widths
+
+Scenario: AC-311 edge — phone
+  Given a window at most 860 px wide
+  Then the Inbox and reader use separate full-width views with no divider
+  And returning to a wide window restores the chosen split
+
 Scenario: AC-311 happy path — file
   When the owner opens checkout.md while drafting an answer
   Then the text is readable beside the conversation or over it on a phone
@@ -281,6 +294,6 @@ partial sync and retention must be reviewed before handling personal data.
 - [x] AC-308 — Cross-transport retries and wrong callers in web/test/e2e_livehub.mjs.
 - [x] AC-309 — deadlines_and_mixed_thread in terminumd/src/hub/tests.rs and web/test/e2e_livehub.mjs.
 - [x] AC-310 — competing_answers_and_single_claim and invalid_or_expired in terminumd/src/hub/tests.rs.
-- [x] AC-311 — Signed-in drafts, files and filtering on both layouts in web/test/e2e_livehub.mjs.
+- [x] AC-311 — Drafts, files and filtering in web/test/e2e_livehub.mjs. Resizing in web/test/e2e_hubsplit.mjs.
 - [ ] AC-312 — Isolated fixtures in scripts/tests/test_hub.py. Pilot accounts require DEP-308.
 - [x] AC-313 — Delivery and receipt loss in scripts/tests/test_hub.py and terminumd/src/hub/tests.rs.

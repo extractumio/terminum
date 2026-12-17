@@ -23,8 +23,14 @@ export async function webSections(browser, name) {
     const look = (sel) => page.evaluate((sel) => {
       const box = (e) => e.getBoundingClientRect(), seen = (e) => box(e).width > 0 && getComputedStyle(e).visibility !== "hidden";
       const nav = document.querySelector(sel), head = nav.parentElement;
+      const keys = [...nav.querySelectorAll("a")];
+      const distinct = keys.every((a, i) => {
+        const css = getComputedStyle(a);
+        return css.boxShadow !== "none" && css.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+          (!i || box(a).left - box(keys[i - 1]).right >= 3.99);
+      });
       const parts = [...head.children].filter((e) => seen(e)).map(box);
-      return { shown: seen(nav), words: [...nav.querySelectorAll(".word")].filter(seen).map((w) => w.textContent),
+      return { shown: seen(nav), distinct, words: [...nav.querySelectorAll(".word")].filter(seen).map((w) => w.textContent),
         apart: parts.every((b, i) => parts.every((o, j) => i === j || b.right <= o.left + 0.5 || o.right <= b.left + 0.5 || b.bottom <= o.top + 0.5 || o.bottom <= b.top + 0.5)),
         inside: parts.every((b) => b.left >= -0.5 && b.right <= box(head).right + 0.5), lines: new Set(parts.map((b) => Math.round(b.top + b.height / 2))).size,
         least: Math.min(...[...nav.querySelectorAll("a")].map((a) => Math.min(box(a).width, box(a).height))), wide: Math.min(...[...nav.querySelectorAll("a")].map((a) => box(a).width)) };
@@ -36,7 +42,7 @@ export async function webSections(browser, name) {
       await pause(page, 300);
       const sheet = await look(HEAD);
       check("AC-167 a phone's sheet: the sections first, the shown one with its word, every one a finger's size, nothing over another",
-        sheet.shown && sheet.words.join() === "Sessions" && sheet.least >= 40 && sheet.wide >= 44 && sheet.apart && sheet.inside, JSON.stringify(sheet));
+        sheet.shown && sheet.distinct && sheet.words.join() === "Sessions" && sheet.least >= 40 && sheet.wide >= 44 && sheet.apart && sheet.inside, JSON.stringify(sheet));
       check("AC-167 a phone's sheet keeps the filter a field and its close key", await page.evaluate(() => document.getElementById("filter").getBoundingClientRect().width > 150) && await page.isVisible("#drawerclose"));
       check(`${name} ${size}: no page errors`, f.errors.length === 0, f.errors.join("; "));
       await f.close();
@@ -47,17 +53,17 @@ export async function webSections(browser, name) {
     await setWidth(300);
     const narrow = await look(HEAD);
     check("AC-167 a 300 px list: icons, one line with the filter's, New session's and the list's keys, nothing over another",
-      narrow.shown && !narrow.words.length && narrow.apart && narrow.inside && narrow.lines === 1, JSON.stringify(narrow));
+      narrow.shown && narrow.distinct && !narrow.words.length && narrow.apart && narrow.inside && narrow.lines === 1, JSON.stringify(narrow));
     // as the list narrows the words fold from the right, one section at a time, the head on one line throughout
-    for (const [w, words] of [[400, "Sessions"], [440, "Sessions"], [450, "Sessions,Kanban"], [510, "Sessions,Kanban"], [520, "Sessions,Kanban,Dashboard"], [600, "Sessions,Kanban,Dashboard"]]) {
+    for (const [w, words] of [[270, ""], [370, "Sessions"], [400, "Sessions"], [440, "Sessions"], [450, "Sessions,Kanban"], [510, "Sessions,Kanban"], [520, "Sessions,Kanban,Dashboard"], [600, "Sessions,Kanban,Dashboard"]]) {
       await setWidth(w);
       const at = await look(HEAD);
-      check(`AC-167 a ${w} px list: the words of ${words}, the others icons, one line`, at.words.join() === words && at.apart && at.inside && at.lines === 1, JSON.stringify(at));
+      check(`AC-167 a ${w} px list: the words of ${words}, the others icons, one line`, at.words.join() === words && at.distinct && at.apart && at.inside && at.lines === 1, JSON.stringify(at));
     }
-    await setWidth(620);
+    await setWidth(610);
     const wide = await look(HEAD), widths = await page.evaluate((sel) => [...document.querySelectorAll(`${sel} a`)].map((a) => Math.round(a.getBoundingClientRect().width)), HEAD);
-    check("AC-167 a 620 px list: every section's word, the keys of one width, one line with the head's keys",
-      wide.words.join() === "Sessions,Kanban,Dashboard,Messages,Hub" && new Set(widths).size === 1 && wide.apart && wide.inside && wide.lines === 1, JSON.stringify({ wide, widths }));
+    check("AC-167 a 610 px list: every section's word, the keys of one width, one line with the head's keys",
+      wide.distinct && wide.words.join() === "Sessions,Kanban,Dashboard,Messages,Hub" && new Set(widths).size === 1 && wide.apart && wide.inside && wide.lines === 1, JSON.stringify({ wide, widths }));
     await setWidth(200);
     const least = await look(HEAD);
     check("AC-167 the narrowest list: the keys go under the sections, none cut or over another", least.shown && least.apart && least.inside && least.lines === 2, JSON.stringify(least));
