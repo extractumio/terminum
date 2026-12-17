@@ -35,8 +35,8 @@ export async function webLook(browser, name) {
         const primary = d.querySelector(".actions .primary"), other = d.querySelector(".actions button:not(.primary)");
         return [d.id, fill(primary), other && fill(other)];
       });
-      // AC-208's notice has a single Close action with the default primary fill.
-      const [close, extra] = document.querySelectorAll("#noticebox .actions button");
+      // AC-208, AC-306. Restart is hidden until an eligible notice arrives.
+      const [close, extra] = document.querySelectorAll("#noticebox .actions button:not([hidden])");
       const notice = close?.matches("#noticeclose.primary") && !extra ? [fill(close), fill(document.querySelector("#newsess .primary"))] : [];
       return { dialogs, notice };
     });

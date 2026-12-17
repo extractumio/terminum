@@ -827,6 +827,12 @@ Scenario: AC-208 edge — what gets no window
 ### AC-306 — Restart a Codex out of the shared app-server [SHOULD / P1]
 
 ```gherkin
+Scenario: AC-306 edge — optional Restart keeps the default action
+  Given the agent notice has no restart action available
+  Then Close alone is visible in the action row and has the primary fill
+  When Restart becomes available
+  Then it is secondary and Close keeps the primary fill and focus
+
 Scenario: AC-306 happy path — Restart starts it again in its own process
   Given %4's Codex got the window "This Codex runs without terminum" (AC-208), started as `codsp` (`codex --no-alt-screen --yolo`) from the pane's shell
   And the window's last lines say what Restart does and show the line it types, `codex --no-alt-screen --yolo --no-daemon`, with its Copy

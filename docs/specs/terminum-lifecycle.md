@@ -561,6 +561,11 @@ Scenario: AC-104 happy path — targeted checks green, the tree lands
   And on green it is pushed to origin main, never forced
   And the primary checkout is fast-forwarded to it, the tree is deleted by scripts/delete_worktree.sh, and it prints "landed 4f2a91c07 on origin/main"
 
+Scenario: AC-104 edge — notice actions
+  Given a change to the session page markup, notice logic or notice appearance check
+  When targeted checks run off a Mac
+  Then Chromium runs the notice appearance check before integration
+
 Scenario: AC-104 failure — a red check lands nothing
   Given a targeted check of the worktree fails, or a check of its smoke set
   When make land runs
