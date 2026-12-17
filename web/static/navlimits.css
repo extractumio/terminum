@@ -8,7 +8,7 @@
 #navlimits { display: none; }
 /* a computer's, in a window tall enough for the list to keep its room (as the tip: foot.css) */
 @media (min-width: 861px) and (min-height: 521px) and (pointer: fine) {
-  #navlimits:not([hidden]) { flex: none; margin: var(--sp-2) 10px 0; padding: var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2);
+  #navlimits:not([hidden]) { flex: none; margin: var(--sp-2) 10px 0; padding: var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3);
     border-radius: var(--r-lg); background: var(--surface-2); font-size: var(--fs-micro); color: var(--muted); font-variant-numeric: tabular-nums; }
   .board-page #navlimits:not([hidden]) { margin-bottom: 10px; }   /* the board's list has no foot under it */
 }

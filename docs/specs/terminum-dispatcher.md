@@ -87,7 +87,7 @@ Open questions:
 | AC-143 | [SHOULD / P1] | An agent's window shows what it spent in the last 7 and 30 days, against its limits if it has them; a limit is shown, it stops nothing. |
 | AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, a failed usage command, and an account with no subscription limits, say so, never a made-up 0%. |
 | AC-292 | [SHOULD / P1] | AC-168's stripes are each machine's: a host's agent shows its host's account, read from that host's sessions and from its kind's usage command run on the host over ssh while its link is up; this Mac's agents keep this Mac's. |
-| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar filled by what is used, with its name and when it runs out at the pace it had or resets, then its agents' own token limits, side by side where the list has the width; a kind whose account has no subscription limits, or whose usage command failed before any reading, says so in one line with no bar; nothing known shows nothing. |
+| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar filled by what is used, with its name and when it resets, then its agents' own token limits, side by side where the list has the width; a kind whose account has no subscription limits, or whose usage command failed before any reading, says so in one line with no bar; nothing known shows nothing. |
 | AC-144 | [MUST / P0] | Task, project, agent, a run's process and its tmux pane each live their own life: each outlives the others' restart or deletion as the table says, and what is lost is said. |
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
@@ -1514,16 +1514,15 @@ Scenario: AC-304 happy path — the project in view
   Given the session shown is api's, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
   Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once, side by side on one line while each keeps a bar wide enough to read, else one under another: its mark, its name in the mark's hover, and beside it its windows on one line, the shortest first: a window is a bar and, under the bar's ends, its name (5h, week, month, else its hours or days) and a note; the percent used is in the window's hover
   And every mark stands in a box of one size, its top at its bars' top, and the bars and the captions of parts on one line share their tops
-  And the bar's fill is what is used, in AC-168's green, yellow and red, with no other mark on it; the window's hover says how much of its time has passed
-  And the title stands clear of the first line under it
+  And the bar's fill is what is used, in AC-168's green, yellow and red, with no other mark on it
+  And the title stands 12px clear of the first line under it
   And the board shows the same for the one project it shows
 
-Scenario: AC-304 happy path — when it runs out
-  Given Claude Code's five hours read at 60% with two of them gone and three to its reset
-  Then its note says "out ~" and the time 80 minutes on, in the danger color: the window used up at the pace it had from its start to its reading, before it resets; the window's hover says in how long, when, and how long before the reset
-  Given its week read at 20% with half of it gone
-  Then its note says "resets" and its day (today's by the clock): at that pace it lasts
-  And the notes move with the clock, each minute, between readings; a new reading from terminumd redraws them at once
+Scenario: AC-304 happy path — when it resets
+  Given Claude Code's five hours read at 60% with three hours to its reset, and its week at 20%
+  Then each window's note says "resets" and when: today's by the clock, a later day's by its day; its hover says the percent used and the reset's day and time
+  And no window says when it would run out, however fast it is used
+  And the notes are drawn anew each minute; a new reading from terminumd redraws them at once
 
 Scenario: AC-304 happy path — an agent's own limits
   Given api's agent Fixer with a week limit of 40 and a month limit of 100 million tokens (AC-143), 10 and 118 million spent
@@ -1536,7 +1535,6 @@ Scenario: AC-304 edge — a host's project, no project, old and reset readings
   When the session shown is in no project, or the board shows several
   Then the widget names this machine and holds the kinds read on it, no agent's own limits
   And a reading over two hours old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time has no note
-  And less than 10 minutes or 3% of a window gone, whichever is longer, says no pace yet: "resets" alone
 
 Scenario: AC-304 failure — nothing to show
   When none of the kinds in view was asked yet and no agent in view has a limit
@@ -2644,7 +2642,7 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 | AC-156 | A real Codex task run end to end, while a Codex app's shared app-server runs, is not run: only the started line's process tree and screen are checked. | `terminumd/src/tasks/agents.rs` |
 | AC-168 | One reading per kind on each machine (AC-292): two accounts of one kind there (another `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in an agent's command) show whichever read last; the usage command reads the account of that machine's user. A model's own week (Claude Code's `weekly_scoped`, e.g. Fable's) is not shown: the stripes are the account's. A project whose own place is a host has its agents' stripes read on this Mac (AC-292 keys a reading by the agent's own server). | `terminumd/src/dispatcher/subscriptions.rs` |
 | AC-291 | No browser check of the Server field and RUN's window for a host's agent; a moved conversation's rule has no test of its own. | `web/static/kanbanagents.js`, `terminumd/src/dispatcher/press.rs` |
-| AC-304 | The pace is the window's average from its start to its reading, the start taken as its reset time less its length: a burst late in a window is seen only as its average rises, and no history of readings is kept (terminum.md AC-172). A kind's second account on one machine shows whichever read last (AC-168). The session page reads the pools every 10 minutes: an agent's tokens are that old at most. | `web/static/limits.js`, `web/static/navlimits.js` |
+| AC-304 | No history of readings is kept (terminum.md AC-172), so the widget says no pace and no forecast. A kind's second account on one machine shows whichever read last (AC-168). The session page reads the pools every 10 minutes: an agent's tokens are that old at most. | `web/static/limits.js`, `web/static/navlimits.js` |
 | AC-292 | The usage command over ssh has no test: neither a stand-in for ssh nor a real host ran it; the Supervisor's samples read this Mac's windows alone. | `terminumd/src/dispatcher/usageask.rs`, `terminumd/src/supervisor/samples.rs` |
 | AC-129 | A Codex session is priced as a whole at its last turn's model, and a request over 272K input tokens at the lower price. | `terminumd/src/cli/hooktokens.rs`, `terminumd/src/dispatcher/usage.rs` |
 | AC-185 | Whether a real agent keeps the order, fails what depends on a failed task and asks as the prompt says is its own: terminumd holds only the main task's end (finish_task) and what AC-123 does with a task left in progress. A main task's next RUN starts a new session: the earlier conversation goes on only by a RUN of one subtask (AC-157). | `terminumd/src/dispatcher/press.rs` |
