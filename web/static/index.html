@@ -89,7 +89,7 @@
       <p id="addtmuxerr" role="alert"></p>
       <div class="actions"><button id="addtmuxcancel" type="button">Cancel</button><button class="primary" type="submit">Attach</button></div>
     </form>
-    <div id="navgrip" role="separator" aria-orientation="vertical" aria-label="Width of the session list" tabindex="0"
+    <div id="navgrip" aria-controls="nav" role="separator" aria-orientation="vertical" aria-label="Width of the session list" tabindex="0"
       aria-valuemin="200" aria-valuemax="640"></div>
     <!-- Tip of the day (AC-101, tips.js): a computer's only, above the list's tools -->
     <section id="tip" aria-labelledby="tiphead" hidden>
@@ -172,7 +172,7 @@
     <div id="termrow">
     <main id="term" class="view"><p id="note" hidden>Older lines are not loaded. The browser keeps the most recent part of long histories to stay fast.</p><div id="hist"></div><div id="screen"></div></main>
     <!-- The shown pane's quick shell (AC-88): a page of its own in embed mode, below or on the left. -->
-    <div id="quickgrip" role="separator" tabindex="0" aria-label="Size of the quick shell" hidden></div>
+    <div id="quickgrip" aria-controls="quick" role="separator" tabindex="0" aria-label="Size of the quick shell" hidden></div>
     <section id="quick" aria-label="Quick shell" hidden>
       <div class="qbar"><span class="qtitle">Quick shell</span>
         <button id="quickflip" class="icon" type="button" title="Move it to the other side" aria-label="Move the quick shell to the other side"><svg class="lu" viewBox="0 0 24 24" aria-hidden="true" style="--s:14px"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg></button>
@@ -186,7 +186,7 @@
       <button id="sideclose" class="icon" type="button" aria-label="Close the Files panel"><svg class="lu" viewBox="0 0 24 24" aria-hidden="true" style="--s:16px"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     </div>
     <iframe id="files" class="view" title="Files" hidden></iframe>
-    <div id="dockgrip" role="separator" aria-orientation="vertical" aria-label="Width of the Files panel" tabindex="0"
+    <div id="dockgrip" aria-controls="files" role="separator" aria-orientation="vertical" aria-label="Width of the Files panel" tabindex="0"
      ></div>
     <div id="filewin" class="view" hidden>
       <div class="winhead wavebar"><span>View</span>

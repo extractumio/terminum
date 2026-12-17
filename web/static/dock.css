@@ -3,7 +3,4 @@
 #dockgrip { display: none; }
 /* on the chrome band left of Files (layout.css "1400px and wider"), over the terminal's column edge */
 body.docked #main > #dockgrip { display: block; grid-column: 2; grid-row: 1 / -1; justify-self: start; position: relative;
-  z-index: 6; width: 8px; margin-left: -1px; cursor: col-resize; touch-action: none; }
-body.docked #main > #dockgrip:hover, body.docked #main > #dockgrip:focus-visible { background: color-mix(in srgb, var(--accent) 45%, transparent); outline: none; }
-/* while dragging, the Files and File iframes would take the pointer from the separator */
-body.docksizing :is(#files, #filewin) { pointer-events: none; }
+  z-index: 6; width: 12px; margin-left: -3px; }

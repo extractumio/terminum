@@ -3,7 +3,7 @@
 import { pageColors } from "./contrast.js";
 import { withScheme } from "./schemes.js";
 import { $, api } from "./msgpage.js";
-import { widthGrip } from "./dock.js";
+import { splitter } from "./splitter.js";
 import { el, part, iconButton, read, write } from "./listparts.js";
 import { icon } from "./icons.js";
 import { button, fillSelect, shortStamp, stamp } from "./kanbanutil.js";
@@ -32,7 +32,8 @@ function readerWidth() {
     grip.setAttribute("aria-valuenow", String(Math.round(width)));
     if (save) write("hubReaderShare", share = width / total);
   }
-  widthGrip(grip, () => reader.getBoundingClientRect().width, set, () => set(panes.clientWidth / 2, true));
+  splitter(grip, { size: () => reader.getBoundingClientRect().width, set, reverse: () => true,
+    reset: () => set(panes.clientWidth / 2, true) });
   new ResizeObserver(() => {
     if (!grip.offsetWidth) return;
     grip.setAttribute("aria-valuemax", String(panes.clientWidth - listMin));

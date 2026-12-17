@@ -711,8 +711,8 @@ Scenario: AC-88 happy path — open, use, close
   Given the page on a computer shows pane %3 (claude) in /Users/alex/work/api
   When the user presses the quick shell button in the header (or "Quick shell below" / "Quick shell on the left" in the menu)
   Then terminumd runs "new-window -d -a -t @2 -c '/Users/alex/work/api'" and marks the new window with "@tm-quick %3", and the page shows its shell under the terminal (or on its left) in a third of the view, its keys going there while it has the focus; its row in the list sits under %3's, as "quick shell"
-  When the user drags the edge between the two
-  Then both terminals resize when the drag ends (6 rows or 20 columns at least, 80 % at most), and this browser remembers the share for that side
+  When the user drags the edge between the two or uses its arrow keys
+  Then both terminals resize when the drag ends (6 rows or 20 columns at least, 80 % at most), and this browser remembers the share for that side. Double-clicking the handle restores one third
   When the user presses ⌘D, or ⌘⇧D or the split button (under the magnifier at the terminal's top right)
   Then the pane's quick shell opens on the right (⌘D) or below, or the one it has moves there; the browser's own ⌘D (bookmark) does not come
   When the user presses ⇄ on its bar

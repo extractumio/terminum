@@ -1199,8 +1199,10 @@ Scenario: AC-135 happy path — the session page's list
   And the list is one with the board's right part: its own surface and head, as on the session page
 
 Scenario: AC-135 happy path — one width
-  When the user drags the list's edge on the board or the session page
+  Given the list uses the shared Page splitter with a centered handle and accent on hover, focus and drag
+  When the user drags the list's edge on the board or the session page or uses Left or Right on it
   Then the other page has the same width, at once if it is open
+  And double-click restores the default width of 300 px on both
 
 Scenario: AC-135 happy path — the ways between the pages
   Then the sections' switcher stands in the list's head on both pages; with the list hidden, in the page's head (terminum.md AC-167)
@@ -1648,7 +1650,7 @@ Depends on: nothing more.
 - [x] AC-133 — `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)
 - [x] AC-134 — `web/test/e2e_liveboardsession.mjs`, `cargo test page::plans`
 - [x] AC-139 — `cargo test page::projects`, `cargo test tasks::folder`, `web/test/e2e_liveboardagents.mjs` (a 200-character folder, the picker up, in, Cancel and Choose), `web/test/e2e_boardtype.mjs` (the cog with one project and with several, tabs inside a phone)
-- [x] AC-135 — `web/test/e2e_liveboardsession.mjs`, `web/test/e2e_liveboard.mjs`
+- [x] AC-135 — `web/test/e2e_liveboardsession.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_dock.mjs`
 - [x] AC-148 — `cargo test tasks::slugs`, `cargo test tasks::store` (an older store), `web/test/e2e_liveboardids.mjs`
 - [x] AC-149 — `web/test/e2e_liveboardids.mjs`, `web/test/e2e_taskwin.mjs` (the parts, the kinds' bars, what leads, a change while open), `ui/test/said.test.mjs` and `web/test/e2e_said.mjs` (label lines as sections)
 - [x] AC-150 — `web/test/e2e_livenotes.mjs` (counted, listed, the task window on the session page), `cargo test tasks::ops` (a restore, a server started anew)

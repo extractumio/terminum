@@ -9,48 +9,32 @@ import { hostAgents } from "./hostagents.js";
 import { hostPlace } from "./hostplace.js";
 import { inside, placeModal } from "./fabpane.js";
 import { askConfirm } from "./dialogs.js";
+import { splitter } from "./splitter.js";
 
 const $ = (id) => document.getElementById(id);
 
 /** Wires them; `groups()`: the layout's; `onResize()` after the width changed. */
 export function listTools({ send, store, groups, projects = () => [], onResize = () => {}, onCreated = () => {} }) {
   // The session list's width, dragged at its border (wide screens), remembered per browser.
-  const NAV_MIN = 200, NAV_MAX = 640;
+  const grip = $("navgrip"), NAV_MIN = 200, NAV_MAX = 640;
   function setNavWidth(px, save) {
     const w = Math.round(Math.min(NAV_MAX, Math.max(NAV_MIN, px)));
-    document.documentElement.style.setProperty("--nav-w", `${w}px`);
-    $("navgrip").setAttribute("aria-valuenow", String(w));
     if (save) store.set("navWidth", w);
+    if (grip.getAttribute("aria-valuenow") === String(w)) return;
+    document.documentElement.style.setProperty("--nav-w", `${w}px`);
+    grip.setAttribute("aria-valuenow", String(w));
     onResize();
   }
   {
-    const grip = $("navgrip");
+    const def = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--nav-w"));
     const saved = store.get("navWidth", null);
-    if (saved) setNavWidth(saved, false);
-    // the board and the session list are one width: changed on one, the other follows
-    addEventListener("storage", (e) => { if (e.key === "navWidth" && e.newValue) setNavWidth(JSON.parse(e.newValue), false); });
-    grip.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      grip.setPointerCapture(e.pointerId);
-      const left = $("nav").getBoundingClientRect().left;
-      const move = (ev) => setNavWidth(ev.clientX - left, false);
-      const up = (ev) => {
-        setNavWidth(ev.clientX - left, true);
-        cancel();
-      };
-      const cancel = () => {
-        grip.removeEventListener("pointermove", move);
-        grip.removeEventListener("pointerup", up);
-        grip.removeEventListener("pointercancel", cancel);
-      };
-      grip.addEventListener("pointermove", move);
-      grip.addEventListener("pointerup", up);
-      grip.addEventListener("pointercancel", cancel);
+    if (Number.isFinite(saved)) setNavWidth(saved, false);
+    else grip.setAttribute("aria-valuenow", String(def));
+    // The board and session list share one width across tabs.
+    addEventListener("storage", (e) => {
+      if (e.key === "navWidth") setNavWidth(store.get("navWidth", def), false);
     });
-    grip.addEventListener("keydown", (e) => {
-      const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
-      if (step) { e.preventDefault(); setNavWidth($("nav").getBoundingClientRect().width + step, true); }
-    });
+    splitter(grip, { size: () => $("nav").getBoundingClientRect().width, set: setNavWidth, reset: () => setNavWidth(def, true) });
   }
 
   // Inline forms at the list's foot: one open at a time; Esc or a second press closes it. The

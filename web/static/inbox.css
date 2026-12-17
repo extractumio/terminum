@@ -3,9 +3,11 @@
    (reportpane.js, AC-268). A panel of its own over the Sessions' panel, the board's gap between them as between its
    panels; its head is a group's head; its rows read as the list's: unread bold, critical in the danger hue, an envelope
    in the project's color, closed while unread; no new 1px border (docs/UI-GUIDELINES.md §2.1). */
+#inboxgrip { flex: 0 0 12px; margin: -10px 0 -2px; z-index: 2; }   /* centered on the 8px bottom border */
 .inbox { flex: 0 0 auto; max-height: 45%; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px var(--sp-2); display: flex; flex-direction: column;
-  border-block: var(--sp-2) solid var(--surface-0); }   /* the board's gap between its panels, above and below */
-.inboxhead { display: flex; align-items: center; gap: 6px; height: calc(var(--icon-key-list) + 2 * var(--row-inset)); font-size: 12.5px; font-weight: 600; position: sticky; top: 0; background: var(--chrome); z-index: 1; }
+  border-block: var(--sp-2) solid var(--surface-0); }
+.inbox:has(.inboxfold[aria-expanded="true"]) { height: var(--inbox-h, auto); max-height: var(--inbox-h, 45%); }
+.inboxhead { flex-shrink: 0; display: flex; align-items: center; gap: 6px; height: calc(var(--icon-key-list) + 2 * var(--row-inset)); font-size: 12.5px; font-weight: 600; position: sticky; top: 0; background: var(--chrome); z-index: 1; }
 .inboxfold { flex: 1; min-width: 0; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px; border-radius: var(--r-sm); text-align: left; font-weight: inherit; }
 @media (hover: hover) { .inboxfold:hover { background: var(--chrome-2); } }
 .inboxfold .lu { color: var(--muted); flex: 0 0 auto; transition: transform .15s; }

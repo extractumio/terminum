@@ -268,5 +268,23 @@ table.keyhelp td.keys { width: 11em; padding-right: 12px; white-space: nowrap; }
 table.keyhelp kbd { font: var(--fs-small) ui-monospace, Menlo, monospace; background: var(--surface-4); border-radius: var(--r-xs); padding: 1px 6px; }
 table.keyhelp .nokey { color: var(--muted-text); }
 
-/* Files and Hub both capture a pointer while resizing the right pane (dock.js). */
-body.docksizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+/* Pane splitters share one handle. The page layout places the hit area over the existing gap. */
+#navgrip, #hubgrip { position: absolute; inset: 0 -6px 0 auto; width: 12px; }
+.splitter { position: relative; cursor: col-resize; touch-action: none; outline: none; }
+.splitter[aria-orientation="horizontal"] { cursor: row-resize; }
+.splitter::before, .splitter::after { content: ""; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.splitter::before { width: 12px; height: 100%; }
+.splitter::after { width: var(--sp-1); height: var(--h-touch); border-radius: var(--key-r);
+  background: var(--muted); box-shadow: var(--m-edge-ctl); }
+.splitter[aria-orientation="horizontal"]::before { width: 100%; height: 12px; }
+.splitter[aria-orientation="horizontal"]::after { width: var(--h-touch); height: var(--sp-1); }
+@media (pointer: coarse) {
+  .splitter[aria-orientation="vertical"]::before { width: 24px; }
+  .splitter[aria-orientation="horizontal"]::before { height: 24px; }
+}
+.splitter:is(:focus-visible, .resizing)::after { background: var(--accent); }
+@media (hover: hover) { .splitter:hover::after { background: var(--accent); } }
+body[data-resizing] { user-select: none; -webkit-user-select: none; }
+body[data-resizing="col"] { cursor: col-resize; }
+body[data-resizing="row"] { cursor: row-resize; }
+body[data-resizing] iframe { pointer-events: none; }
