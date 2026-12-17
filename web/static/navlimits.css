@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
 /* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-304): a title, then a part per
-   subscription or agent, side by side while each has its least width: its head, and a line a window: name, bar,
-   percent, note. A subscription's head is its mark alone, beside its lines (`marked`: its name in the hover), unless
-   its lines need its host's name to be told apart. The bar's fill is what is used, in AC-168's green, yellow and red. */
+   subscription or agent, side by side while each has its room (104px a window): its head and its windows in one
+   line, a window its bar over a caption, its name left and its note right. A subscription's head is its mark alone,
+   centred beside its windows in a box of one size (`marked`: its name in the hover), unless its windows need its
+   host's name to be told apart: then the head is a line over them. The bar's fill is what is used, in AC-168's
+   green, yellow and red. */
 #navlimits { display: none; }
 /* a computer's, in a window tall enough for the list to keep its room (as the tip: foot.css) */
 @media (min-width: 861px) and (min-height: 521px) and (pointer: fine) {
@@ -12,22 +14,24 @@
 }
 .limtitle { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; font-weight: var(--fw-head); letter-spacing: .04em; text-transform: uppercase; }
 .limscope { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-weight: 400; letter-spacing: 0; text-transform: none; }
-.limparts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 5px var(--sp-4); align-items: start; }
-/* the name's and the note's columns as wide as this part's words, so its bar has the rest */
-.limpart { display: grid; grid-template-columns: 14px auto minmax(32px, 1fr) 28px auto; column-gap: 6px; row-gap: 3px; align-items: center; min-width: 0; }
+.limparts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); }
+.limpart { flex: var(--n, 1) 1 calc(var(--n, 1) * 104px + 20px); display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; align-items: center; min-width: 0; }
+.limpart.marked { grid-template-columns: 14px minmax(0, 1fr); column-gap: 6px; }
 .limpart.stale { opacity: .55; }   /* read over an hour ago, as the board's stripes */
-.limhead { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
-.limpart.marked .limhead { grid-column: 1; grid-row: 1 / span 4; align-self: start; }
+.limhead { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
+.limhead > :first-child { flex: none; width: 14px; height: 14px; margin: 0; display: grid; place-items: center; }   /* every mark in one box */
 .limpart.marked :is(.limwho, .limwhere) { display: none; }
 .limwho { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .limwhere { flex: none; color: var(--muted); font-size: var(--fs-micro); }
 .limsaid { flex: none; margin-left: auto; color: var(--muted); }   /* a kind with no windows: why, where its bars would end */
-.limdot { flex: none; width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; }
-.limrow { display: grid; grid-column: 2 / -1; grid-template-columns: subgrid; }
+.limdot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: inherit; }
+.limdot { background: none; }
+.limwins { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); column-gap: var(--sp-3); min-width: 0; }
+.limwin { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; min-width: 0; }
+.limcap { display: flex; justify-content: space-between; gap: 6px; min-width: 0; line-height: 14px; white-space: nowrap; }
 .limtrack { height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); }
 .limfill { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
 .limtrack.mid .limfill { background: var(--waiting); }
 .limtrack.high .limfill { background: var(--danger); }
-.limpct { text-align: right; color: var(--t-fg); }
-.limnote { text-align: right; white-space: nowrap; }
+.limnote { overflow: hidden; text-overflow: ellipsis; }
 .limnote.bad { color: var(--danger-text); }

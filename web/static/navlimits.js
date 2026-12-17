@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The limits under the session list (terminum-dispatcher.md AC-304): for the project in view, its agents' kinds'
 // subscription windows on the machines they start on (none in view: this machine's), and its agents' own token
-// limits, side by side where the list has the width. A bar a window: its fill what is used, then when it runs out at
-// the pace it had, or when it resets; the hover says how much of its time has passed. A subscription's head is its
+// limits, side by side where the list has the width. A window is a bar, its fill what is used, over a caption: its
+// name, then when it runs out at the pace it had, or when it resets; its hover says the percent and how much of its
+// time has passed. A part's windows stand in one line. A subscription's head is its
 // mark beside its lines, its name in the hover; with two machines in view each keeps its name and host over its
 // lines. A kind with no windows says why in its head: its account has no limits, or its usage command failed.
 // Nothing known: nothing shown.
@@ -20,14 +21,26 @@ const short = (s, now) => (new Date(s * 1000).toDateString() === new Date(now * 
 /** How long: "40 min", "3 h", "2 days". */
 const span = (s) => (s < 90 * 60 ? `${Math.max(1, Math.round(s / 60))} min` : s < 2 * DAY ? `${Math.round(s / HOUR)} h` : `${Math.round(s / DAY)} days`);
 
-/** A bar's line: its name, the bar with its fill, the percent, a note. */
+/** A window: its bar with its fill, under it its name and a note; the percent in its hover. */
 function line(name, used, { note = "", bad = false, title = "" } = {}) {
-  const row = el("div", "limrow"), track = el("span", `limtrack ${level(used)}`), fill = el("span", "limfill");
+  const row = el("div", "limwin"), cap = el("span", "limcap"), track = el("span", `limtrack ${level(used)}`), fill = el("span", "limfill");
   fill.style.width = `${Math.min(100, Math.max(0, used))}%`;
   track.append(fill);
-  row.append(el("span", "limname", name), track, el("span", "limpct", `${Math.round(used)}%`), el("span", `limnote${bad ? " bad" : ""}`, note));
+  cap.append(el("span", "limname", name), el("span", `limnote${bad ? " bad" : ""}`, note));
+  row.append(track, cap);
   row.title = title;
   return row;
+}
+
+/** `part` with its head and its windows in one line; `--n`: how many, for the room it asks (navlimits.css). */
+function filled(part, head, wins) {
+  part.append(head);
+  if (!wins.length) return part;
+  const row = el("div", "limwins");
+  row.append(...wins);
+  part.style.setProperty("--n", wins.length);
+  part.append(row);
+  return part;
 }
 
 /** A subscription's window at `now`. */
@@ -55,16 +68,14 @@ export function navLimits({ box, inView, agents, readings }) {
       if (!windows.length) head.append(el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
       head.title = windows.length ? `${who}'s subscription on ${s.host || thisMachine()}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
         : `${who} on ${s.host || thisMachine()}. ${s.reading.no_limits ? whence(s.kind, s.reading) : failure(s.reading)}`;
-      part.append(head, ...windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, s.reading, now)));
-      parts.push(part);
+      parts.push(filled(part, head, windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, s.reading, now))));
     }
     for (const o of own) {
       const part = el("div", "limpart"), head = el("div", "limhead"), dot = el("span", "limdot");
       dot.style.background = agentColor(o.agent);
       head.append(dot, el("span", "limwho", o.agent.name), el("span", "limwhere", "tokens"));
       head.title = `${o.agent.name}'s own limits: terminum's count of its tokens in the last 7 and 30 days, of every project`;
-      part.append(head, ...o.bars.map((b) => line(b.label, b.used, { bad: b.used > 100, note: b.used > 100 ? "over" : "", title: `${b.label}: ${Math.round(b.used)}% of its limit` })));
-      parts.push(part);
+      parts.push(filled(part, head, o.bars.map((b) => line(b.label, b.used, { bad: b.used > 100, note: b.used > 100 ? "over" : "", title: `${b.label}: ${Math.round(b.used)}% of its limit` }))));
     }
     box.hidden = !parts.length;
     if (!parts.length) return box.replaceChildren();
