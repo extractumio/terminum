@@ -139,3 +139,23 @@ fn ac196_helper_removal_includes_rotation_metadata() {
     assert!(script.contains("$d/logs/.agent.log.since"));
     assert!(script.contains("$d/logs/agent.log"));
 }
+
+#[test]
+fn ac86_only_the_dedicated_helper_can_be_sent() {
+    let dir = crate::testutil::fresh_dir("helper-path");
+    let here = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    std::fs::write(dir.join("terminumd"), "server").unwrap();
+    assert!(helper_at(&dir, &here).is_err());
+    let local = dir.join("terminumd-agent");
+    std::fs::write(&local, "cargo helper").unwrap();
+    assert_eq!(helper_at(&dir, &here).unwrap(), local);
+    assert!(helper_at(&dir, "other").is_err());
+    let folder = dir.join("agents").join(&here);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("terminumd"), "packaged server").unwrap();
+    assert_eq!(helper_at(&dir, &here).unwrap_err(), format!("no helper for {here} in this build"));
+    let packaged = folder.join("terminumd-agent");
+    std::fs::write(&packaged, "packaged helper").unwrap();
+    assert_eq!(helper_at(&dir, &here).unwrap(), packaged);
+    std::fs::remove_dir_all(dir).unwrap();
+}

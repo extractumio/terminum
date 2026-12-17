@@ -80,7 +80,7 @@ def main(argv):
         # named by the agent id, not this commit's TM_BUILD: a tree that keeps terminumd's sources keeps its builds
         built = agents.build(PLATFORMS, build_id=f"agent-{agents.agent_id()}")
         mac, linux = (str(built[p]) for p in PLATFORMS)
-        failed, why = run_all(mac, linux)
+        failed, why = run_all(mac, str(Path(linux).with_name("terminumd-agent")))
     if why:
         print(f"SKIP docker: {why}")
         skip.write_text(why + "\n")

@@ -32,6 +32,7 @@ CARGO = """case "$1" in
          [ -z "$FAIL_BUILD" ] || { echo "error: could not compile" >&2; exit 101; }
          case "$5" in aarch64*) cpu='\\014' ;; *) cpu='\\007' ;; esac
          printf "\\317\\372\\355\\376$cpu\\000\\000\\001 %s %s %s %s " "$5" "$TM_AGENT_ID" "$TM_BUILD" "$RUSTUP_TOOLCHAIN" > "$out/terminumd"
+         cp "$out/terminumd" "$out/terminumd-agent"
          cat ../ui/dist/panel.js >> "$out/terminumd" ;;
 esac"""
 SECURITY = """state="$HOME/keychain"
@@ -100,7 +101,7 @@ class RunnerTest(Fixture):
         self.addCleanup(staged.stop)
 
     def pair(self):
-        into = {platform: self.root / "got" / platform / "terminumd" for platform in mac_build.PAIR}
+        into = {platform: self.root / "got" / platform for platform in mac_build.PAIR}
         with mock.patch.object(mac_build, "rust_version", return_value="1.98.1"):
             return mac_build.pair("v9.0.0", "aid123", into)
 
@@ -108,6 +109,8 @@ class RunnerTest(Fixture):
         got = self.pair()
         self.assertEqual(sorted(got), sorted(mac_build.PAIR))
         for platform, path in got.items():
+            self.assertTrue((path / "terminumd-agent").is_file())
+            path = path / "terminumd"
             words = path.read_bytes()[8:].split(b" ")
             self.assertEqual(words[:4], [b"", agents.TARGETS[platform].encode(), b"aid123", b"v9.0.0"], "built there with this build's ids")
             self.assertEqual(words[4], b"1.98.1", "with this machine's Rust")
@@ -185,8 +188,9 @@ class RunnerTest(Fixture):
     def test_off_a_mac_the_agents_build_takes_the_pair_from_the_runner_once(self):
         def made(build, aid, into):
             for platform, path in into.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(MACHO + f" {aid} {said or build} ".encode())
+                path.mkdir(parents=True, exist_ok=True)
+                for name in agents.BINARIES:
+                    (path / name).write_bytes(MACHO + f" {aid} {said or build} ".encode())
             return dict(into)
         said = None
         with mock.patch.object(agents, "agent_id", return_value="aid1"), mock.patch.object(agents, "DIST", self.root / "dist"), \
@@ -446,8 +450,11 @@ class PackageOffMacTest(unittest.TestCase):
         def built(platforms, build):
             out = {}
             for platform in platforms:
-                out[platform] = Path(self.tmp) / platform
-                out[platform].write_bytes((MACHO if platform.startswith("macos-") else b"\x7fELF") + b"x")
+                folder = Path(self.tmp) / platform
+                folder.mkdir()
+                out[platform] = folder / "terminumd"
+                for name in agents.BINARIES:
+                    (folder / name).write_bytes((MACHO if platform.startswith("macos-") else b"\x7fELF") + (b"server" if name == "terminumd" else b"x"))
             return out
         with mock.patch.object(package.agents, "this_platform", return_value="linux-x86_64"), \
                 mock.patch.object(package.agents, "build", side_effect=built) as build, mock.patch.object(package, "says_its_build"), \
@@ -466,9 +473,9 @@ class PackageOffMacTest(unittest.TestCase):
 
     def test_on_linux_a_package_holds_all_four_and_its_mac_pair_goes_to_the_signer(self):
         pkg, codesign, _ = self.staged(True)
-        self.assertEqual([(call.args[0].parent.name, call.args[1]) for call in codesign.call_args_list],
-                         [("macos-aarch64", True), ("macos-x86_64", True)])
-        self.assertTrue(all((pkg / "agents" / platform / "terminumd").is_file() for platform in package.agents.TARGETS))
+        self.assertEqual([(call.args[0].parent.name, call.args[0].name, call.args[1]) for call in codesign.call_args_list],
+                         [(p, name, True) for p in mac_build.PAIR for name in agents.BINARIES])
+        self.assertTrue(all((pkg / "agents" / platform / name).is_file() for platform in agents.TARGETS for name in agents.BINARIES))
 
     def test_without_a_signer_only_a_package_that_is_no_release_goes_on_and_says_so(self):
         _, codesign, said = self.staged(False, signer="")
@@ -476,7 +483,7 @@ class PackageOffMacTest(unittest.TestCase):
         self.assertEqual(said.count("TM_MAC_SIGNER is not set"), 1, "said once")
         with mock.patch.object(package.agents, "this_platform", return_value="linux-x86_64"), \
                 mock.patch.dict(os.environ, {"TM_MAC_SIGNER": ""}), self.assertRaises(package.agents.Failed) as refused:
-            package.signed_elsewhere(Path(self.tmp) / "macos-aarch64", True)
+            package.signed_elsewhere(Path(self.tmp) / "macos-aarch64/terminumd", True)
         self.assertIn("TM_MAC_SIGNER is not set", str(refused.exception))
 
     def test_a_release_off_a_mac_needs_both_macs_named(self):

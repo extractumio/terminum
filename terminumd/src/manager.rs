@@ -350,7 +350,7 @@ fn announce_offers(app: &Shared) {
         let offer = crate::hosts::offer(app, &server.name);
         if last.get(&server.name) != Some(&offer) {
             last.insert(server.name.clone(), offer);
-            app.bus.send(crate::events::Event::Host { host: server.name.clone() });
+            app.files.bus.send(crate::events::Event::Host { host: server.name.clone() });
         }
     }
 }

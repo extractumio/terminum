@@ -326,7 +326,7 @@ async fn health(State(app): State<Shared>) -> Json<Value> {
     }).collect();
     let problem = app.tmux_problem.lock().clone();
     Json(json!({
-        "build": crate::config::build_id(), "pid": std::process::id(), "uptime_s": app.started.elapsed().as_secs(),
+        "build": crate::config::build_id(), "pid": std::process::id(), "uptime_s": app.files.started.elapsed().as_secs(),
         "port": app.cfg.port, "password": crate::webaccess::status(&app), "servers": servers,
         "hosts": crate::hosts::list(&app), "pages": app.pages.count(),
         "tmux": {"ok": problem.is_none(), "message": problem, "started_by": started_by(&app).await, "version": server_version(&app).await},

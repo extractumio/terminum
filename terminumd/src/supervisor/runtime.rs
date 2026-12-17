@@ -399,7 +399,7 @@ pub(crate) async fn watch(app: Shared) {
     let watchdog = std::sync::Arc::new(Mutex::new(Watchdog::default()));
     loop {
         clock.tick().await;
-        if app.started.elapsed().as_secs() < DEAD_AFTER as u64 {
+        if app.files.started.elapsed().as_secs() < DEAD_AFTER as u64 {
             continue;
         }
         let (a, w) = (app.clone(), watchdog.clone());

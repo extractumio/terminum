@@ -4,7 +4,7 @@ maker on another OS sends. Sent as the SSH command (as ci_mac_guard.py), so noth
 on the runner; Python 3.9 runs it. The source arrives as a gzipped tar of a known length on stdin,
 which then carries the client's heartbeats: silence, an end of input or the time cap ends the build
 and its process group. One build at a time, in ~/ci/terminum-build, its cargo target kept between
-runs under a bound. Each binary goes back on stdout after a line `terminumd <target> <bytes>
+runs under a bound. Each binary goes back on stdout after a line `<name> <target> <bytes>
 <sha256>`; the build's own output goes to stderr. Nothing is signed here: this account holds no
 signing identity (scripts/mac_signer.py signs).
 Exit: 0 built; 1 the build failed; 2 it could not run or the client went; 3 busy."""
@@ -131,8 +131,9 @@ def run(length, rust, values):
         if status:
             return status
         for target in TARGETS:
-            data = (home / "target" / target / "release/terminumd").read_bytes()
-            sys.stdout.buffer.write(f"terminumd {target} {len(data)} {hashlib.sha256(data).hexdigest()}\n".encode() + data)
+            for name in ("terminumd", "terminumd-agent"):
+                data = (home / "target" / target / "release" / name).read_bytes()
+                sys.stdout.buffer.write(f"{name} {target} {len(data)} {hashlib.sha256(data).hexdigest()}\n".encode() + data)
         sys.stdout.buffer.flush()
         return 0
 

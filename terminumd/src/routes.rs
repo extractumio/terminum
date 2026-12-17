@@ -3,6 +3,8 @@
 //! browser and, through `tailscale serve`, other devices; an agent's Unix socket; and the
 //! guard in front of them (auth::checks decides, AC-09).
 
+use std::sync::Arc;
+
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -14,33 +16,37 @@ use serde::Deserialize;
 use crate::refused_body::bounded;
 use serde_json::json;
 
-use crate::app::Shared;
+use crate::app::{Files, Shared};
 use crate::auth::checks::{self, Listener};
 use crate::http::{self, err};
 use crate::page::ws::FromWeb;
 
-/// The Files API as fbd had it (`/api/*`): under `/fb` for pages, at the root of an agent.
-fn files_api(app: &Shared) -> Router<Shared> {
+/// The file operations common to the local panel and the SSH helper.
+fn operations(files: &Files) -> Router<Files> {
     use crate::api_fs::*;
-    use crate::panel_api as p;
     Router::new()
-        .route("/api/state", get(p::get_state))
-        .route("/api/ws", get(crate::panel_ws::socket))
         .route("/api/ls", get(ls))
-        .route("/api/file", get(file).put(save_file).layer(DefaultBodyLimit::max(save_body_limit(app.cfg.text_max))))
+        .route("/api/file", get(file).put(save_file).layer(DefaultBodyLimit::max(save_body_limit(files.text_max))))
         .route("/api/raw", get(raw))
         .route("/api/fs/mkdir", post(fs_mkdir))
         .route("/api/fs/touch", post(fs_touch))
         .route("/api/fs/upload", post(fs_upload).layer(DefaultBodyLimit::max(crate::page::upload::MAX_BYTES)))
         .route("/api/fs/rename", post(fs_rename))
         .route("/api/fs/trash", post(fs_trash))
-        .route("/api/os/open", post(os_open))
-        .route("/api/os/reveal", post(os_reveal))
+}
+
+/// The browser's Files API under /fb.
+fn files_api(app: &Shared) -> Router<Shared> {
+    use crate::panel_api as p;
+    operations(&app.files).with_state(app.files.clone())
+        .route("/api/state", get(p::get_state))
+        .route("/api/ws", get(crate::panel_ws::socket))
+        .route("/api/os/open", post(crate::api_fs::os_open))
+        .route("/api/os/reveal", post(crate::api_fs::os_reveal))
         .route("/api/terminal/{action}", post(p::terminal))
         .route("/api/workspace", get(p::get_workspace).put(p::put_workspace))
         .route("/api/prefs", get(p::get_prefs).put(p::put_prefs))
         .route("/api/remote/{action}", post(p::remote_action))
-        .route("/api/watch", put(p::watch))
         .route("/api/health", get(p::health))
         .layer(middleware::from_fn_with_state(app.clone(), crate::remote::route))
         // a save's or an upload's 413 or 429, the relay's to a remote agent too (remote::route), reads the body on
@@ -91,14 +97,17 @@ pub fn pages(app: Shared) -> Router {
 }
 
 /// An agent's routes on its Unix socket: the Files API at the root, the token decides.
-pub fn agent(app: Shared) -> Router {
-    files_api(&app)
+pub fn agent(files: Files, token: String) -> Router {
+    operations(&files)
+        .route("/api/watch", put(crate::panel_api::watch))
+        .route("/api/health", get(crate::panel_api::agent_health))
+        .layer(middleware::from_fn(crate::refused_body::read_refused))
         // the agent's events for the Mac's relay: never on the page's listener, where a stream
         // would outlive the sign-in it was opened with (AC-09)
         .route("/api/events", get(crate::panel_api::events))
         .route("/api/paste", bounded(post(crate::remote::agent_paste), crate::page::upload::MAX_BYTES))
-        .layer(middleware::from_fn_with_state(app.clone(), agent_guard))
-        .with_state(app)
+        .layer(middleware::from_fn_with_state(Arc::<str>::from(token), agent_guard))
+        .with_state(files)
 }
 
 /// Whether a request carries a valid sign-in.
@@ -143,10 +152,10 @@ fn hardened(mut res: Response) -> Response {
 }
 
 /// An agent answers only the Mac's terminumd: its Host and the token it got on stdin.
-async fn agent_guard(State(app): State<Shared>, req: Request, next: Next) -> Response {
+async fn agent_guard(State(token): State<Arc<str>>, req: Request, next: Next) -> Response {
     let h = req.headers();
     let host_ok = h.get(header::HOST).and_then(|v| v.to_str().ok()) == Some(crate::agent::HOST);
-    let token_ok = h.get("x-tm-token").and_then(|v| v.to_str().ok()).is_some_and(|t| crate::auth::crypto::same(t, &app.cfg.agent_token));
+    let token_ok = h.get("x-tm-token").and_then(|v| v.to_str().ok()).is_some_and(|t| crate::auth::crypto::same(t, &token));
     if !host_ok || !token_ok {
         return err(StatusCode::UNAUTHORIZED, "bad_token", "Missing or wrong token");
     }
@@ -247,4 +256,29 @@ async fn check(State(app): State<Shared>, req: Request) -> Response {
         json!({"error": "bad_session", "login": "none", "message": message})
     };
     (StatusCode::UNAUTHORIZED, Json(body)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn ac86_helper_accepts_only_authenticated_remote_operations() {
+        let (root, app) = crate::testutil::app("agent-routes");
+        let routes = agent(app.files.clone(), "test".into());
+        for (host, key, path, status) in [
+            ("other", "test", "/api/health", 401),
+            (crate::agent::HOST, "wrong", "/api/health", 401),
+            (crate::agent::HOST, "test", "/api/health", 200),
+            (crate::agent::HOST, "test", "/api/ws", 404),
+            (crate::agent::HOST, "test", "/api/workspace", 404),
+            (crate::agent::HOST, "test", "/sessions/", 404),
+        ] {
+            let req = Request::builder().uri(path).header(header::HOST, host).header("x-tm-token", key)
+                .body(axum::body::Body::empty()).unwrap();
+            assert_eq!(routes.clone().oneshot(req).await.unwrap().status(), status, "{path}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

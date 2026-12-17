@@ -29,7 +29,6 @@ static DIR: OnceLock<PathBuf> = OnceLock::new();
 static LINK: OnceLock<(PathBuf, String)> = OnceLock::new();
 
 pub struct Setup {
-    pub dir: PathBuf,
     pub token: String,
     pub listener: UnixListener,
     pub writer: crate::logs::writer::Writer,
@@ -101,7 +100,7 @@ pub fn start(socket: &Path) -> Setup {
     println!("terminumd-agent ready {AGENT_ID} {} {} {}-{}", hostname(), user(), std::env::consts::OS, std::env::consts::ARCH);
     let _ = std::io::stdout().flush();
     quiet();
-    Setup { dir: dir.to_path_buf(), token, listener, writer }
+    Setup { token, listener, writer }
 }
 
 /// After "ready" nobody reads the ssh streams. Tracing owns the rotating log (AC-196);

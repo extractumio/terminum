@@ -17,6 +17,7 @@ use tokio::process::{Child, Command};
 use super::consent::Decision;
 use super::recipe::with_command;
 use crate::app::Shared;
+use crate::cli::hostmode::HELPER;
 
 /// The agent's folder under the host's $HOME.
 const HOME_DIR: &str = ".terminum";
@@ -93,19 +94,22 @@ fn platform(system: &str, machine: &str) -> Option<&'static str> {
     }
 }
 
-/// The agent the running build carries for `platform`: `<build>/agents/<platform>/terminumd`,
-/// or this very binary when the platform is this Mac's (a build from a checkout).
+/// AC-86: installed daemons have an agents/ tree. Cargo builds place both
+/// executables side by side. Never copy the server, even on the same platform.
 fn binary_for(p: &str) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let packaged = exe.parent().map(|d| d.join("agents").join(p).join("terminumd"));
-    if let Some(b) = packaged.filter(|b| b.is_file()) {
-        return Ok(b);
-    }
-    let mine = platform(if cfg!(target_os = "macos") { "Darwin" } else { "Linux" }, if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" });
-    if mine == Some(p) {
-        return Ok(exe);
-    }
-    Err(format!("no helper for {p} in this build"))
+    helper_at(exe.parent().ok_or("no executable folder")?, p)
+}
+
+fn helper_at(dir: &std::path::Path, p: &str) -> Result<PathBuf, String> {
+    let agents = dir.join("agents");
+    let mine = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let path = if mine == p && !agents.exists() {
+        dir.join(HELPER)
+    } else {
+        agents.join(p).join(HELPER)
+    };
+    path.is_file().then_some(path).ok_or_else(|| format!("no helper for {p} in this build"))
 }
 
 /// ssh for `recipe`, its options and destination still to add.

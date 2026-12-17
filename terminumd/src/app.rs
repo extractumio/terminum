@@ -17,32 +17,51 @@ use crate::workspace::Store;
 
 pub struct Config {
     pub port: u16,
-    /// running as a remote host's agent (AC-82): served on a Unix socket
+    /// Test fixture without persistent tasks. The SSH helper uses FileState alone.
     pub agent: bool,
     /// started by the service manager (its socket came from launchd or systemd): on macOS,
     /// macOS asks for terminumd itself (AC-08)
     pub service: bool,
-    pub text_max: u64,
     /// lines a page may load (TM_HISTORY)
     pub history: i64,
     /// the private state folder (TM_APP_DIR)
     pub dir: PathBuf,
     /// ~/.terminum (TM_HOME)
     pub home: PathBuf,
-    /// the agent's token (agent mode only)
-    pub agent_token: String,
+}
+
+/// Shared by the browser's file routes and the standalone SSH helper.
+pub struct FileState {
+    pub started: Instant,
+    pub text_max: u64,
+    pub bus: Bus,
+    pub cache: Arc<Cache>,
+    pub roots: Roots,
+    pub watcher: Option<Arc<Watcher>>,
+}
+
+pub type Files = Arc<FileState>;
+
+impl FileState {
+    pub fn new(env: &crate::config::Env) -> Files {
+        let bus = Bus::new();
+        let cache = Cache::new(env.list_cache_mb << 20);
+        let watcher = Watcher::start(cache.clone(), bus.clone()).inspect_err(|e| tracing::warn!(event = "watch.unavailable", error = %e)).ok();
+        Arc::new(Self { started: Instant::now(), text_max: env.text_max, roots: Roots::parse(&env.roots), bus, cache, watcher })
+    }
+
+    /// A change made through a panel: tell every panel now, without waiting for FSEvents.
+    pub fn changed(&self, dirs: &[PathBuf], files: &[PathBuf], moved: &[(PathBuf, PathBuf)]) {
+        crate::events::publish_change(&self.cache, &self.bus, dirs, files, moved);
+    }
 }
 
 pub struct App {
     pub cfg: Config,
-    pub bus: Bus,
-    pub cache: Arc<Cache>,
+    pub files: Files,
     pub store: Arc<Store>,
-    pub roots: Roots,
     pub remotes: crate::remote::Remotes,
-    pub watcher: Option<Arc<Watcher>>,
     pub web_panes: crate::watch_web::WebPanes,
-    pub started: Instant,
     pub denied: AtomicU64,
     pub tmux: crate::tmux::Tmux,
     pub pages: crate::page::Pages,
@@ -118,13 +137,8 @@ impl App {
         for (h, r) in remote {
             crate::remote::watch(&self.remotes, &h, r.root, r.expanded, r.files);
         }
-        if let Some(w) = &self.watcher {
+        if let Some(w) = &self.files.watcher {
             w.set(local);
         }
-    }
-
-    /// A change made through a panel: tell every panel now, without waiting for FSEvents.
-    pub fn changed(&self, dirs: &[PathBuf], files: &[PathBuf], moved: &[(PathBuf, PathBuf)]) {
-        crate::events::publish_change(&self.cache, &self.bus, dirs, files, moved);
     }
 }

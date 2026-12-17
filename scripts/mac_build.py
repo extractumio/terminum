@@ -76,7 +76,7 @@ def beats(pipe, archive, child):
 
 
 def pair(build, aid, into):
-    """Both macOS builds, unsigned, compiled on the Mac test runner: written to `into`'s {platform: file}, returned."""
+    """Both macOS builds, unsigned, compiled on the Mac test runner: staged in each platform folder."""
     runner = host("TM_MAC_RUNNER", "the Mac test runner compiles a package's macOS builds")
     env = agents.tool_env()
     guard = Path(__file__).with_name("mac_pair_guard.py").read_text()
@@ -105,14 +105,17 @@ def pair(build, aid, into):
                 why = "it builds another package: try again" if status == BUSY else f"exit {status}"
                 raise agents.Failed(f"the macOS builds were not made on the Mac test runner ({why})")
             answer.seek(0)
-            return {platform: taken(answer, into[platform], agents.TARGETS[platform]) for platform in PAIR}
+            for platform in PAIR:
+                for name in agents.BINARIES:
+                    taken(answer, into[platform] / name, agents.TARGETS[platform])
+            return into
 
 
 def taken(answer, path, target):
-    """One file of the runner's answer: `terminumd <target> <bytes> <sha256>`, then its bytes."""
+    """One file of the runner's answer: `<name> <target> <bytes> <sha256>`, then its bytes."""
     words = answer.readline().decode(errors="replace").split()
-    if len(words) != 4 or words[:2] != ["terminumd", target] or not words[2].isdigit():
-        raise agents.Failed(f"the Mac test runner's answer lacks {target}")
+    if len(words) != 4 or words[:2] != [path.name, target] or not words[2].isdigit():
+        raise agents.Failed(f"the Mac test runner's answer lacks {target} {path.name}")
     data = answer.read(int(words[2]))
     if hashlib.sha256(data).hexdigest() != words[3] or data[:8] != HEADS[target]:
         raise agents.Failed(f"{target} did not arrive whole from the Mac test runner")

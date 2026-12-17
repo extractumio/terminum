@@ -12,6 +12,7 @@ Both binaries must carry the same agent id (`scripts/agents.py build macos-aarch
 linux-aarch64`). Needs Docker; pulls alpine:3.20 and its openssh and tmux packages. The
 user's ssh config, agent and known_hosts are not used.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -83,12 +84,13 @@ def host_or_skip(start, work):
         sys.exit(os.EX_TEMPFAIL)
 
 
-def stage(work, mac, linux):
-    """A build folder as the package lays it out: terminumd and agents/<platform>/terminumd."""
+def stage(work, mac, linux, machine):
+    """A build folder as the package lays it out: terminumd and agents/<platform>/terminumd-agent."""
     d = f"{work}/build"
-    os.makedirs(f"{d}/agents/linux-aarch64")
+    platform = "linux-" + machine.replace("arm64", "aarch64")
+    os.makedirs(f"{d}/agents/{platform}")
     shutil.copy2(mac, f"{d}/terminumd")
-    shutil.copy2(linux, f"{d}/agents/linux-aarch64/terminumd")
+    shutil.copy2(linux, f"{d}/agents/{platform}/terminumd-agent")
     return f"{d}/terminumd"
 
 
@@ -111,7 +113,7 @@ def main():
     try:
         wrapper = host_or_skip(start_host, work)
         import e2e_ws
-        e2e_ws.BIN = stage(work, sys.argv[1], sys.argv[2])
+        e2e_ws.BIN = stage(work, sys.argv[1], sys.argv[2], on_host("uname -m").strip())
         t = Terminumd(PORT, SOCKET, env={"TM_SSH": wrapper})
         t.start()
         own = subprocess.run([e2e_ws.BIN, "--agent-id"], capture_output=True, text=True).stdout.strip()
@@ -165,6 +167,10 @@ def main():
         st, body = unix_request(t.sock, "POST", "/hosts/enable", {"name": "devbox"})
         copied = on_host(f"test -x $HOME/.terminum/bin/terminumd-agent-{own} && echo yes").strip()
         check("AC-83 enabling copies the static Linux helper", st == 200 and copied == "yes", body)
+        with open(sys.argv[2], "rb") as helper:
+            digest = hashlib.sha256(helper.read()).hexdigest()
+        check("AC-86 only the packaged helper reaches the host",
+              on_host("sha256sum ~/.terminum/bin/terminumd-agent").startswith(digest + " "))
         names = files_up(t, secret)
         check("AC-82 the host's home is listed through the Linux helper", isinstance(names, list) and "notes.md" in names, names)
         st, body = api(t, secret, f"/fb/api/file?path={HOME}/notes.md", host="devbox")

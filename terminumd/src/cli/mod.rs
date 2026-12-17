@@ -305,10 +305,7 @@ pub fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32, String> {
             as_user()?;
             agentsetup::run(ctx, &action, agent.as_deref())?;
         }
-        Cmd::HostHooks(args) => {
-            as_user()?;
-            hostmode::run(ctx, &args)?;
-        }
+        Cmd::HostHooks(args) => host_hooks(ctx, &args)?,
         Cmd::Upgrade(tag) => return upgrade::upgrade(ctx, tag.as_deref()),
         Cmd::Import => commands::import_state(ctx)?,
         Cmd::Logs { lines, follow } => commands::logs(ctx, lines, follow)?,
@@ -342,14 +339,46 @@ fn hooks_tip(ctx: &Ctx) {
     }
 }
 
+/// Entry points used by terminum-host and the SSH setup script (AC-99).
+pub fn helper(args: &[String]) -> i32 {
+    match args.get(1).map(String::as_str) {
+        Some("mcp") if args.len() == 2 => mcp::main(),
+        Some("hooks") => {
+            let result = hostmode::parse(&args[2..]).and_then(|a| {
+                host_hooks(&host_context(&args[0], &a)?, &a)
+            });
+            if let Err(e) = result {
+                eprintln!("{e}");
+                return 1;
+            }
+            0
+        }
+        _ => {
+            eprintln!("terminumd-agent: unsupported command");
+            2
+        }
+    }
+}
+
+fn host_context(argv0: &str, args: &hostmode::HostArgs) -> Result<Ctx, String> {
+    let mut ctx = Ctx::from_env(argv0)?;
+    hostmode::prepare(&mut ctx, args);
+    Ok(ctx)
+}
+
+fn host_hooks(ctx: &Ctx, args: &hostmode::HostArgs) -> Result<(), String> {
+    as_user()?;
+    hostmode::run(ctx, args)
+}
+
 /// The command line of this process; the exit status.
 pub fn main(args: &[String]) -> i32 {
     let argv0 = args.first().map_or("terminum", String::as_str);
     let result = parse(args.get(1..).unwrap_or(&[])).map_err(|e| (2, e)).and_then(|cmd| {
-        let mut ctx = Ctx::from_env(argv0).map_err(|e| (1, e))?;
-        if let Cmd::HostHooks(a) = &cmd {
-            hostmode::prepare(&mut ctx, a);
-        }
+        let ctx = match &cmd {
+            Cmd::HostHooks(a) => host_context(argv0, a),
+            _ => Ctx::from_env(argv0),
+        }.map_err(|e| (1, e))?;
         run(&ctx, cmd).map_err(|e| (1, e))
     });
     match result {
