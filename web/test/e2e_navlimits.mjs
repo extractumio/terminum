@@ -20,7 +20,7 @@ const shown = (page) => page.evaluate(() => {
   return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
     titleGap: box.querySelector(".limpart") ? Math.round(box.querySelector(".limpart").getBoundingClientRect().top - box.querySelector(".limtitle").getBoundingClientRect().bottom) : null,
     parts: [...box.querySelectorAll(".limpart")].map((p) => ({ top: Math.round(p.getBoundingClientRect().top), left: Math.round(p.getBoundingClientRect().left), right: Math.round(p.getBoundingClientRect().right), who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limwin") ? Math.round(p.querySelector(".limwin").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
-      mark: ((m) => ({ mid: Math.round(m.top + m.height / 2), w: Math.round(m.width), h: Math.round(m.height) }))(p.querySelector(".limhead > :first-child").getBoundingClientRect()), mid: Math.round(p.getBoundingClientRect().top + p.getBoundingClientRect().height / 2),
+      mark: ((m) => ({ top: Math.round(m.top), w: Math.round(m.width), h: Math.round(m.height) }))(p.querySelector(".limhead > :first-child").getBoundingClientRect()), mid: Math.round(p.getBoundingClientRect().top + p.getBoundingClientRect().height / 2),
       rows: [...p.querySelectorAll(".limwin")].map((l) => { const t = l.querySelector(".limtrack");
         return { name: l.querySelector(".limname").textContent, pct: `${/(\d+)%/.exec(l.title)?.[1] ?? 0}%`, pcts: l.querySelectorAll(".limpct").length, trackTop: Math.round(t.getBoundingClientRect().top), capTop: Math.round(l.querySelector(".limcap").getBoundingClientRect().top), under: l.querySelector(".limname").getBoundingClientRect().top >= t.getBoundingClientRect().bottom && Math.round(l.querySelector(".limname").getBoundingClientRect().left) === Math.round(t.getBoundingClientRect().left) && Math.round(l.querySelector(".limnote").getBoundingClientRect().right) === Math.round(t.getBoundingClientRect().right), note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
           level: t.className.replace("limtrack ", ""), fill: Math.round(l.querySelector(".limfill").getBoundingClientRect().width / t.getBoundingClientRect().width * 100),
@@ -32,7 +32,7 @@ export async function webNavLimits(browser, name) {
   const at = `(${name})`, now = Math.floor(Date.now() / 1000);
   // Claude Code here: 60% of five hours with 2 of them gone (out 80 minutes on, before its reset), 20% of a week half gone (it lasts)
   let subscriptions = { claude: { at: now, via: "session", windows: [{ minutes: 10080, used: 20, resets_at: now + 84 * H }, { minutes: 300, used: 60, resets_at: now + 3 * H }] },
-    hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } };
+    hosts: { "devbox.example": { codex: { at: now - 3 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } };
   const f = await openPage(browser, { device: WIDE });
   const { page } = f;
   await page.route("**/api/tasks/meta", (r) => json(r, { projects: PROJECTS.map(({ members, ...p }) => p), users: [], sessions: [], hosts: [], last_agents: {}, agents: AGENTS, machine: "mac.example" }));
@@ -54,8 +54,8 @@ export async function webNavLimits(browser, name) {
   const wide = await until(async () => { const v = await shown(page); return v.parts[0].right <= v.parts[1].left; }) && await shown(page);
   check(`AC-304 ${at} a list wide enough: the parts side by side on one line, neither over the other, each bar still wide enough to read`,
     wide && wide.parts[0].right <= wide.parts[1].left && readable(wide) && wide.h < api.h, laid(wide));
-  check(`AC-304 ${at} side by side on one grid: a mark in a box of one size at its part's middle, the bars' ends where their captions' are`,
-    wide && wide.parts[0].mark.w === 14 && wide.parts[0].mark.h === 14 && Math.abs(wide.parts[0].mark.mid - wide.parts[0].mid) <= 1 && wide.parts.every((q) => q.rows.every((r) => r.under)), JSON.stringify(wide?.parts.map((q) => [q.mark, q.mid, q.rows.map((r) => [r.trackTop, r.capTop, r.under])])));
+  check(`AC-304 ${at} side by side on one grid: a mark in a box of one size from its bars' top, the bars' ends where their captions' are`,
+    wide && wide.parts[0].mark.w === 14 && wide.parts[0].mark.h === 14 && wide.parts[0].mark.top === wide.parts[0].rows[0].trackTop && wide.parts.every((q) => q.rows.every((r) => r.under)), JSON.stringify(wide?.parts.map((q) => [q.mark, q.mid, q.rows.map((r) => [r.trackTop, r.capTop, r.under])])));
   await page.evaluate(() => document.documentElement.style.removeProperty("--nav-w"));
   check(`AC-304 ${at} a window running out before its reset: its fill and yellow, no mark on its bar, "out ~" in the danger color, its title saying when`,
     five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.ticks === 0 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
@@ -67,13 +67,13 @@ export async function webNavLimits(browser, name) {
   const mac = await until(async () => (await shown(page)).scope === "mac.example") && await shown(page);
   check(`AC-304 ${at} no project in view: this machine's kinds that were read, no agent's own`, mac && mac.parts.length === 1 && mac.parts[0].who === "Claude Code", JSON.stringify(mac));
   // a new reading comes
-  subscriptions = { claude: { at: now, via: "usage", windows: [{ minutes: 300, used: 96, resets_at: now + 3 * H }] } };
+  subscriptions = { claude: { at: now - 1.5 * H, via: "usage", windows: [{ minutes: 300, used: 96, resets_at: now + 3 * H }] } };
   f.say({ t: "subscriptions", subscriptions });
   const told = await until(async () => (await shown(page)).parts[0]?.rows[0]?.pct === "96%") && await shown(page);
-  check(`AC-304 ${at} terminumd's new reading redraws it: over 90% red; the week its account does not report has no line`,
-    told && told.parts[0].rows.length === 1 && told.parts[0].rows[0].level === "high", JSON.stringify(told));
+  check(`AC-304 ${at} terminumd's new reading redraws it: over 90% red; the week its account does not report has no line; an hour and a half old, between two hourly readings, not faded`,
+    told && told.parts[0].rows.length === 1 && !told.parts[0].stale && told.parts[0].rows[0].level === "high", JSON.stringify(told));
   // a host's project: its host's reading, old and its window reset since
-  f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
+  f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 3 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
   const none = await until(async () => (await shown(page)).hidden) && await shown(page);
   check(`AC-304 ${at} nothing read for what is in view: nothing shown, no room taken`, none && none.hidden && none.h === 0, JSON.stringify(none));
   f.say({ t: "subscriptions", subscriptions: { claude: { no_limits: { at: now - 60 } }, codex: { failed: { at: now - 60, why: "codex app-server: not signed in" } } } });
@@ -82,10 +82,10 @@ export async function webNavLimits(browser, name) {
   check(`AC-304 ${at} a kind with no windows says why and draws no bar: an account with no limits, a usage command that failed`,
     said && said.length === 2 && said[0].who === "Claude Code" && said[0].said === "no limits" && said[0].rows === 0 && /no subscription limits/.test(said[0].title)
       && said[1].who === "Codex" && said[1].said === "not read" && said[1].rows === 0 && /failed .*not signed in/.test(said[1].title), JSON.stringify(said));
-  f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 2 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
+  f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 3 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } } });
   f.say({ t: "projects", items: [PROJECTS[0], { ...PROJECTS[1], members: [ID(2)] }], order: [] });
   const host = await until(async () => (await shown(page)).scope === "Docs") && await shown(page);
-  check(`AC-304 ${at} a host's project: its host's reading under the host's name, faded when over an hour old, a window reset since said so, a month named`,
+  check(`AC-304 ${at} a host's project: its host's reading under the host's name, faded when over two hours old, a window reset since said so, a month named`,
     host && host.parts.length === 1 && host.parts[0].who === "Codex" && host.parts[0].where === "devbox.example" && host.parts[0].stale
       && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note])) === '[["month","0%","reset"]]', JSON.stringify(host));
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));

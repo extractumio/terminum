@@ -37,6 +37,8 @@ function rows(reading, now) {
 
 /** Whether a reading came: terminumd may say only that its usage command failed, or that the account has no limits. */
 const known = (reading) => reading?.at != null;
+/** A reading too old to trust: over two hours, so an hourly reading (the usage command's, with no task at work) was missed. */
+export const old = (reading, now) => known(reading) && now - reading.at > 2 * HOUR;
 
 /** What its usage command said when the account has no subscription (an API key, Bedrock, Vertex), as a sentence; none otherwise: a state, not a failure (AC-168). */
 const noLimits = (kind, reading) => (reading?.no_limits ? `Its account has no subscription limits (an API key, Bedrock or Vertex), as ${agentName(kind)}'s usage command said ${dayTime(reading.no_limits.at)}.` : "");
@@ -49,8 +51,7 @@ export const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, re
 
 /** Its stripes: on its rectangle, or `full` in its window with when each resets. */
 export function stripes(kind, reading, now, full = false) {
-  const old = known(reading) && now - reading.at > HOUR;    // over an hour: its stripes fade
-  const box = el("span", `agsubs${old ? " stale" : ""}${full ? " full" : ""}`);
+  const box = el("span", `agsubs${old(reading, now) ? " stale" : ""}${full ? " full" : ""}`);
   const from = [whence(kind, reading), failure(reading)].join(" ").trim();
   for (const r of rows(reading, now)) {
     const line = el("span", "agsub"), track = el("span", "agtrack"), fill = el("span", "agfill"), pct = r.used ?? 0;

@@ -2,7 +2,7 @@
 /* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-304): a title, then a part per
    subscription or agent, side by side while each has its room (104px a window): its head and its windows in one
    line, a window its bar over a caption, its name left and its note right. A subscription's head is its mark alone,
-   centred beside its windows in a box of one size (`marked`: its name in the hover), unless its windows need its
+   beside its windows from their bars' top, in a box of one size (`marked`: its name in the hover), unless its windows need its
    host's name to be told apart: then the head is a line over them. The bar's fill is what is used, in AC-168's
    green, yellow and red. */
 #navlimits { display: none; }
@@ -16,8 +16,8 @@
 .limscope { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .limparts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); }
 .limpart { flex: var(--n, 1) 1 calc(var(--n, 1) * 104px + 20px); display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; align-items: center; min-width: 0; }
-.limpart.marked { grid-template-columns: 14px minmax(0, 1fr); column-gap: 6px; }
-.limpart.stale { opacity: .55; }   /* read over an hour ago, as the board's stripes */
+.limpart.marked { grid-template-columns: 14px minmax(0, 1fr); column-gap: 6px; align-items: start; }
+.limpart.stale { opacity: .55; }   /* read over two hours ago, as the board's stripes */
 .limhead { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
 .limhead > :first-child { flex: none; width: 14px; height: 14px; margin: 0; display: grid; place-items: center; }   /* every mark in one box */
 .limpart.marked :is(.limwho, .limwhere) { display: none; }
