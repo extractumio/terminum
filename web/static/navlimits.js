@@ -2,24 +2,20 @@
 // The limits under the session list (terminum-dispatcher.md AC-304): for the project in view, its agents' kinds'
 // subscription windows on the machines they start on (none in view: this machine's), and its agents' own token
 // limits, side by side where the list has the width. A window is a bar, its fill what is used, over a caption: its
-// name, then when it runs out at the pace it had, or when it resets; its hover says the percent and how much of its
-// time has passed. A part's windows stand in one line. A subscription's head is its
+// name, then when it resets; its hover says the percent. A part's windows stand in one line. A subscription's head is its
 // mark beside its lines, its name in the hover; with two machines in view each keeps its name and host over its
 // lines. A kind with no windows says why in its head: its account has no limits, or its usage command failed.
 // Nothing known: nothing shown.
 import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
-import { label, level, limitsOf, pace } from "./limits.js";
+import { label, level, limitsOf } from "./limits.js";
 import { agentColor, api, readMeta, thisMachine } from "./kanbanutil.js";
 import { dayTime, failure, old, whence } from "./kanbanagentview.js";
 
-const HOUR = 3600, DAY = 24 * HOUR;
 const CLOCK = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hour12: false });
 const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "short" });
 /** A time as the widget has room for it: today's by the clock, a later day's by its day. */
 const short = (s, now) => (new Date(s * 1000).toDateString() === new Date(now * 1000).toDateString() ? CLOCK.format(s * 1000) : WEEKDAY.format(s * 1000));
-/** How long: "40 min", "3 h", "2 days". */
-const span = (s) => (s < 90 * 60 ? `${Math.max(1, Math.round(s / 60))} min` : s < 2 * DAY ? `${Math.round(s / HOUR)} h` : `${Math.round(s / DAY)} days`);
 
 /** A window: its bar with its fill, under it its name and a note; the percent in its hover. */
 function line(name, used, { note = "", bad = false, title = "" } = {}) {
@@ -43,16 +39,12 @@ function filled(part, head, wins) {
   return part;
 }
 
-/** A subscription's window at `now`. */
-function windowLine(w, reading, now) {
-  const p = pace(w, reading.at, now), name = label(w.minutes);
-  if (p.reset) return line(name, 0, { note: "reset", title: `${name}: it started anew ${dayTime(w.resets_at)}; not read since.` });
-  const said = `${name}: ${Math.round(w.used)}% used`, resets = w.resets_at == null ? "" : `, resets ${dayTime(w.resets_at)}`;
-  if (p.out == null) return line(name, w.used, { note: w.resets_at == null ? "" : `resets ${short(w.resets_at, now)}`,
-    title: `${said}${resets}${p.elapsed == null ? "" : `. ${Math.round(p.elapsed * 100)}% of its time has passed: at this pace it lasts`}.` });
-  const left = p.out - now;
-  return line(name, w.used, { bad: true, note: left < 60 ? "used up" : `out ~${short(p.out, now)}`,
-    title: `${said}${resets}. ${left < 60 ? "Used up" : `At the pace it had so far it runs out in about ${span(left)} (${dayTime(p.out)})`}, ${span(w.resets_at - p.out)} before it resets.` });
+/** A subscription's window at `now`: what is used and when it resets; its reset time passed: started anew. */
+function windowLine(w, now) {
+  const name = label(w.minutes);
+  if (w.resets_at == null) return line(name, w.used, { title: `${name}: ${Math.round(w.used)}% used.` });
+  if (w.resets_at <= now) return line(name, 0, { note: "reset", title: `${name}: it started anew ${dayTime(w.resets_at)}; not read since.` });
+  return line(name, w.used, { note: `resets ${short(w.resets_at, now)}`, title: `${name}: ${Math.round(w.used)}% used, resets ${dayTime(w.resets_at)}.` });
 }
 
 /** `box`: the widget; `inView()`: the project in view, or null; `agents()`: every pool's agents; `readings()`:
@@ -68,7 +60,7 @@ export function navLimits({ box, inView, agents, readings }) {
       if (!windows.length) head.append(el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
       head.title = windows.length ? `${who}'s subscription on ${s.host || thisMachine()}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
         : `${who} on ${s.host || thisMachine()}. ${s.reading.no_limits ? whence(s.kind, s.reading) : failure(s.reading)}`;
-      parts.push(filled(part, head, windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, s.reading, now))));
+      parts.push(filled(part, head, windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, now))));
     }
     for (const o of own) {
       const part = el("div", "limpart"), head = el("div", "limhead"), dot = el("span", "limdot");
@@ -85,7 +77,7 @@ export function navLimits({ box, inView, agents, readings }) {
     row.append(...parts);
     box.replaceChildren(head, row);
   }
-  setInterval(() => { if (!box.hidden && !document.hidden) draw(); }, 60_000);   // the forecasts move with the clock
+  setInterval(() => { if (!box.hidden && !document.hidden) draw(); }, 60_000);   // a reset's day becomes its hour, a window passes its reset
   return { draw };
 }
 

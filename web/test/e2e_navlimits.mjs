@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // terminum-dispatcher.md AC-304 against a fake terminumd (fake.mjs): under the session list, the limits of the
 // project in view (the shown session's): its agents' kinds' subscription windows, a bar each with its fill
-// and when it runs out or resets, and its agents' own token limits; none in view: this machine's kinds; a new
+// and when it resets, and its agents' own token limits; none in view: this machine's kinds; a new
 // reading redraws it; nothing read: nothing shown.
 import { check, runningIn, until } from "./check.mjs";
 import { drawn, fakeBoard, openPage, ORIGIN, PHONE, WIDE } from "./fake.mjs";
@@ -30,7 +30,7 @@ const shown = (page) => page.evaluate(() => {
 export async function webNavLimits(browser, name) {
   runningIn(`${name} 1400×900`);
   const at = `(${name})`, now = Math.floor(Date.now() / 1000);
-  // Claude Code here: 60% of five hours with 2 of them gone (out 80 minutes on, before its reset), 20% of a week half gone (it lasts)
+  // Claude Code here: 60% of five hours with 2 of them gone (ahead of its time), 20% of a week half gone
   let subscriptions = { claude: { at: now, via: "session", windows: [{ minutes: 10080, used: 20, resets_at: now + 84 * H }, { minutes: 300, used: 60, resets_at: now + 3 * H }] },
     hosts: { "devbox.example": { codex: { at: now - 3 * H, via: "usage", windows: [{ minutes: 43200, used: 95, resets_at: now - 60 }] } } } };
   const f = await openPage(browser, { device: WIDE });
@@ -49,7 +49,7 @@ export async function webNavLimits(browser, name) {
   const laid = (v) => JSON.stringify(v && [v.titleGap, ...v.parts.map((q) => [q.top, q.left, q.right, q.rows.map((r) => r.track)])]);
   const readable = (v) => v.parts.every((q) => q.rows.every((r) => r.track >= 32));
   check(`AC-304 ${at} a narrow list: one part under another, each bar wide enough to read, the title clear of the first`,
-    sub && own && own.top > sub.top && readable(api) && api.titleGap >= 6, laid(api));
+    sub && own && own.top > sub.top && readable(api) && api.titleGap >= 12, laid(api));
   await page.evaluate(() => document.documentElement.style.setProperty("--nav-w", "560px"));
   const wide = await until(async () => { const v = await shown(page); return v.parts[0].right <= v.parts[1].left; }) && await shown(page);
   check(`AC-304 ${at} a list wide enough: the parts side by side on one line, neither over the other, each bar still wide enough to read`,
@@ -57,9 +57,9 @@ export async function webNavLimits(browser, name) {
   check(`AC-304 ${at} side by side on one grid: a mark in a box of one size from its bars' top, the bars' ends where their captions' are`,
     wide && wide.parts[0].mark.w === 14 && wide.parts[0].mark.h === 14 && wide.parts[0].mark.top === wide.parts[0].rows[0].trackTop && wide.parts.every((q) => q.rows.every((r) => r.under)), JSON.stringify(wide?.parts.map((q) => [q.mark, q.mid, q.rows.map((r) => [r.trackTop, r.capTop, r.under])])));
   await page.evaluate(() => document.documentElement.style.removeProperty("--nav-w"));
-  check(`AC-304 ${at} a window running out before its reset: its fill and yellow, no mark on its bar, "out ~" in the danger color, its title saying when`,
-    five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.ticks === 0 && five.bad && /^out ~\d\d:\d\d$/.test(five.note) && /runs out in about 80 min/.test(five.title) && /before it resets/.test(five.title), JSON.stringify(five));
-  check(`AC-304 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /50% of its time has passed: at this pace it lasts/.test(week.title), JSON.stringify(week));
+  check(`AC-304 ${at} a window used ahead of its time: its fill and yellow, no mark on its bar, still when it resets, by the clock today, no forecast`,
+    five && five.pct === "60%" && five.fill === 60 && five.level === "mid" && five.ticks === 0 && !five.bad && /^resets (\d\d:\d\d|[A-Z][a-z]{2})$/.test(five.note) && /^5h: 60% used, resets .*\.$/.test(five.title) && !/out/.test(five.note + five.title), JSON.stringify(five));
+  check(`AC-304 ${at} a window that lasts: green, its reset's day`, week && week.pct === "20%" && week.level === "low" && !week.bad && /^resets [A-Z][a-z]{2}$/.test(week.note) && /^week: 20% used, resets /.test(week.title), JSON.stringify(week));
   check(`AC-304 ${at} an agent's own token limits: its week and month in percent, one over its limit said so`,
     own && own.who === "Second Claude" && own.where === "tokens" && JSON.stringify(own.rows.map((r) => [r.name, r.pct, r.note, r.level])) === '[["week","25%","","low"],["month","118%","over","high"]]' && own.rows[1].fill === 100, JSON.stringify(own));
   // a session in no project: this machine's kinds
