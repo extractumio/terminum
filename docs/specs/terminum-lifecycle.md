@@ -1350,6 +1350,11 @@ Scenario: AC-202 — what a nightly red teaches the landing
   When the task that fixes it lands
   Then it also adds a landing check, or an entry of check_changed.py's mapping, that would have caught it (CLAUDE.md §8)
 
+Scenario: AC-202 edge — the Mac suite blocks publication
+  Given a rehearsal runs the Mac suite directly
+  Then record its result and workload as the blocking check for AC-315
+  And omit that proof for an unavailable runner or a reused pass
+
 Scenario: AC-202 happy path — the weekly review
   Given the project's schedule "Weekly review", Mondays at 06:00
   When it fires

@@ -46,6 +46,19 @@ class Keys(Repo, unittest.TestCase):
         self.assertEqual(old[LIVE[0]], read()[LIVE[0]])
         self.assertNotEqual(old[LIVE[0]], step_keys.workloads(self.repo, [(LIVE[0], LIVE[1] + " wide")])[LIVE[0]])
 
+    def test_ac315_mac_workload_tracks_the_runner_and_suite(self):
+        def read(tools="tools"):
+            return step_keys.mac_workload(self.repo, tools)
+        before = read()
+        self.commit("web/static/app.js", "changed()\n")
+        self.assertEqual(before, read())
+        self.assertNotEqual(before, read("other tools"))
+        self.commit("ui/package.json", '{"scripts":{"test":"node test.mjs"}}')
+        self.assertNotEqual(before, read())
+        before = read()
+        self.commit("scripts/ci_mac_checks.sh", "make test\n")
+        self.assertNotEqual(before, read())
+
     def test_ac302_inline_test_workload_ignores_the_function_under_test(self):
         def read():
             return step_keys.workloads(self.repo, [("test", "make test")])["test"]
