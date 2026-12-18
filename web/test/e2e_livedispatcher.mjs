@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardKit, cardInSight, intoStore, lastRunOf, nap, paneAlive, pressRun } from "./boardkit.mjs";
+import { boardKit, cardInSight, intoStore, lastRunOf, nap, paneAlive, pressRun, withTaskSessions } from "./boardkit.mjs";
 import { check, slack, until } from "./check.mjs";
 import { subagentWaits } from "./e2e_livesubagents.mjs";
 
@@ -76,16 +76,11 @@ export async function liveDispatcher(page, opts) {
   await until(async () => (key = (await j(`/api/tasks/${first}`)).session?.key));
   check("AC-121 its pane is marked as the run's", await until(() => tmux("display", "-p", "-t", key.split(":").pop(), "#{@terminum-run}").trim().length > 0));
   // a task's session is in the list only with Settings' Show task sessions on (AC-305): settings.json's page.taskSessions
-  const settings = path.join(opts.home, "settings.json"), was = fs.existsSync(settings) ? fs.readFileSync(settings, "utf8") : null;
   const rowIn = (where) => page.isVisible(`#sessions ${where} .item[data-id="${key}"]`);
   const unlisted = !(await rowIn(""));
-  const kept = JSON.parse(was || "{}");
-  fs.writeFileSync(settings, JSON.stringify({ ...kept, page: { ...kept.page, taskSessions: true } }));
-  try {
+  await withTaskSessions(opts.home, async () => {
     check("AC-121 it is a member of the project", await until(() => rowIn(`section.project[data-pid="${project}"]`)));
-  } finally {
-    if (was === null) fs.rmSync(settings); else fs.writeFileSync(settings, was);
-  }
+  });
   check("AC-305 a real run's row is in the list with Show task sessions on, and out of it by default", unlisted && await until(async () => !(await rowIn(""))), String(unlisted));
   check("AC-121 the agent takes it: IN PROGRESS", await hasStatus(first, "IN PROGRESS", 15000) || await status(first) === "DONE", await status(first));
   check("AC-123 finish_task is DONE", await hasStatus(first, "DONE", 15000), await history(first));

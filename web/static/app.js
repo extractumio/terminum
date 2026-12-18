@@ -352,7 +352,7 @@ function drawNav() {
   renderNav($("sessions"), drawnGroups(), st.sid, $("filter").value, pick, st.collapsed, toggleGroup,
     bookmarks.sids(), tools.hostMenu, (text) => input.copySelection(text, true), tools.importTmux,
     { projects: st.projects, onClone: cloneRow, order: st.listOrder, onProjectNew: (p, last) => rowMenu.newInProject(p, last?.id),
-      onGroupNew: (g, last) => (last ? cloneRow(last) : send({ t: "new", group: g.wid })), onProjectMenu: rowMenu.headMenu, onProjectRename: rowMenu.rename, onGroupMenu: rowMenu.groupMenu, agentNotice: tools.agentNotice, onReconnect: tools.reconnect });
+      onGroupNew: (g, last) => (last ? cloneRow(last) : send({ t: "new", group: g.wid })), onProjectMenu: rowMenu.headMenu, onProjectRename: rowMenu.rename, onGroupMenu: rowMenu.groupMenu, onMore: rowMenu.moreTasks, agentNotice: tools.agentNotice, onReconnect: tools.reconnect });
   const found = st.sid && findItem(st.groups, st.sid);
   if (!found) {
     const stay = st.sid && serverDown(st.groups, st.sid), next = stay ? null : place.next();   // its project's or group's first, else the list's (AC-92); while its server is away, the pane (AC-132)
@@ -490,7 +490,7 @@ $("keysbtn").onclick = () => showKeys($("hotkeys").hidden);
 const keyboards = oneKeyboard({ kbd: $("kbd"), panel: $("hotkeys"), show: showKeys, button: $("kbdbtn") });   // the on-screen keyboard or the hot keys
 $("keysfab").onclick = () => keyboards.toggle();
 $("keysfab").onmousedown = (e) => e.preventDefault();      // the iOS keyboard stays up
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { menu.close(); closeDrawer(); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.target.closest?.("dialog[open]")) { menu.close(); closeDrawer(); } });
 
 // Toolbar buttons never take focus from the terminal: Enter must keep going to the shell.
 $("bar").addEventListener("mousedown", (e) => { if (e.target.closest("#tools button")) e.preventDefault(); });

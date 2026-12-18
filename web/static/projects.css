@@ -77,9 +77,26 @@
 @media (hover: none) { :is(#rowmenu, #cardmenu, #reportmenu) button { height: 44px; } }
 #sessions .item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* a row's open task: opens its window on the board (terminum-kanban.md AC-113) */
-.item .taskmark { flex: none; white-space: nowrap; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-xs); font-size: var(--fs-micro); font-weight: var(--fw-body); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--surface-3); }
-@media (hover: hover) { .item .taskmark:hover { color: var(--t-fg); } }
+.item :is(.taskmark, .taskmore) { flex: none; white-space: nowrap; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-xs); font-size: var(--fs-micro); font-weight: var(--fw-body); font-variant-numeric: tabular-nums; color: var(--muted); background: var(--surface-3); }
+@media (hover: hover) { .item :is(.taskmark, .taskmore):hover { color: var(--t-fg); } }
 /* a session Dispatcher closes soon (terminum-dispatcher.md AC-299): its done tasks' marks stay, a clock says the time left */
 .item :is(.taskmark.over, .closing) .lu { margin-right: 2px; vertical-align: -1px; }
 .item .taskmark.over .lu { color: var(--ok); }
 .item .closing { flex: none; margin-left: var(--sp-1); white-space: nowrap; font-size: var(--fs-micro); font-variant-numeric: tabular-nums; color: var(--muted-text); }
+
+/* AC-113. A line grows and shrinks independently of its task count. An exceptionally
+   narrow row can wrap its other indicators without displacing the state column. */
+.item .head:has(.tasktitle) { flex-wrap: wrap; row-gap: 2px; }
+.item .tasktitle { position: relative; flex: 1 1 0; min-width: min(80px, 100%); display: flex; align-items: baseline; gap: 6px; overflow: clip visible; }
+.item .tasktitle [role=button] { margin-left: 0; }
+.item .tasktitle .spare { position: absolute; left: 0; visibility: hidden; width: max-content; }
+.item .tasktitle [role=button]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.item .tasktitle .taskmore { min-width: calc((var(--digits) + 1.5) * 1ch + 2 * var(--sp-1)); text-align: center;
+  color: var(--muted-text); font-weight: var(--fw-head); }
+#rowmenu:has([data-action=task]) { max-height: calc(100dvh - 16px); overflow-y: auto; }
+#rowmenu:has([data-action=task]) > * { flex: none; }
+@media (pointer: coarse) {
+  .item .tasktitle [role=button] { min-width: 40px; text-align: center; }
+  .item .tasktitle [role=button]:not(.spare) { position: relative; }
+  .item .tasktitle [role=button]::after { content: ""; position: absolute; inset: -13px 0; }
+}

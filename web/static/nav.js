@@ -13,9 +13,10 @@ import { glide } from "./listmove.js";
 import { planPct, planTrack } from "./planrow.js";
 import { arranged } from "./reorder.js";
 import { PROJECT_HUES, el, hueColor, iconButton, plural, pointerKey, projectColor, projectHue } from "./listparts.js";
-import { boardUrl, taskUrl } from "./tasklink.js";
+import { boardUrl } from "./tasklink.js";
 import { atWork } from "./cardstate.js";
-import { closingMark, overTasks } from "./closing.js";
+import { taskTitle, watchTaskTitles } from "./taskmarks.js";
+import { closingMark } from "./closing.js";
 import { headWords, hostLine, hostState, hostsInside, innerLine } from "./navhost.js";
 
 // A coding agent's state: waiting for the user, failed; working is its bar's pulse (folderBar), done nothing
@@ -173,7 +174,7 @@ export function row(item, current, onPick, movable, child = false, marked = new 
   const head = el("span", "head");
   const idx = el("span", "idx", child ? "" : item.index || "");
   if (item.index && !child) idx.title = item.host ?? "This machine";     // where the window runs
-  head.append(idx, agentMark(item), el("span", "t", item.title));
+  head.append(idx, agentMark(item), taskTitle(item, taskMarksOf(item.id), opts));
   const reports = reportMarks[item.id] ?? [];          // the unread reports it made (terminum-reports.md AC-273)
   if (reports.length) {
     const m = el("span", "taskmark reportmark");
@@ -181,14 +182,6 @@ export function row(item, current, onPick, movable, child = false, marked = new 
     m.title = `${reports.length === 1 ? "An unread report" : `${reports.length} unread reports`}: open ${reports[0]}`;
     m.addEventListener("click", (e) => { e.stopPropagation(); openReport(reports[0]); });
     head.append(m);
-  }
-  const open = taskMarksOf(item.id), over = overTasks(item, open);   // its done tasks stay while it closes (terminum-dispatcher.md AC-299)
-  for (const task of [...over, ...open]) {
-    const done = over.includes(task), t = el("span", done ? "taskmark over" : "taskmark", task);
-    if (done) t.prepend(icon("check", 11));
-    t.title = done ? `${task} is done: open it on the board` : `Open ${task} on the board`;
-    t.addEventListener("click", (e) => { e.stopPropagation(); if (opts.onTask) opts.onTask(task); else location.href = taskUrl(task); });
-    head.append(t);
   }
   const closing = closingMark(item);
   if (closing) head.append(closing);
@@ -304,7 +297,7 @@ export function listParts(groups, projects, order = []) {
 }
 
 export function renderNav(list, groups, current, query, onPick, collapsed, onToggle, marked = new Map(), onHost = null, onCopy = null, onImport = null,
-  { projects = [], order = [], onClone = null, onProjectNew = null, onGroupNew = null, onProjectMenu = null, onProjectRename = null, onGroupMenu = null, agentNotice = null, onReconnect = null, onTask = null, show = () => true, boardShown = null, empty = "No tmux sessions." } = {}) {
+  { projects = [], order = [], onClone = null, onProjectNew = null, onGroupNew = null, onProjectMenu = null, onProjectRename = null, onGroupMenu = null, agentNotice = null, onReconnect = null, onTask = null, onMore = null, show = () => true, boardShown = null, empty = "No tmux sessions." } = {}) {
   const q = query.trim().toLowerCase();
   const frag = document.createDocumentFragment();
   // a session of the user's tmux on a host that is down waits for that host: the same state, the same look
@@ -364,11 +357,11 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
       const ul = el("ul");
       ul.dataset.project = p.id;
       for (const top of rows) {
-        const li = row(top, current, onPick, !q, false, marked, { onClone, onTask, project: p });
+        const li = row(top, current, onPick, !q, false, marked, { onClone, onTask, onMore, project: p });
         const ks = kids(top);
         if (ks.length) {
           const kl = el("ul", "kids");
-          for (const k of ks) kl.append(row(k, current, onPick, false, true, marked, { onTask, project: p }));
+          for (const k of ks) kl.append(row(k, current, onPick, false, true, marked, { onTask, onMore, project: p }));
           li.append(kl);
         }
         ul.append(li);
@@ -454,13 +447,13 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
       let parent = null;
       const kid = (it) => {
         if (!parent.kids) parent.append(parent.kids = el("ul", "kids"));
-        parent.kids.append(row(it, current, onPick, false, true, marked, { onTask }));   // no Clone: a pane of its window
+        parent.kids.append(row(it, current, onPick, false, true, marked, { onTask, onMore }));   // no Clone: a pane of its window
       };
       const quicks = (it) => { for (const k of quickOf.get(it.id) ?? []) kid(k); };
       for (const it of items) {
         if (quickOf.has(it.quickOf)) continue;     // listed under its pane
         if (!q && it.pane > 1 && parent) { kid(it); quicks(it); continue; }
-        parent = row(it, current, onPick, !!g.wid && !q, false, marked, { onTask, onClone: g.new ? onClone : null });   // no tmux, no Clone
+        parent = row(it, current, onPick, !!g.wid && !q, false, marked, { onTask, onMore, onClone: g.new ? onClone : null });   // no tmux, no Clone
         ul.append(parent);
         quicks(it);
       }
@@ -480,6 +473,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
   }
   if (lastShown !== undefined && current !== lastShown) frag.querySelector(".item.on")?.classList.add("fresh");   // it settles once (motion.css)
   lastShown = current;
+  watchTaskTitles(frag);
   glide(list, frag);                               // a project's sessions that changed order glide there (AC-92)
 }
 

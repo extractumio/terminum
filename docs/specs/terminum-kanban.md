@@ -509,6 +509,13 @@ Scenario: AC-113 happy path — linking
   And the link keeps its pane through a restore (terminum.md AC-92) and the agent's session ID from its hooks
   And a server started anew, its `@terminum-id` changed, drops the link: its pane IDs name other panes, and the task says so
 
+Scenario: AC-113 edge — many tasks in one session
+  Given a session with seven linked tasks and an unread report
+  When the user views the session list on the session page or the board and resizes it
+  Then the row keeps its title and report visible without horizontal scrolling and shows up to three task IDs in order, fewer as space runs out
+  And +N counts the remaining tasks and opens a menu of them, including any completed tasks kept during the closing wait (AC-299)
+  And choosing a task opens it as pressing its ID would, while Escape leaves the session unchanged
+
 Scenario: AC-113 failure — one in progress
   Given session api with API-3 IN PROGRESS
   When API-12 of api moves to IN PROGRESS
@@ -1640,7 +1647,7 @@ Depends on: nothing more.
 - [x] AC-110 — `cargo test page::projects`, `scripts/e2e_core.py`, `web/test/e2e_projects.mjs`, `web/test/e2e_livelistplace.mjs`, `web/test/e2e_liveboard.mjs`
 - [x] AC-111 — `cargo test tasks::ops`, `web/test/e2e_liveboard.mjs`, Find in TODO's head in `web/test/e2e_boardpanel.mjs`, a phone's in its head in `web/test/e2e_boardphone.mjs`
 - [x] AC-112 — `cargo test tasks::ops` (a card of its own in every column but TODO, counted where it is listed), `cargo test tasks::query` (a parent FAILED or waiting with a subtask open listed and counted in TODO), `cargo test tasks::family`, `web/test/e2e_liveboardtasks.mjs` (the key off: a card outside TODO saying whose, under its parent in one column, its head's count; a waiting parent in TODO saying its status), `web/test/e2e_liveboardids.mjs`
-- [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back; a task in progress fails when its session closes), `cargo test tasks::marks` (`terminumd/src/dispatcher/closed.rs`), `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardedge.mjs`
+- [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back; a task in progress fails when its session closes), `cargo test tasks::marks` (`terminumd/src/dispatcher/closed.rs`), `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_taskmarks.mjs`
 - [x] AC-115 — `cargo test tasks::tools`, `cargo test tasks::ops::tests::ac115` and `cargo test settings::tests::ac115` (the agents' limit: 10000 by default, as configured, wrong values), `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`, `web/test/e2e_livearchived.mjs` (archived moves and results refused; unchanged history)
 - [x] AC-116 — `web/test/e2e_livenotes.mjs` (Convert to task from the list and the bar, Cancel, a refusal, Create, pressed twice, two tabs at once, the link to its line; `node web/test/e2e_live.mjs notes`)
 - [x] AC-117 — `cargo test tasks::marks`, `web/test/e2e_livedispatcher.mjs`, `web/test/e2e_tasklines.mjs` (the tiles too), `web/test/e2e_bannerproj.mjs` (its project), `web/test/e2e_askfold.mjs` (the counters), `web/test/e2e_boardphone.mjs` (the board's counters, their pulse)

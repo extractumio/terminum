@@ -9,6 +9,19 @@ import { until } from "./check.mjs";
 import { ownTmp } from "./testrun.mjs";
 
 export const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** AC-305. Show the private server's task sessions for a check of the session list. */
+export async function withTaskSessions(home, run) {
+  const settings = path.join(home, "settings.json"), was = fs.existsSync(settings) ? fs.readFileSync(settings, "utf8") : null;
+  const kept = JSON.parse(was || "{}");
+  fs.writeFileSync(settings, JSON.stringify({ ...kept, page: { ...kept.page, taskSessions: true } }));
+  try {
+    await run();
+  } finally {
+    if (was === null) fs.rmSync(settings); else fs.writeFileSync(settings, was);
+  }
+}
+
 /** SQL into the private store beside terminumd, for what only a test does to it: Python's sqlite3, since the Linux
  *  runner has no sqlite3 command; it waits while terminumd holds the store, as terminumd's own connections do, and
  *  the FTS triggers need a trusted schema (rusqlite's default, not every SQLite build's). */
