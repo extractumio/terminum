@@ -3,6 +3,7 @@
 // its width, "New session", "Add host" and "Attach tmux sessions" (addtmux.js), "New session" also as
 // [+] in its head (its form then under the head), a host group's menu (retry, off, on, remove, attach
 // its tmux sessions, its folder and project) and an attached session's (detach).
+import { el } from "./listparts.js";
 import { Requests } from "./requests.js";
 import { addTmux } from "./addtmux.js";
 import { hostAgents } from "./hostagents.js";
@@ -103,32 +104,64 @@ export function listTools({ send, store, groups, projects = () => [], onResize =
     $("addhostname").value = $("addhostssh").value = "";
     tmux.hostAdded(name);
   }
+  const setup = "This copies the agent to ~/.terminum/bin for Files and configures hooks and MCP for Claude Code and Codex where available.";
+  const hostAction = (g, action) => send({ t: "hostaction", name: g.host, action, target: g.deployment?.target });
+
+  // AC-83. A decision is optional. The terminal stays usable with the question open.
+  function agentNotice(g) {
+    const { status, why } = g.deployment;
+    const note = el("div", "agentnotice");
+    if (status === "ask") {
+      note.append(el("strong", "", `Install the Terminum agent on ${g.host}?`), setup);
+      const buttons = document.createElement("div");
+      for (const [action, label] of [["decline", "No thanks"], ["enable", "Install agent"]]) {
+        const b = el("button", "textkey", label);
+        b.type = "button";
+        b.dataset.action = action;
+        b.onclick = () => hostAction(g, action);
+        buttons.append(b);
+      }
+      note.append(buttons);
+    } else {
+      const message = { busy: "Setting up agent…", outdated: "Agent update available in the host menu.",
+        failed: why, missing: "Agent missing. Install it from the host menu." }[status];
+      if (!message) return null;
+      note.textContent = message;
+    }
+    return note;
+  }
+
   // A host group's menu (AC-81): retry now, off or on, remove (asked first); an attached
   // session's (AC-89): detach, which leaves the session running.
   function hostMenu(g, button) {
     const box = $("hostmenu");
     if (!box.hidden && box.dataset.host === g.wid) return hideHostMenu();
     box.dataset.host = g.wid;
-    const act = (label, action, ask) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.textContent = label; b.dataset.action = action;
-      b.onclick = async () => {
-        hideHostMenu();
-        if (ask && !(await askConfirm(ask, label))) return;
-        send({ t: "hostaction", name: g.host, action });
-      };
-      return b;
-    };
     const item = (label, action, run) => {
       const b = document.createElement("button");
       b.type = "button"; b.textContent = label; b.dataset.action = action;
       b.onclick = () => { hideHostMenu(); run(); };
       return b;
     };
+    const act = (label, action, ask) => item(label, action, async () => {
+      if (!ask || await askConfirm(ask, label)) hostAction(g, action);
+    });
+    const agentItems = [];
+    if (g.deployment && g.state === "attached") {
+      const status = g.deployment.status;
+      const add = (label, action, detail) => agentItems.push(act(label, action, `${label} on ${g.host}? ${detail}`));
+      if (["ask", "absent", "failed"].includes(status)) add("Install agent", "enable", setup);
+      if (status === "missing") add("Install agent", "reinstall", "Restores the missing agent in ~/.terminum/bin.");
+      if (status === "outdated") add("Update agent", "update", "Replaces the installed agent with this build.");
+      if (["up", "down", "outdated", "connecting"].includes(status)) {
+        add("Force reinstall", "reinstall", "Replaces the agent even if the build matches. Your integration settings stay the same.");
+      }
+    }
     if (g.attached) box.replaceChildren(item("Detach from terminum", "detach", () => send({ t: "detachtmux", server: g.server, session: g.label })));
     else box.replaceChildren(act("Retry now", "retry"), g.state === "off" ? act("On", "on") : act("Off", "off"),
       ...(g.state === "attached" ? [item("Attach tmux sessions…", "import", () => tmux.open(`${g.host}:default`))] : []),
       ...place.item(g, hideHostMenu),
+      ...agentItems,
       ...agents.item(g, hideHostMenu),
       act("Remove", "remove", `Remove ${g.host}? Its tmux sessions on the host keep running; terminum stops showing them.`));
     const r = button.getBoundingClientRect();
@@ -151,5 +184,5 @@ export function listTools({ send, store, groups, projects = () => [], onResize =
   function seen(m) {
     if (m.t === "hostagents") agents.answered(m);
   }
-  return { reconnect: (g) => send({ t: "hostaction", name: g.host, action: "retry" }), layoutCame, seen, importTmux: (g) => tmux.open(`${g.host}:default`), hostMenu };
+  return { agentNotice, reconnect: (g) => send({ t: "hostaction", name: g.host, action: "retry" }), layoutCame, seen, importTmux: (g) => tmux.open(`${g.host}:default`), hostMenu };
 }

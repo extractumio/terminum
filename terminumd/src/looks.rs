@@ -214,6 +214,17 @@ pub fn set_agent_exit(app: &Shared, page: &Page, msg: &Value) {
     }
 }
 
+/// AC-84. The settings watcher tells all pages and reconciles already attached hosts.
+pub fn set_auto_update_agents(app: &Shared, page: &Page, msg: &Value) {
+    let Some(on) = msg["on"].as_bool() else {
+        return crate::page::client::error(page, "Auto-update remote agents must be on or off", None);
+    };
+    if let Err(e) = crate::settings::save_value(&app.looks.home.join("settings.json"), "autoUpdateAgents", json!(on)) {
+        crate::page::client::error(page, e, None);
+        page.send_json(&app.looks.message(false));
+    }
+}
+
 /// `tasksessions {on}` from the page's menu: kept in settings.json as page.taskSessions, told to every page, whose
 /// lists show or leave out the sessions of tasks' runs (terminum-dispatcher.md AC-305).
 pub fn set_task_sessions(app: &Shared, page: &Page, msg: &Value) {

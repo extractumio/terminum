@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! A host's files agent (AC-82–AC-85): terminumd itself in agent mode on the host, reached
+//! A host's files agent (AC-82–AC-85): the dedicated helper on the host, reached
 //! through `ssh -L <socket on the Mac>:<socket on the host>`, its token on stdin (never a
 //! command line); it exits when that ssh ends. Enabling copies the agent the running build
-//! carries for the host's platform to ~/.terminum/bin (by itself once the host attaches, or
-//! at the user's Enable, AC-83); a helper of another build is replaced by this build's (AC-84).
+//! carries for the host's platform to ~/.terminum/bin (with --files or
+//! at the user's Enable, AC-83); updates are opt-in (AC-84).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -24,7 +24,8 @@ const HOME_DIR: &str = ".terminum";
 /// The helper's name on hosts set up before the server was named terminumd: its files go
 /// when this build's helper is installed or removed.
 const LEGACY: &str = "terminusd-agent";
-/// What the remote command says when the host has no helper: it is installed (AC-84).
+/// What the remote command says when the host has a legacy or missing helper (AC-84).
+const OLD: &str = "terminumd-agent legacy";
 const MISSING: &str = "terminumd-agent missing";
 const BACKOFF_MAX: u64 = 30;
 /// The page says "helper updated" this long (AC-84).
@@ -62,7 +63,7 @@ pub(super) struct Agent {
 #[derive(Default)]
 pub struct Tunnels(pub(super) Mutex<HashMap<String, Agent>>);
 
-fn set(app: &Shared, host: &str, state: &str, note: &str) {
+pub(super) fn set(app: &Shared, host: &str, state: &str, note: &str) {
     let mut g = app.tunnels.0.lock();
     let a = g.entry(host.to_string()).or_default();
     a.state = state.to_string();
@@ -152,13 +153,18 @@ pub(super) async fn probe(recipe: &[String]) -> Result<(Result<&'static str, Str
 
 /// Copies `binary` to ~/.terminum/bin/terminumd-agent-<id> through a temporary name, points
 /// bin/terminumd-agent at it, keeps one older version, checks it answers with `id`.
-async fn install(recipe: &[String], binary: &PathBuf, id: &str) -> Result<(), String> {
+async fn install(recipe: &[String], binary: &PathBuf, id: &str, existing_only: bool) -> Result<(), String> {
     if !(id == "dev" || (id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))) {
         return Err(format!("not an agent id: {id}"));
     }
     let unique = crate::auth::crypto::random_hex::<12>();
+    let guard = if existing_only {
+        format!(r#"[ -x "$d/bin/terminumd-agent" ] || [ -x "$d/bin/{LEGACY}" ] || {{ echo 'Agent missing. Install it from the host menu.' >&2; exit 1; }}; "#)
+    } else {
+        String::new()
+    };
     let script = [
-        format!("set -e; d=\"$HOME/{HOME_DIR}\"; mkdir -p \"$d/bin\" \"$d/logs\"; chmod 700 \"$d\""),
+        format!("set -e; d=\"$HOME/{HOME_DIR}\"; {guard}mkdir -p \"$d/bin\" \"$d/logs\"; chmod 700 \"$d\""),
         "mkdir -p -m 700 \"$d/run\"; chmod 700 \"$d/run\"".into(),
         format!("tmp=\"$d/bin/.terminumd-agent.{unique}.tmp\"; link=\"$d/bin/.terminumd-agent.{unique}.new\""),
         "trap 'rm -f \"$tmp\" \"$link\"' EXIT; cat > \"$tmp\"; chmod 755 \"$tmp\"".into(),
@@ -233,7 +239,7 @@ async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&supe
     let b = format!("\"$HOME/{HOME_DIR}/bin/terminumd-agent");
     let link_args = link.map_or_else(String::new, |l| super::link::helper_args(&l.remote, &l.mac));
     let command = format!(
-        "f={b}-{own}\"; [ -x \"$f\" ] || f={b}\"; [ -x \"$f\" ] || {{ echo {MISSING}; exit 0; }}; \
+        "f={b}-{own}\"; [ -x \"$f\" ] || f={b}\"; [ -x \"$f\" ] || {{ [ ! -x \"$HOME/{HOME_DIR}/bin/{LEGACY}\" ] && echo {MISSING} || echo {OLD}; exit 0; }}; \
          TM_LOG=info exec \"$f\" --agent --socket {remote} --log \"$HOME/{HOME_DIR}/logs/agent.log\"{link_args}"
     );
     let mut c = ssh_cmd(recipe);
@@ -251,6 +257,7 @@ async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&supe
     let ready = tokio::time::timeout(READY_LIMIT, async {
         for _ in 0..50 {
             match super::bounded::line(&mut out, super::bounded::LINE_MAX).await {
+                Ok(Some(l)) if l == OLD => return Some("legacy".into()),
                 Ok(Some(l)) if l == MISSING => return Some(String::new()),
                 Ok(Some(l)) if super::link::said(&l).is_some() => said = super::link::said(&l),
                 Ok(Some(l)) => {
@@ -320,14 +327,24 @@ async fn keep(app: Shared, host: String) {
             Ok(mut run) if !current(&run.agent_id) => {
                 let _ = run.child.kill().await;
                 crate::remote::unregister(&app, &host, run.registered);
+                if link.is_some() {
+                    app.links.stop(&app, &host);
+                    super::link::set_agents(&app, &host, "", false);
+                }
+                if run.agent_id.is_empty() {
+                    set(&app, &host, "missing", "Agent missing");
+                    return;
+                }
+                if !super::deployment::automatic(&app) || super::deployment::attached(&app, &host).is_err() {
+                    set(&app, &host, "outdated", "Agent update available");
+                    return;
+                }
                 set(&app, &host, "updating", &format!("updating the helper on {host}…"));
                 // in the host's turn: no removal of the helper runs beside its copy
-                match app.helper_turns.hold(&host, update(&recipe)).await {
+                match app.helper_turns.hold(&host, super::deployment::replace(&app, &host, &recipe, true)).await {
                     Ok(()) => {
                         tracing::info!(event = "agent.updated", host, to = crate::agent::AGENT_ID);
-                        let _ = crate::hosts::set_helper(&app, &host, crate::agent::AGENT_ID);
                         app.tunnels.0.lock().entry(host.clone()).or_default().updated_at = Some(Instant::now());
-                        super::agents::after_update(&app, &host);
                         Duration::ZERO
                     }
                     Err(e) => {
@@ -378,13 +395,9 @@ async fn keep(app: Shared, host: String) {
     app.links.stop(&app, &host);
 }
 
-pub(super) async fn update(recipe: &[String]) -> Result<(), String> {
-    copy(recipe, probe(recipe).await?.0?).await
-}
-
 /// This build's helper for `platform` copied to the host.
-pub(super) async fn copy(recipe: &[String], platform: &str) -> Result<(), String> {
-    install(recipe, &binary_for(platform)?, crate::agent::AGENT_ID).await
+pub(super) async fn copy(recipe: &[String], platform: &str, existing_only: bool) -> Result<(), String> {
+    install(recipe, &binary_for(platform)?, crate::agent::AGENT_ID, existing_only).await
 }
 
 /// A trial connection through the forward of `host`'s new helper, which must be this build's.
@@ -398,42 +411,23 @@ pub(super) async fn trial(app: &Shared, host: &str, recipe: &[String]) -> Result
     Ok(())
 }
 
-/// Brings a host's helper in line with its recorded files state, once its control client is
-/// attached: "enabled" keeps its agent connected; "wanted" (ticked in Add host, AC-83) is set
-/// up as Enable does, and a failure clears the tick and Files asks again with the reason.
+/// Keep the shared connection while Files or coding progress uses it.
 pub fn reconcile(app: &Shared, host: &str) {
     if app.tmux.host(host).is_none_or(|s| matches!(*s.status.lock(), crate::tmux::server::Status::Off)) {
         stop(app, host);
         return;
     }
     let state = crate::hosts::files_state(app, host);
-    let attached = app.tmux.host(host).is_some_and(|s| s.attached());
     let mut g = app.tunnels.0.lock();
     if g.get(host).and_then(|a| a.task.as_ref()).is_some_and(|t| !t.is_finished()) {
         return;
     }
-    let failed = g.get(host).is_some_and(|a| a.state == "failed");
     let (shared, name) = (app.clone(), host.to_string());
     // the task is held under the lock, so `stop` (the host removed) aborts it
     let task = match state.as_deref() {
         // not while its helper is being removed (consent.rs `remove`)
         Some("enabled") if !app.hosts.decisions.is(host, Decision::Remove) => tokio::spawn(keep(shared, name)),
         _ if super::link::wanted(app, host) => tokio::spawn(keep(shared, name)),
-        // no decision of the user's yet: set up by itself, once per attach (AC-83)
-        None | Some("wanted") if attached && !failed => tokio::spawn(async move {
-            // `enable` runs in a task of its own and ends by stopping this one
-            if let Err(e) = super::consent::enable(&shared, &name).await {
-                tracing::warn!(event = "agent.enable_failed", host = name, why = e);
-                // the host removed, Not now or Remove meanwhile, or a later click's enable runs
-                let undecided = crate::hosts::recipe_of(&shared, &name).is_some() && crate::hosts::files_state(&shared, &name).is_none_or(|s| s == "wanted");
-                if undecided && !shared.hosts.decisions.is(&name, Decision::Enable) {
-                    set(&shared, &name, "failed", &e);
-                    if let Some(a) = shared.tunnels.0.lock().get_mut(&name) {
-                        a.failed_at = Some(Instant::now());
-                    }
-                }
-            }
-        }),
         _ => return,
     };
     g.entry(host.to_string()).or_default().task = Some(task);
@@ -446,15 +440,30 @@ pub fn retry(app: &Shared, host: &str, now: bool) {
     if let Some(a) = app.tunnels.0.lock().get_mut(host).filter(|a| a.state == "failed" && (now || a.failed_at.is_none_or(|t| t.elapsed() >= super::link::RETRY))) {
         a.state = "down".into();
     }
-    reconcile(app, host);
+    // A request made with --files must also run beside a previously enabled
+    // coding-only connection. The consent gate joins simultaneous enables.
+    if super::files_state(app, host).as_deref() == Some("wanted")
+        && app.tmux.host(host).is_some_and(|s| s.attached()) && failed(app, host).is_none() {
+        let (app, host) = (app.clone(), host.to_owned());
+        tokio::spawn(async move {
+            if let Err(e) = super::consent::enable(&app, &host, true, None).await
+                && super::files_state(&app, &host).as_deref() == Some("wanted")
+                && !app.hosts.decisions.is(&host, Decision::Enable) {
+                tracing::warn!(event = "agent.enable_failed", host, why = e);
+                set(&app, &host, "failed", &e);
+                if let Some(a) = app.tunnels.0.lock().get_mut(&host) {
+                    a.failed_at = Some(Instant::now());
+                }
+            }
+        });
+    } else {
+        reconcile(app, host);
+    }
 }
 
-/// The host attached: its files as [`retry`]; its agents too, where its files need no setup.
+/// Hook setup waits for the current helper to connect (agents::link_up).
 pub fn attached(app: &Shared, host: &str) {
     retry(app, host, false);
-    if crate::hosts::files_state(app, host).is_some_and(|s| s != "wanted") {
-        super::agents::auto(app, host);
-    }
 }
 
 /// Why the enabling by itself failed, until it is tried again.

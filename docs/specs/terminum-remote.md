@@ -16,7 +16,7 @@ A snapshot of what terminum must do, not a record of how it came to be: git hold
 
 **Who it affects.** Developers with tmux sessions on Linux and macOS hosts reached by ssh.
 
-**Expected outcome.** A host is added once by its ssh string. terminumd attaches to its tmux in control mode over ssh, in a session `terminum` it creates when missing, shows its sessions beside the local ones, types into them and reconnects after a drop with back-off. Once the user enables them, the host's files are browsed through a helper terminumd installs and keeps up to date, and coding agents on the host report to the page. The helper and terminumd are built for four platforms from one script and released signed.
+**Expected outcome.** A host is added once by its ssh string. terminumd attaches to its tmux in control mode over ssh, in a session `terminum` it creates when missing, shows its sessions beside the local ones, types into them and reconnects after a drop with back-off. Once the user enables them, the host's files are browsed through a helper installed on request with optional automatic updates, and coding agents on the host report to the page. The helper and terminumd are built for four platforms from one script and released signed.
 
 **Scenario.** Alex adds `devbox` once in the page. Its session `terminum` is in the list, also on the phone. After a drop the group says it is reconnecting and comes back; nothing is printed anywhere.
 
@@ -55,7 +55,7 @@ Open questions:
 | ID | Question | Owner | Status | Decision |
 |---|---|---|---|---|
 | OQ-81 | Does a host attach all its tmux sessions or one named session? | Owner | resolved | One session per host, named `terminum` (AC-81): the user gives only the ssh string. The user may attach other sessions of that tmux by name (AC-89); they are counted on the host's group, never listed or touched until attached. |
-| OQ-82 | Should the files helper be installed with the host, without the Enable click? | Owner | open | Proposed: keep the click or the tick in Add host (nothing is copied to a host without one), as shipped. |
+| OQ-82 | Should the files helper be installed with the host, without the Enable click? | Owner | resolved | The terminal works without an agent. Ask before setup (AC-83). |
 
 ## 4. Acceptance cases
 
@@ -63,12 +63,12 @@ Open questions:
 |---|---|---|
 | AC-81 | [MUST / P0] | The user adds a host by its ssh string and sees its `terminum` session in the list within 5 s, opens and types into its panes, and after a dropped link the host reconnects with back-off and says so; when ssh works and its tmux does not answer it stops after three tries, says why and offers Reconnect; nothing is printed into any terminal. |
 | AC-82 | [SHOULD / P1] | The user browses, reads, edits, creates, renames and trashes a host's files as if local, with live refresh, once the host's files are enabled. |
-| AC-83 | [SHOULD / P1] | A host's files are set up by themselves once it attaches, with no question: adding the host is the consent; a failure is said with why and tried again; a host's helper can be removed with one action, and what the user turned off stays off. |
-| AC-84 | [SHOULD / P1] | After the Mac's terminum is upgraded, the helper on every attached host follows by itself and the page says so. |
+| AC-83 | [SHOULD / P1] | A new host offers agent setup once connected. The answer persists for that SSH recipe. A host menu button installs it later. |
+| AC-84 | [SHOULD / P1] | Update or reinstall an installed agent from the host menu. Automatic updates on connected hosts are opt-in. |
 | AC-85 | [SHOULD / P1] | Pasted images and uploaded files reach a host's pane as paths on that host. |
 | AC-86 | [SHOULD / P1] | The maintainer builds terminumd for macOS arm64 and x86_64 and Linux x86_64 and arm64 with one script and publishes signed releases from the Mac, or from a Linux machine whose macOS builds and signatures come from the maintainer's Macs, while every push is tested on the owner's runner. |
 | AC-87 | [SHOULD / P1] | Hosts are their ssh destinations: two hosts reporting the same name are two hosts; a host's identity and options live in settings and the `terminum hosts` command manages them. |
-| AC-99 | [SHOULD / P1] | Once a host attaches, coding agents' progress is turned on there by itself, unless the user turned it off for that host: Claude Code and Codex in that host's tmux report status and plans to the host's rows and the Plan pane as local panes do (AC-97), and use their project's tasks (terminum-kanban.md AC-120); a host that cannot forward says why and keeps its files. |
+| AC-99 | [SHOULD / P1] | After the user accepts agent setup, coding agents' progress is turned on there by itself, unless the user turned it off for that host: Claude Code and Codex in that host's tmux report status and plans to the host's rows and the Plan pane as local panes do (AC-97), and use their project's tasks (terminum-kanban.md AC-120); a host that cannot forward says why and keeps its files. |
 | AC-132 | [MUST / P0] | One tmux server's hang or slow link never slows another server's list, screens, typing or actions; a slow link is not cut while bytes arrive, and it carries less. |
 | AC-290 | [SHOULD / P1] | A host has a folder and a project, set by the human in its group's menu: its [+] opens a window in the folder, and with a project that window joins it (its manager, terminum-agents.md AC-174), and every other session of the host reaches the project's tasks as a worker (terminum-kanban.md AC-115), never queuing integration; its header names the project; a host whose sessions all stand in one project is a line at that project's foot, one standing in projects otherwise is one line naming them. |
 
@@ -127,7 +127,7 @@ Scenario: AC-82 happy path — browse and edit
 Scenario: AC-82 edge — the agent connection drops, an older agent
   When the ssh of the agent closes
   Then the agent exits (stdin closed), the dot turns amber, terminumd reconnects with back-off; unsaved edits stay; a save meanwhile fails with "Not saved: devbox not reachable — save again" (the forward failed)
-  When the agent reports an agent id other than terminumd's
+  When the agent reports an agent id other than terminumd's and automatic updates are on
   Then terminumd installs the matching agent from the running build (AC-84) and reconnects; a build without an agent for that platform says "Could not update the helper on devbox: no helper for <platform> in this build"
 
 Scenario: AC-82 failure — the agent stalls or answers badly
@@ -140,12 +140,22 @@ Scenario: AC-82 security — the agent
 ### AC-83 — Enable a host's files [SHOULD / P1]
 
 ```gherkin
-Scenario: AC-83 happy path — set up by itself
-  Given the user added devbox (Add host, "terminum hosts add"), or devbox's record says nothing of its files
-  When devbox attaches
-  Then, with no question, terminumd reads the platform over the host's ssh recipe, copies the agent the package carries for it to "~/.terminum/bin/terminumd-agent-<agent id>", links "~/.terminum/bin/terminumd-agent" to it, checks it through a trial tunnel, records "files": "enabled" in settings.json, and Files shows the host's folder within seconds; the agent logs to "~/.terminum/logs/agent.log" on the host (retention: terminum-lifecycle.md AC-196)
-  And meanwhile Files says "devbox is a remote host. Setting up its files: a 6 MB helper in ~/.terminum/bin on devbox; it runs only while you use it." with [Setting up…] and [Not now] disabled
-  And Add host has no tick: it says its files and its coding agents' progress are set up on the host by themselves; "terminum hosts add" takes an older script's "--files" and does the same without it
+Scenario: AC-83 happy path — connect without installing anything
+  Given devbox is new or has no decision about its agent
+  When its tmux attaches
+  Then the session list asks whether to install the agent and says where the executable and coding agent integrations go
+  And no agent or integration is installed until the user agrees, even if automatic updates are on
+  When the user chooses "No thanks"
+  Then tmux stays usable and neither a reconnect, a restart nor adding that same host again asks or installs anything
+  And replacing the SSH recipe under the same name requires a new decision
+  And typing ssh in a pane never triggers deployment
+
+Scenario: AC-83 happy path — install
+  Given the user chooses Install agent in the offer or host menu, runs "terminum hosts enable devbox" or adds the host with "--files"
+  When devbox is attached
+  Then terminumd reads the platform over the host's ssh recipe, copies the agent the package carries for it to "~/.terminum/bin/terminumd-agent-<agent id>", links "~/.terminum/bin/terminumd-agent" to it, checks it through a trial tunnel, records "files": "enabled" in settings.json, and Files shows the host's folder within seconds; the agent logs to "~/.terminum/logs/agent.log" on the host (retention: terminum-lifecycle.md AC-196)
+  And Files shows setup in progress and disables both choices
+  And "terminum hosts add" without "--files" leaves the decision to the user
   And then its coding agents' progress is turned on the same way (AC-99)
 
 Scenario: AC-83 edge — a host whose login shell is not sh
@@ -160,29 +170,29 @@ Scenario: AC-83 edge — a login shell that prints
 
 Scenario: AC-83 failure — the setup fails
   When that setup fails (no helper for the platform, the copy or the trial refused)
-  Then "files" is not recorded, and Files says "devbox is a remote host. Its files are not set up: they need a 6 MB helper in ~/.terminum/bin on devbox; it runs only while you use it." with the reason, [Try again] and [Not now]
-  And a helper already copied by that setup is removed from devbox again, unless its agents are on; so is one copied by an enable that Not now overtook
-  And it is tried again by itself when devbox attaches 10 minutes or more after the failure, or at once when the user adds devbox again; a link that keeps dropping copies nothing at each attach
+  Then Files shows the reason and offers another try or a decline. The host is not marked enabled.
+  And a helper already copied by that setup is removed from devbox again, unless its agents are on; so is one copied by an enable that No thanks overtook
+  And a setup requested with "--files" is tried again when devbox attaches 10 minutes or more after the failure, or at once when the user adds devbox again; a link that keeps dropping copies nothing at each attach
   And a host that is off or not connected is not being set up: Files says the same without a reason
 
-Scenario: AC-83 edge — Not now, remove, later
-  When the user clicks Not now
+Scenario: AC-83 edge — No thanks, remove, later
+  When the user clicks No thanks
   Then "files": "declined" is recorded and nothing sets its files up again by itself; Files' menu ("Browse Files of devbox…") or "terminum hosts enable devbox" enables it any time
   When the user picks "Remove Helper from devbox…" and confirms, or runs "terminum hosts files-remove devbox"
   Then the connection closes, "bin/terminumd-agent*" and "logs/agent.log*" are removed from the host's ~/.terminum (the folder when empty; a Mac host keeps its own install), and "files" is "declined": the helper does not come back at the next attach
   And a record with a helper's build and no "files" (a removal an older terminum made) counts as declined
-  And an enabled host asks nothing later, also after an upgrade (the agent is updated, AC-84)
+  And an enabled host asks nothing later, also after an upgrade (update choices in AC-84)
 
 Scenario: AC-83 edge — a later decision while enabling or removing
   Given an enable of devbox runs (by itself or a click)
-  When Not now or a removal of devbox comes meanwhile (another page, "terminum hosts")
-  Then the later decision stands: the enable takes no step after it, "enabled" is never written over it, and no connection starts; Files says "Could not enable devbox: Not now or Remove came for this host meanwhile; nothing was recorded"
+  When No thanks or a removal of devbox comes meanwhile (another page, "terminum hosts")
+  Then the later decision stands: the enable takes no step after it, "enabled" is never written over it, and no connection starts; Files says "Could not enable devbox: No thanks or Remove came for this host meanwhile; nothing was recorded"
   When Enable comes again before the enable ends
   Then that click is the last decision, and the enable running goes on to "enabled"
   And an Enable that comes while one runs starts no second copy and answers with that enable's result, its failure too, never before it ends
   When a removal of the helper runs
   Then no connection to devbox starts until it ends, Enable says "Could not enable devbox: its helper is being removed; try again when that ends"; if the removal fails, its message is shown, "files" stays "enabled" and the connection returns
-  When Not now comes just after an enable recorded "enabled"
+  When No thanks comes just after an enable recorded "enabled"
   Then "declined" is recorded and the connection that enable started closes
 
 Scenario: AC-83 edge — one operation at a host's helper at a time
@@ -207,9 +217,18 @@ Scenario: AC-83 failure — the host cannot take it
 
 ```gherkin
 Scenario: AC-84 happy path — after an upgrade
-  Given devbox's files are enabled and its helper is of another build
+  Given automatic updates are on, devbox uses Files or coding agent progress and its installed helper is of another build
   When terminumd starts after an upgrade, or devbox attaches
   Then within 30 s, without the user opening Files, terminumd copies the helper of its build over the host's ssh and connects to it; Files on a devbox pane says "updating the helper on devbox…", then a toast "Helper on devbox updated to <build>" and "(helper updated to <build>)" in the header for 60 s
+
+Scenario: AC-84 edge — updates require an installation
+  Given automatic updates are off by default
+  When a connected host reports a different build
+  Then the terminal works and the host menu offers Update agent and Force reinstall without copying anything
+  When the user turns on Auto-update remote agents in Settings
+  Then every attached host with a different installed build updates, including hosts already connected
+  And a missing helper can only be installed manually, even on a previously enabled host
+  And Force reinstall replaces even the current build without changing which integrations are enabled
 
 Scenario: AC-84 edge — the same build, two Macs
   Then nothing is copied and no message shows when the helper is current; two Macs of different builds each run their own build's helper on one host (named by agent id) and neither copies again on every connect
@@ -307,13 +326,13 @@ Scenario: AC-87 failure — a bad record
 ```gherkin
 Scenario: AC-99 happy path — enable
   Given devbox is attached
-  When its files were just set up or need no setup (AC-83) and its record says nothing of its agents, or the user picks "Coding agents' progress on devbox…" in the host menu, or runs "terminum hosts agents devbox on"
-  Then terminumd copies or updates the helper as for files (AC-83, shared code), links "~/.terminum/bin/terminum-host" to it, creates "~/.terminum/run" (0700), and over ssh in "exec /bin/sh -c '…'" finds claude (known paths, then "$SHELL -lc", then "$SHELL -ic", each without input, 10 s, output between a random marker) and CODEX_HOME
+  When its approved Files setup has a current connected helper (AC-83) and its record says nothing of its agents, or the user picks "Coding agents' progress on devbox…" in the host menu, or runs "terminum hosts agents devbox on"
+  Then terminumd reuses the helper (only an explicit agents-on may copy it), links "~/.terminum/bin/terminum-host" to it, creates "~/.terminum/run" (0700), and over ssh in "exec /bin/sh -c '…'" finds claude (known paths, then "$SHELL -lc", then "$SHELL -ic", each without input, 10 s, output between a random marker) and CODEX_HOME
   And runs "~/.terminum/bin/terminum-host hooks install --host-mode" there, with hook and MCP entries calling terminum-host by absolute path; the host's own "~/.terminum/bin/terminum" is never touched
   And records "agents": "enabled" for devbox and shows one result line per agent: "installed", "not found", "installed; trust terminum's hooks in Codex's /hooks once", "uses devbox's own terminum", "refused: an entry named terminum runs <command>, not <terminum-host>", or "failed: <why>"
   And by itself it waits for an on or off of the user's running for devbox, never stops one, and does nothing once the record says "enabled" or "off"
-  And a host where no coding agent took the hooks stays off, with no message, and is tried again after terminumd next starts; the helper copied for it is removed unless Files uses it
-  And another failure by itself (a timeout, a refused copy) is the host's agents' state, "failed: <why>", in "terminum hosts" and beside the host menu's "Coding agents' progress on devbox…", which turns them on; it is tried again when devbox next attaches
+  And a host where no coding agent took the hooks stays off, with no message, and is tried again after terminumd next starts
+  And another failure by itself (a timeout, a refused hook install) is the host's agents' state, "failed: <why>", in "terminum hosts" and beside the host menu's "Coding agents' progress on devbox…", which turns them on; it is tried again when devbox next attaches
   And "terminum hosts agents devbox off" or the menu's "Turn off…" records "agents": "off": nothing turns them on again by itself
   And the whole action runs over the ssh recipe read when it began; when devbox's record changes or goes meanwhile, the install is not started after the helper copy, nothing is saved and it says "the host's record changed meanwhile; nothing was saved, try again"
   And "terminum hosts agents devbox on" first says "Enabling coding agents' progress on devbox… (copying the helper and installing)" and waits up to 635 s for the result lines
@@ -562,7 +581,7 @@ stateDiagram-v2
 
 ### Interfaces
 
-`terminum hosts add [<name>] '<destination and options>' [--files]`, `hosts remove|enable|files-remove|off|on|retry <name>`, `hosts agents <name> on|off`, `hosts` (list). Page messages: `addhost {name, recipe, files}` (an empty name: the destination's host; answered `hostadded {name}` or `error`), `hostaction {name, action}`, `hostagents {name, on}` (answered `hostagents {name, on, ok, lines}`); the layout carries `host` per group and `state: attached|reconnecting|failed|off`, `files: enabled|declined|wanted|null`.
+`terminum hosts add [<name>] '<destination and options>' [--files]`, `hosts remove|enable|files-remove|off|on|retry <name>`, `hosts agents <name> on|off`, `hosts` (list). Page messages: `addhost {name, recipe}` (an empty name: the destination's host; answered `hostadded {name}` or `error`), `hostaction {name, action, target}`, `autoupdateagents {on}`, `hostagents {name, on, target}` (answered `hostagents {name, on, ok, lines}`); the layout carries `host` per group and `state: attached|reconnecting|failed|off`, `files: enabled|declined|wanted|null` and `deployment {status, target, why}` on the attached host group. The target identifies the SSH recipe.
 
 Control client: AC-81's command; `refresh-client -f pause-after=2` after attach.
 
@@ -577,9 +596,10 @@ Control client: AC-81's command; `refresh-client -f pause-after=2` after attach.
 
 | Key | Default | Example | Effect |
 |---|---|---|---|
+| `autoUpdateAgents` | `false` | `true` | Update installed helpers on connected hosts (AC-84) |
 | `hosts.<name>.ssh` | — | `["-J", "bastion", "alex@devbox.example"]` | recipe (allowlist) |
 | `hosts.<name>.attach` | `[]` | `["work"]` | sessions of the host's tmux attached by name (AC-89), each over its own ssh connection |
-| `hosts.<name>.files` | `null` | `enabled` | files helper state: `enabled`, `declined`, `wanted` (ticked in Add host, until set up) or `null` |
+| `hosts.<name>.files` | `null` | `enabled` | files helper state: `enabled`, `declined`, `wanted` (requested with --files, until set up) or `null` |
 | `hosts.<name>.agents` | `null` | `enabled` | coding agents' progress (AC-99) |
 | `TM_SSH` | `ssh` | `/opt/homebrew/bin/ssh` | the ssh binary |
 
@@ -618,7 +638,7 @@ The files agent writes only under that user's `$HOME` and `/tmp` (its Roots) and
 
 A host's project (AC-290) is the human's consent that every process of that host's user that reaches the link's socket reads the project's tasks, comments, files and reports, and makes, takes, comments, asks about and finishes its tasks, as a worker; it never queues integration. A manager needs a session the human added to the project or opened by [+]; on a host such a manager is known by the pane its call names alone (terminum-agents.md AC-178), so that same process can act as it, `send_to_session` into the project's panes on this Mac included. Only the page's dialog sets a host's project, never an agent's tool.
 
-Adding a host is the consent to set it up (AC-83, AC-99). Left: a page signed in from another device can add one too, so the password also decides which machines terminum writes to; an agent on a host reaches its project's tasks through the host's link, so a broken host can read them and write comments its project's other agents read, which they are told are data (`terminum-kanban.md` AC-120).
+Agent setup requires explicit consent (AC-83, AC-99). Left: a page signed in from another device can approve setup too, so the password also decides which machines terminum writes to; an agent on a host reaches its project's tasks through the host's link, so a broken host can read them and write comments its project's other agents read, which they are told are data (`terminum-kanban.md` AC-120).
 
 ### Compatibility
 
@@ -641,8 +661,8 @@ All cases are shipped; nothing is staged.
 
 - [x] AC-81 — `scripts/e2e_remote.py`, `scripts/e2e_remote_sshd.py`, `scripts/e2e_hostattach.py`, `web/test/e2e_tmux.mjs`, `cargo test tmux::orphans`, `cargo test tmux::once_tests` (a replaced host is a new connection), `cargo test an_ssh_link_that_never_reached_tmux_says_so`
 - [x] AC-82 — `scripts/e2e_remote.py`, `scripts/e2e_remote_sshd.py`, `cargo test remote::`
-- [x] AC-83 — `scripts/e2e_remote.py`, `scripts/e2e_remote_turns.py` (agents on or off beside Files' enable or removal, both orders), `scripts/e2e_remote_sshd.py`, `cargo test hosts::tunnel`, `cargo test hosts::consent`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test remote::tests` (an ended connection lets go of its own only)
-- [x] AC-84 — `scripts/e2e_remote_sshd.py`, `scripts/e2e_remote.py`
+- [x] AC-83 — `webTmux`, `scripts/e2e_remote.py`, `scripts/e2e_remote_turns.py` (agents on or off beside Files' enable or removal, both orders), `scripts/e2e_remote_sshd.py`, `cargo test hosts::tunnel`, `cargo test hosts::consent`, `cargo test hosts::turns`, `cargo test hosts::link`, `cargo test remote::tests` (an ended connection lets go of its own only)
+- [x] AC-84 — `webTmux`, `scripts/e2e_remote_sshd.py`, `scripts/e2e_remote.py`
 - [x] AC-85 — `scripts/e2e_remote.py`
 - [x] AC-86 — `cargo test ac86`, `scripts/e2e_remote.py`, `scripts/e2e_remote_sshd.py`, `scripts/tests/test_release.py`, `scripts/tests/test_package.py`, `scripts/tests/test_mac_build.py` (the runner's guard and the signer run for real behind stand-ins of ssh, cargo, codesign and security)
 - [x] AC-87 — `scripts/e2e_remote.py`, `scripts/e2e_review.py host`, `cargo test hosts::`, `cargo test hosts_list`

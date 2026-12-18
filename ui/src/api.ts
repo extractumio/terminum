@@ -101,9 +101,9 @@ export interface TermState {
   host?: string;    // a remote pane's host: its files are reached through that host's agent (AC 82)
   /** a remote pane's host as offered to the user (AC 83): key = its name */
   remote?: {
-    key: string; name: string; state: "ask" | "dismissed" | "enabling" | "connecting" | "updating" | "up" | "down";
+    key: string; name: string; target?: string; state: "missing" | "outdated" | "ask" | "dismissed" | "enabling" | "connecting" | "updating" | "up" | "down";
     updated?: string;  // the build its helper was just updated to (AC-84)
-    why?: string;      // why the enabling ticked in Add host failed (AC 83)
+    why?: string;      // why setup failed (AC 83)
   };
 }
 export interface FileView {

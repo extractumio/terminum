@@ -80,18 +80,22 @@ fn with_host(tag: &str, rec: serde_json::Value, status: crate::tmux::server::Sta
 }
 
 #[tokio::test]
-async fn ac83_a_hosts_files_are_set_up_with_no_question_and_a_failure_or_a_no_is_said() {
+async fn ac83_files_wait_for_consent_and_a_failure_or_a_no_is_said() {
     use crate::tmux::server::Status;
     let state = |app: &Shared| crate::hosts::offer(app, "devbox")["state"].as_str().unwrap().to_string();
     let (root, app) = with_host("offer-new", serde_json::json!({"ssh": ["alex@devbox.example"]}), Status::Connecting);
-    assert_eq!(state(&app), "enabling", "no decision yet, the host connecting: being set up, never asked");
+    assert_eq!(state(&app), "ask", "no decision yet, no setup");
+    let stale = crate::hosts::action(&app, "devbox", "enable", Some("previous")).await;
+    assert!(stale.unwrap_err().contains("destination changed"));
+    assert!(app.tunnels.0.lock().is_empty());
     set(&app, "devbox", "failed", "the host has no helper for its platform");
     app.tunnels.0.lock().get_mut("devbox").unwrap().failed_at = Some(Instant::now());
     let failed = crate::hosts::offer(&app, "devbox");
     assert_eq!((failed["state"].as_str(), failed["why"].as_str()), (Some("ask"), Some("the host has no helper for its platform")), "a failed setup says why and offers to try again");
     app.looks.settings.write().hosts["devbox"]["files"] = "declined".into();
     app.looks.settings.write().hosts["devbox"]["agents"] = "off".into();   // nothing here reaches ssh
-    assert_eq!(state(&app), "dismissed", "the user's Not now or Remove: nothing is set up");
+    assert_eq!(state(&app), "dismissed", "the user's No thanks or Remove: nothing is set up");
+    assert_eq!(crate::hosts::deployment::shown(&app, "devbox")["status"], "absent");
     // the next attach tries a failed setup again; a host the user declined starts nothing
     attached(&app, "devbox");
     assert!(!failed_none(&app), "a link that drops and comes back does not try a fresh failure again");
@@ -114,22 +118,23 @@ fn failed_none(app: &Shared) -> bool {
 }
 
 #[tokio::test]
-async fn ac99_a_hosts_agents_are_turned_on_by_themselves_once_unless_the_user_turned_them_off() {
-    for (rec, tried, why) in [
-        (serde_json::json!({"ssh": ["alex@devbox.example"], "agents": "off"}), false, "the user turned them off"),
-        (serde_json::json!({"ssh": ["alex@devbox.example"], "agents": "enabled"}), false, "on already"),
-        (serde_json::json!({"ssh": ["alex@devbox.example"]}), true, "no word of the user's yet"),
+async fn ac99_hooks_wait_for_a_current_approved_helper() {
+    let (root, app) = crate::testutil::app("auto-agents");
+    for (files, agents, state, eligible) in [
+        (None, None, "up", false),
+        (Some("declined"), None, "up", false),
+        (Some("enabled"), Some("off"), "up", false),
+        (Some("enabled"), Some("enabled"), "up", false),
+        (Some("enabled"), None, "missing", false),
+        (Some("enabled"), None, "outdated", false),
+        (Some("enabled"), None, "up", true),
     ] {
-        // no server for the host, so nothing reaches ssh: the setup ends at "not attached"
-        let (root, app) = crate::testutil::app("auto-agents");
-        app.looks.settings.write().hosts.insert("devbox".into(), rec);
-        crate::hosts::agents::auto(&app, "devbox");
-        crate::hosts::agents::auto(&app, "devbox");
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert_eq!(crate::hosts::link::agents_state(&app, "devbox"), if tried { "failed: devbox is not attached" } else if app.looks.settings.read().hosts["devbox"]["agents"] == "enabled" { "connecting" } else { "off" }, "{why}");
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
+        app.looks.settings.write().hosts.insert("devbox".into(), serde_json::json!({"files": files, "agents": agents}));
+        set(&app, "devbox", state, "");
+        assert_eq!(super::super::agents::eligible(&app, "devbox"), eligible, "{files:?} {agents:?} {state}");
     }
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 /// AC-196: files-remove removes the clock metadata as well as all log segments.

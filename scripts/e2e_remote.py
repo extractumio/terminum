@@ -133,6 +133,8 @@ def main():
         check("AC-81 its terminum session is in the list within 5 s", groups and time.time() - t0 < 5, f"{time.time() - t0:.1f} s")
         g = host_group(groups or [], "devbox") or {"items": [{}]}
         item = g["items"][0]
+        decision = g.get("deployment", {})
+        check("AC-83 a new host asks for permission", decision.get("status") == "ask", decision)
         check("AC-81 the group and its rows name the host", g.get("label") == "devbox" and item.get("host") == "devbox"
               and item.get("id", "").startswith("tmux:devbox:default:%"), item.get("id"))
         os.system(f"tmux -L {REMOTE_SOCKET} new-session -d -s other -n theirs")   # the host's own session
@@ -154,6 +156,11 @@ def main():
         echo = ws.until(lambda m: m["t"] == "screen" and "remote-hello-42" in json.dumps(m["ch"]), 10)
         check("AC-81 typing reaches the host's pane", echo is not None)
 
+        helper = os.path.join(remote_home, ".terminum/bin/terminumd-agent")
+        check("AC-83 a working terminal without a decision copies nothing", not os.path.exists(helper))
+        ws.send({"t": "hostaction", "name": "devbox", "action": "decline", "target": decision["target"]})
+        dismissed = wait_layout(ws, lambda gs: (host_group(gs, "devbox") or {}).get("files") == "declined", 10)
+        check("AC-83 the server records the decline", bool(dismissed))
         # the link drops: the control client's ssh ends
         for line in open(pids):
             pid, _, rest = line.partition(" ")
@@ -166,6 +173,9 @@ def main():
         check("AC-81 a dropped link says reconnecting", lost is not None, (host_group(lost or [], "devbox") or {}).get("why"))
         back = wait_layout(ws, lambda gs: (g := host_group(gs, "devbox")) is not None and g.get("state") == "attached" and g["items"], 15)
         check("AC-81 the host comes back by itself", back is not None)
+        again = host_group(back or [], "devbox") or {}
+        check("AC-83 no second offer or upload after reconnect", again.get("deployment", {}).get("status") == "absent"
+              and not os.path.exists(helper), again.get("deployment"))
         ws.send({"t": "in", "data": "echo again-$((2+3))\r"})
         check("AC-81 typing works again after the reconnect",
               ws.until(lambda m: m["t"] == "screen" and "again-5" in json.dumps(m["ch"]), 10) is not None)
@@ -266,7 +276,7 @@ def main():
               st == 200 and tg.get("items") == [] and "the same tmux as devbox" in tg.get("why", "") and dg.get("items"), (st, tg, dg.get("items")))
         unix_request(t.sock, "POST", "/hosts/remove", {"name": "twin"})
 
-        # AC-83: a host's files are set up once it is attached, with no question; a failure says why, adding it again tries again
+        # AC-83: --files requests setup once attached; a failure says why, adding it again tries again
         def offer_until(pred):
             remote = {}
             for _ in range(80):
@@ -282,16 +292,16 @@ def main():
             open(blocker, "w").close()   # a file where the helper's folder goes: the copy fails
         except IsADirectoryError as error:
             raise AssertionError(f"Helper folder remained or reappeared after removal; children: {os.listdir(blocker)}") from error
-        st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "", "recipe": "alex@devbox.example -p 2222"})
+        st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "", "recipe": "alex@devbox.example -p 2222", "files": True})
         remote = offer_until(lambda r: r.get("why"))
         rec = next((h for h in unix_request(t.sock, "GET", "/hosts")[1]["hosts"] if h["name"] == "devbox"), {})
-        check("AC-83 a setup that fails records nothing; Files says why and offers to try again",
-              st == 200 and remote.get("state") == "ask" and "Could not enable devbox" in remote.get("why", "") and rec.get("files") is None, (remote, rec))
+        check("AC-83 a setup that fails does not mark the host enabled; Files says why and offers to try again",
+              st == 200 and remote.get("state") == "ask" and "Could not enable devbox" in remote.get("why", "") and rec.get("files") == "wanted", (remote, rec))
         os.remove(blocker)
         st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "", "recipe": "alex@devbox.example -p 2222"})
         remote = offer_until(lambda r: r.get("state") == "up")
         rec = next((h for h in unix_request(t.sock, "GET", "/hosts")[1]["hosts"] if h["name"] == "devbox"), {})
-        check("AC-83 an added host, no tick and no click: the helper is copied and files are enabled",
+        check("AC-83 an explicit --files request: the helper is copied and files are enabled",
               st == 200 and remote.get("state") == "up" and rec.get("files") == "enabled"
               and os.path.exists(os.path.join(remote_home, ".terminum/bin/terminumd-agent")), (remote, rec))
         import e2e_ws
@@ -349,6 +359,10 @@ def main():
         os.symlink("terminusd-agent-0123456789ab", os.path.join(bin_dir, "terminusd-agent"))
         t.start()
         ws = t.page(secret)
+        remote = offer_until(lambda r: r.get("state") == "outdated")
+        check("AC-84 updates are off by default", remote.get("state") == "outdated"
+              and os.path.exists(os.path.join(bin_dir, "terminusd-agent")), remote)
+        ws.send({"t": "autoupdateagents", "on": True})
         remote = offer_until(lambda r: r.get("state") == "up")
         left = sorted(os.listdir(bin_dir))
         check("AC-84 a helper of the old name is replaced by terminumd-agent, its files removed",

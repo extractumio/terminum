@@ -163,6 +163,7 @@ pub async fn watch(State(app): State<Files>, Json(b): Json<WatchBody>) -> ApiRes
 #[derive(Deserialize)]
 pub struct HostBody {
     key: String,
+    target: Option<String>,
 }
 
 /// The panel's answer to a host's files offer: enable, not now, remove (AC-83).
@@ -173,7 +174,7 @@ pub async fn remote_action(State(app): State<Shared>, UrlPath(action): UrlPath<S
         "remove" => "files-remove",
         _ => return Err(err(StatusCode::NOT_FOUND, "not_found", "unknown action")),
     };
-    crate::hosts::action(&app, &b.key, action).await.map_err(|e| err(StatusCode::BAD_GATEWAY, "host", e))?;
+    crate::hosts::action(&app, &b.key, action, Some(b.target.as_deref().unwrap_or_default())).await.map_err(|e| err(StatusCode::BAD_GATEWAY, "host", e))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

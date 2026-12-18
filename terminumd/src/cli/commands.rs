@@ -262,15 +262,15 @@ pub fn hosts_list(ctx: &Ctx) -> Result<(), String> {
     Ok(())
 }
 
-/// `hosts add [<name>] '<recipe>'`: no name, terminumd names it after the destination.
-pub fn hosts_add(ctx: &Ctx, name: Option<&str>, recipe: &[String]) -> Result<(), String> {
+/// `hosts add [--files] [<name>] '<recipe>'`: no name, terminumd names it after the destination.
+pub fn hosts_add(ctx: &Ctx, name: Option<&str>, recipe: &[String], files: bool) -> Result<(), String> {
     if recipe.is_empty() {
-        return Err("usage: terminum hosts add [<name>] '<ssh destination and options>'".into());
+        return Err("usage: terminum hosts add [--files] [<name>] '<ssh destination and options>'".into());
     }
     let text = if recipe.len() == 1 { recipe[0].clone() } else { posix_line(recipe) };
-    let answer = checked(ctx, "POST", "/hosts/add", Some(json!({"name": name.unwrap_or(""), "recipe": text})))?;
+    let answer = checked(ctx, "POST", "/hosts/add", Some(json!({"name": name.unwrap_or(""), "recipe": text, "files": files})))?;
     let added = answer["name"].as_str().or(name).unwrap_or("the host");
-    ctx.say(answer["message"].as_str().map_or_else(|| format!("Added {added}; it attaches within seconds (terminum hosts); its files and agents' progress are set up once it attaches"), str::to_string));
+    ctx.say(answer["message"].as_str().map_or_else(|| format!("Added {added}; it attaches within seconds (terminum hosts); {}", if files { "agent setup requested" } else { "use terminum hosts enable to set up Files and coding integrations" }), str::to_string));
     Ok(())
 }
 

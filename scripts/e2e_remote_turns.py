@@ -143,7 +143,7 @@ def main():
     t.through_fake_ssh(home, REMOTE_SOCKET, pids, FAKE_SSH_HOLD=flag, FAKE_SSH_RUNS=runs)
     try:
         t.start()
-        st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
+        st, body = unix_request(t.sock, "POST", "/hosts/add", {"files": True, "name": "devbox", "recipe": "alex@devbox.example"})
         check("setup: the host is added", st == 200, body)
         up = e2e_ws.wait_for(lambda: host_rec(t), lambda h: h.get("files") == "enabled" and h.get("agents") == "up", 60, 0.3, last=True)
         check("setup: its files and agents are set up by themselves", (up or {}).get("agents") == "up", up)

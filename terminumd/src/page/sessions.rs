@@ -402,18 +402,18 @@ pub(crate) async fn kill(app: &Shared, id: &str) -> Result<(), String> {
 pub async fn admin(app: &Shared, page: &Arc<Page>, msg: &Value) {
     let s = |k: &str| msg[k].as_str().unwrap_or("").to_string();
     let result = match msg["t"].as_str().unwrap_or("") {
-        "addhost" => crate::hosts::add(app, &s("name"), &s("recipe")).await.map(|name| {
+        "addhost" => crate::hosts::add(app, &s("name"), &s("recipe"), false).await.map(|name| {
             reply(page, msg, json!({"t": "hostadded", "name": name}));
         }),
         "hostagents" => {
             let on = msg["on"].as_bool().unwrap_or(false);
-            let got = crate::hosts::agents::set_agents(app, &s("name"), on).await;
+            let got = crate::hosts::agents::set_agents(app, &s("name"), on, msg["target"].as_str().or(on.then_some(""))).await;
             let (ok, lines) = match got { Ok(l) => (true, l), Err(e) => (false, vec![e]) };
             page.send_json(&json!({"t": "hostagents", "name": s("name"), "on": on, "ok": ok, "lines": lines}));
             crate::lists::request_all(app);
             return;
         }
-        "hostaction" => crate::hosts::action(app, &s("name"), &s("action")).await,
+        "hostaction" => crate::hosts::action(app, &s("name"), &s("action"), Some(&s("target"))).await,
         // a host's folder and project (terminum-remote.md AC-290)
         "hostplace" => crate::hosts::place::set(app, &s("name"), &s("dir"), &s("project")).map(|()| reply(page, msg, json!({"t": "hostplaced", "name": s("name")}))),
         // AC-89: a place is its server's id (`local:<socket>`, `<host>:default`)

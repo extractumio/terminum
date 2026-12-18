@@ -1327,17 +1327,25 @@ Remove it: `tailscale serve clear svc:terminum`.
 ```bash
 terminum hosts add devbox 'alex@devbox.example -p 2222'   # or "Add host" under the list
 terminum hosts                                             # each host, its state, files and agents
-terminum hosts enable devbox                               # its files again, after files-remove or a failed setup
+terminum hosts enable devbox                               # consent to agent setup on this host
 terminum hosts agents devbox on|off                        # coding agents' progress from devbox, off or on again
 terminum hosts off|on|retry|remove|files-remove devbox
 ```
 
 - **A host** is its ssh string (options `-p -l -i -J -4 -6 -C`). terminumd holds its tmux session
   `terminum` (and the sessions you attach) over ssh, reconnecting after a drop.
-- **Set up by itself** once the host attaches: the dedicated Files helper (`~/.terminum/bin/terminumd-agent`), then
-  terminum's hooks and MCP server in Claude Code and Codex there; both follow this Mac's terminum
-  at each upgrade. Codex asks once to trust the hooks in `/hooks`; restart agent sessions already
-  running there.
+- **Install agent** in the session list copies `~/.terminum/bin/terminumd-agent` over SSH, checks
+  Files and sets up hooks and MCP for Claude Code and Codex where available. Codex asks for trust
+  in `/hooks`. Restart existing coding sessions to pick up the changes. For scripts, add `--files`
+  to `terminum hosts add` to request this setup on connection.
+- **No thanks** keeps the terminal and remembers your choice across reconnects and restarts.
+  The host's **…** menu lets you install later. Changing the SSH recipe asks again. Typing
+  `ssh` in a terminal never triggers setup.
+- **Update agent** in that menu installs the matching build when versions differ. **Force reinstall**
+  also works on the current build. Both keep your Files and coding progress choices.
+- **Settings → Auto-update remote agents** updates installed agents on all connected hosts when
+  their build differs, including hosts that connect later. It starts off (`autoUpdateAgents` in
+  `settings.json`). A missing agent always needs manual installation.
 - **Off**: `hosts files-remove devbox` (Files' menu: "Remove Helper from devbox…") and `hosts
   agents devbox off` (removing the host takes the hooks out too); what you turned off stays off.
 - **`hosts agents devbox on`** (the host menu: "Coding agents' progress on devbox…") prints a line

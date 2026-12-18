@@ -61,6 +61,16 @@ export async function webTmux(browser, name) {
       JSON.stringify({ again, toasts }));
     await page.click(phone ? "#keysfab" : "#keysbtn");
 
+    // AC-84: a daemon preference shared by all browsers, not a local override.
+    const auto = page.locator("#autoupdateagents");
+    const defaultOff = !await auto.isChecked();
+    await auto.evaluate((el) => el.click());
+    await pause(page);
+    const enabled = last("autoupdateagents")?.on;
+    f.say({ t: "settings", ...settings, page: { ...settings.page, autoUpdateAgents: false } });
+    await pause(page);
+    check("AC-84 auto-update is opt-in and follows the server", defaultOff && enabled && !await auto.isChecked());
+
     // New session: an inline name; terminumd's refusal shows in the form; done, the form goes
     await drawer();
     // a phone's footer is a row of blobs: alike but for the blob's outline, each its own and no circle
@@ -106,7 +116,7 @@ export async function webTmux(browser, name) {
     await pause(page);
     check("AC-81 Add host: what follows ssh, no name, no tick, what it sets up said; it closes and clears once terminumd added it",
       first === "addhostssh" && waits && JSON.stringify(body(last("addhost"))) === JSON.stringify({ t: "addhost", name: "", recipe: "alex@devbox.example -p 2222" })
-        && await page.isHidden("#addhost") && await page.inputValue("#addhostssh") === "" && !(await page.$("#addhostfiles")) && sets.includes("by themselves"),
+        && await page.isHidden("#addhost") && await page.inputValue("#addhostssh") === "" && !(await page.$("#addhostfiles")) && sets.includes("without an agent"),
       JSON.stringify({ first, waits, sent: last("addhost") }));
 
     // a host's group: its name in the host's own color (AC-01), its state; rows name the host in that color; its menu
@@ -174,6 +184,29 @@ export async function webTmux(browser, name) {
     // AC-99: an attached host's menu offers coding agents' progress; a dialog says what goes on the host,
     // Enable sends it, terminumd's result lines show in the dialog as text; once on, the item turns it off with its state
     const G = '#sessions .grp[data-wid="devbox/terminum"]';
+    const deployment = async (status) => {
+      f.say({ t: "layout", groups: [...LAYOUT, host("attached", { deployment: { status, target: "recipe" } })] });
+      await pause(page);
+    };
+    await deployment("ask");
+    const prompt = await page.textContent(".agentnotice");
+    const heights = await page.locator(".agentnotice button").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect().height));
+    check("AC-83 both choices are full-sized buttons", heights.length === 2 && heights.every((h) => h >= (phone ? 40 : 30)), heights);
+    await page.click('.agentnotice [data-action="decline"]');
+    await pause(page);
+    check("AC-83 a new host warns and can be declined", prompt.includes("~/.terminum/bin") && prompt.includes("hooks")
+      && last("hostaction").action === "decline" && last("hostaction").target === "recipe");
+    for (const [status, action] of [["absent", "enable"], ["outdated", "update"], ["up", "reinstall"]]) {
+      await deployment(status);
+      await headClick(page, G, ".hostbtn");
+      const actions = await page.locator("#hostmenu button").evaluateAll((bs) => bs.map((b) => b.dataset.action));
+      check(`AC-84 ${status} offers ${action}`, actions.includes(action) && (status !== "outdated" || actions.includes("reinstall"))
+        && !await page.isVisible('.agentnotice [data-action="enable"]'), actions);
+      await page.click(`#hostmenu [data-action="${action}"]`);
+      await page.click("#confirmok");
+      await pause(page);
+      check(`AC-83/84 confirm ${action} for this SSH destination`, last("hostaction").action === action && last("hostaction").target === "recipe");
+    }
     f.say({ t: "layout", groups: [...LAYOUT, host("attached", { agents: "off" })] });
     await pause(page);
     await headClick(page, G, ".hostbtn");

@@ -202,7 +202,7 @@ def main():
     t.through_fake_ssh(str(home), own("tm-cancel-host"), str(home / "ssh-pids"), TMPDIR=str(home))
     try:
         t.start()
-        status, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
+        status, body = unix_request(t.sock, "POST", "/hosts/add", {"files": True, "name": "devbox", "recipe": "alex@devbox.example"})
         assert status == 200, body
         def ready():
             return unix_request(t.sock, "GET", "/hosts")[1]["hosts"][0].get("agents")

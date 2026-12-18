@@ -3,13 +3,14 @@
 //! its checked ssh recipe, files and agents enabled or turned off, the helper's build), never a name it
 //! reports (AC-87). terminumd holds each host's `terminum` session over ssh as a control
 //! client, reconnecting after a drop with back-off 1, 2, 4 … 30 s (AC-81); a host's files go
-//! through its agent, set up by itself once the host attaches (tunnel.rs, AC-82–AC-85; the user's
+//! through its agent, set up with permission (tunnel.rs, AC-82–AC-85; the user's
 //! decisions: consent.rs), and its coding agents report over it (agents.rs, AC-99).
 
 pub mod agents;
 pub mod agentsinstall;
 pub mod bounded;
 pub mod consent;
+pub mod deployment;
 mod hold;
 pub mod link;
 pub mod place;
@@ -155,6 +156,9 @@ pub fn sync(app: &Shared) {
             *s.held.lock() = None;
         }
         if let Some(s) = same.as_ref().filter(|_| runs.contains_key(name) && !off) {
+            if s.attached() && deployment::automatic(app) && tunnel::state(app, name) == "outdated" {
+                tunnel::reconcile(app, name);
+            }
             // only its attached sessions changed: those let go get their windows' size back
             let gone: Vec<String> = s.only.lock().replace(attach.clone()).unwrap_or_default().into_iter().filter(|x| !attach.contains(x)).collect();
             if !gone.is_empty() {
@@ -172,6 +176,9 @@ pub fn sync(app: &Shared) {
         }
         tunnel::stop(app, name);
         if let Some(old) = app.tmux.remove_host(name) {
+            app.hosts.decisions.withdraw(name);
+            app.hosts.agents_auto.lock().remove(name);
+            agents::after_update(app, name);
             let_go(app, old);
         }
         let server = Server::new(name, "default", Link::Ssh { ssh: ssh_bin(), args }, app.changed.clone());
@@ -251,9 +258,8 @@ fn let_go(app: &Shared, old: Arc<Server>) {
 }
 
 /// `hosts add <name> '<destination and options>'` or the page's "Add host": an empty name is
-/// the destination's host; its files and agents are set up once attached (AC-83, AC-99), unless
-/// the user turned them off for it before. Returns the host's name.
-pub async fn add(app: &Shared, name: &str, text: &str) -> Result<String, String> {
+/// the destination's host. Only --files requests setup at attach (AC-83, AC-99).
+pub async fn add(app: &Shared, name: &str, text: &str, files: bool) -> Result<String, String> {
     let args = recipe::parse(text)?;
     let recs = records(app);
     let name = if name.is_empty() {
@@ -271,7 +277,14 @@ pub async fn add(app: &Shared, name: &str, text: &str) -> Result<String, String>
     }
     save(app, |hosts| {
         let mut rec = hosts.get(&name).cloned().unwrap_or_else(|| json!({}));
-        rec["ssh"] = json!(args);
+        if rec["ssh"] != json!(args) {
+            deployment::reset(&mut rec);
+            rec["ssh"] = json!(args);
+        }
+        deployment::bind(&mut rec);
+        if files && rec["files"] != "enabled" {
+            rec["files"] = json!("wanted");
+        }
         hosts.insert(name.clone(), rec);
     })?;
     tunnel::retry(app, &name, true);
@@ -281,7 +294,17 @@ pub async fn add(app: &Shared, name: &str, text: &str) -> Result<String, String>
 /// Writes settings.json's hosts and applies them at once (the file watcher would within a second).
 fn save(app: &Shared, f: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let path = app.cfg.home.join("settings.json");
-    crate::settings::save_hosts(&path, f)?;
+    crate::settings::save_hosts(&path, |hosts| {
+        for rec in hosts.values_mut() {
+            deployment::check_target(rec);
+        }
+        f(hosts);
+        for rec in hosts.values_mut() {
+            if rec["agentTarget"].is_null() && rec["ssh"].is_array() && (rec["files"].is_string() || rec["agents"].is_string()) {
+                deployment::bind(rec);
+            }
+        }
+    })?;
     let (s, _) = crate::settings::load(&path);
     *app.looks.settings.write() = s;
     sync(app);
@@ -298,7 +321,7 @@ pub fn update(app: &Shared, name: &str, f: impl FnOnce(&mut Value)) -> Result<()
 }
 
 /// remove, off, on, retry, enable, decline, files-remove (agents-on|off: [`agents::set_agents`]).
-pub async fn action(app: &Shared, name: &str, action: &str) -> Result<(), String> {
+pub async fn action(app: &Shared, name: &str, action: &str, target: Option<&str>) -> Result<(), String> {
     if !records(app).contains_key(name) {
         return Err(format!("no host named {name}"));
     }
@@ -328,10 +351,11 @@ pub async fn action(app: &Shared, name: &str, action: &str) -> Result<(), String
             }
             Ok(())
         }
-        "enable" => consent::enable(app, name).await,
-        "files-remove" => consent::remove(app, name).await,
-        // Not now just after an enable recorded "enabled": the connection it started closes
-        "decline" => consent::decide(app, name, Some("declined")).map(|was| if was { link::changed(app, name) }),
+        "enable" => consent::enable(app, name, false, target).await,
+        "update" | "reinstall" => deployment::manual(app, name, action == "reinstall", target).await,
+        "files-remove" => consent::remove(app, name, target).await,
+        // No thanks just after an enable recorded "enabled": the connection it started closes
+        "decline" => consent::decline(app, name, target).map(|was| if was { link::changed(app, name) }),
         _ => Err(format!("unknown host action: {action}")),
     }
 }
@@ -348,15 +372,6 @@ async fn to_its_end<T: Send + 'static>(work: impl std::future::Future<Output = R
 /// an older terminum) or by its agents. Judged in the host's turn (turns.rs) before a removal.
 fn helper_used(rec: &Value) -> bool {
     matches!(rec["files"].as_str(), Some("enabled" | "wanted")) || rec["agents"].as_str() == Some("enabled")
-}
-
-/// Records the build of a host's helper.
-pub fn set_helper(app: &Shared, name: &str, helper: &str) -> Result<(), String> {
-    save(app, |h| {
-        if let Some(r) = h.get_mut(name) {
-            r["helper"] = json!(helper);
-        }
-    })
 }
 
 /// A host's files state as recorded. A record with a helper's build and no state is one whose
@@ -395,19 +410,17 @@ pub fn list(app: &Shared) -> Vec<Value> {
     }).collect()
 }
 
-/// The Files panel's offer for a host's pane (AC-83): enabling (set up by itself once the host
-/// attaches), ask (that setup failed, with why: Enable tries again), dismissed (the user turned
-/// its files off), connecting, updating, up, down.
+/// The Files panel's offer for a host's pane (AC-83, AC-84).
 pub fn offer(app: &Shared, name: &str) -> Value {
     let state = match files_state(app, name).as_deref() {
         Some("declined") => "dismissed".to_string(),
         Some("enabled") => tunnel::state(app, name),
         _ if tunnel::state(app, name) == "enabling" => "enabling".into(),
         _ if tunnel::failed(app, name).is_some() => "ask".into(),
-        _ if app.tmux.host(name).is_some_and(|s| matches!(*s.status.lock(), Status::Attached | Status::Connecting)) => "enabling".into(),
+        Some("wanted") => "enabling".into(),
         _ => "ask".into(),
     };
-    let mut v = json!({"key": name, "name": name, "state": state});
+    let mut v = json!({"key": name, "name": name, "state": state, "target": deployment::target(app, name)});
     if let Some(why) = tunnel::failed(app, name).filter(|_| state == "ask") {
         v["why"] = json!(why);
     }
