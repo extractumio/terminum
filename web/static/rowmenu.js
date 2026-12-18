@@ -170,8 +170,12 @@ export function rowMenus({ list, send, item, projects, clone, orderList, groups,
   /** The list head's [+ Session] with no project in view (terminum-dispatcher.md AC-142): the projects under `key`,
    *  `pick(p)` for the one pressed; the key sunk while it is open. */
   function sessionMenu(key, pick) {
-    const r = key.getBoundingClientRect();
     fill("A session of an agent in", ...projects().map((p) => projectRow(p, () => { hide(); pick(p); })));
+    openBelow(key);
+  }
+
+  function openBelow(key) {
+    const r = key.getBoundingClientRect();
     key.setAttribute("aria-expanded", "true");
     box.addEventListener("close", () => key.setAttribute("aria-expanded", "false"), { once: true });
     open(r.left, r.bottom + 4);
@@ -307,5 +311,10 @@ export function rowMenus({ list, send, item, projects, clone, orderList, groups,
     box.dataset.for = "";
     open(x, y, byFinger, keepKeys);
   }
-  return { headMenu, groupMenu, newInProject, sessionMenu, hide, show, rename, held, deleteProject: (p) => deleteProject(p, p.members.filter((k) => item(k)).length), seen: (m) => { kept.seen(m); diag.seen(m); } };
+  function moreTasks(key, tasks, openTask) {
+    fill("More tasks", ...tasks.map(({ id, done }) => button(id, "task", () => { hide(); openTask(id); }, true, done ? "check" : "list-checks")));
+    box.dataset.for = "";
+    openBelow(key);
+  }
+  return { moreTasks, headMenu, groupMenu, newInProject, sessionMenu, hide, show, rename, held, deleteProject: (p) => deleteProject(p, p.members.filter((k) => item(k)).length), seen: (m) => { kept.seen(m); diag.seen(m); } };
 }

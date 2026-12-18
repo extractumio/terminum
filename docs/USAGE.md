@@ -330,6 +330,9 @@ The board: `/kanban/` (Kanban among the sections, top left). A task has an ID (T
 severity, an owner, a project, Markdown text and comments, files, subtasks, and stands in TODO, IN
 PROGRESS, WAIT FOR HUMAN, FAILED or DONE.
 
+The session list shows up to three linked task IDs beside a session title. Select **+N** to
+choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
+
 ### The board
 
 - **Columns**: TODO is always shown; the others share the rest under tabs with counts (a phone:
