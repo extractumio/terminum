@@ -82,6 +82,7 @@ pub struct Settings {
     pub last_lines: u32,
     pub themes: ThemeRules,
     pub page: PageSettings,
+    pub auto_update_agents: bool,
     /// Host records as written (`ssh`, `files`, `helper`, `theme`): the hosts module judges them.
     pub hosts: Map<String, Value>,
     /// Sessions of the user's own tmux servers on this Mac, by socket (AC-89).
@@ -117,6 +118,7 @@ impl Default for Settings {
                 sessions: BTreeMap::new(),
             },
             page: PageSettings { text_size: 13, markdown_size: 14, widgets: true, folds: true, color_scheme: None, follow_agent: true, task_sessions: false },
+            auto_update_agents: false,
             hosts: Map::new(),
             attach: BTreeMap::new(),
             memory_warn_gib: 4.0,
@@ -137,7 +139,7 @@ impl Settings {
         let p = &self.page;
         json!({"textSize": p.text_size, "markdownSize": p.markdown_size, "history": self.tmux_history, "lastLines": if self.restore { self.last_lines } else { 0 },
                "widgets": p.widgets, "folds": p.folds, "colorScheme": p.color_scheme, "followAgent": p.follow_agent, "taskSessions": p.task_sessions,
-               "agentExitDays": self.agent_exit_days, "agentNoticesOff": self.agent_notices_off, "messages": self.messages})
+               "autoUpdateAgents": self.auto_update_agents, "agentExitDays": self.agent_exit_days, "agentNoticesOff": self.agent_notices_off, "messages": self.messages})
     }
 }
 
@@ -357,11 +359,13 @@ fn apply(s: &mut Settings, key: &str, v: &Value, m: &mut Msgs) {
                 }
             }
         }
+        "autoUpdateAgents" => boolean(v, key, &mut s.auto_update_agents, m),
         "hosts" => match v {
             Value::Object(o) => {
                 s.hosts = o.clone();
                 // a host's attached sessions (AC-89): names tmux takes, never its `terminum`
                 for (name, rec) in s.hosts.iter_mut() {
+                    crate::hosts::deployment::check_target(rec);
                     let Some(list) = rec.get("attach") else { continue };
                     let ok = list.as_array().is_some_and(|a| a.iter().all(|n| n.as_str().is_some_and(|n| n != "terminum" && crate::tmux::args::check_session_name(n).is_ok())));
                     if !ok {

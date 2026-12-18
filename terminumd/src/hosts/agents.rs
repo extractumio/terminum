@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! A host's coding agents' progress turned on or off (AC-99): by itself once the host attaches,
+//! A host's coding agents' progress turned on or off (AC-99): after approved Files setup,
 //! `terminum hosts agents <host> on|off` and the host menu. On: the helper copied (as Files does, without registering Files),
 //! terminum's hooks and MCP server installed in the host's agents, `"agents": "enabled"` stored
 //! only when one took them. Off: they are taken out, `"agents": "off"` stored so nothing turns them on
@@ -56,6 +56,7 @@ pub(crate) async fn set_with(ops: &impl Ops, host: &str, on: bool) -> Result<Vec
         let mut saved = false;
         ops.save(&mut |h| {
             if let Some(r) = h.get_mut(host).filter(|r| r["ssh"] == Value::from(ops.recipe())) {
+                super::deployment::installed(r);
                 r["agents"] = Value::from("enabled");
                 saved = true;
             }
@@ -94,12 +95,22 @@ struct Live<'a> {
     app: &'a Shared,
     host: &'a str,
     recipe: Vec<String>,
+    automatic: bool,
 }
 
 impl Ops for Live<'_> {
     async fn install(&self) -> Result<Got, String> {
-        let current = || super::recipe_of(self.app, self.host).is_some_and(|r| r == self.recipe);
-        super::agentsinstall::install(&self.recipe, |recipe| async move { super::tunnel::update(&recipe).await }, current).await
+        let current = || super::deployment::attached(self.app, self.host).is_ok_and(|r| r == self.recipe);
+        super::agentsinstall::install(&self.recipe, |recipe| async move {
+            if self.automatic || super::tunnel::state(self.app, self.host) == "up" {
+                return Ok(());
+            }
+            let platform = super::tunnel::probe(&recipe).await?.0?;
+            if !current() {
+                return Err(CHANGED.into());
+            }
+            super::tunnel::copy(&recipe, platform, false).await
+        }, current).await
     }
     async fn remove(&self) -> Result<Got, String> {
         super::agentsinstall::remove_on(&self.recipe).await
@@ -119,16 +130,18 @@ impl Ops for Live<'_> {
 }
 
 /// `hosts agents <host> on|off`: the per-agent result lines.
-pub async fn set_agents(app: &Shared, host: &str, on: bool) -> Result<Vec<String>, String> {
+pub async fn set_agents(app: &Shared, host: &str, on: bool, target: Option<&str>) -> Result<Vec<String>, String> {
     if !super::records(app).contains_key(host) {
         return Err(format!("no host named {host}"));
     }
+    let recipe = super::deployment::pin(app, host, target)?;
     let (app, host) = (app.clone(), host.to_string());
     super::to_its_end(async move {
         app.helper_turns.run(&host, async {
-            // read in its turn: an earlier operation may have changed the record
-            let recipe = super::recipe_of(&app, &host).ok_or_else(|| format!("{host} is not attached"))?;
-            set_with(&Live { app: &app, host: &host, recipe }, &host, on).await
+            if on && super::deployment::attached(&app, &host)? != recipe {
+                return Err(CHANGED.into());
+            }
+            set_with(&Live { app: &app, host: &host, recipe, automatic: false }, &host, on).await
         }).await
     }).await
 }
@@ -136,25 +149,20 @@ pub async fn set_agents(app: &Shared, host: &str, on: bool) -> Result<Vec<String
 /// The host attached with no word of the user's on its agents: turned on by itself (AC-99), in
 /// the host's turn after any on or off running, which it never stops, and only while the record
 /// still says nothing. A host with no coding agent is done until terminumd starts anew (an
-/// upgrade); another failure is shown as the agents' state and tried at the next attach. A helper
-/// it copied for nothing goes again unless Files uses it.
-pub fn auto(app: &Shared, host: &str) {
-    if !undecided(app, host) || matches!(app.hosts.agents_auto.lock().get(host), Some(None)) {
+/// upgrade); another failure is shown as the agents' state and tried at the next attach.
+fn auto(app: &Shared, host: &str) {
+    if !eligible(app, host) || matches!(app.hosts.agents_auto.lock().get(host), Some(None)) {
         return;
     }
     let (app, host) = (app.clone(), host.to_string());
     tokio::spawn(async move {
         let got = app.helper_turns.after(&host, async {
-            if !undecided(&app, &host) {
+            if !eligible(&app, &host) {
                 return Ok(None);
             }
-            let recipe = super::recipe_of(&app, &host).ok_or_else(|| format!("{host} is not attached"))?;
-            let ops = Live { app: &app, host: &host, recipe };
-            let got = set_with(&ops, &host, true).await;
-            if got.is_err() && !super::records(&app).get(&host).is_some_and(super::helper_used) {
-                let _ = ops.remove_helper().await;
-            }
-            got.map(Some)
+            let recipe = super::deployment::attached(&app, &host)?;
+            let ops = Live { app: &app, host: &host, recipe, automatic: true };
+            set_with(&ops, &host, true).await.map(Some)
         }).await;
         let failed = match got {
             Ok(None) => return,
@@ -176,9 +184,13 @@ pub fn auto(app: &Shared, host: &str) {
     });
 }
 
+pub(super) fn eligible(app: &Shared, host: &str) -> bool {
+    super::tunnel::state(app, host) == "up" && undecided(app, host)
+}
+
 /// The host's record has no word of the user's on its agents: neither on nor off.
 fn undecided(app: &Shared, host: &str) -> bool {
-    app.looks.settings.read().hosts.get(host).is_some_and(|r| r["agents"].is_null())
+    app.looks.settings.read().hosts.get(host).is_some_and(|r| r["files"] == "enabled" && r["agents"].is_null())
 }
 
 /// Why turning the host's agents on by itself failed, while nothing turned them on or off since.
@@ -196,6 +208,7 @@ pub fn after_update(app: &Shared, host: &str) {
 /// and put into an agent installed after they were turned on (AC-99), once per terminumd run and
 /// helper update, in the host's turn after any on or off running (agents still on then).
 pub fn link_up(app: &Shared, host: &str) {
+    auto(app, host);
     if !super::link::wanted(app, host) || !app.hosts.agents_refreshed.lock().insert(host.to_string()) {
         return;
     }

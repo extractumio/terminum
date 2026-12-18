@@ -95,9 +95,10 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
   hooks and plugins see its clients; whoever signs in can type into every attached session.
 - **Remote hosts**: a host is the ssh string you gave, checked against an allowlist: no
   ProxyCommand, no command but terminumd's own (`terminum-remote.md` AC-81 and §9 Security).
-  **Adding a host is the consent to set it up**: the files agent, terminum's hooks and its MCP
-  server are put there with no further question. A page signed in from another device can add a host
-  too, so **the password also decides which machines terminum writes to**. **Left**: a broken host
+  **Adding a host alone grants no permission to install an agent.** Accepting setup or using
+  `--files` installs the Files agent and coding integrations. Enabling coding progress separately
+  also copies the agent. Automatic updates require an opt-in and an installed executable.
+  A page signed in from another device can approve setup and updates too, so **the password also decides which machines terminum writes to**. **Left**: a broken host
   can read its project's tasks and write comments the project's other agents read, as data.
 
 ## Coding agents

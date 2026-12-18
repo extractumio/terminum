@@ -61,10 +61,10 @@ def overlapping(runs, since):
     steps = []
     for line in open(runs) if os.path.exists(runs) else []:
         pid, start, end, command = line.split(" ", 3)
-        if float(start) >= since and STEPS.search(command):
-            steps.append((float(start), float(end), command[:60]))
+        if float(start) >= since and (step := STEPS.search(command)):
+            steps.append((float(start), float(end), step.group()))
     steps.sort()
-    return len(steps), [(a[2], b[2]) for i, a in enumerate(steps) for b in steps[i + 1:] if b[0] < a[1]]
+    return [s[2] for s in steps], [(a[2], b[2]) for i, a in enumerate(steps) for b in steps[i + 1:] if b[0] < a[1]]
 
 
 def settle(t, first, second, flag, at_host):
@@ -143,7 +143,7 @@ def main():
     t.through_fake_ssh(home, REMOTE_SOCKET, pids, FAKE_SSH_HOLD=flag, FAKE_SSH_RUNS=runs)
     try:
         t.start()
-        st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
+        st, body = unix_request(t.sock, "POST", "/hosts/add", {"files": True, "name": "devbox", "recipe": "alex@devbox.example"})
         check("setup: the host is added", st == 200, body)
         up = e2e_ws.wait_for(lambda: host_rec(t), lambda h: h.get("files") == "enabled" and h.get("agents") == "up", 60, 0.3, last=True)
         check("setup: its files and agents are set up by themselves", (up or {}).get("agents") == "up", up)
@@ -154,8 +154,12 @@ def main():
             said = settle(t, first, second, flag, at_host)
             label = f"{first}, then {second}"
             check(f"AC-83 AC-99 {label}: both succeed", all(st == 200 for st, _ in said.values()), said)
-            n, both = overlapping(runs, since)
-            check(f"AC-83 AC-99 {label}: no copy, removal or hooks script at the host overlapped another ({n} ran)", n >= 2 and not both, both)
+            steps, both = overlapping(runs, since)
+            if first == "agents on" and second == "files remove":
+                # Hooks reuse the current agent. Removing Files keeps it for those hooks.
+                check(f"AC-83 AC-99 {label}: only hooks run, no copy or removal", steps == ["--host-mode"], steps)
+            else:
+                check(f"AC-83 AC-99 {label}: host operations do not overlap ({len(steps)} ran)", len(steps) >= 2 and not both, both)
             matches(t, home, label, files1, agents1)
     finally:
         if os.path.exists(flag):

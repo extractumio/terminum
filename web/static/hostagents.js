@@ -29,15 +29,15 @@ export function hostAgents(send) {
       s.className = "agentsstate"; s.textContent = ` (${g.agents})`;
       b.append(s);
     }
-    b.onclick = () => { hide(); open(g.host, !on); };
+    b.onclick = () => { hide(); open(g.host, !on, g.deployment?.target); };
     return [b];
   }
 
-  function open(name, on) {
+  function open(name, on, target) {
     host = name;
     $("agentstitle").textContent = on ? `Coding agents' progress on ${name}?` : `Turn off coding agents' progress on ${name}?`;
     $("agentstext").textContent = on
-      ? `Installs terminum's hooks and MCP server for Claude Code and Codex, in ~/.claude and ~/.codex on ${name}; Codex asks to trust them in /hooks.`
+      ? `Copies the Terminum agent to ~/.terminum/bin and installs hooks and MCP server for Claude Code and Codex, in ~/.claude and ~/.codex on ${name}; Codex asks to trust them in /hooks.`
       : `Takes terminum's hooks and MCP server out of ~/.claude and ~/.codex on ${name}.`;
     const lines = $("agentslines");
     lines.textContent = ""; lines.hidden = true; lines.classList.remove("bad");
@@ -47,7 +47,7 @@ export function hostAgents(send) {
     ok.onclick = (e) => {
       e.preventDefault();
       ok.disabled = true; ok.textContent = on ? "Enabling…" : "Turning off…";
-      send({ t: "hostagents", name, on });
+      send({ t: "hostagents", name, on, target });
     };
     $("agentsbox").showModal();
     ok.focus();

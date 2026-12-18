@@ -47,7 +47,7 @@ pub(crate) fn known_tool(name: &str) -> bool {
     mcp_catalog::definition(name).is_some() || mcp_meta::META.contains(&name)
 }
 
-const ADD_USAGE: &str = "usage: terminum hosts add [<name>] '<ssh destination and options>'";
+const ADD_USAGE: &str = "usage: terminum hosts add [--files] [<name>] '<ssh destination and options>'";
 
 const USAGE: &str = "\
 usage: terminum [command]
@@ -59,9 +59,9 @@ usage: terminum [command]
   password                the password every browser signs in with (8+ characters)
   signout                 sign out every browser
   hosts                   the remote hosts and their state
-  hosts add [<name>] '<ssh destination and options>'
+  hosts add [--files] [<name>] '<ssh destination and options>'
                           as after ssh in a shell; no name: the destination's host;
-                          its files and agents' progress are set up once attached
+                          --files installs the Files agent and coding integrations
   hosts remove|enable|files-remove|off|on|retry <name>
   hosts agents <name> on|off
                           coding agents' progress from the host: terminum's hooks and
@@ -122,8 +122,8 @@ pub enum Cmd {
     Password,
     Signout,
     Hosts(Option<String>, Option<String>, Vec<String>),
-    /// `hosts add [<name>] '<recipe>'`
-    HostsAdd { name: Option<String>, recipe: Vec<String> },
+    /// `hosts add [--files] [<name>] '<recipe>'`
+    HostsAdd { files: bool, name: Option<String>, recipe: Vec<String> },
     /// `tmux [attach|detach <session> [--socket S | --host H]]` (AC-89): action, session, and
     /// where ("socket" or "host", and its value; empty: plain `tmux` here)
     Tmux(Option<(String, String, String, String)>),
@@ -208,12 +208,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "hosts" => match rest {
             [] => Ok(Cmd::Hosts(None, None, vec![])),
             [h, more @ ..] if h == "add" => {
-                // --files: what older scripts gave to have a host's files; every host has them
+                let files = more.iter().any(|a| a == "--files");
                 let words: Vec<String> = more.iter().filter(|a| *a != "--files").cloned().collect();
                 match words.as_slice() {
                     [] => Err(usage(ADD_USAGE)),
-                    [recipe] => Ok(Cmd::HostsAdd { name: None, recipe: vec![recipe.clone()] }),
-                    [name, recipe @ ..] => Ok(Cmd::HostsAdd { name: Some(name.clone()), recipe: recipe.to_vec() }),
+                    [recipe] => Ok(Cmd::HostsAdd { files, name: None, recipe: vec![recipe.clone()] }),
+                    [name, recipe @ ..] => Ok(Cmd::HostsAdd { files, name: Some(name.clone()), recipe: recipe.to_vec() }),
                 }
             }
             [h, name, v] if h == "agents" && (v == "on" || v == "off") => Ok(Cmd::Hosts(Some(format!("agents-{v}")), Some(name.clone()), vec![])),
@@ -296,7 +296,7 @@ pub fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32, String> {
         Cmd::Password => commands::password(ctx)?,
         Cmd::Hosts(None, ..) => commands::hosts_list(ctx)?,
         Cmd::Hosts(Some(h), None, _) => return Err(format!("usage: terminum hosts {h} <name>")),
-        Cmd::HostsAdd { name, recipe } => commands::hosts_add(ctx, name.as_deref(), &recipe)?,
+        Cmd::HostsAdd { files, name, recipe } => commands::hosts_add(ctx, name.as_deref(), &recipe, files)?,
         Cmd::Hosts(Some(h), Some(_), recipe) if !recipe.is_empty() => return Err(format!("usage: terminum hosts {h} <name>")),
         Cmd::Hosts(Some(h), Some(name), _) => commands::hosts_action(ctx, &h, &name)?,
         Cmd::Tmux(None) => commands::tmux_list(ctx)?,

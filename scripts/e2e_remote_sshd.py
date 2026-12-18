@@ -4,7 +4,7 @@
 and tmux on a free port (Docker), a throwaway key, and a private terminumd whose build
 carries the Linux helper. Checks: the host's session over ssh, typing, a dropped link,
 enabling files (the static Linux helper copied and listing), and AC-84: a helper of another
-build is replaced by this build's at terminumd's next start, and the page is told.
+build is replaced only with approval. Missing agents are never auto-installed.
 
     python3 scripts/e2e_remote_sshd.py MAC_TERMINUMD LINUX_HELPER
 
@@ -23,7 +23,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from e2e_remote import api, host_group  # noqa: E402
-from e2e_ws import Terminumd, check, results, summary, unix_request, wait_layout  # noqa: E402
+from e2e_ws import Terminumd, check, results, summary, unix_request, wait_for, wait_layout  # noqa: E402
 from testrun import container_name, free_port, own, short_tmp  # noqa: E402
 
 PORT, SOCKET, NAME, SSH_PORT = free_port(), own("tm-test-rsshd"), container_name("test-sshd"), free_port()
@@ -123,7 +123,17 @@ def main():
         st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": f"alex@127.0.0.1 -p {SSH_PORT} -i {work}/key"})
         groups = wait_layout(ws, lambda gs: (g := host_group(gs, "devbox")) is not None and g["items"], 15)
         check("AC-81 over real ssh the host's session is listed within 5 s", st == 200 and groups and time.time() - t0 < 5, f"{time.time() - t0:.1f} s")
-        item = host_group(groups or [], "devbox")["items"][0]
+        group = host_group(groups or [], "devbox")
+        item = group["items"][0]
+        def record():
+            return next(h for h in unix_request(t.sock, "GET", "/hosts")[1]["hosts"] if h["name"] == "devbox")
+
+        def missing():
+            return on_host('test ! -e "$HOME/.terminum/bin/terminumd-agent" && echo absent').strip() == "absent"
+
+        check("AC-83 tmux attaches without an upload and offers setup", missing() and group["deployment"]["status"] == "ask")
+        ws.send({"t": "hostaction", "name": "devbox", "action": "decline", "target": group["deployment"]["target"]})
+        wait_for(record, lambda h: h.get("files") == "declined")
         ws.send({"t": "sub", "id": item["id"]})
         ws.send({"t": "size", "cols": 90, "rows": 25, "typing": False})
         ws.until(lambda m: m["t"] == "screen", 10)
@@ -164,6 +174,8 @@ def main():
         check("AC-81 the host's tmux server, started by terminum's own command, is never taken for one",
               server and on_host("tmux display -p '#{pid}'").strip() == server, [server, on_host(procs)])
 
+        check("AC-83 a decline survives a real SSH reconnect without uploading or asking again",
+              missing() and host_group(back or [], "devbox")["deployment"]["status"] == "absent")
         st, body = unix_request(t.sock, "POST", "/hosts/enable", {"name": "devbox"})
         copied = on_host(f"test -x $HOME/.terminum/bin/terminumd-agent-{own} && echo yes").strip()
         check("AC-83 enabling copies the static Linux helper", st == 200 and copied == "yes", body)
@@ -193,22 +205,46 @@ def main():
               bool(agent_pids) and rotated == "yes" and helper_pids() == agent_pids, (agent_pids, helper_pids(), rotated))
 
         # AC-84: the host's helper is of another build (a stand-in that says an old id)
-        t.stop()
-        on_host(f"cd $HOME/.terminum/bin && rm -f terminumd-agent-{own} && "
-                f"printf '#!/bin/sh\\necho terminumd-agent ready {OLD} h u linux-aarch64\\nexec cat >/dev/null\\n' > terminumd-agent-{OLD} && "
-                f"chmod 755 terminumd-agent-{OLD} && ln -sfn terminumd-agent-{OLD} terminumd-agent")
+        def with_old_agent():
+            t.stop()
+            on_host(f"cd $HOME/.terminum/bin && rm -f terminumd-agent-{own} && "
+                    f"printf '#!/bin/sh\\necho terminumd-agent ready {OLD} h u linux-aarch64\\nexec cat >/dev/null\\n' > terminumd-agent-{OLD} && "
+                    f"chmod 755 terminumd-agent-{OLD} && ln -sfn terminumd-agent-{OLD} terminumd-agent")
+            t.start()
+            return wait_for(record, lambda h: h["agent"] == "outdated", seconds=30)
+
+        outdated = with_old_agent()
+        check("AC-84 installed agent left alone by default", outdated and
+              on_host("readlink $HOME/.terminum/bin/terminumd-agent").strip() == f"terminumd-agent-{OLD}")
+        ws = t.page(secret)
+        ws.send({"t": "hostaction", "name": "devbox", "action": "update", "target": group["deployment"]["target"]})
+        check("AC-84 manual update works with auto-update off", "notes.md" in files_up(t, secret) and record()["agent"] == "up")
+        with_old_agent()
         t0 = time.time()
-        t.start()
+        ws = t.page(secret)
+        ws.send({"t": "autoupdateagents", "on": True})
         names = files_up(t, secret, 60)
         took = time.time() - t0
         current = on_host(f"readlink $HOME/.terminum/bin/terminumd-agent; test -x $HOME/.terminum/bin/terminumd-agent-{own} && echo ok").split()
-        check("AC-84 at the next start the helper is replaced by this build's within 30 s",
+        check("AC-84 on opt-in the connected helper is replaced by this build's within 30 s",
               isinstance(names, list) and "notes.md" in names and current == [f"terminumd-agent-{own}", "ok"] and took < 30, (f"{took:.1f} s", current))
         st, state = api(t, secret, "/fb/api/state?host=devbox")
         check("AC-84 the panel is told the helper was updated", st == 200 and state["remote"].get("updated") == state["build"], state.get("remote"))
-        rec = next(h for h in unix_request(t.sock, "GET", "/hosts")[1]["hosts"] if h["name"] == "devbox")
+        rec = record()
         check("AC-84 the host's record names the helper's build", rec.get("helper") == own, rec.get("helper"))
 
+        inode = "stat -c %i $HOME/.terminum/bin/terminumd-agent-" + own
+        before = on_host(inode)
+        st, body = unix_request(t.sock, "POST", "/hosts/reinstall", {"name": "devbox"})
+        check("AC-84 force reinstall replaces the current executable",
+              st == 200 and before and on_host(inode) != before and "notes.md" in files_up(t, secret), body)
+        t.stop()
+        on_host("rm -f $HOME/.terminum/bin/terminumd-agent*")
+        t.start()
+        absent = wait_for(record, lambda h: h["agent"] == "missing", seconds=30)
+        check("AC-84 auto-update never restores a missing agent", absent and missing(), absent)
+        st, body = unix_request(t.sock, "POST", "/hosts/reinstall", {"name": "devbox"})
+        check("AC-84 a missing agent can be explicitly restored", st == 200 and "notes.md" in files_up(t, secret), body)
         st, body = unix_request(t.sock, "POST", "/hosts/files-remove", {"name": "devbox"})
         left = on_host("ls $HOME/.terminum/bin 2>/dev/null | grep terminumd-agent || echo none").strip()
         check("AC-83 the helper is removed from the host", st == 200 and left == "none", left)

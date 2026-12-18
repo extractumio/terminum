@@ -120,8 +120,9 @@ The host (Linux or macOS) needs tmux and `ssh` access from the machine running t
 terminum hosts add devbox 'alex@devbox.example'
 ```
 
-The host's tmux sessions, files and agents' progress show on the page; terminum installs its
-helper and hooks there and keeps them at its own version.
+The terminal works without an agent. The page asks before installing one for Files and coding
+progress. Choose **No thanks** to remember that choice or **Install agent** in the host menu
+later. Automatic updates for installed agents are optional in Settings.
 
 ### Over Tailscale
 

@@ -46,11 +46,12 @@ for d in {dirs}; do if [ -x "$d/claude" ] && [ ! -d "$d/claude" ]; then c="$d/cl
 case "$c" in /*) [ -x "$c" ] || c="" ;; *) c="" ;; esac
 [ -n "$CODEX_HOME" ] || CODEX_HOME=$(ask 'echo "$CODEX_HOME"')
 case "$CODEX_HOME" in /*) export CODEX_HOME ;; *) unset CODEX_HOME ;; esac
-H="$HOME/.terminum/bin/terminumd-agent"
+H="$HOME/.terminum/bin/terminumd-agent-{id}"
+[ -x "$H" ] || H="$HOME/.terminum/bin/terminumd-agent"
 if [ ! -x "$H" ]; then for a in {agents}; do echo "$M $a failed: no helper at ~/.terminum/bin/terminumd-agent"; done; exit 0; fi
 if [ -n "$c" ]; then set -- --claude "$c"; else set --; fi
 exec "$H" hooks {action} --host-mode --marker "$M"{refresh} "$@"
-"#, agents = AGENTS.join(" "))
+"#, agents = AGENTS.join(" "), id = crate::agent::AGENT_ID)
 }
 
 /// The script ends with its ssh: terminumd ends an operation a later agents on or off took over

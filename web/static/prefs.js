@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// Seven of the menu's settings (AC-19): rendered Markdown's text size (this browser's step on
+// The menu's settings (AC-19): rendered Markdown's text size (this browser's step on
 // settings.json's page.markdownSize: widgets, sent history, reminders, and Files and View in
 // their frames), the terminal's history lines (settings.json's tmux.history, which tmux
 // keeps for the panes made from then on), the idle agents' exit days (settings.json's
@@ -66,6 +66,7 @@ export function menuPrefs({ store, send, toast, redraw, copy }) {
   });
   // on: every kind of AC-208's windows; off: none (a window's "Do not show again" turns one off)
   $("agentnotices").addEventListener("change", () => send({ t: "notices", on: $("agentnotices").checked }));
+  $("autoupdateagents").addEventListener("change", () => send({ t: "autoupdateagents", on: $("autoupdateagents").checked }));
   $("tasksessions").addEventListener("change", () => send({ t: "tasksessions", on: $("tasksessions").checked }));
   return {
     /** terminumd's messages: its `notice` windows (AC-208). */
@@ -77,6 +78,7 @@ export function menuPrefs({ store, send, toast, redraw, copy }) {
       if (Number.isInteger(p.history) && document.activeElement !== $("histlines")) $("histlines").value = String(p.history);
       if (Number.isInteger(p.agentExitDays) && document.activeElement !== $("agentexit")) $("agentexit").value = String(p.agentExitDays);
       if (Array.isArray(p.agentNoticesOff)) $("agentnotices").checked = p.agentNoticesOff.length === 0;
+      $("autoupdateagents").checked = p.autoUpdateAgents === true;
       $("tasksessions").checked = p.taskSessions === true;
       if (showTaskSessions(p.taskSessions)) redraw();
       show();

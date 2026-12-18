@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! A host's Files set up or turned off (AC-83): the enable that runs by itself once the host attaches or
-//! at the user's Enable, and the user's Not now and Remove, which it never undoes. An enable or a removal
+//! A host's Files set up or turned off (AC-83): the enable requested by --files or
+//! at the user's Enable, and the user's No thanks and Remove, which it never undoes. An enable or a removal
 //! runs for seconds to minutes over ssh, in the host's turn at its helper (turns.rs); a later
 //! decision (another page, `terminum hosts`) wins, and a later Enable joins the one running.
 //! Each long one records its result only while it is still the host's last decision, judged
-//! under settings.json's write lock, where Not now and Remove record theirs too. A host is
+//! under settings.json's write lock, where No thanks and Remove record theirs too. A host is
 //! "enabling" exactly while its Enable runs, so every end of an enable leaves it.
 
 use std::collections::HashMap;
@@ -15,8 +15,8 @@ use tokio::sync::watch;
 
 use crate::app::Shared;
 
-/// Said by an enable a later Not now or Remove overtook.
-const OVERTAKEN: &str = "Not now or Remove came for this host meanwhile; nothing was recorded";
+/// Said by an enable a later No thanks or Remove overtook.
+const OVERTAKEN: &str = "No thanks or Remove came for this host meanwhile; nothing was recorded";
 
 /// The Files operation a host's last decision started, while it runs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,25 +104,31 @@ impl Decisions {
         last
     }
 
-    /// Not now, the host removed: whatever runs
+    /// No thanks, the host removed: whatever runs
     /// stops at its next step.
     pub(super) fn withdraw(&self, host: &str) {
         self.0.lock().last.remove(host);
     }
 }
 
-/// `files` recorded as the host's last decision (Not now); whether Files was enabled.
+/// `files` recorded as the host's last decision (No thanks); whether Files was enabled.
 fn record(decisions: &Decisions, h: &mut Map<String, Value>, host: &str, files: Option<&str>) -> bool {
     let Some(r) = h.get_mut(host) else { return false };
     decisions.withdraw(host);
+    super::deployment::bind(r);
     std::mem::replace(&mut r["files"], files.map_or(Value::Null, Value::from)) == "enabled"
 }
 
-/// Records `files` for `host` (Not now); whether Files was enabled.
-pub fn decide(app: &Shared, host: &str, files: Option<&str>) -> Result<bool, String> {
-    let mut was = false;
-    super::save(app, |h| was = record(&app.hosts.decisions, h, host, files))?;
-    Ok(was)
+/// Records `files` for `host` (No thanks); whether Files was enabled.
+pub fn decline(app: &Shared, host: &str, target: Option<&str>) -> Result<bool, String> {
+    let recipe = super::deployment::pin(app, host, target)?;
+    let mut was = Err(super::agents::CHANGED.to_string());
+    super::save(app, |h| {
+        if h.get(host).is_some_and(|r| r["ssh"] == Value::from(recipe.as_slice())) {
+            was = Ok(record(&app.hosts.decisions, h, host, Some("declined")));
+        }
+    })?;
+    was
 }
 
 /// An enable's steps that reach the host or settings.json, over the recipe read at its start.
@@ -141,7 +147,7 @@ trait Steps {
 
 /// Enable (AC-83) after the user's click or tick: "files": "enabled" and the helper's build
 /// recorded only while Enable is still the last decision and the recipe the one it started with;
-/// a step after a later Not now or Remove is not taken, the first neither when one came while
+/// a step after a later No thanks or Remove is not taken, the first neither when one came while
 /// the enable waited for its turn. An enable that fails after its copy leaves no helper behind.
 async fn enable_with(steps: &impl Steps, decisions: &Decisions, host: &str) -> Result<(), String> {
     let still = || if decisions.is(host, Decision::Enable) { Ok(()) } else { Err(OVERTAKEN.to_string()) };
@@ -157,8 +163,8 @@ async fn enable_with(steps: &impl Steps, decisions: &Decisions, host: &str) -> R
         steps.save(&mut |h| {
             if let Some(r) = h.get_mut(host).filter(|r| r["ssh"] == Value::from(steps.recipe())) {
                 result = still().map(|()| {
+                    super::deployment::installed(r);
                     r["files"] = Value::from("enabled");
-                    r["helper"] = Value::from(crate::agent::AGENT_ID);
                 });
             }
         })?;
@@ -181,17 +187,18 @@ async fn joined(mut result: watch::Receiver<Outcome>) -> Result<(), String> {
 /// Enable (AC-83), in the host's turn at its helper: the platform, the copy, a first connection;
 /// then "files": "enabled", unless a later decision came, and its agents by themselves (AC-99).
 /// An Enable while one runs joins it and gets its result. It runs to its end whoever asked goes.
-pub async fn enable(app: &Shared, host: &str) -> Result<(), String> {
-    let (app, host) = (app.clone(), host.to_string());
-    super::to_its_end(async move { enable_now(&app, &host).await }).await
-}
-
-async fn enable_now(app: &Shared, host: &str) -> Result<(), String> {
+pub async fn enable(app: &Shared, host: &str, requested_at_add: bool, target: Option<&str>) -> Result<(), String> {
     if app.tmux.host(host).is_some_and(|s| matches!(*s.status.lock(), crate::tmux::server::Status::Off)) {
         return Err(format!("Could not enable {host}: it is off; turn it on first"));
     }
-    if super::recipe_of(app, host).is_none() {
-        return Err(format!("{host} is not attached"));
+    let recipe = super::deployment::pin(app, host, target)?;
+    let (app, host) = (app.clone(), host.to_string());
+    super::to_its_end(async move { enable_now(&app, &host, recipe, requested_at_add).await }).await
+}
+
+async fn enable_now(app: &Shared, host: &str, recipe: Vec<String>, requested_at_add: bool) -> Result<(), String> {
+    if requested_at_add && super::files_state(app, host).as_deref() != Some("wanted") {
+        return Err(OVERTAKEN.into());
     }
     let decisions = &app.hosts.decisions;
     let (ticket, to) = match decisions.enable(host) {
@@ -202,17 +209,15 @@ async fn enable_now(app: &Shared, host: &str) -> Result<(), String> {
     };
     crate::lists::host_changed(app, host);
     let result = app.helper_turns.hold(host, async {
-        // read in its turn: an earlier operation may have changed the record
-        let recipe = super::recipe_of(app, host).ok_or_else(|| format!("{host} is not attached"))?;
+        if super::deployment::attached(app, host)? != recipe {
+            return Err(super::agents::CHANGED.into());
+        }
         enable_with(&Live { app, host, recipe }, decisions, host).await
     }).await.map_err(|e| format!("Could not enable {host}: {e}"));
     decisions.done(host, ticket);
     crate::lists::host_changed(app, host);
     if result.is_ok() {
-        super::tunnel::stop(app, host); // an agents-only connection restarts with Files
-        super::tunnel::reconcile(app, host);
-        // its agents after its files: the helper is there
-        super::agents::auto(app, host);
+        super::link::changed(app, host);
     }
     let _ = to.send(Some(result.clone()));
     result
@@ -230,7 +235,10 @@ impl Steps for Live<'_> {
         super::tunnel::probe(&self.recipe).await?.0
     }
     async fn copy(&self, platform: &'static str) -> Result<(), String> {
-        super::tunnel::copy(&self.recipe, platform).await
+        if super::deployment::attached(self.app, self.host)? != self.recipe {
+            return Err(super::agents::CHANGED.into());
+        }
+        super::tunnel::copy(&self.recipe, platform, false).await
     }
     async fn trial(&self) -> Result<(), String> {
         super::tunnel::trial(self.app, self.host, &self.recipe).await
@@ -239,7 +247,7 @@ impl Steps for Live<'_> {
         super::save(self.app, f)
     }
     async fn discard(&self) {
-        let used = super::records(self.app).get(self.host).is_some_and(super::helper_used);
+        let used = super::files_state(self.app, self.host).as_deref() == Some("enabled") || super::link::wanted(self.app, self.host);
         if !used && let Err(why) = super::tunnel::remove_helper(&self.recipe).await {
             tracing::warn!(event = "agent.discard_failed", host = self.host, why);
         }
@@ -253,24 +261,27 @@ impl Steps for Live<'_> {
 /// they keep the helper and only Files goes; else no connection starts while it is removed. At
 /// its end "files" is "declined", so nothing sets it up again by itself, unless a later decision
 /// came; when it fails, Files stays enabled and connects again. It runs to its end whoever asked goes.
-pub async fn remove(app: &Shared, host: &str) -> Result<(), String> {
+pub async fn remove(app: &Shared, host: &str, target: Option<&str>) -> Result<(), String> {
+    let recipe = super::deployment::pin(app, host, target)?;
     let (app, host) = (app.clone(), host.to_string());
-    super::to_its_end(async move { remove_now(&app, &host).await }).await
+    super::to_its_end(async move { remove_now(&app, &host, recipe).await }).await
 }
 
-async fn remove_now(app: &Shared, host: &str) -> Result<(), String> {
+async fn remove_now(app: &Shared, host: &str, recipe: Vec<String>) -> Result<(), String> {
     let decisions = &app.hosts.decisions;
     let ticket = decisions.remove(host);
     let result = app.helper_turns.hold(host, async {
         // judged in its turn: no agents on or off runs beside it
+        if super::recipe_of(app, host).as_ref() != Some(&recipe) {
+            return Err(super::agents::CHANGED.into());
+        }
         let kept = super::link::wanted(app, host);
         if !kept {
-            let recipe = super::recipe_of(app, host).ok_or_else(|| format!("{host} is not attached"))?;
             super::tunnel::stop(app, host);
             super::tunnel::remove_helper(&recipe).await.map_err(|e| format!("Could not remove the helper from {host}: {e}"))?;
         }
         super::update(app, host, |r| {
-            if decisions.done(host, ticket) {
+            if r["ssh"] == Value::from(recipe.as_slice()) && decisions.done(host, ticket) {
                 r["files"] = Value::from("declined");
             }
         })?;

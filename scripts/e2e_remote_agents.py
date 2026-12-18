@@ -192,7 +192,7 @@ def main():
     try:
         t.start()
         ws = t.page(t.signin())
-        st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example"})
+        st, body = unix_request(t.sock, "POST", "/hosts/add", {"files": True, "name": "devbox", "recipe": "alex@devbox.example"})
         check("setup: the host is added with files", st == 200, body)
         groups = wait_layout(ws, lambda gs: any(g.get("host") == "devbox" and g["items"] for g in gs), 10) or []
         item = next((g["items"][0] for g in groups if g.get("host") == "devbox" and g["items"]), {})
@@ -202,10 +202,13 @@ def main():
         # These are setup operations, not timing budgets: use their CLI deadlines (AC-99),
         # stopping early on a reported failure so a failed probe is never hidden by a retry.
         auto = until(lambda: host_rec(t), lambda h: h.get("agents") == "up" or str(h.get("agents", "")).startswith("failed:"), 635)
-        check("AC-99 an added host, no click: its agents are turned on by themselves after its files", (auto or {}).get("agents") == "up", (auto, t.log()))
+        check("AC-99 a host added with --files: its agents are turned on by themselves after its files", (auto or {}).get("agents") == "up", (auto, t.log()))
 
-        # 2. agents on, by the user: the same result lines
+        # 2. agents on, by the user: reuse the connected helper.
+        helper = os.path.join(home, ".terminum/bin/terminumd-agent")
+        installed = os.stat(helper).st_ino
         st, body = unix_request(t.sock, "POST", "/hosts/agents-on", {"name": "devbox"})
+        check("AC-99 coding setup reuses the current helper", os.stat(helper).st_ino == installed)
         msg = (body or {}).get("message") or ""
         print("    agents on:", json.dumps(body.get("message") if body else body))
         argv = open(os.path.join(home, "claude-argv")).read() if os.path.exists(os.path.join(home, "claude-argv")) else ""
@@ -327,6 +330,10 @@ def main():
         t.stop()
         t.start()
         agents_only(t, home, hb, pane)
+        st, body = unix_request(t.sock, "POST", "/hosts/add", {"name": "devbox", "recipe": "alex@devbox.example", "files": True})
+        files = until(lambda: host_rec(t), lambda h: h.get("files") == "enabled" and h.get("agents") == "up", 60)
+        check("AC-83 --files enables Files on a connected agents-only host", st == 200 and files["files"] == "enabled"
+              and files["agents"] == "up", (body, files))
     finally:
         t.stop()
         if other:
