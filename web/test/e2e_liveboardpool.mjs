@@ -3,7 +3,7 @@
 // AC-142; terminum-kanban.md AC-106): assignment, running, slots and task windows.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardKit, cardInSight, nap, paneAlive, pressCard, pressRun, showColumnOf, startOf } from "./boardkit.mjs";
+import { boardKit, cardInSight, nap, paneAlive, pressCard, pressRun, showColumnOf, startOf, withTaskSessions } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
 import { subscriptionStripes } from "./e2e_liveboardsubs.mjs";
 
@@ -123,9 +123,25 @@ export async function agentPool(page, opts, pressAt) {
   const offered = async () => (await j(`/api/tasks/${c}/run`)).agents?.find((x) => x.id === fixer)?.full?.close;
   check("AC-141 once two walks are quiet the idle holder can be closed", await until(offered, 15000), JSON.stringify(await offered()));
   const idlePane = await paneOf(a);
-  // its row says it closes soon: its done task's mark and a clock with the time left (AC-299)
-  const closing = () => page.evaluate((p) => { const r = document.querySelector(`.item[data-id$=":${p}"]`); return r && { time: r.querySelector(".closing")?.textContent, done: r.querySelector(".taskmark.over")?.textContent }; }, idlePane);
-  check("AC-299 a finished session's row keeps its done task's mark and counts the time to its close", await until(async () => { const c = await closing(); return /^\d+:\d\d$/.test(c?.time ?? "") && c.done === a; }, 15000), JSON.stringify(await closing()));
+  // AC-299 checks the board's session list. A card's copy of the row hides task marks.
+  await withTaskSessions(opts.home, async () => {
+    const row = page.locator(`#sessions .item[data-id="${key}"]`);
+    // Give both marks room inline, independent of the width another suite left (AC-113).
+    const wide = await page.addStyleTag({ content: "#app { --nav-w: 640px; }" });
+    try {
+      const closing = async () => ({
+        time: (await row.locator(".closing:visible").allTextContents())[0],
+        done: await row.locator(".taskmark.over:visible").allTextContents(),
+      });
+      check("AC-299 a finished session's row keeps its done tasks' marks and counts the time to its close",
+        await until(async () => {
+          const { time, done } = await closing();
+          return /^\d+:\d\d$/.test(time ?? "") && done.includes(a) && done.includes(b);
+        }, 15000), JSON.stringify(await closing()));
+    } finally {
+      await wide.evaluate((s) => s.remove());
+    }
+  });
   // Read the eligible offer while its box is empty. The preview uses the quiet clock; a walk
   // after typing can reset it and legitimately offer only the queue. The press re-reads the screen.
   const screen = () => tmux("capture-pane", "-p", "-t", idlePane);
