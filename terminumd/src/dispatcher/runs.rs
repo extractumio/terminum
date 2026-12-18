@@ -338,11 +338,6 @@ pub fn holding_agent(tx: &Transaction, agent: &str) -> Result<Option<Run>, Strin
     Ok(live(tx)?.into_iter().find(|r| r.agent_id == agent && r.holds_slot()))
 }
 
-/// Whether session `key` holds an open task other than `lead`'s: one taken there, no run's.
-pub fn others_open(tx: &Transaction, key: &str, lead: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM tasks t WHERE t.session_key = ?1 AND t.id != ?2 AND t.status NOT IN ('DONE', 'FAILED') AND t.archived_at IS NULL)", (key, lead), |x| x.get(0)).map_err(sql)
-}
-
 
 pub(crate) fn by_id(tx: &Transaction, id: &str) -> Result<Run, String> {
     one(tx, "r.id = ?1", id).map_err(sql)
