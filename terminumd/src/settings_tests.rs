@@ -14,9 +14,19 @@ fn missing_or_empty_gives_every_default_and_no_message() {
     assert_eq!((s.port, s.tmux_socket.as_str(), s.tmux_history, s.restore), (48080, "terminum", 12000, true));
     assert_eq!(s.themes.default, "local");
     assert_eq!(s.themes.hosts.get("*").map(String::as_str), Some("remote"));
-    assert_eq!(s.page_json(), json!({"textSize": 13, "markdownSize": 14, "history": 12000, "lastLines": 300, "widgets": true, "folds": true, "colorScheme": null, "followAgent": true, "taskSessions": false, "agentExitDays": 0, "agentNoticesOff": [], "messages": []}));
+    assert_eq!(s.page_json(), json!({"textSize": 13, "markdownSize": 14, "history": 12000, "lastLines": 300, "widgets": true, "folds": true, "colorScheme": null, "followAgent": true, "taskSessions": false, "autoUpdateAgents": false, "agentExitDays": 0, "agentNoticesOff": [], "messages": []}));
     let (s, m) = load(Path::new("/nonexistent/terminum/settings.json"));
     assert_eq!((s, m), (Settings::default(), vec![]));
+}
+
+#[test]
+fn ac84_only_an_explicit_true_enables_agent_updates() {
+    let (on, messages) = parse(r#"{"autoUpdateAgents":true}"#);
+    assert!(messages.is_empty());
+    assert_eq!(on.page_json()["autoUpdateAgents"], true);
+    let (invalid, messages) = parse(r#"{"autoUpdateAgents":"yes"}"#);
+    assert!(!invalid.auto_update_agents);
+    assert!(messages.iter().any(|m| m.contains("autoUpdateAgents")));
 }
 
 #[test]
