@@ -310,6 +310,8 @@ def main():
         # refused forward: alexb's sshd allows only local stream forwards
         st, _ = unix_request(t.sock, "POST", "/hosts/add", {"name": "refuser", "recipe": f"alexb@127.0.0.1 -p {BOB_PORT} -i {work}/key"})
         item_of(ws, "refuser")
+        st, body = unix_request(t.sock, "POST", "/hosts/enable", {"name": "refuser"})
+        check(f"[{v}] AC-83 explicit Files setup on the second host", st == 200, body)
         st, body = unix_request(t.sock, "POST", "/hosts/agents-on", {"name": "refuser"})
         rec = state_until(t, "refuser", lambda s: s.startswith("refused"))
         check(f"[{v}] AC-99 a refused forward: the host's agents state says refused…", st == 200 and rec.get("agents", "").startswith("refused"), [body, rec])
@@ -348,6 +350,23 @@ def main():
         check(f"[{v}] AC-99 disabling removes terminum-host and the agents' entries", st == 200 and "No such file" in left and ".codex" not in left
               and "plugin uninstall terminum@terminum-local" in left, [body, left])
         cancel_operations(t)
+
+        # AC-84: both hosts have opted in to setup. One loses its binary and
+        # the other reports a different build. Only the latter may update.
+        t.stop()
+        on_host("rm -f $HOME/.terminum/bin/terminumd-agent*")
+        on_host(f'cd "$HOME/.terminum/bin" && rm -f terminumd-agent-{own} terminumd-agent && '
+                "printf '#!/bin/sh\necho terminumd-agent ready old h u linux-x86_64\nexec cat >/dev/null\n' > terminumd-agent && "
+                "chmod 755 terminumd-agent", "alexb")
+        t.start()
+        ws = t.page(secret)
+        for host, state in [("devbox", "missing"), ("refuser", "outdated")]:
+            wait_for(lambda: record(t, host), lambda h: h.get("agent") == state, seconds=30)
+        ws.send({"t": "autoupdateagents", "on": True})
+        wait_for(lambda: record(t, "refuser"), lambda h: h.get("agent") == "up", seconds=30)
+        check(f"[{v}] AC-84 only the installed agent updates across two connected hosts",
+              record(t, "devbox")["agent"] == "missing" and not on_host('test -x "$HOME/.terminum/bin/terminumd-agent" && echo present')
+              and on_host('readlink "$HOME/.terminum/bin/terminumd-agent"', "alexb").strip() == f"terminumd-agent-{own}")
     finally:
         if t:
             if not all(results):
