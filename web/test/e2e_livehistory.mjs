@@ -49,11 +49,7 @@ export async function liveHistory(page, opts) {
   // Enter tells what the screen shows at the cursor: the typed line, once it is drawn (one more
   // than before, counted on the drawn screen: the browser before this one typed the same line here)
   await page.waitForFunction(() => document.querySelectorAll("#screen .ln").length > 3, null, { timeout: 8000 });
-  // A wider session list can push the last character onto a second tmux row. Only a hard end
-  // separates commands, including when Open in session brings the line back at a different width.
-  const typed = () => page.evaluate(() => [...document.querySelectorAll("#screen .ln")]
-    .map((row) => row.innerText + (row.classList.contains("eol") ? "\n" : ""))
-    .join("").split("echo history probe words").length - 1);
+  const typed = () => page.evaluate(() => document.getElementById("screen").innerText.split("echo history probe words").length - 1);
   const before = await typed();
   await page.keyboard.type("echo history probe words");
   check("AC-151 the typed line is drawn before its Enter", await until(() => typed().then((n) => n > before)));
