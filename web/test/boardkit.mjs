@@ -146,9 +146,10 @@ export function boardKit(page, { base, tmux, work, bin, home, app }) {
     return r;
   };
   const panes = [];
-  /** A new window's pane; `dir`: its folder (tmux's own otherwise: the checkout, a long path on a runner). */
-  const newPane = (name, dir) => {
-    const pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, ...(dir ? ["-c", dir] : [])).trim();
+  /** A new window's pane; `dir`: its folder (tmux's own otherwise: the checkout, a long path on a runner); `command`:
+   *  what it runs (tmux's default shell otherwise). */
+  const newPane = (name, dir, command) => {
+    const pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, ...(dir ? ["-c", dir] : []), ...(command ? [command] : [])).trim();
     panes.push(pane);
     return pane;
   };
