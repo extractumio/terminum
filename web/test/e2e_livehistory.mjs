@@ -36,10 +36,11 @@ export async function liveHistory(page, opts) {
       (CAST(strftime('%s','now') AS INTEGER) * 1000, 'dispatcher', 'hook', 'claude', '${key}', 'local', '${work}', 'histagent', 'T-0007,T-0008,T-0009', 'T-0007: the board task for Dispatcher'),
       (CAST(strftime('%s','now') AS INTEGER) * 1000 + 1, 'manager', 'hook', 'codex', '${key}', 'local', '${work}', 'histagent', 'T-0007', 'say where its task stands')`);
   // a shell's command, typed in the page: what stood after the prompt, with its line. In a pane of its own: the
-  // list's first row is whatever the suites before left there, and a row an agent's mark stands on sends prompts
-  // (in the test's short folder: a prompt with the runner's checkout in it wraps the typed line). Its window is named
-  // after an agent: a shell there is no agent's, and what is typed in it is kept as a command (AC-39 a named pane, a shell)
-  const shell = newPane("codex", work), shellKey = await keyOf(shell);
+  // list's first row is whatever the suites before left there, and a row an agent's mark stands on sends prompts.
+  // Its window is named after an agent: a shell there is no agent's, and what is typed in it is kept as a command
+  // (AC-39 a named pane, a shell). A plain prompt, never the runner's own: one near the pane's width (the Mac test
+  // runner's Starship line with emoji, once the suites before widened the list) leaves bash's cursor off the typed line
+  const shell = newPane("codex", work, "env PS1='$ ' bash --noprofile --norc"), shellKey = await keyOf(shell);
   await page.goto(`${base}/sessions/`);
   await page.waitForSelector(`#sessions .item[data-id="${shellKey}"]`, { timeout: 15000 });
   await page.click(`#sessions .item[data-id="${shellKey}"]`);
@@ -48,11 +49,7 @@ export async function liveHistory(page, opts) {
   // Enter tells what the screen shows at the cursor: the typed line, once it is drawn (one more
   // than before, counted on the drawn screen: the browser before this one typed the same line here)
   await page.waitForFunction(() => document.querySelectorAll("#screen .ln").length > 3, null, { timeout: 8000 });
-  // A wider session list can push the last character onto a second tmux row. Only a hard end
-  // separates commands, including when Open in session brings the line back at a different width.
-  const typed = () => page.evaluate(() => [...document.querySelectorAll("#screen .ln")]
-    .map((row) => row.innerText + (row.classList.contains("eol") ? "\n" : ""))
-    .join("").split("echo history probe words").length - 1);
+  const typed = () => page.evaluate(() => document.getElementById("screen").innerText.split("echo history probe words").length - 1);
   const before = await typed();
   await page.keyboard.type("echo history probe words");
   check("AC-151 the typed line is drawn before its Enter", await until(() => typed().then((n) => n > before)));

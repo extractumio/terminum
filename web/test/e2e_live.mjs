@@ -491,8 +491,9 @@ try {
     purge();
     fs.rmSync(path.join(HOME, "themes"), { recursive: true, force: true });
     fs.rmSync(path.join(HOME, "custom.css"), { force: true });
-    // the next browser starts on an empty board with no records: a check finds its own by name
-    for (const f of fs.readdirSync(APP)) if (/^(kanban|web-bookmarks)/.test(f)) fs.rmSync(path.join(APP, f), { recursive: true, force: true });
+    // the next browser starts on an empty board and Hub with no records: a check finds its own by name, and
+    // the Hub's connection names are unique (AC-307)
+    for (const f of fs.readdirSync(APP)) if (/^(kanban|web-bookmarks|hub\.sqlite)/.test(f)) fs.rmSync(path.join(APP, f), { recursive: true, force: true });
   }
 } finally {
   await teardown();
