@@ -14,6 +14,20 @@ fn attach(s: &Tmux) -> (Control, mpsc::UnboundedReceiver<Notice>, oneshot::Recei
     (Control::spawn(cmd, "test".into(), ntx, dtx).unwrap(), nrx, drx)
 }
 
+/// The control client running the script `path` the test just wrote: Linux refuses to run a file another
+/// test's fork still holds open for writing (ETXTBSY), so it is tried again.
+async fn spawn_written(path: &std::path::Path) -> (Control, mpsc::UnboundedReceiver<Notice>, oneshot::Receiver<String>) {
+    for _ in 0..100 {
+        let (ntx, nrx) = mpsc::unbounded_channel();
+        let (dtx, drx) = oneshot::channel();
+        match Control::spawn(Command::new(path), "test".into(), ntx, dtx) {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => tokio::time::sleep(Duration::from_millis(20)).await,
+            r => return (r.unwrap(), nrx, drx),
+        }
+    }
+    panic!("{} stayed busy to run", path.display());
+}
+
 /// AC-195: an answer 500 ms or more after its command was queued is said with its client and first word, a line a second.
 #[test]
 fn ac195_a_slow_answer_names_its_client_and_command_word() {
@@ -155,9 +169,7 @@ async fn a_silent_link_says_so_whatever_ssh_warned() {
     let ssh = dir.join("my-ssh");
     std::fs::write(&ssh, "#!/bin/sh\necho 'Warning: Permanently added devbox' >&2\nexec sleep 60\n").unwrap();
     std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let (ntx, _nrx) = mpsc::unbounded_channel();
-    let (dtx, drx) = oneshot::channel();
-    let c = Control::spawn(Command::new(&ssh), "test".into(), ntx, dtx).unwrap();
+    let (c, _nrx, drx) = spawn_written(&ssh).await;
     drop(c.send("display -p x".into()));
     let why = tokio::time::timeout(ANSWER_WAIT + Duration::from_secs(5), drx).await;
     std::fs::remove_dir_all(&dir).ok();
@@ -203,19 +215,7 @@ async fn an_ssh_link_that_never_reached_tmux_says_so() {
         let path = dir.join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let mut tries = 0;
-        let (_c, _nrx, drx) = loop {
-            let (ntx, nrx) = mpsc::unbounded_channel();
-            let (dtx, drx) = oneshot::channel();
-            match Control::spawn(Command::new(&path), "test".into(), ntx, dtx) {
-                // Linux refuses to run a file another test's fork still holds open for writing (ETXTBSY): again
-                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 100 => {
-                    tries += 1;
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                }
-                r => break (r.unwrap(), nrx, drx),
-            }
-        };
+        let (_c, _nrx, drx) = spawn_written(&path).await;
         assert_eq!(drx.await.unwrap(), want, "{name}");
     }
 }
