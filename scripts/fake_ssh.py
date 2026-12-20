@@ -15,7 +15,8 @@ the link (the remote side's processes end with it: TERM, then KILL 2 s later). E
 the regex on its first line appends its own line to it and waits for the file to go (60 s at most),
 so a check can ask for a second operation while the first one's ssh runs. FAKE_SSH_RUNS names a file
 each run appends "<pid> <start> <end> <whole command on one line>" to as it ends (its command's start, after a hold), so a
-check can tell runs that overlapped. FAKE_SSH_TMUX_SILENT: see `tmux_shim`. Never used outside tests: terminumd takes it through TM_SSH."""
+check can tell runs that overlapped. FAKE_SSH_TMUX_SILENT: see `tmux_shim`. FAKE_SSH_PATH: the remote side's
+PATH after its `tmux` (this Mac's PATH otherwise). Never used outside tests: terminumd takes it through TM_SSH."""
 import os
 import re
 import shutil
@@ -238,7 +239,7 @@ def main():
     shim = tmux_shim(sock)
     # TMUX_TMPDIR stays: a run's private folder is where its tests look for this "host's" server
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE") and not k.startswith("TM_")}
-    env.update(HOME=home, PATH=shim + ":" + os.environ.get("PATH", "/usr/bin:/bin"), SHELL="/bin/sh")
+    env.update(HOME=home, PATH=shim + ":" + os.environ.get("FAKE_SSH_PATH", os.environ.get("PATH", "/usr/bin:/bin")), SHELL="/bin/sh")
     def drop(_sig, _frame):
         # the link drops: the remote side's processes go with it. TERM first, as a host script's own stdin watcher
         # sends it on a real host (agentsinstall.rs WATCH), so its traps clean up; what still runs 2 s later is killed

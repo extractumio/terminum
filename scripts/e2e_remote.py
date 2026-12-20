@@ -107,7 +107,10 @@ def main():
     remote_home = os.path.join(t.root, "remote-home")
     os.makedirs(remote_home)
     open(os.path.join(remote_home, "notes.md"), "w").write("# on the host\n")
-    # This Files-only host has no coding agent; never discover the workstation's Claude.
+    # This Files-only host has no coding agent; never discover the workstation's Claude (the host's setup looks in
+    # ~/.local/bin itself) nor, on its PATH, the folders of its claude and codex: one found is turned on by itself at
+    # the attach (AC-99), whose new connection drops the helper under Files' checks
+    bare = os.pathsep.join(d for d in os.environ.get("PATH", "").split(os.pathsep) if not any(os.path.isfile(os.path.join(d, a)) for a in ("claude", "codex")))
     stub = os.path.join(remote_home, ".local/bin/claude")
     os.makedirs(os.path.dirname(stub))
     with open(stub, "w", encoding="utf8") as f:
@@ -118,7 +121,7 @@ def main():
     open(os.path.join(remote_home, "shot.png"), "wb").write(png)
     open(os.path.join(remote_home, "mark.svg"), "w").write('<svg xmlns="http://www.w3.org/2000/svg"><script>steal()</script></svg>')
     pids = os.path.join(t.root, "ssh-pids")
-    t.through_fake_ssh(remote_home, REMOTE_SOCKET, pids, FAKE_SSH_FAIL="Permission denied (publickey).", FAKE_SSH_FAIL_DEST="refused")
+    t.through_fake_ssh(remote_home, REMOTE_SOCKET, pids, FAKE_SSH_PATH=bare, FAKE_SSH_FAIL="Permission denied (publickey).", FAKE_SSH_FAIL_DEST="refused")
     os.system(f"tmux -L {REMOTE_SOCKET} kill-server 2>/dev/null")
     try:
         t.start()
