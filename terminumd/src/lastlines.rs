@@ -359,14 +359,22 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 pub fn sweep(dir: &Path, current: &HashMap<String, String>, keep: Duration) {
     let _one = WRITING.lock();
     let now = std::time::SystemTime::now();
+    let old = |m: std::fs::Metadata| m.modified().is_ok_and(|t| now.duration_since(t).unwrap_or_default() >= keep);
     for server in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(kind) = server.file_type() else { continue };
+        if kind.is_file() && server.metadata().is_ok_and(old) {   // a plain file beside the servers' folders is nothing of ours
+            let _ = std::fs::remove_file(server.path());
+        }
+        if !kind.is_dir() {   // a link or anything else is left
+            continue;
+        }
         let name = server.file_name().to_string_lossy().to_string();
         let mine = current.get(&name).map(|i| format!("{i}_"));
         for f in std::fs::read_dir(server.path()).into_iter().flatten().flatten() {
             let fname = f.file_name().to_string_lossy().to_string();
             if mine.as_ref().is_some_and(|m| fname.starts_with(m.as_str())) {
                 let _ = std::fs::File::options().append(true).open(f.path()).and_then(|h| h.set_modified(now));
-            } else if f.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).unwrap_or_default() >= keep) {
+            } else if f.metadata().is_ok_and(old) {
                 let _ = std::fs::remove_file(f.path());
             }
         }

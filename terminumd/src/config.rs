@@ -117,6 +117,23 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_replacing(path, bytes, 0o600, None)
 }
 
+/// Whether `name` is a temporary file of `write_replacing`: `.<name>.<pid>.<n>.new`.
+pub fn is_leftover(name: &str) -> bool {
+    let mut parts = name.strip_suffix(".new").unwrap_or("").rsplitn(3, '.');
+    let number = |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    name.starts_with('.') && number(parts.next()) && number(parts.next()) && parts.next().is_some_and(|rest| rest.len() > 1)
+}
+
+/// Removes `dir`'s temporary files of `write_replacing` that a killed writer left, once a day old (a write takes
+/// milliseconds); how many. Blocking.
+pub fn sweep_leftovers(dir: &Path) -> usize {
+    let old = |e: &std::fs::DirEntry| e.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|age| age.as_secs() > 86_400)));
+    std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(is_leftover) && old(e))
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
+}
+
 /// The one way terminum replaces a file: a temporary file of its own beside it (a unique name,
 /// `mode` as umask allows, or `keep`'s permissions exactly), synced, then renamed over it.
 pub fn write_replacing(path: &Path, bytes: &[u8], mode: u32, keep: Option<std::fs::Permissions>) -> std::io::Result<()> {

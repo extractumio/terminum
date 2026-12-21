@@ -53,6 +53,9 @@ pub fn id(host: &str, path: &str) -> String {
 
 #[path = "redaction.rs"]
 mod redaction;
+#[path = "sent_keep.rs"]
+mod keep;
+use keep::expire;
 pub use redaction::redact;
 
 impl Sent {
@@ -89,7 +92,7 @@ impl Sent {
     /// The project's folder (0700) with its meta.json, made once.
     fn project_dir(&self, file: &Path, host: &str, path: &str) -> Result<(), String> {
         let dir = file.parent().expect("a folder");
-        if !dir.is_dir() {
+        if !dir.join("meta.json").is_file() {     // also a folder a sweep left for another's file in it
             crate::config::private_dir(&self.root);
             crate::config::private_dir(dir);
             let meta = serde_json::to_vec(&json!({"host": host, "path": path})).expect("json");
@@ -175,9 +178,11 @@ impl Sent {
         let _w = self.write.lock();
         let file = self.dir(host, path).join("asked.json");
         let mut all = read_object(&file);
+        let now = crate::auth::store::unix_now();
+        expire(&mut all, now);
         let mut list = all[key].as_array().cloned().unwrap_or_default();
         list.retain(|q| q["n"].as_u64() != Some(n));
-        list.push(json!({"n": n, "text": text.chars().take(ASKED_TEXT).collect::<String>(), "line": line}));
+        list.push(json!({"n": n, "text": text.chars().take(ASKED_TEXT).collect::<String>(), "line": line, "at": now}));
         let extra = list.len().saturating_sub(ASKED);
         list.drain(..extra);
         all[key] = json!(list);
@@ -247,7 +252,12 @@ fn append(file: &Path, line: &str) -> std::io::Result<()> {
 /// Cuts the file back to its KEEP newest entries once it holds TRIM, and to its newest half of
 /// BYTES once larger (a page reads it whole for each one it shows).
 fn oldest_end() -> u64 {
-    crate::auth::store::unix_now().saturating_sub(KEEP_DAYS * 86_400)
+    oldest_at(crate::auth::store::unix_now())
+}
+
+/// The oldest time still kept at `now`: the one rule of this folder's ends and quotes.
+fn oldest_at(now: u64) -> u64 {
+    now.saturating_sub(KEEP_DAYS * 86_400)
 }
 
 fn fresh_value(value: &Value, oldest: u64) -> bool {
@@ -357,7 +367,9 @@ mod tests {
         s.keep_asked("local", "/p", "k2", 1, "other pane", 3).unwrap();
         s.keep_asked("local", "/p", "k1", 1, "first, again", 12).unwrap();
         let again = Sent::new(dir.clone());
-        assert_eq!(again.asked_of("local", "/p", "k1"), [json!({"n": 1, "text": "first, again", "line": 12})]);
+        let first = again.asked_of("local", "/p", "k1");
+        assert!(first[0]["at"].is_u64());
+        assert_eq!(first, [json!({"n": 1, "text": "first, again", "line": 12, "at": first[0]["at"]})]);
         for n in 2..=(ASKED as u64 + 1) { s.keep_asked("local", "/p", "k1", n, &"x".repeat(ASKED_TEXT + 5), n as i64).unwrap(); }
         let kept = s.asked_of("local", "/p", "k1");
         assert_eq!((kept.len(), kept[0]["n"].as_u64(), kept[0]["text"].as_str().map(str::len)), (ASKED, Some(2), Some(ASKED_TEXT)));

@@ -82,6 +82,7 @@ mod theme;
 mod tmux;
 mod umask;
 mod update;
+mod upkeep;
 mod watch_web;
 mod watcher;
 mod webaccess;
@@ -279,6 +280,7 @@ async fn serve() {
         env.port = held;
     }
     let cli = sock::bind(&dir);
+    upkeep::clear_sockets(&dir);   // an earlier terminumd's tunnels' and links' (AC-316)
     panel_ws::raise_open_files();
     let conf = home.join("tmux.conf");
     if let Err(e) = tmux::conf::ensure(&conf, if history > 0 { history } else { tmux::conf::HISTORY_LIMIT }) {
@@ -323,6 +325,7 @@ async fn serve() {
     tokio::spawn(release::run(app.clone()));
     tokio::spawn(slow::watch_runtime());   // the workers' lag is said (AC-195)
     tokio::spawn(page::upload::sweep_daily(page::upload::local_dir()));   // pastes older than 7 days (AC-36)
+    tokio::spawn(upkeep::daily(app.clone()));   // old store copies, idle project folders (AC-316)
     tokio::spawn(page::bookmarks::purge_daily(app.clone()));   // reminders resolved over 30 days ago (AC-91)
     let stopping = app.clone();
     tokio::spawn(async move {

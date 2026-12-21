@@ -66,6 +66,7 @@ fn prune_backups(path: &Path) {
     let Some(Ok(entries)) = path.parent().map(std::fs::read_dir) else { return };
     let mut copies: Vec<(usize, PathBuf)> = entries
         .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| Some((e.file_name().to_str()?.strip_prefix(BACKUP_PREFIX)?.parse().ok()?, e.path())))
         .collect();
     copies.sort_unstable_by_key(|c| std::cmp::Reverse(c.0));
@@ -186,6 +187,15 @@ impl Store {
     pub fn open(path: PathBuf) -> Store {
         let state = Mutex::new(state_of(&path));
         Store { path, state, slow: Default::default() }
+    }
+
+    /// Drops the upgrades' copies past keeping (AC-119), which an upgrade alone would judge only at the next one.
+    /// In the store's turn, so no upgrade makes a copy meanwhile, and only for a store in use: one refused or set
+    /// aside keeps every copy for its recovery.
+    pub fn prune_backups(&self) {
+        if let State::Open(_) = *self.turn_now().state {
+            prune_backups(&self.path);
+        }
     }
 
     /// An Agent's, which never opens a file.

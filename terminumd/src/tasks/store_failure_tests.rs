@@ -28,6 +28,27 @@ fn ac119_upgrades_keep_the_newest_and_recent_copies() {
     assert_eq!(names, want, "bak-1 went: neither among the two newest nor recent");
 }
 
+/// terminum-lifecycle.md AC-316: the copies are judged again without an upgrade, for a store in use alone; a folder
+/// of a copy's name takes no copy's place.
+#[test]
+fn ac316_the_copies_are_judged_at_a_start_and_daily() {
+    let dir = crate::testutil::fresh_dir("store-copies-daily");
+    let store = Store::open(dir.join("kanban.sqlite"));
+    store.with(|_| Ok(())).unwrap();
+    let week_ago = std::time::SystemTime::now() - Duration::from_secs(8 * 86_400);
+    for n in 1..=3 {
+        std::fs::File::create(dir.join(format!("kanban.sqlite.bak-{n}"))).unwrap().set_modified(week_ago).unwrap();
+    }
+    std::fs::create_dir(dir.join("kanban.sqlite.bak-9")).unwrap();
+    let copies = || (1..=3).filter(|n| dir.join(format!("kanban.sqlite.bak-{n}")).exists()).collect::<Vec<_>>();
+    Store::absent().prune_backups();
+    Store::open(dir.join("absent/kanban.sqlite")).prune_backups();
+    assert_eq!(copies(), [1, 2, 3], "a store not in use judges nothing");
+    store.prune_backups();
+    assert_eq!(copies(), [2, 3]);
+    assert!(dir.join("kanban.sqlite.bak-9").is_dir());
+}
+
 /// A store of before causes were kept, each task FAILED by `mover` with `why` (none: a bare move), then upgraded.
 #[test]
 fn ac296_the_upgrade_gives_old_failures_their_cause() {
