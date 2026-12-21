@@ -11,7 +11,7 @@ import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
 import { label, level, limitsOf } from "./limits.js";
 import { agentColor, api, readMeta, thisMachine } from "./kanbanutil.js";
-import { dayTime, failure, old, whence } from "./kanbanagentview.js";
+import { dayTime, failure, old, sessionSays, whence } from "./kanbanagentview.js";
 
 const CLOCK = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hour12: false });
 const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "short" });
@@ -49,7 +49,7 @@ function windowLine(w, now) {
 }
 
 /** Why a kind has no reading on `host` ("" for this machine), and how one comes. */
-const unread = (kind, who, host) => `${who} on ${host || thisMachine()}: not read yet. A ${who} session there says it ${kind === "codex" ? "when one of its turns ends" : "through a status line running terminum statusline"}; its usage command runs there for a pool's ${who} agent${host ? ` that names ${host}` : ""} (docs/USAGE.md).`;
+const unread = (kind, who, host) => `${who} on ${host || thisMachine()}: not read yet. A ${who} session there says it ${sessionSays(kind)}; its usage command runs there for a pool's ${who} agent${host ? ` that names ${host}` : ""} (docs/USAGE.md).`;
 
 /** `box`: the widget; `inView()`: the project in view, or null; `shown()`: the shown session's machine and agent
  *  ({host, agent}, host "" for this machine), or null (the board's: none); `agents()`: every pool's agents;
@@ -63,8 +63,9 @@ export function navLimits({ box, inView, shown = () => null, agents, readings })
       const part = el("div", `limpart${windows.length && old(s.reading, now) ? " stale" : ""}${windows.length && oneHost ? " marked" : ""}`), head = el("div", "limhead");
       head.append(agentMark({ agent: s.kind }, 12), el("span", "limwho", who), el("span", "limwhere", s.host || ""));
       if (!windows.length) head.append(el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
-      head.title = windows.length ? `${who}'s subscription on ${s.host || thisMachine()}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
-        : s.reading.no_limits || s.reading.failed ? `${who} on ${s.host || thisMachine()}. ${s.reading.no_limits ? whence(s.kind, s.reading) : failure(s.reading)}` : unread(s.kind, who, s.host);
+      const on = s.host || thisMachine();
+      head.title = windows.length ? `${who}'s subscription on ${on}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
+        : s.reading.no_limits ? `${who} on ${on}. ${whence(s.kind, s.reading)}` : s.reading.failed ? `${who} on ${on}. ${failure(s.reading)}` : unread(s.kind, who, s.host);
       parts.push(filled(part, head, windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, now))));
     }
     for (const o of own) {
@@ -77,7 +78,7 @@ export function navLimits({ box, inView, shown = () => null, agents, readings })
     box.hidden = !parts.length;
     if (!parts.length) return box.replaceChildren();
     const head = el("div", "limtitle");
-    head.append(el("span", null, "Limits"), el("span", "limscope", [p?.name, here?.host || (p ? "" : thisMachine())].filter(Boolean).join(" · ")));
+    head.append(el("span", null, "Limits"), el("span", "limscope", (p ? [p.name, here?.host] : [here?.host || thisMachine()]).filter(Boolean).join(" · ")));
     const row = el("div", "limparts");
     row.append(...parts);
     box.replaceChildren(head, row);
@@ -93,7 +94,7 @@ export function navLimits({ box, inView, shown = () => null, agents, readings })
  *  list's own state says so, the last numbers stay. */
 export function pageLimits({ box, inView, shown }) {
   let agents = [], readings = {}, drawnFor;
-  const here = () => ((it) => (it ? { host: it.host ?? "", agent: it.agent ?? null } : null))(shown());
+  const here = () => { const it = shown(); return it && { host: it.host ?? "", agent: it.agent ?? null }; };
   const w = navLimits({ box, inView, shown: here, agents: () => agents, readings: () => readings });
   const view = () => JSON.stringify([inView() ?? null, here()]);
   const draw = () => { drawnFor = view(); w.draw(); };

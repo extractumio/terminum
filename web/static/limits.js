@@ -23,15 +23,14 @@ export const level = (pct) => (pct > 90 ? "high" : pct >= 40 ? "mid" : "low");
 export function limitsOf(project, agents, readings, session = null) {
   const mine = project ? agents.filter((a) => a.project === project.id) : [];
   const on = (host) => (host ? readings?.hosts?.[host] : readings) ?? {};
-  const read = (host) => Object.keys(on(host)).filter((k) => k !== "hosts").map((kind) => [host, kind]);
-  const itself = (host, kind) => !!session?.agent && host === session.host && kind === session.agent;
-  const pairs = [...(session?.agent ? [[session.host, session.agent]] : []), ...(session || !project ? read(session?.host ?? "") : []), ...mine.map((a) => [a.host ?? "", a.kind])];
+  const where = session?.host ?? "", itself = session?.agent ? [where, session.agent] : null;
+  const read = session || !project ? Object.keys(on(where)).filter((k) => k !== "hosts").map((kind) => [where, kind]) : [];
   const seen = new Set(), subs = [];
-  for (const [host, kind] of pairs) {
+  for (const [host, kind] of [...(itself ? [itself] : []), ...read, ...mine.map((a) => [a.host ?? "", a.kind])]) {
     const key = `${host}\n${kind}`, reading = on(host)[kind];
     if (seen.has(key)) continue;
     seen.add(key);
-    if ((reading?.at != null && reading.windows?.length) || reading?.no_limits || reading?.failed || itself(host, kind)) subs.push({ kind, host, reading: reading ?? {} });
+    if ((reading?.at != null && reading.windows?.length) || reading?.no_limits || reading?.failed || (host === itself?.[0] && kind === itself[1])) subs.push({ kind, host, reading: reading ?? {} });
   }
   subs.sort((a, b) => a.host.localeCompare(b.host) || a.kind.localeCompare(b.kind));
   const own = mine.filter((a) => a.week_limit || a.month_limit).map((a) => ({ agent: a,
