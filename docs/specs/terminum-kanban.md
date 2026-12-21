@@ -1206,9 +1206,7 @@ Scenario: AC-135 happy path — the session page's list
   And the list is one with the board's right part: its own surface and head, as on the session page
 
 Scenario: AC-135 happy path — one width
-  Given the session list and board use the shared 12 px splitter band between panes
-  Then the indicator is hidden at rest and on hover, centered on the band while pressed, and hidden on release or cancellation
-  And keyboard focus marks the band without showing the drag indicator
+  Given the session list's edge on the board and on the session page, a splitter band (its look: docs/UI-GUIDELINES.md "Splitter")
   When the user drags the list's edge on the board or the session page or uses Left or Right on it
   Then the other page has the same width, at once if it is open
   And double-click restores the default width of 300 px on both
@@ -1474,6 +1472,21 @@ Scenario: AC-314 failure — a refusal or a stale view
   Given access fails, the connection changes or a request changes head or target
   Then the failed operation says why, without CLI output, and a stale decision sends no write
   And a canceled confirmation sends no write
+
+Scenario: AC-314 failure — what a decision acts on
+  Given an open draft request
+  When the user confirms Merge
+  Then it says "A draft cannot be merged." and nothing is written
+  And Cancel stands only on a running, pending or queued run, Retry only on a failed, canceled or timed-out one
+  And a run whose status or attempt changed since the view, or a request no longer open, gets "This item changed. Refresh and review it again." and no write
+  And a write the provider does not confirm says "The provider did not confirm the action. Refresh and check its status."
+
+Scenario: AC-314 failure — a connection refused
+  When the user connects "https://github.com/acme/api" or "acme" on GitHub
+  Then it says "Use owner/repository on GitHub or group/project on GitLab, without a URL." and nothing is kept
+  When `gh` is not installed on terminumd's machine
+  Then it says "Cannot start gh. Install it on the machine running terminumd."
+  And a repository the CLI's account cannot read, or one the provider names otherwise ("The provider returned a different repository. Check its current path."), is not kept
 
 Scenario: AC-314 edge — scope and limits
   Given a long-running pipeline older than the recent page

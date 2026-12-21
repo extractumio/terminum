@@ -1074,6 +1074,7 @@ Scenario: AC-167 edge — words where they fit
   Then a page's head 620 px wide or more shows each icon and word on equal-width keys
   And the session list gives its labelled section keys and [+ Session] the same horizontal padding as Files
   And on a computer the list fits all five labels at 640 px, dropping Hub and Messages below that, Dashboard below 550 px, the other section's word below 460 px and the current section's below 370 px
+  And a page's head under 620 px shows the shown section's word and the others' icons; on a phone the list's head shows the shown section's word, and icons alone under 350 px
   And in a list too narrow for one line (under about 270 px) the head's keys stand on a line under the sections; none is cut, none over another; the head is then taller, and the list's first group starts under the terminal's top
 
 Scenario: AC-167 edge — the filter gives its room
@@ -1340,7 +1341,7 @@ flowchart LR
   subgraph Host["devbox.example"]
     SSH["ssh devbox tmux -C"]
     RTM["tmux server"]
-    AG["terminumd --agent (files)"]
+    AG["terminumd-agent (files)"]
   end
   PH["Phone or tablet browser"]
   TS["tailscale serve (HTTPS)"]
@@ -1519,7 +1520,7 @@ Settings `~/.terminum/settings.json` (every key optional):
 
 Layout checkpoint and last lines: `terminum-lifecycle.md` §9 Data formats.
 
-The input log (AC-147): table `inputs` of `kanban.sqlite`, a row per write into a pane: `at` and `ended` (unix ms), `sender` (`users.id`: `human`, `dispatcher`), `component` (`page`, `panel`, `dispatcher.gate`, `dispatcher.start`), `kind` (`typed`, `paste`, `path`, `prompt`, `launch`), `text`, `bytes` (all that was sent), `pane` (its key), `machine`, `session`, `window`, `program`, `cwd`, `project`, `project_name`, `run`, `tasks` (IDs, comma-separated), `agent` (its ID), `page`, `device` (`mac`, `web`), `ip`, `browser`, `tailnet_user`, `version`, `error` (tmux's refusal, else NULL). Read with `sqlite3 ~/.terminum/state/kanban.sqlite "SELECT datetime(at/1000,'unixepoch','localtime'), sender, kind, text FROM inputs ORDER BY id DESC LIMIT 20"`.
+The input log (AC-147): table `inputs` of `kanban.sqlite`, a row per write into a pane: `at` and `ended` (unix ms), `sender` (`users.id`: `human`, `dispatcher`), `component` (`page`, `panel`, `dispatcher.gate`, `dispatcher.start`, `idleexit` (terminum-agents.md AC-153), `restart` (terminum-agents.md AC-306)), `kind` (`typed`, `paste`, `path`, `prompt`, `launch`, `keys`: fixed keys such as `<C-c>`, `/exit<Enter>`), `text`, `bytes` (all that was sent), `pane` (its key), `machine`, `session`, `window`, `program`, `cwd`, `project`, `project_name`, `run`, `tasks` (IDs, comma-separated), `agent` (its ID), `page`, `device` (`mac`, `web`), `ip`, `browser`, `tailnet_user`, `version`, `error` (tmux's refusal, else NULL). Read with `sqlite3 ~/.terminum/state/kanban.sqlite "SELECT datetime(at/1000,'unixepoch','localtime'), sender, kind, text FROM inputs ORDER BY id DESC LIMIT 20"`.
 
 The interaction log (AC-175): table `user_interaction` of `kanban.sqlite`, a row per clock minute, kind, place, control and pane: `at` and `ended` (unix ms, the first and the last of them), `kind` (`click`, `key`, `scroll`, `drag`, `move`, `front`), `surface` (`sessions`, `kanban`, `history`, `dashboard`, `scheduled`, `files`, `view`, `quick`), `target` (the id of a control of the page pressed or dragged, else empty), `n` (how many), `amount` (pixels scrolled or dragged, seconds in front), `pane` and `project` (the pane shown and its project, `''` in none; NULL where the page shows no pane), `device` (`mac`, `web`, `phone`). The request's handler writes it in one transaction off the async workers; the input log's writer drops its old rows each hour.
 

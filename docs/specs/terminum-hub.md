@@ -64,6 +64,12 @@ Scenario: AC-307 failure — revocation
   When the owner revokes Studio
   Then its next call gets 401 and the pending request is cancelled
   And Partners keeps working and old Studio messages cannot receive new replies
+
+Scenario: AC-307 edge — a name in use
+  Given Studio exists
+  When the owner adds another connection named Studio
+  Then it gets 409 "Connection name already used." and no credential
+  And Studio can be deleted only once revoked; then its name can be added again as a new connection
 ```
 
 ### AC-308 — Ingress [MUST / P0]
@@ -184,6 +190,16 @@ Scenario: AC-313 failure — lost receipt
   When a bridge stops after claiming or loses a provider response
   Then the owner sees an unconfirmed delivery
   And restart cannot claim the same decision again
+
+Scenario: AC-313 failure — a webhook destination
+  Given an operator's Webhook connection
+  When its endpoint is not HTTPS on port 443, or carries credentials, a query or a fragment
+  Then the bridge stops with "Use an HTTPS destination on port 443 without credentials, query or fragment." and claims nothing
+  And a signing secret under 32 bytes stops it with "Use a signing secret of at least 32 bytes."
+  When the endpoint's host resolves to any address that is not public
+  Then the delivery fails with "Webhook requires a public address." and nothing is sent
+  When it delivers a claimed answer
+  Then it connects only to the address it checked, follows no redirect, and signs the body with Hub-Timestamp, Hub-Delivery and Hub-Signature (hex HMAC-SHA256 of the timestamp, a dot, the delivery ID, a dot and the body)
 ```
 
 ## 6. Flow and sequence diagrams
@@ -209,9 +225,10 @@ The adapter can fetch an answer after disconnecting. No request waits on a human
 
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
-| AC-307, AC-309, AC-311 | Page | Drafts survive selection changes in the open page only. File preview covers one plain text attachment. | web/static/hub.js:13 |
+| AC-307, AC-309, AC-311 | Page | Drafts survive selection changes in the open page only. File preview covers one plain text attachment. | web/static/hub.js `drafts` |
+| AC-312 | Connectors | A Webhook's refused delivery records no receipt and stays unconfirmed, while AC-312 says a refused delivery shows failed. | scripts/hub/bridge.py (the receipt after `deliver`) |
 | AC-308, AC-310 | Service | 10,000 events per connection. Remote producers need a local relay. | terminumd/src/hub/service.rs:32 |
-| AC-312, AC-313 | Connectors | Real tenant access needs DEP-308. Provider web login for public distribution remains OQ-307. | SECURITY.md:12 |
+| AC-312, AC-313 | Connectors | Real tenant access needs DEP-308. Provider web login for public distribution remains OQ-307. | SECURITY.md "Message Hub" |
 
 Follow-up coverage under AC-312 includes reply-all with visible To and Cc, Jira transitions with current
 required fields, scoped provider file retrieval, edits and deletion, access-loss reconciliation and gap recovery.
@@ -290,10 +307,10 @@ partial sync and retention must be reviewed before handling personal data.
 
 ## 11. Checklist with Definition of Done
 
-- [x] AC-307 — Isolated connections and revoked discovery in web/test/e2e_livehub.mjs.
+- [x] AC-307 — Isolated connections and revoked discovery in web/test/e2e_livehub.mjs; a name in use in `ac307_a_name_in_use`.
 - [x] AC-308 — Cross-transport retries and wrong callers in web/test/e2e_livehub.mjs.
 - [x] AC-309 — deadlines_and_mixed_thread in terminumd/src/hub/tests.rs and web/test/e2e_livehub.mjs.
 - [x] AC-310 — competing_answers_and_single_claim and invalid_or_expired in terminumd/src/hub/tests.rs.
 - [x] AC-311 — Drafts, files and filtering in web/test/e2e_livehub.mjs. Resizing in web/test/e2e_hubsplit.mjs.
 - [ ] AC-312 — Isolated fixtures in scripts/tests/test_hub.py. Pilot accounts require DEP-308.
-- [x] AC-313 — Delivery and receipt loss in scripts/tests/test_hub.py and terminumd/src/hub/tests.rs.
+- [x] AC-313 — Delivery and receipt loss in scripts/tests/test_hub.py and terminumd/src/hub/tests.rs; the webhook's destination and signature in `test_webhook`.

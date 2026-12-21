@@ -75,10 +75,10 @@ Open questions: none.
 | AC-295 | [SHOULD / P1] | A manager moves a task of its project, its subtasks with it, to another project named by its ID letters or name: each takes that project's next free ID, the old one still finds it, its session stays behind unlinked, its reason the manager's comment, never carried into a run's prompt; a subtask, and a family a run holds, waits to run or integrates, are refused. |
 | AC-283 | [MUST / P0] | A manager reads its project's setup and what it still lacks, and sets its ID letters, language, task template, agents at once and memory limits; the `terminum-onboard` skill in terminum's Claude Code plugin onboards a project from its folder with these tools, asking the user only what the folder cannot tell, and names each switch that stays the human's. |
 | AC-181 | [MUST / P0] | Every tool of `terminum mcp` runs from a shell by `terminum tool`, as the session of the pane it runs in or, outside a pane, as a token's role and project; a token is made and removed only outside terminum's panes and kept as its hash. |
-| AC-300 | [SHOULD / P1] | Any session or token tells terminum's owner by send_feedback what got in its way or could be better in terminum, its tools or the project's rules, as an issue or a suggestion; finish_task's answer names the tool; the project keeps its newest 1,000, and its manager and its Supervisor at every level read them by list_feedback, counted by tool. |
+| AC-300 | [SHOULD / P1] | A worker's or manager's session, or a token, tells terminum's owner by send_feedback what got in its way or could be better in terminum, its tools or the project's rules, as an issue or a suggestion; finish_task's answer names the tool; the project keeps its newest 1,000, and its manager and its Supervisor at every level read them by list_feedback, counted by tool. |
 | AC-301 | [SHOULD / P1] | The tools whose arguments do not say why they are called take an optional intent; terminumd keeps it beside the tool's name and whether the call was answered or refused, no tool reads it, and the project's manager and its Supervisor read them by list_intents. |
 | AC-207 | [MUST / P0] | Under a shared Codex app-server terminum takes no pane from the environment, so no session reports into another's pane or gets its role; `terminum mcp` there offers one tool saying why and how to start Codex instead, and `terminum hooks` says when such a server runs. |
-| AC-208 | [SHOULD / P1] | A run of Claude Code or Codex in a pane that terminum serves less well (a Codex under a shared app-server, an agent in its full-screen TUI) gets a window saying what is lost and how to start it otherwise, once per run on the first page that shows it; "Do not show again" turns that kind off for every browser, and Settings turns them back on. |
+| AC-208 | [SHOULD / P1] | A run of Claude Code or Codex in a pane that terminum serves less well (a Codex under a shared app-server, an agent in its full-screen TUI) gets a window saying what is lost and how to start it otherwise, once per run on the first page that shows it; "Do not show again" turns that kind off for every browser, and Settings turns them back on; a Codex whose screen asks to review hooks or says terminum's MCP server failed gets a banner saying what to check, typing nothing. |
 | AC-306 | [SHOULD / P1] | The window of a Codex under a shared app-server has Restart: on the human's press terminumd quits that Codex while it is idle with an empty box and starts it again in its pane, as it was started, with `--no-daemon`; any miss types nothing more and says why. |
 | AC-293 | [SHOULD / P1] | Each time a Claude Code or Codex session compacts its context, the terminal showing its pane gets one more small dot in its bottom left corner, kept for the session across a restart of terminumd. |
 | AC-153 | [SHOULD / P1] | Claude Code or Codex left idle in a row no page has shown for the days set in Settings (0: off, the default) gets Ctrl+C twice, then `/exit` while it still runs; its shell and session stay, and the pane says which agent ended and how to resume it. |
@@ -131,7 +131,7 @@ Scenario: AC-39 edge — a turn's end is never lost
 
 Scenario: AC-39 happy path — reminders
   When an agent in a pane not shown has waited 2.5 s
-  Then "<title> waits for your answer" stands at the terminal's top under the banners: a tile for each waiting session, as wide as its words, as many on a row as fit, the first starting where the terminal's text does (three at most on a computer, the third with "+N more"; where the floating buttons float they fold into `terminum-kanban.md` AC-117's two counters, opened there as lines across the sheet), its ? in the waiting yellow on a faint tint of it (no card, no shadow), its words cut by an ellipsis where they would not fit its row; a tile that follows one of the same project leaves its project's name out, its stripe saying it; a click opens that pane, × closes it; it goes 2.5 s after the pane stops waiting or when shown; a reminder closed or seen comes back only when the pane asks again
+  Then "<title> waits for your answer" stands at the terminal's top under the banners: a tile for each waiting session, laid out as `terminum-kanban.md` AC-117's tiles, the first starting where the terminal's text does (three at most on a computer, the third with "+N more"; where the floating buttons float they fold into `terminum-kanban.md` AC-117's two counters, opened there as lines across the sheet), its ? in the waiting yellow on a faint tint of it (no card, no shadow); a tile that follows one of the same project leaves its project's name out, its stripe saying it; a click opens that pane, × closes it; it goes 2.5 s after the pane stops waiting or when shown; a reminder closed or seen comes back only when the pane asks again
 
 Scenario: AC-39 happy path — a reminder names its project
   Given the waiting session belongs to project "Terminum" (as the list places it: a window's other panes and quick shells go with their session)
@@ -354,7 +354,7 @@ Scenario: AC-155 happy path — the catalog follows the server
 
 Scenario: AC-155 edge — measuring a call
   When either client calls execute_tool, get_tool_info or a direct tool
-  Then the local rotating log counts the outer call once, including local refusals, with the client family, role, build, catalog name, schema fingerprint, outcome and JSON reply bytes
+  Then the local rotating log `~/.terminum/logs/mcp-calls.jsonl` (its limits: terminum-lifecycle.md AC-196) counts the outer call once, including local refusals, with the client family, role, build, catalog name, schema fingerprint, outcome and JSON reply bytes
   And a successful schema request counts once per distinct tool in it
   And within five minutes for one connection, session and tool, retries count changed arguments separately from unchanged ones and count repeat schema reads
   And success records elapsed milliseconds from the first attempt and ends that series
@@ -691,7 +691,7 @@ Scenario: AC-300 edge — who sends and who reads
   When a worker, or a worker's token, calls list_feedback or list_intents, or searches for them
   Then it is refused as a manager's tool is and finds neither (AC-174)
   When the project's Supervisor calls list_feedback or list_intents at Observer, Advisor or Operator
-  Then it reads its project's; send_feedback is refused it at every level: it reports by its findings (terminum-supervisor.md AC-231)
+  Then it reads its project's; send_feedback is refused it at every level: "The Supervisor reports by its findings, not by send_feedback." (terminum-supervisor.md AC-231)
 
 Scenario: AC-300 edge — kept as model text
   When the text holds control characters, characters that hide what a line reads, or a secret's value
@@ -729,7 +729,7 @@ Scenario: AC-301 edge — what is kept
   Then its first 300 characters are kept on one line, cleaned and redacted as AC-300's text; none is refused for its intent
   And a project keeps its newest 5,000 intents
   When a call gives no intent, one that is no string or one empty after cleaning
-  Then the call runs as before and nothing is kept
+  Then the call runs as one without an intent and nothing is kept
   When a tool outside the list is called with an intent among its arguments
   Then `terminum mcp` takes it out as for any tool, the tool runs without it and nothing is kept
   And a token's call keeps none: `terminum tool` sends a token's arguments alone (AC-181)
@@ -804,14 +804,15 @@ Scenario: AC-208 failure — the choice is not kept
 
 Scenario: AC-208 happy path — Codex asks to review new or changed hooks
   Given the shown pane runs Codex and its screen shows the hook review prompt or pending reviews in /hooks
-  Then a dismissible banner below the header explains how to review individual commands for session status and how to check the separate MCP connection
+  Then a banner with × under the header says, by the screen: at Codex's "Hooks need review" prompt with "1. Review hooks": "Choose “Review hooks” or open /hooks later. Verify each Terminum command before trusting it for session status. Check tools with /mcp."; in /hooks' list ("<n> hooks need review before …" over "t trust all · enter review"): "Press Enter to inspect each hook. Here, t trusts all hooks, including those from other apps."; in one hook's details ("t trust · …"): "Check the full path and command. Press t only if you trust this hook. Terminum hooks report session status."
+  And none shows while the page still holds the screen of the pane shown before
   And it leaves the choices visible, sends no keys, grants no trust and quotes no terminal output
   When the user closes the banner it stays closed through redraws of that warning
   When the warning leaves the screen, the foreground agent changes or the page switches panes the banner clears
 
 Scenario: AC-208 failure — Codex reports a failed terminum MCP connection
   When Codex shows terminum's startup failure or timeout, or lists terminum as failed in /mcp
-  Then the banner directs the user to check the server for plans and board tools
+  Then the banner says "Terminum MCP failed to start. Check /mcp verbose in Codex to troubleshoot plans and board tools." (a failure line wrapped over two rows counts)
   And a later connected result clears that failure
   And a warning count alone, another server's failure and ordinary input show no banner
 
@@ -844,7 +845,7 @@ Scenario: AC-306 happy path — Restart starts it again in its own process
 Scenario: AC-306 happy path — the conversation it was started in
   Given the Codex was started as `codex resume 3f2a9c1e --yolo "go on"`, `codex --yolo resume --last`, `codex resume` or `codex fork 3f2a9c1e`
   Then the line is `codex --yolo resume 3f2a9c1e --no-daemon`, `codex --yolo resume --last --no-daemon`, `codex resume --no-daemon` (its picker) or `codex fork 3f2a9c1e --no-daemon`: its options as AC-153's resume reads them, then the subcommand and the session it named, never its prompt (`codex resume --last fix the tests`: `codex resume --last --no-daemon`)
-  And a Codex started without `resume` or `fork` starts a new conversation; the window says so, and that the one left stays saved (`codex resume`)
+  And a Codex started without `resume` starts a new conversation, and one started by `fork` a new fork of the session it named; the window says so, and that the one left stays saved (`codex resume`)
 
 Scenario: AC-306 failure — the press types nothing, or nothing more
   When the human presses Restart and, at the press or before any key: the page shows another pane; the pane's foreground run is no longer the Codex the window was about (`@tm-noticed` names its process); that Codex has a `-c`, `--config` or `--no-daemon`, or a process of its own under it, or no shared server runs; the pane holds Dispatcher's mark or is in a tmux mode; a human typed into the pane meanwhile; Codex's screen says "esc to interrupt" (a turn at work, under any status words), shows a question, a draft in its box, or is not known
@@ -1010,6 +1011,8 @@ sequenceDiagram
 | AC-208 | A Codex with no MCP server configured, not attached, while a shared server runs and `daemon_auto_start` is off, has no process under it either and gets the window. A Codex's own Ctrl+G editor over its inline TUI, before its run's window showed, reads as its full screen. | `terminumd/src/agentnotice.rs`, `terminumd/src/process.rs`, `terminumd/src/process/codex.rs` |
 | AC-306 | A real Codex attached to a real shared app-server is not restarted in a test: the idle exit's stand-in drawing Codex's composer is quit and a line typed into its shell; which run a press is about (`@tm-noticed`, the shared server's process) is not run on a real server. A line typed ahead into the shell while Codex ends stands before the restart's. The line starts with the word `codex`, as the window's commands do: what the shell finds by that name (its PATH, an alias), without the variables the run was started with (`CODEX_HOME=… codex`). | `terminumd/src/agentrestart.rs` |
 
+| AC-306 | A pane in a tmux mode when its run's window is made gets that window without Restart, and the window shows once per run; only the press should refuse a mode. | `terminumd/src/agentrestart.rs` `offered` |
+
 ## 8. Recommendation and ownership
 
 **Recommended approach.** terminumd reads an agent's state from its screen, the only source without an install. Where the agent's own hooks are installed they say the state over the screen under leases, and add what AC-39 and AC-97 list: `terminum hook` posts to terminumd's private socket. `terminum mcp` is a stdio MCP server, the agent's way to send a plan and records, and it posts to the same socket. A turn's end is taken from either source, once (AC-39). Records are bookmarks and reminders with `by` set, in the store the user's already use.
@@ -1124,7 +1127,7 @@ Codex's hooks.json is kept byte for byte on install and upgrade (AC-97): a missi
 
 ### Logging and observability
 
-`hook.turn_end {key, by}`, `manager.tool {tool, by, project, ok}`, `manager.not_from_pane {tool, key}`, `manager.closed {key, by}`, `tokens.from_pane {action}`, `idleexit.ended {key, kind, days, session, folder, argv, title}`, `idleexit.unsaid {pane, error}`, `idleexit.stayed {key, kind, why}`, `plans.unsaved`, `unread.unsaved`, `bookmark.deleted_by_agent`, `bookmark.changed_by_agent`, `record.closed_by_other_session {id, pane, of}`, `notes.import`, `notice.shown {key, kind, pid}`, `intents.unsaved {error}`.
+`hook.turn_end {key, by}`, `manager.tool {tool, by, project, ok}`, `manager.not_from_pane {tool, key}`, `manager.closed {key, by}`, `tokens.from_pane {action}`, `idleexit.ended {key, kind, days, session, folder, argv, title}`, `idleexit.unsaid {pane, error}`, `idleexit.stayed {key, kind, why}`, `plans.unsaved`, `unread.unsaved`, `bookmark.deleted_by_agent`, `bookmark.changed_by_agent`, `record.closed_by_other_session {id, pane, of}`, `notes.import`, `notice.shown {key, kind, pid}`, `notice.restarted {key, line}` (AC-306; a refused press logs nothing, the page says why), `intents.unsaved {error}`.
 
 ## 10. Delivery stages
 
@@ -1148,6 +1151,6 @@ All cases are shipped; nothing is staged.
 - [x] AC-301 — `cargo test feedback` (`ac301_`), `cargo test cli::mcp` (`mcp_tests.rs`: beside the arguments; `mcp_meta_tests.rs`: the schemas), `scripts/e2e_roles.py` (kept through `terminum tool`)
 - [x] AC-207 — `cargo test codexdaemon` (a shell with a shared server's words starts the real binary's checks, a pane in its environment), `cargo test cli::`
 - [x] AC-208 — `cargo test agentnotice`, `cargo test process::tests`, `web/test/e2e_notices.mjs`, `web/test/e2e_codex.mjs` (hook review and MCP warnings), `web/test/e2e_liveprogs.mjs` (real Claude Code in both TUIs, real Codex `--no-daemon` on and off the alternate screen, vim)
-- [x] AC-306 — `cargo test agentrestart` (the line; the keys on a private tmux with a stand-in Codex: quit and typed, a draft, one at work by its screen, another process in front, one that does not end), `cargo test hookopts`, `web/test/e2e_notices.mjs`
+- [x] AC-306 — `cargo test agentrestart` (the line; the keys on a private tmux with a stand-in Codex: quit and typed, a draft, one at work by its screen, another process in front, one that does not end), `cargo test hookopts`, `web/test/e2e_notices.mjs`, `web/test/e2e_look.mjs` (Close alone and primary without Restart)
 - [x] AC-293 — `cargo test tmux::compactions`, `cargo test cli::` (`hooks_tests.rs`: PostCompact in both agents, the line for Codex's older hooks), `scripts/e2e_hooks.py` (both agents' payloads through `terminum hook`, kept across a restart), `web/test/e2e_compacts.mjs`
 - [x] AC-153 — `cargo test idle_exit` (keys and the summary on a private tmux with a stand-in agent), `cargo test idle_summary`, `cargo test hookargv`, `cargo test hookopts`, `cargo test tmux::hookstate`, `cargo test settings`, `web/test/e2e_header.mjs`
