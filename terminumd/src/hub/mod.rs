@@ -81,6 +81,8 @@ fn parse<T: serde::de::DeserializeOwned>(data: Value) -> Result<T> {
 
 fn transact(dir: &Path, op: impl FnOnce(&Connection, i64) -> Reply) -> Reply {
     let mut db = Connection::open(dir.join("hub.sqlite"))?;
+    // under the socket's request time (links::REQUEST_MOST), so a held lock answers 503, never a bare timeout
+    db.busy_timeout(std::time::Duration::from_secs(2))?;
     db.execute_batch(SCHEMA)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let now = crate::tasks::ops::now();

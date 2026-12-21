@@ -1010,7 +1010,6 @@ sequenceDiagram
 | AC-207 | A real Codex attached to a real shared app-server is not run in a test: a shell with the server's words stands in for it; the session list shows nothing for such a Codex but its screen's state (the user is told by AC-208's window). | `terminumd/src/cli/codexdaemon.rs` |
 | AC-208 | A Codex with no MCP server configured, not attached, while a shared server runs and `daemon_auto_start` is off, has no process under it either and gets the window. A Codex's own Ctrl+G editor over its inline TUI, before its run's window showed, reads as its full screen. | `terminumd/src/agentnotice.rs`, `terminumd/src/process.rs`, `terminumd/src/process/codex.rs` |
 | AC-306 | A real Codex attached to a real shared app-server is not restarted in a test: the idle exit's stand-in drawing Codex's composer is quit and a line typed into its shell; which run a press is about (`@tm-noticed`, the shared server's process) is not run on a real server. A line typed ahead into the shell while Codex ends stands before the restart's. The line starts with the word `codex`, as the window's commands do: what the shell finds by that name (its PATH, an alias), without the variables the run was started with (`CODEX_HOME=… codex`). | `terminumd/src/agentrestart.rs` |
-
 | AC-306 | A pane in a tmux mode when its run's window is made gets that window without Restart, and the window shows once per run; only the press should refuse a mode. | `terminumd/src/agentrestart.rs` `offered` |
 
 ## 8. Recommendation and ownership
