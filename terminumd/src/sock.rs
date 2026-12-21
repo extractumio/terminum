@@ -155,6 +155,12 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     }
     let mut ev = ev;
     let _dispatch = app.hooks.dispatch.lock();
+    // a turn's end with a plan item in progress is asked about once: that Stop is held back, the turn goes on (AC-97)
+    match crate::plans::stop_gate(&app, &key, &ev) {
+        crate::plans::Gate::Ask(text) => return Json(json!({"close_plan": text})).into_response(),
+        crate::plans::Gate::Drop => return StatusCode::NO_CONTENT.into_response(),
+        crate::plans::Gate::Pass => {}
+    }
     if let Some(text) = crate::messages::own::scheduled(&ev) {
         app.hooks.scheduled.remember(&key, text);
         let a = app.clone();

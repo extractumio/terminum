@@ -77,9 +77,9 @@ fn install_points_every_command_at_terminum_host_once() {
     assert_eq!(std::fs::read_link(&prog).unwrap(), Path::new("terminumd-agent"), "a link to the helper");
     assert_eq!(mode(&h.home.path(".terminum/run")) & 0o777, 0o700);
     let plugin = h.home.path(".terminum/hooks/claude/plugins/terminum");
-    assert_eq!(json(&plugin.join("hooks/hooks.json"))["hooks"]["Stop"][0]["hooks"][0]["command"], format!("{prog} hook claude"));
+    assert_eq!(json(&plugin.join("hooks/hooks.json"))["hooks"]["StopFailure"][0]["hooks"][0]["command"], format!("{prog} hook claude"));
     assert_eq!(json(&plugin.join(".mcp.json"))["mcpServers"]["terminum"]["command"], prog.as_str());
-    assert_eq!(json(&h.codex.join("hooks.json"))["hooks"]["Stop"][0]["hooks"][0]["command"], format!("{prog} hook codex"));
+    assert_eq!(json(&h.codex.join("hooks.json"))["hooks"]["SubagentStop"][0]["hooks"][0]["command"], format!("{prog} hook codex"));
     assert!(std::fs::read_to_string(h.codex.join("config.toml")).unwrap().contains(&format!("command = \"{prog}\"")));
     assert!(calls(&h).contains("plugin install terminum@terminum-local --scope user"));
 
@@ -109,13 +109,13 @@ fn refresh_rewrites_only_when_the_content_differs() {
     assert_eq!(std::fs::read_to_string(h.home.path(".terminum/hooks/claude.installed")).unwrap(), "otherbuild");
     // the hook command changed: the plugin updated in place (never uninstalled first)
     let mut v = json(&plugin.join("hooks/hooks.json"));
-    v["hooks"]["Stop"][0]["hooks"][0]["command"] = "/old/terminum hook claude".into();
+    v["hooks"]["StopFailure"][0]["hooks"][0]["command"] = "/old/terminum hook claude".into();
     std::fs::write(plugin.join("hooks/hooks.json"), v.to_string()).unwrap();
     assert_eq!(go(&h, "install", true)[0], format!("{M} claude installed"));
     let c = calls(&h);
     assert!(c.contains("plugin marketplace update terminum-local") && c.contains("plugin update terminum@terminum-local"), "{c}");
     assert_eq!(c.matches("plugin uninstall").count(), 1, "only the first install's: {c}");
-    assert_eq!(json(&plugin.join("hooks/hooks.json"))["hooks"]["Stop"][0]["hooks"][0]["command"],
+    assert_eq!(json(&plugin.join("hooks/hooks.json"))["hooks"]["StopFailure"][0]["hooks"][0]["command"],
                format!("{} hook claude", h.home.path(".terminum/bin/terminum-host").display()));
 }
 

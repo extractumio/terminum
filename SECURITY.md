@@ -108,7 +108,9 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
 - **Coding agents' hooks** send a few fields of each event, never a tool's output, a file's text or
   the agent's answer, only to terminumd's socket, or on a host to a Mac's link. **Left**: any
   process of yours can post a made-up event: it changes what a pane or a card shows and can move the
-  task of a session Dispatcher started; none of its words runs or reaches tmux.
+  task of a session Dispatcher started; none of its words runs or reaches tmux. A plan with a step in
+  progress, made up the same way, has that agent asked once at its turn's end to close its plan, in
+  terminum's fixed words and counts (`terminum-agents.md` AC-97).
 - **Codex's trust of terminum's hooks** is by the entry's hash, not the program's: **an upgrade of
   terminum changes what the hook does without a new trust prompt.** Its MCP tools are approved
   without a prompt.

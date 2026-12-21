@@ -428,6 +428,11 @@ impl Hooks {
         self.recs.lock().get(key).is_some_and(|r| r.state == Some(State::Working) && r.at.elapsed() < r.working_lease())
     }
 
+    /// Whether subagents of pane `key`'s agent run, as its hooks counted them.
+    pub fn has_subs(&self, key: &str) -> bool {
+        self.recs.lock().get(key).is_some_and(|r| !r.subs.is_empty())
+    }
+
     /// Whether pane `key`'s agent has hooks that spoke (its prompts come from them).
     pub fn has(&self, key: &str) -> bool {
         self.recs.lock().contains_key(key)

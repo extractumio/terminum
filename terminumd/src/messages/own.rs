@@ -78,10 +78,10 @@ pub fn scheduled(ev: &Value) -> Option<&str> {
 
 /// Whether hook event `ev` of pane `key` is a prompt of the agent's own turn: a `source` Claude Code
 /// gives decides ("user", "sdk": a human's even in words the agent scheduled), else, none or one not
-/// known, the scheduled texts.
+/// known, the scheduled texts; terminum's question at a turn's end (AC-97), which Codex takes as a prompt.
 pub fn turn(scheduled: &Scheduled, key: &str, ev: &Value) -> bool {
     let Some(prompt) = ev["prompt"].as_str().filter(|_| ev["event"] == "UserPromptSubmit") else { return false };
-    super::injected(prompt) || match ev["source"].as_str() {
+    super::injected(prompt) || crate::plans::closing(prompt) || match ev["source"].as_str() {
         Some("user" | "sdk") => false,
         Some(s) if SOURCES.contains(&s) => true,
         _ => scheduled.has(key, prompt),

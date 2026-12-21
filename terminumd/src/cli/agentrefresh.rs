@@ -97,29 +97,33 @@ pub fn remove(ctx: &Ctx) {
     }
 }
 
-/// Only terminum's prompt and session-end commands run in the foreground.
+/// Only terminum's prompt, turn-end and session-end commands run in the foreground.
 pub fn codex_sync_hooks(v: &mut Value, cmd: &str) -> Vec<&'static str> {
-    let prompt_cmd = agentsetup::prompt_command(cmd);
+    let (prompt_cmd, stop_cmd) = (agentsetup::prompt_command(cmd), agentsetup::stop_command(cmd));
     let mut messages = Vec::new();
     if codex_sync_hook(v, "SessionEnd", cmd, None) {
         messages.push(CODEX_RETRUST);
     }
-    if codex_sync_hook(v, "UserPromptSubmit", cmd, Some(&prompt_cmd)) {
+    if codex_sync_hook(v, "UserPromptSubmit", cmd, Some((&prompt_cmd, agentsetup::FOREGROUND_TIMEOUT))) {
         messages.push("Codex: trust terminum's changed UserPromptSubmit hook in /hooks once.");
+    }
+    if codex_sync_hook(v, "Stop", cmd, Some((&stop_cmd, agentsetup::STOP_TIMEOUT))) {
+        messages.push("Codex: trust terminum's changed Stop hook in /hooks once.");
     }
     messages
 }
 
-fn codex_sync_hook(v: &mut Value, event: &str, cmd: &str, prompt_cmd: Option<&str>) -> bool {
+/// `event`'s entry of terminum's in the foreground; `own`: the command with its flag and the limit it runs under.
+fn codex_sync_hook(v: &mut Value, event: &str, cmd: &str, own: Option<(&str, u64)>) -> bool {
     let mut changed = false;
     let entries = v.get_mut("hooks").and_then(|h| h.get_mut(event)).and_then(Value::as_array_mut);
     for e in entries.into_iter().flatten() {
         for h in e.get_mut("hooks").and_then(Value::as_array_mut).into_iter().flatten()
-            .filter(|h| h["command"] == cmd || (prompt_cmd.is_some() && agentsetup::owns_command(h, cmd))) {
+            .filter(|h| h["command"] == cmd || (own.is_some() && agentsetup::owns_command(h, cmd))) {
             changed |= h.as_object_mut().and_then(|o| o.remove("async")).is_some();
-            if let Some(p) = prompt_cmd && (h["command"] != p || h["timeout"] != agentsetup::FOREGROUND_TIMEOUT) {
-                h["command"] = serde_json::json!(p);
-                h["timeout"] = serde_json::json!(agentsetup::FOREGROUND_TIMEOUT);
+            if let Some((own_cmd, timeout)) = own && (h["command"] != own_cmd || h["timeout"] != timeout) {
+                h["command"] = serde_json::json!(own_cmd);
+                h["timeout"] = serde_json::json!(timeout);
                 changed = true;
             }
         }

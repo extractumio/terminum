@@ -74,8 +74,15 @@ pub(super) fn prompt_command(cmd: &str) -> String {
     format!("{cmd} {}", super::hook::PROMPT_CONTEXT)
 }
 
-fn foreground(cmd: &str) -> Value {
-    json!({"hooks": [{"type": "command", "command": cmd, "timeout": FOREGROUND_TIMEOUT}]})
+/// The Stop hook's command: in the foreground, it can ask that the plan be closed (AC-97).
+pub(super) fn stop_command(cmd: &str) -> String {
+    format!("{cmd} {}", super::hook::STOP_CHECK)
+}
+/// The Stop hook's limit, a background end event's: it also reads the turn's usage.
+pub(super) const STOP_TIMEOUT: u64 = 3;
+
+fn foreground(cmd: &str, timeout: u64) -> Value {
+    json!({"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]})
 }
 
 pub(super) fn marker(ctx: &Ctx) -> PathBuf {
@@ -122,17 +129,18 @@ fn is_ours(entry: &Value, cmd: &str) -> bool {
 
 pub(super) fn owns_command(hook: &Value, cmd: &str) -> bool {
     hook["command"].as_str().is_some_and(|s| {
-        s == cmd || s.strip_prefix(cmd).and_then(|rest| rest.strip_prefix(' ')) == Some(super::hook::PROMPT_CONTEXT)
+        s == cmd || s.strip_prefix(cmd).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|flag| [super::hook::PROMPT_CONTEXT, super::hook::STOP_CHECK].contains(&flag))
     })
 }
 
 /// The hooks file of Claude Code's plugin: every lifecycle event runs `cmd` in the background, and
-/// the prompt and tool batch run in the foreground to carry context (AC-97, AC-209).
+/// the prompt and tool batch run in the foreground to carry context, the Stop to carry the plan's question (AC-97, AC-209).
 pub fn claude_hooks(cmd: &str) -> Value {
     let mut hooks: serde_json::Map<String, Value> = CLAUDE_EVENTS.iter()
         .map(|e| (e.to_string(), json!([entry(cmd)]))).collect();
-    hooks.insert("UserPromptSubmit".into(), json!([foreground(&prompt_command(cmd))]));
-    hooks.insert("PostToolBatch".into(), json!([foreground(cmd)]));
+    hooks.insert("UserPromptSubmit".into(), json!([foreground(&prompt_command(cmd), FOREGROUND_TIMEOUT)]));
+    hooks.insert("PostToolBatch".into(), json!([foreground(cmd, FOREGROUND_TIMEOUT)]));
+    hooks.insert("Stop".into(), json!([foreground(&stop_command(cmd), STOP_TIMEOUT)]));
     json!({"description": "terminum: tells terminumd what this session does (terminum hooks)", "hooks": hooks})
 }
 

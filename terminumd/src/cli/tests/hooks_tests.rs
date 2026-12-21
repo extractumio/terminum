@@ -39,7 +39,9 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
     assert_eq!(v["other"], 1);
     assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2, "theirs kept, ours added");
     assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], ".*");
-    assert_eq!(v["hooks"]["Stop"][1]["hooks"][0]["async"], true);
+    // AC-97: the turn's end runs in the foreground, so it can carry the plan's question
+    assert_eq!(v["hooks"]["Stop"][1], json!({"hooks": [{"type": "command", "command": format!("{CMD} --stop-check"), "timeout": 3}]}));
+    assert_eq!(v["hooks"]["SubagentStop"][0]["hooks"][0]["async"], true);
     // AC-293: a compaction's end, counted; no tool, no matcher
     assert_eq!(v["hooks"]["PostCompact"], json!([{"hooks": [{"type": "command", "command": CMD, "async": true, "timeout": 3}]}]));
     assert_eq!(codex_add(Some(&v.to_string()), CMD).unwrap(), v, "a second install changes nothing");
@@ -55,7 +57,7 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
 fn claudes_plugin_runs_context_carriers_in_the_foreground() {
     let v = claude_hooks("/x/terminum hook claude");
     // AC-218: the compaction sensor runs with the background lifecycle hooks; AC-293: a compaction's end, counted
-    for e in ["SessionStart", "PreToolUse", "PermissionRequest", "Notification", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "SessionEnd"] {
+    for e in ["SessionStart", "PreToolUse", "PermissionRequest", "Notification", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "SessionEnd"] {
         let h = &v["hooks"][e][0]["hooks"][0];
         assert_eq!((h["command"].as_str(), h["async"].as_bool()), (Some("/x/terminum hook claude"), Some(true)), "{e}");
     }
@@ -63,6 +65,8 @@ fn claudes_plugin_runs_context_carriers_in_the_foreground() {
     // the reminder's carrier: Claude Code delivers no async hook's output (AC-97)
     assert_eq!(v["hooks"]["PostToolBatch"], json!([{"hooks": [{"type": "command", "command": "/x/terminum hook claude", "timeout": 2}]}]));
     assert_eq!(v["hooks"]["UserPromptSubmit"], json!([{"hooks": [{"type": "command", "command": "/x/terminum hook claude --prompt-context", "timeout": 2}]}]));
+    // the plan's question at a turn's end: only a foreground Stop hook's decision reaches the agent (AC-97)
+    assert_eq!(v["hooks"]["Stop"], json!([{"hooks": [{"type": "command", "command": "/x/terminum hook claude --stop-check", "timeout": 3}]}]));
 }
 
 #[test]
@@ -96,7 +100,7 @@ fn install_status_and_remove_with_codex_and_a_stub_claude() {
     assert!(calls.contains(&format!("plugin marketplace add {}", ctx.root.join("hooks/claude").display())), "{calls}");
     assert!(calls.contains("plugin install terminum@terminum-local --scope user"), "{calls}");
     let plugin: Value = serde_json::from_str(&std::fs::read_to_string(ctx.root.join("hooks/claude/plugins/terminum/hooks/hooks.json")).unwrap()).unwrap();
-    assert_eq!(plugin["hooks"]["Stop"][0]["hooks"][0]["command"], agentsetup::command(&ctx, "claude"));
+    assert_eq!(plugin["hooks"]["StopFailure"][0]["hooks"][0]["command"], agentsetup::command(&ctx, "claude"));
     for (path, text) in agentsetup::SKILLS {
         assert_eq!(std::fs::read_to_string(ctx.root.join("hooks/claude/plugins/terminum").join(path)).unwrap(), text, "{path} ships in the plugin (AC-283)");
     }

@@ -3,7 +3,8 @@
 //! tool (the `plan` of a hook event, cli/hookplan.rs) or from `terminum mcp`; MCP items count
 //! only while the session has no plan of its tool. A new session in the pane (another session
 //! id, another agent, the program changed) archives the plan. Percent is the items' alone. A
-//! working turn whose plan went stale gets a reminder through the hooks (`reminder`).
+//! working turn whose plan went stale gets a reminder through the hooks (`reminder`), a turn
+//! ending with an item in progress a question (plans_stop.rs).
 //! Times are unix seconds, given by the caller.
 
 use std::collections::HashMap;
@@ -14,8 +15,6 @@ use serde_json::Value;
 
 /// Plans archived kept at most.
 const ARCHIVED: usize = 50;
-/// A finished plan stays on its row this long after its last update once its turn is over.
-const FINISHED_SHOWN: u64 = 600;
 /// A turn with no plan is reminded once it has worked this long.
 const NO_PLAN_AFTER: u64 = 600;
 /// The reminder's threshold: a sixth of the turn so far, within these.
@@ -53,12 +52,15 @@ pub struct Plan {
     pub updated: u64,
     pub turn_started: Option<u64>,
     pub reminded_at: Option<u64>,
+    /// When its turn's end was last asked to close it (plans_stop.rs).
+    #[serde(default)]
+    pub stop_asked: Option<u64>,
 }
 
 impl Plan {
     fn new(agent: &str, session: &str, now: u64) -> Self {
         Plan { agent: agent.into(), session: session.into(), items: Vec::new(), source: Source::Tool, incomplete: false, title: None,
-               doing: None, eta_at: None, eta_given: None, updated: now, turn_started: None, reminded_at: None }
+               doing: None, eta_at: None, eta_given: None, updated: now, turn_started: None, reminded_at: None, stop_asked: None }
     }
 
     fn done(&self) -> usize {
@@ -151,6 +153,8 @@ pub const UNKNOWN: &str = "agent";
 pub struct Plans {
     cur: Mutex<HashMap<String, Plan>>,
     archived: Mutex<Vec<(String, Plan)>>,
+    /// the panes whose Stop is held back for its question (plans_stop.rs); never saved
+    held: Mutex<std::collections::HashSet<String>>,
     /// each tmux server's identity by its keys' start (store.rs)
     servers: Mutex<HashMap<String, String>>,
 }
@@ -197,7 +201,7 @@ impl Plans {
     }
 
     /// A turn began (UserPromptSubmit). A finished plan was the last request's: archived, the
-    /// new request starts without one (it showed 100% from the start).
+    /// new request starts without one (its row showed 100% until now).
     pub fn turn(&self, key: &str, agent: &str, session: Option<&str>, now: u64) {
         let mut cur = self.cur.lock();
         if cur.get(key).is_some_and(Plan::finished) {
@@ -322,13 +326,11 @@ impl Plans {
         Some((format!("{}/{}", plan.agent, plan.session), plan.eta_at?, plan.updated))
     }
 
-    /// The row's summary of the pane's plan; None without items, and for a finished one whose
-    /// turn is over FINISHED_SHOWN after its last update (it stayed at 100% for good). Stale
-    /// only while the pane works (`working`: its hooks say so).
+    /// The row's summary of the pane's plan; None without items. A finished one stays at 100%
+    /// until the next request archives it (`turn`). Stale only while the pane works (`working`:
+    /// its hooks say so).
     pub fn row(&self, key: &str, working: bool, now: u64) -> Option<Row> {
-        self.cur.lock().get(key)
-            .filter(|p| working || !p.finished() || now.saturating_sub(p.updated) < FINISHED_SHOWN)
-            .and_then(|p| row(p, working, now))
+        self.cur.lock().get(key).and_then(|p| row(p, working, now))
     }
 
     pub fn details(&self, key: &str, working: bool, now: u64) -> Option<Details> {
@@ -387,6 +389,9 @@ pub mod rules;
 
 #[path = "plans_store.rs"]
 mod store;
+#[path = "plans_stop.rs"]
+mod stop;
+pub use stop::{closing, stop_gate, Gate};
 pub use store::{carries_context, flush, hook_event, remind_event, save, seen};
 
 #[cfg(test)]
