@@ -107,7 +107,23 @@ fn start_next(store: &Store, home: &Path, project: &str, now: i64) -> Result<(),
 
 /// The candidate's tree: a worktree of the project's repository, detached, kept for its caches (§9).
 fn tree_at(p: &Place, project: &str, candidate: &str) -> Result<PathBuf, String> {
-    worktree(p, integration::tree_in(&p.home, project), candidate).map_err(|e| format!("The candidate's tree could not be made: {e}"))
+    let tree = integration::tree_in(&p.home, project);
+    if let Some(before) = integration::tree_before(&p.home, project).filter(|b| *b != tree && b.join(".git").exists()) {
+        carry(p, &before, &tree);
+    }
+    worktree(p, tree, candidate).map_err(|e| format!("The candidate's tree could not be made: {e}"))
+}
+
+/// The tree made before settings.json named another place for the trees (AC-317): moved there with its caches where
+/// git can (the same disk) and none stands there yet; else removed, so none is left behind, and the new one's build is cold once.
+fn carry(p: &Place, before: &Path, tree: &Path) {
+    let (from, to) = (before.to_string_lossy(), tree.to_string_lossy());
+    let moved = !tree.exists() && std::fs::create_dir_all(tree.parent().unwrap_or(tree)).is_ok()
+        && git::run(&p.repo, &["worktree", "move", &from, &to]).is_ok();
+    if !moved {
+        let removed = git::run(&p.repo, &["worktree", "remove", "--force", &from]);
+        tracing::info!(event = "integration.tree.left", from = %from, to = %to, removed = removed.is_ok(), "the candidate's tree is made anew where settings.json says");
+    }
 }
 
 /// A detached worktree of the project's repository at `commit`, made or moved there, clean.
@@ -435,4 +451,7 @@ pub(super) fn after_after(s: &Settings) -> &'static str {
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 pub(crate) mod tests;
+#[cfg(test)]
+#[path = "carry_tests.rs"]
+mod carry_tests;
 

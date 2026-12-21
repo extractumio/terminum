@@ -1811,7 +1811,7 @@ What `~/.terminum` holds, and what keeps each entry bounded. An entry with no ru
 | `logs/` | diagnostic logs, traces | "Log retention" above (AC-196) |
 | `tmp/` | pasted and uploaded files | 7 days, daily sweep (terminum-terminal.md AC-36) |
 | `sessions/<id>/` | a project's answer ends, quote numbers, asked quotes | ends: "Log retention"; a pane's asked quotes 180 days after its last; a pane's number (a few bytes) while the folder stays; the folder 180 days after its last write (AC-316) |
-| `integration/<project>/` | the candidate's tree, verify trees, step logs | logs: "Log retention"; the tree's build cache: AC-206; a verify tree goes with its Verify (terminum-integration.md §9) |
+| `integration/<project>/` | the candidate's tree, verify trees (both elsewhere when settings.json names `integration.trees`, terminum-integration.md AC-317), step logs | logs: "Log retention"; the tree's build cache: AC-206; a verify tree goes with its Verify (terminum-integration.md §9) |
 | `<app>/kanban.sqlite` (`-wal`, `-shm`) | the store | history tables: "Log retention"; the Supervisor's samples and counters by their own retention (terminum-supervisor.md §9); tasks, events and their files are the user's records, kept |
 | `<app>/kanban.sqlite.bak-<version>` | the store before an upgrade | the two newest and any under 7 days, judged at an upgrade, a start and daily (terminum-kanban.md AC-119, AC-316) |
 | `<app>/kanban.sqlite.bad-<time>`, `<name>.bak` | a store or a state file that could not be read, set aside | `<name>.bak`: one, replaced; a set-aside store is the user's to recover or remove, never removed by terminumd |

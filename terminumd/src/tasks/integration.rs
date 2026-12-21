@@ -219,13 +219,36 @@ pub fn stays_here(tx: &Transaction, project: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where settings.json has the trees made (`integration.trees`, AC-317); none: beside their logs.
+static TREES: parking_lot::RwLock<Option<PathBuf>> = parking_lot::RwLock::new(None);
+
+/// The running terminumd's setting, at its start and when settings.json changes.
+pub fn set_trees(dir: Option<PathBuf>) {
+    *TREES.write() = dir;
+}
+
 pub fn tree_of(project: &str) -> PathBuf {
     tree_in(&crate::config::tm_home(), project)
 }
 
-/// The candidate's tree under terminum's folder `home`; its logs beside it.
+/// A project's folder under terminum's folder `home`: its logs, and its trees unless settings.json names another place.
+fn folder_in(home: &FsPath, project: &str) -> PathBuf {
+    home.join("integration").join(project)
+}
+
+/// The folder every project's trees are in (AC-317): the one settings.json names, else terminum's own under `home`.
+pub fn trees_in(home: &FsPath) -> PathBuf {
+    TREES.read().clone().unwrap_or_else(|| home.join("integration"))
+}
+
+/// The candidate's tree, kept for its build's caches.
 pub fn tree_in(home: &FsPath, project: &str) -> PathBuf {
-    home.join("integration").join(project).join("tree")
+    trees_in(home).join(project).join("tree")
+}
+
+/// The candidate's tree where terminum made it before settings.json named another place; none when it names none.
+pub fn tree_before(home: &FsPath, project: &str) -> Option<PathBuf> {
+    TREES.read().is_some().then(|| folder_in(home, project).join("tree"))
 }
 
 /// A queued task's own tree, where Prepare and Verify run at its commit (AC-198), beside the candidate's.
@@ -238,14 +261,14 @@ pub fn agent_tree_in(home: &FsPath, project: &str, number: i64) -> PathBuf {
     tree_in(home, project).with_file_name(format!("agent-{number}"))
 }
 
-/// Where one attempt of a queued task's Prepare and Verify keeps its log, beside its tree (AC-198).
+/// Where one attempt of a queued task's Prepare and Verify keeps its log (AC-198): in terminum's folder, wherever the trees are.
 pub fn verify_log_in(home: &FsPath, project: &str, number: i64, attempt: &str) -> PathBuf {
-    tree_in(home, project).with_file_name(format!("verify-{number}.{attempt}.log"))
+    folder_in(home, project).join(format!("verify-{number}.{attempt}.log"))
 }
 
-/// Where a batch's round keeps the log of its `step` (check, publish, after), beside its tree.
+/// Where a batch's round keeps the log of its `step` (check, publish, after).
 pub fn log_in(home: &FsPath, project: &str, batch: i64, round: i64, step: &str) -> PathBuf {
-    tree_in(home, project).with_file_name(format!("batch-{batch}.{round}.{step}.log"))
+    folder_in(home, project).join(format!("batch-{batch}.{round}.{step}.log"))
 }
 
 /// "What runs", in terminumd's words: each line with the folder it runs in, and what it gets.

@@ -262,6 +262,7 @@ async fn serve() {
     logging(writer);
     let dir = config::app_dir();
     let looks = looks::Looks::load(&home);
+    tasks::integration::set_trees(looks.settings.read().trees_dir());   // where integration's trees are made (AC-317)
     let (port, socket, history) = {
         let s = looks.settings.read();
         (s.port, s.tmux_socket.clone(), s.tmux_history as usize)

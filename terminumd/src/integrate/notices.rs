@@ -181,7 +181,7 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
         heads.extend(entries.into_iter().enumerate().filter_map(|(i, e)| {
             Some(Head { files: changed(&p.repo, &target, &e.commit)?, task: e.task, id: e.id, head: e.commit, queued: Some(ordinal(i + 1)) })
         }));
-        let loose = if heads.iter().any(|h| h.queued.is_none()) { loose_trees(&p.repo, &home.join("integration"), &target, &ours, &heads, sessions) } else { Vec::new() };
+        let loose = if heads.iter().any(|h| h.queued.is_none()) { loose_trees(&p.repo, &crate::tasks::integration::trees_in(home), &target, &ours, &heads, sessions) } else { Vec::new() };
         let mut found: HashMap<&str, Vec<String>> = HashMap::new();
         for (i, a) in heads.iter().enumerate().filter(|(_, h)| h.queued.is_none()) {
             moved(store, a, &p.repo, &p.s.target, &target, now)?;
