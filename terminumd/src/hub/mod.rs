@@ -154,11 +154,8 @@ pub fn start(app: Shared) {
         .route("/v1/answers", get(answers))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(app);
-    tokio::spawn(async move {
-        if axum::serve(listener, router).await.is_err() {
-            tracing::error!(event = "hub.serve");
-        }
-    });
+    // bounded as the hosts' links are: its connections, and each request's time (none waits here)
+    tokio::spawn(crate::links::serve(listener, router, crate::links::CONNS_MOST, crate::links::REQUEST_MOST));
 }
 
 async fn authenticated(

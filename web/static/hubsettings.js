@@ -7,7 +7,7 @@ import { $, api } from "./msgpage.js";
 
 export const hub = (op, args = {}) => api("/api/hub", { method: "POST", body: { op, ...args } });
 const box = $("hubbox");
-export const closeBox = () => box.close();
+const closeBox = () => box.close();
 box.addEventListener("close", () => { if (!box.open) box.replaceChildren(); });
 
 function dialog(title, ...children) {

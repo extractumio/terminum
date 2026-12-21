@@ -322,8 +322,8 @@ fn candidates<'a>(tx:&Transaction, project:&str, gate:&'a Gate, now:i64) -> Resu
             if let Some((_,effort))=costs.iter().find(|(metric,_)| metric==o.metric) { o.effort = *effort; }
         }
     }
-    found.sort_by(|a,b| (a.metric != BLOCKER,a.optimization,!a.metric.ends_with(".failure"))
-        .cmp(&(b.metric != BLOCKER,b.optimization,!b.metric.ends_with(".failure"))).then_with(|| b.score().total_cmp(&a.score())));
+    let class = |o:&Opportunity| (o.metric != BLOCKER,o.optimization,!o.metric.ends_with(".failure"));
+    found.sort_by(|a,b| class(a).cmp(&class(b)).then_with(|| b.score().total_cmp(&a.score())));
     Ok(found)
 }
 
