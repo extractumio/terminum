@@ -755,7 +755,7 @@ Scenario: AC-199 happy path — agents
 
 Scenario Outline: AC-199 failure — refused, said, nothing kept
   When <what>
-  Then it is refused, "<words>", and the field shows what is kept
+  Then it is refused, "<words>", and the field shows what is kept: the value terminumd took last, also one it took since the pane was drawn (the pane is not drawn anew while one of its fields has the focus)
   Examples:
     | what | words |
     | a title's word and Type disagree | The title says Bug: and Type says Debt: give one. |
