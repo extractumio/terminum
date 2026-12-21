@@ -248,6 +248,9 @@ Scenario: AC-97 happy path — terminum's MCP tools
   Then it answers "Plan stored: 3 of 7 completed (43%), ETA ~17:40." and the row shows "43%"; the ETA is the call's time plus 45 minutes, shown as the agent's estimate; an absolute time from the agent is never taken
   When the session also keeps a built-in plan (TaskCreate, TodoWrite, update_plan)
   Then the MCP call's items are not applied ("Doing and ETA stored; items follow your own plan tool (3 of 7 completed), so the items sent were not taken, ETA ~17:40.") and a later built-in plan replaces MCP items; doing, title and ETA are kept on either
+  When the agent calls update_session_plan {doing: "Run the linter", eta_minutes: 10} with no items, a plan stored for the session (its own plan tool's, or this tool's)
+  Then the items stay and doing, title and ETA change: "Stored; the plan's items stay as they were (3 of 7 completed), ETA ~17:05."
+  And with no plan stored it is refused: "items is required: this session has no plan yet. …", with an example of the whole call
   When the agent calls get_session_plan {}
   Then it answers the stored plan as lines "[x] …", "[>] …", "[ ] …", "[!] …"
 
@@ -290,7 +293,7 @@ Scenario: AC-97 failure — tools refused
   Then each tool answers an error "terminum is not running; go on without it."
   When nothing answers as the agent starts in a pane (terminumd restarting, a host's link down)
   Then the tools and instructions are offered all the same (an agent lists them once, at its start): each call answers that error until terminumd or the link is back, then works, or says the session is not in a terminum pane; the sinks (a host's `run/mac-*.sock` too) are listed at each call, so a link that comes up later serves the session. An agent in a pane terminum does not serve, started while nothing answered, carries the tools; terminum's MCP server is installed only where the user asked for it (`terminum hooks install`, a host's coding agents' progress)
-  When update_session_plan has no items, over 50, an item over 200 characters, or a status not pending, in_progress, completed or blocked
+  When update_session_plan has an empty list of items, over 50, an item over 200 characters, a status not pending, in_progress, completed or blocked, or nothing to store (no items, doing, eta_minutes or title)
   Then it answers an error naming the limit or the allowed values (an empty list: "send the whole plan"), and nothing is stored; eta_minutes outside 1–1440 is refused the same way
   When plans.json cannot be written or does not parse
   Then terminumd's log says why; a file that does not parse is set aside as plans.json.bak and an empty state starts
@@ -337,11 +340,11 @@ Scenario: AC-155 happy path — listed, found, run
   Given `terminum mcp` started by the agent in a terminum pane
   When the agent lists the tools
   Then it gets search_tools, get_tool_info, execute_tool and update_session_plan (the plan, sent at every step with a schema the client checks), nothing else
-  And wherever terminum's instructions, reminder or Dispatcher's fixed prompts name another tool, they write its call: `execute_tool("finish_task", {id, result})`, `execute_tool("get_task", {id})`, `execute_tool("get_file", {task, name})`, `execute_tool("create_task", {title, severity, text})`, `execute_tool("ask_human", {id, questions})`, each argument the tool's own and every required one there; the instructions say that any other tool is found with search_tools and run with execute_tool(name, arguments)
+  And wherever terminum's instructions, reminder or Dispatcher's fixed prompts name another tool, they write its call: `execute_tool("finish_task", {id, result})`, `execute_tool("get_task", {id})`, `execute_tool("get_file", {task, name})`, `execute_tool("create_task", {title, type, severity, text})`, `execute_tool("ask_human", {id, questions})`, each argument the tool's own and every required one there; the instructions write the plan's call with its shape, `update_session_plan {items: [{text, status}]}`, and say that any other tool is found with search_tools and run with execute_tool(name, arguments): a client that defers the tools' schemas shows the agent these words alone before its first call
   And they say to call finish_task before stopping, and ask_human when the step left is a human's, so its task waits in WAIT FOR HUMAN rather than staying IN PROGRESS with its agent stopped (terminum-supervisor.md AC-213 `flow.stuck`)
   When the agent calls search_tools {query: "change a task's priority"}
   Then it answers "Tools for "change a task's priority", best first (? optional):", then at most 5 numbered lines, the first "1. update_task(archive?: yes, id, parent?, reason?, severity?: P0|P1|P2|P3, text?, title?) [tasks]: Changes a task of your project: …", each a tool's signature (enums inline), its area and its description's first sentence; then how to run one
-  When the agent calls get_tool_info {names: ["update_task"]}
+  When the agent calls get_tool_info {names: ["update_task"]}, or with one name in place of the list, or with `name` in place of `names`
   Then it answers each tool's description, inputSchema, hints, area, and an example call of execute_tool
   When the agent calls execute_tool {name: "update_task", arguments: {id: "TERM-12", severity: "P1"}}
   Then the call is checked and goes to terminumd as a tools/call of update_task would, with the session of the outer call, and its answer is that tool's own
@@ -380,7 +383,11 @@ Scenario: AC-155 failure — wrong calls
   Then it answers "No tool matches …", how to ask again in English, and the areas with their tools' names
   When get_tool_info or execute_tool names no tool of the catalog
   Then it answers "No tool is named …", the nearest names by the same search, and that search_tools finds a tool by what it does
-  When execute_tool names search_tools, get_tool_info or execute_tool, or its arguments are not an object
+  When get_tool_info names tools of the catalog and a name that is none ("list_comments")
+  Then it describes the ones it knows and says "No tool is named …" for the other on a line under them
+  When execute_tool names search_tools or get_tool_info
+  Then that tool answers its `arguments` as if called by its own name
+  When execute_tool names execute_tool, or its arguments are not an object
   Then it answers an error and nothing goes to terminumd
   When any of the three is called outside a terminum pane
   Then it answers AC-97's "This session does not run in a terminum pane; …"
@@ -390,7 +397,9 @@ Scenario: AC-155 failure — a call that breaks a tool's rules
   Given a session that has not read create_task's card with get_tool_info
   When it calls execute_tool {name: "create_task", arguments: {title: "a gap", text: "it breaks"}}
   Then one refusal names every fault, one a line: "Give it a severity: P0, P1, P2 or P3.", "Give it a type: …" (terminum-kanban.md AC-145), the template's sections it lacks (terminum-kanban.md AC-145); update_task's title and text likewise; the argument checks done before terminumd (required, too long, not a string, not one of a field's values) likewise
-  And under it, this once in the session, "How to call it: " and the tool's signature, whole description and example call, the words get_tool_info gives, for any catalog tool's refusal (a manager's too)
+  When a call carries an argument the tool does not have (list_tasks {project}, update_task {comment, status}, update_session_plan {plan})
+  Then it is refused before terminumd, never run without it: ""project" is no argument of list_tasks(hours?, hours_of?: updated|created, …)", every such argument named, then the tool's signature, on a line beside the call's other faults so one retry mends them all; an argument the tool's own refusal names (finish_task's report: terminum-reports.md AC-266; a setup field: AC-283) gets that refusal alone; an `intent` is none on any tool (AC-301)
+  And under a refusal, this once in the session, "How to call it: " and the tool's signature, whole description and example call, the words get_tool_info gives, for any catalog tool's refusal (a manager's too)
   When the session's next call of create_task is refused, or it had read the card with get_tool_info
   Then the refusal comes without the card; a call terminum did not answer (AC-97's "not running", not in a pane) shows none and spends no card; a refusal of the task's state ("not found", a human's words) spends it as well
   And create_task's text is required in its schema as in its checks; a field that holds a number (get_task's page, a list's limit and days, a limit of the project's setup) may be sent as a number or as its digits
@@ -1050,9 +1059,9 @@ MCP tools:
 | Tool | Arguments |
 |---|---|
 | `search_tools` | `query` (required, ≤ 500 characters), `limit` 1–10 (default 5) (AC-155) |
-| `get_tool_info` | `names` (required): 1–5 tool names, or one name (AC-155) |
+| `get_tool_info` | `names` (required): 1–5 tool names, or one name; `name` is read as `names` (AC-155) |
 | `execute_tool` | `name` (required), `arguments` (an object, default `{}`) (AC-155) |
-| `update_session_plan` | `items` (required): `[{text, status}]`; `doing`, `eta_minutes`, `title` |
+| `update_session_plan` | `items`: `[{text, status}]`, required for a session's first plan; `doing`, `eta_minutes`, `title` (AC-97) |
 | `get_session_plan` | none |
 
 The catalog (every tool above but the first three, with the task tools of `terminum-kanban.md` §9) and each tool's card: `terminumd/src/cli/mcp_catalog.rs`; the index: `mcp_search.rs`.

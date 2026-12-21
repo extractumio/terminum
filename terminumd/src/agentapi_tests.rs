@@ -35,6 +35,28 @@ fn plan_items_not_taken_when_the_agents_tool_feeds_it() {
 }
 
 #[test]
+fn ac97_a_call_without_items_keeps_the_stored_plan_s() {
+    let (p, c) = (Plans::default(), caller());
+    let (t, err, ch) = go(&p, &c, "update_session_plan", json!({"doing": "d", "eta_minutes": 5}));
+    assert!(err && !ch && t.starts_with("items is required: this session has no plan yet."), "{t}");
+    assert_eq!(go(&p, &c, "get_session_plan", json!({})).0, "No plan yet.", "nothing stored by the refused call");
+    // the agent's own plan tool feeds the items: doing and ETA alone are a whole call
+    p.hook(&c.key, "claude", Some("s1"), &json!({"op": "all", "items": [{"text": "own", "status": "completed"}, {"text": "next", "status": "pending"}]}), 1);
+    let (t, err, ch) = go(&p, &c, "update_session_plan", json!({"doing": "the next step", "eta_minutes": 5}));
+    assert!(!err && ch && t.starts_with("Stored; the plan's items stay as they were (1 of 2 completed), ETA ~"), "{t}");
+    let d = p.details(&c.key, false, 1_000_000).unwrap();
+    assert_eq!((d.items.len(), d.row.doing.as_deref()), (2, Some("the next step")));
+    // another conversation in the pane starts with no plan: the one before it lends it no items
+    let next = Caller { session: Some("s2".into()), ..caller() };
+    assert!(go(&p, &next, "update_session_plan", json!({"doing": "d"})).0.starts_with("items is required: this session has no plan yet."));
+    // a plan sent by this tool keeps its items the same way
+    let (p, c) = (Plans::default(), caller());
+    go(&p, &c, "update_session_plan", json!({"items": [{"text": "x", "status": "pending"}]}));
+    let (t, err, _) = go(&p, &c, "update_session_plan", json!({"title": "R4"}));
+    assert!(!err && t.contains("items stay as they were (0 of 1 completed)"), "{t}");
+}
+
+#[test]
 fn plan_validation() {
     let (p, c) = (Plans::default(), caller());
     let bad = [

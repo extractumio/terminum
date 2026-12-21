@@ -11,7 +11,7 @@
 use std::io::{BufRead, Read, Write};
 use std::time::Duration;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use super::sockhttp::Down;
 use super::mcp_metrics::{Metrics, Outcome, Reply};
@@ -24,11 +24,11 @@ const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const DEFAULT_VERSION: &str = "2025-06-18";
 
 /// A step left to a human goes to ask_human, never a stop with the task open (terminum-agents.md AC-155).
-pub const INSTRUCTIONS: &str = "The user sees your plan: keep it in your plan tool, or update_session_plan; send \
-doing, eta_minutes per step, every 10 minutes. Only the main agent calls update_session_plan; subagents report to \
-it. Other tools: search_tools, execute_tool(name, arguments). Before stopping: execute_tool(\"finish_task\", {id, \
-result}); a human's step left: execute_tool(\"ask_human\", {id, questions}). Work left: execute_tool(\"create_task\", \
-{title, severity, text}), a Bug: never below P2. A tool says not in terminum: stop calling.";
+pub const INSTRUCTIONS: &str = "The user sees your plan: keep it in your plan tool or update_session_plan {items: \
+[{text, status}]}; send doing, eta_minutes every 10 minutes. Only the main agent calls it; subagents report to it. \
+Others: search_tools, execute_tool(name, arguments). Before stopping: execute_tool(\"finish_task\", {id, result}); a \
+human's step left: execute_tool(\"ask_human\", {id, questions}). Work left: execute_tool(\"create_task\", {title, type, \
+severity, text}), a Bug: never below P2. A tool says not in terminum: stop calling.";
 
 /// What a manager's session is told besides (AC-174): its tools are the way it acts on its project.
 pub const MANAGER_INSTRUCTIONS: &str = " You are this project's manager: search_tools also finds the tools to run its tasks on \
@@ -36,7 +36,6 @@ agents (run_task), follow and answer them (list_runs, get_task), and manage the 
 and sessions. Act on the project through these tools alone, never by typing into tmux or changing terminum's files.";
 
 pub use crate::plans::rules::NOT_IN_PANE;
-use crate::plans::rules::{self, STATUSES};
 pub const DOWN: &str = "terminum is not running; go on without it.";
 
 pub const PLAN_TOOLS: [&str; 2] = ["update_session_plan", "get_session_plan"];
@@ -297,6 +296,8 @@ fn meta(name: &str, args: &Value, session: Option<&str>, env: &Env, forward: For
     if pane_of(env).is_none() {
         return text_result(not_in_pane(env), Outcome::Outside);
     }
+    // search_tools or get_tool_info asked through execute_tool is answered as itself
+    let (name, args) = m::unwrapped(name, args);
     // the role chooses what search and describe show; running a tool every session has asks nothing
     let asks = name != "execute_tool" || args.get("name").and_then(Value::as_str).is_some_and(super::mcp_catalog::manager_only);
     let role = if asks || env.role.get().is_supervisor() { role(env, forward) } else { env.role.get() };
@@ -321,6 +322,8 @@ fn meta(name: &str, args: &Value, session: Option<&str>, env: &Env, forward: For
 pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward: Forward) -> Reply {
     // an intent goes beside the arguments, never among them (AC-301): terminumd keeps it, no tool reads it
     let (args, intent) = &crate::feedback::intents::beside(args);
+    // outside a pane that is all there is to say: no argument is judged first
+    let Some((socket, pane)) = pane_of(env) else { return text_result(not_in_pane(env), Outcome::Outside) };
     let role = env.role.get();
     if role.is_supervisor() && tool == "run_task"
         && let Err(why) = crate::roles::supervisor::run_args(args)
@@ -338,7 +341,6 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
             kept.entry(field).or_insert(Value::Null);
         }
     }
-    let Some((socket, pane)) = pane_of(env) else { return text_result(not_in_pane(env), Outcome::Outside) };
     let mut body = json!({"socket": socket, "socket_path": socket_path(env), "pane": pane, "tool": tool, "args": passed});
     if let Some(intent) = intent {
         body[crate::feedback::intents::FIELD] = json!(intent);
@@ -370,94 +372,22 @@ fn refusal(tool: &str, why: &str, env: &Env, outcome: Outcome) -> Reply {
     text_result(&card.map_or_else(|| why.to_string(), |c| format!("{why}\n\n{c}")), outcome)
 }
 
-/// `v`'s string field `k`, cleaned (rules::clean), of at most `max` characters (None: absent
-/// or null).
-fn opt_text(v: &Value, k: &str, max: usize, at: &str) -> Result<Option<String>, String> {
-    match v.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => match rules::clean(s) {
-            c if c.is_empty() => Err(format!("{at}{k} is empty")),
-            c if c.chars().count() > max => Err(format!("{at}{k} is over {max} characters")),
-            c => Ok(Some(c)),
-        },
-        Some(_) => Err(format!("{at}{k} must be a string")),
-    }
-}
-
-fn need_text(v: &Value, k: &str, max: usize, at: &str) -> Result<String, String> {
-    opt_text(v, k, max, at)?.ok_or_else(|| format!("{at}{k} is required"))
-}
-
-fn one_of(v: &Value, k: &str, allowed: &[&str], at: &str) -> Result<Option<String>, String> {
-    match v.get(k) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) if allowed.contains(&s.as_str()) => Ok(Some(s.clone())),
-        Some(other) => Err(format!("{at}{k} {other} is not one of {}", allowed.join(", "))),
-    }
-}
-
-/// The list `k` of `v` with `min`–`max` objects.
-fn list<'a>(v: &'a Value, k: &str, min: usize, max: usize, empty: &str) -> Result<&'a Vec<Value>, String> {
-    let a = v.get(k).and_then(Value::as_array).ok_or_else(|| format!("{k} is required: a list of {min}–{max} objects ({empty})"))?;
-    if a.is_empty() {
-        return Err(format!("{k} is empty: {empty}"));
-    }
-    if a.len() > max {
-        return Err(format!("{k} has {} entries, at most {max}", a.len()));
-    }
-    if let Some(i) = a.iter().position(|x| !x.is_object()) {
-        return Err(format!("{k}[{i}] must be an object"));
-    }
-    Ok(a)
-}
-
-fn put(m: &mut Map<String, Value>, k: &str, v: Option<String>) {
-    if let Some(v) = v {
-        m.insert(k.into(), json!(v));
-    }
-}
-
-/// The arguments terminumd gets (only the known fields), or why they are refused.
+/// The arguments terminumd gets (only the known fields), or why they are refused: an argument the tool does not
+/// have among them, never dropped in silence (AC-155).
 pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
-    if !args.is_object() {
-        return Err("arguments must be an object".into());
-    }
+    let Some(given) = args.as_object() else { return Err("arguments must be an object".into()) };
     if crate::supervisor::round_tools::known(tool) || crate::supervisor::holds::TOOLS.contains(&tool)
     {
         return Ok(args.clone());
     }
-    if crate::tasks::tools::NAMES.contains(&tool) {
-        return super::mcp_tasks::checked(tool, args);
-    }
-    if super::mcp_catalog::manager_only(tool) {
-        return super::mcp_manager::checked(tool, args);
-    }
-    let mut out = Map::new();
-    match tool {
-        "update_session_plan" => {
-            let items = list(args, "items", 1, rules::ITEMS_MOST, "send the whole plan, every item with its status")?;
-            let mut kept = Vec::new();
-            for (i, it) in items.iter().enumerate() {
-                let at = format!("items[{i}].");
-                let text = need_text(it, "text", rules::ITEM_TEXT, &at)?;
-                let status = one_of(it, "status", &STATUSES, &at)?.ok_or_else(|| format!("{at}status is required: one of {}", STATUSES.join(", ")))?;
-                kept.push(json!({"text": text, "status": status}));
-            }
-            out.insert("items".into(), Value::Array(kept));
-            put(&mut out, "doing", opt_text(args, "doing", rules::DOING, "")?);
-            put(&mut out, "title", opt_text(args, "title", rules::TITLE, "")?);
-            match args.get("eta_minutes") {
-                None | Some(Value::Null) => {}
-                Some(v) => match rules::eta_minutes(v) {
-                    Some(m) => { out.insert("eta_minutes".into(), json!(m)); }
-                    None => return Err(format!("eta_minutes {v} is not a whole number of minutes from 1 to {}", rules::ETA_MOST)),
-                },
-            }
-        }
-        "get_session_plan" => {}
-        other => return Err(format!("unknown tool {other}")),
-    }
-    Ok(Value::Object(out))
+    let own = if crate::tasks::tools::NAMES.contains(&tool) {
+        super::mcp_tasks::checked(tool, args)
+    } else if super::mcp_catalog::manager_only(tool) {
+        super::mcp_manager::checked(tool, args)
+    } else {
+        super::mcp_plan::checked(tool, args)
+    };
+    super::mcp_meta::with_unknown(tool, given, own)
 }
 
 /// A tool's hints: none of terminum's destroys or reaches beyond terminum.
@@ -467,28 +397,7 @@ pub fn hints(read_only: bool, idempotent: bool) -> Value {
 
 /// Every tool's definition (mcp_catalog.rs indexes them).
 pub fn catalog() -> Vec<Value> {
-    let tool = |name: &str, title: &str, description: &str, properties: Value, required: Value| {
-        json!({"name": name, "title": title, "description": description, "annotations": hints(name.starts_with("get_"), true),
-               "inputSchema": {"type": "object", "properties": properties, "required": required}})
-    };
-    let mut all = vec![
-        tool("update_session_plan", "Update the session's plan",
-            "Store this session's plan, which terminum shows to the user. Send the whole plan each call, never a patch: \
-every item with status pending, in_progress, completed or blocked. doing: the current step. eta_minutes: your estimate \
-of the minutes left (1–1440, omit when finished). With your own plan tool its items count; this call then stores doing, eta_minutes and title.",
-            json!({
-                "items": {"type": "array", "minItems": 1, "maxItems": rules::ITEMS_MOST, "description": "The whole plan, in order.",
-                    "items": {"type": "object", "required": ["text", "status"], "properties": {
-                        "text": {"type": "string", "minLength": 1, "maxLength": rules::ITEM_TEXT},
-                        "status": {"type": "string", "enum": STATUSES}}}},
-                "doing": {"type": "string", "maxLength": rules::DOING, "description": "The current step."},
-                "eta_minutes": {"type": "integer", "minimum": 1, "maximum": rules::ETA_MOST},
-                "title": {"type": "string", "maxLength": rules::TITLE}}),
-            json!(["items"])),
-        tool("get_session_plan", "Get the session's plan",
-            "This session's plan as terminum stores it: [x] completed, [>] in progress, [ ] pending, [!] blocked.",
-            json!({}), json!([])),
-    ];
+    let mut all = super::mcp_plan::tools();
     all.extend(super::mcp_tasks::tools());
     all
 }
