@@ -98,6 +98,13 @@ async fn ac97_a_stop_with_an_item_in_progress_is_asked_about_and_held_back() {
     assert!(!app.hooks.turn_over(&key));
     post(ev("Stop", json!({"stop_check": true, "final": true}))).await;
     assert!(app.hooks.turn_over(&key), "the held Stop is applied");
+    // a turn that went on for the question and was cut off: the user's next prompt ends it first
+    post(ev("UserPromptSubmit", json!({"prompt": "once more"}))).await;
+    post(ev("PostToolUse", json!({"plan": {"op": "all", "items": [{"text": "land", "status": "in_progress"}]}}))).await;
+    assert!(question(post(ev("Stop", json!({"stop_check": true}))).await).await.is_some());
+    assert!(!app.hooks.take_ended(&key), "held: no turn's end to tell");
+    post(ev("SessionEnd", json!({}))).await;
+    assert!(app.plans.overtaken(&key, &ev("SessionEnd", json!({}))).is_none(), "the held Stop was applied before the session's end");
     // a hook in the background (an older install) is never asked: its Stop ends the turn at once
     post(ev("UserPromptSubmit", json!({"prompt": "again"}))).await;
     post(ev("PostToolUse", plan("in_progress"))).await;

@@ -153,6 +153,10 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         }
         return StatusCode::NO_CONTENT.into_response();
     }
+    // a Stop held back for the plan's question whose turn was cut off before another Stop ends that turn first (AC-97)
+    if let Some(stop) = app.plans.overtaken(&key, &ev) {
+        Box::pin(hook_on(app.clone(), Some(server.clone()), stop)).await;
+    }
     let mut ev = ev;
     let _dispatch = app.hooks.dispatch.lock();
     // a turn's end with a plan item in progress is asked about once: that Stop is held back, the turn goes on (AC-97)

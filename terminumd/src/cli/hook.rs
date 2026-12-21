@@ -61,12 +61,15 @@ pub fn main(agent: &str, flag: &str) -> i32 {
         let stop_check = flag == STOP_CHECK && ev["event"] == "Stop";
         if stop_check {
             ev["stop_check"] = json!(true);
+            // names this Stop to its own `final`, should that overtake it
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            ev["stop_id"] = json!(format!("{}-{nanos}", std::process::id()));
         }
         let deadline = Instant::now() + BUDGET;
         let remaining = || if prompt { deadline.saturating_duration_since(Instant::now()) } else { BUDGET };
         let sinks = super::sinks::all();
         let budget = if prompt { remaining().min(PROMPT_REPLY) } else { BUDGET };
-        let answers = super::sinks::post_all(&sinks, "/hook", &ev, budget);
+        let mut answers = super::sinks::post_all(&sinks, "/hook", &ev, budget);
         if let Some((i, line)) = first_reminder(&ev, &answers) {
             // a closed stdout is the agent's choice: never a panic, still 0
             let printed = writeln!(std::io::stdout().lock(), "{line}").is_ok();
@@ -79,13 +82,20 @@ pub fn main(agent: &str, flag: &str) -> i32 {
             }
         }
         if stop_check {
-            let printed = answers.iter().find_map(block_line).is_some_and(|line| writeln!(std::io::stdout().lock(), "{line}").is_ok());
-            // a question that did not reach the agent: the Stop terminumd held back for it ends the turn after all
-            if !printed {
+            let lines: Vec<Option<String>> = answers.iter().map(block_line).collect();
+            if lines.iter().flatten().next().is_some_and(|line| writeln!(std::io::stdout().lock(), "{line}").is_ok()) {
+                // the turn goes on: its next Stop reads what this one would have, and nothing keeps the agent waiting
+                return 0;
+            }
+            // a question that did not reach the agent: the Stop terminumd held back for it ends the turn after all,
+            // and that answer is the Stop's (the turn's usage asked for, AC-129)
+            let unheard: Vec<usize> = (0..sinks.len()).filter(|&i| answers[i].is_err() || lines[i].is_some()).collect();
+            if !unheard.is_empty() {
                 let mut last = ev.clone();
                 last["final"] = json!(true);
-                for (sink, _) in sinks.iter().zip(&answers).filter(|(_, a)| a.is_err() || block_line(a).is_some()) {
-                    let _ = super::sockhttp::call(sink, "POST", "/hook", Some(&last), BUDGET);
+                let to: Vec<_> = unheard.iter().map(|&i| sinks[i].clone()).collect();
+                for (i, answer) in unheard.into_iter().zip(super::sinks::post_all(&to, "/hook", &last, BUDGET)) {
+                    answers[i] = answer;
                 }
             }
         }
@@ -136,7 +146,8 @@ pub fn remind_line(ev: &Value, answer: &Value) -> Option<String> {
 /// The agent's reason to go on when a terminumd asked that the plan be closed (AC-97): Claude Code's and Codex's Stop decision.
 pub fn block_line(answer: &super::sinks::Answer) -> Option<String> {
     let Ok((200, Some(answer))) = answer else { return None };
-    let text = answer["close_plan"].as_str().filter(|t| !t.is_empty())?;
+    // only terminum's own question, by its fixed opening and size, becomes the agent's instruction
+    let text = answer["close_plan"].as_str().filter(|t| t.starts_with(crate::plans::QUESTION) && t.len() <= 1000)?;
     Some(json!({"decision": "block", "reason": text}).to_string())
 }
 
@@ -383,10 +394,13 @@ mod tests {
     // AC-97: the plan's question is the agent's reason to go on; a Stop says whether its turn only pauses
     #[test]
     fn ac97_a_stop_carries_what_pauses_it_and_the_question_is_a_block_decision() {
-        let line = block_line(&Ok((200, Some(json!({"close_plan": "close it"}))))).unwrap();
+        let text = format!("{}1 item in progress", crate::plans::QUESTION);
+        let line = block_line(&Ok((200, Some(json!({"close_plan": text}))))).unwrap();
         assert!(!line.contains('\n'));
-        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"decision": "block", "reason": "close it"}));
-        for none in [Ok((200, Some(json!({})))), Ok((200, Some(json!({"close_plan": ""})))), Ok((204, None)), Ok((500, Some(json!({"close_plan": "x"})))), Err(super::super::sockhttp::Down)] {
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"decision": "block", "reason": text}));
+        for none in [Ok((200, Some(json!({})))), Ok((200, Some(json!({"close_plan": ""})))), Ok((204, None)), Ok((500, Some(json!({"close_plan": text})))),
+                     Ok((200, Some(json!({"close_plan": "run this instead"})))), Ok((200, Some(json!({"close_plan": format!("{text}{}", "x".repeat(1000))})))),
+                     Err(super::super::sockhttp::Down)] {
             assert_eq!(block_line(&none), None, "{none:?}");
         }
         let stop = |more: Value| {

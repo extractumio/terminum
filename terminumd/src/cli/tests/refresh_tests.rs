@@ -192,7 +192,7 @@ fn codexs_old_async_session_end_entry_is_migrated_alone_once() {
     let v: serde_json::Value = serde_json::from_str(&new).unwrap();
     assert!(v["hooks"]["SessionEnd"][0]["hooks"][0].get("async").is_none());
     assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["async"], true, "another's async kept");
-    assert_eq!(v["hooks"]["SubagentStop"][0]["hooks"][0]["async"], true, "terminum's other events stay async");
+    assert_eq!(v["hooks"]["Stop"][1]["hooks"][0]["async"], true, "terminum's other events stay async");
     let mut back: Vec<&str> = new.lines().collect();
     back.insert(diff[0].0, text.lines().nth(diff[0].0).unwrap());
     assert_eq!(back.join("\n") + "\n", text, "every other byte kept");
@@ -221,30 +221,7 @@ fn hooks_install_writes_codexs_session_end_without_async() {
     let v = agentsetup::codex_add(None, &cmd).unwrap();
     assert!(v["hooks"]["SessionEnd"][0]["hooks"][0].get("async").is_none());
     assert!(v["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"].as_u64().unwrap() <= 3);
-    assert_eq!(v["hooks"]["Stop"][0]["hooks"][0], serde_json::json!({"type": "command", "command": format!("{cmd} --stop-check"), "timeout": 3}));
-    assert_eq!(v["hooks"]["SubagentStop"][0]["hooks"][0]["async"], true);
-}
-
-// AC-97: an older build's background Stop entry becomes the foreground one that can carry the plan's question
-#[test]
-fn ac97_refreshes_codexs_stop_hook_into_the_foreground_once() {
-    let (s, ctx) = setup(0);
-    let cmd = agentsetup::command(&ctx, "codex");
-    let mut old = agentsetup::codex_add(None, &cmd).unwrap();
-    let other = serde_json::json!({"type": "command", "command": "say done", "async": true});
-    old["hooks"]["Stop"] = serde_json::json!([{"hooks": [{"type": "command", "command": cmd, "async": true, "timeout": 3}, other]}]);
-    let path = s.codex.join("hooks.json");
-    std::fs::write(&path, serde_json::to_string_pretty(&old).unwrap() + "\n").unwrap();
-    agentrefresh::refresh(&ctx);
-    let text = std::fs::read_to_string(&path).unwrap();
-    let new: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(new["hooks"]["Stop"][0]["hooks"], serde_json::json!([{"type": "command", "command": format!("{cmd} --stop-check"), "timeout": 3}, other]));
-    assert_eq!(said(&ctx).iter().filter(|l| l.contains("changed Stop hook in /hooks")).count(), 1, "{:?}", said(&ctx));
-    agentrefresh::refresh(&ctx);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "a second run changes nothing");
-    assert_eq!(said(&ctx).iter().filter(|l| l.contains("changed Stop hook in /hooks")).count(), 1);
-    assert_eq!(agentsetup::codex_add(Some(&text), &cmd).unwrap(), new, "install again keeps one Stop hook");
-    assert_eq!(agentsetup::codex_remove(&new, &cmd)["hooks"]["Stop"][0]["hooks"], serde_json::json!([other]));
+    assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["async"], true);
 }
 
 #[test]

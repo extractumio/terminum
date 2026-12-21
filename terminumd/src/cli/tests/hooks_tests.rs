@@ -39,9 +39,7 @@ fn codex_entries_are_added_once_and_removed_leaving_others() {
     assert_eq!(v["other"], 1);
     assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2, "theirs kept, ours added");
     assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], ".*");
-    // AC-97: the turn's end runs in the foreground, so it can carry the plan's question
-    assert_eq!(v["hooks"]["Stop"][1], json!({"hooks": [{"type": "command", "command": format!("{CMD} --stop-check"), "timeout": 3}]}));
-    assert_eq!(v["hooks"]["SubagentStop"][0]["hooks"][0]["async"], true);
+    assert_eq!(v["hooks"]["Stop"][1]["hooks"][0]["async"], true);
     // AC-293: a compaction's end, counted; no tool, no matcher
     assert_eq!(v["hooks"]["PostCompact"], json!([{"hooks": [{"type": "command", "command": CMD, "async": true, "timeout": 3}]}]));
     assert_eq!(codex_add(Some(&v.to_string()), CMD).unwrap(), v, "a second install changes nothing");

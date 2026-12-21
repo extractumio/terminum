@@ -52,15 +52,15 @@ pub struct Plan {
     pub updated: u64,
     pub turn_started: Option<u64>,
     pub reminded_at: Option<u64>,
-    /// When its turn's end was last asked to close it (plans_stop.rs).
+    /// The items in progress its turn's end was last asked about (plans_stop.rs).
     #[serde(default)]
-    pub stop_asked: Option<u64>,
+    pub stop_asked: Vec<String>,
 }
 
 impl Plan {
     fn new(agent: &str, session: &str, now: u64) -> Self {
         Plan { agent: agent.into(), session: session.into(), items: Vec::new(), source: Source::Tool, incomplete: false, title: None,
-               doing: None, eta_at: None, eta_given: None, updated: now, turn_started: None, reminded_at: None, stop_asked: None }
+               doing: None, eta_at: None, eta_given: None, updated: now, turn_started: None, reminded_at: None, stop_asked: Vec::new() }
     }
 
     fn done(&self) -> usize {
@@ -153,8 +153,8 @@ pub const UNKNOWN: &str = "agent";
 pub struct Plans {
     cur: Mutex<HashMap<String, Plan>>,
     archived: Mutex<Vec<(String, Plan)>>,
-    /// the panes whose Stop is held back for its question (plans_stop.rs); never saved
-    held: Mutex<std::collections::HashSet<String>>,
+    /// what is kept of a pane's Stop until what follows it (plans_stop.rs); never saved
+    held: Mutex<HashMap<String, stop::Held>>,
     /// each tmux server's identity by its keys' start (store.rs)
     servers: Mutex<HashMap<String, String>>,
 }
@@ -180,6 +180,7 @@ impl Plans {
     }
 
     fn archive_one(&self, cur: &mut HashMap<String, Plan>, key: &str) {
+        self.held.lock().remove(key);
         if let Some(p) = cur.remove(key).filter(|p| !p.items.is_empty() || p.doing.is_some()) {
             let mut a = self.archived.lock();
             a.push((key.to_string(), p));
@@ -391,7 +392,7 @@ pub mod rules;
 mod store;
 #[path = "plans_stop.rs"]
 mod stop;
-pub use stop::{closing, stop_gate, Gate};
+pub use stop::{stop_gate, Gate, QUESTION};
 pub use store::{carries_context, flush, hook_event, remind_event, save, seen};
 
 #[cfg(test)]
