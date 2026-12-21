@@ -38,6 +38,8 @@ pub struct Query {
     /// an agent's reach: tasks of this pane (linked or made), or of this project
     pub reach: Option<(String, Option<String>)>,
     pub text: Option<String>,
+    /// an agent's search (list_tasks' query): each word found in the title, the text or the ID, in any order
+    pub words: Vec<String>,
     /// the tasks made in this pane: by its agent, or of its records (AC-150)
     pub made_in: Option<String>,
     /// TODO's subtasks too, as cards of their own; every other column's always are (AC-112)
@@ -128,7 +130,7 @@ fn filter_of(q: &Query) -> (String, Vec<String>) {
         Some(o) => text.push_str(&format!(" AND t.owner = {}", bind(&mut args, o))),
         None => {}
     }
-    if let Some(found) = q.text.as_deref().filter(|t| !t.is_empty()) {
+    for found in q.text.iter().chain(&q.words).filter(|t| !t.is_empty()) {
         let n = bind(&mut args, format!("%{}%", like_escaped(found)));
         text.push_str(&format!(" AND (t.shown LIKE {n} ESCAPE '\\' OR t.body LIKE {n} ESCAPE '\\' OR t.slug LIKE {n} ESCAPE '\\')"));
     }
@@ -164,6 +166,12 @@ pub fn list(tx: &Transaction, q: &Query) -> Result<Vec<Task>, String> {
         Sort::Priority => "t.severity, t.updated_at DESC, t.number DESC",
     } };   // Archived: newest first (AC-118)
     rows(tx, &format!("{TASK}{filter} ORDER BY {order} LIMIT {limit} OFFSET {}", q.after.max(0)), rusqlite::params_from_iter(args.iter()), task_of)
+}
+
+/// How many tasks `q` finds, its `after` and `limit` aside: what a page is a part of.
+pub fn count(tx: &Transaction, q: &Query) -> Result<i64, String> {
+    let (filter, args) = filter_of(q);
+    tx.query_row(&format!("SELECT count(*) FROM tasks t JOIN users u ON u.id = t.owner{filter}"), rusqlite::params_from_iter(args.iter()), |r| r.get(0)).map_err(sql)
 }
 
 /// Those of a parent, in the order they were made (AC-112).

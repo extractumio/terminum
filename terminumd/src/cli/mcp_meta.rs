@@ -139,19 +139,21 @@ e.g. \"create a task\". The tools by area: {}.", areas(true, role)));
     Ok(format!("Tools for {query:?}, best first (? optional):\n{}\nRun one: execute_tool {{name, arguments}}; get_tool_info {{names}} gives its whole description, schema and an example.", lines.join("\n")))
 }
 
+/// The names get_tool_info is asked for: `names`, a list or one name; `name` is taken as well, as agents often send it.
 pub fn names(args: &Value) -> Option<Vec<&str>> {
-    match args.get("names") {
+    match args.get("names").filter(|n| !n.is_null()).or_else(|| args.get("name")) {
         Some(Value::String(n)) => Some(vec![n]),
         Some(Value::Array(a)) if !a.is_empty() && a.len() <= NAMES_MOST => a.iter().map(Value::as_str).collect(),
         _ => None,
     }
 }
 
-/// get_tool_info: its text and the tools it described, or why not.
+/// get_tool_info: its text and the tools it described, or why not. A name that is no tool is said under the others'
+/// answer; with none known it is the error.
 pub fn describe(args: &Value, role: Role) -> Result<(String, Vec<&'static str>), String> {
-    let names = names(args).ok_or_else(|| format!("names is required: 1–{NAMES_MOST} tool names from search_tools"))?;
+    let names = names(args).ok_or_else(|| format!("names is required: 1–{NAMES_MOST} tool names from search_tools, e.g. {{\"names\": [\"create_task\"]}}"))?;
     let public = std::cell::OnceCell::new();
-    let (mut out, mut described) = (Vec::new(), Vec::new());
+    let (mut out, mut described, mut wrong) = (Vec::new(), Vec::new(), Vec::new());
     for n in names {
         match catalog::definition_for(role, n) {
             Some(d) => {
@@ -159,10 +161,36 @@ pub fn describe(args: &Value, role: Role) -> Result<(String, Vec<&'static str>),
                 described.extend(catalog::card(n).map(|c| c.name));
             }
             None if META.contains(&n) => out.extend(public.get_or_init(|| definitions(role)).iter().filter(|d| d["name"] == n).cloned()),
-            None => return Err(unknown(n, role)),
+            None => wrong.push(unknown(n, role)),
         }
     }
-    Ok((Value::Array(out).to_string(), described))
+    if out.is_empty() {
+        return Err(wrong.join("\n"));
+    }
+    let under: String = wrong.iter().map(|w| format!("\n{w}")).collect();
+    Ok((format!("{}{under}", Value::Array(out)), described))
+}
+
+/// A meta tool called through execute_tool, as its own call: search_tools and get_tool_info answer either way.
+pub fn unwrapped<'a>(name: &'a str, args: &'a Value) -> (&'a str, &'a Value) {
+    const NONE: &Value = &Value::Null;
+    match (name, args.get("name").and_then(Value::as_str)) {
+        ("execute_tool", Some(inner @ ("search_tools" | "get_tool_info"))) => (inner, args.get("arguments").unwrap_or(NONE)),
+        _ => (name, args),
+    }
+}
+
+/// Refuses an argument `tool` does not have, naming it and the tool's own: dropped in silence, the call would do
+/// something else than asked (AC-155). An intent goes beside any call's arguments (AC-301).
+pub fn known_arguments(tool: &str, given: &serde_json::Map<String, Value>) -> Result<(), String> {
+    let Some(d) = catalog::definition(tool) else { return Ok(()) };
+    let own = d["inputSchema"]["properties"].as_object();
+    let wrong: Vec<String> = given.keys().filter(|k| *k != crate::feedback::intents::FIELD && !own.is_some_and(|p| p.contains_key(*k))).map(|k| format!("{k:?}")).collect();
+    match wrong.len() {
+        0 => Ok(()),
+        1 => Err(format!("{} is no argument of {}", wrong[0], signature(d))),
+        _ => Err(format!("{} are no arguments of {}", wrong.join(", "), signature(d))),
+    }
 }
 
 /// execute_tool: the catalog tool to run and its arguments, or why not.

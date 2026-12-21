@@ -217,6 +217,12 @@ fn ac155_execute_tool_runs_a_catalog_tool_only() {
     assert_eq!(target(&json!({"name": "get_session_plan"}), Role::Worker).unwrap(), ("get_session_plan", json!({})), "arguments default to none");
     assert!(target(&json!({"name": "execute_tool", "arguments": {}}), Role::Worker).unwrap_err().contains("directly"));
     assert!(target(&json!({"name": "search_tools"}), Role::Worker).unwrap_err().contains("directly"));
+    // search_tools and get_tool_info asked through execute_tool answer as themselves; execute_tool never runs itself
+    let names = json!({"names": ["get_task"]});
+    assert_eq!(unwrapped("execute_tool", &json!({"name": "get_tool_info", "arguments": names})), ("get_tool_info", &names));
+    assert_eq!(unwrapped("execute_tool", &json!({"name": "search_tools"})), ("search_tools", &Value::Null));
+    let (own, itself) = (json!({"name": "get_task", "arguments": {"id": "T-1"}}), json!({"name": "execute_tool"}));
+    assert_eq!((unwrapped("execute_tool", &own), unwrapped("execute_tool", &itself)), (("execute_tool", &own), ("execute_tool", &itself)));
     assert!(target(&json!({"name": "drop_table"}), Role::Worker).unwrap_err().starts_with("No tool is named \"drop_table\""));
     assert!(target(&json!({"name": "add_comment", "arguments": "x"}), Role::Worker).unwrap_err().starts_with("arguments must be an object"));
     assert!(target(&json!({}), Role::Worker).unwrap_err().starts_with("name is required"));
@@ -266,7 +272,19 @@ fn ac155_describe_the_public_wrappers_in_a_batch() {
     for d in definitions(Role::Worker) {
         assert!(defs.contains(&d));
     }
-    assert!(describe(&json!({"names":["execute_tool","run_task"]}), Role::Worker).is_err());
+    // a name that is no tool of the role is said under the others' answer; alone, it is the error
+    let (mixed, cards) = describe(&json!({"names":["execute_tool","run_task", "get_task"]}), Role::Worker).unwrap();
+    let (known, wrong) = mixed.split_once('\n').unwrap();
+    assert_eq!(serde_json::from_str::<Value>(known).unwrap().as_array().unwrap().len(), 2);
+    assert!(wrong.starts_with("No tool is named \"run_task\"."), "{wrong}");
+    assert_eq!(cards, ["get_task"]);
+    let none = describe(&json!({"names":["run_task", "list_comments"]}), Role::Worker).unwrap_err();
+    assert!(none.lines().count() == 2 && none.lines().nth(1).is_some_and(|l| l.starts_with("No tool is named \"list_comments\". Nearest: ") && l.contains("get_task")), "{none}");
+    // `name` is taken as `names` is, one name or a list
+    for args in [json!({"name": "get_task"}), json!({"name": ["get_task"]}), json!({"names": "get_task"}), json!({"names": null, "name": "get_task"})] {
+        assert_eq!(describe(&args, Role::Worker).unwrap().1, ["get_task"], "{args}");
+    }
+    assert!(describe(&json!({}), Role::Worker).unwrap_err().contains("{\"names\": [\"create_task\"]}"));
 }
 
 #[test]
@@ -283,4 +301,17 @@ fn ac155_field_types_cover_the_values_the_checker_accepts() {
         let properties = &catalog::definition(name).unwrap()["inputSchema"]["properties"];
         assert_eq!(properties[field]["type"], json!(["string", "integer"]));
     }
+}
+
+/// An argument a tool does not have was dropped in silence: list_tasks {query} answered the whole board, update_task
+/// {comment} kept no comment (AC-155).
+#[test]
+fn ac155_an_argument_a_tool_does_not_have_is_refused_by_name() {
+    assert_eq!(mcp::checked("list_tasks", &json!({"query": "scroll", "status": "TODO", "limit": 20, "page": "2", "intent": "look for a duplicate"})).unwrap(),
+        json!({"query": "scroll", "status": "TODO", "limit": "20", "page": "2"}), "its own, an intent beside them");
+    assert_eq!(mcp::checked("list_tasks", &json!({"project": "api"})).unwrap_err(),
+        "\"project\" is no argument of list_tasks(hours?, hours_of?: updated|created, intent?, limit?, page?, query?, severity?: P0|P1|P2|P3, status?: TODO|IN PROGRESS|WAIT FOR HUMAN|INTEGRATION|FAILED|DONE)");
+    assert!(mcp::checked("update_task", &json!({"id": "T-1", "comment": "done", "status": "DONE"})).unwrap_err().starts_with("\"comment\", \"status\" are no arguments of update_task("));
+    assert!(mcp::checked("add_comment", &json!({"id": "T-1", "text": "x", "intent": "a note"})).is_ok(), "an intent is no fault on any tool");
+    assert!(mcp::checked("create_agent", &json!({"name": "A", "nope": 1})).unwrap_err().starts_with("\"nope\" is no argument of create_agent("), "a manager's tool too");
 }

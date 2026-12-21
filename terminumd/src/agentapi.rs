@@ -244,28 +244,38 @@ fn text_of(v: &Value, k: &str, max: usize) -> Result<Option<String>, String> {
 }
 
 fn update_plan(plans: &Plans, c: &Caller, args: &Value, now: u64) -> Result<String, String> {
-    let items = args["items"].as_array().ok_or("items is required: send the whole plan, every item with its status")?;
-    if items.is_empty() || items.len() > rules::ITEMS_MOST {
-        return Err(format!("items has {} entries: send the whole plan, 1–{} items", items.len(), rules::ITEMS_MOST));
-    }
-    let mut list = Vec::new();
-    for (i, it) in items.iter().enumerate() {
-        let text = text_of(it, "text", rules::ITEM_TEXT).map_err(|e| format!("items[{i}].{e}"))?.filter(|t| !t.is_empty())
-            .ok_or_else(|| format!("items[{i}].text is required"))?;
-        let status = it["status"].as_str().filter(|s| STATUSES.contains(s))
-            .ok_or_else(|| format!("items[{i}].status {} is not one of {}", it["status"], STATUSES.join(", ")))?;
-        list.push((text, status.to_string()));
-    }
+    // no items: the stored plan keeps its own, and doing, ETA and title change; with no plan there is nothing to keep
+    let list = match args["items"].as_array() {
+        None if plans.details(&c.key, false, now).is_some_and(|d| !d.items.is_empty()) => None,
+        None => return Err("items is required: this session has no plan yet. Send the whole plan, every item with its status: {\"items\": [{\"text\": \"Read the code\", \"status\": \"in_progress\"}], \"doing\": \"Read the code\", \"eta_minutes\": 20}".into()),
+        Some(items) => {
+            if items.is_empty() || items.len() > rules::ITEMS_MOST {
+                return Err(format!("items has {} entries: send the whole plan, 1–{} items", items.len(), rules::ITEMS_MOST));
+            }
+            let mut list = Vec::new();
+            for (i, it) in items.iter().enumerate() {
+                let text = text_of(it, "text", rules::ITEM_TEXT).map_err(|e| format!("items[{i}].{e}"))?.filter(|t| !t.is_empty())
+                    .ok_or_else(|| format!("items[{i}].text is required"))?;
+                let status = it["status"].as_str().filter(|s| STATUSES.contains(s))
+                    .ok_or_else(|| format!("items[{i}].status {} is not one of {}", it["status"], STATUSES.join(", ")))?;
+                list.push((text, status.to_string()));
+            }
+            Some(list)
+        }
+    };
     let eta_minutes = match &args["eta_minutes"] {
         Value::Null => None,
         v => Some(rules::eta_minutes(v).ok_or_else(|| format!("eta_minutes {v} is not a whole number of minutes from 1 to {}", rules::ETA_MOST))?),
     };
-    let u = Update { items: Some(list), doing: text_of(args, "doing", rules::DOING)?, eta_minutes, title: text_of(args, "title", rules::TITLE)? };
+    let sent = list.is_some();
+    let u = Update { items: list, doing: text_of(args, "doing", rules::DOING)?, eta_minutes, title: text_of(args, "title", rules::TITLE)? };
     let took = plans.mcp(&c.key, &c.agent, c.session.as_deref(), u, now);
     let d = plans.details(&c.key, false, now).ok_or("The plan was not stored.")?;
     let eta = d.row.eta.map(|at| format!(", ETA ~{}", clock(at))).unwrap_or_default();
     let (done, total) = (d.row.done, d.row.total);
-    Ok(if took {
+    Ok(if !sent {
+        format!("Doing and ETA stored; the plan's items stay as they were ({done} of {total} completed){eta}.")
+    } else if took {
         format!("Plan stored: {done} of {total} completed ({}%){eta}.", d.row.pct)
     } else {
         format!("Doing and ETA stored; items follow your own plan tool ({done} of {total} completed), so the items sent were not taken{eta}.")

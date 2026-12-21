@@ -64,7 +64,8 @@ fn the_instructions_stand_in_512_characters() {
     let first: String = INSTRUCTIONS.chars().take(512).collect();
     assert_eq!(first, INSTRUCTIONS, "whole within 512, so a client's cut loses nothing");
     for w in ["update_session_plan", "eta_minutes", "create_task", "finish_task", "every 10 minutes", "stop calling", "search_tools", "execute_tool",
-              "Only the main agent calls update_session_plan; subagents report to it.", "a Bug: never below P2",
+              "update_session_plan {items: [{text, status}]}", "Only the main agent calls it; subagents report to it.", "a Bug: never below P2",
+              "execute_tool(\"create_task\", {title, type, severity, text})",
               "a human's step left: execute_tool(\"ask_human\", {id, questions})"] {
         assert!(first.contains(w), "{w}");
     }
@@ -141,7 +142,7 @@ fn tools_list_has_its_tools_with_schemas_and_hints() {
     }
     let plan_tool = tools.iter().find(|t| t["name"] == "update_session_plan").unwrap();
     let plan = &plan_tool["inputSchema"];
-    assert_eq!(plan["required"], json!(["items"]));
+    assert_eq!(plan["required"], json!([]), "items may be left out: the stored plan keeps its own");
     assert_eq!((plan["properties"]["items"]["minItems"].clone(), plan["properties"]["items"]["maxItems"].clone()), (json!(1), json!(50)));
     assert_eq!(plan["properties"]["items"]["items"]["properties"]["status"]["enum"], json!(["pending", "in_progress", "completed", "blocked"]));
     assert_eq!(plan["properties"]["items"]["items"]["properties"]["text"]["maxLength"], 200);
@@ -154,7 +155,7 @@ fn tools_list_has_its_tools_with_schemas_and_hints() {
 #[test]
 fn a_call_goes_to_terminumd_with_the_pane_and_only_known_fields() {
     let args = json!({"items": [{"text": "Write the parser", "status": "completed", "extra": 1}, {"text": "Add tests", "status": "in_progress"}],
-        "doing": "Run the tests", "eta_minutes": 45, "title": null, "percent": 90});
+        "doing": "Run the tests", "eta_minutes": 45, "title": null});
     let reply = Ok((200, Some(json!({"text": "Plan stored: 1 of 2 completed (50%), ETA ~17:40.", "error": false}))));
     let (r, sent) = tool("update_session_plan", args, &in_pane(), reply);
     assert_eq!(r, json!({"content": [{"type": "text", "text": "Plan stored: 1 of 2 completed (50%), ETA ~17:40."}], "isError": false}));
@@ -231,7 +232,11 @@ fn terminumd_down_or_refusing_is_an_error_result() {
 #[test]
 fn update_session_plan_is_checked_before_it_goes() {
     let item = |t: &str, s: &str| json!({"text": t, "status": s});
-    assert!(refused("update_session_plan", json!({})).contains("send the whole plan"));
+    assert_eq!(refused("update_session_plan", json!({})).lines().next(), Some(crate::cli::mcp_plan::NOTHING), "nothing to store");
+    assert!(refused("update_session_plan", json!({"items": "[]"})).contains("items must be a list"));
+    // AC-155: an argument it does not have is refused by name, never dropped
+    let plan = refused("update_session_plan", json!({"plan": "[]", "steps": [], "doing": "x"}));
+    assert!(plan.starts_with("\"plan\", \"steps\" are no arguments of update_session_plan(doing?, eta_minutes?, items?: [...], title?)"), "{plan}");
     assert!(refused("update_session_plan", json!({"items": []})).contains("send the whole plan"));
     assert!(refused("update_session_plan", json!({"items": vec![item("a", "pending"); 51]})).contains("at most 50"));
     let long = "x".repeat(201);

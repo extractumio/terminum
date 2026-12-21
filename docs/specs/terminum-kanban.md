@@ -564,7 +564,17 @@ Scenario: AC-115 happy path — the recent ones
   When it calls list_tasks {hours: "24", hours_of: "created"}, or list_tasks {status: "DONE", hours: "24"}
   Then the list holds API-4 alone, the newest made first; or API-3 alone: the tasks finished in a day
   And hours are a whole number from 1 to 8760, as a number or its digits; any other is refused: "hours: a whole number from 1 to 8760"; hours_of is "updated" (the default) or "created"
-  And a list that holds 200 tasks says under them "The first 200: ask by status, severity or hours for others."
+
+Scenario: AC-115 happy path — a list that fits the agent's client
+  Given 120 tasks of the project
+  When the agent calls list_tasks {}
+  Then the array holds the first 50, each a short row: id, title (its type's word first), status, severity, owner (a name), updated_at, and parent, subtasks ("2 of 5 done"), session only where the task has them; get_task gives one task's rest
+  And under the array: "Tasks 1–50 of 120: page "2" for the next, or narrow them by query, status, severity or hours. execute_tool("get_task", {id}) reads one."; a list that holds every task found says nothing under it
+  When it calls list_tasks {page: "3"}, or {limit: "100"}
+  Then it gets tasks 101–120, "Tasks 101–120 of 120: narrow them by …", or the first 100: limit is 1–100 (default 50), page from 1, each a number or its digits; a page past the last answers an empty array and "No page 4: 120 tasks in pages of 50."
+  And the largest page is under 30,000 bytes for titles of 100 characters: a reply over a client's limit (Claude Code refuses one of some 100,000 characters) reaches no agent
+  When it calls list_tasks {query: "nightly budget"}, alone or with status, severity or hours
+  Then the list holds the tasks with every word (8 at most) in their title, text or ID, in any order, whatever the case: how an agent looks for an open task before it makes one (terminum-dispatcher.md AC-166)
 
 Scenario: AC-115 failure — another session's running task
   Given API-13 of the same project, which a human's RUN holds in session %8 (terminum-dispatcher.md AC-121): from RUN until Dispatcher closes that session or lets it go, its turn ended or not

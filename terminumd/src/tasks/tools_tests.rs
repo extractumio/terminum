@@ -205,7 +205,8 @@ fn ac115_a_list_is_cut_after_an_agent_s_reach_and_says_so() {
     for n in 0..200 {
         s.with(|tx| ops::create(tx, HUMAN, NewTask { title: format!("in api {n}"), project: Some("api".into()), ..Default::default() }, 1)).unwrap();
     }
-    assert!(call(&s, &dir, &who(Some("api")), "list_tasks", json!({})).unwrap().ends_with("ask by status, severity or hours for others."));
+    let first = call(&s, &dir, &who(Some("api")), "list_tasks", json!({})).unwrap();
+    assert!(first.ends_with("Tasks 1–50 of 201: page \"2\" for the next, or narrow them by query, status, severity or hours. execute_tool(\"get_task\", {id}) reads one."), "{first}");
 }
 
 #[test]
