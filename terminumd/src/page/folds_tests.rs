@@ -151,9 +151,32 @@ fn rows_tmux_wrapped_are_one_line() {
 fn blobs_and_nearly_equal_lines() {
     let r = rows(&cat(&[&s(&["  --logo: url('data:image/png;base64,iVBOR"]), &vec![B64.to_string(); 100], &s(&["  ggg==');"])]));
     assert_eq!(spans(&folds(&r, true)), one(1, 100, "⋯ 7.8 KB of base64 · 100 lines"));
+    let files: Vec<String> = (0..40).map(|k| format!("  vpatch/src/file{k}.py")).collect();
+    for mark in ["⏺", "●", "•"] {
+        let listing = rows(&cat(&[&[format!("{mark} The files I changed:")], &files, &s(&["", "⏺ Done."])]));
+        assert_eq!(spans(&folds(&listing, true)), one(4, 38, "⋯ 35 similar lines"), "{mark}");
+    }
+    // a blank line between the mark's line and the list: still the agent's
+    let apart = rows(&cat(&[&s(&["⏺ The files I changed:", ""]), &files, &s(&["", "⏺ Done."])]));
+    assert_eq!(spans(&folds(&apart, true)), one(5, 39, "⋯ 35 similar lines"));
+}
+
+#[test]
+fn what_a_shell_printed_is_never_one_of_many() {
+    // AC-32: a listing, a log, a file a shell's command printed for its user stays whole
     let files: Vec<String> = (0..40).map(|k| format!("vpatch/src/file{k}.py")).collect();
     let listing = rows(&cat(&[&s(&["$ ls"]), &files, &s(&["$ "])]));
-    assert_eq!(spans(&folds(&listing, true)), one(4, 38, "⋯ 35 similar lines"));
+    assert_eq!(folds(&listing, true), vec![], "a listing");
+    // a file whose lines stand in, under a prompt: no agent's mark above them
+    let items: Vec<String> = (0..40).map(|k| format!("  - name: item{k}")).collect();
+    let yaml = rows(&cat(&[&s(&["$ cat a.yaml", "items:"]), &items, &s(&["$ "])]));
+    assert_eq!(folds(&yaml, true), vec![], "an indented file");
+    // after an agent's message ended: a line from the first column that is not its mark
+    let after = rows(&cat(&[&s(&["⏺ Done.", "", "❯ ! ls"]), &items, &s(&["$ "])]));
+    assert_eq!(folds(&after, true), vec![], "after an agent's message");
+    // lines standing in at the top of a page of the history: whose they are is not known
+    let top = rows(&cat(&[&items, &s(&["", "⏺ Done."])]));
+    assert_eq!(folds(&top, true), vec![], "the mark is not among the lines");
 }
 
 #[test]
@@ -191,12 +214,13 @@ fn a_key_a_certificate_and_a_list_of_hashes_stay_whole() {
 
 #[test]
 fn a_line_that_says_something_failed_is_never_one_of_many() {
-    let mut log: Vec<String> = (0..12).map(|k| format!("GET /api/item/{k} 200 {k}ms")).collect();
-    log.push("GET /api/item/12 500 error".into());
-    log.extend((13..40).map(|k| format!("GET /api/item/{k} 200 3ms")));
+    let mut log = s(&["⏺ The log says:"]);
+    log.extend((0..12).map(|k| format!("  GET /api/item/{k} 200 {k}ms")));
+    log.push("  GET /api/item/12 500 error".into());
+    log.extend((13..40).map(|k| format!("  GET /api/item/{k} 200 3ms")));
     log.push("$ ".into());
     let found = folds(&rows(&log), true);
-    assert!(!found.is_empty() && found.iter().all(|f| !(f.from <= 12 && 12 <= f.to)), "{found:?}");
+    assert!(!found.is_empty() && found.iter().all(|f| !(f.from <= 13 && 13 <= f.to)), "{found:?}");
 }
 
 #[test]
@@ -285,25 +309,41 @@ fn lines_that_scrolled_off_are_sent_and_folded_by_a_later_look() {
     assert!(!h.due(SCAN_EVERY + 0.1), "nothing new since");
 }
 
-#[test]
-fn a_long_listing_loaded_in_pages_folds_whole() {
-    let mut texts = s(&["$ ls -R"]);
-    texts.extend((0..4500).map(|k| format!("vpatch/ws/pkg{k}/lib/file{k}.js")));
-    texts.extend(s(&["vpatch/ws/x/errors.js", "$ "]));
-    let listing = enc(&texts);
-    let (mut h, n) = (History::new(10000), listing.len());
-    let mut first = n - 1000;
+/// The lines `texts` as a page loads them: the newest 1000, then older pages, newest first.
+fn in_pages(h: &mut History, texts: &[String]) -> Vec<Value> {
+    let listing = enc(texts);
+    let mut first = listing.len() - 1000;
     let mut out = h.take(first as i64, listing[first..].to_vec(), true).0;
     while first > 0 {
-        // the page asks for older pages, newest first
         let a = first.saturating_sub(1000);
         let mut older = h.take(a as i64, listing[a..first].to_vec(), true).0;
         older.extend(out);
         (out, first) = (older, a);
     }
-    assert!(out.iter().filter(|l| l.is_null()).count() > 4400, "a name with 'error' in it is one of many");
-    assert!(h.told(10, 4400), "back-to-back folds may be asked for together");
-    assert!(!h.told(0, 4400), "but not lines outside them");
+    out
+}
+
+#[test]
+fn an_agents_long_list_loaded_in_pages_folds_from_its_mark() {
+    let mut texts = s(&["⏺ The files:"]);
+    texts.extend((0..4500).map(|k| format!("  vpatch/ws/pkg{k}/lib/file{k}.js")));
+    texts.extend(s(&["  vpatch/ws/x/errors.js", "", "⏺ Done."]));
+    let mut h = History::new(10000);
+    let out = in_pages(&mut h, &texts);
+    // the pages loaded before the one with the mark: whose lines they are was not known
+    assert!(out[..504].iter().filter(|l| l.is_null()).count() > 490, "the page with the mark folds");
+    assert!(out[504..].iter().all(|l| !l.is_null()), "the newer pages stay as they were sent");
+    assert!(h.told(10, 1400), "a fold may be asked for");
+    assert!(!h.told(0, 1400), "but not lines outside it");
+}
+
+#[test]
+fn a_shells_long_listing_loaded_in_pages_stays_whole() {
+    let mut texts = s(&["$ ls -R"]);
+    texts.extend((0..4500).map(|k| format!("vpatch/ws/pkg{k}/lib/file{k}.js")));
+    texts.extend(s(&["vpatch/ws/x/errors.js", "$ "]));
+    let mut h = History::new(10000);
+    assert!(in_pages(&mut h, &texts).iter().all(|l| !l.is_null()));
 }
 
 #[test]

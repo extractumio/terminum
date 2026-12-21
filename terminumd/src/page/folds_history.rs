@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::super::pystr::text_of;
-use super::{folds, Fold, CONTEXT, SAME_HEAD, SAME_TAIL, SCAN_EVERY};
+use super::{folds, Fold, CONTEXT, SCAN_EVERY};
 
 /// What one page has of a pane's history, for folding: the text of the lines it was sent and
 /// the folds it was told of (absolute line numbers).
@@ -98,26 +98,17 @@ impl History {
             if f.to >= ns.len() {
                 continue; // it reaches the rows after: not yet
             }
-            let (a, mut b, mut label) = (ns[f.from], ns[f.to], f.label);
-            let told: Vec<i64> = self.told.iter().filter(|&(x, y)| *x <= b && a <= *y).map(|(x, _)| *x).collect();
-            if let Some(&low) = told.iter().min() {
-                // told already, or part of one told; nearly equal lines going on into a fold
-                // told with newer lines (an older page of a long listing): the older part folds
-                b = low - 1;
-                let overlaps = self.told.iter().any(|(x, y)| *x <= b && a <= *y);
-                if !label.ends_with("similar lines") || b - a + 1 < (SAME_HEAD + SAME_TAIL) as i64 || overlaps {
-                    continue;
-                }
-                label = format!("⋯ {} similar lines", b - a + 1);
+            let (a, b) = (ns[f.from], ns[f.to]);
+            if self.told.iter().any(|(x, y)| *x <= b && a <= *y) {
+                continue; // told already, or part of one told
             }
             self.told.insert(a, b);
-            found.push(Fold { n: a, to: b, label });
+            found.push(Fold { n: a, to: b, label: f.label });
         }
         found
     }
 
-    /// a..b lies in folds the page was told of, one after another (it may ask only for such
-    /// lines; it shows back-to-back folds of nearly equal lines as one).
+    /// a..b lies in folds the page was told of, one after another (it may ask only for such lines).
     pub fn told(&self, mut a: i64, b: i64) -> bool {
         while a <= b {
             match self.told.range(..=a).next_back() {

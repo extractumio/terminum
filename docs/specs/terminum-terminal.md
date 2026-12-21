@@ -61,7 +61,7 @@ Open questions:
 | ID | Priority | Case |
 |---|---|---|
 | AC-31 | [SHOULD / P1] | In the terminal, a file printed by a command, a fenced block, a Markdown document, a Mermaid diagram and a table drawn with rules are widgets: rendered in place with Raw, Copy (a table also as a PNG) and a full-screen viewer, while the text, selection and copying stay as they were. |
-| AC-32 | [SHOULD / P1] | Diffs, written files, long tool output, blank runs, encoded data, repeated and similar lines in the history are folded into one line each with Show and Copy, found by terminumd before the page sees them. |
+| AC-32 | [SHOULD / P1] | Diffs, written files, long tool output, blank runs, encoded data, repeated lines and an agent's similar lines in the history are folded into one line each with Show and Copy, found by terminumd before the page sees them. |
 | AC-33 | [SHOULD / P1] | A selection in the terminal becomes a bookmark with a note, kept on the Mac for every signed-in client; marks on the terminal's edge and a list bring the text back into view, also in older, folded or rendered lines; a bookmark whose lines are gone keeps its text. |
 | AC-34 | [SHOULD / P1] | The shown pane's whole loadable history is searched by terminumd: the count, the first match in view and marked, next and previous, every match a mark on the edge. |
 | AC-35 | [SHOULD / P1] | Web addresses and file paths in the output are underlined and open: addresses in a new tab of the reader's browser, files in View on the pane's host, only when the file exists; a folder's path opens it in Files, only when Files can show it. |
@@ -184,7 +184,7 @@ Scenario Outline: AC-32 happy path — what folds
     | 3 or more blank lines before an agent's next "⏺" ("●") or "⎿" line                     | ⋯ 10 blank lines                     |
     | 100 or more rows of base64, base64url or hex (runs of 40+, digits and letters mixed); fewer stay whole: a key, a certificate, a list of hashes a shell printed is read and copied as it is | ⋯ 9.4 KB of base64 · 120 lines |
     | one line 5 or more times with only blank or 1–3 character lines between (its first kept) | ⋯ 64 more copies of this line      |
-    | 20 or more nearly equal lines (numbers, paths, long words aside), first 3 and last 2 kept; never a line saying something failed, nor a row of encoded data | ⋯ 4,386 similar lines |
+    | 20 or more nearly equal lines (numbers, paths, long words aside) of a coding agent's message (standing in under its "⏺", "●" or "•" line), first 3 and last 2 kept; never a line saying something failed, nor a row of encoded data, nor what a shell printed (a listing, a log, a file: from the first column, or under a line that is no agent's), nor lines whose agent's line is not among those read | ⋯ 4,386 similar lines |
 
 Scenario: AC-32 happy path — a tool's output down to a summary
   Given Claude Code's ("⏺ Bash(…)", "  ⎿  …") or Codex's ("• Ran …", "  └ …") tool output has scrolled into the history

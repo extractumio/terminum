@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-32 against a real private terminumd (e2e_live.mjs): a coding agent's tool output that
 // scrolled off whole folds while the next tool's ⏺ is still on the screen (the history's scan
-// reads the screen after it), not only once that scrolled off too; a certificate a shell's cat
-// printed stays whole on the screen, its rows of base64 read and selected as they are.
+// reads the screen after it), not only once that scrolled off too; a certificate and a listing a
+// shell's cat printed stay whole on the screen, read and selected as they are.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +19,9 @@ export async function liveFolds(page, { tmux, work }) {
   const data = Array.from({ length: 5 }, (_, i) => createHash("sha384").update(String(i)).digest("base64"));
   const cert = path.join(work, "cert.pem"), text = ["-----BEGIN CERTIFICATE-----", ...data, "-----END CERTIFICATE-----"].join("\n");
   fs.writeFileSync(cert, text + "\n");
+  // … and a listing: 24 nearly equal lines
+  const list = path.join(work, "list.txt"), names = Array.from({ length: 24 }, (_, i) => `src/pkg${i}/file${i}.py`);
+  fs.writeFileSync(list, names.join("\n") + "\n");
   const cat = async (file) => {
     await page.click("#term");
     await page.keyboard.type(`clear; cat ${file}`);
@@ -27,16 +30,16 @@ export async function liveFolds(page, { tmux, work }) {
   // the labels of the folds drawn under `sel`
   const labels = (sel) => page.evaluate((sel) => [...document.querySelectorAll(`${sel} .ln.wg-fold`)]
     .map((h) => h.shadowRoot?.querySelector('[data-act="fold"]')?.textContent ?? ""), sel);
-  await cat(cert);
+  await cat(`${cert} ${list}`);
   const whole = await page.waitForFunction((want) => {
     const rows = [...document.querySelectorAll("#term .ln")].filter((el) => el.getClientRects().length && !el.classList.contains("wg-fold"));
     const at = rows.findIndex((el) => el.textContent.trim() === want[0]);
     return at >= 0 && want.every((t, i) => rows[at + i]?.textContent.trim() === t);
-  }, text.split("\n"), { timeout: slack(5000) }).then(() => true, () => false);
+  }, [...text.split("\n"), ...names], { timeout: slack(5000) }).then(() => true, () => false);
   await new Promise((r) => setTimeout(r, slack(1500)));           // a scan of folds comes at most every second
   const folded = (await labels("#term")).filter((t) => /base64|hex|similar/.test(t));
-  check("AC-32 a certificate a shell's cat printed shows whole: its 5 rows of base64 in sight, none folded", whole && !folded.length, JSON.stringify({ whole, folded }));
-  fs.rmSync(cert, { force: true });
+  check("AC-32 a certificate and a listing a shell's cat printed show whole: 5 rows of base64 and 24 nearly equal lines in sight, none folded", whole && !folded.length, JSON.stringify({ whole, folded }));
+  for (const f of [cert, list]) fs.rmSync(f, { force: true });
   const file = path.join(work, "agent.txt");
   fs.writeFileSync(file, lines.join("\n") + "\n");
   // the folds of this label already there (another browser's run in the same pane): only a new one counts
