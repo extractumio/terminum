@@ -28,9 +28,15 @@ async function findTasks(project, text, left) {
   return tasks.filter((t) => !left.includes(t.id)).slice(0, FOUND_MOST);
 }
 
-/** `node`'s change goes to terminumd by `send(value)`; refused, it shows `was` again (and `after()` runs). */
+/** `node`'s change goes to terminumd by `send(value)`; refused, it shows again what terminumd holds (and `after()`
+ *  runs): `was`, or what it took from this field since. The pane is not drawn anew while a field of it has the focus,
+ *  so the value it was drawn with can be older than the one kept. */
 function saves(node, send, was, after = () => {}) {
-  node.addEventListener("change", async () => { if (!await send(node.value.trim())) { node.value = was; after(); } });
+  node.addEventListener("change", async () => {
+    const value = node.value.trim();
+    if (await send(value)) was = value;
+    else { node.value = was; after(); }
+  });
 }
 
 /** The pane. `v`: {type, external_link, target, blocked_by, follow_ups: [{id, title, status, reason}]}; `self`: the

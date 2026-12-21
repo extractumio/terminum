@@ -34,8 +34,18 @@ export async function liveBoardAttrs(page, opts) {
   check("AC-199 its Open opens it in a new tab, never in this page", await page.$eval(`${pane} .attrgo`, (g) => !g.hidden && g.target === "_blank" && g.rel.includes("noopener") && g.href === "https://tracker.example/browse/API-7"));
   await page.fill(link, "javascript:alert(1)");
   await page.focus(link); await tabKey(page);
-  check("AC-199 a link that is no web address is refused and the field goes back", await until(async () => (await page.inputValue(link)) === "https://tracker.example/browse/API-7") && (await api()).external_link === "https://tracker.example/browse/API-7");
+  check("AC-199 a link that is no web address is refused and the field goes back", await until(async () => (await page.inputValue(link)) === "https://tracker.example/browse/API-7") && (await api()).external_link === "https://tracker.example/browse/API-7",
+    JSON.stringify({ field: await page.inputValue(link), kept: (await api()).external_link }));
   const target = `${pane} input[placeholder^="A release"]`;
+  // the focus goes from one Details field to the other, so the pane is not drawn anew between the two changes: what
+  // is refused goes back to the link just kept, never to the one the pane was drawn with
+  await page.fill(link, "https://tracker.example/browse/API-8");
+  await page.focus(target);
+  await until(async () => (await api()).external_link === "https://tracker.example/browse/API-8");
+  await page.fill(link, "javascript:alert(2)");
+  await page.focus(target);
+  check("AC-199 refused before the pane was drawn anew, the field goes back to the link just kept", await until(async () => (await page.inputValue(link)) === "https://tracker.example/browse/API-8") && (await api()).external_link === "https://tracker.example/browse/API-8",
+    JSON.stringify({ field: await page.inputValue(link), kept: (await api()).external_link }));
   await page.fill(target, "v0.32.0");
   await page.focus(target); await tabKey(page);
   check("AC-199 a target is kept", await until(async () => (await api()).target === "v0.32.0"));
