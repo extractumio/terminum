@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Folds of a pane's history (AC-32): parts the page shows as one line, which terminumd does
 //! not send until the user asks. Two thirds of a coding agent's history is the diffs of its
-//! edits, the scripts it ran and their output; a file listing can be thousands of nearly equal
+//! edits, the scripts it ran and their output; a list in its answer can be hundreds of nearly equal
 //! lines. A port of iterm-enhancer's fold.py: the regular expressions are written out by hand
 //! with Python's `str` rules (code points, Unicode whitespace); `History` keeps what one page
 //! has, the stream sends the rest.
@@ -18,7 +18,7 @@ const CMD_MIN: usize = 2; // at least this many more fold
 const OUT_KEEP: usize = 2; // a long tool output: its first line and this many more stay (a summary, AC-32),
 const OUT_MIN: usize = 3; // at least this many more fold
 const DIFF_MIN: usize = 6; // an edit's diff folds from this many lines
-const SAME_MIN: usize = 20; // nearly equal lines: from 20, the first 3 and last 2 stay
+const SAME_MIN: usize = 20; // nearly equal lines an agent said: from 20, the first 3 and last 2 stay
 const SAME_HEAD: usize = 3;
 const SAME_TAIL: usize = 2;
 const BLOB_MIN: usize = 100; // rows of encoded data: a key, a certificate, a list of hashes stay whole
@@ -290,6 +290,22 @@ fn cont(text: &[&str], i: usize, indent: usize) -> (usize, bool) {
     (last + 1, j < text.len())
 }
 
+/// Which lines a coding agent said: those standing in under its mark (Claude Code's dot, Codex's
+/// "•"), blank ones between them too. What a shell printed for its user, from the first column or
+/// under a line that is no agent's, is not: it is never folded as one of many alike. Lines
+/// standing in at the top, their mark not among `text`, are not known to be an agent's.
+fn said(text: &[&str]) -> Vec<bool> {
+    let mut inside = false;
+    text.iter()
+        .map(|t| {
+            if !py_strip(t).is_empty() && !t.starts_with(' ') {
+                inside = t.starts_with(DOTS) || t.starts_with('•');
+            }
+            inside
+        })
+        .collect()
+}
+
 fn line_folds(lines: &[&str], newest: bool) -> Vec<RowFold> {
     let text: Vec<&str> = lines.iter().map(|t| py_rstrip(t)).collect();
     let n = text.len();
@@ -347,12 +363,13 @@ fn line_folds(lines: &[&str], newest: bool) -> Vec<RowFold> {
             i += 1;
         }
     }
-    let mut i = 0; // nearly equal lines: a listing, a log
+    let said = said(&text);
+    let mut i = 0; // nearly equal lines of an agent's message: a list of files, a log it quotes
     while i < n {
-        let s = (!py_strip(text[i]).is_empty() && !f.taken[i]).then(|| shape(text[i]));
+        let s = (said[i] && !py_strip(text[i]).is_empty() && !f.taken[i]).then(|| shape(text[i]));
         let mut j = i + 1;
         if let Some(s) = &s {
-            while j < n && !f.taken[j] && !py_strip(text[j]).is_empty() && shape(text[j]) == *s {
+            while j < n && said[j] && !f.taken[j] && !py_strip(text[j]).is_empty() && shape(text[j]) == *s {
                 j += 1;
             }
             if j - i >= SAME_MIN && (j < n || !newest) && !text[i].starts_with(DOTS) {

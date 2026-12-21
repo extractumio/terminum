@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // Folds of the history (AC-56): parts the bridge found (fold.py: an edit's diff, a long command
-// or output of a coding agent's tools, rows of encoded data, nearly equal lines) are one line,
+// or output of a coding agent's tools, rows of encoded data, its nearly equal lines) are one line,
 // "⋯ 26 lines of diff", with Show and Copy. Lines the bridge has not sent (opening a pane,
 // older lines) are empty rows until the user shows them: then it is asked for them. The fold's
 // first row holds the line in its shadow root (widgetui.js); its other rows are hidden. The
@@ -41,7 +41,7 @@ export class Folds {
   /** The screen's folds, as the last screen message told. */
   screen(list) { this.onScreen = Array.isArray(list) ? list : []; }
 
-  /** Folds told by the bridge. Back-to-back folds of nearly equal lines (a long listing comes
+  /** Folds told by the bridge. Back-to-back folds of nearly equal lines (an agent's long list comes
    *  in pages of 1000 lines, each folded by itself) are one. */
   add(items) {
     for (const f of items ?? []) {
