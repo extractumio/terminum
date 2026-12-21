@@ -156,6 +156,9 @@ fn blobs_and_nearly_equal_lines() {
         let listing = rows(&cat(&[&[format!("{mark} The files I changed:")], &files, &s(&["", "⏺ Done."])]));
         assert_eq!(spans(&folds(&listing, true)), one(4, 38, "⋯ 35 similar lines"), "{mark}");
     }
+    // a blank line between the mark's line and the list: still the agent's
+    let apart = rows(&cat(&[&s(&["⏺ The files I changed:", ""]), &files, &s(&["", "⏺ Done."])]));
+    assert_eq!(spans(&folds(&apart, true)), one(5, 39, "⋯ 35 similar lines"));
 }
 
 #[test]
@@ -169,7 +172,7 @@ fn what_a_shell_printed_is_never_one_of_many() {
     let yaml = rows(&cat(&[&s(&["$ cat a.yaml", "items:"]), &items, &s(&["$ "])]));
     assert_eq!(folds(&yaml, true), vec![], "an indented file");
     // after an agent's message ended: a line from the first column that is not its mark
-    let after = rows(&cat(&[&s(&["⏺ Done.", "", "❯ ! ls", "list:"]), &items, &s(&["$ "])]));
+    let after = rows(&cat(&[&s(&["⏺ Done.", "", "❯ ! ls"]), &items, &s(&["$ "])]));
     assert_eq!(folds(&after, true), vec![], "after an agent's message");
     // lines standing in at the top of a page of the history: whose they are is not known
     let top = rows(&cat(&[&items, &s(&["", "⏺ Done."])]));
