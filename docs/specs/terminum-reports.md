@@ -197,7 +197,7 @@ Scenario: AC-267 happy path — folds like a group
 
 Scenario: AC-267 happy path — divide the sidebar
   Given an expanded Inbox on the board or its phone sheet
-  Then the gap above Sessions has the same splitter band as the session list's edge, turned horizontally, its handle centered only while pressed
+  Then the gap above Sessions has the same splitter band as the session list's edge, turned horizontally
   When the user drags it up or down or presses Up or Down with the handle focused
   Then the Inbox and Sessions change height together and each can still scroll
   And this browser restores their split after reload, folding and unfolding, and a change of window size

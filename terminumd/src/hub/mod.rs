@@ -81,6 +81,8 @@ fn parse<T: serde::de::DeserializeOwned>(data: Value) -> Result<T> {
 
 fn transact(dir: &Path, op: impl FnOnce(&Connection, i64) -> Reply) -> Reply {
     let mut db = Connection::open(dir.join("hub.sqlite"))?;
+    // under the socket's request time (links::REQUEST_MOST), so a held lock answers 503, never a bare timeout
+    db.busy_timeout(std::time::Duration::from_secs(2))?;
     db.execute_batch(SCHEMA)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let now = crate::tasks::ops::now();
@@ -154,11 +156,8 @@ pub fn start(app: Shared) {
         .route("/v1/answers", get(answers))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(app);
-    tokio::spawn(async move {
-        if axum::serve(listener, router).await.is_err() {
-            tracing::error!(event = "hub.serve");
-        }
-    });
+    // bounded as the hosts' links are: its connections, and each request's time (none waits here)
+    tokio::spawn(crate::links::serve(listener, router, crate::links::CONNS_MOST, crate::links::REQUEST_MOST));
 }
 
 async fn authenticated(

@@ -17,8 +17,7 @@ fn sha(v: &Value) -> Result<&str, String> {
 }
 
 fn text(v: &Value) -> String {
-    redact(v.as_str().unwrap_or_default()).chars()
-        .filter(|c| !crate::termtext::stray(*c)).take(512).collect()
+    crate::plans::rules::clean_with(v.as_str().unwrap_or_default(), false).chars().take(512).collect()
 }
 
 fn number(v: &Value) -> Result<u64, String> {

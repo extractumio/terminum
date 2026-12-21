@@ -143,7 +143,7 @@ Scenario: AC-82 security — the agent
 Scenario: AC-83 happy path — connect without installing anything
   Given devbox is new or has no decision about its agent
   When its tmux attaches
-  Then the session list asks whether to install the agent and says where the executable and coding agent integrations go
+  Then the host's group in the session list says "Install the Terminum agent on devbox?" and "This copies the agent to ~/.terminum/bin for Files and configures hooks and MCP for Claude Code and Codex where available." with [No thanks] and [Install agent], and Files on a devbox pane says "devbox is a remote host." with the same words and buttons
   And no agent or integration is installed until the user agrees, even if automatic updates are on
   When the user chooses "No thanks"
   Then tmux stays usable and neither a reconnect, a restart nor adding that same host again asks or installs anything
@@ -154,7 +154,7 @@ Scenario: AC-83 happy path — install
   Given the user chooses Install agent in the offer or host menu, runs "terminum hosts enable devbox" or adds the host with "--files"
   When devbox is attached
   Then terminumd reads the platform over the host's ssh recipe, copies the agent the package carries for it to "~/.terminum/bin/terminumd-agent-<agent id>", links "~/.terminum/bin/terminumd-agent" to it, checks it through a trial tunnel, records "files": "enabled" in settings.json, and Files shows the host's folder within seconds; the agent logs to "~/.terminum/logs/agent.log" on the host (retention: terminum-lifecycle.md AC-196)
-  And Files shows setup in progress and disables both choices
+  And meanwhile the group says "Setting up agent…" and Files "Setting up the agent…" with [Setting up…] and [No thanks] disabled
   And "terminum hosts add" without "--files" leaves the decision to the user
   And then its coding agents' progress is turned on the same way (AC-99)
 
@@ -170,7 +170,7 @@ Scenario: AC-83 edge — a login shell that prints
 
 Scenario: AC-83 failure — the setup fails
   When that setup fails (no helper for the platform, the copy or the trial refused)
-  Then Files shows the reason and offers another try or a decline. The host is not marked enabled.
+  Then the group and Files show the reason, Files with [Try again] and [No thanks]; the host is not marked enabled
   And a helper already copied by that setup is removed from devbox again, unless its agents are on; so is one copied by an enable that No thanks overtook
   And a setup requested with "--files" is tried again when devbox attaches 10 minutes or more after the failure, or at once when the user adds devbox again; a link that keeps dropping copies nothing at each attach
   And a host that is off or not connected is not being set up: Files says the same without a reason
@@ -211,6 +211,12 @@ Scenario: AC-83 failure — the host cannot take it
   Then Files shows "Could not enable devbox: <reason>", the host leaves "Setting up…", and Enable tries again
   When devbox is off
   Then Enable is refused with "Could not enable devbox: it is off; turn it on first" and nothing reaches the host
+
+Scenario: AC-83 security — the destination approved
+  Given a page shows devbox's offer or host menu for its SSH recipe
+  When devbox's recipe is replaced (Settings, "terminum hosts add" under the same name) before the user's Install agent, No thanks, Update agent, Force reinstall or coding agents' progress press arrives
+  Then nothing is copied or recorded and the page says "The SSH destination changed. Open the host menu again."
+  And a "terminum hosts" command, which shows no destination, acts on the recipe it finds
 ```
 
 ### AC-84 — Helpers follow the Mac's build [SHOULD / P1]
@@ -225,10 +231,16 @@ Scenario: AC-84 edge — updates require an installation
   Given automatic updates are off by default
   When a connected host reports a different build
   Then the terminal works and the host menu offers Update agent and Force reinstall without copying anything
+  And until then devbox's Files and coding agents' progress are off: a helper of another build is not run
+  And the host's group says "Agent update available in the host menu." (a missing one: "Agent missing. Install it from the host menu."), and Files on a devbox pane "Open the host menu to update the agent on devbox."
+  When the user presses Update agent and the installed helper is of this build by then
+  Then nothing is copied: "The agent state changed. Open the host menu again."
   When the user turns on Auto-update remote agents in Settings
   Then every attached host with a different installed build updates, including hosts already connected
   And a missing helper can only be installed manually, even on a previously enabled host
   And Force reinstall replaces even the current build without changing which integrations are enabled
+  When Auto-update remote agents is turned off while an automatic update runs, before it copies
+  Then it copies nothing and its reason is "Automatic agent updates are off"
 
 Scenario: AC-84 edge — the same build, two Macs
   Then nothing is copied and no message shows when the helper is current; two Macs of different builds each run their own build's helper on one host (named by agent id) and neither copies again on every connect

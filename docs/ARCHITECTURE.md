@@ -38,7 +38,7 @@ flowchart LR
   subgraph Linux["Linux server"]
     SSHD["sshd"]
     RT["tmux -C: the host session terminum"]
-    RA["terminumd --agent: that host's files"]
+    RA["terminumd-agent: that host's files"]
     subgraph RS["its tmux sessions"]
       SH2["shells"]
       AG2["claude, codex"]
@@ -93,7 +93,7 @@ flowchart LR
 - **Folder access on a Mac**: macOS judges every program in terminum's terminals by the program
   that started the tmux server, `daemon/terminumd`, so one Allow covers them all (AC-08).
 - **A Linux server** is reached over ssh: its tmux in control mode for the terminals, and a
-  `terminumd --agent` for its files, which terminumd copies there and keeps at its own version.
+  `terminumd-agent` for its files, which terminumd copies there once you allow it (terminum-remote.md AC-83, AC-84).
 - **terminumd on a Linux server** is the same picture with systemd's user service
   `io.terminum.terminumd` in launchd's place (terminumd binds the port itself, `KillMode=process`
   keeps the terminals through every restart) and no macOS privacy prompts; its page is reached

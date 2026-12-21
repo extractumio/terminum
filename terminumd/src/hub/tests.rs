@@ -65,6 +65,18 @@ fn isolated_events_and_revoked_clients() {
     assert_eq!(list(&d)["total"], 1);
 }
 #[test]
+fn ac307_a_name_in_use() {
+    let d = dir();
+    add(&d, "Studio");
+    let taken = action(&d, json!({"op":"add","label":"Studio","kind":"API"})).unwrap_err();
+    assert_eq!((taken.0, taken.1), (StatusCode::CONFLICT, "Connection name already used."));
+    let id = list(&d)["sources"][0]["id"].clone();
+    assert_eq!(action(&d, json!({"op":"delete","id":id})).unwrap_err().0, 404, "a live connection is not deleted");
+    action(&d, json!({"op":"revoke","id":id})).unwrap();
+    action(&d, json!({"op":"delete","id":id})).unwrap();
+    assert_ne!(add(&d, "Studio"), "", "the name is free again");
+}
+#[test]
 fn deadlines_and_mixed_thread() {
     let d = dir();
     let a = add(&d, "A");

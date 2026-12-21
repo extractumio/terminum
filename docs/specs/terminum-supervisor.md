@@ -639,9 +639,10 @@ Scenario: AC-225 edge — status message order
 
 Scenario: AC-225 edge — recovery before acknowledgment
   Given Supervisor has missed three collection intervals
-  Then the alert and its report explain how long monitoring has been delayed, the possible stale status and the next step
+  Then the bar and the incident say "Monitoring delayed · API", "Supervisor went at least 30 seconds without a monitoring update.", "Project status may be out of date." and "If the delay persists, open Timeline and investigate.", and its report's subject is "Monitoring delay"
   When monitoring resumes before the owner acknowledges the incident
-  Then the bar changes from a red alert to a neutral status with a recovery time and Mark as read
+  Then the bar changes from a red alert to a neutral status, "Monitoring restored · API", the words ending "Project status may have been out of date.", "Cleared <time>." and "No action needed.", with Mark as read in place of Acknowledge
+  And another incident cleared with no hold says "Resolved"
   And the project Supervisor shows that recovery inline without a duplicate overlay
   And Review incident keeps diagnostics and investigation available on demand
   And an active incident remains first and red even beside an unread recovery
@@ -1503,6 +1504,11 @@ Scenario: AC-260 happy path — owner-configured metrics
   When the daily probe runs with its fixed environment and bounds
   Then it exits and yields schema-valid metric lines, and running the same input twice is idempotent
 
+Scenario: AC-260 edge — a new setting runs its probes at once
+  When the owner turns API's Supervisor on, saves its settings or confirms a probe command
+  Then the probes then due run within seconds, not at the next probe beat or daily run
+  And a probe whose sample makes a task (AC-298) has Dispatcher look at it at once, not at its next walk
+
 Scenario: AC-260 edge — independent schedules and scope
   Given the project lacks a git checkout or a gate record
   When the probe schedule finds the missing source
@@ -1652,8 +1658,13 @@ Scenario: AC-302 edge — sustained cost
   Given five clean comparable runs of a step taking at least five minutes each
   When their maximum is within 20 percent of their minimum
   Then show an optimization with a target 15 percent below the minimum
-  And automatic optimization requires the owner's optimization permission
   And the screen separates verified savings, repair effort and useful signal counts
+
+Scenario: AC-302 edge — a stalled P1 goes first
+  Given API's Supervisor on, Auto-Dispatch allowing Supervisor tasks and measured improvements
+  And API-30, P1, made over 24 hours ago, holds other work or an integration waiting (the Supervisor's blocked work)
+  When Auto-Dispatch picks among P1 candidates
+  Then API-30 is taken before the other P1 tasks, an ordinary task still before a measured one within each group
 
 Scenario: AC-302 failure — changed workload or closed task
   Given a changed test or a measurement without a workload version
@@ -1680,7 +1691,7 @@ Scenario: AC-303 failure — missing proof
 Scenario: AC-303 edge — old P1
   Given a P1 awaiting work without activity for a day
   Then show one review with the latest applicable checks
-  And suggest closure only for a uniquely identified nightly step with two fresh comparable passes
+  And suggest closure only for a task titled as AC-202's nightly task ("Bug: the nightly full run is red at <step> on <commit>", terminum-lifecycle.md AC-202) whose 9-character commit names one commit of the first-parent line, with two fresh comparable passes of that step after the task's last activity; a title naming "CI on main" is shown as external, never suggested
   And leave the decision to the owner unless AC-315 proves recovery
   And retire closed tasks' operational signals while retaining records and critical reports
 
@@ -1690,6 +1701,12 @@ Scenario: AC-303 edge — bounded optimization
   And require five stable samples and separate authorization for automatic optimization
   And preserve the ordinary severity filter for unrelated tasks
   And an identical completion notification adds no gate sample
+
+Scenario: AC-303 edge — the owner's optimization switch
+  Given "Optimize expensive steps" off in Project Settings → Auto-Dispatch
+  Then no measured optimization is a candidate, whatever ordinary P2 and measured repairs allow
+  When the owner ticks it
+  Then a ready optimization is a candidate at the next gate collection, ordinary P2 still off
 ```
 
 ### AC-315 — Blocking checks and unattended recovery [MUST / P0]
@@ -1698,13 +1715,13 @@ Scenario: AC-303 edge — bounded optimization
 Scenario: AC-315 happy path — release blocked outside the main suite
   Given an authorized Operator with measured repairs and only ordinary P0 dispatch
   When a fresh direct versioned rehearsal blocker fails on the project line
-  Then commission one measured P1 immediately under the existing repair limits
+  Then one task "Repair blocking check release.failure", Bug, P1, with a 30-minute budget, is made at once under the existing repair limits, its text naming the commit and "Inspect the rehearsal summary and the blocking runner log for this commit."
   And neither a local pass nor an unavailable, reused or unversioned check proves recovery
 
 Scenario: AC-315 happy path — recovery before work starts
   Given a queued Supervisor P1 Bug bound to the original failure, commit and workload
   When that check passes twice after creation on the same first-parent line and workload
-  Then the authorized Operator records the evidence and moves the untouched task to DONE once
+  Then the authorized Operator records the evidence and moves the task, untouched since it was made, to DONE once with "release.failure recovered without a repair. Workload <w> passed at <t1> on <sha1> and at <t2> on <sha2>."
   And counts no improvement or savings and permits a fresh failure episode
 
 Scenario: AC-315 failure — uncertain scope or evidence

@@ -86,16 +86,19 @@ export function navLimits({ box, inView, agents, readings }) {
  *  the list or the projects changed (`seen`), or another session shown (`draw`): the project in view may be another.
  *  A server out of reach: the list's own state says so, the last numbers stay. */
 export function pageLimits({ box, inView }) {
-  let agents = [], readings = {};
+  let agents = [], readings = {}, drawnFor;
   const w = navLimits({ box, inView, agents: () => agents, readings: () => readings });
-  const pools = () => readMeta().then((meta) => { agents = meta.agents ?? []; w.draw(); }, () => {});
+  const project = () => JSON.stringify(inView() ?? null);
+  const draw = () => { drawnFor = project(); w.draw(); };
+  const pools = () => readMeta().then((meta) => { agents = meta.agents ?? []; draw(); }, () => {});
   void pools();
-  api("/api/tasks?counts=1&limit=1").then((page) => { readings = page.subscriptions ?? readings; w.draw(); }, () => {});
+  api("/api/tasks?counts=1&limit=1").then((page) => { readings = page.subscriptions ?? readings; draw(); }, () => {});
   setInterval(() => { if (!document.hidden) void pools(); }, 600_000);
-  return { draw: w.draw,
-    /** Every message of terminumd's: a new reading; a layout or the projects, drawn once the page has taken them. */
+  return { draw,
+    /** Every message of terminumd's: a new reading; a layout or the projects, drawn once the page has taken them,
+     *  only when the project in view is another or changed (a layout comes at every change of the list). */
     seen(m) {
-      if (m.t === "subscriptions") { readings = m.subscriptions ?? {}; w.draw(); }
-      else if (m.t === "layout" || m.t === "projects") queueMicrotask(w.draw);
+      if (m.t === "subscriptions") { readings = m.subscriptions ?? {}; draw(); }
+      else if (m.t === "layout" || m.t === "projects") queueMicrotask(() => { if (project() !== drawnFor) draw(); });
     } };
 }

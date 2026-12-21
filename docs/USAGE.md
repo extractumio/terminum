@@ -292,8 +292,8 @@ out.
 
 New `terminum mcp` processes write one JSON line per answered tool call to
 `~/.terminum/logs/mcp-calls.jsonl` on the machine running the client. A running process keeps
-its build until the client reconnects. Files rotate daily or at 10 MiB, with up to seven
-archives for seven days. Argument values, session IDs, response text and unknown names stay out.
+its build until the client reconnects. Files rotate as terminumd's own log
+(`terminum-lifecycle.md` AC-196). Argument values, session IDs, response text and unknown names stay out.
 
 To measure the error rate for calls reaching this server, use jq in the logs folder. The first
 table groups by client and build. The second ranks failures by inner tool, role and schema.
@@ -354,8 +354,8 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
 - **CI/CD** opens in the project window (Kanban → project cog → CI/CD). Install and sign in
   to `gh` with `gh auth login` for GitHub.com or `glab` with `glab auth login` for GitLab.com
   as the user running terminumd, on that machine. Choose the provider, enter `owner/repository`
-  or `group/subgroup/project` and press **Connect**. Every browser signed in to Terminum can use
-  that account. Restrict its repository permissions accordingly.
+  or `group/subgroup/project` and press **Connect**. Who can use that account: `SECURITY.md`
+  "Project CI/CD".
   - **Pipelines** shows running and recent runs. **Jobs** shows the step or stage and links to
     the provider for logs. **Cancel run** stops a run. **Retry** reruns a GitHub workflow or
     retries failed or canceled GitLab jobs. The view refreshes every 30 seconds while visible.
@@ -834,20 +834,19 @@ The probe checks for new results every 15 seconds and keeps a daily fallback.
 It reads selected nightly steps, including Supervisor checks, single-task
 integration durations and the quiet timing run's debug measurements. The latter uses 200 keys
 and 20 private servers listing 10,000 files. Compare results on the same runner and load.
-A slowdown needs two samples at least 30% above the preceding three-sample median and
-a material absolute increase. The target is within 10% of that median.
+A slowdown needs two samples well above the preceding median; its target is near that median.
 Changing the test workload starts a fresh baseline. Unversioned history remains available for
 statistics. An unsuccessful, missing or incompatible measurement cannot establish an improvement.
+The exact thresholds and windows: `terminum-supervisor.md` §9 "Measured improvements".
 
 **Open issues** links P1 tasks waiting at least a day that hold other work. Dispatcher can
 recheck its own unchanged red target when work is waiting, even without a nightly record.
 An untouched confirmed target Bug remains subject to the measured repair limits. Other P1
 prerequisites get priority within allowed severities. A title alone never authorizes a start.
 
-**Optimization opportunities** lists up to five expensive steps, ranked by potential savings per agent minute. Five
-comparable clean runs must each take at least five minutes and vary by at most 20% of the
-minimum. The goal is 15% below the minimum. Two expensive runs give a preview. Weekly potential uses observed clean runs over seven
-days (up to 32). Estimated break-even uses mean agent time for the step over 30 days, or the 30-minute budget without history.
+**Optimization opportunities** lists up to five expensive steps, ranked by potential savings per agent minute:
+a step qualifies after several long, stable, comparable clean runs, and two expensive runs give a preview,
+with its weekly potential and estimated break-even.
 In **Project Settings → Auto-Dispatch**, enable **Optimize expensive steps** for measured
 optimizations on the next gate collection. Leave ordinary P2 off to exclude unrelated work.
 Repairs take priority. Both types share the same concurrency and daily limits.

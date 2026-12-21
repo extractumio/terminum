@@ -6,13 +6,15 @@ import { $, api } from "./msgpage.js";
 import { splitter } from "./splitter.js";
 import { el, part, iconButton, read, write } from "./listparts.js";
 import { icon } from "./icons.js";
-import { button, fillSelect, shortStamp, stamp } from "./kanbanutil.js";
+import { button, fillSelect, shortStamp, showError, stamp } from "./kanbanutil.js";
 import { settings, why, hub, confirmChoice, dismiss } from "./hubsettings.js";
 
 const rows = $("threads"), reader = $("reader"), preview = $("preview"), field = $("query");
 let sources = [], items = [], view = "", offset = 0, target = "", filterTimer;
 let listing = 0, reading = 0, observer, currentRow;
 const drafts = new Map(), pending = new Set(), intents = new Map();
+// a listed row whose fields differ from the open one reopens it
+const WATCHED = ["latest", "pending", "claims", "receipts", "urgency", "priority", "manual", "message"];
 const sourceOf = (row) => sources.find((s) => s.id === row.source);
 const rank = (r) => el("span", "hrank hp" + r.priority, "P" + r.priority);
 const key = (name, fn) => button("textkey", name, fn);
@@ -43,8 +45,7 @@ function readerWidth() {
 }
 
 function report(e) {
-  $("huberror").textContent = e?.message ?? "";
-  $("huberror").hidden = !e;
+  showError($("huberror"), e?.message);
 }
 
 function closeFile() {
@@ -114,11 +115,8 @@ async function refresh() {
     items = page.items;
     if (changed || !rows.childElementCount || !items.length || $("total").textContent !== String(page.total)) draw(page.total, source);
     const row = items.find((r) => r.id === currentRow?.id);
-    if (row && currentRow && (row.latest !== currentRow.latest || row.pending !== currentRow.pending ||
-        row.claims !== currentRow.claims || row.receipts !== currentRow.receipts || row.urgency !== currentRow.urgency ||
-        row.priority !== currentRow.priority || row.manual !== currentRow.manual || row.message !== currentRow.message)) {
-      openThread(row, true);
-    } else if (currentRow?.id && !row && (!sourceOf(currentRow ?? {}) || view !== "" || field.value)) clear();
+    if (row && WATCHED.some((k) => row[k] !== currentRow[k])) openThread(row, true);
+    else if (currentRow?.id && !row && (!sourceOf(currentRow) || view !== "" || field.value)) clear();
     else if (!currentRow?.id && items.length && !field.value && matchMedia("(min-width:861px)").matches) openThread(items[0]);
     if ($("hubstatus").dataset.stale) { delete $("hubstatus").dataset.stale; report(); }
   } catch (e) {

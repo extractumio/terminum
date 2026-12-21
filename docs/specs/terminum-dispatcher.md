@@ -715,8 +715,8 @@ Scenario: AC-125 edge — a draft in the box
   Then it is not closed and nothing is said; the next walk decides again, and closes it once the box is empty
 
 Scenario: AC-125 edge — other tasks
-  Given that session also holds API-13 in TODO, IN PROGRESS or WAIT FOR HUMAN
-  Then it is not closed until each of its tasks is DONE or FAILED and past its 5 minutes
+  Given that session also holds API-13, taken there separately (no task of API-12's run), in TODO, IN PROGRESS or WAIT FOR HUMAN
+  Then it is not closed until API-13 is DONE or FAILED, or unlinked from it, and past its 5 minutes; a task of the run itself that waits for a human holds it open no longer than AC-157 and AC-185 say
 
 Scenario: AC-125 edge — new work
   When a human runs API-12 again or types in the session during those 5 minutes
@@ -1534,7 +1534,7 @@ Scenario: AC-304 edge — a host's project, no project, old and reset readings
   And where the kinds in view are read on two machines, each part has a line of its own over its windows with its kind's name and its host
   When the session shown is in no project, or the board shows several
   Then the widget names this machine and holds the kinds read on it, no agent's own limits
-  And a reading over two hours old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time has no note
+  And a reading AC-168 calls old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time has no note
 
 Scenario: AC-304 failure — nothing to show
   When none of the kinds in view was asked yet and no agent in view has a limit
@@ -2397,7 +2397,7 @@ Scenario: AC-185 edge — asking a human
   And a move of another task of the run, neither into the wait nor out of it, leaves the agent's question standing
   When the agent's turn is over
   Then the session closes as AC-157 says
-  And the dispatcher releases the run's waiting tasks when it closes the pane
+  And the pane closes although the run's other tasks wait for the human with it: they stay WAIT FOR HUMAN, and the run's slot is free
   And an open task taken separately in that pane keeps it open until that task is released or finished (AC-125)
   When the human answers in comments and presses Run on API-12
   Then the run's conversation goes on for what is not DONE, and its prompt carries each human comment since the last questions on a task of the run, under its task's ID, whatever column the task stands in; an agent's comment is never in it
@@ -2644,7 +2644,7 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 | AC-156 | A real Codex task run end to end, while a Codex app's shared app-server runs, is not run: only the started line's process tree and screen are checked. | `terminumd/src/tasks/agents.rs` |
 | AC-168 | One reading per kind on each machine (AC-292): two accounts of one kind there (another `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in an agent's command) show whichever read last; the usage command reads the account of that machine's user. A model's own week (Claude Code's `weekly_scoped`, e.g. Fable's) is not shown: the stripes are the account's. A project whose own place is a host has its agents' stripes read on this Mac (AC-292 keys a reading by the agent's own server). | `terminumd/src/dispatcher/subscriptions.rs` |
 | AC-291 | No browser check of the Server field and RUN's window for a host's agent; a moved conversation's rule has no test of its own. | `web/static/kanbanagents.js`, `terminumd/src/dispatcher/press.rs` |
-| AC-304 | No history of readings is kept (terminum.md AC-172), so the widget says no pace and no forecast. A kind's second account on one machine shows whichever read last (AC-168). The session page reads the pools every 10 minutes: an agent's tokens are that old at most. | `web/static/limits.js`, `web/static/navlimits.js` |
+| AC-304 | A kind's second account on one machine shows whichever read last (AC-168). The session page reads the pools every 10 minutes: an agent's tokens are that old at most. | `web/static/limits.js`, `web/static/navlimits.js` |
 | AC-292 | The usage command over ssh has no test: neither a stand-in for ssh nor a real host ran it; the Supervisor's samples read this Mac's windows alone. | `terminumd/src/dispatcher/usageask.rs`, `terminumd/src/supervisor/samples.rs` |
 | AC-129 | A Codex session is priced as a whole at its last turn's model, and a request over 272K input tokens at the lower price. | `terminumd/src/cli/hooktokens.rs`, `terminumd/src/dispatcher/usage.rs` |
 | AC-185 | Whether a real agent keeps the order, fails what depends on a failed task and asks as the prompt says is its own: terminumd holds only the main task's end (finish_task) and what AC-123 does with a task left in progress. A main task's next RUN starts a new session: the earlier conversation goes on only by a RUN of one subtask (AC-157). | `terminumd/src/dispatcher/press.rs` |
@@ -2709,7 +2709,7 @@ CREATE TABLE auto_rounds (task TEXT PRIMARY KEY REFERENCES tasks, project TEXT N
 CREATE TABLE auto_starts (task TEXT NOT NULL REFERENCES tasks, round TEXT REFERENCES tasks, project TEXT NOT NULL, at INTEGER NOT NULL);  -- round NULL: by priority and saved order
 ```
 
-`PUT /api/task-projects/<id>/auto` takes any of `"on"`, `"agent": "<id>" or null`, `"default": "<id>" or null`, `"severities": ["P0", …]`, `"wait_minutes"`, `"day_most"`, `"mode": "agent" or "order"`, a field left out staying as it is (the switch sends `"on"` alone), and `"off_why": <what the page showed>`; `PUT /api/tasks/<id>/agent {"agent": "<id>" or null}`, and `"agent"` in `POST /api/tasks`; `GET /api/tasks/meta` gives each project `"auto": {"on", "agent", "default", "severities", "wait_minutes", "day_most", "mode", "started_day", "off_why"}`, a task's window `"runs_on"`, and a slot's session `"round": true`. Each walk after the waits lists project IDs, then reads each current setting in that project’s decision transaction. Ended rounds are archived even when the setting is off. When on, the transaction checks the breaker, candidates and slots, then makes a round or reserves candidates in order. Each order press checks the selected project and its setting again in the transaction that records the run. A task's wait is counted from its last `made`, `move` or `edit` event; what a round was given is its `candidates`, read back to pass over what it left. A round is a task, so the gate, the budget, FAILED and closing are RUN's own; `pool`'s counting leaves its run out and the board still shows it. `dispatch_task` reaches terminumd as any tool and is a press of RUN's route with no queue; the round's pane is known by its run.
+`PUT /api/task-projects/<id>/auto` takes any of `"on"`, `"agent": "<id>" or null`, `"default": "<id>" or null`, `"severities": ["P0", …]`, `"wait_minutes"`, `"day_most"`, `"mode": "agent" or "order"`, `"supervisor_tasks"`, `"improve"` and `"optimize"` (each true or false), a field left out staying as it is (the switch sends `"on"` alone), and `"off_why": <what the page showed>`; `PUT /api/tasks/<id>/agent {"agent": "<id>" or null}`, and `"agent"` in `POST /api/tasks`; `GET /api/tasks/meta` gives each project `"auto": {"on", "agent", "default", "severities", "wait_minutes", "day_most", "mode", "supervisor_tasks", "improve", "optimize", "started_day", "off_why"}`, a task's window `"runs_on"`, and a slot's session `"round": true`. Each walk after the waits lists project IDs, then reads each current setting in that project’s decision transaction. Ended rounds are archived even when the setting is off. When on, the transaction checks the breaker, candidates and slots, then makes a round or reserves candidates in order. Each order press checks the selected project and its setting again in the transaction that records the run. A task's wait is counted from its last `made`, `move` or `edit` event; what a round was given is its `candidates`, read back to pass over what it left. A round is a task, so the gate, the budget, FAILED and closing are RUN's own; `pool`'s counting leaves its run out and the board still shows it. `dispatch_task` reaches terminumd as any tool and is a press of RUN's route with no queue; the round's pane is known by its run.
 
 AC-298 in `terminum-supervisor.md` defines the separate owner-only `improve` boolean.
 Its measured P1 exception to the severity filter requires Supervisor tasks enabled.

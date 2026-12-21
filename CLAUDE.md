@@ -36,7 +36,7 @@ page: plain JavaScript, ES modules, !bundler
 | Key | a pane's state key: `tmux:<host>:<socket>:%N` |
 | Workspace | per-key state in `workspaces.json`: root, expanded, selected, scroll, tabs; versioned by `rev` |
 | Roots | `TM_WRITABLE_ROOTS`: the only folders terminumd writes to |
-| Agent | `terminumd --agent` on a remote host, through ssh, for that host's files |
+| Agent | `terminumd-agent` on a remote host, through ssh, for that host's files |
 | Worktree | `<primary>/.worktrees/<slug>`, branch `<kind>/<slug>`: made, linked, listed, removed only by `scripts/worktree.py` (CONTRIBUTING.md "Worktrees"); exception: a release's and a rehearsal's own, detached at their pin, kept between runs: `.worktrees/release`, `.worktrees/rehearse`, made only by `scripts/release_tree.py` (AC-200), !removed by hand |
 | Theme | JSON in `~/.terminum/themes/`: colors, ANSI palette, font; a rule assigns one per host or session |
 | Project memory | `project-memory/`: agents' local long-term memory, indexed, !committed ("Project memory" below) |
