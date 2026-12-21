@@ -176,8 +176,9 @@ impl Store {
 
     /// The bridge reports the pane's cwd. A new root clears the tree state but keeps tabs, unless
     /// the tree shows a folder the user chose (AC-275): that tree stays as it is; true when the
-    /// folder shown changed (what is watched).
-    pub fn set_root(&self, key: &str, root: &str) -> bool {
+    /// folder shown changed (what is watched). `by`: the panel whose read named the folder; its
+    /// own answer brings the change, so it ignores the event as it does its writes' (AC-51).
+    pub fn set_root(&self, key: &str, root: &str, by: Option<String>) -> bool {
         let (rev, moved) = {
             let mut data = self.data.lock();
             let p = data.panes.entry(key.to_string()).or_default();
@@ -194,7 +195,7 @@ impl Store {
             p.updated = now();
             (p.rev, p.browse.is_empty())
         };
-        self.touched(key, rev, None);
+        self.touched(key, rev, by);
         moved
     }
 
@@ -358,7 +359,7 @@ mod tests {
     async fn cd_clears_tree_keeps_tabs_and_rev_guards() {
         let path = crate::testutil::temp_root().join(format!("fbd-ws-{}.json", std::process::id()));
         let s = Store::load(path.clone(), 14, Bus::new());
-        s.set_root("p1", "/a");
+        s.set_root("p1", "/a", None);
         let mut p = s.get("p1", None);
         assert_eq!((p.root.as_str(), p.rev), ("/a", 1));
         p.expanded = vec!["/a/src".into()];
@@ -370,7 +371,7 @@ mod tests {
         assert_eq!(s.put("p1", p.clone(), None).ok(), Some((3, false)), "a scroll: nothing watched changed");
         // a second panel still holding an older rev is refused
         assert!(matches!(s.put("p1", p.clone(), None), Err(Refused::Stale(cur)) if cur.rev == 3));
-        s.set_root("p1", "/b");
+        s.set_root("p1", "/b", None);
         let p = s.get("p1", None);
         assert!(p.expanded.is_empty() && p.selected.is_empty());
         assert_eq!(p.tabs.len(), 1);

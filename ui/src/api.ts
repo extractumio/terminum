@@ -84,6 +84,10 @@ export interface Pane {
 }
 /** The folder a pane's tree shows: the one the user chose (AC-275), else the pane's. */
 export const shownOf = (p: Pick<Pane, "root" | "browse">) => p.browse || p.root;
+/** A pane's state without its revision and time, its keys sorted: terminumd answers with sorted
+ *  keys, a snapshot has them in the order it built them. */
+export const content = (p: Pane) => JSON.stringify({ ...p, rev: 0, updated: 0 }, (_k, v: unknown) =>
+  v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v);
 /** Looks like a pane's state as terminumd answers it (`api`'s `is`). */
 export const isPane = (p: unknown): p is Pane => {
   const q = p as Partial<Pane> | null;

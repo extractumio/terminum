@@ -5,7 +5,7 @@
 
 import "./style.css";
 import {
-  api, apiOrToast, ApiError, basename, CLIENT, copyText, DEFAULT_PREFS, dirname, isPane, isRevision, isUnder,
+  api, apiOrToast, ApiError, basename, CLIENT, content, copyText, DEFAULT_PREFS, dirname, isPane, isRevision, isUnder,
   proofRefusal, PROXIED, scope, setScope, shownOf, SORTS, toast,
   type FsChange, type Pane, type Prefs, type TermState,
 } from "./api";
@@ -25,6 +25,7 @@ import { Stream } from "./stream";
 import { Upgrade } from "./upgrade";
 import { commitPath, trashPaths } from "./file-actions";
 import { refreshScope } from "./panel-refresh";
+import { PaneFolder } from "./pane-folder";
 import { PrefsSaver } from "./prefs-save";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -41,7 +42,6 @@ let browsing = "";                    // the folder the user chose to show inste
 let workspaceRun = 0;                // orders reads and accepted write replies, even after a revision reset
 let prefs: Prefs = { ...DEFAULT_PREFS };
 let saveTimer = 0;
-let pinCwd = PIN_CWD;                 // the pane's folder, sent with the first workspace read
 let filterTimer = 0;
 
 /** Say what is wrong instead of an endless "connecting…". */
@@ -77,11 +77,6 @@ function snapshot(): Pane | null {
     active_tab: viewer.active,
   };
 }
-
-/** A pane's state without its revision and time, its keys sorted: terminumd answers with sorted
- *  keys, a snapshot has them in the order it built them. */
-const content = (p: Pane) => JSON.stringify({ ...p, rev: 0, updated: 0 }, (_k, v: unknown) =>
-  v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v);
 
 function scheduleSave() {
   clearTimeout(saveTimer);
@@ -122,7 +117,8 @@ async function saveOnce() {
     warned.delete("workspace");
     if (current()) { workspaceRun++; ws = { ...snap, rev: r.rev }; }
   } catch (e) {
-    if (e instanceof ApiError && e.code === "stale_rev" && current()) {
+    if (e instanceof ApiError && e.code === "stale_rev") {
+      if (!current()) return;   // a newer read (a cd) already brings terminumd's version: nothing failed
       workspaceRun++;
       const theirs = e.body.current as Pane;
       // our own earlier write landed although its answer was lost: keep what changed since, on its rev
@@ -141,20 +137,19 @@ async function saveOnce() {
 async function loadWorkspace(k: string) {
   const run = ++workspaceRun;
   // a pinned panel names its pane's folder once: a later reconnect must not undo a newer cd
-  const cwd = pinCwd;
-  pinCwd = null;
   let pane: Pane;
   try {
-    pane = await api<Pane>("GET", "/api/workspace", { query: { key: k, cwd: cwd ?? undefined }, is: isPane });
+    pane = await folder.read((cwd) => api<Pane>("GET", "/api/workspace", { query: { key: k, cwd: cwd ?? undefined }, is: isPane }));
   } catch (e) {
     // a terminumd gone or unproven is the stream's notice, and its next open loads it again
     // (a load the stream's last open started met a program on the port: AC 09)
     if (!(e instanceof ApiError) || !["unproven", "signed_out", "network"].includes(e.code)) failed("workspace", `Panel state not read: ${(e as Error).message}`);
-    pinCwd ??= cwd;   // not named yet: the next load names it
     return tree.noRoot();
   }
   if (key === k && run === workspaceRun) await applyWorkspace(pane);
 }
+
+const folder = new PaneFolder(PIN_CWD, () => (key ? loadWorkspace(key) : null));
 
 async function applyWorkspace(pane: Pane) {
   const paneKey = key;
@@ -245,7 +240,7 @@ function park(on: boolean) {
 const stream = new Stream({
   on: {
     state: (s) => onState(s),
-    // our own writes echo back with by === CLIENT
+    // our own writes, and a folder our own read named, echo back with by === CLIENT
     workspace: ({ key: k, rev, by }) => { if (k === key && by !== CLIENT && (!ws || rev > ws.rev)) void loadWorkspace(k); },
     "fs-change": onFsChange,
     rescan: ({ host }) => refreshScope(host ?? null, scope, tree, viewer),
@@ -350,7 +345,7 @@ bindDrag($("tree"), (p) => (tree.selected.has(p) ? [p, ...[...tree.selected].fil
 bindDrop($("tree"), { root: () => tree.root?.path ?? null, host: () => scope, readOnly: (d) => tree.readOnly(d), mark: (d) => tree.setDrop(d), toast });
 
 /** Open folder… and Back (AC-275): the tree shows the chosen folder from its start, said to
- *  terminumd at once (a cd reloads this frame, and a debounced save would be lost with it). */
+ *  terminumd at once (a cd re-roots the tree, and a debounced save would be refused as stale). */
 const browse = new Browse({
   shown: () => tree.root?.path ?? (ws ? shownOf(ws) : ""),
   pane: () => ws?.root ?? "",
@@ -472,7 +467,7 @@ function startViewer(path: string) {
   viewer.open(path, "auto");
 }
 
-acceptFromPage({ open: (p) => viewer.open(p), reveal: revealInTree, root: (path, host) => { pageRoot = path ? { path, host } : null; viewer.refreshTools(); }, theme: (t) => { if (applyTheme(t)) { if (!VIEW) tree.themeChanged(); void redrawDiagrams(); } }, park });
+acceptFromPage({ open: (p) => viewer.open(p), reveal: (p) => folder.settled(() => revealInTree(p)), cwd: (p) => folder.moved(p), root: (path, host) => { pageRoot = path ? { path, host } : null; viewer.refreshTools(); }, theme: (t) => { if (applyTheme(t)) { if (!VIEW) tree.themeChanged(); void redrawDiagrams(); } }, park });
 if (!PROXIED) notice("Not served by terminumd", "Open Files from terminum's page.");
 
 (async () => {

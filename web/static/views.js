@@ -30,8 +30,11 @@ export class Views {
     this.dockedBy = store.get("filesDockedBy", {}) ?? {};   // the sessions whose docked Files are closed (the others': open)
     this.docked = true;            // Files is open on the right at WIDE, for the shown session
     this.floating = false;         // File is open over the terminal at WIDE
-    this.filesSrc = "";            // what the Files frame shows: its pane, folder and host
+    this.filesSrc = "";            // what the Files frame was given: its pane, host and the folder then
     this.filesLoaded = "";         // the one it has loaded
+    this.filesPane = "";           // filesSrc's part that names the pane: while it stays, the frame does
+    this.filesCwd = "";            // the folder Files is to show
+    this.filesTold = "";           // the one its loaded frame heard last (its address's at first)
     this.revealing = null;         // a path Files is to show in its tree once it has the pane's folder
     this.filesError = null;        // why the pane has no Files
     this.filesShown = false;
@@ -43,6 +46,9 @@ export class Views {
     $("files").addEventListener("load", () => {
       this.filesLoaded = $("files").getAttribute("src");
       if (this.filesLoaded === this.filesSrc) $("files").classList.remove("moving");
+      // loaded, or loaded anew by itself (an upgrade): it read the folder in its own address, which follows what it hears
+      this.filesTold = new URLSearchParams($("files").contentWindow?.location.search).get("cwd") ?? "";
+      this.tellCwd();
       this.tellReveal();
     });
     for (const b of document.querySelectorAll("button[data-view]")) b.addEventListener("click", () => this.show(b.dataset.view, true));
@@ -130,7 +136,7 @@ export class Views {
    *  View shown so far waits for its session, open or closed as it was. */
   sessionChanged(sid) {
     this.follow(sid);
-    this.filesSrc = "";
+    this.filesSrc = this.filesPane = "";
     this.filesError = null;
     this.revealing = null;
     // hidden, not emptied: WebKit may load an emptied frame's about:blank after the next folder
@@ -232,11 +238,17 @@ export class Views {
     this.filesRoot = m.error || !cwd ? null : { cwd, host: m.host ?? null };
     this.tellRoot();
     if (!m.error && this.filesShown) {         // the Files frame loads only while it is shown
-      const q = new URLSearchParams({ key: m.key, cwd: cwd ?? "" });
+      const q = new URLSearchParams({ key: m.key });
       if (m.host) q.set("host", m.host);
       if (m.home) q.set("home", m.home);   // a typed "~" in Files' Open folder (AC-275)
-      const src = `/fb/?${q}`;
-      if (src !== this.filesSrc) frameTo($("files"), this.filesSrc = src);   // reloaded only when it moved
+      const pane = `/fb/?${q}`;
+      this.filesCwd = cwd ?? "";
+      // the same pane in another folder: its frame is told and re-roots in place; loaded anew it would blink (AC-51)
+      if (pane === this.filesPane) this.tellCwd();
+      else {
+        this.filesPane = pane;
+        frameTo($("files"), this.filesSrc = `${pane}&${new URLSearchParams({ cwd: this.filesCwd })}`);
+      }
     } else $("files").classList.remove("moving");
     this.tellReveal();
     this.layout();
@@ -265,6 +277,12 @@ export class Views {
     this.revealing = path;
     this.show("files");
     if (shown) this.tellReveal();
+  }
+
+  /** The loaded Files frame hears the pane's folder when it is not the one it heard last; one on its way hears it once loaded. */
+  tellCwd() {
+    if (!this.filesSrc || this.filesLoaded !== this.filesSrc || this.filesCwd === this.filesTold) return;
+    $("files").contentWindow?.postMessage({ type: "fb-cwd", path: this.filesTold = this.filesCwd }, location.origin);
   }
 
   tellReveal() {
