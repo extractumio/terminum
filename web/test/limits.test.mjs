@@ -26,3 +26,22 @@ test("AC-304: the project's agents' kinds on their machines, each once; none in 
   assert.deepEqual(limitsOf(null, agents, readings).subs.map((s) => [s.host, s.kind]), [["", "claude"], ["", "codex"]]);
   assert.deepEqual(limitsOf(null, agents, {}), { subs: [], own: [] });
 });
+
+test("AC-304: the shown session's machine: its kinds read there, its own agent's even unread, with its project's machines", () => {
+  const reading = (used) => ({ at: 5, via: "session", windows: [{ minutes: 300, used, resets_at: null }] });
+  const readings = { claude: reading(10), codex: reading(20), hosts: { "devbox.example": { codex: reading(70) } } };
+  const agents = [{ id: "a", project: "p", kind: "claude", host: null, week_limit: 2, spent: { week: 1_000_000 } }];
+  const at = (host, agent = null) => ({ host, agent });
+  const subs = (r) => r.subs.map((s) => [s.host, s.kind, s.reading.windows?.[0].used]);
+  assert.deepEqual(subs(limitsOf(null, agents, readings, at("devbox.example", "codex"))), [["devbox.example", "codex", 70]], "a host's session in no project: that host's, not this machine's");
+  assert.deepEqual(subs(limitsOf(null, agents, readings, at("devbox.example", "claude"))), [["devbox.example", "claude", undefined], ["devbox.example", "codex", 70]],
+    "its own agent not read there: a part with no reading, never a made-up 0%");
+  assert.deepEqual(limitsOf(null, agents, readings, at("devbox.example", "claude")).subs[0].reading, {});
+  assert.deepEqual(subs(limitsOf(null, agents, readings, at("box2.example"))), [], "a shell on a host nothing was read on: nothing");
+  const p = limitsOf({ id: "p" }, agents, readings, at("devbox.example", "codex"));
+  assert.deepEqual(subs(p), [["", "claude", 10], ["devbox.example", "codex", 70]], "a host's session in a project whose agents start here: both machines");
+  assert.deepEqual(p.own.map((o) => o.agent.id), ["a"], "its project's agents' own limits stay");
+  assert.deepEqual(subs(limitsOf({ id: "p" }, agents, readings, at(""))), [["", "claude", 10], ["", "codex", 20]], "a session here: this machine's kinds, its project's among them");
+  assert.deepEqual(subs(limitsOf(null, agents, readings, at(""))), subs(limitsOf(null, agents, readings)), "a session here in no project: as none shown");
+  assert.deepEqual(subs(limitsOf({ id: "p" }, agents, readings)), [["", "claude", 10]], "no session shown (the board): the project's alone");
+});

@@ -87,7 +87,7 @@ Open questions:
 | AC-143 | [SHOULD / P1] | An agent's window shows what it spent in the last 7 and 30 days, against its limits if it has them; a limit is shown, it stops nothing. |
 | AC-168 | [SHOULD / P1] | An agent's rectangle shows two stripes, its kind's subscription windows (five hours and a week) in percent as its kind's usage command or a session of that kind last read them; the usage command, a line in settings.json that spends no tokens, runs at terminumd's start, every 10 minutes while a run of its kind works on a task, as one of its tasks ends, else hourly; the last reading outlives a restart; a window not known, reset since, or read long ago, a failed usage command, and an account with no subscription limits, say so, never a made-up 0%. |
 | AC-292 | [SHOULD / P1] | AC-168's stripes are each machine's: a host's agent shows its host's account, read from that host's sessions and from its kind's usage command run on the host over ssh while its link is up; this Mac's agents keep this Mac's. |
-| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the project in view (none in view: this machine's): each agent kind's subscription windows as a bar filled by what is used, with its name and when it resets, then its agents' own token limits, side by side where the list has the width; a kind whose account has no subscription limits, or whose usage command failed before any reading, says so in one line with no bar; nothing known shows nothing. |
+| AC-304 | [SHOULD / P1] | Under the session list, on a computer, on both pages, a compact widget shows the limits of the machine the shown session runs on and of the project in view (neither in view: this machine's): each agent kind's subscription windows as a bar filled by what is used, with its name and when it resets, then its agents' own token limits, side by side where the list has the width; another session shown redraws it for that session's machine; a kind whose account has no subscription limits, or whose usage command failed before any reading, and the shown session's own agent not read on its machine, say so in one line with no bar; nothing known shows nothing. |
 | AC-144 | [MUST / P0] | Task, project, agent, a run's process and its tmux pane each live their own life: each outlives the others' restart or deletion as the table says, and what is lost is said. |
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
@@ -1511,12 +1511,22 @@ Scenario: AC-292 failure — the command is not there on the host
 
 ```gherkin
 Scenario: AC-304 happy path — the project in view
-  Given the session shown is api's, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
+  Given the session shown is api's, on this Mac, api's pool holds two Claude Code agents and a Codex agent on this Mac, and both kinds' windows were read (AC-168)
   Then under the session list, over its foot, a widget "Limits" names api and holds a part per kind, each once, side by side on one line while each keeps a bar wide enough to read, else one under another: its mark, its name in the mark's hover, and beside it its windows on one line, the shortest first: a window is a bar and, under the bar's ends, its name (5h, week, month, else its hours or days) and a note; the percent used is in the window's hover
   And every mark stands in a box of one size, its top at its bars' top (a mark whose drawing starts lower in its file, Claude Code's, is raised by that much), and the bars and the captions of parts on one line share their tops
   And the bar's fill is what is used, in AC-168's green, yellow and red, with no other mark on it
   And the title stands 12px clear of the first line under it
   And the board shows the same for the one project it shows
+
+Scenario: AC-304 happy path — the shown session's machine
+  Given a Claude Code session on devbox, in no project, and devbox's Claude Code and Codex windows read (AC-292), from its sessions or its usage command
+  When the user shows that session
+  Then the widget names devbox and holds devbox's two kinds, none of this Mac's
+  When the user shows a session on this Mac
+  Then it names this Mac and holds this Mac's kinds again
+  When the session shown on devbox is in api, whose agents start on this Mac
+  Then it names api and devbox, and holds devbox's kinds and api's, each part with its host (AC-304 edge below), and api's agents' own limits
+  And a session of api on this Mac shows every kind read on this Mac, api's agents' kinds among them
 
 Scenario: AC-304 happy path — when it resets
   Given Claude Code's five hours read at 60% with three hours to its reset, and its week at 20%
@@ -1532,13 +1542,14 @@ Scenario: AC-304 edge — a host's project, no project, old and reset readings
   Given project docs whose agents start on devbox (AC-291)
   Then its part shows devbox's reading (AC-292), devbox named in its mark's hover
   And where the kinds in view are read on two machines, each part has a line of its own over its windows with its kind's name and its host
-  When the session shown is in no project, or the board shows several
+  When no session is shown, or the board shows none or several projects
   Then the widget names this machine and holds the kinds read on it, no agent's own limits
   And a reading AC-168 calls old is faded, as the board's stripes; a window whose reset time passed says "reset" with an empty bar; one that says no reset time has no note
 
 Scenario: AC-304 failure — nothing to show
   When none of the kinds in view was asked yet and no agent in view has a limit
   Then the widget is not shown and takes no room; a kind without a reading has no part, never a made-up 0%
+  But the shown session's own agent with no reading on its machine (a host no pool agent names, whose sessions sent none) has a part: its name with "not read" and no bar, its hover that it was not read there and how a reading comes (a session's status line or turn's end, its usage command for a pool agent on that machine)
   When a kind in view has no windows because its account has no subscription limits (AC-168), or because its usage command failed before any reading
   Then its part is its name with "no limits", or "not read", and no bar; its hover says what the usage command said and when
   When a kind was read and its account reports no five-hour window, or no week
@@ -2644,7 +2655,7 @@ New task and Run is two presses; a drop and Run one drag and one press. What to 
 | AC-156 | A real Codex task run end to end, while a Codex app's shared app-server runs, is not run: only the started line's process tree and screen are checked. | `terminumd/src/tasks/agents.rs` |
 | AC-168 | One reading per kind on each machine (AC-292): two accounts of one kind there (another `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in an agent's command) show whichever read last; the usage command reads the account of that machine's user. A model's own week (Claude Code's `weekly_scoped`, e.g. Fable's) is not shown: the stripes are the account's. A project whose own place is a host has its agents' stripes read on this Mac (AC-292 keys a reading by the agent's own server). | `terminumd/src/dispatcher/subscriptions.rs` |
 | AC-291 | No browser check of the Server field and RUN's window for a host's agent; a moved conversation's rule has no test of its own. | `web/static/kanbanagents.js`, `terminumd/src/dispatcher/press.rs` |
-| AC-304 | A kind's second account on one machine shows whichever read last (AC-168). The session page reads the pools every 10 minutes: an agent's tokens are that old at most. | `web/static/limits.js`, `web/static/navlimits.js` |
+| AC-304 | A kind's second account on one machine shows whichever read last (AC-168). The session page reads the pools every 10 minutes: an agent's tokens are that old at most. A host no pool agent names is read only from its sessions (AC-292 runs its usage command there only for a pool agent): its Claude Code only through a status line running `terminum statusline` there. | `web/static/limits.js`, `web/static/navlimits.js` |
 | AC-292 | The usage command over ssh has no test: neither a stand-in for ssh nor a real host ran it; the Supervisor's samples read this Mac's windows alone. | `terminumd/src/dispatcher/usageask.rs`, `terminumd/src/supervisor/samples.rs` |
 | AC-129 | A Codex session is priced as a whole at its last turn's model, and a request over 272K input tokens at the lower price. | `terminumd/src/cli/hooktokens.rs`, `terminumd/src/dispatcher/usage.rs` |
 | AC-185 | Whether a real agent keeps the order, fails what depends on a failed task and asks as the prompt says is its own: terminumd holds only the main task's end (finish_task) and what AC-123 does with a task left in progress. A main task's next RUN starts a new session: the earlier conversation goes on only by a RUN of one subtask (AC-157). | `terminumd/src/dispatcher/press.rs` |
@@ -2886,7 +2897,7 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-204 — `cargo test dispatcher::firstprompt` (the words and files checked), `web/test/e2e_liveboardpool.mjs` (typed once through the gate, a refused control character), `web/test/e2e_sessbox.mjs` (`node web/test/e2e_all.mjs webSessBox`: the dock, files, dropped tasks, the draft, the fold at Start, the board kept with its line and link, a refusal, a miss)
 - [x] AC-143 — `cargo test dispatcher::usage`, `cargo test tasks::agents`, `web/test/e2e_liveboardagents.mjs`
 - [x] AC-168 — `cargo test subscriptions`, `cargo test usageask`, `cargo test usageread`, `cargo test settings::tests::ac168`, `cargo test cli::statusline`, `cargo test cli::hooktokens`, `scripts/e2e_hooks.py`, `web/test/e2e_liveboardsubs.mjs` (a stripe under 40% green, over 90% red)
-- [x] AC-304 — `web/test/limits.test.mjs`, `web/test/e2e_navlimits.mjs` (the session page, the board, a phone has none)
+- [x] AC-304 — `web/test/limits.test.mjs`, `web/test/e2e_navlimits.mjs` (the session page, a session on a host and back, the board, a phone has none)
 - [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
 - [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, each press's comment kept, the asking conversation required, each refusal of its gate, Close, Accept and close and its refusals, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test -- hookstate::front_tests ac285_a_slow_tmux` (the program in front bound by its hooks whatever its name, never a shell nor another session's, a prompt asking only while none was found; a start or a prompt applied within the hook's budget while tmux answers a second late), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked); `SECURITY.md` and `CLAUDE.md` §2 carry the exception

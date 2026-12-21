@@ -367,10 +367,14 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
 - **Agents** stand over the columns. Each project has its own pool (the Agents tab of its window).
   An agent's window: its subscription stripes and reset times, its tokens of 7 and 30 days, its
   live sessions with their tasks.
-- **Limits** under the session list, on both pages: for the project in view (none: this machine),
+- **Limits** under the session list, on both pages: for the machine the shown session runs on and
+  its project, redrawn for each session you show (no session: this machine),
   a bar for each subscription window (5h, week, a month when the account has one): the fill is
   what is used, under it the window's name and when it resets; then the agents' own token limits, side by side where the list is wide enough. A kind whose account has no subscription limits
-  says "no limits", one whose usage command failed "not read". Hover a bar for its percent and the details.
+  says "no limits", one whose usage command failed "not read", as does the shown session's agent when
+  nothing read it on that machine. Hover a bar for its percent and the details. A host no pool
+  agent names is read only from its sessions: Codex at each turn's end, Claude Code from a status
+  line running `terminum statusline` there.
 - **Sections**: Agent Pool, Routines and Task Management, each named on a rail at its left. The
   pool's and Routines' rails fold their section to one strip that keeps its +; each section's +
   tile follows its last card.

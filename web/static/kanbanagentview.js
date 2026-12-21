@@ -75,8 +75,10 @@ function spent(a) {
   return line;
 }
 
+/** When a session of its kind says its windows (AC-168). */
+export const sessionSays = (kind) => (kind === "codex" ? "when one of its turns ends" : "through a status line running terminum statusline");
 /** How a reading comes, when none has. */
-const howTo = (kind) => `${agentName(kind)}'s limits come from its usage command (dispatcher.usageCommands in settings.json), hourly and as its tasks run and end${kind === "codex" ? ", and when one of its turns ends" : ", and from a session's status line running terminum statusline"} (docs/USAGE.md).`;
+const howTo = (kind) => `${agentName(kind)}'s limits come from its usage command (dispatcher.usageCommands in settings.json), hourly and as its tasks run and end, and from a session ${sessionSays(kind)} (docs/USAGE.md).`;
 
 /** A task as a link: its status and ID, then its title; a press opens its window. */
 function taskLink(t, openTask) {
