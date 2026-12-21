@@ -181,7 +181,7 @@ pub fn walk(store: &Store, home: &Path, trees: &[Tree], sessions: &[(PathBuf, St
         heads.extend(entries.into_iter().enumerate().filter_map(|(i, e)| {
             Some(Head { files: changed(&p.repo, &target, &e.commit)?, task: e.task, id: e.id, head: e.commit, queued: Some(ordinal(i + 1)) })
         }));
-        let loose = if heads.iter().any(|h| h.queued.is_none()) { loose_trees(&p.repo, &crate::tasks::integration::trees_in(home), &target, &ours, &heads, sessions) } else { Vec::new() };
+        let loose = if heads.iter().any(|h| h.queued.is_none()) { loose_trees(&p.repo, &[crate::tasks::integration::trees_in(home, project), crate::tasks::integration::project_dir(home, project)], &target, &ours, &heads, sessions) } else { Vec::new() };
         let mut found: HashMap<&str, Vec<String>> = HashMap::new();
         for (i, a) in heads.iter().enumerate().filter(|(_, h)| h.queued.is_none()) {
             moved(store, a, &p.repo, &p.s.target, &target, now)?;
@@ -244,12 +244,12 @@ struct WorkTree {
 }
 
 /// The project's worktrees with commits of their own and no task, newest first, at most `TREES_MOST`, none of
-/// terminum's own under `own`; each named by its branch and the session in it, else its folder. A tree with a task:
+/// terminum's own under one of `own`; each named by its branch and the session in it, else its folder. A tree with a task:
 /// one holding the folder of a task's session (`ours`), or at a HEAD a task or the target holds.
-fn loose_trees(repo: &Path, own: &Path, target: &str, ours: &[&Tree], heads: &[Head], sessions: &[(PathBuf, String)]) -> Vec<Loose> {
+fn loose_trees(repo: &Path, own: &[PathBuf], target: &str, ours: &[&Tree], heads: &[Head], sessions: &[(PathBuf, String)]) -> Vec<Loose> {
     let Ok(listed) = git::run(repo, &["worktree", "list", "--porcelain"]) else { return Vec::new() };
     let real = |d: &Path| std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
-    let own = real(own);
+    let own: Vec<PathBuf> = own.iter().map(|o| real(o)).collect();
     let all: Vec<WorkTree> = listed.split("\n\n").filter_map(|block| {
         let field = |k: &str| block.lines().find_map(|l| l.strip_prefix(k)).map(str::to_string);
         Some(WorkTree { dir: real(Path::new(&field("worktree ")?)), head: field("HEAD ")?, branch: field("branch ").map(|b| b.trim_start_matches("refs/heads/").to_string()) })
@@ -258,7 +258,7 @@ fn loose_trees(repo: &Path, own: &Path, target: &str, ours: &[&Tree], heads: &[H
     let tree_of = |d: &Path| { let d = real(d); all.iter().filter(|t| d.starts_with(&t.dir)).max_by_key(|t| t.dir.as_os_str().len()).map(|t| t.dir.clone()) };
     let held: HashSet<PathBuf> = ours.iter().filter_map(|t| tree_of(&t.dir)).collect();
     let taken: HashSet<&str> = heads.iter().map(|h| h.head.as_str()).chain([target]).collect();
-    let free: Vec<&WorkTree> = all.iter().filter(|t| !t.dir.starts_with(&own) && !held.contains(&t.dir) && !taken.contains(t.head.as_str())).collect();
+    let free: Vec<&WorkTree> = all.iter().filter(|t| !own.iter().any(|o| t.dir.starts_with(o)) && !held.contains(&t.dir) && !taken.contains(t.head.as_str())).collect();
     if free.is_empty() {
         return Vec::new();
     }

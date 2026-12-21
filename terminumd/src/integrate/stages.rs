@@ -6,7 +6,7 @@
 //! still has its window ended. A red Verify that names its failed steps runs them on the target before the task
 //! goes back (`red_target`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::Transaction;
 
@@ -68,6 +68,8 @@ pub(super) struct Run {
     pub(super) steps: Vec<String>,
     /// the task's own run, whose log holds its red
     pub(super) red_attempt: String,
+    /// where its tree was made: the place settings.json named then (AC-317)
+    pub(super) tree: PathBuf,
 }
 
 /// One beat: ended windows judged, windows of tasks gone ended, new ones started; one read of the store.
@@ -78,10 +80,14 @@ pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) ->
     let read = |tx: &Transaction| {
         let runs = ops::rows(tx, &format!("SELECT v.task, t.slug, t.number, v.project, v.commit_sha, v.pane, v.started,
                 EXISTS (SELECT 1 FROM integration_entries e WHERE e.task = v.task AND e.commit_sha = v.commit_sha AND e.stage = 'verifying') OR {},
-                coalesce(i.check_minutes, 90), v.attempt, v.target_sha, v.steps, v.red_attempt
+                coalesce(i.check_minutes, 90), v.attempt, v.target_sha, v.steps, v.red_attempt, v.tree
             FROM integration_verifies v JOIN tasks t ON t.id = v.task LEFT JOIN project_integration i ON i.project = v.project ORDER BY v.started", red_recheck::WANTED), [],
             |r| Ok(Run { task: r.get(0)?, id: r.get(1)?, number: r.get(2)?, project: r.get(3)?, commit: r.get(4)?, pane: r.get(5)?, started: r.get(6)?, wanted: r.get(7)?,
-                         minutes: r.get(8)?, attempt: r.get(9)?, target: r.get(10)?, steps: r.get::<_, String>(11)?.split_whitespace().map(String::from).collect(), red_attempt: r.get(12)? }))?;
+                         minutes: r.get(8)?, attempt: r.get(9)?, target: r.get(10)?, steps: r.get::<_, String>(11)?.split_whitespace().map(String::from).collect(), red_attempt: r.get(12)?,
+                         tree: match r.get::<_, Option<String>>(13)? {
+                             Some(tree) => tree.into(),
+                             None => integration::verify_tree_in(home, &r.get::<_, String>(3)?, r.get(2)?),   // a row without it: where it is made today
+                         } }))?;
         let next: Vec<(String, String, String)> = ops::rows(tx, "SELECT e.task, e.project, e.commit_sha FROM integration_entries e JOIN project_integration i ON i.project = e.project
             WHERE e.stage = 'verifying' AND i.is_on = 1 AND NOT EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task) ORDER BY e.queued_at",
             [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
@@ -137,10 +143,10 @@ fn follow(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, now: i64) 
         }
         Window::Ended(code) => code,
     };
-    let tree = integration::verify_tree_in(home, &run.project, run.number);
+    let tree = &run.tree;
     // the run on the target: its notes are the target's, its failed steps what is red there
     if let Some(target) = &run.target {
-        let red = retry_notes::failed(&tree);
+        let red = retry_notes::failed(tree);
         store.with(|tx| if run.red_attempt == red_recheck::RECHECK { red_recheck::judge(tx, home, run, target, code, now) } else { red_target::judge(tx, home, run, target, code, red, now) })?;
         finish(store, home, run)?;
         return Ok(false);
@@ -149,9 +155,9 @@ fn follow(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, now: i64) 
     let verified = match code { OWN_VERIFY_GREEN => Some(true), OWN_VERIFY_RED => Some(false), _ => None };
     let code = match verified { Some(true) => 0, Some(false) => 1, None => code };
     // read before the tree moves to the target
-    let failed = (code == 1).then(|| retry_notes::failed(&tree)).flatten();
-    let notes = retry_notes::read(&tree);
-    let skipped = retry_notes::skipped(&tree).filter(|_| code == 0);
+    let failed = (code == 1).then(|| retry_notes::failed(tree)).flatten();
+    let notes = retry_notes::read(tree);
+    let skipped = retry_notes::skipped(tree).filter(|_| code == 0);
     let (id, log) = (&run.id, log.display());
     store.with(|tx| {
         if let Some(passed) = verified {
@@ -254,10 +260,10 @@ fn start(store: &Store, runner: &dyn Runner, home: &Path, task: &str, project: &
 /// (no longer its worktree) is terminumd's own: removed, links not followed, and git told; one that still cannot
 /// go is tried again at the next beat.
 fn finish(store: &Store, home: &Path, run: &Run) -> Result<(), String> {
-    let tree = integration::verify_tree_in(home, &run.project, run.number);
+    let tree = &run.tree;
     if tree.exists() && let Ok(p) = place(store, home, &run.project)
         && git::run(&p.repo, &["worktree", "remove", "--force", &tree.to_string_lossy()]).is_err() {
-        if let Err(e) = std::fs::remove_dir_all(&tree) {
+        if let Err(e) = std::fs::remove_dir_all(tree) {
             tracing::warn!(event = "integration.verify_tree", path = %tree.display(), error = %e);
         }
         let _ = git::run(&p.repo, &["worktree", "prune"]);

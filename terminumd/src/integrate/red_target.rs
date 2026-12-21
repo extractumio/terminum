@@ -48,11 +48,11 @@ pub(super) fn launch(p: &Place, runner: &dyn Runner, tree: &Path, (id, number): 
 /// The task's failed steps started on the target, its Verify alone with what to run again; whether it runs. One
 /// that cannot start, whatever stops it, returns the task, red, as one that cannot tell. `red_attempt`: the task's own run.
 pub(super) fn start(store: &Store, runner: &dyn Runner, home: &Path, run: &Run, steps: &[String], red_attempt: &str, now: i64) -> Result<bool, String> {
-    let tree = integration::verify_tree_in(home, &run.project, run.number);
+    let tree = &run.tree;
     let attempt = crate::auth::crypto::random_hex::<16>();
     let started = place(store, home, &run.project).and_then(|p| {
         let target = if line_of("", &p.s.verify).is_empty() { Err("Verify is empty".to_string()) } else { target_now(&p) }?;
-        launch(&p, runner, &tree, (&run.id, run.number), &target, &steps.join(" "), &run.commit).map(|pane| (p.s.target.clone(), target, pane))
+        launch(&p, runner, tree, (&run.id, run.number), &target, &steps.join(" "), &run.commit).map(|pane| (p.s.target.clone(), target, pane))
     });
     let own = integration::verify_log_in(home, &run.project, run.number, red_attempt);
     let (id, failed) = (&run.id, and_list(&steps.iter().map(String::as_str).collect::<Vec<_>>()));

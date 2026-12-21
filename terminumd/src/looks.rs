@@ -146,7 +146,6 @@ pub async fn follow(app: Shared) {
         if changed.contains(&"settings") {
             let (s, msgs) = crate::settings::load(&app.looks.home.join("settings.json"));
             let history = (s.tmux_history != app.looks.settings.read().tmux_history).then_some(s.tmux_history);
-            crate::tasks::integration::set_trees(s.trees_dir());   // trees made from now on (AC-317)
             *app.looks.settings.write() = s;
             if let Some(n) = history {
                 // panes made from now on keep this many lines (tmux applies it to new panes only)

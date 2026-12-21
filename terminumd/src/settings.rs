@@ -136,11 +136,16 @@ impl Default for Settings {
     }
 }
 
+/// Whether `p` may hold integration's trees: a folder below `/` or below the home folder, with no `.` or `..` part.
+fn trees_path(p: &str) -> bool {
+    let below = p.strip_prefix("~/").or_else(|| p.strip_prefix('/')).unwrap_or("");
+    !below.is_empty() && below.trim_end_matches('/').split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
 impl Settings {
     /// Where integration makes its trees, as a path; None: in terminum's folder.
     pub fn trees_dir(&self) -> Option<std::path::PathBuf> {
-        let home = crate::config::home();
-        self.integration_trees.as_deref().map(|dir| crate::tasks::folder::folder_in(&home.to_string_lossy(), dir).into())
+        self.integration_trees.as_deref().map(crate::tasks::integration::local_dir)
     }
 
     /// The `settings` message's body: the page defaults and what was wrong with the file.
@@ -278,7 +283,7 @@ fn apply(s: &mut Settings, key: &str, v: &Value, m: &mut Msgs) {
         "integration" => {
             for (k, v) in members(v, "integration", m) {
                 match k {
-                    "trees" => match v.as_str().map(str::trim).filter(|p| p.len() > 1 && (p.starts_with('/') || p.starts_with("~/"))) {
+                    "trees" => match v.as_str().filter(|p| trees_path(p)) {
                         Some(p) => s.integration_trees = Some(p.to_string()),
                         None => m.bad("integration.trees must be a folder's path (/… or ~/…)"),
                     },

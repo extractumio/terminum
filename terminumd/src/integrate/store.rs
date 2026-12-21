@@ -277,8 +277,9 @@ pub fn open(tx: &Transaction, project: &str, s: &Settings, base: &str, c: &Choic
 fn facts(s: &Settings, base: &str, candidate: &str, chosen: &[Queued], project: &str, number: i64) -> String {
     let tasks: String = chosen.iter().map(|q| format!("- {}: {}\n", q.id, short(&q.commit))).collect();
     let check = if s.check.is_empty() { "none: a candidate that merges is published".to_string() } else { format!("`{}`", s.check) };
-    format!("## Batch {number}\nTarget {} at {}; candidate {}.\n\n## Tasks\n{tasks}\n## Check\n{check}, in {}; its logs in the same folder's parent.\n",
-            s.target, short(base), short(candidate), crate::tasks::integration::tree_of(project).display())
+    format!("## Batch {number}\nTarget {} at {}; candidate {}.\n\n## Tasks\n{tasks}\n## Check\n{check}, in {}; its logs in {}.\n",
+            s.target, short(base), short(candidate), crate::tasks::integration::tree_of(project).display(),
+            crate::tasks::integration::project_dir(&crate::config::tm_home(), project).display())
 }
 
 pub fn set_state(tx: &Transaction, id: i64, state: &str, why: Option<&str>, at: i64) -> Result<(), String> {

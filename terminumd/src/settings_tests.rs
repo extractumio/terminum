@@ -301,7 +301,7 @@ fn ac317_the_trees_place_is_a_path() {
     assert_eq!((s.trees_dir(), m), (Some("/build/terminum".into()), vec![]));
     let (s, _) = parse(r#"{"integration": {"trees": "~/caches/terminum"}}"#);
     assert_eq!(s.trees_dir(), Some(crate::config::home().join("caches/terminum")));
-    for bad in [r#""build""#, r#""/""#, r#""""#, "3"] {
+    for bad in [r#""build""#, r#""/""#, r#""~/""#, r#""/build/../x""#, r#""//build""#, r#""/build/./x""#, r#""""#, "3"] {
         let (s, m) = parse(&format!(r#"{{"integration": {{"trees": {bad}}}}}"#));
         assert_eq!((s.trees_dir(), m), (None, vec!["settings.json: integration.trees must be a folder's path (/… or ~/…)".to_string()]), "{bad}");
     }
