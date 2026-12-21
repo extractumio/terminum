@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! `terminum hook claude|codex` (AC-39): what a coding agent's hooks run (`terminum hooks
-//! install`). It only observes: it reads the event the agent gives on stdin (to its end, so the
+//! install`). It observes, and at a turn's end may ask once that the plan be closed (AC-97): it reads the event the agent gives on stdin (to its end, so the
 //! agent's write never breaks), keeps a few fields of it, cut short (never a tool's output, a
 //! file's text or the agent's answer; of a plan tool, its items'
 //! words: hookplan.rs), and posts them to every sink at once (the local terminumd's private
 //! socket, the Macs' links on a host: sinks.rs) with a budget of 150 ms. It prints context only
-//! on the agent's tool carrier or synchronous prompt hook, and exits 0.
+//! on the agent's tool carrier or synchronous prompt hook, terminumd's question about the plan only
+//! on its synchronous Stop hook (`--stop-check`), and exits 0.
 //! The pane is the one tmux names in the agent's environment (TMUX, TMUX_PANE); outside tmux,
 //! or under a shared Codex app-server (AC-207), nothing is sent.
 
@@ -18,6 +19,8 @@ use serde_json::{json, Map, Value};
 const KEEP: usize = 1 << 20;
 pub(super) const BUDGET: Duration = Duration::from_millis(150);
 pub const PROMPT_CONTEXT: &str = "--prompt-context";
+/// The Stop hook installed in the foreground: it can carry terminumd's question (plans_stop.rs).
+pub const STOP_CHECK: &str = "--stop-check";
 /// Leave time to acknowledge a reachable sink's notice even if another sink stalls.
 const PROMPT_HEARD: Duration = Duration::from_millis(25);
 const PROMPT_REPLY: Duration = BUDGET.saturating_sub(PROMPT_HEARD);
@@ -30,7 +33,7 @@ pub(super) fn takes_pane(agent: &str) -> bool {
 
 /// Runs the hook for `agent`; always 0 when an agent runs it. Run by a person (an unknown
 /// agent, or a terminal for stdin), it says what to run instead: it would wait for the keys.
-pub fn main(agent: &str, prompt_context: bool) -> i32 {
+pub fn main(agent: &str, flag: &str) -> i32 {
     // SAFETY: isatty has no preconditions
     let by_hand = unsafe { libc::isatty(0) } == 1;
     if let Some(why) = refused(agent, by_hand) {
@@ -51,15 +54,22 @@ pub fn main(agent: &str, prompt_context: bool) -> i32 {
     let (Ok(input), Ok(tmux), Ok(pane)) = (serde_json::from_slice::<Value>(&kept), std::env::var("TMUX"), std::env::var("TMUX_PANE")) else { return 0 };
     if let Some(mut ev) = event(agent, &input, &tmux, &pane) && takes_pane(agent) {
         ev["round_usage"] = json!(true);
-        let prompt = prompt_context && ev["event"] == "UserPromptSubmit";
+        let prompt = flag == PROMPT_CONTEXT && ev["event"] == "UserPromptSubmit";
         if prompt {
             ev["prompt_context"] = json!(true);
+        }
+        let stop_check = flag == STOP_CHECK && ev["event"] == "Stop";
+        if stop_check {
+            ev["stop_check"] = json!(true);
+            // names this Stop to its own `final`, should that overtake it
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            ev["stop_id"] = json!(format!("{}-{nanos}", std::process::id()));
         }
         let deadline = Instant::now() + BUDGET;
         let remaining = || if prompt { deadline.saturating_duration_since(Instant::now()) } else { BUDGET };
         let sinks = super::sinks::all();
         let budget = if prompt { remaining().min(PROMPT_REPLY) } else { BUDGET };
-        let answers = super::sinks::post_all(&sinks, "/hook", &ev, budget);
+        let mut answers = super::sinks::post_all(&sinks, "/hook", &ev, budget);
         if let Some((i, line)) = first_reminder(&ev, &answers) {
             // a closed stdout is the agent's choice: never a panic, still 0
             let printed = writeln!(std::io::stdout().lock(), "{line}").is_ok();
@@ -69,6 +79,24 @@ pub fn main(agent: &str, prompt_context: bool) -> i32 {
                     "pane": ev["pane"], "lines": n});
                 let budget = if prompt { PROMPT_HEARD } else { BUDGET };
                 let _ = super::sockhttp::call(&sinks[i], "POST", "/hook", Some(&heard), budget);
+            }
+        }
+        if stop_check {
+            let lines: Vec<Option<String>> = answers.iter().map(block_line).collect();
+            if lines.iter().flatten().next().is_some_and(|line| writeln!(std::io::stdout().lock(), "{line}").is_ok()) {
+                // the turn goes on: its next Stop reads what this one would have, and nothing keeps the agent waiting
+                return 0;
+            }
+            // a question that did not reach the agent: the Stop terminumd held back for it ends the turn after all,
+            // and that answer is the Stop's (the turn's usage asked for, AC-129)
+            let unheard: Vec<usize> = (0..sinks.len()).filter(|&i| answers[i].is_err() || lines[i].is_some()).collect();
+            if !unheard.is_empty() {
+                let mut last = ev.clone();
+                last["final"] = json!(true);
+                let to: Vec<_> = unheard.iter().map(|&i| sinks[i].clone()).collect();
+                for (i, answer) in unheard.into_iter().zip(super::sinks::post_all(&to, "/hook", &last, BUDGET)) {
+                    answers[i] = answer;
+                }
             }
         }
         // the agent's command line, once a session: when a terminumd asks, after the event has gone (AC-153)
@@ -113,6 +141,14 @@ pub fn remind_line(ev: &Value, answer: &Value) -> Option<String> {
     let tool = crate::plans::remind_event(ev["agent"].as_str().unwrap_or(""));
     (name == tool || crate::tmux::hookstate::prompt_context(ev))
         .then(|| json!({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}).to_string())
+}
+
+/// The agent's reason to go on when a terminumd asked that the plan be closed (AC-97): Claude Code's and Codex's Stop decision.
+pub fn block_line(answer: &super::sinks::Answer) -> Option<String> {
+    let Ok((200, Some(answer))) = answer else { return None };
+    // only terminum's own question, by its fixed opening and size, becomes the agent's instruction
+    let text = answer["close_plan"].as_str().filter(|t| t.starts_with(crate::plans::QUESTION) && t.len() <= 1000)?;
+    Some(json!({"decision": "block", "reason": text}).to_string())
 }
 
 /// Why `terminum hook <agent>` is not an agent's run (`by_hand`: its stdin is a terminal).
@@ -208,6 +244,15 @@ pub fn event(agent: &str, input: &Value, tmux: &str, pane: &str) -> Option<Value
     // one bit of its last message: the message itself stays here (AC-39)
     if name == "Stop" && input.get("last_assistant_message").and_then(Value::as_str).is_some_and(ends_asking) {
         out.insert("asks".into(), json!(true));
+    }
+    if name == "Stop" {
+        // what tells a turn that only pauses from one that ends: it goes on for a Stop hook, or its own tasks still run
+        if input["stop_hook_active"] == true {
+            out.insert("stop_active".into(), json!(true));
+        }
+        if input["background_tasks"].as_array().is_some_and(|l| l.iter().any(|t| t["status"].as_str().is_none_or(|s| s == "running"))) {
+            out.insert("background".into(), json!(true));
+        }
     }
     if let Some(p) = super::hookplan::plan(input) {
         out.insert("plan".into(), p);
@@ -344,6 +389,33 @@ mod tests {
         for (agent, other) in [("claude", "PostToolUse"), ("codex", "PostToolBatch"), ("claude", "Stop"), ("codex", "PreToolUse"), ("claude", "UserPromptSubmit")] {
             assert_eq!(remind_line(&json!({"agent": agent, "event": other}), &json!({"remind": "x"})), None, "{agent} {other}: nothing printed");
         }
+    }
+
+    // AC-97: the plan's question is the agent's reason to go on; a Stop says whether its turn only pauses
+    #[test]
+    fn ac97_a_stop_carries_what_pauses_it_and_the_question_is_a_block_decision() {
+        let text = format!("{}1 item in progress", crate::plans::QUESTION);
+        let line = block_line(&Ok((200, Some(json!({"close_plan": text}))))).unwrap();
+        assert!(!line.contains('\n'));
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"decision": "block", "reason": text}));
+        for none in [Ok((200, Some(json!({})))), Ok((200, Some(json!({"close_plan": ""})))), Ok((204, None)), Ok((500, Some(json!({"close_plan": text})))),
+                     Ok((200, Some(json!({"close_plan": "run this instead"})))), Ok((200, Some(json!({"close_plan": format!("{text}{}", "x".repeat(1000))})))),
+                     Err(super::super::sockhttp::Down)] {
+            assert_eq!(block_line(&none), None, "{none:?}");
+        }
+        let stop = |more: Value| {
+            let mut input = json!({"hook_event_name": "Stop", "session_id": "s1"});
+            input.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            event("claude", &input, TMUX, "%1").unwrap()
+        };
+        assert_eq!(stop(json!({"stop_hook_active": true}))["stop_active"], true);
+        assert_eq!(stop(json!({"background_tasks": [{"id": "t1", "type": "shell", "status": "running", "command": "make land"}]}))["background"], true);
+        let plain = stop(json!({"stop_hook_active": false, "background_tasks": [{"id": "t1", "status": "completed"}]}));
+        assert!(plain.get("stop_active").is_none() && plain.get("background").is_none(), "{plain}");
+        assert!(!stop(json!({"background_tasks": [{"id": "t1", "status": "running", "command": "make land"}]})).to_string().contains("make land"), "a task's command stays here");
+        let tool = json!({"hook_event_name": "PostToolUse", "stop_hook_active": true, "background_tasks": [{"status": "running"}]});
+        let tool = event("claude", &tool, TMUX, "%1").unwrap();
+        assert!(tool.get("stop_active").is_none() && tool.get("background").is_none(), "a Stop's alone");
     }
 
     #[test]

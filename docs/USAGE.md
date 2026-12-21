@@ -1205,6 +1205,12 @@ With terminum's hooks installed, a coding agent's plan shows where it is.
   the current step, an ETA in minutes, and the plan itself for an agent without a plan tool.
 - **The reminder**: a working agent that has not updated its plan for 10–30 minutes is asked once,
   through its hook's answer; nothing is typed into the pane.
+- **At a turn's end**: Claude Code stopping with a step still in progress is asked once, through
+  its Stop hook, to send the final plan (completed, or blocked or pending for what is not done); it
+  answers and stops. Not asked: a turn that ends with a question to you, or with its own background
+  work or subagents still running; Codex (its plan stays as it left it). A plan with every step
+  completed keeps its 100% on the row until your next request. Sessions started before an upgrade
+  keep their old hooks until restarted.
 - **Compactions**: each time the agent's session compacts its context, the terminal gets one more
   small dot in its bottom left corner (hover: how many). A Codex whose hooks were installed
   before this needs `terminum hooks install codex` once more, then trust in its /hooks.

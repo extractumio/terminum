@@ -66,7 +66,9 @@ fn the_instructions_stand_in_512_characters() {
     for w in ["update_session_plan", "eta_minutes", "create_task", "finish_task", "every 10 minutes", "stop calling", "search_tools", "execute_tool",
               "update_session_plan {items: [{text, status}]}", "Only the main agent calls it; subagents report to it.", "a Bug: never below P2",
               "execute_tool(\"create_task\", {title, type, severity, text})",
-              "a human's step left: execute_tool(\"ask_human\", {id, questions})"] {
+              "a human's step left: execute_tool(\"ask_human\", {id, questions})",
+              // AC-97: the final plan is asked for before the turn's end
+              "Before stopping: no item in_progress; execute_tool(\"finish_task\", {id, result})"] {
         assert!(first.contains(w), "{w}");
     }
     assert!(first.ends_with('.'));

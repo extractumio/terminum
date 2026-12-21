@@ -36,6 +36,8 @@ const CODEX_EVENTS: [&str; 11] = ["SessionStart", "UserPromptSubmit", "PreToolUs
 /// Codex's events whose matcher is a tool name (a regular expression: every tool).
 const CODEX_TOOL_EVENTS: [&str; 3] = ["PreToolUse", "PermissionRequest", "PostToolUse"];
 pub(super) const FOREGROUND_TIMEOUT: u64 = 2;
+/// A background hook's limit (Codex's most for its end events), and the foreground Stop's, which also reads the turn's usage.
+pub(super) const END_TIMEOUT: u64 = 3;
 
 pub fn label(agent: &str) -> &'static str {
     if agent == "claude" { "Claude Code" } else { "Codex" }
@@ -67,15 +69,21 @@ pub fn command(ctx: &Ctx, agent: &str) -> String {
 
 /// One hook that runs `cmd` in the background, past terminumd's budget at most 3 s (Codex's most for its end events).
 fn entry(cmd: &str) -> Value {
-    json!({"hooks": [{"type": "command", "command": cmd, "async": true, "timeout": 3}]})
+    json!({"hooks": [{"type": "command", "command": cmd, "async": true, "timeout": END_TIMEOUT}]})
 }
 
 pub(super) fn prompt_command(cmd: &str) -> String {
     format!("{cmd} {}", super::hook::PROMPT_CONTEXT)
 }
 
-fn foreground(cmd: &str) -> Value {
-    json!({"hooks": [{"type": "command", "command": cmd, "timeout": FOREGROUND_TIMEOUT}]})
+/// Claude Code's Stop hook's command: in the foreground, it can ask that the plan be closed (AC-97). Codex's stays in the
+/// background, never asked, until its turn's going on at a Stop hook's decision is measured.
+pub(super) fn stop_command(cmd: &str) -> String {
+    format!("{cmd} {}", super::hook::STOP_CHECK)
+}
+
+fn foreground(cmd: &str, timeout: u64) -> Value {
+    json!({"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]})
 }
 
 pub(super) fn marker(ctx: &Ctx) -> PathBuf {
@@ -127,12 +135,13 @@ pub(super) fn owns_command(hook: &Value, cmd: &str) -> bool {
 }
 
 /// The hooks file of Claude Code's plugin: every lifecycle event runs `cmd` in the background, and
-/// the prompt and tool batch run in the foreground to carry context (AC-97, AC-209).
+/// the prompt and tool batch run in the foreground to carry context, the Stop to carry the plan's question (AC-97, AC-209).
 pub fn claude_hooks(cmd: &str) -> Value {
     let mut hooks: serde_json::Map<String, Value> = CLAUDE_EVENTS.iter()
         .map(|e| (e.to_string(), json!([entry(cmd)]))).collect();
-    hooks.insert("UserPromptSubmit".into(), json!([foreground(&prompt_command(cmd))]));
-    hooks.insert("PostToolBatch".into(), json!([foreground(cmd)]));
+    hooks.insert("UserPromptSubmit".into(), json!([foreground(&prompt_command(cmd), FOREGROUND_TIMEOUT)]));
+    hooks.insert("PostToolBatch".into(), json!([foreground(cmd, FOREGROUND_TIMEOUT)]));
+    hooks.insert("Stop".into(), json!([foreground(&stop_command(cmd), END_TIMEOUT)]));
     json!({"description": "terminum: tells terminumd what this session does (terminum hooks)", "hooks": hooks})
 }
 

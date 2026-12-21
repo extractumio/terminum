@@ -62,6 +62,59 @@ async fn ac153_the_command_line_is_asked_for_once_a_session() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// AC-97: a Stop with a plan item in progress is answered with the question and held back: the turn goes on
+/// until the agent ends it again, or its hook says the question never reached it.
+#[tokio::test]
+async fn ac97_a_stop_with_an_item_in_progress_is_asked_about_and_held_back() {
+    let (root, app) = crate::testutil::app("hook-stop-plan");
+    let server = app.tmux.local.clone();
+    server.set_panes(std::collections::HashMap::from([("%1".to_string(), "main".to_string())]));
+    let key = server.key("%1");
+    let post = |v: serde_json::Value| hook_on(app.clone(), Some(server.clone()), v);
+    let question = |r: Response| async move {
+        let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
+        serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["close_plan"].as_str().map(str::to_string))
+    };
+    let ev = |event: &str, extra: serde_json::Value| {
+        let mut v = json!({"agent": "claude", "event": event, "pane": "%1", "session": "s1", "cwd": "/Users/alex/api"});
+        v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+        v
+    };
+    let plan = |last: &str| json!({"plan": {"op": "all", "items": [{"text": "write", "status": "completed"}, {"text": "report", "status": last}]}});
+    post(ev("UserPromptSubmit", json!({"prompt": "go"}))).await;
+    post(ev("PostToolUse", plan("in_progress"))).await;
+    let text = question(post(ev("Stop", json!({"stop_check": true}))).await).await.expect("asked");
+    assert!(text.contains("1 item in progress (1 of 2 completed)"), "{text}");
+    assert!(app.hooks.working(&key) && !app.hooks.turn_over(&key), "the Stop is held back: the turn goes on");
+    // the agent closes its plan and ends its turn again
+    post(ev("PostToolUse", plan("completed"))).await;
+    assert_eq!(question(post(ev("Stop", json!({"stop_check": true, "stop_active": true}))).await).await, None);
+    assert!(app.hooks.turn_over(&key), "its second Stop ends the turn");
+    assert_eq!(app.plans.row(&key, false, u64::MAX).map(|r| r.pct), Some(100));
+    // a question that never reached the agent: the hook's final Stop ends the turn, once
+    post(ev("UserPromptSubmit", json!({"prompt": "more"}))).await;
+    post(ev("PostToolUse", plan("in_progress"))).await;
+    assert!(question(post(ev("Stop", json!({"stop_check": true}))).await).await.is_some());
+    assert!(!app.hooks.turn_over(&key));
+    post(ev("Stop", json!({"stop_check": true, "final": true}))).await;
+    assert!(app.hooks.turn_over(&key), "the held Stop is applied");
+    // a turn that went on for the question and was cut off: the user's next prompt ends it first
+    post(ev("UserPromptSubmit", json!({"prompt": "once more"}))).await;
+    post(ev("PostToolUse", json!({"plan": {"op": "all", "items": [{"text": "land", "status": "in_progress"}]}}))).await;
+    assert!(question(post(ev("Stop", json!({"stop_check": true}))).await).await.is_some());
+    assert!(!app.hooks.take_ended(&key), "held: no turn's end to tell");
+    post(ev("SessionEnd", json!({}))).await;
+    assert!(app.plans.overtaken(&key, &ev("SessionEnd", json!({}))).is_none(), "the held Stop was applied before the session's end");
+    // a hook in the background (an older install) is never asked: its Stop ends the turn at once
+    post(ev("UserPromptSubmit", json!({"prompt": "again"}))).await;
+    post(ev("PostToolUse", plan("in_progress"))).await;
+    post(ev("PostToolUse", plan("in_progress"))).await;
+    assert_eq!(question(post(ev("Stop", json!({}))).await).await, None);
+    assert!(app.hooks.turn_over(&key));
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn rejected_session_events_have_no_plan_or_turn_side_effects() {
     let (root, app) = crate::testutil::app("stale-hook-side-effects");

@@ -203,15 +203,16 @@ fn the_last_archived_plan_shows_until_a_new_one() {
     assert!(p.last_archived(K, T0 + 9).is_none(), "a new session's plan replaces it");
 }
 
+// AC-97: a finished plan's 100% stays on its row until the next request archives it
 #[test]
-fn a_finished_plan_leaves_with_the_next_request_and_its_row_after_its_turn() {
+fn ac97_a_finished_plan_stays_at_100_until_the_next_request() {
     let p = Plans::default();
     p.turn(K, "claude", Some("s1"), T0);
     p.hook(K, "claude", Some("s1"), &json!({"op": "all", "items": [{"text": "a", "status": "completed"}, {"text": "b", "status": "completed"}]}), T0 + 10);
     assert_eq!(p.row(K, true, T0 + 5000).map(|r| r.pct), Some(100), "working: shown at 100%");
-    assert_eq!(p.row(K, false, T0 + 10 + FINISHED_SHOWN - 1).map(|r| r.pct), Some(100), "just finished: shown a while");
-    assert_eq!(p.row(K, false, T0 + 10 + FINISHED_SHOWN), None, "its turn over: gone from the row");
-    assert_eq!(p.details(K, false, T0 + 10 + FINISHED_SHOWN).map(|d| d.row.pct), Some(100), "the Plan pane still has it");
+    assert_eq!(p.row(K, false, T0 + 11).map(|r| r.pct), Some(100), "its turn over: still shown");
+    assert_eq!(p.row(K, false, T0 + 7 * 86_400).map(|r| (r.pct, r.stale)), Some((100, false)), "a week on: still shown, never stale");
+    assert_eq!(p.details(K, false, T0 + 7 * 86_400).map(|d| d.row.pct), Some(100), "the Plan pane has it too");
     p.turn(K, "claude", Some("s1"), T0 + 9000);
     assert_eq!((p.row(K, true, T0 + 9000), p.archived()), (None, 1), "the next request starts without it, archived");
     assert!(p.last_archived(K, T0 + 9000).is_none(), "not shown as an exited session's");

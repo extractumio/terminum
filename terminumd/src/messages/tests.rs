@@ -135,7 +135,8 @@ fn ac151_days_in_local_time_and_a_message_s_neighbours() {
 
 #[test]
 fn ac90_an_agents_own_turns_are_told_apart_and_the_trim_takes_those_kept_before() {
-    for t in ["<task-notification>\n<task-id>b1</task-id>", " \n<cross-session-message from=\"x\">", "<agent-message from=\"a\">ok", "[Cross-session delivery notice] sent", "[status timer] x"] {
+    for t in ["<task-notification>\n<task-id>b1</task-id>", " \n<cross-session-message from=\"x\">", "<agent-message from=\"a\">ok", "[Cross-session delivery notice] sent", "[status timer] x",
+              "terminum: the plan of this session still shows 1 item in progress (4 of 5 completed) as your turn ends."] {
         assert!(injected(t), "{t}");
     }
     for t in ["fix the <task-notification> parser", "[Image #1] the strip", "<pasted_content id=\"1\">text", "[terminum Dispatcher] T-1: its time budget is off."] {
