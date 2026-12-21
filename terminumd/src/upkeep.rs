@@ -26,8 +26,9 @@ impl Drop for Sock {
 /// terminumd that holds `dir` (`sock::bind`), before it starts a tunnel or a link: none of them is its own.
 pub fn clear_sockets(dir: &Path) -> usize {
     use std::os::unix::fs::FileTypeExt;
-    SOCKET_FOLDERS.iter()
-        .flat_map(|folder| std::fs::read_dir(dir.join(folder)).into_iter().flatten().flatten())
+    SOCKET_FOLDERS.iter().map(|folder| dir.join(folder))
+        .filter(|folder| folder.symlink_metadata().is_ok_and(|m| m.is_dir()))   // a link may lead to another's sockets
+        .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_socket()) && e.path().extension().is_some_and(|x| x == "sock"))
         .filter(|e| std::fs::remove_file(e.path()).is_ok())
         .count()
@@ -71,6 +72,9 @@ mod tests {
         };
         assert_eq!((left("agents"), left("links"), left("other")), (vec!["keep".to_string(), "note.sock".into()], vec![], vec!["a.sock".to_string()]));
         assert_eq!(clear_sockets(&dir.join("absent")), 0, "no folder is no sockets");
+        std::fs::remove_dir(dir.join("links")).unwrap();
+        std::os::unix::fs::symlink(dir.join("other"), dir.join("links")).unwrap();
+        assert_eq!((clear_sockets(&dir), left("other")), (0, vec!["a.sock".to_string()]), "a linked folder is another's");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -362,8 +362,9 @@ pub fn sweep(dir: &Path, current: &HashMap<String, String>, keep: Duration) {
     for server in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = server.file_name().to_string_lossy().to_string();
         let old = |m: std::fs::Metadata| m.modified().is_ok_and(|t| now.duration_since(t).unwrap_or_default() >= keep);
-        if server.file_type().is_ok_and(|t| !t.is_dir()) {     // not a server's folder: nothing of ours (a file manager's)
-            if server.path().symlink_metadata().is_ok_and(old) {
+        let Ok(kind) = server.file_type() else { continue };
+        if !kind.is_dir() {     // not a server's folder: a plain file is nothing of ours (a file manager's), anything else is left
+            if kind.is_file() && server.metadata().is_ok_and(old) {
                 let _ = std::fs::remove_file(server.path());
             }
             continue;
