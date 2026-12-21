@@ -21,7 +21,7 @@ const DIFF_MIN: usize = 6; // an edit's diff folds from this many lines
 const SAME_MIN: usize = 20; // nearly equal lines: from 20, the first 3 and last 2 stay
 const SAME_HEAD: usize = 3;
 const SAME_TAIL: usize = 2;
-const BLOB_MIN: usize = 3; // rows of encoded data
+const BLOB_MIN: usize = 100; // rows of encoded data: a key, a certificate, a list of hashes stay whole
 const REPEAT_MIN: usize = 5; // one line again and again (an input box redrawn into the history)
 const BLANK_MIN: usize = 3; // blank lines in a row before Claude Code's dot or ⎿ (rows its redraw left empty)
 /// Lines looked at around new ones: a fold may start or end there.
@@ -343,7 +343,8 @@ fn line_folds(lines: &[&str], newest: bool) -> Vec<RowFold> {
     }
     let mut i = 0; // nearly equal lines: a listing, a log
     while i < n {
-        let s = (!py_strip(text[i]).is_empty() && !f.taken[i]).then(|| shape(text[i]));
+        // a row of data is one of a run of data (blobs), never one of many alike: a short run stays whole
+        let s = (!py_strip(text[i]).is_empty() && !f.taken[i] && !is_blob(text[i])).then(|| shape(text[i]));
         let mut j = i + 1;
         if let Some(s) = &s {
             while j < n && !f.taken[j] && !py_strip(text[j]).is_empty() && shape(text[j]) == *s {

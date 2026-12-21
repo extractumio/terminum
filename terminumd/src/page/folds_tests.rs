@@ -149,8 +149,8 @@ fn rows_tmux_wrapped_are_one_line() {
 
 #[test]
 fn blobs_and_nearly_equal_lines() {
-    let r = rows(&cat(&[&s(&["  --logo: url('data:image/png;base64,iVBOR"]), &vec![B64.to_string(); 5], &s(&["  ggg==');"])]));
-    assert_eq!(spans(&folds(&r, true)), one(1, 5, "⋯ 400 B of base64 · 5 lines"));
+    let r = rows(&cat(&[&s(&["  --logo: url('data:image/png;base64,iVBOR"]), &vec![B64.to_string(); 100], &s(&["  ggg==');"])]));
+    assert_eq!(spans(&folds(&r, true)), one(1, 100, "⋯ 7.8 KB of base64 · 100 lines"));
     let files: Vec<String> = (0..40).map(|k| format!("vpatch/src/file{k}.py")).collect();
     let listing = rows(&cat(&[&s(&["$ ls"]), &files, &s(&["$ "])]));
     assert_eq!(spans(&folds(&listing, true)), one(4, 38, "⋯ 35 similar lines"));
@@ -159,9 +159,31 @@ fn blobs_and_nearly_equal_lines() {
 #[test]
 fn a_long_base64_line_tmux_wrapped_folds_its_rows_of_data() {
     let mut r = vec![("  --logo: url('data:image/png;base64,iVBOR".to_string(), false)];
-    r.extend(vec![(B64.to_string(), false); 6]);
+    r.extend(vec![(B64.to_string(), false); 120]);
     r.extend([("ggg==');".to_string(), true), ("}".to_string(), true)]);
-    assert_eq!(spans(&folds(&r, true)), one(1, 6, "⋯ 480 B of base64 · 6 lines"));
+    assert_eq!(spans(&folds(&r, true)), one(1, 120, "⋯ 9.4 KB of base64 · 120 lines"));
+}
+
+/// `n` rows of base64, each its own (equal rows are copies of one line, another rule).
+fn data(n: usize) -> Vec<String> {
+    (0..n).map(|k| format!("{}{k:04}", &B64[4..])).collect()
+}
+
+#[test]
+fn a_key_a_certificate_and_a_list_of_hashes_stay_whole() {
+    // AC-32: what a shell's `cat` printed is read and copied as it is, under 100 rows of data
+    let short = rows(&cat(&[&s(&["$ cat a.pem", "-----BEGIN CERTIFICATE-----"]), &data(5), &s(&["-----END CERTIFICATE-----", "$ "])]));
+    assert_eq!(folds(&short, true), vec![], "5 rows of base64");
+    // 99 rows: not data yet, and never "similar lines" either (each row's shape is the same)
+    let long = rows(&cat(&[&s(&["-----BEGIN CERTIFICATE-----"]), &data(99), &s(&["-----END CERTIFICATE-----", "$ "])]));
+    assert_eq!(folds(&long, true), vec![], "99 rows of base64");
+    let hashes: Vec<String> = (0..40).map(|k| format!("{k:02x}9f86d081884c7d659a2feaa0c55ad015a3bf4f1b")).collect();
+    let log = rows(&cat(&[&s(&["$ git rev-list HEAD"]), &hashes, &s(&["$ "])]));
+    assert_eq!(folds(&log, true), vec![], "40 rows of hex");
+    // one line tmux wrapped over 30 rows is one line of data
+    let mut wrapped: Vec<(String, bool)> = data(30).into_iter().map(|t| (t, false)).collect();
+    wrapped.extend([("ggg==".to_string(), true), ("$ ".to_string(), true)]);
+    assert_eq!(folds(&wrapped, true), vec![], "a wrapped line");
 }
 
 #[test]
