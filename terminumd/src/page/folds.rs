@@ -97,13 +97,16 @@ fn is_blob_char(c: char) -> bool {
 /// A row of encoded data (base64, base64url, hex): digits and letters mixed, not a word or a rule.
 pub fn is_blob(text: &str) -> bool {
     let t = py_strip(text);
+    if t.len() < 40 || !t.chars().all(is_blob_char) {
+        return false; // most lines: out at their first space
+    }
     let mut seen: Vec<char> = Vec::new();
     for c in t.chars() {
         if !seen.contains(&c) {
             seen.push(c);
         }
     }
-    t.len() >= 40 && t.chars().all(is_blob_char) && t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_ascii_alphabetic()) && seen.len() >= 12
+    t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_ascii_alphabetic()) && seen.len() >= 12
 }
 
 /// `error|fail|fatal|…` case aside: a line that says something went wrong.
@@ -173,9 +176,12 @@ fn sub_runs(text: &str, keep: impl Fn(char) -> bool, min: usize, to: &str) -> St
     out
 }
 
-/// A line's shape: paths, long words and numbers aside. Said in words, not in a name, a
+/// A line's shape: paths, long words and numbers aside; a row of data whole. Said in words, not in a name, a
 /// failure stays itself (".../errors.js" in a listing is one of many).
 pub fn shape(text: &str) -> String {
+    if is_blob(text) {
+        return py_strip(text).to_string(); // a row of data is itself, one of a run of data (blobs), never one of many alike
+    }
     let t = sub_paths(text);
     let t = sub_runs(&t, is_blob_char, 24, "t");
     let t = sub_runs(&t, is_digit, 1, "0");
@@ -343,8 +349,7 @@ fn line_folds(lines: &[&str], newest: bool) -> Vec<RowFold> {
     }
     let mut i = 0; // nearly equal lines: a listing, a log
     while i < n {
-        // a row of data is one of a run of data (blobs), never one of many alike: a short run stays whole
-        let s = (!py_strip(text[i]).is_empty() && !f.taken[i] && !is_blob(text[i])).then(|| shape(text[i]));
+        let s = (!py_strip(text[i]).is_empty() && !f.taken[i]).then(|| shape(text[i]));
         let mut j = i + 1;
         if let Some(s) = &s {
             while j < n && !f.taken[j] && !py_strip(text[j]).is_empty() && shape(text[j]) == *s {

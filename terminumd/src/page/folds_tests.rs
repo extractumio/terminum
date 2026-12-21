@@ -180,6 +180,9 @@ fn a_key_a_certificate_and_a_list_of_hashes_stay_whole() {
     let hashes: Vec<String> = (0..40).map(|k| format!("{k:02x}9f86d081884c7d659a2feaa0c55ad015a3bf4f1b")).collect();
     let log = rows(&cat(&[&s(&["$ git rev-list HEAD"]), &hashes, &s(&["$ "])]));
     assert_eq!(folds(&log, true), vec![], "40 rows of hex");
+    // rows of data after a line of one long word (its shape a data row's, were data rows shaped)
+    let token = rows(&cat(&[&s(&["0123456789abcdef01234567"]), &data(30), &s(&["$ "])]));
+    assert_eq!(folds(&token, true), vec![], "data after a token");
     // one line tmux wrapped over 30 rows is one line of data
     let mut wrapped: Vec<(String, bool)> = data(30).into_iter().map(|t| (t, false)).collect();
     wrapped.extend([("ggg==".to_string(), true), ("$ ".to_string(), true)]);
@@ -232,6 +235,7 @@ fn shapes_follow_pythons_patterns() {
     assert_eq!(shape("a/b/c~"), "a/p~");
     assert_eq!(shape("~ /x"), "~ /x");
     assert_eq!(shape("~/x"), "/p");
+    assert_eq!(shape(&format!("  {B64} ")), B64, "a row of data is itself");
     assert_eq!(shape("  x\t\t 12  y "), "x 0 y");
     assert_eq!(shape(".../errors.js"), ".../errors.js!.../errors.js");
     assert_eq!(shape("FAILED 3"), "FAILED 0!FAILED 0");
