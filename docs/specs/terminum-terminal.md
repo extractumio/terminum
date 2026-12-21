@@ -182,9 +182,9 @@ Scenario Outline: AC-32 happy path — what folds
     | a tool's command after its line and one more (2 more or more)                          | ⋯ 85 more lines of the command       |
     | a tool's output after its first line and two more (3 more or more; its blank lines included) | ⋯ 753 more lines of output |
     | 3 or more blank lines before an agent's next "⏺" ("●") or "⎿" line                     | ⋯ 10 blank lines                     |
-    | 3 or more rows of base64, base64url or hex (runs of 40+, digits and letters mixed)     | ⋯ 3.2 KB of base64 · 41 lines        |
+    | 100 or more rows of base64, base64url or hex (runs of 40+, digits and letters mixed); fewer stay whole: a key, a certificate, a list of hashes a shell printed is read and copied as it is | ⋯ 9.4 KB of base64 · 120 lines |
     | one line 5 or more times with only blank or 1–3 character lines between (its first kept) | ⋯ 64 more copies of this line      |
-    | 20 or more nearly equal lines (numbers, paths, long words aside), first 3 and last 2 kept; never a line saying something failed | ⋯ 4,386 similar lines |
+    | 20 or more nearly equal lines (numbers, paths, long words aside), first 3 and last 2 kept; never a line saying something failed, nor a row of encoded data | ⋯ 4,386 similar lines |
 
 Scenario: AC-32 happy path — a tool's output down to a summary
   Given Claude Code's ("⏺ Bash(…)", "  ⎿  …") or Codex's ("• Ran …", "  └ …") tool output has scrolled into the history

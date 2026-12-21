@@ -21,7 +21,7 @@ const DIFF_MIN: usize = 6; // an edit's diff folds from this many lines
 const SAME_MIN: usize = 20; // nearly equal lines: from 20, the first 3 and last 2 stay
 const SAME_HEAD: usize = 3;
 const SAME_TAIL: usize = 2;
-const BLOB_MIN: usize = 3; // rows of encoded data
+const BLOB_MIN: usize = 100; // rows of encoded data: a key, a certificate, a list of hashes stay whole
 const REPEAT_MIN: usize = 5; // one line again and again (an input box redrawn into the history)
 const BLANK_MIN: usize = 3; // blank lines in a row before Claude Code's dot or ⎿ (rows its redraw left empty)
 /// Lines looked at around new ones: a fold may start or end there.
@@ -97,13 +97,16 @@ fn is_blob_char(c: char) -> bool {
 /// A row of encoded data (base64, base64url, hex): digits and letters mixed, not a word or a rule.
 pub fn is_blob(text: &str) -> bool {
     let t = py_strip(text);
+    if t.len() < 40 || !t.chars().all(is_blob_char) {
+        return false; // most lines: out at their first space
+    }
     let mut seen: Vec<char> = Vec::new();
     for c in t.chars() {
         if !seen.contains(&c) {
             seen.push(c);
         }
     }
-    t.len() >= 40 && t.chars().all(is_blob_char) && t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_ascii_alphabetic()) && seen.len() >= 12
+    t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_ascii_alphabetic()) && seen.len() >= 12
 }
 
 /// `error|fail|fatal|…` case aside: a line that says something went wrong.
@@ -173,9 +176,12 @@ fn sub_runs(text: &str, keep: impl Fn(char) -> bool, min: usize, to: &str) -> St
     out
 }
 
-/// A line's shape: paths, long words and numbers aside. Said in words, not in a name, a
+/// A line's shape: paths, long words and numbers aside; a row of data whole. Said in words, not in a name, a
 /// failure stays itself (".../errors.js" in a listing is one of many).
 pub fn shape(text: &str) -> String {
+    if is_blob(text) {
+        return py_strip(text).to_string(); // a row of data is itself, one of a run of data (blobs), never one of many alike
+    }
     let t = sub_paths(text);
     let t = sub_runs(&t, is_blob_char, 24, "t");
     let t = sub_runs(&t, is_digit, 1, "0");
