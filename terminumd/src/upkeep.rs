@@ -27,19 +27,24 @@ impl Drop for Sock {
 pub fn clear_sockets(dir: &Path) -> usize {
     use std::os::unix::fs::FileTypeExt;
     SOCKET_FOLDERS.iter().map(|folder| dir.join(folder))
-        .filter(|folder| folder.symlink_metadata().is_ok_and(|m| m.is_dir()))   // a link may lead to another's sockets
+        .filter(|folder| crate::runlink::check_dir(folder, false).is_ok())   // ours alone: a link may lead to another's sockets
         .flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_socket()) && e.path().extension().is_some_and(|x| x == "sock"))
         .filter(|e| std::fs::remove_file(e.path()).is_ok())
         .count()
 }
 
-/// At a start and each day: the store's old copies and the project folders nothing wrote for long.
+/// At a start and each day: the store's old copies, the temporary files a killed write left beside the state files,
+/// and the project folders nothing wrote for long.
 pub async fn daily(app: Shared) {
     loop {
         let a = app.clone();
         let _ = tokio::task::spawn_blocking(move || {
             a.tasks.prune_backups();
+            let leftovers: usize = [&a.cfg.dir, &a.cfg.home].iter().map(|dir| crate::config::sweep_leftovers(dir)).sum();
+            if leftovers > 0 {
+                tracing::info!(event = "upkeep.leftovers", leftovers, "temporary files a killed write left removed");
+            }
             let folders = a.sent.sweep();
             if folders > 0 {
                 tracing::info!(event = "upkeep.sessions", folders, "project folders not written for 180 days removed");
@@ -56,10 +61,9 @@ mod tests {
     /// AC-316: only sockets named `.sock` in the socket folders go; another file, and a socket elsewhere, stay.
     #[test]
     fn ac316_a_start_clears_the_sockets_left_behind() {
-        let dir = crate::testutil::temp_root().join(format!("up{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::testutil::fresh_dir("up");
         for folder in ["agents", "links", "other"] {
-            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            crate::config::private_dir(&dir.join(folder));
             drop(std::os::unix::net::UnixListener::bind(dir.join(folder).join("a.sock")).unwrap());
         }
         std::fs::write(dir.join("agents/note.sock"), b"a file").unwrap();
@@ -75,19 +79,30 @@ mod tests {
         std::fs::remove_dir(dir.join("links")).unwrap();
         std::os::unix::fs::symlink(dir.join("other"), dir.join("links")).unwrap();
         assert_eq!((clear_sockets(&dir), left("other")), (0, vec!["a.sock".to_string()]), "a linked folder is another's");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// AC-316: a tunnel's socket file goes when the tunnel that named it does.
     #[test]
     fn ac316_a_socket_goes_with_its_owner() {
-        let dir = crate::testutil::temp_root().join(format!("us{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testutil::fresh_dir("us");
         let path = dir.join("a.sock");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         drop((listener, Sock(path.clone())));
         assert!(!path.exists());
         drop(Sock(path));   // one that never appeared is no error
-        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// AC-316: only a write's own temporary names go, once a day old.
+    #[test]
+    fn ac316_a_killed_write_s_temporary_files_go_after_a_day() {
+        let dir = crate::testutil::fresh_dir("ul");
+        let days_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 86_400);
+        for name in [".plans.json.41.7.new", ".young.json.41.8.new", ".note.new", "plans.json", ".a.x.1.new", "..1.2.new"] {
+            let f = std::fs::File::create(dir.join(name)).unwrap();
+            if !name.contains("young") { f.set_modified(days_ago).unwrap(); }
+        }
+        assert_eq!(crate::config::sweep_leftovers(&dir), 1);
+        assert!(!dir.join(".plans.json.41.7.new").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
     }
 }

@@ -31,8 +31,6 @@ const HINTS: usize = 4;
 /// Quotes asked about kept per pane (AC-37), and the most of one's text kept.
 const ASKED: usize = 100;
 const ASKED_TEXT: usize = 4000;
-/// What a project's folder holds.
-const FILES: [&str; 4] = ["meta.json", "ends.jsonl", "quotes.json", "asked.json"];
 /// How long what a manager typed waits for its agent's hook to say it, in seconds: a busy agent queues a prompt to its turn's end.
 const MANAGER_FOR: u64 = 30 * 60;
 
@@ -254,7 +252,12 @@ fn append(file: &Path, line: &str) -> std::io::Result<()> {
 /// Cuts the file back to its KEEP newest entries once it holds TRIM, and to its newest half of
 /// BYTES once larger (a page reads it whole for each one it shows).
 fn oldest_end() -> u64 {
-    crate::auth::store::unix_now().saturating_sub(KEEP_DAYS * 86_400)
+    oldest_at(crate::auth::store::unix_now())
+}
+
+/// The oldest time still kept at `now`: the one rule of this folder's ends and quotes.
+fn oldest_at(now: u64) -> u64 {
+    now.saturating_sub(KEEP_DAYS * 86_400)
 }
 
 fn fresh_value(value: &Value, oldest: u64) -> bool {
@@ -365,7 +368,8 @@ mod tests {
         s.keep_asked("local", "/p", "k1", 1, "first, again", 12).unwrap();
         let again = Sent::new(dir.clone());
         let first = again.asked_of("local", "/p", "k1");
-        assert_eq!((first.len(), &first[0]["n"], &first[0]["text"], &first[0]["line"], first[0]["at"].is_u64()), (1, &json!(1), &json!("first, again"), &json!(12), true));
+        assert!(first[0]["at"].is_u64());
+        assert_eq!(first, [json!({"n": 1, "text": "first, again", "line": 12, "at": first[0]["at"]})]);
         for n in 2..=(ASKED as u64 + 1) { s.keep_asked("local", "/p", "k1", n, &"x".repeat(ASKED_TEXT + 5), n as i64).unwrap(); }
         let kept = s.asked_of("local", "/p", "k1");
         assert_eq!((kept.len(), kept[0]["n"].as_u64(), kept[0]["text"].as_str().map(str::len)), (ASKED, Some(2), Some(ASKED_TEXT)));

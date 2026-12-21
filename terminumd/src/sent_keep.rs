@@ -7,15 +7,18 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{Sent, FILES, KEEP_DAYS};
+use super::{fresh_value, oldest_at, Sent, KEEP_DAYS};
+
+/// What a project's folder holds.
+const FILES: [&str; 4] = ["meta.json", "ends.jsonl", "quotes.json", "asked.json"];
 
 /// The panes of asked.json whose newest quote is older than KEEP_DAYS go at its next write (AC-316): a quote's
 /// time is its `at`; a list from before times were kept counts from now, one that is no list of quotes goes.
 pub(super) fn expire(all: &mut Value, now: u64) {
-    let oldest = now.saturating_sub(KEEP_DAYS * 86_400);
+    let oldest = oldest_at(now);
     let Some(panes) = all.as_object_mut() else { return };
     panes.retain(|_, pane| match pane.as_array_mut().and_then(|list| list.last_mut()) {
-        Some(newest) if newest["at"].is_u64() => newest["at"].as_u64() >= Some(oldest),
+        Some(newest) if newest["at"].is_u64() => fresh_value(newest, oldest),
         Some(newest) if newest.is_object() => { newest["at"] = json!(now); true }
         _ => false,
     });
@@ -23,7 +26,7 @@ pub(super) fn expire(all: &mut Value, now: u64) {
 
 /// Whether `name` is a project's folder: `id`'s 16 hexadecimal digits.
 fn is_project(name: &std::ffi::OsStr) -> bool {
-    name.to_str().is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    name.to_str().is_some_and(|n| n.len() == 16 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 /// When `path` was last written: None when there is none; an error when that cannot be told.
@@ -38,35 +41,30 @@ fn written(path: &Path) -> std::io::Result<Option<std::time::SystemTime>> {
 impl Sent {
     /// Removes the project folders nothing wrote for KEEP_DAYS (AC-316; their answers' ends are past keeping, their
     /// panes' quotes idle as long): this module's files, then the folder when that emptied it; how many went. In
-    /// every project folder, a replaced file's temporary copy a crash left goes after a day. Only folders named as
+    /// every project folder, a replaced file's temporary copy a crash left goes after a day (`config::sweep_leftovers`). Only folders named as
     /// `id` names them, in a root that is no link; one whose age cannot be told is left. Blocking.
     pub fn sweep(&self) -> usize {
         let _w = self.write.lock();
         if !self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return 0;
         }
-        let now = std::time::SystemTime::now();
-        let (cutoff, crashed) = (now - Duration::from_secs(KEEP_DAYS * 86_400), now - Duration::from_secs(86_400));
+        let cutoff = std::time::SystemTime::now() - Duration::from_secs(KEEP_DAYS * 86_400);
         let mut gone = 0;
         for dir in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
             if !(dir.file_type().is_ok_and(|t| t.is_dir()) && is_project(&dir.file_name())) {
                 continue;
             }
-            for f in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
-                let name = f.file_name();
-                let ours = name.to_str().is_some_and(|n| n.ends_with(".new") && FILES.iter().any(|file| n.starts_with(&format!(".{file}."))));
-                if ours && written(&f.path()).is_ok_and(|t| t.is_some_and(|t| t < crashed)) {
-                    let _ = std::fs::remove_file(f.path());
-                }
-            }
-            let files = FILES.map(|f| dir.path().join(f));
+            let path = dir.path();
+            crate::config::sweep_leftovers(&path);
+            let files = FILES.map(|f| path.join(f));
             let Ok(times) = files.iter().map(|f| written(f)).collect::<std::io::Result<Vec<_>>>() else { continue };
-            match times.into_iter().flatten().max() {
-                Some(newest) if newest >= cutoff => continue,
-                Some(_) => files.iter().for_each(|f| { let _ = std::fs::remove_file(f); }),
-                None => {}   // none of its files: emptied by an earlier sweep that could not remove it, or never written
+            if times.into_iter().flatten().max().is_some_and(|newest| newest >= cutoff) {
+                continue;
             }
-            gone += usize::from(std::fs::remove_dir(dir.path()).is_ok());
+            for f in &files {   // none there when an earlier sweep emptied the folder and could not remove it
+                let _ = std::fs::remove_file(f);
+            }
+            gone += usize::from(std::fs::remove_dir(&path).is_ok());
         }
         gone
     }
@@ -80,7 +78,7 @@ mod tests {
     use super::*;
 
     fn store() -> (Sent, PathBuf) {
-        let dir = crate::testutil::temp_root().join(format!("tm-keep-{}-{}", std::process::id(), rand::random::<u32>()));
+        let dir = crate::testutil::fresh_dir(&format!("keep-{}", rand::random::<u32>()));
         (Sent::new(dir.clone()), dir)
     }
 
@@ -121,7 +119,7 @@ mod tests {
         let folder = |path: &str| dir.join(id("local", path));
         for path in ["/idle", "/mixed"] { FILES.iter().for_each(|f| age(&folder(path).join(f), KEEP_DAYS + 1)); }
         age(&folder("/live").join("meta.json"), KEEP_DAYS + 1);
-        for (name, days) in [(".asked.json.1.2.new", 2), (".asked.json.1.3.new", 0), (".other.1.2.new", 2)] {
+        for (name, days) in [(".asked.json.1.2.new", 2), (".asked.json.1.3.new", 0), (".other.new", 2)] {
             std::fs::write(folder("/live").join(name), b"{}").unwrap();
             age(&folder("/live").join(name), days);
         }
@@ -135,7 +133,7 @@ mod tests {
         assert!(!folder("/idle").exists() && folder("/live").join("ends.jsonl").is_file() && dir.join("archive/meta.json").is_file());
         let names = |d: PathBuf| { let mut n: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(); n.sort(); n };
         assert_eq!(names(folder("/mixed")), ["note"], "only this module's files went");
-        assert_eq!(names(folder("/live")), [".asked.json.1.3.new", ".other.1.2.new", "asked.json", "ends.jsonl", "meta.json", "quotes.json"]);
+        assert_eq!(names(folder("/live")), [".asked.json.1.3.new", ".other.new", "asked.json", "ends.jsonl", "meta.json", "quotes.json"]);
         assert!(dir.join("00000000000000ff").exists() && dir.join("file").exists());
         std::fs::remove_file(folder("/mixed").join("note")).unwrap();
         assert_eq!(s.sweep(), 1, "an emptied folder that could not go then goes now, whatever its own age");

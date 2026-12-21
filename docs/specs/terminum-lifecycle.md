@@ -1545,7 +1545,7 @@ Scenario: AC-316 edge — sockets an earlier terminumd left
   Given "<app>/agents" and "<app>/links" hold sockets of a terminumd that was killed, and a file that is no socket
   When terminumd starts and holds its app folder (another terminumd using it ends the start first)
   Then every socket named "*.sock" in those two folders is removed before a tunnel or a link starts, and the other file stays
-  And a folder of the two that is a link is left as it is: it may lead to another installation's sockets
+  And a folder of the two that is a link, another user's or not 0700 is left as it is: it may lead to another installation's sockets
 
 Scenario: AC-316 happy path — the store's copies are judged without an upgrade
   Given kanban.sqlite.bak-72 … bak-76, each recent when the last upgrade judged them (terminum-kanban.md AC-119)
@@ -1564,7 +1564,12 @@ Scenario: AC-316 happy path — an idle project's folder goes
   Given "~/.terminum/sessions/<id>/" whose meta.json, ends.jsonl, quotes.json and asked.json were all last written over 180 days ago
   When terminumd starts, or the day's upkeep runs
   Then those four files and the folder are removed, and the log says how many folders went
-  And in every project folder a temporary copy of one of the four that a crash left (".<name>.<pid>.<n>.new") goes once a day old
+
+Scenario: AC-316 edge — a killed write's temporary file
+  Given terminumd was killed while it replaced a state file, leaving ".plans.json.<pid>.<n>.new" beside it
+  When terminumd starts, or the day's upkeep runs, and that file is a day old
+  Then it is removed from "~/.terminum", "<app>" and each project folder under "sessions", and the log says how many went
+  And a younger one, and a file of another name, stay
 
 Scenario: AC-316 edge — what is not terminum's stays
   Given such a folder also holds a file of another name, and "sessions" holds a link, a plain file and a folder not named by 16 hexadecimal digits
@@ -1814,6 +1819,7 @@ What `~/.terminum` holds, and what keeps each entry bounded. An entry with no ru
 | `<app>/attachments/` | tasks' and reports' files | a file goes with its purge; a draft's unused files after 7 days; bytes no row names, by the sweep at a start (terminum-kanban.md AC-109, AC-106) |
 | `<app>/agents/`, `<app>/links/`, `<app>/*.sock` | sockets: tunnels, hosts' links, the command, the hub | removed with their owner and at a start (AC-316) |
 | `<app>/lastlines/<server>/` | panes' last lines | another identity's files after 7 days, hourly (AC-96); a stray file likewise (AC-316) |
+| a state file's `.<name>.<pid>.<n>.new` | the copy a replaced file is written to first, left by a killed write | a day, in `~/.terminum`, `<app>` and `sessions/<id>/` (AC-316) |
 | `<app>/workspaces.json`, `plans.json`, `unread.json`, `compactions.json`, `scheduled-prompts.json`, `layout.json`, `web-bookmarks.json` | per-pane and per-session state | each file is rewritten whole; entries of gone panes go by its own rule where it has one (the specs of what writes them), and a removed server's layout stays |
 
 ## 10. Delivery stages
@@ -1838,5 +1844,5 @@ All cases are shipped; nothing is staged.
 - [x] AC-197 — `scripts/tests/test_check_changed.py` (`test_ac197_*`), `cargo test integrate::retry_notes`, `cargo test integrate::stages::tests::ac197` (Verify and Check histories, cleanup, a reused tree), `cargo test integrate::retry_live_tests` (real retry commands through private tmux, Verify and Check)
 - [x] AC-103 — `scripts/tests/test_check_docs.py`; `python3 scripts/check_docs.py`
 - [ ] AC-297 — `cargo test relocate::`; `scripts/e2e_relocate.py`
-- [x] AC-316 — `cargo test upkeep::` (sockets at a start, a socket with its owner); `cargo test sent::keep` (a pane's quotes, an idle project's folder, a crash's copy, what is not terminum's, an emptied folder's next sweep); `cargo test lastlines` (a stray file); `cargo test tasks::store` (`ac316_the_copies_are_judged_at_a_start_and_daily`)
+- [x] AC-316 — `cargo test upkeep::` (sockets at a start, a socket with its owner, a killed write's temporary files); `cargo test sent::keep` (a pane's quotes, an idle project's folder, what is not terminum's, an emptied folder's next sweep); `cargo test lastlines` (a stray file); `cargo test tasks::store` (`ac316_the_copies_are_judged_at_a_start_and_daily`)
 - [x] AC-196 — `cargo test logs::`, `cargo test cli::tests`, `cargo test sent::`, `scripts/tests/test_check_logs.py`, `scripts/e2e_logs.py`
