@@ -293,3 +293,18 @@ fn ac168_usage_commands_by_default_changed_turned_off_and_a_wrong_one_said() {
         assert!(m.iter().any(|t| t.contains(said)) && s.usage_commands["codex"] == USAGE_CODEX, "{bad}: the default kept, said: {m:?}");
     }
 }
+
+/// terminum-integration.md AC-317: where integration makes its trees; a path that is none is said and not used.
+#[test]
+fn ac317_the_trees_place_is_a_path() {
+    let (s, m) = parse(r#"{"integration": {"trees": "/build/terminum"}}"#);
+    assert_eq!((s.trees_dir(), m), (Some("/build/terminum".into()), vec![]));
+    let (s, _) = parse(r#"{"integration": {"trees": "~/caches/terminum"}}"#);
+    assert_eq!(s.trees_dir(), Some(crate::config::home().join("caches/terminum")));
+    for bad in [r#""build""#, r#""/""#, r#""~/""#, r#""/build/../x""#, r#""//build""#, r#""/build/./x""#, r#""""#, "3"] {
+        let (s, m) = parse(&format!(r#"{{"integration": {{"trees": {bad}}}}}"#));
+        assert_eq!((s.trees_dir(), m), (None, vec!["settings.json: integration.trees must be a folder's path (/… or ~/…)".to_string()]), "{bad}");
+    }
+    let (s, m) = parse(r#"{"integration": {"tree": "/x"}}"#);
+    assert_eq!((s.trees_dir(), m), (None, vec!["settings.json: unknown key integration.tree".to_string()]));
+}

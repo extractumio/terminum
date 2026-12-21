@@ -286,7 +286,7 @@ fn ac198_a_run_whose_window_is_gone_and_tree_left_is_removed_and_started_again()
     std::fs::create_dir_all(left.join("target")).unwrap();
     std::fs::write(left.join("target/built"), "x").unwrap();
     w.s.with(|tx| tx.execute("INSERT INTO integration_verifies (task, project, commit_sha, pane, tree, started)
-                              SELECT task, project, commit_sha, NULL, 'gone', 50 FROM integration_entries", []).map(drop).map_err(sql)).unwrap();
+                              SELECT task, project, commit_sha, NULL, ?1, 50 FROM integration_entries", [left.to_string_lossy()]).map(drop).map_err(sql)).unwrap();
     let r = Sh::default();
     go(&w, &r, 4);
     assert_eq!(started(&r), ["verify-1"], "never stuck verifying");

@@ -92,6 +92,8 @@ pub struct Settings {
     pub memory_end_gib: f64,
     /// The General MIDI SoundFont MIDI files are rendered with (AC-64); None: ~/.terminum/soundfont.sf2.
     pub midi_soundfont: Option<String>,
+    /// Where integration makes its trees, with their builds' caches (terminum-integration.md AC-317); None: in terminum's folder.
+    pub integration_trees: Option<String>,
     /// Days a coding agent's pane may stay unopened before its agent is asked to exit (AC-153); 0: off.
     pub agent_exit_days: u32,
     /// Open tasks by agents a project may hold before create_task is refused (terminum-kanban.md AC-115).
@@ -124,6 +126,7 @@ impl Default for Settings {
             memory_warn_gib: 4.0,
             memory_end_gib: 8.0,
             midi_soundfont: None,
+            integration_trees: None,
             agent_exit_days: 0,
             agent_open_tasks: DEFAULT_AGENT_OPEN_TASKS,
             usage_commands: default_usage_commands(),
@@ -133,7 +136,18 @@ impl Default for Settings {
     }
 }
 
+/// Whether `p` may hold integration's trees: a folder below `/` or below the home folder, with no `.` or `..` part.
+fn trees_path(p: &str) -> bool {
+    let below = p.strip_prefix("~/").or_else(|| p.strip_prefix('/')).unwrap_or("");
+    !below.is_empty() && below.trim_end_matches('/').split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
 impl Settings {
+    /// Where integration makes its trees, as a path; None: in terminum's folder.
+    pub fn trees_dir(&self) -> Option<std::path::PathBuf> {
+        self.integration_trees.as_deref().map(crate::tasks::integration::local_dir)
+    }
+
     /// The `settings` message's body: the page defaults and what was wrong with the file.
     pub fn page_json(&self) -> Value {
         let p = &self.page;
@@ -263,6 +277,17 @@ fn apply(s: &mut Settings, key: &str, v: &Value, m: &mut Msgs) {
                         None => m.bad("midi.soundfont must be a file's path (/… or ~/…)"),
                     },
                     _ => m.bad(format!("unknown key midi.{k}")),
+                }
+            }
+        }
+        "integration" => {
+            for (k, v) in members(v, "integration", m) {
+                match k {
+                    "trees" => match v.as_str().filter(|p| trees_path(p)) {
+                        Some(p) => s.integration_trees = Some(p.to_string()),
+                        None => m.bad("integration.trees must be a folder's path (/… or ~/…)"),
+                    },
+                    _ => m.bad(format!("unknown key integration.{k}")),
                 }
             }
         }

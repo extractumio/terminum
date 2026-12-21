@@ -219,13 +219,50 @@ pub fn stays_here(tx: &Transaction, project: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where settings.json has the trees made (`integration.trees`, AC-317), as terminumd read it at its start; none:
+/// beside their logs. A test names its own place, for its thread alone.
+#[cfg(not(test))]
+static TREES: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+#[cfg(test)]
+thread_local!(static TREES: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
+
+/// The place terminumd read at its start: kept until it ends, so a tree's place never changes under a batch.
+pub fn set_trees(dir: Option<PathBuf>) {
+    #[cfg(not(test))]
+    let _ = TREES.set(dir);
+    #[cfg(test)]
+    TREES.with(|t| *t.borrow_mut() = dir);
+}
+
+fn named_trees() -> Option<PathBuf> {
+    #[cfg(not(test))]
+    return TREES.get().cloned().flatten();
+    #[cfg(test)]
+    TREES.with(|t| t.borrow().clone())
+}
+
 pub fn tree_of(project: &str) -> PathBuf {
     tree_in(&crate::config::tm_home(), project)
 }
 
-/// The candidate's tree under terminum's folder `home`; its logs beside it.
+/// A project's folder under terminum's folder `home`: its logs, and its trees unless settings.json names another place.
+pub fn project_dir(home: &FsPath, project: &str) -> PathBuf {
+    home.join("integration").join(project)
+}
+
+/// A project's trees' folder (AC-317): in the folder settings.json names, else its folder under `home`.
+pub fn trees_in(home: &FsPath, project: &str) -> PathBuf {
+    named_trees().map_or_else(|| project_dir(home, project), |trees| trees.join(project))
+}
+
+/// The candidate's tree, kept for its build's caches.
 pub fn tree_in(home: &FsPath, project: &str) -> PathBuf {
-    home.join("integration").join(project).join("tree")
+    trees_in(home, project).join("tree")
+}
+
+/// The candidate's tree where terminum makes it when settings.json names no place.
+pub fn tree_before(home: &FsPath, project: &str) -> PathBuf {
+    project_dir(home, project).join("tree")
 }
 
 /// A queued task's own tree, where Prepare and Verify run at its commit (AC-198), beside the candidate's.
@@ -238,14 +275,14 @@ pub fn agent_tree_in(home: &FsPath, project: &str, number: i64) -> PathBuf {
     tree_in(home, project).with_file_name(format!("agent-{number}"))
 }
 
-/// Where one attempt of a queued task's Prepare and Verify keeps its log, beside its tree (AC-198).
+/// Where one attempt of a queued task's Prepare and Verify keeps its log (AC-198): in terminum's folder, wherever the trees are.
 pub fn verify_log_in(home: &FsPath, project: &str, number: i64, attempt: &str) -> PathBuf {
-    tree_in(home, project).with_file_name(format!("verify-{number}.{attempt}.log"))
+    project_dir(home, project).join(format!("verify-{number}.{attempt}.log"))
 }
 
-/// Where a batch's round keeps the log of its `step` (check, publish, after), beside its tree.
+/// Where a batch's round keeps the log of its `step` (check, publish, after).
 pub fn log_in(home: &FsPath, project: &str, batch: i64, round: i64, step: &str) -> PathBuf {
-    tree_in(home, project).with_file_name(format!("batch-{batch}.{round}.{step}.log"))
+    project_dir(home, project).join(format!("batch-{batch}.{round}.{step}.log"))
 }
 
 /// "What runs", in terminumd's words: each line with the folder it runs in, and what it gets.
