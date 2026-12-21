@@ -166,7 +166,9 @@ export async function webHeader(browser, name) {
     const wide = !size.startsWith("390");
     const seen = () => g.page.evaluate(() => ({ dir: document.querySelector("#cursub .dir")?.textContent, copy: document.querySelector("#cursub .copydir")?.title,
       row: document.querySelector("#sessions .item .s .last")?.textContent, bar: document.querySelector("#sessions .item .pbar")?.title,
-      root: new URLSearchParams(new URL(document.getElementById("files").getAttribute("src") ?? "", location.href).search).get("cwd") }));
+      root: window.__told ?? new URLSearchParams(new URL(document.getElementById("files").getAttribute("src") ?? "", location.href).search).get("cwd") }));
+    // the loaded frame keeps its address: a folder after the first is told to it (views.js tellCwd)
+    await g.page.evaluate(() => document.getElementById("files").contentWindow?.addEventListener("message", (e) => { if (e.data?.type === "fb-cwd") window.__told = e.data.path; }));
     const on = await seen();
     const filter = (q) => g.page.evaluate((q) => { const f = document.getElementById("filter"); f.value = q; f.dispatchEvent(new Event("input")); }, q);
     await filter("worktrees");

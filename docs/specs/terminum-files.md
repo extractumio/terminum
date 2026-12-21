@@ -60,7 +60,7 @@ Open questions:
 
 | ID | Priority | Case |
 |---|---|---|
-| AC-51 | [MUST / P0] | The tree re-roots at the shown pane's folder within 1 s of a `cd` there, on this Mac or on an enabled host, and says why when the folder is unavailable; a folder the user opened in its place stays until Back (AC-275). |
+| AC-51 | [MUST / P0] | The tree re-roots at the shown pane's folder within 1 s of a `cd` there, on this Mac or on an enabled host, in place (no blink: the panel is not loaded anew, the tree never drawn empty between), and says why when the folder is unavailable; a folder the user opened in its place stays until Back (AC-275). |
 | AC-52 | [MUST / P0] | The user expands a folder with 500,000 entries and scrolls it smoothly; first rows within 2.5 s; the panel never freezes. |
 | AC-53 | [MUST / P0] | The user reads a text file in a viewer tab with syntax highlighting by file name; binary, huge and gone files say so. |
 | AC-54 | [MUST / P0] | Markdown opens rendered with typography and switches to highlighted source with one click; raw HTML in it is inert. |
@@ -100,6 +100,15 @@ Scenario: AC-51 happy path — cd re-roots the tree
   And a remote pane shows "REMOTE devbox" and the host's folder once its helper is enabled (`terminum-remote.md` AC-82)
   When the user opens pane %4 in "/tmp"
   Then within 1 s the tree root is "/tmp" with %4's own state (AC-55)
+
+Scenario: AC-51 edge — a cd does not blink
+  Given Files shows pane %3's folder "/Users/alex/work/api"
+  When the pane (or its coding agent) moves to "/Users/alex/work/web"
+  Then the page tells the loaded panel the folder (`fb-cwd`, a full path; anything else is not taken) and its tree re-roots there: the frame is not loaded anew, so its theme, header and tabs stay drawn
+  And the rows of the folder left stay drawn until the new folder's are in, then are swapped whole: no empty tree and no "reading…" between; a listing slower than 200 ms shows "reading…" from then on
+  And of two folders named in a row the tree ends on the newest; a path to reveal sent with a folder is found in that folder's tree
+  And a panel loaded or loaded anew by itself (an upgrade, AC-16) reads the folder in its address, and is told the pane's when it differs
+  And another session's Files is a frame of its own, hidden until loaded (AC-55)
 
 Scenario: AC-51 happy path — the coding agent's folder
   Given the pane's Claude Code works in "/Users/alex/work/api/worktrees/fix" (it moved there; the pane's folder is still "/Users/alex/work/api")
@@ -715,9 +724,13 @@ sequenceDiagram
   participant F as Files panel (iframe)
   T-->>D: a frame of the shown pane (pane_current_path)
   D-->>P: {"t":"files","key":"tmux:local:default:%3","cwd":"/Users/alex/work/api","home":"/Users/alex","host":null}
-  P->>F: frame URL /fb/?key=…&cwd=…&host=… ; message fb-theme
+  P->>F: frame URL /fb/?key=…&host=…&cwd=… ; message fb-theme
   F->>D: GET /api/workspace?key=…&cwd=… ; PUT /api/watch ; GET /api/ls?path=…
   D-->>F: workspace {rev, expanded, tabs…} ; rows
+  T-->>D: a frame after a cd
+  D-->>P: {"t":"files", … "cwd":"/Users/alex/work/web"}
+  P->>F: message fb-cwd (the same frame)
+  F->>D: GET /api/workspace?key=…&cwd=… ; GET /api/ls?path=…
 ```
 
 The shown pane is the one: there is no focus tracking.
@@ -866,7 +879,7 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 
 ## 11. Checklist with Definition of Done
 
-- [x] AC-51 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/e2e_layout.mjs`, `web/test/e2e_header.mjs`, `scripts/e2e_hooks.py`
+- [x] AC-51 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_cd.mjs`, `ui/test/e2e_panel_more.mjs`, `web/test/e2e_liveview.mjs`, `ui/test/e2e_layout.mjs`, `web/test/e2e_header.mjs`, `scripts/e2e_hooks.py`
 - [x] AC-52 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/e2e_layout.mjs` (the splitter), `cargo test listing`, `scripts/bench_ls.sh`
 - [x] AC-53 — `ui/test/e2e_panel.mjs`, `cargo test files`
 - [x] AC-54 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_docs.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/markdown.test.mjs`

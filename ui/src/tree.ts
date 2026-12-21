@@ -16,6 +16,7 @@ import { TreeInput } from "./tree-input";
 export type { EditMode } from "./tree-edit";
 
 const OVERSCAN = 12;
+const HOLD = 200;   // ms the last tree stays drawn for one being read
 
 export interface TreeCallbacks {
   open(path: string): void;                              // file activated
@@ -49,6 +50,7 @@ export class Tree {
   private rooting: Promise<void> | null = null;   // the newest setRoot still restoring
   private rooted: (() => void)[] = [];           // reveals waiting for it
   private picks = 0;                 // bumps on each newer selection (pick); an older reveal yields to it
+  private held = 0;                  // a timer while the last tree's rows stay drawn for the one being read (hold)
   private spacer = document.createElement("div");
   private layer = document.createElement("div");
   private edit: InlineEdit;
@@ -103,9 +105,8 @@ export class Tree {
     this.expanded = new Set();
     this.selected = new Set(selected);
     this.cursor = this.anchor = -1;
-    this.el.scrollTop = 0;
     this.root = this.node(root);
-    const epoch = this.epoch, picks = this.picks;
+    const epoch = this.epoch, picks = this.picks, show = this.hold();
     await this.load(this.root, 0);
     // restore expanded folders level by level: each is located in its (already open) parent
     const levels = new Map<number, string[]>();
@@ -119,10 +120,28 @@ export class Tree {
       await Promise.all(levels.get(depth)!.map((p) => this.expand(p, false)));
     }
     if (epoch !== this.epoch) return;
+    show();
     this.render();
     if (scroll > 0) this.el.scrollTop = scroll;
     else if (selected[0]) await this.reveal(selected[0], false, picks);
     this.queue();
+  }
+
+  /** The rows drawn stay while another tree is read, and are swapped for it whole: no empty tree
+   *  or "reading…" in between. A slow read shows as it comes after HOLD. Returns the swap. */
+  private hold() {
+    clearTimeout(this.held);
+    const show = () => {
+      if (this.held !== timer) return;      // a newer tree holds the rows, or this one showed already
+      clearTimeout(timer);
+      this.held = 0;
+      this.layer.style.pointerEvents = "";
+      this.el.scrollTop = 0;
+      this.queue();
+    };
+    this.layer.style.pointerEvents = "none";   // the rows left are not the tree's: a click on one would pick a path of the folder left
+    const timer = this.held = setTimeout(show, HOLD);
+    return show;
   }
 
   setFilter(filter: string) { this.filter = filter.trim(); this.reload(); }
@@ -343,6 +362,7 @@ export class Tree {
 
   private render() {
     if (!this.root) { this.layer.innerHTML = ""; return; }
+    if (this.held) return;
     const total = rowsOf(this.root, this.rows);
     this.spacer.style.height = `${total * this.rowH}px`;
     const first = Math.max(0, Math.floor(this.el.scrollTop / this.rowH) - OVERSCAN);

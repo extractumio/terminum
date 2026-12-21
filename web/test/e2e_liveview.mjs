@@ -4,6 +4,7 @@
 // key (its × closes it); an image tab's picture in the middle, the checkerboard behind it alone, a
 // click opens it full screen in the page's viewer and Esc closes it; Reveal in tree expands the
 // file's folders and selects it, and is not offered for a file outside the tree's folder (AC-64, AC-67, AC-70).
+// A cd in the shown pane re-roots Files in its loaded frame, which is never loaded anew (AC-51).
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -20,6 +21,33 @@ function png(w, h) {
   const rows = Buffer.alloc((w + 1) * h, 128);
   for (let y = 0; y < h; y++) rows[y * (w + 1)] = 0;
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** AC-51 a cd in the shown pane: Files' tree lists the new folder in the frame it has, the frame's address and
+ *  document the same (loaded anew it would blink), and never empty or "reading…" between; then back again. */
+async function liveCd(page, files, work) {
+  const src = () => page.evaluate(() => document.getElementById("files").getAttribute("src"));
+  const before = await src();
+  await files.evaluate(() => {
+    window.__kept = true;
+    window.__between = [];
+    const rows = document.querySelector("#tree .rows");
+    new MutationObserver(() => {
+      if (!rows.querySelector(".row[data-p]") || rows.querySelector(".spin")) window.__between.push(rows.textContent || "(empty)");
+    }).observe(rows, { childList: true, subtree: true });
+  });
+  const cd = async (dir, shows) => {
+    await page.click("#term");
+    await page.keyboard.type(`cd ${dir}`);
+    await page.keyboard.press("Enter");
+    await files.waitForFunction((p) => !!document.querySelector(`#tree .row[data-p="${p}"]`), shows, { timeout: 5000 });
+  };
+  await within("AC-51 a cd in the shown pane: Files lists the new folder", () => cd(path.join(work, "sub"), path.join(work, "sub/deep")));
+  const moved = await files.evaluate(() => ({ kept: window.__kept === true, between: window.__between, crumbs: document.getElementById("crumbs").title }));
+  check("AC-51 … in the frame it has: not loaded anew, its tree never empty or reading between the two folders",
+    moved.kept && !moved.between.length && moved.crumbs === path.join(work, "sub") && (await src()) === before, JSON.stringify({ ...moved, same: (await src()) === before }));
+  await within("AC-51 … and back in the folder it left", () => cd(work, path.join(work, "sub")));
+  check("AC-51 … still the same frame", await files.evaluate(() => window.__kept === true));
 }
 
 export async function liveView(page, { work }) {
@@ -122,6 +150,7 @@ export async function liveView(page, { work }) {
     await page.waitForFunction(() => getComputedStyle(document.getElementById("filewin")).display === "none" || document.getElementById("filewin").hidden, null, { timeout: 3000 }).catch(() => {});
     const fromTree = { shown: await shownView(), page: await page.evaluate(() => document.activeElement?.id ?? null), tree: await files.evaluate(() => !!document.activeElement?.closest("#tree")) };
     check("AC-70 Esc in the Files tree hides View, the keys staying in the tree", !fromTree.shown && fromTree.page === "files" && fromTree.tree, JSON.stringify(fromTree));
+    await liveCd(page, files, work);
   } finally {
     fs.rmSync(away, { recursive: true, force: true });
   }

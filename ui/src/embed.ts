@@ -44,8 +44,8 @@ export const emptiedOutside = () => tell({ type: "fb-empty", path: "" });
 /** Esc in View: the page hides it and shows the terminal (AC-70); false without a page around. */
 export const escapedOutside = () => tell({ type: "fb-esc", path: "" });
 
-/** Take what the page around sends (files to open or reveal, its theme, Files' folder, View parked or shown), and nothing from anywhere else. */
-export function acceptFromPage(handlers: { open: (path: string) => void; reveal: (path: string) => void; theme: (t: Theme) => void; root: (path: string, host: string | null) => void; park: (on: boolean) => void }) {
+/** Take what the page around sends (files to open or reveal, its theme, the pane's folder after a cd, Files' folder, View parked or shown), and nothing from anywhere else. */
+export function acceptFromPage(handlers: { open: (path: string) => void; reveal: (path: string) => void; cwd: (path: string) => void; theme: (t: Theme) => void; root: (path: string, host: string | null) => void; park: (on: boolean) => void }) {
   if (!around) return;
   addEventListener("message", (e) => {
     if (e.source !== around || e.origin !== location.origin) return;
@@ -55,6 +55,7 @@ export function acceptFromPage(handlers: { open: (path: string) => void; reveal:
     if (typeof d?.path !== "string") return;
     if (d.type === "fb-open") handlers.open(d.path);
     if (d.type === "fb-reveal") handlers.reveal(d.path);
+    if (d.type === "fb-cwd" && d.path.startsWith("/")) handlers.cwd(d.path);
     if (d.type === "fb-root") handlers.root(d.path, typeof d.host === "string" ? d.host : null);
   });
 }

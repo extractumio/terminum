@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-275: Open folder… shows any folder in the pane's place (full, `~/…` from the home the page
 // names, or relative to the shown one); what cannot be listed says why in place; the choice
-// stays through a cd (the page reloads the frame) and a reload, until Back shows the pane's folder.
+// stays through a cd and a reload, until Back shows the pane's folder.
 import { base, check, PANE_B, SB, within, wsKey } from "./e2e_harness.mjs";
 
 const url = (cwd) => `${base}/fb/?${new URLSearchParams({ key: PANE_B, cwd, home: SB })}`;
@@ -39,7 +39,7 @@ export async function panelBrowse(page) {
     throw new Error(JSON.stringify(await read()));
   });
 
-  // a cd: the page reloads the frame with the new folder; the chosen one stays
+  // a cd, as a frame loaded in the new folder hears it (told to a loaded one: e2e_panel_cd.mjs); the chosen one stays
   await page.goto(url(SB));
   await within("AC-275 a cd in the pane keeps the chosen folder", (ms) => page.waitForSelector(row("docs/guide.md"), { timeout: ms }));
   check("AC-275 … Back now names the pane's new folder", await back() && (await page.getAttribute("#back", "title")).endsWith(`: ${SB}`),

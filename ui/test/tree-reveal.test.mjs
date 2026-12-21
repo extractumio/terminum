@@ -25,7 +25,7 @@ function fixture() {
   const gate = new Promise((r) => { release = r; });
   const t = Object.assign(Object.create(Tree.prototype), {
     root, nodes, expanded: new Set(), selected: new Set(), cursor: -1, anchor: -1, rowH: 20, version: 0,
-    el: { clientHeight: 200, scrollTop: 0 }, epoch: 0, expandRun: 0, selectionRun: 0, picks: 0, rooting: null, rooted: [],
+    el: { clientHeight: 200, scrollTop: 0 }, layer: { style: {} }, epoch: 0, expandRun: 0, selectionRun: 0, picks: 0, rooting: null, rooted: [],
     edit: { cancel() {} }, cb: { changed() {} }, queue() {}, touch() { t.version++; },
     load: async (n) => fill(n),
     locate: async (n, name) => { await gate; return n.pages.get(0).findIndex((r) => r.n === name); },
