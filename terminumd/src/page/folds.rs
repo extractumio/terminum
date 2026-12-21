@@ -52,6 +52,8 @@ pub struct Fold {
 
 /// Claude Code's mark in front of its messages and tool calls: "⏺" on macOS, "●" elsewhere.
 const DOTS: [char; 2] = ['⏺', '●'];
+/// A coding agent's mark in front of its message: Claude Code's, or Codex's "•".
+const MARKS: [char; 3] = ['⏺', '●', '•'];
 
 /// `^[⏺●] [\w.-]+\(`: Claude Code's tool call, "⏺ Bash(…".
 fn is_tool(t: &str) -> bool {
@@ -290,18 +292,21 @@ fn cont(text: &[&str], i: usize, indent: usize) -> (usize, bool) {
     (last + 1, j < text.len())
 }
 
-/// Which lines a coding agent said: those standing in under its mark (Claude Code's dot, Codex's
-/// "•"), blank ones between them too. What a shell printed for its user, from the first column or
-/// under a line that is no agent's, is not: it is never folded as one of many alike. Lines
-/// standing in at the top, their mark not among `text`, are not known to be an agent's.
+/// Which lines a coding agent said: those with text standing in under its mark's line. What a
+/// shell printed for its user, from the first column or under a line that is no agent's, is not:
+/// it is never folded as one of many alike. Lines standing in at the top, their mark not among
+/// `text`, are not known to be an agent's.
 fn said(text: &[&str]) -> Vec<bool> {
     let mut inside = false;
     text.iter()
         .map(|t| {
-            if !py_strip(t).is_empty() && !t.starts_with(' ') {
-                inside = t.starts_with(DOTS) || t.starts_with('•');
+            if t.starts_with(' ') {
+                return inside && !py_strip(t).is_empty();
             }
-            inside
+            if !py_strip(t).is_empty() {
+                inside = t.starts_with(MARKS);
+            }
+            false
         })
         .collect()
 }
@@ -366,13 +371,13 @@ fn line_folds(lines: &[&str], newest: bool) -> Vec<RowFold> {
     let said = said(&text);
     let mut i = 0; // nearly equal lines of an agent's message: a list of files, a log it quotes
     while i < n {
-        let s = (said[i] && !py_strip(text[i]).is_empty() && !f.taken[i]).then(|| shape(text[i]));
+        let s = (said[i] && !f.taken[i]).then(|| shape(text[i]));
         let mut j = i + 1;
         if let Some(s) = &s {
-            while j < n && said[j] && !f.taken[j] && !py_strip(text[j]).is_empty() && shape(text[j]) == *s {
+            while j < n && said[j] && !f.taken[j] && shape(text[j]) == *s {
                 j += 1;
             }
-            if j - i >= SAME_MIN && (j < n || !newest) && !text[i].starts_with(DOTS) {
+            if j - i >= SAME_MIN && (j < n || !newest) {
                 let k = j - i - SAME_HEAD - SAME_TAIL;
                 f.fold(i + SAME_HEAD, j - 1 - SAME_TAIL, format!("⋯ {k} similar lines"));
             }

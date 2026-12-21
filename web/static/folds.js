@@ -41,21 +41,8 @@ export class Folds {
   /** The screen's folds, as the last screen message told. */
   screen(list) { this.onScreen = Array.isArray(list) ? list : []; }
 
-  /** Folds told by the bridge. Back-to-back folds of nearly equal lines (an agent's long list comes
-   *  in pages of 1000 lines, each folded by itself) are one. */
-  add(items) {
-    for (const f of items ?? []) {
-      const similar = (g) => /similar lines$/.test(g.label);
-      let merged = { ...f };
-      for (const g of [...this.items.values()]) {
-        if (!similar(g) || !similar(merged) || (g.to + 1 !== merged.n && merged.to + 1 !== g.n)) continue;
-        this.items.delete(g.n);
-        const n = Math.min(g.n, merged.n), to = Math.max(g.to, merged.to);
-        merged = { n, to, label: `⋯ ${(to - n + 1).toLocaleString("en-US")} similar lines` };
-      }
-      this.items.set(merged.n, merged);
-    }
-  }
+  /** Folds told by the bridge. */
+  add(items) { for (const f of items ?? []) this.items.set(f.n, f); }
   has(el) { return this.hosts.has(el) || this.rows.has(el); }
 
   /** Every fold drawn on the rows the history has; quick when nothing changed. A fold whose

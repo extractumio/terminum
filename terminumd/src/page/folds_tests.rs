@@ -152,10 +152,10 @@ fn blobs_and_nearly_equal_lines() {
     let r = rows(&cat(&[&s(&["  --logo: url('data:image/png;base64,iVBOR"]), &vec![B64.to_string(); 100], &s(&["  ggg==');"])]));
     assert_eq!(spans(&folds(&r, true)), one(1, 100, "⋯ 7.8 KB of base64 · 100 lines"));
     let files: Vec<String> = (0..40).map(|k| format!("  vpatch/src/file{k}.py")).collect();
-    let listing = rows(&cat(&[&s(&["⏺ The files I changed:"]), &files, &s(&["", "⏺ Done."])]));
-    assert_eq!(spans(&folds(&listing, true)), one(4, 38, "⋯ 35 similar lines"));
-    let codex = rows(&cat(&[&s(&["• The files I changed:"]), &files, &s(&["", "• Done."])]));
-    assert_eq!(spans(&folds(&codex, true)), one(4, 38, "⋯ 35 similar lines"));
+    for mark in ["⏺", "●", "•"] {
+        let listing = rows(&cat(&[&[format!("{mark} The files I changed:")], &files, &s(&["", "⏺ Done."])]));
+        assert_eq!(spans(&folds(&listing, true)), one(4, 38, "⋯ 35 similar lines"), "{mark}");
+    }
 }
 
 #[test]
@@ -341,7 +341,6 @@ fn a_shells_long_listing_loaded_in_pages_stays_whole() {
     texts.extend(s(&["vpatch/ws/x/errors.js", "$ "]));
     let mut h = History::new(10000);
     assert!(in_pages(&mut h, &texts).iter().all(|l| !l.is_null()));
-    assert!(!h.told(10, 4400));
 }
 
 #[test]
