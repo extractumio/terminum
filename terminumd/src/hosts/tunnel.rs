@@ -202,6 +202,7 @@ struct Running {
     said: Option<super::link::Said>,
     /// its registration as the host's files agent, if it made one (`remote::unregister`)
     registered: Option<u64>,
+    _sock: crate::upkeep::Sock,   // ssh's -L socket file, which ssh leaves behind (AC-316)
 }
 
 /// Whether the helper answers an HTTP request through ssh's -L (any status): a host whose sshd
@@ -233,7 +234,7 @@ async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&supe
     let dir = app.cfg.dir.join("agents");
     crate::config::private_dir(&dir);
     let local = dir.join(format!("{}.sock", &crate::auth::crypto::sha256_hex(format!("{host} {}", crate::auth::crypto::random_hex::<6>()).as_bytes())[..12]));
-    let _ = std::fs::remove_file(&local);
+    let sock = crate::upkeep::Sock(local.clone());
     let remote = format!("/tmp/tm-{}/s", crate::auth::crypto::random_hex::<6>());
     let own = crate::agent::AGENT_ID;
     let b = format!("\"$HOME/{HOME_DIR}/bin/terminumd-agent");
@@ -282,7 +283,7 @@ async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&supe
         return Err(err.trim().lines().last().map_or_else(|| "the helper did not start".to_string(), str::to_string));
     };
     if !current(&agent_id) {
-        return Ok(Running { child, agent_id, stdin, said, registered: None });
+        return Ok(Running { child, agent_id, stdin, said, registered: None, _sock: sock });
     }
     // the socket appears once ssh listens; only a request answered shows the host forwards it
     let mut forwarded = None;
@@ -306,7 +307,7 @@ async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&supe
     } else {
         None
     };
-    Ok(Running { child, agent_id, stdin, said, registered })
+    Ok(Running { child, agent_id, stdin, said, registered, _sock: sock })
 }
 
 /// Keeps a host's helper connected while its files or its agents are enabled and its control

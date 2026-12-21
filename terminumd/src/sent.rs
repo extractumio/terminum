@@ -31,6 +31,8 @@ const HINTS: usize = 4;
 /// Quotes asked about kept per pane (AC-37), and the most of one's text kept.
 const ASKED: usize = 100;
 const ASKED_TEXT: usize = 4000;
+/// What a project's folder holds.
+const FILES: [&str; 4] = ["meta.json", "ends.jsonl", "quotes.json", "asked.json"];
 /// How long what a manager typed waits for its agent's hook to say it, in seconds: a busy agent queues a prompt to its turn's end.
 const MANAGER_FOR: u64 = 30 * 60;
 
@@ -161,8 +163,13 @@ impl Sent {
         let _w = self.write.lock();
         let file = self.dir(host, path).join("quotes.json");
         let mut given = read_object(&file);
-        let n = sent.max(given[key].as_u64().unwrap_or(0)) + 1;
-        given[key] = json!(n);
+        let n = sent.max(given[key]["n"].as_u64().or(given[key].as_u64()).unwrap_or(0)) + 1;
+        let now = crate::auth::store::unix_now();
+        given[key] = json!({"n": n, "at": now});
+        expire(&mut given, now, |pane| {
+            if let Some(n) = pane.as_u64() { *pane = json!({"n": n}); }   // a number alone: from before times were kept
+            Some(pane)
+        });
         self.project_dir(&file, host, path)?;
         crate::config::write_private(&file, given.to_string().as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok(n)
@@ -177,18 +184,50 @@ impl Sent {
         let mut all = read_object(&file);
         let mut list = all[key].as_array().cloned().unwrap_or_default();
         list.retain(|q| q["n"].as_u64() != Some(n));
-        list.push(json!({"n": n, "text": text.chars().take(ASKED_TEXT).collect::<String>(), "line": line}));
+        let now = crate::auth::store::unix_now();
+        list.push(json!({"n": n, "text": text.chars().take(ASKED_TEXT).collect::<String>(), "line": line, "at": now}));
         let extra = list.len().saturating_sub(ASKED);
         list.drain(..extra);
         all[key] = json!(list);
+        expire(&mut all, now, |pane| pane.as_array_mut()?.last_mut());
         self.project_dir(&file, host, path)?;
         crate::config::write_private(&file, all.to_string().as_bytes()).map_err(|e| format!("{}: {e}", file.display()))
+    }
+
+    /// Removes the project folders nothing wrote for KEEP_DAYS (AC-316; their answers' ends are past keeping, their
+    /// panes' quotes idle as long): this module's files, then the folder when that emptied it; how many went. Blocking.
+    pub fn sweep(&self) -> usize {
+        let _w = self.write.lock();
+        let cutoff = std::time::SystemTime::now() - Duration::from_secs(KEEP_DAYS * 86_400);
+        let written = |p: &Path| p.symlink_metadata().and_then(|m| m.modified()).ok();
+        let mut gone = 0;
+        for dir in std::fs::read_dir(&self.root).into_iter().flatten().flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())) {
+            let files = FILES.map(|f| dir.path().join(f));
+            let newest = files.iter().filter_map(|f| written(f)).max().or_else(|| written(&dir.path()));
+            if newest.is_some_and(|t| t < cutoff) {
+                files.iter().for_each(|f| { let _ = std::fs::remove_file(f); });
+                gone += usize::from(std::fs::remove_dir(dir.path()).is_ok());
+            }
+        }
+        gone
     }
 
     /// Pane `key`'s quotes asked about, oldest first: [{n, text, line}]. Blocking.
     pub fn asked_of(&self, host: &str, path: &str, key: &str) -> Vec<Value> {
         read_object(&self.dir(host, path).join("asked.json"))[key].as_array().cloned().unwrap_or_default()
     }
+}
+
+/// A by-pane file's panes not written for KEEP_DAYS go at its next write (AC-316): a pane's time is its `stamp`
+/// entry's `at`; one from before times were kept counts from now, one with no entry goes.
+fn expire(all: &mut Value, now: u64, stamp: impl Fn(&mut Value) -> Option<&mut Value>) {
+    let oldest = now.saturating_sub(KEEP_DAYS * 86_400);
+    let Some(panes) = all.as_object_mut() else { return };
+    panes.retain(|_, pane| match stamp(pane) {
+        Some(entry) if entry["at"].is_u64() => entry["at"].as_u64() >= Some(oldest),
+        Some(entry) if entry.is_object() => { entry["at"] = json!(now); true }
+        _ => false,
+    });
 }
 
 /// A JSON object kept in `file`, or {} when there is none (or not an object).
@@ -357,11 +396,60 @@ mod tests {
         s.keep_asked("local", "/p", "k2", 1, "other pane", 3).unwrap();
         s.keep_asked("local", "/p", "k1", 1, "first, again", 12).unwrap();
         let again = Sent::new(dir.clone());
-        assert_eq!(again.asked_of("local", "/p", "k1"), [json!({"n": 1, "text": "first, again", "line": 12})]);
+        let first = again.asked_of("local", "/p", "k1");
+        assert_eq!((first.len(), &first[0]["n"], &first[0]["text"], &first[0]["line"], first[0]["at"].is_u64()), (1, &json!(1), &json!("first, again"), &json!(12), true));
         for n in 2..=(ASKED as u64 + 1) { s.keep_asked("local", "/p", "k1", n, &"x".repeat(ASKED_TEXT + 5), n as i64).unwrap(); }
         let kept = s.asked_of("local", "/p", "k1");
         assert_eq!((kept.len(), kept[0]["n"].as_u64(), kept[0]["text"].as_str().map(str::len)), (ASKED, Some(2), Some(ASKED_TEXT)));
         assert_eq!(s.asked_of("local", "/p", "k2").len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// AC-316: a pane's quotes and number go 180 days after its last one, at the file's next write; records from
+    /// before times were kept count from that write; a pane's number counts on meanwhile.
+    #[test]
+    fn ac316_a_pane_s_quotes_go_180_days_after_its_last() {
+        let (s, dir) = store();
+        let folder = dir.join(id("local", "/p"));
+        let old = crate::auth::store::unix_now() - (KEEP_DAYS + 1) * 86_400;
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("quotes.json"), json!({"gone": {"n": 9, "at": old}, "legacy": 4, "odd": "x"}).to_string()).unwrap();
+        std::fs::write(folder.join("asked.json"), json!({"gone": [{"n": 9, "text": "t", "line": 1, "at": old}],
+            "legacy": [{"n": 4, "text": "t", "line": 1}], "empty": [], "odd": 3}).to_string()).unwrap();
+        assert_eq!(s.next_question("local", "/p", "legacy", 0).unwrap(), 5, "a number alone is still counted on");
+        assert_eq!(s.next_question("local", "/p", "k", 0).unwrap(), 1);
+        s.keep_asked("local", "/p", "k", 1, "new", 2).unwrap();
+        let read = |f: &str| read_object(&folder.join(f));
+        let (quotes, asked) = (read("quotes.json"), read("asked.json"));
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!((keys(&quotes), keys(&asked)), (vec!["k".to_string(), "legacy".into()], vec!["k".to_string(), "legacy".into()]));
+        assert!(quotes["legacy"]["at"].is_u64() && asked["legacy"][0]["at"].is_u64(), "counted from this write");
+        assert_eq!(s.next_question("local", "/p", "gone", 0).unwrap(), 1, "an expired pane starts anew");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// AC-316: a project folder nothing wrote for 180 days goes; a written one, another file and a link stay.
+    #[test]
+    fn ac316_a_project_folder_not_written_for_180_days_goes() {
+        let (s, dir) = store();
+        let old = std::time::SystemTime::now() - Duration::from_secs((KEEP_DAYS + 1) * 86_400);
+        let age = |p: &Path| std::fs::File::options().append(true).open(p).unwrap().set_modified(old).unwrap();
+        for path in ["/idle", "/live", "/mixed"] {
+            s.add_end("local", path, "k", 1, "done").unwrap();
+            s.keep_asked("local", path, "k", 1, "q", 1).unwrap();
+            s.next_question("local", path, "k", 0).unwrap();
+        }
+        let folder = |path: &str| dir.join(id("local", path));
+        for path in ["/idle", "/mixed"] { FILES.iter().for_each(|f| age(&folder(path).join(f))); }
+        age(&folder("/live").join("meta.json"));
+        std::fs::write(folder("/mixed").join("note"), b"not ours").unwrap();
+        std::os::unix::fs::symlink(folder("/live"), dir.join("link")).unwrap();
+        std::fs::write(dir.join("file"), b"not a folder").unwrap();
+        assert_eq!(s.sweep(), 1);
+        assert!(!folder("/idle").exists() && folder("/live").join("ends.jsonl").is_file());
+        assert_eq!(std::fs::read_dir(folder("/mixed")).unwrap().count(), 1, "only this module's files went");
+        assert!(dir.join("link").exists() && dir.join("file").exists());
+        assert_eq!(Sent::new(dir.join("absent")).sweep(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

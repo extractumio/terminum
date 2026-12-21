@@ -75,6 +75,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-202 | [SHOULD / P1] | A nightly schedule runs every rehearsal step on origin/main, even after a pass on the same content, and judges the budgets on a quiet machine. A red step makes a task naming the commits since the last full pass. A weekly schedule runs /simplify and /docs-review over what landed since its last run, with findings filed as ordinary tasks. Releases require neither schedule. |
 | AC-206 | [SHOULD / P1] | Every checkout (the primary, a worktree, the integration candidate's, `.worktrees/release`, `.worktrees/rehearse`) keeps `terminumd/target` out of Time Machine and under a bound of 20 GiB, kept where a build begins there: over it, the object files no executable of the current build names go first, the current build's stay so the next build is incremental; a target still over has its build folders emptied, debug first, release and the cross-compiled ones last; a build running there is never cleaned under it; a tree in `.worktrees` idle a day has its debug builds emptied; `dist/agents` holds one build a platform. |
 | AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; the source is only read; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing; a copy may keep only some projects, or drop some and stay on the same machine, so one installation splits into two; the old machine's own sessions may stay as history, never reached. |
+| AC-316 | [SHOULD / P1] | Nothing under `~/.terminum` grows without a bound: each entry has an owner that trims or removes it, and what a crash, an ended ssh or an idle project left goes by itself at a start or within a day. |
 
 ## 5. BDD scenarios
 
@@ -1532,6 +1533,49 @@ Scenario: AC-297 edge — host names swap
   Then each value is rewritten from its old value once: devbox's rows never become mac's, and the two sessions folders never meet
 ```
 
+### AC-316 — The state folder stays bounded [SHOULD / P1]
+
+```gherkin
+Scenario: AC-316 happy path — a tunnel's socket goes with its tunnel
+  Given devbox's helper runs through ssh with "-L <app>/agents/<hash>.sock:…" (terminum-remote.md AC-82)
+  When that ssh ends, or its start fails
+  Then terminumd removes "<app>/agents/<hash>.sock", which ssh leaves behind, and the next connection names a new one
+
+Scenario: AC-316 edge — sockets an earlier terminumd left
+  Given "<app>/agents" and "<app>/links" hold sockets of a terminumd that was killed, and a file that is no socket
+  When terminumd starts and holds its app folder (another terminumd using it ends the start first)
+  Then every socket named "*.sock" in those two folders is removed before a tunnel or a link starts, and the other file stays
+
+Scenario: AC-316 happy path — the store's copies are judged without an upgrade
+  Given kanban.sqlite.bak-72 … bak-76, each recent when the last upgrade judged them (terminum-kanban.md AC-119)
+  When terminumd starts, and once a day while it runs
+  Then the copies that rule keeps stay and the others are removed
+
+Scenario: AC-316 happy path — a pane's quotes go 180 days after its last
+  Given a project's quotes.json and asked.json (terminum-terminal.md AC-37) hold pane %3, whose last quote was asked 181 days ago, and pane %4, asked today
+  When a quote is numbered or kept in that project
+  Then %3's number and quotes are removed from the file being written, %4's stay, and %3's next quote is numbered from the message history again
+  And a record kept before times were written counts its 180 days from that write
+
+Scenario: AC-316 happy path — an idle project's folder goes
+  Given "~/.terminum/sessions/<id>/" whose meta.json, ends.jsonl, quotes.json and asked.json were all last written over 180 days ago
+  When terminumd starts, or the day's upkeep runs
+  Then those four files and the folder are removed, and the log says how many folders went
+
+Scenario: AC-316 edge — what is not terminum's stays
+  Given such a folder also holds a file of another name, and "sessions" holds a link and a plain file
+  Then the four files go, the folder and the other file stay, and the link and the plain file are not followed or removed
+
+Scenario: AC-316 edge — a stray file among the last lines
+  Given "<app>/lastlines/.DS_Store", a plain file beside the servers' folders, 7 days old
+  When the hourly sweep of the last lines runs (AC-96)
+  Then it is removed, and one younger than 7 days stays
+
+Scenario: AC-316 failure — a removal fails
+  When a file or folder cannot be removed
+  Then it stays, nothing else is touched, and the next start or day tries again
+```
+
 ## 6. Flow and sequence diagrams
 
 ### Install, run and restart (AC-08, AC-14, AC-16)
@@ -1742,6 +1786,28 @@ All sizes are bytes (MiB = 1,048,576 bytes). `logs.rs` owns rotation and complet
 | SQLite `user_interaction` (AC-175) | 1,000,000 rows | 180 days | Same transactional hourly trim. |
 | Worktree `.checks/*.log` and script-module `.checks/tm-scripts-*/<module>.log` (AC-104) | 10 MiB per segment; 2 older segments per check or module | Rotate at 24 h or size; archives expire after 7 days while checks run | The same Rust rotation core, compiled into a small local sink by the already-required Rust compiler; no Cargo bootstrap or remote dependency. A retry preserves the first attempt's retained segments and starts a new active path. Removed with the worktree. |
 
+### The state folder (AC-316)
+
+What `~/.terminum` holds, and what keeps each entry bounded. An entry with no rule of its own here is one file, replaced whole. `<app>` is `~/.terminum/state` (`TM_APP_DIR`).
+
+| Entry | Holds | Bound and its owner |
+|---|---|---|
+| `settings.json`, `tmux.conf`, `themes/` | the user's configuration | the user's; one file each |
+| `builds/`, `daemon/`, `bin/terminum`, `install.lock` | installed builds, the running copy, the command | `current` and `previous` stay, other builds go at each install (AC-16) |
+| `bin/terminumd-agent-<id>`, `bin/terminum-host`, `run/`, `logs/agent.log` | a host's helper, its link sockets and log, on a machine another terminum reaches as a host | the helper's own build and one before it; the log by AC-196; all removed when the server takes the host's helper off (terminum-remote.md) |
+| `hooks/` | the agents' plugin files | replaced at each install |
+| `logs/` | diagnostic logs, traces | "Log retention" above (AC-196) |
+| `tmp/` | pasted and uploaded files | 7 days, daily sweep (terminum-terminal.md AC-36) |
+| `sessions/<id>/` | a project's answer ends, quote numbers, asked quotes | ends: "Log retention"; a pane's quotes 180 days after its last; the folder 180 days after its last write (AC-316) |
+| `integration/<project>/` | the candidate's tree, verify trees, step logs | logs: "Log retention"; the tree's build cache: AC-206; a verify tree goes with its Verify (terminum-integration.md §9) |
+| `<app>/kanban.sqlite` (`-wal`, `-shm`), `hub.sqlite` | the store | history tables: "Log retention"; the Supervisor's samples and counters by their own retention (terminum-supervisor.md §9); tasks, events and their files are the user's records, kept |
+| `<app>/kanban.sqlite.bak-<version>` | the store before an upgrade | the two newest and any under 7 days, judged at an upgrade, a start and daily (terminum-kanban.md AC-119, AC-316) |
+| `<app>/kanban.sqlite.bad-<time>`, `<name>.bak` | a store or a state file that could not be read, set aside | `<name>.bak`: one, replaced; a set-aside store is the user's to recover or remove, never removed by terminumd |
+| `<app>/attachments/` | tasks' and reports' files | a file goes with its purge; a draft's unused files after 7 days; bytes no row names at a start (terminum-kanban.md AC-109, AC-106) |
+| `<app>/agents/`, `<app>/links/`, `<app>/*.sock` | sockets: tunnels, hosts' links, the command, the hub | removed with their owner and at a start (AC-316) |
+| `<app>/lastlines/<server>/` | panes' last lines | another identity's files after 7 days, hourly (AC-96); a stray file likewise (AC-316) |
+| `<app>/workspaces.json`, `plans.json`, `unread.json`, `compactions.json`, `scheduled-prompts.json`, `layout.json`, `web-bookmarks.json` | per-pane and per-session state | entries of gone panes expire by each file's own rule (the specs of what writes them); each file is rewritten whole |
+
 ## 10. Delivery stages
 
 All cases are shipped; nothing is staged.
@@ -1764,4 +1830,5 @@ All cases are shipped; nothing is staged.
 - [x] AC-197 — `scripts/tests/test_check_changed.py` (`test_ac197_*`), `cargo test integrate::retry_notes`, `cargo test integrate::stages::tests::ac197` (Verify and Check histories, cleanup, a reused tree), `cargo test integrate::retry_live_tests` (real retry commands through private tmux, Verify and Check)
 - [x] AC-103 — `scripts/tests/test_check_docs.py`; `python3 scripts/check_docs.py`
 - [ ] AC-297 — `cargo test relocate::`; `scripts/e2e_relocate.py`
+- [x] AC-316 — `cargo test upkeep::` (sockets at a start, a socket with its owner); `cargo test sent::` (a pane's quotes, an idle project's folder, what is not terminum's); `cargo test lastlines` (a stray file); `cargo test tasks::store` (the copies' rule)
 - [x] AC-196 — `cargo test logs::`, `cargo test cli::tests`, `cargo test sent::`, `scripts/tests/test_check_logs.py`, `scripts/e2e_logs.py`

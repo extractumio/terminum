@@ -188,6 +188,11 @@ impl Store {
         Store { path, state, slow: Default::default() }
     }
 
+    /// Drops the upgrades' copies past keeping (AC-119), which an upgrade alone would judge only at the next one.
+    pub fn prune_backups(&self) {
+        prune_backups(&self.path);
+    }
+
     /// An Agent's, which never opens a file.
     pub fn absent() -> Store {
         Store { path: PathBuf::new(), state: Mutex::new(State::Absent), slow: Default::default() }

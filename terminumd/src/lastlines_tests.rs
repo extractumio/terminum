@@ -127,7 +127,11 @@ fn the_sweep_keeps_the_current_identity_and_young_files_and_removes_old_ones() {
     let other = dir.join("devbox@default");
     std::fs::create_dir_all(&other).unwrap();
     std::fs::File::create(other.join("x_1.json")).unwrap().set_modified(old).unwrap();
+    // AC-316: a file beside the servers' folders is nothing of ours and goes once old
+    std::fs::File::create(dir.join(".DS_Store")).unwrap().set_modified(old).unwrap();
+    std::fs::File::create(dir.join("young")).unwrap();
     sweep(&dir, &HashMap::from([("local@terminum".to_string(), "now".to_string())]), KEEP_OLD);
+    assert!(!dir.join(".DS_Store").exists() && dir.join("young").exists());
     let mut left: Vec<String> = std::fs::read_dir(&srv).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
     left.sort();
     assert_eq!(left, ["now_1.json", "now_2.before.json", "young_1.json"]);
