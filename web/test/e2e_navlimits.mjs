@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // terminum-dispatcher.md AC-304 against a fake terminumd (fake.mjs): under the session list, the limits of the
-// project in view (the shown session's): its agents' kinds' subscription windows, a bar each with its fill
-// and when it resets, and its agents' own token limits; none in view: this machine's kinds; a new
-// reading redraws it; nothing read: nothing shown.
+// shown session's machine and project: its agents' kinds' subscription windows, a bar each with its fill
+// and when it resets, and its agents' own token limits; a session on a host: that host's kinds; none in view: this
+// machine's kinds; a new reading redraws it; nothing read: nothing shown.
 import { check, runningIn, until } from "./check.mjs";
-import { drawn, fakeBoard, openPage, ORIGIN, PHONE, WIDE } from "./fake.mjs";
+import { drawn, fakeBoard, group, item, LAYOUT, openPage, ORIGIN, PHONE, WIDE } from "./fake.mjs";
 
-const ID = (n) => `tmux:local:terminum:%${n}`;
+const ID = (n) => `tmux:local:terminum:%${n}`, ON_HOST = "tmux:devbox.example:default:%5";
 const H = 3600;
 const PROJECTS = [{ id: "pa", name: "API", color: 0, host: null, dir: "/workspace/api", members: [ID(1)] },
   { id: "pb", name: "Docs", color: 3, host: "devbox.example", dir: "/workspace/docs", members: [] }];
@@ -19,7 +19,7 @@ const shown = (page) => page.evaluate(() => {
   const box = document.getElementById("navlimits"), list = document.getElementById("sessions").getBoundingClientRect(), foot = document.querySelector(".nav-foot").getBoundingClientRect(), r = box.getBoundingClientRect();
   return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
     titleGap: box.querySelector(".limpart") ? Math.round(box.querySelector(".limpart").getBoundingClientRect().top - box.querySelector(".limtitle").getBoundingClientRect().bottom) : null,
-    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ top: Math.round(p.getBoundingClientRect().top), left: Math.round(p.getBoundingClientRect().left), right: Math.round(p.getBoundingClientRect().right), who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limwin") ? Math.round(p.querySelector(".limwin").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
+    parts: [...box.querySelectorAll(".limpart")].map((p) => ({ top: Math.round(p.getBoundingClientRect().top), left: Math.round(p.getBoundingClientRect().left), right: Math.round(p.getBoundingClientRect().right), who: p.querySelector(".limwho").textContent, where: p.querySelector(".limwhere").textContent, said: p.querySelector(".limsaid")?.textContent ?? "", tip: p.querySelector(".limhead").title, stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho").getBoundingClientRect().width, rowTop: p.querySelector(".limwin") ? Math.round(p.querySelector(".limwin").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
       art: ((i) => i && p.querySelector(".limtrack") && +(i.getBoundingClientRect().top - p.querySelector(".limtrack").getBoundingClientRect().top).toFixed(1))(p.querySelector(".limhead img")), mark: ((m) => ({ top: Math.round(m.top), w: Math.round(m.width), h: Math.round(m.height) }))(p.querySelector(".limhead > :first-child").getBoundingClientRect()), mid: Math.round(p.getBoundingClientRect().top + p.getBoundingClientRect().height / 2),
       rows: [...p.querySelectorAll(".limwin")].map((l) => { const t = l.querySelector(".limtrack");
         return { name: l.querySelector(".limname").textContent, pct: `${/(\d+)%/.exec(l.title)?.[1] ?? 0}%`, pcts: l.querySelectorAll(".limpct").length, trackTop: Math.round(t.getBoundingClientRect().top), capTop: Math.round(l.querySelector(".limcap").getBoundingClientRect().top), under: l.querySelector(".limname").getBoundingClientRect().top >= t.getBoundingClientRect().bottom && Math.round(l.querySelector(".limname").getBoundingClientRect().left) === Math.round(t.getBoundingClientRect().left) && Math.round(l.querySelector(".limnote").getBoundingClientRect().right) === Math.round(t.getBoundingClientRect().right), note: l.querySelector(".limnote").textContent, bad: l.querySelector(".limnote").classList.contains("bad"),
@@ -66,6 +66,18 @@ export async function webNavLimits(browser, name) {
   await page.click(`#sessions .item[data-id="${ID(2)}"]`).catch(() => page.click("#sessions .item:nth-of-type(2)"));
   const mac = await until(async () => (await shown(page)).scope === "mac.example") && await shown(page);
   check(`AC-304 ${at} no project in view: this machine's kinds that were read, no agent's own`, mac && mac.parts.length === 1 && mac.parts[0].who === "Claude Code", JSON.stringify(mac));
+  // a Claude Code session on a host: that host's kinds, not this machine's; back to a session here: this machine's
+  f.say({ t: "layout", groups: [...LAYOUT, group("devbox.example", [item(ON_HOST, "fix", { host: "devbox.example", agent: "claude", sub: ["claude", "~/fix"] })], { host: "devbox.example" })] });
+  await until(() => page.evaluate((id) => !!document.querySelector(`#sessions .item[data-id="${id}"]`), ON_HOST));
+  await page.click(`#sessions .item[data-id="${ON_HOST}"]`);
+  const there = await until(async () => (await shown(page)).scope === "devbox.example") && await shown(page);
+  const [unread, codex] = there?.parts ?? [];
+  check(`AC-304 ${at} a session on a host: the widget names the host and holds its kinds, none of this machine's; its own agent, not read there, says "not read" with no bar, its hover how a reading comes`,
+    there && there.parts.length === 2 && unread.who === "Claude Code" && unread.said === "not read" && !unread.rows.length && /^Claude Code on devbox\.example: not read yet\..*terminum statusline/.test(unread.tip)
+      && codex.who === "Codex" && codex.rows[0]?.name === "month", JSON.stringify(there));
+  await page.click(`#sessions .item[data-id="${ID(2)}"]`);
+  const back = await until(async () => (await shown(page)).scope === "mac.example") && await shown(page);
+  check(`AC-304 ${at} another session shown, on this machine: this machine's again`, back && back.parts.length === 1 && back.parts[0].who === "Claude Code" && !back.parts[0].said, JSON.stringify(back));
   // a new reading comes
   subscriptions = { claude: { at: now - 1.5 * H, via: "usage", windows: [{ minutes: 300, used: 96, resets_at: now + 3 * H }] } };
   f.say({ t: "subscriptions", subscriptions });
