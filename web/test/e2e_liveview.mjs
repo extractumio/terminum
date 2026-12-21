@@ -40,7 +40,8 @@ async function liveCd(page, files, work) {
     await page.click("#term");
     await page.keyboard.type(`cd ${dir}`);
     await page.keyboard.press("Enter");
-    await files.waitForFunction((p) => !!document.querySelector(`#tree .row[data-p="${p}"]`), shows, { timeout: 5000 });
+    // the header too: a row of the folder below is drawn in the tree of the one above when it is expanded there
+    await files.waitForFunction(([dir, p]) => document.getElementById("crumbs").title === dir && !!document.querySelector(`#tree .row[data-p="${p}"]`), [dir, shows], { timeout: 5000 });
   };
   await within("AC-51 a cd in the shown pane: Files lists the new folder", () => cd(path.join(work, "sub"), path.join(work, "sub/deep")));
   const moved = await files.evaluate(() => ({ kept: window.__kept === true, between: window.__between, crumbs: document.getElementById("crumbs").title }));
