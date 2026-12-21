@@ -85,3 +85,14 @@ export const coversWindow = (page, sel) => page.evaluate((sel) => {
     && at.every(([x, y]) => box.contains(document.elementFromPoint(x, y)));
   return { covers, rect: r && [r.x, r.y, r.width, r.height].map(Math.round), win: [innerWidth, innerHeight] };
 }, sel);
+
+/** Marks the Files frame's document and notes every tree it draws that is no folder's rows (AC-51): `window.__kept`
+ *  goes with the document when the frame loads anew; `window.__between` holds each tree drawn empty or "reading…". */
+export const watchTree = (frame) => frame.evaluate(() => {
+  window.__kept = true;
+  window.__between = [];
+  const rows = document.querySelector("#tree .rows");
+  new MutationObserver(() => {
+    if (!rows.querySelector(".row[data-p]") || rows.querySelector(".spin")) window.__between.push(rows.textContent || "(empty)");
+  }).observe(rows, { childList: true, subtree: true });
+});

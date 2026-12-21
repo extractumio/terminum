@@ -26,7 +26,7 @@ async fn ac71_a_failed_flush_is_said_and_retried_until_it_works() {
     let bus = Bus::new();
     let mut rx = bus.subscribe();
     let s = Store::load(path.clone(), 14, bus);
-    s.set_root("p1", "/a");
+    s.set_root("p1", "/a", None);
     let error = unsaved_event(&mut rx).await.expect("the failure is said");
     assert!(!error.is_empty());
     assert_eq!(s.unsaved().as_deref(), Some(error.as_str()), "a panel that connects gets it too");
@@ -66,13 +66,13 @@ async fn ac71_a_put_must_be_a_panes_state() {
 async fn ac275_a_chosen_folder_stays_through_a_cd_until_back() {
     let dir = crate::testutil::fresh_dir("ws-browse");
     let s = Store::load(dir.join("workspaces.json"), 14, Bus::new());
-    s.set_root("p1", "/a");
+    s.set_root("p1", "/a", None);
     let mut p = s.get("p1", None);
     p.browse = "/opt/logs".into();
     p.expanded = vec!["/opt/logs/app".into()];
     assert_eq!(s.put("p1", p.clone(), None).ok(), Some((2, true)), "another folder shown: watched");
     assert_eq!(s.get("p1", None).shown(), "/opt/logs");
-    assert!(!s.set_root("p1", "/b"), "the pane's folder moved, the folder shown did not");
+    assert!(!s.set_root("p1", "/b", None), "the pane's folder moved, the folder shown did not");
     let p = s.get("p1", None);
     assert_eq!((p.root.as_str(), p.shown(), p.expanded.as_slice()), ("/b", "/opt/logs", &["/opt/logs/app".to_string()][..]));
     // Back: the pane's folder again, its tree from the start
@@ -84,4 +84,23 @@ async fn ac275_a_chosen_folder_stays_through_a_cd_until_back() {
         assert!(matches!(s.put("p1", p, None), Err(Refused::Bad(m)) if m.contains("chosen folder")), "{bad}");
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// AC-51: the event of a folder a panel's read named carries that panel's name, so the panel
+/// takes the change from its own answer and every other panel from the event.
+#[tokio::test]
+async fn ac51_a_named_folders_event_names_the_reader() {
+    let bus = Bus::new();
+    let mut rx = bus.subscribe();
+    let s = Store::load(crate::testutil::fresh_dir("ws-reader").join("workspaces.json"), 14, bus);
+    assert!(s.set_root("p1", "/a", Some("panel-1".into())));
+    assert!(!s.set_root("p1", "/a", Some("panel-1".into())), "the same folder: nothing moved, nothing said");
+    s.set_root("p1", "/b", None);
+    let mut said = Vec::new();
+    while said.len() < 2 {
+        if let Event::Workspace { key, rev, by } = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.expect("a workspace event").expect("open bus") {
+            said.push((key, rev, by));
+        }
+    }
+    assert_eq!(said, vec![("p1".to_string(), 1, Some("panel-1".to_string())), ("p1".to_string(), 2, None)]);
 }

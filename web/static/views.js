@@ -33,8 +33,8 @@ export class Views {
     this.filesSrc = "";            // what the Files frame was given: its pane, host and the folder then
     this.filesLoaded = "";         // the one it has loaded
     this.filesPane = "";           // filesSrc's part that names the pane: while it stays, the frame does
-    this.filesCwd = "";            // the folder Files is to show, and the one its frame heard last
-    this.filesTold = "";
+    this.filesCwd = "";            // the folder Files is to show
+    this.filesTold = "";           // the one its loaded frame heard last (its address's at first)
     this.revealing = null;         // a path Files is to show in its tree once it has the pane's folder
     this.filesError = null;        // why the pane has no Files
     this.filesShown = false;
@@ -46,8 +46,8 @@ export class Views {
     $("files").addEventListener("load", () => {
       this.filesLoaded = $("files").getAttribute("src");
       if (this.filesLoaded === this.filesSrc) $("files").classList.remove("moving");
-      // loaded, or loaded anew by itself (an upgrade): it read the folder in its URL
-      this.filesTold = new URLSearchParams(this.filesLoaded?.split("?")[1] ?? "").get("cwd") ?? "";
+      // loaded, or loaded anew by itself (an upgrade): it read the folder in its own address, which follows what it hears
+      this.filesTold = new URLSearchParams($("files").contentWindow?.location.search).get("cwd") ?? "";
       this.tellCwd();
       this.tellReveal();
     });
@@ -245,7 +245,10 @@ export class Views {
       this.filesCwd = cwd ?? "";
       // the same pane in another folder: its frame is told and re-roots in place; loaded anew it would blink (AC-51)
       if (pane === this.filesPane) this.tellCwd();
-      else frameTo($("files"), this.filesSrc = `${this.filesPane = pane}&${new URLSearchParams({ cwd: this.filesCwd })}`);
+      else {
+        this.filesPane = pane;
+        frameTo($("files"), this.filesSrc = `${pane}&${new URLSearchParams({ cwd: this.filesCwd })}`);
+      }
     } else $("files").classList.remove("moving");
     this.tellReveal();
     this.layout();

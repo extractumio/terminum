@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { check, within } from "./check.mjs";
+import { check, watchTree, within } from "./check.mjs";
 import { ownTmp } from "./testrun.mjs";
 
 /** A small PNG (w×h, one gray), written by hand: no image library here. */
@@ -28,14 +28,7 @@ function png(w, h) {
 async function liveCd(page, files, work) {
   const src = () => page.evaluate(() => document.getElementById("files").getAttribute("src"));
   const before = await src();
-  await files.evaluate(() => {
-    window.__kept = true;
-    window.__between = [];
-    const rows = document.querySelector("#tree .rows");
-    new MutationObserver(() => {
-      if (!rows.querySelector(".row[data-p]") || rows.querySelector(".spin")) window.__between.push(rows.textContent || "(empty)");
-    }).observe(rows, { childList: true, subtree: true });
-  });
+  await watchTree(files);
   const cd = async (dir, shows) => {
     await page.click("#term");
     await page.keyboard.type(`cd ${dir}`);

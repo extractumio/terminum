@@ -107,7 +107,8 @@ Scenario: AC-51 edge — a cd does not blink
   Then the page tells the loaded panel the folder (`fb-cwd`, a full path; anything else is not taken) and its tree re-roots there: the frame is not loaded anew, so its theme, header and tabs stay drawn
   And the rows of the folder left stay drawn until the new folder's are in, then are swapped whole: no empty tree and no "reading…" between; a listing slower than 200 ms shows "reading…" from then on
   And of two folders named in a row the tree ends on the newest; a path to reveal sent with a folder is found in that folder's tree
-  And a panel loaded or loaded anew by itself (an upgrade, AC-16) reads the folder in its address, and is told the pane's when it differs
+  And the panel's own address follows the folder it heard, so one that loads itself anew (an upgrade, AC-16) starts in that folder, and is told the pane's when that differs
+  And terminumd's event of the change names the panel whose read named the folder (`X-TM-Client`): that panel takes it from its own answer, every other panel showing the pane from the event
   And another session's Files is a frame of its own, hidden until loaded (AC-55)
 
 Scenario: AC-51 happy path — the coding agent's folder
@@ -794,7 +795,7 @@ All `/fb/api/*` need the sign-in header (`terminum.md` AC-09), a remote host's i
 | `POST /api/midi` | a MIDI file's bytes in, its WAV out, the bank's name in `x-tm-soundfont` | AC-64 |
 | `POST /api/os/{reveal,open}` | Finder, default app | AC-60 |
 | `POST /api/terminal/{insert,cd}` | `{key, paths}` / `{key, path}` | AC-60 |
-| `GET/PUT /api/workspace?key&cwd` | per-pane state with `rev`, `X-TM-Client`; a GET's `cwd` re-roots it when the folder moved (the tree state kept while `browse` is set) | AC-55, AC-71, AC-275 |
+| `GET/PUT /api/workspace?key&cwd` | per-pane state with `rev`, `X-TM-Client`; a GET's `cwd` re-roots it when the folder moved (the tree state kept while `browse` is set), its `workspace` event naming the reader as a PUT's names the writer | AC-55, AC-71, AC-275 |
 | `PUT /api/watch` | `{root, expanded, files}`: the folders and open files the Mac asks its host's Agent to watch | AC-61 |
 | `GET/PUT /api/prefs` | `{hidden, split, sort}` | AC-52, AC-65, AC-70 |
 | `GET /api/state?host` | the build, `unsaved` (the last failed write of workspaces.json, or null) and a host's files offer | AC-71, `terminum-remote.md` AC-83 |

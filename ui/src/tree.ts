@@ -128,8 +128,10 @@ export class Tree {
   }
 
   /** The rows drawn stay while another tree is read, and are swapped for it whole: no empty tree
-   *  or "reading…" in between. A slow read shows as it comes after HOLD. Returns the swap. */
+   *  or "reading…" in between. A slow read shows as it comes after HOLD; with no rows drawn there
+   *  is nothing to keep, and it shows as it comes from the start. Returns the swap. */
   private hold() {
+    if (!this.held && !this.layer.innerHTML) { this.el.scrollTop = 0; return () => {}; }
     clearTimeout(this.held);
     const show = () => {
       if (this.held !== timer) return;      // a newer tree holds the rows, or this one showed already
@@ -137,7 +139,7 @@ export class Tree {
       this.held = 0;
       this.layer.style.pointerEvents = "";
       this.el.scrollTop = 0;
-      this.queue();
+      this.queue();                         // the timer's path: restore draws by itself at its end
     };
     this.layer.style.pointerEvents = "none";   // the rows left are not the tree's: a click on one would pick a path of the folder left
     const timer = this.held = setTimeout(show, HOLD);

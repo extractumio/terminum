@@ -61,8 +61,8 @@ pub struct KeyQuery {
     cwd: Option<String>,
 }
 
-pub async fn get_workspace(State(app): State<Shared>, Query(q): Query<KeyQuery>) -> Json<Pane> {
-    let moved = q.cwd.as_deref().filter(|c| c.starts_with('/')).is_some_and(|cwd| app.store.set_root(&q.key, cwd));
+pub async fn get_workspace(State(app): State<Shared>, Query(q): Query<KeyQuery>, headers: HeaderMap) -> Json<Pane> {
+    let moved = q.cwd.as_deref().filter(|c| c.starts_with('/')).is_some_and(|cwd| app.store.set_root(&q.key, cwd, client(&headers)));
     if app.web_panes.touch(&q.key) || moved {
         app.refresh_watch();
     }

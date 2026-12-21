@@ -137,19 +137,16 @@ async function saveOnce() {
 async function loadWorkspace(k: string) {
   const run = ++workspaceRun;
   // a pinned panel names its pane's folder once: a later reconnect must not undo a newer cd
-  const cwd = folder.take();
   let pane: Pane;
   try {
-    pane = await folder.read(cwd, () => api<Pane>("GET", "/api/workspace", { query: { key: k, cwd: cwd ?? undefined }, is: isPane }));
+    pane = await folder.read((cwd) => api<Pane>("GET", "/api/workspace", { query: { key: k, cwd: cwd ?? undefined }, is: isPane }));
   } catch (e) {
     // a terminumd gone or unproven is the stream's notice, and its next open loads it again
     // (a load the stream's last open started met a program on the port: AC 09)
     if (!(e instanceof ApiError) || !["unproven", "signed_out", "network"].includes(e.code)) failed("workspace", `Panel state not read: ${(e as Error).message}`);
-    folder.back(cwd);   // not named yet: the next load names it
     return tree.noRoot();
   }
   if (key === k && run === workspaceRun) await applyWorkspace(pane);
-  if (key === k && folder.behind(pane.rev)) await loadWorkspace(k);
 }
 
 const folder = new PaneFolder(PIN_CWD, () => (key ? loadWorkspace(key) : null));
@@ -243,8 +240,8 @@ function park(on: boolean) {
 const stream = new Stream({
   on: {
     state: (s) => onState(s),
-    // our own writes echo back with by === CLIENT
-    workspace: ({ key: k, rev, by }) => { if (k === key && by !== CLIENT && (!ws || rev > ws.rev) && folder.announced(rev)) void loadWorkspace(k); },
+    // our own writes, and a folder our own read named, echo back with by === CLIENT
+    workspace: ({ key: k, rev, by }) => { if (k === key && by !== CLIENT && (!ws || rev > ws.rev)) void loadWorkspace(k); },
     "fs-change": onFsChange,
     rescan: ({ host }) => refreshScope(host ?? null, scope, tree, viewer),
     host: ({ host }) => { if (host === PIN_HOST) void refreshHost(); },
