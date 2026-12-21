@@ -380,14 +380,14 @@ pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
     {
         return Ok(args.clone());
     }
-    super::mcp_meta::known_arguments(tool, given)?;
-    if crate::tasks::tools::NAMES.contains(&tool) {
-        return super::mcp_tasks::checked(tool, args);
-    }
-    if super::mcp_catalog::manager_only(tool) {
-        return super::mcp_manager::checked(tool, args);
-    }
-    super::mcp_plan::checked(tool, args)
+    let own = if crate::tasks::tools::NAMES.contains(&tool) {
+        super::mcp_tasks::checked(tool, args)
+    } else if super::mcp_catalog::manager_only(tool) {
+        super::mcp_manager::checked(tool, args)
+    } else {
+        super::mcp_plan::checked(tool, args)
+    };
+    super::mcp_meta::with_unknown(tool, given, own)
 }
 
 /// A tool's hints: none of terminum's destroys or reaches beyond terminum.

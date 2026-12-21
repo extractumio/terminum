@@ -264,6 +264,11 @@ impl Plans {
         p.updated = now;
     }
 
+    /// Whether the session's plan holds items, as an MCP update of it would find them (a new session's starts empty).
+    pub fn has_items(&self, key: &str, agent: &str, session: Option<&str>, now: u64) -> bool {
+        !self.entry(&mut self.cur.lock(), key, agent, session, now).items.is_empty()
+    }
+
     /// Applies an MCP update; false when its items were not taken (the session keeps a plan of
     /// its tool). `session` None: the plan's own (Claude Code names none to an MCP server).
     pub fn mcp(&self, key: &str, agent: &str, session: Option<&str>, u: Update, now: u64) -> bool {

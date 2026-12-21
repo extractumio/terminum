@@ -234,7 +234,7 @@ pub fn untracked(tx: &Transaction, result: &str) -> Result<Vec<&'static str>, St
 
 /// What finishing answers on such sections: the agent's turn goes on, so it can still make them.
 pub fn untracked_words(names: &[&str]) -> String {
-    format!("{} name no task: give each thing a human would plan from them a task by execute_tool(\"create_task\", {{title, severity, text}}) after execute_tool(\"list_tasks\", {{query}}) finds none open on it, and name its ID in a comment by execute_tool(\"add_comment\", {{id, text}}); what is too small for a task belongs in Issues and discoveries.", names.join(" and "))
+    format!("{} name no task: give each thing a human would plan from them a task by execute_tool(\"create_task\", {{title, type, severity, text}}) after execute_tool(\"list_tasks\", {{query}}) finds none open on it, and name its ID in a comment by execute_tool(\"add_comment\", {{id, text}}); what is too small for a task belongs in Issues and discoveries.", names.join(" and "))
 }
 
 /// What finishing answers on a result without them: its words stay a comment, the task where it was, and the agent's
@@ -365,7 +365,7 @@ pub fn unknown_ids(tx: &Transaction, result: &str) -> Result<Vec<String>, String
 
 /// What finishing answers on such IDs: the agent's turn goes on, so it can still make them.
 pub fn unknown_words(ids: &[String]) -> String {
-    format!("The result names {}, not on the board: make each with execute_tool(\"create_task\", {{title, severity, text}}) and name its ID in a comment by execute_tool(\"add_comment\", {{id, text}}), or correct it there.", ids.join(", "))
+    format!("The result names {}, not on the board: make each with execute_tool(\"create_task\", {{title, type, severity, text}}) and name its ID in a comment by execute_tool(\"add_comment\", {{id, text}}), or correct it there.", ids.join(", "))
 }
 
 /// A language as kept: a name of letters, spaces, hyphens and brackets; empty means the default (none kept).
@@ -387,7 +387,7 @@ pub fn words(language: &str, finish: &str, each: bool) -> String {
     let sections = form_words(&SECTIONS);
     let (before, that) = if each { (format!("Before each {finish}, close that task out"), "that task's") } else { (format!("Before you call {finish}, close the task out"), "the task's") };
     format!("{before}; short of time, write the result (step 3) first. The session closes minutes after the result: work left that is in no task is lost then.
-1. What you noticed and did not do that a human would plan work for (what is left of {that} own work, a bug or gap outside {that} scope, a follow-up, a decision to take): look for an open task on it with execute_tool(\"list_tasks\", {{query}}); none: a task by execute_tool(\"create_task\", {{title, severity, text}}); one: a comment on it by execute_tool(\"add_comment\", {{id, text}}). Smaller things go into the result's Issues and discoveries.
+1. What you noticed and did not do that a human would plan work for (what is left of {that} own work, a bug or gap outside {that} scope, a follow-up, a decision to take): look for an open task on it with execute_tool(\"list_tasks\", {{query}}); none: a task by execute_tool(\"create_task\", {{title, type, severity, text}}); one: a comment on it by execute_tool(\"add_comment\", {{id, text}}). Smaller things go into the result's Issues and discoveries.
 2. Review the tasks you made in this run: rename, re-prioritize or regroup them by execute_tool(\"update_task\", {{id, title?, severity?, parent?}}) where your work changed them; archive one by execute_tool(\"update_task\", {{id, archive?, reason?}}) only when your work resolved it or it was made in this run and is no longer needed, naming the commit or task in the reason. Another task that looks stale gets a comment, never a change.
 3. The result, in the language named \"{language}\": plain words a newcomer reads without this session, each item short and whole, every heading there, its name as written below (\"None\" when empty), as {}:{sections}
 Write in \"{language}\" also the titles (after their type's word, Bug:, Feat:, Debt:, Story:), texts and comments you write on tasks; the project's template's headings stay as it writes them.", markdown_shape!())

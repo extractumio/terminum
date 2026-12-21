@@ -313,5 +313,10 @@ fn ac155_an_argument_a_tool_does_not_have_is_refused_by_name() {
         "\"project\" is no argument of list_tasks(hours?, hours_of?: updated|created, intent?, limit?, page?, query?, severity?: P0|P1|P2|P3, status?: TODO|IN PROGRESS|WAIT FOR HUMAN|INTEGRATION|FAILED|DONE)");
     assert!(mcp::checked("update_task", &json!({"id": "T-1", "comment": "done", "status": "DONE"})).unwrap_err().starts_with("\"comment\", \"status\" are no arguments of update_task("));
     assert!(mcp::checked("add_comment", &json!({"id": "T-1", "text": "x", "intent": "a note"})).is_ok(), "an intent is no fault on any tool");
+    // beside the tool's own faults, so one retry mends them all; a fault that names the argument itself stands alone
+    assert_eq!(mcp::checked("move_task", &json!({"id": "T-1", "status": "DONE"})).unwrap_err(),
+        "to is required\n\"status\" is no argument of move_task(id, to: TODO|IN PROGRESS|FAILED|DONE, waits_for?, why?)");
+    assert_eq!(mcp::checked("finish_task", &json!({"id": "T-1", "result": "r", "report": "x"})).unwrap_err(), crate::tasks::finish::GONE_REPORT);
+    assert_eq!(mcp::checked("update_project_setup", &json!({"auto": "on"})).unwrap_err(), "auto: not a setup field; nothing changed");
     assert!(mcp::checked("create_agent", &json!({"name": "A", "nope": 1})).unwrap_err().starts_with("\"nope\" is no argument of create_agent("), "a manager's tool too");
 }

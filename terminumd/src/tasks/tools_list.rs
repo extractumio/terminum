@@ -8,7 +8,7 @@ use super::{check_supervisor, data, ops, query, Query, Store, Task, Who, NO_PROJ
 
 /// A page's tasks: the default, and the most (`limit`).
 const PAGE: i64 = 50;
-pub const PAGE_MOST: i64 = 100;
+const PAGE_MOST: i64 = 100;
 /// The words of a query at most, each found on its own.
 const WORDS_MOST: usize = 8;
 

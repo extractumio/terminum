@@ -249,7 +249,7 @@ Scenario: AC-97 happy path — terminum's MCP tools
   When the session also keeps a built-in plan (TaskCreate, TodoWrite, update_plan)
   Then the MCP call's items are not applied ("Doing and ETA stored; items follow your own plan tool (3 of 7 completed), so the items sent were not taken, ETA ~17:40.") and a later built-in plan replaces MCP items; doing, title and ETA are kept on either
   When the agent calls update_session_plan {doing: "Run the linter", eta_minutes: 10} with no items, a plan stored for the session (its own plan tool's, or this tool's)
-  Then the items stay and doing, title and ETA change: "Doing and ETA stored; the plan's items stay as they were (3 of 7 completed), ETA ~17:05."
+  Then the items stay and doing, title and ETA change: "Stored; the plan's items stay as they were (3 of 7 completed), ETA ~17:05."
   And with no plan stored it is refused: "items is required: this session has no plan yet. …", with an example of the whole call
   When the agent calls get_session_plan {}
   Then it answers the stored plan as lines "[x] …", "[>] …", "[ ] …", "[!] …"
@@ -398,7 +398,7 @@ Scenario: AC-155 failure — a call that breaks a tool's rules
   When it calls execute_tool {name: "create_task", arguments: {title: "a gap", text: "it breaks"}}
   Then one refusal names every fault, one a line: "Give it a severity: P0, P1, P2 or P3.", "Give it a type: …" (terminum-kanban.md AC-145), the template's sections it lacks (terminum-kanban.md AC-145); update_task's title and text likewise; the argument checks done before terminumd (required, too long, not a string, not one of a field's values) likewise
   When a call carries an argument the tool does not have (list_tasks {project}, update_task {comment, status}, update_session_plan {plan})
-  Then it is refused before terminumd, never run without it: ""project" is no argument of list_tasks(hours?, hours_of?: updated|created, …)", every such argument named, then the tool's signature; an `intent` is none on any tool (AC-301)
+  Then it is refused before terminumd, never run without it: ""project" is no argument of list_tasks(hours?, hours_of?: updated|created, …)", every such argument named, then the tool's signature, on a line beside the call's other faults so one retry mends them all; an argument the tool's own refusal names (finish_task's report: terminum-reports.md AC-266; a setup field: AC-283) gets that refusal alone; an `intent` is none on any tool (AC-301)
   And under a refusal, this once in the session, "How to call it: " and the tool's signature, whole description and example call, the words get_tool_info gives, for any catalog tool's refusal (a manager's too)
   When the session's next call of create_task is refused, or it had read the card with get_tool_info
   Then the refusal comes without the card; a call terminum did not answer (AC-97's "not running", not in a pane) shows none and spends no card; a refusal of the task's state ("not found", a human's words) spends it as well

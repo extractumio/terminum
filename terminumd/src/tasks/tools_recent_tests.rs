@@ -64,8 +64,8 @@ fn ac115_a_list_is_pages_of_short_rows_found_by_words() {
     // each word found on its own, in the title, the text or the ID; a parent and a session only where there are
     let odd = s.with(|tx| ops::create(tx, HUMAN, NewTask { title: "Debt: budget of the nightly run".into(), text: "over its limit".into(),
         project: Some("api".into()), session: Some(OTHER.into()), ..Default::default() }, 1)).unwrap().id;
-    assert_eq!(listed(&s, &dir, &w, json!({"query": "nightly  over"})), [odd.clone()], "words of the title and the text, in any order");
-    assert_eq!(listed(&s, &dir, &w, json!({"query": odd})), [odd.clone()], "by its ID");
+    assert_eq!(listed(&s, &dir, &w, json!({"query": "nightly  over"})), std::slice::from_ref(&odd), "words of the title and the text, in any order");
+    assert_eq!(listed(&s, &dir, &w, json!({"query": odd})), std::slice::from_ref(&odd), "by its ID");
     assert!(listed(&s, &dir, &w, json!({"query": "nightly absent"})).is_empty(), "every word must be found");
     assert_eq!(listed(&s, &dir, &w, json!({"query": "flickers", "limit": "3"})).len(), 3);
     let found = page(json!({"query": "nightly"}));

@@ -2461,12 +2461,12 @@ Scenario: AC-166 happy path — what a session leaves is on the board
 Scenario: AC-166 failure — the result names a task the board lacks
   When the result names API-99, a project's ID letters with a number no task has or had
   Then the result is kept and API-12 is DONE: nothing is refused
-  And the tool's answer says "The result names API-99, not on the board: make each with execute_tool("create_task", {title, severity, text}) and name its ID in a comment by execute_tool("add_comment", {id, text}), or correct it there."
+  And the tool's answer says "The result names API-99, not on the board: make each with execute_tool("create_task", {title, type, severity, text}) and name its ID in a comment by execute_tool("add_comment", {id, text}), or correct it there."
 
 Scenario: AC-166 failure — follow-ups in no task
   When the result's Not done or Further recommendations hold words, not "None" (nor a dash, nor one short word: its language's "None"), naming no task's ID
   Then the result is kept and API-12 is DONE: nothing is refused
-  And the tool's answer says "Further recommendations name no task: give each thing a human would plan from them a task by execute_tool("create_task", {title, severity, text}) after execute_tool("list_tasks", {query}) finds none open on it, and name its ID in a comment by execute_tool("add_comment", {id, text}); what is too small for a task belongs in Issues and discoveries.", naming the sections so filled
+  And the tool's answer says "Further recommendations name no task: give each thing a human would plan from them a task by execute_tool("create_task", {title, type, severity, text}) after execute_tool("list_tasks", {query}) finds none open on it, and name its ID in a comment by execute_tool("add_comment", {id, text}); what is too small for a task belongs in Issues and discoveries.", naming the sections so filled
 
 Scenario: AC-166 edge — several tasks, no language
   Given RUN of API-12 and API-13 by number (AC-138), in a project that sets no language

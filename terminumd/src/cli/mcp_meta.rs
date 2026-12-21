@@ -180,17 +180,23 @@ pub fn unwrapped<'a>(name: &'a str, args: &'a Value) -> (&'a str, &'a Value) {
     }
 }
 
-/// Refuses an argument `tool` does not have, naming it and the tool's own: dropped in silence, the call would do
-/// something else than asked (AC-155). An intent goes beside any call's arguments (AC-301).
-pub fn known_arguments(tool: &str, given: &serde_json::Map<String, Value>) -> Result<(), String> {
-    let Some(d) = catalog::definition(tool) else { return Ok(()) };
+/// `checked` (the tool's own check of `given`) with the arguments `tool` does not have refused by name beside its
+/// faults, so one retry mends them all: dropped in silence, the call would do something else than asked (AC-155).
+/// A fault of the tool's own that names such an argument says it better and stands alone; an intent goes beside any
+/// call's arguments (AC-301).
+pub fn with_unknown(tool: &str, given: &serde_json::Map<String, Value>, checked: Result<Value, String>) -> Result<Value, String> {
+    let Some(d) = catalog::definition(tool) else { return checked };
     let own = d["inputSchema"]["properties"].as_object();
-    let wrong: Vec<String> = given.keys().filter(|k| *k != crate::feedback::intents::FIELD && !own.is_some_and(|p| p.contains_key(*k))).map(|k| format!("{k:?}")).collect();
-    match wrong.len() {
-        0 => Ok(()),
-        1 => Err(format!("{} is no argument of {}", wrong[0], signature(d))),
-        _ => Err(format!("{} are no arguments of {}", wrong.join(", "), signature(d))),
-    }
+    let faults = checked.as_ref().err().map_or("", String::as_str);
+    let said = |k: &str| faults.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == k);
+    let wrong: Vec<String> = given.keys().filter(|k| *k != crate::feedback::intents::FIELD && !own.is_some_and(|p| p.contains_key(*k)) && !said(k))
+        .map(|k| format!("{k:?}")).collect();
+    let unknown = match wrong.len() {
+        0 => return checked,
+        1 => format!("{} is no argument of {}", wrong[0], signature(d)),
+        _ => format!("{} are no arguments of {}", wrong.join(", "), signature(d)),
+    };
+    Err(if faults.is_empty() { unknown } else { format!("{faults}\n{unknown}") })
 }
 
 /// execute_tool: the catalog tool to run and its arguments, or why not.
