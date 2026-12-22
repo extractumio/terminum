@@ -639,7 +639,7 @@ Scenario: AC-70 happy path — a wide page
   Then View hides as its × hides it (its tabs stay) and the terminal is shown with the keys; an Esc the editor takes first (its search panel, a completion list, a dialog, a rename) does only that
   When the user opened a file from the tree (Enter or a click: the tree keeps the keys) and presses Esc in the tree
   Then View hides and the keys stay in the tree, so the next file is a ↓ and Enter away; an Esc in the filter or a rename does what AC-63 and AC-58 say
-  And at WIDE it has no Terminal key (its × closes it); its head, the path bar and the tab row stand on one grid: their text 12 px from the left, their keys (×, copy, Reveal beside the tabs) 24 px with 6 px above, below and to the right
+  And at WIDE it has no Terminal key (its × closes it); its head, the path bar and the tab row stand on one grid: their text 12 px from the left, their keys (×, copy, Reveal and Download beside the tabs, the last of them) 24 px with 6 px above, below and to the right
 
 Scenario: AC-70 happy path — a narrow page
   Given the page is narrower than 1400 px
