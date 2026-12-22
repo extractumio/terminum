@@ -102,7 +102,7 @@ Scenario: AC-39 happy path — states
 
 Scenario: AC-39 edge — work it started runs on past the 10 minutes
   Given Claude Code's turn ended while its footer counts a shell it started ("1 shell": its checks, `make land`)
-  Then its row's bar pulses for those 10 minutes (it is working), then stands still, however long the footer counts that work: the row reads at work only while its agent works; done so, the quiet terminal mark alone says that work runs, its card says "background work runs" (terminum-kanban.md AC-136) and the board's dot of its session stands still (terminum-dispatcher.md AC-138), bar and dot by that one reading of the row
+  Then its row's bar pulses for those 10 minutes (it is working), then stands still, however long the footer counts that work: the row reads at work only while its agent works; done so, the quiet terminal mark alone on its row says that work runs, its card says "background work runs" (terminum-kanban.md AC-136) and the board's dot of its session stands still (terminum-dispatcher.md AC-138), bar and dot by that one reading of the row
   When the shell ends and the agent stays stopped
   Then the mark goes and the card says "stopped, task open" (DONE: nothing)
   And a job that never ends (a dev server, `tail -f`, a monitor) shows the same until it ends or the user stops it: terminum cannot tell it from a long check, so neither pulses past the 10 minutes; a session idle for a day never looks in progress

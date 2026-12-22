@@ -86,6 +86,11 @@ test("AC-39 the board's dot reads the row as the bar does: idle unless its agent
   assert.equal(slotState(slot, { state: "done" }), "idle", "the work ended and the agent stopped: still");
   assert.equal(slotState(slot, null), "idle", "no row");
   assert.equal(slotState({ idle: false, state: "working" }, { state: "waiting" }), "waits");
+  const open = { idle: false, state: "working" };   // its task open: terminumd holds the slot busy
+  assert.equal(slotState(open, { state: "working" }), "working");
+  assert.equal(slotState(open, { state: "done", background: true }), "idle", "its task open, a shell of its still running: still");
+  assert.equal(slotState(open, { state: "done" }), "idle", "its task open, the agent stopped: still");
+  assert.equal(slotState(open, null), "working", "no row yet: terminumd's word");
   assert.equal(slotState({ idle: false, state: "typed" }, null), "starting");
   // the card says the same at each step
   const card = (row) => cardState({ status: "IN PROGRESS", session: liveSession({ id: "k", agent: "claude", ...row }) });

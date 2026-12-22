@@ -34,11 +34,14 @@ function waitLine(t) {
 }
 
 /** What a session in an agent's slot does now (terminum-dispatcher.md AC-138), by terminumd's slot `s` and its live
- *  row: quiet "idle" or "integration", otherwise "starting", "waits" or "working". */
+ *  row: quiet "idle" or "integration", otherwise "starting", "waits" or "working"; a slot terminumd holds busy (its
+ *  task open) whose row is done, its background work running or not, is "idle" too: only the agent's work blinks. */
 export function slotState(s, row) {
   if (s.integration && row?.state !== "waiting" && !atWork(row)) return "integration";
   if (s.idle && !atWork(row)) return "idle";
-  return ["starting", "typed"].includes(s.state) ? "starting" : s.state === "asking" || row?.state === "waiting" ? "waits" : "working";
+  if (["starting", "typed"].includes(s.state)) return "starting";
+  if (s.state === "asking" || row?.state === "waiting") return "waits";
+  return row?.state === "done" ? "idle" : "working";
 }
 
 /** The card's state line for task `t`, as {cls, words, why}, or null. */
