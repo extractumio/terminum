@@ -71,13 +71,13 @@ export async function liveView(page, { work }) {
       return { text: Math.round(t.left - win.left), key: [x.width, x.height], right: Math.round(win.right - x.right), above: Math.round(x.top - h.top), below: Math.round(h.bottom - x.bottom) };
     });
     const rows = await view.evaluate(() => {
-      const r = (s) => document.querySelector(s).getBoundingClientRect(), W = innerWidth, bar = r("#pathbar"), copy = r("#pathbar button"), tabs = r(".vbar"), tool = r('#tools [data-act="reveal"]');
+      const r = (s) => document.querySelector(s).getBoundingClientRect(), W = innerWidth, bar = r("#pathbar"), copy = r("#pathbar button"), tabs = r(".vbar"), tool = r("#tools .icon:last-child");
       return { path: { text: Math.round(r("#pathbar .path").left), key: [copy.width, copy.height], right: Math.round(W - copy.right), above: Math.round(copy.top - bar.top), below: Math.round(bar.bottom - copy.bottom) },
         tabs: { text: Math.round(r(".tab > :first-child").left), key: [tool.width, tool.height], right: Math.round(W - tool.right), above: Math.round(tool.top - tabs.top), below: Math.round(tabs.bottom - tool.bottom), oneRow: tool.top < r(".tab.active").bottom } };
     });
     const grid = [head, rows.path, rows.tabs];
     const back = await page.evaluate(() => getComputedStyle(document.getElementById("backterm")).display);
-    check("AC-70 View's head, path bar and tab row are on one grid: text 12 px in, keys 24 px with 6 px above, below and right; Reveal beside the tabs; no Terminal key",
+    check("AC-70 View's head, path bar and tab row are on one grid: text 12 px in, keys 24 px with 6 px above, below and right; Reveal and Download beside the tabs; no Terminal key",
       grid.every((g) => g.text === 12 && g.key[0] === 24 && g.key[1] === 24 && g.right === 6 && g.above === 6 && g.below === 6) && rows.tabs.oneRow && back === "none", JSON.stringify({ grid, back }));
     const pic = await view.evaluate(() => {
       const v = document.querySelector(".imgview"), i = v.querySelector("img"), a = v.getBoundingClientRect(), b = i.getBoundingClientRect();
