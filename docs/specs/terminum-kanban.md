@@ -982,9 +982,9 @@ Scenario: AC-136 failure — it stopped with the task open
   Then the words go and its row's bar pulses (AC-134)
 
 Scenario: AC-136 edge — its background work runs
-  Given a Stop while Claude Code's footer counts a shell or a monitor it started (its checks, a landing), past the 10 minutes its row shows it working (terminum-agents.md AC-39)
+  Given a Stop while Claude Code's footer counts a shell or a monitor it started (its checks, a landing), its row done with the quiet mark past the 10 minutes (terminum-agents.md AC-39)
   Then its card says "background work runs", its title saying the agent goes on when that ends, never "stopped, task open"
-  And its row's bar pulses and its board dot blinks meanwhile, by the same reading (terminum-agents.md AC-39 "work it started runs on past the 10 minutes")
+  And its row's bar and its board dot stand still meanwhile: only the agent's own work pulses (terminum-agents.md AC-39 "work it started runs on past the 10 minutes")
   And history says nothing of the Stop until its own fresh session list settles that end: with background work still counted, it says "The agent's turn ended while its background work runs with this task open", once in a row, never the plain stop line
   And once that work ends with the agent idle and the task open, the card says "stopped, task open"
 

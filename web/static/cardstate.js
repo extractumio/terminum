@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // What a card's foot says of its session's agent (terminum-kanban.md AC-136): its class, words and title;
 // null: nothing to say (it works, or the task is done). Also the one reading of a session's row as at work, for
-// the row's bar, the card and the board's dot (terminum-agents.md AC-39).
+// the row's bar and the board's dot (terminum-agents.md AC-39).
 
 /** A card's session from its live row in the session list: the fields terminumd's card gives it (tasks/api.rs
  *  `with_session`), so a live update drops none of them. */
 export const liveSession = (it) => ({ key: it.id, state: it.state, agent: it.agent, why: it.why, background: !!it.background, closed: false });
 
-/** Whether a session's row reads as at work (terminum-agents.md AC-39): its agent works, or its turn ended while
- *  work it started runs in the background, however long (the row's bar and the board's dot pulse by it). */
-export const atWork = (it) => it?.state === "working" || (it?.state === "done" && !!it.background);
+/** Whether a session's row reads as at work (terminum-agents.md AC-39): its agent works (the row's bar and the
+ *  board's dot pulse by it). Its turn over with work it started still running is done: a quiet mark, no pulse. */
+export const atWork = (it) => it?.state === "working";
 
 /** The card and task window share the queue's words (AC-169), ahead of any old session state. */
 export function queuedWords(t) {

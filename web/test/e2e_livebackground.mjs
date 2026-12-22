@@ -28,7 +28,7 @@ export async function liveBackground(page, opts) {
     }, 15000), await words());
     // Force wrapping: Dispatcher must capture with -J, as the session row does.
     tmux("resize-window", "-t", pane, "-x", "38", "-y", "24");
-    check("AC-136 background work keeps its card pulsing", await until(() => page.isVisible(`${card(id)} .pbar.busy`)));
+    check("AC-136 its card pulses while its background work keeps it working (the first 10 minutes)", await until(() => page.isVisible(`${card(id)} .pbar.busy`)));
     check("AC-136 a Stop alone writes no plain stop while the monitor runs", !(await words()).includes("The agent stopped with this task open"), await words());
     await nap(14500);   // more than one idle hour, with neither an open tool nor CPU work
     check("AC-123 monitor-only work stays IN PROGRESS past an idle hour", (await read()).status === "IN PROGRESS", await words());

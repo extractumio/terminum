@@ -102,10 +102,13 @@ export async function webRows(browser, name) {
       await page.waitForFunction((t) => document.querySelector('#sessions .item[data-id$="%6"] .pbar')?.title === t, title, { timeout: 5000 }).catch(() => {});
       return page.evaluate(() => { const b = document.querySelector('#sessions .item[data-id$="%6"] .pbar'); return { busy: b.classList.contains("busy"), title: b.title, anim: getComputedStyle(b).animationName }; });
     };
-    const past = await pulse("done", true, "Folder ~/work/slicer, its background work runs"), over = await pulse("done", false, "Folder ~/work/slicer");
-    check("AC-39 its turn over while work it started runs on past the 10 minutes: its bar still pulses, said on hover",
-      past.busy && past.anim === "pulse-bar" && past.title.endsWith(", its background work runs"), JSON.stringify(past));
-    check("AC-39 that work ended and the agent stopped: its bar stands still", !over.busy && over.anim === "none" && !over.title.includes(","), JSON.stringify(over));
+    const work = await pulse("working", false, "Folder ~/work/slicer, working"), past = await pulse("done", true, "Folder ~/work/slicer");
+    const still = (b) => !b.busy && b.anim === "none" && !b.title.includes(",");
+    check("AC-39 its agent works: its bar pulses, said on hover", work.busy && work.anim === "pulse-bar" && work.title.endsWith(", working"), JSON.stringify(work));
+    check("AC-39 its turn over while work it started runs on past the 10 minutes: its bar stands still, the quiet mark alone says it",
+      still(past) && await page.locator('#sessions .item[data-id$="%6"] .st .state.background').count() === 1, JSON.stringify(past));
+    const over = await pulse("done", false, "Folder ~/work/slicer");
+    check("AC-39 that work ended and the agent stopped: its bar stands still, no mark", still(over) && await page.locator('#sessions .item[data-id$="%6"] .st .state.background').count() === 0, JSON.stringify(over));
     check("AC-92 the shown session's row in a project is see-through (the project's tint), not a box of its own",
       got.on[0] && /\/ 0\.1|, 0\.1/.test(got.on[1]), JSON.stringify(got.on));
     const apart = got.groups.slice(1).map(([h], i) => Math.abs(((h - got.groups[i][0] + 540) % 360) - 180));

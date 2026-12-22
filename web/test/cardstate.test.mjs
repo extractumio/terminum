@@ -35,7 +35,7 @@ test("AC-138 AC-169 integration sessions stay visible and keep actual activity h
   assert.equal(slotState(slot, null), "integration");
   assert.equal(slotState(slot, { state: "done" }), "integration");
   assert.equal(slotState(slot, { state: "working" }), "working", "its current turn may still finish");
-  assert.equal(slotState(slot, { state: "done", background: true }), "working", "background work still pulses");
+  assert.equal(slotState(slot, { state: "done", background: true }), "integration", "background work alone is no work of the agent's");
   assert.equal(slotState(slot, { state: "waiting" }), "waits", "a permission question stays visible");
   assert.equal(slotState({ state: "typed", integration: false }, null), "starting", "startup still reserves room");
 });
@@ -70,18 +70,18 @@ test("AC-136 a live update of the session list keeps its background mark", () =>
   assert.equal(liveSession({ ...row, background: undefined }).background, false);
 });
 
-test("AC-39 a row is at work while its agent works or work it started runs past its turn, however long", () => {
+test("AC-39 a row is at work while its agent works, not while work it started runs past its turn", () => {
   assert.equal(atWork({ state: "working" }), true);
-  assert.equal(atWork({ state: "done", background: true }), true, "past the 10 minutes terminumd says done with the mark");
+  assert.equal(atWork({ state: "done", background: true }), false, "past the 10 minutes terminumd says done with the mark: no pulse");
   assert.equal(atWork({ state: "done" }), false, "the work ended, the agent stopped");
   assert.equal(atWork({ state: "waiting", background: true }), false);
   assert.equal(atWork({ state: "failed" }), false);
   assert.equal(atWork(null), false, "no row");
 });
 
-test("AC-39 the board's dot reads the row as the bar and the card do: idle only with nothing running", () => {
+test("AC-39 the board's dot reads the row as the bar does: idle unless its agent works", () => {
   const slot = { idle: true, state: "working" };
-  assert.equal(slotState(slot, { state: "done", background: true }), "working", "its turn over, its check running: it blinks");
+  assert.equal(slotState(slot, { state: "done", background: true }), "idle", "its turn over, a shell of its still running: still");
   assert.equal(slotState(slot, { state: "working" }), "working");
   assert.equal(slotState(slot, { state: "done" }), "idle", "the work ended and the agent stopped: still");
   assert.equal(slotState(slot, null), "idle", "no row");
