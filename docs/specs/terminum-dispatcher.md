@@ -1021,7 +1021,7 @@ Scenario: AC-138 happy path — over the board
 Scenario: AC-138 happy path — its dots
   Given Opus reviewer with API-12's session working and API-14's waiting at its input box
   Then its first dot blinks, its second stands still in the waiting color, and each says on hover its task, its project and its state
-  And a dot blinks while its session's row reads at work, its turn over with work it started still running too (terminum-agents.md AC-39); idle with nothing running, it stands still and pale
+  And a dot blinks while its session's row reads at work: its agent works (terminum-agents.md AC-39); idle, with work it started still running in the background too, it stands still and pale
   When the user presses a dot
   Then that session opens
   When the user presses an agent with nothing chosen
@@ -2061,7 +2061,7 @@ Scenario: AC-169 happy path — integration frees room for its blockers
   Then the integration waits take no ordinary slot of the agent or project, and the task can start
   And a press already queued becomes eligible in its existing order
   And the sessions remain watched, listed by list_runs and protected as their tasks' sessions; the current turns may finish, with no Stop hook needed to release room
-  And AC-138 keeps every session's dot, task links and Open session in the agent's window; a quiet one says "waiting for integration" and stands pale, while actual foreground or background work still pulses; the count and free rings exclude integration waits
+  And AC-138 keeps every session's dot, task links and Open session in the agent's window; a quiet one says "waiting for integration" and stands pale, also while a shell it started still runs in the background, while the agent's own work still pulses; the count and free rings exclude integration waits
   And slots kept for schedules or for integration stay kept
 
 Scenario: AC-169 edge — a new process reserves room before its first prompt

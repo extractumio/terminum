@@ -19,9 +19,9 @@ import { taskTitle, watchTaskTitles } from "./taskmarks.js";
 import { closingMark } from "./closing.js";
 import { headWords, hostLine, hostState, hostsInside, innerLine } from "./navhost.js";
 
-// A coding agent's state: waiting for the user, failed; working is its bar's pulse (folderBar), done nothing
-// but a quiet terminal mark and that pulse (atWork) while a shell, a monitor or a task it started still runs
-// (terminumd reads Claude Code's footer, AC-39).
+// A coding agent's state: waiting for the user, failed; working is its bar's pulse (folderBar, atWork), done
+// nothing but a quiet terminal mark while a shell, a monitor or a task it started still runs (terminumd reads
+// Claude Code's footer, AC-39).
 const STATES = {
   waiting: { label: "Waiting for your answer", icon: "circle-help" },
   failed: { label: "Failed", icon: "triangle-alert" },
@@ -91,7 +91,7 @@ export function folderBar(item, shown = false, busy = false, project = null) {
   if (busy) d.style.animationDelay = `-${Math.round(performance.now()) % 1400}ms`;   // one breath, however often its row is drawn anew (style.css pulse-bar)
   if (project) d.style.setProperty("--dot", projectColor(project));   // a project's rows: its color, not the folder's (AC-92)
   else if (hue != null) d.style.setProperty("--dot", hueColor(hue.toFixed(1), "dir"));
-  d.title = (key ? `Folder ${key.split("\n")[1]}` : "No folder") + (busy ? (item.state === "working" ? ", working" : ", its background work runs") : "");
+  d.title = (key ? `Folder ${key.split("\n")[1]}` : "No folder") + (busy ? ", working" : "");
   return d;
 }
 
