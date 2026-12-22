@@ -3,7 +3,7 @@
 // that act on the Mac itself (Finder, apps, typing into its terminal, a host's helper) are
 // left out; terminumd refuses them there anyway.
 
-import { apiOrToast, AT_MAC, dirname, scope, SERVER_APPS, SORTS, type Sort, type TermState } from "./api";
+import { apiOrToast, AT_MAC, dirname, downloadRaw, scope, SERVER_APPS, SORTS, type Sort, type TermState } from "./api";
 import { hostEntries, hostMenu } from "./host-offer";
 import { menu, type MenuEntry } from "./dialogs";
 import type { Tree } from "./tree";
@@ -44,6 +44,7 @@ export async function contextMenu(path: string | null, isDir: boolean, ev: Mouse
     "-",
     { id: "copy-path", label: many ? `Copy ${sel.length} Paths` : "Copy Path", keys: "⌥⌘C" },
     { id: "copy-rel", label: many ? `Copy ${sel.length} Relative Paths` : "Copy Relative Path", keys: "⌥⇧⌘C" },
+    ...(!isDir && !many ? [{ id: "download", label: "Download" }] : []),
     ...(macFiles ? [{ id: "reveal", label: "Reveal in Finder", disabled: many }, { id: "open-app", label: "Open with Default App", disabled: many }] : []),
     ...(atMac ? ["-" as const, { id: "insert", label: "Insert Path in Terminal" }, { id: "cd", label: "Open Terminal Here", disabled: many }] : []),
   );
@@ -66,6 +67,7 @@ export async function contextMenu(path: string | null, isDir: boolean, ev: Mouse
     case "trash": return d.trash();
     case "copy-path": return d.copy(sel.join("\n"));
     case "copy-rel": return d.copy(sel.map(d.relative).join("\n"));
+    case "download": return void downloadRaw(target);
     case "reveal": return void apiOrToast("POST", "/api/os/reveal", { body: { path: target } });
     case "open-app": return void apiOrToast("POST", "/api/os/open", { body: { path: target } });
     case "insert": return void d.terminal("insert", { paths: sel.map(d.relative) });

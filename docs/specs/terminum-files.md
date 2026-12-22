@@ -69,7 +69,7 @@ Open questions:
 | AC-57 | [SHOULD / P1] | The user creates an empty file or a folder in the selected folder with the name typed inline. |
 | AC-58 | [SHOULD / P1] | The user renames a file or folder inline; open tabs follow the new path. |
 | AC-59 | [SHOULD / P1] | The user moves files and folders to the Trash after one confirmation. |
-| AC-60 | [SHOULD / P1] | The user copies absolute or relative paths, reveals in Finder, opens with the default app, inserts a path into the pane, and `cd`s the pane to a folder, without anything running until the user presses Return. |
+| AC-60 | [SHOULD / P1] | The user copies absolute or relative paths, reveals in Finder, opens with the default app, downloads a file, inserts a path into the pane, and `cd`s the pane to a folder, without anything running until the user presses Return. |
 | AC-61 | [SHOULD / P1] | Changes made by other programs (create, delete, rename, edit) show in expanded folders and open tabs within 1 s, locally and on a host. A folder stays readable while writes continue. |
 | AC-62 | [SHOULD / P1] | Every tree and tab action works from the keyboard with IDE-standard shortcuts that never reach the terminal. |
 | AC-63 | [SHOULD / P1] | The user filters the tree by name, including inside a 500K-entry folder. |
@@ -328,6 +328,7 @@ Scenario Outline: AC-60 happy path — context menu actions
     | Copy Relative Path      | the clipboard holds "src/db/pool.rs"                                   |
     | Reveal in Finder        | Finder opens "src/db" with "pool.rs" selected (the Mac's page only)    |
     | Open with Default App   | macOS opens it (the Mac's page only)                                   |
+    | Download                | the browser saves "pool.rs", the file's bytes as on disk               |
     | Insert Path in Terminal | %3 gets "src/db/pool.rs " (send-keys -l), no Enter                     |
     | Open Terminal Here      | %3 gets "cd /Users/alex/work/api/src/db", no Enter                     |
 
@@ -342,6 +343,9 @@ Scenario Outline: AC-60 security — quoting follows the pane's shell, nothing r
     | tcsh, csh, nu, xonsh, unknown | it's       |                  | Name cannot be typed safely into tcsh                                  |
     | any                           | -rf        | ./-rf            |                                                                        |
     | any                           | a‮b (U+202E)|                  | Name contains control or invisible characters — not sent to the terminal |
+
+Scenario: AC-60 edge — Download of any file
+  Then Download is offered for one file of any type, on every page and for remote files, in the tree's menu and as a button of its tab (a rendered HTML or Markdown document, a picture, a PDF too); a folder and several selected items have none; the saved file is what the disk holds, not a tab's unsaved edits; above `/api/raw`'s limit (§9) the toast says "Larger than 64 MB" and nothing is saved
 
 Scenario: AC-60 edge — another device and remote files
   Then Finder and "Open with Default App" are not offered on a page from another device or for remote files; "Insert Path in Terminal", "Open Terminal Here" and "Open in Window" are offered only at the Mac; terminumd refuses a forwarded /api/os or /api/terminal request with 403 and a remote file's with "Not available for remote files"; queued text is checked at delivery: a pane or shell that changed meanwhile gets nothing and the page is told

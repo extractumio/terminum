@@ -75,6 +75,7 @@ export class Viewer {
         tab.view = act; this.show(); this.cb.changed();
       } else if (act === "reveal") this.cb.reveal(tab.path);
       else if (act === "open-app") void this.openWithApp(tab.path);
+      else if (act === "download") void downloadRaw(tab.path);
       else if (act === "save") void this.save(tab.path);
     });
     body.addEventListener("click", (e) => this.onBodyClick(e));

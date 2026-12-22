@@ -197,7 +197,7 @@ export async function rawBlob(path: string): Promise<string> {
   return shownUrl(await (await raw(path)).blob());
 }
 
-/** Download in the web app (AC-53): fetched with the sign-in, saved from a blob: of bytes. */
+/** Download (AC-60; a file nothing here shows, AC-64): fetched with the sign-in, saved from a blob: of bytes. */
 export async function downloadRaw(path: string) {
   try {
     const url = URL.createObjectURL(new Blob([await (await raw(path)).blob()], { type: "application/octet-stream" }));

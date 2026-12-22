@@ -2,6 +2,7 @@
 // The Files panel's documents (e2e_panel.mjs): Markdown and HTML render inert (raw HTML as text,
 // no script), their relative images come from blob: addresses without the sign-in, local links
 // open other documents in tabs, nothing loads from outside terminumd (AC-54, AC-67, AC-09).
+import { readFileSync } from "node:fs";
 import { slack } from "../../web/test/check.mjs";
 import { check, within } from "./e2e_harness.mjs";
 
@@ -32,6 +33,21 @@ export async function panelDocs(page, { row, SECRET, outside, blocked }) {
   const frame = page.frameLocator("iframe.html-doc");
   await within("AC-67 HTML content shown", (ms) => frame.locator("h1:text('HTML page')").waitFor({ timeout: ms }));
   await frame.locator('img[src^="blob:"]').first().waitFor({ timeout: 5000 }).catch(() => {});
+  // AC-60 Download saves the file itself, a rendered document's too: its tab's button, the tree's menu
+  const saved = async (press) => {
+    const [dl] = await Promise.all([page.waitForEvent("download", { timeout: slack(5000) }).catch(() => null), press()]);
+    return dl ? { name: dl.suggestedFilename(), text: readFileSync(await dl.path(), "utf8") } : null;
+  };
+  const byButton = await saved(() => page.click('#tools [data-act="download"]'));
+  check("AC-60 the tab's Download saves a rendered HTML document's own bytes under its name",
+    byButton?.name === "page.html" && byButton.text.includes("<h1>HTML page</h1>"), JSON.stringify(byButton)?.slice(0, 200));
+  await page.click(row("greet.py"), { button: "right" });
+  const byMenu = await saved(() => page.click('.ctx .mi:has-text("Download")'));
+  check("AC-60 the tree's Download saves the file", byMenu?.name === "greet.py" && byMenu.text.length > 0, JSON.stringify(byMenu)?.slice(0, 200));
+  await page.click(row("src"), { button: "right" });
+  await page.waitForSelector(".ctx .mi");
+  check("AC-60 a folder has no Download", !(await page.$('.ctx .mi:has-text("Download")')));
+  await page.keyboard.press("Escape");
   const imgW = await frame.locator("img").first().evaluate((i) => new Promise((r) => (i.complete ? r(i.naturalWidth) : ((i.onload = () => r(i.naturalWidth)), (i.onerror = () => r(-1))))));
   check("AC-67 relative image inside HTML loads (blob:, no sign-in in the document)", imgW === 1 && !(await frame.locator("html").evaluate((h, s) => h.outerHTML.includes(s), SECRET)), `width ${imgW}`);
   check("AC-67 scripts in HTML do not run", (await page.title()) !== "PWNED");
