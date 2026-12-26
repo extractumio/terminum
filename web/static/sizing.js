@@ -19,6 +19,7 @@ const $ = (id) => document.getElementById(id);
 const SETTLE = 300;             // ms after the last change of the view before its size is sent
 const TYPED_EVERY = 1000;       // ms: a key sends the size at most this often
 const SLIVER = { cols: 20, rows: 5 };   // a view smaller than this is passing: no size sent
+const holds = (g) => g.cols >= SLIVER.cols && g.rows >= SLIVER.rows;   // false for a hidden view's grid too
 const TUI_HOLD = 400;           // ms a change of the agent's own TUI (the header's !) holds before it shows
 const HOLD = 2000;              // ms after the last change a pane may wait for its new width unscaled
 const bounded = (cols) => Math.max(45, Math.min(240, cols));   // the columns terminumd gives a grid (its sizing.rs)
@@ -42,23 +43,25 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
    *  agent print its screen anew each time, and an input taller than the short pane leaves its
    *  rows in tmux's history, there to stay (measured: Claude Code 2.1.358). A shell and a program
    *  on the alternate screen are their grid. */
-  const keeps = (alt = view.alt) => !!coarse?.matches && !!agent() && !alt;
-  /** The grid that fits the terminal at the chosen text size (not the scaled one); where the pane
+  const keeps = (alt = view.alt) => !alt && coarse.matches && !!agent();
+  /** The grid that fits the terminal at the chosen text size (not the scaled one). */
+  const fit = () => view.gridFit(view.chosenSize());
+  /** The grid to send: that one; where the pane
    *  keeps its rows, the most the view held at this width (the view scrolls those it does not hold). */
   function grid(alt) {
-    const g = view.gridFit(view.chosenSize());
-    if (!keeps(alt) || !(g.cols >= SLIVER.cols && g.rows >= SLIVER.rows)) return g;   // a hidden view holds nothing
+    const g = fit();
+    if (!keeps(alt) || !holds(g)) return g;
     const rows = Math.max(g.rows, tallest.get(g.cols) ?? 0);
     tallest.set(g.cols, rows);
     return { cols: g.cols, rows };
   }
 
-  function sendSize(typing) {
+  function sendSize(typing, alt) {
     if (!sid() || term.hidden || !term.clientWidth) return;
-    const g = grid();
+    const g = grid(alt);
     // a sliver (an animation, a drag, a hidden part) keeps the pane's size; terminumd keeps the
     // others within 45×14 and 240×70
-    if (!(g.cols >= SLIVER.cols && g.rows >= SLIVER.rows)) return;
+    if (!holds(g)) return;
     if (!typing && last && last.cols === g.cols && last.rows === g.rows) return;
     last = { ...g };
     send({ t: "size", cols: g.cols, rows: g.rows, typing });
@@ -92,7 +95,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
    *  screen sized it, or HOLD. */
   function holding() {
     if (elsewhere || !last || !view.cols || !full) return false;
-    const fits = view.cols === bounded(grid().cols);
+    const fits = view.cols === bounded(fit().cols);
     if (holdUntil > performance.now()) return !fits;
     if (fits || view.cols !== bounded(last.cols) || heldFor === last) return false;
     heldFor = last;
@@ -108,7 +111,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
 
   /** The normal screen of a pane whose width is not the view's re-flows to the view (AC-04). */
   function reflow() {
-    const on = !full && !!view.cols && view.cols !== grid().cols;
+    const on = !full && !!view.cols && view.cols !== fit().cols;
     if (on !== term.classList.contains("reflow")) view.keepBottom(() => term.classList.toggle("reflow", on));
   }
 
@@ -276,7 +279,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
     /** The grid that fits the terminal at the chosen text size, to send with "sub" ({} for none:
      *  hidden, or a sliver). */
     grid: () => { const g = grid(false);   // a pane just opened: its screen is not known yet, an agent's is the normal one as a rule
-      return !term.hidden && term.clientWidth && g.cols >= SLIVER.cols && g.rows >= SLIVER.rows ? g : {}; },
+      return !term.hidden && term.clientWidth && holds(g) ? g : {}; },
     /** Another screen sized the pane: drawn as it is until this page sizes it. */
     elsewhere: () => !!elsewhere,
     /** A pane was opened: this view's size goes to terminumd. */
@@ -284,7 +287,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
       last = null; elsewhere = null; showSized();
       holdUntil = 0; heldFor = null; clearTimeout(holdTimer);   // a hold was the pane shown before
       sync();
-      sendSize(false);
+      sendSize(false, false);                          // as "sub" took it: the normal screen until its first frame
     },
     /** The view or the text size changed. */
     changed,
