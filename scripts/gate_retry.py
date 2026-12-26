@@ -53,13 +53,7 @@ def retried(step):
 
 def lines(log):
     """Every line a step's bounded log kept, oldest first: what a step says early counts too."""
-    found = []
-    for part in (Path(f"{log}.2"), Path(f"{log}.1"), Path(log)):
-        try:
-            found += part.read_text(errors="replace").splitlines()
-        except OSError:
-            pass
-    return found
+    return list(gate_record.log_lines(log))
 
 
 def red_checks(step, said):
@@ -143,6 +137,8 @@ class Retry:
     def decide(self, step, command, log, began):
         """(the retry's command or None, the checks, the step's record entry), said as it goes."""
         said, entry = lines(log), {}
+        if cases := gate_record.failure_cases(said):
+            entry["failed_cases"] = cases
         if broke := crash(began, said):
             entry["crash"] = broke
             print(red(f"crash: {broke}, while {step} ran: an external program, said as such"), flush=True)

@@ -163,6 +163,8 @@ def chain(repo, tag, rehearsing, say=print):
     entry["mac"] = "red" if failed else why or "pass"
     if rehearsing and mac.direct:
         entry["blocking_check"] = mac.direct
+        if mac.direct == "fail":
+            entry["failed_cases"] = gate_record.failure_cases(gate_record.log_lines(mac.log))
         if mac.tools and tree_id(repo) == ident == gate_record.content_of(repo, head):
             entry["workloads"] = {"release": step_keys.mac_workload(repo, mac.tools)}
     if status or failed:

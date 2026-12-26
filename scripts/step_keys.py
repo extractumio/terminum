@@ -111,14 +111,21 @@ class Reads:
         stems = {m for m in modules if m in self.by_stem} | {stem for stem, _ in FILE_NAME.findall(text) if stem in self.by_stem}
         return tuple(t for stem in stems for t in self.by_stem[stem])
 
-    def closure(self, start):
+    def closure(self, start, boards=False):
         seen, todo = set(), list(start)
         while todo:
             path = todo.pop()
             if path in seen:
                 continue
             seen.add(path)
-            todo += [t for t in self.named(path) if t not in seen]
+            for dep in self.named(path):
+                # AC-302. A board-only run loads the shared harness and the board registry.
+                # Its pass key still covers every import, including unselected suites.
+                if (boards and path == "web/test/e2e_live.mjs" and dep.startswith("web/test/e2e_live")
+                        and dep != "web/test/e2e_liveboards.mjs"):
+                    continue
+                if dep not in seen:
+                    todo.append(dep)
         return seen
 
     def entries(self, command):
@@ -170,7 +177,7 @@ def workloads(root, steps):
     tools = fingerprint(root)
     found = {}
     for name, command in steps:
-        paths = reads.closure(reads.entries(command))
+        paths = reads.closure(reads.entries(command), boards=name.startswith("live-boards-"))
         version = f"v1|{tools}|{name}|{command}"
         if name == "test":
             version += repr(list(rust_tests(root, content)))
