@@ -146,8 +146,11 @@ pub(crate) fn check(store:&crate::tasks::store::Store,project:&str,tasks:&[Strin
     let measured=store.snapshot(super::SCHEMA,|tx|{
         for key in tasks {
             if !experiments::measured(tx,key)? {continue;}
-            if tasks.len()!=1 || source(tx,key)?.is_some() || !experiments::authorized(tx,project,key)? {
-                return Err("Measured work requires an authorized, isolated implementation.".into());
+            if tasks.len()!=1 || source(tx,key)?.is_some() {
+                return Err("Measured work requires an isolated implementation.".into());
+            }
+            if !experiments::authorized(tx,project,key)? {
+                return Err("Automatic work of this type is disabled. Return this change for owner review.".into());
             }
             let (metric,submitted,approved):(String,Option<String>,bool)=tx.query_row(
                 "SELECT metric,submitted_sha,NOT optimization OR EXISTS (SELECT 1 FROM supervisor_approved_reviews v WHERE v.source=x.task AND v.patch='')
