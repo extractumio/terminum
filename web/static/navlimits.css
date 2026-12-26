@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
 /* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-304): a title, then a line of parts, one
-   per subscription or agent, side by side while each has its room (104px a window), else one under another; with two
-   machines in view a line per machine under its name, the agents' own after them. A part is its head and its windows
+   per subscription or agent, side by side while each has its room (104px a window), else one under another; parts of
+   a machine the title does not mean: a line per machine under its name, the agents' own after them. A part is its head and its windows
    in one line, a window its bar over a caption, its name left and its note right. A subscription's head is its mark
    alone, in a box of one size from its bars' top (`marked`: its name in the hover); with no windows, why stands
    where the bars would. An agent's own head is a line over its windows; parts on one line stand on their captions, so
@@ -15,20 +15,20 @@
 }
 .limtitle { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; font-weight: var(--fw-head); letter-spacing: .04em; text-transform: uppercase; }
 .limscope { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-weight: 400; letter-spacing: 0; text-transform: none; }
-.limgroup { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: var(--sp-1); }
-.limhost { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-fg); }
+.limhost { margin-bottom: var(--sp-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-fg); }
 .limparts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
 .limpart { flex: var(--n, 1) 1 calc(var(--n, 1) * 104px + 20px); display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; align-content: end; min-width: 0; }
-/* its one row as tall as a window (a 5px bar, 3px, a 14px caption), so a part with no windows starts where its neighbors' bars do */
-.limpart.marked { grid-template-columns: 14px minmax(0, 1fr); grid-auto-rows: minmax(22px, auto); column-gap: 6px; align-items: start; }
+.limpart.marked { grid-template-columns: 14px minmax(0, 1fr); column-gap: 6px; align-items: start; }
 .limpart.stale { opacity: .55; }   /* read over two hours ago, as the board's stripes */
 .limhead { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
 .limhead > :first-child { flex: none; width: 14px; height: 14px; margin: 0; display: grid; place-items: center; }   /* every mark in one box */
-/* Claude Code's drawing starts 106.667 of its file's 512 down (Codex's fills its box): up by that, its top at the bars' */
-.limpart.marked .limhead img[src$="claude.svg"] { transform: translateY(-20.83%); }
+/* Claude Code's drawing starts 106.667 of its file's 512 down (Codex's fills its box): up by that, its top at the bars';
+   beside words, with no windows, it stays in its box's middle */
+.limhead:has(+ .limwins) img[src$="claude.svg"] { transform: translateY(-20.83%); }
 .limwho { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .limwhere { flex: none; color: var(--muted); font-size: var(--fs-micro); }
-.limsaid { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }   /* a kind with no windows: why, where its bars would be */
+/* a kind with no windows: why, from where its bars would start, as tall as a window (a 5px bar, 3px, a 14px caption) */
+.limsaid { min-height: 22px; line-height: 14px; }
 .limdot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
 .limwins { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); column-gap: var(--sp-3); min-width: 0; }
 .limwin { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; min-width: 0; }
