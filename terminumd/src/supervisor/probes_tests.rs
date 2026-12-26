@@ -14,7 +14,7 @@ fn enabled(f: &Fixture, dir: &Path) {
         (PROJECT, NOW - 2 * DAY));
 }
 
-fn git(dir: &Path, at: i64, args: &[&str]) -> String {
+pub(in crate::supervisor) fn git(dir: &Path, at: i64, args: &[&str]) -> String {
     let date = format!("@{at} +0000");
     let output = Command::new("/usr/bin/git").current_dir(dir).env_clear()
         .envs([("PATH", "/usr/bin:/bin"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"),

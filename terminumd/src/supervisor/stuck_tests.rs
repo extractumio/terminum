@@ -109,7 +109,9 @@ fn ac213_held_dispatched_queued_or_other_work_is_not_stuck_and_an_ended_run_hold
     f.task("unlinked", None, "P2", "IN PROGRESS", NOW - 3 * DAY);
     f.task_in(OTHER, "elsewhere", None, "P2", "IN PROGRESS", NOW - 3 * DAY);
     f.write("UPDATE tasks SET session_key = ?1 WHERE id = 'elsewhere'", [KEY]);
-    assert_eq!(stuck(&f, NOW), (vec![], vec![]));
+    let detached=raised("unlinked","No session, queued run or integration owns this work. Resume it or record the blocker.");
+    assert_eq!(stuck(&f, NOW), (vec![detached], vec![]));
+    f.write("UPDATE tasks SET status='DONE' WHERE id='unlinked'", []);
     f.write("UPDATE runs SET state = 'closed' WHERE id = 'its-run'", []);
     assert_eq!(stuck(&f, NOW).0, [raised("run", STOPPED_WORDS)], "taken again in the pane its ended run left");
 }

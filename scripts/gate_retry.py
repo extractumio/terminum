@@ -10,6 +10,7 @@ last 7 recorded runs that ran it; a leftover never retries; red twice is red. A 
 step's pass so a release reusing it names it in its notes, and printed as the text of a task the run's agent makes or
 comments on."""
 from pathlib import Path
+import os
 import re
 import sys
 
@@ -20,7 +21,22 @@ from worktree import git  # noqa: E402
 
 # the suites of real programs, and the files that are their code beside what check_changed's plan names
 # the full run's live steps (check_all.py's), two per browser: the board's suites a step of their own
-LIVE_STEPS = {f"live{part}-{b}": f"node web/test/e2e_live.mjs {b} {mode}" for b in ("chromium", "webkit")
+def two_lanes():
+    """Only on a roomy Linux runner. Keep this choice stable through retries and key generation."""
+    if sys.platform != "linux" or len(os.sched_getaffinity(0)) < 4:
+        return False
+    try:
+        cap = Path("/sys/fs/cgroup/memory.max").read_text().strip()
+        tasks = Path("/sys/fs/cgroup/pids.max").read_text().strip()
+        memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        return (min(memory, int(cap) if cap != "max" else memory) >= 8 * 2**30
+                and (tasks == "max" or int(tasks) >= 2048))
+    except (OSError, ValueError):
+        return False
+
+
+BOARD_RUNNER = "e2e_live_lanes" if two_lanes() else "e2e_live"
+LIVE_STEPS = {f"live{part}-{b}": f"node web/test/{BOARD_RUNNER if part else 'e2e_live'}.mjs {b} {mode}" for b in ("chromium", "webkit")
               for part, mode in (("", "noboards"), ("-boards", "boards"))}
 SUITES = {"panel": ("ui/test/e2e_panel",), "page": (), "docker": ("scripts/e2e_remote_sshd", "scripts/check_docker"),
           **dict.fromkeys(LIVE_STEPS, ("web/test/e2e_live",))}
@@ -37,13 +53,7 @@ def retried(step):
 
 def lines(log):
     """Every line a step's bounded log kept, oldest first: what a step says early counts too."""
-    found = []
-    for part in (Path(f"{log}.2"), Path(f"{log}.1"), Path(log)):
-        try:
-            found += part.read_text(errors="replace").splitlines()
-        except OSError:
-            pass
-    return found
+    return list(gate_record.log_lines(log))
 
 
 def red_checks(step, said):
@@ -127,6 +137,8 @@ class Retry:
     def decide(self, step, command, log, began):
         """(the retry's command or None, the checks, the step's record entry), said as it goes."""
         said, entry = lines(log), {}
+        if cases := gate_record.failure_cases(said):
+            entry["failed_cases"] = cases
         if broke := crash(began, said):
             entry["crash"] = broke
             print(red(f"crash: {broke}, while {step} ran: an external program, said as such"), flush=True)

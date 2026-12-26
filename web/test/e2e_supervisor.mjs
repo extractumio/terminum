@@ -93,7 +93,7 @@ async function fixture(page, theme) {
         reviews: [{ task: "API-41", days: 3, title: "Nightly panel failure", suggest: true,
           checks: [{ step: "panel", green: true, first: DATE - 3600, last: DATE, commit: "a".repeat(40) }] }],
         blockers: [{ task: "API-9", waiting: 2, ci: true }] },
-      experiments: [{ task: "API-42", metric: "echo_ms", status: "FAILED", archived: true, baseline: 70, goal: 50, observed: 43, samples: 2, verdict: "improved", via: "API-45", effort: 60, commit: "a".repeat(40) }],
+      experiments: [{ task: "API-42", metric: "echo_ms", status: "FAILED", archived: true, baseline: 70, goal: 50, observed: 43, samples: 2, verdict: "improved", via: "API-45", critic: "API-46", review: "approve", effort: 60, commit: "a".repeat(40) }],
       agent_rates: [{ task_type: "Debt", agent: "mine", agent_name: "API agent",
         failure: SMALL_RATE, return: MISSING_RATE, questions: SMALL_RATE, cost: SMALL_RATE }],
       ...configuration.screen(),
@@ -303,7 +303,7 @@ async function screen(page, suffix, phone) {
   await undo.waitFor();
   await keep.waitFor();
   check("AC-302 measured benefit, unknown price, expensive steps and stalled P1 links",
-    (await page.locator("#sv-value").innerText()).includes("1/4 (25%)")
+    (await page.locator("#sv-value").innerText()).includes("1/2 (50%)")
     && (await page.locator("#sv-value").innerText()).includes("price unavailable")
     && (await page.locator("#sv-expensive").innerText()).includes("panel.seconds")
     && await page.locator("#sv-blockers a").first().getAttribute("href") === "/kanban/API-9");
@@ -312,7 +312,7 @@ async function screen(page, suffix, phone) {
     && (await page.locator("#sv-attention").innerText()).includes("Review for closure")
     && await page.locator("#sv-attention details:not([open]) a").count() === 2
     && (await page.locator("#sv-expensive").innerText()).includes("20 runs")
-    && await page.locator('#sv-experiments a[href="/kanban/API-45"]').isVisible());
+    && await page.locator('#sv-experiments a[href="/kanban/API-45"]').isVisible() && await page.getByText("Independent review", { exact: true }).isVisible());
   check("AC-298 a verified experiment and grouped issue precede collapsed history",
     await page.locator("#sv-experiments").getByText(/improved/).isVisible()
     && await page.locator("#sv-attention a").first().getAttribute("href") === "/kanban/API-41"

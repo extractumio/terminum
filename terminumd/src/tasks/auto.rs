@@ -374,8 +374,13 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                    COALESCE((SELECT max(e.at) FROM events e JOIN users u ON u.id = e.author WHERE e.task IN (SELECT t.id UNION ALL SELECT k.id FROM to_do k WHERE k.parent = t.id)
                      AND u.kind = 'human' AND e.kind IN ('move', 'edit')), 0) AS by_human
                  FROM tasks t JOIN agents a ON a.id = COALESCE(t.agent, ?2) AND a.project = t.project LEFT JOIN needed n ON n.task = t.id
-                 LEFT JOIN supervisor_experiments x ON x.task=t.id
-                 WHERE (NOT ?9 OR n.task IS NOT NULL) AND t.project = ?1 AND t.status = 'TODO' AND t.archived_at IS NULL AND t.session_key IS NULL AND (?3 IS NULL OR t.slug = ?3)
+                 LEFT JOIN supervisor_reviews v ON v.task=t.id
+                 LEFT JOIN supervisor_experiments x ON x.task=coalesce(v.source,t.id)
+                 WHERE (x.task IS NULL OR (v.task IS NOT NULL AND v.decision IS NULL
+                     AND (v.patch<>'' OR (x.verdict='queued' AND x.evidence_at>0)))
+                     OR (v.task IS NULL AND x.verdict='queued' AND x.evidence_at>0 AND
+                         (NOT x.optimization OR EXISTS (SELECT 1 FROM supervisor_approved_reviews a WHERE a.source=x.task AND a.patch=''))))
+                   AND (NOT ?9 OR n.task IS NOT NULL) AND t.project = ?1 AND t.status = 'TODO' AND t.archived_at IS NULL AND t.session_key IS NULL AND (?3 IS NULL OR t.slug = ?3)
                    AND (t.severity IN (SELECT value FROM json_each(?5))
                      OR (x.project=?1 AND CASE WHEN x.optimization THEN ?12 ELSE ?10 END)
                      OR EXISTS (SELECT 1 FROM to_do k WHERE k.parent = t.id AND k.severity IN (SELECT value FROM json_each(?5))))
@@ -390,9 +395,10 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                    AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = t.parent AND p.archived_at IS NULL AND p.status <> 'DONE')
                    AND NOT EXISTS (SELECT 1 FROM to_do k WHERE k.parent = t.id
                      AND (k.status <> 'TODO' OR k.session_key IS NOT NULL OR k.id IN (SELECT task FROM blocked_marks) OR k.id IN (SELECT task FROM queued)
-                       OR k.id IN (SELECT task FROM supervisor_experiments))))
+                       OR k.id IN (SELECT task FROM supervisor_experiments UNION ALL SELECT task FROM supervisor_reviews))))
                  SELECT c.slug, c.id, c.agent, c.changed, c.waiter, c.measured FROM c WHERE c.changed <= ?6
-                   AND NOT EXISTS (SELECT 1 FROM auto_starts s WHERE s.task = c.id AND s.at > c.by_human)
+                   AND NOT EXISTS (SELECT 1 FROM auto_starts s WHERE s.task = c.id AND s.at > c.by_human
+                     AND NOT EXISTS (SELECT 1 FROM supervisor_experiments x WHERE x.task=c.id AND x.resumed_at>s.at))
                    AND NOT EXISTS (SELECT 1 FROM passed p WHERE p.slug = c.slug AND p.at >= c.by_human)
                  ORDER BY c.severity, c.stalled DESC, c.measured, c.rank LIMIT ?4"),
         (project, &s.default, only, (CANDIDATES_MOST * 2) as i64, json!(s.severities).to_string(), now - s.wait * 60 / scale, if s.by_order() { i64::MAX } else { (now - PASSED / scale + 1).max(s.on_at) }, s.supervisor_tasks, matches!(selection, Selection::Prerequisite), s.improve, now-86400, s.optimize),
@@ -404,6 +410,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
         if out.len() >= CANDIDATES_MOST {
             break;
         }
+        if measured && choosing_experiment { continue; }
         // its subtasks go with it (AC-185): a run still holding one holds it too
         let mut keys = vec![c.key.clone()];
         keys.extend(rows(tx, "SELECT id FROM tasks WHERE parent = ?1 AND archived_at IS NULL AND status <> 'DONE'", [&c.key], |r| r.get::<_, String>(0))?);
@@ -416,7 +423,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
         }
         if held { continue; }
         if measured {
-            if choosing_experiment || keys.len()!=1 ||
+            if keys.len()!=1 ||
                 !crate::supervisor::experiments::allowed(tx, project, &c.key, now)? { continue; }
             choosing_experiment = true;
         }

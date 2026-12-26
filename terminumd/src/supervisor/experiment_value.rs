@@ -18,15 +18,18 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64) -> Result<Value, St
         SELECT count(*), count(*) FILTER (WHERE good>0 AND bad=0),
           count(*) FILTER (WHERE good+bad=0) FROM assessed"),
         (project,start,at), |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql)?;
-    let (attempts, verified, ci, wait): (i64,i64,f64,f64) = tx.query_row("SELECT count(*),
+    let (attempts, verified, ci, wait,published,revised): (i64,i64,f64,f64,i64,i64) = tx.query_row("SELECT count(*),
         count(*) FILTER (WHERE verdict='improved'),
         total(saved_seconds) FILTER (WHERE verdict='improved' AND metric!='integration.seconds'),
-        total(saved_seconds) FILTER (WHERE verdict='improved' AND metric='integration.seconds')
+        total(saved_seconds) FILTER (WHERE verdict='improved' AND metric='integration.seconds'),
+        count(candidate), count(*) FILTER (WHERE verdict='healthy_revised')
         FROM supervisor_experiments WHERE project=?1 AND started BETWEEN ?2 AND ?3",
-        (project,start,at), |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(sql)?;
+        (project,start,at), |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(sql)?;
     let runs = rows(tx,"SELECT DISTINCT r.id,r.budget_used FROM supervisor_experiments x
         JOIN supervisor_experiment_runs r ON r.task=x.task
-        WHERE x.project=?1 AND x.started BETWEEN ?2 AND ?3", (project,start,at),
+        WHERE x.project=?1 AND (x.started BETWEEN ?2 AND ?3 OR EXISTS (
+            SELECT 1 FROM supervisor_reviews v JOIN run_tasks m ON m.task=v.task JOIN tasks c ON c.id=v.task
+            WHERE v.source=x.task AND m.run=r.id AND c.created_at BETWEEN ?2 AND ?3))", (project,start,at),
         |r| Ok((r.get::<_,String>(0)?, r.get::<_,i64>(1)?)))?;
     let mut prices = std::collections::HashMap::<String,Option<f64>>::new();
     if !runs.is_empty() {
@@ -42,7 +45,7 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64) -> Result<Value, St
     let expensive = gate.map(|g| experiments::expensive(tx,project,g,at)).transpose()?.unwrap_or_default();
     Ok(json!({
         "signals":total, "useful":useful, "unjudged":unjudged,
-        "attempts":attempts, "verified":verified, "ci_seconds":ci, "wait_seconds":wait,
+        "published":published, "revised":revised, "attempts":attempts, "verified":verified, "ci_seconds":ci, "wait_seconds":wait,
         "agent_seconds":runs.iter().map(|(_,s)| *s).sum::<i64>(), "runs":runs.len(),
         "dollars":dollars.filter(|_| !runs.is_empty()), "expensive":expensive,
         "blockers":blockers(tx,project,at)?, "reviews":reviews(tx,project,at,gate)?
@@ -58,7 +61,7 @@ fn blockers(tx: &Transaction, project: &str, at: i64) -> Result<Vec<Value>, Stri
 }
 
 // AC-303. Titles can select evidence for a human. They cannot authorize a transition.
-fn nightly(title: &str) -> Option<(&str,&str)> {
+pub(crate) fn nightly(title: &str) -> Option<(&str,&str)> {
     let title = title.strip_prefix("bug: ").unwrap_or(title);
     let (step, rest) = title.strip_prefix("the nightly full run is red at ")?.split_once(" on ")?;
     let pin = rest.strip_suffix(" (p1)").unwrap_or(rest);
@@ -112,7 +115,7 @@ fn reviews(tx:&Transaction, project:&str, now:i64, gate:Option<&super::probe_gat
 #[test]
 fn ac303_only_the_matching_nightly_can_suggest_closure() {
     use super::probe_gate::{Gate,Sample};
-    let sample=|at| Sample {at,commit:"b".repeat(40),value:0.,workload:"c".repeat(16)};
+    let sample=|at| Sample { origin:None, at,commit:"b".repeat(40),value:0.,workload:"c".repeat(16)};
     let mut gate=Gate {since:0,nightly_since:None,events:vec![],history:vec!["b".repeat(40),"a".repeat(40)],
         samples:[("panel.failure".into(),vec![sample(DAY),sample(2*DAY)])].into()};
     let title="Bug: the nightly full run is red at panel on aaaaaaaaa (P1)";

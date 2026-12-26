@@ -220,16 +220,17 @@ function drawValue(value) {
   if (!value) return;
   const { signals, useful, unjudged, attempts, verified, agent_seconds, dollars, runs } = value;
   const minutes = (s) => numbers.format(Math.round(s / 6) / 10);
-  const rate = signals ? `${useful}/${signals} (${percent.format(useful / signals)})` : "no signals";
+  const judged = signals - unjudged;
+  const rate = judged ? `${useful}/${judged} (${percent.format(useful / judged)})` : "no judgments yet";
   const price = dollars == null ? "price unavailable" : `estimated $${dollars.toFixed(2)}`;
   $("sv-value").replaceChildren(
     el("strong", null, "Last 30 days"),
-    note(`Useful signals · ${rate} · ${unjudged} unjudged. Each signal needs a positive verdict and no negative verdict.`),
-    note(`Verified improvements · ${verified} of ${attempts} started · ${runs ? minutes(agent_seconds) + " agent min · " + price : "no run costs recorded"}`),
+    note(`Useful among judged signals · ${rate} · ${unjudged} unjudged. Each signal needs a positive verdict and no negative verdict.`),
+    note(`${attempts} started · ${value.published ?? "unknown"} published · ${verified} verified · ${value.revised ?? "unknown"} passing after check changes · ${runs ? minutes(agent_seconds) + " agent min · " + price : "no run costs recorded"}`),
     note(`Estimated savings in the first two confirming runs · ${minutes(value.ci_seconds)} CI min · ${minutes(value.wait_seconds)} min of integration wait. Actual developer time is unknown.`));
   const options = value.expensive.map(({ metric, baseline, goal, ready, runs, weekly, payback, effort }) =>
     part("article", "sv-panel sv-stack",
-      actions(el("strong", null, metric), note(ready ? "Five stable runs" : "Preview · awaiting five stable runs")),
+      actions(el("strong", null, metric), note(ready ? "Three stable runs" : "Preview · awaiting three stable runs")),
       note(`Minimum ${minutes(baseline)} min · Target ≤ ${minutes(goal)} min · ${minutes(weekly)} min potential over ${plural(runs, "run")} in 7 days`),
       note(`Estimated break-even · ${plural(payback, "run")} at target for ${minutes(effort)} agent min`)));
   $("sv-expensive").replaceChildren(...(options.length ? [el("strong", null, "Optimization opportunities"), ...options,
@@ -286,6 +287,19 @@ function drawIssues({ value, attention = [] }) {
   if (!rows.length && !blocked.length) $("sv-attention").append(note("No open issues."));
 }
 
+function nextStep(entry) {
+  const { review, verdict, commit } = entry;
+  if (review === "reject") return "Critic rejected this proposal. See the review for risks.";
+  if (review === "incomplete") return "Review ended without a decision. Check the reviewer task.";
+  if (review === "pending") return "Waiting for independent review.";
+  if (verdict === "healthy_revised") return "Two passes on the revised check. No savings credited.";
+  if (verdict === "workload_changed") return "The check changed. Earlier measurements cannot confirm a speedup.";
+  if (verdict === "unpublished") return "No confirmed publication. Check the integration result before retrying.";
+  if (entry.resumed && !commit) return "Supervisor requested one retry after a returned integration.";
+  if (entry.submitted && entry.status === "IN PROGRESS" && !commit) return "Returned from integration. Resolve the blocker and resubmit this task.";
+  return "";
+}
+
 function drawWork(data) {
   drawValue(data.value);
   const experiments = data.experiments ?? [];
@@ -293,15 +307,20 @@ function drawWork(data) {
     const { task, status, metric, verdict, baseline, goal, observed, samples, commit } = entry;
     const state = verdict === "queued" && entry.evidence_at === 0 ? "waiting for fresh evidence"
       : verdict.replaceAll("_", " ");
+    const next = nextStep(entry);
     const latest = observed == null ? "unavailable" : numbers.format(observed);
     return part("article", "sv-panel sv-stack",
       actions(reference(task), note(entry.archived ? "Archived" : status), el("strong", null, metric), note(entry.optimization ? `Optimization · ${state}` : state)),
+      ...(next ? [note(next)] : []),
+      ...(entry.critic ? [actions(note("Independent review"), reference(entry.critic))] : []),
+      ...(entry.log ? [note((metric === "release.failure" ? "Mac runner" : "Local rehearsal") + " · " + entry.log)] : []),
       note(`Baseline ${numbers.format(baseline)} · Target ≤ ${numbers.format(goal)} · Latest ${latest}`),
       ...(entry.saved_seconds == null ? [] : [note(`First confirming pair · ${numbers.format(entry.saved_seconds)} seconds saved (estimate)`)]),
       ...(entry.via ? [actions(note("Published via"), reference(entry.via))] : []),
       ...(entry.effort == null ? [] : [note(`Agent cost · ${numbers.format(entry.effort)} seconds` +
         (entry.saved_seconds > 0 && verdict === "improved" ? ` · Estimated break-even in ${plural(Math.ceil(2 * entry.effort / entry.saved_seconds), "run")} at this pace` : ""))]),
       note(entry.workload ? `Workload ${entry.workload.slice(0, 10)}` : "Workload unknown"),
+      ...(entry.revised ? [note("Revised workload " + entry.revised.slice(0, 10))] : []),
       ...(commit ? [note(`Integrated ${commit.slice(0, 10)} · ${plural(samples, "sample")}`)] : []));
   });
   $("sv-experiments").replaceChildren(...(cards.length ? cards : [note("No measured repairs yet. Auto-Dispatch controls automatic starts.")]));

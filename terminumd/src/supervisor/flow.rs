@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! AC-213, AC-303. Measure work in motion and surface detached returns.
 
 use rusqlite::{OptionalExtension, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
@@ -248,6 +249,7 @@ pub(super) fn starved(q: &Query<'_, '_>) -> Result<Measurements, String> {
         ON m.seq = (SELECT max(e.seq) FROM project_events e WHERE e.task = t.id AND e.kind = 'move'
             AND json_extract(e.data, '$.to') = 'TODO')
         WHERE t.project = ?1 AND t.status = 'TODO' AND t.severity IN ('P0','P1') AND t.archived_at IS NULL
+        AND (NOT t.by_agent OR t.severity='P0' OR EXISTS (SELECT 1 FROM supervisor_blocked_work w WHERE w.project=t.project AND w.blocker=t.id))
         AND NOT EXISTS (SELECT 1 FROM {} AND l.task = t.id)", waiting::OPEN_BLOCKERS),
         (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?,
             r.get::<_, Option<String>>(3)?, r.get::<_, bool>(4)?)))?;
@@ -275,7 +277,7 @@ fn moved_project(q: &Query<'_, '_>, id: &str) -> Result<bool, String> {
 
 pub(super) fn bugs(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let bugs = rows(q.tx, "SELECT id, created_at, severity = 'P0' AND status = 'TODO', agent FROM tasks WHERE project = ?1
-        AND archived_at IS NULL AND type = 'Bug' AND severity IN ('P0','P1') AND status NOT IN ('DONE','FAILED') AND created_at BETWEEN 1 AND ?2",
+        AND archived_at IS NULL AND type = 'Bug' AND (NOT by_agent OR severity='P0') AND severity IN ('P0','P1') AND status NOT IN ('DONE','FAILED') AND created_at BETWEEN 1 AND ?2",
         (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?)))?;
     let mut out = Measurements::default();
     for (id, at, waiting_p0, named) in bugs {
@@ -293,8 +295,8 @@ pub(super) fn bugs(q: &Query<'_, '_>) -> Result<Measurements, String> {
 pub(super) fn stuck(q: &Query<'_, '_>) -> Result<Measurements, String> {
     use super::samples::{CADENCE, GONE, UNWORKED, WORKED};
     use super::scoring::{Raise, Score};
-    let tasks = rows(q.tx, &format!("SELECT t.id, t.severity IN ('P0','P1') FROM tasks t WHERE t.project = ?1 AND {}", stuck_task()),
-        [q.project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
+    let tasks = rows(q.tx, &format!("SELECT t.id, t.severity IN ('P0','P1'), t.session_key IS NULL FROM tasks t WHERE t.project = ?1 AND {}", stuck_task()),
+        [q.project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)))?;
     let latest = |id: &str| q.tx.query_row("SELECT value FROM supervisor_points WHERE project = ?1 AND metric = ?2
         AND subject = ?3 AND at BETWEEN ?4 AND ?5 ORDER BY at DESC, id DESC LIMIT 1",
         (q.project, UNWORKED, id, q.window.end - 2 * CADENCE + 1, q.window.end), |r| r.get::<_, f64>(0)).optional().map_err(sql);
@@ -302,8 +304,8 @@ pub(super) fn stuck(q: &Query<'_, '_>) -> Result<Measurements, String> {
         AND subject = ?3 AND at BETWEEN ?4 AND ?5 AND value = 0 ORDER BY at DESC, id DESC LIMIT 1",
         (q.project, UNWORKED, id, from, q.window.end), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional().map_err(sql);
     let mut out = Measurements::default();
-    for (id, priority) in tasks {
-        let Some(state) = latest(&id)? else {
+    for (id, priority, detached) in tasks {
+        let Some(state) = (if detached { Some(GONE) } else { latest(&id)? }) else {
             out.unavailable = vec!["Some IN PROGRESS tasks have no session sample in the last 30 minutes."];
             continue;
         };
@@ -323,7 +325,7 @@ pub(super) fn stuck(q: &Query<'_, '_>) -> Result<Measurements, String> {
         };
         let mut reading = Reading::new("task", &id, "unworked_minutes", (q.window.end - since) as f64 / 60.0, evidence, source);
         if reading.exceeds(q.detector.threshold).is_some() {
-            let reason = if state == GONE { "Its session closed, or no agent runs in it." } else { "Its agent stopped with it open." };
+            let reason = if detached { "No session, queued run or integration owns this work. Resume it or record the blocker." } else if state == GONE { "Its session closed, or no agent runs in it." } else { "Its agent stopped with it open." };
             reading.score_raises.push(Raise { score: Score::Impact, from: 0, to: 1, rule: "stuck_work".into(), reason: Some(reason.into()) });
         }
         out.readings.push(reading);
@@ -333,8 +335,8 @@ pub(super) fn stuck(q: &Query<'_, '_>) -> Result<Measurements, String> {
 
 /// Task `t` IN PROGRESS in its linked session, no Dispatcher run of it there and no queued press of it (AC-213).
 fn stuck_task() -> String {
-    format!("t.status = 'IN PROGRESS' AND t.archived_at IS NULL AND t.session_key IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id = m.run WHERE m.task = t.id AND r.pane_key = t.session_key AND {})
+    format!("t.status = 'IN PROGRESS' AND t.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM integration_entries WHERE task=t.id)
+        AND NOT EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id = m.run WHERE m.task = t.id AND {})
         AND NOT ({})", crate::dispatcher::runs::STILL, waits::queued_task("t"))
 }
 

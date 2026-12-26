@@ -848,18 +848,31 @@ recheck its own unchanged red target when work is waiting, even without a nightl
 An untouched confirmed target Bug remains subject to the measured repair limits. Other P1
 prerequisites get priority within allowed severities. A title alone never authorizes a start.
 
-**Optimization opportunities** lists up to five expensive steps, ranked by potential savings per agent minute:
-a step qualifies after several long, stable, comparable clean runs, and two expensive runs give a preview,
+**Optimization opportunities** lists all eligible expensive steps, ranked by potential savings per agent minute:
+a step qualifies after three long, stable, comparable clean runs, and two expensive runs give a preview,
 with its weekly potential and estimated break-even.
 In **Project Settings → Auto-Dispatch**, enable **Optimize expensive steps** for measured
 optimizations on the next gate collection. Leave ordinary P2 off to exclude unrelated work.
-Repairs take priority. Both types share the same concurrency and daily limits.
+Repairs take priority. Each optimization goes to an independent critic first. The critic
+assesses expected impact, risk, effort and evidence. A rejection blocks implementation.
+Existing project concurrency and daily limits apply. Review costs count even on rejection.
 
 Review inactive P1s in **Open issues**. Two matching nightly passes after the last activity
 can suggest closure. Reproduce external CI failures on their original runner before closing.
 
 With **Repair measured regressions**, an Operator can start a P1 after one direct failure
-of the rehearsal’s blocking check (the Mac suite in Terminum). If a queued failure clears
+of any versioned rehearsal step with a content ID. The Mac suite has its own check,
+`release.failure`. Follow the runner and log. A pass on retry records instability.
+A returned measured P1 can resume once after a day without a session on fresh failure
+evidence. Submit the same task again. A small isolated change to the failing test goes
+through independent review before verification. Protected changes still need the owner.
+Two direct passes after the test changes show health separately without claiming savings.
+
+Project probes may emit up to 32 numeric `project_<name>_ms` and `project_<name>_mb`
+readings per performance record with a commit and a 16-hex workload ID per metric.
+Use lowercase names and a new workload ID whenever inputs or measurement methods change.
+
+If a queued failure clears
 before work starts, the Operator can close its own untouched Bug after two fresh passes of
 the original check on the same workload. The task records the commits and times. This
 counts as recovery without a repair. A matching title alone only supports a suggestion.
@@ -867,8 +880,7 @@ counts as recovery without a repair. A matching title alone only supports a sugg
 commit through another task in this project links that task and resumes measurement.
 
 The 30-day summary counts distinct non-shadow signals first seen in that period. Useful signals
-have at least one favorable latest action verdict and no adverse verdict. Unjudged signals
-remain in the denominator. The same period selects started experiments, including failed
+have at least one favorable latest action verdict and no adverse verdict. The percentage excludes unjudged signals and shows their count separately. The same period selects started experiments, including failed
 attempts. Agent minutes use consumed run budgets. Model prices require usage for every run.
 Estimated CI and integration wait savings compare the first confirming pair with the
 baseline once per verified repair. Actual developer time saved is unknown.

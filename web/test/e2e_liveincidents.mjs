@@ -38,11 +38,27 @@ export async function liveIncidents(page, opts) {
     await signIn(signInPage);
     await signInPage.close();
     const files = await filesContext.newPage();
-    const connecting = files.waitForEvent("websocket", { predicate: (socket) => new URL(socket.url()).pathname === `${FEED}/watch` });
+    // Observe the browser's opened socket, including any reconnect. Playwright's
+    // websocket event alone reports an attempt before the upgrade succeeds.
+    await files.addInitScript((feed) => {
+      const watches = [];
+      window.incidentWatches = watches;
+      window.WebSocket = new Proxy(WebSocket, {
+        construct(target, args) {
+          const socket = Reflect.construct(target, args);
+          if (new URL(socket.url).pathname === feed) {
+            const state = { open: false, closed: false, changes: 0, other: 0 };
+            watches.push(state);
+            socket.addEventListener("open", () => { state.open = true; });
+            socket.addEventListener("message", ({ data }) => { if (data === "changed") state.changes++; else state.other++; });
+            socket.addEventListener("close", () => { state.closed = true; });
+          }
+          return socket;
+        },
+      });
+    }, `${FEED}/watch`);
     await files.goto(`${base}/fb/`);
-    const watch = await connecting;
-    const wakeups = [];
-    watch.on("framereceived", ({ payload }) => wakeups.push(payload));
+    await files.waitForFunction(() => window.incidentWatches.some((w) => w.open && !w.closed));
     await files.waitForLoadState("networkidle", { timeout: 5000 });
     check("AC-225 the wake-up socket leaves standalone Files free to settle", true);
     await j(api, "PUT", { enabled: true });
@@ -60,9 +76,11 @@ export async function liveIncidents(page, opts) {
       Date.now() - start < 60000, `${Math.round((Date.now() - start) / 1000)} seconds · ${wideName} and ${phoneName}`);
 
     await page.locator('#colswitch button[data-status="WAIT FOR HUMAN"]').click();
+    const watches = () => files.evaluate(() => window.incidentWatches);
+    const notified = await until(async () => (await watches()).some((w) => w.changes && !w.closed), 5000);
+    const frames = await watches();
     check("AC-225 the signed-in wake-up socket carries only a change notification",
-      await until(() => wakeups.length > 0, 5000) && wakeups.every((message) => message === "changed"),
-      `${wakeups.filter((message) => message === "changed").length} change frames, ${wakeups.filter((message) => message !== "changed").length} other frames`);
+      notified && frames.every((w) => w.other === 0), JSON.stringify(frames));
 
     const pinned = page.locator('.col[data-status="WAIT FOR HUMAN"] .cards > :first-child .incident-card');
     const id = await pinned.getAttribute("data-incident");
@@ -110,8 +128,8 @@ export async function liveIncidents(page, opts) {
     });
     await files.locator(BAR).waitFor({ state: "hidden", timeout: 15000 });
     check("AC-226 revoking the Files sign-in closes its wake-up socket and clears the notice",
-      signedOut === 204 && await until(() => watch.isClosed()),
-      `logout HTTP ${signedOut}, socket closed ${watch.isClosed()}`);
+      signedOut === 204 && await until(async () => (await watches()).every((w) => !w.open || w.closed)),
+      "logout HTTP " + signedOut + ", sockets " + JSON.stringify(await watches()));
 
     // Release the standalone WebKit page before opening another content process.
     await files.close();

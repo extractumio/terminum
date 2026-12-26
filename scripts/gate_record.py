@@ -10,6 +10,7 @@ post-mortem reads (docs/RELEASING.md). A pass is kept 7 days (checks_tidy).
                              (a key missing an input, AC-201), as tasks to make (AC-202)"""
 import functools
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -22,6 +23,30 @@ from worktree import common_dir, git, Refused  # noqa: E402
 RECORD = "terminum-gate.jsonl"
 SCAN_DEPTH = 200   # commits of origin/main looked at for the newest full pass
 LOST_AFTER, OF_LAST = 3, 7   # a check retried in 3 of the last 7 recorded runs loses its retry
+
+
+def log_lines(log):
+    """Retained rotations, oldest first."""
+    for path in (Path(f"{log}.2"), Path(f"{log}.1"), Path(log)):
+        try:
+            with path.open(errors="replace") as stream:
+                for line in stream:
+                    yield line.rstrip("\n")
+        except OSError:
+            continue
+
+
+def failure_cases(lines):
+    """AC-315. Retain only closed test identifiers."""
+    cases = set()
+    for line in lines:
+        if not line.startswith(("FAIL ", "FAILED ", "ERROR ")):
+            continue
+        case = re.search(r"\bAC-[0-9]{2,5}\b", line[:240])
+        if case:
+            browser = re.match(r"FAIL \[(chromium|webkit) ", line)
+            cases.add((browser[1] + "/" if browser else "") + case[0])
+    return sorted(cases)[:24]
 
 
 def now():
@@ -171,6 +196,10 @@ def nightly(root):
         lines.append(f"BLOCKER: Mac test runner on {commit[:9]} (P1), Supervisor metric release.failure, "
                      f"log .checks/{run.get('content')}.mac.log.")
     for name, step in red.items():
+        if name in run.get("workloads", {}) and run.get("content") and run.get("commit"):
+            lines.append(f"Check existing repairs for local {name} on {commit[:9]}. "
+                         f"Cases: {', '.join(step.get('failed_cases', [])) or 'see log'}. "
+                         "With measured repairs on, the Operator creates this task. Otherwise use this title.")
         lines.append(f"TASK: Bug: the nightly full run is red at {name} on {commit[:9]} (P1): {step.get('cause', 'failed')}"
                      + (f"; crash: {step['crash']}" if step.get("crash") else "") + f"; log .checks/{run.get('content')}.{name}.log;"
                      f" commits since the last full pass:\n{since}")

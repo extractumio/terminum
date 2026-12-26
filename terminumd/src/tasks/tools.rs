@@ -324,6 +324,9 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                     return Err(closeout::held(id, &t.status));
                 }
                 if to == "DONE" {
+                    if crate::supervisor::experiment_review::source(tx,&t.key)?.is_some() {
+                        return Err("Record the independent review with finish_task.".into());
+                    }
                     super::finish::after_its_subtasks(tx, &t)?;
                 }
                 if to == "FAILED" {

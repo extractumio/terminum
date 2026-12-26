@@ -46,6 +46,26 @@ class Keys(Repo, unittest.TestCase):
         self.assertEqual(old[LIVE[0]], read()[LIVE[0]])
         self.assertNotEqual(old[LIVE[0]], step_keys.workloads(self.repo, [(LIVE[0], LIVE[1] + " wide")])[LIVE[0]])
 
+    def test_ac302_board_workload_tracks_the_selected_suites_and_common_harness(self):
+        step = ("live-boards-webkit", LIVE[1] + " boards")
+        self.commit("web/test/e2e_live.mjs", 'import "./e2e_liveboards.mjs"; import "./e2e_livepaste.mjs"; import "./check.mjs";')
+        self.commit("web/test/e2e_liveboards.mjs", 'import "./e2e_livemain.mjs";')
+        self.commit("web/test/check.mjs", "a")
+        self.commit("web/test/e2e_livepaste.mjs", "a")
+
+        def measure():
+            return step_keys.workloads(self.repo, [step])
+
+        old, before = measure(), step_keys.keys(self.repo, [step])
+        self.commit("web/test/e2e_livepaste.mjs", "b")
+        self.assertEqual(old, measure())
+        self.assertNotEqual(before, step_keys.keys(self.repo, [step]))
+        self.commit("web/test/e2e_livemain.mjs", "b")
+        self.assertNotEqual(old, measure())
+        current = measure()
+        self.commit("web/test/check.mjs", "b")
+        self.assertNotEqual(current, measure())
+
     def test_ac315_mac_workload_tracks_the_runner_and_suite(self):
         def read(tools="tools"):
             return step_keys.mac_workload(self.repo, tools)

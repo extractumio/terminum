@@ -142,7 +142,10 @@ def run_steps(root, ident, todo, env, retry, keys):
     for name, entry in runs.items():
         entry["key"] = keys[name]
         log = root / ".checks" / f"{ident}.{name}.log"
-        if timing := [line.strip() for line in gate_retry.lines(log) if line.startswith("TIMING over budget")]:
+        retained = gate_retry.lines(log)
+        if entry["result"] == "fail":
+            entry["failed_cases"] = gate_record.failure_cases(retained)
+        if timing := [line.strip() for line in retained if line.startswith("TIMING over budget")]:
             entry["timing"] = timing
         if entry["result"] != "pass" and (kept := gate_record.passed(root, keys[name], name)) is not None and not kept.get("skip"):
             entry["stale"] = kept.get("at", "?")   # a forced run (or a release, past 48 hours) red where a pass counted
@@ -162,7 +165,7 @@ def keep(root, ident, runs, kept, keys):
         kept[name] = {k: entry[k] for k in ("retried", "timing") if k in entry}
         skip = root / ".checks" / f"{ident}.docker-skip"
         if name == "docker" and skip.exists():
-            kept[name]["skip"] = skip.read_text().strip()
+            entry["skip"] = kept[name]["skip"] = skip.read_text().strip()
         gate_record.keep(root, keys[name], kept[name], name)
     whole = {"retried": [r for n in kept.values() for r in n.get("retried", [])],
              "timing": [t for n in kept.values() for t in n.get("timing", [])],
