@@ -10,6 +10,8 @@
 // "Sized for another screen" until this page sizes it again, and one whose view changes width
 // keeps the chosen text size, clipped at the edge, until tmux has the new width (2 s at most after
 // the last change): the text never shrinks to the old width and grows back (AC-04).
+// On a touch screen the on-screen keyboard and the hot keys panel take rows from the view, never
+// from a pane on the normal screen: it keeps the most rows the view held at its width (AC-13).
 import { banner } from "./banners.js";
 import { caretAt } from "./cursor.js";
 
@@ -22,18 +24,29 @@ const HOLD = 2000;              // ms after the last change a pane may wait for 
 const bounded = (cols) => Math.max(45, Math.min(240, cols));   // the columns terminumd gives a grid (its sizing.rs)
 
 /** view: the TermView; sid(): the shown pane's id; refit(): the drawn size may have changed;
- *  notify(text): a toast; copied({text, row}): what a full-screen program copied (AC-06). */
-export function paneSizing({ view, send, sid, refit, notify, copied }) {
+ *  notify(text): a toast; copied({text, row}): what a full-screen program copied (AC-06);
+ *  coarse: the touch screen's media query. */
+export function paneSizing({ view, send, sid, refit, notify, copied, coarse }) {
   const term = $("term");
   let last = null, typedAt = -Infinity, settle = 0, elsewhere = null, full = false;
   let tuiWait = 0;                                     // syncTui's
   let holdUntil = 0, holdTimer = 0, heldFor = null;   // a hold, once for each size sent (heldFor)
+  let tallest = null;                                  // a touch screen's view at its tallest: {cols, rows}
 
   // a full-screen program: on the alternate screen, but not Codex's own (its input box, footer
   // and history are the page's); Claude Code's is its fullscreen TUI ("tui": "fullscreen"), a full screen too
   const fullscreen = () => !!view.alt && view.agent !== "codex";
-  /** The grid that fits the terminal at the chosen text size (not the scaled one). */
-  const grid = () => view.gridFit(view.chosenSize());
+  /** The grid that fits the terminal at the chosen text size (not the scaled one). On a touch screen
+   *  the normal screen keeps the most rows the view held at this width: a pane made shorter for the
+   *  keyboard and taller again has a coding agent print its screen anew each time, and an input
+   *  taller than the short pane leaves its rows in tmux's history, there to stay (measured: Claude
+   *  Code 2.1.358). The view scrolls the rows it does not hold; a full-screen program is its grid. */
+  function grid() {
+    const g = view.gridFit(view.chosenSize());
+    if (!coarse?.matches) return g;
+    if (tallest?.cols !== g.cols || g.rows > tallest.rows) tallest = { ...g };
+    return fullscreen() ? g : { ...tallest };
+  }
 
   function sendSize(typing) {
     if (!sid() || term.hidden || !term.clientWidth) return;
@@ -65,6 +78,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied }) {
     reflow();
     showSized();
     refit();
+    if (coarse?.matches) changed();                   // its grid is the view's, the normal screen's the tallest
   }
 
   /** True while the pane waits for this view's new width: drawn at the chosen size, clipped,

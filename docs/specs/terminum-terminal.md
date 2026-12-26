@@ -611,7 +611,7 @@ Scenario: AC-40 happy path — the cursor follows taps and arrows
 
 Scenario: AC-40 happy path — the panel, status lines, the view
   Then on a phone the input box is a panel at least two rows high, without its rules; the status lines below it (folder, model, context, limits, permission mode) are behind the ⓘ button, remembered per browser; a "/" or "@" list the input opened stays in sight (every other footer line waits, also those it shows only while it works); typing keeps the panel in sight; empty rows below the last text and the cursor are not shown; whole-line key hints ("(ctrl+b to run in background)") are left out on a phone, and a notice pushed right by spaces loses them
-  And the view keeps the cursor's row two rows above the bottom edge while typing and for 3 s after
+  And the view keeps the cursor's row two rows above the bottom edge while typing and for 3 s after; a cursor that moved above the view (a tap on the first line of a tall input) brings its row to the view's top, the lines under it in sight
   And in Wrap the box's rows re-join as Claude Code wrapped them (AS-33): a row goes on when the next row's first word would not have fit; a line the user ended stays its own; a space typed at a full row's end keeps the cursor on the same line; when the cursor stands past a row's text on the space it wrapped at, its cell is that space
 
 Scenario: AC-40 happy path — slides, held delete, iOS paste
@@ -815,4 +815,4 @@ All cases are shipped; nothing is staged.
 - [x] AC-38 — `cargo test page::trace`, `cargo test page::timing`, `web/test/trace.test.mjs`, `web/test/tracereplay.test.mjs`, `web/test/e2e_trace.mjs`, `web/test/e2e_ctxtrace.mjs`, `scripts/e2e_core.py`, `scripts/e2e_trace.py`
 - [x] AC-90 — `cargo test sent::`, `cargo test messages::` (`messages::own`: the agent's own turns), `cargo test sock::hook_tests`, `web/test/sent.test.mjs`, `web/test/e2e_sent.mjs`, `web/test/e2e_codex.mjs` (Codex's Enter), `cargo test bookmarks` (a prompt without a line), `web/test/e2e_panewin.mjs`, `scripts/e2e_hooks.py`
 - [x] AC-91 — `cargo test page::bookmarks` (an orphan never up, a bookmark not settled), `web/test/e2e_sent.mjs`, `web/test/e2e_fold.mjs`, `web/test/e2e_panewin.mjs`, `web/test/e2e_marks.mjs`, `scripts/e2e_hooks.py`
-- [x] AC-40 — `web/test/boxnav.test.mjs`, `web/test/agentbox.test.mjs`, `web/test/rejoin.test.mjs`, `web/test/heldelete.test.mjs`, `web/test/kbdtouch.test.mjs`, `web/test/e2e_boxnav.mjs`, `web/test/e2e_codex.mjs`, `web/test/e2e_touch.mjs`
+- [x] AC-40 — `web/test/e2e_phonegrid.mjs`, `web/test/boxnav.test.mjs`, `web/test/agentbox.test.mjs`, `web/test/rejoin.test.mjs`, `web/test/heldelete.test.mjs`, `web/test/kbdtouch.test.mjs`, `web/test/e2e_boxnav.mjs`, `web/test/e2e_codex.mjs`, `web/test/e2e_touch.mjs`

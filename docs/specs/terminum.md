@@ -590,6 +590,11 @@ Scenario: AC-13 edge — a coding agent on the normal screen
   And a session whose agent started unseen (Dispatcher's, a schedule's) keeps the size tmux gave its window until a page types there
   And a shell, a full-screen program and an agent on the alternate screen (Claude Code's fullscreen TUI, Codex) are sized as the happy path says
   And terminumd's log names each resize it makes ("sizing.resize"): the page, whether it came through a proxy, the pane, the window's size before and after, and why (the pane opened, the page active, its view, a key)
+Scenario: AC-13 edge — a touch screen's keyboard
+  Given an iPhone's page sized %3, on the normal screen, to 46×32
+  When the on-screen keyboard or the hot keys panel comes up, the view holds 14 rows, and the page types
+  Then the page still sends 46×32 and the window keeps it: on a touch screen a pane on the normal screen has the most rows the view held at its width, and the view scrolls the rows it does not hold; a coding agent prints its screen anew on every size, and an input taller than a short pane leaves its rows in tmux's history, read there as lines and blocks said twice
+  And a full-screen program (AC-05) gets the rows the view holds, and the pane its own rows again when it ends
 Scenario: AC-13 edge — the smallest and the largest grid
   When a page's view holds fewer than 45×14 cells (a phone's split, a narrow window, big text) or more than 240×70 (a large display)
   Then terminumd sizes the window to 45 to 240 columns and 14 to 70 rows: an iPhone in portrait at 13 px holds the smallest, about a 1920×1200 window the largest; a pane wider than the view is drawn as AC-04 says, rows the view does not hold scroll, and a view larger than the grid leaves the rest blank; a view under 20×5 (an animation, a dragged edge, a hidden part) sends no size and the pane keeps its own
@@ -1660,7 +1665,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-09 — scripts/e2e_access.py, scripts/e2e_ws.py, web/test/e2e_signin.mjs, `node web/test/e2e_live.mjs signin` (a renewed context, delayed sign-in installation and a genuine refusal), web/test/proof.test.mjs, terminumd/src/auth/web_tests.rs, terminumd/src/auth/signin_tests.rs, terminumd/src/auth/credential_tests.rs, terminumd/src/auth/checks_tests.rs, terminumd/src/auth/websignin_tests.rs, terminumd/src/umask_tests.rs
 - [x] AC-10 — terminumd/src/auth/checks_tests.rs, scripts/e2e_access.py
 - [x] AC-12 — terminumd/src/theme_tests.rs, web/test/e2e_live.mjs, web/test/e2e_split.mjs, web/test/e2e_liveprogs.mjs
-- [x] AC-13 — `cargo test page::zoom`, `cargo test page::sizing` (a refused resize undone, a resize on its way, an agent's window left as it is), scripts/e2e_sizing.py, scripts/e2e_attach.py, scripts/e2e_sizestale.py, scripts/e2e_core.py, web/test/e2e_screen.mjs, web/test/e2e_livesplit.mjs, web/test/e2e_live.mjs, web/test/e2e_liveprogs.mjs (real Claude Code looked at: its history holds the answer once)
+- [x] AC-13 — `cargo test page::zoom`, `cargo test page::sizing` (a refused resize undone, a resize on its way, an agent's window left as it is), scripts/e2e_sizing.py, scripts/e2e_attach.py, scripts/e2e_sizestale.py, scripts/e2e_core.py, web/test/e2e_screen.mjs, web/test/e2e_livesplit.mjs, web/test/e2e_live.mjs, web/test/e2e_liveprogs.mjs (real Claude Code looked at: its history holds the answer once), web/test/e2e_phonegrid.mjs (a touch screen's keyboard)
 - [x] AC-18 — web/test/e2e_tmux.mjs, web/test/e2e_hold.mjs, web/test/e2e_phonerow.mjs, web/test/e2e_sheets.mjs, web/test/e2e_fold.mjs, web/test/onekbd.test.mjs, web/test/e2e_touchkeys.mjs (the keyboard's light, a hardware keyboard, the cursor), web/test/e2e_tabhead.mjs (a tablet's header)
 - [x] AC-19 — terminumd/src/settings_tests.rs, web/test/e2e_signin.mjs, web/test/e2e_live.mjs, web/test/e2e_tmux.mjs
 - [x] AC-20 — scripts/bench_load.py, scripts/bench_echo.py, terminumd/benches/frame.rs (`cargo bench frame`)
