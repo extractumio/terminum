@@ -190,7 +190,8 @@ def keys(root, steps, env=None):
         docs, every_test, tooled = POLICY.get(name, BY_NAME)
         tests = () if every_test else reads.tests_of(command)
         read = [p for p in content if (docs or not is_gate_doc(p)) and (every_test or p in tests or not TESTS.fullmatch(p))]
-        found[name] = key(content, read, tools() if tooled else "")
+        flavor = f"|{command}" if name.startswith("live-boards-") else ""
+        found[name] = key(content, read, (tools() if tooled else "") + flavor)
     return found
 
 

@@ -1220,6 +1220,15 @@ Scenario: AC-200 edge — the pinned commit's own code runs
 ### AC-201 — The full run: a pass per step, one honest retry, a clean environment, a record [SHOULD / P1]
 
 ```gherkin
+Scenario: AC-201 happy path — independent board suites
+  Given enough CPU, memory and process capacity for two isolated browser runs
+  When the full gate runs a browser's board step
+  Then each named suite including Notes runs once across two private servers
+  And both lanes must finish, with any failed suites reported together
+  And a missing result or incomplete lane fails the entire step
+  And constrained machines, named retries and timing checks run serially
+  And the measurement and pass keys distinguish serial and parallel commands
+
 Scenario: AC-201 happy path — a second run runs the red step only
   Given make check on content 3f9a21c40b7d5e11 passed every step but live-webkit
   When make check runs again on the same content
