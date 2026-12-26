@@ -3,11 +3,12 @@
 // shown session runs on and, for the project in view, of its agents' kinds on the machines they start on (neither in
 // view: this machine's), and its agents' own token limits, side by side where the list has the width. A window is a
 // bar, its fill what is used, over a caption: its name, then when it resets; its hover says the percent. A part's
-// windows stand in one line. A subscription's head is its mark beside its lines, its name in the hover; with two
-// machines in view each keeps its name and host over its lines. A kind with no windows says why in its head: its
-// account has no limits, its usage command failed, or the shown session's own kind was not read on its machine.
-// Nothing known: nothing shown.
-import { el } from "./listparts.js";
+// windows stand in one line. A subscription's head is its mark beside its lines, its name in the hover; a kind with no
+// windows says why where its lines would be: its account has no limits, its usage command failed, or the shown
+// session's own kind was not read on its machine. Parts of a machine other than the shown session's (none shown: this
+// machine) stand under their machine's name, a line per machine, the agents' own limits after them. Nothing known:
+// nothing shown.
+import { el, part as node } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
 import { label, level, limitsOf } from "./limits.js";
 import { agentColor, api, readMeta, thisMachine } from "./kanbanutil.js";
@@ -29,15 +30,10 @@ function line(name, used, { note = "", bad = false, title = "" } = {}) {
   return row;
 }
 
-/** `part` with its head and its windows in one line; `--n`: how many, for the room it asks (navlimits.css). */
-function filled(part, head, wins) {
-  part.append(head);
-  if (!wins.length) return part;
-  const row = el("div", "limwins");
-  row.append(...wins);
+/** `wins` in one line, a part's windows; `--n` on `part`: how many, for the room it asks (navlimits.css). */
+function windowsOf(part, wins) {
   part.style.setProperty("--n", wins.length);
-  part.append(row);
-  return part;
+  return node("div", "limwins", ...wins);
 }
 
 /** A subscription's window at `now`: what is used and when it resets; its reset time passed: started anew. */
@@ -57,31 +53,33 @@ const unread = (kind, who, host) => `${who} on ${host || thisMachine()}: not rea
 export function navLimits({ box, inView, shown = () => null, agents, readings }) {
   function draw() {
     const p = inView(), here = shown(), now = Date.now() / 1000, { subs, own } = limitsOf(p, agents(), readings(), here);
-    const parts = [], oneHost = new Set(subs.map((s) => s.host)).size < 2;   // else a part's host's name tells it apart
+    const byHost = new Map(), mine = [];   // a machine's parts by its name ("" for this machine), then the agents' own
     for (const s of subs) {
-      const windows = s.reading.at != null ? s.reading.windows ?? [] : [], who = agentName(s.kind) ?? s.kind;
-      const part = el("div", `limpart${windows.length && old(s.reading, now) ? " stale" : ""}${windows.length && oneHost ? " marked" : ""}`), head = el("div", "limhead");
-      head.append(agentMark({ agent: s.kind }, 12), el("span", "limwho", who), el("span", "limwhere", s.host || ""));
-      if (!windows.length) head.append(el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
-      const on = s.host || thisMachine();
-      head.title = windows.length ? `${who}'s subscription on ${on}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
+      const windows = s.reading.at != null ? s.reading.windows ?? [] : [], who = agentName(s.kind) ?? s.kind, on = s.host || thisMachine();
+      const part = el("div", `limpart marked${windows.length && old(s.reading, now) ? " stale" : ""}`), mark = agentMark({ agent: s.kind }, 12);
+      part.title = windows.length ? `${who}'s subscription on ${on}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
         : s.reading.no_limits ? `${who} on ${on}. ${whence(s.kind, s.reading)}` : s.reading.failed ? `${who} on ${on}. ${failure(s.reading)}` : unread(s.kind, who, s.host);
-      parts.push(filled(part, head, windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, now))));
+      mark.title = part.title;   // not its name alone, which would hide the part's hover over it
+      part.append(node("div", "limhead", mark), windows.length ? windowsOf(part, windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, now)))
+        : el("span", "limsaid", s.reading.no_limits ? "no limits" : "not read"));
+      if (!byHost.has(s.host)) byHost.set(s.host, []);
+      byHost.get(s.host).push(part);
     }
     for (const o of own) {
-      const part = el("div", "limpart"), head = el("div", "limhead"), dot = el("span", "limdot");
-      dot.style.background = agentColor(o.agent);
-      head.append(dot, el("span", "limwho", o.agent.name), el("span", "limwhere", "tokens"));
-      head.title = `${o.agent.name}'s own limits: terminum's count of its tokens in the last 7 and 30 days, of every project`;
-      parts.push(filled(part, head, o.bars.map((b) => line(b.label, b.used, { bad: b.used > 100, note: b.used > 100 ? "over" : "", title: `${b.label}: ${Math.round(b.used)}% of its limit` }))));
+      const part = el("div", "limpart"), dot = el("span", "limdot");
+      dot.style.setProperty("--dot", agentColor(o.agent));
+      part.title = `${o.agent.name}'s own limits: terminum's count of its tokens in the last 7 and 30 days, of every project`;
+      part.append(node("div", "limhead", dot, el("span", "limwho", o.agent.name), el("span", "limwhere", "tokens")),
+        windowsOf(part, o.bars.map((b) => line(b.label, b.used, { bad: b.used > 100, note: b.used > 100 ? "over" : "", title: `${b.label}: ${Math.round(b.used)}% of its limit` }))));
+      mine.push(part);
     }
-    box.hidden = !parts.length;
-    if (!parts.length) return box.replaceChildren();
-    const head = el("div", "limtitle");
-    head.append(el("span", null, "Limits"), el("span", "limscope", (p ? [p.name, here?.host] : [here?.host || thisMachine()]).filter(Boolean).join(" · ")));
-    const row = el("div", "limparts");
-    row.append(...parts);
-    box.replaceChildren(head, row);
+    box.hidden = !byHost.size && !mine.length;
+    if (box.hidden) return box.replaceChildren();
+    const head = node("div", "limtitle", el("span", null, "Limits"), el("span", "limscope", (p ? [p.name, here?.host] : [here?.host || thisMachine()]).filter(Boolean).join(" · ")));
+    // every part on the machine the title means: one line; else a machine's name over its parts tells whose they are
+    if ([...byHost.keys()].every((host) => host === (here?.host ?? ""))) return box.replaceChildren(head, node("div", "limparts", ...[...byHost.values()].flat(), ...mine));
+    box.replaceChildren(head, ...[...byHost].map(([host, parts]) => node("div", "limgroup", el("div", "limhost", host || thisMachine()), node("div", "limparts", ...parts))),
+      ...(mine.length ? [node("div", "limparts", ...mine)] : []));
   }
   setInterval(() => { if (!box.hidden && !document.hidden) draw(); }, 60_000);   // a reset's day becomes its hour, a window passes its reset
   return { draw };

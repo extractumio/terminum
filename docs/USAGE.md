@@ -370,7 +370,7 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
 - **Limits** under the session list, on both pages: for the machine the shown session runs on and
   its project, redrawn for each session you show (no session: this machine),
   a bar for each subscription window (5h, week, a month when the account has one): the fill is
-  what is used, under it the window's name and when it resets; then the agents' own token limits, side by side where the list is wide enough. A kind whose account has no subscription limits
+  what is used, under it the window's name and when it resets; then the agents' own token limits, side by side where the list is wide enough. A subscription is told by its agent's mark, its name and machine in the hover; limits of a machine other than the shown session's stand under that machine's name. A kind whose account has no subscription limits
   says "no limits", one whose usage command failed "not read", as does the shown session's agent when
   nothing read it on that machine. Hover a bar for its percent and the details. A host no pool
   agent names is read only from its sessions: Codex at each turn's end, Claude Code from a status
