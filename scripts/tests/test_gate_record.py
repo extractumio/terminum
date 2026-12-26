@@ -150,7 +150,7 @@ class Record(Repo, unittest.TestCase):
     def test_ac315_cases_keep_only_closed_identifiers_across_log_rotations(self):
         log = self.repo / "gate.log"
         log.with_suffix(".log.1").write_text("FAIL [webkit 390×844] AC-310 check title\n")
-        log.write_text("PASS AC-310\nFAIL AC-245 failure details\nFAIL unknown\nPASS AC-007\n")
+        log.write_text("PASS AC-310\nFAIL AC-245 failure details\nFAIL unknown\nPASS AC-07\n")
         self.assertEqual(gate_record.failure_cases(gate_record.log_lines(log)), ["AC-245", "webkit/AC-310"])
 
 

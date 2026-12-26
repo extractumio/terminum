@@ -21,6 +21,7 @@ fn ac315_local_and_mac_have_separate_owners_even_when_nightly_arrives_first() {
     f.store.with(|tx| {
         let title="Bug: the nightly full run is red at e2e_supervisor_runaway on aaaaaaaaa (P1)";
         assert!(review::check_duplicate(tx,PROJECT,title).unwrap_err().contains("Operator"));
+        review::check_duplicate(tx,PROJECT,"the nightly full run is red at build on aaaaaaaaa")?;
         let ids=observe(tx,PROJECT,&g,NOW)?;
         assert_eq!(ids.len(),2);
         let local=ops::get(tx,&ids[0])?;
