@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-13 on a phone, against a fake terminumd (fake.mjs): the on-screen keyboard and the hot keys
-// panel make the view shorter and never a pane on the normal screen (a coding agent prints its
+// panel make the view shorter and never a coding agent's pane on the normal screen (it prints its
 // screen anew on every size, and an input taller than a short pane leaves its rows in tmux's
-// history); a full-screen program is its grid and gets the view's rows. AC-40: a cursor that moves
+// history), also after Files took the terminal's place; a full-screen program and a shell are
+// their grid and get the view's rows. AC-40: a cursor that moves
 // above the view brings its row to the view's top, the input's lines under it kept in sight.
 // Alone: node web/test/e2e_all.mjs webPhoneGrid.
 
@@ -38,6 +39,18 @@ export async function webPhoneGrid(browser) {
   check("AC-13 a phone: the keyboard and the hot keys panel leave a normal-screen pane its rows (the view scrolls those it does not hold)",
     tall.rows > fits + 5 && typing.rows === tall.rows && shorter.rows === tall.rows && sizes().every((m) => m.rows === tall.rows),
     JSON.stringify({ tall, typing, shorter, fits, all: sizes().map((m) => m.rows) }));
+
+  // Files takes the terminal's place and gives it back, the keyboard still up: the rows are kept
+  await page.locator("#views button", { hasText: "Files" }).click();
+  await pause(page, 500);
+  await page.locator("#views button", { hasText: "Terminal" }).click();
+  await pause(page, 500);
+  await page.evaluate(() => document.getElementById("kbd").focus());
+  await pause(page, 1100);                                        // a key sends the size once a second
+  await page.keyboard.type("c");
+  const after = await settled();
+  check("AC-13 a phone: Files shown and the terminal again, the keyboard up: the pane still has its rows", after.rows === tall.rows && sizes().every((m) => m.rows === tall.rows),
+    JSON.stringify({ after, all: sizes().map((m) => m.rows) }));
 
   // a full-screen program is its grid: it gets the rows the view holds, and the pane its own again after it
   box(true);
@@ -75,4 +88,16 @@ export async function webPhoneGrid(browser) {
   check("AC-40 a phone: a cursor that moved above the view comes to the view's top, the input's lines under it in sight",
     seen.top >= 0 && seen.top <= seen.h && seen.rows >= 8, JSON.stringify(seen));
   await page.close();
+
+  // a shell is its grid: its pane follows the view under the keyboard
+  const sh = await openPage(browser, { device: PHONE });
+  await drawn(sh.page);
+  const shSizes = () => sh.sent.filter((m) => m.t === "size");
+  await pause(sh.page, 800);
+  const open = shSizes().at(-1);
+  await sh.page.setViewportSize(KEYBOARD);
+  await pause(sh.page, 1000);
+  const under = shSizes().at(-1);
+  check("AC-13 a phone: a shell's pane follows the view under the keyboard", under.rows < open.rows - 5, JSON.stringify({ open, under }));
+  await sh.page.close();
 }

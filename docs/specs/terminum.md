@@ -591,10 +591,11 @@ Scenario: AC-13 edge — a coding agent on the normal screen
   And a shell, a full-screen program and an agent on the alternate screen (Claude Code's fullscreen TUI, Codex) are sized as the happy path says
   And terminumd's log names each resize it makes ("sizing.resize"): the page, whether it came through a proxy, the pane, the window's size before and after, and why (the pane opened, the page active, its view, a key)
 Scenario: AC-13 edge — a touch screen's keyboard
-  Given an iPhone's page sized %3, on the normal screen, to 46×32
+  Given an iPhone's page sized %3 to 46×32, Claude Code there in its default TUI (or Codex on the normal screen)
   When the on-screen keyboard or the hot keys panel comes up, the view holds 14 rows, and the page types
-  Then the page still sends 46×32 and the window keeps it: on a touch screen a pane on the normal screen has the most rows the view held at its width, and the view scrolls the rows it does not hold; a coding agent prints its screen anew on every size, and an input taller than a short pane leaves its rows in tmux's history, read there as lines and blocks said twice
-  And a full-screen program (AC-05) gets the rows the view holds, and the pane its own rows again when it ends
+  Then the page still sends 46×32 and the window keeps it: on a touch screen a coding agent's pane on the normal screen has the most rows the view held at its width, also after Files or View took the terminal's place, and the view scrolls the rows it does not hold; such an agent prints its screen anew on every size, and an input taller than a short pane leaves its rows in tmux's history, read there as lines and blocks said twice
+  And a shell, a full-screen program and an agent on the alternate screen get the rows the view holds, and an agent back on the normal screen its own rows with the size the page sends then
+  And a pane just opened is taken for the normal screen until its first frame
 Scenario: AC-13 edge — the smallest and the largest grid
   When a page's view holds fewer than 45×14 cells (a phone's split, a narrow window, big text) or more than 240×70 (a large display)
   Then terminumd sizes the window to 45 to 240 columns and 14 to 70 rows: an iPhone in portrait at 13 px holds the smallest, about a 1920×1200 window the largest; a pane wider than the view is drawn as AC-04 says, rows the view does not hold scroll, and a view larger than the grid leaves the rest blank; a view under 20×5 (an animation, a dragged edge, a hidden part) sends no size and the pane keeps its own

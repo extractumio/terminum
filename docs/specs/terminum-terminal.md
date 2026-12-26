@@ -441,7 +441,7 @@ Scenario: AC-37 happy path — Ask about a selection
   And the view stays where it was (typing elsewhere brings it to the cursor): the user reads on from the text asked about
   And in a coding agent's box it is typed, its new lines as Ctrl+J (a new line there), so the agent shows it whole, a long quote in parts, unfolded (terminum.md AC-03)
   But when the agent's box with it would not stay inside the pane, two rows kept (the rows its box and footer take now, 6 when the page has not found the box, plus the quote's rows at the pane's width less 4), it is pasted there (folded) and the blank line typed after it: a coding agent's box taller than the pane breaks its redraw, which then writes over the answer
-  And the pane is measured as the dialog opens, before its field brings a phone's keyboard up (which makes the pane shorter until the dialog closes); a box taller than the screen counts whole
+  And the pane is measured as the dialog opens, before its field brings a phone's keyboard up (which makes a shell's pane shorter until the dialog closes); a box taller than the screen counts whole
   And in a shell, where Ctrl+J would run the line, it is pasted with the blank line inside the paste
   When the shown pane runs a coding agent and the user presses Send to Agent (left of Add to Chat) instead
   Then the same text, without the blank line after the question, is typed (or pasted, by the same rule) into the agent's box and Enter follows 0.2 s later (an Enter in the same read as a paste is a new line to Claude Code), so the agent gets it at once, and the view goes to the input, where the answer comes; in a shell the button is not shown
