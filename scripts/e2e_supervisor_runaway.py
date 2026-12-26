@@ -102,11 +102,21 @@ def main():
               and not db("SELECT 1 FROM supervisor_rounds"), (shadow, run_of(task)))
 
         # The detector's holds become eligible as after a week attached; a fresh report makes the collector look again.
-        scan = f'$.detectors."{RULE}"'
-        db("UPDATE project_supervisor SET attachment = json_set(attachment, '$.attached_at', ?, ?, json('true')) "
-           "WHERE project = ?", (at - 8 * DAY, scan + ".can_run", project))
+        # A pass that read the attachment before this write saves its own copy back over it, so the wait writes it
+        # again until it holds; a usage report alone makes no pass due (AC-217), so each write adds a journal row.
+        scan, attached = f'$.detectors."{RULE}"', at - 8 * DAY
+
+        def eligible():
+            if db("UPDATE project_supervisor SET attachment = json_set(attachment, '$.attached_at', ?, ?, json('true')) "
+                  "WHERE project = ? AND (json_extract(attachment, '$.attached_at') IS NOT ? "
+                  "OR json_extract(attachment, ?) IS NOT 1) RETURNING 1", (attached, scan + ".can_run", project, attached,
+                                                                          scan + ".can_run")):
+                db("INSERT INTO supervisor_changes (project, source, source_id) VALUES (?, 'usage', 'runaway-hold')",
+                   [project])
+            return [h for h in stops(task) if h[1] == 0]
+
         spend(original, int(time.time()), 1)
-        live = wait_for(lambda: [h for h in stops(task) if h[1] == 0], bool, 40, 0.5, last=True)
+        live = wait_for(eligible, bool, 40, 0.5, last=True)
         held = call(path + "/screen")["holds"]
         check("AC-245 code stops the named run without a round: the task FAILED, its pane kept, RUN its undo",
               live and call(f"/api/tasks/{task}")["status"] == "FAILED" and run_of(task)[0][0] == original
