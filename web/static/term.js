@@ -195,7 +195,10 @@ export class TermView {
     if (!cur) return this.toBottom();
     const t = this.term.getBoundingClientRect(), r = cur.getBoundingClientRect();
     const margin = 2 * (r.height || 16);
-    if (r.bottom > t.bottom - margin || r.top < t.top) this.term.scrollTop += r.bottom - (t.bottom - margin);
+    // below the view: up to two rows over its end; above it: down to its top, no further (a tap on
+    // the first line of a tall input keeps the lines under it in sight)
+    if (r.bottom > t.bottom - margin) this.term.scrollTop += r.bottom - (t.bottom - margin);
+    else if (r.top < t.top) this.term.scrollTop -= t.top - r.top;
     this.updateBottom();
   }
 
