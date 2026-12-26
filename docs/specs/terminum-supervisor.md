@@ -1640,7 +1640,12 @@ Scenario: AC-298 failure — change of authority or evidence
   Given a queued experiment
   When the owner disables consent, the task changes scope or the evidence expires
   Then no automatic run starts
-  And a failed experiment cannot retrigger itself
+  And a failed experiment cannot retrigger itself without a fresh direct failure
+
+Scenario: AC-298 edge — project measures
+  Given a project emits versioned performance readings under project_<name>_ms or project_<name>_mb
+  Then use the same material slowdown and repeated evidence tests as for built-in timings and memory
+  And no project reading supplies a command or identifies itself as a failed check
 ```
 
 ### AC-302 — Comparable work and measured value [MUST / P0]
@@ -1655,7 +1660,7 @@ Scenario: AC-302 happy path — act on a completed run
   And stalled P1 prerequisites show the work waiting for them
 
 Scenario: AC-302 edge — sustained cost
-  Given five clean comparable runs of a step taking at least five minutes each
+  Given three clean comparable runs of a step taking at least five minutes each
   When their maximum is within 20 percent of their minimum
   Then show an optimization with a target 15 percent below the minimum
   And the screen separates verified savings, repair effort and useful signal counts
@@ -1695,10 +1700,17 @@ Scenario: AC-303 edge — old P1
   And leave the decision to the owner unless AC-315 proves recovery
   And retire closed tasks' operational signals while retaining records and critical reports
 
+Scenario: AC-303 happy path — independent critique
+  Given comparable costly operations and permission to optimize
+  Then assess each opportunity for expected savings, effort, risk and disproof before implementation
+  And require an independent review for each optimization, without a weekly quota
+  And preserve the project limits and repair priority
+  And reserve the primary attention list for evidence of impact and detached in-progress work after a day
+
 Scenario: AC-303 edge — bounded optimization
   Given two clean expensive timings
   Then show potential savings for the observed week and estimated runs to recover agent time
-  And require five stable samples and separate authorization for automatic optimization
+  And require three stable samples and separate authorization for automatic optimization
   And preserve the ordinary severity filter for unrelated tasks
   And an identical completion notification adds no gate sample
 
@@ -1706,16 +1718,39 @@ Scenario: AC-303 edge — the owner's optimization switch
   Given "Optimize expensive steps" off in Project Settings → Auto-Dispatch
   Then no measured optimization is a candidate, whatever ordinary P2 and measured repairs allow
   When the owner ticks it
-  Then a ready optimization is a candidate at the next gate collection, ordinary P2 still off
+  Then its independent review is a candidate at the next gate collection, ordinary P2 still off
 ```
 
 ### AC-315 — Blocking checks and unattended recovery [MUST / P0]
 
 ```gherkin
+Scenario: AC-315 happy path — one accountable repair
+  Given concurrent Mac and local rehearsal failures at the same commit
+  Then identify each direct failure by runner, step, commit, version, original log and available case evidence
+  And keep the Mac blocker separate from each local step, including newly added steps
+  And the nightly and the Operator share the repair for the same failure in either arrival order
+  And a successful retry supplies evidence of instability without claiming a direct blocker
+  And a detached return stays visible with its next step until the repair reaches publication
+  And a failed or changed check cannot earn savings from incomparable measurements
+
+Scenario: AC-315 edge — review before Verify
+  Given a measured change confined to the failing end-to-end test or an optimization of a board test
+  Then require a fresh independent Dispatcher review of the exact change before Verify
+  And reject modified checks, relaxed assertions, permission changes and high-risk surfaces
+  And recheck approval before publishing, with review tasks unable to integrate
+  And keep the measured task open while its submission awaits publication
+
+Scenario: AC-315 edge — repaired check changes
+  Given a published failure repair and a revised check on its runner
+  When two fresh direct passes of that check on one revised workload follow publication
+  Then show health on the revised check separately from attributed improvement
+  And retain both versions, while missing, cached and unrelated checks supply no recovery
+
 Scenario: AC-315 happy path — release blocked outside the main suite
   Given an authorized Operator with measured repairs and only ordinary P0 dispatch
   When a fresh direct versioned rehearsal blocker fails on the project line
-  Then one task "Repair blocking check release.failure", Bug, P1, with a 30-minute budget, is made at once under the existing repair limits, its text naming the commit and "Inspect the rehearsal summary and the blocking runner log for this commit."
+  Then create one P1 Bug with a 30-minute budget under the existing repair limits
+  And name the Mac runner, commit, workload, metric and original log when the record carries its content ID
   And neither a local pass nor an unavailable, reused or unversioned check proves recovery
 
 Scenario: AC-315 happy path — recovery before work starts
@@ -2065,8 +2100,10 @@ The ledger is the audit record. Log stable event names with project and record I
 
 ### Measured improvements (AC-298, AC-302, AC-303, AC-315)
 
-The gate probe accepts fixed step IDs, numeric observations and commits on the local
-first-parent line. Rehearsal failures include retries. The last two failures or two slow
+The gate probe accepts individual rehearsal step IDs (lowercase identifiers up to 64 bytes),
+numeric observations and commits on the local first-parent line. Skip unexecuted steps.
+One direct failure with a content ID qualifies. A successful retry breaks clean timing
+windows and is ineligible as a direct failure. Two legacy failures or two slow
 runs qualify if both are within seven days and the latest within two. Compare speed with
 the preceding three samples within 21 days. Require a 30% increase and a floor of 5 ms
 for echo or cached pages, 25 ms for cold listings, 10 MB for RSS or 30 seconds for timed work.
@@ -2081,7 +2118,7 @@ Keep the contiguous suffix of the latest workload after first-parent filtering. 
 rehearsal steps by command, tools and test inputs, product measurements by benchmark inputs
 and tools, and single-task batches by stage commands and candidate test and runner trees.
 Exclude unversioned measurements from admission and proof. A newer workload retires an
-untouched pending episode. Retain the task and history. Five clean timings at least 300 s
+untouched pending episode. Retain the task and history. Three clean timings at least 300 s
 each, maximum at most 120% of minimum, qualify for a P2 optimization targeting 85% of minimum.
 The owner grants optimization separately from repairs and ordinary P2 work. Preserve
 existing repair plus P2 opt-ins on upgrade. Recheck consent at selection, start and publication.
@@ -2093,7 +2130,7 @@ Keep the latest submitted full commit for each experiment. Prefer its own Dispat
 An exact subsequent publication through another task in that project may establish the
 candidate. The published candidate anchors first-parent proof. A closed experiment without
 publication stops pending work. Missing workload or ancestry cannot establish savings.
-A stale P1 review uses task activity, fixed nightly step names and the two latest clean
+A stale P1 review uses task activity, recorded nightly step names and the two latest clean
 versioned outcomes after that activity. A retry or unrelated green run cannot prove recovery.
 External CI and ambiguous titles need manual reproduction. Keep red-target rechecks with Dispatcher.
 
@@ -2105,8 +2142,22 @@ passes after creation, ordered on the first-parent line within the same freshnes
 windows as admission. Record both times and commits as recovered without an agent.
 Exclude integration targets, manual tasks, other agents, changed scope and linked work.
 
+The Operator owns canonical nightly repairs when enabled. Reserve them for direct
+evidence. Keep the runner and step separate, include the source commit, version, original
+log and closed case IDs. An agent cannot finish a submitted experiment before publication.
+A detached measured P1 returned red or conflicting can resume once after a day on fresh
+direct evidence without user intervention. A first unpublished attempt can be replaced
+once on a later failure. Never resume a withdrawn entry, an edited scope or a human wait.
+Two later direct passes on a revised check establish health separately from attribution.
+Keep both workload IDs and withhold savings.
+
+Each optimization requires a separate ten-minute Dispatcher critique of impact, risk,
+effort and falsifiable evidence. A review cannot integrate. Review a small isolated edit
+of the affected existing end-to-end test before Verify. Pin submission and blob identities,
+exclude changed assertions, budgets, mixed paths and T2 or higher, and recheck at publication.
+
 For signals first seen over 30 days, divide distinct non-shadow signals with a right and no
-wrong latest action verdict by all distinct non-shadow signals. Show unjudged counts.
+wrong latest action verdict by judged non-shadow signals. Show unjudged counts separately.
 For experiments started over 30 days, count verified improvements, agent budget seconds and
 estimated priced usage. Missing prices stay unknown. Count only the first confirming pair's
 estimated seconds saved against baseline for an improved time metric. Separate CI time from

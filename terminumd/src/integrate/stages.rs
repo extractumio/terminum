@@ -89,8 +89,12 @@ pub fn verify_step(store: &Store, runner: &dyn Runner, home: &Path, now: i64) ->
                              None => integration::verify_tree_in(home, &r.get::<_, String>(3)?, r.get(2)?),   // a row without it: where it is made today
                          } }))?;
         let next: Vec<(String, String, String)> = ops::rows(tx, "SELECT e.task, e.project, e.commit_sha FROM integration_entries e JOIN project_integration i ON i.project = e.project
-            WHERE e.stage = 'verifying' AND i.is_on = 1 AND NOT EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task) ORDER BY e.queued_at",
-            [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            WHERE e.stage = 'verifying' AND i.is_on = 1 AND NOT EXISTS (SELECT 1 FROM integration_verifies v WHERE v.task = e.task)
+            AND NOT EXISTS (SELECT 1 FROM supervisor_reviews v JOIN tasks c ON c.id=v.task
+                WHERE v.source=e.task AND v.patch LIKE e.commit_sha || ':%' AND v.decision IS NULL
+                AND c.archived_at IS NULL AND c.status IN ('TODO','IN PROGRESS') AND c.created_at>?1)
+            ORDER BY e.queued_at",
+            [now-86400], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok((runs, next, red_recheck::due(tx, now)?))
     };
     let work = store.snapshot(SCHEMA_VERSION, |tx| {
@@ -219,10 +223,17 @@ fn start(store: &Store, runner: &dyn Runner, home: &Path, task: &str, project: &
     if store.snapshot(SCHEMA_VERSION, |tx| crate::supervisor::experiments::measured(tx,task))? {
         let result = super::engine::target_now(&p).and_then(|base| {
             let fork = git::run(&p.repo, &["merge-base",&base,commit])?;
-            crate::supervisor::experiments::guard(store,project,&[task.to_owned()],&p.repo,fork.trim(),commit)
+            crate::supervisor::experiment_review::check(store,project,&[task.to_owned()],&p.repo,fork.trim(),commit,Some(now))
         });
-        if let Err(why) = result {
-            return store.with(|tx| bs::give_back(tx,task,&why,Left::Red,now));
+        match result {
+            Ok(true) => return Ok(()),
+            Ok(false) => (),
+            Err(why) => return store.with(|tx| {
+                if crate::supervisor::experiment_review::current(tx,task,commit)? {
+                    bs::give_back(tx,task,&why,Left::Red,now)?;
+                }
+                Ok(())
+            }),
         }
     }
     let line = stages_line(&p.s.prepare, &p.s.verify, true);

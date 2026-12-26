@@ -22,6 +22,9 @@ struct GateLine {
     at_unix: Option<i64>,
     by: Option<String>,
     blocking_check: Option<String>,
+    content: Option<String>,
+    #[serde(default)]
+    failed_cases: Vec<String>,
     result: Option<String>,
     #[serde(default)]
     steps: BTreeMap<String, Step>,
@@ -33,6 +36,9 @@ struct Step {
     seconds: Option<f64>,
     #[serde(default)]
     retried: Vec<String>,
+    #[serde(default)]
+    failed_cases: Vec<String>,
+    skip: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -53,6 +59,35 @@ pub(super) struct Sample {
     pub value: f64,
     #[serde(default)]
     pub workload: String,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub origin: Option<Origin>,
+}
+
+impl Sample {
+    pub(super) fn retried(&self)->bool { self.origin.as_ref().is_some_and(|r|r.retry) }
+
+    pub(super) fn direct_failure(&self,metric:&str)->bool {
+        self.value==1. && !self.retried() && (metric==BLOCKER || (metric.ends_with(".failure") && self.origin.is_some()))
+    }
+}
+
+/// Only terminal evidence of a direct rehearsal, never arbitrary log text.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Origin {
+    pub log: String,
+    pub cases: Vec<String>,
+    pub retry: bool,
+}
+
+fn origin(content: Option<&str>, name: &str, cases: &[String], retry: bool) -> Option<Origin> {
+    let Some(id) = content.filter(|s| s.len()==16 && s.bytes().all(|b| b.is_ascii_hexdigit())) else {
+        return retry.then(||Origin {log:String::new(),cases:Vec::new(),retry});
+    };
+    let cases = cases.iter().filter(|s| {
+        let v = s.strip_prefix("chromium/").or_else(||s.strip_prefix("webkit/")).unwrap_or(s);
+        v.strip_prefix("AC-").is_some_and(|n| (2..=5).contains(&n.len()) && n.bytes().all(|b|b.is_ascii_digit()))
+    }).take(24).cloned().collect();
+    Some(Origin { log: format!(".checks/{id}.{name}.log"), cases, retry })
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -83,9 +118,9 @@ fn legacy_time(text: &str) -> Option<i64> {
 }
 
 pub(super) fn tracked(name: &str) -> bool {
-    matches!(name, "test" | "panel" | "page" | "live-chromium" | "live-webkit"
-                        | "live-boards-chromium" | "live-boards-webkit" | "e2e_supervisor" | "e2e_core"
-                        | "e2e_hooks" | "e2e_isolation" | "e2e_supervisor_probes" | "e2e_supervisor_rounds")
+    !name.is_empty() && name.len() <= 64 && name.starts_with(|c:char| c.is_ascii_lowercase())
+        && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c,b'-'|b'_'))
+        && !matches!(name, "release" | "integration" | "mac")
 }
 
 /// External CI names identify related nightly checks only.
@@ -95,7 +130,8 @@ pub(super) fn related_steps(title:&str) -> Vec<&str> {
         match word {
             "e2e_panel" => steps.push("panel"),
             "e2e_live" => steps.extend(["live-chromium","live-webkit","live-boards-chromium","live-boards-webkit"]),
-            _ if tracked(word) => steps.push(word),
+            _ if word.starts_with("e2e_") && tracked(word) => steps.push(word),
+            "panel" | "test" | "page" | "live-chromium" | "live-webkit" | "live-boards-chromium" | "live-boards-webkit" => steps.push(word),
             _ => (),
         }
     }
@@ -104,7 +140,7 @@ pub(super) fn related_steps(title:&str) -> Vec<&str> {
     steps
 }
 
-fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
+pub(super) fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
     let mut file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path).map_err(|err| if err.kind() == std::io::ErrorKind::NotFound { Failure::Unavailable } else { Failure::Invalid })?;
     let attrs = file.metadata().map_err(|_| Failure::Invalid)?;
@@ -131,31 +167,34 @@ fn read(path: &Path, through: i64) -> Result<Gate, Failure> {
         if at > through { continue; }
         let performance = row.kind == "performance";
         if let Some(sha) = row.commit.filter(|s| crate::integrate::git::is_commit(s)) {
-            let mut add = |component: &str, name: String, value: f64| {
+            let mut add = |component: &str, name: String, value: f64, origin: Option<Origin>| {
                 let series = samples.entry(name).or_default();
                 if value.is_finite() && value >= 0. && series.last().is_none_or(|last| last.at < at) {
                     let workload = row.workloads.get(component).filter(|id|
                         id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())).cloned().unwrap_or_default();
-                    series.push(Sample { at, commit: sha.clone(), value, workload });
+                    series.push(Sample { at, commit: sha.clone(), value, workload, origin });
                 }
             };
             if let Some(value) = blocker {
-                add("release", BLOCKER.into(), value);
+                add("release", BLOCKER.into(), value, origin(row.content.as_deref(),"mac",&row.failed_cases,false));
             } else if performance {
-                for (metric, value) in row.metrics {
-                    if matches!(metric.as_str(), "echo_ms" | "listing_ms" | "page_ms" | "rss_mb") {
-                        add(&metric, metric.clone(), value);
+                for (metric, value) in row.metrics.into_iter().take(32) {
+                    let project=metric.strip_prefix("project_").is_some_and(|id|tracked(id)
+                        && (id.ends_with("_ms") || id.ends_with("_mb")));
+                    if project || matches!(metric.as_str(), "echo_ms" | "listing_ms" | "page_ms" | "rss_mb") {
+                        add(&metric, metric.clone(), value, None);
                     }
                 }
             } else if row.by.as_deref() == Some("rehearse") {
                 for (name, step) in &row.steps {
-                    if !tracked(name) { continue; }
+                    if !tracked(name) || step.skip.is_some() { continue; }
                     match step.result.as_deref() {
                         Some("pass") if step.retried.is_empty() => {
-                            add(name, format!("{name}.failure"), 0.);
-                            if let Some(seconds) = step.seconds { add(name, format!("{name}.seconds"), seconds); }
+                            add(name, format!("{name}.failure"), 0., None);
+                            if let Some(seconds) = step.seconds { add(name, format!("{name}.seconds"), seconds, None); }
                         }
-                        Some("fail" | "pass") => add(name, format!("{name}.failure"), 1.),
+                        Some("fail" | "pass") => add(name, format!("{name}.failure"), 1.,
+                            origin(row.content.as_deref(), name, &step.failed_cases, !step.retried.is_empty())) ,
                         _ => (),
                     }
                 }

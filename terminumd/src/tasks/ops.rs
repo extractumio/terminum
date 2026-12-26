@@ -200,7 +200,6 @@ pub(super) fn set_project_text(tx: &Transaction, project: &str, column: ProjectT
 pub(super) struct ProjectText(&'static str);
 pub(super) const TEMPLATE_COLUMN: ProjectText = ProjectText("task_template");
 pub(super) const LANGUAGE_COLUMN: ProjectText = ProjectText("language");
-
 pub(crate) fn check_project(tx: &Transaction, project: &str) -> Result<(), String> {
     let found: Option<i64> = tx.query_row("SELECT 1 FROM projects WHERE id = ?1", [project], |r| r.get(0)).optional().map_err(sql)?;
     found.map(|_| ()).ok_or_else(|| "That project is gone.".to_string())
@@ -241,7 +240,6 @@ pub fn chosen_project(named: Option<&str>, refusal: &str) -> Result<String, Stri
         Some(p) => Ok(p.to_string()),
     }
 }
-
 pub fn create(tx: &Transaction, author: &str, new: NewTask, at: i64) -> Result<Task, String> {
     let (title, kind) = super::attrs::titled(new.title.trim(), new.kind.as_deref())?;
     let title = check_title(&title)?;
@@ -264,6 +262,7 @@ pub fn create(tx: &Transaction, author: &str, new: NewTask, at: i64) -> Result<T
     };
     check_project(tx, &project)?;
     if let Some(most) = new.by_agent {
+        crate::supervisor::experiment_review::check_duplicate(tx, &project, &title)?;
         let open: i64 = tx.query_row("SELECT count(*) FROM (SELECT 1 FROM tasks WHERE project = ?1 AND by_agent = 1 AND archived_at IS NULL AND status <> 'DONE'
             AND id NOT IN (SELECT task FROM supervisor_task_marks) LIMIT ?2)", rusqlite::params![project, most], |r| r.get(0)).map_err(sql)?;
         if open >= most {

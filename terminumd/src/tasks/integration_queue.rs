@@ -122,11 +122,14 @@ fn ready(tx: &Transaction, who: &Who, id: &str, result: &str) -> Result<(Task, S
 fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, me: &str, at: i64) -> Result<(), String> {
     // with a Prepare or Verify, a commit waits for them before any batch takes it (AC-198); queued again in its
     // place, what its commit before waited for is no longer said: the new one is judged anew (AC-189)
-    let stage = (!s.prepare.is_empty() || !s.verify.is_empty()).then_some("verifying");
+    let stage = (!s.prepare.is_empty() || !s.verify.is_empty() || crate::supervisor::experiments::measured(tx,&t.key)?).then_some("verifying");
     tx.execute("INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at, stage) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                 ON CONFLICT (task) DO UPDATE SET commit_sha = ?3, result = ?4, author = ?5, stage = ?7, waits_for = NULL", rusqlite::params![t.key, t.project, commit, result, me, at, stage]).map_err(sql)?;
     // queued again: a red target's end that it left has nothing to tell it (AC-198)
     tx.execute("DELETE FROM integration_held_left WHERE task = ?1", [&t.key]).map_err(sql)?;
+    if crate::supervisor::experiment_review::source(tx,&t.key)?.is_some() {
+        return Err("An independent review cannot integrate changes.".into());
+    }
     crate::supervisor::experiments::submitted(tx,&t.key,commit)?;
     let short = short(commit);
     if t.status == INTEGRATION {

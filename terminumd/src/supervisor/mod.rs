@@ -9,6 +9,7 @@ mod outcomes;
 pub(crate) mod misses;
 mod measures;
 mod experiment_value;
+pub(crate) mod experiment_review;
 #[cfg(test)]
 mod measures_tests;
 mod outcome_evidence;

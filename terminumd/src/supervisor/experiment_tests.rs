@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 use super::*;
+
+#[path="experiment_loop_tests.rs"]
+mod lifecycle;
 use super::super::{engine_tests::{Fixture, NOW, PROJECT}, register_tests};
 use crate::tasks::auto;
 
@@ -16,7 +19,7 @@ fn fixture(name: &str) -> Fixture {
 }
 
 fn sample(at: i64, value: f64) -> Sample {
-    Sample {at, value, workload:"a".repeat(16), commit:"a".repeat(40)}
+    Sample { origin:None, at, value, workload:"a".repeat(16), commit:"a".repeat(40)}
 }
 
 fn published_batch(f:&Fixture) {
@@ -163,8 +166,14 @@ fn ac302_changed_workload_does_not_authorize_or_verify_a_repair() {
             row.value=0.;
             row.at=NOW+2+i as i64;
         }
+        let last=g.samples.get_mut("panel.failure").unwrap().pop().unwrap();
         evaluate(tx,PROJECT,&g)?;
         assert_eq!(report(tx,PROJECT)?[0]["verdict"],"workload_changed");
+        g.samples.get_mut("panel.failure").unwrap().push(last);
+        evaluate(tx,PROJECT,&g)?;
+        let result=report(tx,PROJECT)?.remove(0);
+        assert_eq!(result["verdict"],"healthy_revised");
+        assert_eq!(result["saved_seconds"],Value::Null);
         Ok(())
     }).unwrap();
     let mut samples=vec![];
@@ -191,6 +200,13 @@ fn ac302_expensive_stable_work_requires_opt_in_and_counts_only_the_first_verifie
         tx.execute("UPDATE projects SET auto_optimize=1,auto_improve=0 WHERE id=?1",[PROJECT]).map_err(sql)?;
         let slug=observe(tx,PROJECT,&g,NOW)?.pop().unwrap();
         let key=ops::get(tx,&slug)?.key;
+        assert!(!allowed(tx,PROJECT,&key,NOW)?);
+        let review:String=tx.query_row("SELECT task FROM supervisor_reviews WHERE source=?1",[&key],|r|r.get(0)).map_err(sql)?;
+        let picks=auto::candidates(tx,PROJECT,&auto::setting(tx,PROJECT)?,NOW,None)?;
+        assert_eq!(picks.len(),1);
+        assert_eq!(picks[0].key,review);
+        tx.execute("UPDATE supervisor_reviews SET decision='approve' WHERE task=?1",[&review]).map_err(sql)?;
+        tx.execute("UPDATE tasks SET status='DONE' WHERE id=?1",[&review]).map_err(sql)?;
         assert!(allowed(tx,PROJECT,&key,NOW)?);
         ops::create(tx,"human",NewTask {title:"Unrelated work".into(),severity:Some("P2".into()),
             project:Some(PROJECT.into()),..Default::default()},NOW)?;
