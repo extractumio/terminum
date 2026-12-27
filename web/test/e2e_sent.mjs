@@ -124,6 +124,27 @@ export async function webSent(browser, name) {
       await pause(page, 600);
       check("the right edge's marks: an answer ended in this pane asks for the places again, one in another pane does not",
         sent.slice(k3).filter((m) => m.t === "sentmarks").length === 1, JSON.stringify(sent.slice(k3).map((m) => m.t)));
+      // a quote asked about (AC-37): kept in this pane, its place is asked for; its mark a wave in Ask's blue, its
+      // tip its first line; a click brings it into view as a message, the line beside it Ask's blue
+      const k4 = sent.length;
+      f.say({ t: "askednew", key: SID });
+      await pause(page, 600);
+      const askedFor = sent.slice(k4).filter((m) => m.t === "sentmarks").length;
+      f.say({ t: "sentmarks", sid: SID, items: [], ends: [], asked: [{ n: 0, text: "out 1" }] });
+      await page.waitForSelector("#msgrail .dot.ask", { timeout: 3000 }).catch(() => {});
+      const askDot = await page.evaluate(() => { const d = document.querySelector("#msgrail .dot.ask"), cs = d && getComputedStyle(d, "::before");
+        return d && { title: d.title, fill: cs.backgroundColor === getComputedStyle(document.getElementById("askfab")).backgroundColor, wave: /url\(/.test(cs.maskImage || cs.webkitMaskImage),
+          dots: [...document.querySelectorAll("#msgrail .dot")].map((x) => x.className.replace("dot ", "")) }; });
+      const k5 = sent.length;
+      await page.click("#msgrail .dot.ask").catch(() => {});
+      await page.waitForFunction(() => document.getElementById("markline")?.hidden === false, null, { timeout: 3000 }).catch(() => {});
+      const askJump = { locate: sent.slice(k5).filter((m) => m.t === "locate").map((m) => [m.text, m.n, m.prompt]),
+        line: await page.evaluate(() => { const l = document.getElementById("markline"); return !!l && !l.hidden && l.classList.contains("ask") && getComputedStyle(l).backgroundColor === getComputedStyle(document.getElementById("askfab")).backgroundColor; }) };
+      check("AC-37, AC-90 the right edge's marks: a quote asked about in this pane asks for the places again; its mark is a wave in Ask's blue with its first line, apart from the reminder's bar; a click looks for it near its line and marks it in Ask's blue",
+        askedFor === 1 && askDot?.title === "Asked: out 1" && askDot.fill && askDot.wave && askDot.dots.join() === "ask,remind" && JSON.stringify(askJump.locate) === '[["out 1",0,false]]' && askJump.line,
+        JSON.stringify({ askedFor, askDot, askJump }));
+      f.say({ t: "sentmarks", sid: SID, items: [{ n: 0, text: "gone from here", prompt: true }, { n: 0, text: "out 1", prompt: true }], ends: [{ n: 2, text: "alex@mac api % git status" }] });
+      await pause(page, 200);
       // Settings' Side marks: off hides them (and asks terminumd no more), kept in this browser; on by default
       const onAtFirst = await page.evaluate(() => document.getElementById("sidemarks").checked);
       await page.click("#menubtn");

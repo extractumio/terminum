@@ -73,11 +73,23 @@ impl Joined {
 /// matter. The whole print wins wherever it is; else the part found nearest `hint`, as a
 /// selection in rendered Markdown lacks what the source has (a link's address, a table's bars).
 pub fn find<S: AsRef<str>>(rows: &[(i64, S)], text: &str, hint: i64) -> Option<Found> {
-    let whole: Vec<char> = loose(text).chars().take(PRINT).collect();
-    if whole.is_empty() {
-        return rows.iter().any(|(n, _)| *n == hint).then_some(Found { n: hint, start: 0, size: 0 });
-    }
-    let j = Joined::of(rows);
+    find_all(rows, &[(text, hint)]).pop().flatten()
+}
+
+/// `find` for each (text, hint), the rows joined once for all of them.
+pub fn find_all<S: AsRef<str>>(rows: &[(i64, S)], texts: &[(&str, i64)]) -> Vec<Option<Found>> {
+    let j = std::cell::LazyCell::new(|| Joined::of(rows));
+    texts.iter().map(|&(text, hint)| {
+        let whole: Vec<char> = loose(text).chars().take(PRINT).collect();
+        if whole.is_empty() {
+            return rows.iter().any(|(n, _)| *n == hint).then_some(Found { n: hint, start: 0, size: 0 });
+        }
+        find_in(&j, rows, &whole, hint)
+    }).collect()
+}
+
+/// `find` for a print (`whole`, not empty) in rows joined as `j`.
+fn find_in<S>(j: &Joined, rows: &[(i64, S)], whole: &[char], hint: i64) -> Option<Found> {
     let k = hint_row(rows, hint);
     let at = j.chars.get(k).copied().unwrap_or(0);
     let found = |b: usize, start, size| Some(Found { n: rows[j.row_at(b)].0, start, size });

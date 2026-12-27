@@ -40,11 +40,6 @@ fn window(minutes: u64, used: Option<f64>, resets_at: Option<i64>) -> Option<Win
     super::subscriptions::window(Some(minutes), used.map(|u| u.min(100.0)), &resets_at.into())
 }
 
-/// The first line of `text` that is not blank, without what would hide or act in it, cut to `most` characters.
-pub fn first_line(text: &str, most: usize) -> Option<String> {
-    text.lines().find(|l| !l.trim().is_empty()).map(|l| crate::termtext::clean(l, false).chars().take(most).collect())
-}
-
 /// A meter's `resets_at`: null is not known; a time not read leaves the meter out, as an event's would be.
 fn resets(v: &Value) -> Option<Option<i64>> {
     if v.is_null() { Some(None) } else { v.as_str().and_then(iso_seconds).map(Some) }
@@ -88,7 +83,7 @@ pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
         return Ok(found);
     }
     let said = values.iter().find_map(|v| v["result"].as_str().or(v["message"]["content"][0]["text"].as_str())).unwrap_or("");
-    let line = first_line(said, 120);
+    let line = crate::termtext::first_line(said, 120);
     match (meters, values.iter().any(|v| v["is_error"] == true)) {
         (true, _) => Err("its meters could not be read".into()),
         (_, true) => Err(format!("its answer was an error{}", line.map(|l| format!(": {l}")).unwrap_or_default())),
@@ -103,7 +98,7 @@ pub fn of_claude(out: &str) -> Result<Vec<Window>, String> {
 /// no windows.
 pub fn of_codex(answer: &Value) -> Result<Vec<Window>, String> {
     if let Some(e) = answer["error"]["message"].as_str() {
-        return Err(format!("codex app-server: {}", first_line(e, 120).unwrap_or_default()));
+        return Err(format!("codex app-server: {}", crate::termtext::first_line(e, 120).unwrap_or_default()));
     }
     let limits = &answer["result"]["rateLimits"];
     if !limits.is_object() {

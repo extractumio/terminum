@@ -45,6 +45,11 @@ pub fn stray(c: char) -> bool {
     c.is_control() || hides(c)
 }
 
+/// The first line of `text` that is not blank, without what would hide or act in it, cut to `most` characters.
+pub fn first_line(text: &str, most: usize) -> Option<String> {
+    text.lines().find(|l| !l.trim().is_empty()).map(|l| clean(l, false).chars().take(most).collect())
+}
+
 /// `s` without what is `stray`: with `lines`, tabs and line ends kept (`\r\n`, `\r` and the
 /// line and paragraph separators are `\n`).
 pub fn clean(s: &str, lines: bool) -> String {
