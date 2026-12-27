@@ -17,6 +17,7 @@ pub mod mouse;
 pub mod orphans;
 pub mod server;
 pub mod titles;
+pub mod turnmark;
 pub mod version;
 
 use std::collections::BTreeMap;

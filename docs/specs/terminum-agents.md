@@ -1057,7 +1057,7 @@ sequenceDiagram
 | Interface | Shape |
 |---|---|
 | `terminum hooks [status\|install\|remove] [claude\|codex]` | AC-39, AC-97; a person's command |
-| `terminum hook claude\|codex` | run by the agent's hooks: the event's JSON on stdin (its first 1 MiB kept, the rest read and dropped); posts to every sink at once: the local terminumd's socket (`TM_APP_DIR`, else `~/.terminum/state`), then the Macs' links in `~/.terminum/run`; prints at most `{"hookSpecificOutput":{"hookEventName":…,"additionalContext":…}}` |
+| `terminum hook claude\|codex` | run by the agent's hooks: the event's JSON on stdin (its first 1 MiB kept, the rest read and dropped); posts to every sink at once: the local terminumd's socket (`TM_APP_DIR`, else `~/.terminum/state`), then the Macs' links in `~/.terminum/run`; prints at most `{"hookSpecificOutput":{"hookEventName":…,"additionalContext":…}}`; keeps its pane's turn mark in tmux (`terminum-dispatcher.md` §9 "Turn mark") |
 | `POST /hook` on `terminumd.sock` | `{agent, socket, socket_path, pane, event, session?, turn?, sub?, subtype?, kind?, error?, cwd?, model?, tool?, message?, asks?, plan?, prompt?, argv?, opts?}` → 204, or 200 `{"remind": text}` for a reminder, `"argv": true` asking for the agent's command line (event `Argv`, AC-153) |
 | `POST /agent` on `terminumd.sock` | `{socket, socket_path, pane, tool, args, session?}` → always 200 `{text, error}`; the tool `probe` asks whether terminumd knows the pane |
 | `GET /health` on the socket | adds `hooks: {claude\|codex: <Unix seconds last heard>}` |

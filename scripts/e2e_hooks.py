@@ -111,10 +111,19 @@ def main():
         hook("claude", {"hook_event_name": "StopFailure", "session_id": "s1", "prompt_id": "p1", "error": "rate_limit"})
         r = seen(pane, lambda r: r["state"] == "failed")
         check("AC-39 a failed turn says why", r and r.get("why") == "rate_limit" and "subagents" not in r and "tool" not in r, r)
+        def turn():
+            return tmux("display", "-p", "-t", pane, "#{@terminum-turn}").strip()
+
         hook("claude", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt_id": "p2"})
+        working = turn()
+        # the end of a turn before this one comes late: it marks nothing over
+        hook("claude", {"hook_event_name": "Stop", "session_id": "s1", "prompt_id": "p1"})
+        late = turn()
         hook("claude", {"hook_event_name": "Stop", "session_id": "s1", "prompt_id": "p2"})
         r = seen(pane, lambda r: r["state"] == "done")
         check("AC-39 a stop is done", r is not None, r)
+        check("AC-285 the hook keeps its pane's turn mark in tmux: working at a prompt, over at that turn's own end",
+              (working, late, turn()) == ("claude s1 p2 working", "claude s1 p2 working", "claude s1 p2 over"), (working, late, turn()))
         # a stop while a subagent runs in the background: working until it stops too
         hook("claude", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt_id": "p3"})
         hook("claude", {"hook_event_name": "SubagentStart", "session_id": "s1", "prompt_id": "p3", "agent_id": "bg1"})

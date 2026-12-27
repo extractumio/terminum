@@ -13,6 +13,7 @@ mod hookargv;
 pub mod statusline;
 mod hookplan;
 mod hooktokens;
+mod hookturn;
 pub(crate) mod hostmode;
 mod ctx;
 mod direct;

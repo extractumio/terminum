@@ -6,7 +6,8 @@
 //! words: hookplan.rs), and posts them to every sink at once (the local terminumd's private
 //! socket, the Macs' links on a host: sinks.rs) with a budget of 150 ms. It prints context only
 //! on the agent's tool carrier or synchronous prompt hook, terminumd's question about the plan only
-//! on its synchronous Stop hook (`--stop-check`), and exits 0.
+//! on its synchronous Stop hook (`--stop-check`), and exits 0. Its one write is the pane's turn mark, a tmux option
+//! of that pane (hookturn.rs, AC-285).
 //! The pane is the one tmux names in the agent's environment (TMUX, TMUX_PANE); outside tmux,
 //! or under a shared Codex app-server (AC-207), nothing is sent.
 
@@ -53,6 +54,8 @@ pub fn main(agent: &str, flag: &str) -> i32 {
     }
     let (Ok(input), Ok(tmux), Ok(pane)) = (serde_json::from_slice::<Value>(&kept), std::env::var("TMUX"), std::env::var("TMUX_PANE")) else { return 0 };
     if let Some(mut ev) = event(agent, &input, &tmux, &pane) && takes_pane(agent) {
+        // the pane's turn mark first: a prompt's hook cut short has still marked its turn working (AC-285)
+        super::hookturn::keep(&ev, super::hookturn::At::First);
         ev["round_usage"] = json!(true);
         let prompt = flag == PROMPT_CONTEXT && ev["event"] == "UserPromptSubmit";
         if prompt {
@@ -99,6 +102,8 @@ pub fn main(agent: &str, flag: &str) -> i32 {
                 }
             }
         }
+        // the turn ends here: nothing asked it to go on (AC-285)
+        super::hookturn::keep(&ev, super::hookturn::At::Last);
         // the agent's command line, once a session: when a terminumd asks, after the event has gone (AC-153)
         if remaining() > PROMPT_HEARD && answers.iter().any(|a| matches!(a, Ok((200, Some(answer))) if answer["argv"] == true)) {
             let mut said = ev.clone();

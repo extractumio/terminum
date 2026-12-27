@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! The coding agent in front of a pane: the program its hooks' start or prompt found there, whatever its name (AC-285).
+//! What the answer's gate asks of a pane's record (AC-285): the coding agent in front, the program its hooks' start or
+//! prompt found there whatever its name, and how much its hooks said.
 use super::Hooks;
 
 impl Hooks {
@@ -14,6 +15,13 @@ impl Hooks {
     /// Whether pane `key`'s record holds the program found in front: a prompt then asks tmux no more (AC-285).
     pub fn front_found(&self, key: &str) -> bool {
         self.recs.lock().get(key).is_some_and(|r| r.front.is_some())
+    }
+
+    /// Pane `key`'s conversation as its hooks last said, and whether they also said its turn's state: a record made
+    /// again by a late event (a subagent's end, a compaction) knows its conversation alone, and the answer's gate
+    /// then asks the pane's own mark (AC-285).
+    pub fn heard(&self, key: &str) -> Option<(String, bool)> {
+        self.recs.lock().get(key).map(|r| (r.session.clone(), r.state.is_some()))
     }
 
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
