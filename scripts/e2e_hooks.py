@@ -130,6 +130,7 @@ def main():
         mark = lambda: tmux("display", "-p", "-t", asked, "#{@terminum-turn}").strip()  # noqa: E731
         stop = lambda: subprocess.run([BIN, "hook", "claude", "--stop-check"], capture_output=True, text=True, env={**env, **at},  # noqa: E731
                                       input=json.dumps({"hook_event_name": "Stop", "session_id": "sq", "prompt_id": "q1"}))
+        seen(asked, lambda r: True)                 # terminumd lists the pane: its events are taken
         hook("claude", {"hook_event_name": "UserPromptSubmit", "session_id": "sq", "prompt_id": "q1"}, at)
         hook("claude", {"hook_event_name": "PostToolUse", "session_id": "sq", "prompt_id": "q1", "tool_name": "TodoWrite",
                         "tool_input": {"todos": [{"content": "Ship it", "status": "in_progress", "activeForm": "Shipping"}]}, "tool_response": {}}, at)
