@@ -39,6 +39,8 @@ pub struct Typed {
     mouse: Vec<u8>,
     /// a release to a full-screen program: from when it goes to tmux, what the program copies is this page's (AC-06)
     arm: bool,
+    /// keys the user typed at this view: they size the pane's window (AC-13); never Ask's quote, put in while the user reads (AC-37)
+    sizes: bool,
     k: Option<super::trace::KeyRec>,
 }
 
@@ -106,8 +108,8 @@ impl Queue {
     }
 }
 
-/// The page typed `data` into its shown pane.
-pub fn typed(app: &Shared, page: &Arc<Page>, data: String, k: Option<u64>) {
+/// The page typed `data` into its shown pane; `sizes`: as keys that size its window (AC-13).
+pub fn typed(app: &Shared, page: &Arc<Page>, data: String, k: Option<u64>, sizes: bool) {
     let st = page.state.lock();
     let Some(s) = &st.shown else {
         drop(st);
@@ -117,13 +119,13 @@ pub fn typed(app: &Shared, page: &Arc<Page>, data: String, k: Option<u64>) {
     let (server, pane, key) = (s.server.clone(), s.pane.clone(), s.key.clone());
     drop(st);
     let k = super::timing::arrived(page, k);
-    queue(app, page, Typed { server, pane, key, data, mouse: Vec::new(), arm: false, k });
+    queue(app, page, Typed { server, pane, key, data, mouse: Vec::new(), arm: false, sizes, k });
 }
 
 /// Mouse report bytes for the shown pane `pane` (state key `key`) of `server` (AC-06); `arm`:
 /// a release to a full-screen program, whose copy this page gets from when its `send-keys` goes.
 pub fn mouse(app: &Shared, page: &Arc<Page>, server: Arc<Server>, pane: String, key: String, bytes: Vec<u8>, arm: bool) {
-    queue(app, page, Typed { server, pane, key, data: String::new(), mouse: bytes, arm, k: None });
+    queue(app, page, Typed { server, pane, key, data: String::new(), mouse: bytes, arm, sizes: false, k: None });
 }
 
 /// Where what the program of `key` copies goes: this page, as `copied` (AC-06).
@@ -162,7 +164,7 @@ pub fn paste(app: &Shared, page: &Arc<Page>, data: String, bracket: bool) {
         return;
     }
     let wrapped = if bracket { format!("{PASTE_START}{data}{PASTE_END}") } else { data };
-    typed(app, page, wrapped, None);
+    typed(app, page, wrapped, None, true);
 }
 
 async fn run(app: Shared, page: Arc<Page>, server: Arc<Server>) {
@@ -178,6 +180,7 @@ async fn run(app: Shared, page: Arc<Page>, server: Arc<Server>) {
         };
         let (pane, key) = (batch[0].pane.clone(), batch[0].key.clone());
         let keys = batch.iter().any(|t| t.mouse.is_empty());
+        let sizes = batch.iter().any(|t| t.sizes);   // one key the user typed among Ask's is enough
         let Some(client) = server.client(&pane) else {
             let what = if keys { "the keys were not sent" } else { "the mouse event was not sent" };
             error(&page, format!("Not connected: tmux on {} does not answer — {what}", server.label()), Some(&key));
@@ -218,7 +221,7 @@ async fn run(app: Shared, page: Arc<Page>, server: Arc<Server>) {
         // its screen woken, if its pane is still the one shown
         let still_shown = page.state.lock().shown.as_ref().filter(|s| s.key == key && Arc::ptr_eq(&s.server, &server))
             .map(|s| s.ctl.wake.notify_one()).is_some();
-        if keys && still_shown {
+        if sizes && still_shown {
             super::sizing::typed(&app, &page).await;
         }
     }
@@ -375,7 +378,7 @@ mod tests {
     fn item(data: &str, mouse: &[u8]) -> Typed {
         let link = crate::tmux::server::Link::Local { tmux: "tmux".into(), socket: "tm-test".into(), conf: "/dev/null".into() };
         let server = Server::new("local", "tm-test", link, Arc::new(tokio::sync::Notify::new()));
-        Typed { server, pane: "%1".into(), key: String::new(), data: data.into(), mouse: mouse.to_vec(), arm: false, k: None }
+        Typed { server, pane: "%1".into(), key: String::new(), data: data.into(), mouse: mouse.to_vec(), arm: false, sizes: mouse.is_empty(), k: None }
     }
 
     #[test]

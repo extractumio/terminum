@@ -439,6 +439,7 @@ Scenario: AC-37 happy path — Ask about a selection
     "> Quote #0007\n> <the selected text's first line>\n> <its next line>\n\n<the question>\n\n"
   And the selected text's blank lines, line ends' spaces and control characters are left out and its tabs are spaces (each would be a key typed); a line ending in an @-word ends in a space (the agent's file list it opened closes before the new line)
   And the view stays where it was (typing elsewhere brings it to the cursor): the user reads on from the text asked about
+  And the quote sizes no window (terminum.md AC-13): a pane whose width is not the view's stays as it is, so its history is not numbered anew under the text the user reads
   And in a coding agent's box it is typed, its new lines as Ctrl+J (a new line there), so the agent shows it whole, a long quote in parts, unfolded (terminum.md AC-03)
   But when the agent's box with it would not stay inside the pane, two rows kept (the rows its box and footer take now, 6 when the page has not found the box, plus the quote's rows at the pane's width less 4), it is pasted there (folded) and the blank line typed after it: a coding agent's box taller than the pane breaks its redraw, which then writes over the answer
   And the pane is measured as the dialog opens, before its field brings a phone's keyboard up (which makes a shell's pane shorter until the dialog closes); a box taller than the screen counts whole

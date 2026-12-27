@@ -586,10 +586,17 @@ Scenario: AC-13 edge — a coding agent on the normal screen
   Then terminumd sends tmux no size: the window stays 148×58 and the page re-flows the pane to its view (AC-04); such an agent prints its transcript again on every new size, from the top of the screen, into a history tmux has re-wrapped, so a new width leaves parts of the answer there two or three times (one column is enough) and new rows lose lines where the history meets the screen
   When that page types
   Then the window gets its grid, whoever sized it before: one such change for a page that works there; a page whose view changed since it sized the window no longer holds it, so its next key sizes it at once
+  But the window keeps its width, with the view's rows, while only the panels beside the terminal (docked Files, a quick shell at its side) make the view narrower than it: the page names with each grid the columns its terminal would hold with them closed, and a width from the view's to that one stays; Files docked beside a window of 148 columns, typed in and closed again changes no width (a new height alone leaves no copies), the page re-flowing the pane meanwhile (AC-04); a window narrower than the view (sized while docked, by a phone) or wider than the terminal could be (the browser's window made narrower) gets the view's width at that key
+  And Ask's quote (AC-37: Add to Chat, Send to Agent with its Enter) is no typing at this view, in any pane: it sizes no window, put in while the user reads, often beside a panel; the next key the user types does, and a key typed in the same batch as the quote does
   And in a window of several panes the shown pane is still zoomed (the scenario below), which changes that pane's size once; the window neither grows nor shrinks for a look
   And a session whose agent started unseen (Dispatcher's, a schedule's) keeps the size tmux gave its window until a page types there
   And a shell, a full-screen program and an agent on the alternate screen (Claude Code's fullscreen TUI, Codex) are sized as the happy path says
   And terminumd's log names each resize it makes ("sizing.resize"): the page, whether it came through a proxy, the pane, the window's size before and after, and why (the pane opened, the page active, its view, a key)
+Scenario: AC-13 edge — a window made for a page
+  When a page's [+] makes a window or a session (a new window, a clone, a project's window, a new session)
+  Then it starts at that page's grid: its shell prints its first prompt once, never at tmux's own size (80×24 on a host) and again, re-wrapped, when the page opens it
+  And no size stays on the tmux session for it (its default-size is set and unset with the window's making): a window made there later without a page (Dispatcher's) starts at tmux's own size
+  But in the user's own tmux (AC-89) the window starts at the size that tmux gives it: its options are the user's
 Scenario: AC-13 edge — a touch screen's keyboard
   Given an iPhone's page sized %3 to 46×32, Claude Code there in its default TUI (or Codex on the normal screen)
   When the on-screen keyboard or the hot keys panel comes up, the view holds 14 rows, and the page types
@@ -1457,12 +1464,12 @@ WebSocket messages, page → terminumd:
 
 | `t` | Fields | Does |
 |---|---|---|
-| `sub` | `id`, `cols`, `rows` | show pane `id` (`tmux:local:terminum:%3`), sized to that grid first (AC-04) |
-| `in` | `data`, `k?` | type `data` (text with escape sequences; terminumd splits text and named keys; a bracketed paste goes through a buffer) |
+| `sub` | `id`, `cols`, `rows`, `most` | show pane `id` (`tmux:local:terminum:%3`), sized to that grid first (AC-04); `most` as `size`'s |
+| `in` | `data`, `k?`, `ask?` | type `data` (text with escape sequences; terminumd splits text and named keys; a bracketed paste goes through a buffer); `ask`: Ask's quote, which sizes no window (AC-13) |
 | `paste` | `data`, `bracket?` | as `in`, with the paste's markers unless `bracket` is false; the page itself sends `in` |
 | `mouse` | `x, y, button, action, mods`, `count` (wheel steps, 1–100) | a mouse report to a full-screen program (AC-06) |
 | `more` | `before, to?` | older history lines |
-| `size` | `cols, rows, typing` | the view's grid; `typing` says the page acted (AC-13) |
+| `size` | `cols, rows, most, typing` | the view's grid; `most`: the columns it would hold with the panels beside the terminal closed; `typing` says the page acted (AC-13) |
 | `pause`, `resume` | `hidden` | out of focus (false) or hidden (true, or none); in sight and active again (AC-02, AC-13) |
 | `screens` | `on` | false: the page's terminal is hidden behind Files or View; true: shown again (AC-02) |
 | `new`, `newsession`, `split`, `clone`, `rename`, `renamegroup`, `reorder`, `move`, `kill` | `group`, `name`, `dir`, `id`, `how`, `ids`, `session` | sessions (AC-07) |
@@ -1666,7 +1673,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-09 — scripts/e2e_access.py, scripts/e2e_ws.py, web/test/e2e_signin.mjs, `node web/test/e2e_live.mjs signin` (a renewed context, delayed sign-in installation and a genuine refusal), web/test/proof.test.mjs, terminumd/src/auth/web_tests.rs, terminumd/src/auth/signin_tests.rs, terminumd/src/auth/credential_tests.rs, terminumd/src/auth/checks_tests.rs, terminumd/src/auth/websignin_tests.rs, terminumd/src/umask_tests.rs
 - [x] AC-10 — terminumd/src/auth/checks_tests.rs, scripts/e2e_access.py
 - [x] AC-12 — terminumd/src/theme_tests.rs, web/test/e2e_live.mjs, web/test/e2e_split.mjs, web/test/e2e_liveprogs.mjs
-- [x] AC-13 — `cargo test page::zoom`, `cargo test page::sizing` (a refused resize undone, a resize on its way, an agent's window left as it is), scripts/e2e_sizing.py, scripts/e2e_attach.py, scripts/e2e_sizestale.py, scripts/e2e_core.py, web/test/e2e_screen.mjs, web/test/e2e_livesplit.mjs, web/test/e2e_live.mjs, web/test/e2e_liveprogs.mjs (real Claude Code looked at: its history holds the answer once), web/test/e2e_phonegrid.mjs (a touch screen's keyboard)
+- [x] AC-13 — `cargo test page::zoom`, `cargo test page::sizing` (a refused resize undone, a resize on its way, an agent's window left as it is, its width kept beside a panel), scripts/e2e_sizing.py (Ask's quote sizes nothing), scripts/e2e_core.py (a new window and session at the page's grid), web/test/e2e_dock.mjs (`most`), web/test/e2e_ask.mjs (Ask's keys marked), scripts/e2e_attach.py, scripts/e2e_sizestale.py, web/test/e2e_screen.mjs, web/test/e2e_livesplit.mjs, web/test/e2e_live.mjs, web/test/e2e_liveprogs.mjs (real Claude Code looked at: its history holds the answer once), web/test/e2e_phonegrid.mjs (a touch screen's keyboard)
 - [x] AC-18 — web/test/e2e_tmux.mjs, web/test/e2e_hold.mjs, web/test/e2e_phonerow.mjs, web/test/e2e_sheets.mjs, web/test/e2e_fold.mjs, web/test/onekbd.test.mjs, web/test/e2e_touchkeys.mjs (the keyboard's light, a hardware keyboard, the cursor), web/test/e2e_tabhead.mjs (a tablet's header)
 - [x] AC-19 — terminumd/src/settings_tests.rs, web/test/e2e_signin.mjs, web/test/e2e_live.mjs, web/test/e2e_tmux.mjs
 - [x] AC-20 — scripts/bench_load.py, scripts/bench_echo.py, terminumd/benches/frame.rs (`cargo bench frame`)

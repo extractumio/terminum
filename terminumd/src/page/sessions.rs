@@ -14,6 +14,7 @@ use super::Page;
 use crate::app::Shared;
 use crate::restore_srv::Exec;
 use crate::tmux::server::{Link, HOST_SESSION};
+use crate::tmux::control::Answer;
 use crate::tmux::{args, Server};
 
 /// One change to a session's window order at a time (a drag's, a raise's: AC-07, AC-92), so each
@@ -144,7 +145,7 @@ async fn new_window(app: &Shared, page: &Page, at: Option<&(String, Arc<Server>,
         Some((_, w)) => format!("-a -t {w}"),
         None => format!("-t {}", args::quote(&format!("={session}:"))),
     };
-    let pane = open_window(&server, &target, &dir).await?;
+    let pane = open_window(&server, grid_for(page, &server, Some(&session)), &target, &dir).await?;
     if !host.project.is_empty() {
         join(app, page, &server.key(&pane), &host.project, None).await;   // a session the human opened: its project's manager (AC-174)
     }
@@ -195,10 +196,37 @@ async fn start_users(app: &Shared, page: &Page, asked_on: Option<&str>, server: 
     Ok(())
 }
 
-/// A new window at `target` ("-a -t @2": right after it) in `dir`: its pane's id.
-async fn open_window(server: &Server, target: &str, dir: &str) -> Result<String, String> {
+/// The grid a window `page` makes in `session` starts at: the page's (AC-13), so its shell never
+/// prints its prompt at tmux's 80×24 and again, re-wrapped, at the page's size. None for a page
+/// that sent no grid and in the user's own tmux, whose options stay the user's (AC-89).
+fn grid_for(page: &Page, server: &Server, session: Option<&str>) -> Option<(u16, u16)> {
+    let users = server.is_users() || session.is_some_and(|s| server.users(s));
+    page.state.lock().view.filter(|_| !users)
+}
+
+/// Runs `make`, a "new-window …" in the session of `at` (its "-t …"): the window starts at `grid`,
+/// by the session's default-size, set, used and unset in one write (tmux sizes a new window by it
+/// while no client with a size of its own is attached): no later window of the session, Dispatcher's
+/// among them, starts at this page's size. A tmux that refuses the option still makes the window.
+async fn make_window(server: &Server, grid: Option<(u16, u16)>, at: &str, make: String) -> Answer {
+    let Some((cols, rows)) = grid else { return server.run(make).await };
+    let lines = vec![format!("set-option {at} default-size {cols}x{rows}"), make, format!("set-option -u {at} default-size")];
+    server.run_all(lines).await.into_iter().nth(1).unwrap_or_else(|| Err("tmux said nothing".into()))
+}
+
+/// Runs a "new-session -d -s `name` `rest`" whose window starts at `grid`: tmux keeps a session's
+/// "-x -y" as its default-size, unset in the same write (`make_window`).
+async fn make_session(server: &Server, grid: Option<(u16, u16)>, name: &str, rest: &str) -> Answer {
+    let Some((cols, rows)) = grid else { return server.run(format!("new-session -d -s {} {rest}", args::format_arg(name))).await };
+    let lines = vec![format!("new-session -d -x {cols} -y {rows} -s {} {rest}", args::format_arg(name)),
+        format!("set-option -u -t {} default-size", args::quote(&format!("={name}")))];
+    server.run_all(lines).await.into_iter().next().unwrap_or_else(|| Err("tmux said nothing".into()))
+}
+
+/// A new window at `target` ("-a -t @2": right after it) in `dir`, at `grid` from its start: its pane's id.
+async fn open_window(server: &Server, grid: Option<(u16, u16)>, target: &str, dir: &str) -> Result<String, String> {
     let line = format!("new-window {target} -c {} -P -F '#{{pane_id}}'", args::format_arg(dir));
-    let made = server.run(line).await.map_err(|e| format!("No new window: {}", said(&e)))?;
+    let made = make_window(server, grid, target.trim_start_matches("-a "), line).await.map_err(|e| format!("No new window: {}", said(&e)))?;
     Ok(made.into_iter().next().unwrap_or_default())
 }
 
@@ -216,7 +244,8 @@ async fn clone_window(app: &Shared, page: &Page, asked_on: Option<&str>, id: &st
         (Some((_, d)), Some(_)) if !d.is_empty() && args::check_text(d).is_ok() && crate::dispatcher::procs::is_folder(app, &server, d).await != Some(false) => (d.clone(), None),
         _ => folder_of(&server, &pane).await,
     };
-    let new = open_window(&server, &format!("-a -t {window}"), &dir).await?;
+    let grid = grid_for(page, &server, server.session_of(&pane).as_deref());
+    let new = open_window(&server, grid, &format!("-a -t {window}"), &dir).await?;
     if let Some((pid, _)) = joins {
         join(app, page, &server.key(&new), &pid, Some(id)).await;
     }
@@ -244,12 +273,13 @@ async fn project_window(app: &Shared, page: &Page, asked_on: Option<&str>, proje
     folder_there(app, &server, &dir).await?;
     let session = if server.is_local() { args::project_session(&name)? } else { HOST_SESSION.to_string() };
     let exists = server.run(format!("has-session -t {}", args::quote(&format!("={session}")))).await.is_ok();
-    let line = if exists {
-        format!("new-window -t {} -c {} -P -F '#{{pane_id}}'", args::quote(&format!("={session}:")), args::format_arg(&dir))
+    let grid = grid_for(page, &server, Some(&session));
+    let made = if exists {
+        let at = format!("-t {}", args::quote(&format!("={session}:")));
+        make_window(&server, grid, &at, format!("new-window {at} -c {} -P -F '#{{pane_id}}'", args::format_arg(&dir))).await
     } else {
-        format!("new-session -d -s {} -c {} -P -F '#{{pane_id}}'", args::format_arg(&session), args::format_arg(&dir))
-    };
-    let made = server.run(line).await.map_err(|e| format!("No new window: {}", said(&e)))?;
+        make_session(&server, grid, &session, &format!("-c {} -P -F '#{{pane_id}}'", args::format_arg(&dir))).await
+    }.map_err(|e| format!("No new window: {}", said(&e)))?;
     let pane = made.into_iter().next().unwrap_or_default();
     let (key, pid, a) = (server.key(&pane), project.to_string(), app.clone());
     crate::http::off(move || {
@@ -266,8 +296,7 @@ async fn new_session(app: &Shared, page: &Page, asked_on: Option<&str>, name: &s
     let name = args::check_session_name(name)?;
     let server = app.tmux.local.clone();
     let home = home_of(&server);
-    let line = format!("new-session -d -s {} -c {} -P -F '#{{pane_id}}'", args::format_arg(&name), args::format_arg(&home));
-    let pane = server.run(line).await.map_err(|e| format!("No new session: {}", said(&e)))?;
+    let pane = make_session(&server, grid_for(page, &server, None), &name, &format!("-c {} -P -F '#{{pane_id}}'", args::format_arg(&home))).await.map_err(|e| format!("No new session: {}", said(&e)))?;
     created(app, page, asked_on, &server, pane.first().map_or("", |s| s.as_str()), None, Some(msg)).await;
     Ok(())
 }

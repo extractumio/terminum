@@ -43,14 +43,38 @@ fn ac13_a_looking_page_leaves_an_agent_s_window_as_it_is() {
 }
 
 /// AC-13: the page that sized a window changed its view while the window was left as it is: the
-/// window is no longer at that page's grid, so its next key claims it at once.
+/// window is no longer at the grid that view asks for, so its next key claims it at once.
 #[test]
 fn ac13_a_window_is_a_page_s_only_at_its_view() {
     let sized = Win { by: Some(1), manual: true, asked: Some((148, 58)), ..Win::default() };
-    assert!(sized.is_of(1, Some((148, 58)), (148, 58)), "its view is the window's grid");
-    assert!(!sized.is_of(1, Some((120, 58)), (148, 58)), "docked Files took 28 columns of its view");
-    assert!(!sized.is_of(2, Some((148, 58)), (148, 58)), "another page's, whatever its view");
-    assert!(!Win::default().is_of(1, Some((148, 58)), (148, 58)), "nobody's");
+    let view = |cols, most| Some(View { grid: (cols, 58), most });
+    assert!(sized.is_of(1, view(148, 148), (148, 58), false), "its view is the window's grid");
+    assert!(!sized.is_of(1, view(120, 148), (148, 58), false), "a shell: docked Files took 28 columns of its view");
+    assert!(sized.is_of(1, view(120, 148), (148, 58), true), "a coding agent on the normal screen: only docked Files did, its width stays");
+    assert!(!sized.is_of(1, view(120, 120), (148, 58), true), "the browser's window got narrower");
+    assert!(!sized.is_of(1, Some(View { grid: (120, 40), most: 148 }), (148, 58), true), "its rows follow the view");
+    assert!(!sized.is_of(2, view(148, 148), (148, 58), false), "another page's, whatever its view");
+    assert!(!Win::default().is_of(1, view(148, 148), (148, 58), false), "nobody's");
+}
+
+/// AC-13: where a coding agent draws on the normal screen a new width leaves copies in its
+/// history and a new height none: its window keeps its width while only the panels beside the
+/// terminal make the view narrower than it, and takes the view's rows.
+#[test]
+fn ac13_an_agent_s_width_stays_while_a_side_panel_narrows_the_view() {
+    let docked = View { grid: (68, 50), most: 107 };
+    assert_eq!(docked.wanted((107, 62), true), (107, 50), "Files docked beside a window sized without it: its width, the view's rows");
+    assert_eq!(docked.wanted((68, 62), true), (68, 50), "sized while docked: as it is");
+    assert_eq!(docked.wanted((90, 62), true), (90, 50), "any width between the two");
+    assert_eq!(docked.wanted((118, 62), true), (68, 50), "wider than the view could ever hold: the view's");
+    assert_eq!(docked.wanted((46, 32), true), (68, 50), "a phone's width: the view's");
+    assert_eq!(View { grid: (107, 50), most: 107 }.wanted((68, 62), true), (107, 50), "the panel closed: it grows to the view once");
+    assert_eq!(docked.wanted((107, 62), false), (68, 50), "a shell, a full-screen program, an agent on the alternate screen: the view's grid");
+    let st = |view, most| super::super::client::State { view, most, ..Default::default() };
+    assert_eq!(View::of(&st(Some((68, 50)), 0)), Some(View { grid: (68, 50), most: 68 }), "a page that names no panel: its view");
+    assert_eq!(View::of(&st(Some((68, 50)), 40)).map(|v| v.most), Some(68), "never fewer than its view");
+    assert_eq!(View::of(&st(Some((68, 50)), 900)).map(|v| v.most), Some(MAX.0 as usize), "within the largest grid");
+    assert_eq!(View::of(&st(None, 107)), None, "no grid yet");
 }
 
 /// AC-13 failure: tmux refusing a resize undoes the claim (the window is not that page's), a
