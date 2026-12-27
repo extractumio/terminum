@@ -157,7 +157,14 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
   the agent conversation that asked (a pane number tmux gives again after a restart gets nothing), no run's mark
   on it but its + Session's own, Claude Code or Codex in front with its turn's end recorded by its
   hooks and an empty box, outside tmux modes; your text is never typed: the
-  agent reads it as a comment by `get_task` (`terminum-dispatcher.md` AC-285). A task's words never reach the shell an agent leaves. **Left**: in one
+  agent reads it as a comment by `get_task` (`terminum-dispatcher.md` AC-285). Where terminumd no longer
+  holds what the pane's hooks said (it restarted, a host's link dropped), the conversation and its turn's end are
+  read from the mark the agent's own hook keeps in the pane's tmux option, and tmux judges that mark again in the
+  commands that type; a process of yours that can set a pane's option can already type into that pane. **Left**:
+  an agent killed while terminumd holds no record of its pane's hooks leaves its mark until an agent's hook next
+  speaks there, so an agent of the same kind started there with no hook of terminum's, or a Codex before its first
+  prompt, would get those fixed words; and a prompt whose mark tmux did not take within a second leaves the turn
+  before it marked over, so the words could reach an agent at work. A task's words never reach the shell an agent leaves. **Left**: in one
   session of several tasks an agent-written task can still sway the others once read.
 - **Closing and ending**: it closes only such a pane, its agent idle, and at a task's time budget
   signals what runs under it by pid and start time, its shell spared, never by name or pattern.

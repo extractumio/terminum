@@ -9,7 +9,7 @@ use super::runs::Run;
 use super::screen::{self, Screen};
 use crate::app::Shared;
 use crate::tmux::control::Control;
-use crate::tmux::Server;
+use crate::tmux::{turnmark, Server};
 
 /// What a press types may hold line ends, nothing else unseen: tmux would refuse it after the run was written.
 pub(super) fn has_stray(text: &str) -> bool {
@@ -21,6 +21,9 @@ const SHOWN: Duration = Duration::from_millis(1500);
 /// A first prompt's: an agent still starting on a busy machine shows it seconds late, and one
 /// given up on stands there unsent. Not scaled by a test's clock: the agent's own real time.
 const SHOWN_FIRST: Duration = Duration::from_secs(30);
+
+/// Why nothing is typed into an agent at work.
+pub(super) const WORKING: &str = "the agent is working";
 
 /// What missed.
 #[derive(Debug, PartialEq)]
@@ -55,13 +58,18 @@ const REFUSED: &str = "terminum-gate-refused";
 /// `line`, if at that moment the pane is still `run`'s with its agent's exit not recorded: tmux judges
 /// both in the command that types; the answer is `line`'s own (`Control::run_if`).
 pub(super) async fn guarded(client: &Control, run: &str, pane: &str, line: &str, agent_live: bool) -> Result<(), String> {
-    guarded_front(client, Some(run), pane, line, agent_live, None).await
+    guarded_front(client, Some(run), pane, line, agent_live, None, None).await
 }
 
-/// `line` while the pane is still `run`'s; `None`: while it is still no run's (AC-285).
-async fn guarded_front(client: &Control, run: Option<&str>, pane: &str, line: &str, agent_live: bool, command: Option<&str>) -> Result<(), String> {
+/// `line` while the pane is still `run`'s; `None`: while it is still no run's (AC-285). `turn`: also while the pane's
+/// turn mark is still the one that admitted the press.
+async fn guarded_front(client: &Control, run: Option<&str>, pane: &str, line: &str, agent_live: bool, command: Option<&str>, turn: Option<&str>) -> Result<(), String> {
     let marked = format!("#{{==:#{{@terminum-run}},{}}}", run.unwrap_or(""));
     let test = if agent_live { format!("#{{&&:{marked},#{{==:#{{@terminum-exit}},}}}}") } else { marked };
+    let test = match turn {
+        Some(mark) => format!("#{{&&:{test},{}}}", turnmark::is(mark)),
+        None => test,
+    };
     let test = match command {
         Some(name) => {
             let front = format!("#{{==:#{{pane_current_command}},{name}}}");
@@ -71,7 +79,7 @@ async fn guarded_front(client: &Control, run: Option<&str>, pane: &str, line: &s
         None => test,
     };
     match client.run_if(pane, &test, line, &format!("display -p {REFUSED}")).await? {
-        said if said.iter().any(|line| line == REFUSED) && command.is_some() => Err("its run mark, live agent, foreground program or tmux mode no longer permits typing".into()),
+        said if said.iter().any(|line| line == REFUSED) && command.is_some() => Err("its run mark, live agent, foreground program, tmux mode or turn no longer permits typing".into()),
         said if said.iter().any(|l| l == REFUSED) => Err("its pane is no more this run's, or its agent has ended".into()),
         _ => Ok(()),
     }
@@ -139,7 +147,7 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     if app.inputs.human_since(&server.key(pane), at) {
         return Err(other("a human typed in its pane"));
     }
-    let sent = guarded_front(&client, Some(&run.id), pane, &format!("send-keys -t {pane} Escape"), true, Some(command)).await;
+    let sent = guarded_front(&client, Some(&run.id), pane, &format!("send-keys -t {pane} Escape"), true, Some(command), None).await;
     let who = crate::inputs::Who::dispatcher("dispatcher.give_up", &run.id, &run.ids, &run.agent_id);
     if let Some((server, _)) = app.tmux.resolve(&server.key(pane)) {
         crate::inputs::wrote(app, who, "key", &server, pane, "<Esc>", sent.as_ref().err().cloned(), None);
@@ -192,6 +200,45 @@ async fn empty_box(server: &Server, pane: &str, kind: &str) -> Result<(), Miss> 
     }
 }
 
+/// What lets a press into a session the human opened: its + Session's run's mark, if one, and the pane's turn mark
+/// where that, not terminumd's record of its hooks, said the pane holds the asking conversation (`holds`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Admitted<'a> {
+    pub mark: Option<&'a str>,
+    pub turn: Option<&'a str>,
+}
+
+/// Why a pane does not hold the conversation that asked, or cannot be known to (AC-285).
+pub(super) enum NotHeld {
+    /// its hooks, or its mark, name another conversation, or the question's asker was never said
+    Other,
+    /// neither terminumd's record nor the pane's mark says which conversation it holds
+    NotHeard,
+    /// its mark says the turn is at work: so it is, or its end was not marked (an interrupt, work in the background)
+    NoEnd,
+    NotRead,
+}
+
+/// Whether pane `pane` holds `asker` (AC-285), on terminumd's record of its hooks (None), or, where that says no
+/// turn's state (gone with a restart or its host's link, made again by a late event), on the mark the agent's own
+/// hook keeps in the pane: the mark's value, when it names `asker` with its turn over.
+pub(super) async fn holds(app: &Shared, server: &Server, pane: &str, asker: Option<&str>) -> Result<Option<String>, NotHeld> {
+    let asker = asker.ok_or(NotHeld::Other)?;
+    match app.hooks.heard(&server.key(pane)) {
+        Some((session, _)) if session != asker => return Err(NotHeld::Other),
+        Some((_, Some(_))) => return Ok(None),
+        _ => {}
+    }
+    let said = server.run(format!("display -p -t {pane} '#{{{}}}'", turnmark::OPTION)).await.map_err(|_| NotHeld::NotRead)?;
+    let value = said.first().map_or("", |line| line.trim());
+    match turnmark::parse(value) {
+        None => Err(NotHeld::NotHeard),
+        Some(mark) if mark.session != asker => Err(NotHeld::Other),
+        Some(mark) if !mark.over => Err(NotHeld::NoEnd),
+        Some(_) => Ok(Some(value.to_string())),
+    }
+}
+
 /// What AC-285's typing missed, and whether tmux took the paste before it.
 pub(super) struct Undelivered {
     pub miss: Miss,
@@ -201,8 +248,10 @@ pub(super) struct Undelivered {
 /// Pastes AC-285's fixed `text` for `task` into `pane`, a live session the human opened, and sends it (CLAUDE.md §2):
 /// no run's mark but its + Session's own (`mark`), Claude Code or Codex in front, its turn's end recorded by its hooks
 /// and its box empty, no tmux mode, no human typing since `since`; tmux judges the mark, the program and the
-/// mode again in the commands that type.
-pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, mark: Option<&str>, task: &str, text: &str, since: std::time::Instant) -> Result<(), Undelivered> {
+/// mode again in the commands that type. A press its pane's turn mark admitted (`by.turn`): the mark's agent must
+/// be the one in front, and tmux judges the mark's value again too.
+pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by: Admitted<'_>, task: &str, text: &str, since: std::time::Instant) -> Result<(), Undelivered> {
+    let Admitted { mark, turn } = by;
     let before = |miss| Undelivered { miss, pasted: false };
     if has_stray(text) {
         return Err(before(other("the words have control or invisible characters")));
@@ -219,15 +268,26 @@ pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, ma
         return Err(before(other("the pane is in a tmux mode")));
     }
     let command = field(2);
+    let marked = turn.and_then(turnmark::parse);
     let kind = app.hooks.agent_in_front(&key, command)
         .ok_or_else(|| before(other(format!("no coding agent runs in front (its program: {command}): answer in its window"))))?;
-    // idle only on its hooks' word: Claude Code's box reads empty while it works
-    let busy = |at| if !app.hooks.turn_over(&key) { Err(other("the agent is working")) }
+    if marked.as_ref().is_some_and(|m| m.agent != kind) {
+        return Err(before(other(format!("another coding agent runs in front than the one that asked (its program: {command}): answer in its window"))));
+    }
+    // idle only on its hooks' word: Claude Code's box reads empty while it works. A record that says its turn's
+    // state decides, also one that came back since the mark admitted the press (another conversation's: never);
+    // with none, the mark's own word
+    let over = || match (app.hooks.heard(&key), &marked) {
+        (Some((session, _)), Some(mark)) if session != mark.session => false,
+        (Some((_, Some(over))), _) => over,
+        _ => marked.is_some(),
+    };
+    let busy = |at| if !over() { Err(other(WORKING)) }
         else if app.inputs.human_since(&key, at) { Err(other("a human typed in its pane")) } else { Ok(()) };
     busy(since).map_err(before)?;
     empty_box(server, pane, kind).await.map_err(before)?;
     let client = server.client(pane).ok_or_else(|| before(other("tmux does not answer")))?;
-    let to = Target { pane, client: &client, mark, agent_live: mark.is_some(), command: Some(command), kind, first: false };
+    let to = Target { pane, client: &client, mark, agent_live: mark.is_some(), command: Some(command), kind, first: false, turn };
     let busy = &busy;
     let (entered, pasted) = paste_and_enter(app, server, text, to, crate::inputs::Who::press("dispatcher.answer", task),
         move |_| async move { busy(since) }).await;
@@ -236,7 +296,7 @@ pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, ma
 
 /// Where the gate types: the pane and its server's client, the run's mark the pane must still hold (none: no run's),
 /// whether its agent's exit must still be unrecorded, the program that must stay in front, the agent's kind for its
-/// screen, a first prompt's longer wait for the echo.
+/// screen, a first prompt's longer wait for the echo, the turn mark that must stay as it admitted the press.
 struct Target<'a> {
     pane: &'a str,
     client: &'a Control,
@@ -245,6 +305,7 @@ struct Target<'a> {
     command: Option<&'a str>,
     kind: &'a str,
     first: bool,
+    turn: Option<&'a str>,
 }
 
 /// Pastes `text` and sends it, `check(enter)` before the paste and before Enter, tmux judging `to` in each; the buffer
@@ -258,7 +319,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
         Err(e) => return (Err(other(e)), false),
     };
     let pasted = match check(false).await {
-        Ok(()) => guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command).await
+        Ok(()) => guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await
             .map_err(|error| other(format!("tmux did not take the paste: {error}"))),
         Err(miss) => Err(miss),
     };
@@ -272,7 +333,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
         Ok(()) => async {
             check(true).await?;
             app.dispatcher.remember_typed(&key, text);
-            guarded_front(client, to.mark, pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command).await.map_err(|e| other(format!("tmux did not take Enter: {e}")))
+            guarded_front(client, to.mark, pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command, to.turn).await.map_err(|e| other(format!("tmux did not take Enter: {e}")))
         }.await,
         Err(m) => Err(m),
     };
@@ -304,12 +365,12 @@ async fn deliver_locked(app: &Shared, run: &Run, server: &Server, pane: &str, te
     }
     let key = server.key(pane);
     if !first && command.is_none() && (!run.turn_ended || app.hooks.working(&key)) {
-        return Err(other("the agent is working"));
+        return Err(other(WORKING));
     }
     empty_box(server, pane, &run.kind).await?;
     delivery.check(app, run, &key).await?;
     let client = server.client(pane).ok_or_else(|| other("tmux does not answer"))?;
-    let to = Target { pane, client: &client, mark: Some(&run.id), agent_live: true, command, kind: &run.kind, first };
+    let to = Target { pane, client: &client, mark: Some(&run.id), agent_live: true, command, kind: &run.kind, first, turn: None };
     let who = crate::inputs::Who::dispatcher("dispatcher.gate", &run.id, &run.ids, &run.agent_id);
     // Give up's Enter follows its own Esc: only a Normal delivery is checked again before it
     let (delivery, key) = (&delivery, key.as_str());

@@ -16,10 +16,7 @@ use crate::plans::rules;
 use crate::tasks::ops;
 use crate::tmux::hookstate::Whose;
 
-/// The shape a session ID must have to reach a command line (§9 Resume): no flag.
-pub fn good_id(id: &str) -> bool {
-    id.len() <= 100 && id.starts_with(|c: char| c.is_ascii_alphanumeric()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-}
+pub use crate::termtext::good_id;
 
 /// Taking a first prompt and using a task tool prove the same start (AC-157), exactly once.
 fn accept(tx: &rusqlite::Transaction, r: &mut Run) -> Result<bool, String> {

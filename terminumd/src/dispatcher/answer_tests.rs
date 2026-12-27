@@ -15,6 +15,8 @@ use crate::tasks::store::Store;
 use crate::tasks::tools::{self, Who};
 #[path = "answer_stage.rs"]
 mod stage;
+#[path = "answer_mark_tests.rs"]
+mod mark;
 use stage::Theirs;
 
 /// A task linked to session `key`, its agent's questions asked there by `conversation`: the task and the question's event.
@@ -234,10 +236,10 @@ async fn ac285_another_conversation_in_the_pane_gets_nothing() {
 async fn ac285_the_gate_types_only_into_an_idle_agent_of_a_pane_no_run_marked() {
     let stage = Theirs::new("answer-gate", "claude", "").await;
     let (server, pane, key) = (&stage.app.tmux.local, stage.pane.as_str(), stage.key());
-    let typed = |since| gate::deliver_theirs(&stage.app, server, pane, None, "API-1", "API-1: words", since);
+    let typed = |since| gate::deliver_theirs(&stage.app, server, pane, gate::Admitted::default(), "API-1", "API-1: words", since);
     let why = |r: Result<(), gate::Undelivered>| r.err().map(|u| (u.miss.to_string(), u.pasted));
     // words that are not plain
-    assert_eq!(why(gate::deliver_theirs(&stage.app, server, pane, None, "API-1", "API-1\r: words", std::time::Instant::now()).await),
+    assert_eq!(why(gate::deliver_theirs(&stage.app, server, pane, gate::Admitted::default(), "API-1", "API-1\r: words", std::time::Instant::now()).await),
         Some(("the words have control or invisible characters".into(), false)));
     // no hook record: its box reads empty, yet nothing says its turn ended
     assert_eq!(why(typed(std::time::Instant::now()).await), Some(("the agent is working".into(), false)));
@@ -261,7 +263,7 @@ async fn ac285_the_gate_types_only_into_an_idle_agent_of_a_pane_no_run_marked() 
     // a shell in front
     let shell = stage.tm.read(&["new-window", "-d", "-P", "-F", "#{pane_id}", "/bin/sh"]).trim().to_string();
     stage.app.hooks.apply(&stage.app.tmux.local.key(&shell), &json!({"agent": "claude", "event": "SessionStart", "session": "conv-9"}), std::time::Instant::now());
-    let missed = gate::deliver_theirs(&stage.app, server, &shell, None, "API-1", "API-1: words", std::time::Instant::now()).await;
+    let missed = gate::deliver_theirs(&stage.app, server, &shell, gate::Admitted::default(), "API-1", "API-1: words", std::time::Instant::now()).await;
     let (said, pasted) = why(missed).unwrap();
     assert!(!pasted && said.starts_with("no coding agent runs in front (its program: ") && said.ends_with("): answer in its window"), "{said}");
     assert!(stage.typed_nothing());
@@ -354,7 +356,7 @@ async fn ac285_recommended_as_run_keeps_its_choice_only_once_the_run_went() {
 async fn ac285_the_gate_types_only_once_the_hooks_recorded_the_turn_s_end() {
     let stage = Theirs::new("answer-turn", "claude", "").await;
     let (server, pane, key) = (&stage.app.tmux.local, stage.pane.as_str(), stage.key());
-    let typed = || gate::deliver_theirs(&stage.app, server, pane, None, "API-1", "API-1: words", std::time::Instant::now());
+    let typed = || gate::deliver_theirs(&stage.app, server, pane, gate::Admitted::default(), "API-1", "API-1: words", std::time::Instant::now());
     let hook = |ev: Value| stage.app.hooks.apply(&key, &ev, std::time::Instant::now());
     hook(json!({"agent": "claude", "event": "SessionStart", "session": "conv-1"}));
     hook(json!({"agent": "claude", "event": "UserPromptSubmit", "session": "conv-1", "prompt": "work"}));

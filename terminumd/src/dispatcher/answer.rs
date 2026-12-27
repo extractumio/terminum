@@ -33,6 +33,11 @@ const OTHER_RUN: &str = "Its session is Dispatcher's run of other work: answer i
 /// Its pane holds another conversation than the one that asked, or none its hooks said: a pane number tmux gave
 /// again after a restart may hold another agent (CLAUDE.md §2).
 const NOT_THE_ASKER: &str = "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again.";
+/// Neither terminumd's record of its hooks nor the pane's own mark says which conversation the pane holds: its agent
+/// took no prompt since the mark is kept.
+const NOT_HEARD: &str = "Its session's agent has not been heard from since terminumd restarted or its host's link dropped: answer in its window, or here after its next turn there.";
+/// With no record of its hooks, the pane's mark says its turn is at work: so it is, or its end was not marked.
+const NO_END: &str = "Its session's agent is at work, or its last turn's end was not heard (an interrupt, work in the background): answer in its window, or here after its next turn there.";
 /// Close and Accept and close are refused while a run holds the task.
 const HELD: &str = "Its run holds it: give up on the run first.";
 
@@ -336,16 +341,20 @@ fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attac
     Ok(json!({"archived": true}))
 }
 
-/// The answer into a live session the human opened (CLAUDE.md §2), only while it holds the conversation that asked:
+/// The answer into a live session the human opened (CLAUDE.md §2), only while it holds the conversation that asked,
+/// on terminumd's record of its hooks or the pane's own mark (`gate::holds`):
 /// the press's comment (Answer's text, or the other presses' words, as RUN keeps them) and its option are kept first,
 /// as the agent reads them by get_task once the fixed words go in; a press tmux took no paste of keeps nothing.
 async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached: Vec<String>) -> Result<Value, String> {
     let since = std::time::Instant::now();
     let Theirs { task, key, asker, mark } = theirs;
-    if asker.is_none() || app.hooks.session(&key).map(|(_, s)| s) != asker {
-        return Err(NOT_THE_ASKER.to_string());
-    }
     let (server, pane) = app.tmux.resolve(&key).ok_or("Its session is gone.")?;
+    let turn = gate::holds(app, &server, &pane, asker.as_deref()).await.map_err(|why| match why {
+        gate::NotHeld::Other => NOT_THE_ASKER.to_string(),
+        gate::NotHeld::NotHeard => NOT_HEARD.to_string(),
+        gate::NotHeld::NoEnd => NO_END.to_string(),
+        gate::NotHeld::NotRead => NOT_READ.to_string(),
+    })?;
     let _held = super::Held::take(app, |d| &d.pressing, &format!("task:{}", task.key)).ok_or("A Run is already being prepared.")?;
     // the task's own ID, never the route's spelling of it
     let (id, session, choice, pressed) = (task.id.clone(), key.clone(), a.choice, a.clone());
@@ -361,7 +370,7 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
         Ok((new.then_some(comment), chosen))
     }).await?;
     let (comment, chosen) = kept;
-    if let Err(gate::Undelivered { miss, pasted }) = gate::deliver_theirs(app, &server, &pane, mark.as_deref(), &task.id, &choice.typed(&task.id), since).await {
+    if let Err(gate::Undelivered { miss, pasted }) = gate::deliver_theirs(app, &server, &pane, gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref() }, &task.id, &choice.typed(&task.id), since).await {
         // pasted, it may still be sent: the agent then reads the answer it was told of
         if !pasted {
             let events: Vec<String> = comment.into_iter().chain(chosen).collect();

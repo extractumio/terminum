@@ -123,6 +123,12 @@ pub fn line(job: &str, action: &str, paths: &[String], path: Option<&str>) -> Re
     Ok(if action == "cd" { format!("cd {}", quoted[0]) } else { quoted.join(" ") + " " })
 }
 
+/// The shape a session's or a turn's ID must have to reach a command line (terminum-dispatcher.md §9 Resume: no
+/// flag) or a tmux format or command (its turn mark, AC-285: no `#`, quote, comma or space).
+pub fn good_id(id: &str) -> bool {
+    id.len() <= 100 && id.starts_with(|c: char| c.is_ascii_alphanumeric()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
