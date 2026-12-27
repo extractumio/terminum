@@ -1220,6 +1220,14 @@ Scenario: AC-200 edge — the pinned commit's own code runs
 ### AC-201 — The full run: a pass per step, one honest retry, a clean environment, a record [SHOULD / P1]
 
 ```gherkin
+Scenario: AC-201 happy path — independent unit suites
+  Given a Linux runner with capacity for two concurrent jobs
+  When the full gate runs the test step
+  Then build the UI once before running Rust alongside the script, Panel and Page checks
+  And preserve the order within each job and group its output
+  And either job failing fails the step without retry
+  And use serial execution on constrained runners and a distinct step pass key per mode
+
 Scenario: AC-201 happy path — independent board suites
   Given enough CPU, memory and process capacity for two isolated browser runs
   When the full gate runs a browser's board step

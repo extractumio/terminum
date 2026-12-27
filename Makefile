@@ -71,9 +71,17 @@ terminumd: ui
 	python3 scripts/target_bound.py
 	cd terminumd && cargo build --locked --release
 
-test: ui
+# AC-201. The gate can overlap Rust with the remaining suites using make -j2.
+.PHONY: test-prepare test-rust test-other
+test: test-rust test-other
+
+test-prepare: ui
 	-python3 scripts/check_docs.py
+
+test-rust: test-prepare
 	cd terminumd && cargo test --locked
+
+test-other: test-prepare
 	# the release tooling (developer scripts); the command's own tests are in cargo test
 	python3 scripts/test_scripts.py
 	cd ui && npx tsc -p . && npm test

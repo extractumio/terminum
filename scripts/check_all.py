@@ -54,7 +54,7 @@ def steps(root, ident):
     """[(name, shell command)] in order."""
     # Docker's take built binaries: their own step; an imported helper (e2e_ws.py) is no check
     e2e = sorted(p for p in root.glob("scripts/e2e_*.py") if "remote_sshd" not in p.name and runnable_e2e(p))
-    found = [("test", "make test"),
+    found = [("test", "make -j2 --output-sync=target test" if gate_retry.PARALLEL else "make test"),
              ("clippy", "cd terminumd && cargo clippy --locked --all-targets -- -D warnings"),
              ("panel", "cd ui && node test/e2e_panel.mjs"),
              *gate_retry.LIVE_STEPS.items(),
