@@ -113,8 +113,13 @@ def main():
         quoted = "'" + odd.replace("'", "'\\''") + "'"
         ws.send({"t": "in", "data": f"cd {quoted}\r"})
         time.sleep(0.8)
+        # AC-13: and at this page's grid from its start (its shell never prints at tmux's 80x24 first)
+        ws.send({"t": "size", "cols": 97, "rows": 33, "typing": True})
+        ws.until(lambda m: m["t"] == "sized" and m["mine"], 5)
+        size_of = lambda made: tmux("display", "-p", "-t", (made or {}).get("id", "x").rsplit(":", 1)[-1], "#{window_width}x#{window_height}").strip()  # noqa: E731
         ws.send({"t": "new", "group": groups[0]["wid"]})
         created = ws.until(lambda m: m["t"] in ("created", "error"), 5)
+        check("AC-13 a new window starts at the grid of the page that made it", size_of(created) == "97x33", size_of(created))
         path = tmux("display", "-p", "-t", (created or {}).get("id", "x").rsplit(":", 1)[-1], "#{pane_current_path}").strip()
         check("AC-07 a new window opens in the shown pane's folder", created and created["t"] == "created" and path == os.path.realpath(odd), path)
         check("AC-07 #(…) in a folder name ran nothing", not os.path.exists(os.path.join(work, "id")))
@@ -130,6 +135,11 @@ def main():
         ws.send({"t": "newsession", "name": "notes"})
         made = ws.until(lambda m: m["t"] in ("created", "error"), 5)
         check("AC-07 a new session is made", made and made["t"] == "created" and "notes" in tmux("ls", "-F", "#S"), made)
+        check("AC-13 a new session starts at the grid of the page that made it", size_of(made) == "97x33", size_of(made))
+        kept = [tmux("show-options", "-t", name, "default-size").strip() for name in ("main", "notes")]
+        check("AC-13 and no size stays on the session: a later window of it starts at tmux's own", kept == ["", ""], kept)
+        ws.send({"t": "size", "cols": 80, "rows": 24, "typing": True})   # the checks below go on at 80x24
+        ws.until(lambda m: m["t"] == "sized" and m["mine"], 5)
         ws.send({"t": "rename", "id": created["id"], "name": "dep#(id)loy"})
         renamed = wait_layout(ws, lambda gs: any(i["title"] == "dep#(id)loy" for i in items(gs)))
         check("AC-07 a rename shows in the list, # kept literally", renamed is not None, tmux("list-windows", "-a", "-F", "#{window_name}"))

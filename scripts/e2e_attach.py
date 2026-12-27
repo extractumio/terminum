@@ -112,10 +112,13 @@ def main():
               split and not sized and zoomed == "0 2", [bool(split), sized, zoomed])
         own("kill-pane", "-t", mate)
 
+        own("set-option", "-t", "work:", "default-size", "61x19")     # the user's own choice for their session
         ws.send({"t": "new", "group": f"local:{OWN}/work"})
         made = ws.until(lambda m: m["t"] in ("created", "error"), 5)
         check("AC-89 New window in an attached group makes it in the user's session",
               made and made["t"] == "created" and made["id"].startswith(f"tmux:local:{OWN}:%") and len(own("list-windows", "-t", "work").splitlines()) == 2, made)
+        kept = own("show-options", "-t", "work:", "default-size").strip()
+        check("AC-13 a window made in the user's own tmux starts by its options, which stay the user's", kept == "default-size 61x19", kept)
 
         listed = unix_request(t.sock, "GET", "/tmux")[1]
         check("AC-89 terminum tmux lists both sessions with their state", [x["session"] for x in listed["attached"]] == ["work", "later"]

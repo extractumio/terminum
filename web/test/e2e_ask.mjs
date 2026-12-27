@@ -87,6 +87,8 @@ export async function askChecks({ page, sent, say, at, layout, selectRow }) {
   // in a coding agent's box the new line after it is typed (Ctrl+J), none before
   say({ t: "layout", groups: [{ ...layout[0], items: [{ ...layout[0].items[0], agent: "claude", shell: false }, layout[0].items[1]] }] });
   await page.waitForTimeout(150);
+  await page.focus("#kbd");
+  await page.keyboard.type("x");                                 // a key just before: the view follows the cursor for 3 s after it, never past the quote
   await selectRow(page, "out 2500 lorem");
   await page.click("#askfab");
   await page.fill("#askq", "and now?");
@@ -94,9 +96,13 @@ export async function askChecks({ page, sent, say, at, layout, selectRow }) {
   was = await top();
   await page.press("#askq", "Control+Enter");                    // Ctrl+Enter as ⌘Enter
   await page.waitForFunction(() => !document.getElementById("askbox").open, null, { timeout: 5000 }).catch(() => {});
+  say({ t: "screen", sid: "S1", full: false, n: 4, cols: 80, rows: 40, ch: [] });   // the agent's box drawn with the quote
   await page.waitForTimeout(300);
   stayed = await top();
   const typed = sent.slice(k).filter((x) => x.t === "in").map((x) => x.data), typedFocus = await page.evaluate(() => document.activeElement?.id);
+  // AC-13: the quote is no typing at this view: marked so, and no size claimed with it
+  const quiet = () => sent.slice(k).every((x) => (x.t !== "in" || x.ask === true) && !(x.t === "size" && x.typing));
+  check(`${at} Ask's quote sizes no pane: its keys go marked as Ask's, no size is claimed with them`, quiet(), JSON.stringify(sent.slice(k)).slice(0, 400));
   check(`${at} Ask in a coding agent's box (Ctrl+Enter): typed, not pasted (shown whole, not folded), new lines as Ctrl+J, a blank line after the quote and after the question; nothing sent; the view stays where it was; the keys go back to the terminal`,
     typed.length === 1 && typed[0].startsWith("> Quote #0007\n> out 2500 lorem") && typed[0].endsWith("\n\nand now?\n\n") && !typed[0].includes("\x1b[200~") && was > 0 && stayed === was && typedFocus === "kbd", JSON.stringify({ typed, was, stayed, typedFocus }));
   // Send to Agent (a coding agent's pane only): the same paste, then Enter a moment after
@@ -108,12 +114,16 @@ export async function askChecks({ page, sent, say, at, layout, selectRow }) {
   await page.waitForFunction(() => !document.getElementById("askbox").open, null, { timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(400);
   const now = sent.slice(k).filter((x) => x.t === "in");
+  const nowQuiet = quiet();
   // the keys go back to the terminal: typed next, they reach the pane, not the page's body (the agent's next question)
   const sentFocus = await page.evaluate(() => document.activeElement?.id);
   k = sent.length;
   await page.keyboard.type("11");
   await page.waitForTimeout(200);
-  const next = sent.slice(k).filter((x) => x.t === "in").map((x) => x.data).join("");
+  const nextIn = sent.slice(k).filter((x) => x.t === "in");
+  const next = nextIn.map((x) => x.data).join("");
+  check(`${at} Ask's Send to Agent sizes no pane either (its quote and its Enter); the keys typed next are the user's and claim it`,
+    nowQuiet && nextIn.every((x) => !x.ask) && sent.slice(k).some((x) => x.t === "size" && x.typing), JSON.stringify({ nowQuiet, next: sent.slice(k).map((x) => [x.t, x.ask, x.typing]) }));
   check(`${at} Ask's Send to Agent in a coding agent's pane: the paste, then Enter; the keys typed after it reach the pane`,
     now.length === 2 && now[0].data.startsWith("> Quote #0007\n> out 2500 lorem") && now[0].data.endsWith("\n\nsend it") && now[1].data === "\r" && sentFocus === "kbd" && next === "11",
     JSON.stringify({ now: now.map((x) => x.data), sentFocus, next }));

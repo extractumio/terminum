@@ -2,7 +2,7 @@
 // The pane's size (AC-13), full-screen programs (AC-05) and the mouse for them (AC-06). The
 // page tells terminumd the grid that fits its terminal at the chosen text size: after opening
 // a pane, after the view or the text size changed (300 ms after the last change), and with the
-// first key typed after a pause (at most once a second); terminumd decides whether it sizes the
+// first key typed after a pause (at most once a second; never with Ask's quote, AC-37); terminumd decides whether it sizes the
 // window (the active page does) and keeps it within 45×14 and 240×70. The normal screen is never
 // scaled: a pane whose width is not the view's re-flows to it (`reflow`, style.css). A full-screen program (tmux's alternate screen,
 // not a coding agent's) is its grid: it hides the history and the widgets, the header marks it, and gets the mouse when
@@ -45,15 +45,18 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
    *  on the alternate screen are their grid. */
   const keeps = (alt = view.alt) => !alt && coarse.matches && !!agent();
   /** The grid that fits the terminal at the chosen text size (not the scaled one). */
-  const fit = () => view.gridFit(view.chosenSize());
-  /** The grid to send: that one; where the pane
+  const fit = (more = 0) => view.gridFit(view.chosenSize(), more);
+  /** The px of the page's main column beside the terminal: docked Files, a quick shell at its side. */
+  const beside = () => { const t = term.offsetWidth; return t ? Math.max(0, $("main").clientWidth - t) : 0; };
+  /** The grid to send: that one, with `most`, the columns the view would hold with those panels
+   *  closed (terminumd keeps a coding agent's width while only they make the view narrower, AC-13); where the pane
    *  keeps its rows, the most the view held at this width (the view scrolls those it does not hold). */
   function grid(alt) {
-    const g = fit();
-    if (!keeps(alt) || !holds(g)) return g;
+    const g = fit(), most = fit(beside()).cols;
+    if (!keeps(alt) || !holds(g)) return { ...g, most };
     const rows = Math.max(g.rows, tallest.get(g.cols) ?? 0);
     tallest.set(g.cols, rows);
-    return { cols: g.cols, rows };
+    return { cols: g.cols, rows, most };
   }
 
   function sendSize(typing, alt) {
@@ -62,9 +65,9 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
     // a sliver (an animation, a drag, a hidden part) keeps the pane's size; terminumd keeps the
     // others within 45×14 and 240×70
     if (!holds(g)) return;
-    if (!typing && last && last.cols === g.cols && last.rows === g.rows) return;
+    if (!typing && last && last.cols === g.cols && last.rows === g.rows && last.most === g.most) return;
     last = { ...g };
-    send({ t: "size", cols: g.cols, rows: g.rows, typing });
+    send({ t: "size", ...g, typing });
   }
 
   // the agent's own TUI (the header's !): it hides the terminal's cursor and draws its own; a

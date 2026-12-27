@@ -47,6 +47,30 @@ export async function webDock(browser, name) {
   check("AC-70 tmux gets the new width once the drag rests: one \"size\", not one per move",
     rightAway === 0 && after.length === 1, JSON.stringify({ rightAway, after }));
 
+  // AC-13: each grid goes with `most`, the columns the terminal would hold without docked Files:
+  // the same before and after the drag, while the view's own columns got fewer
+  const grids = sent.filter((m) => (m.t === "size" || m.t === "sub") && Number.isInteger(m.cols));
+  const before = grids.filter((m) => sent.indexOf(m) < from).pop(), dragged = grids[grids.length - 1];
+  const without = await page.evaluate(() => {
+    const t = document.getElementById("term"), cs = getComputedStyle(t);
+    const w = t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + document.getElementById("files").getBoundingClientRect().width;
+    const probe = Object.assign(document.createElement("span"), { textContent: "0".repeat(100) });
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+    t.append(probe); const c = probe.getBoundingClientRect().width / 100; probe.remove();
+    return Math.floor(w / c);
+  });
+  check("AC-13 a grid names the columns the terminal would hold with docked Files closed: more than the view's, the same however wide Files is",
+    before?.most > before?.cols && dragged.most === before.most && dragged.cols < before.cols && Math.abs(dragged.most - without) <= 1, JSON.stringify({ before, dragged, without }));
+  await page.click("#sideclose");
+  await page.waitForFunction(() => !document.body.classList.contains("docked"));
+  await pause(page, 500);
+  const closed = sent.filter((m) => m.t === "size").pop();
+  check("AC-13 with Files closed nothing is beside the terminal: the grid's most is its own columns, those it named while docked",
+    closed.most === closed.cols && Math.abs(closed.cols - before.most) <= 1, JSON.stringify({ closed, before }));
+  await page.click('[data-view="files"]');
+  await page.waitForFunction(() => document.body.classList.contains("docked"));
+  await pause(page, 500);
+
   await page.reload();
   await drawn(page);
   await page.waitForFunction(() => document.body.classList.contains("docked"));

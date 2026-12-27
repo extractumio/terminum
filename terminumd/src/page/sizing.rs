@@ -2,7 +2,7 @@
 //! The pane's size follows the active page that shows it (AC-13, AC-06): a page sizes the
 //! window on opening the pane (before its first frame, at the grid sent with `sub`: AC-04), on
 //! becoming active (in sight and focused: `resume`) and on typing; a change of its view resizes only a window it sizes or nobody does; a hidden page
-//! sizes nothing and hands its windows over. Where a coding agent draws on the normal screen only typing sizes the window (`leaves`). The user's own tmux too (AC-89), marked. A
+//! sizes nothing and hands its windows over. Where a coding agent draws on the normal screen only typing sizes the window (`leaves`), and its width stays while only a panel beside the terminal makes the view narrower (`wanted`). The user's own tmux too (AC-89), marked. A
 //! window of one pane, or whose shown pane is zoomed, is resized with
 //! `window-size manual` + `resize-window`. In a window of several panes terminumd zooms the
 //! shown pane first, and only typing makes the window smaller: its hidden panes share what is
@@ -17,6 +17,8 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 
 use super::client::Shown;
+pub use super::sizing_users::{reclaim_once, release};
+use super::sizing_users::{own_size, SIZED};
 use super::zoom::{may_take, zoom_line, zoomable};
 use super::Page;
 use crate::app::Shared;
@@ -37,16 +39,16 @@ fn bounded(cols: u16, rows: u16) -> (u16, u16) {
 
 /// Who sized which window: (server id, @window) -> its record.
 #[derive(Default)]
-pub struct Sizes(Mutex<HashMap<(String, String), Win>>);
+pub struct Sizes(pub(super) Mutex<HashMap<(String, String), Win>>);
 
 #[derive(Default, Clone, Debug, PartialEq)]
-struct Win {
+pub(super) struct Win {
     /// the page whose grid the window has
     by: Option<u64>,
     /// the page whose shown pane terminumd zoomed
     zoom_by: Option<u64>,
     /// window-size manual was set by terminumd
-    manual: bool,
+    pub(super) manual: bool,
     /// the grid terminumd last asked tmux for (`holds`)
     asked: Option<(usize, usize)>,
     /// the claim that wrote this record (`resize`): a refused one is undone only while it is the last
@@ -60,10 +62,12 @@ impl Win {
         self.asked.unwrap_or(now)
     }
 
-    /// Whether the window is `page`'s and ends at its `view`: else that page's key claims it
-    /// (its view moved on while the window was left as it is, `leaves`).
-    fn is_of(&self, page: u64, view: Option<(usize, usize)>, now: (usize, usize)) -> bool {
-        self.by == Some(page) && view == Some(self.ends_at(now))
+    /// Whether the window is `page`'s and ends at the grid its `view` asks for (`wanted`; `keeps`:
+    /// a coding agent draws on the normal screen there): else that page's key claims it (its view
+    /// moved on while the window was left as it is, `leaves`).
+    fn is_of(&self, page: u64, view: Option<View>, now: (usize, usize), keeps: bool) -> bool {
+        let ends = self.ends_at(now);
+        self.by == Some(page) && view.map(|v| v.wanted(ends, keeps)) == Some(ends)
     }
 
     /// Whether the window is at `grid` as terminumd sized it: tmux's last-read size and the grid
@@ -133,7 +137,7 @@ fn shown_window(page: &Page) -> Option<(Arc<Server>, String, Fields)> {
 
 /// Whether `pane` is in a session of the user's own tmux, attached by name (AC-89).
 pub(super) fn users_pane(server: &Server, pane: &str) -> bool {
-    server.is_users() || server.session_of(pane).is_some_and(|s| server.users(&s))
+    server.session_of(pane).map_or(server.is_users(), |s| super::sizing_users::users_session(server, &s))
 }
 
 /// Pages showing `window` of `server` now.
@@ -183,8 +187,7 @@ async fn resize(app: &Shared, page: &Arc<Page>, why: Why) -> bool {
     if inactive {
         return false; // hidden while it waited: a hidden page sizes nothing
     }
-    let (Some((server, pane, f)), Some(grid)) = (shown_window(page), view) else { return false };
-    let grid = (grid.0 as usize, grid.1 as usize);
+    let (Some((server, pane, f)), Some(view)) = (shown_window(page), view) else { return false };
     let key = (server.id(), f.window.clone());
     let mut cmds = Vec::new();
     if !f.whole() {
@@ -195,12 +198,14 @@ async fn resize(app: &Shared, page: &Arc<Page>, why: Why) -> bool {
     }
     let users = users_pane(&server, &pane);
     let resized = server.key(&pane);   // the user may show another pane by the time tmux answers
-    let leaves = leaves(why, &f, agent_at(app, &resized));   // only the zoom goes
+    let keeps = keeps(&f, agent_at(app, &resized));
+    let leaves = leaves(why, keeps);   // only the zoom goes
     // read and written under one lock: a claim of another page meanwhile is never overwritten by a stale copy
     let (before, claim, manual_at, (cols, rows)) = {
         let mut g = app.sizes.0.lock();
         let mut win = g.get(&key).cloned().unwrap_or_default();
         let ends = win.ends_at(f.window_size);
+        let grid = view.wanted(ends, keeps);
         let (cols, rows) = if leaves { ends } else { target(grid, &f, ends, why) };
         let mut manual_at = None;
         if !leaves {
@@ -275,9 +280,6 @@ pub(super) fn take_zoom(app: &Shared, page: &Page, server: &Server, window: &str
     yes
 }
 
-/// The window option marking a window of the user's that terminumd sized (AC-89).
-const SIZED: &str = "@tm-sized";
-
 fn shown_key(page: &Page) -> String {
     page.state.lock().shown.as_ref().map(|s| s.key.clone()).unwrap_or_default()
 }
@@ -289,10 +291,11 @@ async fn claim(app: &Shared, page: &Arc<Page>, why: Why) -> bool {
     let Some((server, pane, f)) = shown_window(page) else { return false };
     let (view, inactive) = {
         let st = page.state.lock();
-        (st.view.map(|(c, r)| (c as usize, r as usize)), !st.active())
+        (st.view, !st.active())
     };
     let Some(view) = view.filter(|_| !inactive) else { return false };
-    if f.whole() && leaves(why, &f, agent_at(app, &server.key(&pane))) {
+    let keeps = keeps(&f, agent_at(app, &server.key(&pane)));
+    if f.whole() && leaves(why, keeps) {
         return false;   // nothing sent, and the page's once-a-second slot stays free for its next key
     }
     let key = (server.id(), f.window.clone());
@@ -300,7 +303,7 @@ async fn claim(app: &Shared, page: &Arc<Page>, why: Why) -> bool {
     let mine = win.by == Some(page.id);
     // free: nobody sizes it, or the page that does no longer shows it or is hidden (a locked phone, a tab in the background)
     let free = win.by.is_none_or(|id| !viewers(app, &server, &f.window).iter().any(|v| v.id == id && v.state.lock().active()));
-    if mine && f.whole() && win.holds(f.window_size, view) {
+    if mine && f.whole() && win.holds(f.window_size, view.wanted(win.ends_at(f.window_size), keeps)) {
         return false;                                         // it has this page's grid already: the once-a-second slot stays free
     }
     (why != Why::View || free || mine) && resize(app, page, why).await
@@ -311,13 +314,40 @@ fn agent_at(app: &Shared, key: &str) -> bool {
     super::marks::find_item(&app.layout.read(), key).is_some_and(|it| it["agent"].is_string())
 }
 
-/// Whether a claim leaves the window as it is: its page only looks, and a coding agent draws on
-/// the pane's normal screen. On a new size such an agent prints its transcript again from the top
-/// of the screen and leaves the scrollback as it is, while tmux's re-wrap has moved rows of the
-/// old picture there: every change of the window's size leaves copies, or loses rows, in the
-/// pane's history. The page re-flows the pane instead (AC-04, AC-13).
-fn leaves(why: Why, f: &Fields, agent: bool) -> bool {
-    why != Why::Typed && !f.alt && agent
+/// Whether a coding agent (`agent`) draws on the pane's normal screen. On a new size such an agent
+/// prints its transcript again from the top of the screen and leaves the scrollback as it is,
+/// while tmux's re-wrap has moved rows of the old picture there: every new width leaves copies, or
+/// loses rows, in the pane's history (a new height none). The page re-flows the pane instead
+/// (AC-04, AC-13).
+fn keeps(f: &Fields, agent: bool) -> bool {
+    !f.alt && agent
+}
+
+/// Whether a claim leaves the window as it is: its page only looks at such a pane (`keeps`).
+fn leaves(why: Why, keeps: bool) -> bool {
+    why != Why::Typed && keeps
+}
+
+/// A page's view: the grid that fits its terminal, and `most`: the columns it would hold with the
+/// panels beside the terminal (docked Files, a quick shell at its side) closed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub(super) grid: (usize, usize),
+    most: usize,
+}
+
+impl View {
+    /// A page's grid within MIN and MAX; `most` never under its columns (a page that names none: its view).
+    fn within(cols: u16, rows: u16, most: u64) -> View {
+        let (cols, rows) = bounded(cols, rows);
+        View { grid: (cols as usize, rows as usize), most: most.clamp(cols as u64, MAX.0 as u64) as usize }
+    }
+
+    /// The grid it asks for a window that ends at `ends`: its own; with `keeps`, the window's width
+    /// and the view's rows while view ≤ window ≤ most, so a panel opened and closed changes no width (AC-13).
+    fn wanted(&self, ends: (usize, usize), keeps: bool) -> (usize, usize) {
+        if keeps && (self.grid.0..=self.most).contains(&ends.0) { (ends.0, self.grid.1) } else { self.grid }
+    }
 }
 
 /// The grid the window gets for `grid`: a window of several panes grows on any claim and shrinks
@@ -387,15 +417,16 @@ pub fn view_of(page: &Page, msg: &Value) -> bool {
     if c == 0 || r == 0 {
         return false;
     }
-    page.state.lock().view = Some(bounded(c, r));
+    page.state.lock().view = Some(View::within(c, r, msg["most"].as_u64().unwrap_or(0)));
     true
 }
 
 /// The page typed: its grid wins (AC-13).
 pub async fn typed(app: &Shared, page: &Arc<Page>) {
-    let Some((server, _, f)) = shown_window(page) else { return };
-    let view = page.state.lock().view.map(|(c, r)| (c as usize, r as usize));
-    let its = app.sizes.0.lock().get(&(server.id(), f.window.clone())).is_some_and(|w| w.is_of(page.id, view, f.window_size));
+    let Some((server, pane, f)) = shown_window(page) else { return };
+    let view = page.state.lock().view;
+    let keeps = keeps(&f, agent_at(app, &server.key(&pane)));
+    let its = app.sizes.0.lock().get(&(server.id(), f.window.clone())).is_some_and(|w| w.is_of(page.id, view, f.window_size, keeps));
     if !its {
         later(app, page, Why::Typed);
     }
@@ -423,67 +454,10 @@ pub fn left(app: &Shared, page: &Arc<Page>, old: &Shown) {
     }
 }
 
-/// The commands that give `window` tmux's own size back.
-fn own_size(window: &str) -> Vec<String> {
-    vec![format!("set-option -w -u -t {window} window-size"), format!("set-option -w -u -t {window} {SIZED}")]
-}
-
 /// `size` from the page.
 pub fn handle(app: &Shared, page: &Arc<Page>, msg: &Value) {
     if view_of(page, msg) {
         later(app, page, if msg["typing"].as_bool().unwrap_or(false) { Why::Typed } else { Why::View });
-    }
-}
-
-/// terminumd lets go of windows of the user's own tmux (a session detached, the server dropped,
-/// terminumd stopping, AC-89): those it gave `window-size manual` go back to tmux's own size,
-/// so the user's terminal is never left at a browser's size. `session`: only its windows.
-pub async fn release(app: &Shared, server: &Server, session: Option<&str>) {
-    let windows: Option<Vec<String>> = match session {
-        Some(s) => match server.run(format!("list-windows -t {} -F '#{{window_id}}'", crate::tmux::args::quote(&format!("={s}")))).await {
-            Ok(w) => Some(w),
-            Err(_) => return,
-        },
-        None => None,
-    };
-    let id = server.id();
-    let mine: Vec<String> = {
-        let mut g = app.sizes.0.lock();
-        let keys: Vec<(String, String)> = g.keys().filter(|(s, w)| *s == id && windows.as_ref().is_none_or(|ws| ws.contains(w))).cloned().collect();
-        keys.into_iter().filter_map(|k| g.remove(&k).filter(|w| w.manual).map(|_| k.1)).collect()
-    };
-    for w in mine {
-        let _ = server.run_all(own_size(&w)).await;
-    }
-}
-
-/// `reclaim` once per connection (generation) of a server holding the user's sessions.
-pub fn reclaim_once(app: &Shared, server: &Arc<Server>) {
-    let has = server.is_users() || server.only.lock().as_ref().is_some_and(|o| !o.is_empty());
-    if !has || !server.connected() || !crate::tmux::first_on_link("reclaim", server) {
-        return;
-    }
-    let (app, server) = (app.clone(), server.clone());
-    tokio::spawn(async move { reclaim(&app, &server).await });
-}
-
-/// The user's windows terminumd sized (marked `@tm-sized`) that no page sizes now get tmux's
-/// own size back: after terminumd or a host's link ended without `release` (AC-89). Once per
-/// connection of a server that has the user's sessions.
-pub async fn reclaim(app: &Shared, server: &Server) {
-    let Ok(lines) = server.run(format!("list-windows -a -F '#{{window_id}}\t#{{session_name}}\t#{{{SIZED}}}'")).await else { return };
-    let id = server.id();
-    let held: Vec<String> = app.sizes.0.lock().keys().filter(|(s, _)| *s == id).map(|(_, w)| w.clone()).collect();
-    let mut cmds = Vec::new();
-    for l in lines {
-        let f: Vec<&str> = l.split('\t').collect();
-        if let [w, session, "1"] = f[..] && (server.is_users() || server.users(session)) && !held.iter().any(|h| h == w) {
-            cmds.extend(own_size(w));
-        }
-    }
-    if !cmds.is_empty() {
-        tracing::info!(event = "sizing.reclaim", server = %id, windows = cmds.len() / 2);
-        let _ = server.run_all(cmds).await;
     }
 }
 
