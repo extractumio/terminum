@@ -35,11 +35,11 @@ fn a_split_window_shrinks_only_for_typing() {
 fn ac13_a_looking_page_leaves_an_agent_s_window_as_it_is() {
     let normal = Fields::default();
     for why in [Why::Open, Why::Active, Why::View] {
-        assert!(leaves(why, &normal, true), "a page that only looks: {why:?}");
-        assert!(!leaves(why, &normal, false), "a shell re-wraps with tmux, sized as before: {why:?}");
-        assert!(!leaves(why, &Fields { alt: true, ..Fields::default() }, true), "the alternate screen has no history to copy into: {why:?}");
+        assert!(leaves(why, keeps(&normal, true)), "a page that only looks: {why:?}");
+        assert!(!leaves(why, keeps(&normal, false)), "a shell re-wraps with tmux, sized as before: {why:?}");
+        assert!(!leaves(why, keeps(&Fields { alt: true, ..Fields::default() }, true)), "the alternate screen has no history to copy into: {why:?}");
     }
-    assert!(!leaves(Why::Typed, &normal, true), "typing gives the window the page's grid");
+    assert!(!leaves(Why::Typed, keeps(&normal, true)), "typing gives the window the page's grid");
 }
 
 /// AC-13: the page that sized a window changed its view while the window was left as it is: the
@@ -70,11 +70,10 @@ fn ac13_an_agent_s_width_stays_while_a_side_panel_narrows_the_view() {
     assert_eq!(docked.wanted((46, 32), true), (68, 50), "a phone's width: the view's");
     assert_eq!(View { grid: (107, 50), most: 107 }.wanted((68, 62), true), (107, 50), "the panel closed: it grows to the view once");
     assert_eq!(docked.wanted((107, 62), false), (68, 50), "a shell, a full-screen program, an agent on the alternate screen: the view's grid");
-    let st = |view, most| super::super::client::State { view, most, ..Default::default() };
-    assert_eq!(View::of(&st(Some((68, 50)), 0)), Some(View { grid: (68, 50), most: 68 }), "a page that names no panel: its view");
-    assert_eq!(View::of(&st(Some((68, 50)), 40)).map(|v| v.most), Some(68), "never fewer than its view");
-    assert_eq!(View::of(&st(Some((68, 50)), 900)).map(|v| v.most), Some(MAX.0 as usize), "within the largest grid");
-    assert_eq!(View::of(&st(None, 107)), None, "no grid yet");
+    assert_eq!(View::within(68, 50, 0), View { grid: (68, 50), most: 68 }, "a page that names no panel: its view");
+    assert_eq!(View::within(68, 50, 40).most, 68, "never fewer than its view");
+    assert_eq!(View::within(68, 50, 900).most, MAX.0 as usize, "within the largest grid");
+    assert_eq!(View::within(1, 1, 0), View { grid: (MIN.0 as usize, MIN.1 as usize), most: MIN.0 as usize }, "within the smallest");
 }
 
 /// AC-13 failure: tmux refusing a resize undoes the claim (the window is not that page's), a

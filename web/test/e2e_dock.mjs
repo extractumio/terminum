@@ -61,6 +61,15 @@ export async function webDock(browser, name) {
   });
   check("AC-13 a grid names the columns the terminal would hold with docked Files closed: more than the view's, the same however wide Files is",
     before?.most > before?.cols && dragged.most === before.most && dragged.cols < before.cols && Math.abs(dragged.most - without) <= 1, JSON.stringify({ before, dragged, without }));
+  await page.click("#sideclose");
+  await page.waitForFunction(() => !document.body.classList.contains("docked"));
+  await pause(page, 500);
+  const closed = sent.filter((m) => m.t === "size").pop();
+  check("AC-13 with Files closed nothing is beside the terminal: the grid's most is its own columns, those it named while docked",
+    closed.most === closed.cols && Math.abs(closed.cols - before.most) <= 1, JSON.stringify({ closed, before }));
+  await page.click('[data-view="files"]');
+  await page.waitForFunction(() => document.body.classList.contains("docked"));
+  await pause(page, 500);
 
   await page.reload();
   await drawn(page);

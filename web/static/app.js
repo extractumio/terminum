@@ -118,7 +118,7 @@ const settings = pageSettings({ toast, setLayout: (rows) => { input.setLayout(ro
 } });
 
 const input = new Input({ kbd: $("kbd"), kbdButton: $("kbdbtn"), term: $("term"), panel: $("hotkeys"), pasteDialog: $("pastebox"),
-  send: (data, path, e) => { const ask = /^ask/.test(path); if (data === "\r") sent.enter(); send({ t: "in", data, ...(ask ? { ask } : {}), ...trace.keyFields(data, path, e) }); if (!ask) sizing.typed(); if (data.includes("\r")) st.ran = true; },   // Ask's quote sizes no pane (AC-13)
+  send: (data, path, e) => { const ask = path?.startsWith("ask") || undefined; if (data === "\r") sent.enter(); send({ t: "in", data, ask, ...trace.keyFields(data, path, e) }); if (!ask) sizing.typed(); if (data.includes("\r")) st.ran = true; },   // Ask's quote sizes no pane (AC-13)
   options: { appCursor: () => st.appCursor || view.alt, bracketed: () => st.bracketed, ...clipboardSettings(store), shown: () => !!st.sid, sid: () => st.sid, onTyped: (line, path) => { if (path !== "asked") view.typed(); else view.followUntil = 0; st.undone = false; if (!line) boxMoves.forget(); }, status: toast, pasteImage: files.pasteImage, pickFile,
     tapLink: (x, y) => tapLink(x, y), tapMove: (x, y) => tapMove(x, y), holdMenu: (x, y) => editMenu(x, y), undo: () => undoRedo(false, true), inBox: () => !!boxMoves.state(), cellWidth: () => view.cell(),
     pageScroll: (d) => view.page(d),
@@ -336,7 +336,7 @@ const reminders = waitingCards($("asks"), pick, (id) => projectOfSession(st.grou
 const sent = sentHistory({ view, send, item: () => itemOf(st.sid), copy: (text) => input.copySelection(text, true), toast, toChat: (text) => bookmarks.toChat(text),
   jump: (it) => bookmarks.jumpText(it) });
 const rail = embedded ? null : promptRail({ view, term: $("term"), send, sid: () => st.sid, marks: bookmarks, toast });
-// Add to Chat's paste ("asked") leaves the view where it was, also within the 3 s a key typed just before follows the cursor: the user reads on, the cursor out of sight (AC-37)
+// Add to Chat ("asked") leaves the view where it was, even within the 3 s a key follows the cursor (AC-37)
 const ask = askBox({ send, toChat: (text, stay) => input.paste(text, stay ? "asked" : "ask"), keys: (data, stay) => input.type(data, stay ? "asked" : "ask"), closed: focusTerminal, sid: () => st.sid, agent: () => !!itemOf(st.sid)?.agent,
   pane: () => ({ cols: view.cols, rows: view.rows, used: view.boxHeight }), asked: asked.asked, toast });
 bookmarks.onAsk = (text, line) => ask.open(text, line);

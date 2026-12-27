@@ -10,6 +10,11 @@ use crate::tmux::Server;
 /// The window option marking a window of the user's that terminumd sized (AC-89).
 pub(super) const SIZED: &str = "@tm-sized";
 
+/// Whether `session` is the user's own: `server` is their tmux, or it is attached by name (AC-89).
+pub(super) fn users_session(server: &Server, session: &str) -> bool {
+    server.is_users() || server.users(session)
+}
+
 /// The commands that give `window` tmux's own size back.
 pub(super) fn own_size(window: &str) -> Vec<String> {
     vec![format!("set-option -w -u -t {window} window-size"), format!("set-option -w -u -t {window} {SIZED}")]
@@ -57,7 +62,7 @@ pub async fn reclaim(app: &Shared, server: &Server) {
     let mut cmds = Vec::new();
     for l in lines {
         let f: Vec<&str> = l.split('\t').collect();
-        if let [w, session, "1"] = f[..] && (server.is_users() || server.users(session)) && !held.iter().any(|h| h == w) {
+        if let [w, session, "1"] = f[..] && users_session(server, session) && !held.iter().any(|h| h == w) {
             cmds.extend(own_size(w));
         }
     }

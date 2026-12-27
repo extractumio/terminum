@@ -45,18 +45,14 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
    *  on the alternate screen are their grid. */
   const keeps = (alt = view.alt) => !alt && coarse.matches && !!agent();
   /** The grid that fits the terminal at the chosen text size (not the scaled one). */
-  const fit = () => view.gridFit(view.chosenSize());
-  /** The px the panels beside the terminal take from its width: docked Files (layout.css) and a
-   *  quick shell at its side (tmux.css). */
-  const wide = (id) => $(id)?.getBoundingClientRect().width || 0;
-  const beside = () => (document.body.classList.contains("docked") ? Math.max(wide("files"), wide("viewnote"), wide("sidehead")) : 0)
-    + (/\b(left|right)\b/.test($("termrow")?.className ?? "") ? wide("quick") + wide("quickgrip") : 0);
+  const fit = (more = 0) => view.gridFit(view.chosenSize(), more);
+  /** The px of the page's main column beside the terminal: docked Files, a quick shell at its side. */
+  const beside = () => { const t = term.offsetWidth; return t ? Math.max(0, $("main").clientWidth - t) : 0; };
   /** The grid to send: that one, with `most`, the columns the view would hold with those panels
    *  closed (terminumd keeps a coding agent's width while only they make the view narrower, AC-13); where the pane
    *  keeps its rows, the most the view held at this width (the view scrolls those it does not hold). */
   function grid(alt) {
-    const g = fit();
-    const most = Math.max(g.cols, Math.floor((view.inner().w + beside()) / view.cell(view.chosenSize())));
+    const g = fit(), most = fit(beside()).cols;
     if (!keeps(alt) || !holds(g)) return { ...g, most };
     const rows = Math.max(g.rows, tallest.get(g.cols) ?? 0);
     tallest.set(g.cols, rows);

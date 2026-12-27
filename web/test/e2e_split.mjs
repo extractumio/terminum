@@ -56,12 +56,19 @@ export async function webSplit(browser, name) {
   check("text size: the theme's (15), not an older page's own; + is a step on it, kept when the theme's size changes",
     first === "15" && stepped[0] === "16" && stepped[1] === "1" && themed === "18px", JSON.stringify({ first, stepped, themed }));
   // a quick shell on the right: right of the terminal, its edge between them
+  const grids = () => sent.filter((m) => (m.t === "size" || m.t === "sub") && Number.isInteger(m.cols));
+  await pause(page, 500);                          // the grid at the theme's new text size has gone
+  const alone = grids().pop();
   f.say({ t: "layout", groups: [group("main", [{ ...LAYOUT[0].items[0], quick: QUICK, quickSide: "right" }, LAYOUT[0].items[1],
     item(QUICK, "quick shell", { index: "3", quickOf: SID, sub: ["zsh", "~/work/api", "quick shell"] })])] });
   await page.waitForFunction(() => !document.getElementById("quick").hidden, null, { timeout: 3000 }).catch(() => {});
   const side = await page.evaluate(() => { const t = document.getElementById("term").getBoundingClientRect(), q = document.getElementById("quick").getBoundingClientRect();
     return { right: document.getElementById("termrow").classList.contains("right"), beside: q.left >= t.right - 1 && Math.abs(q.top - t.top) < 2 }; });
   check("split: a quick shell on the right stands right of the terminal", side.right && side.beside, JSON.stringify(side));
+  await pause(page, 500);
+  const shared = grids().filter((m) => m.most > m.cols).pop();   // not the quick shell's own page's: nothing is beside its terminal
+  check("AC-13 a quick shell at the side takes columns of the view, none of those the grid names for a terminal with nothing beside it",
+    shared.cols < alone.cols - 10 && Math.abs(shared.most - alone.most) <= 1, JSON.stringify({ alone, shared }));
 
   await checkBand(page, "#quickgrip", "AC-88");
   const quickWidth = async () => (await page.locator("#quick").boundingBox()).width;

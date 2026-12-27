@@ -33,9 +33,7 @@ impl Drop for Shown {
 pub struct State {
     pub shown: Option<Shown>,
     /// the view's grid at the chosen text size (`size`)
-    pub view: Option<(u16, u16)>,
-    /// the columns that view would hold with the panels beside its terminal closed (`size`'s `most`; 0: as the view)
-    pub most: u16,
+    pub view: Option<super::sizing::View>,
     /// how the page is looked at (AC-13, AC-37)
     pub look: Look,
     /// its terminal is hidden behind Files or View (a phone): no screens captured or sent for it
@@ -100,7 +98,7 @@ pub async fn handle(app: &Shared, page: &Arc<Page>, msg: Value) {
             super::sizing::view_of(page, &msg);       // its grid with it: the first frame comes at it (AC-04)
             subscribe(app, page, &s("id"))
         }
-        "in" => super::typing::typed(app, page, s("data"), msg["k"].as_u64(), !msg["ask"].as_bool().unwrap_or(false)),
+        "in" => super::typing::typed(app, page, s("data"), msg["k"].as_u64(), msg["ask"] != true),
         "paste" => super::typing::paste(app, page, s("data"), msg["bracket"].as_bool().unwrap_or(true)),
         // reads wait on tmux or ssh: off the loop, so keys sent meanwhile are typed at once
         "more" | "unfold" => super::hist::queue(app, page, msg),
