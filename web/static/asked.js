@@ -14,7 +14,7 @@ import { nearRows } from "./linkmarks.js";
 import { renderedBody, rowOf, textNodes } from "./marktext.js";
 import { continues, joinedText } from "./rowtext.js";
 
-const NEAR_LINE = 30;               // lines from where it was selected an occurrence may stand
+const NEAR_LINE = 30;               // lines from where it was selected an occurrence may stand (the right edge's marks go by the same three: page/sent.rs ASKED_*)
 const FAR_LINE = 3000;              // ...or, a quote of FAR_MIN characters or more: its history was numbered anew
 const FAR_MIN = 16;                 // a shorter one that far is too likely another text
 const MARKS = /[︎️]/;               // the text-style marks render.js adds: not the program's text

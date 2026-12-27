@@ -39,7 +39,7 @@ body:has(#markcopy:not([hidden])) #fabs #copyfab { display: none !important; }
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--t-bg) 70%, transparent); }
 #markrail .mk:hover::before, #markrail .mk:focus-visible::before { width: 6px; }
 @media (hover: none) { #markrail .mk { left: -8px; width: 26px; height: 24px; margin-top: -5px; } }   /* a finger's size */
-/* a wide window's marks on the terminal's right edge (promptrail.js): sent messages white, answers' ends pale blue, bookmarks orange, reminders pink, a bookmark's bar each */
+/* a wide window's marks on the terminal's right edge (promptrail.js): sent messages white, answers' ends pale blue, asked quotes Ask's blue, bookmarks orange, reminders pink, a bookmark's bar each */
 #msgrail { position: absolute; z-index: 4; width: 16px; pointer-events: none; }
 #msgrail .dot { position: absolute; left: 0; width: 16px; height: 14px; padding: 0; pointer-events: auto; display: grid; place-items: center; }
 #msgrail .dot::before { content: ""; width: 4px; height: 14px; border-radius: 2px; background: var(--t-fg);
@@ -47,6 +47,7 @@ body:has(#markcopy:not([hidden])) #fabs #copyfab { display: none !important; }
 #msgrail .dot.mark::before { background: var(--mark); }
 #msgrail .dot.remind::before { background: var(--remind); }
 #msgrail .dot.end::before { background: var(--answer); }
+#msgrail .dot.ask::before { width: 6px; background: var(--ask); box-shadow: none; -webkit-mask: var(--markline) repeat-y center; mask: var(--markline) repeat-y center; }   /* a wave, as its line beside the text: apart from an answer's pale blue bar */
 :root { --answer: color-mix(in srgb, cornflowerblue 45%, #fff); }
 :root.light { --answer: cornflowerblue; }   /* the pale one is too faint on a light page */
 #msgrail .dot:hover::before, #msgrail .dot:focus-visible::before { width: 6px; }
@@ -145,6 +146,7 @@ dialog.dlg.docdlg .dhead { margin: 0; padding: 10px 10px 10px 16px; }
 #markline { position: absolute; width: 6px; pointer-events: none; z-index: 1; opacity: .6; background: var(--mark);
   -webkit-mask: var(--markline) repeat-y; mask: var(--markline) repeat-y; }
 #markline.remind { background: var(--remind); }
+#markline.ask { background: var(--ask); opacity: 1; }
 
 /* the session's pane goes through its bookmarks and reminders (marknav.js): the chosen one, ✓, Undo */
 :is(#markpane, #remindpane) .mknav li.chosen .mkitem { background: var(--surface-4); }

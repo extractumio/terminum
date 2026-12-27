@@ -2,22 +2,23 @@
 // A wide window's marks on the terminal's right edge (AC-90), placed over the shown pane's
 // loadable history as a scrollbar's thumb is: a bar where each message sent there stands (white;
 // terminumd finds each by its text near the line it was sent on: `sentmarks`), where each answer
-// of its agent ended (pale blue; answers.rs), each bookmark of the session (orange) and each open
-// reminder (pink); marks that meet are one, pink over orange over white over pale blue. A press brings it into view: a message as a bookmark's text is, a bookmark with
+// of its agent ended (pale blue; answers.rs), each quote asked about (AC-37: Ask's blue, found as
+// a message is), each bookmark of the session (orange) and each open
+// reminder (pink); marks that meet are one, pink over orange over Ask's blue over white over pale blue. A press brings it into view: a message or a quote as a bookmark's text is, a bookmark with
 // its bar. (A narrow window has the bookmarks' own marks there, marks.js.)
 import { openReminder } from "./listparts.js";
 import { railBox, railSlots } from "./marktext.js";
 
 const $ = (id) => document.getElementById(id);
 const WIDE = "(min-width: 861px)";
-const KINDS = ["remind", "mark", "sent", "end"];   // which color a dot of several takes, first first
-const NAMES = { sent: "Sent", end: "Answer ended", mark: "Bookmark", remind: "Reminder" };
+const KINDS = ["remind", "mark", "ask", "sent", "end"];   // which color a dot of several takes, first first
+const NAMES = { sent: "Sent", end: "Answer ended", ask: "Asked", mark: "Bookmark", remind: "Reminder" };
 
 /** view, term: the terminal's; send(msg) to terminumd; sid(): the pane shown; marks: marks.js's
  *  Marks (its bookmarks, jump, jumpText); toast(text). */
 export function promptRail({ view, term, send, sid, marks, toast }) {
   const rail = $("msgrail"), wide = matchMedia(WIDE);
-  let sent = [], ends = [], key = "", frame = 0, asking = 0;
+  let places = {}, key = "", frame = 0, asking = 0;   // places: terminumd's, by kind: {sent, end, ask: [{n, text, prompt?}]}
 
   /** Asks terminumd where the shown pane's messages stand (a wide window only), once for a
    *  burst (it reads the pane's whole history). */
@@ -31,7 +32,7 @@ export function promptRail({ view, term, send, sid, marks, toast }) {
     if (!box) { rail.hidden = true; key = ""; return; }
     const { css, h } = box;
     const own = marks.mine();
-    const items = [...sent.map((s) => ({ n: s.n, kind: "sent", text: s.text, prompt: !!s.prompt })), ...ends.map((s) => ({ n: s.n, kind: "end", text: s.text })),
+    const items = [...Object.entries(places).flatMap(([kind, list]) => list.map((s) => ({ n: s.n, kind, text: s.text, prompt: !!s.prompt }))),
       ...own.filter((b) => !b.remind).map((b) => ({ n: b.n, kind: "mark", b })),
       ...own.filter(openReminder).map((b) => ({ n: b.n, kind: "remind", b }))];
     const slots = railSlots(items, view.oldest, view.top + view.screen.length, h - 14);
@@ -59,7 +60,7 @@ export function promptRail({ view, term, send, sid, marks, toast }) {
     let why = "";
     for (const it of items) {
       if (it.b) return marks.jump(it.b);
-      const r = await marks.jumpText({ text: it.text, n: it.n, prompt: it.prompt });
+      const r = await marks.jumpText({ text: it.text, n: it.n, prompt: it.prompt, tint: it.kind === "ask" ? "ask" : "" });
       if (r.cancelled || (r.ok && !r.note)) return;
       why = r.why ?? r.note ?? why;
     }
@@ -74,9 +75,10 @@ export function promptRail({ view, term, send, sid, marks, toast }) {
   return {
     /** Every message from terminumd (app.js dropped another pane's). */
     seen(m) {
-      if (m.t === "sentmarks") { sent = Array.isArray(m.items) ? m.items : []; ends = Array.isArray(m.ends) ? m.ends : []; later(); }
-      else if (m.t === "hist" && m.mode === "reset") { sent = ends = []; ask(); later(); }   // another pane, or its lines numbered anew
-      else if ((m.t === "sentnew" || m.t === "endnew") && m.key === sid()) ask();   // kept in this pane: its dots
+      const list = (x) => (Array.isArray(x) ? x : []);
+      if (m.t === "sentmarks") { places = { sent: list(m.items), end: list(m.ends), ask: list(m.asked) }; later(); }
+      else if (m.t === "hist" && m.mode === "reset") { places = {}; ask(); later(); }   // another pane, or its lines numbered anew
+      else if ((m.t === "sentnew" || m.t === "endnew" || m.t === "askednew") && m.key === sid()) ask();   // kept in this pane: its dots
       else if (m.t === "hist" || m.t === "screen") later();
     },
     draw: later,

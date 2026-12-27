@@ -193,7 +193,7 @@ fn background_work(tail: &str) -> bool {
 /// 1 monitor · ← 1 agent": each item exactly a number and a word of BACKGROUND. It is live; a turn
 /// line's "· 1 shell still running" stays when the shell has ended.
 pub fn background_tasks(rows: &[String]) -> Background {
-    let Some(bottom) = claude_box(rows) else { return Background::None };
+    let Some((_, bottom)) = claude_box(rows) else { return Background::None };
     let mut found = Background::None;
     for r in rows[bottom + 1..].iter().take(FOOTER) {
         for item in r.split(" \u{b7} ").flat_map(|part| part.split(", ")) {
@@ -240,13 +240,13 @@ pub fn is_rule(row: &str) -> bool {
     row.trim_start().starts_with("\u{2500}\u{2500}")
 }
 
-/// The bottom rule of Claude Code's input box (a rule, "❯ " and what is typed, a rule), when it is
-/// on the screen: a question of its replaces the box, so words above it are the transcript.
-/// (Codex's composer: "›", which its menus start with too.)
-fn claude_box(rows: &[String]) -> Option<usize> {
+/// The top and bottom rules of Claude Code's input box (a rule, "❯", a space of any kind and what
+/// is typed, on however many rows, a rule), when it is on the screen: a question of its replaces
+/// the box, so words above it are the transcript. (Codex's composer: "›", which its menus start with too.)
+pub fn claude_box(rows: &[String]) -> Option<(usize, usize)> {
     let bottom = rows.iter().rposition(|r| is_rule(r))?;
     let top = rows[..bottom].iter().rposition(|r| is_rule(r))?;
-    rows[top + 1].trim_start().starts_with('\u{276f}').then_some(bottom)
+    rows[top + 1].trim_start().starts_with('\u{276f}').then_some((top, bottom))
 }
 
 /// After a Stop whose turn waits, what its footer says (`read`; None: it could not be read):
@@ -311,7 +311,7 @@ pub fn read(title: &str, rows: &[String]) -> (State, bool) {
     let rows: Vec<String> = rows.iter().map(|r| r.replace('\0', " ")).collect();   // skipped cells
     let tail = rows[rows.len().saturating_sub(ROWS)..].join("\n");
     // a question near the bottom; with Claude Code's input box there, only under it (its footer)
-    let ask_from = rows.len().saturating_sub(ASK_ROWS).max(claude_box(&rows).map_or(0, |b| b + 1));
+    let ask_from = rows.len().saturating_sub(ASK_ROWS).max(claude_box(&rows).map_or(0, |(_, bottom)| bottom + 1));
     // its words as one line: a narrow pane breaks them over rows ("Esc to" / "cancel")
     let asked = rows[ask_from..].join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
     if codex_asks(title) || any_of(&asked, &WAITING) {
