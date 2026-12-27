@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Where a coding agent's answer ended (AC-90): at a turn's end terminumd reads the pane's
 //! screen (at the hooks' Stop, else when a turn read from the screen ends: manager.rs remind),
-//! finds the agent's input box from the bottom ("❯ " or Codex's "› "), and keeps the last row
+//! finds the agent's input box (Claude Code's "❯" between its rules, or Codex's "› "), and keeps the last row
 //! above it that can be found again by its text (not blank, not a rule, not the turn's "Worked
 //! for 43s" line, 4 letters and digits at least) with its line, a hint, in the project's
 //! ends.jsonl (sent.rs). Nothing is kept for a full-screen program (no history), a screen still
@@ -16,22 +16,15 @@ use crate::tmux::agentstate::{self, State};
 const FEWEST: usize = 4;
 
 /// The row where the answer above the agent's input box ends, in `rows` (the screen); None
-/// without an input box: Claude Code's "❯ " between two rules (a question's options also start
+/// without an input box: Claude Code's (`agentstate::claude_box`; a question's options also start
 /// with "❯ 1."), or Codex's "› " composer (not its menu's "› 1. Yes").
 pub fn answer_row(rows: &[String]) -> Option<usize> {
     let rule = |r: &String| agentstate::is_rule(r);
-    let option = |t: &str| t.chars().nth(2).is_some_and(|c| c.is_ascii_digit());
-    // the mark, then a space of any kind (Claude Code prints a no-break one); `bare`: or the row's end
-    let prompt = |t: &str, mark: char, bare: bool| t.strip_prefix(mark).is_some_and(|rest| rest.chars().next().map_or(bare, char::is_whitespace));
-    let at = (0..rows.len()).rev().find(|&i| {
-        let t = rows[i].trim_start();
-        if prompt(t, '\u{276f}', true) {
-            // its box: a rule right above, and one below what is typed, however many rows that takes
-            !option(t) && i > 0 && rule(&rows[i - 1]) && rows[i + 1..].iter().any(rule)
-        } else {
-            prompt(t, '\u{203a}', false) && !option(t)
-        }
-    })?;
+    let option = |r: &String| r.trim_start().chars().nth(2).is_some_and(|c| c.is_ascii_digit());
+    let at = match agentstate::claude_box(rows) {
+        Some((top, _)) => Some(top + 1).filter(|&i| !option(&rows[i])),
+        None => rows.iter().rposition(|r| r.trim_start().starts_with("\u{203a} ") && !option(r)),
+    }?;
     (0..at).rev().find(|&i| {
         let r = &rows[i];
         !r.trim().is_empty() && !rule(r) && !agentstate::turn_line(r) && r.chars().filter(|c| c.is_alphanumeric()).count() >= FEWEST

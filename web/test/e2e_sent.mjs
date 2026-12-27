@@ -130,7 +130,7 @@ export async function webSent(browser, name) {
       f.say({ t: "askednew", key: SID });
       await pause(page, 600);
       const askedFor = sent.slice(k4).filter((m) => m.t === "sentmarks").length;
-      f.say({ t: "sentmarks", sid: SID, items: [], ends: [], asked: [{ n: 0, q: 7, text: "out 1" }] });
+      f.say({ t: "sentmarks", sid: SID, items: [], ends: [], asked: [{ n: 0, text: "out 1" }] });
       await page.waitForSelector("#msgrail .dot.ask", { timeout: 3000 }).catch(() => {});
       const askDot = await page.evaluate(() => { const d = document.querySelector("#msgrail .dot.ask"), cs = d && getComputedStyle(d, "::before");
         return d && { title: d.title, fill: cs.backgroundColor === getComputedStyle(document.getElementById("askfab")).backgroundColor, wave: /url\(/.test(cs.maskImage || cs.webkitMaskImage),

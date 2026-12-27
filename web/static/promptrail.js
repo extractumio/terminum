@@ -18,7 +18,7 @@ const NAMES = { sent: "Sent", end: "Answer ended", ask: "Asked", mark: "Bookmark
  *  Marks (its bookmarks, jump, jumpText); toast(text). */
 export function promptRail({ view, term, send, sid, marks, toast }) {
   const rail = $("msgrail"), wide = matchMedia(WIDE);
-  let sent = [], ends = [], asked = [], key = "", frame = 0, asking = 0;
+  let places = {}, key = "", frame = 0, asking = 0;   // places: terminumd's, by kind: {sent, end, ask: [{n, text, prompt?}]}
 
   /** Asks terminumd where the shown pane's messages stand (a wide window only), once for a
    *  burst (it reads the pane's whole history). */
@@ -32,8 +32,7 @@ export function promptRail({ view, term, send, sid, marks, toast }) {
     if (!box) { rail.hidden = true; key = ""; return; }
     const { css, h } = box;
     const own = marks.mine();
-    const items = [...sent.map((s) => ({ n: s.n, kind: "sent", text: s.text, prompt: !!s.prompt })), ...ends.map((s) => ({ n: s.n, kind: "end", text: s.text })),
-      ...asked.map((s) => ({ n: s.n, kind: "ask", text: s.text })),
+    const items = [...Object.entries(places).flatMap(([kind, list]) => list.map((s) => ({ n: s.n, kind, text: s.text, prompt: !!s.prompt }))),
       ...own.filter((b) => !b.remind).map((b) => ({ n: b.n, kind: "mark", b })),
       ...own.filter(openReminder).map((b) => ({ n: b.n, kind: "remind", b }))];
     const slots = railSlots(items, view.oldest, view.top + view.screen.length, h - 14);
@@ -61,7 +60,7 @@ export function promptRail({ view, term, send, sid, marks, toast }) {
     let why = "";
     for (const it of items) {
       if (it.b) return marks.jump(it.b);
-      const r = await marks.jumpText({ text: it.text, n: it.n, prompt: it.prompt, ask: it.kind === "ask" });
+      const r = await marks.jumpText({ text: it.text, n: it.n, prompt: it.prompt, tint: it.kind === "ask" ? "ask" : "" });
       if (r.cancelled || (r.ok && !r.note)) return;
       why = r.why ?? r.note ?? why;
     }
@@ -77,8 +76,8 @@ export function promptRail({ view, term, send, sid, marks, toast }) {
     /** Every message from terminumd (app.js dropped another pane's). */
     seen(m) {
       const list = (x) => (Array.isArray(x) ? x : []);
-      if (m.t === "sentmarks") { sent = list(m.items); ends = list(m.ends); asked = list(m.asked); later(); }
-      else if (m.t === "hist" && m.mode === "reset") { sent = ends = asked = []; ask(); later(); }   // another pane, or its lines numbered anew
+      if (m.t === "sentmarks") { places = { sent: list(m.items), end: list(m.ends), ask: list(m.asked) }; later(); }
+      else if (m.t === "hist" && m.mode === "reset") { places = {}; ask(); later(); }   // another pane, or its lines numbered anew
       else if ((m.t === "sentnew" || m.t === "endnew" || m.t === "askednew") && m.key === sid()) ask();   // kept in this pane: its dots
       else if (m.t === "hist" || m.t === "screen") later();
     },

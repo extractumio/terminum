@@ -317,7 +317,7 @@ async fn end(child: &mut Child, group: Option<libc::pid_t>) {
 
 /// Why a usage command gave no windows: its exit and its error output's first line when it failed, else `why`.
 fn failed(code: Option<i32>, errors: &str, why: String, on: &str) -> String {
-    match (code, usageread::first_line(errors, 160)) {
+    match (code, crate::termtext::first_line(errors, 160)) {
         (Some(127), _) => format!("its program was not found on {on}: set dispatcher.usageCommands with its full path"),
         (Some(code), Some(line)) if code != 0 => format!("it ended with exit {code}: {line}"),
         (Some(code), None) if code != 0 => format!("it ended with exit {code}"),

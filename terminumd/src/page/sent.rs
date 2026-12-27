@@ -5,7 +5,7 @@
 //! prompt itself, sock.rs: the page's only leaves its line for it); `sentget {n}` answers
 //! `sentone {sid, n, total, item, host, path}`, the n-th newest of the shown pane's project, and
 //! `sentget {id}` `sentone {sid, id, item}`, that message (the Message history's way to it, AC-151); `sentmarks` answers `sentmarks {sid, items: [{n, text}],
-//! ends: [{n, text}], asked: [{n, q, text}]}`, where the newest MARKS of the shown pane's own messages, of its
+//! ends: [{n, text}], asked: [{n, text}]}`, where the newest MARKS of the shown pane's own messages, of its
 //! agent's answers' ends (answers.rs) and its quotes asked about (AC-37, `asked_at`) stand now, found by their text near their line.
 //! `askno` answers `askno {sid, n}`, the shown pane's next question number (AC-37 Ask). Every
 //! page hears `sentnew {host, path, key}` when a project gained one (in pane `key`).
@@ -143,31 +143,40 @@ async fn asked(app: &Shared, page: &Arc<Page>, msg: &Value, key: &str, host: &st
     page.send_json(&json!({"t": "askedmarks", "sid": key, "items": items}));
 }
 
-/// How far from the line kept a quote asked about is looked for, as its wavy line is (asked.js):
-/// FAR lines when it has FAR_MIN characters (white space as one), a shorter one NEAR: one that
-/// far is too likely another text.
+/// How far from the line kept an asked quote is looked for, in lines: the numbers its wavy line
+/// goes by (web/static/asked.js).
 const ASKED_NEAR: i64 = 30;
-const ASKED_FAR: i64 = 3000;
-const ASKED_FAR_MIN: usize = 16;
+const ASKED_FAR: i64 = 3000;       // a quote of ASKED_FAR_MIN characters (white space as one) or more
+const ASKED_FAR_MIN: usize = 16;   // a shorter one that far is too likely another text
 
-/// Where each quote asked about (`asked`: its number, text and the line its selection began on,
-/// AC-37) stands in `rows` now: [{n, q, text}], its text (or, selected in rendered Markdown, the
-/// part of it its source has) nearest that line, never its copy in the message sent (a Markdown
-/// quote: its rows start with ">", in an agent's prompt after its mark), one not found left out.
-fn asked_at(rows: &[(i64, String)], asked: Vec<(u64, String, i64)>) -> Vec<Value> {
+/// Where each quote asked about (`asked`: [{text, line}], the line its selection began on, AC-37)
+/// stands in `rows` now: [{n, text}], its text (or, selected in rendered Markdown, the part of it
+/// its source has) nearest that line, never its copy in the message sent (a Markdown quote: its
+/// rows start with ">", in an agent's prompt after its mark), one not found left out.
+fn asked_at(rows: &[(i64, String)], asked: &[Value]) -> Vec<Value> {
+    let (Some((first, _)), Some((last, _))) = (rows.first(), rows.last()) else { return Vec::new() };
+    // (text, line, reach) of each whose lines the history still has
+    let quotes: Vec<(&str, i64, i64)> = asked.iter().filter_map(|q| {
+        let (text, line) = (q["text"].as_str()?, q["line"].as_i64()?);
+        let long = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().count() >= ASKED_FAR_MIN;
+        let reach = if long { ASKED_FAR } else { ASKED_NEAR };
+        (line + reach >= *first && line - reach <= *last).then_some((text, line, reach))
+    }).collect();
+    if quotes.is_empty() {
+        return Vec::new();
+    }
     let quoted = |t: &str| t.trim_start().trim_start_matches(['\u{276f}', '\u{203a}']).trim_start().starts_with('>');
     let own: Vec<(i64, &str)> = rows.iter().map(|(n, t)| (*n, if quoted(t) { "" } else { t.as_str() })).collect();
-    asked.into_iter().filter_map(|(q, text, line)| {
-        let reach = if text.split_whitespace().map(|w| w.chars().count() + 1).sum::<usize>() > ASKED_FAR_MIN { ASKED_FAR } else { ASKED_NEAR };
-        let near = &own[own.partition_point(|(n, _)| *n < line - reach)..own.partition_point(|(n, _)| *n <= line + reach)];
-        let at = super::bookmarks_find::find(near, &text, line).filter(|f| f.size > 0)?;
-        Some(json!({"n": at.n, "q": q, "text": first_line(&text)}))
+    let texts: Vec<(&str, i64)> = quotes.iter().map(|&(text, line, _)| (text, line)).collect();
+    super::bookmarks_find::find_all(&own, &texts).into_iter().zip(quotes).filter_map(|(at, (text, line, reach))| {
+        let at = at.filter(|f| f.size > 0 && (f.n - line).abs() <= reach)?;
+        Some(json!({"n": at.n, "text": first_line(text)}))
     }).collect()
 }
 
 /// A text's first line with words, 120 characters at most: what a mark's tip says.
 fn first_line(text: &str) -> String {
-    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(120).collect()
+    crate::termtext::first_line(text, 120).unwrap_or_default()
 }
 
 /// The newest messages of the shown pane's own placed on the sent history's strip (AC-90).
@@ -183,11 +192,9 @@ async fn marks(app: &Shared, page: &Arc<Page>) {
     let (sent, ends, asked) = tokio::task::spawn_blocking(move || {
         let sent = a.tasks.with(|tx| crate::messages::of_pane(tx, &k, MARKS)).unwrap_or_else(|e| { tracing::warn!(event = "sentmarks.unread", error = %e); Vec::new() });
         let ends = a.sent.ends_of_pane(&host, &path, &k, MARKS).into_iter().map(|(t, l, p)| (t, Some(l), p)).collect::<Vec<_>>();
-        let asked: Vec<(u64, String, i64)> = a.sent.asked_of(&host, &path, &k).iter()
-            .filter_map(|q| Some((q["n"].as_u64()?, q["text"].as_str()?.to_string(), q["line"].as_i64()?))).collect();
-        (sent, ends, asked)
+        (sent, ends, a.sent.asked_of(&host, &path, &k))
     }).await.unwrap_or_default();
-    let (items, ends, asked): (Vec<Value>, Vec<Value>, Vec<Value>) = if sent.is_empty() && ends.is_empty() && asked.is_empty() { Default::default() } else {
+    let (items, ends, asked) = if sent.is_empty() && ends.is_empty() && asked.is_empty() { Default::default() } else {
         let rows = match super::find::rows_of(&server, &pane, &ctl, app.cfg.history, None).await {
             Ok(rows) => rows,
             Err(e) => return tracing::debug!(event = "sentmarks.unread", error = %e),
@@ -204,7 +211,7 @@ async fn marks(app: &Shared, page: &Arc<Page>) {
                     .filter_map(|(n, w)| Some(json!({"n": n?, "prompt": w.prompt, "text": first_line(&w.text)})))
                     .collect()
             };
-            (placed(sent), placed(ends), asked_at(&rows, asked))
+            (placed(sent), placed(ends), asked_at(&rows, &asked))
         }).await.unwrap_or_default()
     };
     page.send_json(&json!({"t": "sentmarks", "sid": key, "items": items, "ends": ends, "asked": asked}));
@@ -223,13 +230,14 @@ mod tests {
             "⏺ Because the reset sits in the error path.", "  1. First the counter grows on every failed attempt", "  2. Then nothing clears it once a later attempt passes"]
             .iter().enumerate().map(|(i, t)| (100 + i as i64, t.to_string())).collect();
         rows.push((5000, "  the error path again".into()));
-        let quote = "The retry loop never resets\nits counter after a success.".to_string();
-        let list = "First the counter grows on every failed attempt\nThen nothing clears it once a later attempt passes".to_string();
-        let at = asked_at(&rows, vec![(7, quote.clone(), 100), (8, quote, 105), (9, "not in the history at all".into(), 100), (10, list, 109),
-            (11, "error path".into(), 4990), (12, "the error path again".into(), 3000), (13, "error path".into(), 3000)]);
-        let places: Vec<(u64, i64)> = at.iter().map(|v| (v["q"].as_u64().unwrap(), v["n"].as_i64().unwrap())).collect();
-        assert_eq!(places, [(7, 100), (8, 100), (10, 109), (11, 5000), (12, 5000)],
-            "the line kept beside the copy still finds the text; a list's items without their numbers; a short one only near its line; one not there is left out");
+        let quote = "The retry loop never resets\nits counter after a success.";
+        let list = "First the counter grows on every failed attempt\nThen nothing clears it once a later attempt passes";
+        let asked: Vec<Value> = [(quote, 100), (quote, 105), ("not in the history at all", 100), (list, 109), ("error path", 4990), ("the error path again", 3000), ("error path", 3000), (quote, 9000)]
+            .iter().map(|(text, line)| json!({"text": text, "line": line})).collect();
+        let at = asked_at(&rows, &asked);
+        assert_eq!(at.iter().map(|v| v["n"].as_i64().unwrap()).collect::<Vec<_>>(), [100, 100, 109, 5000, 5000],
+            "the line kept beside the copy still finds the text; a list's items without their numbers; a short one only near its line; one not there or too far is left out");
         assert_eq!(at[0]["text"], "The retry loop never resets", "its tip: the first line");
+        assert!(asked_at(&[], &asked).is_empty(), "no history: nothing placed");
     }
 }
