@@ -247,11 +247,12 @@ export class Marks {
 
   /** Brings a sent message's `text` into view in the shown pane (AC-90): terminumd finds it
    *  nearest line `n` (its hint), else nearest the end; a coding agent's prompt (`prompt`) only
-   *  where its transcript shows it. {ok}, {why} or {cancelled}. */
-  jumpText({ text, n, prompt = false }) {
+   *  where its transcript shows it; `ask`: a quote asked about (AC-37), its line Ask's blue.
+   *  {ok}, {why} or {cancelled}. */
+  jumpText({ text, n, prompt = false, ask = false }) {
     this.hideBar();
     text = text.replace(/\[Pasted text #\d+[^\]\n]*\]/g, "").trim();   // a paste the input box folded: the transcript shows it whole (sent.rs findable)
-    return this.jumper.go({ id: `sent:${Math.random().toString(36).slice(2)}`, sid: this.sid(), text, n, prompt, find: true });
+    return this.jumper.go({ id: `sent:${Math.random().toString(36).slice(2)}`, sid: this.sid(), text, n, prompt, ask, find: true });
   }
 
   /** Shows item's pane and brings its text into view (an agent's record: its title, where its call

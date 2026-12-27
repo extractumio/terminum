@@ -85,6 +85,7 @@ export class Jumper {
     getSelection()?.removeAllRanges();             // a selection would hold the lines back
     this.clear();
     this.remind = !!item.remind;                   // its line pink, as the reminders' marks
+    this.ask = !!item.ask;                         // or Ask's blue: a quote asked about (AC-37)
     try {
       // a sent message (AC-90) is looked for by its text, nearest the line it was sent on
       this.send(item.find ? { t: "locate", id: item.id, text: item.text, n: item.n, prompt: !!item.prompt } : { t: "locate", id: item.id });
@@ -230,6 +231,7 @@ export class Jumper {
     const line = (this.line ??= Object.assign(document.createElement("div"), { id: "markline" }));
     if (!line.isConnected) this.term.append(line);
     line.classList.toggle("remind", !!this.remind);
+    line.classList.toggle("ask", !!this.ask);
     this.at = line.range = at ?? null;               // for the page's own checks
     const rects = !this.live(at) ? [] : at instanceof Range ? [...at.getClientRects()].filter((r) => r.height) : [at.getBoundingClientRect()];
     if (!rects.length) { line.hidden = true; return; }
@@ -243,7 +245,7 @@ export class Jumper {
   clear() {
     if (this.widgets.pin === this.pinFn) this.widgets.pin = null;   // another jump's (a search, a bookmark) stays
     this.find = null;
-    this.remind = false;
+    this.remind = this.ask = false;
     this.at = null;
     this.said = null;
     this.marker?.(null);

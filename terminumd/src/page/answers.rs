@@ -21,12 +21,15 @@ const FEWEST: usize = 4;
 pub fn answer_row(rows: &[String]) -> Option<usize> {
     let rule = |r: &String| agentstate::is_rule(r);
     let option = |t: &str| t.chars().nth(2).is_some_and(|c| c.is_ascii_digit());
+    // the mark, then a space of any kind (Claude Code prints a no-break one); `bare`: or the row's end
+    let prompt = |t: &str, mark: char, bare: bool| t.strip_prefix(mark).is_some_and(|rest| rest.chars().next().map_or(bare, char::is_whitespace));
     let at = (0..rows.len()).rev().find(|&i| {
         let t = rows[i].trim_start();
-        if t.starts_with("\u{276f} ") || t == "\u{276f}" {
-            !option(t) && i > 0 && rule(&rows[i - 1]) && rows.get(i + 1).is_some_and(rule)
+        if prompt(t, '\u{276f}', true) {
+            // its box: a rule right above, and one below what is typed, however many rows that takes
+            !option(t) && i > 0 && rule(&rows[i - 1]) && rows[i + 1..].iter().any(rule)
         } else {
-            t.starts_with("\u{203a} ") && !option(t)
+            prompt(t, '\u{203a}', false) && !option(t)
         }
     })?;
     (0..at).rev().find(|&i| {
@@ -75,6 +78,11 @@ mod tests {
         assert_eq!(answer_row(&codex), Some(2), "Codex 0.162 as measured");
         let fence = rows(&["⏺ Here it is:", "  ```", "  ok", "  ```", "", RULE, "❯ typing a new one", RULE]);
         assert_eq!(answer_row(&fence), Some(0), "rows too short to be found again are passed over; typing in the box changes nothing");
+        // Claude Code 2.1.358 prints a no-break space after its mark; a box of several typed rows is still its box
+        let nbsp = rows(&["⏺ Fixed both tests.", "  All 42 pass.", "", RULE, "❯\u{a0}", RULE, "  ? for shortcuts"]);
+        assert_eq!(answer_row(&nbsp), Some(1), "a no-break space after the mark");
+        let typed = rows(&["⏺ Fixed both tests.", "  All 42 pass.", "", RULE, "❯\u{a0}> Quote #0007", "  > the retry loop", "", "  why?", RULE, "  ? for shortcuts"]);
+        assert_eq!(answer_row(&typed), Some(1), "what is typed takes several rows");
         assert_eq!(answer_row(&rows(&["$ ls", "a.txt", "$ "])), None, "a shell has no input box");
         let asking = rows(&["⏺ Ready to release.", "", "│ May I push main, then run `make release`?", "❯ 1. Yes, v0.14.0", "  2. Commit only"]);
         assert_eq!(answer_row(&asking), None, "a question's options are no input box");
