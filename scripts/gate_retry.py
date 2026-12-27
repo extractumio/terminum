@@ -19,13 +19,15 @@ from check_changed import changed_files, plan, red, tail, touched_cases  # noqa:
 import gate_record  # noqa: E402
 from worktree import git  # noqa: E402
 
-# the suites of real programs, and the files that are their code beside what check_changed's plan names
-# the full run's live steps (check_all.py's), two per browser: the board's suites a step of their own
+
 def two_lanes():
     """Only on a roomy Linux runner. Keep this choice stable through retries and key generation."""
-    if sys.platform != "linux" or len(os.sched_getaffinity(0)) < 4:
+    if sys.platform != "linux":
         return False
     try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        if len(os.sched_getaffinity(0)) < 4 or (quota != "max" and int(quota) < 4 * int(period)):
+            return False
         cap = Path("/sys/fs/cgroup/memory.max").read_text().strip()
         tasks = Path("/sys/fs/cgroup/pids.max").read_text().strip()
         memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
@@ -35,7 +37,10 @@ def two_lanes():
         return False
 
 
-BOARD_RUNNER = "e2e_live_lanes" if two_lanes() else "e2e_live"
+PARALLEL = two_lanes()
+# the suites of real programs, and the files that are their code beside what check_changed's plan names
+# the full run's live steps (check_all.py's), two per browser: the board's suites a step of their own
+BOARD_RUNNER = "e2e_live_lanes" if PARALLEL else "e2e_live"
 LIVE_STEPS = {f"live{part}-{b}": f"node web/test/{BOARD_RUNNER if part else 'e2e_live'}.mjs {b} {mode}" for b in ("chromium", "webkit")
               for part, mode in (("", "noboards"), ("-boards", "boards"))}
 SUITES = {"panel": ("ui/test/e2e_panel",), "page": (), "docker": ("scripts/e2e_remote_sshd", "scripts/check_docker"),

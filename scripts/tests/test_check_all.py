@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import unittest
 from unittest import mock
 
@@ -26,6 +27,20 @@ def steps_on(system):
 
 STEPS = steps_on("Linux")   # every Gate test runs on Linux, as CI does, unless it calls on_mac()
 MAC = steps_on("Darwin")
+
+
+class Capacity(unittest.TestCase):
+    def test_ac201_two_jobs_require_available_cpus_and_memory(self):
+        def choose(quota="400000 100000", memory="max", tasks="max"):
+            limits = {"cpu.max": quota, "memory.max": memory, "pids.max": tasks}
+            with mock.patch.object(sys, "platform", "linux"), mock.patch.object(os, "sched_getaffinity", return_value=range(8), create=True), \
+                    mock.patch.object(Path, "read_text", lambda p: limits[p.name]), mock.patch.object(os, "sysconf", return_value=2**20):
+                return gate_retry.two_lanes()
+        self.assertTrue(choose())
+        self.assertFalse(choose(quota="200000 100000"))
+        self.assertFalse(choose(memory="1073741824"))
+        self.assertFalse(choose(tasks="1024"))
+        self.assertFalse(choose(quota="unknown"))
 
 
 class Gate(Repo, unittest.TestCase):
@@ -70,6 +85,41 @@ class Gate(Repo, unittest.TestCase):
     def check(self, *argv):
         self.ran = []
         return check_all.main(list(argv))
+
+    def test_ac201_either_unit_job_can_fail_the_real_make_target(self):
+        makefile = Path(__file__).resolve().parents[2] / "Makefile"
+        (self.repo / "terminumd").mkdir()
+        (self.repo / "ui").mkdir()
+        for name in ("package.json", "package-lock.json", "node_modules"):
+            (self.repo / "ui" / name).touch()
+        for command in ("cargo", "npm", "npx", "node", "python3"):
+            stub = self.repo / command
+            stub.write_text('#!/bin/sh\necho "$0 $*" >> "$TRACE"\n[ "$FAIL" != "$(basename "$0") $1" ]\n')
+            stub.chmod(0o755)
+        trace = self.repo / "trace"
+        for failing in ("none", "cargo test", "python3 scripts/test_scripts.py"):
+            trace.write_text("")
+            with self.subTest(failing=failing):
+                env = {"PATH": f"{self.repo}:/usr/bin:/bin", "FAIL": failing, "TRACE": str(trace)}
+                result = subprocess.run(["make", "-f", str(makefile), "-j2", "test"], cwd=self.repo, env=env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, failing == "none", result.stderr)
+                calls = trace.read_text()
+                self.assertEqual(calls.count("npm run -s build"), 1)
+                if failing == "none":
+                    for expected in ("cargo test --locked", "python3 scripts/test_scripts.py", "npx tsc", "npm test", "node --test"):
+                        self.assertEqual(calls.count(expected), 1)
+
+    def test_ac201_the_parallel_unit_command_has_its_own_key_and_a_failure_is_final(self):
+        with mock.patch.object(gate_retry, "PARALLEL", False):
+            serial = self.key("test")
+            self.assertEqual(dict(check_all.steps(self.repo, "x"))["test"], "make test")
+        with mock.patch.object(gate_retry, "PARALLEL", True):
+            self.assertNotEqual(serial, self.key("test"))
+            self.assertEqual(dict(check_all.steps(self.repo, "x"))["test"], "make -j2 --output-sync=target test")
+            self.red.add("test")
+            self.assertEqual(self.check(), 1)
+            self.assertEqual(self.ran.count("test"), 1)
 
     def test_a_second_run_runs_the_red_step_only(self):  # AC-201
         self.red = {"clippy"}
