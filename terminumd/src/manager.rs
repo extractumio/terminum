@@ -163,12 +163,12 @@ async fn read_server(app: &Shared, server: Arc<Server>) -> Got {
             crate::page::unread::seen(app, &server).await;                 // a tmux started anew takes its marks (AC-93)
             crate::plans::seen(app, &server).await;                        // and its plans (AC-97)
             // a gone pane's plan, or one whose program changed, is archived (AC-97)
-            let gone = app.hooks.take_changed();
+            let other_program = app.hooks.take_changed();
             // and its turn mark goes: its agent ended with no hook saying so (AC-285)
-            for (server, pane) in gone.iter().filter_map(|k| app.tmux.resolve(k)) {
+            for (server, pane) in other_program.iter().filter_map(|k| app.tmux.resolve(k)) {
                 tokio::spawn(async move { crate::tmux::turnmark::take_off(&server, &pane).await });
             }
-            let changed: Vec<String> = gone.into_iter().filter(|k| app.plans.session(k, None)).collect();
+            let changed: Vec<String> = other_program.into_iter().filter(|k| app.plans.session(k, None)).collect();
             if app.plans.retain(&server.key(""), &read.keys) | !changed.is_empty() {
                 crate::plans::save(app);
                 crate::page::plans::tell(&app.pages, &changed);

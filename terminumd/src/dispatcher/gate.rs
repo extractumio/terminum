@@ -209,13 +209,13 @@ pub(super) struct Admitted<'a> {
 }
 
 /// Why a pane does not hold the conversation that asked, or cannot be known to (AC-285).
-#[derive(Debug, PartialEq)]
 pub(super) enum NotHeld {
     /// its hooks, or its mark, name another conversation, or the question's asker was never said
     Other,
     /// neither terminumd's record nor the pane's mark says which conversation it holds
     NotHeard,
-    Working,
+    /// its mark says the turn is at work: so it is, or its end was not marked (an interrupt, work in the background)
+    NoEnd,
     NotRead,
 }
 
@@ -226,7 +226,7 @@ pub(super) async fn holds(app: &Shared, server: &Server, pane: &str, asker: Opti
     let asker = asker.ok_or(NotHeld::Other)?;
     match app.hooks.heard(&server.key(pane)) {
         Some((session, _)) if session != asker => return Err(NotHeld::Other),
-        Some((_, true)) => return Ok(None),
+        Some((_, Some(_))) => return Ok(None),
         _ => {}
     }
     let said = server.run(format!("display -p -t {pane} '#{{{}}}'", turnmark::OPTION)).await.map_err(|_| NotHeld::NotRead)?;
@@ -234,7 +234,7 @@ pub(super) async fn holds(app: &Shared, server: &Server, pane: &str, asker: Opti
     match turnmark::parse(value) {
         None => Err(NotHeld::NotHeard),
         Some(mark) if mark.session != asker => Err(NotHeld::Other),
-        Some(mark) if !mark.over => Err(NotHeld::Working),
+        Some(mark) if !mark.over => Err(NotHeld::NoEnd),
         Some(_) => Ok(Some(value.to_string())),
     }
 }
@@ -275,8 +275,13 @@ pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by
         return Err(before(other(format!("another coding agent runs in front than the one that asked (its program: {command}): answer in its window"))));
     }
     // idle only on its hooks' word: Claude Code's box reads empty while it works. A record that says its turn's
-    // state decides, also one that came back since the mark admitted the press; with none, the mark's own word
-    let over = || if app.hooks.heard(&key).is_some_and(|(_, state)| state) { app.hooks.turn_over(&key) } else { marked.is_some() };
+    // state decides, also one that came back since the mark admitted the press (another conversation's: never);
+    // with none, the mark's own word
+    let over = || match (app.hooks.heard(&key), &marked) {
+        (Some((session, _)), Some(mark)) if session != mark.session => false,
+        (Some((_, Some(over))), _) => over,
+        _ => marked.is_some(),
+    };
     let busy = |at| if !over() { Err(other(WORKING)) }
         else if app.inputs.human_since(&key, at) { Err(other("a human typed in its pane")) } else { Ok(()) };
     busy(since).map_err(before)?;

@@ -4,8 +4,9 @@
 //! whether or not a terminumd hears the event. A prompt marks its turn working before anything else; an end marks
 //! over only the turn the mark still names, tmux comparing and setting at once, so an end that comes late (Codex's
 //! hooks run in the background) or one whose prompt was never marked changes nothing; a session's start or end takes
-//! away another conversation's mark, never makes one. A miss leaves the pane unmarked or working: an answer refused,
-//! never one typed into work or into another conversation.
+//! away another conversation's mark, never makes one; an event the hook cannot read takes the mark away. An end
+//! that is missed leaves the turn working: an answer refused. A prompt tmux did not take within LIMIT leaves the
+//! turn before it marked over: the one miss that is not a refusal, as long as tmux is that slow.
 
 use std::process::Command;
 use std::time::Duration;
@@ -14,8 +15,8 @@ use serde_json::Value;
 
 use crate::tmux::turnmark::{self, OPTION};
 
-/// tmux is not waited for longer: the hook's time is its agent's.
-const LIMIT: Duration = Duration::from_millis(200);
+/// tmux is not waited for longer; it answers in a few milliseconds, and a prompt's hook has 2 s.
+const LIMIT: Duration = Duration::from_secs(1);
 
 /// When in its run the hook marks: a prompt and a session's start or end before the event is posted, so a hook cut
 /// short has marked; a turn's end once nothing keeps the turn going (the plan's question, AC-97).
@@ -23,6 +24,10 @@ const LIMIT: Duration = Duration::from_millis(200);
 pub(super) enum At {
     First,
     Last,
+}
+
+fn words(of: &[&str]) -> Vec<String> {
+    of.iter().map(|w| w.to_string()).collect()
 }
 
 /// tmux's arguments for `ev`'s mark at `at`; None when the event changes nothing of it there.
@@ -33,32 +38,48 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
         return None;
     }
     let (agent, session, turn, pane) = (s("agent"), s("session"), s("turn"), s("pane"));
-    let unset = format!("set-option -p -u -t {pane} {OPTION}");
-    let words: Vec<String> = match (s("event"), at) {
+    let unset = turnmark::unset(pane);
+    // `then` while the pane's mark passes `test`, else `or`
+    let when = |test: &str, then: &str, or: &str| words(&["if-shell", "-F", "-t", pane, test, then, or]);
+    Some(match (s("event"), at) {
         ("UserPromptSubmit", At::First) => match turnmark::value(agent, session, turn, false) {
-            Some(working) => vec!["set-option".into(), "-p".into(), "-t".into(), pane.into(), OPTION.into(), working],
-            None => unset.split(' ').map(str::to_string).collect(),
+            Some(working) => words(&["set-option", "-p", "-t", pane, OPTION, &working]),
+            None => words(&unset.split(' ').collect::<Vec<_>>()),
         },
         // a compaction starts the same session again mid-turn: its mark stays
         ("SessionStart", At::First) => match turnmark::names(agent, session) {
-            Some(mine) => vec!["if-shell".into(), "-F".into(), "-t".into(), pane.into(), mine, String::new(), unset],
-            None => unset.split(' ').map(str::to_string).collect(),
+            Some(mine) => when(&mine, "", &unset),
+            None => words(&unset.split(' ').collect::<Vec<_>>()),
         },
-        ("SessionEnd", At::First) => vec!["if-shell".into(), "-F".into(), "-t".into(), pane.into(), turnmark::names(agent, session)?, unset],
+        ("SessionEnd", At::First) => when(&turnmark::names(agent, session)?, &unset, ""),
         // work it started runs on in the background: the turn only pauses
-        ("Stop" | "StopFailure", At::Last) if ev["background"] != true && !turn.is_empty() => {
+        ("Stop" | "StopFailure" | "Interrupt", At::Last) if ev["background"] != true && !turn.is_empty() => {
             let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
-            vec!["if-shell".into(), "-F".into(), "-t".into(), pane.into(), turnmark::is(&working), format!("set-option -p -t {pane} {OPTION} '{over}'")]
+            when(&turnmark::is(&working), &format!("set-option -p -t {pane} {OPTION} '{over}'"), "")
         }
         _ => return None,
-    };
-    Some(words)
+    })
 }
 
-/// Keeps `ev`'s mark at `at` in its pane, on the tmux server the event names; tmux missing, slow or gone changes
-/// nothing (neither command starts a server).
+/// Keeps `ev`'s mark at `at` in its pane, on the tmux server the event names.
 pub(super) fn keep(ev: &Value, at: At) {
-    let (Some(words), Some(socket)) = (command(ev, at), ev["socket_path"].as_str()) else { return };
+    if let (Some(words), Some(socket)) = (command(ev, at), ev["socket_path"].as_str()) {
+        tmux(socket, &words);
+    }
+}
+
+/// Takes the mark off pane `pane` of the tmux server `TMUX` names, for an event the hook could not read (one over
+/// its size among them): it may have been a prompt.
+pub(super) fn forget(tmux_env: &str, pane: &str) {
+    let digits = pane.strip_prefix('%').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if let Some(socket) = tmux_env.split(',').next().filter(|_| digits) {
+        tmux(socket, &words(&turnmark::unset(pane).split(' ').collect::<Vec<_>>()));
+    }
+}
+
+/// One tmux command on the server at `socket`; tmux missing, slow or gone changes nothing (none of these commands
+/// starts a server).
+fn tmux(socket: &str, words: &[String]) {
     let Some(tmux) = crate::config::find_program("tmux", "TM_TMUX") else { return };
     let mut cmd = Command::new(tmux);
     cmd.args(["-S", socket]).args(words);

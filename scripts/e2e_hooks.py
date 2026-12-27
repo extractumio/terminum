@@ -124,6 +124,20 @@ def main():
         check("AC-39 a stop is done", r is not None, r)
         check("AC-285 the hook keeps its pane's turn mark in tmux: working at a prompt, over at that turn's own end",
               (working, late, turn()) == ("claude s1 p2 working", "claude s1 p2 working", "claude s1 p2 over"), (working, late, turn()))
+        # a Stop terminumd holds back for the plan's question (AC-97) ends no turn: its pane's mark stays working
+        asked = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "main", "sleep", "600").strip()
+        at = {"TMUX_PANE": asked}
+        mark = lambda: tmux("display", "-p", "-t", asked, "#{@terminum-turn}").strip()  # noqa: E731
+        stop = lambda: subprocess.run([BIN, "hook", "claude", "--stop-check"], capture_output=True, text=True, env={**env, **at},  # noqa: E731
+                                      input=json.dumps({"hook_event_name": "Stop", "session_id": "sq", "prompt_id": "q1"}))
+        hook("claude", {"hook_event_name": "UserPromptSubmit", "session_id": "sq", "prompt_id": "q1"}, at)
+        hook("claude", {"hook_event_name": "PostToolUse", "session_id": "sq", "prompt_id": "q1", "tool_name": "TodoWrite",
+                        "tool_input": {"todos": [{"content": "Ship it", "status": "in_progress", "activeForm": "Shipping"}]}, "tool_response": {}}, at)
+        held, held_mark = stop(), mark()
+        went, went_mark = stop(), mark()
+        check("AC-285 a Stop held back for the plan's question leaves the turn marked working; the Stop that ends it marks it over",
+              '"block"' in held.stdout and held_mark == "claude sq q1 working" and went.stdout == "" and went_mark == "claude sq q1 over",
+              (held.stdout[:80], held_mark, went.stdout[:80], went_mark))
         # a stop while a subagent runs in the background: working until it stops too
         hook("claude", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt_id": "p3"})
         hook("claude", {"hook_event_name": "SubagentStart", "session_id": "s1", "prompt_id": "p3", "agent_id": "bg1"})

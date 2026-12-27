@@ -5,12 +5,12 @@
 //! knows both once terminumd's record of the hooks is gone. Only that gate reads it.
 
 use super::hookstate;
-use crate::dispatcher::good_id;
+use crate::termtext::good_id;
 
 pub const OPTION: &str = "@terminum-turn";
 const WORKING: &str = "working";
 const OVER: &str = "over";
-/// In a turn's place when the agent named none: such a turn is never marked over.
+/// In a turn's place when the agent named none: such a turn is never over.
 const NO_TURN: &str = "-";
 
 /// What a pane's mark says: its agent's conversation, and whether its turn ended.
@@ -21,14 +21,18 @@ pub struct Mark {
     pub over: bool,
 }
 
-/// The mark of `agent`'s conversation `session` in `turn` ("": it named none). None when the agent is not one with
-/// hooks or an ID has not an ID's shape: the mark stands in tmux formats and commands, where `#`, a quote, a comma
-/// or a space would be read as tmux's own.
+/// Whether a mark may hold these words: IDs of an ID's shape, as the mark stands in tmux formats and commands, where
+/// `#`, a quote, a comma or a space would be read as tmux's own; and no end of a turn that was not named.
+fn fits(session: &str, turn: &str, over: bool) -> bool {
+    good_id(session) && if turn == NO_TURN { !over } else { good_id(turn) }
+}
+
+/// The mark of `agent`'s conversation `session` in `turn` ("": it named none); None when the agent is not one with
+/// hooks or the words do not fit.
 pub fn value(agent: &str, session: &str, turn: &str, over: bool) -> Option<String> {
     let agent = hookstate::agent(agent)?;
     let turn = if turn.is_empty() { NO_TURN } else { turn };
-    (good_id(session) && (turn == NO_TURN || good_id(turn)))
-        .then(|| format!("{agent} {session} {turn} {}", if over { OVER } else { WORKING }))
+    fits(session, turn, over).then(|| format!("{agent} {session} {turn} {}", if over { OVER } else { WORKING }))
 }
 
 /// The tmux format that is true while the pane's mark names `agent`'s conversation `session`, whatever its turn.
@@ -46,19 +50,24 @@ pub fn is(value: &str) -> String {
 pub fn parse(value: &str) -> Option<Mark> {
     let words: Vec<&str> = value.split(' ').collect();
     let [agent, session, turn, state] = words[..] else { return None };
+    let agent = hookstate::agent(agent)?;
     let over = match state {
         OVER => true,
         WORKING => false,
         _ => return None,
     };
-    (self::value(agent, session, if turn == NO_TURN { "" } else { turn }, over).as_deref() == Some(value))
-        .then(|| Mark { agent: hookstate::agent(agent).unwrap_or_default(), session: session.to_string(), over })
+    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), over })
+}
+
+/// The tmux command that takes the mark off `pane`.
+pub fn unset(pane: &str) -> String {
+    format!("set-option -p -u -t {pane} {OPTION}")
 }
 
 /// Takes the mark off `pane`, whose program changed with no end said by its hooks (an agent killed): an agent
 /// without hooks that runs there next is never taken for the conversation the mark named.
 pub async fn take_off(server: &super::Server, pane: &str) {
-    let _ = server.run(format!("set-option -p -u -t {pane} {OPTION}")).await;
+    let _ = server.run(unset(pane)).await;
 }
 
 #[cfg(test)]
@@ -68,7 +77,8 @@ mod tests {
     #[test]
     fn ac285_a_mark_holds_only_words_tmux_reads_as_themselves() {
         assert_eq!(value("claude", "0a1b-22", "t-1", false).as_deref(), Some("claude 0a1b-22 t-1 working"));
-        assert_eq!(value("codex", "s1", "", true).as_deref(), Some("codex s1 - over"));
+        assert_eq!(value("codex", "s1", "", false).as_deref(), Some("codex s1 - working"));
+        assert_eq!(value("codex", "s1", "", true), None, "a turn that was not named is never over");
         // an agent without hooks, a session or a turn tmux would read as a format, a command or two words
         for (agent, session, turn) in [("vim", "s1", "t1"), ("claude", "#(touch x)", "t1"), ("claude", "s1", "#{pane_id}"), ("claude", "s 1", "t1"),
                                        ("claude", "s1", "t,1"), ("claude", "s'1", "t1"), ("claude", "", "t1"), ("claude", "-s", "t1")] {
@@ -81,7 +91,7 @@ mod tests {
     fn ac285_a_mark_is_read_back_only_as_it_was_written() {
         assert_eq!(parse("claude 0a1b-22 t-1 over"), Some(Mark { agent: "claude", session: "0a1b-22".into(), over: true }));
         assert_eq!(parse("codex s1 - working"), Some(Mark { agent: "codex", session: "s1".into(), over: false }));
-        for other in ["", "claude s1 t1", "claude s1 t1 done", "vim s1 t1 over", "claude s1 t1 over more", "claude  s1 t1 over", "claude #(x) t1 over"] {
+        for other in ["", "claude s1 t1", "claude s1 t1 done", "vim s1 t1 over", "claude s1 t1 over more", "claude  s1 t1 over", "claude #(x) t1 over", "claude s1 - over"] {
             assert_eq!(parse(other), None, "{other:?}");
         }
     }

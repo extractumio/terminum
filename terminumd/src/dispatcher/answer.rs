@@ -34,8 +34,10 @@ const OTHER_RUN: &str = "Its session is Dispatcher's run of other work: answer i
 /// again after a restart may hold another agent (CLAUDE.md §2).
 const NOT_THE_ASKER: &str = "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again.";
 /// Neither terminumd's record of its hooks nor the pane's own mark says which conversation the pane holds: its agent
-/// took no prompt since the mark is kept, or its turn ended in a way no hook said (an interrupt).
+/// took no prompt since the mark is kept.
 const NOT_HEARD: &str = "Its session's agent has not been heard from since terminumd restarted or its host's link dropped: answer in its window, or here after its next turn there.";
+/// With no record of its hooks, the pane's mark says its turn is at work: so it is, or its end was not marked.
+const NO_END: &str = "Its session's agent is at work, or its last turn's end was not heard (an interrupt, work in the background): answer in its window, or here after its next turn there.";
 /// Close and Accept and close are refused while a run holds the task.
 const HELD: &str = "Its run holds it: give up on the run first.";
 
@@ -350,7 +352,7 @@ async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached
     let turn = gate::holds(app, &server, &pane, asker.as_deref()).await.map_err(|why| match why {
         gate::NotHeld::Other => NOT_THE_ASKER.to_string(),
         gate::NotHeld::NotHeard => NOT_HEARD.to_string(),
-        gate::NotHeld::Working => format!("Not delivered: {}", gate::WORKING),
+        gate::NotHeld::NoEnd => NO_END.to_string(),
         gate::NotHeld::NotRead => NOT_READ.to_string(),
     })?;
     let _held = super::Held::take(app, |d| &d.pressing, &format!("task:{}", task.key)).ok_or("A Run is already being prepared.")?;
