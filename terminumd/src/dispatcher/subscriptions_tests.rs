@@ -165,6 +165,21 @@ fn ac292_a_reading_that_would_take_a_known_window_away_is_not_taken() {
     assert_eq!(r.shown()["claude"]["from"], "devbox", "its five hours had started anew when devbox read: nothing known goes unsaid");
 }
 
+/// AC-292: readings of one account that came in the same second show one number too, the last machine's by name.
+#[test]
+fn ac292_readings_of_the_same_second_show_one_number() {
+    let r = Readings::default();
+    let week = |used: f64| vec![Window { minutes: WEEK, used, resets_at: Some(5000) }];
+    r.heard("", "codex", week(75.0), 200, Via::Usage);
+    r.heard("devbox", "codex", week(77.0), 200, Via::Session);
+    r.heard("build", "codex", week(76.0), 200, Via::Usage);
+    let shown = r.shown();
+    let used = |v: &Value| v["windows"][0]["used"].as_f64();
+    assert_eq!((used(&shown["codex"]), shown["codex"]["from"].as_str()), (Some(77.0), Some("devbox")));
+    assert_eq!((used(&shown["hosts"]["build"]["codex"]), shown["hosts"]["build"]["codex"]["from"].as_str()), (Some(77.0), Some("devbox")));
+    assert!(used(&shown["hosts"]["devbox"]["codex"]) == Some(77.0) && shown["hosts"]["devbox"]["codex"]["from"].is_null(), "its own");
+}
+
 /// AC-292, AC-304: a kind no longer asked on a machine says so, with its own last reading alone.
 #[test]
 fn ac292_a_kind_no_longer_asked_on_a_machine_says_so() {
