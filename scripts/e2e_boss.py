@@ -16,6 +16,7 @@ from pathlib import Path
 import shlex
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -157,6 +158,25 @@ def main():
         page.close()
         check("AC-318 no caller closes it or takes it out of its project", refused.get("msg") == HANDS_OFF and "stays in its project" in kept.get("msg", "") and tmux("display", "-p", "-t", pane, "#{pane_dead}").strip() == "0", [refused, kept])
 
+        # a manager's hands: a token of the project's manager, by the command it would run
+        outside = {k: v for k, v in t.env.items() if k not in ("TMUX", "TMUX_PANE", "TERMINUM_TOKEN")}
+        token = subprocess.run([BIN, "tokens", "add", "ops", "--role", "manager", "--project", "Billing"], env=outside, capture_output=True, text=True, timeout=20)
+        env = {**outside, "TERMINUM_TOKEN": token.stdout.strip()}
+        hands = [subprocess.run([BIN, "tool", tool, json.dumps({"session": key, **more})], env=env, capture_output=True, text=True, timeout=20)
+                 for tool, more in (("send_to_session", {"text": "Land it."}), ("close_session", {}))]
+        check("AC-318 a manager neither types into it nor closes it", all(r.returncode and HANDS_OFF in r.stdout + r.stderr for r in hands), [(r.returncode, r.stdout, r.stderr) for r in hands])
+        st, said = call(f"/api/task-projects/{project}", "PATCH", {"dir": ""})
+        check("AC-318 its project keeps its folder while it is on", st == 400 and "turn it off in the Boss tab" in said.get("error", ""), said)
+
+        # Restore again, pressed while it runs
+        wait_for(lambda: Path(t.app, "layout.json").exists(), bool, 40)
+        page = t.page(secret)
+        page.send({"t": "restore"})
+        time.sleep(7)
+        page.close()
+        said = seat.run(("list_tasks", {}))[0]
+        check("AC-318 Restore again leaves a Boss that runs alone", not said[1] and len(seat.starts()) == 1 and causes() == ["turned on"] and row()["key"] == key, [causes(), row()])
+
         # terminumd restarts: the agent, alive in tmux, goes on as the Boss in its chapter
         t.stop()
         t.start(keep_tmux=True)
@@ -184,6 +204,8 @@ def main():
 
         # the machine restarts: tmux with every pane is gone
         past_its_start()
+        panes = lambda: sorted(tmux("list-panes", "-a", "-F", "#{window_name}").split("\n"))  # noqa: E731
+        stood = panes()
         t.stop()
         end_tmux(SOCKET)
         t.start(keep_tmux=True)
@@ -191,6 +213,7 @@ def main():
         wait_for(row, lambda r: r.get("says") == "", 20)
         fifth = seat.starts()[-1]
         marked = tmux("list-panes", "-a", "-F", "#{pane_id} #{@terminum-boss}").split("\n")
+        check("AC-318 its restored window is its own again: no second one", panes() == stood, [stood, panes()])
         check("AC-318 the machine restarted: one seat runs again, a new chapter", len(seat.starts()) == 5 and len(causes()) == 5 and row()["key"].endswith(fifth["pane"])
               and sum(len(line.split()) == 2 for line in marked) == 1, [causes(), marked, row()])
 

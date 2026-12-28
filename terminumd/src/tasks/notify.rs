@@ -106,10 +106,11 @@ pub fn panes_seen(app: &Shared, prefix: &str, every: &[String]) {
 /// go: a comment by no system user (AC-209).
 fn of_comment(tx: &Transaction, task: &str, event: &str) -> Result<Option<(String, String, String)>, String> {
     let key = ops::key_of(tx, task)?;
-    let found: Option<(String, Option<String>, String, String, Option<String>)> = tx.query_row(
+    let found = tx.query_row(
         &format!("SELECT t.slug, t.session_key, u.kind, u.name, {} FROM events e
                   JOIN users u ON u.id = e.author JOIN tasks t ON t.id = e.task WHERE e.id = ?1 AND e.task = ?2 AND e.kind = 'comment'", super::comments::BY),
-        (event, &key), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional().map_err(ops::sql)?;
+        (event, &key), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?)))
+        .optional().map_err(ops::sql)?;
     let Some((id, session, kind, name, by)) = found else { return Ok(None) };
     if kind == "system" { return Ok(None); }
     let session = if kind == "human" { crate::supervisor::thread::live_pane(tx, &key)?.unwrap_or(session) } else { session };

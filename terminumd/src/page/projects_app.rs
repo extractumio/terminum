@@ -106,7 +106,6 @@ pub async fn restarted(app: &Shared, prefix: &str, panes: &[(String, String)]) {
         let (prefix, panes) = (prefix.to_string(), panes.to_vec());
         move |tx, now| stored::links_restored(tx, &prefix, &panes, now)
     }).await;
-    crate::boss::restored(app).await;
     let (a, prefix, panes) = (app.clone(), prefix.to_string(), panes.to_vec());
     lost_marks::told(app, tokio::task::spawn_blocking(move || a.bookmarks.lock().restarted(&prefix, &panes)).await);
 }

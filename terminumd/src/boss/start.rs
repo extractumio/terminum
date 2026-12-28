@@ -93,22 +93,28 @@ pub async fn start(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> 
     };
     let key = server.key(&pane);
     let run = window_command(&folder, &line, &tmux_of(&server), "seat");
-    let (p, k, m, w, y) = (project.clone(), key.clone(), mark.clone(), words, why.to_string());
-    let on = store(app, move |tx| seat::starting(tx, &p, &k, &m, &w, &y, ops::now())).await;
+    let (a, p, k, m, w, y) = (app.clone(), was.clone(), key.clone(), mark.clone(), words, why.to_string());
+    // a session of its project first: a full project has no place for it
+    app.boss.holds_pane(&key, &project);
+    let placed = if fresh { crate::http::off({ let (k, p) = (key.clone(), project.clone()); move || a.projects.lock().add_to(&k, &p, None) }).await } else { Ok(()) };
+    let on = match placed {
+        Ok(()) => store(app, move |tx| seat::starting(tx, &p, &k, &m, &w, &y, ops::now())).await,
+        Err(why) => Err(why),
+    };
     if !matches!(on, Ok(true)) {
         if fresh {
             let _ = marked(&server, &pane, &mark, &format!("kill-pane -t {pane}")).await;
         }
-        return on.map(drop);                            // turned off meanwhile: nothing starts
-    }
-    app.boss.holds_pane(&key, &project);
-    if fresh {
-        let (a, k, p) = (app.clone(), key.clone(), project.clone());
-        let _ = crate::http::off(move || a.projects.lock().add_to(&k, &p, None)).await;
+        return on.map(drop);                            // turned off, or heard of, meanwhile: nothing starts
     }
     let started = marked(&server, &pane, &mark, &format!("set-option -p -u -t {pane} @terminum-exit ; respawn-pane -k -t {pane} {run}")).await;
     crate::inputs::wrote(app, Who { sender: DISPATCHER, component: "boss.start", ..Default::default() }, "launch", &server, &pane, &line, started.clone().err(), Some((&project, &name)));
     started
+}
+
+/// The line that marks a new window as the seat of project `name` and names it: tmux reads a window's name as a format.
+fn named_as(pane: &str, mark: &str, name: &str) -> String {
+    format!("set-option -p -t {pane} {MARK} {mark} ; rename-window -t {pane} {}", args::format_arg(&seat::named(name)))
 }
 
 /// A new window with the seat's mark, its program still held: its server, pane and mark.
@@ -116,8 +122,7 @@ async fn opened(app: &Shared, project: &str, name: &str) -> Result<(Arc<Server>,
     let server = app.tmux.local.clone();
     let mark = crate::auth::crypto::random_hex::<8>();
     let (pane, place) = open_window(app, &server, Some((project, name)), None, STAGED).await?;
-    let set = format!("set-option -p -t {pane} {MARK} {mark} ; rename-window -t {pane} {}", args::quote(&seat::named(name)));
-    server.run(set).await.map_err(|e| format!("tmux did not take the seat's mark: {e}"))?;
+    server.run(named_as(&pane, &mark, name)).await.map_err(|e| format!("tmux did not take the seat's mark: {e}"))?;
     if let Some((session, _)) = place.rsplit_once(':') {
         server.note_pane(&pane, session);               // its first call and hook may come before the next list
     }
@@ -149,6 +154,11 @@ mod tests {
         assert_eq!(servers["mcpServers"].as_object().unwrap().keys().collect::<Vec<_>>(), ["terminum"]);
         let settings: serde_json::Value = serde_json::from_str(after("--settings").unwrap()).unwrap();
         assert!(settings["hooks"]["SessionStart"].is_array() && settings["hooks"]["UserPromptSubmit"].is_array(), "it reports its session");
+    }
+
+    #[test]
+    fn ac318_a_project_s_name_is_only_text_to_tmux() {
+        assert_eq!(named_as("%1", "m", "C#(touch x) 'y'"), format!("set-option -p -t %1 {MARK} m ; rename-window -t %1 {}", args::quote("C##(touch x) 'y' · Boss")));
     }
 
     #[test]

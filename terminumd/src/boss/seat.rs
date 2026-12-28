@@ -186,25 +186,33 @@ fn begin(tx: &Transaction, project: &str, again: Option<&str>) -> Result<(), Str
         .map(drop).map_err(sql)
 }
 
-/// A start under way in pane `key`, which carries `mark`, on the command line `words`: whether it may go on, the seat
-/// still on and its starts not stopped.
-pub fn starting(tx: &Transaction, project: &str, key: &str, mark: &str, words: &[String], why: &str, at: i64) -> Result<bool, String> {
-    let n = tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard_at = NULL, again = NULL
-        WHERE project = ?1 AND state = 'on' AND stopped = 0", (project, key, mark, json!(words).to_string(), why, at)).map_err(sql)?;
-    if n > 0 {
-        ended(tx, project, at)?;
-    }
-    Ok(n > 0)
+/// The seat `was` as it stands, while it is on, its starts not stopped, and it is where the look found it: neither
+/// started since, nor heard of. A start or a failure judged on another is no more true.
+fn still(tx: &Transaction, was: &Seat) -> Result<Option<Seat>, String> {
+    Ok(of(tx, &was.project)?.filter(|s| s.state == State::On && !s.stopped && (s.started, s.heard) == (was.started, was.heard)))
 }
 
-/// The last start failed: the third within ten minutes stops the restarts. Whether this one did.
-pub fn failed(tx: &Transaction, project: &str, cause: &str, at: i64) -> Result<bool, String> {
-    let Some(mut seat) = of(tx, project)?.filter(|s| s.state == State::On && !s.stopped) else { return Ok(false) };
+/// A start of the seat `was` under way in pane `key`, which carries `mark`, on the command line `words`: whether it may
+/// go on.
+pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[String], why: &str, at: i64) -> Result<bool, String> {
+    if still(tx, was)?.is_none() {
+        return Ok(false);
+    }
+    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard_at = NULL, again = NULL WHERE project = ?1",
+        (&was.project, key, mark, json!(words).to_string(), why, at)).map_err(sql)?;
+    ended(tx, &was.project, at)?;
+    Ok(true)
+}
+
+/// The last start of the seat `was` failed: whether it is the third within ten minutes, which stops the restarts. None:
+/// it did not, its agent was heard of meanwhile.
+pub fn failed(tx: &Transaction, was: &Seat, cause: &str, at: i64) -> Result<Option<bool>, String> {
+    let Some(mut seat) = still(tx, was)? else { return Ok(None) };
     seat.fails.retain(|t| *t > at - FAILS_WITHIN);
     seat.fails.push(at);
     let stops = seat.fails.len() >= MOST_FAILS;
-    tx.execute("UPDATE boss_seats SET fails = ?2, cause = ?3, stopped = ?4 WHERE project = ?1", (project, json!(seat.fails).to_string(), cause, stops)).map_err(sql)?;
-    Ok(stops)
+    tx.execute("UPDATE boss_seats SET fails = ?2, cause = ?3, stopped = ?4 WHERE project = ?1", (&seat.project, json!(seat.fails).to_string(), cause, stops)).map_err(sql)?;
+    Ok(Some(stops))
 }
 
 /// The seat's agent reported conversation `session`: a chapter begins, unless it is the one going on (a compaction).
@@ -212,7 +220,9 @@ pub fn failed(tx: &Transaction, project: &str, cause: &str, at: i64) -> Result<b
 pub fn heard(tx: &Transaction, key: &str, session: &str, at: i64) -> Result<bool, String> {
     let Some(seat) = in_pane(tx, key)?.filter(|s| s.state == State::On) else { return Ok(false) };
     let project = seat.project.as_str();
-    tx.execute("UPDATE boss_seats SET heard_at = coalesce(heard_at, ?2), cause = NULL WHERE project = ?1", (project, at)).map_err(sql)?;
+    // an agent that reports only after its start was given up runs all the same: it is kept as any
+    tx.execute("UPDATE boss_seats SET heard_at = coalesce(heard_at, ?2), cause = NULL, fails = CASE WHEN stopped THEN '[]' ELSE fails END, stopped = 0 WHERE project = ?1",
+        (project, at)).map_err(sql)?;
     let going: Option<String> = tx.query_row("SELECT session FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [project], |r| r.get(0)).optional().map_err(sql)?;
     if session.is_empty() || going.as_deref() == Some(session) {
         return Ok(!seat.heard);
@@ -236,14 +246,23 @@ pub fn off(tx: &Transaction, project: &str, gone: bool, at: i64) -> Result<(), S
     ended(tx, project, at)
 }
 
-/// Panes of the tmux server whose keys start with `prefix` have new IDs (`panes`: old, new; none: started anew, so an
-/// old ID names no seat). Their agents ended with the old server: a seat that is on starts again in its restored pane.
-pub fn moved(tx: &Transaction, prefix: &str, panes: &[(String, String)]) -> Result<(), String> {
-    for seat in all(tx)? {
-        let Some(old) = seat.pane.as_deref().and_then(|key| key.strip_prefix(prefix)) else { continue };
-        let new = panes.iter().find(|(from, _)| from == old).map(|(_, to)| format!("{prefix}{to}"));
-        tx.execute("UPDATE boss_seats SET pane_key = ?2, state = CASE state WHEN 'on' THEN 'on' ELSE 'off' END,
-            again = CASE state WHEN 'on' THEN 'its terminal server restarted' END WHERE project = ?1", (&seat.project, new)).map_err(sql)?;
+/// The seat's agent ended with its tmux server; `key`: the pane made again in place of its own, none where none was. On,
+/// it starts again there; turned off, it has ended.
+pub fn lost(tx: &Transaction, project: &str, key: Option<&str>, at: i64) -> Result<(), String> {
+    tx.execute("UPDATE boss_seats SET pane_key = ?2, again = CASE state WHEN 'on' THEN 'its terminal server restarted' END WHERE project = ?1", (project, key)).map_err(sql)?;
+    off(tx, project, key.is_none(), at)
+}
+
+/// The tmux server whose keys start with `prefix` was started anew with nothing restored: its old pane IDs name no seat.
+pub fn all_lost(tx: &Transaction, prefix: &str, at: i64) -> Result<(), String> {
+    all(tx)?.iter().filter(|s| s.pane.as_deref().is_some_and(|key| key.starts_with(prefix))).try_for_each(|s| lost(tx, &s.project, None, at))
+}
+
+/// The seat runs on this machine, in its project's folder: a project whose Boss is on, or whose agent is ending, keeps
+/// both (as integration's `stays_here`).
+pub fn stays_here(tx: &Transaction, project: &str) -> Result<(), String> {
+    if of(tx, project)?.is_some_and(|s| s.state != State::Off) {
+        return Err("Its Boss runs here, in this folder: turn it off in the Boss tab, and let its agent end, before choosing another server or no folder.".into());
     }
     Ok(())
 }

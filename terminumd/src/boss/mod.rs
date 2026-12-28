@@ -7,7 +7,7 @@ mod api;
 pub(crate) mod seat;
 pub(crate) mod start;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ use self::seat::{Seat, State};
 use crate::app::Shared;
 use crate::dispatcher::screen::Screen;
 use crate::inputs::Who;
+use crate::restore_srv::Exec;
 use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tasks::store::DISPATCHER;
@@ -46,7 +47,7 @@ pub struct Boss {
     /// a project's seat as its row shows it
     rows: Mutex<HashMap<String, Value>>,
     /// a seat's agent that asks something of its own before it starts, by project
-    asking: Mutex<HashMap<String, ()>>,
+    asking: Mutex<HashSet<String>>,
     quits: Mutex<HashMap<String, Instant>>,
 }
 
@@ -85,7 +86,7 @@ impl Boss {
         *self.panes.lock() = seats.iter().filter(|s| s.state != State::Off).filter_map(|s| s.pane.clone().map(|key| (key, s.project.clone()))).collect();
         let asking = self.asking.lock();
         let rows: HashMap<String, Value> = seats.iter().filter(|s| s.state != State::Off || s.started > 0)
-            .map(|s| (s.project.clone(), row(s, asking.contains_key(&s.project)))).collect();
+            .map(|s| (s.project.clone(), row(s, asking.contains(&s.project)))).collect();
         let mut held = self.rows.lock();
         let changed = *held != rows;
         *held = rows;
@@ -99,7 +100,7 @@ fn row(s: &Seat, asks: bool) -> Value {
         State::Off => ("Boss is off".to_string(), Some("Turn on")),
         State::Ending => ("Boss is off · its agent is ending".into(), None),
         State::On if s.stopped => (format!("The Boss does not start: {}", s.cause.as_deref().unwrap_or("its agent ended")), Some("Restart")),
-        State::On if asks => ("The Boss's agent asks something before it starts: answer in its terminal".into(), None),
+        State::On if asks && !s.heard => ("The Boss's agent asks something before it starts: answer in its terminal".into(), None),
         State::On if !s.heard || s.again.is_some() => ("The Boss is starting".into(), None),
         State::On => (String::new(), None),
     };
@@ -195,7 +196,7 @@ async fn beat(app: &Shared) -> Result<bool, String> {
 
 /// The seats as they stand, kept in memory; the pages hear of a row that changed.
 async fn read(app: &Shared) -> Result<Vec<Seat>, String> {
-    let seats = store(app, |tx| seat::all(tx)).await?;
+    let seats = store(app, seat::all).await?;
     if app.boss.took(&seats) {
         crate::page::projects::tell(app);
     }
@@ -225,34 +226,38 @@ async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<(), String> {
     let place = s.pane.as_deref().filter(|_| matches!(seen, Seen::Here { .. })).and_then(|key| app.tmux.resolve(key));
     let within = STARTS_WITHIN / crate::dispatcher::scale();
     let due = due(s, seen, ops::now(), within);
-    if due != Due::Nothing {
+    if !matches!(due, Due::Nothing | Due::Silent | Due::Quit) {      // those two come again at each look
         tracing::info!(event = "boss.seat", project = %s.project, due = ?due);
     }
     match (due, place) {
         (Due::Nothing, _) => Ok(()),
         (Due::Start { why, failed }, place) => again(app, s, place, &why, failed).await,
         (Due::Silent, Some((server, pane))) => {
-            let asks = matches!(crate::dispatcher::read_screen(&server, &pane, "claude").await, Ok(Screen::Asks));
-            if asks {
-                app.boss.asking.lock().insert(s.project.clone(), ());
-                return Ok(());
+            match crate::dispatcher::read_screen(&server, &pane, "claude").await {
+                Ok(Screen::Asks) => {
+                    app.boss.asking.lock().insert(s.project.clone());
+                    return Ok(());
+                }
+                // the owner's draft stands in its box, or tmux does not answer: the next look judges
+                Ok(Screen::Holds(_)) | Err(_) => return Ok(()),
+                Ok(_) => {}
             }
             let why = "no session start was reported within a minute";
             again(app, s, Some((server, pane)), "its last start was silent", Some(why.into())).await
         }
         (Due::Quit, Some((server, pane))) => quit(app, s, &server, &pane).await,
-        (Due::Drop, Some((server, pane))) => start::marked(&server, &pane, s.mark.as_deref().unwrap_or(""), &format!("kill-pane -t {pane}")).await,
+        (Due::Drop, Some((server, pane))) if ending(app, s).await => start::marked(&server, &pane, s.mark.as_deref().unwrap_or(""), &format!("kill-pane -t {pane}")).await,
         (Due::Off { gone }, _) => {
             let project = s.project.clone();
             app.boss.quits.lock().remove(&project);
             store(app, move |tx| seat::off(tx, &project, gone, ops::now())).await
         }
-        (Due::Silent | Due::Quit | Due::Drop, None) => Ok(()),
+        (Due::Silent | Due::Quit, None) | (Due::Drop, _) => Ok(()),
     }
 }
 
 /// Starts the agent, unless the start before it `failed` and was the third: then the owner hears it once, in a
-/// critical report (AC-318).
+/// critical report (AC-318). Nor when that start did not fail after all.
 async fn again(app: &Shared, s: &Seat, place: Option<start::Place>, why: &str, failed: Option<String>) -> Result<(), String> {
     app.boss.asking.lock().remove(&s.project);
     if let Some(cause) = failed && fails(app, s, place.as_ref(), cause).await? {
@@ -265,7 +270,7 @@ async fn again(app: &Shared, s: &Seat, place: Option<start::Place>, why: &str, f
     Ok(())
 }
 
-/// A failed start is counted, with what its screen last said; whether it was the one that stops the restarts.
+/// A failed start is counted, with what its screen last said; whether no other is to follow it.
 async fn fails(app: &Shared, s: &Seat, place: Option<&start::Place>, cause: String) -> Result<bool, String> {
     let rows = match place {
         Some((server, pane)) => server.run(format!("capture-pane -p -J -t {pane}")).await.unwrap_or_default(),
@@ -275,18 +280,18 @@ async fn fails(app: &Shared, s: &Seat, place: Option<&start::Place>, cause: Stri
     let screen = crate::sent::redact(&shown[shown.len().saturating_sub(20)..].join("\n"));
     let last: String = screen.lines().last().unwrap_or("").trim().chars().take(MOST_QUOTED).collect();
     let cause = if last.is_empty() { cause } else { format!("{cause}: {last}") };
-    let project = s.project.clone();
+    let was = s.clone();
     let stopped = store(app, move |tx| {
-        let stops = seat::failed(tx, &project, &cause, ops::now())?;
-        if stops {
-            report(tx, &project, &cause, &screen)?;
+        let stops = seat::failed(tx, &was, &cause, ops::now())?;
+        if stops == Some(true) {
+            report(tx, &was.project, &cause, &screen)?;
         }
         Ok(stops)
     }).await?;
-    if stopped {
+    if stopped == Some(true) {
         crate::reports::changed(app);
     }
-    Ok(stopped)
+    Ok(stopped != Some(false))
 }
 
 fn report(tx: &rusqlite::Transaction, project: &str, cause: &str, screen: &str) -> Result<(), String> {
@@ -314,11 +319,17 @@ async fn quit(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &str) -> Resul
     let holds = || may_quit(app, s, server, pane, &key, &front, at);
     let who = Who { sender: DISPATCHER, component: "boss.off", ..Default::default() };
     let (keys, done) = crate::idle_exit::quit(app, server, pane, who, "claude", holds).await;
-    if keys > 0 && done.is_err() {
+    if done.is_err() {
         app.boss.quits.lock().insert(s.project.clone(), Instant::now());
     }
     tracing::info!(event = "boss.quit", project = %s.project, keys, why = done.err().unwrap_or_default());
     Ok(())
+}
+
+/// Whether the seat `s` is still turned off, its agent not known to have ended.
+async fn ending(app: &Shared, s: &Seat) -> bool {
+    let (project, mark) = (s.project.clone(), s.mark.clone());
+    store(app, move |tx| Ok(seat::of(tx, &project)?.is_some_and(|now| now.state == State::Ending && now.mark == mark))).await == Ok(true)
 }
 
 /// The program in front of a pane.
@@ -328,9 +339,7 @@ async fn front(server: &Server, pane: &str) -> String {
 
 /// Why the next key may not go; none: it may.
 async fn may_quit(app: &Shared, s: &Seat, server: &Server, pane: &str, key: &str, was: &str, at: Instant) -> Option<String> {
-    let (project, mark) = (s.project.clone(), s.mark.clone());
-    let ending = store(app, move |tx| Ok(seat::of(tx, &project)?.is_some_and(|now| now.state == State::Ending && now.mark == mark))).await;
-    if ending != Ok(true) {
+    if !ending(app, s).await {
         return Some("the Boss was turned on again".into());
     }
     let row = crate::idle_exit::ask(server, format!("display -p -t {pane} '#{{{}}}\t#{{@terminum-exit}}\t#{{pane_in_mode}}'", start::MARK)).await.unwrap_or_default();
@@ -370,12 +379,31 @@ pub fn heard(app: &Shared, key: &str, ev: &Value) {
     });
 }
 
-/// The local tmux was restored: the seats' panes in it are new, and carry their marks again before the beat looks.
-pub async fn restored(app: &Shared) {
-    let Ok(seats) = read(app).await else { return };
+/// A tmux server was restored (AC-15; `made`: a pane's old ID, the ID of the one made in its place). A seat whose pane
+/// still runs there, its mark on it, goes on. Another's pane made again takes the mark through `exec`, since no client
+/// of terminumd's may stand yet, and its agent starts again in it.
+pub async fn restored(app: &Shared, exec: &Exec<'_>, prefix: &str, made: &[(String, String)]) {
+    let seats: Vec<Seat> = read(app).await.unwrap_or_default().into_iter().filter(|s| s.pane.as_deref().is_some_and(|key| key.starts_with(prefix))).collect();
+    if seats.is_empty() {
+        return;
+    }
+    let marks = match exec.run(&["list-panes", "-a", "-F", &format!("#{{{}}}", start::MARK)]).await {
+        Ok(marks) => marks,
+        Err(error) => return tracing::warn!(event = "boss.restored", %error),
+    };
     for s in seats {
-        if let (Some(mark), Some((server, pane))) = (&s.mark, s.pane.as_deref().and_then(|key| app.tmux.resolve(key))) {
-            let _ = crate::idle_exit::ask(&server, format!("set-option -p -t {pane} {} {mark}", start::MARK)).await;
+        let mark = s.mark.as_deref().unwrap_or("");
+        if marks.lines().any(|m| !mark.is_empty() && m == mark) {
+            continue;
+        }
+        let old = s.pane.as_deref().and_then(|key| key.strip_prefix(prefix)).unwrap_or("");
+        let mut key = None;
+        if let Some((_, new)) = made.iter().find(|(from, _)| from == old) && exec.run(&["set-option", "-p", "-t", new, start::MARK, mark]).await.is_ok() {
+            key = Some(format!("{prefix}{new}"));
+        }
+        let project = s.project;
+        if let Err(error) = store(app, move |tx| seat::lost(tx, &project, key.as_deref(), ops::now())).await {
+            tracing::warn!(event = "boss.restored", %error);
         }
     }
     app.boss.soon();

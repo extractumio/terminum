@@ -30,7 +30,8 @@ fn now(s: &Store) -> Seat {
 
 fn started(s: &Store, at: i64) -> bool {
     let why = now(s).again.unwrap_or_else(|| "its agent exited".into());
-    s.with(|tx| seat::starting(tx, "b", PANE, "m1", &["claude".into()], &why, at)).unwrap()
+    let was = now(s);
+    s.with(|tx| seat::starting(tx, &was, PANE, "m1", &["claude".into()], &why, at)).unwrap()
 }
 
 fn causes(s: &Store) -> Vec<(String, String, bool)> {
@@ -79,22 +80,55 @@ fn ac318_its_agent_s_exit_a_closed_pane_and_a_restore_start_it_again() {
     s.with(|tx| seat::heard(tx, PANE, "s2", 9002)).unwrap();
     s.with(|tx| seat::heard(tx, PANE, "s3", 9500)).unwrap();
     // the machine rebooted: its pane is made again under another ID, with no agent in it
-    s.with(|tx| seat::moved(tx, "tmux:local:t:", &[("%9".into(), "%2".into())])).unwrap();
+    s.with(|tx| seat::lost(tx, "b", Some("tmux:local:t:%2"), 9600)).unwrap();
     let seat = now(&s);
-    assert_eq!((seat.pane.as_deref(), seat.mark.as_deref()), (Some("tmux:local:t:%2"), Some("m1")));
+    assert_eq!((seat.pane.as_deref(), seat.mark.as_deref()), (Some("tmux:local:t:%2"), Some("m1")), "it keeps its mark");
     assert_eq!(due(&seat, here(None), 9600, 60), Due::Start { why: "its terminal server restarted".into(), failed: None });
-    assert_eq!(causes(&s), [("s3".into(), "a new conversation".into(), true), ("s2".into(), "its agent exited".into(), false), ("s1".into(), "turned on".into(), false)]);
+    assert_eq!(causes(&s), [("s3".into(), "a new conversation".into(), false), ("s2".into(), "its agent exited".into(), false), ("s1".into(), "turned on".into(), false)]);
     // a tmux started anew names other panes with old IDs: the seat's is none of them
-    s.with(|tx| seat::moved(tx, "tmux:local:t:", &[])).unwrap();
+    s.with(|tx| seat::all_lost(tx, "tmux:local:other:", 9601)).unwrap();
+    assert!(now(&s).pane.is_some(), "another server's");
+    s.with(|tx| seat::all_lost(tx, "tmux:local:t:", 9601)).unwrap();
     assert_eq!(now(&s).pane, None);
     assert!(matches!(due(&now(&s), here(None), 9600, 60), Due::Start { .. }));
+    // turned off while its agent still worked, it ended with its server: its chapter too
+    assert!(started(&s, 9700));
+    s.with(|tx| seat::heard(tx, PANE, "s4", 9701)).unwrap();
+    press(&s, false).unwrap();
+    s.with(|tx| seat::lost(tx, "b", None, 9800)).unwrap();
+    assert_eq!((now(&s).state, now(&s).again), (State::Off, None));
+    assert!(causes(&s).iter().all(|(.., going)| !going), "{:?}", causes(&s));
+}
+
+#[test]
+fn ac318_a_look_that_is_out_of_date_starts_and_fails_nothing() {
+    let s = billing("late");
+    press(&s, true).unwrap();
+    assert!(started(&s, 1000));
+    // a look at the minute's end found it silent, and asks its screen while its agent reports
+    let silent = now(&s);
+    assert!(row(&silent, true)["says"].as_str().unwrap().contains("asks something"));
+    s.with(|tx| seat::heard(tx, PANE, "s1", 1060)).unwrap();
+    assert_eq!(s.with(|tx| seat::failed(tx, &silent, "silent", 1061)).unwrap(), None);
+    assert!(!s.with(|tx| seat::starting(tx, &silent, PANE, "m1", &[], "silent", 1061)).unwrap());
+    assert_eq!((now(&s).started, now(&s).heard, causes(&s).len()), (1000, true, 1), "it goes on");
+    assert_eq!(row(&now(&s), true)["says"], "", "its question was answered");
+    // given up after three, its agent reports after all: it is kept as any
+    for at in [2000, 2001, 2002] {
+        let was = now(&s);
+        s.with(|tx| seat::failed(tx, &was, "silent", at)).unwrap();
+    }
+    assert!(now(&s).stopped);
+    assert!(s.with(|tx| seat::heard(tx, PANE, "s2", 2003)).unwrap());
+    assert_eq!((now(&s).stopped, row(&now(&s), false)["press"].is_null()), (false, true));
+    assert!(matches!(due(&now(&s), Seen::Here { exit: Some(0) }, 9000, 60), Due::Start { .. }));
 }
 
 #[test]
 fn ac318_three_failed_starts_in_ten_minutes_stop_it_until_restart() {
     let s = billing("fails");
     press(&s, true).unwrap();
-    let fail = |at| s.with(move |tx| seat::failed(tx, "b", "its agent ended with exit 1", at)).unwrap();
+    let fail = |at| { let was = now(&s); s.with(move |tx| seat::failed(tx, &was, "its agent ended with exit 1", at)).unwrap() == Some(true) };
     assert!(!fail(1000) && !fail(1300));
     assert!(!fail(1601), "the first is over ten minutes old");
     assert!(fail(1700), "the third within ten minutes");
@@ -117,7 +151,7 @@ fn ac318_three_failed_starts_in_ten_minutes_stop_it_until_restart() {
 fn ac318_turned_off_its_agent_ends_and_its_row_stays() {
     let s = billing("off");
     let held = Boss::default();
-    let shown = || { held.took(&s.with(|tx| seat::all(tx)).unwrap()); held.row("b") };
+    let shown = || { held.took(&s.with(seat::all).unwrap()); held.row("b") };
     s.with(|tx| seat::change(tx, "b", &Change { production: Some(Some(false)), ..Change::default() })).unwrap();
     assert_eq!(shown(), None, "an answer alone makes no row");
     assert_eq!(s.with(|tx| seat::restart(tx, "b")).unwrap_err(), "The Boss is off: turn it on.");

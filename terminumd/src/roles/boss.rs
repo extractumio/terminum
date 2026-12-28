@@ -11,6 +11,7 @@ use super::{reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::seat::{self, Seat, State};
 use crate::tasks::api::store;
+use crate::tasks::ops;
 use crate::tasks::tools::Who;
 use crate::tmux::Server;
 
@@ -26,6 +27,7 @@ const OFF: &str = "The Boss is off.";
 const NOT_THE_SEATS: &str = "This session is not the project's Boss: its agent was not started as the seat's.";
 const NOT_FROM_PANE: &str = "Not done: this call does not come from the Boss's own pane.";
 const NEEDS_WHY: &str = "why is required: one line the owner will read.";
+const NOT_HIS_TO_ANSWER: &str = "This question is the owner's: prepare it with add_comment.";
 const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's.";
 
 /// Whether the Boss finds `tool`: its own, and a manager's.
@@ -94,14 +96,29 @@ async fn answered(app: &Shared, key: &str, project: &str, other: bool, tool: &st
         return Err(NOT_HIS_TURN.into());
     }
     if let Some(id) = super::opt(&args, "id").map(str::to_string) {
-        let reach = actor.clone();
-        store(app, move |tx| super::in_project(tx, &reach, &id).map(drop)).await?;
+        let (reach, runs) = (actor.clone(), tool == "run_task");
+        store(app, move |tx| {
+            super::in_project(tx, &reach, &id)?;
+            if runs && asks_the_owner(tx, &id)? { Err(NOT_HIS_TO_ANSWER.into()) } else { Ok(()) }
+        }).await?;
     }
     if MANAGER_TOOLS.contains(&tool) {
         return super::run(app, &actor, tool, &args).await;
     }
     let who = Who { conversation: None, key: key.into(), agent: "claude".into(), title: actor.name, project: Some(project.into()), dir: None, supervisor: false };
     crate::agentapi::task_tool_of(app, who, None, other, tool.into(), args).await
+}
+
+/// Whether task `id`, or a subtask its run would bring, waits or failed on a question no human answered: until the Boss
+/// answers by a rule (AC-326), none of its runs goes on over one.
+fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
+    let main = ops::get(tx, id)?;
+    for t in std::iter::once(main.clone()).chain(crate::tasks::family::to_do(tx, &main.key)?) {
+        if matches!(t.status.as_str(), "WAIT FOR HUMAN" | "FAILED") && ops::answers(tx, &t.id)?.is_some_and(|said| said.is_empty()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The Boss of `project` at its pane `key`, read anew: Turn off takes the role away at the press (AC-318).
