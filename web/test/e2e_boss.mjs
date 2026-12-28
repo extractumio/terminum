@@ -9,10 +9,10 @@ import { drawn, fakeBoard, group, item, LIGHT, openPage, ORIGIN, pause, shot, SI
 const ID = (n) => `tmux:local:terminum:%${n}`;
 const LAYOUT = [group("main", [item(ID(1), "api", { manager: true, agent: "claude", sub: ["claude", "~/billing"] }), item(ID(2), "docs", { index: "2" }),
   item(ID(9), "Billing · Boss", { index: "3", agent: "claude", sub: ["claude", "~/billing"] })])];
-const ON = { state: "on", key: ID(9), says: "", press: null };
-const STOPPED = { ...ON, says: "The Boss does not start: its agent ended with exit 1: You have hit your weekly limit", press: "Restart" };
-const ENDING = { state: "ending", key: ID(9), says: "Boss is off · its agent is ending", press: null };
-const OFF = { state: "off", key: null, says: "Boss is off", press: "Turn on" };
+const ON = { state: "on", key: ID(9), says: "" };
+const STOPPED = { ...ON, state: "stopped", says: "The Boss does not start: its agent ended with exit 1: You have hit your weekly limit" };
+const ENDING = { state: "ending", key: ID(9), says: "Boss is off · its agent is ending" };
+const OFF = { state: "off", key: null, says: "Boss is off" };
 const billing = (boss) => [{ id: "b", name: "Billing", color: 0, host: null, dir: "/Users/alex/billing", members: [ID(1), ID(2), ID(9)], ...(boss && { boss }) }];
 const CHAPTERS = [{ id: 2, session: "s2", cause: "its agent exited", began_at: 1_790_000_000, ended_at: null }, { id: 1, session: "s1", cause: "turned on", began_at: 1_789_990_000, ended_at: 1_790_000_000 }];
 const REFUSED = "That is the project's Boss: only the owner types into it, and nobody closes it.";

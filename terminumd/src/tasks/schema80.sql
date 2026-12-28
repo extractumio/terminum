@@ -1,6 +1,7 @@
 -- A project's Boss (terminum-boss.md AC-318): one seat a project. `production`: whether a landing on the target
 -- reaches production, NULL not answered. `mark`: what its pane carries (@terminum-boss); `words`: its last start's
--- command line; `why`: what that start was for. `again`: why terminumd is to start it anew, NULL when nothing asks.
+-- command line, `heard`: whether its agent reported its session; `why`: what that start was for. `again`: why terminumd
+-- is to start it anew, NULL when nothing asks. `fails`: when its last starts failed; `cause`: why it was given up.
 CREATE TABLE boss_seats (
   project TEXT PRIMARY KEY REFERENCES projects ON DELETE CASCADE,
   state TEXT NOT NULL CHECK (state IN ('on', 'ending', 'off')),
@@ -11,11 +12,10 @@ CREATE TABLE boss_seats (
   words TEXT NOT NULL DEFAULT '[]',
   why TEXT NOT NULL DEFAULT '',
   started_at INTEGER,
-  heard_at INTEGER,
+  heard INTEGER NOT NULL DEFAULT 0 CHECK (heard IN (0, 1)),
   again TEXT,
   fails TEXT NOT NULL DEFAULT '[]',
-  cause TEXT,
-  stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1))
+  cause TEXT
 ) WITHOUT ROWID;
 
 -- The seat's conversations, one a chapter (AC-325).

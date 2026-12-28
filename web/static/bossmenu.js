@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The menu and the presses of a Boss's row (terminum-boss.md AC-318): Restart, Past chapters and Turn off, or Turn on
 // while it is off; no Close. Only a signed-in page may press them; a refusal is terminumd's words in a toast.
+import { isOn } from "./bossrow.js";
 import { askConfirm } from "./dialogs.js";
 import { api } from "./kanbanutil.js";
 import { when } from "./listparts.js";
@@ -9,21 +10,23 @@ import { when } from "./listparts.js";
 export const chapterLine = (c) => `${when(c.began_at)} – ${c.ended_at ? when(c.ended_at) : "now"} · ${c.cause}`;
 export const NO_CHAPTERS = "No chapter yet: the first begins when its agent starts.";
 
+/** The path of a project's Boss at terminumd. */
+export const bossUrl = (project) => `/api/task-projects/${encodeURIComponent(project)}/boss`;
+
 /** `menu`: the list's menu box (menubox.js); `showText(heading, meta, body)`: a large window of plain text. */
 export function bossMenu({ list, projects, menu, showText, say }) {
   const of = (li) => projects().find((p) => p.id === li.dataset.boss && p.boss);
-  const url = (p) => `/api/task-projects/${encodeURIComponent(p.id)}/boss`;
   const tried = async (act) => { try { await act(); } catch (e) { say(e.message); } };
   const press = {
-    on: (p) => tried(() => api(url(p), { method: "PUT", body: { on: true } })),
-    off: (p) => tried(() => api(url(p), { method: "PUT", body: { on: false } })),
+    on: (p) => tried(() => api(bossUrl(p.id), { method: "PUT", body: { on: true } })),
+    off: (p) => tried(() => api(bossUrl(p.id), { method: "PUT", body: { on: false } })),
     // a Boss that does not start has nothing to lose; one that runs is asked about, as closing a pane is
     restart: (p) => tried(async () => {
-      if (!p.boss.press && !await askConfirm(`Restart the Boss of ${p.name}? Its agent ends at once and a new conversation begins. The old one stays under Past chapters by its dates alone.`, "Restart")) return;
-      await api(`${url(p)}/restart`, { method: "POST" });
+      if (p.boss.state === "on" && !await askConfirm(`Restart the Boss of ${p.name}? Its agent ends at once and a new conversation begins. The old one stays under Past chapters by its dates alone.`, "Restart")) return;
+      await api(`${bossUrl(p.id)}/restart`, { method: "POST" });
     }),
     chapters: (p) => tried(async () => {
-      const { chapters } = await api(url(p));
+      const { chapters } = await api(bossUrl(p.id));
       showText(`${p.name} · Boss: past chapters`, "Newest first", chapters.map(chapterLine).join("\n") || NO_CHAPTERS);
     }),
   };
@@ -31,7 +34,7 @@ export function bossMenu({ list, projects, menu, showText, say }) {
   function open(li, x, y, byFinger = false) {
     const p = of(li);
     if (!p) return;
-    const { button, fill, hide, box } = menu, on = p.boss.state === "on";
+    const { button, fill, hide, box } = menu, on = isOn(p.boss);
     const item = (label, action, act) => button(label, action, () => { hide(); act(p); });
     fill(`${p.name} · Boss`,
       on ? item("Restart", "restart", press.restart) : item("Turn on", "bosson", press.on),

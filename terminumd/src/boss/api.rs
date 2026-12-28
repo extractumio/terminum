@@ -44,25 +44,7 @@ fn with_row(app: &Shared, project: &str, view: Result<Value, String>) -> Result<
     view.map(|mut v| { v["row"] = json!(app.boss.row(project)); v })
 }
 
-/// A field left out stays; `production`: true, false or null, not answered.
-fn change_of(body: &Value) -> Result<Change, String> {
-    let given = body.as_object().ok_or("The Boss tab's fields: on, production, agent.")?;
-    Ok(Change {
-        production: match given.get("production") {
-            None => None,
-            Some(Value::Null) => Some(None),
-            Some(v) => Some(Some(v.as_bool().ok_or("production: true, false or null.")?)),
-        },
-        agent: match given.get("agent") { None | Some(Value::Null) => None, Some(v) => Some(v.as_str().ok_or("agent: a pool agent's id.")?.to_string()) },
-        on: match given.get("on") { None | Some(Value::Null) => None, Some(v) => Some(v.as_bool().ok_or("on: true or false.")?) },
-    })
-}
-
-async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(body): Json<Value>) -> Response {
-    let change = match change_of(&body) {
-        Ok(change) => change,
-        Err(why) => return answer::<Value>(Err(why)),
-    };
+async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(change): Json<Change>) -> Response {
     pressed(&app, project, move |tx, p| seat::change(tx, p, &change)).await
 }
 

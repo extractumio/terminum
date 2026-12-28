@@ -165,7 +165,9 @@ pub async fn handle(app: &Shared, page: &Page, msg: &Value) {
     let (host, dir) = if action == "add" { crate::page::marks::find_item(&app.layout.read(), &key).map(crate::page::marks::project_of).unwrap_or_default() } else { Default::default() };
     let a = app.clone();
     let done = crate::http::off(move || {
-        a.boss.may_change(&action, &key, project.as_deref())?;
+        if matches!(action.as_str(), "add" | "remove") {
+            a.boss.may_leave(&key)?;
+        }
         let mut ps = a.projects.lock();
         match action.as_str() {
             "add" if crate::tmux::parse_key(&key).is_some() => match project.as_deref() {

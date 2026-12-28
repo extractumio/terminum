@@ -20,6 +20,7 @@ pub use api::routes;
 use self::seat::{Seat, State};
 use crate::app::Shared;
 use crate::dispatcher::screen::Screen;
+use crate::dispatcher::start::while_marked;
 use crate::inputs::Who;
 use crate::restore_srv::Exec;
 use crate::tasks::api::store;
@@ -66,14 +67,9 @@ impl Boss {
         self.panes.lock().contains_key(key)
     }
 
-    /// A page's change of the projects that would take a seat out of its project, or its project from under it.
-    pub fn may_change(&self, action: &str, key: &str, project: Option<&str>) -> Result<(), String> {
-        let panes = self.panes.lock();
-        match action {
-            "add" | "remove" if panes.contains_key(key) => Err("That is the project's Boss: it stays in its project.".into()),
-            "delete" if project.is_some_and(|p| panes.values().any(|of| of == p)) => Err("Its Boss is on: turn it off first.".into()),
-            _ => Ok(()),
-        }
+    /// Whether pane `key` may leave its project, for another or none.
+    pub fn may_leave(&self, key: &str) -> Result<(), String> {
+        if self.holds(key) { Err("That is the project's Boss: it stays in its project.".into()) } else { Ok(()) }
     }
 
     /// The row of `project`'s seat; none where it never had a Boss.
@@ -94,17 +90,17 @@ impl Boss {
     }
 }
 
-/// The seat's row: its state, its pane, terminumd's words and the press they offer (AC-318).
+/// The seat's row: its state, its pane and terminumd's words (AC-318). `stopped`: on, but its agent does not start.
 fn row(s: &Seat, asks: bool) -> Value {
-    let (says, press) = match s.state {
-        State::Off => ("Boss is off".to_string(), Some("Turn on")),
-        State::Ending => ("Boss is off · its agent is ending".into(), None),
-        State::On if s.stopped => (format!("The Boss does not start: {}", s.cause.as_deref().unwrap_or("its agent ended")), Some("Restart")),
-        State::On if asks && !s.heard => ("The Boss's agent asks something before it starts: answer in its terminal".into(), None),
-        State::On if !s.heard || s.again.is_some() => ("The Boss is starting".into(), None),
-        State::On => (String::new(), None),
+    let (state, says) = match (s.state, &s.cause) {
+        (State::Off, _) => ("off", "Boss is off".to_string()),
+        (State::Ending, _) => ("ending", "Boss is off · its agent is ending".into()),
+        (State::On, Some(cause)) => ("stopped", format!("The Boss does not start: {cause}")),
+        (State::On, None) if asks && !s.heard => ("on", "The Boss's agent asks something before it starts: answer in its terminal".into()),
+        (State::On, None) if !s.heard || s.again.is_some() => ("on", "The Boss is starting".into()),
+        (State::On, None) => ("on", String::new()),
     };
-    json!({"state": match s.state { State::On => "on", State::Ending => "ending", State::Off => "off" }, "key": s.pane, "says": says, "press": press})
+    json!({"state": state, "key": s.pane, "says": says})
 }
 
 /// What tmux says of a seat's pane.
@@ -140,7 +136,7 @@ fn due(s: &Seat, seen: Seen, now: i64, within: i64) -> Due {
         (State::Ending, Seen::Gone) => Due::Off { gone: true },
         (State::Ending, Seen::Here { exit: Some(_) }) => Due::Off { gone: false },
         (State::Ending, Seen::Here { exit: None }) => if s.heard { Due::Quit } else { Due::Drop },
-        (State::On, _) if s.stopped => Due::Nothing,
+        (State::On, _) if s.cause.is_some() => Due::Nothing,
         (State::On, seen) => {
             if let Some(why) = &s.again {
                 return Due::Start { why: why.clone(), failed: None };
@@ -184,13 +180,17 @@ async fn beat(app: &Shared) -> Result<bool, String> {
         return Ok(false);
     }
     let panes = panes(&app.tmux.local).await;
-    for s in &live {
+    // side by side: one seat's exit takes seconds, and no other project's Boss waits for it
+    let acted = futures_util::future::join_all(live.iter().map(|s| async {
         let seen = seen(s, &app.tmux.local, panes.as_deref());
-        if let Err(error) = act(app, s, seen).await {
+        act(app, s, seen).await.unwrap_or_else(|error| {
             tracing::warn!(event = "boss.seat", project = %s.project, %error);
-        }
+            true
+        })
+    })).await;
+    if acted.contains(&true) {
+        read(app).await?;
     }
-    read(app).await?;
     Ok(true)
 }
 
@@ -222,38 +222,41 @@ fn seen(s: &Seat, server: &Server, panes: Option<&[(String, String, String)]>) -
     panes.iter().find(its).map_or(Seen::Gone, |(.., exit)| Seen::Here { exit: exit.parse().ok() })
 }
 
-async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<(), String> {
+/// Whether it did anything.
+async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
     let place = s.pane.as_deref().filter(|_| matches!(seen, Seen::Here { .. })).and_then(|key| app.tmux.resolve(key));
     let within = STARTS_WITHIN / crate::dispatcher::scale();
     let due = due(s, seen, ops::now(), within);
     if !matches!(due, Due::Nothing | Due::Silent | Due::Quit) {      // those two come again at each look
         tracing::info!(event = "boss.seat", project = %s.project, due = ?due);
     }
+    if due == Due::Nothing {
+        return Ok(false);
+    }
     match (due, place) {
-        (Due::Nothing, _) => Ok(()),
         (Due::Start { why, failed }, place) => again(app, s, place, &why, failed).await,
         (Due::Silent, Some((server, pane))) => {
             match crate::dispatcher::read_screen(&server, &pane, "claude").await {
                 Ok(Screen::Asks) => {
                     app.boss.asking.lock().insert(s.project.clone());
-                    return Ok(());
+                    return Ok(true);
                 }
                 // the owner's draft stands in its box, or tmux does not answer: the next look judges
-                Ok(Screen::Holds(_)) | Err(_) => return Ok(()),
+                Ok(Screen::Holds(_)) | Err(_) => return Ok(false),
                 Ok(_) => {}
             }
             let why = "no session start was reported within a minute";
             again(app, s, Some((server, pane)), "its last start was silent", Some(why.into())).await
         }
         (Due::Quit, Some((server, pane))) => quit(app, s, &server, &pane).await,
-        (Due::Drop, Some((server, pane))) if ending(app, s).await => start::marked(&server, &pane, s.mark.as_deref().unwrap_or(""), &format!("kill-pane -t {pane}")).await,
+        (Due::Drop, Some((server, pane))) if ending(app, s).await => while_marked(&server, &pane, (start::MARK, s.mark.as_deref().unwrap_or("")), &format!("kill-pane -t {pane}")).await,
         (Due::Off { gone }, _) => {
             let project = s.project.clone();
             app.boss.quits.lock().remove(&project);
             store(app, move |tx| seat::off(tx, &project, gone, ops::now())).await
         }
-        (Due::Silent | Due::Quit, None) | (Due::Drop, _) => Ok(()),
-    }
+        (Due::Nothing | Due::Silent | Due::Quit, None) | (Due::Nothing | Due::Drop, _) => Ok(()),
+    }.map(|()| true)
 }
 
 /// Starts the agent, unless the start before it `failed` and was the third: then the owner hears it once, in a
@@ -315,8 +318,8 @@ async fn quit(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &str) -> Resul
     let key = server.key(pane);
     let at = Instant::now();
     let _held = server.typing(pane).lock_owned().await;
-    let front = front(server, pane).await;
-    let holds = || may_quit(app, s, server, pane, &key, &front, at);
+    let Some(first) = crate::idle_exit::read(server, pane).await else { return Ok(()) };
+    let holds = || may_quit(app, s, server, pane, &key, &first.command, at);
     let who = Who { sender: DISPATCHER, component: "boss.off", ..Default::default() };
     let (keys, done) = crate::idle_exit::quit(app, server, pane, who, "claude", holds).await;
     if done.is_err() {
@@ -332,35 +335,17 @@ async fn ending(app: &Shared, s: &Seat) -> bool {
     store(app, move |tx| Ok(seat::of(tx, &project)?.is_some_and(|now| now.state == State::Ending && now.mark == mark))).await == Ok(true)
 }
 
-/// The program in front of a pane.
-async fn front(server: &Server, pane: &str) -> String {
-    crate::idle_exit::ask(server, format!("display -p -t {pane} '#{{pane_current_command}}'")).await.unwrap_or_default().concat()
-}
-
-/// Why the next key may not go; none: it may.
-async fn may_quit(app: &Shared, s: &Seat, server: &Server, pane: &str, key: &str, was: &str, at: Instant) -> Option<String> {
+/// Why the next key may not go, `first` the program in front when they began; none: it may.
+async fn may_quit(app: &Shared, s: &Seat, server: &Server, pane: &str, key: &str, first: &str, at: Instant) -> Option<String> {
     if !ending(app, s).await {
         return Some("the Boss was turned on again".into());
     }
-    let row = crate::idle_exit::ask(server, format!("display -p -t {pane} '#{{{}}}\t#{{@terminum-exit}}\t#{{pane_in_mode}}'", start::MARK)).await.unwrap_or_default();
-    if row.first().map(String::as_str) != Some(format!("{}\t\t0", s.mark.as_deref().unwrap_or("")).as_str()) {
-        return Some("its pane is no more the seat's, its agent has ended, or it is in a tmux mode".into());
+    let row = crate::idle_exit::ask(server, format!("display -p -t {pane} '#{{{}}}\t#{{@terminum-exit}}'", start::MARK)).await.unwrap_or_default();
+    if row.first().map(String::as_str) != Some(format!("{}\t", s.mark.as_deref().unwrap_or("")).as_str()) {
+        return Some("its pane is no more the seat's, or its agent has ended".into());
     }
-    if was.is_empty() || front(server, pane).await != was {
-        return Some("its agent no longer runs in front".into());
-    }
-    if crate::idle_exit::busy(app, key) {
-        return Some("its agent is at work".into());
-    }
-    let screen = crate::dispatcher::read_screen(server, pane, "claude").await;
-    if app.inputs.human_since(key, at) {
-        return Some("a human typed in it meanwhile".into());
-    }
-    match screen {
-        Ok(Screen::Empty) => None,
-        Ok(_) => Some("its box is not empty".into()),
-        Err(why) => Some(why),
-    }
+    let Some(p) = crate::idle_exit::read(server, pane).await else { return Some("tmux does not answer".into()) };
+    crate::idle_exit::unready(app, server, pane, key, "claude", &p, first, at).await
 }
 
 /// A hook of a seat's own agent: its session's start or a prompt says the start went well, and names the conversation

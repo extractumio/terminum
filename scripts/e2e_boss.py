@@ -233,16 +233,22 @@ def main():
         past_its_start()
         seat.mode("fail")
         seat.ask(exit=0)
-        stopped = wait_for(row, lambda r: r.get("press") == "Restart", 45)
+        stopped = wait_for(row, lambda r: r.get("state") == "stopped", 45)
         tried = len(seat.starts())
         reports = lambda: [r for r in call("/api/reports")[1]["reports"] if r["title"] == "The Boss of Billing does not start"]  # noqa: E731
         check("AC-318 three failed starts: the row says the cause and offers Restart, one critical report says so",
               stopped["says"] == "The Boss does not start: its agent ended with exit 1: You have hit your weekly limit" and tried == 9 and len(reports()) == 1 and reports()[0]["critical"], [stopped, tried, [r["title"] for r in reports()]])
         time.sleep(7)
         check("AC-318 terminumd stopped trying", len(seat.starts()) == tried and len(reports()) == 1, len(seat.starts()))
-        seat.mode("ok")
+
+        # a start whose agent never reports its session is a failed one: the next is made in its place
+        seat.mode("mute")
         call(f"{boss}/restart", "POST", {})
-        runs_again(tried + 1, "restarted by the owner")
+        wait_for(lambda: len(seat.starts()), lambda n: n == tried + 1, 20)
+        check("AC-318 until its agent reports its session the row says it is starting", row()["says"] == "The Boss is starting", row())
+        seat.mode("ok")
+        again = runs_again(tried + 2, "its last start was silent")
+        check("AC-318 a start that reports no session within its minute is made again in the same pane", again["pane"] == pane and row()["state"] == "on", [again["pane"], row()])
 
         # turned off
         st, said = call(boss, "PUT", {"on": False})
@@ -254,11 +260,11 @@ def main():
         check("AC-318 the press takes the role away: a later call of its agent answers The Boss is off.", not late.exists() or "The Boss is off." in late.read_text(), late.exists() and late.read_text()[-600:])
         time.sleep(6)
         check("AC-318 its agent was asked to exit and ended; the row stays with Turn on, its chapters readable, nothing starts",
-              off["says"] == "Boss is off" and off["press"] == "Turn on" and len(seat.starts()) == tried + 1 and causes()[0] == "restarted by the owner" and call(boss)[1]["production"] is False, [off, causes()])
+              off["says"] == "Boss is off" and off["state"] == "off" and len(seat.starts()) == tried + 2 and causes()[0] == "its last start was silent" and call(boss)[1]["production"] is False, [off, causes()])
         exits = db("SELECT ended_at IS NOT NULL FROM boss_chapters")
         check("AC-318 no chapter runs on", all(e == (1,) for e in exits), exits)
         st, _ = call(boss, "PUT", {"on": True})
-        runs_again(tried + 2, "turned on")
+        runs_again(tried + 3, "turned on")
         check("AC-318 turned on again it takes its own pane and row", st == 200 and row()["key"].endswith(pane), row())
         log = Path(t.log_path).read_text()
         lines = [x for x in log.splitlines() if "boss.tool" in x]

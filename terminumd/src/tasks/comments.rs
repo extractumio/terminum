@@ -23,10 +23,10 @@ pub fn comment(tx: &Transaction, author: &str, id: &str, text: &str, at: i64) ->
     comment_with(tx, author, id, text, None, at)
 }
 
-/// A comment by `author`; a project's manager's (terminum-agents.md AC-174) or its Boss's marked so, as a fresh start
+/// A comment by `author`; `by`: said as a project's manager (terminum-agents.md AC-174) or its Boss, it is marked so, as a fresh start
 /// and a notice say whose it is (terminum-dispatcher.md AC-209): the event's id.
-pub fn comment_as(tx: &Transaction, author: &str, manager: bool, id: &str, text: &str, at: i64) -> Result<String, String> {
-    comment_with(tx, author, id, text, manager.then(|| json!({"by": Voice::of(author).mark()})).as_ref(), at)
+pub fn comment_as(tx: &Transaction, author: &str, by: Option<Voice>, id: &str, text: &str, at: i64) -> Result<String, String> {
+    comment_with(tx, author, id, text, by.and_then(Voice::mark).map(|by| json!({"by": by})).as_ref(), at)
 }
 
 /// The row of task ?1's last questions (AC-157): the humans' comments after it are their answers.
@@ -62,7 +62,7 @@ pub fn carried(tx: &Transaction, id: &str, message: Option<&str>, answered: bool
     for (row, name, kind, by, text) in all {
         match text {
             Some(_) if kind == "human" && asked.is_some_and(|q| row > q) => {}
-            Some(text) => out.theirs.push((name, Voice::marked(by.as_deref()).unwrap_or_default(), text)),
+            Some(text) => out.theirs.push((name, Voice::marked(by.as_deref()), text)),
             None => out.agents += 1,
         }
     }

@@ -192,8 +192,13 @@ async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String,
 
 /// Test the mark in tmux itself, in the command that acts on it.
 pub(super) async fn marked_command(server: &Server, pane: &str, run: &str, line: &str) -> Result<(), String> {
+    while_marked(server, pane, (gate::RUN, run), line).await
+}
+
+/// The same for any mark, a pane option and its value.
+pub(crate) async fn while_marked(server: &Server, pane: &str, mark: (&str, &str), line: &str) -> Result<(), String> {
     let client = server.client(pane).ok_or("The pane's tmux client is unavailable.")?;
-    gate::guarded(&client, run, pane, line, false).await
+    gate::guarded(&client, mark, pane, line, false).await
 }
 
 enum StartMiss<'a> {

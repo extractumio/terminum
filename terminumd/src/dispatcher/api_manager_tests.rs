@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-179: a manager must explicitly reopen DONE; human RUN and FAILED keep their behavior.
+//! AC-179: a manager must explicitly reopen DONE; human RUN and FAILED keep their behavior. AC-319: the Boss's press
+//! waits for the owner's answer.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,6 +45,23 @@ fn ac179_rechecks_current_done_status_and_keeps_queued_reopen_consent() {
         assert!(legacy.manager_allows(tx, &task.id).is_err(), "old kept presses carry no reopening consent");
         Press::default().manager_allows(tx, &task.id)?;
         Ok(())
+    }).unwrap();
+}
+
+/// The Boss's press alone, one that waited for a slot too: the rule is read at each admission.
+#[test]
+fn ac319_the_boss_goes_on_only_once_the_owner_answered() {
+    Store::open(crate::testutil::fresh_dir("boss-question-press").join("kanban.sqlite")).with(|tx| {
+        let task = ops::create(tx, HUMAN, ops::NewTask { title: "Old routes".into(), ..Default::default() }, 1)?;
+        let press = |by: &str| Press { manager: Some(by.into()), ..Default::default() };
+        press("boss:api").manager_allows(tx, &task.id)?;
+        ops::log(tx, &task.key, DISPATCHER, "comment", "Which one?", Some(&json!({"questions": true})), 2)?;
+        ops::move_to(tx, DISPATCHER, &task.id, "WAIT FOR HUMAN", 2)?;
+        assert_eq!(press("boss:api").manager_allows(tx, &task.id).unwrap_err(), "This question is the owner's: prepare it with add_comment.");
+        press("manager:api").manager_allows(tx, &task.id)?;
+        Press::default().manager_allows(tx, &task.id)?;
+        ops::comment(tx, HUMAN, &task.id, "The first.", 3)?;
+        press("boss:api").manager_allows(tx, &task.id)
     }).unwrap();
 }
 

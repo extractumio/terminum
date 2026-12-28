@@ -3,6 +3,7 @@
 //! and whom a call from its pane finds there (roles/boss.rs).
 
 use rusqlite::{OptionalExtension, Row, Transaction};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::tasks::agents::{self, Agent};
@@ -58,13 +59,11 @@ pub struct Seat {
     pub again: Option<String>,
     /// when its last starts failed
     fails: Vec<i64>,
-    /// why the last start failed
+    /// why its last start failed, where terminumd stopped trying; none: it tries
     pub cause: Option<String>,
-    /// terminumd stopped trying
-    pub stopped: bool,
 }
 
-const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard_at, again, fails, cause, stopped";
+const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause";
 
 fn of_row(r: &Row) -> rusqlite::Result<Seat> {
     let list = |i: usize| r.get::<_, String>(i);
@@ -73,8 +72,8 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
         state: match r.get::<_, String>(1)?.as_str() { "on" => State::On, "ending" => State::Ending, _ => State::Off },
         production: r.get(2)?, agent: r.get(3)?, pane: r.get(4)?, mark: r.get(5)?,
         words: serde_json::from_str(&list(6)?).unwrap_or_default(),
-        started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get::<_, Option<i64>>(8)?.is_some(), again: r.get(9)?,
-        fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?, stopped: r.get(12)?,
+        started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get(8)?, again: r.get(9)?,
+        fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?,
     })
 }
 
@@ -83,12 +82,12 @@ pub fn all(tx: &Transaction) -> Result<Vec<Seat>, String> {
 }
 
 pub fn of(tx: &Transaction, project: &str) -> Result<Option<Seat>, String> {
-    tx.query_row(&format!("SELECT {COLUMNS} FROM boss_seats WHERE project = ?1"), [project], of_row).optional().map_err(sql)
+    tx.prepare_cached(&format!("SELECT {COLUMNS} FROM boss_seats WHERE project = ?1")).map_err(sql)?.query_row([project], of_row).optional().map_err(sql)
 }
 
 /// The seat whose pane `key` is, on or off.
 pub fn in_pane(tx: &Transaction, key: &str) -> Result<Option<Seat>, String> {
-    tx.query_row(&format!("SELECT {COLUMNS} FROM boss_seats WHERE pane_key = ?1"), [key], of_row).optional().map_err(sql)
+    tx.prepare_cached(&format!("SELECT {COLUMNS} FROM boss_seats WHERE pane_key = ?1")).map_err(sql)?.query_row([key], of_row).optional().map_err(sql)
 }
 
 /// The Boss as the store's user who writes, under its project's name.
@@ -133,9 +132,9 @@ pub fn refused(tx: &Transaction, project: &str) -> Result<(), String> {
 }
 
 /// What the Boss tab keeps; a field left out stays as it is.
-#[derive(Default)]
+#[derive(Default, Deserialize)]
 pub struct Change {
-    pub production: Option<Option<bool>>,
+    pub production: Option<bool>,
     pub agent: Option<String>,
     pub on: Option<bool>,
 }
@@ -167,7 +166,7 @@ pub fn change(tx: &Transaction, project: &str, to: &Change) -> Result<(), String
             begin(tx, project, again)
         }
         (Some(false), State::On) => {
-            tx.execute("UPDATE boss_seats SET state = ?2, again = NULL, cause = NULL, stopped = 0, fails = '[]' WHERE project = ?1",
+            tx.execute("UPDATE boss_seats SET state = ?2, again = NULL, cause = NULL, fails = '[]' WHERE project = ?1",
                 (project, State::Ending.word())).map(drop).map_err(sql)
         }
     }
@@ -182,14 +181,14 @@ pub fn restart(tx: &Transaction, project: &str) -> Result<(), String> {
 }
 
 fn begin(tx: &Transaction, project: &str, again: Option<&str>) -> Result<(), String> {
-    tx.execute("UPDATE boss_seats SET state = 'on', again = ?2, cause = NULL, stopped = 0, fails = '[]' WHERE project = ?1", (project, again))
+    tx.execute("UPDATE boss_seats SET state = 'on', again = ?2, cause = NULL, fails = '[]' WHERE project = ?1", (project, again))
         .map(drop).map_err(sql)
 }
 
-/// The seat `was` as it stands, while it is on, its starts not stopped, and it is where the look found it: neither
+/// The seat `was` as it stands, while it is on, its starts not given up, and it is where the look found it: neither
 /// started since, nor heard of. A start or a failure judged on another is no more true.
 fn still(tx: &Transaction, was: &Seat) -> Result<Option<Seat>, String> {
-    Ok(of(tx, &was.project)?.filter(|s| s.state == State::On && !s.stopped && (s.started, s.heard) == (was.started, was.heard)))
+    Ok(of(tx, &was.project)?.filter(|s| s.state == State::On && s.cause.is_none() && (s.started, s.heard) == (was.started, was.heard)))
 }
 
 /// A start of the seat `was` under way in pane `key`, which carries `mark`, on the command line `words`: whether it may
@@ -198,7 +197,7 @@ pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[St
     if still(tx, was)?.is_none() {
         return Ok(false);
     }
-    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard_at = NULL, again = NULL WHERE project = ?1",
+    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL WHERE project = ?1",
         (&was.project, key, mark, json!(words).to_string(), why, at)).map_err(sql)?;
     ended(tx, &was.project, at)?;
     Ok(true)
@@ -211,7 +210,7 @@ pub fn failed(tx: &Transaction, was: &Seat, cause: &str, at: i64) -> Result<Opti
     seat.fails.retain(|t| *t > at - FAILS_WITHIN);
     seat.fails.push(at);
     let stops = seat.fails.len() >= MOST_FAILS;
-    tx.execute("UPDATE boss_seats SET fails = ?2, cause = ?3, stopped = ?4 WHERE project = ?1", (&seat.project, json!(seat.fails).to_string(), cause, stops)).map_err(sql)?;
+    tx.execute("UPDATE boss_seats SET fails = ?2, cause = ?3 WHERE project = ?1", (&seat.project, json!(seat.fails).to_string(), stops.then_some(cause))).map_err(sql)?;
     Ok(Some(stops))
 }
 
@@ -220,12 +219,15 @@ pub fn failed(tx: &Transaction, was: &Seat, cause: &str, at: i64) -> Result<Opti
 pub fn heard(tx: &Transaction, key: &str, session: &str, at: i64) -> Result<bool, String> {
     let Some(seat) = in_pane(tx, key)?.filter(|s| s.state == State::On) else { return Ok(false) };
     let project = seat.project.as_str();
-    // an agent that reports only after its start was given up runs all the same: it is kept as any
-    tx.execute("UPDATE boss_seats SET heard_at = coalesce(heard_at, ?2), cause = NULL, fails = CASE WHEN stopped THEN '[]' ELSE fails END, stopped = 0 WHERE project = ?1",
-        (project, at)).map_err(sql)?;
     let going: Option<String> = tx.query_row("SELECT session FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [project], |r| r.get(0)).optional().map_err(sql)?;
-    if session.is_empty() || going.as_deref() == Some(session) {
-        return Ok(!seat.heard);
+    let same = session.is_empty() || going.as_deref() == Some(session);
+    if same && seat.heard && seat.cause.is_none() {
+        return Ok(false);
+    }
+    // an agent that reports only after its start was given up runs all the same: it is kept as any
+    tx.execute("UPDATE boss_seats SET heard = 1, fails = CASE WHEN cause IS NULL THEN fails ELSE '[]' END, cause = NULL WHERE project = ?1", [project]).map_err(sql)?;
+    if same {
+        return Ok(true);
     }
     ended(tx, project, at)?;
     // the start's first conversation says why the start was made; a later one is the owner's /clear or resume
@@ -256,6 +258,11 @@ pub fn lost(tx: &Transaction, project: &str, key: Option<&str>, at: i64) -> Resu
 /// The tmux server whose keys start with `prefix` was started anew with nothing restored: its old pane IDs name no seat.
 pub fn all_lost(tx: &Transaction, prefix: &str, at: i64) -> Result<(), String> {
     all(tx)?.iter().filter(|s| s.pane.as_deref().is_some_and(|key| key.starts_with(prefix))).try_for_each(|s| lost(tx, &s.project, None, at))
+}
+
+/// A project goes only after its Boss.
+pub fn ended_first(tx: &Transaction, project: &str) -> Result<(), String> {
+    if of(tx, project)?.is_some_and(|s| s.state != State::Off) { Err("Its Boss is on: turn it off first.".into()) } else { Ok(()) }
 }
 
 /// The seat runs on this machine, in its project's folder: a project whose Boss is on, or whose agent is ending, keeps

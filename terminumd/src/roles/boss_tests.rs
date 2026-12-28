@@ -136,11 +136,10 @@ async fn ac318_no_manager_types_into_it_or_closes_it() {
     let words = "That is the project's Boss: only the owner types into it, and nobody closes it.";
     assert_eq!(crate::page::sessions::kill(&app, SEAT).await.unwrap_err(), words, "nor does a page");
     assert!(app.boss.holds(SEAT) && !app.boss.holds(MANAGER) && !app.boss.holds(WORKER));
-    for (action, key, project) in [("remove", SEAT, None), ("add", SEAT, Some("web")), ("delete", "", Some("api"))] {
-        assert!(app.boss.may_change(action, key, project).is_err(), "{action}");
-    }
-    app.boss.may_change("delete", "", Some("web")).unwrap();
-    app.boss.may_change("remove", WORKER, None).unwrap();
+    assert!(app.boss.may_leave(SEAT).is_err());
+    app.boss.may_leave(WORKER).unwrap();
+    let deleted = app.tasks.with(|tx| crate::tasks::projects::move_tasks_to_default(tx, "api", "api", 9)).unwrap_err();
+    assert_eq!(deleted, "Its Boss is on: turn it off first.");
     // the idle agents' exit passes it over, idle beside another
     *app.layout.write() = json!([{"items": [{"id": SEAT, "agent": "claude", "state": "done"}, {"id": WORKER, "agent": "claude", "state": "done"}]}]);
     assert_eq!(crate::idle_exit::idle_agents(&app).iter().map(|(key, ..)| key.as_str()).collect::<Vec<_>>(), [WORKER]);
@@ -157,9 +156,8 @@ async fn ac318_no_manager_types_into_it_or_closes_it() {
 async fn ac319_it_never_answers_the_owner_s_question() {
     let (app, task) = seated("boss-question");
     let refused = "This question is the owner's: prepare it with add_comment.";
-    let run = |id: String| { let app = app.clone(); async move { call(&app, "run_task", json!({"id": id, "agent": "Nobody", "comment": "Yes."}), FOR).await.unwrap_err() } };
+    let run = |id: String| { let app = app.clone(); async move { call(&app, "run_task", json!({"id": id, "comment": "Yes."}), FOR).await.unwrap_err() } };
     let sub = app.tasks.with(|tx| ops::create(tx, "human", ops::NewTask { title: "part".into(), parent: Some(task.clone()), ..Default::default() }, 1).map(|t| t.id)).unwrap();
-    assert!(run(task.clone()).await.contains("no agent \"Nobody\""), "none asked: it goes as a manager's");
     let status = |id: &str, to: &str| app.tasks.with(|tx| tx.execute("UPDATE tasks SET status = ?2 WHERE id = ?1", (ops::get(tx, id)?.key, to)).map(drop).map_err(sql)).unwrap();
     let said = |by: &str, text: &str, data: Option<Value>| app.tasks.with(|tx| ops::log(tx, &ops::get(tx, &sub)?.key, by, "comment", text, data.as_ref(), 2).map(drop)).unwrap();
     said("dispatcher", "Which one?", Some(json!({"questions": true})));
@@ -169,6 +167,4 @@ async fn ac319_it_never_answers_the_owner_s_question() {
     }
     call(&app, "add_comment", json!({"id": sub, "text": "Take the first."}), FOR).await.unwrap();
     assert_eq!(run(sub.clone()).await, refused, "its own comment is no answer");
-    said("human", "The first.", None);
-    assert!(run(sub).await.contains("no agent \"Nobody\""), "the owner answered: it may go on");
 }

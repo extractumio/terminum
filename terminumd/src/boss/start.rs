@@ -10,7 +10,7 @@ use serde_json::json;
 use super::seat::{self, Seat};
 use crate::app::Shared;
 use crate::cli::{agentsetup, Ctx};
-use crate::dispatcher::start::{open_window, tmux_of, window_command, STAGED};
+use crate::dispatcher::start::{open_window, tmux_of, while_marked, window_command, STAGED};
 use crate::inputs::Who;
 use crate::process::program_at;
 use crate::tasks::api::store;
@@ -27,7 +27,7 @@ const PROGRAM: &str = "claude";
 /// no other MCP server, none of the user's or the project's settings, and a permission mode that asks: what
 /// terminum's tools may do is terminumd's word at each call (AC-319).
 fn words(terminum: &str, hook: &str, model: Option<&str>) -> Vec<String> {
-    let servers = json!({"mcpServers": {"terminum": {"command": terminum, "args": ["mcp"]}}});
+    let servers = agentsetup::mcp_servers(terminum);
     // its hooks, and the TUI that draws in the terminal's own screen, whose box terminumd reads
     let settings = json!({"tui": "default", "env": {"CLAUDE_CODE_NO_FLICKER": "0"}, "hooks": agentsetup::claude_hooks(hook)["hooks"]});
     let mut all = vec![PROGRAM.to_string()];
@@ -63,14 +63,6 @@ pub fn is_that(argv: &[String], words: &[String]) -> bool {
 /// The seat's own pane, still there: its server and ID.
 pub type Place = (Arc<Server>, String);
 
-/// Runs `line` in the seat's pane, if at that moment it still carries `mark`.
-pub async fn marked(server: &Server, pane: &str, mark: &str, line: &str) -> Result<(), String> {
-    const NOT_ITS: &str = "terminum-not-the-seat";
-    let client = server.client(pane).ok_or("tmux does not answer")?;
-    let said = client.run_if(pane, &format!("#{{==:#{{{MARK}}},{mark}}}"), line, &format!("display -p {NOT_ITS}")).await?;
-    if said.iter().any(|l| l == NOT_ITS) { Err("its pane is no more the seat's".into()) } else { Ok(()) }
-}
-
 /// Starts the seat's agent: in its own pane where it still stands (`here`), else in a new window beside its project's
 /// sessions. Recorded before its program runs, so its first call and its first hook find the seat.
 pub async fn start(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> Result<(), String> {
@@ -103,11 +95,11 @@ pub async fn start(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> 
     };
     if !matches!(on, Ok(true)) {
         if fresh {
-            let _ = marked(&server, &pane, &mark, &format!("kill-pane -t {pane}")).await;
+            let _ = while_marked(&server, &pane, (MARK, &mark), &format!("kill-pane -t {pane}")).await;
         }
         return on.map(drop);                            // turned off, or heard of, meanwhile: nothing starts
     }
-    let started = marked(&server, &pane, &mark, &format!("set-option -p -u -t {pane} @terminum-exit ; respawn-pane -k -t {pane} {run}")).await;
+    let started = while_marked(&server, &pane, (MARK, &mark), &format!("set-option -p -u -t {pane} @terminum-exit ; respawn-pane -k -t {pane} {run}")).await;
     crate::inputs::wrote(app, Who { sender: DISPATCHER, component: "boss.start", ..Default::default() }, "launch", &server, &pane, &line, started.clone().err(), Some((&project, &name)));
     started
 }

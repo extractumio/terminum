@@ -40,9 +40,9 @@ impl Voice {
         }
     }
 
-    /// `mark`'s voice.
-    pub fn marked(by: Option<&str>) -> Option<Voice> {
-        [Voice::Manager, Voice::Boss].into_iter().find(|v| by.is_some() && v.mark() == by)
+    /// `mark`'s voice; without one its author's own, no manager's nor Boss's.
+    pub fn marked(by: Option<&str>) -> Voice {
+        [Voice::Manager, Voice::Boss].into_iter().find(|v| v.mark() == by).unwrap_or_default()
     }
 
     /// Who a run's words name as the one who pressed.
@@ -87,7 +87,7 @@ mod tests {
             assert_eq!(voice.starts(), words);
             assert_eq!(voice.starts().to_lowercase(), voice.words().to_lowercase());
         }
-        assert_eq!([None, Some("manager"), Some("boss"), Some("x")].map(Voice::marked), [None, Some(Voice::Manager), Some(Voice::Boss), None]);
+        assert_eq!([None, Some("manager"), Some("boss"), Some("x")].map(Voice::marked), [Voice::Human, Voice::Manager, Voice::Boss, Voice::Human]);
         assert_eq!(serde_json::json!([Voice::Human, Voice::Manager, Voice::Boss]).to_string(), r#"[false,true,"boss"]"#);
     }
 }

@@ -26,15 +26,16 @@ pub const NO_HOOKS: &str = "its agent's hooks do not reach terminum: run terminu
 const NAME_MOST: usize = 32;
 
 /// Who wrote a comment, by whose it is marked as, else its author's kind: as a notice and a fresh start say it.
-pub fn kind_words(kind: &str, by: Option<Voice>) -> &'static str {
+pub fn kind_words(kind: &str, by: Voice) -> &'static str {
     match by {
-        Some(by) if by != Voice::Human => by.words(),
-        _ => if kind == "human" { "a human" } else { "an agent" },
+        Voice::Human if kind == "human" => "a human",
+        Voice::Human => "an agent",
+        by => by.words(),
     }
 }
 
 /// Who wrote a comment, in a notice's words: the author's kind, and its name when it is a plain one.
-pub fn by_words(kind: &str, by: Option<Voice>, name: &str) -> String {
+pub fn by_words(kind: &str, by: Voice, name: &str) -> String {
     let who = kind_words(kind, by);
     let plain = !name.is_empty() && name.chars().count() <= NAME_MOST
         && name.chars().all(|c| c.is_alphanumeric() || " ._-·".contains(c)) && name.trim() == name;

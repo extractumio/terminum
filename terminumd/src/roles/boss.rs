@@ -11,7 +11,6 @@ use super::{reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::seat::{self, Seat, State};
 use crate::tasks::api::store;
-use crate::tasks::ops;
 use crate::tasks::tools::Who;
 use crate::tmux::Server;
 
@@ -27,7 +26,6 @@ const OFF: &str = "The Boss is off.";
 const NOT_THE_SEATS: &str = "This session is not the project's Boss: its agent was not started as the seat's.";
 const NOT_FROM_PANE: &str = "Not done: this call does not come from the Boss's own pane.";
 const NEEDS_WHY: &str = "why is required: one line the owner will read.";
-const NOT_HIS_TO_ANSWER: &str = "This question is the owner's: prepare it with add_comment.";
 const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's.";
 
 /// Whether the Boss finds `tool`: its own, and a manager's.
@@ -58,20 +56,11 @@ pub(crate) async fn run(app: &Shared, key: &str, project: &str, other: bool, too
     done
 }
 
-/// An answer with secrets left out by their shape, as the message history keeps a prompt: each text of a JSON one by
-/// itself, so its shape holds.
+/// An answer with secrets left out by their shape, as the message history keeps a prompt.
 fn masked(said: &str) -> String {
-    fn each(v: &mut Value) {
-        match v {
-            Value::String(s) => *s = crate::sent::redact(s),
-            Value::Array(all) => all.iter_mut().for_each(each),
-            Value::Object(all) => all.values_mut().for_each(each),
-            _ => {}
-        }
-    }
     match serde_json::from_str::<Value>(said) {
         Ok(mut v) if v.is_object() || v.is_array() => {
-            each(&mut v);
+            crate::sent::redact_json(&mut v);
             v.to_string()
         }
         _ => crate::sent::redact(said),
@@ -79,8 +68,25 @@ fn masked(said: &str) -> String {
 }
 
 async fn answered(app: &Shared, key: &str, project: &str, other: bool, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
-    let (pane, of) = (key.to_string(), project.to_string());
-    let actor = store(app, move |tx| actor(tx, &pane, &of)).await?;
+    let may = may_run(other, tool, &args, why);
+    let (pane, of, id) = (key.to_string(), project.to_string(), super::opt(&args, "id").map(str::to_string));
+    let actor = store(app, move |tx| {
+        let actor = actor(tx, &pane, &of)?;
+        may?;
+        if let Some(id) = id {
+            super::in_project(tx, &actor, &id)?;
+        }
+        Ok(actor)
+    }).await?;
+    if MANAGER_TOOLS.contains(&tool) {
+        return super::run(app, &actor, tool, &args).await;
+    }
+    let who = Who { conversation: None, key: key.into(), agent: "claude".into(), title: actor.name, project: Some(project.into()), dir: None, supervisor: false };
+    crate::agentapi::task_tool_of(app, who, None, other, tool.into(), args).await
+}
+
+/// What of a call is judged by its words alone.
+fn may_run(other: bool, tool: &str, args: &Value, why: Option<&str>) -> Result<(), String> {
     if !finds(tool) {
         return Err(no_tool(tool));
     }
@@ -92,33 +98,7 @@ async fn answered(app: &Shared, key: &str, project: &str, other: bool, tool: &st
     }
     // a manager's other tools, and an archive, wait for the owner's turn or his Confirm (AC-333)
     let archives = tool == "update_task" && !args["archive"].is_null();
-    if !OWN.contains(&tool) || archives {
-        return Err(NOT_HIS_TURN.into());
-    }
-    if let Some(id) = super::opt(&args, "id").map(str::to_string) {
-        let (reach, runs) = (actor.clone(), tool == "run_task");
-        store(app, move |tx| {
-            super::in_project(tx, &reach, &id)?;
-            if runs && asks_the_owner(tx, &id)? { Err(NOT_HIS_TO_ANSWER.into()) } else { Ok(()) }
-        }).await?;
-    }
-    if MANAGER_TOOLS.contains(&tool) {
-        return super::run(app, &actor, tool, &args).await;
-    }
-    let who = Who { conversation: None, key: key.into(), agent: "claude".into(), title: actor.name, project: Some(project.into()), dir: None, supervisor: false };
-    crate::agentapi::task_tool_of(app, who, None, other, tool.into(), args).await
-}
-
-/// Whether task `id`, or a subtask its run would bring, waits or failed on a question no human answered: until the Boss
-/// answers by a rule (AC-326), none of its runs goes on over one.
-fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
-    let main = ops::get(tx, id)?;
-    for t in std::iter::once(main.clone()).chain(crate::tasks::family::to_do(tx, &main.key)?) {
-        if matches!(t.status.as_str(), "WAIT FOR HUMAN" | "FAILED") && ops::answers(tx, &t.id)?.is_some_and(|said| said.is_empty()) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    if OWN.contains(&tool) && !archives { Ok(()) } else { Err(NOT_HIS_TURN.into()) }
 }
 
 /// The Boss of `project` at its pane `key`, read anew: Turn off takes the role away at the press (AC-318).

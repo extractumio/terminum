@@ -27,6 +27,20 @@ fn parts(w: &str) -> Vec<String> {
     w.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).map(str::to_lowercase).collect()
 }
 
+/// `redact` for each text of a JSON, so its shape holds; a field whose name holds a secret goes whole.
+pub fn redact_json(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => *text = redact(text),
+        Value::Array(items) => items.iter_mut().for_each(redact_json),
+        Value::Object(object) => {
+            object.retain(|key, _| redact(key) == *key);
+            object.values_mut().for_each(redact_json);
+        }
+        _ => {}
+    }
+}
+
 /// `text` with secrets' values left out: `NAME=value`, `NAME = value`, `NAME: value`,
 /// `"name":"value"` inside a word (compact JSON), `--name value` for a name like a secret's,
 /// `Bearer value`, words of a known secret's shape and private key blocks.

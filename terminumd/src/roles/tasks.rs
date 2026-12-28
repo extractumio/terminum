@@ -9,6 +9,7 @@ use crate::app::Shared;
 use crate::dispatcher::{runs, waits};
 use crate::tasks::api::store;
 use crate::tasks::{agents, ops};
+use crate::tasks::voice::Voice;
 
 pub async fn list_runs(app: &Shared, actor: &Actor) -> Result<String, String> {
     let project = actor.project.clone();
@@ -120,7 +121,7 @@ pub async fn stop_task(app: &Shared, actor: &Actor, args: &Value) -> Result<Stri
         for id in ids {
             let (key, at) = (ops::key_of(tx, id)?, ops::now());
             ops::log(tx, &key, &actor.user, "why", &format!("{} stopped it.", actor.name), None, at)?;
-            crate::tasks::comments::comment_as(tx, &actor.user, true, id, &why, at)?;
+            crate::tasks::comments::comment_as(tx, &actor.user, Some(Voice::of(&actor.user)), id, &why, at)?;
         }
         Ok(())
     }).await?;
@@ -186,7 +187,7 @@ pub async fn move_task_to_project(app: &Shared, actor: &Actor, args: &Value) -> 
         ops::change_project(tx, &b.user, &t.id, &to, Some("unlink"), at)?;
         let moved: String = tx.query_row("SELECT slug FROM tasks WHERE id = ?1", [&t.key], |r| r.get(0)).map_err(ops::sql)?;
         // the reason is not the manager's word to the new project's workers: never carried into a run's prompt (AC-209)
-        crate::tasks::comments::comment_as(tx, &b.user, false, &moved, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
+        crate::tasks::comments::comment_as(tx, &b.user, None, &moved, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
         let kids: Vec<String> = crate::tasks::query::subtasks(tx, &t.key)?.into_iter().map(|k| k.id).collect();
         Ok((t.id, moved, kids, name))
     }).await?;

@@ -53,9 +53,9 @@ fn ac318_turned_on_once_by_an_agent_that_can_hold_the_seat() {
     assert_eq!((seat.state, seat.production, seat.again.as_deref()), (State::On, None, Some("turned on")), "the question about production stays open");
     assert_eq!(press(&s, true).unwrap_err(), "Billing has its Boss.");
     assert_eq!(due(&seat, Seen::Gone, 100, 60), Due::Start { why: "turned on".into(), failed: None });
-    // the answer is kept, changed and taken back
-    for answer in [Some(false), Some(true), None] {
-        s.with(move |tx| seat::change(tx, "b", &Change { production: Some(answer), ..Change::default() })).unwrap();
+    // the answer is kept and changed
+    for answer in [Some(false), Some(true)] {
+        s.with(move |tx| seat::change(tx, "b", &Change { production: answer, ..Change::default() })).unwrap();
         assert_eq!((now(&s).production, now(&s).state), (answer, State::On));
     }
 }
@@ -118,9 +118,9 @@ fn ac318_a_look_that_is_out_of_date_starts_and_fails_nothing() {
         let was = now(&s);
         s.with(|tx| seat::failed(tx, &was, "silent", at)).unwrap();
     }
-    assert!(now(&s).stopped);
+    assert_eq!(row(&now(&s), false)["state"], "stopped");
     assert!(s.with(|tx| seat::heard(tx, PANE, "s2", 2003)).unwrap());
-    assert_eq!((now(&s).stopped, row(&now(&s), false)["press"].is_null()), (false, true));
+    assert_eq!((now(&s).cause.is_some(), row(&now(&s), false)["state"] == "on"), (false, true));
     assert!(matches!(due(&now(&s), Seen::Here { exit: Some(0) }, 9000, 60), Due::Start { .. }));
 }
 
@@ -137,7 +137,7 @@ fn ac318_three_failed_starts_in_ten_minutes_stop_it_until_restart() {
     assert_eq!(due(&seat, Seen::Gone, 1702, 60), Due::Nothing);
     assert!(!started(&s, 1703), "and nothing starts it");
     let shown = row(&seat, false);
-    assert_eq!((shown["says"].as_str(), shown["press"].as_str()), (Some("The Boss does not start: its agent ended with exit 1"), Some("Restart")));
+    assert_eq!((shown["says"].as_str(), shown["state"].as_str()), (Some("The Boss does not start: its agent ended with exit 1"), Some("stopped")));
     s.with(|tx| seat::restart(tx, "b")).unwrap();
     assert_eq!(due(&now(&s), Seen::Gone, 1704, 60), Due::Start { why: "restarted by the owner".into(), failed: None });
     assert!(!fail(1705), "its count begins again");
@@ -152,7 +152,7 @@ fn ac318_turned_off_its_agent_ends_and_its_row_stays() {
     let s = billing("off");
     let held = Boss::default();
     let shown = || { held.took(&s.with(seat::all).unwrap()); held.row("b") };
-    s.with(|tx| seat::change(tx, "b", &Change { production: Some(Some(false)), ..Change::default() })).unwrap();
+    s.with(|tx| seat::change(tx, "b", &Change { production: Some(false), ..Change::default() })).unwrap();
     assert_eq!(shown(), None, "an answer alone makes no row");
     assert_eq!(s.with(|tx| seat::restart(tx, "b")).unwrap_err(), "The Boss is off: turn it on.");
     press(&s, true).unwrap();
@@ -171,7 +171,7 @@ fn ac318_turned_off_its_agent_ends_and_its_row_stays() {
     assert_eq!(due(&now(&s), here(Some(0)), 2002, 60), Due::Off { gone: false });
     s.with(|tx| seat::off(tx, "b", false, 2003)).unwrap();
     let row = shown().unwrap();
-    assert_eq!((row["state"].as_str(), row["says"].as_str(), row["press"].as_str(), row["key"].as_str()), (Some("off"), Some("Boss is off"), Some("Turn on"), Some(PANE)));
+    assert_eq!((row["state"].as_str(), row["says"].as_str(), row["key"].as_str()), (Some("off"), Some("Boss is off"), Some(PANE)));
     assert!(!held.holds(PANE));
     assert_eq!(causes(&s), [("s1".to_string(), "turned on".to_string(), false)], "its chapters stay");
     assert_eq!(due(&now(&s), here(None), 9000, 60), Due::Nothing);

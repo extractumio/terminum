@@ -13,17 +13,16 @@ const args = process.argv.slice(2), dir = path.dirname(process.argv[1]);
 const opt = (name) => args[args.indexOf(name) + 1];
 const mode = fs.readFileSync(path.join(dir, "mode"), "utf8").trim();
 const env = { ...process.env, ...JSON.parse(fs.readFileSync(path.join(dir, "env.json"), "utf8")) };
-const session = `seat-${process.pid}`;
-fs.appendFileSync(path.join(dir, "starts"), JSON.stringify({ pid: process.pid, args, cwd: process.cwd(), pane: process.env.TMUX_PANE, session }) + "\n");
+fs.appendFileSync(path.join(dir, "starts"), JSON.stringify({ args, cwd: process.cwd(), pane: process.env.TMUX_PANE }) + "\n");
 if (mode === "fail") {
   console.log("You have hit your weekly limit");
   process.exit(1);
 }
 
 const settings = JSON.parse(opt("--settings")), server = JSON.parse(opt("--mcp-config")).mcpServers.terminum;
-function hook(event, more = {}) {
-  const command = settings.hooks[event]?.[0].hooks[0].command;
-  if (command) spawnSync("sh", ["-c", command], { env, input: JSON.stringify({ session_id: session, cwd: process.cwd(), hook_event_name: event, ...more }), timeout: 8000 });
+function started() {
+  const input = JSON.stringify({ session_id: `seat-${process.pid}`, cwd: process.cwd(), hook_event_name: "SessionStart", source: "startup" });
+  spawnSync("sh", ["-c", settings.hooks.SessionStart[0].hooks[0].command], { env, input, timeout: 8000 });
 }
 /** Requests to terminum's MCP server, each run from its first line on: their answers in order. */
 function mcp(requests) {
@@ -46,7 +45,7 @@ process.stdin.on("data", (data) => {
   draw();
 });
 draw();
-if (mode === "ok") hook("SessionStart", { source: "startup" });
+if (mode === "ok") started();
 
 setInterval(() => {
   for (const name of fs.readdirSync(dir)) {
@@ -56,7 +55,6 @@ setInterval(() => {
     fs.rmSync(path.join(dir, name));
     let said = {};
     if (ask.mcp) said = mcp(ask.mcp);
-    if (ask.hook) hook(ask.hook, ask.with);
     const out = path.join(dir, `said-${n}.json`);
     fs.writeFileSync(`${out}.part`, JSON.stringify(said));
     fs.renameSync(`${out}.part`, out);

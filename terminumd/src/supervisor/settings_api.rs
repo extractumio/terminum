@@ -117,23 +117,11 @@ struct Pack<T> {
     probe_commands: BTreeMap<String, String>,
 }
 
-fn redact(value: &mut Value) {
-    match value {
-        Value::String(text) => *text = crate::sent::redact(text),
-        Value::Array(items) => items.iter_mut().for_each(redact),
-        Value::Object(object) => {
-            object.retain(|key, _| crate::sent::redact(key) == *key);
-            object.values_mut().for_each(redact);
-        }
-        _ => {}
-    }
-}
-
 fn pack(tx: &Transaction, id: &str, options: Export) -> Result<String, String> {
     check_project(tx, id)?;
     let mut settings = serde_json::to_value(settings::read(tx, id)?.settings).map_err(|_| "Could not encode Supervisor settings.")?;
     if !options.include_secrets {
-        redact(&mut settings);
+        crate::sent::redact_json(&mut settings);
     }
     let mut probe_commands = BTreeMap::new();
     if options.include_commands {

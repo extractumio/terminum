@@ -382,9 +382,12 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
 /// The Boss's `why` goes beside a call's arguments, never among them (terminum-boss.md AC-319), but where the tool has
 /// one of its own (stop_task's).
 fn why_beside(tool: &str, args: &Value, role: Role) -> (Value, Option<Value>) {
+    if role != Role::Boss {
+        return (args.clone(), None);
+    }
     let mut rest = args.clone();
     let own = super::mcp_catalog::definition(tool).is_some_and(|d| d["inputSchema"]["properties"].get(boss::WHY).is_some());
-    let why = rest.as_object_mut().filter(|_| role == Role::Boss && !own).and_then(|given| given.remove(boss::WHY));
+    let why = rest.as_object_mut().filter(|_| !own).and_then(|given| given.remove(boss::WHY));
     (rest, why)
 }
 

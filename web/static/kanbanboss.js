@@ -2,7 +2,7 @@
 // The Boss tab of a project's window (terminum-boss.md AC-318, AC-319): whether a landing on the target reaches
 // production, the agent that holds the seat (only those that can), Turn on and Turn off in the window's foot, its past
 // chapters. Each answer is kept as it is given; terminumd says what stands and what is refused.
-import { NO_CHAPTERS, chapterLine } from "./bossmenu.js";
+import { NO_CHAPTERS, bossUrl, chapterLine } from "./bossmenu.js";
 import { oneAtATime } from "./dialogs.js";
 import { el, part } from "./listparts.js";
 import { $, alertLine, api, button, fillSelect, showError, say as toast } from "./kanbanutil.js";
@@ -40,7 +40,7 @@ export function bossWindow(box) {
     shown = v;
     const row = v.row, says = v.on ? row?.says || "The Boss is on." : v.refused ?? (row?.says || "The Boss is off.");
     state.textContent = says;
-    state.classList.toggle("bad", row?.press === "Restart");
+    state.classList.toggle("bad", row?.state === "stopped");
     fields.hidden = !!v.refused;
     for (const { input } of radios) input.checked = v.production === (input.value === "yes");
     open_.hidden = v.production !== null;
@@ -57,7 +57,7 @@ export function bossWindow(box) {
     const first = shown === null;
     if (first) fields.hidden = key.hidden = true;      // until terminumd's answer stands in them
     try {
-      const v = await api(`/api/task-projects/${encodeURIComponent(id)}/boss`);
+      const v = await api(bossUrl(id));
       if (project === id && !panel.hidden) draw(v);
     } catch (e) { if (project === id) showError(error, e.message); }
   }
@@ -66,7 +66,7 @@ export function bossWindow(box) {
     const id = project;
     showError(error, "");
     try {
-      const v = await api(`/api/task-projects/${encodeURIComponent(id)}/boss`, { method: "PUT", body });
+      const v = await api(bossUrl(id), { method: "PUT", body });
       if (kept) toast(kept);
       if (project === id && !panel.hidden) draw(v);
     } catch (e) {

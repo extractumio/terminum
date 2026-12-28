@@ -18,7 +18,7 @@ fn counted(n: usize) -> (String, &'static str) {
 pub(super) fn words(id: &str, c: &Carried) -> Vec<String> {
     let mut parts = Vec::new();
     if !c.theirs.is_empty() {
-        let each: Vec<String> = c.theirs.iter().map(|(name, by, text)| format!("{name} ({}): {text}", kind_words("human", Some(*by)))).collect();
+        let each: Vec<String> = c.theirs.iter().map(|(name, by, text)| format!("{name} ({}): {text}", kind_words("human", *by))).collect();
         let all = each.join(super::press::COMMENT_SEPARATOR);
         let (many, them) = counted(c.theirs.len());
         let boss = c.theirs.iter().any(|(_, by, _)| *by == Voice::Boss);

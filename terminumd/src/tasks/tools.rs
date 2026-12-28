@@ -378,7 +378,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 if who.supervisor { crate::supervisor::task_policy::check(tx, &task, at)?; }
                 // a project's manager's comment is marked so: a fresh start says whose it is (terminum-dispatcher.md AC-209)
                 let text = rules::clean(arg(args, "text")?);
-                let event = ops::comment_as(tx, &me()?, manager.is_some(), id, &text, at)?;
+                let event = ops::comment_as(tx, &me()?, manager.map(|(by, _)| by), id, &text, at)?;
                 if who.supervisor { crate::supervisor::action_tasks::comment(tx, &task, &who.key, &event, false, at)?; }
                 *noted = Some((id.to_string(), event));
                 Ok((format!("Comment kept on {id}."), vec![id.to_string()]))

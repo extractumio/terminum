@@ -10,6 +10,12 @@ const CROWNS = {
   manager: { cls: "mgr", label: "Manager", title: "Manager: it runs its project by terminum's tools" },
 };
 
+/** The one press a state offers under its words: its label and what bossmenu.js does for it. */
+const OFFERS = { stopped: ["Restart", "restart"], off: ["Turn on", "on"] };
+
+/** Whether the Boss is on, its agent running or not starting. */
+export const isOn = (boss) => boss.state === "on" || boss.state === "stopped";
+
 /** The project's `rows` with its seat's first, wherever a drag left it. */
 export function bossFirst(project, rows) {
   const at = project.boss?.key ? rows.findIndex((it) => it.id === project.boss.key) : -1;
@@ -40,15 +46,16 @@ export function crownOf(item) {
 /** The seat's row `li` of `project`: its state, and terminumd's words with their press. */
 export function dressSeat(li, boss, project) {
   li.classList.add("boss");
-  li.classList.toggle("off", boss.state !== "on");
+  li.classList.toggle("off", !isOn(boss));
   li.dataset.boss = project.id;
   if (!boss.says) return;
-  const line = el("p", "bossline" + (boss.press === "Restart" ? " bad" : ""));
+  const line = el("p", "bossline" + (boss.state === "stopped" ? " bad" : ""));
   line.append(el("span", null, boss.says));
-  if (boss.press) {
-    const key = pointerKey(el("button", "linklike", boss.press));
+  const [label, action] = OFFERS[boss.state] ?? [];
+  if (label) {
+    const key = pointerKey(el("button", "linklike", label));
     key.type = "button";
-    key.dataset.bosspress = boss.press === "Restart" ? "restart" : "on";
+    key.dataset.bosspress = action;
     line.append(" · ", key);
   }
   li.append(line);

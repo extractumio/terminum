@@ -39,11 +39,11 @@ const WAIT: Duration = Duration::from_secs(5);
 
 /// What tmux says of a pane (FIELDS).
 #[derive(Debug, Default, PartialEq)]
-struct Pane {
+pub(crate) struct Pane {
     seen: Option<u64>,
     run: String,
     in_mode: bool,
-    command: String,
+    pub(crate) command: String,
     start: String,
     path: String,
 }
@@ -100,7 +100,7 @@ pub(crate) async fn ask(server: &Server, line: String) -> Result<Vec<String>, St
     tokio::time::timeout(WAIT, server.run(line)).await.unwrap_or_else(|_| Err("tmux does not answer".into()))
 }
 
-async fn read(server: &Server, pane: &str) -> Option<Pane> {
+pub(crate) async fn read(server: &Server, pane: &str) -> Option<Pane> {
     let said = ask(server, format!("display -p -t {pane} '{FIELDS}'")).await.ok()?;
     said.first().map(|l| Pane::parse(l))
 }
@@ -130,7 +130,7 @@ pub(crate) fn idle_agents(app: &Shared) -> Vec<(String, String, String)> {
     }).collect()
 }
 
-pub(crate) fn busy(app: &Shared, key: &str) -> bool {
+fn busy(app: &Shared, key: &str) -> bool {
     app.hooks.working(key) || find_item(&app.layout.read(), key).and_then(idle_agent).is_none()
 }
 
@@ -138,13 +138,23 @@ pub(crate) fn busy(app: &Shared, key: &str) -> bool {
 /// `first`'s program, idle, unopened and untyped into since `at` (when `first` was read), its box shown empty.
 async fn holds(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str, first: &Pane, at: Instant) -> Option<String> {
     let Some(p) = read(server, pane).await else { return Some("tmux does not answer".into()) };
-    if p.command != first.command {
-        return Some(format!("{} no longer runs in front", first.command));
-    }
     if p.seen != first.seen {
         return Some("a page showed it meanwhile".into());
     }
-    if p.in_mode || !p.run.is_empty() || busy(app, key) {
+    if !p.run.is_empty() {
+        return Some("its pane is a run's".into());
+    }
+    unready(app, server, pane, key, kind, &p, &first.command, at).await
+}
+
+/// What stops the exit's next key in any pane, whoever ends its agent, the pane just read as `p`: None while `program`
+/// still runs in front, idle, in no tmux mode, its box shown empty, no human having typed since `at`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn unready(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str, p: &Pane, program: &str, at: Instant) -> Option<String> {
+    if p.command != program {
+        return Some(format!("{program} no longer runs in front"));
+    }
+    if p.in_mode || busy(app, key) {
         return Some("it is at work, or the pane is in a tmux mode".into());
     }
     let screen = crate::dispatcher::read_screen(server, pane, kind).await;

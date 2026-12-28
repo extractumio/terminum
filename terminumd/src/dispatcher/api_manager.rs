@@ -1,20 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-179: only an explicit manager reopen can start a DONE task again.
+//! What an agent's press may not do, a manager's or the Boss's: start a DONE task again but by an explicit reopen
+//! (AC-179); the Boss's: go on over a question of the owner's (terminum-boss.md AC-326).
 
 use rusqlite::Transaction;
 
 use super::Press;
+use crate::tasks::voice::Voice;
 use crate::tasks::{closeout, ops};
 
 impl Press {
     /// Read the current status in the transaction preparing or admitting the press, before any change.
     pub(in crate::dispatcher) fn manager_allows(&self, tx: &Transaction, id: &str) -> Result<(), String> {
+        if Voice::of(self.by()) == Voice::Boss && asks_the_owner(tx, id)? {
+            return Err("This question is the owner's: prepare it with add_comment.".into());
+        }
         if self.manager.is_none() || self.manager_reopen { return Ok(()) }
         let task = ops::get(tx, id)?;
         if task.status != "DONE" { return Ok(()) }
         let evidence = completion(tx, &task.key)?.map(|(line, at)| format!(" ({line}; {at})")).unwrap_or_default();
         Err(format!("{} is DONE{evidence}. To run it again on purpose, call run_task with reopen \"yes\".", task.id))
     }
+}
+
+/// Whether task `id`, or a subtask its run would bring, waits or failed on a question no human answered: until the Boss
+/// answers by a rule, none of its runs goes on over one.
+fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
+    let main = ops::get(tx, id)?;
+    for t in std::iter::once(main.clone()).chain(crate::tasks::family::to_do(tx, &main.key)?) {
+        if matches!(t.status.as_str(), "WAIT FOR HUMAN" | "FAILED") && ops::answers(tx, &t.id)?.is_some_and(|said| said.is_empty()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The newest landing or result line, skipping later unrelated comments; return only that line.

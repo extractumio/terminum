@@ -171,7 +171,7 @@ impl Press {
         let mut events = vec![event];
         for t in &tasks[1..] {
             if self.manager.is_some() {
-                events.push(ops::comment_as(tx, self.by(), true, &t.id, text, ops::now())?);
+                events.push(ops::comment_as(tx, self.by(), Some(Voice::of(self.by())), &t.id, text, ops::now())?);
             } else if added {
                 events.push(crate::tasks::comments::copy_run_draft(tx, &t.id, text, &events[0], ops::now())?);
             } else if let Some(copy) = crate::tasks::comments::run_draft_copy(tx, &t.key, &events[0])? {
@@ -185,7 +185,7 @@ impl Press {
     fn keep(&self, tx: &rusqlite::Transaction, task: &str, text: &str, files: &[String]) -> Result<(String, bool), String> {
         match &self.manager {
             None => ops::keep_human_comment(tx, task, text, files, ops::now()),
-            Some(user) => ops::comment_as(tx, user, true, task, text, ops::now()).map(|event| (event, true)),
+            Some(user) => ops::comment_as(tx, user, Some(Voice::of(user)), task, text, ops::now()).map(|event| (event, true)),
         }
     }
 }
