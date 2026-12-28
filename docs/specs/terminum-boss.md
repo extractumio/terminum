@@ -508,7 +508,7 @@ off, a landing is not held (AC-327).
 - [ ] AC-320 — the tab's save and limits in `web/test/e2e_all.mjs`; the brief's order in `terminumd` tests.
 - [ ] AC-321 — a row per act in the call's transaction, no tool that edits, in `terminumd` tests; the panel in `web/test/e2e_all.mjs`.
 - [ ] AC-322 — typed, kept, refused and the human first in `scripts/e2e_boss.py` on a private tmux with a stand-in agent; the paragraph followed by a real model in a run behind `TM_TEST_REAL_BOSS`.
-- [ ] AC-323 — the three wakes, joined and dropped, in `scripts/e2e_boss.py`.
+- [ ] AC-323 — each wake with its facts, joined and dropped, in `scripts/e2e_boss.py`.
 - [ ] AC-324 — the two rhythms, the digest's lines, the pause and the missed look in `terminumd` tests with a clock; tokens kept in `scripts/e2e_boss.py`.
 - [ ] AC-325 — rotation at the soft size, the owner's keys, the compaction hook and the restart in `scripts/e2e_boss.py`.
 - [ ] AC-326 — the card, the prepared comment, the answer by a rule and its refusals in `terminumd` tests.
