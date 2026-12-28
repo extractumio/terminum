@@ -62,20 +62,29 @@ fn ac13_a_window_is_a_page_s_only_at_its_view() {
     assert!(!sized.is_of(1, view(120, 148), (148, 58), false), "a shell: docked Files took 28 columns of its view");
     assert!(sized.is_of(1, view(120, 148), (148, 58), true), "a coding agent on the normal screen: only docked Files did, its width stays");
     assert!(!sized.is_of(1, view(120, 120), (148, 58), true), "the browser's window got narrower");
-    assert!(!sized.is_of(1, Some(View { grid: (120, 40), most: 148 }), (148, 58), true), "its rows follow the view");
+    assert!(sized.is_of(1, Some(View { grid: (120, 40), most: 148 }), (148, 58), true), "wider than the view: its rows stay too");
+    assert!(!sized.is_of(1, Some(View { grid: (148, 40), most: 148 }), (148, 58), true), "at the view's width its rows follow the view");
     assert!(!sized.is_of(2, view(148, 148), (148, 58), false), "another page's, whatever its view");
     assert!(!Win::default().is_of(1, view(148, 148), (148, 58), false), "nobody's");
 }
 
-/// AC-13: where a coding agent draws on the normal screen a new width leaves copies in its
-/// history and a new height none: its window keeps its width while only the panels beside the
-/// terminal make the view narrower than it, and takes the view's rows.
+/// AC-13: where a coding agent draws on the normal screen a new size leaves copies in its history
+/// or loses lines: its window stays as it is while only the panels beside the terminal make the
+/// view narrower than it, and under a touch screen's narrower view.
 #[test]
-fn ac13_an_agent_s_width_stays_while_a_side_panel_narrows_the_view() {
+fn ac13_an_agent_s_window_stays_while_a_narrower_view_re_flows_it() {
     let docked = View { grid: (68, 50), most: 107 };
-    assert_eq!(docked.wanted((107, 62), true), (107, 50), "Files docked beside a window sized without it: its width, the view's rows");
-    assert_eq!(docked.wanted((68, 62), true), (68, 50), "sized while docked: as it is");
-    assert_eq!(docked.wanted((90, 62), true), (90, 50), "any width between the two");
+    assert_eq!(docked.wanted((107, 62), true), (107, 62), "Files docked beside a window sized without it: as it is");
+    assert_eq!(docked.wanted((68, 62), true), (68, 50), "sized while docked: its width, the view's rows");
+    assert_eq!(docked.wanted((90, 62), true), (90, 62), "any width between the two");
+    let phone = View::within(46, 32, 240);
+    assert_eq!(phone.wanted((131, 50), true), (131, 50), "a touch screen types after a computer: the window as it is");
+    assert_eq!(phone.wanted((46, 41), true), (46, 32), "a window of its own width: its rows");
+    assert_eq!(phone.wanted((131, 50), false), (46, 32), "a shell, a full-screen program there: the phone's grid");
+    assert_eq!(View { grid: (90, 58), most: 160 }.wanted((103, 21), true), (103, 58), "a window a phone held sideways left 21 rows: the view's rows, its width");
+    assert_eq!(View { grid: (90, 58), most: 160 }.wanted((103, 58), true), (103, 58), "and it stays so");
+    assert_eq!(View::within(46, 41, 240).wanted((103, 21), true), (103, 41), "the phone upright again: its rows");
+    assert_eq!(View::within(46, 20, 240).wanted((103, 21), true), (103, 21), "a view shorter still: as it is");
     assert_eq!(docked.wanted((118, 62), true), (68, 50), "wider than the view could ever hold: the view's");
     assert_eq!(docked.wanted((46, 32), true), (68, 50), "a phone's width: the view's");
     assert_eq!(View { grid: (107, 50), most: 107 }.wanted((68, 62), true), (107, 50), "the panel closed: it grows to the view once");

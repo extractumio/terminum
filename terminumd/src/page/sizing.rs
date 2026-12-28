@@ -2,7 +2,7 @@
 //! The pane's size follows the active page that shows it (AC-13, AC-06): a page sizes the
 //! window on opening the pane (before its first frame, at the grid sent with `sub`: AC-04), on
 //! becoming active (in sight and focused: `resume`) and on typing; a change of its view resizes only a window it sizes or nobody does; a hidden page
-//! sizes nothing and hands its windows over. Where a coding agent draws on the normal screen only typing sizes the window (`leaves`), and its width stays while only a panel beside the terminal makes the view narrower (`wanted`). The user's own tmux too (AC-89), marked. A
+//! sizes nothing and hands its windows over. Where a coding agent draws on the normal screen only typing sizes the window (`leaves`), and it stays whole (`View::wanted`) while only a panel beside the terminal makes the view narrower (`wanted`). The user's own tmux too (AC-89), marked. A
 //! window of one pane, or whose shown pane is zoomed, is resized with
 //! `window-size manual` + `resize-window`. In a window of several panes terminumd zooms the
 //! shown pane first, and only typing makes the window smaller: its hidden panes share what is
@@ -322,8 +322,8 @@ fn agent_at(app: &Shared, key: &str) -> bool {
 /// Whether a coding agent (`agent`) draws on the pane's normal screen. On a new size such an agent
 /// prints its transcript again from the top of the screen and leaves the scrollback as it is,
 /// while tmux's re-wrap has moved rows of the old picture there: every new width leaves copies, or
-/// loses rows, in the pane's history (a new height none). The page re-flows the pane instead
-/// (AC-04, AC-13).
+/// loses rows, in the pane's history, and new rows lose or repeat lines where the history meets the
+/// screen. The page re-flows the pane instead (AC-04, AC-13).
 fn keeps(f: &Fields, agent: bool) -> bool {
     !f.alt && agent
 }
@@ -333,8 +333,12 @@ fn leaves(why: Why, keeps: bool) -> bool {
     why != Why::Typed && keeps
 }
 
-/// A page's view: the grid that fits its terminal, and `most`: the columns it would hold with the
-/// panels beside the terminal (docked Files, a quick shell at its side) closed.
+/// Rows under which a kept window is too short for a coding agent's dialogs: a terminal's classic 24.
+const SHORT: usize = 24;
+
+/// A page's view: the grid that fits its terminal, and `most`: the widest window of a coding agent it
+/// leaves as it is: the columns it would hold with the panels beside the terminal (docked Files, a
+/// quick shell at its side) closed; a touch screen's: any, it never makes such a window narrower.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub(super) grid: (usize, usize),
@@ -348,10 +352,19 @@ impl View {
         View { grid: (cols as usize, rows as usize), most: most.clamp(cols as u64, MAX.0 as u64) as usize }
     }
 
-    /// The grid it asks for a window that ends at `ends`: its own; with `keeps`, the window's width
-    /// and the view's rows while view ≤ window ≤ most, so a panel opened and closed changes no width (AC-13).
+    /// The grid it asks for a window that ends at `ends`: its own; with `keeps`, a window wider than
+    /// the view, up to `most`, as it is, its rows too: the page re-flows it (AC-04), so a panel opened
+    /// and closed, or a phone typing after a computer, changes no size (AC-13). A window shorter than
+    /// `SHORT` rows and than the view (a phone held sideways sized it) takes the view's rows: an agent's
+    /// dialogs need them.
     fn wanted(&self, ends: (usize, usize), keeps: bool) -> (usize, usize) {
-        if keeps && (self.grid.0..=self.most).contains(&ends.0) { (ends.0, self.grid.1) } else { self.grid }
+        if !(keeps && self.grid.0 < ends.0 && ends.0 <= self.most) {
+            self.grid
+        } else if ends.1 >= self.grid.1.min(SHORT) {
+            ends
+        } else {
+            (ends.0, self.grid.1)
+        }
     }
 }
 
