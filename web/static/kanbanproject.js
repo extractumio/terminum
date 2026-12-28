@@ -2,9 +2,10 @@
 // A project's window (terminum-kanban.md AC-139): a new empty one, or one to change: its name, server,
 // folder (typed, or chosen in its picker), the letters of its tasks' IDs (AC-148), the language its agents write
 // in on the board (terminum-dispatcher.md AC-166), the template its agents write tasks by (AC-145), Auto-Dispatch
-// (AC-170), memory limits and integration (terminum-integration.md AC-186), the pool's keys beside them. The bar's
+// (AC-170), memory limits, integration (terminum-integration.md AC-186) and the Boss (terminum-boss.md AC-318), the pool's keys beside them. The bar's
 // cog opens it for the one project shown. terminumd checks what is kept and says what is wrong.
 import { oneAtATime } from "./dialogs.js";
+import { bossWindow } from "./kanbanboss.js";
 import { ciPanel } from "./kanbanci.js";
 import { folderPicker } from "./kanbanfolder.js";
 import { integrationWindow } from "./kanbanintegration.js";
@@ -16,7 +17,7 @@ import { $, DEFAULT, api, fillSelect, hostOptions, oneProject, say as toast } fr
  *  `shownProjects()`: the projects the board shows. */
 export function projectWindow({ getMeta, reload, agents, archived, auto, deleteProject, chosen, shownProjects }) {
   const box = $("projectbox"), picker = folderPicker(), integration = integrationWindow({ getMeta });
-  const supervisor = supervisorWindow({ getMeta }), ci = ciPanel(box);
+  const supervisor = supervisorWindow({ getMeta }), ci = ciPanel(box), boss = bossWindow(box);
   let shown = null;
 
   const say = (text) => { $("projecterror").textContent = text; $("projecterror").hidden = !text; };
@@ -46,7 +47,7 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
     $("limitsglobal").onclick = () => kept({ warn: null, end: null });
   }
 
-  /** The window's tabs (General, Agents, Auto-Dispatch, CI/CD, Integration, Supervisor, Memory limits, Archived): one shown, each filled as it is
+  /** The window's tabs (General, Agents, Auto-Dispatch, CI/CD, Integration, Boss, Supervisor, Memory limits, Archived): one shown, each filled as it is
    *  chosen; a new project has General alone. Done and Delete are General's. */
   const tabs = [...$("projecttabs").querySelectorAll("[role=tab]")], panels = [...box.querySelectorAll(".projpanel")];
   function show(tab) {
@@ -64,6 +65,8 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
     if (tab === "auto") auto.fill(shown);
     if (tab === "limits") openLimits(shown.id);
     if (tab === "integration") integration.open(shown.id);
+    if (tab === "boss") boss.open(shown.id);
+    else boss.hide();
     if (tab === "supervisor") supervisor.open(shown.id);
     else supervisor.hide();
     if (tab === "archived") archived.open(shown);
@@ -149,6 +152,7 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
 
   box.addEventListener("close", supervisor.reset);
   box.addEventListener("close", ci.hide);
+  box.addEventListener("close", boss.hide);
   $("projectok").addEventListener("click", keep);
   $("autook").addEventListener("click", oneAtATime(box, async () => { if (await auto.save()) box.close(); }));
   /** The bar's cog: the window of the one project shown; several: which one is the human's to say. */

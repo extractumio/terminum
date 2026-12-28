@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+// The menu and the presses of a Boss's row (terminum-boss.md AC-318): Restart, Past chapters and Turn off, or Turn on
+// while it is off; no Close. Only a signed-in page may press them; a refusal is terminumd's words in a toast.
+import { api } from "./kanbanutil.js";
+import { when } from "./listparts.js";
+
+/** What a chapter says in the list: when it ran and why it began. */
+export const chapterLine = (c) => `${when(c.began_at)} – ${c.ended_at ? when(c.ended_at) : "now"} · ${c.cause}`;
+export const NO_CHAPTERS = "No chapter yet: the first begins when its agent starts.";
+
+/** `menu`: the list's menu box (menubox.js); `showText(heading, meta, body)`: a large window of plain text. */
+export function bossMenu({ list, projects, menu, showText, say }) {
+  const of = (li) => projects().find((p) => p.id === li.dataset.boss && p.boss);
+  const url = (p) => `/api/task-projects/${encodeURIComponent(p.id)}/boss`;
+  const tried = async (act) => { try { await act(); } catch (e) { say(e.message); } };
+  const press = {
+    on: (p) => tried(() => api(url(p), { method: "PUT", body: { on: true } })),
+    off: (p) => tried(() => api(url(p), { method: "PUT", body: { on: false } })),
+    restart: (p) => tried(() => api(`${url(p)}/restart`, { method: "POST" })),
+    chapters: (p) => tried(async () => {
+      const { chapters } = await api(url(p));
+      showText(`${p.name} · Boss: past chapters`, "Newest first", chapters.map(chapterLine).join("\n") || NO_CHAPTERS);
+    }),
+  };
+
+  function open(li, x, y, byFinger = false) {
+    const p = of(li);
+    if (!p) return;
+    const { button, fill, hide, box } = menu, on = p.boss.state === "on";
+    const item = (label, action, act) => button(label, action, () => { hide(); act(p); });
+    fill(`${p.name} · Boss`,
+      on ? item("Restart", "restart", press.restart) : item("Turn on", "bosson", press.on),
+      item("Past chapters…", "chapters", press.chapters),
+      ...(on ? [document.createElement("hr"), item("Turn off", "bossoff", press.off)] : []));
+    box.dataset.for = `boss ${p.id}`;
+    menu.open(x, y, byFinger);
+  }
+
+  list.addEventListener("click", (e) => {
+    const li = e.target.closest("li.boss"), key = e.target.closest("[data-bosspress]");
+    if (key) return void press[key.dataset.bosspress](of(li));
+    const row = li && e.target.closest(".item");       // with no pane there is nothing to show: its menu
+    if (row && !row.dataset.id) { const r = row.getBoundingClientRect(); open(li, r.left + 24, r.bottom); }
+  });
+  return { open };
+}

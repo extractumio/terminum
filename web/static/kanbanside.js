@@ -86,7 +86,7 @@ export function boardSessions({ chosen, openTask, send, narrow, newSession, proj
     tools.seen(m);
     switch (m.t) {
       case "layout": st.groups = m.groups ?? []; tools.layoutCame(st.groups); draw(true); return;
-      case "projects": st.projects = m.items ?? []; st.listOrder = m.order ?? []; draw(); return;
+      case "projects": st.projects = m.items ?? []; st.listOrder = m.order ?? []; draw(); document.dispatchEvent(new Event("projectsheard")); return;
       case "taskmarks": setTaskMarks(m); draw(true); return;
       case "marks": marks.clear(); for (const i of m.items ?? []) marks.set(i.id, i); draw(); return;
       case "mark": marks.set(m.item.id, m.item); draw(); return;

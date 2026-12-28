@@ -7,6 +7,7 @@
 // sessions in the project, a tmux session's windows in tmux; a project among the projects. Each is modal (a <dialog>): the
 // page is shaded and takes no press while it is open; a press outside it closes it and does
 // nothing else; Esc closes it.
+import { bossMenu } from "./bossmenu.js";
 import { askConfirm, askName } from "./dialogs.js";
 import { closeSession } from "./navtools.js";
 import { icon } from "./icons.js";
@@ -23,7 +24,7 @@ const HOLD = 500;                // ms a finger rests before its menu opens
 const MARKS = { newtask: "list-checks", clone: "copy-plus", project: "folder-plus", unproject: "folder-minus", plan: "list-checks", lastlines: "history",
   diag: "activity", top: "arrow-up-to-line", up: "arrow-up", down: "arrow-down", bottom: "arrow-down-to-line", movewin: "arrow-right-left",
   close: "x", new: "plus", newproject: "plus", rename: "pencil", back: "chevron-left", session: "terminal",
-  paste: "clipboard", copy: "copy", undo: "undo-2", redo: "redo-2" };
+  restart: "rotate-ccw", bosson: "power", bossoff: "power", chapters: "history", paste: "clipboard", copy: "copy", undo: "undo-2", redo: "redo-2" };
 // the splits of the view (AC-88), side by side: what each makes, drawn
 const SPLITS = [["Below", "bottom"], ["Right", "right"], ["Left", "left"]];
 
@@ -32,9 +33,9 @@ const SPLITS = [["Below", "bottom"], ["Right", "right"], ["Left", "left"]];
 export function longPress(el, at, onHold) {
   let hold = null, held = false;
   el.addEventListener("pointerdown", (e) => {
+    held = false;                                  // a new press is its own, whether the last one's lift made a click or not
     const found = e.pointerType === "touch" && at(e);
     if (!found) return;
-    held = false;
     hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => { held = true; onHold(found, hold.x, hold.y); }, HOLD) };
   });
   const cancel = () => { if (hold) clearTimeout(hold.t); hold = null; };
@@ -59,17 +60,19 @@ export function saveOrder(send, ul, ids) {
 export function rowMenus({ list, send, item, projects, clone, orderList, groups, split, keepFolded, lastLines, copy, say }) {
   const kept = lastLinesView({ send, copy, title: (id) => item(id)?.title });
   const diag = diagnostics({ send, show: kept.showText, say, item });
-  const { box, hide, button, fill, open } = menuBox($("rowmenu"), MARKS);
+  const menu = menuBox($("rowmenu"), MARKS), { box, hide, button, fill, open } = menu;
+  const boss = bossMenu({ list, projects, menu, showText: kept.showText, say });
 
   /** The rows beside `li` in its list, and where its order goes. */
   function siblings(li) {
     const ul = li.parentElement;
-    const ids = [...ul.children].map((c) => c.querySelector(":scope > .item")?.dataset.id).filter(Boolean);
+    const ids = [...ul.children].filter((c) => !c.dataset.boss).map((c) => c.querySelector(":scope > .item")?.dataset.id).filter(Boolean);
     const save = (order) => saveOrder(send, ul, order);
     return { ids, save, movable: !!(ul.dataset.project || ul.dataset.wid) };
   }
 
   function rowMenu(li, x, y, byFinger = false) {
+    if (li.dataset.boss) return boss.open(li, x, y, byFinger);   // the Boss's row has its own (terminum-boss.md AC-318)
     const id = li.querySelector(":scope > .item")?.dataset.id, it = id && item(id);
     if (!it) return;
     const mine = projects().find((p) => p.members.includes(id));
@@ -209,7 +212,7 @@ export function rowMenus({ list, send, item, projects, clone, orderList, groups,
   function headMenu(p, b, x, y) {
     if (b && box.open && box.dataset.for === p.id) return hide();
     const listed = new Set(groups().flatMap((g) => g.items.map((it) => it.id)));
-    const here = p.members.filter((k) => listed.has(k));   // as listed: none the list leaves out (terminum-dispatcher.md AC-305)
+    const here = p.members.filter((k) => listed.has(k) && k !== p.boss?.key);   // as listed: none the list leaves out (terminum-dispatcher.md AC-305), nor the Boss, which nobody closes
     const { i, last, move } = mover(`p:${p.id}`);
     const closeAll = async () => {
       hide();
