@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { check, fills, until } from "./check.mjs";
+import { touchTypes } from "./e2e_livetouch.mjs";
 import { watch } from "./e2e_widgetsteady.mjs";
 
 const found = (cmd) => { try { return execFileSync("sh", ["-c", `command -v ${cmd}`], { encoding: "utf8" }).trim(); } catch { return ""; } };
@@ -357,6 +358,7 @@ async function claudeDefault(page, ctx) {
     got === "Safe mode: all customizations", JSON.stringify({ at, got, sel: await page.evaluate(() => String(getSelection())) }));
   await page.evaluate(() => getSelection().removeAllRanges());
   await looking(page, tmux, pane, dir);
+  await touchTypes(page, tmux, pane, ctx.signIn);
   await teammate(tmux, pane, "default");
   check("real claude (default): Ctrl-C twice ends it", await quit(tmux, pane));
   close(tmux, pane);
