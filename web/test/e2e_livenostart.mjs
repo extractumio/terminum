@@ -71,6 +71,7 @@ export async function liveNoStart(page, live) {
   const lines = () => page.locator("#fires .fstate.failed").allTextContents();
   check("AC-164 in words, on both firings' lines", await until(async () => { const l = await lines(); return l.length === 2 && l.every((w) => w.startsWith("did not start")); }), JSON.stringify(await lines()));
   // another page asks for the agent's or the routine's window by address
+  await page.evaluate((p) => localStorage.setItem("board.project", JSON.stringify(p)), project);
   for (const [asked, box] of [[`agent=${a}`, "#agentbox"], [`routine=${routine.key}`, "#schedbox"]]) {
     await page.goto(`${live.base}/kanban/?${asked}`);
     const [name] = asked.split("=");               // the project last chosen may come back beside it (AC-111)
