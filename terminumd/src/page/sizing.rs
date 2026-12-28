@@ -37,6 +37,11 @@ fn bounded(cols: u16, rows: u16) -> (u16, u16) {
     (cols.clamp(MIN.0, MAX.0), rows.clamp(MIN.1, MAX.1))
 }
 
+/// The grid a message or a request names, within MIN and MAX; none when it names none.
+pub(super) fn named(cols: u64, rows: u64) -> Option<(u16, u16)> {
+    (cols > 0 && rows > 0).then(|| bounded(cols.min(1000) as u16, rows.min(1000) as u16))
+}
+
 /// Who sized which window: (server id, @window) -> its record.
 #[derive(Default)]
 pub struct Sizes(pub(super) Mutex<HashMap<(String, String), Win>>);
@@ -426,10 +431,7 @@ pub async fn opening(app: &Shared, page: &Arc<Page>) -> bool {
 
 /// The page's grid sent with a message (`size`, `sub`): its view within MIN and MAX.
 pub fn view_of(page: &Page, msg: &Value) -> bool {
-    let (c, r) = (msg["cols"].as_u64().unwrap_or(0).min(1000) as u16, msg["rows"].as_u64().unwrap_or(0).min(1000) as u16);
-    if c == 0 || r == 0 {
-        return false;
-    }
+    let Some((c, r)) = named(msg["cols"].as_u64().unwrap_or(0), msg["rows"].as_u64().unwrap_or(0)) else { return false };
     page.state.lock().view = Some(View::within(c, r, msg["most"].as_u64().unwrap_or(0)));
     true
 }

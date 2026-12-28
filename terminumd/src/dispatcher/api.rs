@@ -14,7 +14,7 @@ use super::press::{again_words, answers_of, bring_back, facts, way, ways, with_o
 use super::pool;
 use super::recent::{self, Again};
 use super::goes_on::{from_shell, resume, went_on};
-use super::places::{ad_hoc, launch, linked_panes, local, pane_of, place};
+use super::places::{ad_hoc, linked_panes, local, pane_of, place, Start};
 use super::{start, store};
 use crate::app::Shared;
 use crate::supervisor::experiments;
@@ -474,7 +474,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         None => return Ok(json!({})),
     };
     let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
-    launch(app, &run, &server, &t.project, &dir, &a, &ids).await?;
+    Start { run: run.clone(), server, project: t.project.clone(), dir, agent: a, grid: None }.launch(app, &ids).await?;
     for id in &ids {
         told(app, id);
     }

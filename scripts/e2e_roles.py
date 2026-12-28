@@ -89,14 +89,19 @@ def main():
         # a shell standing in for an agent: the words Dispatcher adds after a command (AC-156) go to `sh -c` as its unused arguments
         shell = call("/api/task-agents", "POST", {"project": project, "name": "Shell", "kind": "claude", "command": "sh -c 'exec sh' sh", "at_once": 3})[1]["id"]
         call("/api/task-agents", "POST", {"project": project, "name": "Fake", "kind": "claude", "command": f"python3 -I {FAKE} {BIN} --kind claude", "at_once": 2})
-        st, said = call(f"/api/task-projects/{project}/session", "POST", {"agent": shell})
+        # AC-13: each names the grid of the terminal its browser last held; the window starts at it
+        st, said = call(f"/api/task-projects/{project}/session", "POST", {"agent": shell, "grid": [97, 33]})
         check("setup: + Session opens the manager's session", st == 200 and said.get("key"), said)
         boss_key = said["key"]
         boss = boss_key.rsplit(":", 1)[1]
         accept_manager(boss_key, 1)
-        st, said = call(f"/api/task-projects/{project}/session", "POST", {"agent": shell})
+        st, said = call(f"/api/task-projects/{project}/session", "POST", {"agent": shell, "grid": [101, 31]})
         other_key = said["key"]
         other = other_key.rsplit(":", 1)[1]
+        sizes = [tmux("display", "-p", "-t", p, "#{window_width}x#{window_height}").strip() for p in (boss, other)]
+        kept = tmux("show-options", "-t", tmux("display", "-p", "-t", boss, "#{session_name}").strip() + ":", "default-size").strip()
+        check("AC-13 + Session's window starts at the grid its request names, in a session made for it and in one that stands; no size stays on the session",
+              sizes == ["97x33", "101x31"] and kept == "", (sizes, kept))
         accept_manager(other_key, 2)
 
         marked = lambda gs: all(it.get("manager") for g in gs for it in g["items"] if it["id"] in (boss_key, other_key)) and any(it["id"] == other_key for g in gs for it in g["items"])  # noqa: E731

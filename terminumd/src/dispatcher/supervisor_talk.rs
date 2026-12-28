@@ -31,5 +31,5 @@ pub(crate) async fn open(app: &Shared, incident: i64) -> Result<Value, String> {
         Ok((run, case))
     }).await?;
     let text = format!("Supervisor incident case {case}. Call get_case_file with its ID and discuss it with the owner.");
-    places::Prompted { run, server, project, dir: folder, agent }.open(app, text, firstprompt::Scope::Supervisor).await
+    places::Start { run, server, project, dir: folder, agent, grid: None }.open(app, text, firstprompt::Scope::Supervisor).await
 }

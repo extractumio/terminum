@@ -1318,6 +1318,7 @@ Scenario: AC-142 happy path
   When the user presses + Session beside api's pencil in the project menu, under api's sessions in the board's session list with api alone shown (a phone's), or the session list's head key on either page
   Then the pool's agents are offered, the one last used in api first; a press starts it in api's place with nothing typed, and its session opens
   And it stands in the list as a member of api, and as a dot on its agent
+  And its window starts at the grid of the terminal that browser last held, named by the request (`"grid": [cols, rows]`; terminum.md AC-13): the agent's first screens are printed at the width the human then reads and types at
 
 Scenario: AC-142 happy path — the agents offered as tiles
   Given api's pool of five agents with room

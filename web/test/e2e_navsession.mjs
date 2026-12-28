@@ -4,7 +4,7 @@
 // view (the session shown, the one project the board shows), else a menu of the projects opens; a phone has none.
 // A project the user did not press (the shown session's) is said in the window first, where it can be changed.
 import { check, runningIn, until } from "./check.mjs";
-import { drawn, fakeBoard, ORIGIN, openPage, PHONE, WIDE } from "./fake.mjs";
+import { drawn, fakeBoard, gridsOf, openPage, ORIGIN, PHONE, WIDE } from "./fake.mjs";
 
 const ID = (n) => `tmux:local:terminum:%${n}`;
 const PROJECTS = [{ id: "pa", name: "API", color: 0, host: null, dir: "/workspace/api", members: [ID(1)] },
@@ -73,6 +73,9 @@ export async function webNavSession(browser, name) {
   check(`AC-142 ${at} an agent pressed: terminumd asked for that agent's session in the project said, the page goes to it`,
     await until(() => posts.length === 1) && posts[0].project === "pa" && posts[0].body.agent === "a1" && await until(() => page.url().startsWith(`${ORIGIN}/sessions/`)),
     JSON.stringify({ posts, url: page.url() }));
+  const held = gridsOf(f.sent).pop();
+  check(`AC-13 ${at} the request names the grid this page's terminal holds, for the session's window to start at`,
+    !!held && JSON.stringify(posts[0]?.body.grid) === JSON.stringify([held.cols, held.rows]), JSON.stringify({ held, body: posts[0]?.body }));
   check(`AC-142 ${at} the tmux session's form never opens from the head`, await page.evaluate(() => document.getElementById("newsess").hidden), "");
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
   await f.close();

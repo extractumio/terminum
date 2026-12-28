@@ -450,11 +450,11 @@ export class TermView {
   }
 
   /** Columns and rows that fit the visible area at font size px (the current one by default);
-   *  the columns of an area `more` px wider. */
-  gridFit(px = null, more = 0) {
+   *  those of an area `more` px wider and `taller` px higher. */
+  gridFit(px = null, more = 0, taller = 0) {
     const { cs, w, h } = this.inner(), now = parseFloat(cs.fontSize), size = px || now;
     const line = (parseFloat(cs.lineHeight) || now * 1.25) / now * size;
-    return { cols: Math.floor((w + more) / this.cell(size)), rows: Math.floor(h / line) };
+    return { cols: Math.floor((w + more) / this.cell(size)), rows: Math.floor((h + taller) / line) };
   }
 }
 

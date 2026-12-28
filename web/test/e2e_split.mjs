@@ -87,6 +87,28 @@ export async function webSplit(browser, name) {
   check("split: no page errors", !f.errors.length, f.errors.join(" | "));
   await f.close();
 
+  // AC-13: a quick shell is asked for with the grid its place gives it, so terminumd makes its window at the
+  // columns its own page then holds (a frame 860 px wide or narrower lays out as a phone: its rows may differ)
+  for (const [keys, where] of [["Meta+Shift+d", "bottom"], ["Meta+d", "right"]]) {
+    const q = await openPage(browser, { device: WIDE, layout: LAYOUT });
+    await drawn(q.page);
+    await pause(q.page, 500);
+    const view = gridsOf(q.sent).pop();
+    await q.page.focus("#kbd");
+    await q.page.keyboard.press(keys);
+    await pause(q.page, 100);
+    const named = q.sent.find((m) => m.t === "quick");
+    const still = await q.page.evaluate(() => document.getElementById("quick").hidden && !document.getElementById("termrow").classList.contains("right"));
+    q.say({ t: "layout", groups: [group("main", [{ ...LAYOUT[0].items[0], quick: QUICK, quickSide: where }, LAYOUT[0].items[1],
+      item(QUICK, "quick shell", { index: "3", quickOf: SID, sub: ["zsh", "~/work/api", "quick shell"] })])] });
+    await q.page.waitForFunction(() => !document.getElementById("quick").hidden, null, { timeout: 3000 }).catch(() => {});
+    await pause(q.page, 800);
+    const own = gridsOf(q.sent).filter((m) => m.most === m.cols).pop();   // its own page's, once its font is in: nothing is beside its terminal
+    check(`AC-13 a quick shell ${where === "bottom" ? "below" : "on the right"} is asked for with the grid its place gives it: the columns its own page then holds; measuring it shows nothing`,
+      named?.side === where && named.cols === own?.cols && Math.abs(named.rows - own.rows) <= 3 && (where === "bottom" ? named.cols === view.cols && named.rows < view.rows / 2 : named.cols < view.cols / 2) && still,
+      JSON.stringify({ named, own, view, still }));
+    await q.page.context().close();
+  }
   // a phone: no quick shell beside the terminal; the button under the magnifier shows it alone, and on it leads back
   runningIn(`${name} 390×844`);
   const withQuick = [group("main", [{ ...LAYOUT[0].items[0], quick: QUICK }, LAYOUT[0].items[1],
