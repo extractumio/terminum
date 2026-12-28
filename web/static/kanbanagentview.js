@@ -5,9 +5,8 @@
 import { el } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
 import { agentColor, button, countOf, statusBox, thisMachine } from "./kanbanutil.js";
-import { label, level } from "./limits.js";
+import { label, level, old } from "./limits.js";
 
-const HOUR = 3600;
 const FINISHED = ["DONE", "FAILED"];
 
 /** An agent's card's bar in its color and its head, its mark and name: the board's rectangle and + Session's tile (AC-142). */
@@ -37,17 +36,18 @@ function rows(reading, now) {
 
 /** Whether a reading came: terminumd may say only that its usage command failed, or that the account has no limits. */
 const known = (reading) => reading?.at != null;
-/** A reading too old to trust: over two hours, so an hourly reading (the usage command's, with no task at work) was missed. */
-export const old = (reading, now) => known(reading) && now - reading.at > 2 * HOUR;
-
 /** What its usage command said when the account has no subscription (an API key, Bedrock, Vertex), as a sentence; none otherwise: a state, not a failure (AC-168). */
 const noLimits = (kind, reading) => (reading?.no_limits ? `Its account has no subscription limits (an API key, Bedrock or Vertex), as ${agentName(kind)}'s usage command said ${dayTime(reading.no_limits.at)}.` : "");
 
 /** Why its usage command last failed, as a sentence; none when it did not (AC-168). */
 export const failure = (reading) => (reading?.failed ? `Its usage command failed ${dayTime(reading.failed.at)}: ${reading.failed.why}.` : "");
 
+/** The machine a reading of the same account was read on, when not the one it is shown for (AC-292); "" otherwise. */
+const elsewhere = (reading) => (reading.from != null ? ` on ${reading.from || thisMachine()}, whose windows say the same account` : "");
+
 /** Where its reading came from and when (AC-168). */
-export const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, reading) : known(reading) ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}.` : "Not read yet.");
+export const whence = (kind, reading) => (reading?.no_limits ? noLimits(kind, reading) : known(reading)
+  ? `Read ${dayTime(reading.at)} ${reading.via === "usage" ? `by ${agentName(kind)}'s usage command` : `from a ${agentName(kind)} session`}${elsewhere(reading)}.` : "Not read yet.");
 
 /** Its stripes: on its rectangle, or `full` in its window with when each resets. */
 export function stripes(kind, reading, now, full = false) {
@@ -78,7 +78,7 @@ function spent(a) {
 /** When a session of its kind says its windows (AC-168). */
 export const sessionSays = (kind) => (kind === "codex" ? "when one of its turns ends" : "through a status line running terminum statusline");
 /** How a reading comes, when none has. */
-const howTo = (kind) => `${agentName(kind)}'s limits come from its usage command (dispatcher.usageCommands in settings.json), hourly and as its tasks run and end, and from a session ${sessionSays(kind)} (docs/USAGE.md).`;
+export const howTo = (kind) => `${agentName(kind)}'s limits come from its usage command (dispatcher.usageCommands in settings.json), hourly and as its tasks run and end, and from a session ${sessionSays(kind)} (docs/USAGE.md).`;
 
 /** A task as a link: its status and ID, then its title; a press opens its window. */
 function taskLink(t, openTask) {

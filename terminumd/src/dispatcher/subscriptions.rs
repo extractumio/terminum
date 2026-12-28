@@ -20,6 +20,8 @@ pub const FIVE_HOURS: u64 = 5 * 60;
 pub const WEEK: u64 = 7 * 24 * 60;
 /// A reading of the same numbers moves its time no oftener: a status line redraws far more often.
 const FRESH: i64 = 600;
+/// Two reads of one reset time differ by no more: Codex says it a second apart.
+const SAME_RESET: i64 = 60;
 
 /// One window of a reading: its length, the percent used, when it starts anew (Unix seconds).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -96,7 +98,7 @@ pub enum Last {
 /// usage command last said the account has no subscription limits (an API key): a lasting state, not a failure.
 #[derive(Default)]
 struct Entry {
-    reading: Option<(i64, Vec<Window>, Via)>,
+    reading: Option<Reading>,
     failed: Option<(i64, String)>,
     no_limits: Option<i64>,
 }
@@ -104,6 +106,41 @@ struct Entry {
 /// What is known of each kind's windows, by machine: `(host, kind)`, "" for this Mac (AC-168, AC-292).
 #[derive(Default)]
 pub struct Readings(Mutex<BTreeMap<(String, String), Entry>>);
+
+/// A reading: when it came, its windows, what said it.
+type Reading = (i64, Vec<Window>, Via);
+
+/// Whether two readings are of one account (AC-292): their longest window is the same and resets at the same time,
+/// and so does a shorter one both name, unless the older reading's had started anew when the newer was read. Nothing
+/// an agent says names its account; a window's reset time is the account's own. A window one of them lacks, or
+/// one with no reset time, says nothing.
+fn one_account(a: &Reading, b: &Reading) -> bool {
+    let (older, newer) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+    let longest = |r: &Reading| r.1.iter().map(|w| w.minutes).max();
+    let (Some(long), true) = (longest(a), longest(a) == longest(b)) else { return false };
+    older.1.iter().all(|w| {
+        let Some(o) = newer.1.iter().find(|o| o.minutes == w.minutes) else { return true };
+        match (w.resets_at, o.resets_at) {
+            (Some(x), Some(y)) => (x - y).abs() <= SAME_RESET || (w.minutes != long && x <= newer.0),
+            _ => w.minutes != long,
+        }
+    })
+}
+
+/// The reading machine `host` shows for `kind`: the newest of its account's, read on whichever machine (AC-292),
+/// and that machine; its `own` when no other machine's is of the same account and newer.
+fn newest<'a>(all: &'a BTreeMap<(String, String), Entry>, host: &'a str, kind: &str, own: &'a Reading) -> (&'a str, &'a Reading) {
+    all.iter().filter(|((_, k), _)| k == kind).filter_map(|((h, _), e)| Some((h.as_str(), e.shown()?)))
+        .filter(|(_, r)| r.0 > own.0 && one_account(r, own))
+        .max_by_key(|(_, r)| r.0).unwrap_or((host, own))
+}
+
+impl Entry {
+    /// Its reading as pages have it: none over an account that has no subscription limits.
+    fn shown(&self) -> Option<&Reading> {
+        self.reading.as_ref().filter(|_| self.no_limits.is_none())
+    }
+}
 
 /// A reading as pages and the store have it.
 fn row(at: i64, windows: &[Window], via: Via) -> Value {
@@ -185,12 +222,19 @@ impl Readings {
     }
 
     /// As pages show them: `kept`'s shape, with `{failed: {at, why}}` where a usage command failed and
-    /// `{no_limits: {at}}` alone, over any older reading, where the account has no subscription limits.
+    /// `{no_limits: {at}}` alone, over any older reading, where the account has no subscription limits. Machines of
+    /// one account show its newest reading, `from` naming the other machine that read it ("" for this Mac).
     pub fn shown(&self) -> Value {
         let all = self.0.lock();
         nested(all.iter().map(|(k, e)| {
-            let reading = e.reading.as_ref().filter(|_| e.no_limits.is_none());
-            let mut v = reading.map_or_else(|| json!({}), |(at, w, via)| row(*at, w, *via));
+            let mut v = e.shown().map_or_else(|| json!({}), |own| {
+                let (from, (at, w, via)) = newest(&all, &k.0, &k.1, own);
+                let mut v = row(*at, w, *via);
+                if from != k.0 {
+                    v["from"] = json!(from);
+                }
+                v
+            });
             if let Some((at, why)) = &e.failed {
                 v["failed"] = json!({"at": at, "why": why});
             }
@@ -317,6 +361,58 @@ mod tests {
         again.load(&r.kept());
         assert_eq!(again.kept(), r.kept(), "both machines' readings come back; failures are not kept");
         assert!(again.kept()["hosts"]["devbox"].get("codex").is_none());
+    }
+
+    /// AC-292: machines whose readings name the same windows are on one account, and each shows its newest reading.
+    #[test]
+    fn ac292_machines_of_one_account_show_its_newest_reading() {
+        let r = Readings::default();
+        let week = |used: f64, resets_at: i64| vec![Window { minutes: WEEK, used, resets_at: Some(resets_at) }];
+        r.heard("", "codex", week(75.0, 1_799_021_685), 1000, Via::Usage);
+        r.heard("devbox", "codex", week(77.0, 1_799_021_686), 2000, Via::Session);
+        r.heard("build", "codex", week(100.0, 1_798_929_373), 500, Via::Session);
+        r.heard("other", "codex", week(10.0, 1_799_021_686 + SAME_RESET + 1), 3000, Via::Usage);
+        r.heard("devbox", "claude", week(5.0, 1_799_021_685), 4000, Via::Session);
+        let shown = r.shown();
+        assert_eq!(shown["codex"], json!({"at": 2000, "windows": week(77.0, 1_799_021_686), "via": "session", "from": "devbox"}), "this Mac's is older: devbox's, and it says so");
+        assert_eq!(shown["hosts"]["devbox"]["codex"], json!({"at": 2000, "windows": week(77.0, 1_799_021_686), "via": "session"}), "the newest is its own");
+        assert_eq!(shown["hosts"]["build"]["codex"]["windows"][0]["used"], 100.0, "a week that resets at another time: not known to be that account's");
+        assert_eq!(shown["hosts"]["other"]["codex"]["windows"][0]["used"], 10.0, "another account's stays its own");
+        assert!(shown["claude"].is_null() && shown["hosts"]["devbox"]["claude"]["from"].is_null(), "another kind's windows are another account's");
+        assert_eq!((r.kept()["codex"]["windows"][0]["used"].as_f64(), r.latest("codex").map(|(at, _)| at)), (Some(75.0), Some(1000)), "each machine's own reading is what is kept");
+        r.heard("", "codex", week(78.0, 1_799_021_685), 5000, Via::Usage);
+        let shown = r.shown();
+        assert_eq!((&shown["codex"]["from"], &shown["hosts"]["devbox"]["codex"]["from"]), (&Value::Null, &json!("")), "this Mac read last: devbox shows this Mac's");
+        assert_eq!(shown["hosts"]["devbox"]["codex"]["windows"][0]["used"], 78.0);
+    }
+
+    /// AC-292: the week says whose account it is; a shorter window agrees or had started anew; a machine's own state stands.
+    #[test]
+    fn ac292_a_reading_is_shared_only_where_the_windows_say_one_account() {
+        let w = |minutes: u64, used: f64, resets_at: Option<i64>| Window { minutes, used, resets_at };
+        let one = |a: Vec<Window>, at: i64, b: Vec<Window>, bt: i64| one_account(&(at, a.clone(), Via::Usage), &(bt, b.clone(), Via::Session)) && one_account(&(bt, b, Via::Session), &(at, a, Via::Usage));
+        let (five, week) = (|r| w(FIVE_HOURS, 10.0, r), |r| w(WEEK, 30.0, r));
+        assert!(!one(vec![week(None)], 100, vec![week(None)], 200), "no reset time: nothing says whose it is");
+        assert!(one(vec![five(Some(900)), week(Some(5000))], 100, vec![week(Some(5000))], 200), "one says its week alone, as Claude Code's second question may");
+        assert!(one(vec![five(Some(900)), week(Some(5000))], 100, vec![five(Some(900)), week(Some(5030))], 200), "both the same");
+        assert!(one(vec![five(Some(150)), week(Some(5000))], 100, vec![five(Some(18_150)), week(Some(5000))], 200), "its five hours started anew between the two");
+        assert!(one(vec![five(None), week(Some(5000))], 100, vec![five(Some(900)), week(Some(5000))], 200), "five hours with no reset time say nothing");
+        assert!(!one(vec![five(Some(900)), week(Some(5000))], 100, vec![five(Some(4500)), week(Some(5000))], 200), "two five hours under way at once: two accounts");
+        assert!(!one(vec![five(Some(900))], 100, vec![five(Some(900)), week(Some(5000))], 200), "their longest windows differ");
+        assert!(!one(vec![week(Some(5000))], 100, vec![week(Some(5000 + SAME_RESET + 1))], 200), "another week");
+        let r = Readings::default();
+        r.heard("", "claude", vec![week(Some(5000))], 300, Via::Usage);
+        r.heard("devbox", "claude", vec![w(WEEK, 40.0, Some(5000))], 400, Via::Usage);
+        r.heard("build", "claude", vec![w(WEEK, 45.0, Some(5000))], 500, Via::Usage);
+        let shown = r.shown();
+        assert_eq!((&shown["claude"]["from"], &shown["hosts"]["devbox"]["claude"]["from"], &shown["hosts"]["build"]["claude"]["from"]), (&json!("build"), &json!("build"), &Value::Null), "three machines: the newest for each");
+        r.failed("", "claude", "timed out".into(), 600);
+        let shown = r.shown();
+        assert_eq!((shown["claude"]["windows"][0]["used"].as_f64(), shown["claude"]["failed"]["why"].as_str()), (Some(45.0), Some("timed out")), "its own failure is said beside the account's reading");
+        assert!(r.no_limits("build", "claude", 700));
+        let shown = r.shown();
+        assert_eq!(shown["hosts"]["build"]["claude"], json!({"no_limits": {"at": 700}}), "an account with no limits takes no reading");
+        assert_eq!((&shown["claude"]["from"], shown["claude"]["windows"][0]["used"].as_f64()), (&json!("devbox"), Some(40.0)), "and lends none");
     }
 
     #[test]

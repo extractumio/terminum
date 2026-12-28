@@ -2,9 +2,11 @@
 // terminum-dispatcher.md AC-304 (and AC-168's names and levels): whose limits a project has.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { label, level, limitsOf } from "../static/limits.js";
+import { label, level, limitsOf as limitsAt, old } from "../static/limits.js";
 
 const H = 3600;
+/** Just after the readings below (at 5): none is old. */
+const limitsOf = (project, agents, readings, session = null) => limitsAt(project, agents, readings, session, 5 + H);
 
 test("AC-168: a window's name by its length, its level by its use", () => {
   assert.deepEqual([300, 10080, 1440, 43200, 44640, 20160].map(label), ["5h", "week", "1d", "month", "month", "14d"]);
@@ -44,4 +46,17 @@ test("AC-304: the shown session's machine: its kinds read there, its own agent's
   assert.deepEqual(subs(limitsOf({ id: "p" }, agents, readings, at(""))), [["", "claude", 10], ["", "codex", 20]], "a session here: this machine's kinds, its project's among them");
   assert.deepEqual(subs(limitsOf(null, agents, readings, at(""))), subs(limitsOf(null, agents, readings)), "a session here in no project: as none shown");
   assert.deepEqual(subs(limitsOf({ id: "p" }, agents, readings)), [["", "claude", 10]], "no session shown (the board): the project's alone");
+});
+
+test("AC-304: an old reading of a kind no one uses on that machine has no part", () => {
+  const reading = (at) => ({ at, via: "session", windows: [{ minutes: 10080, used: 100, resets_at: null }] });
+  const readings = { hosts: { "devbox.example": { codex: reading(5), claude: reading(5) } }, codex: reading(5) };
+  const agents = [{ id: "a", project: "p", kind: "codex", host: "devbox.example" }];
+  const at = (host, agent) => ({ host, agent }), late = 5 + 2 * H + 1, kinds = (r) => r.subs.map((s) => [s.host, s.kind]);
+  assert.deepEqual([old(reading(5), 5 + 2 * H), old(reading(5), late), old({}, late), old({ failed: { at: 1, why: "no" } }, late)], [false, true, false, false], "over two hours; never read is not old");
+  assert.deepEqual(kinds(limitsAt(null, [], readings, at("devbox.example", "claude"), 5 + 2 * H)), [["devbox.example", "claude"], ["devbox.example", "codex"]], "within two hours: every kind read there");
+  assert.deepEqual(kinds(limitsAt(null, [], readings, at("devbox.example", "claude"), late)), [["devbox.example", "claude"]], "old: the shown session's own kind alone, faded");
+  assert.deepEqual(kinds(limitsAt(null, agents, readings, at("devbox.example", "claude"), late)), [["devbox.example", "claude"], ["devbox.example", "codex"]], "a pool agent of any project starts there: its kind stays");
+  assert.deepEqual(kinds(limitsAt(null, agents, readings, null, late)), [], "this machine's Codex: no pool agent here, no session shown");
+  assert.deepEqual(kinds(limitsAt({ id: "p" }, agents, readings, null, late)), [["devbox.example", "codex"]], "the project's agent's kind on its machine stays, faded");
 });

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! Each agent kind's usage command (`terminum-dispatcher.md` AC-168): a line the user may change in settings.json
-//! (`dispatcher.usageCommands`), run on this Mac, and over ssh on each host a pool agent names (AC-292), to read the
+//! (`dispatcher.usageCommands`), run on this Mac, and over ssh on a host (AC-292), to read the
 //! kind's subscription windows without a model call:
 //! when terminumd starts or the line changes, every RUNNING_EVERY while a run of that kind has an open task or its
 //! last ask failed, as soon as one of its tasks ends, else every IDLE_EVERY (and only that when its account has no
-//! subscription limits); only for kinds the pool has. Its numbers
+//! subscription limits); only on a machine where a pool agent of the kind starts or the list shows a session of it,
+//! and where the list alone says so, every IDLE_EVERY, a failure too. Its numbers
 //! alone are kept, as a session's are, in the store's `meta` table.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -117,8 +118,15 @@ fn load_once(tx: &Transaction, loaded: &AtomicBool, readings: &Readings) -> Resu
     Ok(())
 }
 
-/// Each walk's beat: asks every kind that is due, on this Mac and on each host a pool agent names (AC-292), each in a
-/// task of its own; the walk does not wait for them.
+/// The machines ("" for this Mac) and kinds of the agent sessions the list shows (AC-292).
+fn listed(layout: &Value) -> BTreeSet<(String, String)> {
+    crate::page::marks::layout_rows(layout)
+        .filter_map(|row| Some((row["host"].as_str().unwrap_or("").to_string(), crate::tmux::hookstate::agent(row["agent"].as_str()?)?.to_string())))
+        .collect()
+}
+
+/// Each walk's beat: asks every kind that is due, on this Mac and on each host, where a pool agent of it starts or the
+/// list shows a session of it (AC-292), each in a task of its own; the walk does not wait for them.
 pub async fn beat(app: &Shared) {
     let a = app.clone();
     let Ok((pairs, live)) = store(app, move |tx| {
@@ -129,7 +137,9 @@ pub async fn beat(app: &Shared) {
         Ok((pairs, ops::rows(tx, &open, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)? as usize)))?))
     }).await else { return };
     let now = ops::now();
-    for (host, kind) in pairs {
+    let pool: BTreeSet<(String, String)> = pairs.into_iter().collect();
+    let sessions = listed(&app.layout.read());
+    for (host, kind) in pool.union(&sessions).cloned() {
         // a host's: only while its link is up, by the recipe terminumd holds it with
         let recipe = if host.is_empty() { None } else {
             let Some(r) = crate::hosts::recipe_of(app, &host).filter(|_| app.tmux.host(&host).is_some_and(|s| s.connected())) else { continue };
@@ -137,8 +147,12 @@ pub async fn beat(app: &Shared) {
         };
         let open: HashMap<String, usize> = live.iter().filter(|(_, h, k, _)| *h == host && *k == kind).map(|(run, _, _, n)| (run.clone(), *n)).collect();
         let line = app.looks.settings.read().usage_commands.get(&kind).filter(|l| !l.is_empty()).cloned();
-        let last = app.dispatcher.subscriptions.last(&host, &kind);
         let slot = (host.clone(), kind.clone());
+        // a failure where only the user's sessions are waits its hour, as a reading does: no run is held up by it
+        let last = match app.dispatcher.subscriptions.last(&host, &kind) {
+            Last::Failed if !pool.contains(&slot) => Last::Read,
+            last => last,
+        };
         if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), last, now) {
             continue;
         }

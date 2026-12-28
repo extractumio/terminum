@@ -126,13 +126,22 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
 - **A host's project** (`terminum-remote.md` AC-290), set only in the host's menu: every process of
   that host's user that reaches its link reads the project's tasks, comments, files and reports and
   works on its tasks as a worker, never a manager and never queuing integration. A pool agent on
-  that host starts there (`terminum-dispatcher.md` AC-291), and the usage command in
-  `dispatcher.usageCommands` runs there over ssh, in your login shell (AC-292). **Left**: a broken
+  that host starts there (`terminum-dispatcher.md` AC-291). **Left**: a broken
   host reads the whole project and writes comments its other agents read, which they are told are
   data; and a window the host's [+] opened is the project's manager, whose tools any process of
   that host's user can call by naming its pane (as for a host pane you add to a project), including
   `send_to_session` into the project's panes on this Mac: map only a host you trust as much as
   this Mac.
+- **The usage commands** (`terminum-dispatcher.md` AC-168, AC-292): each agent kind's line in
+  `dispatcher.usageCommands` of your settings.json, yours to change or to empty, runs by itself,
+  hourly or oftener, on this Mac and, over ssh in your login shell, on every host whose link is up:
+  wherever a pool agent of that kind starts **or the session list shows a session of it, so a host
+  you only opened a session on is asked too**. Claude Code signed in by a long-lived token answers
+  only a one-word question to its smallest model, a few thousand of its tokens each time. Only
+  percents, window lengths and reset times are kept. **Left**: machines whose weeks reset at the
+  same time are shown as one account, each with the newest reading, so a broken host that reports
+  this Mac's reset time sets the percent the page shows for this Mac: a number on the page, which
+  starts and stops nothing.
 - **The pools of agents**: an agent's command is one line you wrote, run in your login shell, kept
   and shown as written: **keep a secret in your shell's environment, never in the command.**
   **Left**: a process of yours can change the store, so RUN's dialog shows the command in full

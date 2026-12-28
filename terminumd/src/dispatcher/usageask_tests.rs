@@ -28,6 +28,19 @@ fn ac168_a_task_ended_when_a_run_has_fewer_open_or_is_gone() {
     assert!(!ended(&m(&[("r0", 0)]), &m(&[])), "a session with no task closed: no task ended");
 }
 
+/// AC-292: a kind is asked where the list shows a session of it, on this Mac and on a host.
+#[test]
+fn ac292_the_list_s_sessions_say_where_a_kind_is_asked() {
+    let layout = json!([
+        {"id": "local/main", "items": [{"id": "tmux:local:terminum:%1", "host": null, "agent": "claude"}, {"id": "tmux:local:terminum:%2", "host": null, "agent": null, "shell": true}]},
+        {"id": "devbox/main", "items": [{"id": "tmux:devbox:default:%1", "host": "devbox", "agent": "codex"}, {"id": "tmux:devbox:default:%2", "host": "devbox", "agent": "codex"},
+                                         {"id": "tmux:devbox:default:%3", "host": "devbox", "agent": "gemini"}]},
+    ]);
+    let pair = |host: &str, kind: &str| (host.to_string(), kind.to_string());
+    assert_eq!(listed(&layout), BTreeSet::from([pair("", "claude"), pair("devbox", "codex")]), "each machine's kinds once; a shell and a program terminum does not know: none");
+    assert!(listed(&json!(null)).is_empty());
+}
+
 /// An ask that ended, as Busy's drop says it.
 fn done(k: &mut Kind) {
     k.busy = false;
