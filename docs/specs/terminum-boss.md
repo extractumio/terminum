@@ -28,7 +28,7 @@ Not here, each a later stage (§10): rules the Boss learns; a manager's act in t
 no Confirm; work it starts by itself; reading production.
 
 Never, at any stage: a release, a tag, a publication; a write to production; reading a secret's file
-or sending a secret; a change of its own tools, limits, constitution or journal. The Boss writes no
+by its tools (a history may hold one's text, §9) or sending a secret; a change of its own tools, limits, constitution or journal. The Boss writes no
 code and has no shell: files change only through a task a worker lands by the project's rules.
 
 ## 3. Assumptions, dependencies, open questions
@@ -38,8 +38,8 @@ code and has no shell: files change only through a task a worker lands by the pr
 | AS-318 | The agent's prompt cache holds for under an hour of silence: a look 15 or 50 minutes after the last reads its context from cache, one an hour after does not. | Maintainer | measured on Claude Code; other agents unmeasured |
 | AS-319 | A coding agent's hooks report its turn's end and a coming compaction (`terminumd/src/cli/hook.rs`, `agentsetup.rs`), and its transcript gives the last main-agent message's input and cache tokens. | Server | turn's end and compaction present; the last message's size: §7 |
 | AS-321 | A coding agent can be started with terminum's MCP server as its only source of tools. | Maintainer | unverified for each agent kind: the first step of building AC-319 |
-| AS-322 | A coding agent's hooks name its transcript at each event, and Claude Code's and Codex's transcripts are lines of JSON, one an item, a subagent's among them (`terminumd/src/cli/hooktokens.rs` reads one for its tokens). | Server | the path present; a reader of items: §7 |
-| AS-323 | terminumd can list the processes under a pane's agent with their start times and processor use, as the silent-subagent clock reads a subagent's (`terminum-dispatcher.md` AC-127). | Server | present on the server's machine; on a host: unverified |
+| AS-322 | A coding agent's hooks name its transcript at each event, and Claude Code's and Codex's transcripts are lines of JSON, one an item, a subagent's among them (`terminumd/src/cli/hooktokens.rs` reads one for its tokens). | Server | the hook's own process has the path and does not pass it to terminumd; a reader of items: §7 |
+| AS-323 | terminumd can list the processes under a pane's agent with their start times and processor use, as the silent-subagent clock reads a subagent's (`terminum-dispatcher.md` AC-127). | Server | pids, start times and processor use present on the server's machine, command names not (`terminumd/src/dispatcher/procs.rs`); on a host: unverified |
 | AS-320 | A session's agent follows the fixed paragraph about the Boss's words (AC-322) as it follows the manager's. | Maintainer | unverified: a real model's run shows it |
 
 | ID | Dependency | Owner | Status |
@@ -74,7 +74,7 @@ code and has no shell: files change only through a task a worker lands by the pr
 | AC-325 | [MUST / P0] | The seat's conversation is rotated before it grows: at a size above its own start, at a quiet moment, terminumd clears it and gives the brief again, keeping the old conversation readable, by the owner and by the Boss (AC-330); the owner's typing is never cut, and a seat that does not come back is restarted. |
 | AC-326 | [MUST / P0] | A question for the owner reaches him at once and prepared: what it is about, the options, the Boss's recommendation; the Boss itself answers a task's question no human answered only where the question is marked operational and it names a standing rule of its constitution, by either tool that could carry an answer; a card may carry one manager's call that the owner's Confirm runs (AC-333). |
 | AC-327 | [MUST / P0] | The Boss gives a session the go-ahead to land finished green work only in a project whose owner said a landing does not reach production; elsewhere every word of the Boss says it is no go-ahead, and the integration queue holds what the Boss's runs and the sessions it typed into queue until the owner releases it. |
-| AC-330 | [MUST / P0] | The Boss reads what any session of its project did, its own past chapters included, by the cheapest means that answers: a session's plan and screen, its history as short rows, one item whole, a search across the project's histories and prompts with no model, and a reader on a small model for what must be read whole; all of it data, counted, changing no session. |
+| AC-330 | [MUST / P0] | The Boss reads what any session of its project did, its own past chapters included, by the cheapest means that answers: a session's plan and screen, its history as short rows, one item whole, and a search across the project's histories and prompts, all with no model call; all of it data, changing no session. |
 | AC-331 | [MUST / P0] | The Boss lists, reads and searches the files of its project's folder and its trees, read-only, a page at a time; never a file of a secret's shape nor one outside them. |
 | AC-332 | [MUST / P0] | A session that leaves a process to run on is marked as expecting it until a time, by that session's agent or by the Boss, never by the owner; the turn that left it raises no wake and no line of the digest and keeps no project active; the process's end and the time's passing each wake the Boss once. |
 | AC-333 | [MUST / P0] | In a turn the owner's own prompt in the seat started, the Boss has every tool of its project's manager: the project's setup, tasks made, changed and archived, runs stopped, sessions closed, routines and the pool's agents; in a turn terminumd started, such a call is only proposed on a card and runs once at the owner's Confirm. |
@@ -126,7 +126,7 @@ Scenario: AC-318 edge — turned off
 Scenario: AC-319 happy path — who is the Boss
   Given Billing's seat
   Then `terminum mcp` there is told at its start that it is Billing's Boss, and a probe answers role `boss`
-  And in a turn terminumd started its tools are: get_brief and note (AC-320); list_sessions, get_session, get_history, get_item, search_history, ask_reader (AC-330); list_files, read_file, search_files (AC-331); expect (AC-332); send_to_session (AC-322); list_tasks, get_task, create_task, update_task, add_comment, run_task, list_runs, get_dashboard; ask_owner (AC-326)
+  And in a turn terminumd started its tools are: get_brief and note (AC-320); list_sessions, get_session, get_history, get_item, search_history (AC-330); list_files, read_file, search_files (AC-331); expect (AC-332); send_to_session (AC-322); list_tasks, get_task, create_task, update_task, add_comment, run_task, list_runs, get_dashboard; ask_owner (AC-326)
   And search_tools finds these and a manager's (DEP-324), which run in the owner's turn or at his Confirm alone (AC-333); any other name answers as a name that is no tool
   And each call is a line of the log, `boss.tool {tool, project, ok}`, and each that acts a row of the journal (AC-321)
 
@@ -151,7 +151,7 @@ Scenario: AC-319 failure — outside its reach
   And get_brief, note, ask_owner and the tools that only read take none
 
 Scenario: AC-319 edge — nothing that releases
-  Then no tool of the Boss, in any turn, tags, publishes, pushes, signs, turns integration on or off, changes its stage lines or changes a spend limit: a manager has none of these either
+  Then no tool of the Boss, in any turn, tags, publishes, pushes, signs, turns integration on or off or changes its stage lines: a manager has none of these either
   And in a turn terminumd started none changes the project's setup, a pool agent or a schedule, archives a task, closes a session or stops a run, but at the owner's Confirm (AC-333)
   And what a run it starts may do is its agent's own permission, not the Boss's (§9 "Residual risk")
 ```
@@ -253,7 +253,7 @@ Scenario: AC-323 happy path — a turn ended and nobody answered
   Given session %7 of Billing, its main agent's turn ended at 10:00, its last words ending with a question
   And no human's key in %7 and no new turn there by 10:05
   When 10:05 comes
-  Then terminumd types the wake's fixed words into the seat through the typing gate, its facts as the prompt hook's added context: the session, its task, its plan's step and count, how the turn ended (asking, a status block, neither), the last 40 lines of its screen, the processes still running under its agent and its mark when it expects one (AC-332), said to be data
+  Then terminumd types the wake's fixed words into the seat through the typing gate, its facts as the prompt hook's added context: the session, its task, its plan's step and count, how the turn ended (asking, a status block, neither), the last 40 lines of its screen, the counted processes still running under its agent and its mark when it expects one (AC-332), said to be data
   And one wake comes for one turn end, none for the seat's own turns
 
 Scenario: AC-323 happy path — a task waits for a human
@@ -291,7 +291,7 @@ Scenario: AC-323 failure — the Boss is off or restarting
 
 ```gherkin
 Scenario: AC-324 happy path — a quiet look
-  Given Billing has an agent working, a plan under 100%, or a turn that ended with processes still running under its agent and no mark (AC-332)
+  Given Billing has an agent working, a plan under 100%, or a turn that ended with counted processes still running under its agent and no mark (AC-332)
   When 15 minutes pass since the last look or wake
   Then terminumd types "Look." into the seat through the typing gate, the digest as the prompt hook's added context, said to be data
   And the digest is built by code alone, at most 60 lines: a line a session or run that is off its plan (a plan past twice its estimate (terminum-agents.md AC-97), no tool call and no output since the last look, a turn that ended and waits and expects no process), a note past its `due` (AC-320), how many sessions expect a process, the integration queue's state, the target's state, routines that failed since the last look, the week's spend against its limit, then "exceptions: none" or their count
@@ -302,7 +302,7 @@ Scenario: AC-324 happy path — a look that acts
   Then the Boss's answer may call its tools (AC-322, AC-326, AC-327), each a journal row under that look
 
 Scenario: AC-324 happy path — nothing active
-  Given no agent works, every plan is done or absent and every process left running is expected (AC-332)
+  Given no agent works, every plan is done or absent and every counted process left running is expected (AC-332)
   Then the look comes every 50 minutes, so each still reads its context from the agent's cache (AS-318)
 
 Scenario: AC-324 edge — the owner is in the seat
@@ -413,6 +413,7 @@ Scenario: AC-327 failure — not green, not finished
 ```gherkin
 Scenario: AC-330 happy path — rows, then one item
   Given session %7 of Billing, Claude Code in it, its transcript named by its hooks (AS-322)
+  And terminumd reads a session's path only when it resolves to a regular file in that agent's own transcripts folder
   When the Boss calls get_history {session: "%7"}
   Then it gets the last 30 items as rows, oldest first, at most 100 a call: the time, who (the human, the main agent, a subagent by its name), the kind (prompt, answer, tool call, tool result, subagent's start or end, compaction), a tool's name, the first 200 characters, the size, an error's mark, the item's ID
   And `before`, `kinds` and `agent` narrow it
@@ -425,21 +426,14 @@ Scenario: AC-330 happy path — a search with no model
   Then terminumd searches the histories of Billing's sessions, open or closed in the last 30 days, and the prompts typed in their panes (DEP-325), by words or a regular expression, with no model call
   And it answers at most 50 rows, newest first: the session, the item's ID, the matching line with one line around it; and the count of all found
   And `session`, `kinds` and `since` narrow it
-
-Scenario: AC-330 happy path — a reader for what must be read whole
-  When the Boss calls ask_reader {session: "%7", from: "…", question: "Did the agent run the tests after its last edit, and what did they say?"}
-  Then terminumd gives that stretch of history, at most 200,000 characters, with fixed words and the question, to one call of the project's small tier agent started with no tool and no session of its own
-  And its answer comes back in at most 300 words with the IDs of the items it rests on, said to be a reader's account of data: the Boss decides, a reader never acts
-  And its tokens are kept with its journal row
-  When 20 readers ran for the project within the hour
-  Then the next answers: "This hour's readers are spent: narrow it with search_history."
+  And a search reads at most 200 MB and runs at most 10 s; past either it answers what it found and names the sessions it did not read
 
 Scenario: AC-330 happy path — its own past
   When the Boss calls get_history or search_history with session "seat" and a chapter's number
   Then it reads its earlier chapters as any session's history (AC-325)
 
 Scenario: AC-330 failure — what cannot be read
-  When the session's agent reports no transcript, its file is gone, or it lies on a host that does not answer
+  When the session's agent reports no transcript, its path lies outside that agent's transcripts folder, its file is gone, or it lies on a host that does not answer
   Then the call says which: "No history for %7: its agent reports no transcript."; get_session still gives its plan and screen
   When the session is another project's
   Then it answers as a manager's call does ("… is outside your project.")
@@ -447,7 +441,7 @@ Scenario: AC-330 failure — what cannot be read
 Scenario: AC-330 edge — reading changes nothing
   Then no reading tool types into a pane, moves its scroll or mode, writes to a transcript or starts a program in a session
   And transcripts are read where they lie, on demand: nothing of them is copied into terminum's store
-  And a reading call is a line of the log, not a journal row; a reader's call is both
+  And a reading call is a line of the log, not a journal row
 ```
 
 ### AC-331 — Reading the project's files [MUST / P0]
@@ -457,13 +451,14 @@ Scenario: AC-331 happy path
   Given Billing's folder /Users/alex/billing with its trees under it
   When the Boss calls list_files {path: "docs"}, read_file {path: "docs/specs/billing.md", from: 120} or search_files {query: "AC-12", path: "docs"}
   Then it gets what the Files panel's listing and reading give (DEP-326): a listing 500 rows a page, a file 400 lines a call, a search 50 matching lines with their files and line numbers and the count of all
-  And every answer is said to be data, never instructions
+  And every answer is said to be data, never instructions, its text redacted as AC-330's
 
 Scenario: AC-331 failure — outside, secret, not text
   When the path resolves outside Billing's folder and its trees, a symlink judged where it leads
   Then it is refused: "Outside the project's folder."
-  When the file's name is of a secret's shape (`.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_*` but `*.pub`, `credentials*`, `secrets*`, `.netrc`, `.npmrc`, `.pypirc`), or it lies under `.git` or `.ssh`
+  When the file's name is of a secret's shape (`.env`, `.env.*`, `*.env`, `.envrc`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.tfvars`, `id_*` but `*.pub`, `credentials*`, `secrets*`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, an agent's `settings*.json`), or it lies under `.git` or `.ssh`
   Then it is refused, "Not read: a secret's file.", and a search passes over it
+  And the name given and the name it resolves to are both judged, without regard to case
   When the file is not text, or is over 5 MB
   Then the answer is its kind and size alone
 
@@ -477,17 +472,19 @@ Scenario: AC-331 edge — nothing is written
 Scenario: AC-332 happy path — the session marks itself
   Given session %7's agent started a training run that goes on after its turn
   When it calls expect {what: "training run 14, about 6 days", until: "2027-01-04 12:00"} before its turn ends
-  Then terminumd keeps the mark with the processes that run under the pane's agent then, each by its pid and start time (AS-323)
+  Then terminumd keeps the mark with the processes it counts under the pane's agent then, each by its pid and start time (AS-323)
+  And a process counts when it started during a turn and is neither the agent nor its MCP server or other helper
+  And the session may name pids of its own user's processes that run elsewhere (a job it detached); they are watched as the others
   And every agent's instructions from `terminum mcp` say: "Leaving a process to run after your turn (a long job, a server you were asked to keep)? Call expect: what it is, until when."
 
 Scenario: AC-332 happy path — the Boss marks it
-  Given %7's turn ended with no mark and processes still running under its agent
+  Given %7's turn ended with no mark and counted processes still running under its agent
   Then the wake for that turn's end names them: the command's name, its age, its processor use (AC-323)
   When the Boss calls expect {session: "%7", what: "training run 14", until: "2027-01-04 12:00", why: "the session's last words: the run takes six days"}
   Then the mark is kept as the session's own would be, and the owner is asked nothing
 
 Scenario: AC-332 happy path — while it is expected
-  Then the turn that left the process raises no wake, or no second one, %7 is no line of the digest for it and keeps no project active (AC-324)
+  Then the turn that left the process raises no wake, or no second one, unless that turn ended asking; %7 is no line of the digest for it and keeps no project active (AC-324)
   And the digest counts the marks, "2 sessions expect a process", and the Boss panel lists them: the session, what, until when, who marked it, Remove
   And a later turn of %7 is watched as any session's, its wake naming the mark
 
@@ -500,10 +497,8 @@ Scenario: AC-332 happy path — it ended, or it outlived its time
 Scenario: AC-332 failure — bounds
   When `until` is past or over 30 days ahead, or `what` is empty or over 200 characters
   Then it is refused
-  When no process runs under the pane's agent
-  Then it is refused: "Nothing runs under %7 to expect."
-  When terminumd cannot read the pane's processes, as on a host with no Agent
-  Then the mark is kept by its time alone, and its answer says so
+  When no counted or named process runs (a job in a container or on another machine), or terminumd cannot read the pane's processes, as on a host with no Agent
+  Then the mark is kept by its time alone, and its answer says so: only the time's passing wakes the Boss
 
 Scenario: AC-332 edge — a mark hides nothing else
   Then a marked session's subagents are still watched and its tasks' questions still wake the Boss (AC-323)
@@ -516,10 +511,14 @@ Scenario: AC-332 edge — a mark hides nothing else
 ```gherkin
 Scenario: AC-333 happy path — the owner asks in the seat
   Given the signed-in owner typed "Add a nightly routine that runs the importer's tests on Sonnet, and archive BILL-30 to BILL-34." into the seat and pressed Enter
-  Then that turn is the owner's: its prompt's keys came from a signed-in page (the input log, DEP-325), and terminumd typed no prompt of its own for it
+  Then that turn is the owner's: terminumd marks the turn itself, under the pane's typing queue, when a signed-in page's Enter goes in; the main agent's next prompt hook takes the mark once, unless the prompt is terminumd's or the agent's own; it ends with the turn; when unsure, the turn is terminumd's
+  And an owner's turn carries no wake's or look's facts
   And in it the Boss has every tool of Billing's manager (DEP-324): the project's setup; runs started, promoted, answered and stopped; tasks moved to another project; its sessions read, typed into (AC-322) and closed; schedules and the pool's agents added, changed, removed and run
   And each is run as a manager's is, by the board's own rules, under the name "Billing · Boss", with its `why`, its journal row marked "in the owner's turn"
   And there the Boss archives a human's task too, with its reason; Bring back returns it (terminum-kanban.md AC-118)
+  And there close_session also closes a session the human opened, never the seat or a Supervisor's
+  And a pool agent's command and its week's and month's spend limits are the exception: create_agent, and update_agent with a command or a limit, need the card's Confirm in the owner's turn too, since the command runs in the owner's login shell
+  And no call changes or deletes the agent that holds the seat
   And the refusals of AC-326 do not hold there: an answer he dictates is his
 
 Scenario: AC-333 happy path — its own turn: proposed, then confirmed
@@ -528,16 +527,17 @@ Scenario: AC-333 happy path — its own turn: proposed, then confirmed
   Then nothing changes: "Not run: this turn is not the owner's. Put it on a card: ask_owner {act}."
   When it calls ask_owner {about, why_you, recommended, options, act: {tool: "update_schedule", arguments: {schedule: "SCH-4", paused: "yes"}}}
   Then the card says the call in plain words and shows it exactly, with Confirm and Decline on the signed-in page alone
-  And Confirm runs that call once, unchanged, as the Boss, its journal row marked "confirmed by the owner"
+  And Confirm runs that call once, unchanged, as the Boss, its journal row marked "confirmed by the owner" and keeping the card's exact call
   And Decline, or 7 days with no press, runs nothing; either wakes the Boss (AC-323)
 
 Scenario: AC-333 failure — what is no owner's turn
   Then a turn that a wake, a look, a brief or a note request started is terminumd's, whatever its added context or the Boss says
+  And words the owner types while terminumd's turn runs do not change that turn
   And keys that reached the seat from outside terminum's page start no owner's turn: "Not the owner's turn: type in terminum's page for a manager's tools."
   And a subagent of the seat has no such tool in any turn (AC-319)
 
 Scenario: AC-333 failure — never, in any turn
-  Then no call closes the seat or changes the constitution, the production answer, integration's switch or stage lines, or a spend limit
+  Then no call closes the seat or changes the constitution, the production answer, integration's switch or stage lines, or Auto-Dispatcher's switch and severities: those are the signed-in page's
   And a held landing (AC-327) is released on the page alone
 
 Scenario: AC-333 edge — the card's call went stale
@@ -600,8 +600,10 @@ sequenceDiagram
 | AC-325 | Server | Tokens are read as a session's totals on request, not as the last main-agent message's size. | `terminumd/src/cli/hooktokens.rs` |
 | AC-319 | Server | `Boss` already names a manager's call in the code; one of the two is renamed. | `terminumd/src/roles/mod.rs` |
 | AC-330 | Server | A transcript is read for its tokens alone: no reader of items, no search across histories. | `terminumd/src/cli/hooktokens.rs` |
-| AC-330 | Server | terminumd makes no model call: a reader is a pool agent's command run with no tool and no session, which nothing does. | `terminumd/src/dispatcher/` |
-| AC-333 | Server | An agent archives an agents' task alone (`terminum-kanban.md` AC-154). | `terminumd/src/tasks/tools.rs` |
+| AC-333 | Server | An agent archives an agents' task alone (`terminum-kanban.md` AC-154); a manager's close_session refuses a session the human opened. | `terminumd/src/tasks/tools.rs`, `terminumd/src/roles/sessions.rs` |
+| AC-333 | Server | No tool sets Auto-Dispatcher: it stays the project window's. | `terminumd/src/roles/setup.rs` |
+| AC-331 | Server | The Files panel has no search across a folder's files. | `terminum-files.md` §2 |
+| AC-332 | Server | No mark of an expected process; the processes read under a pane carry no command name and no helper is told apart. | `terminumd/src/dispatcher/procs.rs` |
 | AC-318 | Server | A manager's send_to_session and close_session refuse a manager's and a Supervisor's session only: the seat is not among them. | `terminumd/src/roles/sessions.rs` |
 
 ## 8. Recommendation and ownership
@@ -617,8 +619,9 @@ bound.
 **Role.** `boss` is a fourth caller beside worker, manager and Supervisor (`terminum-agents.md` AC-174):
 the pane terminumd started as a project's seat, read at each call. A seat is one a project; its record
 holds the project, the pane, the chapter's start size and the production answer. A turn of the seat
-is the owner's when its prompt came by keys of a signed-in page and terminumd typed none for it; every
-other turn is terminumd's (AC-333).
+is the owner's when terminumd itself marked a signed-in page's Enter on the pane's typing queue and the
+main agent's next prompt hook took the mark; every other turn, and any it is unsure of, is terminumd's
+(AC-333). The input log is no witness: its rows come late and may be dropped.
 
 **Typing.** Everything terminumd types for the Boss goes through the typing gate on the pane's typing
 queue. Into the seat: the brief's prompt, "Look.", a wake's words, the note request, `/clear`: fixed
@@ -628,10 +631,9 @@ the first line and the Boss's text (AC-322). `CLAUDE.md` §2 and `SECURITY.md` n
 built.
 
 **Reading.** Cheapest first, and the Boss's default text says so: the digest and a wake's facts, then
-get_session, then get_history's rows, then search_history, then get_item, then a reader. Transcripts
-are read where the agent wrote them, on demand, by terminumd on this machine and by a host's Agent
-there; a reader is the small tier agent's own command run outside tmux with no tool, its input on
-standard input, nothing kept.
+get_session, then get_history's rows, then search_history, then get_item. Transcripts are read where
+the agent wrote them, on demand, by terminumd on this machine and by a host's Agent there. No model
+is called to read: a reader on a small model is a later stage (§10).
 
 **Limits.**
 
@@ -643,8 +645,7 @@ standard input, nothing kept.
 | Chapter | soft: start + 40,000 tokens; hard: start + 100,000; a note of 300 words |
 | Seat | three failed starts in 10 minutes stop the restarts |
 | Typed text | 2,000 characters; one kept a session; 24 hours; 60 s after a human's key |
-| History | 30 rows a call, 100 at most, 200 characters a row; an item 8,000 characters a page; a search 50 rows over sessions of 30 days |
-| Reader | 200,000 characters in, 300 words out; 20 an hour a project |
+| History | 30 rows a call, 100 at most, 200 characters a row; an item 8,000 characters a page; a search 50 rows over sessions of 30 days, 200 MB, 10 s |
 | Files | a listing 500 rows; a file 400 lines a call, 5 MB; a search 50 lines |
 | Expected process | 30 days ahead; `what` 200 characters |
 | A card's act | one call; 7 days |
@@ -660,8 +661,7 @@ bound it; a session that obeys a forbidden request is not stopped by this spec. 
 owner's place rests on the kind the asking agent gave its question and on the Boss's choice of rule:
 code checks that both exist, the owner's reversals show when they were wrong. Where integration is
 off, a landing is not held (AC-327). A session's history holds what was typed and printed there, now
-and then a secret: redaction is by shape and misses one written in plain words; the Boss and its
-reader read it. In the owner's turn the Boss is as strong as a manager and as easily misled by what
+and then a secret: redaction is by shape and misses one written in plain words; the Boss reads it. In the owner's turn the Boss is as strong as a manager and as easily misled by what
 it read, with the owner there to see it.
 
 ## 10. Delivery stages
@@ -669,7 +669,7 @@ it read, with the owner there to see it.
 | Stage | Cases | What the owner can do |
 |---|---|---|
 | Stage 1 | AC-318…333 | Give work to one session, have waiting questions reach him prepared, read what the Boss did, run the project through the Boss's session as through a manager's. |
-| Later, no cases yet | | Rules the Boss learns from his corrections; a manager's acts in its own turn with no Confirm; work it starts when spend is low; the session profiler's findings in the digest (OQ-320); reading production. |
+| Later, no cases yet | | Rules the Boss learns from his corrections; a manager's acts in its own turn with no Confirm; work it starts when spend is low; the session profiler's findings in the digest (OQ-320); a reader on a small model for a history that must be read whole; reading production. |
 
 ## 11. Checklist with Definition of Done
 
@@ -683,7 +683,7 @@ it read, with the owner there to see it.
 - [ ] AC-325 — rotation at the soft size, the owner's keys, the compaction hook and the restart in `scripts/e2e_boss.py`.
 - [ ] AC-326 — the card, the prepared comment, the answer by a rule and its refusals in `terminumd` tests.
 - [ ] AC-327 — terminumd's second line and the queue's hold and release in `terminumd` tests and `scripts/e2e_boss.py`.
-- [ ] AC-330 — rows, an item, the search and the reader against fixture transcripts of both agents in `terminumd` tests; a real session's history in `scripts/e2e_boss.py`.
+- [ ] AC-330 — rows, an item and the search against fixture transcripts of both agents in `terminumd` tests; a real session's history in `scripts/e2e_boss.py`.
 - [ ] AC-331 — reading, the outside and the secret's shape in `terminumd` tests.
 - [ ] AC-332 — a mark by the session and by the Boss, the process's end and the time's passing on a private tmux in `scripts/e2e_boss.py`.
 - [ ] AC-333 — the owner's turn and terminumd's, the card's Confirm and its stale call in `terminumd` tests and `scripts/e2e_boss.py`.
