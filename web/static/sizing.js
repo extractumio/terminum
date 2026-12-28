@@ -48,15 +48,16 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
   const fit = (more = 0) => view.gridFit(view.chosenSize(), more);
   /** The px of the page's main column beside the terminal: docked Files, a quick shell at its side. */
   const beside = () => { const t = term.offsetWidth; return t ? Math.max(0, $("main").clientWidth - t) : 0; };
-  /** The grid to send: that one, with `most`, the columns the view would hold with those panels
-   *  closed (terminumd keeps a coding agent's width while only they make the view narrower, AC-13); where the pane
-   *  keeps its rows, the most the view held at this width (the view scrolls those it does not hold). */
+  /** The grid to send: that one, with `most`, the widest window of a coding agent this page leaves as it is
+   *  (terminumd, AC-13): the columns the view would hold with those panels closed; where the pane keeps its rows
+   *  (a touch screen: the most the view held at this width, the view scrolls those it does not hold), the widest
+   *  grid: a touch screen never makes such a window narrower, it re-flows it (AC-04). */
   function grid(alt) {
     const g = fit(), more = beside(), most = more ? fit(more).cols : g.cols;
     if (!keeps(alt) || !holds(g)) return { ...g, most };
     const rows = Math.max(g.rows, tallest.get(g.cols) ?? 0);
     tallest.set(g.cols, rows);
-    return { cols: g.cols, rows, most };
+    return { cols: g.cols, rows, most: bounded(Infinity) };
   }
 
   function sendSize(typing, alt) {

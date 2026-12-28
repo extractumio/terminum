@@ -37,7 +37,9 @@ install commands: [README](../README.md). Exact behavior and limits: the specs
 - Where a coding agent (Claude Code in its default TUI) draws on the normal screen, looking
   changes nothing: only typing sizes its window. Such an agent prints its answer again at every
   new size, and tmux's history would hold it twice. Until you type, the pane is re-flowed to
-  your view.
+  your view. A phone or a tablet never makes such a window narrower, typing included: it keeps
+  re-flowing the window a computer sized, so going from one device to the other prints nothing
+  again; a session started on the phone gets the computer's width at the computer's first key.
 - In a window of several panes the one you look at is zoomed, the layout kept; only typing
   shrinks the window. Your own tmux, or a tmux client showing that window, keeps its layout
   unzoomed.
