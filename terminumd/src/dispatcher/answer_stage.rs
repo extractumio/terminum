@@ -14,6 +14,10 @@ use crate::tasks::ops::Task;
 use crate::tasks::store::Store;
 use crate::tmux::{args::quote, server::Link};
 
+/// How long the stand-in may take to draw its box or to take a prompt: a busy machine's seconds, never waited out
+/// where it answers.
+const READY: Duration = Duration::from_secs(20);
+
 /// A session the human opened: a private tmux, the stand-in for `kind` in front, unmarked, its box idle with `draft`.
 pub(super) struct Theirs {
     pub(super) tm: crate::testutil::Tmux,
@@ -38,7 +42,7 @@ impl Theirs {
         Arc::get_mut(&mut app).unwrap().tasks = Arc::new(Store::open(root.join("kanban.sqlite")));
         let server = &app.tmux.local;
         server.sync_clients(&["main".into()]).unwrap();
-        tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::time::timeout(READY, async {
             while !server.connected() { tokio::time::sleep(Duration::from_millis(20)).await; }
             crate::lists::refresh_server(&app, server).await;
             while matches!(gate::read(server, &pane, kind).await, Ok(Screen::Unknown) | Err(_)) {
@@ -69,16 +73,31 @@ impl Theirs {
     }
 
     pub(super) async fn press(&self, id: &str, body: Value) -> (StatusCode, Value) {
-        let api = crate::dispatcher::api::routes().with_state(self.app.clone());
-        let response = api.oneshot(Request::post(format!("/api/tasks/{id}/answer"))
-            .header("Content-Type", "application/json").body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        self.call(Request::post(format!("/api/tasks/{id}/answer")).header("Content-Type", "application/json").body(Body::from(body.to_string())).unwrap()).await
+    }
+
+    /// Cancel of the answer kept for `id`.
+    pub(super) async fn cancel(&self, id: &str) -> (StatusCode, Value) {
+        self.call(Request::delete(format!("/api/tasks/{id}/answer")).body(Body::empty()).unwrap()).await
+    }
+
+    async fn call(&self, request: Request<Body>) -> (StatusCode, Value) {
+        let response = crate::dispatcher::api::routes().with_state(self.app.clone()).oneshot(request).await.unwrap();
         let status = response.status();
         (status, serde_json::from_slice(&to_bytes(response.into_body(), 64_000).await.unwrap()).unwrap())
     }
 
+    /// A press its session cannot take now: kept, then cancelled; why it did not go.
+    pub(super) async fn kept(&self, id: &str, body: Value) -> String {
+        let (status, said) = self.press(id, body).await;
+        assert_eq!((status, &said["kept"]), (StatusCode::OK, &json!(true)), "{said}");
+        assert_eq!(self.cancel(id).await.0, StatusCode::OK);
+        said["why"].as_str().unwrap_or_default().to_string()
+    }
+
     /// What the stand-in took as prompts, once `count` came.
     pub(super) async fn prompts(&self, count: usize) -> Vec<String> {
-        tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::time::timeout(READY, async {
             loop {
                 let said: Vec<String> = std::fs::read_to_string(&self.log).unwrap_or_default().lines()
                     .filter_map(|l| l.strip_prefix("PROMPT:")).map(str::to_string).collect();

@@ -239,10 +239,36 @@ pub(super) async fn holds(app: &Shared, server: &Server, pane: &str, asker: Opti
     }
 }
 
-/// What AC-285's typing missed, and whether tmux took the paste before it.
+/// What AC-285's typing missed, whether tmux took the paste before it, and whether the miss is one that does not
+/// pass by itself (the pane is Dispatcher's, no agent or another one is in front): a press is refused on it, never kept.
 pub(super) struct Undelivered {
     pub miss: Miss,
     pub pasted: bool,
+    pub lasting: bool,
+}
+
+/// How long AC-285's typing waits for the pane's typing queue: a slow server holds up neither a press nor the walk.
+const QUEUE: Duration = Duration::from_secs(5);
+/// Each tmux client: whether it is a control client, the pane it shows, and when its last key came (its server's
+/// clock, in seconds).
+const CLIENTS: &str = "list-clients -F '#{client_control_mode}\t#{pane_id}\t#{client_activity}'";
+
+/// Whether a human pressed a key within `quiet` in a tmux client attached to `pane` by hand: `clients` as `CLIENTS`
+/// lists them, `now` that server's clock in seconds. terminumd's own clients are control clients.
+fn at_the_keys(clients: &[String], now: i64, pane: &str, quiet: Duration) -> bool {
+    clients.iter().filter_map(|line| line.strip_prefix("0\t")?.split_once('\t'))
+        .any(|(shown, active)| shown == pane && active.parse::<i64>().is_ok_and(|at| now - at < quiet.as_secs() as i64))
+}
+
+/// Whether a human was at `pane`'s keys within `quiet` (AC-285's kept answer): in the page or by an agent's prompt
+/// there, as terminumd saw it, or in a tmux client attached by hand, as its server says.
+pub(super) async fn human_at(app: &Shared, server: &Server, pane: &str, quiet: Duration) -> Result<bool, String> {
+    if std::time::Instant::now().checked_sub(quiet).is_none_or(|since| app.inputs.human_since(&server.key(pane), since)) {
+        return Ok(true);
+    }
+    let now = server.run("display -p '%s'".to_string()).await?;
+    let now = now.first().and_then(|line| line.trim().parse().ok()).ok_or("tmux did not say its time")?;
+    Ok(at_the_keys(&server.run(CLIENTS.to_string()).await?, now, pane, quiet))
 }
 
 /// Pastes AC-285's fixed `text` for `task` into `pane`, a live session the human opened, and sends it (CLAUDE.md §2):
@@ -252,17 +278,19 @@ pub(super) struct Undelivered {
 /// be the one in front, and tmux judges the mark's value again too.
 pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by: Admitted<'_>, task: &str, text: &str, since: std::time::Instant) -> Result<(), Undelivered> {
     let Admitted { mark, turn } = by;
-    let before = |miss| Undelivered { miss, pasted: false };
+    let before = |miss| Undelivered { miss, pasted: false, lasting: false };
+    let never = |miss| Undelivered { miss, pasted: false, lasting: true };
     if has_stray(text) {
-        return Err(before(other("the words have control or invisible characters")));
+        return Err(never(other("the words have control or invisible characters")));
     }
-    let _held = server.typing(pane).lock_owned().await;
+    let _held = tokio::time::timeout(QUEUE, server.typing(pane).lock_owned()).await
+        .map_err(|_| before(other("its typing queue did not become available within 5 seconds")))?;
     let key = server.key(pane);
     let said = server.run(format!("display -p -t {pane} '#{{@terminum-run}}\t#{{pane_in_mode}}\t#{{pane_current_command}}'")).await.map_err(|e| before(other(format!("tmux does not answer: {e}"))))?;
     let fields: Vec<&str> = said.first().map_or(Vec::new(), |l| l.split('\t').collect());
     let field = |i: usize| fields.get(i).copied().unwrap_or("");
     if field(0) != mark.unwrap_or("") {
-        return Err(before(other("its pane is Dispatcher's")));
+        return Err(never(other("its pane is Dispatcher's")));
     }
     if field(1) != "0" {
         return Err(before(other("the pane is in a tmux mode")));
@@ -270,9 +298,9 @@ pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by
     let command = field(2);
     let marked = turn.and_then(turnmark::parse);
     let kind = app.hooks.agent_in_front(&key, command)
-        .ok_or_else(|| before(other(format!("no coding agent runs in front (its program: {command}): answer in its window"))))?;
+        .ok_or_else(|| never(other(format!("no coding agent runs in front (its program: {command}): answer in its window"))))?;
     if marked.as_ref().is_some_and(|m| m.agent != kind) {
-        return Err(before(other(format!("another coding agent runs in front than the one that asked (its program: {command}): answer in its window"))));
+        return Err(never(other(format!("another coding agent runs in front than the one that asked (its program: {command}): answer in its window"))));
     }
     // idle only on its hooks' word: Claude Code's box reads empty while it works. A record that says its turn's
     // state decides, also one that came back since the mark admitted the press (another conversation's: never);
@@ -291,7 +319,7 @@ pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by
     let busy = &busy;
     let (entered, pasted) = paste_and_enter(app, server, text, to, crate::inputs::Who::press("dispatcher.answer", task),
         move |_| async move { busy(since) }).await;
-    entered.map_err(|miss| Undelivered { miss, pasted })
+    entered.map_err(|miss| Undelivered { miss, pasted, lasting: false })
 }
 
 /// Where the gate types: the pane and its server's client, the run's mark the pane must still hold (none: no run's),
@@ -377,4 +405,18 @@ async fn deliver_locked(app: &Shared, run: &Run, server: &Server, pane: &str, te
     paste_and_enter(app, server, text, to, who, move |enter| async move {
         if enter && !matches!(delivery, Delivery::Normal { .. }) { Ok(()) } else { delivery.check(app, run, key).await }
     }).await.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ac285_a_key_in_a_client_attached_by_hand_counts_as_a_human_at_the_pane() {
+        let clients = ["0\t%3\t1000".to_string(), "1\t%3\t1059".into(), "0\t%4\t1059".into(), "0\t%3\t".into()];
+        let minute = Duration::from_secs(60);
+        assert!(at_the_keys(&clients, 1059, "%3", minute), "a key 59 s ago");
+        assert!(!at_the_keys(&clients, 1060, "%3", minute), "a minute of quiet");
+        assert!(!at_the_keys(&clients[1..], 1060, "%3", minute), "terminumd's own control client, another pane's client, one of no time");
+    }
 }

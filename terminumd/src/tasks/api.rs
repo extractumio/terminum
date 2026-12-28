@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use axum::extract::{Path, Query as Params, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use rusqlite::Transaction;
 use serde::Serialize;
@@ -39,8 +39,7 @@ pub fn routes() -> Router<Shared> {
         .merge(super::schedulesapi::routes())
         .merge(crate::dispatcher::api::routes())
         .route("/api/tasks/{id}", get(super::windowapi::window).patch(change))
-        .route("/api/tasks/{id}/comments", post(add_comment))
-        .route("/api/tasks/{id}/comments/{event}", patch(edit_comment).delete(drop_comment))
+        .merge(super::commentapi::routes())
         .route("/api/tasks/{id}/purge", post(purge))
         .route("/api/tasks/{id}/archive", post(archive))
         .route("/api/tasks/{id}/seen", post(seen))
@@ -173,11 +172,12 @@ async fn board(State(app): State<Shared>, Params(q): Params<HashMap<String, Stri
         let finished: Vec<&str> = tasks.iter().filter(|t| crate::dispatcher::plan::finished(&t.status)).map(|t| t.key.as_str()).collect();
         let spent = crate::dispatcher::usage::of_tasks(tx, &finished)?;
         let queue = crate::integrate::column::marks(tx, &tasks, ops::now())?;   // what a card says of the integration queue (AC-193)
+        let kept = crate::dispatcher::answer::kept::on_cards(tx, &keys)?;       // an answer kept for its session (terminum-dispatcher.md AC-285)
         let counts = if with_counts { Some((query::counts(tx, &filter)?, crate::dispatcher::pool::board(tx)?)) } else { None };
-        Ok((tasks, counts, run_marks, on_agents, spent, boxes, (waits, from, queue)))
+        Ok((tasks, counts, run_marks, on_agents, spent, boxes, (waits, from, queue, kept)))
     }).await;
     match done {
-        Ok((tasks, counts, run_marks, on_agents, spent, mut boxes, (waits, from, queue))) => {
+        Ok((tasks, counts, run_marks, on_agents, spent, mut boxes, (waits, from, queue, kept))) => {
             let layout = app.layout.read();
             let linked = tasks.iter().any(|t| t.session.is_some());
             let rows: HashMap<&str, &Value> = crate::page::marks::layout_rows(&layout).filter(|_| linked).filter_map(|it| Some((it["id"].as_str()?, it))).collect();
@@ -203,6 +203,9 @@ async fn board(State(app): State<Shared>, Params(q): Params<HashMap<String, Stri
                 }
                 if let Some(q) = queue.get(&t.key) {
                     v["queue"] = q.clone();
+                }
+                if let Some(why) = kept.get(&t.key) {
+                    v["answer_kept"] = json!(why);
                 }
                 v
             }).collect();
@@ -420,41 +423,8 @@ async fn change(State(app): State<Shared>, Path(id): Path<String>, Json(body): J
     Json(answered).into_response()
 }
 
-async fn add_comment(State(app): State<Shared>, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
-    let (wanted, said, attached) = (id.clone(), text(&body, "text").unwrap_or_default(), crate::config::strings(&body["files"]));
-    let done = store(&app, move |tx| {
-        let event = ops::comment(tx, HUMAN, &wanted, &said, ops::now())?;
-        files::attach(tx, &attached, &wanted, Some(&event))?;
-        Ok(json!({"event": event}))
-    }).await;
-    // its session hears of it on its next prompt or tool call (terminum-dispatcher.md AC-209)
-    if let Ok(v) = &done && let Some(event) = v["event"].as_str() {
-        super::notify::comment_added(&app, &id, event, None);
-    }
-    told_answer(&app, &id, done)
-}
-
-async fn edit_comment(State(app): State<Shared>, Path((id, event)): Path<(String, String)>, Json(body): Json<Value>) -> Response {
-    let (wanted, said, changed) = (id.clone(), text(&body, "text").unwrap_or_default(), event.clone());
-    let done = store(&app, move |tx| ops::change_comment(tx, HUMAN, &wanted, &event, Some(&said), ops::now())).await;
-    // a changed text is a new comment to its session (terminum-dispatcher.md AC-209)
-    if done == Ok(true) {
-        super::notify::comment_added(&app, &id, &changed, None);
-    }
-    told_answer(&app, &id, done.map(|_| json!({"ok": true})))
-}
-
-async fn drop_comment(State(app): State<Shared>, Path((id, event)): Path<(String, String)>) -> Response {
-    let wanted = id.clone();
-    let done = store(&app, move |tx| ops::change_comment(tx, HUMAN, &wanted, &event, None, ops::now()).map(|_| json!({"ok": true}))).await;
-    if done.is_ok() {
-        scrub(&app).await;
-    }
-    told_answer(&app, &id, done)
-}
-
 /// A purge's text also leaves the store's write-ahead log (AC-109).
-async fn scrub(app: &Shared) {
+pub(super) async fn scrub(app: &Shared) {
     let a = app.clone();
     let _ = tokio::task::spawn_blocking(move || a.tasks.checkpoint()).await;
 }

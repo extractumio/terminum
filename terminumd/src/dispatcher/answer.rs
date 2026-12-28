@@ -13,7 +13,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::gate::{self, Miss};
+use super::gate;
 use super::places::linked_panes;
 use super::{runs, store, waits};
 use crate::app::Shared;
@@ -23,23 +23,22 @@ use crate::tasks::store::HUMAN;
 use crate::tasks::{choices, comments};
 use crate::tmux::PaneState;
 
+#[path = "answer_kept.rs"]
+pub(crate) mod kept;
+#[path = "answer_later.rs"]
+pub(super) mod later;
+#[path = "answer_type.rs"]
+mod typing;
+use typing::{Theirs, Tried, NOT_READ, UNREAD};
+
 /// What a transaction that only tries a press's writes answers, so the store rolls them back.
 const TRIED: &str = "tried";
 /// Continue with Recommended's comment, the human's answer as RUN carries it (AC-122).
 pub(crate) const RECOMMENDED: &str = "Go ahead with the recommended answer(s).";
-const NOT_READ: &str = "Its session's server is not read now: answer in its window, or once that server answers.";
-/// Its session is a run of Dispatcher's other than a + Session's: another task's, or a Supervisor round's.
-const OTHER_RUN: &str = "Its session is Dispatcher's run of other work: answer in its window, or once that run ends.";
-/// Its pane holds another conversation than the one that asked, or none its hooks said: a pane number tmux gave
-/// again after a restart may hold another agent (CLAUDE.md §2).
-const NOT_THE_ASKER: &str = "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again.";
-/// Neither terminumd's record of its hooks nor the pane's own mark says which conversation the pane holds: its agent
-/// took no prompt since the mark is kept.
-const NOT_HEARD: &str = "Its session's agent has not been heard from since terminumd restarted or its host's link dropped: answer in its window, or here after its next turn there.";
-/// With no record of its hooks, the pane's mark says its turn is at work: so it is, or its end was not marked.
-const NO_END: &str = "Its session's agent is at work, or its last turn's end was not heard (an interrupt, work in the background): answer in its window, or here after its next turn there.";
 /// Close and Accept and close are refused while a run holds the task.
 const HELD: &str = "Its run holds it: give up on the run first.";
+/// One at a time on a task: a press, Cancel, and the walk's try of its kept answer (`later.rs`).
+const BUSY: &str = "It is being answered or run now: try again in a moment.";
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -69,6 +68,12 @@ impl Choice {
             Choice::Option => format!("{id}: the human chose from your options on the board. Read the choice by execute_tool(\"get_task\", {{id}}) and go on with the task with it."),
             _ => format!("{id}: the human answered your questions on the board. Read the answer by execute_tool(\"get_task\", {{id}}) and go on with the task, taking it into account."),
         }
+    }
+
+    /// The fixed words of an answer kept and typed later (`later.rs`): it is not fresh, and the human may have
+    /// said more in the session since.
+    fn later(id: &str) -> String {
+        format!("{id}: the human answered your questions on the board earlier, while this session could not take it. Read the answer by execute_tool(\"get_task\", {{id}}) and go on with the task with it; what the human told you here since then goes first.")
     }
 }
 
@@ -116,7 +121,8 @@ enum Found {
     Run,
 }
 
-#[derive(Deserialize)]
+/// A press as the page sends it; a kept answer holds it whole (`kept.rs`).
+#[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 struct Press {
     #[serde(flatten)]
@@ -127,8 +133,15 @@ struct Press {
     files: Vec<String>,
 }
 
+impl Press {
+    /// The human's answer in words, as its comment keeps it.
+    fn words(&self) -> String {
+        self.answered.words(self.text.clone())
+    }
+}
+
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route("/api/tasks/{id}/answer", post(press))
+    Router::new().route("/api/tasks/{id}/answer", post(press).delete(later::cancel))
 }
 
 async fn press(State(app): State<Shared>, Path(id): Path<String>, Json(body): Json<Press>) -> Response {
@@ -137,6 +150,13 @@ async fn press(State(app): State<Shared>, Path(id): Path<String>, Json(body): Js
         told(&app, &id);
     }
     answer(done)
+}
+
+/// The one press, Cancel or try at a time on the task `id`: held while it lasts.
+async fn hold(app: &Shared, id: &str) -> Result<super::Held, String> {
+    let wanted = id.to_string();
+    let key = store(app, move |tx| ops::key_of(tx, &wanted)).await?;
+    super::Held::take(app, |d| &d.pressing, &format!("task:{key}")).ok_or_else(|| BUSY.to_string())
 }
 
 /// The history's line of a press that went: its choice, the question, the column it left, how it went.
@@ -167,6 +187,7 @@ pub(super) async fn going(app: &Shared, id: &str, answered: Option<Answered>, ru
 /// recorded here; a live session the human opened, typed; else the page goes on with RUN, its comment the answer
 /// (`{run, comment}`), and RUN keeps what it went with (`going`).
 async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
+    let _held = hold(app, id).await?;
     let Press { answered: a, text, files } = body;
     let text = text.trim().to_string();
     if gate::has_stray(&text) {
@@ -189,36 +210,32 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     let found = store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
         choices::still_waits(tx, &t, &q)?;
-        let last = runs::last_of(tx, &t.key)?;
+        if kept::has(tx, &t.key)? {
+            return Err(kept::ALREADY.to_string());
+        }
         // the Supervisor's own card: asked by it on a task no agent ever ran or held, so no agent goes on with it; the
         // owner's option is recorded for the Supervisor to act on (terminum-supervisor.md AC-230)
-        if last.is_none() && t.session.is_none() && pressed.picks(tx)?.is_some()
+        if runs::last_of(tx, &t.key)?.is_none() && t.session.is_none() && pressed.picks(tx)?.is_some()
             && choices::asker(tx, &q)? == Some(crate::roles::supervisor::user(&t.project)) {
             return went(tx, &wanted, &pressed, "recorded").map(Found::Recorded);
         }
-        // a session linked to it that no run of its holds is one the human opened
-        let Some(key) = t.session.clone().filter(|s| last.is_none_or(|r| r.pane_key.as_ref() != Some(s))) else { return Ok(Found::Run) };
-        // a + Session's pane is the human's, marked by its run with no task (AC-142, AC-204)
-        let mark = match runs::in_pane(tx, &key)? {
-            Some(r) if r.ad_hoc() && runs::started(tx, &r.id)?.0 == runs::How::Session => Some(r.id),
-            Some(_) => return Err(OTHER_RUN.to_string()),
-            None => None,
-        };
-        Ok(Found::Theirs(Box::new(Theirs { asker: choices::asked_in(tx, &q)?, task: t, key, mark })))
+        Ok(typing::theirs(tx, t, &q)?.map_or(Found::Run, |theirs| Found::Theirs(Box::new(theirs))))
     }).await?;
-    let words = a.words(text);
+    let press = Press { answered: a.clone(), text, files };
     let theirs = match found {
         Found::Recorded(chosen) => {
             if let Some(event) = chosen { choices::announce(app, id, &event); }
             return Ok(json!({"recorded": true}));
         }
         Found::Theirs(theirs) => theirs,
-        Found::Run => return on_as_run(app, id, &a, words).await,
+        Found::Run => return on_as_run(app, id, &a, press.words()).await,
     };
     match linked_panes(app, id, &[]).await(&theirs.key) {
-        PaneState::Open => typed(app, *theirs, a, words, files).await,
-        PaneState::Unread | PaneState::Unwatched => Err(NOT_READ.to_string()),
-        PaneState::Closed => on_as_run(app, id, &a, words).await,
+        PaneState::Open => typed(app, *theirs, press).await,
+        // a host whose link is down comes back; the user's own server not attached may never
+        PaneState::Unread => keep_for_later(app, &theirs, press, UNREAD.to_string()).await,
+        PaneState::Unwatched => Err(NOT_READ.to_string()),
+        PaneState::Closed => on_as_run(app, id, &a, press.words()).await,
     }
 }
 
@@ -226,15 +243,6 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
 async fn on_as_run(app: &Shared, id: &str, a: &Answered, words: String) -> Result<Value, String> {
     tried(app, id, a).await?;
     Ok(json!({"run": true, "comment": words}))
-}
-
-/// A task linked to a session the human opened, the conversation that asked it there, and the mark of its + Session's
-/// run, if one.
-struct Theirs {
-    task: ops::Task,
-    key: String,
-    asker: Option<String>,
-    mark: Option<String>,
 }
 
 /// A press that went: an option's, or Continue with Recommended's on a question with recorded options, carries its
@@ -300,6 +308,7 @@ fn close_out(tx: &rusqlite::Transaction, t: &ops::Task, a: &Answered, way: &str,
     if waits::of_task(tx, &t.key)?.is_some() {
         waits::take_out(tx, &t.id)?;
     }
+    later::closed(tx, t)?;
     if !text.is_empty() {
         comments::keep_human_comment(tx, &t.id, text, attached, ops::now())?;
     }
@@ -341,58 +350,29 @@ fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attac
     Ok(json!({"archived": true}))
 }
 
-/// The answer into a live session the human opened (CLAUDE.md §2), only while it holds the conversation that asked,
-/// on terminumd's record of its hooks or the pane's own mark (`gate::holds`):
-/// the press's comment (Answer's text, or the other presses' words, as RUN keeps them) and its option are kept first,
-/// as the agent reads them by get_task once the fixed words go in; a press tmux took no paste of keeps nothing.
-async fn typed(app: &Shared, theirs: Theirs, a: Answered, text: String, attached: Vec<String>) -> Result<Value, String> {
-    let since = std::time::Instant::now();
-    let Theirs { task, key, asker, mark } = theirs;
-    let (server, pane) = app.tmux.resolve(&key).ok_or("Its session is gone.")?;
-    let turn = gate::holds(app, &server, &pane, asker.as_deref()).await.map_err(|why| match why {
-        gate::NotHeld::Other => NOT_THE_ASKER.to_string(),
-        gate::NotHeld::NotHeard => NOT_HEARD.to_string(),
-        gate::NotHeld::NoEnd => NO_END.to_string(),
-        gate::NotHeld::NotRead => NOT_READ.to_string(),
-    })?;
-    let _held = super::Held::take(app, |d| &d.pressing, &format!("task:{}", task.key)).ok_or("A Run is already being prepared.")?;
-    // the task's own ID, never the route's spelling of it
-    let (id, session, choice, pressed) = (task.id.clone(), key.clone(), a.choice, a.clone());
-    let kept = store(app, move |tx| {
-        let t = ops::get(tx, &id)?;
-        choices::still_waits(tx, &t, &pressed.question)?;
-        ops::check_free(tx, &session, &task.key)?;
-        // the choice first, so a press again after a miss finds its comment the latest and keeps no second one
-        let chosen = choose(tx, &t, &pressed)?;
-        // only Answer's files go: the other presses leave the field and its files unsent
-        let files = if choice == Choice::Answer { &attached[..] } else { &[] };
-        let (comment, new) = comments::keep_human_comment(tx, &id, &text, files, ops::now())?;
-        Ok((new.then_some(comment), chosen))
-    }).await?;
-    let (comment, chosen) = kept;
-    if let Err(gate::Undelivered { miss, pasted }) = gate::deliver_theirs(app, &server, &pane, gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref() }, &task.id, &choice.typed(&task.id), since).await {
-        // pasted, it may still be sent: the agent then reads the answer it was told of
-        if !pasted {
-            let events: Vec<String> = comment.into_iter().chain(chosen).collect();
-            store(app, move |tx| events.iter().try_for_each(|event| comments::retract(tx, event))).await?;
+/// The answer into a live session the human opened (`answer_type.rs`): typed now, or, where the session cannot take
+/// it now for a reason that passes by itself, kept for it (`answer_kept.rs`); refused where the reason does not.
+async fn typed(app: &Shared, theirs: Theirs, press: Press) -> Result<Value, String> {
+    let words = press.words();
+    match typing::try_typing(app, &theirs, &press.answered, &words, &press.files, false).await? {
+        Tried::Went => {
+            app.dispatcher.later.typed(&theirs.key);
+            Ok(json!({"typed": theirs.key}))
         }
-        return Err(match miss {
-            Miss::NotEmpty(_) => "The session is not at an empty input box: answer there first".to_string(),
-            Miss::Other(why) => format!("Not delivered: {why}"),
-        });
+        Tried::Pasted(said) | Tried::Missed { said, lasting: true, .. } => Err(said),
+        Tried::Missed { why, .. } => keep_for_later(app, &theirs, press, why).await,
     }
-    let id = task.id.clone();
+}
+
+/// The press kept for its session, `why` it did not go now: the walk types it once the session can take it.
+async fn keep_for_later(app: &Shared, theirs: &Theirs, press: Press, why: String) -> Result<Value, String> {
+    let (id, session, said) = (theirs.task.id.clone(), theirs.key.clone(), why.clone());
     store(app, move |tx| {
-        keep(tx, &id, &a, "typed")?;
-        ops::move_marked(tx, HUMAN, &id, "IN PROGRESS", Some(("answered", "the human answered on the board")), ops::now())
+        let t = ops::get(tx, &id)?;
+        choices::still_waits(tx, &t, &press.answered.question)?;
+        kept::add(tx, &t.key, &session, &press, &said, ops::now())
     }).await?;
-    // one notice a press: the choice's tells its session, as RUN's does
-    match (chosen, comment) {
-        (Some(event), _) => choices::announce(app, &task.id, &event),
-        (None, Some(event)) => crate::tasks::notify::comment_added(app, &task.id, &event, None),
-        (None, None) => {}
-    }
-    Ok(json!({"typed": key}))
+    Ok(json!({"kept": true, "why": why}))
 }
 
 #[cfg(test)]

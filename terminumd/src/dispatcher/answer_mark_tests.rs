@@ -32,13 +32,14 @@ async fn ac285_after_a_restart_the_answer_goes_on_the_panes_own_mark() {
         let stage = Theirs::new(&format!("answer-mark-{kind}"), kind, "").await;
         let (task, question) = stage.asked_here(kind, json!({}));
         forgotten(&stage);
-        // no mark: an agent that took no prompt since the mark is kept
-        assert_eq!(refused(&stage, &task.id, &question).await, NOT_HEARD);
+        let recommended = || json!({"choice": "recommended", "question": question});
+        // no mark: an agent that took no prompt since the mark is kept. The answer is kept for its next turn's end
+        assert!(stage.kept(&task.id, recommended()).await.starts_with("its agent has not been heard from since terminum restarted"));
         // its turn at work as its prompt's hook marked it, or its end never marked (an interrupt, work in the background)
         marked(&stage, &turnmark::value(kind, "conv-1", "t1", false).unwrap());
-        assert_eq!(refused(&stage, &task.id, &question).await, NO_END);
+        assert_eq!(stage.kept(&task.id, recommended()).await, "its agent is at work, or its last turn's end was not heard");
         assert!(stage.typed_nothing());
-        assert!(!history(&stage.app.tasks, &task.id).iter().any(|e| e["kind"] == "answer"), "a refused press keeps nothing");
+        assert!(!history(&stage.app.tasks, &task.id).iter().any(|e| e["kind"] == "answer"), "a press that did not go writes nothing");
         // its turn over, as that turn's own end marked it
         marked(&stage, &turnmark::value(kind, "conv-1", "t1", true).unwrap());
         let (status, said) = stage.press(&task.id, json!({"choice": "answer", "question": question, "text": "Use v2"})).await;
@@ -58,10 +59,11 @@ async fn ac285_a_mark_of_another_conversation_or_agent_gets_nothing() {
     // another conversation took the pane while terminumd was away
     marked(&stage, "claude conv-2 t1 over");
     assert_eq!(refused(&stage, &task.id, &question).await, NOT_THE_ASKER);
-    // words no hook of terminum's writes
+    // words no hook of terminum's writes: an agent not heard from, its answer kept, nothing typed
     for value in ["claude conv-1 t1 done", "conv-1 over", "claude conv-1 t1 over now"] {
         marked(&stage, value);
-        assert_eq!(refused(&stage, &task.id, &question).await, NOT_HEARD, "{value}");
+        let why = stage.kept(&task.id, json!({"choice": "recommended", "question": question})).await;
+        assert!(why.starts_with("its agent has not been heard from"), "{value}: {why}");
     }
     // the mark names Codex's conversation, Claude Code is in front
     marked(&stage, "codex conv-1 t1 over");
@@ -81,7 +83,7 @@ async fn ac285_a_record_that_says_the_turns_state_decides_before_the_mark() {
     marked(&stage, "claude conv-1 t1 over");
     // its hooks said a prompt since: the record decides, whatever the mark says
     stage.app.hooks.apply(&key, &json!({"agent": "claude", "event": "UserPromptSubmit", "session": "conv-1", "turn": "t2"}), now());
-    assert_eq!(refused(&stage, &task.id, &question).await, "Not delivered: the agent is working");
+    assert_eq!(stage.kept(&task.id, json!({"choice": "recommended", "question": question})).await, "the agent is working");
     // a record made again by a late event knows its conversation alone: another one's refuses, the asker's asks the mark
     let late = |conversation: &str| {
         forgotten(&stage);
