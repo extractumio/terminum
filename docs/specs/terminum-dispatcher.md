@@ -92,7 +92,7 @@ Open questions:
 | AC-205 | [MUST / P0] | A run Dispatcher started whose task was IN PROGRESS when its tmux server ended resumes by itself once the server is back, as RUN would, with fixed words that say so; a window closed by hand, a task not in progress, a run with nothing to resume, and a server that ends again within an hour of such a resume do not. |
 | AC-156 | [MUST / P0] | A run starts its agent's command as the operator wrote it, its permissions and model included; Dispatcher adds only the inline TUI in the agent's own process with Codex's update menu off (§9), the effort and, going on, the resume of its conversation; going on starts the agent's command as the pool has it then. |
 | AC-157 | [MUST / P0] | An agent that needs a human asks by `ask_human`: its questions, written for a newcomer to understand on one reading (plain words, every internal name, code, ID or hash with what it is or left out) as why a person is needed (one sentence), the recommended answers with why and the other options (one decision a numbered question, each option saying what happens next), then the whole issue (one paragraph), stay on the task, the task waits for the human, and once the agent's turn is over its session closes; the task keeps its agent and conversation, and RUN resumes that conversation with the human's answers. Recorded options and choices: terminum-supervisor.md AC-230. |
-| AC-285 | [MUST / P0] | A task waiting on its agent's question offers Answer, Continue with Recommended, its recorded options (with several questions, a pick for each, sent together) and Close, whoever ran it and whether its session lives, and Accept and close in Continue with Recommended's place on a question that asks only to check a finished result (ask_human's closes): an answer goes on in the conversation as RUN does, or, in a live session the human opened, as fixed words with the task's ID typed once through the §9 gate; Close fails and archives it; Accept and close makes it DONE with no agent run; each press is refused on a question no longer waiting, and is kept in the task's history with the question, the choice and the move. |
+| AC-285 | [MUST / P0] | A task waiting on its agent's question offers Answer, Continue with Recommended, its recorded options (with several questions, a pick for each, sent together) and Close, whoever ran it and whether its session lives, and Accept and close in Continue with Recommended's place on a question that asks only to check a finished result (ask_human's closes): an answer goes on in the conversation as RUN does, or, in a live session the human opened, as fixed words with the task's ID typed once through the §9 gate, at the press or, kept while that session cannot take it, within 24 hours of it unless cancelled; Close fails and archives it; Accept and close makes it DONE with no agent run; each press is refused on a question no longer waiting, and is kept in the task's history with the question, the choice and the move. |
 | AC-294 | [MUST / P0] | A task unanswered in WAIT FOR HUMAN for 24 hours is FAILED by Dispatcher, saying so; what it asked stays on it and RUN goes on in its conversation; one that asked only to check its finished result says so, asking a human to move it to DONE if it holds; one answered and queued for its agent, one whose agent waits in its window, one the Supervisor asked on and a batch's integration task are not. |
 | AC-158 | [MUST / P0] | A RUN the human queued at an agent or project limit (AC-169), or a schedule's task with no room (terminum-schedules.md AC-161), waits for a slot, schedules first, then in queue order. A human can cancel it. Moving or archiving its primary task or deleting its agent also cancels it. While it waits, agents can read and comment on every task it carries, and requests to move or finish any member are refused. |
 | AC-210 | [MUST / P0] | An agent whose task cannot go on before other tasks of its project are DONE says so by `wait_for_task`, never by asking a human: they join its Blocked by with its reason, the task waits in TODO with no clock and no queue place, its session closes once the turn is over, and Dispatcher goes on with it in the same conversation, as who started the run, once every one is DONE; one of them FAILED, archived or deleted asks a human instead; while its project's Auto-Dispatch is off, a wait on a TODO task that no run or session holds and no press carries gives the human a line naming that task, until it runs, is queued or is DONE. |
@@ -1758,7 +1758,7 @@ Scenario: AC-157 failure — not its task
 
 ### AC-285 — Answering a waiting task [MUST / P0]
 
-The maintainer's decision: one way to answer every task its agent asked on, whoever started the session and whether it lives; terminum may type into a live session the human opened only AC-285's fixed words, never the human's text.
+The maintainer's decision: one way to answer every task its agent asked on, whoever started the session and whether it lives; terminum may type into a live session the human opened only AC-285's fixed words, never the human's text; an answer that session cannot take at the press is kept for it and typed once it can, within 24 hours, the human free to cancel it.
 
 ```gherkin
 Scenario: AC-285 happy path — the keys
@@ -1781,20 +1781,63 @@ Scenario: AC-285 happy path — Answer in a live session the human opened
   And API-12 is IN PROGRESS
   And the human's text is never typed: the agent reads it as data by get_task
 
-Scenario: AC-285 failure — that live session cannot take it now
-  Given %8's agent is working, or its hooks recorded no end of its turn, its box holds a draft or a question, the pane is in a tmux mode, another program is in front, or a human typed there since the press
-  When the user presses Answer
-  Then nothing is typed, nothing is kept, API-12 stays in WAIT FOR HUMAN, the answer stays in the field, and the window says why, as RUN does ("The session is not at an empty input box: answer there first")
-  And once tmux took the paste, a miss after it (no echo, no Enter) keeps the answer: the words may still be sent, and the agent reads what it was told of
-  When another program than Claude Code or Codex is in front (§9 "Which agent is in front"), a shell among them
-  Then it is refused with "no coding agent runs in front (its program: zsh): answer in its window"
+Scenario: AC-285 happy path — that live session cannot take it now: the answer is kept
+  Given %8's agent is working, or its hooks recorded no end of its turn, its box holds a draft or a question, the pane is in a tmux mode, a human typed there since the press, its typing queue stays taken for 5 seconds, or its tmux server is not read now
+  When the user writes "v2" and presses Answer
+  Then nothing is typed and the answer is kept for %8: the window says "Answer kept for its session: the agent is working. It goes in once the session can take it." and closes, its field empty
+  And API-12 stays in WAIT FOR HUMAN with nothing written on it: no comment, no choice, no notice to its session (AC-209), so no agent reads by get_task an answer that was not delivered
+  And its card and its window's Status say "answer kept for its session", their hover why it has not gone; it needs no human meanwhile (terminum-kanban.md AC-117)
+  And Continue with Recommended and an option are kept the same way
+  And its window offers Cancel answer; Answer and Continue with Recommended are off, and another press is refused with "An answer is already kept for its session: cancel it first."
+
+Scenario: AC-285 happy path — a kept answer goes in
+  Given an answer kept for %8, its agent's turn ended since
+  When a walk comes (§9 "Kept answers")
+  Then every check of a press is read anew: the task, its question, its link, %8's state and the gate's
+  And no human's key came in %8 for 60 s, from a page or from a terminal attached to its tmux session
+  And "v2" is kept as the human's comment, and once, into %8: "API-12: the human answered your questions on the board earlier, while this session could not take it. Read the answer by execute_tool("get_task", {id}) and go on with the task with it; what the human told you here since then goes first."
+  And API-12 is IN PROGRESS, its history keeping the press as typed
+  And a try types or waits, nothing else: it starts no run and records no answer
+  And no kept answer is typed in terminumd's first 60 s, nor into a pane within 60 s of an answer typed there
+
+Scenario: AC-285 edge — a kept answer is typed at most once
+  Given a try takes %8's kept answer: it is marked in the store before tmux is touched
+  When tmux took no paste (a check missed)
+  Then the mark is cleared, what the try wrote is taken back, and the answer waits on, its card saying why
+  When tmux took the paste and its Enter did not go
+  Then the kept answer ends, "v2" stays as the human's comment, and API-12 says "The kept answer was pasted into its session and not sent: <why>. It stands in its input box: look in its window."
+  When terminumd stopped, or could not write, between that mark and the answer's end
+  Then the next try types nothing: "The kept answer did not go to its session: terminum stopped, or could not record it, while typing it: look in its window. It stays here as your comment."
+
+Scenario: AC-285 edge — Cancel answer
+  When the user presses Cancel answer in API-12's window
+  Then the kept answer is gone, its text and files back in the field after what is written there, and API-12's history says only "alex cancelled the answer kept for its session"
+  And its keys answer again
+  And a press, Cancel answer, Close, Accept and close and a try take one turn on a task: one under way refuses a key with "It is being answered or run now: try again in a moment.", and a try waits for the next walk
+
+Scenario: AC-285 edge — a kept answer that ends without going
+  When its question no longer waits (its agent asked again, the task moved, it was answered in its window)
+  Then it ends with "The kept answer did not go to its session: its question no longer waits for an answer. It was: v2", the text in that line alone: a comment would pass for the answer to a newer question
+  When a run of API-12 was started or queued, API-12 is no longer linked to %8, %8 is Dispatcher's run of other work, %8 closed, a file sent with it is gone, or %8 holds another conversation at two tries in a row
+  Then it ends saying which, "v2" kept as the human's comment ("It stays here as your comment."), Continue with Recommended or an option named in the line ("It was: Go ahead with the recommended answer(s).")
+  And nothing starts: for a closed %8 the line says "its session closed: answer again to run it on an agent"
+  When 24 hours passed since the press
+  Then it ends with "its session did not take it in 24 hours (<its last reason>)", and API-12 is FAILED by Dispatcher with "Its answer was kept, and its session did not take it in 24 hours (<its last reason>).", unless AC-294 leaves such a task alone
+  And Close and Accept and close end it with the task, "v2" kept as the human's comment
+  And an end that leaves API-12 waiting brings its human-wait line back, also one closed before (terminum-kanban.md AC-117)
+  But another program than a coding agent in front of %8 ends nothing: the answer waits for the agent's return, and its day ends it
+
+Scenario: AC-285 failure — a live session that will not take it
+  When another program than Claude Code or Codex is in front of %8 (§9 "Which agent is in front"), a shell among them, at the press
+  Then it is refused with "no coding agent runs in front (its program: zsh): answer in its window": nothing is typed or kept, API-12 stays in WAIT FOR HUMAN, and the answer stays in the field
   But Claude Code under a name terminum does not know ("claude-next"), in front as its session took its last prompt, takes the answer
   When %8 holds another conversation than the one that asked (its hooks name another, or with no record of them its turn mark does), or the question's asker was never said
   Then nothing is typed or kept: "Its session no longer holds the conversation that asked: answer in its window, or unlink the session and answer again."
   When %8 is Dispatcher's pane of other work (another task's run, a Supervisor round)
   Then it is refused with "Its session is Dispatcher's run of other work: answer in its window, or once that run ends."
-  When %8's tmux server is not read now, or is the user's own not attached
+  When %8's tmux server is the user's own, not attached
   Then it is refused with "Its session's server is not read now: answer in its window, or once that server answers."
+  And at a press, once tmux took the paste, a miss after it (no echo, no Enter) keeps the answer on the task: the words may still be sent, and the agent reads what it was told of
 
 Scenario: AC-285 edge — terminumd no longer holds what %8's hooks said
   Given terminumd restarted, or the link of %8's host dropped, since API-12's agent asked: its record of %8's hooks is gone, and an agent that waits sends no event
@@ -1804,9 +1847,9 @@ Scenario: AC-285 edge — terminumd no longer holds what %8's hooks said
   When the mark names another conversation
   Then it is refused as another conversation is
   When the mark says the turn is at work: so it is, or its end was never marked (Esc in Claude Code, work it started runs on in the background)
-  Then nothing is typed or kept: "Its session's agent is at work, or its last turn's end was not heard (an interrupt, work in the background): answer in its window, or here after its next turn there."
+  Then nothing is typed, and the answer is kept: "its agent is at work, or its last turn's end was not heard"
   When %8 holds no mark (its agent took no prompt since its hook keeps one, or tmux gave the pane's number again after a restart)
-  Then nothing is typed or kept: "Its session's agent has not been heard from since terminumd restarted or its host's link dropped: answer in its window, or here after its next turn there."
+  Then nothing is typed, and the answer is kept: "its agent has not been heard from since terminum restarted or its host's link dropped: it goes in after its agent's next turn in its window"
   And a record of its hooks that says its turn's state decides before the mark, also one that came back since the press; one that came back for another conversation refuses it
   And Claude Code under a name terminum does not know is refused with "no coding agent runs in front" until its next prompt: the program its hooks found in front went with the record
 
@@ -1885,6 +1928,7 @@ Scenario: AC-285 happy path — what is kept
   Then the task's history keeps a line "alex answered" / "alex chose Continue with Recommended" / "alex chose an option" / "alex chose options" / "alex closed it: not wanted" / "alex accepted the result and closed it", its data the choice (answer, recommended, option, archive, accept) with an option's ID or several questions' IDs, the question's event ID, the status it left, and how it went (run, typed, recorded, archive, accept)
   And the moves it makes are kept as every move is: from, to, who
   And a refused press keeps no line
+  And an answer kept for its session writes its line, its comment and its choice only when it goes; Cancel answer, and an end without going, each keep one line saying so
 ```
 
 ### AC-294 — A day without an answer [MUST / P0]
@@ -1921,6 +1965,12 @@ Scenario: AC-294 edge — answered and queued
   Then none of them fails by this clock, however long the room takes: no human is waited for
   When that wait is called off
   Then they are unanswered again, their day counted from where it started
+
+Scenario: AC-294 edge — an answer kept for its session
+  Given API-12 in WAIT FOR HUMAN, its answer kept for its session (AC-285)
+  Then this clock leaves it: the kept answer has 24 hours of its own, counted from the press, and fails API-12 at their end
+  When the kept answer ends without going sooner, cancelled or called off, and API-12 still waits
+  Then API-12's 24 hours count from that end, as from a key that did not move it on
 
 Scenario: AC-294 edge — a batch's integration task
   Given a batch's integration task waiting for a human (terminum-integration.md AC-194)
@@ -2814,6 +2864,8 @@ Codex's main UserPromptSubmit confirms its conversation ID. A SessionStart or an
 
 **Turn mark.** `terminum hook` keeps the main agent's conversation and turn in its pane's tmux option `@terminum-turn`: `<agent> <session> <turn> working|over`, by one tmux command on the pane's own server, whether or not a terminumd hears the event, so the mark outlives terminumd and a host's link and goes with the pane. A prompt sets `working` before its event is posted. A Stop, a StopFailure or Codex's Interrupt sets `over` only while the mark is that session's and turn's `working`, tmux comparing and setting in one command, once nothing holds the turn back (the plan's question, AC-97), never with work running on in the background or with no turn named: an end that comes late changes nothing. A SessionStart takes away another conversation's mark and makes none; a SessionEnd takes away its own; a subagent's events change nothing. A session or turn ID that has not an ID's shape (letters, digits and hyphens, at most 100) never reaches tmux: its prompt or start takes the mark away, as does an event the hook cannot read (one over its size). tmux is waited for at most 1 s. Only AC-285's gate reads the mark, only where terminumd's record of the pane's hooks says no turn's state; terminumd takes it off a pane whose record went because another program came in front. Limits: an agent killed while terminumd holds no record of its pane's hooks leaves its mark until an agent's hook next speaks there, so an agent of the same kind started there with no hook of terminum's, or a Codex before its first prompt, would be taken for it; a prompt whose mark tmux did not take within that second leaves the turn before it marked over.
 
+**Kept answers (AC-285).** A press its session cannot take is kept in the store, one a task: the press alone (choice, options, text, files), the pane it is for, why it did not go, when it was pressed; so it outlives terminumd, and nothing of it stands on the task. Dispatcher's walk tries each, oldest first, under the task's press turn: it reads the task, the question, the link and the pane's state anew, asks tmux when a key last came from any client but terminumd's own that shows the pane (`client_activity` against the server's clock), beside the keys pages sent, then goes through AC-285's gate as a press does. The try marks its answer in the store before tmux is touched and ends it once tmux took the paste; its 24 hours are read before each try. No try comes in terminumd's first 60 s (what was typed before it started is not known), within 60 s of a human's key in the pane, or within 60 s of an answer typed into that pane (its hooks may still say the turn before is over). The pane's typing queue is waited for at most 5 s. Agents' tools neither show, keep nor cancel a kept answer: the page's routes alone do. Limits: keys typed in a terminal attached by hand between the paste and its Enter are not seen; the turn mark's limits (above) hold for as long as an answer is kept.
+
 **The typing gate.** All in order, on the pane's typing queue so a human's keys cannot interleave; any miss types nothing, or no Enter, and the task says "Not delivered: <which>", but a miss of the request for a result says nothing: a later walk asks again (AC-123):
 
 1. The pane's `@terminum-run` is this run's.
@@ -2917,7 +2969,7 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 - [x] AC-304 — `web/test/limits.test.mjs`, `web/test/e2e_navlimits.mjs` (the session page, a session on a host and back, two machines in view, the board, a phone has none)
 - [x] AC-292 — `cargo test ac292` (readings per machine, failures per machine, the store's shape loads back), `cargo test usageask`
 - [ ] AC-156 — `cargo test tasks::agents`, `cargo test dispatcher::press`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_livedispatcher.mjs` (the inline words), `SECURITY.md` carries the operator's command
-- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, each press's comment kept, the asking conversation required, with terminumd's record of its hooks gone the pane's turn mark alone admitting it, each of the mark's refusals, tmux judging the mark as it types, the mark taken off a pane whose program changed, each refusal of its gate, Close, Accept and close and its refusals, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test -- hookstate::front_tests ac285_a_slow_tmux` (the program in front bound by its hooks whatever its name, never a shell nor another session's, a prompt asking only while none was found; a start or a prompt applied within the hook's budget while tmux answers a second late), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked), `cargo test hookturn turnmark` (the hook's mark in a private tmux: a prompt, its own end, a late end, a start and an end of a session, IDs tmux would read as its own), `scripts/e2e_hooks.py` (the hook command keeps the mark); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
+- [x] AC-285 — `cargo test dispatcher::answer` (typed fixed words into a native Claude Code and Codex stand-in in a private tmux, each press's comment kept, the asking conversation required, with terminumd's record of its hooks gone the pane's turn mark alone admitting it, each of the mark's refusals, tmux judging the mark as it types, the mark taken off a pane whose program changed, each refusal of its gate, Close, Accept and close and its refusals, an option typed, as RUN or recorded on the Supervisor's card, a stale question, RUN's way), `cargo test ac285_ac210` (Dispatcher's Go on key goes on as RUN), `cargo test -- hookstate::front_tests ac285_a_slow_tmux` (the program in front bound by its hooks whatever its name, never a shell nor another session's, a prompt asking only while none was found; a start or a prompt applied within the hook's budget while tmux answers a second late), `cargo test several` (several questions' picks: each refusal before a RUN or typing, Send choices and Continue with Recommended as RUN and typed), `node web/test/e2e_all.mjs webAnswerKeys webQuestionChoices webQuestionSeveral` (the keys, the options, several questions' rows, tally and Send choices, wide and phone, Chromium and WebKit), `web/test/e2e_livedispatcher.mjs` (an option press resumes the conversation that asked), `cargo test hookturn turnmark` (the hook's mark in a private tmux: a prompt, its own end, a late end, a start and an end of a session, IDs tmux would read as its own), `scripts/e2e_hooks.py` (the hook command keeps the mark), `cargo test kept_later` (an answer kept while its agent works or its box holds a draft, typed once at its turn's end with the later words; a human's key within the minute, terminumd's first minute and one delivery a pane; a claimed answer never typed again, a paste without Enter ending it; its day and AC-294's; one turn with a press, Cancel and Close; each end without going, its text never lost; another conversation at two tries; a gone file; the card's field and the human-wait line), `cargo test ac285_a_key_in_a_client` (a key in a client attached by hand), `node --test web/test/cardstate.test.mjs` (the card's line); `SECURITY.md` and `CLAUDE.md` §2 carry the exception
 - [x] AC-294 — `cargo test ac294` (`dispatcher::unanswered`: the day to the second, once, what it asked kept, a later question, a human's comment and a return from the archive starting it again, an agent's comment not, an answer queued with what it carries, an agent waiting in its window, the Supervisor's question, a batch's integration task, a subtask and its main task apart, its run's conversation kept, a result asked only to be checked FAILED with its own words, a DONE task never; `tasks::marks`: its line's reason), `web/test/e2e_liveboardtasks.mjs` (a walk of a real private terminumd fails a card aged a day, its history, one that waited less stays)
 - [ ] AC-157 — `cargo test dispatcher::plan`, `cargo test dispatcher::press`, `cargo test dispatcher::hooks` (held initial event, early tools and mixed outcomes), `cargo test dispatcher::start` (stale start watcher), `cargo test ac122_ac157_codex_run` (a second RUN carries the answer with the saved Codex ID), `cargo test tasks::tools` (a DONE task refused, asked again once back IN PROGRESS), `cargo test tasks::integration_queue` (early integration), `cargo test cli::mcp`, `node web/test/e2e_all.mjs webQuestionChoices`, `web/test/e2e_livedispatcher.mjs`
 - [ ] AC-158 — `cargo test dispatcher::waits` (move and result refusals for all queued members, reading, commenting, cancellation, and handoff to the live run), `web/test/e2e_liveboardagents.mjs`

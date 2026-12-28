@@ -841,6 +841,13 @@ Scenario: AC-117 edge — closed and seen
   Then its line comes again
   And a failed line's reason is the one its move gave, never a later note of a human's
 
+Scenario: AC-117 edge — an answer kept for its session
+  Given a task in WAIT FOR HUMAN whose answer is kept for its session, which cannot take it now (terminum-dispatcher.md AC-285)
+  Then it has no human-wait line and counts in neither the section's human-wait counter nor the touch screen's counter
+  And its card stays in WAIT FOR HUMAN, saying "answer kept for its session"
+  When the kept answer ends without going and the task still waits
+  Then its line comes again, also one closed before
+
 Scenario: AC-117 edge — answered and queued for an agent
   Given a task in WAIT FOR HUMAN answered by the human or project's manager and queued for its agent (terminum-dispatcher.md AC-169)
   Then it has no human-wait line and counts in neither the section's human-wait counter nor the touch screen's counter nor a parent's waiting-subtask badge
