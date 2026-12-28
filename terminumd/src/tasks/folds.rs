@@ -14,20 +14,19 @@ const NAMED: usize = 10;
 /// to the last one named, and `more`, how many it leaves out.
 pub fn mark(history: &mut Value) {
     for r in history.as_array_mut().into_iter().flatten().filter(|r| r["kind"] == "told") {
-        let text = r["text"].as_str().unwrap_or_default().to_string();
-        if text == tell::STOPPED || text == tell::STOPPED_IN_BACKGROUND {
+        let text = r["text"].as_str().unwrap_or_default();
+        if matches!(text, tell::STOPPED | tell::STOPPED_IN_BACKGROUND) {
             r["turn_end"] = json!(true);
-        } else if let Some((words, more)) = brief(&text) {
+        } else if let Some((words, more)) = brief(text) {
             r["brief"] = json!(words);
             r["more"] = json!(more);
         }
     }
 }
 
-fn brief(text: &str) -> Option<(&str, usize)> {
-    let ids = text.strip_prefix(closeout::MADE)?;
-    let (last, _) = ids.match_indices(", ").nth(NAMED - 1)?;
-    Some((&text[..closeout::MADE.len() + last], ids.matches(", ").count() + 1 - NAMED))
+fn brief(text: &str) -> Option<(String, usize)> {
+    let ids: Vec<&str> = text.strip_prefix(closeout::MADE)?.split(", ").collect();
+    (ids.len() > NAMED).then(|| (format!("{}{}", closeout::MADE, ids[..NAMED].join(", ")), ids.len() - NAMED))
 }
 
 #[cfg(test)]
@@ -63,5 +62,26 @@ mod tests {
         assert_eq!(marked("told", &made(11))["more"], 1);
         assert_eq!(marked("told", &made(10))["more"], Value::Null, "ten are named");
         assert_eq!(marked("comment", &made(121))["more"], Value::Null);
+    }
+
+    /// The window's own answer holds the marks, on lines as the store keeps them; what an agent reads has none.
+    #[tokio::test]
+    async fn ac149_the_windows_answer_is_marked_and_the_history_agents_read_is_not() {
+        use crate::tasks::{ops, store::DISPATCHER, store::HUMAN, windowapi};
+        use axum::extract::{Path, State};
+        let (_root, app) = crate::testutil::app_with_tasks("folds-window");
+        let (id, kept) = app.tasks.with(|tx| {
+            let t = ops::create(tx, HUMAN, ops::NewTask { title: "a".into(), ..Default::default() }, 1)?;
+            for text in [tell::STOPPED, &made(121)] {
+                ops::log(tx, &t.key, DISPATCHER, "told", text, None, 2)?;
+            }
+            let kept = ops::history(tx, &t.id)?;
+            Ok((t.id, kept))
+        }).unwrap();
+        let body = axum::body::to_bytes(windowapi::window(State(app), Path(id)).await.into_body(), usize::MAX).await.unwrap();
+        let read: Value = serde_json::from_slice(&body).unwrap();
+        let of = |h: &Value| h.as_array().unwrap().iter().filter(|r| r["kind"] == "told").map(|r| (r["turn_end"].clone(), r["more"].clone(), r["text"].clone())).collect::<Vec<_>>();
+        assert_eq!(of(&read["history"]), [(json!(true), Value::Null, json!(tell::STOPPED)), (Value::Null, json!(111), json!(made(121)))]);
+        assert_eq!(of(&kept), [(Value::Null, Value::Null, json!(tell::STOPPED)), (Value::Null, Value::Null, json!(made(121)))]);
     }
 }

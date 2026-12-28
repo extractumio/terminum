@@ -1381,12 +1381,12 @@ Scenario: AC-149 happy path — a conversation
   And its heading counts its comments in words ("Conversation · 3 comments", "Earlier · 1 comment · newest first"), and with none says no number ("Conversation", "Earlier · newest first"): lines of history stand under it all the same
 
 Scenario: AC-149 edge — a session that held its task for days
-  Given API-12's history with 48 turn ends of its session in a row, "The agent's turn ended while its background work runs with this task open" and "The agent stopped with this task open" (AC-136), and a line naming the 121 tasks its session made (terminum-dispatcher.md AC-166)
+  Given API-12's history with 48 lines of its session's turn ends in a row, "The agent's turn ended while its background work runs with this task open" and "The agent stopped with this task open" (AC-136), and a line naming the 121 tasks its session made (terminum-dispatcher.md AC-166)
   When the user opens its window
-  Then the 48 read as one line, from the first's time to the last's: "The agent's turn ended 48 times with this task open"; a press shows them under it, another folds them
-  And one or two in a row read as they are; any other line between them (a comment, a move, "The agent stopped: rate_limit", its session's end) stays in its place and parts the run
+  Then the 48 read as one line, from the first's time to the last's: "The agent's turns ended with this task open: 48 lines"; a press shows them under it, another folds them
+  And one or two in a row read as they are; anything else between them (a comment, the one that stands first in the window too, a move, "The agent stopped: rate_limit", its session's end) parts the run
   And the tasks made read as the first 10 and "and 111 more", which a press turns into them all
-  And what was opened stays open while the window redraws; opened again, all is folded
+  And what was opened stays open while the window redraws, the fold's line keeping the keys; the window opened again, all is folded
   And this is the window's alone: the store and get_task keep every line whole, those kept before too
 
 Scenario: AC-149 happy path — a comment's label lines read as sections

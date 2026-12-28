@@ -411,6 +411,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     shown = t;
     drawn = JSON.stringify(t);
     $("tasktitle").textContent = `${t.id} ${t.title}`;
+    const pressed = body.contains(document.activeElement) && document.activeElement.dataset.fold;
     const scroll = body.scrollTop, n = noteFor(t.id), kin = family(t, { openTask, newSubtask, patch, send });
     // its agent's question waits: Answer stands for Run, Continue with Recommended beside Close (Accept and close in
     // its place on a result to check), its options go on as they are pressed (terminum-dispatcher.md AC-285)
@@ -428,6 +429,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     } else n.wrap.before(own(t), kin, rest);
     commentKeys(t, n, asked);
     body.scrollTop = scroll;
+    if (pressed) body.querySelector(`[data-fold="${pressed}"]`)?.focus({ preventScroll: true });   // its history redraws at each turn's end
   }
 
   /** The newest asked is the one that shows, whichever answers last; whether this read opened it. */

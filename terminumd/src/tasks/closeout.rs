@@ -322,7 +322,7 @@ pub fn language_of(tx: &Transaction, project: &str) -> Result<String, String> {
     Ok(ops::project_text(tx, project, ops::LANGUAGE_COLUMN)?.unwrap_or_else(|| DEFAULT_LANGUAGE.to_string()))
 }
 
-/// How the line of the tasks a session made begins.
+/// How the line of the tasks a session made begins; lines kept are known by it (folds.rs): a new one there joins it.
 pub const MADE: &str = "Tasks made in its session: ";
 
 pub fn made_words(ids: &[String]) -> String {

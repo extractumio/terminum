@@ -184,6 +184,7 @@ fn say_told(tx: &rusqlite::Transaction, lines: &[Line], at: i64) -> Result<HashS
 }
 
 /// A turn's end with its task open: nothing left running, or its background work still running (AC-136).
+/// Lines kept are known by these words (folds.rs): new words there join the old ones.
 pub const STOPPED: &str = "The agent stopped with this task open";
 pub const STOPPED_IN_BACKGROUND: &str = "The agent's turn ended while its background work runs with this task open";
 

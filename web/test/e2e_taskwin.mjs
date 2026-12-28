@@ -52,14 +52,17 @@ const HOPELESS = { ...FAILED, id: "API-19", failure: { why: "The API it needs wa
   recover: `Its agent found that it cannot be done as it is written, so running it again as it is would end the same. ${"Change its text or split it, then press Run; or close it. ".repeat(4)}` } };
 const UNKNOWN = { ...FAILED, id: "API-20", failure: { why: "Codex moved it from IN PROGRESS to FAILED", by: "Codex", at: AT - 10, cause: "unknown", recoverable: null, recover: "Its cause was not recorded." } };
 // a task its session held for days (AC-149): turn ends over and over, a line between two runs of them, many tasks made
-const ends = (from, n) => Array.from({ length: n }, (_, i) => ({ id: `t${from + i}`, kind: "told", author_kind: "system", author_name: "Dispatcher", at: AT - 86400 * 3 + (from + i) * 60, turn_end: true,
-  text: i % 2 ? "The agent stopped with this task open" : "The agent's turn ended while its background work runs with this task open" }));
+const told = (id, at, text, marks) => ({ id, kind: "told", author_kind: "system", author_name: "Dispatcher", at, text, ...marks });
+const ends = (from, n) => Array.from({ length: n }, (_, i) => told(`t${from + i}`, AT - 86400 * 3 + (from + i) * 60,
+  i % 2 ? "The agent stopped with this task open" : "The agent's turn ended while its background work runs with this task open", { turn_end: true }));
 const IDS = Array.from({ length: 121 }, (_, i) => `API-${100 + i}`), MADE = `Tasks made in its session: ${IDS.join(", ")}.`;
 const LONG = { ...TASK, id: "API-21", status: "FAILED", files: [], failure: FAILED.failure, history: [
   { id: "l1", kind: "event", author_kind: "human", author_name: "alex", at: AT - 86400 * 4, text: "alex made it" },
-  ...ends(0, 8), { id: "l2", kind: "told", author_kind: "system", author_name: "Dispatcher", at: AT - 86400 * 2, text: "The agent stopped: rate_limit" }, ...ends(4000, 2),
-  { id: "l3", kind: "told", author_kind: "system", author_name: "Dispatcher", at: AT, text: MADE, brief: `Tasks made in its session: ${IDS.slice(0, 10).join(", ")}`, more: 111 },
+  ...ends(0, 48), told("l2", AT - 86400 * 2, "The agent stopped: rate_limit"), ...ends(4000, 2),
+  told("l3", AT, MADE, { brief: `Tasks made in its session: ${IDS.slice(0, 10).join(", ")}`, more: 111 }),
 ] };
+// a finished task: its result, first in the window, stood between two ends and three; read as a conversation (IN PROGRESS) too
+const PARTED = { ...TASK, id: "API-22", status: "DONE", files: [], history: [...ends(0, 2), said("p1", "agent", "Claude Opus", AT - 86400 * 3 + 200, "Outcome: ok"), ...ends(5, 3)] };
 const META = { projects: [{ id: "default", name: "Default" }], users: [{ id: "alex", name: "alex" }], sessions: [{ key: "k1", title: "api" }], agents: [{ id: "a1", project: "default", name: "Claude Opus", color: 0 }], hosts: [], most_bytes: 1e7 };
 
 /** Opens the window on TASK and measures it: every box as [left, top, right, bottom], rounded. */
@@ -151,23 +154,31 @@ const failed = (page) => page.evaluate(async () => {
 const folds = (page) => page.evaluate(async () => {
   const body = document.getElementById("taskbody"), q = (s) => body.querySelector(`.activity ${s}`);
   const heading = () => q("h3").textContent, open = async (id) => { await window.taskwin.tryClose(); await window.taskwin.open(id); };
-  const rows = () => [...body.querySelectorAll(".activity .sechead + .history > li")].map((li) => li.querySelector(":scope > .linklike, :scope > .evtext").textContent);
+  const rows = () => [...body.querySelectorAll(".activity .sechead + .history > li")].map((li) => li.querySelector(":scope > .linklike, :scope > .evtext, :scope > .markdown").textContent.trim());
   const state = () => ({ rows: rows(), inside: [...body.querySelectorAll(".ev-fold .evtext")].map((e) => e.textContent), expanded: q(".ev-fold > .linklike").getAttribute("aria-expanded"), over: body.scrollWidth - body.clientWidth });
-  const heads = {};
+  const heads = {}, parted = {};
   for (const id of ["API-14", "API-18"]) { await open(id); heads[id] = heading(); }
+  for (const status of ["DONE", "IN PROGRESS"]) {
+    window.partedStatus = status;
+    await open("API-22");
+    q(".ev-fold > .linklike")?.click();
+    parted[status] = { heading: heading(), ...state() };
+  }
   await open("API-21");
   heads["API-21"] = heading();
-  const shut = { ...state(), times: q(".ev-fold").querySelectorAll("time").length, tall: [".ev-fold > .linklike", ".evtext .linklike"].map((s) => q(s).getBoundingClientRect().height) };
+  const shut = { ...state(), times: [...q(".ev-fold").querySelectorAll("time")].map((e) => Date.parse(e.dateTime) / 1000), tall: [".ev-fold > .linklike", ".evtext .linklike"].map((s) => q(s).getBoundingClientRect().height) };
   q(".ev-fold > .linklike").click();
   q(".evtext .linklike").click();
-  const opened = state();
+  const opened = { ...state(), keys: document.activeElement.textContent };
+  q(".ev-fold > .linklike").focus();
   window.longer = true;                                // another turn ends while it is open
   await window.taskwin.refresh();
-  const redrawn = state();
+  const redrawn = { ...state(), keys: document.activeElement === q(".ev-fold > .linklike") };
   q(".ev-fold > .linklike").click();
   const folded = state();
+  q(".ev-fold > .linklike").click();                   // left open: the window opened again has it folded
   await open("API-21");
-  return { heads, shut, opened, redrawn, folded, anew: state() };
+  return { heads, parted, shut, opened, redrawn, folded, anew: state() };
 });
 
 /** How the failure card's words read on it (WCAG's ratio, the least of them) on a dark and a light theme: the mover's
@@ -223,8 +234,9 @@ export async function webTaskWin(browser, name) {
     await f.page.route("**/api/tasks/API-16/read", (r) => { read = `${r.request().method()} ${new URL(r.request().url()).pathname}`; r.fulfill({ contentType: "application/json", body: "{\"ok\":true}" }); });
     await serveRenderers(f.page);                 // a failure's reason is Markdown: the screen it quotes
     for (const t of [FAILED, HOPELESS, UNKNOWN]) await f.page.route(`**/api/tasks/${t.id}`, (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(t) }));
-    await f.page.route("**/api/tasks/API-21", async (r) => { const more = await f.page.evaluate(() => window.longer) ? [...LONG.history.slice(0, 9), { ...LONG.history[8], id: "t8" }, ...LONG.history.slice(9)] : LONG.history;
+    await f.page.route("**/api/tasks/API-21", async (r) => { const more = await f.page.evaluate(() => window.longer) ? [...LONG.history.slice(0, 49), ...ends(48, 1), ...LONG.history.slice(49)] : LONG.history;
       r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...LONG, history: more }) }); });
+    await f.page.route("**/api/tasks/API-22", async (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...PARTED, status: await f.page.evaluate(() => window.partedStatus) }) }));
     await drawn(f.page);
     const m = await measure(f.page), said = JSON.stringify({ fields: m.fields, lines: m.lines, inner: m.inner, status: m.status, keys: m.keys });
     check("AC-149 its fields in the new-task window's order: Project, Severity, Agent, Owner, Session, Budget", m.fields.map((x) => x.name).join() === "Project,Severity,Agent,Owner,Session,Budget, minutes", said);
@@ -306,13 +318,18 @@ export async function webTaskWin(browser, name) {
     check("AC-149 its heading counts its comments in words, and with none says no number",
       fo.heads["API-14"] === "Earlier · 3 comments · newest first" && fo.heads["API-18"] === "Earlier · 1 comment · newest first" && fo.heads["API-21"] === "Earlier · newest first", foSaid);
     check("AC-149 many turn ends in a row read as one line, two as they are, another line parting them; of many tasks made the first 10",
-      fo.shut.rows.join("|") === [brief, ...two, "The agent stopped: rate_limit", "The agent's turn ended 8 times with this task open", "alex made it"].join("|")
-      && fo.shut.times === 2 && fo.shut.expanded === "false" && !fo.shut.inside.length, foSaid);
-    check("AC-149 a press shows what is folded, in the order around it; a redraw keeps it open; another press folds it",
-      fo.opened.expanded === "true" && fo.opened.inside.join("|") === ends(0, 8).map((e) => e.text).reverse().join("|") && fo.opened.rows[0] === MADE
-      && fo.redrawn.expanded === "true" && fo.redrawn.inside.length === 9 && fo.redrawn.rows[0] === MADE && fo.folded.expanded === "false" && !fo.folded.inside.length, foSaid);
+      fo.shut.rows.join("|") === [brief, ...two, "The agent stopped: rate_limit", "The agent's turns ended with this task open: 48 lines", "alex made it"].join("|")
+      && fo.shut.times.join() === [ends(0, 1)[0].at, ends(47, 1)[0].at].join() && fo.shut.expanded === "false" && !fo.shut.inside.length, foSaid);
+    const line = "The agent's turns ended with this task open: 3 lines", three = ends(5, 3).map((e) => e.text), before = ends(0, 2).map((e) => e.text);
+    check("AC-149 three in a row fold; the result that stands first in the window parts them from the two before it",
+      fo.parted.DONE.rows.join("|") === [line, ...[...before].reverse()].join("|") && fo.parted.DONE.inside.join("|") === [...three].reverse().join("|"), foSaid);
+    check("AC-149 read as a conversation, oldest first, inside a fold too",
+      fo.parted["IN PROGRESS"].heading === "Conversation · 1 comment" && fo.parted["IN PROGRESS"].rows.join("|") === [...before, "Outcome: ok", line].join("|") && fo.parted["IN PROGRESS"].inside.join("|") === three.join("|"), foSaid);
+    check("AC-149 a press shows what is folded, in the order around it; a redraw keeps it open and its line the keys; another press folds it",
+      fo.opened.expanded === "true" && fo.opened.inside.join("|") === ends(0, 48).map((e) => e.text).reverse().join("|") && fo.opened.rows[0] === MADE && fo.opened.keys === MADE
+      && fo.redrawn.expanded === "true" && fo.redrawn.keys && fo.redrawn.inside.length === 49 && fo.redrawn.rows[0] === MADE && fo.folded.expanded === "false" && !fo.folded.inside.length, foSaid);
     check("AC-149 the window opened again folds them all; nothing reaches past its edge",
-      fo.anew.expanded === "false" && fo.anew.rows[0] === brief && [fo.shut, fo.opened].every((x) => x.over <= 0) && (!phone || fo.shut.tall.every((h) => h >= 40)), foSaid);
+      fo.anew.expanded === "false" && !fo.anew.inside.length && fo.anew.rows[0] === brief && [fo.shut, fo.opened].every((x) => x.over <= 0) && (!phone || fo.shut.tall.every((h) => h >= 40)), foSaid);
     const reads = await failureReads(f.page, `${name}-${size}`);
     check("AC-296 the card's words read on it, each label's on its box, on a dark and a light theme (4.5:1)", Object.values(reads).every((ratio) => ratio >= 4.5), JSON.stringify(reads));
     await f.page.evaluate(async () => { await window.taskwin.tryClose(); await window.taskwin.open("API-12"); });
