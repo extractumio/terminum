@@ -39,7 +39,7 @@ pub(super) async fn resume_with_slot(app: &Shared, r: &Run, tasks: &[Task], agai
     };
     on_reserved();
     let (project, ids) = (project_named(app, &t.project), tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
-    let opened = start::open(app, start::Opening { server: &server, project: project.as_ref().map(|(i, n)| (i.as_str(), n.as_str())), folder: &r.folder, command: &line, run: &new, tasks: &ids, program: &r.kind, agent: &r.agent_id }).await;
+    let opened = start::open(app, start::Opening { server: &server, project: project.as_ref().map(|(i, n)| (i.as_str(), n.as_str())), folder: &r.folder, command: &line, run: &new, tasks: &ids, program: &r.kind, agent: &r.agent_id, grid: None }).await;
     start::watch(app, &new);
     opened?;
     Ok(json!({"run": new}))

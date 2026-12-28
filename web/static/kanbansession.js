@@ -5,7 +5,7 @@
 // names no project, so with several projects its window says which one and lets it be changed.
 import { agentName, metaLine } from "./nav.js";
 import { agentFace } from "./kanbanagentview.js";
-import { el } from "./listparts.js";
+import { el, keptGrid } from "./listparts.js";
 import { sessionUrl } from "./tasklink.js";
 import { $, agentsOf, api, fillSelect, say, showError, slotsUsed } from "./kanbanutil.js";
 
@@ -77,7 +77,7 @@ export function sessionStarter({ getMeta, slots, addAgent, askFolder }) {
       ({ project, agent } = picked);
     }
     try {
-      const { key } = await api(`/api/task-projects/${project.id}/session`, { method: "POST", body: { agent } });
+      const { key } = await api(`/api/task-projects/${project.id}/session`, { method: "POST", body: { agent, grid: keptGrid() } });
       (meta.last_agents ??= {})[project.id] = agent;
       location.href = sessionUrl(key);
     } catch (e) { say(e.message); }

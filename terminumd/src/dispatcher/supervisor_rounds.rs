@@ -181,7 +181,7 @@ async fn launch(app: &Shared, server: &std::sync::Arc<Server>, project: &str, fo
     let id = run.to_owned();
     let r = store(app, move |tx| runs::by_id(tx, &id)).await?;
     let opening = start::Opening { server, project: name.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
-        folder, run, tasks: &[], command: &r.command, program: &r.kind, agent: &r.agent_id };
+        folder, run, tasks: &[], command: &r.command, program: &r.kind, agent: &r.agent_id, grid: None };
     start::open_supervisor(app, opening).await?;
     firstprompt::type_once(app, run, &text, firstprompt::Scope::Supervisor).await
 }

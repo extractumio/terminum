@@ -175,8 +175,11 @@ export async function webSessBox(browser, name) {
   await until(() => page.isVisible("#confirmbox[open]"));
   await page.click("#confirmok");
   check(`AC-204 ${at} Discard asks, then clears it`, await until(async () => (await dock(page)).text === "") && await page.evaluate(() => !localStorage.getItem("tm.sessiondraft")), JSON.stringify(await dock(page)));
+  await page.evaluate(() => localStorage.setItem("tm.grid", "[97,33]"));   // what this browser's session page kept (sizing.js)
   await page.click("#sessstart");
   check(`AC-204 ${at} Start with nothing typed asks for a session with no prompt (AC-142)`, await until(() => f.posts.length === 2) && !("prompt" in f.posts[1]) && f.posts[1].files.length === 0, JSON.stringify(f.posts));
+  check(`AC-13 ${at} the board, which holds no terminal, names the grid this browser's terminal last held; none kept, none named`,
+    JSON.stringify(f.posts[1].grid) === "[97,33]" && !("grid" in f.posts[0]), JSON.stringify(f.posts));
   await f.close();
 
   await refused(browser, WIDE, at);

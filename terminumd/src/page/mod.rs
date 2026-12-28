@@ -24,6 +24,7 @@ pub mod search;
 pub mod sent;
 pub mod sessions;
 pub mod sizing;
+pub mod startsize;
 mod sizing_users;
 pub mod stream;
 pub mod trace;

@@ -12,6 +12,16 @@ fn a_grid_stays_within_its_bounds() {
     assert_eq!(bounded(30, 90), (45, 70));
 }
 
+/// AC-13: a request that names no grid, or half of one, gives none (the window starts at tmux's own size);
+/// a number no terminal has stays within the bounds.
+#[test]
+fn a_named_grid_is_whole_and_within_its_bounds() {
+    assert_eq!(named(97, 33), Some((97, 33)));
+    assert_eq!(named(0, 33), None);
+    assert_eq!(named(97, 0), None);
+    assert_eq!(named(u64::MAX, 5), Some((MAX.0, MIN.1)));
+}
+
 /// AC-13: a window of several panes grows on any claim and shrinks only for typing.
 #[test]
 fn a_split_window_shrinks_only_for_typing() {

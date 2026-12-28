@@ -13,8 +13,9 @@ import { splitter } from "./splitter.js";
 const $ = (id) => document.getElementById(id);
 const DEFAULT = 1 / 3, LEAST = 0.12, MOST = 0.8;
 
-/** current(): the shown pane's {group, item}; item(id) finds a row; pick(id) shows a pane. */
-export function quickShell({ send, store, current, item, pick, askConfirm, narrow, notify = () => {} }) {
+/** current(): the shown pane's {group, item}; item(id) finds a row; pick(id) shows a pane; gridIn(w, h): the grid of a
+ *  terminal in a box that size, the view's own with none (sizing.js). */
+export function quickShell({ send, store, current, item, pick, askConfirm, narrow, gridIn, notify = () => {} }) {
   const reads = new Requests(send);
   let key = null, side = "bottom";
   let asked = null, focusKey = null;     // the pane whose quick shell was asked for; the one to focus once loaded
@@ -28,6 +29,28 @@ export function quickShell({ send, store, current, item, pick, askConfirm, narro
     if (save) store.set(`quickShare.${side}`, v);
   }
 
+  /** The row laid out with a quick shell at `where`, at the share kept for that side, or without one. */
+  function lay(shown, where) {
+    side = where;
+    row.classList.toggle("left", shown && side === "left");
+    row.classList.toggle("right", shown && side === "right");
+    $("quick").hidden = $("quickgrip").hidden = !shown;
+    $("quickgrip").setAttribute("aria-orientation", side === "bottom" ? "horizontal" : "vertical");
+    if (shown) setShare(store.get(`quickShare.${side}`, DEFAULT), false);
+  }
+
+  /** The grid a quick shell made at `where` will hold, for terminumd to make its window at (AC-13: its shell prints
+   *  its prompt once): its frame laid out as it will stand, measured and put back before any paint; a phone shows
+   *  it alone, in the view's own box. */
+  function gridAt(where) {
+    if (narrow.matches) return gridIn();
+    const was = side;
+    lay(true, where);
+    const { width, height } = frame.getBoundingClientRect();
+    lay(false, was);
+    return gridIn(width, height);
+  }
+
   /** The shown pane or the layout changed: its quick shell shows, or none. */
   function sync() {
     const it = current()?.item;
@@ -37,13 +60,8 @@ export function quickShell({ send, store, current, item, pick, askConfirm, narro
     const label = !narrow.matches ? "Split: a terminal below (⌘⇧D; on the right: ⌘D)" : it?.quickOf ? "Back to its pane" : "Quick shell, in this pane's folder";
     $("splitfab").title = label;
     $("splitfab").setAttribute("aria-label", label);
-    side = ["left", "right"].includes(it?.quickSide) ? it.quickSide : "bottom";
-    row.classList.toggle("left", !!want && side === "left");
-    row.classList.toggle("right", !!want && side === "right");
-    $("quick").hidden = $("quickgrip").hidden = !want;
-    $("quickgrip").setAttribute("aria-orientation", side === "bottom" ? "horizontal" : "vertical");
+    lay(!!want, ["left", "right"].includes(it?.quickSide) ? it.quickSide : "bottom");
     if (want) {
-      setShare(store.get(`quickShare.${side}`, DEFAULT), false);
       const q = item(want);
       $("quick").querySelector(".qtitle").textContent = ["Quick shell", ...(q?.sub ?? []).filter((s) => s !== "quick shell")].join(" · ");
     }
@@ -77,7 +95,7 @@ export function quickShell({ send, store, current, item, pick, askConfirm, narro
     }
     reads.cancel();
     const op = asked = { id: it.id };
-    reads.ask({ t: "quick", id: it.id, side: where }).then((m) => {
+    reads.ask({ t: "quick", id: it.id, side: where, ...gridAt(where) }).then((m) => {
       if (asked === op && current()?.item.id === op.id) made(m);
     }).catch((e) => { if (asked === op) { asked = null; if (e.name !== "AbortError") notify(e.message); } });
   }

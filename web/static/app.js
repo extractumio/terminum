@@ -225,7 +225,7 @@ const tools = navTools({ send, store, onCreated: (m) => { if (!m.stay) pick(m.id
 dockGrip({ store, cellWidth: () => view.cell(view.chosenSize()), onResize: () => view.keepBottom(applyFit) });   // docked Files' width (AC-70)
 const menu = paneMenu({ send, pick: (id) => pick(id), signOut: () => conn.signOut(), copy: (text) => input.copySelection(text) });
 const quick = quickShell({ send, store, current: () => (st.sid && findItem(st.groups, st.sid)) || null, item: (id) => findItem(st.groups, id)?.item,
-  pick: (id) => pick(id), askConfirm, narrow, notify: toast });
+  pick: (id) => pick(id), askConfirm, narrow, notify: toast, gridIn: (w, h) => sizing.gridIn(w, h) });
 
 // ---------- the keys go back to the terminal (a computer only) ----------
 // With a mouse and a hardware keyboard, typing goes to the terminal again when the user comes

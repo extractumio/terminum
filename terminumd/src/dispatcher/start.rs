@@ -9,6 +9,7 @@ use super::runs::{self, Phase, Run};
 use super::screen::Screen;
 use super::{gate, hooks, move_task, say, store, Cause};
 use crate::app::Shared;
+use crate::page::startsize::{self, Grid};
 use crate::tasks::ops;
 use crate::tasks::store::DISPATCHER;
 use crate::tmux::server::{Link, HOST_SESSION};
@@ -51,34 +52,37 @@ fn tmux_of(server: &Server) -> String {
 }
 
 /// A new window: after the project's last session on this server, else in a session of its name,
-/// made when there is none; its pane and where it stands.
-async fn open_window(app: &Shared, server: &Arc<Server>, project: Option<(&str, &str)>, folder: &str, command: &str, staged: bool) -> Result<(String, String), String> {
-    let cmd = if staged { "/bin/sleep 120".into() } else { window_command(folder, command, &tmux_of(server), false) };
-    let fmt = "-P -F '#{pane_id} #{session_name}:#{window_index}'";
+/// made when there is none; its pane and where it stands. It starts at the opening's grid (startsize.rs).
+async fn open_window(app: &Shared, o: &Opening<'_>, staged: bool) -> Result<(String, String), String> {
+    let (server, project) = (o.server, o.project);
+    let cmd = if staged { "/bin/sleep 120".into() } else { window_command(o.folder, o.command, &tmux_of(server), false) };
+    let shown = format!("-P -F '#{{pane_id}} #{{session_name}}:#{{window_index}}' {cmd}");
+    let rest = format!("-d {shown}");
     let last = project.and_then(|(id, _)| {
         let ps = app.projects.lock();
         ps.by_id(id).and_then(|p| p.members.iter().rev().filter_map(|k| app.tmux.resolve(k)).find(|(s, _)| Arc::ptr_eq(s, server)).map(|(_, pane)| pane))
     });
     let window = match &last {
-        Some(pane) => crate::page::sessions::window_of(server, pane).await.ok(),
+        Some(pane) => crate::page::sessions::window_of(server, pane).await.ok().map(|w| (w, pane)),
         None => None,
     };
-    let line = if let Some(w) = window {
-        format!("new-window -d -a -t {w} {fmt} {cmd}")
+    let in_session = |s: &str| format!("-t {}", args::quote(&format!("={s}:")));
+    let made = if let Some((w, pane)) = window {
+        // beside a member's window: that session may be the user's own (AC-89)
+        startsize::window(server, startsize::allowed_at(o.grid, server, pane), &format!("-a -t {w}"), &rest).await
     } else if !server.is_local() {
         // a host shows only the session terminumd holds there (terminum-remote.md OQ-81)
-        format!("new-window -d -t {} {fmt} {cmd}", args::quote(&format!("={HOST_SESSION}:")))
+        startsize::window(server, o.grid, &in_session(HOST_SESSION), &rest).await
     } else {
         let wanted = args::project_session(project.map_or("tasks", |(_, name)| name))?;
         let sessions = server.run("list-sessions -F '#{session_name}'").await.unwrap_or_default();
         let target = if sessions.contains(&wanted) { Some(wanted.clone()) } else if project.is_none() { sessions.first().cloned() } else { None };
         match target {
-            Some(s) => format!("new-window -d -t {} {fmt} {cmd}", args::quote(&format!("={s}:"))),
-            None => format!("new-session -d -s {} {fmt} {cmd}", args::format_arg(&wanted)),
+            Some(s) => startsize::window(server, o.grid, &in_session(&s), &rest).await,
+            None => startsize::session(server, o.grid, &wanted, &shown).await,
         }
     };
-    let made = server.run(line).await.map_err(|e| format!("No new window: {e}"))?;
-    let first = made.into_iter().next().unwrap_or_default();
+    let first = made.map_err(|e| format!("No new window: {e}"))?.into_iter().next().unwrap_or_default();
     first.split_once(' ').map(|(p, w)| (p.to_string(), w.to_string())).ok_or_else(|| "No new window: tmux named no pane".to_string())
 }
 
@@ -107,6 +111,8 @@ pub struct Opening<'a> {
     pub program: &'a str,
     /// the agent's ID
     pub agent: &'a str,
+    /// the grid its window starts at: that of the page whose press asked for it (AC-13); none: tmux's own
+    pub grid: Grid,
 }
 
 /// Opens the window, links it and says so: its key.
@@ -121,7 +127,7 @@ pub(super) async fn open_supervisor(app: &Shared, o: Opening<'_>) -> Result<Stri
 
 /// `staged`: a Supervisor round's pane, marked before its program starts (AC-234); else the program starts at once.
 async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String, String> {
-    let (pane, place) = open_window(app, o.server, o.project, o.folder, o.command, staged).await?;
+    let (pane, place) = open_window(app, &o, staged).await?;
     if !staged {
         crate::inputs::wrote(app, crate::inputs::Who::dispatcher("dispatcher.start", o.run, o.tasks, o.agent), "launch", o.server, &pane, o.command, None, o.project);
     }
