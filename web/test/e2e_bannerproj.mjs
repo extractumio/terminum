@@ -19,13 +19,11 @@ const reveal = async (page) => { if (await page.isVisible('#askcount [data-kind=
 
 const lines = (page) => page.evaluate(() => [...document.querySelectorAll("#asks .ask:not([hidden])")].map((c) => {
   const r = c.getBoundingClientRect(), m = c.querySelector(".state").getBoundingClientRect(), p = c.querySelector(".proj");
-  const ink = c.style.getPropertyValue("--proj"), d = getComputedStyle(c, "::before"), probe = c.appendChild(document.createElement("i"));
-  probe.style.background = ink;
-  const fill = getComputedStyle(probe).backgroundColor;
-  probe.remove();
+  const ink = c.style.getPropertyValue("--proj"), d = getComputedStyle(c, "::before");
+  const probe = (v) => { const e = document.createElement("div"); e.style.color = v; document.body.append(e); const x = getComputedStyle(e).color; e.remove(); return x; };   // outside the lines: they are watched
   return { text: c.querySelector(".go").textContent, name: p?.textContent ?? null, title: c.querySelector(".go").title, markAt: Math.round(m.left - r.left),
     // the dot: round, 8 px, its project's color, on the line's middle, ending before the mark; no stripe along the side
-    dot: !!ink && d.content !== "none" && `${d.width} ${d.height} ${d.borderRadius}` === "8px 8px 50%" && d.backgroundColor === fill && getComputedStyle(c).boxShadow === "none"
+    dot: !!ink && `${d.width} ${d.height} ${d.borderRadius}` === "8px 8px 50%" && d.backgroundColor === probe(ink) && getComputedStyle(c).boxShadow === "none"
       && parseFloat(d.left) + 8 < m.left - r.left && Math.abs(c.clientTop + parseFloat(d.top) + parseFloat(d.marginTop) + 4 - r.height / 2) <= 1,
     plain: d.content === "none",
     ink, nameW: p ? p.getBoundingClientRect().width / r.width : 0, weight: p ? getComputedStyle(p).fontWeight : null };

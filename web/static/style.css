@@ -184,11 +184,11 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #curstate { flex: 0 0 16px; height: 16px; display: grid; place-items: center; }
 #rename { margin: -3px 0 -3px var(--sp-1); }   /* an icon key (controls.css) */
 #rename:hover { color: var(--t-fg); background: var(--chrome-2); }
-/* the header's details: one line of text that ends in an ellipsis, so the folder at its end
-   gives way first; it starts with the title, after the state's column */
 #curbar { flex: 0 0 auto; display: flex; height: 40px; margin-right: 6px; }   /* the list's bar beside the title and the folder line (header.js) */
 #curbar:empty { display: none; }
 #curbar .pbar { margin: 0; }
+/* the header's details: one line of text that ends in an ellipsis, so the folder at its end
+   gives way first; it starts with the title, after the state's column */
 #cursub { display: flex; align-items: center; height: 16px; line-height: 16px; padding-left: 48px; overflow: clip visible; }   /* under the title: after the state and the mark (header.js); the Copy's target reaches over the line */
 #cursub > .dir { flex-shrink: 100; min-width: 6ch; }   /* the folder gives way after the titles */
 #cursub > .where { flex-shrink: .5; min-width: 4ch; }   /* session:window: gives way last */
@@ -294,7 +294,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
   #asks .ask.inproject::before { left: var(--sp-2); }
   #asks .ask .x { width: 22px; height: 22px; margin: 0 2px; background: none; box-shadow: none; opacity: .6; }
   #asks .ask:hover .x, #asks .ask .x:focus-visible { opacity: 1; }
-  #asks .ask.sameproj .proj { display: none; }   /* said by the tile before it (listparts.js nameOnce) */
+  #asks .ask.sameproj .proj { display: none; }   /* said by the tile before it (listparts.js markSameProject) */
 }
 
 /* ---------- terminal ---------- */

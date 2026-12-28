@@ -27,7 +27,7 @@ export async function webHeader(browser, name) {
     // before the title: the list's bar beside both lines, never a dot; its folder's color, its project's once it is in one, as its row's
     const bar = () => page.evaluate(() => {
       const d = document.querySelector("#curbar .pbar"), r = d.getBoundingClientRect(), t = document.querySelector("#current .t").getBoundingClientRect(), s = document.getElementById("cursub").getBoundingClientRect(), cs = getComputedStyle(d);
-      return { box: `${r.width} ${cs.borderRadius}`, both: r.top <= t.top + 1 && r.bottom >= s.bottom - 3, before: r.right < t.left, fill: cs.backgroundColor,
+      return { box: `${r.width} ${cs.borderRadius}`, both: r.top <= t.top + 1 && r.bottom >= s.bottom - 1, before: r.right < t.left, fill: cs.backgroundColor,
         row: getComputedStyle(document.querySelector("#sessions .item .pbar")).backgroundColor };
     });
     const alone = await bar();
