@@ -10,9 +10,9 @@
 // nothing shown.
 import { el, part as node } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
-import { label, level, limitsOf } from "./limits.js";
+import { label, level, limitsOf, old } from "./limits.js";
 import { agentColor, api, readMeta, thisMachine } from "./kanbanutil.js";
-import { dayTime, failure, old, sessionSays, whence } from "./kanbanagentview.js";
+import { dayTime, failure, howTo, whence } from "./kanbanagentview.js";
 
 const CLOCK = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hour12: false });
 const WEEKDAY = new Intl.DateTimeFormat("en", { weekday: "short" });
@@ -45,19 +45,19 @@ function windowLine(w, now) {
 }
 
 /** Why a kind has no reading on `host` ("" for this machine), and how one comes. */
-const unread = (kind, who, host) => `${who} on ${host || thisMachine()}: not read yet. A ${who} session there says it ${sessionSays(kind)}; its usage command runs there for a pool's ${who} agent${host ? ` that names ${host}` : ""} (docs/USAGE.md).`;
+const unread = (kind, who, host) => `${who} on ${host || thisMachine()}: not read yet. ${howTo(kind)}`;
 
 /** `box`: the widget; `inView()`: the project in view, or null; `shown()`: the shown session's machine and agent
  *  ({host, agent}, host "" for this machine), or null (the board's: none); `agents()`: every pool's agents;
  *  `readings()`: terminumd's subscription readings. */
 export function navLimits({ box, inView, shown = () => null, agents, readings }) {
   function draw() {
-    const p = inView(), here = shown(), now = Date.now() / 1000, { subs, own } = limitsOf(p, agents(), readings(), here);
+    const p = inView(), here = shown(), now = Date.now() / 1000, { subs, own } = limitsOf(p, agents(), readings(), here, now);
     const byHost = new Map(), mine = [];   // a machine's parts by its name ("" for this machine), then the agents' own
     for (const s of subs) {
       const windows = s.reading.at != null ? s.reading.windows ?? [] : [], who = agentName(s.kind) ?? s.kind, on = s.host || thisMachine();
       const part = el("div", `limpart marked${windows.length && old(s.reading, now) ? " stale" : ""}`), mark = agentMark({ agent: s.kind }, 12);
-      part.title = windows.length ? `${who}'s subscription on ${on}, read ${dayTime(s.reading.at)}. ${failure(s.reading)}`.trim()
+      part.title = windows.length ? `${who}'s subscription on ${on}. ${whence(s.kind, s.reading)} ${failure(s.reading)}`.trim()
         : s.reading.no_limits ? `${who} on ${on}. ${whence(s.kind, s.reading)}` : s.reading.failed ? `${who} on ${on}. ${failure(s.reading)}` : unread(s.kind, who, s.host);
       mark.title = part.title;   // not its name alone, which would hide the part's hover over it
       part.append(node("div", "limhead", mark), windows.length ? windowsOf(part, windows.slice().sort((a, b) => a.minutes - b.minutes).map((w) => windowLine(w, now)))
