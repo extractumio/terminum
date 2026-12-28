@@ -50,6 +50,8 @@ pub struct Boss {
     /// a seat's agent that asks something of its own before it starts, by project
     asking: Mutex<HashSet<String>>,
     quits: Mutex<HashMap<String, Instant>>,
+    /// one new window at a time: two projects whose names make one tmux session's would both make it
+    opening: tokio::sync::Mutex<()>,
 }
 
 impl Boss {
@@ -69,7 +71,7 @@ impl Boss {
 
     /// Whether pane `key` may leave its project, for another or none.
     pub fn may_leave(&self, key: &str) -> Result<(), String> {
-        if self.holds(key) { Err("That is the project's Boss: it stays in its project.".into()) } else { Ok(()) }
+        if self.holds(key) { Err(seat::STAYS.into()) } else { Ok(()) }
     }
 
     /// The row of `project`'s seat; none where it never had a Boss.

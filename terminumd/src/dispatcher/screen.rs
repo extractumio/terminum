@@ -35,11 +35,11 @@ fn row_of(raw: &str) -> Row {
     Row { text, strong }
 }
 
-/// A choice or its footer: what a question that replaces the box shows, in both agents, whose versions write it in
-/// capitals or without.
-fn is_question(rows: &[Row]) -> bool {
-    const SAID: [&str; 5] = ["enter to confirm", "esc to cancel", "enter continue", "esc skip", "press enter to continue"];
-    rows.iter().any(|r| { let text = r.text.to_lowercase(); SAID.iter().any(|s| text.contains(s)) })
+/// A choice or its footer: what a question that replaces the box shows, in both agents. `small`: also in small letters
+/// alone, where no box was found first, whose draft could say them.
+fn is_question(rows: &[Row], small: bool) -> bool {
+    const SAID: [&str; 5] = ["Enter to confirm", "Esc to cancel", "enter continue", "esc skip", "Press Enter to continue"];
+    rows.iter().any(|r| SAID.iter().any(|s| r.text.contains(s) || small && r.text.contains(&s.to_lowercase())))
         || rows.iter().any(|r| {
             let t = r.text.trim_start().trim_start_matches(['\u{276f}', '\u{203a}']).trim_start();
             r.text.trim_start().starts_with(['\u{276f}', '\u{203a}']) && t.starts_with(|c: char| c.is_ascii_digit()) && t.contains(". ")
@@ -56,7 +56,7 @@ fn claude(rows: &[Row]) -> Screen {
         let typed: Vec<&str> = std::iter::once(first).chain(rows[top + 2..bottom].iter().map(|r| r.strong.as_str())).map(|r| r.trim_matches(|c: char| c.is_whitespace() || c == '\u{a0}')).filter(|r| !r.is_empty()).collect();
         return if typed.is_empty() { Screen::Empty } else { Screen::Holds(typed.join(" ")) };
     }
-    if is_question(rows) { Screen::Asks } else { Screen::Unknown }
+    if is_question(rows, true) { Screen::Asks } else { Screen::Unknown }
 }
 
 /// Codex's start starfield (Codex 0.172, AS-125) read as blanks: its one-dot Braille cells are no one's words.
@@ -68,7 +68,7 @@ fn unstar(r: &Row) -> Row {
 /// Codex's composer: `› ` and, empty, its placeholder in dim.
 fn codex(rows: &[Row]) -> Screen {
     const PLACEHOLDER: &str = "Ask Codex to do anything";
-    if is_question(rows) {
+    if is_question(rows, false) {
         return Screen::Asks;
     }
     let Some(at) = rows.iter().rposition(|r| r.text.trim_start().starts_with('\u{203a}')) else { return Screen::Unknown };

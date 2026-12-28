@@ -13,7 +13,7 @@ use super::tools::{arg, author, below_floor, not_run_elsewhere, visible, words_o
 use crate::plans::rules;
 
 /// What `parent` says to take a task out of its parent.
-const NO_PARENT: &str = "none";
+pub(crate) const NO_PARENT: &str = "none";
 
 /// An agents' task: made by an agent, its words never changed by a human since, and not what a
 /// human's RUN holds in another session. Its title and text are agents' to change, and it can leave the board.

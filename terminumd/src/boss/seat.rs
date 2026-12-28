@@ -18,6 +18,7 @@ const FAILS_WITHIN: i64 = 600;
 const CHAPTERS: i64 = 50;
 
 pub const NO_SEAT_HERE: &str = "A Boss runs for a project on this machine: this one is on another server.";
+pub const STAYS: &str = "That is the project's Boss: it stays in its project.";
 pub const NO_AGENT: &str = "The seat's agent: choose one that runs Claude Code. An agent of another program cannot be started with terminum's tools alone.";
 const NOT_ON: &str = "The Boss is off: turn it on.";
 
@@ -258,6 +259,11 @@ pub fn lost(tx: &Transaction, project: &str, key: Option<&str>, at: i64) -> Resu
 /// The tmux server whose keys start with `prefix` was started anew with nothing restored: its old pane IDs name no seat.
 pub fn all_lost(tx: &Transaction, prefix: &str, at: i64) -> Result<(), String> {
     all(tx)?.iter().filter(|s| s.pane.as_deref().is_some_and(|key| key.starts_with(prefix))).try_for_each(|s| lost(tx, &s.project, None, at))
+}
+
+/// Whether the session in pane `key` may leave its project, for another or none: its Boss may not.
+pub fn may_leave(tx: &Transaction, key: &str) -> Result<(), String> {
+    if in_pane(tx, key)?.is_some_and(|s| s.state != State::Off) { Err(STAYS.into()) } else { Ok(()) }
 }
 
 /// A project goes only after its Boss.

@@ -69,6 +69,15 @@ fn as125_claude_its_trust_question_asks_and_never_reads_as_a_box() {
     assert_eq!(read("claude", &numbered), Screen::Asks);
 }
 
+/// A draft's words are no footer: a pane that holds one is never closed.
+#[test]
+fn as125_a_draft_that_names_a_key_is_held() {
+    let codex = rows("\u{1b}[1m›\u{1b}[0m say enter to confirm, esc to cancel\n\n  ? for shortcuts");
+    assert_eq!(read("codex", &codex), Screen::Holds("say enter to confirm, esc to cancel".into()));
+    let claude = rows(&format!("{RULE}\n\u{1b}[39m❯\u{a0}say enter to confirm\n{RULE}"));
+    assert_eq!(read("claude", &claude), Screen::Holds("say enter to confirm".into()));
+}
+
 #[test]
 fn as125_codex_empty_is_its_placeholder_in_dim() {
     let screen = rows("\u{1b}[2m╭──────╮\u{1b}[0m\n\n\u{1b}[1m›\u{1b}[0m \u{1b}[2mAsk Codex to do anything\u{1b}[0m\n\n  ? for shortcuts");

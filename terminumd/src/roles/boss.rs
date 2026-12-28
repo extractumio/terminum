@@ -11,6 +11,7 @@ use super::{reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::seat::{self, Seat, State};
 use crate::tasks::api::store;
+use crate::tasks::groom::NO_PARENT;
 use crate::tasks::tools::Who;
 use crate::tmux::Server;
 
@@ -51,31 +52,32 @@ pub(super) async fn from_seat(seat: &Seat, server: &Server, pane: &str, peer: Op
 /// One call of the seat's: its answer. One line of the log a call, with no argument's text. `other`: it names another
 /// session than the main agent's, a subagent's.
 pub(crate) async fn run(app: &Shared, key: &str, project: &str, other: bool, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
-    let done = answered(app, key, project, other, tool, args, why).await.map(|said| masked(&said));
+    let done = answered(app, key, project, other, tool, args, why).await.map(|said| masked(&said)).map_err(|said| masked(&said));
     tracing::info!(event = "boss.tool", tool, project, ok = done.is_ok());
     done
 }
 
-/// An answer with secrets left out by their shape, as the message history keeps a prompt.
+/// An answer with secrets left out by their shape, as the message history keeps a prompt: text by text where it is
+/// JSON, under a line of words or none.
 fn masked(said: &str) -> String {
-    match serde_json::from_str::<Value>(said) {
-        Ok(mut v) if v.is_object() || v.is_array() => {
-            crate::sent::redact_json(&mut v);
-            v.to_string()
-        }
-        _ => crate::sent::redact(said),
-    }
+    let json = |text: &str| {
+        let mut v = serde_json::from_str::<Value>(text).ok().filter(|v| v.is_object() || v.is_array())?;
+        crate::sent::redact_json(&mut v);
+        Some(v.to_string())
+    };
+    let under = || said.split_once('\n').and_then(|(words, rest)| Some(format!("{}\n{}", crate::sent::redact(words), json(rest)?)));
+    json(said).or_else(under).unwrap_or_else(|| crate::sent::redact(said))
 }
 
 async fn answered(app: &Shared, key: &str, project: &str, other: bool, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
     let may = may_run(other, tool, &args, why);
-    let (pane, of, id) = (key.to_string(), project.to_string(), super::opt(&args, "id").map(str::to_string));
+    // the task it names, and the one it would put it under
+    let named: Vec<String> = ["id", "parent"].into_iter().filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT).map(str::to_string).collect();
+    let (pane, of) = (key.to_string(), project.to_string());
     let actor = store(app, move |tx| {
         let actor = actor(tx, &pane, &of)?;
         may?;
-        if let Some(id) = id {
-            super::in_project(tx, &actor, &id)?;
-        }
+        named.iter().try_for_each(|id| super::in_project(tx, &actor, id).map(drop))?;
         Ok(actor)
     }).await?;
     if MANAGER_TOOLS.contains(&tool) {

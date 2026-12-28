@@ -5,6 +5,7 @@
 use rusqlite::Transaction;
 
 use super::Press;
+use crate::dispatcher::runs;
 use crate::tasks::voice::Voice;
 use crate::tasks::{closeout, ops};
 
@@ -22,11 +23,14 @@ impl Press {
     }
 }
 
-/// Whether task `id`, or a subtask its run would bring, waits or failed on a question no human answered: until the Boss
-/// answers by a rule, none of its runs goes on over one.
+/// Whether task `id`, or one its run would bring (a subtask, another task its live session holds), waits or failed on a
+/// question no human answered: until the Boss answers by a rule, none of its runs goes on over one.
 fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
     let main = ops::get(tx, id)?;
-    for t in std::iter::once(main.clone()).chain(crate::tasks::family::to_do(tx, &main.key)?) {
+    let session = runs::last_of(tx, &main.key)?.filter(|r| !r.is_over()).map(|r| r.open).unwrap_or_default();
+    let beside = session.iter().map(|id| ops::get(tx, id)).collect::<Result<Vec<_>, _>>()?;
+    let brought = crate::tasks::family::to_do(tx, &main.key)?;
+    for t in [main].into_iter().chain(brought).chain(beside) {
         if matches!(t.status.as_str(), "WAIT FOR HUMAN" | "FAILED") && ops::answers(tx, &t.id)?.is_some_and(|said| said.is_empty()) {
             return Ok(true);
         }

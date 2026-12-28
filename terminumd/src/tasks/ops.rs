@@ -448,6 +448,7 @@ pub fn change_project(tx: &Transaction, author: &str, id: &str, project: &str, c
     match choice {
         None => Ok(ProjectMove::Ask),
         Some("move") => {
+            crate::boss::seat::may_leave(tx, &session)?;
             let other: Option<String> = tx.query_row("SELECT slug FROM tasks WHERE session_key = ?1 AND id <> ?2 AND status <> 'DONE' AND archived_at IS NULL", (&session, &task.key), |r| r.get(0))
                 .optional().map_err(sql)?;
             if let Some(other) = other {

@@ -29,7 +29,6 @@ pub(super) async fn move_back(app: &Shared, task: Task, was: String, why: String
 pub(super) async fn follow_session(app: &Shared, session: String, project: String) -> Result<(), String> {
     let a = app.clone();
     let joined = off(move || {
-        a.boss.may_leave(&session)?;
         let mut ps = a.projects.lock();
         if project == DEFAULT_PROJECT { ps.remove(&session) } else { ps.add_to(&session, &project, None) }
     }).await;

@@ -60,6 +60,14 @@ fn ac319_the_boss_goes_on_only_once_the_owner_answered() {
         assert_eq!(press("boss:api").manager_allows(tx, &task.id).unwrap_err(), "This question is the owner's: prepare it with add_comment.");
         press("manager:api").manager_allows(tx, &task.id)?;
         Press::default().manager_allows(tx, &task.id)?;
+        // another task of the same live session, which waits with it: a press of it would go on over the question
+        let beside = ops::create(tx, HUMAN, ops::NewTask { title: "New routes".into(), ..Default::default() }, 1)?;
+        let like = Run { project: task.project.clone(), agent_id: "a".into(), kind: "claude".into(), ..Default::default() };
+        let run = runs::add(tx, &like, &[task.key.clone(), beside.key.clone()], Default::default(), 1)?;
+        runs::change(tx, &run, |r| r.state = Phase::Working)?;
+        assert!(press("boss:api").manager_allows(tx, &beside.id).is_err());
+        runs::change(tx, &run, |r| r.state = Phase::Closed)?;
+        press("boss:api").manager_allows(tx, &beside.id)?;
         ops::comment(tx, HUMAN, &task.id, "The first.", 3)?;
         press("boss:api").manager_allows(tx, &task.id)
     }).unwrap();

@@ -22,7 +22,7 @@ pub mod folder;
 mod folds;
 pub mod integration;
 pub mod integration_queue;
-mod groom;
+pub(crate) mod groom;
 pub mod limits;
 pub mod marks;
 mod moves;

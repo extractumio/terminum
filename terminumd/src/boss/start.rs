@@ -113,6 +113,7 @@ fn named_as(pane: &str, mark: &str, name: &str) -> String {
 async fn opened(app: &Shared, project: &str, name: &str) -> Result<(Arc<Server>, String, String), String> {
     let server = app.tmux.local.clone();
     let mark = crate::auth::crypto::random_hex::<8>();
+    let _one = app.boss.opening.lock().await;
     let (pane, place) = open_window(app, &server, Some((project, name)), None, STAGED).await?;
     server.run(named_as(&pane, &mark, name)).await.map_err(|e| format!("tmux did not take the seat's mark: {e}"))?;
     if let Some((session, _)) = place.rsplit_once(':') {

@@ -151,7 +151,7 @@ async fn holds(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str,
 /// still runs in front, idle, in no tmux mode, its box shown empty, no human having typed since `at`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn unready(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str, p: &Pane, program: &str, at: Instant) -> Option<String> {
-    if p.command != program {
+    if program.is_empty() || p.command != program {
         return Some(format!("{program} no longer runs in front"));
     }
     if p.in_mode || busy(app, key) {
