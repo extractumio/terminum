@@ -2,12 +2,12 @@
 //! AC-285: Answer, Continue with Recommended, Accept and close and Close through their route, a private tmux server and a native
 //! stand-in for the agent of a session the human opened.
 
-
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+use super::typing::{NOT_THE_ASKER, OTHER_RUN};
 use super::*;
 use crate::tasks::closeout::ASKED;
 use crate::tasks::ops::{NewTask, Task};
@@ -17,6 +17,8 @@ use crate::tasks::tools::{self, Who};
 mod stage;
 #[path = "answer_mark_tests.rs"]
 mod mark;
+#[path = "answer_later_tests.rs"]
+mod kept_later;
 use stage::Theirs;
 
 /// A task linked to session `key`, its agent's questions asked there by `conversation`: the task and the question's event.
@@ -198,21 +200,6 @@ async fn ac285_recommended_into_a_live_session_without_options_keeps_its_comment
     assert_eq!(stage.prompts(1).await, vec![Choice::Recommended.typed(&task.id)]);
     // the answer the agent reads by get_task
     assert_eq!(stage.app.tasks.with(|tx| comments::answers(tx, &task.id)).unwrap(), Some(vec![RECOMMENDED.to_string()]));
-}
-
-#[tokio::test]
-async fn ac285_a_session_that_cannot_take_it_now_keeps_nothing() {
-    let stage = Theirs::new("answer-draft", "claude", "my own draft").await;
-    let (task, question) = stage.asked_here("claude", options());
-    let before = history(&stage.app.tasks, &task.id).len();
-    for pressed in [json!({"choice": "answer", "question": question, "text": "v2"}), json!({"choice": "option", "question": question, "option": "v1"}),
-                    json!({"choice": "recommended", "question": question})] {
-        let (status, said) = stage.press(&task.id, pressed).await;
-        assert_eq!(said["error"].as_str(), Some("The session is not at an empty input box: answer there first"), "{status} {said}");
-    }
-    assert_eq!(history(&stage.app.tasks, &task.id).len(), before, "nothing kept of a press that did not go");
-    assert_eq!(stage.app.tasks.with(|tx| ops::get(tx, &task.id)).unwrap().status, "WAIT FOR HUMAN");
-    assert!(stage.typed_nothing(), "nothing typed");
 }
 
 #[tokio::test]

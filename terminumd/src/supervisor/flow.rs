@@ -88,8 +88,8 @@ pub(super) fn wait_human(q: &Query<'_, '_>) -> Result<Measurements, String> {
             SELECT t.id, w.id, w.at FROM tasks t LEFT JOIN project_events w
             ON w.seq = (SELECT max(x.seq) FROM project_events x WHERE x.task = t.id AND x.kind = 'move'
                 AND json_extract(x.data, '$.to') = 'WAIT FOR HUMAN')
-            WHERE t.project = ?1 AND t.status = 'WAIT FOR HUMAN' AND t.archived_at IS NULL AND NOT ({})",
-            waits::queued_task("t")), (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?)))?
+            WHERE t.project = ?1 AND t.status = 'WAIT FOR HUMAN' AND t.archived_at IS NULL AND {}",
+            crate::dispatcher::answer::kept::unanswered("t")), (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<i64>>(2)?)))?
     };
     let baseline = match q.detector.threshold {
         Threshold::Baseline { percentile: p, floor } => {

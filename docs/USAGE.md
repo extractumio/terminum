@@ -437,7 +437,10 @@ A task moves only by running.
   issue). The task waits in WAIT FOR HUMAN and its session closes. In the task window, press an
   option to answer at once; with several questions, pick an option for each (a line counts them)
   and press Send choices. Continue with Recommended takes the agent's recommended options, and
-  Answer sends what you wrote. The answer resumes the same conversation. When the agent asks only
+  Answer sends what you wrote. The answer resumes the same conversation. In a session you opened
+  yourself that cannot take it now (its agent works, its box holds a draft), the answer is kept: the
+  card says "answer kept for its session", terminum sends it once the session can take it, within 24
+  hours, and Cancel answer in the task window takes it back. When the agent asks only
   that you check its finished result, Accept and close stands in Continue with Recommended's place:
   it moves the task to DONE without running the agent again. A task with no word
   from you for 24 hours is FAILED with "No answer in 24 hours."; its question stays, and a

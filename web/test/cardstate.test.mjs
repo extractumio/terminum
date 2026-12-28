@@ -14,6 +14,14 @@ test("AC-169 the agent queue precedes old human-wait and closed-session states, 
   }
 });
 
+test("AC-285 an answer kept for its session says so ahead of waits for you, with why it has not gone", () => {
+  const shown = cardState(task({ state: "waiting" }, { status: "WAIT FOR HUMAN", answer_kept: "the agent is working" }));
+  assert.equal(shown.cls, "waiting");
+  assert.equal(shown.words, "answer kept for its session");
+  assert.match(shown.why, /^Your answer waits: the agent is working\. terminum sends it once its session can take it, within 24 hours/);
+  assert.equal(cardState(task({ state: "waiting" }, { status: "WAIT FOR HUMAN" })).words, "waits for you");
+});
+
 test("AC-210 a task that waits for other tasks says their IDs, ahead of a closed session, with no queue place", () => {
   const shown = cardState(task({ closed: true }, { status: "TODO", waits_for: ["TERM-624"] }));
   assert.deepEqual(shown, { cls: "waiting", words: "waits for TERM-624", why: "Dispatcher goes on with it in its conversation once they are DONE" });

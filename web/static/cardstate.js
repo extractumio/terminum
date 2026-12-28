@@ -33,6 +33,11 @@ function waitLine(t) {
     why: `Project Auto-Dispatch is off and nothing runs or queues ${ids}: RUN ${one ? "it from its" : "them from their"} own card. Dispatcher goes on with ${t.id} in its conversation once they are DONE.` };
 }
 
+/** A human's answer kept for task `t`'s session, which could not take it at the press (terminum-dispatcher.md
+ *  AC-285): its words and why, for the card's line, the window's status and hover; null with none. */
+export const keptAnswer = (t) => t.answer_kept ? { words: "answer kept for its session",
+  why: `Your answer waits: ${t.answer_kept}. terminum sends it once its session can take it, within 24 hours of your press; Cancel answer in its window takes it back.` } : null;
+
 /** What a session in an agent's slot does now (terminum-dispatcher.md AC-138), by terminumd's slot `s` and its live
  *  row: quiet "idle" or "integration", otherwise "starting", "waits" or "working"; a slot terminumd holds busy (its
  *  task open) whose row is done, its background work running or not, is "idle" too: only the agent's work blinks. */
@@ -48,7 +53,7 @@ export function slotState(s, row) {
 export function cardState(t) {
   const s = t.session;
   const line = (cls, words, why) => ({ cls, words, why });
-  const wait = waitLine(t);
+  const wait = waitLine(t) ?? keptAnswer(t);
   if (wait) return line("waiting", wait.words, wait.why);
   if (!s && !t.run) return null;
   const open = t.status === "IN PROGRESS";

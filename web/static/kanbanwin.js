@@ -7,13 +7,13 @@
 import { askConfirm, choose, oneAtATime } from "./dialogs.js";
 import { batchPart } from "./kanbanbatch.js";
 import { el, iconButton, read, write } from "./listparts.js";
-import { $, SEVERITIES, agentChip, agentsOf, api, button, download, fillSelect, guardQueuedRun, knownAgent, onFiles, onSend, madeChanged, renderInto, row, say, sessionOptions, statusTag, upload, withFileLink, withoutFileLinks, goneFiles, goneSaid, sayRefused, writePreview } from "./kanbanutil.js";
+import { $, SEVERITIES, agentChip, agentsOf, api, button, download, fillSelect, guardQueuedRun, knownAgent, onFiles, onSend, madeChanged, renderInto, row, say, selectField, sessionOptions, statusTag, upload, withFileLink, withoutFileLinks, goneFiles, goneSaid, sayRefused, writePreview } from "./kanbanutil.js";
 import { taskBoxes } from "./taskboxes.js";
 import { activity, editor } from "./kanbanactivity.js";
 import { answerKeys, closeKey } from "./kanbananswer.js";
 import { family } from "./kanbansubs.js";
 import { expandable } from "./expand.js";
-import { waitWords } from "./cardstate.js";
+import { keptAnswer, waitWords } from "./cardstate.js";
 import { detailsPane } from "./taskattrs.js";
 import { openReport } from "./reportlink.js";
 
@@ -87,21 +87,6 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     return false;
   }
 
-  /** A field to choose in; a choice terminumd did not take goes back to what stands, even while an edit holds the
-   *  window's redraw. */
-  function select(label, options, value, changed) {
-    const line = el("label", "fieldrow", label);
-    const s = el("select", "field");
-    fillSelect(s, options, value);
-    s.addEventListener("change", async () => {
-      const chosen = s.value;
-      if (await changed(chosen)) value = chosen;
-      else if (s.value === chosen) s.value = value;
-    });
-    line.append(s);
-    return line;
-  }
-
   /** The time a RUN's agent has, in minutes; empty: none (terminum-dispatcher.md AC-126). */
   function budgetField(t) {
     const line = el("label", "fieldrow", "Budget, minutes");
@@ -123,7 +108,8 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     const value = el("span", "fieldvalue");
     value.append(statusTag(t));
     if (t.agent) value.append(agentChip(t.agent));
-    if (waitWords(t)) value.append(el("span", "cstate waiting", waitWords(t)));
+    const kept = keptAnswer(t), waits = waitWords(t) ?? kept?.words;
+    if (waits) value.append(Object.assign(el("span", "cstate waiting", waits), { title: kept?.why ?? "" }));
     else if (t.session?.closed) value.append(el("span", "cstate closed", "session closed"));
     // the conversation RUN resumes, by its ID (terminum-dispatcher.md AC-157)
     if (t.agent?.conversation) value.append(el("span", "cconv", `conversation ${t.agent.conversation}`));
@@ -146,12 +132,12 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     const owners = meta.users.map((u) => [u.id, u.name]);
     if (!owners.some(([u]) => u === t.owner)) owners.push([t.owner, t.owner_name]);
     grid.append(
-      select("Project", meta.projects.map((p) => [p.id, p.name]), t.project, (project) => patch(t.id, { project })),
-      select("Severity", SEVERITIES.map((s) => [s, s]), t.severity, (severity) => patch(t.id, { severity })),
+      selectField("Project", meta.projects.map((p) => [p.id, p.name]), t.project, (project) => patch(t.id, { project })),
+      selectField("Severity", SEVERITIES.map((s) => [s, s]), t.severity, (severity) => patch(t.id, { severity })),
       // the agent that runs it when Auto-Dispatcher starts it (terminum-dispatcher.md AC-170); none: its project's default
-      select("Agent", [["", "Auto-Dispatcher's default"], ...agentsOf(meta, t.project).map((a) => [a.id, a.name])], t.runs_on ?? "", (agent) => setAgent(t.id, agent)),
-      select("Owner", owners, t.owner, (owner) => patch(t.id, { owner })),
-      select("Session", sessions, key, (session) => patch(t.id, { session: session || null })),
+      selectField("Agent", [["", "Auto-Dispatcher's default"], ...agentsOf(meta, t.project).map((a) => [a.id, a.name])], t.runs_on ?? "", (agent) => setAgent(t.id, agent)),
+      selectField("Owner", owners, t.owner, (owner) => patch(t.id, { owner })),
+      selectField("Session", sessions, key, (session) => patch(t.id, { session: session || null })),
       budgetField(t));
     return grid;
   }
@@ -256,6 +242,12 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     const n = note = { id, area, wrap, uploads: 0, keys: [], dropped: () => read(filesKey) ?? [] };
     /** What was sent goes: the field is empty, the draft and its files too. */
     n.sent = () => { write(draft, null); write(filesKey, null); area.value = area.defaultValue = ""; };
+    /** An answer taken back (kanbananswer.js): its text after what is written, its files with the field's. */
+    n.back = (text, files) => {
+      write(filesKey, [...new Set([...n.dropped(), ...files])]);
+      area.value = [area.value.trim(), text].filter(Boolean).join("\n\n");
+      area.dispatchEvent(new Event("input"));     // kept as its draft
+    };
     /** Its files terminumd let go leave it, their links too, and the window names them; Save keeps the rest
      *  (AC-108). Whether any went. */
     n.prune = async () => {
@@ -376,7 +368,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     const acts = $("taskacts"), paint = () => {
       for (const key of [...acts.children]) if (key !== save && key !== run) key.remove();
       if (save.parentNode !== acts) acts.append(save);
-      save.before(...[t.run_holds ? null : shelve, asked?.lead, stopWaiting, giveUp].filter(Boolean));
+      save.before(...[t.run_holds ? null : shelve, asked?.lead, asked?.cancel, stopWaiting, giveUp].filter(Boolean));
       if (save.nextElementSibling !== run) save.after(run);
     };
     // A pressed footer key keeps its place until the click or cancellation.

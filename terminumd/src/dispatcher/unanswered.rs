@@ -19,21 +19,34 @@ pub(crate) const WORDS: &str = "No answer in 24 hours.";
 /// Its words for a question that asked only to check a finished result (ask_human's closes, AC-285).
 pub(crate) const UNCHECKED: &str = "No answer in 24 hours to a check of its result, which its agent says is landed: move it to DONE if it holds.";
 
-/// What is due at `now`, FAILED: their IDs. The day counts from the last of its move there, a question on it, a
-/// human's comment or key's answer that has not moved it on, and its return from the archive. Left alone: one answered
-/// and queued for its agent (AC-169), which waits for no human; one whose agent waits in its window (AC-124), its run
-/// alive and its slot held either way; one the Supervisor asked on, whose screen lists that decision while it waits
-/// (terminum-supervisor.md AC-240); a batch's integration task, which ends with its batch (terminum-integration.md
-/// AC-194).
-pub fn due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
-    let (queued, still) = (super::waits::queued_task("t"), super::runs::STILL);
-    let found: Vec<(String, String)> = rows(tx, &format!("SELECT t.id, t.slug FROM tasks t WHERE t.archived_at IS NULL AND t.status = 'WAIT FOR HUMAN' AND NOT {queued}
-        AND COALESCE((SELECT max(e.at) FROM events e WHERE e.task = t.id AND (e.kind IN ('move', 'archive', 'answer')
-            OR (e.kind = 'comment' AND (e.author = ?3 OR json_extract(e.data, '$.questions') IS NOT NULL)))), t.updated_at) <= ?1
+/// A task `t` that waits for its human with no end of its own: what the day may fail.
+fn waits_alone() -> String {
+    let (unanswered, still) = (super::answer::kept::unanswered("t"), super::runs::STILL);
+    format!("t.archived_at IS NULL AND t.status = 'WAIT FOR HUMAN' AND {unanswered}
         AND NOT EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id = m.run WHERE m.task = t.id AND r.wait_moved AND {still})
         AND COALESCE((SELECT q.author FROM events q WHERE q.task = t.id AND q.kind = 'comment' AND json_extract(q.data, '$.questions') IS NOT NULL
-            ORDER BY q.rowid DESC LIMIT 1), '') NOT LIKE 'supervisor:%'
-        ORDER BY t.number LIMIT ?2"), (now - AFTER, MOST, HUMAN), |r| Ok((r.get(0)?, r.get(1)?)))?;
+            ORDER BY q.rowid DESC LIMIT 1), '') NOT LIKE 'supervisor:%'")
+}
+
+/// Whether the task of store key `task` is one the day may fail (its kept answer's day, once that answer ended:
+/// answer_later.rs).
+pub(super) fn may_fail(tx: &Transaction, task: &str) -> Result<bool, String> {
+    let waits: bool = tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?1 AND {})", waits_alone()), [task], |r| r.get(0)).map_err(ops::sql)?;
+    Ok(waits && crate::integrate::store::live_by_task(tx, task)?.is_none())
+}
+
+/// What is due at `now`, FAILED: their IDs. The day counts from the last of its move there, a question on it, a
+/// human's comment or key's answer that has not moved it on, a kept answer's end without going (AC-285), and its
+/// return from the archive. Left alone: one answered and queued for its agent (AC-169), which waits for no human; one
+/// with an answer kept for its session, which has a day of its own (answer_later.rs); one whose agent waits in its
+/// window (AC-124), its run alive and its slot held either way; one the Supervisor asked on, whose screen lists that
+/// decision while it waits (terminum-supervisor.md AC-240); a batch's integration task, which ends with its batch
+/// (terminum-integration.md AC-194).
+pub fn due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
+    let found: Vec<(String, String)> = rows(tx, &format!("SELECT t.id, t.slug FROM tasks t WHERE {}
+        AND COALESCE((SELECT max(e.at) FROM events e WHERE e.task = t.id AND (e.kind IN ('move', 'archive', 'answer') OR {}
+            OR (e.kind = 'comment' AND (e.author = ?3 OR json_extract(e.data, '$.questions') IS NOT NULL)))), t.updated_at) <= ?1
+        ORDER BY t.number LIMIT ?2", waits_alone(), super::answer::kept::ended("e")), (now - AFTER, MOST, HUMAN), |r| Ok((r.get(0)?, r.get(1)?)))?;
     let mut failed = Vec::new();
     for (key, id) in found {
         if crate::integrate::store::live_by_task(tx, &key)?.is_some() {

@@ -7,7 +7,7 @@
 mod timing_tests;
 
 mod acts;
-mod answer;
+pub(crate) mod answer;
 pub(crate) mod after;
 pub mod auto;
 pub mod fire;
@@ -125,6 +125,7 @@ pub struct Dispatcher {
     pub subscriptions: subscriptions::Readings,
     /// asking each kind's usage command (AC-168)
     asking: usageask::Asking,
+    later: answer::later::Tries,
 }
 
 struct LivePane {

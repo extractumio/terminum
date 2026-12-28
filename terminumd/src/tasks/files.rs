@@ -142,6 +142,11 @@ pub fn attach(tx: &Transaction, ids: &[String], task: &str, event: Option<&str>)
     Ok(())
 }
 
+/// Those of a window's files `ids` still kept for no task: the sweep took the others.
+pub(crate) fn still_free(tx: &Transaction, ids: &[String]) -> Result<Vec<String>, String> {
+    rows(tx, concat!("SELECT value FROM json_each(?1) WHERE EXISTS (SELECT 1 FROM files WHERE id = value AND ", unattached!(), ")"), [serde_json::json!(ids).to_string()], |r| r.get(0))
+}
+
 /// A file kept for no task yet (a window's or + Session's upload): its row and where its bytes are.
 pub fn unattached(tx: &Transaction, dir: &Path, id: &str) -> Result<(File, PathBuf), String> {
     let path = path_of(dir, id)?;

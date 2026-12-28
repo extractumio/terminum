@@ -10,6 +10,7 @@ pub(crate) mod choices;
 mod ci;
 pub mod closeout;
 mod columns;
+mod commentapi;
 pub mod comments;
 pub mod cron;
 pub mod failure;

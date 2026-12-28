@@ -54,16 +54,20 @@ struct Asks {
     report: bool,
 }
 
+/// SQL: task `t` of WAIT FOR HUMAN or FAILED needs its human: a failed one, or a waiting one not answered yet.
+fn needs_human() -> String {
+    format!("(t.status = 'FAILED' OR {})", crate::dispatcher::answer::kept::unanswered("t"))
+}
+
 /// WAIT FOR HUMAN and FAILED, or only task `one` (its store key) of them; the reason is the one its mover gave with
 /// that move, else the move's own words (who moved it), never a later note (a human's choice of agent).
 fn asks(tx: &Transaction, one: Option<&str>) -> Result<Vec<Asks>, String> {
-    let queued = crate::dispatcher::waits::queued_task("t");
     rows(tx, &format!("SELECT t.slug, t.status = 'FAILED', COALESCE(m.author != 'human', 0),
             COALESCE({why}, m.text, ''),
             COALESCE(m.rowid, 0), t.line_seen, t.project
         FROM tasks t LEFT JOIN events m ON m.rowid = (SELECT e.rowid FROM events e WHERE e.task = t.id AND e.kind = 'move' ORDER BY e.at DESC, e.rowid DESC LIMIT 1)
-        WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND (t.status = 'FAILED' OR NOT {queued})
-            AND t.archived_at IS NULL AND (?1 IS NULL OR t.id = ?1) ORDER BY t.number DESC", why = super::failure::why_of("text")), [one], |r| {
+        WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND {human}
+            AND t.archived_at IS NULL AND (?1 IS NULL OR t.id = ?1) ORDER BY t.number DESC", why = super::failure::why_of("text"), human = needs_human()), [one], |r| {
         let (id, failed): (String, bool) = (r.get(0)?, r.get(1)?);
         let why = r.get::<_, String>(3)?;
         let words = match reason(&why) {
@@ -183,10 +187,10 @@ impl Marks {
                 sessions.entry(key).or_default().push(id);
             }
             // as the board's cards: a subtask there is a card of its own, a main task with one open stands in TODO (AC-112)
-            let (queued, column) = (crate::dispatcher::waits::queued_task("t"), super::query::COLUMN);
+            let (human, column) = (needs_human(), super::query::COLUMN);
             let cards = tx.query_row(&format!("SELECT COALESCE(SUM(t.status = 'WAIT FOR HUMAN'), 0), COALESCE(SUM(t.status = 'FAILED'), 0) FROM tasks t
                 WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND t.archived_at IS NULL
-                    AND (t.status = 'FAILED' OR NOT {queued}) AND {column} = t.status"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
+                    AND {human} AND {column} = t.status"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
             let mut attention = critical_reports(tx)?;
             // a wait a human must RUN for is in WAIT FOR HUMAN's yellow, never among its cards: it stands in TODO (AC-210)
             attention.extend(lines(tx, None)?);
@@ -211,7 +215,7 @@ impl Marks {
         self.held.lock().sessions.contains_key(key)
     }
 
-    fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         let held = self.held.lock();
         let lines: Vec<_> = held.attention.iter().filter(|a| a.due).map(|a| json!({"id": a.id, "project": a.project, "failed": a.failed, "words": a.words, "key": a.key, "report": a.report})).collect();
         let (waiting, failed) = held.cards;

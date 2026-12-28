@@ -17,6 +17,7 @@ pub(super) async fn window(State(app): State<Shared>, Path(id): Path<String>) ->
         let held = runs::holding(tx, &t.key)?.map(|r| r.names());
         let agent = runs::card_agents(tx, &[&t.key])?.remove(&t.key);
         let waits = crate::dispatcher::waits::on_cards(tx, &[&t.key])?.remove(&t.key);
+        let kept = crate::dispatcher::answer::kept::on_cards(tx, &[&t.key])?.remove(&t.key);
         let kids = query::subtasks(tx, &t.key)?;
         let from = super::schedules::of_task(tx, &t.key)?.map(|s| json!({"key": s.key, "title": s.title}));
         let runs_on = super::auto::agent_of(tx, &t.key)?;
@@ -24,9 +25,9 @@ pub(super) async fn window(State(app): State<Shared>, Path(id): Path<String>) ->
         let active_question = super::choices::asked(tx, &t)?;
         let reports = crate::reports::inbox::of_task(tx, &t.key)?;
         let failure = super::failure::of(tx, &t)?;
-        Ok((ops::text_of(tx, &id)?, ops::history(tx, &id)?, files::of_task(tx, &id)?, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure)))
+        Ok((ops::text_of(tx, &id)?, ops::history(tx, &id)?, files::of_task(tx, &id)?, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure, kept)))
     }).await;
-    answer(done.map(|(body, history, attached, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure))| {
+    answer(done.map(|(body, history, attached, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure, kept))| {
         let mut v = card(&app, &t);
         if let Some(failure) = failure {
             v["failure"] = failure;                   // why it failed, first in its window (AC-296)
@@ -48,6 +49,9 @@ pub(super) async fn window(State(app): State<Shared>, Path(id): Path<String>) ->
         v["files"] = json!(attached);
         v["run_holds"] = json!(held);
         if let Some(wait) = waits { wait.mark(&mut v); }
+        if let Some(why) = kept {
+            v["answer_kept"] = json!(why);            // its answer waits for its session (terminum-dispatcher.md AC-285)
+        }
         v["schedule"] = json!(from);
         v["runs_on"] = json!(runs_on);                // the agent a human chose to run it (terminum-dispatcher.md AC-170)
         if let Some(agent) = agent {
