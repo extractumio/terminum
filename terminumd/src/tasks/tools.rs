@@ -148,6 +148,9 @@ pub(crate) fn author(tx: &Transaction, who: &Who) -> Result<String, String> {
     if who.supervisor {
         return crate::roles::supervisor::author(tx, who.project.as_deref().ok_or("The Supervisor has no project.")?);
     }
+    if let Some(seat) = crate::boss::seat::in_pane(tx, &who.key)? {
+        return crate::boss::seat::user(tx, &seat.project).map(|(user, _)| user);
+    }
     match crate::dispatcher::runs::in_pane(tx, &who.key)? {
         Some(r) => ops::pool_user(tx, &r.agent_id, &r.agent_name),
         None => ops::agent_user(tx, &who.agent, &who.title),

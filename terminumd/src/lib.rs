@@ -20,6 +20,7 @@ mod api_fs;
 mod app;
 mod attach;
 mod auth;
+mod boss;
 mod cli;
 mod config;
 mod dragged;
@@ -146,6 +147,7 @@ fn build_app(cfg: Config, env: &Env, looks: looks::Looks, link: Link, socket: &s
         tasks,
         task_lines: Default::default(),
         dispatcher: Default::default(),
+        boss: Default::default(),
         supervisor: Default::default(),
         task_marks,
         unread: Mutex::new(page::unread::Marks::load(&dir)),
@@ -317,6 +319,7 @@ async fn serve() {
     tokio::spawn(supervisor::probes::run(app.clone()));
     tokio::spawn(supervisor::line::run(app.clone()));
     tokio::spawn(integrate::run(app.clone()));
+    tokio::spawn(boss::run(app.clone()));   // the Bosses' seats (AC-318)
     tokio::spawn(idle_exit::run(app.clone()));   // idle agents' exit (AC-153)
     tokio::spawn(inputs::ticking(app.clone()));
     tokio::spawn(dispatcher::hearing(app.clone()));

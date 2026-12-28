@@ -2,7 +2,7 @@
 //! Who a caller of terminum's tools is (`terminum-agents.md` AC-174 to AC-181). A worker: any session, with its
 //! project's tasks (tasks/tools.rs). A manager: the session a human's + Session started for a project, a session
 //! the human opened in a project, or a manager's token: it runs its project as the human would, through the tools
-//! here alone. terminumd decides the role from its own records at every call, never from the caller's word; a guard
+//! here alone. A project's Boss: the agent of its seat (boss.rs). terminumd decides the role from its own records at every call, never from the caller's word; a guard
 //! against an agent that errs, no boundary against a process of the same user (SECURITY.md).
 
 use rusqlite::Transaction;
@@ -11,8 +11,10 @@ use serde_json::Value;
 use crate::app::Shared;
 use crate::dispatcher::runs;
 use crate::tasks::ops::agent_named;
+use crate::tasks::voice::Voice;
 
 mod agents;
+pub(crate) mod boss;
 pub mod peer;
 mod schedules;
 mod sessions;
@@ -46,9 +48,10 @@ pub struct Actor {
 }
 
 /// Sessions the human opened in a project (AC-174): its members no run of Dispatcher's ever named, whatever became
-/// of that run; Default is no project. Their panes and projects.
+/// of that run, and no Boss's seat; Default is no project. Their panes and projects.
 const OPENED: &str = "SELECT m.pane_key, m.project FROM project_members m
-                      WHERE m.project <> 'default' AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.pane_key = m.pane_key)";
+                      WHERE m.project <> 'default' AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.pane_key = m.pane_key)
+                      AND NOT EXISTS (SELECT 1 FROM boss_seats b WHERE b.pane_key = m.pane_key)";
 
 /// Every manager's pane (AC-174): of `live`'s + Session runs, and the sessions the human opened in a project.
 pub fn managers(tx: &Transaction, live: &[runs::Run]) -> Result<std::collections::HashSet<String>, String> {
@@ -89,21 +92,27 @@ pub fn manager_in(tx: &Transaction, key: &str) -> Result<Option<Actor>, String> 
     Ok(Some(Actor { key: key.to_string(), user: agent_named(tx, id, &name)?, project, name }))
 }
 
-/// Record manager authority separately from the author shown in task history.
-pub(crate) fn task_write_start(tx: &Transaction, key: &str) -> Result<Option<i64>, String> {
+/// Record a manager's or the Boss's authority separately from the author shown in task history.
+pub(crate) fn task_write_start(tx: &Transaction, key: &str) -> Result<Option<(Voice, i64)>, String> {
+    if crate::boss::seat::in_pane(tx, key)?.is_some() {
+        return last_event(tx).map(|at| Some((Voice::Boss, at)));
+    }
     let manager = if let Some(id) = key.strip_prefix("token:") {
         tx.query_row("SELECT EXISTS (SELECT 1 FROM tokens WHERE id = ?1 AND role = 'manager'
             AND (expires_at IS NULL OR expires_at > ?2))", (id, crate::tasks::ops::now()), |r| r.get(0)).map_err(crate::tasks::ops::sql)?
     } else { manages(tx, key)?.is_some() };
-    manager.then(|| tx.query_row("SELECT coalesce(max(rowid), 0) FROM events", [], |r| r.get(0))
-        .map_err(crate::tasks::ops::sql)).transpose()
+    manager.then(|| last_event(tx).map(|at| (Voice::Manager, at))).transpose()
 }
 
-pub(crate) fn task_write_end(tx: &Transaction, start: Option<i64>) -> Result<(), String> {
-    if let Some(start) = start {
-        tx.execute("UPDATE events SET data = json_set(coalesce(data, '{}'), '$.by', 'manager')
+fn last_event(tx: &Transaction) -> Result<i64, String> {
+    tx.query_row("SELECT coalesce(max(rowid), 0) FROM events", [], |r| r.get(0)).map_err(crate::tasks::ops::sql)
+}
+
+pub(crate) fn task_write_end(tx: &Transaction, start: Option<(Voice, i64)>) -> Result<(), String> {
+    if let Some((by, start)) = start {
+        tx.execute("UPDATE events SET data = json_set(coalesce(data, '{}'), '$.by', ?2)
             WHERE rowid > ?1 AND author IN (SELECT id FROM users WHERE kind = 'agent')",
-            [start]).map_err(crate::tasks::ops::sql)?;
+            (start, by.mark())).map_err(crate::tasks::ops::sql)?;
     }
     Ok(())
 }
@@ -131,20 +140,36 @@ pub(super) fn reads(tool: &str) -> bool {
     tool.starts_with("list_") || tool.starts_with("get_") || tool == crate::supervisor::config_changes::PREVIEW
 }
 
+/// What terminumd's records say a pane is, beyond a worker's or a manager's session.
+pub(crate) enum Held {
+    Nothing,
+    Supervisor(supervisor::Mark),
+    /// a project's seat, its Boss on and this call its own agent's: the project
+    Seat(String),
+}
+
 /// Resolve the recorded role for this pane. Peer ancestry binds local Supervisor calls in both directions.
 pub(crate) async fn pane_caller(
     app: &Shared, server: &crate::tmux::Server, pane: &str, peer: Option<peer::Peer>, probe: bool,
-) -> Result<(Role, Option<supervisor::Mark>), String> {
+) -> Result<(Role, Held), String> {
     let key = server.key(pane);
     let local = peer.is_some_and(|peer| peer.0.is_some());
-    let (role, mark, marks) = crate::tasks::api::store(app, move |tx| {
+    let (role, mark, marks, seat) = crate::tasks::api::store(app, move |tx| {
         if let Some(mark) = supervisor::marked(tx, &key)? {
-            return Ok((mark.role, Some(mark), Vec::new()));
+            return Ok((mark.role, Some(mark), Vec::new(), None));
+        }
+        if let Some(seat) = crate::boss::seat::in_pane(tx, &key)? {
+            return Ok((Role::Boss, None, Vec::new(), Some(seat)));
         }
         let manager = probe && ordinary_manager(tx, &key)?.is_some();
         let marks = if peer.is_some() { supervisor::marked_panes(tx)? } else { Vec::new() };
-        Ok((Role::from(manager), None, marks))
+        Ok((Role::from(manager), None, marks, None))
     }).await?;
+    if let Some(seat) = seat {
+        boss::on(&seat)?;
+        boss::from_seat(&seat, server, pane, peer).await?;
+        return Ok((role, Held::Seat(seat.project)));
+    }
     if supervisor::unjudged(peer, &marks) {
         // a process under a Supervisor's pane could name a worker's pane: unknown, it is refused (AC-231)
         tracing::warn!(event = "supervisor.peer_unknown", pane);
@@ -164,7 +189,13 @@ pub(crate) async fn pane_caller(
     } else if let Some(peer) = peer && peer::in_marked_pane(app, peer, &marks).await {
         return Err("The Supervisor must call from its own pane.".into());
     }
-    Ok((role, mark))
+    Ok((role, mark.map_or(Held::Nothing, Held::Supervisor)))
+}
+
+/// The name of the project whose Boss calls, for its instructions.
+pub(crate) fn seat_project(app: &Shared, held: &Held) -> Option<String> {
+    let Held::Seat(project) = held else { return None };
+    app.projects.lock().by_id(project).map(|p| p.name.clone())
 }
 
 pub(crate) async fn check_token_peer(app: &Shared, peer: peer::Peer) -> Result<(), String> {

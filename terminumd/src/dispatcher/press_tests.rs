@@ -9,11 +9,11 @@ use crate::tasks::agents::inline_words;
 use crate::tasks::ops::NewTask;
 use crate::tasks::store::{Store, HUMAN};
 
-fn store_of(name: &str) -> Store {
+pub(super) fn store_of(name: &str) -> Store {
     Store::open(crate::testutil::fresh_dir(name).join("kanban.sqlite"))
 }
 
-fn made(tx: &rusqlite::Transaction, title: &str, text: &str) -> Task {
+pub(super) fn made(tx: &rusqlite::Transaction, title: &str, text: &str) -> Task {
     ops::create(tx, HUMAN, NewTask { title: title.into(), text: text.into(), ..Default::default() }, 1).unwrap()
 }
 

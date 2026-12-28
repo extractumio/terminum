@@ -13,8 +13,8 @@ use crate::dispatcher::runs::{Phase, Run};
 use crate::tasks::ops::{self, sql, NewTask};
 use crate::tasks::store::HUMAN;
 
-const BOSS: &str = "tmux:local:t:%1";
-const WORKER: &str = "tmux:local:t:%2";
+pub(crate) const MANAGER: &str = "tmux:local:t:%1";
+pub(crate) const WORKER: &str = "tmux:local:t:%2";
 const PLAIN: &str = "tmux:local:t:%3";
 
 /// A run of the pool's agent `a` in pane `key`, working: + Session's with no `task`.
@@ -26,18 +26,18 @@ fn run_in(tx: &Transaction, key: &str, project: &str, task: Option<&str>) -> Str
     id
 }
 
-fn task_in(tx: &Transaction, project: &str, title: &str) -> String {
+pub(crate) fn task_in(tx: &Transaction, project: &str, title: &str) -> String {
     ops::create(tx, HUMAN, NewTask { title: title.into(), text: "body".into(), project: Some(project.into()), ..Default::default() }, 1).unwrap().id
 }
 
-/// An app with projects api and web, a pool agent, a manager in BOSS (api), a worker's run in WORKER.
-fn app(tag: &str) -> (crate::app::Shared, String) {
+/// An app with projects api and web, a pool agent, a manager in MANAGER (api), a worker's run in WORKER.
+pub(crate) fn app(tag: &str) -> (crate::app::Shared, String) {
     let (_, app) = crate::testutil::app_with_tasks(tag);
     let task = app.tasks.with(|tx| {
         tx.execute("INSERT INTO projects (id, name, color, dir, place) VALUES ('api', 'api', 1, '', 0), ('web', 'web', 2, '', 1)", []).map_err(sql)?;
         crate::tasks::slugs::fill(tx)?;
         tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a1', 'api', 'Opus', 'claude', 'claude', '', 0, 2), ('w1', 'web', 'Opus', 'claude', 'claude', '', 0, 2)", []).map_err(sql)?;
-        run_in(tx, BOSS, "api", None);
+        run_in(tx, MANAGER, "api", None);
         let task = task_in(tx, "api", "worked on");
         run_in(tx, WORKER, "api", Some(&task));
         Ok(task)
@@ -53,12 +53,12 @@ async fn call(app: &crate::app::Shared, key: &str, tool: &str, args: Value) -> R
 async fn ac174_only_a_plus_session_s_session_is_its_project_s_manager() {
     let (app, _) = app("roles-who");
     let role = |key: &'static str| app.tasks.with(move |tx| Ok(manager_in(tx, key)?.map(|b| (b.project, b.name)))).unwrap();
-    assert_eq!(role(BOSS), Some(("api".into(), "Opus · manager".into())), "+ Session's run: its project's manager");
+    assert_eq!(role(MANAGER), Some(("api".into(), "Opus · manager".into())), "+ Session's run: its project's manager");
     assert_eq!(role(WORKER), None, "a run with a task is a worker, whoever started it");
     assert_eq!(role(PLAIN), None, "a pane with no run is a worker: a new window gives no role");
     // let go, its session is no manager any more
-    app.tasks.with(|tx| { let r = runs::in_pane(tx, BOSS)?.unwrap(); runs::let_go(tx, &r.id).map(drop) }).unwrap();
-    assert_eq!(role(BOSS), None);
+    app.tasks.with(|tx| { let r = runs::in_pane(tx, MANAGER)?.unwrap(); runs::let_go(tx, &r.id).map(drop) }).unwrap();
+    assert_eq!(role(MANAGER), None);
 }
 
 #[tokio::test]
@@ -69,17 +69,17 @@ async fn ac174_a_worker_neither_finds_nor_runs_a_manager_s_tool() {
             assert_eq!(call(&app, key, tool, json!({})).await.unwrap_err(), not_yours(tool), "{key} {tool}");
         }
     }
-    assert!(call(&app, BOSS, "list_agents", json!({})).await.unwrap().contains("\"name\":\"Opus\""));
+    assert!(call(&app, MANAGER, "list_agents", json!({})).await.unwrap().contains("\"name\":\"Opus\""));
 }
 
 #[tokio::test]
 async fn ac178_a_manager_s_call_comes_from_its_pane_and_its_main_agent() {
     let (app, _) = app("roles-pane");
-    let not_from = in_pane(&app, BOSS, false, false, "list_agents", &json!({})).await.unwrap_err();
+    let not_from = in_pane(&app, MANAGER, false, false, "list_agents", &json!({})).await.unwrap_err();
     assert!(not_from.starts_with("Not done: this call does not come from the manager's own pane"), "{not_from}");
     // a subagent reads, never writes
-    assert!(in_pane(&app, BOSS, true, true, "list_agents", &json!({})).await.is_ok());
-    assert_eq!(in_pane(&app, BOSS, true, true, "delete_agent", &json!({"agent": "Opus"})).await.unwrap_err(), SUBAGENT);
+    assert!(in_pane(&app, MANAGER, true, true, "list_agents", &json!({})).await.is_ok());
+    assert_eq!(in_pane(&app, MANAGER, true, true, "delete_agent", &json!({"agent": "Opus"})).await.unwrap_err(), SUBAGENT);
     assert!(app.tasks.with(|tx| crate::tasks::agents::in_project(tx, "a1", "api")).unwrap().is_some(), "nothing was done");
 }
 
@@ -87,22 +87,22 @@ async fn ac178_a_manager_s_call_comes_from_its_pane_and_its_main_agent() {
 async fn ac179_a_manager_runs_and_stops_only_its_project_s_tasks() {
     let (app, task) = app("roles-run");
     let far = app.tasks.with(|tx| Ok(task_in(tx, "web", "another project's"))).unwrap();
-    assert_eq!(call(&app, BOSS, "run_task", json!({"id": far, "agent": "Opus"})).await.unwrap_err(), format!("{far} is outside your project."));
-    assert_eq!(call(&app, BOSS, "stop_task", json!({"id": far, "why": "postponed"})).await.unwrap_err(), format!("{far} is outside your project."));
-    let no_agent = call(&app, BOSS, "run_task", json!({"id": task, "agent": "Nobody"})).await.unwrap_err();
+    assert_eq!(call(&app, MANAGER, "run_task", json!({"id": far, "agent": "Opus"})).await.unwrap_err(), format!("{far} is outside your project."));
+    assert_eq!(call(&app, MANAGER, "stop_task", json!({"id": far, "why": "postponed"})).await.unwrap_err(), format!("{far} is outside your project."));
+    let no_agent = call(&app, MANAGER, "run_task", json!({"id": task, "agent": "Nobody"})).await.unwrap_err();
     assert_eq!(no_agent, "Your project's pool has no agent \"Nobody\": Opus.");
     // what runs in its project, a worker's run and its own session
-    let runs = call(&app, BOSS, "list_runs", json!({})).await.unwrap();
+    let runs = call(&app, MANAGER, "list_runs", json!({})).await.unwrap();
     assert!(runs.starts_with(DATA) && runs.contains(&format!("\"tasks\":[\"{task}\"]")) && runs.contains("\"kind\":\"session\""), "{runs}");
     // stop: no why, or one too long, is refused and nothing changes
-    assert_eq!(call(&app, BOSS, "stop_task", json!({"id": task})).await.unwrap_err(), "why is required");
+    assert_eq!(call(&app, MANAGER, "stop_task", json!({"id": task})).await.unwrap_err(), "why is required");
     let long = "x".repeat(crate::tasks::attrs::REASON_MOST + 1);
-    assert_eq!(call(&app, BOSS, "stop_task", json!({"id": task, "why": long})).await.unwrap_err(), "why: at most 1000 characters.");
+    assert_eq!(call(&app, MANAGER, "stop_task", json!({"id": task, "why": long})).await.unwrap_err(), "why: at most 1000 characters.");
     assert_eq!(app.tasks.with(|tx| Ok(ops::get(tx, &task)?.status)).unwrap(), "TODO", "still as it was: its run holds it");
     app.tasks.with(|tx| ops::move_to(tx, HUMAN, &task, "IN PROGRESS", 3)).unwrap();
     // stop: a postponement, never a failure: back to TODO, the why the manager's comment, the history naming the
     // manager and no human's Give up
-    let stopped = call(&app, BOSS, "stop_task", json!({"id": task, "why": "Postponed: the owner moved it to a later epic."})).await.unwrap();
+    let stopped = call(&app, MANAGER, "stop_task", json!({"id": task, "why": "Postponed: the owner moved it to a later epic."})).await.unwrap();
     assert_eq!(stopped, format!("Stopped: {task}. It waits in TODO; its slot is free. Its window stays, and an agent still working there goes on: close_session ends it."));
     let (status, history) = app.tasks.with(|tx| Ok((ops::get(tx, &task)?.status, ops::history(tx, &task)?))).unwrap();
     assert_eq!(status, "TODO");
@@ -116,54 +116,54 @@ async fn ac179_a_manager_runs_and_stops_only_its_project_s_tasks() {
 #[tokio::test]
 async fn ac180_a_manager_keeps_the_pool_by_the_board_s_rules() {
     let (app, _) = app("roles-agents");
-    let made = call(&app, BOSS, "create_agent", json!({"name": "Sonnet", "kind": "claude", "command": "claude --model sonnet", "at_once": "3", "week_limit": "5"})).await.unwrap();
+    let made = call(&app, MANAGER, "create_agent", json!({"name": "Sonnet", "kind": "claude", "command": "claude --model sonnet", "at_once": "3", "week_limit": "5"})).await.unwrap();
     assert_eq!(made, "Sonnet is in your project's pool: run_task starts tasks on it.");
     for (bad, why) in [(json!({"name": "Sonnet", "kind": "claude", "command": "claude"}), "The pool already has an agent named Sonnet."),
                        (json!({"name": "X", "kind": "claude", "command": "a\u{1b}[0m"}), "An agent's command is one line, with no control or invisible characters."),
                        (json!({"name": "X", "kind": "claude", "command": "claude", "at_once": "0"}), "at_once: a whole number from 1 to 100")] {
-        assert_eq!(call(&app, BOSS, "create_agent", bad).await.unwrap_err(), why);
+        assert_eq!(call(&app, MANAGER, "create_agent", bad).await.unwrap_err(), why);
     }
     // a change keeps what it does not name; an empty limit clears it
-    call(&app, BOSS, "update_agent", json!({"agent": "Sonnet", "at_once": "4", "week_limit": ""})).await.unwrap();
+    call(&app, MANAGER, "update_agent", json!({"agent": "Sonnet", "at_once": "4", "week_limit": ""})).await.unwrap();
     let a = app.tasks.with(crate::tasks::agents::list).unwrap().into_iter().find(|a| a.name == "Sonnet").unwrap();
     assert_eq!((a.command.as_str(), a.at_once, a.week_limit), ("claude --model sonnet", 4, None));
-    assert_eq!(call(&app, BOSS, "delete_agent", json!({"agent": "Sonnet"})).await.unwrap(), "Sonnet is out of your project's pool.");
+    assert_eq!(call(&app, MANAGER, "delete_agent", json!({"agent": "Sonnet"})).await.unwrap(), "Sonnet is out of your project's pool.");
     // the agent its own session runs on is held
-    assert!(call(&app, BOSS, "delete_agent", json!({"agent": "Opus"})).await.unwrap_err().contains("has a session open"));
+    assert!(call(&app, MANAGER, "delete_agent", json!({"agent": "Opus"})).await.unwrap_err().contains("has a session open"));
     // AC-137: another project's pool is not its own, by name or by id
     app.tasks.with(|tx| tx.execute("INSERT INTO agents (id, project, name, kind, command, color) VALUES ('w2', 'web', 'Webby', 'claude', 'claude', 1)", []).map(drop).map_err(sql)).unwrap();
-    let listed = call(&app, BOSS, "list_agents", json!({})).await.unwrap();
+    let listed = call(&app, MANAGER, "list_agents", json!({})).await.unwrap();
     assert!(listed.contains("\"a1\"") && !listed.contains("Webby") && !listed.contains("\"w1\""), "{listed}");
     for (tool, named) in [("update_agent", "Webby"), ("delete_agent", "w2"), ("delete_agent", "w1")] {
-        assert!(call(&app, BOSS, tool, json!({"agent": named, "at_once": "9"})).await.unwrap_err().starts_with("Your project's pool has no agent"), "{tool} {named}");
+        assert!(call(&app, MANAGER, tool, json!({"agent": named, "at_once": "9"})).await.unwrap_err().starts_with("Your project's pool has no agent"), "{tool} {named}");
     }
     assert_eq!(app.tasks.with(|tx| crate::tasks::agents::of_project(tx, "web")).unwrap().len(), 2, "web's stand as they were");
-    call(&app, BOSS, "create_agent", json!({"name": "Webby", "kind": "claude", "command": "claude"})).await.expect("a name another project has is free here");
+    call(&app, MANAGER, "create_agent", json!({"name": "Webby", "kind": "claude", "command": "claude"})).await.expect("a name another project has is free here");
     assert_eq!(app.tasks.with(|tx| crate::tasks::agents::of_project(tx, "api")).unwrap().iter().filter(|a| a.name == "Webby").count(), 1);
 }
 
 #[tokio::test]
 async fn ac180_a_manager_keeps_its_project_s_schedules_and_no_other_s() {
     let (app, _) = app("roles-sched");
-    let made = call(&app, BOSS, "create_schedule", json!({"title": "Nightly", "text": "check the deps", "agent": "Opus", "cron": "0 3 * * *", "budget_minutes": "30"})).await.unwrap();
+    let made = call(&app, MANAGER, "create_schedule", json!({"title": "Nightly", "text": "check the deps", "agent": "Opus", "cron": "0 3 * * *", "budget_minutes": "30"})).await.unwrap();
     assert!(made.starts_with("SCH-1 is made: Every day at 03:00."), "{made}");
     let s = app.tasks.with(crate::tasks::schedules::all).unwrap().pop().unwrap();
     assert_eq!((s.project.as_str(), s.author_name.as_str(), s.paused), ("api", "Opus · manager", false), "in its project, under its name, active");
-    call(&app, BOSS, "update_schedule", json!({"schedule": "SCH-1", "paused": "yes"})).await.unwrap();
+    call(&app, MANAGER, "update_schedule", json!({"schedule": "SCH-1", "paused": "yes"})).await.unwrap();
     let s = app.tasks.with(crate::tasks::schedules::all).unwrap().pop().unwrap();
     assert_eq!((s.paused, s.title.as_str(), s.cron.as_deref(), s.budget_seconds), (true, "Nightly", Some("0 3 * * *"), 1800), "what it did not name stays");
-    assert!(call(&app, BOSS, "create_schedule", json!({"title": "No budget", "text": "x", "agent": "Opus", "cron": "0 3 * * *"})).await.unwrap_err().starts_with("A scheduled run needs a time budget"));
+    assert!(call(&app, MANAGER, "create_schedule", json!({"title": "No budget", "text": "x", "agent": "Opus", "cron": "0 3 * * *"})).await.unwrap_err().starts_with("A scheduled run needs a time budget"));
     // another project's schedule is not its own
     app.tasks.with(|tx| {
         let given = crate::tasks::schedules::Given::of(tx, &json!({"title": "Web's", "body": "x", "project": "web", "agent": "w1", "cron": "0 4 * * *", "budget_minutes": 10}), 1)?;
         crate::tasks::schedules::add(tx, HUMAN, &given, 1).map(drop)
     }).unwrap();
     for tool in ["update_schedule", "delete_schedule", "run_schedule"] {
-        assert_eq!(call(&app, BOSS, tool, json!({"schedule": "SCH-2"})).await.unwrap_err(), "Your project has no schedule \"SCH-2\": list_schedules shows them.", "{tool}");
+        assert_eq!(call(&app, MANAGER, tool, json!({"schedule": "SCH-2"})).await.unwrap_err(), "Your project has no schedule \"SCH-2\": list_schedules shows them.", "{tool}");
     }
-    let listed = call(&app, BOSS, "list_schedules", json!({})).await.unwrap();
+    let listed = call(&app, MANAGER, "list_schedules", json!({})).await.unwrap();
     assert!(listed.contains("Nightly") && !listed.contains("Web's"), "{listed}");
-    assert_eq!(call(&app, BOSS, "delete_schedule", json!({"schedule": "sch-1"})).await.unwrap(), "SCH-1 is deleted; its tasks and firings stay.");
+    assert_eq!(call(&app, MANAGER, "delete_schedule", json!({"schedule": "sch-1"})).await.unwrap(), "SCH-1 is deleted; its tasks and firings stay.");
 }
 
 #[tokio::test]
@@ -213,10 +213,10 @@ async fn ac181_a_token_is_kept_as_its_hash_and_names_its_role_and_project() {
 #[tokio::test]
 async fn ac182_a_schedule_runs_now_whatever_its_cadence() {
     let (app, _) = app("roles-now");
-    call(&app, BOSS, "create_schedule", json!({"title": "Nightly", "text": "check the deps", "agent": "Opus", "cron": "0 3 * * *", "budget_minutes": "30", "paused": "yes"})).await.unwrap();
+    call(&app, MANAGER, "create_schedule", json!({"title": "Nightly", "text": "check the deps", "agent": "Opus", "cron": "0 3 * * *", "budget_minutes": "30", "paused": "yes"})).await.unwrap();
     let before = app.tasks.with(crate::tasks::schedules::all).unwrap().pop().unwrap();
     // no tmux here: its task is made as a firing's and its start refused, which the answer says
-    let said = call(&app, BOSS, "run_schedule", json!({"schedule": "SCH-1"})).await.unwrap();
+    let said = call(&app, MANAGER, "run_schedule", json!({"schedule": "SCH-1"})).await.unwrap();
     assert!(said.starts_with("SCH-1 ran now: its task S_API-") && said.contains(" is FAILED."), "{said}");
     let (after, made) = app.tasks.with(|tx| { let s = crate::tasks::schedules::all(tx)?.pop().unwrap(); let t = crate::tasks::schedules::last_task(tx, &s)?.unwrap(); Ok((s, t)) }).unwrap();
     assert_eq!((after.last_due, after.paused, after.cron.as_deref()), (before.last_due, true, Some("0 3 * * *")), "its cadence and its pause are as they were");
@@ -228,7 +228,7 @@ async fn ac182_a_schedule_runs_now_whatever_its_cadence() {
         let t = ops::create(tx, crate::tasks::store::DISPATCHER, NewTask { title: "Nightly".into(), project: Some("api".into()), scheduled: true, ..Default::default() }, 5)?;
         crate::tasks::schedules::fired(tx, &after, (5, 0), Some(&t.key), "made", None, 5).map(drop)
     }).unwrap();
-    let busy = call(&app, BOSS, "run_schedule", json!({"schedule": "SCH-1"})).await.unwrap_err();
+    let busy = call(&app, MANAGER, "run_schedule", json!({"schedule": "SCH-1"})).await.unwrap_err();
     assert!(busy.starts_with("Not run: S_API-") && busy.ends_with(" is still in progress."), "{busy}");
     let fires: i64 = app.tasks.with(|tx| tx.query_row("SELECT count(*) FROM schedule_fires WHERE schedule = ?1 AND task IS NOT NULL", [&after.id], |r| r.get(0)).map_err(sql)).unwrap();
     assert_eq!(fires, 2, "the run now and the one in progress, each a firing on the Scheduled page; the refused one wrote none");
@@ -238,10 +238,10 @@ async fn ac182_a_schedule_runs_now_whatever_its_cadence() {
 async fn ac179_a_session_outside_its_project_is_not_a_manager_s() {
     let (app, _) = app("roles-sessions");
     for tool in ["get_session", "send_to_session", "close_session"] {
-        let said = call(&app, BOSS, tool, json!({"session": WORKER, "text": "x"})).await.unwrap_err();
+        let said = call(&app, MANAGER, tool, json!({"session": WORKER, "text": "x"})).await.unwrap_err();
         assert_eq!(said, format!("Your project has no session {WORKER:?}: list_sessions shows them."), "{tool}: only what the session list holds for its project");
     }
-    assert_eq!(call(&app, BOSS, "list_sessions", json!({})).await.unwrap(), format!("{DATA}\n[]"));
+    assert_eq!(call(&app, MANAGER, "list_sessions", json!({})).await.unwrap(), format!("{DATA}\n[]"));
 }
 
 #[tokio::test]
@@ -249,14 +249,14 @@ async fn ac174_the_list_s_rows_say_which_sessions_are_managers() {
     let (app, _) = app("roles-rows");
     let rows = || {
         app.tasks.with(|tx| app.dispatcher.read_runs(tx).map(drop)).unwrap();
-        let mut groups = vec![json!({"items": [{"id": BOSS}, {"id": WORKER}, {"id": PLAIN, "manager": true}]})];
+        let mut groups = vec![json!({"items": [{"id": MANAGER}, {"id": WORKER}, {"id": PLAIN, "manager": true}]})];
         mark(&app, &mut groups);
         groups[0]["items"].clone()
     };
-    assert_eq!(rows(), json!([{"id": BOSS, "manager": true}, {"id": WORKER}, {"id": PLAIN}]), "only a + Session's session, and a row that was one says so no more");
+    assert_eq!(rows(), json!([{"id": MANAGER, "manager": true}, {"id": WORKER}, {"id": PLAIN}]), "only a + Session's session, and a row that was one says so no more");
     assert!(app.dispatcher.rows_changed() && !app.dispatcher.rows_changed(), "the list is read again once");
-    app.tasks.with(|tx| { let r = runs::in_pane(tx, BOSS)?.unwrap(); runs::let_go(tx, &r.id).map(drop) }).unwrap();
-    assert_eq!(rows(), json!([{"id": BOSS}, {"id": WORKER}, {"id": PLAIN}]), "let go, its row has no mark");
+    app.tasks.with(|tx| { let r = runs::in_pane(tx, MANAGER)?.unwrap(); runs::let_go(tx, &r.id).map(drop) }).unwrap();
+    assert_eq!(rows(), json!([{"id": MANAGER}, {"id": WORKER}, {"id": PLAIN}]), "let go, its row has no mark");
     assert!(app.dispatcher.rows_changed());
 }
 
@@ -291,12 +291,12 @@ async fn ac231_supervisor_marks_follow_only_restored_panes() {
     let prefix = "tmux:local:t:";
     app.tasks.with(|tx| {
         tx.execute("INSERT INTO project_supervisor (project, enabled, generation, enabled_at) VALUES ('api', 1, 1, 1)", []).map_err(sql)?;
-        tx.execute("INSERT INTO supervisor_panes (pane_key, project, generation) VALUES (?1, 'api', 1), (?2, 'api', 1)", [BOSS, WORKER]).map_err(sql)?;
-        assert_eq!(supervisor::marked(tx, BOSS)?.unwrap().role, Role::Supervisor(Some(crate::supervisor::Level::Operator)));
-        assert!(ordinary_manager(tx, BOSS)?.is_some());
-        assert!(manages(tx, BOSS)?.is_none(), "a stored mark wins over a previously issued manager role");
+        tx.execute("INSERT INTO supervisor_panes (pane_key, project, generation) VALUES (?1, 'api', 1), (?2, 'api', 1)", [MANAGER, WORKER]).map_err(sql)?;
+        assert_eq!(supervisor::marked(tx, MANAGER)?.unwrap().role, Role::Supervisor(Some(crate::supervisor::Level::Operator)));
+        assert!(ordinary_manager(tx, MANAGER)?.is_some());
+        assert!(manages(tx, MANAGER)?.is_none(), "a stored mark wins over a previously issued manager role");
         crate::tasks::projects::links_restored(tx, prefix, &[("%1".into(), "%11".into())], 1)?;
-        assert!(supervisor::marked(tx, BOSS)?.is_none());
+        assert!(supervisor::marked(tx, MANAGER)?.is_none());
         assert!(supervisor::marked(tx, WORKER)?.is_none());
         assert_eq!(supervisor::marked(tx, restored)?.unwrap().role, Role::Supervisor(None));
         assert!(manages(tx, restored)?.is_none(), "matching a restored pane cannot restore its authority");
@@ -345,7 +345,7 @@ fn ac231_ac232_each_level_allows_exactly_its_list_of_the_catalog() {
 
 #[test]
 fn ac231_an_unknown_local_peer_is_refused_while_a_supervisor_pane_is_marked() {
-    let marks = vec![BOSS.to_string()];
+    let marks = vec![MANAGER.to_string()];
     assert!(supervisor::unjudged(Some(peer::Peer(None)), &marks), "it could be a process under the Supervisor's pane");
     assert!(!supervisor::unjudged(Some(peer::Peer(Some(42))), &marks), "a known peer is judged by its ancestry");
     assert!(!supervisor::unjudged(Some(peer::Peer(None)), &[]), "with no Supervisor pane, as before");

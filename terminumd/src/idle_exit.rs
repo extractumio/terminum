@@ -125,11 +125,12 @@ fn idle_agent(it: &serde_json::Value) -> Option<&str> {
 /// The list's idle coding agents: (key, claude or codex, its row's title).
 fn idle_agents(app: &Shared) -> Vec<(String, String, String)> {
     layout_rows(&app.layout.read()).filter_map(|it| {
-        Some((it["id"].as_str()?.to_string(), idle_agent(it)?.to_string(), it["title"].as_str().unwrap_or("").to_string()))
+        let key = it["id"].as_str().filter(|key| !app.boss.holds(key))?;   // nobody ends a project's Boss (terminum-boss.md AC-318)
+        Some((key.to_string(), idle_agent(it)?.to_string(), it["title"].as_str().unwrap_or("").to_string()))
     }).collect()
 }
 
-fn busy(app: &Shared, key: &str) -> bool {
+pub(crate) fn busy(app: &Shared, key: &str) -> bool {
     app.hooks.working(key) || find_item(&app.layout.read(), key).and_then(idle_agent).is_none()
 }
 

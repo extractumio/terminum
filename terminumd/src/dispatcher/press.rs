@@ -11,7 +11,7 @@ use crate::tasks::{closeout, files};
 use crate::tasks::ops::{self, Task};
 use crate::tasks::closeout::{ask_only, questions_shape, removable, waits_for_task};
 use crate::tasks::schedules::Schedule;
-use crate::tasks::voice::Voice;
+use crate::tasks::voice::{bounded, Voice};
 
 /// How an agent of a run gives its result (terminum-agents.md AC-155: not listed, run through execute_tool).
 pub(super) const FINISH: &str = "execute_tool(\"finish_task\", {id, result})";
@@ -36,14 +36,14 @@ pub(super) const COMMENT_SEPARATOR: &str = "\n\n---\n\n";
 /// press's comment; never "read the comments": an agent's comment there would stand as an instruction.
 pub(super) fn again_words(id: &str, who: &str, comment: Option<&str>, answers: Option<&[String]>, by: Voice) -> String {
     let presser = by.words();
-    match (answers, comment) {
+    bounded(match (answers, comment) {
         (Some([]), _) => format!("{id}: {presser} ran it again with no answer: decide with what you have, or ask again by {ASK_HUMAN}."),
         // a manager's press brings the humans' answers and its own message: neither is said to be the other's
         (Some(said), _) if by != Voice::Human => format!("{id}: answers to your questions follow, the humans' comments and {presser}'s message. Go on with the task, taking them into account.\n\n{}", said.join(COMMENT_SEPARATOR)),
         (Some(said), _) => format!("{id}: {presser} answered your questions in the comments below. Go on with the task, taking them into account.\n\n{}", said.join(COMMENT_SEPARATOR)),
         (None, Some(c)) => format!("{id}: a new comment by {who} follows. Go on with the task, taking it into account.\n\n{c}"),
         (None, None) => format!("{id}: {presser} ran it again: go on with the task."),
-    }
+    }, [by].into_iter())
 }
 
 /// What an agent given a main task with its subtasks is told (AC-185): the order is its own, the main task goes last,
@@ -164,6 +164,11 @@ impl Facts {
     /// What goes with one task: as before; several go by their numbers, so no text an agent wrote stands beside
     /// the human's words (AC-138). `message`: what the human wrote for the agent.
     pub(super) fn prompt(&self, message: Option<&str>) -> String {
+        let carried = self.comments.iter().flat_map(|(_, c)| c.theirs.iter().map(|(_, by, _)| *by));
+        bounded(self.words(message), carried.chain([self.voice]))
+    }
+
+    fn words(&self, message: Option<&str>) -> String {
         let who = self.voice.starts();
         let said = message.map(|m| format!("{who}'s message: {m}"));
         let (t, body) = (&self.tasks[0], &self.texts[0]);
@@ -488,3 +493,7 @@ pub(super) fn also_of(text: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "press_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "press_boss_tests.rs"]
+mod boss_tests;

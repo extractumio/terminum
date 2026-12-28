@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::feedback::intents;
-use crate::roles::{Role, supervisor::START_ARGS};
+use crate::roles::{Role, boss, supervisor::START_ARGS};
 use crate::supervisor::Level;
 
 use super::mcp_search::{Doc, Index};
@@ -160,6 +160,9 @@ pub fn definition(name: &str) -> Option<&'static Value> {
 /// The Operator's start shares the tool name with the manager, but has a narrower contract.
 pub fn definition_for(role: Role, name: &str) -> Option<&'static Value> {
     let d = definition(name).filter(|_| role.allows(name))?;
+    if role == Role::Boss {
+        return bosses().iter().find(|d| d["name"] == name);
+    }
     if role == Role::Supervisor(Some(Level::Operator)) && name == "run_task" {
         static START: OnceLock<Value> = OnceLock::new();
         return Some(START.get_or_init(|| {
@@ -181,6 +184,22 @@ pub fn definition_for(role: Role, name: &str) -> Option<&'static Value> {
     Some(d)
 }
 
+/// The Boss's tools (terminum-boss.md AC-319): as a manager's or a worker's, and each that acts takes `why`.
+fn bosses() -> &'static [Value] {
+    static DEFS: OnceLock<Vec<Value>> = OnceLock::new();
+    DEFS.get_or_init(|| definitions().iter().filter(|d| d["name"].as_str().is_some_and(boss::finds)).map(|d| {
+        let mut d = d.clone();
+        if d["name"].as_str().is_some_and(boss::says_why) {
+            let schema = &mut d["inputSchema"];
+            schema["properties"][boss::WHY] = serde_json::json!({"type": "string", "maxLength": boss::WHY_MOST, "description": boss::WHY_ASKS});
+            if let Some(required) = schema["required"].as_array_mut().filter(|r| !r.iter().any(|k| k == boss::WHY)) {
+                required.push(boss::WHY.into());
+            }
+        }
+        d
+    }).collect())
+}
+
 pub fn example(role: Role, c: &Card) -> &'static str {
     match (role, c.name) {
         (Role::Supervisor(_), "run_task") => r#"{"id": "TERM-12", "agent": "Reviewer"}"#,
@@ -191,7 +210,7 @@ pub fn example(role: Role, c: &Card) -> &'static str {
 
 /// A role's search index: a tool's name, its keywords, its area and text, its arguments' names.
 pub fn index(role: Role) -> &'static Index {
-    static INDEXES: [OnceLock<Index>; 8] = [const { OnceLock::new() }; 8];
+    static INDEXES: [OnceLock<Index>; 9] = [const { OnceLock::new() }; 9];
     let slot = match role {
         Role::Worker => 0,
         Role::Manager => 1,
@@ -201,6 +220,7 @@ pub fn index(role: Role) -> &'static Index {
         Role::Supervisor(None) => 5,
         Role::Token { manager: false } => 6,
         Role::Token { manager: true } => 7,
+        Role::Boss => 8,
     };
     INDEXES[slot].get_or_init(|| {
         let docs: Vec<(String, String, &Card)> = cards(role).filter_map(|c| {

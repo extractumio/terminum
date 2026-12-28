@@ -24,6 +24,8 @@ pub(crate) enum Role {
     Manager,
     Token { manager: bool },
     Supervisor(Option<Level>),
+    /// a project's Boss, at its seat (boss.rs)
+    Boss,
 }
 
 impl From<bool> for Role {
@@ -38,6 +40,7 @@ impl Role {
             Self::Worker | Self::Token { manager: false } => "worker",
             Self::Manager | Self::Token { manager: true } => "manager",
             Self::Supervisor(_) => "supervisor",
+            Self::Boss => "boss",
         }
     }
 
@@ -67,6 +70,7 @@ impl Role {
             Self::Manager | Self::Token { manager: true } => true,
             Self::Worker | Self::Token { manager: false } => !super::MANAGER_TOOLS.contains(&tool) && !crate::reports::tools::MANAGERS.contains(&tool)
                 && !crate::feedback::tools::READS.contains(&tool),
+            Self::Boss => super::boss::finds(tool),
             Self::Supervisor(None) => false,
             Self::Supervisor(Some(level)) => {
                 // reports by level (terminum-reports.md AC-280): an Observer reads them, an Advisor also writes them, an

@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 
 use super::mcp_catalog as catalog;
-use crate::roles::Role;
+use crate::roles::{boss, Role};
 
 pub const META: [&str; 3] = ["search_tools", "get_tool_info", "execute_tool"];
 /// Listed in full: the plan, sent at every step with a schema the client checks. Every other tool
@@ -96,7 +96,11 @@ pub fn card_text(role: Role, name: &str) -> Option<String> {
 
 /// A card's example as execute_tool's arguments.
 fn example_call(role: Role, c: &catalog::Card) -> Value {
-    json!({"name": c.name, "arguments": serde_json::from_str::<Value>(catalog::example(role, c)).unwrap_or(Value::Null)})
+    let mut arguments = serde_json::from_str::<Value>(catalog::example(role, c)).unwrap_or(Value::Null);
+    if role == Role::Boss && boss::says_why(c.name) && arguments[boss::WHY].is_null() {
+        arguments[boss::WHY] = json!("The owner asked for it today.");
+    }
+    json!({"name": c.name, "arguments": arguments})
 }
 
 /// get_tool_info's answer for one tool: its definition, area and an example call.

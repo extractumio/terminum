@@ -29,6 +29,9 @@ fn members(app: &Shared, actor: &Actor) -> Vec<String> {
 /// manager's: one the human opened is theirs to type into and close, not an agent's (AC-179).
 async fn other(app: &Shared, actor: &Actor, args: &Value, to: &str) -> Result<(String, Arc<Server>, String), String> {
     let (key, (server, pane)) = of_project(app, actor, args)?;
+    if app.boss.holds(&key) {
+        return Err(crate::boss::HANDS_OFF.into());
+    }
     if key == actor.key {
         return Err(format!("That is your own session: {to} another one."));
     }
@@ -76,7 +79,7 @@ pub async fn list(app: &Shared, actor: &Actor) -> Result<String, String> {
             "you": *key == actor.key,
             "agent": app.hooks.session(key).map(|(agent, _)| agent),
             "working": working,
-            "role": if marked.contains(key) { super::Role::Supervisor(None) } else { super::Role::from(managers.contains(key)) }.name(),
+            "role": if app.boss.holds(key) { super::Role::Boss } else if marked.contains(key) { super::Role::Supervisor(None) } else { super::Role::from(managers.contains(key)) }.name(),
             "run": run.map(|r| json!({"tasks": r.ids, "agent": r.agent_name, "state": r.state.label(), "asked_a_human": r.asked})),
             "plan": plan.map(|d| json!({"doing": d.row.doing, "done": d.row.done, "total": d.row.total})),
         })

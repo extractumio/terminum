@@ -407,6 +407,9 @@ async fn move_window(app: &Shared, id: &str, to: &str) -> Result<(), String> {
 
 /// "Close pane" (the page asked first): the program in it ends.
 pub(crate) async fn kill(app: &Shared, id: &str) -> Result<(), String> {
+    if app.boss.holds(id) {
+        return Err(crate::boss::HANDS_OFF.into());
+    }
     let (server, pane) = app.tmux.resolve(id).ok_or(super::CLOSED)?;
     server.run(format!("kill-pane -t {pane}")).await.map_err(|e| format!("Not closed: {}", said(&e)))?;
     Ok(())

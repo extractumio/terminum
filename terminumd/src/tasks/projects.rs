@@ -104,6 +104,7 @@ pub fn links_restored(tx: &Transaction, prefix: &str, panes: &[(String, String)]
     follow(tx, "tasks", "made_in", prefix, Some(panes))?;
     follow(tx, "runs", "pane_key", prefix, Some(panes))?;
     supervisor_panes(tx, prefix, panes)?;
+    crate::boss::seat::moved(tx, prefix, panes)?;
     let linked = on_server(tx, "tasks", "session_key", prefix)?;
     let mut changed = 0;
     for (task, key) in linked {
@@ -129,6 +130,7 @@ pub fn links_dropped(tx: &Transaction, prefix: &str, now: i64) -> Result<usize, 
     follow(tx, "tasks", "made_in", prefix, None)?;
     follow(tx, "runs", "pane_key", prefix, None)?;
     supervisor_panes(tx, prefix, &[])?;
+    crate::boss::seat::moved(tx, prefix, &[])?;
     let linked = on_server(tx, "tasks", "session_key", prefix)?;
     for (task, _) in &linked {
         drop_link(tx, task, now)?;

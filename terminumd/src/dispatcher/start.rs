@@ -29,7 +29,7 @@ pub(super) fn start_scaled(d: Duration) -> Duration {
 /// older bash's login shell (macOS's) or ash's waits for the terminal for good, spinning, with no prompt.
 /// The `trap`: with job control a dash or ash dies of its job's Ctrl-C, and the window with it; a caught
 /// signal goes back to its default in the agent and the shell after.
-const WRAPPER: &str = r#"trap : INT; set -m; d=$1; c=$2; t=$3; case $d in "~"|"~/"*) d=$HOME${d#"~"};; esac; s=${SHELL:-/bin/sh}; if cd -- "$d"; then "$s" -lic "$c"; e=$?; else e=-1; fi; "$t" set -p -t "$TMUX_PANE" @terminum-exit "$e"; if [ "$4" = "round" ]; then exit 0; fi; stty -icanon min 0 time 0 2>/dev/null; cat >/dev/null 2>&1; stty sane 2>/dev/null; exec "$s" -l"#;
+const WRAPPER: &str = r#"trap : INT; set -m; d=$1; c=$2; t=$3; case $d in "~"|"~/"*) d=$HOME${d#"~"};; esac; s=${SHELL:-/bin/sh}; if cd -- "$d"; then "$s" -lic "$c"; e=$?; else e=-1; fi; "$t" set -p -t "$TMUX_PANE" @terminum-exit "$e"; if [ "$4" = "round" ]; then exit 0; fi; if [ "$4" = "seat" ]; then set +m; while :; do sleep 3600; done; fi; stty -icanon min 0 time 0 2>/dev/null; cat >/dev/null 2>&1; stty sane 2>/dev/null; exec "$s" -l"#;
 /// The wrapper a window's line runs in: its status as `@terminum-exit`, the pane kept (terminum-integration.md AC-190).
 pub(crate) fn window_wrapper() -> &'static str {
     WRAPPER
@@ -38,24 +38,25 @@ pub(crate) fn window_wrapper() -> &'static str {
 /// What the wrapper records when it could not enter the folder: no process exits with it.
 const NO_FOLDER: i32 = -1;
 
-/// The words of a shell-command's arguments for tmux: each quoted, tmux runs no shell of its own.
-fn window_command(folder: &str, command: &str, tmux: &str, round: bool) -> String {
-    let mode = if round { "round" } else { "" };
+/// The words of a shell-command's arguments for tmux: each quoted, tmux runs no shell of its own. `mode`, once the
+/// command ended: "round" closes the pane, "seat" keeps it with no shell to type in (terminum-boss.md AC-318), "" leaves a shell.
+pub(crate) fn window_command(folder: &str, command: &str, tmux: &str, mode: &str) -> String {
     ["/bin/sh", "-c", WRAPPER, "sh", folder, command, tmux, mode].iter().map(|w| args::quote(w)).collect::<Vec<_>>().join(" ")
 }
 
-fn tmux_of(server: &Server) -> String {
+pub(crate) fn tmux_of(server: &Server) -> String {
     match &server.link {
         Link::Local { tmux, .. } => tmux.display().to_string(),
         Link::Ssh { .. } => "tmux".to_string(),
     }
 }
 
-/// A new window: after the project's last session on this server, else in a session of its name,
-/// made when there is none; its pane and where it stands. It starts at the opening's grid (startsize.rs).
-async fn open_window(app: &Shared, o: &Opening<'_>, staged: bool) -> Result<(String, String), String> {
-    let (server, project) = (o.server, o.project);
-    let cmd = if staged { "/bin/sleep 120".into() } else { window_command(o.folder, o.command, &tmux_of(server), false) };
+/// What holds a staged window until it is recorded and marked.
+pub(crate) const STAGED: &str = "/bin/sleep 120";
+
+/// A new window for `cmd`: after the project's last session on this server, else in a session of its name,
+/// made when there is none; its pane and where it stands. It starts at `grid` (startsize.rs).
+pub(crate) async fn open_window(app: &Shared, server: &Arc<Server>, project: Option<(&str, &str)>, grid: Grid, cmd: &str) -> Result<(String, String), String> {
     let shown = format!("-P -F '#{{pane_id}} #{{session_name}}:#{{window_index}}' {cmd}");
     let rest = format!("-d {shown}");
     let last = project.and_then(|(id, _)| {
@@ -69,17 +70,17 @@ async fn open_window(app: &Shared, o: &Opening<'_>, staged: bool) -> Result<(Str
     let in_session = |s: &str| format!("-t {}", args::quote(&format!("={s}:")));
     let made = if let Some((w, pane)) = window {
         // beside a member's window: that session may be the user's own (AC-89)
-        startsize::window(server, startsize::allowed_at(o.grid, server, pane), &format!("-a -t {w}"), &rest).await
+        startsize::window(server, startsize::allowed_at(grid, server, pane), &format!("-a -t {w}"), &rest).await
     } else if !server.is_local() {
         // a host shows only the session terminumd holds there (terminum-remote.md OQ-81)
-        startsize::window(server, o.grid, &in_session(HOST_SESSION), &rest).await
+        startsize::window(server, grid, &in_session(HOST_SESSION), &rest).await
     } else {
         let wanted = args::project_session(project.map_or("tasks", |(_, name)| name))?;
         let sessions = server.run("list-sessions -F '#{session_name}'").await.unwrap_or_default();
         let target = if sessions.contains(&wanted) { Some(wanted.clone()) } else if project.is_none() { sessions.first().cloned() } else { None };
         match target {
-            Some(s) => startsize::window(server, o.grid, &in_session(&s), &rest).await,
-            None => startsize::session(server, o.grid, &wanted, &shown).await,
+            Some(s) => startsize::window(server, grid, &in_session(&s), &rest).await,
+            None => startsize::session(server, grid, &wanted, &shown).await,
         }
     };
     let first = made.map_err(|e| format!("No new window: {e}"))?.into_iter().next().unwrap_or_default();
@@ -127,7 +128,8 @@ pub(super) async fn open_supervisor(app: &Shared, o: Opening<'_>) -> Result<Stri
 
 /// `staged`: a Supervisor round's pane, marked before its program starts (AC-234); else the program starts at once.
 async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String, String> {
-    let (pane, place) = open_window(app, &o, staged).await?;
+    let command = window_command(o.folder, o.command, &tmux_of(o.server), if staged { "round" } else { "" });
+    let (pane, place) = open_window(app, o.server, o.project, o.grid, if staged { STAGED } else { &command }).await?;
     if !staged {
         crate::inputs::wrote(app, crate::inputs::Who::dispatcher("dispatcher.start", o.run, o.tasks, o.agent), "launch", o.server, &pane, o.command, None, o.project);
     }
@@ -173,7 +175,7 @@ async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String,
     if staged {
         let run = o.run.to_owned();
         let allowed = store(app, move |tx| crate::supervisor::rounds::check_first_prompt(tx, &run)).await;
-        let line = format!("respawn-pane -k -t {pane} {}", window_command(o.folder, o.command, &tmux_of(o.server), true));
+        let line = format!("respawn-pane -k -t {pane} {command}");
         let started = match allowed {
             Ok(()) => marked_command(o.server, &pane, o.run, &line).await,
             Err(why) => Err(why),
@@ -420,7 +422,7 @@ pub async fn respawn(app: &Shared, server: &Arc<Server>, pane: &str, old: &str, 
     if let Some(w) = app.dispatcher.watch.lock().get_mut(&server.key(pane)) {
         w.clear_subagents();                                // a new agent: none of the last one's
     }
-    server.run(format!("respawn-pane -k -t {pane} {}", window_command(folder, command, &tmux_of(server), false))).await.map(drop).map_err(|e| format!("tmux did not start it: {e}"))
+    server.run(format!("respawn-pane -k -t {pane} {}", window_command(folder, command, &tmux_of(server), ""))).await.map(drop).map_err(|e| format!("tmux did not start it: {e}"))
 }
 
 #[cfg(test)]
