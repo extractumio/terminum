@@ -97,7 +97,7 @@ Scenario: AC-39 happy path — states
   And done so, its row and the header show a quiet terminal mark after the state's place ("Done; a shell, a monitor or a task it started still runs") while the footer still counts them, read every 6 s (with hooks too, for that pane only); the mark goes when the count goes or a turn of the agent starts, and never shows while it works, waits or failed
   But a count of agents (local agents, teams, background and remote dynamic workflows, cloud sessions) keeps it working however long they run: they end on their own; "← 1 agent" is Claude Code's agents view's count of other background sessions waiting on the user, not this turn's work
   And on a screen without Claude Code's input box (Codex) the last 10 rows saying agents still run ("2 agents still running", "1 subagent is running", "3 background agents are still running", "Waiting for 2 agents") keep it working; "2 agents finished, none running" does not
-  And the row's bar (one color per theme) breathes every 1.4 s while the agent works (with reduced motion too: a state, nothing moves), never while it is done, with that quiet mark or without (next scenario); a dot reads as an unread message; the header's bar stands still
+  And the row's bar (its color: terminum.md AC-01, AC-92) breathes every 1.4 s while the agent works (with reduced motion too: a state, nothing moves), never while it is done, with that quiet mark or without (next scenario); a dot reads as an unread message; the header's bar stands still
   And a waiting row's ? goes from the row and the header as soon as the user shows that session (it was seen), and comes back only when the agent waits anew after it stopped waiting
 
 Scenario: AC-39 edge — work it started runs on past the 10 minutes

@@ -70,13 +70,13 @@ export function shortName(name, most = 32) {
   return cs.length <= most ? name : `${cs.slice(0, most).join("").trimEnd()}…`;
 }
 
-/** A waiting line with its project's dot and name (terminum-agents.md AC-39, terminum-kanban.md AC-117); `p` none (no
- *  project, Default) takes both off. Written only when changed: the lines are a live region. Answers the whole name
- *  when it was cut, for the key's title. */
+/** A waiting line with its project's dot and name (terminum-agents.md AC-39, terminum-kanban.md AC-117); `p` none or
+ *  Default (the board's list holds it) takes both off. Written only when changed: the lines are a live region. Answers
+ *  the whole name when it was cut, for the key's title. */
 export function tagProject(line, p) {
   let tag = line.querySelector(".proj");
-  line.classList.toggle("inproject", !!p);
-  if (!p) { line.style.removeProperty("--proj"); delete line.dataset.proj; tag?.remove(); return ""; }
+  line.classList.toggle("inproject", colored(p));
+  if (!colored(p)) { line.style.removeProperty("--proj"); delete line.dataset.proj; tag?.remove(); return ""; }
   line.dataset.proj = p.id;
   const cut = shortName(p.name), ink = projectInk(p), words = textForm(`${cut}:`);
   if (line.style.getPropertyValue("--proj") !== ink) line.style.setProperty("--proj", ink);

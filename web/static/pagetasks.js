@@ -40,6 +40,8 @@ export function pageTasks({ box, embedded, say, show, projects, here, shown, men
       asked = null;
     },
     marks(m) { if (!embedded) lines.came(m); },
+    /** The list's projects changed: the lines' dots and names. */
+    projects: lines.projects,
     /** The counters beside ⟨…⟩, after the floating buttons were placed. */
     placeCounts: counts.place,
     /** Every session has its own address (AC-134): `press`: a step of Back, any other change none. */
