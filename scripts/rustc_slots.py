@@ -12,18 +12,11 @@ from pathlib import Path
 import sys
 import time
 
-SCRIPTS = Path(__file__).resolve().parent
-ROOT = SCRIPTS.parent
 POOL = "rustc"
 LOOK_S = 0.5
 
 
-def own_crate(env=os.environ):
-    """Whether cargo compiles a crate of the package it was asked for: terminumd's, never a dependency."""
-    return "CARGO_PRIMARY_PACKAGE" in env
-
-
-def compile_in_turn(command, root):
+def compile_in_turn(command, tree):
     """In this process's place, once a slot is free; it ends with the cargo that waits for it."""
     from check_slots import slot
     from heavy_slots import builds
@@ -33,26 +26,25 @@ def compile_in_turn(command, root):
         time.sleep(LOOK_S)
         if os.getppid() != cargo:
             sys.exit("rustc_slots: its cargo is gone")
-    with slot(root, POOL, POOL, amount, f"one of {amount} compiler slots", say=lambda _: None, sleep=look_again) as turn:
-        turn.hold_as(f"{Path.cwd().parent.name} {POOL}")   # cargo runs it in <tree>/terminumd; the wrapper may be another tree's
+    with slot(tree, POOL, POOL, amount, f"one of {amount} compiler slots", say=lambda _: None, sleep=look_again) as turn:
         os.set_inheritable(turn.file.fileno(), True)
         os.execvp(command[0], command)
 
 
-def who(root):
-    from check_slots import holders
-    from heavy_slots import builds
-    return f"{builds()} compiler slots; held by: {', '.join(holders(root, POOL)) or 'none'}"
-
-
-def main(argv, root=ROOT):
-    sys.path.insert(0, str(SCRIPTS))   # what the slots need is loaded for terminumd's compilers alone
+def main(argv):
+    # what the slots need is loaded for terminumd's compilers alone: cargo runs this for each dependency too
     if not argv:
-        return print(who(root))
-    if own_crate() and (root / ".git").exists():   # none in the Mac runners' copies of the source: no slots to share
+        from check_slots import holders
+        from heavy_slots import builds
+        print(f"{builds()} compiler slots; held by: {', '.join(holders(Path(__file__).parent, POOL)) or 'none'}")
+        return
+    tree = Path.cwd().parent   # cargo runs a compiler of terminumd in <tree>/terminumd
+    # cargo sets it for the crates of the package it was asked for, its small build script among them
+    own = "CARGO_PRIMARY_PACKAGE" in os.environ and os.environ.get("CARGO_CRATE_NAME") != "build_script_build"
+    if own and (tree / ".git").exists():   # none in the Mac runners' copies of the source: no slots to share
         from worktree import Refused
         try:
-            compile_in_turn(argv, root)
+            compile_in_turn(argv, tree)
         except BlockingIOError:   # no process to be had: the machine is full, the last moment to compile out of turn
             raise
         except (Refused, OSError) as e:   # git refuses the folder, or it is read-only here

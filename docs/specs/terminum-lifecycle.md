@@ -602,7 +602,7 @@ Scenario: AC-104 edge — compilers of terminumd share the machine's memory
   Given a machine of 24 GiB, a container's limit counted, and trees, a landing, an install and an agent's own cargo check, each building terminumd, whose compiler takes up to 5 GB and which a test build compiles twice at once
   When a fourth compiler of terminumd's own crates is to start
   Then it waits until one of the three running ends, and they are served in the order they began waiting: one for each 8 GiB, at least 1
-  And cargo starts every rustc through scripts/rustc_slots.py (.cargo/config.toml), so a run started by hand, in terminumd/ or with --manifest-path, waits as a check's does, and so does one of an older tree under the primary checkout, which has the file; a dependency's compiler never waits, nor one the caller gave a RUSTC_WRAPPER of its own
+  And cargo starts every rustc through scripts/rustc_slots.py (.cargo/config.toml), so a run started by hand, in terminumd/ or with --manifest-path, waits as a check's does, and so does one of an older tree under the primary checkout, which has the file; a dependency's or the build script's compiler never waits, nor one the caller gave a RUSTC_WRAPPER of its own
   And the compiler takes the wrapper's place, its exit status and its output its own, and its slot is freed as it ends, killed too
   And python3 scripts/rustc_slots.py says who holds the slots, as cargo would keep a waiting line and print it again with later builds
   And a compiler still waiting ends with the cargo that started it
