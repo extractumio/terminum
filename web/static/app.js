@@ -372,7 +372,7 @@ function toggleGroup(key) {
 }
 
 const showCurrent = pageHeader({ narrow, copy: (text) => input.copySelection(text, true), renaming: () => tools.renaming(), setAgent: (a) => { view.setAgent(a); sizing.sync(); },
-  send, sid: () => st.sid, toChat: (text) => bookmarks.toChat(text), tasks: () => taskMarksOf(st.sid), toast, onShown: tools.sayStalls });
+  send, sid: () => st.sid, toChat: (text) => bookmarks.toChat(text), tasks: () => taskMarksOf(st.sid), toast, onShown: tools.sayStalls, project: () => projectOfSession(st.groups, st.projects, st.sid) });
 
 function select(id, force = false) {
   if (id) tasks.address(id);
