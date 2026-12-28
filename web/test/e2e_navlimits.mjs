@@ -46,7 +46,7 @@ export async function webNavLimits(browser, name) {
   check(`AC-304 ${at} the shown session's project: its kind's subscription once for its two agents, between the list and its foot, the shortest window first`,
     api && !api.hidden && api.between && api.parts.length === 2 && sub.who === "Claude Code" && !sub.stale && five.name === "5h" && week.name === "week", JSON.stringify(api));
   check(`AC-304 ${at} compact: a subscription's mark stands beside its first line, its name in the hover alone, Claude Code's drawing (3px down in its file) raised so its top is the bars', its two windows on one line, each name and note under its bar's ends, the percent in the hover; the mark's own hover the part's, not its name alone; an agent's own limits keep its name over them`,
-    sub && !sub.named && sub.markTip === sub.tip && /^Claude Code's subscription on mac\.example, read /.test(sub.tip) && sub.rowTop === 0 && sub.art < -2.5 && sub.art > -3.5 && five.trackTop === week.trackTop && five.capTop === week.capTop && sub.rows.every((r) => r.under && !r.pcts) && own && own.named && own.rowTop > 8, JSON.stringify([sub?.named, sub?.rowTop, own?.named, own?.rowTop]));
+    sub && !sub.named && sub.markTip === sub.tip && /^Claude Code's subscription on mac\.example\. Read \w+ \d\d:\d\d from a Claude Code session\.$/.test(sub.tip) && sub.rowTop === 0 && sub.art < -2.5 && sub.art > -3.5 && five.trackTop === week.trackTop && five.capTop === week.capTop && sub.rows.every((r) => r.under && !r.pcts) && own && own.named && own.rowTop > 8, JSON.stringify([sub?.named, sub?.rowTop, own?.named, own?.rowTop]));
   const laid = (v) => JSON.stringify(v && [v.titleGap, ...v.parts.map((q) => [q.top, q.left, q.right, q.rows.map((r) => r.track)])]);
   const readable = (v) => v.parts.every((q) => q.rows.every((r) => r.track >= 32));
   check(`AC-304 ${at} a narrow list: one part under another, each bar wide enough to read, the title clear of the first`,
@@ -115,8 +115,13 @@ export async function webNavLimits(browser, name) {
   f.say({ t: "projects", items: [PROJECTS[0], { ...PROJECTS[1], members: [ID(2)] }], order: [] });
   const host = await until(async () => (await shown(page)).scope === "Docs") && await shown(page);
   check(`AC-304 ${at} a host's project, a session on this machine shown: its host's reading under the host's name, faded when over two hours old, a window reset since said so, a month named`,
-    host && JSON.stringify(host.hosts) === '["devbox.example"]' && host.parts.length === 1 && host.parts[0].who === "Codex" && host.parts[0].host === "devbox.example" && /^Codex's subscription on devbox\.example, read /.test(host.parts[0].tip) && host.parts[0].stale
+    host && JSON.stringify(host.hosts) === '["devbox.example"]' && host.parts.length === 1 && host.parts[0].who === "Codex" && host.parts[0].host === "devbox.example" && /^Codex's subscription on devbox\.example\. Read \w+ \d\d:\d\d by Codex's usage command\.$/.test(host.parts[0].tip) && host.parts[0].stale
       && JSON.stringify(host.parts[0].rows.map((r) => [r.name, r.pct, r.note])) === '[["month","0%","reset"]]', JSON.stringify(host));
+  // this machine read the same account since (AC-292): the host shows that reading and says where it was read
+  f.say({ t: "subscriptions", subscriptions: { hosts: { "devbox.example": { codex: { at: now - 60, via: "session", from: "", windows: [{ minutes: 10080, used: 77, resets_at: now + 84 * H }] } } } } });
+  const lent = await until(async () => (await shown(page)).parts[0]?.rows[0]?.pct === "77%") && await shown(page);
+  check(`AC-292 ${at} a reading of the same account read on another machine: shown under the host's name, not faded, its hover naming the machine that read it`,
+    lent && lent.parts[0].host === "devbox.example" && !lent.parts[0].stale && /^Codex's subscription on devbox\.example\. Read \w+ \d\d:\d\d from a Codex session on mac\.example, whose windows say the same account\.$/.test(lent.parts[0].tip), JSON.stringify(lent?.parts[0]));
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
   await f.close();
 

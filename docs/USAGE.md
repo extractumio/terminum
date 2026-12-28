@@ -376,9 +376,10 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
   a bar for each subscription window (5h, week, a month when the account has one): the fill is
   what is used, under it the window's name and when it resets; then the agents' own token limits, side by side where the list is wide enough. A subscription is told by its agent's mark, its name and machine in the hover; limits of a machine other than the shown session's stand under that machine's name. A kind whose account has no subscription limits
   says "no limits", one whose usage command failed "not read", as does the shown session's agent when
-  nothing read it on that machine. Hover a bar for its percent and the details. A host no pool
-  agent names is read only from its sessions: Codex at each turn's end, Claude Code from a status
-  line running `terminum statusline` there.
+  nothing read it on that machine. Hover a bar for its percent and the details. Machines signed in
+  to one account show the same numbers, the newest reading, and the hover says which machine read
+  it. A kind no longer asked on a machine (no session of it in the list, no pool agent there)
+  keeps that machine's own last numbers and drops out once they are two hours old.
 - **Sections**: Agent Pool, Routines and Task Management, each named on a rail at its left. The
   pool's and Routines' rails fold their section to one strip that keeps its +; each section's +
   tile follows its last card.
@@ -653,8 +654,11 @@ reading for every agent of its kind. Its window says when each resets.
 - **The usage command** reads them with no model call, so no tokens (one exception: Claude Code
   signed in by a long-lived token says no meters there, so it is then asked one word on its
   smallest model, a few thousand of its tokens an ask): when terminumd starts, every
-  10 minutes while a run of that kind works, when one of its tasks ends, hourly otherwise. A
-  failure shows in the agent's window; the last reading stays, and it asks again every 10 minutes.
+  10 minutes while a run of that kind works, when one of its tasks ends, hourly otherwise. It
+  runs on this machine and, over ssh, on each host whose link is up, wherever a pool agent of
+  that kind starts or the session list shows a session of it. A
+  failure shows in the agent's window; the last reading stays, and it asks again every 10 minutes
+  (hourly where only your own sessions run).
 - **Defaults**: `claude -p /usage --output-format json --no-session-persistence
   --strict-mcp-config --setting-sources local` (none of your hooks run) and `codex app-server`
   (asked `account/rateLimits/read`). Change one, or turn it off with `""`, in
