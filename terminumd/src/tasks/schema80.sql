@@ -1,37 +1,13 @@
--- A project's Boss (terminum-boss.md AC-318): one seat a project. `production`: whether a landing on the target
--- reaches production, NULL not answered. `mark`: what its pane carries (@terminum-boss); `words`: its last start's
--- command line, `heard`: whether its agent reported its session; `why`: what that start was for. `again`: why terminumd
--- is to start it anew, NULL when nothing asks. `fails`: when its last starts failed; `cause`: why it was given up.
-CREATE TABLE boss_seats (
-  project TEXT PRIMARY KEY REFERENCES projects ON DELETE CASCADE,
-  state TEXT NOT NULL CHECK (state IN ('on', 'ending', 'off')),
-  production INTEGER CHECK (production IN (0, 1)),
-  agent TEXT,
-  pane_key TEXT,
-  mark TEXT,
-  words TEXT NOT NULL DEFAULT '[]',
-  why TEXT NOT NULL DEFAULT '',
-  started_at INTEGER,
-  heard INTEGER NOT NULL DEFAULT 0 CHECK (heard IN (0, 1)),
-  again TEXT,
-  fails TEXT NOT NULL DEFAULT '[]',
-  cause TEXT
-) WITHOUT ROWID;
-
--- The seat's conversations, one a chapter (AC-325).
-CREATE TABLE boss_chapters (
-  id INTEGER PRIMARY KEY,
-  project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
-  session TEXT NOT NULL,
-  cause TEXT NOT NULL,
-  began_at INTEGER NOT NULL,
-  ended_at INTEGER
-);
-CREATE INDEX boss_chapters_project ON boss_chapters (project, id);
-
--- The Boss acts for the owner as a manager does: the Supervisor leaves what it did alone too (AC-319).
-DROP VIEW supervisor_human_actions;
-CREATE VIEW supervisor_human_actions AS
-SELECT e.rowid AS event_order, e.task, e.id, e.at, e.author FROM events e JOIN users u ON u.id = e.author
-WHERE e.kind IN ('move','edit','why','comment','archive','link','session','reorder','project')
-  AND (u.kind = 'human' OR e.author GLOB 'manager:*' OR e.author GLOB 'boss:*' OR json_extract(e.data, '$.by') IN ('manager', 'boss'));
+-- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+-- `taken`: work on the firing's task began (terminum-schedules.md AC-162), by the firing's own start or later: that task
+-- ran, whoever owns it now. Of those made before, in doubt it ran: an agent owns it, it went to IN PROGRESS again, or it
+-- has a run though its firing's press was refused.
+ALTER TABLE schedule_fires ADD COLUMN taken INTEGER NOT NULL DEFAULT 0;
+UPDATE schedule_fires SET taken = 1 WHERE EXISTS (SELECT 1 FROM tasks t JOIN users u ON u.id = t.owner WHERE t.id = schedule_fires.task AND u.kind = 'agent')
+    OR EXISTS (SELECT 1 FROM events e WHERE e.task = schedule_fires.task AND e.kind = 'move' AND json_extract(e.data, '$.to') = 'IN PROGRESS')
+    OR (state = 'failed' AND EXISTS (SELECT 1 FROM run_tasks m WHERE m.task = schedule_fires.task));
+-- a session that did not start left its firing written as started: the first line of why its task failed so
+UPDATE schedule_fires SET state = 'failed', why = (SELECT substr(e.text, 1, instr(e.text || char(10), char(10)) - 1) FROM events e
+        WHERE e.task = schedule_fires.task AND e.kind = 'why' AND e.text LIKE 'Session did not start: %' ORDER BY e.at DESC, e.rowid DESC LIMIT 1)
+    WHERE state = 'started' AND NOT taken AND EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.task = t.id
+        WHERE t.id = schedule_fires.task AND t.status = 'FAILED' AND e.kind = 'why' AND e.text LIKE 'Session did not start: %');

@@ -107,7 +107,7 @@ fn ac158_a_wait_stays_while_full_and_goes_when_its_task_moved_was_archived_or_it
         assert!(matches!(due(tx, &of_task(tx, &u.key)?.unwrap())?, Due::Off(_, w) if w.contains("archived")));
         let v = task(tx, "api");
         add(tx, &v, "gone", "api", &json!({}), 10)?;
-        assert!(matches!(due(tx, &of_task(tx, &v.key)?.unwrap())?, Due::Off(_, w) if w.contains("no longer in the pool")));
+        assert!(matches!(due(tx, &of_task(tx, &v.key)?.unwrap())?, Due::Cannot(_, w) if w.contains("no longer in the pool")));
         Ok(())
     }).unwrap();
 }
@@ -429,6 +429,22 @@ fn ac210_a_wait_for_other_tasks_called_off_lets_go_of_its_run_and_the_task_stays
         tx.execute("INSERT INTO run_tasks (run, task) VALUES (?1, ?2)", (&other, &queued.key)).map_err(sql)?;
         call_off(tx, &queued.key, "The human called off its wait for Smith.")?;
         assert!(!runs::by_id(tx, &other)?.is_over(), "a slot's wait leaves every run as it was");
+        Ok(())
+    }).unwrap();
+}
+
+/// A walk decides over the waits it read; one a newer press replaced meanwhile is the next walk's.
+#[test]
+fn ac158_a_wait_replaced_since_it_was_read_is_left_alone() {
+    store("waits-replaced").with(|tx| {
+        let t = task(tx, "api");
+        add(tx, &t, "gone", "api", &json!({"agent": "gone"}), 1)?;
+        let read = of_task(tx, &t.key)?.unwrap();
+        assert!(matches!(due(tx, &read)?, Due::Cannot(..)), "its agent is no longer in the pool");
+        add(tx, &t, "a", "api", &json!({"agent": "a"}), 2)?;
+        assert!(matches!(due(tx, &read)?, Due::Stays));
+        did_not_start(tx, &read, "Did not start after its wait: refused.")?;
+        assert_eq!(of_task(tx, &t.key)?.unwrap().agent, "a", "the newer press waits on");
         Ok(())
     }).unwrap();
 }

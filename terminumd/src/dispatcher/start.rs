@@ -201,7 +201,7 @@ pub(crate) async fn while_marked(server: &Server, pane: &str, mark: (&str, &str)
     gate::guarded(&client, mark, pane, line, false).await
 }
 
-enum StartMiss<'a> {
+pub(super) enum StartMiss<'a> {
     Exit(i32),
     Other(&'a str),
 }
@@ -232,7 +232,7 @@ fn codex_resume_missing(tx: &rusqlite::Transaction, run: &mut Run, words: &str) 
 }
 
 /// Report a start error with the screen's last rows, redacted; the window stays (AC-121, AC-122).
-async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss: StartMiss<'_>) {
+pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss: StartMiss<'_>) {
     let rows = match at {
         Some((s, pane)) => s.run(format!("capture-pane -p -J -t {pane}")).await.unwrap_or_default(),
         None => Vec::new(),
@@ -265,7 +265,8 @@ async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss:
             now.agent_session = None;
         }
         runs::save(tx, &now)?;
-        super::fail_start(tx, &now, Cause::NotStarted, &words)
+        super::fail_start(tx, &now, Cause::NotStarted, &words)?;
+        crate::tasks::schedules::start_failed(tx, &now.task, &words).map(drop)
     }).await;
     if let Err(e) = done {
         tracing::warn!(event = "dispatcher.start", error = %e);
@@ -375,7 +376,12 @@ async fn watching(app: &Shared, id: &str) {
                 return did_not_start(app, &r, Some((&server, &pane)), StartMiss::Other(why)).await;
             }
         } else {
-            match gate::read(&server, &pane, &r.kind).await.unwrap_or(Screen::Unknown) {
+            let read = gate::read(&server, &pane, &r.kind).await;
+            // its window closed, also under a question nobody answers any more; a link that is down says nothing
+            if read.as_ref().is_err_and(|e| e.contains("can't find pane")) {
+                return did_not_start(app, &r, None, StartMiss::Other("its window is gone")).await;
+            }
+            match read.unwrap_or(Screen::Unknown) {
                 Screen::Asks if r.state != Phase::Asking => now_asking(app, &r).await,
                 Screen::Asks => {}
                 Screen::Empty if r.ad_hoc() => {

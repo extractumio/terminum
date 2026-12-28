@@ -736,7 +736,7 @@ tries again every 20 s; an agent that never reported a session has no conversati
 pane. A run the Boss started or queued before goes on. A tmux restored (`terminum-lifecycle.md` AC-15) gives the seat its window
 again, where its agent starts anew; a seat whose pane still runs is left alone. While the Boss is on or its agent is
 ending, its project keeps this machine and a folder. Answers of the Boss's tools leave out secrets by their shape, as the Message history does.
-Store: tables `boss_seats` and `boss_chapters` (`tasks/schema80.sql`); routes `GET`, `PUT
+Store: tables `boss_seats` and `boss_chapters` (`tasks/schema81.sql`); routes `GET`, `PUT
 /api/task-projects/{id}/boss` and `POST …/boss/restart`, a signed-in page's alone; code: `terminumd/src/boss/`,
 `terminumd/src/roles/boss.rs`.
 
