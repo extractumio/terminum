@@ -139,8 +139,8 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
   you only opened a session on is asked too**. Claude Code signed in by a long-lived token answers
   only a one-word question to its smallest model, a few thousand of its tokens each time. Each ask
   on a host is a new ssh connection. Only percents, window lengths and reset times are kept, and
-  of an ask that failed its first error line, the host's own words, in terminumd's log and on the
-  page until the next reading. **Left**: machines whose weeks reset at the
+  of an ask that failed its first error line, the host's own words, in terminumd's log, and on the
+  page until the command next answers. **Left**: machines whose weeks reset at the
   same time are shown as one account, each with the newest reading, so a broken host that reports
   this Mac's reset time sets the percent the page shows for this Mac: a number on the page, which
   starts and stops nothing.
