@@ -109,7 +109,7 @@ Scenario: AC-51 edge — a cd does not blink
   And of two folders named in a row the tree ends on the newest; a path to reveal sent with a folder is found in that folder's tree
   And the panel's own address follows the folder it heard, so one that loads itself anew (an upgrade, AC-16) starts in that folder, and is told the pane's when that differs
   And terminumd's event of the change names the panel whose read named the folder (`X-TM-Client`): that panel takes it from its own answer, every other panel showing the pane from the event
-  And another session's Files is a frame of its own, hidden until loaded (AC-55)
+  And for another session's Files the frame is loaded anew, hidden until loaded (AC-55)
 
 Scenario: AC-51 happy path — the coding agent's folder
   Given the pane's Claude Code works in "/Users/alex/work/api/worktrees/fix" (it moved there; the pane's folder is still "/Users/alex/work/api")
@@ -345,7 +345,7 @@ Scenario Outline: AC-60 security — quoting follows the pane's shell, nothing r
     | any                           | a‮b (U+202E)|                  | Name contains control or invisible characters — not sent to the terminal |
 
 Scenario: AC-60 edge — Download of any file
-  Then Download is offered for one file of any type, on every page and for remote files, in the tree's menu and as a button of its tab (a rendered HTML or Markdown document, a picture, a PDF too); a folder and several selected items have none; the saved file is what the disk holds, not a tab's unsaved edits; above `/api/raw`'s limit (§9) the toast says "Larger than 64 MB" and nothing is saved
+  Then Download is offered for one file of any type, on every page and for remote files, in the tree's menu and as a button of its tab (a rendered HTML or Markdown document, a picture, a PDF too); a folder and several selected items have none; the saved file is what the disk holds, not a tab's unsaved edits; above `/api/raw`'s limit (§9) the toast names the file and says "Larger than 64 MB", and nothing is saved
 
 Scenario: AC-60 edge — another device and remote files
   Then Finder and "Open with Default App" are not offered on a page from another device or for remote files; "Insert Path in Terminal", "Open Terminal Here" and "Open in Window" are offered only at the Mac; terminumd refuses a forwarded /api/os or /api/terminal request with 403 and a remote file's with "Not available for remote files"; queued text is checked at delivery: a pane or shell that changed meanwhile gets nothing and the page is told
@@ -530,6 +530,7 @@ Scenario: AC-95 edge — a name taken, a folder, a read-only place
 Scenario: AC-95 failure — too large, refused, gone
   When a file is over 100 MB, the host does not answer or terminumd refuses it
   Then the toast names the file and terminumd's reason; the files before it stay, those after it are not sent
+  And the hidden part file of an upload a stopped terminumd left goes with the folder's first save or upload of a later run, once an hour old
   And a third upload while two run is refused with a 429 (`terminum-terminal.md` AC-36)
 ```
 
@@ -766,12 +767,11 @@ A crash never leaves a half-written file.
 | AC-51 | `web/test/e2e_files.mjs`, named as the measure of "p95 < 1 s over 20 cds", does not exist; only a single wait with a budget checks it. | `ui/test/e2e_panel.mjs:54` |
 | AC-52 | j and k do not move the selection; ↓ and ↑ do. | `ui/src/tree-input.ts:102` |
 | AC-61 | Standalone View files have no watch subscription of their own: refresh depends on a Panel watching their parent, and workspace-based metadata reconciliation does not include their tabs. | `ui/src/main.ts:startViewer`, `ui/src/main.ts:stream.open`, `terminumd/src/app.rs:refresh_watch` |
-| AC-62 | ⌥W, ⌃Tab and `/` work but no test presses them. | `ui/src/main.ts:397`, `ui/src/main.ts:417`, `ui/src/main.ts:418` |
+| AC-62 | ⌥W, ⌃Tab and `/` work but no test presses them. | `ui/src/main.ts` (the keydown handler) |
 | AC-63 | "10 of 500,000" is not shown: a filtered folder shows its rows and no count. The 500 ms budget is not measured: `scripts/bench_ls.sh` sends no filter. | `ui/src/tree-rows.ts:60`, `scripts/bench_ls.sh:19` |
-| AC-65 | ⌘⇧. is not bound: only the eye button toggles. A selected item that becomes hidden leaves the selection; the selection does not move to its parent. | `ui/src/main.ts:383`, `ui/src/tree.ts:119` |
+| AC-65 | ⌘⇧. is not bound: only the eye button toggles. A selected item that becomes hidden leaves the selection; the selection does not move to its parent. | `ui/src/main.ts` (`$("hidden").onclick`), `ui/src/tree.ts` (`setShowHidden`) |
 | AC-72 | Not built: a listing row has no git field and nothing runs git. | `terminumd/src/listing.rs:86` |
 | AC-73 | Not built: a row dragged inside the tree is not taken as a move. | `ui/src/tree-drop.ts:7` |
-| AC-95 | A hidden part file stays in the folder if terminumd dies during an upload's write. | `terminumd/src/ops.rs:224` |
 | AC-275 | The folders opened before are kept in the browser (`localStorage`, per host): another browser or device has its own list, and a private window keeps none past its visit. A cd that reaches terminumd while the write of a just-chosen folder is in flight wins the race (`stale_rev`): the tree goes back to the pane's folder. View's Reveal in tree is offered by the pane's folder, not the chosen one (the page does not hear of it): a file outside the chosen folder says "Not in this tree". | `ui/src/main.ts:saveOnce`, `web/static/views.js:tellRoot` |
 
 ## 8. Recommendation and ownership
@@ -908,5 +908,5 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [ ] AC-72 — no automated check: not built; a test that modifies a file in a git repository and reads its row's "M"
 - [ ] AC-73 — no automated check: not built; a test that drags a row onto a folder and finds the file moved
 - [x] AC-94 — `ui/test/dataparse.test.mjs`, `ui/test/e2e_panel_media.mjs`, `ui/test/e2e_panel.mjs`
-- [x] AC-95 — `ui/test/e2e_panel_drop.mjs`, `cargo test ops`, `scripts/e2e_remote.py`
+- [x] AC-95 — `ui/test/e2e_panel_drop.mjs`, `cargo test ops` (a stop's leftover copies swept), `scripts/e2e_remote.py`
 - [x] AC-275 — `ui/test/e2e_panel_browse.mjs`, `ui/test/paths.test.mjs`, `cargo test ac275`

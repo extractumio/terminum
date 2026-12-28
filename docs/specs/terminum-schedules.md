@@ -69,7 +69,7 @@ Open questions: none.
 ```gherkin
 Scenario: AC-160 happy path — made
   Given Billing chosen on the board and Opus reviewer in the pool with 2 at once
-  When the user presses + Schedule in the board's Scheduled section
+  When the user presses + ("Add routine") in the board's Routines section
   Then a window opens with Title, Text (the task window's Markdown editor), Project (the board's only project, else the only project there is, else none chosen), Severity P2, Agent (the chosen project's pool), When, Time budget 60 minutes and Paused off
   When the user types "Nightly deps check", a text, picks Opus reviewer, Every day at 03:00, 30 minutes, and presses Save
   Then SCH-1 is kept by the user, every page shows it within 2 s and the window closes
@@ -366,7 +366,7 @@ Scenario: AC-163 edge — a phone
 
 Scenario: AC-163 edge — none
   Given no schedule in the projects shown
-  Then the line says "Scheduled 0" and, open, "No schedules: + Schedule runs a task on a cadence."
+  Then the line says "Routines 0" and, open, "No routines yet: + adds a task that runs on a cadence."
 ```
 
 ### AC-164 — The Scheduled page [SHOULD / P1]

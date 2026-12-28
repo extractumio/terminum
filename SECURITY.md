@@ -158,8 +158,8 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
   on it but its + Session's own, Claude Code or Codex in front with its turn's end recorded by its
   hooks and an empty box, outside tmux modes; your text is never typed: the
   agent reads it as a comment by `get_task` (`terminum-dispatcher.md` AC-285). Where that session cannot
-  take it at your press (its agent works, its box holds a draft) the page says the answer is kept, and the same
-  words are typed later without you at the keys: within 24 hours of the press, while its question still waits
+  take it at your press (its agent works, its box holds a draft) the page says the answer is kept, and one
+  other fixed line with the task's ID, saying you answered earlier, is typed later without you at the keys: within 24 hours of the press, while its question still waits
   and you have not cancelled it, every check read anew then, no key of yours in that pane for 60 s (a page's, or
   that of a terminal attached by hand that shows the pane), never again once tmux took the paste or gave no answer to it; a kept answer starts no run,
   and no agent's tool shows, keeps or cancels one. Where terminumd no longer

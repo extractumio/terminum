@@ -41,7 +41,7 @@ function row(f) {
 
 function draw() {
   $("fires").replaceChildren(...shown.map(row));
-  if (!shown.length) $("fires").append(el("div", "mempty", "No firings yet. A schedule's runs come here; + Schedule on the board makes one."));
+  if (!shown.length) $("fires").append(el("div", "mempty", "No firings yet. A schedule's runs come here; + in the board's Routines section makes one."));
   $("ssum").textContent = shown.length ? `${plural(shown.length, "firing")}${state.schedule ? ` of ${state.schedule}` : ""}` : "";
   const sum = $("fschedule").querySelector("summary"), on = schedules.find((s) => s.key === state.schedule);
   sum.textContent = on ? `${on.key} · ${on.title}` : state.schedule || "All schedules";

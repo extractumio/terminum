@@ -1221,7 +1221,7 @@ Scenario: AC-200 edge — the pinned commit's own code runs
 
 ```gherkin
 Scenario: AC-201 happy path — independent unit suites
-  Given a Linux runner with capacity for two concurrent jobs
+  Given a Linux runner with at least 4 CPUs, 8 GiB of memory and 2048 processes by its control group's limits; one whose limits cannot be read, and macOS, counts as smaller
   When the full gate runs the test step
   Then build the UI once before running Rust alongside the script, Panel and Page checks
   And preserve the order within each job and group its output
@@ -1229,11 +1229,11 @@ Scenario: AC-201 happy path — independent unit suites
   And use serial execution on constrained runners and a distinct step pass key per mode
 
 Scenario: AC-201 happy path — independent board suites
-  Given enough CPU, memory and process capacity for two isolated browser runs
+  Given that runner
   When the full gate runs a browser's board step
   Then each named suite including Notes runs once across two private servers
   And both lanes must finish, with any failed suites reported together
-  And a missing result or incomplete lane fails the entire step
+  And a missing result or incomplete lane fails the entire step with "FAIL incomplete or unattributed board run. Recheck the whole step."
   And constrained machines, named retries and timing checks run serially
   And the measurement and pass keys distinguish serial and parallel commands
 
@@ -1337,7 +1337,7 @@ Scenario: AC-201 edge — a crash of a program the checks drive
 
 Scenario: AC-201 happy path — the record
   When a full run ends, passed or not
-  Then git's common folder's terminum-gate.jsonl gets one line: the time, who ran it (check, rehearse, release), the content, the commit when the tree is clean, the result, the steps run, the wall time, and each step's result, seconds, retried checks, cause, crash and TIMING lines, never a log's content
+  Then git's common folder's terminum-gate.jsonl gets one line: the time, who ran it (check, rehearse, release), the content, the commit when the tree is clean, the result, the steps run, the wall time, and each step's result, seconds, retried checks, cause, crash, failed case IDs and TIMING lines, never a log's content
   And each make release or make rehearse adds one line of its own: tag, commit, content, red steps by cause, retried checks, the Mac test runner's outcome, how it ended (published, rehearsed, red, stopped, busy), its wall time
   And python3 scripts/gate_record.py 20 prints the last 20 lines, where the next post-mortem reads them (docs/RELEASING.md)
 ```
@@ -1353,6 +1353,7 @@ Scenario: AC-202 happy path — the nightly
   Then its agent runs make rehearse TAG=<the next patch version>, which pins origin/main and runs every step (AC-200, AC-104), then make check CHECK_ARGS=--timing in .worktrees/rehearse
   And green, the content's passes are what make release reuses the next day, and the result says the commit
   And red, it makes one task per red step, or comments on an open one of that title, "Bug: the nightly full run is red at <step> on <commit>", P1, naming the cause, the first run's last lines and the commits since the last full pass (git log --oneline <its commit>..<pin>); a red --timing makes one for each budget over
+  And with measured repairs on for the project (terminum-supervisor.md AC-315) it makes none for a red step but build: the Operator makes it from the gate's record
   And a check passed only on its retry is a task as AC-201 says
   And a step red on a key that passed (AC-201 "a key that misses an input") is a task "Bug: the full run's step <step> is red on a key that passed on <time>", P1: find what the step reads that its key leaves out
 
@@ -1764,7 +1765,7 @@ Other commands: `terminum help` lists them; usage is in `docs/USAGE.md`.
 
 ### Logging and observability
 
-terminumd writes `~/.terminum/logs/terminumd.log` (0600); launchd and systemd send their standard streams to `/dev/null`. `terminum logs` reads retained segments and follows the active path through replacement (AC-196). Events of these cases: `tmux.timeout`, `tmux.started`, `tmux.restored`, `lastlines.unsaved`, `start.failed`.
+terminumd writes `~/.terminum/logs/terminumd.log` (0600); launchd and systemd send their standard streams to `/dev/null`. `terminum logs` reads retained segments and follows the active path through replacement (AC-196). Events of these cases: `tmux.timeout`, `tmux.started`, `tmux.restored`, `lastlines.unsaved`, `start.failed`, `upkeep.leftovers` and `upkeep.sessions` (AC-316: their count, only when something went).
 
 `/health` on the socket (its fields: `terminum.md` §9 Logging and observability) gives what `terminum status` prints and the upgrade waits for.
 
@@ -1792,10 +1793,12 @@ verdict of the full run: a hang guard, a CPU-time guard, a lower bound, or alrea
 
 ### The full run's record (AC-201)
 
-`terminum-gate.jsonl` in git's common folder, one JSON object a line, never pushed: `kind` `gate` (a full run: `by`,
-`content`, `commit` when clean, `result` pass, fail or changed, `ran`, `seconds`, `steps` {name: `result`, `seconds`,
-`retried`, `cause`, `crash`, `timing`}) or `release` and `rehearse` (`tag`, `commit`, `content`, `red` {step: cause},
-`retried`, `mac`, `result`, `seconds`). Passes: `.checks/<id>.<step>.ok` and `.checks/<id>.ok` in the tree, the same
+`terminum-gate.jsonl` in git's common folder, one JSON object a line, never pushed: `kind` `gate` (a full run: `at`,
+`at_unix`, `by`, `content`, `commit` when clean, `result` pass, fail or changed, `ran`, `seconds`, a rehearsal's
+`workloads` {step: id}, `steps` {name: `result`, `seconds`, `key`, `retried`, `cause`, `crash`, `timing`, `stale`, `skip`,
+`failed_cases`: at most 24 case IDs of a red step's FAIL lines, a browser's as `webkit/AC-310`}) or `release` and
+`rehearse` (`tag`, `commit`, `content`, `red` {step: cause}, `retried`, `mac`, `result`, `seconds`; a rehearsal that ran
+the Mac suite itself also `blocking_check` pass or fail, its `failed_cases` and `workloads`). Passes: `.checks/<id>.<step>.ok` and `.checks/<id>.ok` in the tree, the same
 in git's common folder as `terminum-checks/full-<id>[.<step>].ok`, each a JSON object: `at`, and `retried`, `timing`,
 `skip` (Docker's) when there were any.
 
@@ -1855,7 +1858,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile; the sweep's 10 minutes, a batch's Cleanup, parking and bringing back), `scripts/tests/test_land_stages.py` (a queued landing removes its tree)
 - [x] AC-146 — `scripts/tests/test_load_gate.py` (also: two runs' gates and builds, no build started while a gate waits, 15 minutes at most, slot holders named), `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
 - [ ] AC-200 — `scripts/tests/test_release_turn.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release.py`
-- [ ] AC-201 — `scripts/tests/test_check_all.py`, `scripts/tests/test_gate_retry.py`, `scripts/tests/test_gate_record.py`, `scripts/tests/test_checks_tidy.py`
+- [ ] AC-201 — `scripts/tests/test_check_all.py`, `scripts/tests/test_step_keys.py`, `web/test/board_lanes.test.mjs` (every board suite once, an incomplete lane red), `scripts/tests/test_gate_retry.py`, `scripts/tests/test_gate_record.py`, `scripts/tests/test_checks_tidy.py`
 - [ ] AC-206 — `scripts/tests/test_target_bound.py`, `scripts/tests/test_worktree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_package.py` (one agents' build a platform), `scripts/tests/test_target_bound.py` `IdleTrees`; on this Mac: the integration tree's next Check line, the primary checkout's next `make build` line, `du -sh`, `tmutil isexcluded` of a new tree's target
 - [ ] AC-202 — the project's schedules "Nightly full run" and "Weekly review" (terminum's board), `scripts/tests/test_check_all.py` (a rehearsal runs every step with a full pass already recorded), `scripts/tests/test_gate_record.py`
 - [x] AC-197 — `scripts/tests/test_check_changed.py` (`test_ac197_*`), `cargo test integrate::retry_notes`, `cargo test integrate::stages::tests::ac197` (Verify and Check histories, cleanup, a reused tree), `cargo test integrate::retry_live_tests` (real retry commands through private tmux, Verify and Check)
