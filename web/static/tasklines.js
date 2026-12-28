@@ -11,7 +11,7 @@ import { openReport } from "./reportlink.js";
 /** Lines in `box`; `open(id)` shows a task (its window then says it was seen); `say(text)` tells a refused close;
  *  `project(id)`: the project of that id the page knows, which names a line (terminumd says a task's: AC-117). */
 export function taskLines(box, open, say, project = () => null) {
-  let last = [];
+  let last = [], up = new Map();   // the lines due; those shown, each with its element
   const closing = new Set();       // keys sent or kept by terminumd, until its lines leave them out
 
   function line(l) {
@@ -24,8 +24,13 @@ export function taskLines(box, open, say, project = () => null) {
     // a critical report's line opens the report (terminum-reports.md AC-271)
     go.addEventListener("click", () => (l.report ? openReport(l.id) : open(l.id)));
     c.append(go, iconButton("x", "x", "Close this line", "Close this line", () => shut(l.id, l.key)));
-    const full = tagProject(c, l.project ? project(l.project) : null);   // Default is no project the page knows
-    go.title = full ? `Open ${l.id} (${full})` : `Open ${l.id}`;
+    return tag(l, c);
+  }
+
+  /** The line's project as the page knows it: its dot and name (AC-39), the whole of a cut name in the key's title. */
+  function tag(l, c) {
+    const full = tagProject(c, l.project ? project(l.project) : null), title = full ? `Open ${l.id} (${full})` : `Open ${l.id}`, go = c.querySelector(".go");
+    if (go.title !== title) go.title = title;
     return c;
   }
 
@@ -46,9 +51,9 @@ export function taskLines(box, open, say, project = () => null) {
   }
 
   function draw() {
-    const due = last.filter((l) => !closing.has(l.key));
-    for (const c of box.querySelectorAll(".taskline")) c.remove();
-    box.append(...due.map(line));
+    for (const c of up.values()) c.remove();
+    up = new Map(last.filter((l) => !closing.has(l.key)).map((l) => [l, line(l)]));
+    box.append(...up.values());
     box.hidden = !box.childElementCount;
   }
 
@@ -71,6 +76,8 @@ export function taskLines(box, open, say, project = () => null) {
         if (badges.childElementCount) a.append(badges);
       }
     },
+    /** The page's projects came or changed: the lines follow in place, as a waiting session's (AC-39). */
+    projects() { for (const [l, c] of up) tag(l, c); },
     /** A task's window opened: its line is seen, in every browser. */
     opened(id) { shut(id); },
   };

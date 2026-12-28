@@ -71,7 +71,7 @@ export function pageHeader({ narrow, copy, renaming, setAgent, send, sid, toChat
         parts.push([set]);
       }
       $("cursub").replaceChildren(...parts.flatMap((p, i) => (i ? [span("sep", "·"), ...p] : p)));
-      $("curbar").replaceChildren(folderBar(it, true, false, project()));   // the list's bar as a dot (style.css #curbar), still: the list's breathes while it works
+      $("curbar").replaceChildren(folderBar(it, true, false, project()));   // the list's bar, in its project's color as its row's; still: the list's breathes while it works
       $("curagent").replaceChildren(agentMark(it, 16));
       full(textForm(it.title), path ? (it.host ? `${it.host}:${path}` : path) : "");
     }

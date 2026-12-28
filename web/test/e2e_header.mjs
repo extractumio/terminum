@@ -4,10 +4,30 @@
 // the folder its coding agent works in when it moved (a worktree), and Files' root, unless the menu's
 // "Follow the agent's folder" is off (AC-51); so does its row in the list.
 import { check, runningIn } from "./check.mjs";
-import { drawn, group, item, openPage, pause, SIZES, spyCopies } from "./fake.mjs";
+import { drawn, group, item, openPage, pause, SIZES, spyCopies, TABLET } from "./fake.mjs";
 
 const SID = "tmux:local:terminum:%1";
 const LAYOUT = [group("main", [item(SID, "api", { sub: ["claude", "~/work/api", "Fixing the tests"], index: "3", dir: "/Users/alex/work/api", profile: "local" })])];
+
+/** Before the title: the list's bar beside both its lines, never a dot; its folder's color, its project's once it is in one, as its row's. */
+async function headerBar(f) {
+  const { page } = f;
+  const bar = () => page.evaluate(() => {
+    const d = document.querySelector("#curbar .pbar"), r = d.getBoundingClientRect(), cs = getComputedStyle(d), box = (q) => document.querySelector(q).getBoundingClientRect();
+    return { box: `${r.width} ${cs.borderRadius}`, top: Math.round(r.top - box("#current").top), title: Math.round(box("#current .t").top - r.top), under: Math.round(r.bottom - box("#cursub").bottom),
+      before: r.right < box("#current .t").left, fill: cs.backgroundColor, row: getComputedStyle(document.querySelector("#sessions .item .pbar")).backgroundColor };
+  });
+  // from the title block's top, at or above the title, to the folder line's end
+  const fits = (b) => b.box === "4 2px" && b.top >= 0 && b.title >= 0 && Math.abs(b.under) <= 1 && b.before && b.fill === b.row;
+  const alone = await bar();
+  f.say({ t: "projects", items: [{ id: "p1", name: "Api", color: 2, host: null, dir: "", members: [SID] }] });
+  await pause(page, 300);
+  const inProject = await bar();
+  check("AC-01 before the header's title: the list's bar (4 px wide) beside the title and the folder line, no dot; in the folder's color, as its row's, and in its project's once it is in one",
+    fits(alone) && fits(inProject) && inProject.fill !== alone.fill, JSON.stringify({ alone, inProject }));
+  f.say({ t: "projects", items: [] });
+  await pause(page, 200);
+}
 
 export async function webHeader(browser, name) {
   for (const [size, device] of SIZES) {
@@ -24,21 +44,7 @@ export async function webHeader(browser, name) {
     });
     check("AC-01 the header's second line: the folder and its Copy, then session:window, then what runs there; no part over another",
       JSON.stringify(line.parts) === JSON.stringify(["dir:~/work/api", "copydir:", "where:main:3", "set:claude·local·Fixing the tests"]) && !line.overlap, JSON.stringify(line));
-    // before the title: a dot, never a bar along the header's side; its folder's color, its project's once it is in one
-    const dot = () => page.evaluate(() => {
-      const d = document.querySelector("#curbar .pbar"), r = d.getBoundingClientRect(), t = document.querySelector("#current .t").getBoundingClientRect(), cs = getComputedStyle(d);
-      return { box: `${r.width}x${r.height} ${cs.borderRadius}`, level: Math.abs((r.top + r.bottom) / 2 - (t.top + t.bottom) / 2) <= 1, before: r.right < t.left, fill: cs.backgroundColor,
-        row: getComputedStyle(document.querySelector("#sessions .item .pbar")).backgroundColor };
-    });
-    const alone = await dot();
-    f.say({ t: "projects", items: [{ id: "p1", name: "Api", color: 2, host: null, dir: "", members: [SID] }] });
-    await pause(page, 300);
-    const inProject = await dot();
-    check("AC-01 before the header's title: a round 8 px dot on the title's middle, no bar; in the folder's color, as its row's bar, and in its project's once it is in one",
-      alone.box === "8x8 50%" && alone.level && alone.before && alone.fill === alone.row && inProject.box === "8x8 50%" && inProject.fill === inProject.row && inProject.fill !== alone.fill,
-      JSON.stringify({ alone, inProject }));
-    f.say({ t: "projects", items: [] });
-    await pause(page, 200);
+    await headerBar(f);
     const apart = await page.evaluate(() => Math.round(document.getElementById("cursub").getBoundingClientRect().top - document.querySelector("#current .t").getBoundingClientRect().bottom));
     check(`AC-01 the folder line ${size.startsWith("390") ? "2" : "7"} px under the title's text`, apart === (size.startsWith("390") ? 2 : 7), String(apart));
     if (!size.startsWith("390")) {
@@ -90,7 +96,7 @@ export async function webHeader(browser, name) {
         return { text: Math.round(r.getBoundingClientRect().left), mark: Math.round(box("#curagent").left), folder: Math.round(box("#cursub > .dir").left),
           bar: Math.round(box("#curbar").right), group: Math.round(box("#sessions").top), term: Math.round(box("#term").top) };
       });
-      check("AC-01 a computer: the header's mark and folder start 7 px right of the terminal's text, the session's dot before the text; the list's first block, the Sessions, level with the terminal's top",
+      check("AC-01 a computer: the header's mark and folder start 7 px right of the terminal's text, the session's bar before the text; the list's first block, the Sessions, level with the terminal's top",
         edge.mark === edge.text + 7 && edge.folder === edge.text + 7 && edge.bar < edge.text && edge.group === edge.term, JSON.stringify(edge));
     }
     const target = await page.evaluate(() => {      // the Copy's finger target (its ::after), the title's text, the header
@@ -203,5 +209,11 @@ export async function webHeader(browser, name) {
     check("AC-51 no page errors (following the agent)", !g.errors.length, g.errors.join(" | "));
     await g.close();
   }
+  // a tablet's header has a height of its own (layout.css)
+  runningIn(`${name} 1180×820 touch`);
+  const tablet = await openPage(browser, { device: TABLET, layout: LAYOUT });
+  await drawn(tablet.page);
+  await headerBar(tablet);
+  await tablet.close();
   runningIn(name);
 }
