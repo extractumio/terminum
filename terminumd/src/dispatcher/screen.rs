@@ -35,10 +35,11 @@ fn row_of(raw: &str) -> Row {
     Row { text, strong }
 }
 
-/// A choice or its footer: what a question that replaces the box shows, in both agents.
+/// A choice or its footer: what a question that replaces the box shows, in both agents, whose versions write it in
+/// capitals or without.
 fn is_question(rows: &[Row]) -> bool {
-    const SAID: [&str; 5] = ["Enter to confirm", "Esc to cancel", "enter continue", "esc skip", "Press Enter to continue"];
-    rows.iter().any(|r| SAID.iter().any(|s| r.text.contains(s)))
+    const SAID: [&str; 5] = ["enter to confirm", "esc to cancel", "enter continue", "esc skip", "press enter to continue"];
+    rows.iter().any(|r| { let text = r.text.to_lowercase(); SAID.iter().any(|s| text.contains(s)) })
         || rows.iter().any(|r| {
             let t = r.text.trim_start().trim_start_matches(['\u{276f}', '\u{203a}']).trim_start();
             r.text.trim_start().starts_with(['\u{276f}', '\u{203a}']) && t.starts_with(|c: char| c.is_ascii_digit()) && t.contains(". ")

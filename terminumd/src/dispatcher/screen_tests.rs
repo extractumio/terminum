@@ -62,6 +62,9 @@ fn as125_claude_a_multi_line_draft_is_held() {
 fn as125_claude_its_trust_question_asks_and_never_reads_as_a_box() {
     let trust = rows(" Accessing workspace:\n\n /private/tmp\n\n ❯ No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel");
     assert_eq!(read("claude", &trust), Screen::Asks);
+    // as Claude Code 2.1.358 draws it: a rule above, its footer in small letters
+    let trust = rows(&format!("{}\n Trust this folder?\n │ /private/tmp\n Files here can run code without asking. Learn more\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel", "─".repeat(100)));
+    assert_eq!(read("claude", &trust), Screen::Asks);
     let numbered = rows(" Do you want to proceed?\n ❯ 1. Yes\n   2. No");
     assert_eq!(read("claude", &numbered), Screen::Asks);
 }
