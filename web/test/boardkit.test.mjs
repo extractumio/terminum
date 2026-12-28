@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cardInSight } from "./boardkit.mjs";
 
-/** A board whose card stands in `at`; `moves`: where the page draws it once its column was read. */
-function board(at, moves) {
+/** A board whose card stands in `at`; `moves`: where the page draws it once its column was read; `shut`: the page is closed. */
+function board(at, moves, shut = false) {
   let tab = "TODO", reads = 0;
   return {
     clicks: [],
@@ -14,7 +14,7 @@ function board(at, moves) {
     async waitForSelector(sel, { state, timeout }) {
       if (state === "attached" || at === tab) return;
       await new Promise((r) => setTimeout(r, Math.min(timeout, 20)));
-      throw new Error(`Timeout ${timeout}ms exceeded`);
+      throw Object.assign(new Error(shut ? "Target page has been closed" : `Timeout ${timeout}ms exceeded`), { name: shut ? "Error" : "TimeoutError" });
     },
     reads: () => reads,
   };
@@ -33,8 +33,16 @@ test("a card the page moves after its column was read: its new column is shown",
   assert.equal(b.reads(), 2);
 });
 
-test("a card never in sight: the wait's own error, once the time is over", async () => {
+test("a card never in sight: looked for again until the time is over, which the error says", async () => {
   const b = board("DONE");
   b.click = async () => {};
-  await assert.rejects(cardInSight(b, "API-1", 50), /Timeout/);
+  await assert.rejects(cardInSight(b, "API-1", 50), /^TimeoutError: API-1's card not in sight in 50 ms: Timeout/);
+  assert.ok(b.reads() > 2);
+});
+
+test("a closed page: its error at once, no look again", async () => {
+  const b = board("DONE", null, true);
+  b.click = async () => {};
+  await assert.rejects(cardInSight(b, "API-1", 5000), /page has been closed/);
+  assert.equal(b.reads(), 1);
 });

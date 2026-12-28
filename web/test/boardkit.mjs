@@ -57,11 +57,13 @@ export async function showColumnOf(page, id) {
 export async function cardInSight(page, id, timeout = 30000) {
   const sel = `.card[data-id="${id}"]`;
   await page.waitForSelector(sel, { state: "attached", timeout });
+  await showColumnOf(page, id);
   for (const end = Date.now() + timeout; ;) {
+    try { await page.waitForSelector(sel, { timeout: Math.min(1000, timeout) }); return; } catch (e) {
+      if (e.name !== "TimeoutError") throw e;       // a closed page, say
+      if (Date.now() >= end) { e.message = `${id}'s card not in sight in ${timeout} ms: ${e.message}`; throw e; }
+    }
     await showColumnOf(page, id);
-    const left = end - Date.now(), wait = page.waitForSelector(sel, { timeout: Math.max(1, Math.min(1000, left)) });
-    if (left <= 1000) return void await wait;       // the last look: its error is the check's
-    if (await wait.then(() => true, () => false)) return;
   }
 }
 /** A press that opens a task's window: a folded card's first press shows it whole (terminum-kanban.md AC-159). What a
@@ -72,7 +74,7 @@ export async function pressCard(page, id) {
   const took = ({ id, sel, card }) => location.pathname.endsWith(`/${id}`) ? "window"
     : document.querySelector(`${sel}.compact.open`) ? "whole" : card && !card.isConnected ? "redrawn" : null;
   for (let press = 0; press < 3; press++) {
-    await showColumnOf(page, id);
+    await cardInSight(page, id);
     const card = await page.$(sel);
     await page.click(sel);
     const did = await page.waitForFunction(took, { id, sel, card }, { timeout: 5000 }).then((h) => h.jsonValue(), () => null);
@@ -115,7 +117,7 @@ export async function pressRun(page, id) {
 /** A card's Run key shown: a folded card with no agent is shown whole first. */
 export async function showRun(page, id) {
   const sel = `.card[data-id="${id}"]`;
-  await showColumnOf(page, id);
+  await cardInSight(page, id);
   if (await page.$(`${sel}.compact:not(.open, .onagent)`)) await page.click(`${sel} .ctitle`);
 }
 /** A key's focus ring as the page draws it (docs/UI-GUIDELINES.md "Focus"): lit, focused, matching :focus-visible. */
