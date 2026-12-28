@@ -93,9 +93,10 @@ Scenario: AC-08 happy path — on a Linux server
   Given Ubuntu or Debian (x86_64 or aarch64) with systemd, tmux, curl and openssh-client
   When the user runs the same line
   Then install.sh picks "agents/linux-<arch>/terminumd" by "uname -m" ("sha256sum" for the checksum) from the same package and runs it as "terminumd install"; a missing curl, ssh-keygen or tar is said with "sudo apt install curl openssh-client tar"
-  And it writes "~/.config/systemd/user/io.terminum.terminumd.service" (ExecStart "~/.terminum/daemon/terminumd" serve with absolute, quoted paths, a "%" in a path written "%%", Restart=always, RestartSec=1, StartLimitIntervalSec=0, KillMode=process, StandardOutput=null and StandardError=null, diagnostics written and rotated by terminumd (AC-196), WantedBy=default.target), daemon-reloads when it changed, reset-failed, enable and restart: terminumd runs now and at every login; terminumd binds 127.0.0.1:<port> itself (no socket unit: during a restart connections are refused for a moment and the page reconnects)
+  And it writes "~/.config/systemd/user/io.terminum.terminumd.service" (ExecStart "~/.terminum/daemon/terminumd" serve with absolute, quoted paths, a "%" in a path written "%%", Restart=always, RestartSec=1, StartLimitIntervalSec=0, KillMode=process, OOMPolicy=continue, StandardOutput=null and StandardError=null, diagnostics written and rotated by terminumd (AC-196), WantedBy=default.target), daemon-reloads when it changed, reset-failed, enable and restart: terminumd runs now and at every login; terminumd binds 127.0.0.1:<port> itself (no socket unit: during a restart connections are refused for a moment and the page reconnects)
   And a root with spaces is accepted: the quoted ExecStart and Environment paths preserve them, and terminumd opens its log itself (AC-196)
   And a stop (an upgrade, a rollback, "terminum restart", "terminum uninstall") ends terminumd alone: KillMode=process keeps the tmux server it started, in the service's cgroup, and every terminal with it
+  And when memory runs out and the kernel ends a program of a terminal, a compiler for one, terminumd runs on: OOMPolicy=continue, as the terminals share the service's cgroup
   And while "loginctl show-user" says Linger=no, the install and "terminum status" say "linger is off: terminumd and its terminals end when you log out; to keep them from boot and after logout: sudo loginctl enable-linger <user>" (never run by terminum)
   And with no desktop (no DISPLAY nor WAYLAND_DISPLAY) nothing is opened: install and "terminum open" say "From your computer: ssh -L 48080:127.0.0.1:48080 <this server>, then open http://127.0.0.1:48080/", then how tailscale serve publishes it
   And "Reveal in Finder" and "Open with Default App" are not offered (terminumd's proof says "apps": false) and their API answers 501 "Finder and default apps are on macOS only"
@@ -592,10 +593,19 @@ Scenario: AC-104 edge — builds leave room for others
   Then the targeted checks and the smoke set build terminumd under nice -n 10, and their browsers run as usual
   And while a release runs, the whole smoke set runs under nice -n 10
   And no landing builds the release build in its tree: the primary checkout's install builds it
-  And a step that builds or tests terminumd with cargo (the debug build, clippy, cargo test) of a tree at work, and a landing's install, runs holding one of the machine's heavy-build slots: the cores' count / 8, at least 1, or TM_HEAVY_SLOTS
+  And a step that builds or tests terminumd with cargo (the debug build, clippy, cargo test) of a tree at work, and a landing's install, runs holding one of the machine's heavy-build slots: the cores' count / 8, and with the landing's slot no more than one for each 8 GiB of memory, at least 1, or TM_HEAVY_SLOTS; the memory is the smallest limit of the cgroups the step runs in, else the machine's
   And the smoke set of the landing in the turn holds a slot of its own, so the queue of landings never waits behind trees at work
   And a step that finds every slot held says "slot: cargo waits for one of 2 heavy-build slots: two cargo, three debug-build" and starts when one is free, as the live-check pool's waiters do (below); a slot is freed with its holder, however it ends
   And scripts/worktree.py add gives a new tree copy-on-write clones of the primary checkout's idle debug and release profiles' dependency builds, so its first build compiles terminumd alone when dependencies match
+
+Scenario: AC-104 edge — compilers of terminumd share the machine's memory
+  Given a machine of 24 GiB, a container's limit counted, and trees, a landing, an install and an agent's own cargo check, each building terminumd, whose compiler takes 4 to 5 GB and which a test build compiles twice at once
+  When a fourth compiler of terminumd's own crates is to start
+  Then it waits until one of the three running ends, and they are served in the order they began waiting: one for each 8 GiB, at least 1
+  And cargo starts every rustc through scripts/rustc_slots.py (terminumd/.cargo/config.toml), so a run started by hand waits as a check's does; a dependency's compiler never waits
+  And the compiler takes the wrapper's place, its exit status and its output its own, and its slot is freed as it ends, killed too
+  And python3 scripts/rustc_slots.py says who holds the slots, as cargo would keep a waiting line and print it again with later builds
+  And a copy of the source with no git folder, the Mac runners', compiles at once
 
 Scenario: AC-104 edge — worktree linking overlaps a primary build
   Given a fresh Verify or Check tree and a Cargo build writing the primary checkout's release profile
@@ -679,6 +689,7 @@ Scenario Outline: AC-104 edge — a session hears of a changed pipeline
     | scripts/check_slots.py  |
     | scripts/heavy_slots.py  |
     | scripts/live_slots.py   |
+    | scripts/rustc_slots.py  |
 
 Scenario: AC-104 edge — the landing says GitHub CI's last verdict on main
   Given GitHub CI's last run on main to end, not cancelled, failed on origin/main's head 8f3c2a1d0
@@ -1855,7 +1866,7 @@ All cases are shipped; nothing is staged.
 - [x] AC-17 — `cargo test update::`; `web/test/e2e_tmux.mjs`
 - [x] AC-96 — `scripts/e2e_lastlines.py`; `cargo test lastlines` (a failed write tried again); `web/test/e2e_lastlines.mjs`
 - [x] AC-102 — `scripts/check_step.py` guards each step of `scripts/check_all.py` and `scripts/check_changed.py`, and each module of `scripts/test_scripts.py`; `scripts/tests/test_check_step.py`; `scripts/tests/test_test_scripts.py` (a module's leftover, named, and one that ends within the wait); `scripts/tests/test_check_cancel.py` (outer cancellation and guard recovery); `scripts/tests/test_child_status.py` (macOS non-reaping wait without the Python wrapper); `scripts/tests/test_process_ownership.py` (metadata only, directory boundaries and query failures on both platforms); `scripts/tests/test_leftovers.py`; `scripts/tests/test_vm_files.py` (the VM's held files); `cargo test cli::tests::the_fake_terminumd_ends_when_its_home_goes`; `scripts/tests/test_testrun.py` (`WithItsFolder`)
-- [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile; the sweep's 10 minutes, a batch's Cleanup, parking and bringing back), `scripts/tests/test_land_stages.py` (a queued landing removes its tree)
+- [x] AC-104 — `scripts/tests/test_land.py`, `scripts/tests/test_land_install.py`, `scripts/tests/test_land_said.py`, `scripts/tests/test_heavy_slots.py`, `scripts/tests/test_rustc_slots.py`, `scripts/tests/test_test_scripts.py`, `scripts/tests/test_live_slots.py`, `scripts/tests/test_check_slots.py` (arrival order, the line said again), `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_tests.py` (a runner's `*_checks.py` modules), `scripts/tests/test_package.py`, `ui/test/build-sync.test.mjs`, `scripts/tests/test_release_turn.py`, `scripts/tests/test_release.py`, `scripts/tests/test_ci_mac.py`, `scripts/tests/test_ci_mac_node.py`, `scripts/tests/test_check_docker.py`, `scripts/tests/test_worktree_fresh.py`, `scripts/tests/test_worktree.py` (link skips a locked source profile; the sweep's 10 minutes, a batch's Cleanup, parking and bringing back), `scripts/tests/test_land_stages.py` (a queued landing removes its tree)
 - [x] AC-146 — `scripts/tests/test_load_gate.py` (also: two runs' gates and builds, no build started while a gate waits, 15 minutes at most, slot holders named), `scripts/tests/test_release_turn.py`, `scripts/tests/test_check_changed.py`, `scripts/tests/test_check_live_slots.py`, `scripts/tests/test_access.py`, `scripts/e2e_access.py`
 - [ ] AC-200 — `scripts/tests/test_release_turn.py`, `scripts/tests/test_release_tree.py`, `scripts/tests/test_land_stages.py`, `scripts/tests/test_release.py`
 - [ ] AC-201 — `scripts/tests/test_check_all.py`, `scripts/tests/test_step_keys.py`, `web/test/board_lanes.test.mjs` (every board suite once, an incomplete lane red), `scripts/tests/test_gate_retry.py`, `scripts/tests/test_gate_record.py`, `scripts/tests/test_checks_tidy.py`
