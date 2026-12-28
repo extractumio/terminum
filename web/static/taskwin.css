@@ -64,6 +64,8 @@ dialog .markdown img { max-width: 100%; }
 .evhead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-height: var(--icon-key-sm); font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; }
 .evhead strong { color: var(--t-fg); font-weight: var(--fw-head); }
 .evtext { color: var(--muted); }
+.ev-fold > .history { flex: 1 0 100%; margin-top: var(--sp-2); }   /* the lines folded into one */
+.ev-fold > .history:empty { display: none; }
 /* what a screen showed, quoted in a line of history: its lines as they stood, in the terminal's type */
 .evscreen { margin: var(--sp-1) 0 0; max-height: 240px; overflow: auto; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-sm); background: var(--surface-0); color: var(--muted); font: var(--fs-meta)/var(--lh-ui) var(--term-font); }
 .evacts { display: flex; gap: var(--icon-gap); margin-left: auto; }
@@ -103,12 +105,12 @@ dialog .markdown img { max-width: 100%; }
 .sechead h3 { margin: 0; font-size: var(--fs-label); font-weight: var(--fw-head); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .sechead h3 .linklike { text-transform: none; letter-spacing: 0; }
 .seckeys { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
-/* what is seldom done in a part: words to press, muted until pointed at */
-:is(.seckeys, .sechead, .fieldvalue) > .linklike { color: var(--muted); font-size: var(--fs-label); }
-@media (hover: hover) { :is(.seckeys, .sechead, .fieldvalue) > .linklike:hover { color: var(--t-fg); } }
+/* what is seldom done in a part, and a fold of its history: words to press, muted until pointed at */
+:is(.seckeys, .sechead, .fieldvalue, .ev-fold, .evtext) > .linklike { color: var(--muted); font-size: var(--fs-label); }
+@media (hover: hover) { :is(.seckeys, .sechead, .fieldvalue, .ev-fold, .evtext) > .linklike:hover { color: var(--t-fg); } }
 .seckeys .icon { --ik: var(--icon-key-sm); }
 .fieldvalue .scratch { margin-left: auto; }   /* Run from scratch: apart from Run, at the Status line's end */
-@media (max-width: 860px), (pointer: coarse) { .seckeys .icon { --ik: var(--icon-key); } :is(.seckeys, .sechead, .fieldvalue) .linklike { min-height: var(--icon-key); } }
+@media (max-width: 860px), (pointer: coarse) { .seckeys .icon { --ik: var(--icon-key); } :is(.seckeys, .sechead, .fieldvalue, .ev-fold, .evtext) .linklike { min-height: var(--icon-key); } }
 .sublist li { align-items: flex-start; }
 .subtext { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .sublist .icon { --ik: var(--icon-key-list); flex: none; }
