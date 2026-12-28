@@ -43,9 +43,10 @@ async function openMenu(page, phone) {
 /** terminumd's Boss routes, `state` its answer; what was asked of them. */
 async function bossRoutes(page, state) {
   const asked = [];
-  await page.route("**/api/task-projects/b/boss**", (r) => {
+  await page.route("**/api/task-projects/b/boss**", async (r) => {
     const req = r.request(), url = new URL(req.url()).pathname, body = req.method() === "PUT" ? JSON.parse(req.postData()) : null;
     if (req.method() !== "GET") asked.push([req.method(), url.split("/").pop(), body]);
+    if (body && state.late) { await pause(page, state.late); return json(r, { error: "That project is gone." }, 400); }
     if (body?.on === true && state.refuse) return json(r, { error: state.refuse }, 400);
     if (body) Object.assign(state, body, "on" in body && { row: body.on ? ON : ENDING });
     return json(r, { on: false, production: null, agent: null, agents: [{ id: "a", name: "Opus", fits: true }, { id: "c", name: "Codex", fits: false }], refused: null, chapters: CHAPTERS, row: null, ...state });
@@ -78,12 +79,17 @@ async function theRow(browser, name, size, device) {
     const chapters = await page.textContent("#lastlinestext");
     check(`AC-318 ${at} Past chapters lists them, the one that runs first`, / – now · its agent exited\n/.test(chapters) && /turned on$/.test(chapters), chapters);
     await page.click("#lastlinesclose");
-    await openMenu(page, phone);
-    await page.click('#rowmenu [data-action="restart"]');
+    for (const sure of ["#confirmbox button[value=cancel]", "#confirmok"]) {
+      await openMenu(page, phone);
+      await page.click('#rowmenu [data-action="restart"]');
+      await page.waitForSelector("#confirmbox[open]");
+      await page.click(sure);
+      await page.waitForSelector("#confirmbox:not([open])", { state: "attached" });
+    }
     await openMenu(page, phone);
     await page.click('#rowmenu [data-action="bossoff"]');
     await until(() => asked.length === 2, 3000);
-    check(`AC-318 ${at} Restart and Turn off ask terminumd`, JSON.stringify(asked) === JSON.stringify([["POST", "restart", null], ["PUT", "boss", { on: false }]]), JSON.stringify(asked));
+    check(`AC-318 ${at} Restart asks first, since the conversation ends; it and Turn off ask terminumd`, JSON.stringify(asked) === JSON.stringify([["POST", "restart", null], ["PUT", "boss", { on: false }]]), JSON.stringify(asked));
     // Close Project ends the project's sessions, never the seat, which terminumd would refuse
     if (!phone) await page.hover('#sessions section[data-pid="b"] h2 .label');   // a computer shows a header's keys under the pointer
     await page.click('#sessions section[data-pid="b"] h2 .hostbtn');
@@ -187,6 +193,21 @@ async function theTab(browser, name, size, device) {
     await until(async () => (await tab()).says === state.refused, 3000);
     const far = await tab();
     check(`AC-318 ${at} a project that can have none says why; its key is the Boss tab's alone`, far.says === state.refused && far.key === null && !general && !await page.isVisible("#bossagent"), JSON.stringify(far));
+    // one that is on can be turned off whatever became of its project
+    Object.assign(state, { on: true, row: ON });
+    await page.click("#projecttabgeneral");
+    await page.click("#projectboss");
+    check(`AC-318 ${at} a Boss that is on keeps Turn off`, await until(async () => (await tab()).key === "Turn off", 3000), JSON.stringify(await tab()));
+    // a save refused after its tab was left says so, and touches nothing of what is shown then
+    delete state.refused;
+    await page.click("#projecttabgeneral");
+    await page.click("#projectboss");
+    await until(() => page.isVisible('#bosspanel .choice:has(input[value="yes"])'), 3000);
+    state.late = 400;
+    await page.click('#bosspanel .choice:has(input[value="yes"])');
+    await page.click("#projecttabgeneral");
+    check(`AC-318 ${at} a save refused after its tab was left is said, the Boss's key not drawn into another tab`,
+      await until(() => page.evaluate(() => document.body.innerText.includes("That project is gone.")), 3000) && !await page.isVisible("#bossok") && await page.isVisible("#projectok"));
     check(`AC-318 ${at} no error on the page (tab)`, f.errors.length === 0, f.errors.join());
   } finally { await f.close(); }
 }

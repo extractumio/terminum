@@ -12,7 +12,7 @@ const FITS = "Claude Code alone can hold the seat: terminum starts it with termi
 
 /** `box`: the project's window. Its panel and its key are made here, before the window counts its panels. */
 export function bossWindow(box) {
-  const text = el("p", "colempty", "A session of the project that acts for you by terminum's tools alone: it reads the sessions and tasks, writes tasks and starts them on your agents. It has no shell and opens no file.");
+  const text = el("p", "colempty", "A session of the project that acts for you by terminum's tools alone: it reads its tasks, runs and numbers, writes tasks and starts them on your agents. It has no shell and opens no file.");
   const state = el("p", "bosssays"), error = alertLine();
   state.setAttribute("role", "status");
   const radios = ANSWERS.map(([value, title, means]) => {
@@ -20,7 +20,8 @@ export function bossWindow(box) {
     return { input, choice: part("label", "choice", input, el("span", "choicetitle", title), el("span", "choicetext", means)) };
   });
   const open_ = el("p", "colempty", "Not answered: it counts as Yes.");
-  const question = part("fieldset", "choicebox", el("legend", null, "Does a landing on the target reach production?"), part("div", "choices", ...radios.map((r) => r.choice)), open_);
+  const kept = el("p", "colempty", "terminum keeps the answer; it holds no landing back by it yet.");
+  const question = part("fieldset", "choicebox", el("legend", null, "Does a landing on the target reach production?"), part("div", "choices", ...radios.map((r) => r.choice)), open_, kept);
   const agent = Object.assign(el("select", "field"), { id: "bossagent" });
   const agentRow = part("label", "fieldrow", "Agent in the seat ", agent, el("span", "colempty", FITS));
   const list = el("ul"), chapters = part("details", "more", el("summary", null, "Past chapters"), list);
@@ -37,7 +38,7 @@ export function bossWindow(box) {
   /** What terminumd answered, drawn; nothing in the tab waits unsaved, so it may be drawn at any time. */
   function draw(v) {
     shown = v;
-    const row = v.row, says = v.refused ?? (row?.says || (v.on ? "The Boss is on." : "The Boss is off."));
+    const row = v.row, says = v.on ? row?.says || "The Boss is on." : v.refused ?? (row?.says || "The Boss is off.");
     state.textContent = says;
     state.classList.toggle("bad", row?.press === "Restart");
     fields.hidden = !!v.refused;
@@ -48,7 +49,7 @@ export function bossWindow(box) {
     list.replaceChildren(...(v.chapters.length ? v.chapters.map((c) => el("li", null, chapterLine(c))) : [el("li", null, NO_CHAPTERS)]));
     key.textContent = v.on ? "Turn off" : "Turn on";
     key.classList.toggle("primary", !v.on);
-    key.hidden = panel.hidden || !!v.refused;
+    key.hidden = panel.hidden || (!!v.refused && !v.on);  // one that is on can always be turned off
   }
 
   async function open(id) {
@@ -58,7 +59,7 @@ export function bossWindow(box) {
     try {
       const v = await api(`/api/task-projects/${encodeURIComponent(id)}/boss`);
       if (project === id && !panel.hidden) draw(v);
-    } catch (e) { showError(error, e.message); }
+    } catch (e) { if (project === id) showError(error, e.message); }
   }
 
   const keep = async (body, kept) => {
@@ -69,6 +70,7 @@ export function bossWindow(box) {
       if (kept) toast(kept);
       if (project === id && !panel.hidden) draw(v);
     } catch (e) {
+      if (project !== id || panel.hidden) return void toast(e.message);   // its tab is gone: another project's stays as it is
       await open(id);                                  // back to what stands
       showError(error, e.message);
     }

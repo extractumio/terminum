@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The menu and the presses of a Boss's row (terminum-boss.md AC-318): Restart, Past chapters and Turn off, or Turn on
 // while it is off; no Close. Only a signed-in page may press them; a refusal is terminumd's words in a toast.
+import { askConfirm } from "./dialogs.js";
 import { api } from "./kanbanutil.js";
 import { when } from "./listparts.js";
 
@@ -16,7 +17,11 @@ export function bossMenu({ list, projects, menu, showText, say }) {
   const press = {
     on: (p) => tried(() => api(url(p), { method: "PUT", body: { on: true } })),
     off: (p) => tried(() => api(url(p), { method: "PUT", body: { on: false } })),
-    restart: (p) => tried(() => api(`${url(p)}/restart`, { method: "POST" })),
+    // a Boss that does not start has nothing to lose; one that runs is asked about, as closing a pane is
+    restart: (p) => tried(async () => {
+      if (!p.boss.press && !await askConfirm(`Restart the Boss of ${p.name}? Its agent ends at once and a new conversation begins. The old one stays under Past chapters by its dates alone.`, "Restart")) return;
+      await api(`${url(p)}/restart`, { method: "POST" });
+    }),
     chapters: (p) => tried(async () => {
       const { chapters } = await api(url(p));
       showText(`${p.name} · Boss: past chapters`, "Newest first", chapters.map(chapterLine).join("\n") || NO_CHAPTERS);
