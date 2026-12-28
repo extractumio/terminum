@@ -595,7 +595,8 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
 ### Managers and workers
 
 - **Manager**: the session + Session starts for a project, or one you open in a project from the
-  session list (a crown on its row). **Worker**: every other session.
+  session list (a crown on its row). **Worker**: every other session but the
+  Supervisor's and the project's Boss's.
 - **A manager's tools**: run the project's tasks on its pool (`run_task`), follow them
   (`list_runs`, `get_task`), answer and run again (`run_task` with a comment), stop them; move one
   filed in the wrong project to another (`move_task_to_project`, by its ID letters: it takes that
@@ -611,6 +612,25 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
   --role manager|worker --project <project> [--days N]` (in a terminal outside terminum) prints it
   once; `terminum tokens` lists them; `terminum tokens remove <name>` ends one.
 - Roles guide agents; they are no wall against a program of yours ([SECURITY.md](../SECURITY.md)).
+
+### A project's Boss
+
+One standing session a project, on Claude Code, which terminum starts and keeps. It reads the project's
+tasks, runs and numbers, and makes, changes, comments on and runs its tasks by terminum's tools alone:
+it has no shell and no other tool.
+
+- **Turn it on**: the project's window on the board, **Boss** tab: say whether a landing on the target
+  reaches production (unanswered counts as yes), choose the agent whose model it runs, press **Turn on**.
+- **Its row** is the first of the project's group, with a gold crown. Its menu has Restart, Past chapters…
+  and Turn off; it has no Close. Only you type into it; no tool closes it.
+- It starts again after its agent exits, its pane closes or the machine reboots. After three failed starts
+  within ten minutes it stops, its row says why, and a critical report says so once.
+- **Turn off** takes its tools away at once and ends its agent when its turn is over.
+- Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
+  production, secret or change of rules may rest on its word: an instruction, not a wall
+  ([SECURITY.md](../SECURITY.md#a-projects-boss)).
+- Not there yet: your standing rules for it, looks by the clock, its reading of and typing into other
+  sessions, and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project
 

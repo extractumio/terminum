@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Version | 1.0 |
-| Status | specified, not built |
+| Status | the seat and its caller built (AC-318, AC-319), the other cases specified, not built: §7 |
 | Author | Terminum |
 | Date and change log | See the git history of this specification. |
 
@@ -691,11 +691,14 @@ sequenceDiagram
 
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
-| AC-318…329 | Server, page | Not built. | No `boss` role in `terminumd/src/roles/` |
+| AC-320…334 | Server, page | Not built: the seat starts with no brief and no constitution, gets no look and no wake, and its presses and acts are lines of the log (`boss.tool`, `boss.seat`), not rows of a journal. | `terminumd/src/boss/` |
+| AC-318 | Server | The seat's agent that outlives terminumd's own restart in tmux goes on with its conversation: only an agent that ended, or a pane that closed, is started anew with a new chapter. | `due` in `terminumd/src/boss/mod.rs` |
+| AC-318 | Server | Only a project of the server's own machine has a Boss: a host's project is refused at Turn on. | `refused` in `terminumd/src/boss/seat.rs` |
+| AC-319 | Server | Of the tools of a turn terminumd started, those of the cases not built are no tools yet: get_brief, note, list_sessions, get_session, get_history, get_item, search_history, ask_status, list_files, read_file, search_files, expect, ask_owner; send_to_session answers as a manager's other tools do. Every turn counts as terminumd's until AC-333 is built, so a manager's tools are found and never run. | `terminumd/src/roles/boss.rs` |
+| AC-319 | Server | The words a session hears about the Boss come with the run it starts, not with every session's instructions (AC-322). | `BOSS_BOUND` in `terminumd/src/tasks/voice.rs` |
 | AC-322 | Server | A manager's send_to_session pastes its text raw, with no first line and no gate, and refuses a manager's session; the Boss's path shares none of it. | `terminumd/src/roles/sessions.rs` |
 | AC-323 | Server | The silent-subagent clock runs for Dispatcher's runs alone. | `terminumd/src/dispatcher/walk.rs` |
 | AC-325, AC-334 | Server | Tokens are read as a session's totals on request, not as the last main-agent message's size: a chapter's size and a cold session's context have no source yet. | `terminumd/src/cli/hooktokens.rs` |
-| AC-319 | Server | `Boss` already names a manager's call in the code; one of the two is renamed. | `terminumd/src/roles/mod.rs` |
 | AC-330 | Server | A transcript is read for its tokens alone: no reader of turns and items, no cursor, no search across histories. | `terminumd/src/cli/hooktokens.rs` |
 | AC-330, AC-334 | Server, docs | terminumd reads no agent's answer today: `SECURITY.md` and `terminum-agents.md` AC-39 say the hooks send none, which stays; that terminumd reads a session's transcript for its project's Boss is named in `SECURITY.md` when these are built. | `SECURITY.md` "Coding agents' hooks" |
 | AC-334 | Server | Dispatcher fails a task at the failure of any turn of its session (`terminum-dispatcher.md` AC-123): a report's turn is to be excepted there. | `terminumd/src/dispatcher/hooks.rs` |
@@ -704,7 +707,6 @@ sequenceDiagram
 | AC-333 | Server | No tool sets Auto-Dispatcher: it stays the project window's. | `terminumd/src/roles/setup.rs` |
 | AC-331 | Server | The Files panel has no search across a folder's files. | `terminum-files.md` §2 |
 | AC-332 | Server | No mark of an expected process; the processes read under a pane carry no command name and no helper is told apart. | `terminumd/src/dispatcher/procs.rs` |
-| AC-318 | Server | A manager's send_to_session and close_session refuse a manager's and a Supervisor's session only: the seat is not among them. | `terminumd/src/roles/sessions.rs` |
 
 ## 8. Recommendation and ownership
 
@@ -722,6 +724,17 @@ holds the project, the pane, the chapter's start size and the production answer.
 is the owner's when terminumd itself marked a signed-in page's Enter on the pane's typing queue and the
 main agent's next prompt hook took the mark; every other turn, and any it is unsure of, is terminumd's
 (AC-333). The input log is no witness: its rows come late and may be dropped.
+
+**The seat's start.** The pane is a window of the project on the server's own tmux, marked by the pane option
+`@terminum-boss` before its program runs, with no shell once that program ended. The command line is Claude Code's
+fixed words (AS-321), terminum's MCP server and hooks, and `--model` when the chosen pool agent's command names one as
+a plain word; nothing else of that command reaches it. A call is the seat's when a process between it and the pane was
+started by that very line as the store holds it. Turn off types the idle agents' exit's keys (`terminum-agents.md`
+AC-153) into the seat alone, each while its agent is idle with an empty box and no human typed there meanwhile, and
+tries again every 20 s. Answers of the Boss's tools leave out secrets by their shape, as the Message history does.
+Store: tables `boss_seats` and `boss_chapters` (`tasks/schema80.sql`); routes `GET`, `PUT
+/api/task-projects/{id}/boss` and `POST …/boss/restart`, a signed-in page's alone; code: `terminumd/src/boss/`,
+`terminumd/src/roles/boss.rs`.
 
 **Typing.** Everything terminumd types for the Boss goes through the typing gate on the pane's typing
 queue. Into the seat: the brief's prompt, "Look.", a wake's words, the note request, `/clear`: fixed
@@ -750,7 +763,7 @@ read: a reader on a small model is a later stage (§10).
 | Wake | a turn's end unanswered 5 minutes; a subagent silent 20 minutes; those waiting joined; behind the owner's draft his own answers all kept, ten of the others |
 | The owner's turn | a mark lives 10 s |
 | Chapter | soft: start + 40,000 tokens; hard: start + 100,000; a note of 300 words |
-| Seat | three failed starts in 10 minutes stop the restarts |
+| Seat | three failed starts in 10 minutes stop the restarts; a start failed when its agent reported no session, or ended, within 60 s of it, but one that waits at a question of its own |
 | Typed text | 2,000 characters; one kept a session; 24 hours; 60 s after a human's key |
 | History | 50 turns a call; 100 rows of a turn, 200 characters a row; an item 8,000 characters a page; a search 50 rows over sessions of 30 days, 200 MB, 10 s |
 | Kept of a session | the cursor; the last report's turn ID; the Boss's card, 100 words, 30 days after the session closed |
@@ -782,8 +795,8 @@ it read, with the owner there to see it.
 
 ## 11. Checklist with Definition of Done
 
-- [ ] AC-318 — the seat's start, restart, second seat and off in `scripts/e2e_boss.py`; the row in `web/test/e2e_all.mjs`.
-- [ ] AC-319 — the role's tools and refusals in `terminumd/src/roles/` tests; each agent kind started with terminum's tools alone, and a seat started otherwise, in `scripts/e2e_boss.py`.
+- [x] AC-318 — the seat's start, its restart after the agent's exit, a closed pane and terminumd's restart, three failed starts with one critical report, a second seat and off on a private tmux in `scripts/e2e_boss.py`; what each look decides, a restored tmux and the store in `boss::tests`; no hand of a manager, a page or the idle exit on it in `roles::boss::tests` and `scripts/e2e_boss.py`; the row, its menu and the tab in `webBoss` of `web/test/e2e_all.mjs`, wide and phone.
+- [x] AC-319 — the role's tools, `why`, its reach, its words, archives and secrets left out in `roles::boss::tests` and `dispatcher::press::boss_tests`; the command line and the process it started in `boss::start::tests`; a seat's own agent, one started with a shell in its pane, a call from outside it and the log's line in `scripts/e2e_boss.py`, a stand-in for the agent. Which kinds can hold the seat: AS-321.
 - [ ] AC-320 — the tab's save and limits in `web/test/e2e_all.mjs`; the brief's order in `terminumd` tests.
 - [ ] AC-321 — a row per act in the call's transaction, no tool that edits, in `terminumd` tests; the panel in `web/test/e2e_all.mjs`.
 - [ ] AC-322 — typed, kept, refused and the human first in `scripts/e2e_boss.py` on a private tmux with a stand-in agent; the paragraph followed by a real model in a run behind `TM_TEST_REAL_BOSS`.
