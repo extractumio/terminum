@@ -7,7 +7,7 @@
 
 import { checkBand } from "./splitband.mjs";
 import { check, runningIn } from "./check.mjs";
-import { drawn, group, item, openPage, pause, PHONE, THEME, WIDE, pressFab } from "./fake.mjs";
+import { drawn, gridsOf, group, item, openPage, pause, PHONE, THEME, WIDE, pressFab } from "./fake.mjs";
 
 const SID = "tmux:local:terminum:%1", QUICK = "tmux:local:terminum:%9";
 const LAYOUT = [group("main", [item(SID, "api", { agent: "claude", shell: false, state: "working", sub: ["claude", "~/work/api"] }),
@@ -56,7 +56,7 @@ export async function webSplit(browser, name) {
   check("text size: the theme's (15), not an older page's own; + is a step on it, kept when the theme's size changes",
     first === "15" && stepped[0] === "16" && stepped[1] === "1" && themed === "18px", JSON.stringify({ first, stepped, themed }));
   // a quick shell on the right: right of the terminal, its edge between them
-  const grids = () => sent.filter((m) => (m.t === "size" || m.t === "sub") && Number.isInteger(m.cols));
+  const grids = () => gridsOf(sent);
   await pause(page, 500);                          // the grid at the theme's new text size has gone
   const alone = grids().pop();
   f.say({ t: "layout", groups: [group("main", [{ ...LAYOUT[0].items[0], quick: QUICK, quickSide: "right" }, LAYOUT[0].items[1],

@@ -184,6 +184,11 @@ export const serveRenderers = (page) => page.route("**/fb/**", (route) => {
 });
 export const drawn = (page) => page.waitForFunction(() => document.querySelectorAll("#screen .ln").length > 0, null, { timeout: 10000 });
 export const pause = (page, ms = 150) => page.waitForTimeout(ms);
+/** Of the messages the page sent, its sizes; its grids: those that carry columns, a pane's opening among them. */
+export const sizesOf = (sent) => sent.filter((m) => m.t === "size");
+export const gridsOf = (sent) => sent.filter((m) => (m.t === "size" || m.t === "sub") && Number.isInteger(m.cols));
+/** The last size sent once none came for `ms`. */
+export const settledSize = async (page, sent, ms = 700) => { for (let n = -1; n !== sizesOf(sent).length;) { n = sizesOf(sent).length; await pause(page, ms); } return sizesOf(sent).at(-1); };
 /** What the page puts on the clipboard from now on, in `window.copied`: by the clipboard API or
  *  the older copy command (an http page, touchcopy.js). */
 export const spyCopies = (page) => page.evaluate(() => {

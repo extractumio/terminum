@@ -4,8 +4,8 @@
 //! pressed Enter, and the history line it began on (a coding agent whose hooks spoke gives its
 //! prompt itself, sock.rs: the page's only leaves its line for it); `sentget {n}` answers
 //! `sentone {sid, n, total, item, host, path}`, the n-th newest of the shown pane's project, and
-//! `sentget {id}` `sentone {sid, id, item}`, that message (the Message history's way to it, AC-151); `sentmarks` answers `sentmarks {sid, items: [{n, text}],
-//! ends: [{n, text}], asked: [{n, text}]}`, where the newest MARKS of the shown pane's own messages, of its
+//! `sentget {id}` `sentone {sid, id, item}`, that message (the Message history's way to it, AC-151); `sentmarks` answers `sentmarks {sid, items: [{n, prompt, text}],
+//! ends: [{n, prompt, text}], asked: [{n, text}]}`, where the newest MARKS of the shown pane's own messages, of its
 //! agent's answers' ends (answers.rs) and its quotes asked about (AC-37, `asked_at`) stand now, found by their text near their line.
 //! `askno` answers `askno {sid, n}`, the shown pane's next question number (AC-37 Ask). Every
 //! page hears `sentnew {host, path, key}` when a project gained one (in pane `key`).

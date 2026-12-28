@@ -108,14 +108,8 @@ impl History {
         found
     }
 
-    /// a..b lies in folds the page was told of, one after another (it may ask only for such lines).
-    pub fn told(&self, mut a: i64, b: i64) -> bool {
-        while a <= b {
-            match self.told.range(..=a).next_back() {
-                Some((_, &y)) if a <= y => a = y + 1,
-                _ => return false,
-            }
-        }
-        true
+    /// a..b lies in one fold the page was told of (it may ask only for such lines).
+    pub fn told(&self, a: i64, b: i64) -> bool {
+        self.told.range(..=a).next_back().is_some_and(|(_, &y)| b <= y)
     }
 }

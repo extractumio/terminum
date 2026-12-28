@@ -413,13 +413,13 @@ impl Hooks {
         self.recs.lock().get(key).map(|r| r.cwd.clone()).filter(|c| !c.is_empty())
     }
 
-    /// Whether pane `key`'s hooks say it works, while their lease holds: an interrupted turn fires no Stop.
     /// Pane `key`'s agent ended its turn on its hooks' word (terminum-dispatcher.md AC-285, `Rec::over`).
     #[cfg(test)]
     pub fn turn_over(&self, key: &str) -> bool {
         self.recs.lock().get(key).is_some_and(|r| r.over() == Some(true))
     }
 
+    /// Whether pane `key`'s hooks say it works, while their lease holds: an interrupted turn fires no Stop.
     pub fn working(&self, key: &str) -> bool {
         self.recs.lock().get(key).is_some_and(|r| r.state == Some(State::Working) && r.at.elapsed() < r.working_lease())
     }

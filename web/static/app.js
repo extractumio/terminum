@@ -118,7 +118,7 @@ const settings = pageSettings({ toast, setLayout: (rows) => { input.setLayout(ro
 } });
 
 const input = new Input({ kbd: $("kbd"), kbdButton: $("kbdbtn"), term: $("term"), panel: $("hotkeys"), pasteDialog: $("pastebox"),
-  send: (data, path, e) => { const ask = path?.startsWith("ask") || undefined; if (data === "\r") sent.enter(); send({ t: "in", data, ask, ...trace.keyFields(data, path, e) }); if (!ask) sizing.typed(); if (data.includes("\r")) st.ran = true; },   // Ask's quote sizes no pane (AC-13)
+  send: (data, path, e) => { const ask = (path === "ask" || path === "asked") || undefined; if (data === "\r") sent.enter(); send({ t: "in", data, ask, ...trace.keyFields(data, path, e) }); if (!ask) sizing.typed(); if (data.includes("\r")) st.ran = true; },   // Ask's quote sizes no pane (AC-13)
   options: { appCursor: () => st.appCursor || view.alt, bracketed: () => st.bracketed, ...clipboardSettings(store), shown: () => !!st.sid, sid: () => st.sid, onTyped: (line, path) => { if (path !== "asked") view.typed(); else view.followUntil = 0; st.undone = false; if (!line) boxMoves.forget(); }, status: toast, pasteImage: files.pasteImage, pickFile,
     tapLink: (x, y) => tapLink(x, y), tapMove: (x, y) => tapMove(x, y), holdMenu: (x, y) => editMenu(x, y), undo: () => undoRedo(false, true), inBox: () => !!boxMoves.state(), cellWidth: () => view.cell(),
     pageScroll: (d) => view.page(d),

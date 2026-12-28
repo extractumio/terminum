@@ -52,7 +52,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
    *  closed (terminumd keeps a coding agent's width while only they make the view narrower, AC-13); where the pane
    *  keeps its rows, the most the view held at this width (the view scrolls those it does not hold). */
   function grid(alt) {
-    const g = fit(), most = fit(beside()).cols;
+    const g = fit(), more = beside(), most = more ? fit(more).cols : g.cols;
     if (!keeps(alt) || !holds(g)) return { ...g, most };
     const rows = Math.max(g.rows, tallest.get(g.cols) ?? 0);
     tallest.set(g.cols, rows);

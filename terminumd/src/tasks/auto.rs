@@ -356,6 +356,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
 {
     let scale = crate::dispatcher::scale();
     let queued = crate::dispatcher::waits::members();
+    let approved = crate::supervisor::experiment_review::plan_approved("x");
     let found: Vec<(Candidate,bool)> = rows(tx, &format!("WITH queued AS MATERIALIZED ({queued}),
                  needed AS MATERIALIZED (SELECT j.value AS task, min(p.slug) AS waiter FROM run_waits w
                    JOIN tasks p ON p.id = w.task AND p.project = w.project AND p.status = w.status AND p.archived_at IS NULL,
@@ -378,8 +379,7 @@ fn candidates_for(tx: &Transaction, project: &str, s: &Setting, now: i64, only: 
                  LEFT JOIN supervisor_experiments x ON x.task=coalesce(v.source,t.id)
                  WHERE (x.task IS NULL OR (v.task IS NOT NULL AND v.decision IS NULL
                      AND (v.patch<>'' OR (x.verdict='queued' AND x.evidence_at>0)))
-                     OR (v.task IS NULL AND x.verdict='queued' AND x.evidence_at>0 AND
-                         (NOT x.optimization OR EXISTS (SELECT 1 FROM supervisor_approved_reviews a WHERE a.source=x.task AND a.patch=''))))
+                     OR (v.task IS NULL AND x.verdict='queued' AND x.evidence_at>0 AND {approved}))
                    AND (NOT ?9 OR n.task IS NOT NULL) AND t.project = ?1 AND t.status = 'TODO' AND t.archived_at IS NULL AND t.session_key IS NULL AND (?3 IS NULL OR t.slug = ?3)
                    AND (t.severity IN (SELECT value FROM json_each(?5))
                      OR (x.project=?1 AND CASE WHEN x.optimization THEN ?12 ELSE ?10 END)

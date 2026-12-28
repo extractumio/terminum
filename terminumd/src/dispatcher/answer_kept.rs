@@ -30,29 +30,21 @@ pub(super) struct Kept {
     pub at: i64,
 }
 
-type Row = (String, String, String, String, bool, i64);
-const SELECT: &str = "SELECT task, session, body, why, typing, at FROM answer_waits";
-
-fn of_row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-}
-
-/// The row as a kept answer, or, where this terminumd does not read its press, the press as the store holds it.
-fn read((task, session, body, why, typing, at): Row) -> Result<Kept, String> {
-    match serde_json::from_str(&body) {
-        Ok(press) => Ok(Kept { task, session, press, why, typing, at }),
-        Err(_) => Err(body),
-    }
-}
-
 /// The tasks with a kept answer, by their store keys, the oldest answer first.
 pub(super) fn tasks(tx: &Transaction) -> Result<Vec<String>, String> {
     rows(tx, "SELECT task FROM answer_waits ORDER BY at, rowid", [], |r| r.get(0))
 }
 
-/// What is kept for the task of store key `task`: the answer, or, of one not read, its press as the store holds it.
+/// What is kept for the task of store key `task`: the answer, or, where this terminumd does not read its press, the
+/// press as the store holds it.
 pub(super) fn held(tx: &Transaction, task: &str) -> Result<Option<Result<Kept, String>>, String> {
-    Ok(tx.query_row(&format!("{SELECT} WHERE task = ?1"), [task], of_row).optional().map_err(sql)?.map(read))
+    tx.query_row("SELECT session, body, why, typing, at FROM answer_waits WHERE task = ?1", [task], |r| {
+        let body: String = r.get(1)?;
+        Ok(match serde_json::from_str(&body) {
+            Ok(press) => Ok(Kept { task: task.to_string(), session: r.get(0)?, press, why: r.get(2)?, typing: r.get(3)?, at: r.get(4)? }),
+            Err(_) => Err(body),
+        })
+    }).optional().map_err(sql)
 }
 
 /// The answer kept for the task of store key `task`.

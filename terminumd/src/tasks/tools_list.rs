@@ -49,7 +49,11 @@ pub(super) fn list_tasks(store: &Store, who: &Who, args: &Value) -> Result<Strin
     };
     let (tasks, all) = store.with(|tx| {
         check_supervisor(tx, who, "list_tasks")?;
-        Ok((query::list(tx, &q)?, query::count(tx, &q)?))
+        let tasks = query::list(tx, &q)?;
+        let n = tasks.len() as i64;
+        // a page not full is the last one: its place tells the count, with no second reading of every task
+        let all = if n < limit && (n > 0 || page == 1) { q.after + n } else { query::count(tx, &q)? };
+        Ok((tasks, all))
     })?;
     let more = if tasks.is_empty() && all > 0 {
         format!("\nNo page {page}: {all} tasks in pages of {limit}.")

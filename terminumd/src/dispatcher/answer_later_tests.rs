@@ -176,14 +176,13 @@ async fn ac285_a_kept_answer_tmux_took_the_paste_of_ends_whatever_follows() {
     let stage = Theirs::new("later-pasted", "claude", "").await;
     let (task, question) = stage.asked_here("claude", json!({}));
     // no record of its hooks, its mark at work: kept; then its turn ends
-    crate::links::forget(&stage.app.hooks, "local");
-    let mark = |value: &str| stage.tm.read(&["set-option", "-p", "-t", &stage.pane, crate::tmux::turnmark::OPTION, value]);
-    mark("claude conv-1 t1 working");
+    stage.forgotten();
+    stage.marked("claude conv-1 t1 working");
     let (_, said) = stage.press(&task.id, json!({"choice": "answer", "question": question, "text": "Use v2"})).await;
     assert_eq!(said["kept"], true, "{said}");
-    mark("claude conv-1 t1 over");
+    stage.marked("claude conv-1 t1 over");
     // a prompt replaces the mark between the paste and the Enter: tmux refuses the Enter
-    stage.tm.read(&["set-hook", "-g", "after-paste-buffer", &format!("set-option -p -t {} {} 'claude conv-1 t2 working'", stage.pane, crate::tmux::turnmark::OPTION)]);
+    stage.marked_at_a_paste("claude conv-1 t2 working");
     assert!(tried(&stage, &task).await);
     assert!(row(&stage, &task).is_none(), "ended once tmux took the paste");
     assert!(told_last(&stage, &task).starts_with("The kept answer was not sent, and may stand in its session's input box (tmux did not take Enter"), "{}", told_last(&stage, &task));

@@ -3,6 +3,13 @@
 
 use super::*;
 
+/// Pane %1's event of Claude Code, with `extra`'s fields.
+fn ev(event: &str, extra: serde_json::Value) -> serde_json::Value {
+    let mut v = json!({"agent": "claude", "event": event, "pane": "%1", "session": "s1", "cwd": "/Users/alex/api"});
+    v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+    v
+}
+
 #[test]
 fn hook_dispatch_waits_before_accepting_identity_or_mutating_plans() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -45,11 +52,6 @@ async fn ac153_the_command_line_is_asked_for_once_a_session() {
         let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
         serde_json::from_slice::<serde_json::Value>(&body).ok().is_some_and(|v| v["argv"] == true)
     };
-    let ev = |event: &str, extra: serde_json::Value| {
-        let mut v = json!({"agent": "claude", "event": event, "pane": "%1", "session": "s1", "cwd": "/Users/alex/api"});
-        v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
-        v
-    };
     assert!(asked(post(ev("SessionStart", json!({}))).await).await, "a start asks");
     assert!(!asked(post(ev("PreToolUse", json!({"tool": "Bash"}))).await).await, "a tool's event never does");
     assert!(!asked(post(ev("UserPromptSubmit", json!({"sub": "a1", "prompt": "x"}))).await).await, "nor a subagent's prompt");
@@ -74,11 +76,6 @@ async fn ac97_a_stop_with_an_item_in_progress_is_asked_about_and_held_back() {
     let question = |r: Response| async move {
         let body = axum::body::to_bytes(r.into_body(), 1 << 16).await.unwrap();
         serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["close_plan"].as_str().map(str::to_string))
-    };
-    let ev = |event: &str, extra: serde_json::Value| {
-        let mut v = json!({"agent": "claude", "event": event, "pane": "%1", "session": "s1", "cwd": "/Users/alex/api"});
-        v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
-        v
     };
     let plan = |last: &str| json!({"plan": {"op": "all", "items": [{"text": "write", "status": "completed"}, {"text": "report", "status": last}]}});
     post(ev("UserPromptSubmit", json!({"prompt": "go"}))).await;

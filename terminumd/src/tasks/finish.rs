@@ -22,7 +22,7 @@ pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i6
         return Err(why);
     }
     super::integration_queue::stays_queued(tx, &t)?;
-    after_its_subtasks(tx, &t)?;
+    may_end(tx, &t)?;
     let raw = arg(args, "result")?;
     let result = rules::clean(raw);
     // A malformed result stays a comment and leaves the task in place (AC-123).
@@ -31,7 +31,7 @@ pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i6
         ops::comment(tx, me, id, &result, at)?;
         return Ok((why, vec![id.to_string()]));
     }
-    crate::supervisor::experiment_review::finish(tx,&t.key,&who.key,&result,at)?;
+    crate::supervisor::experiment_review::finish(tx,&t.key,&who.key,&result)?;
     let document = closeout::result_document(&result, form);
     ops::comment(tx, me, id, &document, at)?;
     let changed = vec![id.to_string()];
@@ -63,11 +63,11 @@ pub(super) fn finish(tx: &Transaction, who: &Who, args: &Value, me: &str, at: i6
 pub(crate) const GONE_REPORT: &str = "finish_task takes no report: give the report by execute_tool(\"create_report\", {task, title, summary, body}), then call finish_task again without it.";
 
 /// A main task ends last: refused while a subtask its run took is not DONE (terminum-dispatcher.md AC-185).
-pub(super) fn after_its_subtasks(tx: &Transaction, t: &Task) -> Result<(), String> {
-        if tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_experiments WHERE task=?1 AND submitted_sha IS NOT NULL
-            AND candidate IS NULL)",[&t.key],|r|r.get::<_,bool>(0)).map_err(crate::tasks::ops::sql)? {
-            return Err("The repair is still unpublished. Resolve the return and resubmit this task, or record the blocker.".into());
-        }
+/// A measured repair ends once published (terminum-supervisor.md AC-315).
+pub(super) fn may_end(tx: &Transaction, t: &Task) -> Result<(), String> {
+    if crate::supervisor::experiments::unpublished(tx, &t.key)? {
+        return Err("The repair is still unpublished. Resolve the return and resubmit this task, or record the blocker.".into());
+    }
     let open = crate::dispatcher::runs::subtasks_open(tx, &t.key)?;
     if open.is_empty() {
         return Ok(());

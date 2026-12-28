@@ -54,6 +54,12 @@ export const within = async (name, fn, ms = 5000) => {
 };
 /** Whether `ok()` comes true within `ms`, `slack(ms)` on a busy machine. */
 export const until = async (ok, ms = 8000) => { for (const end = Date.now() + slack(ms); Date.now() < end; await new Promise((r) => setTimeout(r, 150))) if (await ok()) return true; return false; };
+/** `command` typed into the shown pane's shell, and Enter. */
+export const runInTerm = async (page, command) => {
+  await page.click("#term");
+  await page.keyboard.type(command);
+  await page.keyboard.press("Enter");
+};
 /** In the page (page.evaluate's function): the browser's focus and visibility played, then `ev`
     fired where the browser fires it (visibilitychange on the document); a test cannot take the
     window's focus away. */

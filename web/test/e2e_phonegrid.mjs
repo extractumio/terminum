@@ -8,7 +8,7 @@
 // Alone: node web/test/e2e_all.mjs webPhoneGrid.
 
 import { check } from "./check.mjs";
-import { drawn, group, item, line, openPage, pause, PHONE } from "./fake.mjs";
+import { drawn, group, item, line, openPage, pause, PHONE, settledSize, sizesOf } from "./fake.mjs";
 
 const SID = "tmux:local:terminum:%1";
 const RULE = "─".repeat(44);
@@ -18,8 +18,8 @@ export async function webPhoneGrid(browser) {
   const f = await openPage(browser, { device: PHONE, layout: [group("main", [item(SID, "api", { agent: "claude", shell: false, sub: ["2.1", "~/api"] })])] });
   const { page, sent } = f;
   await drawn(page);
-  const sizes = () => sent.filter((m) => m.t === "size");
-  const settled = async () => { for (let n = -1; n !== sizes().length;) { n = sizes().length; await pause(page, 700); } return sizes().at(-1); };
+  const sizes = () => sizesOf(sent);
+  const settled = () => settledSize(page, sent);
   const cursor = { r: [["❯ fix the ", null, null, 0], [" ", null, null, 256]], e: true };
   const box = (alt) => {
     const rows = [line("⏺ Done."), line(""), line(RULE), cursor, line(RULE), line("  ? for shortcuts")];
@@ -91,7 +91,7 @@ export async function webPhoneGrid(browser) {
   // a shell is its grid: its pane follows the view under the keyboard
   const sh = await openPage(browser, { device: PHONE });
   await drawn(sh.page);
-  const shSizes = () => sh.sent.filter((m) => m.t === "size");
+  const shSizes = () => sizesOf(sh.sent);
   await pause(sh.page, 800);
   const open = shSizes().at(-1);
   await sh.page.setViewportSize(KEYBOARD);

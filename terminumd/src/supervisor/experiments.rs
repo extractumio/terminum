@@ -3,6 +3,7 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
+use crate::dispatcher::runs::STILL;
 use crate::tasks::ops::{self, NewTask, rows, sql};
 use super::{DAY, probe_gate::{BLOCKER, Gate, Sample}, settings::{self, Level}};
 
@@ -116,13 +117,14 @@ pub(crate) fn allowed(tx: &Transaction, project: &str, task: &str, now: i64) -> 
     if let Some(source)=super::experiment_review::source(tx,task)? {
         return Ok(super::experiment_review::eligible(tx,task,now)? && authorized(tx,project,&source)?);
     }
-    let eligible: bool = tx.query_row("SELECT EXISTS (
+    let approved = super::experiment_review::plan_approved("x");
+    let eligible: bool = tx.query_row(&format!("SELECT EXISTS (
         SELECT 1 FROM supervisor_experiments x JOIN tasks t ON t.id=x.task
         WHERE x.project=?1 AND t.project=?1 AND t.id=?2 AND t.parent IS NULL
           AND t.status='TODO' AND t.archived_at IS NULL AND t.budget_seconds=1800
           AND t.severity=CASE WHEN x.optimization THEN 'P2' ELSE 'P1' END
           AND (NOT x.red_target OR EXISTS (SELECT 1 FROM project_integration WHERE project=?1 AND red_bug=t.id))
-          AND (NOT x.optimization OR EXISTS (SELECT 1 FROM supervisor_approved_reviews v WHERE v.source=x.task AND v.patch=''))
+          AND {approved}
           AND (x.started IS NULL OR x.resumed_at>x.started) AND x.verdict='queued' AND x.evidence_at>0 AND x.evidence_at>=?3
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task=t.id AND e.rowid>x.creation_event)
           AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.parent=t.id)
@@ -131,8 +133,8 @@ pub(crate) fn allowed(tx: &Transaction, project: &str, task: &str, now: i64) -> 
           AND NOT EXISTS (SELECT 1 FROM supervisor_experiments b JOIN tasks k ON k.id=b.task
             WHERE b.project=x.project AND b.started IS NOT NULL AND k.status NOT IN ('DONE','FAILED')
               AND k.archived_at IS NULL AND (b.started>?4 OR EXISTS (SELECT 1 FROM integration_entries WHERE task=k.id)
-                OR EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id=m.run WHERE m.task=k.id AND r.state NOT IN ('closed','left'))))
-          AND (SELECT count(*) FROM supervisor_experiments b WHERE b.project=x.project AND b.started>?4)<2)",
+                OR EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id=m.run WHERE m.task=k.id AND {STILL})))
+          AND (SELECT count(*) FROM supervisor_experiments b WHERE b.project=x.project AND b.started>?4)<2)"),
         (project, task, now-2*DAY, now-DAY), |r| r.get(0)).map_err(sql)?;
     Ok(eligible && authorized(tx, project, task)?)
 }
@@ -145,6 +147,12 @@ pub(super) fn authorized(tx: &Transaction, project: &str, task: &str) -> Result<
 
 pub(crate) fn measured(tx: &Transaction, key: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_experiments WHERE task=?1 UNION ALL SELECT 1 FROM supervisor_reviews WHERE task=?1)", [key], |r| r.get(0)).map_err(sql)
+}
+
+/// A repair queued for integration and returned, not published yet.
+pub(crate) fn unpublished(tx: &Transaction, key: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_experiments WHERE task=?1 AND submitted_sha IS NOT NULL
+        AND candidate IS NULL)", [key], |r| r.get(0)).map_err(sql)
 }
 
 pub(crate) fn started(tx: &Transaction, key: &str, at: i64) -> Result<(), String> {
@@ -174,7 +182,7 @@ fn commission(tx: &Transaction, project: &str, o: Opportunity, at: i64) -> Resul
     if duplicate { return Ok(None); }
     let by = crate::roles::supervisor::author(tx, project)?;
     let metric = o.metric;
-    let direct = metric.ends_with(".failure") && o.origin.is_some();
+    let direct = o.origin.is_some();
     let (action, kind, severity, count) = if o.optimization {
         ("Optimize sustained cost of", "Debt", "P2", "Three comparable runs")
     } else if metric == BLOCKER || direct {
@@ -182,7 +190,7 @@ fn commission(tx: &Transaction, project: &str, o: Opportunity, at: i64) -> Resul
     } else { ("Repair repeated regression in", "Bug", "P1", "Two comparable runs") };
     let mut title = format!("{action} {metric}");
     let source=o.instructions();
-    if o.origin.is_some() {
+    if direct {
         let pin=&o.commit[..9];
         title=if metric==BLOCKER { format!("the Mac test runner is red in the nightly full run on {pin}") }
             else {format!("the nightly full run is red at {component} on {pin}")};
@@ -402,7 +410,7 @@ pub(super) fn observe(tx: &Transaction, project: &str, gate: &Gate, now: i64) ->
         }
     }
     let candidates = candidates(tx,project,gate,now)?;
-
+    // the best last: a new task goes on top of its column
     for o in candidates.into_iter().rev() {
         if !o.ready || !permission.allows(o.optimization) { continue; }
         let prior = tx.query_row("SELECT task, verdict, evidence_at FROM supervisor_experiments WHERE project=?1 AND metric=?2

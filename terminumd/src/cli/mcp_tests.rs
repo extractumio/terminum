@@ -237,6 +237,8 @@ fn update_session_plan_is_checked_before_it_goes() {
     assert_eq!(refused("update_session_plan", json!({})).lines().next(), Some(crate::cli::mcp_plan::NOTHING), "nothing to store");
     assert!(refused("update_session_plan", json!({"items": "[]"})).contains("items must be a list"));
     // AC-155: an argument it does not have is refused by name, never dropped
+    let alone = refused("update_session_plan", json!({"plan": []}));
+    assert!(alone.contains("\"plan\" is no argument of update_session_plan("), "{alone}");
     let plan = refused("update_session_plan", json!({"plan": "[]", "steps": [], "doing": "x"}));
     assert!(plan.starts_with("\"plan\", \"steps\" are no arguments of update_session_plan(doing?, eta_minutes?, items?: [...], title?)"), "{plan}");
     assert!(refused("update_session_plan", json!({"items": []})).contains("send the whole plan"));

@@ -276,9 +276,10 @@ pub(super) async fn human_at(app: &Shared, server: &Server, pane: &str, quiet: D
     if std::time::Instant::now().checked_sub(quiet).is_none_or(|since| app.inputs.human_since(&server.key(pane), since)) {
         return Ok(true);
     }
-    let now = server.run("display -p '%s'".to_string()).await?;
-    let now = now.first().and_then(|line| line.trim().parse().ok()).ok_or("tmux did not say its time")?;
-    Ok(at_the_keys(&server.run(CLIENTS.to_string()).await?, now, pane, quiet))
+    let [now, clients]: [_; 2] = server.run_all(vec!["display -p '%s'".to_string(), CLIENTS.to_string()]).await
+        .try_into().map_err(|_| "tmux did not answer both")?;
+    let now = now?.first().and_then(|line| line.trim().parse().ok()).ok_or("tmux did not say its time")?;
+    Ok(at_the_keys(&clients?, now, pane, quiet))
 }
 
 /// Pastes AC-285's fixed `text` for `task` into `pane`, a live session the human opened, and sends it (CLAUDE.md §2):

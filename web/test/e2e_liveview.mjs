@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { check, watchTree, within } from "./check.mjs";
+import { check, runInTerm, watchTree, within } from "./check.mjs";
 import { ownTmp } from "./testrun.mjs";
 
 /** A small PNG (w×h, one gray), written by hand: no image library here. */
@@ -30,9 +30,7 @@ async function liveCd(page, files, work) {
   const before = await src();
   await watchTree(files);
   const cd = async (dir, shows) => {
-    await page.click("#term");
-    await page.keyboard.type(`cd ${dir}`);
-    await page.keyboard.press("Enter");
+    await runInTerm(page, `cd ${dir}`);
     // the header too: a row of the folder below is drawn in the tree of the one above when it is expanded there
     await files.waitForFunction(([dir, p]) => document.getElementById("crumbs").title === dir && !!document.querySelector(`#tree .row[data-p="${p}"]`), [dir, shows], { timeout: 5000 });
   };

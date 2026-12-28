@@ -142,7 +142,8 @@ impl Metrics {
             }
         }
         let mut reads = Vec::new();
-        if outer == "get_tool_info" && let Some(names) = meta::names(args) {
+        let arguments = if wrapped { &args["arguments"] } else { args };
+        if tool == "get_tool_info" && let Some(names) = meta::names(arguments) {
             match outcome {
                 Outcome::Arguments => outcome = Outcome::Lookup,
                 Outcome::Ok => reads = self.reads(session, &names, start),
@@ -152,7 +153,6 @@ impl Metrics {
         if outcome == Outcome::Arguments && wrapped && args["name"].as_str().is_some_and(|s| !s.is_empty()) && definition.is_none() {
             outcome = Outcome::Lookup;
         }
-        let arguments = if wrapped { &args["arguments"] } else { args };
         let input = definition.map(|d| &d["inputSchema"]);
         let missing: Vec<_> = input.and_then(|s| s["required"].as_array()).into_iter().flatten()
             .filter_map(Value::as_str).filter(|k| arguments[*k].is_null()).collect();
@@ -235,8 +235,9 @@ mod tests {
         assert_eq!(again["attempt"], 2);
         assert_eq!(again["corrections"], 0);
         let info = json!({"name":"get_tool_info","arguments":{"names":["get_task","get_task"]},"_meta":{"sessionId":"private-1"}});
-        for _ in 0..2 {
-            assert_eq!(run(&mut m, info.clone(), Outcome::Ok, at)["schemas"], json!(["get_task"]));
+        // asked by its own name, then through execute_tool: a schema read either way
+        for read in [info, call(1, "get_tool_info", json!({"names":["get_task"]}))] {
+            assert_eq!(run(&mut m, read, Outcome::Ok, at)["schemas"], json!(["get_task"]));
         }
         let good = |id| call(id, "get_task", json!({"id":"private-task", "private-key":"private-text"}));
         assert_eq!(run(&mut m, good(2), Outcome::Ok, at)["attempt"], 1);

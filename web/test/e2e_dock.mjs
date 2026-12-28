@@ -6,7 +6,17 @@
 
 import { checkBand } from "./splitband.mjs";
 import { check, runningIn } from "./check.mjs";
-import { drawn, openPage, pause, WIDE } from "./fake.mjs";
+import { drawn, gridsOf, openPage, pause, sizesOf, WIDE } from "./fake.mjs";
+
+/** The terminal's columns at its text size, measured apart from the page's own code; `files`: with docked Files' width. */
+const columnsOf = (page, files = false) => page.evaluate((files) => {
+  const t = document.getElementById("term"), cs = getComputedStyle(t);
+  const w = t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + (files ? document.getElementById("files").getBoundingClientRect().width : 0);
+  const probe = Object.assign(document.createElement("span"), { textContent: "0".repeat(100) });
+  probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+  t.append(probe); const c = probe.getBoundingClientRect().width / 100; probe.remove();
+  return Math.floor(w / c);
+}, files);
 
 export async function webDock(browser, name) {
   runningIn(`${name} 1400×900`);
@@ -49,22 +59,15 @@ export async function webDock(browser, name) {
 
   // AC-13: each grid goes with `most`, the columns the terminal would hold without docked Files:
   // the same before and after the drag, while the view's own columns got fewer
-  const grids = sent.filter((m) => (m.t === "size" || m.t === "sub") && Number.isInteger(m.cols));
+  const grids = gridsOf(sent);
   const before = grids.filter((m) => sent.indexOf(m) < from).pop(), dragged = grids[grids.length - 1];
-  const without = await page.evaluate(() => {
-    const t = document.getElementById("term"), cs = getComputedStyle(t);
-    const w = t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + document.getElementById("files").getBoundingClientRect().width;
-    const probe = Object.assign(document.createElement("span"), { textContent: "0".repeat(100) });
-    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
-    t.append(probe); const c = probe.getBoundingClientRect().width / 100; probe.remove();
-    return Math.floor(w / c);
-  });
+  const without = await columnsOf(page, true);
   check("AC-13 a grid names the columns the terminal would hold with docked Files closed: more than the view's, the same however wide Files is",
     before?.most > before?.cols && dragged.most === before.most && dragged.cols < before.cols && Math.abs(dragged.most - without) <= 1, JSON.stringify({ before, dragged, without }));
   await page.click("#sideclose");
   await page.waitForFunction(() => !document.body.classList.contains("docked"));
   await pause(page, 500);
-  const closed = sent.filter((m) => m.t === "size").pop();
+  const closed = sizesOf(sent).pop();
   check("AC-13 with Files closed nothing is beside the terminal: the grid's most is its own columns, those it named while docked",
     closed.most === closed.cols && Math.abs(closed.cols - before.most) <= 1, JSON.stringify({ closed, before }));
   await page.click('[data-view="files"]');
@@ -82,13 +85,7 @@ export async function webDock(browser, name) {
   const lo = await state();
   await drag(-900);
   const hi = await state();
-  const cols = await page.evaluate(() => {   // the terminal's columns at the chosen size, as sizing.js sends them
-    const t = document.getElementById("term"), cs = getComputedStyle(t);
-    const w = t.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const probe = Object.assign(document.createElement("span"), { textContent: "M".repeat(100) });
-    t.append(probe); const c = probe.getBoundingClientRect().width / 100; probe.remove();
-    return Math.floor(w / c);
-  });
+  const cols = await columnsOf(page);
   check("AC-70 Files is never narrower than 260 px", lo.now === 260 && Math.abs(lo.files - 260) <= 1, JSON.stringify(lo));
   check("AC-70 Files is never wider than 60% of the column, the terminal never under 45 columns",
     hi.now <= Math.round(hi.main * 0.6) && hi.now > 500 && cols >= 45, JSON.stringify({ hi, cols }));
