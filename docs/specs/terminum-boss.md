@@ -171,6 +171,7 @@ Scenario: AC-320 happy path — the brief
   When a chapter starts (AC-325)
   Then the seat's first prompt is fixed words with the brief's ID, and the Boss reads the brief by get_brief {id}: the constitution whole and unchanged, then its working state, the journal's last day, the last ten exchanges with the owner
   And the default Standing rules say how a request is taken: restate it in one line, make its tasks, run them; object once, with evidence, only where the work is costly to reverse or contradicts a priority; the owner decides
+  And they say when a session's report is checked against its history (AC-334)
 
 Scenario: AC-320 happy path — working state
   When the Boss calls note {text: "Promised the owner a summary of BILL-40.", due: "18:00"}
@@ -607,7 +608,10 @@ Scenario: AC-334 failure — it cannot be asked now
   Then the second is refused: "Already asked."
 
 Scenario: AC-334 edge — an account, not a proof
-  Then the Boss's default text says: a report is the session's own account; before a go-ahead to land, and where a report and the plan or the last words disagree, check one claim in the session's history (AC-330)
+  Then the constitution's default Standing rules say (AC-320): a report is the session's own account and is enough by itself, unless one of these holds
+  And they name them: a go-ahead to land is about to be given; the report and the plan or the last words disagree; what is new counts tool errors and the report names no problem; the report says a task is done (did its checks run, and how did they end); the report says the same is left as the Boss's card of the session did; what is new holds a prompt of the human that the report does not speak of
+  And then the Boss checks one claim in the session's history (AC-330), by a search and one item, not by reading all that is new
+  And these are the owner's text: he changes them on the Boss tab, and no code enforces them
 ```
 
 ### AC-328 — The status line [SHOULD / P1]
