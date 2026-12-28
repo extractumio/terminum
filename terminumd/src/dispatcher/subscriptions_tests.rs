@@ -178,6 +178,16 @@ fn ac292_readings_of_the_same_second_show_one_number() {
     assert_eq!((used(&shown["codex"]), shown["codex"]["from"].as_str()), (Some(77.0), Some("devbox")));
     assert_eq!((used(&shown["hosts"]["build"]["codex"]), shown["hosts"]["build"]["codex"]["from"].as_str()), (Some(77.0), Some("devbox")));
     assert!(used(&shown["hosts"]["devbox"]["codex"]) == Some(77.0) && shown["hosts"]["devbox"]["codex"]["from"].is_null(), "its own");
+    // the newer by that rule is the one whose shorter window may differ: the older's had reset when both came
+    let both = |five: i64| vec![Window { minutes: FIVE_HOURS, used: 10.0, resets_at: Some(five) }, Window { minutes: WEEK, used: 30.0, resets_at: Some(900_000) }];
+    let r = Readings::default();
+    r.heard("", "claude", both(200), 200, Via::Usage);
+    r.heard("devbox", "claude", both(18_200), 200, Via::Usage);
+    assert_eq!(r.shown()["claude"]["from"], "devbox", "this Mac's five hours had reset: devbox's new ones are the account's");
+    let r = Readings::default();
+    r.heard("", "claude", both(18_200), 200, Via::Usage);
+    r.heard("devbox", "claude", both(200), 200, Via::Usage);
+    assert!(r.shown()["claude"]["from"].is_null(), "devbox's five hours had reset while this Mac's run on: not said to be one account");
 }
 
 /// AC-292, AC-304: a kind no longer asked on a machine says so, with its own last reading alone.

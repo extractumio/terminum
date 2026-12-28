@@ -115,7 +115,7 @@ type Reading = (i64, Vec<Window>, Via);
 /// Whether two readings are of one account (AC-292): their longest window is the same and resets at the same time,
 /// and so does a shorter one both name, unless the older reading's had started anew when the newer was read. Nothing
 /// an agent says names its account; a window's reset time is the account's own. A window one of them lacks, or
-/// one with no reset time, says nothing.
+/// one with no reset time, says nothing. Of two of the same second `b` is the newer.
 fn one_account(a: &Reading, b: &Reading) -> bool {
     let (older, newer) = if a.0 <= b.0 { (a, b) } else { (b, a) };
     let longest = |r: &Reading| r.1.iter().map(|w| w.minutes).max();
@@ -136,7 +136,7 @@ fn one_account(a: &Reading, b: &Reading) -> bool {
 fn newer<'a>(all: &'a BTreeMap<(String, String), Entry>, (host, kind): &(String, String), own: &Reading) -> Option<(&'a str, &'a Reading)> {
     let names_all = |r: &Reading| own.1.iter().all(|w| w.resets_at.is_some_and(|x| x <= r.0) || r.1.iter().any(|o| o.minutes == w.minutes));
     all.iter().filter(|((_, k), _)| k == kind).filter_map(|((h, _), e)| Some((h.as_str(), e.shown()?)))
-        .filter(|(h, r)| (r.0, *h) > (own.0, host.as_str()) && one_account(r, own) && names_all(r))
+        .filter(|(h, r)| (r.0, *h) > (own.0, host.as_str()) && one_account(own, r) && names_all(r))
         .max_by_key(|(h, r)| (r.0, *h))
 }
 
