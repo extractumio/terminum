@@ -2,9 +2,10 @@
 // A task its agent asked on, answered from its window (terminum-dispatcher.md AC-285): Answer, Continue with
 // Recommended, its recorded options (terminum-supervisor.md AC-230), Accept and close on a finished result it asks to
 // check, and Close (not wanted), whoever started its session and whether it lives. terminumd decides where an answer
-// goes: typed into a live session the human opened, else on as RUN, its window opening only for what is left to choose.
+// goes: typed into a live session the human opened, kept for it while it cannot take it (Cancel answer takes it
+// back), else on as RUN, its window opening only for what is left to choose.
 import { askConfirm } from "./dialogs.js";
-import { api, button, sayRefused } from "./kanbanutil.js";
+import { api, button, say, sayRefused } from "./kanbanutil.js";
 
 /** The presses that ask first, and send what is written as Answer does: their question and confirming key. */
 const CONFIRM = {
@@ -33,7 +34,9 @@ const picking = new Map();
  *  `choose(option)` goes on with one of its options, on a question of one; on one of several `pick(i, option)` picks
  *  (or, picked, drops) question i's option, `picks()` says them, and `send(picks)` goes on with a pick for each;
  *  `bind(run)` makes the window's Run key, labelled Answer, answer; `wait(run, waiting)` sets the keys off while the field is empty or the window busy. `act(n, work)` holds the window while work runs
- *  (kanbanwin.js commentAction); `runs`: RUN's window; the window closes once the answer went or waits. */
+ *  (kanbanwin.js commentAction); `runs`: RUN's window; the window closes once the answer went or waits. With its
+ *  answer kept for its session (`t.answer_kept`) `cancel` is the Cancel answer key, and of the others only Close and
+ *  Accept and close are on. */
 export function answerKeys(t, n, { act, runs, tryClose, refresh }) {
   const question = t.asked;
   const recorded = t.history.find((e) => e.id === question)?.question;
@@ -50,6 +53,7 @@ export function answerKeys(t, n, { act, runs, tryClose, refresh }) {
     try {
       const got = await api(`/api/tasks/${t.id}/answer`, { method: "POST", body: { ...answer, text: sends ? n.area.value : "", files } });
       if (got.run && await runs.open([t], { words: got.comment, files, current, prefer: t.runs_on, atOnce: true, answer }) !== true) return;
+      if (got.kept) say(`Answer kept for its session: ${got.why}. It goes in once the session can take it.`);
     } catch (e) {
       await sayRefused(e, n.prune);
       return refresh();
@@ -70,20 +74,32 @@ export function answerKeys(t, n, { act, runs, tryClose, refresh }) {
     ? send(decisions.map((d, i) => picks()[i] ?? d.recommended))
     : press("recommended"));
   recommended.title = "Go on with the answers the agent recommends, for each question not picked; what is written here stays unsent";
+  // its answer waits for its session: taken back, its text and files return to the field, nothing stays on the task
+  const kept = Boolean(t.answer_kept), cancel = kept ? button(null, "Cancel answer", () => act(n, async () => {
+    try {
+      const got = await api(`/api/tasks/${t.id}/answer`, { method: "DELETE" });
+      n.back(got.text, got.files);
+    } catch (e) { say(e.message); }
+    return refresh();
+  })) : null;
+  if (cancel) cancel.title = `Your answer waits for its session (${t.answer_kept}): take it back, nothing is sent`;
+  const waitsFirst = "An answer is already kept for its session: cancel it first";
   return {
-    archive, lead: accept ?? recommended, picks, send,
+    archive, lead: accept ?? recommended, cancel, picks, send,
     choose: (option) => press("option", { option }),
     pick(i, option) {
       const now = picks();
       now[i] = now[i] === option ? undefined : option;
     },
     bind(run) {
-      run.title = "Send your answer to its agent; the window closes";
+      run.title = kept ? waitsFirst : "Send your answer to its agent; the window closes";
+      if (kept) recommended.title = waitsFirst;
       run.onclick = () => press("answer");
     },
     wait(run, waiting) {
-      run.disabled = waiting || !n.area.value.trim();
-      recommended.disabled = waiting;
+      run.disabled = waiting || kept || !n.area.value.trim();
+      recommended.disabled = waiting || kept;
+      if (cancel) cancel.disabled = waiting;
       if (accept) accept.disabled = waiting;
     },
   };

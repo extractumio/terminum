@@ -24,6 +24,10 @@ export async function webAnswerKeys(browser, name) {
       await drawn(page);
       await page.route("**/api/tasks/API-12", (r) => json(r, task));
       await page.route("**/api/tasks/API-12/answer", (r) => {
+        if (r.request().method() === "DELETE") {
+          delete task.answer_kept;
+          return json(r, { text: "Use v2", files: [] });
+        }
         posts.push(r.request().postDataJSON());
         return reply.error ? json(r, reply, 400) : json(r, reply);
       });
@@ -47,11 +51,11 @@ export async function webAnswerKeys(browser, name) {
       const order = device.hasTouch ? ["Save", "Answer", "Close", "Continue with Recommended"] : ["Close", "Continue with Recommended", "Save", "Answer"];
       check("AC-285 the keys: Close and Continue with Recommended at the left, Save and Answer at the right; no Run nor Accept and close", JSON.stringify(labels) === JSON.stringify(order), JSON.stringify(labels));
       check("AC-285 Answer is off while the field is empty", await key("Answer").isDisabled());
-      const fits = await page.locator("#taskacts button, #taskbox .barkeys button").evaluateAll((keys) => keys.every((b) => {
+      const fits = () => page.locator("#taskacts button, #taskbox .barkeys button").evaluateAll((keys) => keys.every((b) => {
         const r = b.getBoundingClientRect();
         return b.scrollWidth <= b.clientWidth + 1 && r.left >= 0 && r.right <= innerWidth;
       }));
-      check("AC-285 every key's label fits, in sight", fits);
+      check("AC-285 every key's label fits, in sight", await fits());
 
       // a refusal: said where the press was, the answer kept, the window open
       reply = { error: "That question is no longer waiting for an answer." };
@@ -67,6 +71,27 @@ export async function webAnswerKeys(browser, name) {
         await until(async () => !await isOpen()) && JSON.stringify(posts.at(-1)) === JSON.stringify({ choice: "answer", question: "q1", text: "Use v2", files: [] }),
         JSON.stringify(posts.at(-1)));
       check("AC-285 typed: no RUN window", await page.evaluate(() => window.opened.length) === 0);
+
+      // its session cannot take it now: terminumd keeps it; said, the window closes, the field is empty
+      await open();
+      await input.fill("Use v2");
+      reply = { kept: true, why: "the agent is working" };
+      await press("Answer");
+      check("AC-285 an answer its session cannot take now is said to be kept, and the window closes",
+        await until(() => page.getByText("Answer kept for its session: the agent is working. It goes in once the session can take it.").isVisible())
+        && await until(async () => !await isOpen()) && await page.evaluate(() => window.opened.length) === 0);
+      task.answer_kept = "the agent is working";
+      await open();
+      await input.fill("another");
+      check("AC-285 a kept answer: its window says it waits, Answer and Continue with Recommended are off, Cancel answer and Close stand",
+        await page.locator("#taskbody .cstate.waiting").textContent() === "answer kept for its session" && await key("Answer").isDisabled()
+        && await key("Continue with Recommended").isDisabled() && await key("Cancel answer").isEnabled() && await key("Close").isEnabled());
+      check("AC-285 with Cancel answer every key's label fits, in sight", await fits());
+      await press("Cancel answer");
+      check("AC-285 Cancel answer takes it back: its text returns after what is written, the keys answer again",
+        await until(async () => (await input.inputValue()) === "another\n\nUse v2" && await key("Cancel answer").count() === 0 && await key("Answer").isEnabled())
+        && await page.locator("#taskbody .cstate.waiting").count() === 0 && await isOpen(), await input.inputValue());
+      await input.fill("");
 
       // elsewhere: on as RUN, with the fixed comment and the question's mark; what is written stays
       await open();

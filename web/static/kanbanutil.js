@@ -204,6 +204,21 @@ export function fillSelect(select, options, chosen) {
   select.value = options.some(([value]) => value === chosen) ? chosen : options[0]?.[0] ?? "";
 }
 
+/** A field to choose in; a choice terminumd did not take (`changed(chosen)` false) goes back to what stands, even
+ *  while an edit holds its window's redraw. */
+export function selectField(label, options, value, changed) {
+  const line = el("label", "fieldrow", label);
+  const s = el("select", "field");
+  fillSelect(s, options, value);
+  s.addEventListener("change", async () => {
+    const chosen = s.value;
+    if (await changed(chosen)) value = chosen;
+    else if (s.value === chosen) s.value = value;
+  });
+  line.append(s);
+  return line;
+}
+
 /** `project`'s own pool: the agents it can run (terminum-dispatcher.md AC-137). */
 export const agentsOf = (meta, project) => meta.agents.filter((a) => a.project === project);
 
