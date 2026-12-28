@@ -3,8 +3,9 @@
 // a comment a card with a bar at its left in the color of its kind (a human's, an agent's, Dispatcher's, an agent's
 // questions), a line of history muted between them. What the task waits for the human to react to (its
 // agent's questions, its result, why it failed as terminumd says it: AC-296) is set apart to stand first, the rest
-// then newest first; with nothing to react to, all of it reads oldest first.
-import { el, iconButton } from "./listparts.js";
+// then newest first; with nothing to react to, all of it reads oldest first. Lines that say the same over and over
+// fold into one, as terminumd marks them (tasks/folds.rs).
+import { el, iconButton, plural } from "./listparts.js";
 import { api, button, renderInto, row, say, shortStamp, timeOf } from "./kanbanutil.js";
 import { expandable } from "./expand.js";
 import { decisionsOf } from "./kanbananswer.js";
@@ -12,6 +13,18 @@ import { decisionsOf } from "./kanbananswer.js";
 const OPENS = "\n\n```\n", CLOSES = "\n```";   // round a screen quoted in a line of history
 // what became of a comment's notice to its task's session, as terminumd marks it (terminum-dispatcher.md AC-209)
 const TOLD = { told: "told the session", waiting: "waiting to tell the session", not: "not told the session" };
+
+const FOLD_FROM = 3;   // a turn's two ends (its background work, then its stop) read as they are
+
+/** `events` in runs: turn ends in a row one run, any other event a run of its own. */
+function runsOf(events) {
+  const runs = [];
+  for (const e of events) {
+    if (e.turn_end && runs.at(-1)?.[0].turn_end) runs.at(-1).push(e);
+    else runs.push([e]);
+  }
+  return runs;
+}
 
 /** A field for Markdown. */
 export function editor(text, label) {
@@ -50,9 +63,9 @@ function failureRow(f) {
 
 /** `refresh(ended)` reads the task again, `ended` the part whose editor closed; `confirmed(question, yes, run)`
  *  asks, then runs; `asked`: the waiting question's keys (kanbananswer.js answerKeys), its options' keys going with
- *  them. Answers `lead`: the part that stands first, or null (always with `leads` off: all of it reads in order); and
+ *  them; `unfolded`: the IDs of the folds opened, kept by the window over its redraws. Answers `lead`: the part that stands first, or null (always with `leads` off: all of it reads in order); and
  *  `rest`: the conversation, without what leads. */
-export function activity(t, { refresh, confirmed, asked, leads = true }) {
+export function activity(t, { refresh, confirmed, asked, unfolded, leads = true }) {
   // what each question's recorded choice picked, one option for each of its decisions
   const choices = new Map(t.history.filter((e) => e.choice).map((e) => [e.choice.question, e.choice.options ?? [e.choice.option]]));
   const questions = new Map(t.history.filter((e) => e.question).map((e) => [e.id, decisionsOf(e.question)]));
@@ -151,11 +164,38 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
       // its words, and the screen Dispatcher quotes after them between ``` lines (dispatcher/start.rs), as it stood
       const text = e.text ?? "", open = text.indexOf(OPENS), end = text.length - CLOSES.length;
       const quoted = open >= 0 && text.endsWith(CLOSES) && end >= open + OPENS.length;
-      li.append(el("span", "evtext", quoted ? text.slice(0, open) : text));
+      const words = el("span", "evtext", quoted ? text.slice(0, open) : text);
+      if (e.more && !unfolded.has(e.id)) {
+        words.replaceChildren(`${e.brief} `, button("linklike", `and ${e.more} more`, () => {
+          unfolded.add(e.id);
+          words.textContent = text;
+          words.tabIndex = -1;
+          words.focus({ preventScroll: true });          // the key pressed is gone: the keys stay in its line
+        }));
+      }
+      li.append(words);
       if (quoted) {
         li.append(expandable(el("pre", "evscreen", text.slice(open + OPENS.length, end))));   // scrolled by the keys too (expand.js)
       }
     }
+    return li;
+  }
+
+  /** A run of turn ends as one line: from when to when, how many lines (the same end twice in a row is kept once, so
+   *  no count of turns); a press shows them under it. Known by its oldest line: a run grows at its other end. */
+  function foldRow(run) {
+    const { id, at } = run[0], last = run.at(-1).at;
+    const li = el("li", "ev ev-fold"), head = el("div", "evhead"), lines = el("ol", "history");
+    head.append(timeOf(at, shortStamp(at)), "–", timeOf(last, shortStamp(last)));
+    const show = (open) => {
+      unfolded[open ? "add" : "delete"](id);
+      key.setAttribute("aria-expanded", String(open));
+      lines.replaceChildren(...(open ? inOrder(run.map(eventRow)) : []));
+    };
+    const key = button("linklike", `The agent's turns ended with this task open: ${run.length} lines`, () => show(!unfolded.has(id)));
+    key.dataset.fold = id;
+    show(unfolded.has(id));
+    li.append(head, key, lines);
     return li;
   }
 
@@ -168,10 +208,15 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
   }
 
   // a failed task leads with why it failed, whatever was said last; all of its history reads under it
-  const failed = leads ? t.failure : null, first = leads ? reactsTo(t) : null, others = t.history.filter((e) => e !== first?.e);
-  const comments = others.filter((e) => e.kind === "comment").length, lead = failed || first;
+  const failed = leads ? t.failure : null, first = leads ? reactsTo(t) : null, lead = failed || first;
+  const comments = t.history.filter((e) => e.kind === "comment" && e !== first?.e).length, inOrder = (rows) => lead ? rows.reverse() : rows;
+  // the number says what it counts, and none stands for no comment: more than comments reads under it
+  const heading = [lead ? "Earlier" : "Conversation", comments && plural(comments, "comment"), lead && "newest first"].filter(Boolean).join(" · ");
+  // what leads parts the runs round it all the same: it stood between them
+  const runs = runsOf(t.history).filter(([e]) => e !== first?.e);
+  const rows = inOrder(runs.flatMap((run) => run.length >= FOLD_FROM ? [foldRow(run)] : run.map(eventRow)));
   return {
     lead: failed ? part("leads", "Why it failed", [failureRow(failed)]) : first ? part("leads", first.heading, [eventRow(first.e)]) : null,
-    rest: lead ? part("activity", `Earlier ${comments} · newest first`, others.reverse().map(eventRow)) : part("activity", `Conversation ${comments}`, others.map(eventRow)),
+    rest: part("activity", heading, rows),
   };
 }
