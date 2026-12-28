@@ -1388,6 +1388,16 @@ Scenario: AC-149 happy path — a conversation
   Then comments and history read oldest first, the comment field after the last of them; no key turns the order
   And a comment is a card with a bar inside its left edge and its author's name in the color of its kind: a human's cornflower blue; an agent's and Dispatcher's muted and near each other (teal, slate); an agent's questions for the human in the waiting color, marked "asks you" (terminum-dispatcher.md AC-157)
   And a comment says its author, when it was written and "edited <when>" once changed (AC-108): today's time alone ("10:16"), another day's with its date ("Nov 12, 10:16"), the whole date and time in its title
+  And its heading counts its comments in words ("Conversation · 3 comments", "Earlier · 1 comment · newest first"), and with none says no number ("Conversation", "Earlier · newest first"): lines of history stand under it all the same
+
+Scenario: AC-149 edge — a session that held its task for days
+  Given API-12's history with 48 lines of its session's turn ends in a row, "The agent's turn ended while its background work runs with this task open" and "The agent stopped with this task open" (AC-136), and a line naming the 121 tasks its session made (terminum-dispatcher.md AC-166)
+  When the user opens its window
+  Then the 48 read as one line, from the first's time to the last's: "The agent's turns ended with this task open: 48 lines"; a press shows them under it, another folds them
+  And one or two in a row read as they are; anything else between them (a comment, the one that stands first in the window too, a move, "The agent stopped: rate_limit", its session's end) parts the run
+  And the tasks made read as the first 10 and "and 111 more", which a press turns into them all
+  And what was opened stays open while the window redraws, the fold's line keeping the keys; the window opened again, all is folded
+  And this is the window's alone: the store and get_task keep every line whole, those kept before too
 
 Scenario: AC-149 happy path — a comment's label lines read as sections
   Given an agent's result "Outcome: attention\nSummary: 12 integrations landed.\nDetails:\nNew features:\n- API-21: told at its next call.\nChanged / fixed:\n- API-16: one tool.\nFor the human: nothing", or its questions "Why you are needed: …\nRecommended:\n1. RUN it again.\nDetails: …"
@@ -1702,7 +1712,7 @@ Depends on: nothing more.
 - [x] AC-139 — `cargo test page::projects`, `cargo test tasks::folder`, `web/test/e2e_liveboardagents.mjs` (a 200-character folder, the picker up, in, Cancel and Choose), `web/test/e2e_boardtype.mjs` (the cog with one project and with several, tabs inside a phone)
 - [x] AC-135 — `web/test/e2e_liveboardsession.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_dock.mjs`
 - [x] AC-148 — `cargo test tasks::slugs`, `cargo test tasks::store` (an older store), `web/test/e2e_liveboardids.mjs`
-- [x] AC-149 — `web/test/e2e_liveboardids.mjs`, `web/test/e2e_taskwin.mjs` (the parts, the kinds' bars, what leads, a change while open), `ui/test/said.test.mjs` and `web/test/e2e_said.mjs` (label lines as sections)
+- [x] AC-149 — `web/test/e2e_liveboardids.mjs`, `web/test/e2e_taskwin.mjs` (the parts, the kinds' bars, what leads, a change while open, the heading's count, the folds), `cargo test tasks::folds`, `ui/test/said.test.mjs` and `web/test/e2e_said.mjs` (label lines as sections)
 - [x] AC-150 — `web/test/e2e_livenotes.mjs` (counted, listed, the task window on the session page), `web/test/e2e_livenostart.mjs` (a routine's and an agent's window by address), `cargo test tasks::ops` (a restore, a server started anew)
 - [x] AC-203 — `web/test/e2e_boardrail.mjs` (`node web/test/e2e_all.mjs webBoardRail`: 1900 px and a phone), the rails' column and a tablet's in `web/test/e2e_boardpanel.mjs`, Routines' strip in `web/test/e2e_liveschedules.mjs`
 - [x] AC-120 — `cargo test tasks::tools` (pages, a host's file), `scripts/e2e_remote_agents.py` (get_file on a host, with files off), `scripts/e2e_remote_sshd_agents.py`
