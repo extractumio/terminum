@@ -357,18 +357,18 @@ def agent(t):
     mac.send({"t": "size", "cols": 120, "rows": 58, "typing": False})
     check("AC-13 agent: the view of the page that sized it changes (Files docked): the window stays", held(pane, "148x58"), window_of(pane))
     phone.send({"t": "in", "data": " "})
-    check("AC-13 agent: the phone types: the window is the phone's", settle(pane, "46x28") == "46x28", window_of(pane))
+    check("AC-13 agent: a page that names no wider window types: the window is its own", settle(pane, "46x28") == "46x28", window_of(pane))
     phone.send({"t": "pause"})
     check("AC-13 agent: the phone put away: the page still looking gets nothing without a key", held(pane, "46x28"), window_of(pane))
     mac.send({"t": "in", "data": " "})
     check("AC-13 agent: its key sizes the window to its view as it is then", settle(pane, "120x58") == "120x58", window_of(pane))
-    # its width stays while only a panel beside the terminal narrows the view (`most`: the columns without it); its rows follow
+    # it stays as it is while only a panel beside the terminal narrows the view (`most`: the columns without it), its rows too
     mac.send({"t": "size", "cols": 80, "rows": 50, "most": 120, "typing": False})
     mac.send({"t": "in", "data": " "})
-    check("AC-13 agent: Files docked beside it and a key: the window keeps its width and takes the view's rows", settle(pane, "120x50") == "120x50" and held(pane, "120x50"), window_of(pane))
+    check("AC-13 agent: Files docked beside it and a key: the window stays as it is, rows too", held(pane, "120x58"), window_of(pane))
     mac.send({"t": "size", "cols": 120, "rows": 50, "most": 120, "typing": False})
     mac.send({"t": "in", "data": " "})
-    check("AC-13 agent: the panel closed and a key: nothing to change", held(pane, "120x50"), window_of(pane))
+    check("AC-13 agent: the panel closed and a key: the view's rows at its own width", settle(pane, "120x50") == "120x50" and held(pane, "120x50"), window_of(pane))
     # Ask's quote is no typing at this view (AC-37): it sizes nothing; the user's next key does
     mac.send({"t": "size", "cols": 100, "rows": 50, "most": 100, "typing": False})
     mac.send({"t": "in", "data": "> Quote #0001", "ask": True})
@@ -379,6 +379,16 @@ def agent(t):
     mac.send({"t": "size", "cols": 130, "rows": 50, "most": 130, "typing": False})
     mac.send({"t": "in", "data": " "})
     check("AC-13 agent: a view wider than the window: its key grows it", settle(pane, "130x50") == "130x50", window_of(pane))
+    # a touch screen names any width as the widest it leaves: it types into the window as the computer left it
+    phone.send({"t": "resume"})
+    phone.send({"t": "size", "cols": 46, "rows": 28, "most": 240, "typing": False})
+    phone.send({"t": "in", "data": " "})
+    check("AC-13 agent: a touch screen types after the computer: the window stays as it is", held(pane, "130x50"), window_of(pane))
+    mac.send({"t": "in", "data": " "})
+    check("AC-13 agent: and the computer's next key changes nothing", held(pane, "130x50"), window_of(pane))
+    phone.send({"t": "size", "cols": 46, "rows": 28, "most": 46, "typing": False})
+    phone.send({"t": "in", "data": " "})
+    check("AC-13 agent: the same page naming its own width as the widest: its key takes the window", settle(pane, "46x28") == "46x28", window_of(pane))
     resizes = [line for line in t.log().split("\n") if 'event="sizing.resize"' in line]
     check("AC-13 the log names each resize: the page, the pane, from, to and why",
           any(all(word in line for word in ("page=", pane, "from=148x58", "to=46x28", 'why="key"')) for line in resizes), resizes[-4:])

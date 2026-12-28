@@ -302,7 +302,7 @@ async function wide(browser, name) {
   await liveWidgetGrow(page, { tmux, work: WORK });
   await liveKeys(page, { tmux, work: WORK });
   await liveClip(page, { tmux, work: WORK });
-  await livePrograms(page, { tmux, work: WORK });
+  await livePrograms(page, { tmux, work: WORK, signIn });
   await livePlans(page, { tmux, work: WORK, bin: BIN, home: HOME, app: APP, stop, start, signIn, name });
   if (!NO_BOARDS) {
     await boards(Object.keys(BY_NAME));

@@ -140,8 +140,8 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
 /// `stays` has found none a human pressed.
 fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, run_now_by: Option<&str>, now: i64) -> Result<(String, i64, Option<i64>), String> {
-    // a start that fails each time leaves one card, the last: the one before it never ran
-    if let Some((old, _)) = schedules::never_started(tx, s)? {
+    // a start that fails each time leaves one card, the last: those before it never ran
+    for old in schedules::never_ran(tx, s)? {
         ops::archive(tx, DISPATCHER, &old, true, now)?;
     }
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
@@ -195,7 +195,9 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Re
             }
         }
     };
-    start(app, &s, &task, fire, (Some(requester), place)).await;
+    if let Some(_held) = pressing(app, fire).await {
+        start(app, &s, &task, fire, (Some(requester), place)).await;
+    }
     crate::tasks::schedulesapi::heard(app);
     Ok(task)
 }
@@ -207,6 +209,23 @@ fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> 
         super::fail_one(tx, task, Cause::NotStarted, &words)?;
     }
     schedules::fire_is(tx, fire, "failed", Some(&words))
+}
+
+/// Firing `fire` is pressed once, by Run now, off the walk, or by a walk that finds its task made and not run: held
+/// for the one whose turn it is, while no other has pressed it.
+async fn pressing(app: &Shared, fire: i64) -> Option<super::Held> {
+    let held = super::Held::take(app, |d| &d.pressing, &format!("fire:{fire}"))?;
+    let made = store(app, move |tx| Ok(schedules::unstarted(tx)?.iter().any(|(made, ..)| *made == fire))).await;
+    (made == Ok(true)).then_some(held)
+}
+
+/// The window of a run of task `id` did not open, `why`: with its run closed, a firing's own did not start (AC-162).
+pub(super) fn not_opened(tx: &rusqlite::Transaction, id: &str, why: &str) -> Result<(), String> {
+    let (t, words) = (ops::get(tx, id)?, format!("It did not start: {why}"));
+    if t.status == "IN PROGRESS" && schedules::start_failed(tx, &t.key, &words)? {
+        wait_ended(tx, &t.key, &words)?;
+    }
+    Ok(())
 }
 
 /// Runs a schedule's task on its agent as RUN's route would; a refusal fails the task, and the schedule goes on:
@@ -236,6 +255,7 @@ pub async fn due(app: &Shared) {
     let mut heard = !unstarted.is_empty();
     let now = ops::now();
     for (fire, task, made_at) in unstarted {
+        let Some(_held) = pressing(app, fire).await else { continue };
         // its press may have gone through before terminumd ended: a run or a wait of it is its start
         let found = store(app, move |tx| {
             let t = ops::get(tx, &task)?;
