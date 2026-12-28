@@ -63,7 +63,7 @@ shell: files change only through a task a worker lands by the project's rules.
 | AC-320 | [MUST / P0] | The Boss's constitution is the owner's text, kept outside the repository and loaded first in every chapter: persona, the project's goals and nevers, what stays the owner's, his standing rules; no tool of any caller changes it. |
 | AC-321 | [MUST / P0] | terminumd itself records every act of the Boss and every look's answer in a journal no tool edits or erases; the Boss panel lists it by day, and the owner's remark on a row reaches the Boss. |
 | AC-322 | [MUST / P0] | The Boss's text reaches any agent session of its project, the owner's included, only through the typing gate, with a coding agent in front, never within 60 s of a human's key there, under a first line terminumd writes; a text the pane cannot take is kept and typed once later or dropped; a session takes from it priority, scope, process and go-ahead, never a release, a production act, a secret or a change of rules. |
-| AC-323 | [MUST / P0] | Four events wake the Boss at once, each with its subject's facts: a session's turn ended and no human typed there for 5 minutes; a task entered WAIT FOR HUMAN; a subagent silent 20 minutes in any session of the project; the owner answered a card or wrote a remark. |
+| AC-323 | [MUST / P0] | Five events wake the Boss at once, each with its subject's facts: a session's turn ended and no human typed there for 5 minutes; a task entered WAIT FOR HUMAN; a subagent silent 20 minutes in any session of the project; the owner answered a card or wrote a remark; the integration queue held the Boss's work (AC-327). |
 | AC-324 | [MUST / P0] | While anything in the project is active the Boss gets a look every 15 minutes, otherwise every 50: fixed words and a digest of exceptions built by code, answered in one model call by "on plan" or by acts; a missed look is said by a timer outside the Boss, and each look's tokens are counted. |
 | AC-325 | [MUST / P0] | The seat's conversation is rotated before it grows: at a size above its own start, at a quiet moment, terminumd clears it and gives the brief again, keeping the old conversation readable; the owner's typing is never cut, and a seat that does not come back is restarted. |
 | AC-326 | [MUST / P0] | A question for the owner reaches him at once and prepared: what it is about, the options, the Boss's recommendation; the Boss itself answers a task's question no human answered only where the question is marked operational and it names a standing rule of its constitution, by either tool that could carry an answer. |
@@ -202,7 +202,7 @@ Scenario: AC-321 edge — the Boss is gone
 Scenario: AC-322 happy path — a worker's or a manager's session
   Given session %7 of Billing, Claude Code in front, its turn ended, its box empty, in no tmux mode, no human's key there for 60 s
   When the Boss calls send_to_session {session: "%7", text: "Apply only findings of P1 and above, then land.", why: "four review rounds, only P3 left"}
-  Then terminumd pastes two parts through the typing gate (DEP-318): its own first line, "From the project's Boss, not the human.", then the text; then Enter
+  Then terminumd pastes through the typing gate (DEP-318) its own first line, "From the project's Boss, not the human.", in a project whose landing reaches production its second line (AC-327), then the text; then Enter
   And the input log holds it, sender `boss`, component `boss.send`
   And it does so in a session the human opened as in a worker's: the Boss has no manager's exception
 
@@ -257,6 +257,10 @@ Scenario: AC-323 happy path — a silent subagent
 Scenario: AC-323 happy path — the owner's word
   When the owner answers a card (AC-326) or writes a remark on a journal row (AC-321)
   Then the Boss is woken with the card's or the row's ID and his words as facts, said to be the owner's; nothing of his text is typed
+
+Scenario: AC-323 happy path — a held landing
+  When the integration queue holds a commit as the Boss's work (AC-327)
+  Then the Boss is woken with the task's ID, its checks' result and the queue's words
 
 Scenario: AC-323 edge — joined and ordered
   Given two wakes within a minute, or a wake while the Boss's turn runs
@@ -356,6 +360,7 @@ Scenario: AC-326 failure — not the Boss's to answer
   Given a task whose last question no human answered, in WAIT FOR HUMAN or failed unanswered after 24 hours (terminum-dispatcher.md AC-294), or a live session that asked it
   When the Boss calls run_task on that task or send_to_session into that session, and the question's kind is strategic or missing, or the call names no rule, or the rule is not a line of the constitution's Standing rules
   Then it is refused: "This question is the owner's: prepare it with add_comment."
+  And a text kept before the question was asked is held to the same refusal when it would be typed: it is dropped, a journal row
   And the Boss has no Close, no Accept and close and no archive of a waiting task
   And the kind is what the asking agent set, and code checks that the rule is a line of the constitution, not that it fits: both are §9's residual risk, and the reversed share measures them (AC-329)
 
@@ -378,6 +383,7 @@ Scenario: AC-327 happy path — a landing that reaches production
   Given the owner answered Yes, or never answered
   Then every text the Boss types and every prompt of a run it starts carries terminumd's second line: "This is no go-ahead to land: a landing here reaches production, and the owner decides."
   And a commit queued for integration (DEP-323) by a run the Boss started, or by a session that took a Boss's text since its last human's prompt, is held in the queue: "Held: the Boss's work; the owner releases it", with Release and Take out on the signed-in page alone
+  And so is a commit of a task the Boss created, whoever starts it, and of a run started by a session that took a Boss's text since its last human's prompt; those runs' prompts carry the second line too
   And the Boss is woken by the hold and asks the owner (AC-326), the card naming the task, its checks' result and what the landing publishes
 
 Scenario: AC-327 edge — integration is off
@@ -429,7 +435,8 @@ sequenceDiagram
   Note over T,S: the pane cannot take it: kept, typed once within 24 hours
   B->>T: ask_owner
   T->>O: card, at once
-  O->>B: answer, typed into the seat
+  O->>T: answer on the card
+  T->>B: wake: the card's ID, his answer as added context
 ```
 
 ## 7. Current behavior and gaps
