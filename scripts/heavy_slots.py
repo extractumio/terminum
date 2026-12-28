@@ -16,7 +16,7 @@ from check_slots import slot as pool_slot  # noqa: E402
 from load_gate import holds_back  # noqa: E402
 
 
-GIB_A_BUILD = 8   # a compiler of terminumd takes 4 to 5; the rest is for the agents, browsers and tests beside it
+GIB_A_BUILD = 8   # a compiler of terminumd takes up to 5; the rest is for the agents, browsers and tests beside it
 CGROUPS = Path("/sys/fs/cgroup")
 
 

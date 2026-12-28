@@ -1,3 +1,0 @@
-# every cargo run of this crate, by hand too, shares the machine's compiler slots (spec AC-104)
-[build]
-rustc-wrapper = "../scripts/rustc_slots.py"

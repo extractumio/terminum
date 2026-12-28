@@ -594,18 +594,19 @@ Scenario: AC-104 edge — builds leave room for others
   And while a release runs, the whole smoke set runs under nice -n 10
   And no landing builds the release build in its tree: the primary checkout's install builds it
   And a step that builds or tests terminumd with cargo (the debug build, clippy, cargo test) of a tree at work, and a landing's install, runs holding one of the machine's heavy-build slots: the cores' count / 8, and with the landing's slot no more than one for each 8 GiB of memory, at least 1, or TM_HEAVY_SLOTS; the memory is the smallest limit of the cgroups the step runs in, else the machine's
-  And the smoke set of the landing in the turn holds a slot of its own, so the queue of landings never waits behind trees at work
+  And the smoke set of the landing in the turn holds a slot of its own, so the queue of landings never waits behind trees' steps at work; its compilers wait in the compilers' line (below)
   And a step that finds every slot held says "slot: cargo waits for one of 2 heavy-build slots: two cargo, three debug-build" and starts when one is free, as the live-check pool's waiters do (below); a slot is freed with its holder, however it ends
   And scripts/worktree.py add gives a new tree copy-on-write clones of the primary checkout's idle debug and release profiles' dependency builds, so its first build compiles terminumd alone when dependencies match
 
 Scenario: AC-104 edge — compilers of terminumd share the machine's memory
-  Given a machine of 24 GiB, a container's limit counted, and trees, a landing, an install and an agent's own cargo check, each building terminumd, whose compiler takes 4 to 5 GB and which a test build compiles twice at once
+  Given a machine of 24 GiB, a container's limit counted, and trees, a landing, an install and an agent's own cargo check, each building terminumd, whose compiler takes up to 5 GB and which a test build compiles twice at once
   When a fourth compiler of terminumd's own crates is to start
   Then it waits until one of the three running ends, and they are served in the order they began waiting: one for each 8 GiB, at least 1
-  And cargo starts every rustc through scripts/rustc_slots.py (terminumd/.cargo/config.toml), so a run started by hand waits as a check's does; a dependency's compiler never waits
+  And cargo starts every rustc through scripts/rustc_slots.py (.cargo/config.toml), so a run started by hand, in terminumd/ or with --manifest-path, waits as a check's does, and so does one of an older tree under the primary checkout, which has the file; a dependency's compiler never waits, nor one the caller gave a RUSTC_WRAPPER of its own
   And the compiler takes the wrapper's place, its exit status and its output its own, and its slot is freed as it ends, killed too
   And python3 scripts/rustc_slots.py says who holds the slots, as cargo would keep a waiting line and print it again with later builds
-  And a copy of the source with no git folder, the Mac runners', compiles at once
+  And a compiler still waiting ends with the cargo that started it
+  And a copy of the source with no git folder, the Mac runners', compiles at once; where git refuses the folder or it cannot be written, the compiler runs without a slot and says why
 
 Scenario: AC-104 edge — worktree linking overlaps a primary build
   Given a fresh Verify or Check tree and a Cargo build writing the primary checkout's release profile
