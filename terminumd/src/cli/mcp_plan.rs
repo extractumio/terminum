@@ -90,7 +90,7 @@ pub(super) fn checked(tool: &str, args: &Value) -> Result<Value, String> {
 }
 
 /// What a call with nothing to store is told.
-pub const NOTHING: &str = "Give items (every item: [{text, status}]), or doing, eta_minutes or title to change those already stored.";
+pub const NOTHING: &str = "Give items ([{text, status}], the full list), or doing, eta_minutes or title to change those already stored.";
 
 /// The plan tools' definitions.
 pub(super) fn tools() -> Vec<Value> {

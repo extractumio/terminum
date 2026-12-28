@@ -289,7 +289,7 @@ pub(super) fn bugs(q: &Query<'_, '_>) -> Result<Measurements, String> {
     Ok(out)
 }
 
-/// AC-213: an IN PROGRESS task linked to a session nobody works on, by the collector's session samples
+/// AC-213: an IN PROGRESS task nobody works on, with a session linked or none, by the collector's session samples
 /// (`samples::unworked`), aged from the later of its last event, the Supervisor's own left out, and the last sample
 /// that saw it worked on. A Dispatcher run of it in that session, or a queued press of it, keeps Dispatcher's rules.
 pub(super) fn stuck(q: &Query<'_, '_>) -> Result<Measurements, String> {
@@ -333,7 +333,7 @@ pub(super) fn stuck(q: &Query<'_, '_>) -> Result<Measurements, String> {
     Ok(out)
 }
 
-/// Task `t` IN PROGRESS in its linked session, no Dispatcher run of it there and no queued press of it (AC-213).
+/// Task `t` IN PROGRESS, no Dispatcher run of it going on, no queued press of it, and not in the integration queue (AC-213).
 fn stuck_task() -> String {
     format!("t.status = 'IN PROGRESS' AND t.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM integration_entries WHERE task=t.id)
         AND NOT EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id = m.run WHERE m.task = t.id AND {})

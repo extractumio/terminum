@@ -1757,7 +1757,7 @@ Scenario: AC-315 failure — no approval for the exact change, or an end too ear
   Then it is refused with "Include a concrete Impact: line in the review.", naming the one missing
   When it queues its task for integration, moves it to DONE, or another session finishes it
   Then it is refused with "An independent review cannot integrate changes.", "Record the independent review with finish_task." or "Only the independent review run may record a decision."
-  When API-41's agent finishes it before its submitted commit is published
+  When API-41 was returned and its agent finishes it before a submitted commit of it is published
   Then it is refused with "The repair is still unpublished. Resolve the return and resubmit this task, or record the blocker."
 
 Scenario: AC-315 edge — repaired check changes
