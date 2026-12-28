@@ -85,3 +85,17 @@ test("rows set in columns (a menu's names and notes) are never joined: each stay
   // two spaces after a full stop are prose
   assert.equal(wrapsInto("  " + "word ".repeat(14) + "end.  Next one", "goes on here.", cols), true);
 });
+
+test("a gap is no column in a tool's cut output, after a line's number, or in what the user types", () => {
+  const cols = 80;
+  const cut = "  ⎿  -rw-r--r--   1 alex  staff      4096 Dec 28 09:21 /Users/alex/work/api/src/a_lo";
+  assert.equal(cut.length >= cols - 5, true);
+  assert.equal(wrapsInto(cut, "     ng_name_of_a_file.rs", cols) && glued(cut, "     ng_name_of_a_file.rs", cols), true);
+  const diff = "  37 +    const next = compute(first, second, third) + another(fourth, fifth) + six;";
+  assert.equal(wrapsInto(diff, "       seventh();", cols), true);
+  const listed = "  37      const next = compute(first, second, third) + another(fourth, fifth) + six;";
+  assert.equal(wrapsInto(listed, "       seventh();", cols), true);
+  const typed = "❯ name   value and then a long line the user goes on typing in the input box";
+  assert.equal(inputWraps(typed, "  until it wraps", cols, false), true);
+  assert.equal(wrapsInto(typed, "  until it wraps", cols), false);
+});

@@ -357,7 +357,7 @@ def agent(t):
     mac.send({"t": "size", "cols": 120, "rows": 58, "typing": False})
     check("AC-13 agent: the view of the page that sized it changes (Files docked): the window stays", held(pane, "148x58"), window_of(pane))
     phone.send({"t": "in", "data": " "})
-    check("AC-13 agent: the phone types: the window is the phone's", settle(pane, "46x28") == "46x28", window_of(pane))
+    check("AC-13 agent: a page that names no wider window types: the window is its own", settle(pane, "46x28") == "46x28", window_of(pane))
     phone.send({"t": "pause"})
     check("AC-13 agent: the phone put away: the page still looking gets nothing without a key", held(pane, "46x28"), window_of(pane))
     mac.send({"t": "in", "data": " "})
@@ -386,6 +386,9 @@ def agent(t):
     check("AC-13 agent: a touch screen types after the computer: the window stays as it is", held(pane, "130x50"), window_of(pane))
     mac.send({"t": "in", "data": " "})
     check("AC-13 agent: and the computer's next key changes nothing", held(pane, "130x50"), window_of(pane))
+    phone.send({"t": "size", "cols": 46, "rows": 28, "most": 46, "typing": False})
+    phone.send({"t": "in", "data": " "})
+    check("AC-13 agent: the same page naming its own width as the widest: its key takes the window", settle(pane, "46x28") == "46x28", window_of(pane))
     resizes = [line for line in t.log().split("\n") if 'event="sizing.resize"' in line]
     check("AC-13 the log names each resize: the page, the pane, from, to and why",
           any(all(word in line for word in ("page=", pane, "from=148x58", "to=46x28", 'why="key"')) for line in resizes), resizes[-4:])

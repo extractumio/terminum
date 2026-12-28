@@ -11,12 +11,14 @@ const BOXED = /^[│┃║╎┆|]|[│┃║╎┆|]$/; // rows of a drawn box:
 const STARTS_NEW = /^(?:[-*•+>]\s|\d+[.)]\s|[\u00b7\u2190-\u2bff\u{1f000}-\u{1faff}]|\d+(?::|\s*[-+]|\s{2}))/u;
 
 /** True when line a's hard end is a wrap of the text that goes on in line b; room: the most
- *  characters a row of it holds (a program's prose leaves a few cells free). */
-export function wrapsInto(a, b, cols, room = cols - 4) {
+ *  characters a row of it holds (a program's prose leaves a few cells free); typed: the rows are
+ *  an input's, whose spaces are the user's own. */
+export function wrapsInto(a, b, cols, room = cols - 4, typed = false) {
   if (!a || !b.trim()) return false;
   if (BOXED.test(a.trim()) || BOXED.test(b.trim())) return false;
   const next = b.trimStart();
-  if (STARTS_NEW.test(next) || COLUMNS.test(a) || COLUMNS.test(b)) return false;
+  if (STARTS_NEW.test(next)) return false;
+  if (!typed && !toolCut(a, b, cols) && (columns(a) || columns(b))) return false;
   // Right-aligned or centered text is padded in front, which makes a short line look full.
   const indent = (t) => t.length - t.trimStart().length;
   if (indent(a) > cols / 4 || indent(b) > cols / 4) return false;
@@ -29,12 +31,14 @@ export function wrapsInto(a, b, cols, room = cols - 4) {
  *  puts the cursor alone on the next row, which goes on the same line until a word comes. */
 export function inputWraps(a, b, cols, cursor) {
   if (!b.trim()) return cursor && !!a && a.length >= cols - 2;
-  return wrapsInto(a, b, cols, cols - 2);
+  return wrapsInto(a, b, cols, cols - 2, true);
 }
 
 // Text set in columns (a menu's name and its note, a table without rules): a gap of three or more
-// spaces after the row's text began; prose has none
-const COLUMNS = /\S {3,}\S/;
+// spaces after the row's text began, past a tool's mark or a line's number and sign (a listing's and
+// a diff's code is indented after them); prose has none
+const COLUMNS = /\S {3,}\S/, GUTTER = /^\s*(?:⎿\s*|\d+\s*[-+:]?\s+)/;
+const columns = (t) => COLUMNS.test(t.replace(GUTTER, ""));
 
 const NEW_TOKEN = /^(?:\/|~\/|\.\.?\/|[a-z][\w+.-]*:\/\/)/i;   // how a path or an address starts
 

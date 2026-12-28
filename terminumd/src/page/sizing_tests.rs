@@ -71,6 +71,10 @@ fn ac13_an_agent_s_window_stays_while_a_narrower_view_re_flows_it() {
     assert_eq!(phone.wanted((131, 50), true), (131, 50), "a touch screen types after a computer: the window as it is");
     assert_eq!(phone.wanted((46, 41), true), (46, 32), "a window of its own width: its rows");
     assert_eq!(phone.wanted((131, 50), false), (46, 32), "a shell, a full-screen program there: the phone's grid");
+    assert_eq!(View { grid: (90, 58), most: 160 }.wanted((103, 21), true), (103, 58), "a window a phone held sideways left 21 rows: the view's rows, its width");
+    assert_eq!(View { grid: (90, 58), most: 160 }.wanted((103, 58), true), (103, 58), "and it stays so");
+    assert_eq!(View::within(46, 41, 240).wanted((103, 21), true), (103, 41), "the phone upright again: its rows");
+    assert_eq!(View::within(46, 20, 240).wanted((103, 21), true), (103, 21), "a view shorter still: as it is");
     assert_eq!(docked.wanted((118, 62), true), (68, 50), "wider than the view could ever hold: the view's");
     assert_eq!(docked.wanted((46, 32), true), (68, 50), "a phone's width: the view's");
     assert_eq!(View { grid: (107, 50), most: 107 }.wanted((68, 62), true), (107, 50), "the panel closed: it grows to the view once");

@@ -22,7 +22,8 @@ const SLIVER = { cols: 20, rows: 5 };   // a view smaller than this is passing: 
 const holds = (g) => g.cols >= SLIVER.cols && g.rows >= SLIVER.rows;   // false for a hidden view's grid too
 const TUI_HOLD = 400;           // ms a change of the agent's own TUI (the header's !) holds before it shows
 const HOLD = 2000;              // ms after the last change a pane may wait for its new width unscaled
-const bounded = (cols) => Math.max(45, Math.min(240, cols));   // the columns terminumd gives a grid (its sizing.rs)
+const WIDEST = 240;
+const bounded = (cols) => Math.max(45, Math.min(WIDEST, cols));   // the columns terminumd gives a grid (its sizing.rs)
 
 /** view: the TermView; sid(): the shown pane's id; refit(): the drawn size may have changed;
  *  notify(text): a toast; copied({text, row}): what a full-screen program copied (AC-06);
@@ -57,7 +58,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
     if (!keeps(alt) || !holds(g)) return { ...g, most };
     const rows = Math.max(g.rows, tallest.get(g.cols) ?? 0);
     tallest.set(g.cols, rows);
-    return { cols: g.cols, rows, most: bounded(Infinity) };
+    return { cols: g.cols, rows, most: WIDEST };
   }
 
   function sendSize(typing, alt) {

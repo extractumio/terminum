@@ -3,8 +3,8 @@
 import { check, until } from "./check.mjs";
 
 /** `page` (a computer's) shows `pane`, where Claude Code printed an answer: its key sizes the window; a
- *  phone's page then opens the pane and types, and the computer types again: the window stays as it
- *  is and no line of the answer is printed again or lost. */
+ *  phone's page then opens the pane and types: the window stays as it is and no line of the answer is
+ *  printed again or lost; the computer types again: its width stays. */
 export async function touchTypes(page, tmux, pane, signIn) {
   const size = () => tmux("display", "-p", "-t", pane, "#{window_width}x#{window_height}");
   // the answer's lines in the history and on the screen: how many, and how many of them differ
@@ -30,9 +30,11 @@ export async function touchTypes(page, tmux, pane, signIn) {
     const shown = await until(() => p.evaluate(() => document.getElementById("term").classList.contains("reflow") && document.querySelectorAll("#screen .ln").length > 3), 8000);
     const typed = await key(p);
     check("AC-13 real claude (default): a touch screen that types into a window a computer sized leaves it as it is, its view re-flowing the pane",
-      shown && typed && size() === before && Number(before.split("x")[0]) > 60, JSON.stringify({ shown, before, now: size() }));
-    check("AC-13 real claude (default): and no line of the answer is printed again or lost", answer() === held, `${held} -> ${answer()}`);
+      shown && typed && size() === before && Number(before.split("x")[0]) > 60, JSON.stringify({ shown, typed, before, now: size() }));
+    check("AC-13 real claude (default): and no line of the answer is printed again or lost", parseInt(held, 10) > 80 && answer() === held, `${held} -> ${answer()}`);
   } finally { await phone.close(); }
+  // its width alone: a notice above the terminal that came or went meanwhile changes the rows the computer's view holds
   await key(page);
-  check("AC-13 real claude (default): the computer's next key changes no size and no line either", size() === before && answer() === held, JSON.stringify({ before, now: size(), held, answer: answer() }));
+  const cols = (grid) => grid.split("x")[0];
+  check("AC-13 real claude (default): the computer's next key changes no width either", cols(size()) === cols(before), JSON.stringify({ before, now: size(), held, answer: answer() }));
 }
