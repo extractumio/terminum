@@ -39,6 +39,8 @@ export async function webPhoneGrid(browser) {
   check("AC-13 a phone: the keyboard and the hot keys panel leave a normal-screen pane its rows (the view scrolls those it does not hold)",
     tall.rows > fits + 5 && sizes().length >= 2 && sizes().every((m) => m.rows === tall.rows),
     JSON.stringify({ tall, typing, shorter, fits, all: sizes().map((m) => m.rows) }));
+  check("AC-13 a touch screen names the widest grid as the most such a pane's window keeps: it never makes it narrower",
+    sizes().every((m) => m.most === 240 && m.cols < 60), JSON.stringify(sizes().map((m) => [m.cols, m.most])));
 
   // Files takes the terminal's place and gives it back, the keyboard still up: the rows are kept
   await page.locator("#views button", { hasText: "Files" }).click();
@@ -58,6 +60,8 @@ export async function webPhoneGrid(browser) {
   const back = await settled();
   check("AC-13 a phone: a full-screen program gets the rows the view holds above the keyboard, the normal screen after it its rows again",
     full.rows === fits && full.cols === tall.cols && back.rows === tall.rows, JSON.stringify({ full, back, fits, tall }));
+  check("AC-13 a phone: a full-screen program's window is the view's (the most it keeps: its own columns), the normal screen's after it any again",
+    full.most === full.cols && back.most === 240, JSON.stringify({ full, back }));
 
   // the view at its tallest again, then a taller one (the browser's toolbar folds): the pane grows with it
   await page.setViewportSize({ width: 390, height: 900 });
@@ -97,6 +101,7 @@ export async function webPhoneGrid(browser) {
   await sh.page.setViewportSize(KEYBOARD);
   await pause(sh.page, 1000);
   const under = shSizes().at(-1);
-  check("AC-13 a phone: a shell's pane follows the view under the keyboard", under.rows < open.rows - 5, JSON.stringify({ open, under }));
+  check("AC-13 a phone: a shell's pane follows the view under the keyboard, its window never wider than the view",
+    under.rows < open.rows - 5 && open.most === open.cols && under.most === under.cols, JSON.stringify({ open, under }));
   await sh.page.close();
 }
