@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::client::{reply, request_error};
 use super::sessions::{allowed_now, folder_of, said, window_of};
+use super::startsize;
 use super::Page;
 use crate::app::Shared;
 use crate::tmux::args;
@@ -51,8 +52,11 @@ async fn open(app: &Shared, page: &Arc<Page>, id: &str, side: &str, msg: &Value)
             }
             let window = window_of(&server, &pane).await?;
             let (dir, _) = folder_of(&server, &pane).await;
-            let made = server.run(format!("new-window -d -a -t {window} -c {} -P -F '#{{pane_id}}\t#{{window_id}}'", args::format_arg(&dir)))
-                .await.map_err(|e| format!("No quick shell: {}", said(&e)))?;
+            // at the grid the page says its place gives it (AC-13): its shell's prompt is printed once
+            let grid = startsize::named(msg["cols"].as_u64().unwrap_or(0), msg["rows"].as_u64().unwrap_or(0));
+            let grid = startsize::allowed(grid, &server, &server.session_of(&pane).unwrap_or_default());
+            let line = format!("new-window -d -a -t {window} -c {} -P -F '#{{pane_id}}\t#{{window_id}}'", args::format_arg(&dir));
+            let made = startsize::window(&server, grid, &format!("-t {window}"), line).await.map_err(|e| format!("No quick shell: {}", said(&e)))?;
             let (new_pane, new_window) = made.first().and_then(|l| l.split_once('\t')).ok_or("No quick shell: tmux said nothing")?;
             for line in [format!("set-option -w -t {new_window} @tm-quick {pane}"), format!("set-option -w -t {new_window} @tm-quick-side {side}")] {
                 server.run(line).await.map_err(|e| format!("No quick shell: {}", said(&e)))?;

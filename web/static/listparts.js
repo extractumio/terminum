@@ -6,6 +6,11 @@ import { textForm } from "./render.js";
 /** A JSON value kept on this browser; in private mode, this page's only. */
 export function read(key) { try { return JSON.parse(localStorage.getItem(key) ?? "null"); } catch { return null; } }
 export function write(key, v) { try { if (v) localStorage.setItem(key, JSON.stringify(v)); else localStorage.removeItem(key); } catch { /* private mode */ } }
+/** The grid ([cols, rows]) of the terminal this browser last held, kept by its session page (sizing.js): a session an
+ *  agent is started in from any page of it starts at that grid (terminum.md AC-13); none before a terminal was shown. */
+const GRID = "tm.grid";
+export const keepGrid = (cols, rows) => write(GRID, [cols, rows]);
+export const keptGrid = () => read(GRID) ?? undefined;
 
 /** "1 task", "2 tasks". */
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

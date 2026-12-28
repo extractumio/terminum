@@ -293,6 +293,13 @@ def main():
         check("AC-13 the page that types sizes it", typed and (typed["cols"], typed["rows"]) == (52, 30), typed)
         other.close()
 
+        # AC-13: a quick shell starts at the grid its page named for its place, its shell's prompt printed once
+        ws.send({"t": "quick", "id": first["id"], "side": "bottom", "cols": 91, "rows": 17})
+        quick = ws.until(lambda m: m["t"] in ("quickmade", "error"), 5)
+        check("AC-13 a quick shell starts at the grid the page named for its place", size_of(quick) == "91x17", (quick, size_of(quick)))
+        left = tmux("show-options", "-t", "main", "default-size").strip()
+        check("AC-13 and no size stays on its session", left == "", left)
+
         # AC-14: the tmux server goes away
         tmux("kill-server")
         seen = {"closed": False, "main": False}

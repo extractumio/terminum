@@ -593,9 +593,13 @@ Scenario: AC-13 edge — a coding agent on the normal screen
   And a shell, a full-screen program and an agent on the alternate screen (Claude Code's fullscreen TUI, Codex) are sized as the happy path says
   And terminumd's log names each resize it makes ("sizing.resize"): the page, whether it came through a proxy, the pane, the window's size before and after, and why (the pane opened, the page active, its view, a key)
 Scenario: AC-13 edge — a window made for a page
-  When a page's [+] makes a window or a session (a new window, a clone, a project's window, a new session; not a split, a quick shell or + Session's agent)
+  When a page's [+] makes a window or a session (a new window, a clone, a project's window, a new session; not a split)
   Then it starts at the grid of the view that asked, never at tmux's own size (80×24 on a host): its shell's first prompt is not printed again, re-wrapped, when the page opens it; a pane whose own panels differ from that view's (Files docked there, closed here) is sized once more as it opens
-  And no size stays on the tmux session for it (its default-size is set and unset with the window's making): a window made there later without a page (Dispatcher's) starts at tmux's own size
+  And no size stays on the tmux session for it (its default-size is set and unset with the window's making): a window made there later without a page (Dispatcher's run of a task) starts at tmux's own size
+  When a page asks for a pane's quick shell (AC-88)
+  Then the page names the grid its place gives it (its frame laid out as it will stand, below or at the side, measured and put back before any paint, at the view's text size; a phone, which shows it alone: the view's own) and its window starts at those columns and rows, within AC-13's bounds; a frame 860 px wide or narrower lays its page out as a phone's, so its rows may differ from those named and it is sized once more in height
+  When a human starts an agent's session by + Session (terminum-dispatcher.md AC-142, AC-204), from the board or the session page
+  Then the request names the grid of the terminal that browser last held (the session page keeps it in the browser with every size it sends; an embedded page keeps none) and the session's window starts at it, in a tmux session made for it and in one that stands; a browser that held no terminal names none and the window starts at tmux's own size
   But in the user's own tmux (AC-89) the window starts at the size that tmux gives it: its options are the user's
 Scenario: AC-13 edge — a touch screen's keyboard
   Given an iPhone's page sized %3 to 46×32, Claude Code there in its default TUI (or Codex on the normal screen)
@@ -1474,7 +1478,7 @@ WebSocket messages, page → terminumd:
 | `screens` | `on` | false: the page's terminal is hidden behind Files or View; true: shown again (AC-02) |
 | `new`, `newsession`, `split`, `clone`, `rename`, `renamegroup`, `reorder`, `move`, `kill` | `group`, `name`, `dir`, `id`, `how`, `ids`, `session` | sessions (AC-07) |
 | `project` | `action`… | projects (AC-92) |
-| `quick`, `quickside` | `id`… | quick shell (AC-88) |
+| `quick`, `quickside` | `id`…; `quick`: `cols`, `rows` (the grid its place gives it, AC-13) | quick shell (AC-88) |
 | `addtmux`, `detachtmux`, `tmuxsessions` | `server`, `sessions` or `session` | the user's own tmux (AC-89) |
 | `history`, `scheme` | `lines`; `name` | History lines (AC-19), color scheme (AC-12) |
 | `diag` | `id` | a pane's diagnostics (AC-100) |
@@ -1673,7 +1677,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-09 — scripts/e2e_access.py, scripts/e2e_ws.py, web/test/e2e_signin.mjs, `node web/test/e2e_live.mjs signin` (a renewed context, delayed sign-in installation and a genuine refusal), web/test/proof.test.mjs, terminumd/src/auth/web_tests.rs, terminumd/src/auth/signin_tests.rs, terminumd/src/auth/credential_tests.rs, terminumd/src/auth/checks_tests.rs, terminumd/src/auth/websignin_tests.rs, terminumd/src/umask_tests.rs
 - [x] AC-10 — terminumd/src/auth/checks_tests.rs, scripts/e2e_access.py
 - [x] AC-12 — terminumd/src/theme_tests.rs, web/test/e2e_live.mjs, web/test/e2e_split.mjs, web/test/e2e_liveprogs.mjs
-- [x] AC-13 — `cargo test page::zoom`, `cargo test page::sizing` (a refused resize undone, a resize on its way, an agent's window left as it is, its width kept beside a panel), scripts/e2e_sizing.py (Ask's quote sizes nothing), scripts/e2e_core.py (a new window and session at the page's grid), web/test/e2e_split.mjs (`most` beside a quick shell), web/test/e2e_dock.mjs (`most`), web/test/e2e_ask.mjs (Ask's keys marked), scripts/e2e_attach.py (a window made in the user's own tmux), scripts/e2e_sizestale.py, web/test/e2e_screen.mjs, web/test/e2e_livesplit.mjs, web/test/e2e_live.mjs, web/test/e2e_liveprogs.mjs (real Claude Code looked at: its history holds the answer once), web/test/e2e_phonegrid.mjs (a touch screen's keyboard)
+- [x] AC-13 — `cargo test page::zoom`, `cargo test page::sizing` (a refused resize undone, a resize on its way, an agent's window left as it is, its width kept beside a panel), scripts/e2e_sizing.py (Ask's quote sizes nothing), scripts/e2e_core.py (a new window, a session and a quick shell at the page's grid), scripts/e2e_roles.py (+ Session's window at the grid its request names), web/test/e2e_split.mjs (`most` beside a quick shell; the grid named for one), web/test/e2e_livequick.mjs, web/test/e2e_navsession.mjs and web/test/e2e_sessbox.mjs (+ Session names the browser's grid), web/test/e2e_dock.mjs (`most`), web/test/e2e_ask.mjs (Ask's keys marked), scripts/e2e_attach.py (a window made in the user's own tmux), scripts/e2e_sizestale.py, web/test/e2e_screen.mjs, web/test/e2e_livesplit.mjs, web/test/e2e_live.mjs, web/test/e2e_liveprogs.mjs (real Claude Code looked at: its history holds the answer once), web/test/e2e_phonegrid.mjs (a touch screen's keyboard)
 - [x] AC-18 — web/test/e2e_tmux.mjs, web/test/e2e_hold.mjs, web/test/e2e_phonerow.mjs, web/test/e2e_sheets.mjs, web/test/e2e_fold.mjs, web/test/onekbd.test.mjs, web/test/e2e_touchkeys.mjs (the keyboard's light, a hardware keyboard, the cursor), web/test/e2e_tabhead.mjs (a tablet's header)
 - [x] AC-19 — terminumd/src/settings_tests.rs, web/test/e2e_signin.mjs, web/test/e2e_live.mjs, web/test/e2e_tmux.mjs
 - [x] AC-20 — scripts/bench_load.py, scripts/bench_echo.py, terminumd/benches/frame.rs (`cargo bench frame`)

@@ -14,6 +14,8 @@
 // from a coding agent's pane on the normal screen: it keeps the most rows the view held at its width (AC-13).
 import { banner } from "./banners.js";
 import { caretAt } from "./cursor.js";
+import { keepGrid } from "./listparts.js";
+import { embedded } from "./quick.js";
 
 const $ = (id) => document.getElementById(id);
 const SETTLE = 300;             // ms after the last change of the view before its size is sent
@@ -67,6 +69,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
     if (!holds(g)) return;
     if (!typing && last && last.cols === g.cols && last.rows === g.rows && last.most === g.most) return;
     last = { ...g };
+    if (!embedded) keepGrid(g.cols, g.rows);   // a session started from this browser starts at it (listparts.js)
     send({ t: "size", ...g, typing });
   }
 
@@ -283,6 +286,9 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
      *  hidden, or a sliver). */
     grid: () => { const g = grid(false);   // a pane just opened: its screen is not known yet, an agent's is the normal one as a rule
       return !term.hidden && term.clientWidth && holds(g) ? g : {}; },
+    /** The grid of a terminal as this one in a box w × h px (none named: this one's own): a quick shell's, before
+     *  it is made (quick.js); {} while this one is hidden. */
+    gridIn: (w = term.clientWidth, h = term.clientHeight) => (!term.hidden && term.clientWidth ? view.gridFit(view.chosenSize(), w - term.clientWidth, h - term.clientHeight) : {}),
     /** Another screen sized the pane: drawn as it is until this page sizes it. */
     elsewhere: () => !!elsewhere,
     /** A pane was opened: this view's size goes to terminumd. */

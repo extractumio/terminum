@@ -15,6 +15,7 @@ use super::press::members;
 use super::runs::{self, Phase, Run};
 use super::{firstprompt, pool, start, store, Held};
 use crate::app::Shared;
+use crate::page::startsize::{self, Grid};
 use crate::tasks::agents::{self, Agent};
 use crate::tasks::api::answer;
 use crate::tasks::ops;
@@ -129,6 +130,9 @@ pub(super) struct AdHoc {
     /// files the human added for it (`/api/task-files`, no task's): their paths go into the prompt, on this Mac only
     #[serde(default)]
     files: Vec<String>,
+    /// the columns and rows of the terminal the pressing browser last held: the window starts at them (AC-13)
+    #[serde(default)]
+    grid: Option<[u64; 2]>,
 }
 
 /// A project's agent with no task, + Session's (AC-142), the human's from its first box; with a prompt, that typed
@@ -147,11 +151,13 @@ pub(super) async fn session(app: &Shared, project: &str, body: AdHoc) -> Result<
         }
         runs::add(tx, &Run::of(&ag, host, f, p, None), &[], runs::Started::of(runs::How::Session), ops::now())
     }).await?;
+    let grid = body.grid.and_then(|[cols, rows]| startsize::named(cols, rows));
     let Some(text) = prompt else {
-        let key = launch(app, &run, &server, project, &dir, &a, &[]).await?;
+        let key = open_run(app, &run, &server, (project, &dir, grid), &a, &[], firstprompt::Scope::Human).await?;
+        start::watch(app, &run);
         return Ok(json!({"run": run, "key": key}));
     };
-    Prompted { run, server, project: project.into(), dir, agent: a }
+    Prompted { run, server, project: project.into(), dir, agent: a, grid }
         .open(app, text, firstprompt::Scope::Human).await
 }
 
@@ -161,6 +167,8 @@ pub(super) struct Prompted {
     pub project: String,
     pub dir: String,
     pub agent: Agent,
+    /// the grid its window starts at (AC-13)
+    pub grid: Grid,
 }
 
 impl Prompted {
@@ -169,8 +177,8 @@ impl Prompted {
         let hold = Held::take(app, |d| &d.starting, &self.run).ok_or("Its start is already watched.")?;
         let app = app.clone();
         tokio::spawn(async move {
-            let Prompted { run, server, project, dir, agent } = self;
-            let key = open_run(&app, &run, &server, (&project, &dir), &agent, &[], scope).await?;
+            let Prompted { run, server, project, dir, agent, grid } = self;
+            let key = open_run(&app, &run, &server, (&project, &dir, grid), &agent, &[], scope).await?;
             let typed = firstprompt::type_once(&app, &run, &text, scope).await;
             if typed.is_err() && matches!(scope, firstprompt::Scope::Supervisor) {
                 let id = run.clone();
@@ -187,15 +195,16 @@ impl Prompted {
 
 /// The window of a run just added: opened at its place and watched; one that does not open closes its run. Its key.
 pub(super) async fn launch(app: &Shared, run: &str, server: &Arc<Server>, project: &str, dir: &str, a: &Agent, tasks: &[String]) -> Result<String, String> {
-    let key = open_run(app, run, server, (project, dir), a, tasks, firstprompt::Scope::Human).await?;
+    let key = open_run(app, run, server, (project, dir, None), a, tasks, firstprompt::Scope::Human).await?;
     start::watch(app, run);
     Ok(key)
 }
 
-/// The window of a run just added, opened at its place, not yet watched; one that does not open closes its run.
-async fn open_run(app: &Shared, run: &str, server: &Arc<Server>, (project, dir): (&str, &str), a: &Agent, tasks: &[String], scope: firstprompt::Scope) -> Result<String, String> {
+/// The window of a run just added, opened at its place (its project, its folder, the grid it starts at), not yet
+/// watched; one that does not open closes its run.
+async fn open_run(app: &Shared, run: &str, server: &Arc<Server>, (project, dir, grid): (&str, &str, Grid), a: &Agent, tasks: &[String], scope: firstprompt::Scope) -> Result<String, String> {
     let named = project_named(app, project);
-    let opening = start::Opening { server, project: named.as_ref().map(|(i, n)| (i.as_str(), n.as_str())), folder: dir, command: &a.line, run, tasks, program: &a.kind, agent: &a.id };
+    let opening = start::Opening { server, project: named.as_ref().map(|(i, n)| (i.as_str(), n.as_str())), folder: dir, command: &a.line, run, tasks, program: &a.kind, agent: &a.id, grid };
     let opened = match scope {
         firstprompt::Scope::Human => start::open(app, opening).await,
         firstprompt::Scope::Supervisor => start::open_supervisor(app, opening).await,

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::client::{error, reply, request_error};
+use super::startsize::{self, Grid};
 use super::Page;
 use crate::app::Shared;
 use crate::restore_srv::Exec;
@@ -198,33 +199,22 @@ async fn start_users(app: &Shared, page: &Page, asked_on: Option<&str>, server: 
 /// The grid a window `page` makes in `session` starts at: the page's, so its shell never prints
 /// its prompt at tmux's own size and again, re-wrapped, at the page's (AC-13). None for a page
 /// that sent no grid and in the user's own tmux, whose options stay the user's (AC-89).
-fn grid_for(page: &Page, server: &Server, session: &str) -> Option<(usize, usize)> {
-    page.state.lock().view.filter(|_| !super::sizing_users::users_session(server, session)).map(|v| v.grid)
+fn grid_for(page: &Page, server: &Server, session: &str) -> Grid {
+    let view = page.state.lock().view.map(|v| v.grid);
+    startsize::allowed(view, server, session)
 }
 
-/// A new window at `target` ("-a -t @2": right after it) in `dir`: its pane's id. It starts at
-/// `grid` by its session's default-size, set and unset in the same write, so no later window
-/// (Dispatcher's) gets it; a tmux that refuses the option still makes the window.
-async fn open_window(server: &Server, grid: Option<(usize, usize)>, target: &str, dir: &str) -> Result<String, String> {
-    let at = target.trim_start_matches("-a ");
-    let mut lines = vec![format!("new-window {target} -c {} -P -F '#{{pane_id}}'", args::format_arg(dir))];
-    if let Some((cols, rows)) = grid {
-        lines.insert(0, format!("set-option {at} default-size {cols}x{rows}"));
-        lines.push(format!("set-option -u {at} default-size"));
-    }
-    let made = server.run_all(lines).await.swap_remove(usize::from(grid.is_some())).map_err(|e| format!("No new window: {}", said(&e)))?;
+/// A new window at `target` ("-a -t @2": right after it) in `dir`, at `grid` (startsize.rs): its pane's id.
+async fn open_window(server: &Server, grid: Grid, target: &str, dir: &str) -> Result<String, String> {
+    let line = format!("new-window {target} -c {} -P -F '#{{pane_id}}'", args::format_arg(dir));
+    let made = startsize::window(server, grid, target.trim_start_matches("-a "), line).await.map_err(|e| format!("No new window: {}", said(&e)))?;
     Ok(made.into_iter().next().unwrap_or_default())
 }
 
-/// A new session `name` in `dir`, its window at `grid`: its pane's id, or tmux's error. tmux keeps
-/// a session's "-x -y" as its default-size, unset in the same write (`open_window`).
-async fn make_session(server: &Server, grid: Option<(usize, usize)>, name: &str, dir: &str) -> Result<String, String> {
-    let size = grid.map_or(String::new(), |(cols, rows)| format!("-x {cols} -y {rows} "));
-    let mut lines = vec![format!("new-session -d {size}-s {} -c {} -P -F '#{{pane_id}}'", args::format_arg(name), args::format_arg(dir))];
-    if grid.is_some() {
-        lines.push(format!("set-option -u -t {} default-size", args::quote(&format!("={name}:"))));
-    }
-    Ok(server.run_all(lines).await.swap_remove(0)?.into_iter().next().unwrap_or_default())
+/// A new session `name` in `dir`, its window at `grid`: its pane's id, or tmux's error.
+async fn make_session(server: &Server, grid: Grid, name: &str, dir: &str) -> Result<String, String> {
+    let rest = format!("-c {} -P -F '#{{pane_id}}'", args::format_arg(dir));
+    Ok(startsize::session(server, grid, name, &rest).await?.into_iter().next().unwrap_or_default())
 }
 
 /// Clone (AC-07): a new window right after pane `id`'s, in its folder, with a shell (what runs

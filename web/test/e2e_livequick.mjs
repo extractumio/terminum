@@ -2,12 +2,17 @@
 // AC-88 against a real private terminumd (e2e_live.mjs): the quick shell opens under the shown
 // pane in its folder, takes the keys, is listed under its pane, resizes at its edge, moves to
 // the left, comes back with its pane, and closes with its ×.
+import fs from "node:fs";
+import path from "node:path";
 import { check, within } from "./check.mjs";
 
 const quickText = (page) => page.frameLocator("#quickframe").locator("#screen").innerText().catch(() => "");
 
 export async function liveQuick(page, { tmux, work }) {
   const panes = () => tmux("list-panes", "-a", "-F", "#{pane_id} #{@tm-quick} #{window_width}x#{window_height}").split("\n").filter(Boolean);
+  // AC-13: tmux notes each size the quick shell's window gets, from its making on
+  const sizes = path.join(work, "quick-sizes");
+  for (const hook of ["window-linked", "window-resized"]) tmux("set-hook", "-g", hook, `run-shell "echo '#{hook_window} #{window_width}' >> ${sizes}"`);
   await page.click("#quickbtn");
   await within("AC-88 the quick shell opens below the terminal", () => page.waitForSelector("#quick:not([hidden])", { timeout: 5000 }));
   const marked = panes().find((l) => /^%\d+ %\d+ /.test(l));
@@ -16,7 +21,13 @@ export async function liveQuick(page, { tmux, work }) {
     const d = document.getElementById("quickframe").contentDocument;
     return d?.querySelectorAll("#screen .ln").length > 1 && d.body.classList.contains("embed");
   }, null, { timeout: 8000 }));
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(1500);                 // its page has opened its pane and sized its window
+  for (const hook of ["window-linked", "window-resized"]) tmux("set-hook", "-gu", hook);
+  const its = tmux("display", "-p", "-t", marked?.split(" ")[0] ?? "", "#{window_id}").trim();
+  const widths = (fs.existsSync(sizes) ? fs.readFileSync(sizes, "utf8") : "").split("\n").map((l) => l.split(" ")).filter(([w]) => w === its).map(([, cols]) => cols);
+  // (a page that measured before its terminal font came may name another width in between)
+  check("AC-13 the quick shell's window is made at the columns its page holds, not at tmux's own size",
+    widths.length > 0 && widths[0] === widths.at(-1) && widths[0] !== "120", JSON.stringify({ its, widths }));
   await page.keyboard.type("pwd; echo quick-$((7*6))");
   await page.keyboard.press("Enter");
   await within("AC-88 the keys go to the quick shell, which starts in the pane's folder", async () => {

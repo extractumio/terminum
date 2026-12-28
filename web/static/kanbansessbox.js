@@ -9,7 +9,7 @@
 // be typed then); a failure opens the dock again with the draft, its files and terminumd's words. A start that went in
 // keeps the board: a line under the pool says so, with a link to the session.
 import { askConfirm } from "./dialogs.js";
-import { el, read, write } from "./listparts.js";
+import { el, keptGrid, read, write } from "./listparts.js";
 import { sessionLink } from "./tasklink.js";
 import { $, agentColor, api, fileChips, onFiles, onSend, showError, upload } from "./kanbanutil.js";
 
@@ -104,7 +104,7 @@ export function sessionComposer({ getMeta, dragging, started }) {
     close();
     try {
       const text = area.value.trim();
-      const r = await api(`/api/task-projects/${encodeURIComponent(agent.project)}/session`, { method: "POST", body: { agent: agent.id, ...(text ? { prompt: text } : {}), files: files.map((f) => f.id) } });
+      const r = await api(`/api/task-projects/${encodeURIComponent(agent.project)}/session`, { method: "POST", body: { agent: agent.id, grid: keptGrid(), ...(text ? { prompt: text } : {}), files: files.map((f) => f.id) } });
       if (r.typed === false) {                     // the session stands, the human's: the draft stays to paste there
         missed = area.value;                       // Start waits for a change: a second press would open a second session
         back(`The session started, but its prompt was not typed: ${r.why}. Paste it there yourself.`);
