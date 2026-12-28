@@ -98,6 +98,9 @@ pub(super) fn place_marked(tx: &Transaction, author: &str, task: &Task, status: 
         words = format!("{words}: {why}");
     }
     log(tx, &task.key, author, "move", &words, Some(&data), at)?;
+    if status == "IN PROGRESS" {
+        super::schedules::taken(tx, &task.key)?;       // worked on again, by a RUN, in its window or by a human's own session
+    }
     // however it ended, what its session made stays named on it (terminum-dispatcher.md AC-166)
     if matches!(status, "DONE" | "FAILED") && !anew && let Some(line) = super::closeout::made_line(tx, task)? {
         log(tx, &task.key, super::store::DISPATCHER, "told", &line, None, at)?;

@@ -209,9 +209,12 @@ async fn open_run(app: &Shared, s: &Start, tasks: &[String], scope: firstprompt:
         firstprompt::Scope::Human => start::open(app, opening).await,
         firstprompt::Scope::Supervisor => start::open_supervisor(app, opening).await,
     };
-    if opened.is_err() {
-        let r = s.run.clone();
-        let _ = store(app, move |tx| runs::change(tx, &r, |now| now.state = Phase::Closed).map(drop)).await;
+    if let Err(why) = &opened {
+        let (r, why) = (s.run.clone(), why.clone());
+        let _ = store(app, move |tx| {
+            let r = runs::change(tx, &r, |now| now.state = Phase::Closed)?;
+            r.ids.iter().try_for_each(|id| super::fire::not_opened(tx, id, &why))
+        }).await;
     }
     opened
 }

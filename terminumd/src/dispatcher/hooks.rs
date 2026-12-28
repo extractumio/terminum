@@ -19,7 +19,7 @@ use crate::tmux::hookstate::Whose;
 pub use crate::termtext::good_id;
 
 /// Taking a first prompt and using a task tool prove the same start (AC-157), exactly once.
-fn accept(tx: &rusqlite::Transaction, r: &mut Run) -> Result<bool, String> {
+pub(super) fn accept(tx: &rusqlite::Transaction, r: &mut Run) -> Result<bool, String> {
     if !r.is_starting() {
         return Ok(false);
     }
@@ -28,7 +28,9 @@ fn accept(tx: &rusqlite::Transaction, r: &mut Run) -> Result<bool, String> {
     r.turn_starts();
     let agent = ops::pool_user(tx, &r.agent_id, &r.agent_name)?;
     for id in &r.ids {
-        ops::set_owner(tx, &ops::key_of(tx, id)?, &agent, ops::now())?;
+        let task = ops::key_of(tx, id)?;
+        ops::set_owner(tx, &task, &agent, ops::now())?;
+        crate::tasks::schedules::taken(tx, &task)?;
     }
     move_all(tx, r, "IN PROGRESS", "The agent took it.")?;
     Ok(true)

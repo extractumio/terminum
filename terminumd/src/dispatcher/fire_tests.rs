@@ -128,7 +128,7 @@ fn ac162_a_wait_for_room_called_off_fails_a_task_that_never_ran() {
         assert_eq!(ops::get(tx, &id)?.status, "FAILED", "nothing works on it");
         // one left IN PROGRESS with no run, no wait and its start asked for stops no firing
         let (left, fire) = made(decide(tx, &s, NOW + 25 * 60, false)?);
-        schedules::fire_started(tx, fire, "its prompt")?;
+        schedules::fire_started(tx, fire, Some("its prompt"))?;
         assert_eq!(ops::get(tx, &left)?.status, "IN PROGRESS");
         let (next, _) = made(decide(tx, &s, NOW + 40 * 60, false)?);
         assert_ne!(next, left);

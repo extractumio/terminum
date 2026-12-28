@@ -29,6 +29,8 @@ export const intoStore = (app, sql) => execFileSync("python3", ["-I", "-c", `imp
 store = sqlite3.connect(sys.argv[1], timeout=15)
 store.executescript("PRAGMA trusted_schema = ON; " + sys.stdin.buffer.read().decode("utf-8"))
 store.close()`, path.join(app, "kanban.sqlite")], { input: sql });
+/** Schedule `id` of the private store due at once, an hour of minutes missed; `due` off: not before next year. */
+export const scheduleDue = (app, id, due = true) => intoStore(app, `UPDATE schedules SET ${due ? "cron = '*/1 * * * *', last_due = last_due - 3600" : "cron = '0 0 1 1 *'"} WHERE id = '${id}'`);
 /** Who started the newest run of task `slug` (of no task: + Session's) and how, as the private store keeps them
  *  (terminum-dispatcher.md AC-183): "user way". */
 export function startOf(app, slug = null) {

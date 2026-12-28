@@ -464,7 +464,7 @@ async function listen(retry = false, tried = () => {}) {
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
     side.seen(m);
-    if (m.t === "taskchange") again(m.id, m.history);
+    if (m.t === "taskchange") { again(m.id, m.history); scheduled.changed(m); }
     else if (m.t === "layout") { sessionsCame(m.groups ?? []); form.refresh(); }
     else if (m.t === "build") signin.reloadOnce(m.id, () => document.querySelector("dialog[open]"));   // a draft is kept anyway
     else if (m.t === "taskmarks") needs.came(m);

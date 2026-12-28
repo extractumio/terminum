@@ -311,16 +311,22 @@ pub fn on_cards(tx: &Transaction, keys: &[&str]) -> Result<HashMap<String, CardW
 enum Due {
     Press(String, Value),
     Stays,
+    /// called off: what a human or an agent did with its task decided it, in these words
     Off(String, String),
+    /// it cannot start any more, these words saying why
+    Cannot(String, String),
     /// a task it waited for will not be DONE: a human decides, these words asking (AC-210)
     Asks(String, super::after::Asked),
     Close(String, String),
 }
 
 fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
+    if !stands(tx, w)? {
+        return Ok(Due::Stays);                         // a newer press waits in its place: the next walk's
+    }
     let t = ops::get(tx, &w.task)?;
     let Some(a) = agents::in_project(tx, &w.agent, &w.project)? else {
-        return Ok(Due::Off(t.id, "Its wait was called off: its agent is no longer in the pool. Run it again.".into()));
+        return Ok(Due::Cannot(t.id, "Its wait was called off: its agent is no longer in the pool. Run it again.".into()));
     };
     if t.archived_at.is_some() {
         return Ok(Due::Off(t.id, "Its wait was called off: it was archived.".into()));
@@ -347,6 +353,21 @@ fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
     Ok(Due::Press(t.id, w.body.clone()))
 }
 
+/// Wait `w` as it was read still stands: no newer press took its place.
+fn stands(tx: &Transaction, w: &Wait) -> Result<bool, String> {
+    Ok(of_task(tx, &w.task)?.is_some_and(|now| (now.agent, now.body) == (w.agent.clone(), w.body.clone())))
+}
+
+/// The task of `w` cannot start, `words` saying why: its wait is called off, and a firing's own did not start
+/// (terminum-schedules.md AC-162). One gone meanwhile was called off by a decision, or became a run, each said there.
+fn did_not_start(tx: &Transaction, w: &Wait, words: &str) -> Result<(), String> {
+    if !stands(tx, w)? {
+        return Ok(());
+    }
+    call_off(tx, &w.task, words)?;
+    crate::tasks::schedules::start_failed(tx, &w.task, words).map(drop)
+}
+
 /// Each wait in turn, oldest first: one with room is pressed again as RUN's route would press it now; what that
 /// refuses is said on the task and the wait goes (AC-158). A wait blocked by its project blocks no other.
 pub async fn start_due(app: &Shared) {
@@ -356,6 +377,7 @@ pub async fn start_due(app: &Shared) {
         let decided = super::store(app, move |tx| {
             let d = due(tx, &wanted)?;
             match &d {
+                Due::Cannot(_, words) => did_not_start(tx, &wanted, words)?,
                 Due::Off(_, words) => call_off(tx, &wanted.task, words)?,
                 Due::Asks(id, asked) => super::after::ask(tx, &wanted.task, id, asked)?,
                 _ => {}
@@ -365,12 +387,11 @@ pub async fn start_due(app: &Shared) {
         let id = match decided {
             Ok(Due::Press(id, body)) => {
                 if let Err(why) = super::api::press_again(app, &id, body, true).await {
-                    let (task, words) = (w.task.clone(), format!("Did not start after its wait: {why}"));
-                    let _ = super::store(app, move |tx| call_off(tx, &task, &words)).await;
+                    let _ = super::store(app, move |tx| did_not_start(tx, &w, &format!("Did not start after its wait: {why}"))).await;
                 }
                 id
             }
-            Ok(Due::Off(id, _) | Due::Asks(id, _)) => id,
+            Ok(Due::Off(id, _) | Due::Cannot(id, _) | Due::Asks(id, _)) => id,
             // closed, the next walk presses it, first of the line; one that stays open was said on its task
             Ok(Due::Close(run, key)) => {
                 let _ = super::api::close_idle(app, &run, &key).await;
