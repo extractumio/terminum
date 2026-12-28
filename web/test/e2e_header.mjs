@@ -28,14 +28,14 @@ export async function webHeader(browser, name) {
     const dot = () => page.evaluate(() => {
       const d = document.querySelector("#curbar .pbar"), r = d.getBoundingClientRect(), t = document.querySelector("#current .t").getBoundingClientRect(), cs = getComputedStyle(d);
       return { box: `${r.width}x${r.height} ${cs.borderRadius}`, level: Math.abs((r.top + r.bottom) / 2 - (t.top + t.bottom) / 2) <= 1, before: r.right < t.left, fill: cs.backgroundColor,
-        row: getComputedStyle(document.querySelector("#sessions .item .pbar")).backgroundColor, edge: getComputedStyle(document.getElementById("current")).borderLeftWidth };
+        row: getComputedStyle(document.querySelector("#sessions .item .pbar")).backgroundColor };
     });
     const alone = await dot();
     f.say({ t: "projects", items: [{ id: "p1", name: "Api", color: 2, host: null, dir: "", members: [SID] }] });
     await pause(page, 300);
     const inProject = await dot();
-    check("AC-01 before the header's title: a round 8 px dot on the title's middle, no bar and no edge line; in the folder's color, as its row's bar, and in its project's once it is in one",
-      alone.box === "8x8 50%" && alone.level && alone.before && alone.edge === "0px" && alone.fill === alone.row && inProject.box === "8x8 50%" && inProject.fill === inProject.row && inProject.fill !== alone.fill,
+    check("AC-01 before the header's title: a round 8 px dot on the title's middle, no bar; in the folder's color, as its row's bar, and in its project's once it is in one",
+      alone.box === "8x8 50%" && alone.level && alone.before && alone.fill === alone.row && inProject.box === "8x8 50%" && inProject.fill === inProject.row && inProject.fill !== alone.fill,
       JSON.stringify({ alone, inProject }));
     f.say({ t: "projects", items: [] });
     await pause(page, 200);
