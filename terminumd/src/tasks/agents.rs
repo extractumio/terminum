@@ -95,7 +95,7 @@ fn command_line(kind: &str, command: &str, effort: &str) -> String {
 pub fn other_program(kind: &str, command: &str) -> Option<&'static str> {
     let sets = |w: &str| w.split('/').next().is_some_and(|w| w.contains('='));
     let quoted = |w: &str| w.contains(['\'', '"', '\\']);
-    let first = command.split_whitespace().find(|w| !matches!(*w, "env" | "exec" | "command") && (!sets(w) || quoted(w))).filter(|w| !quoted(w))?;
+    let first = command.split_whitespace().find(|w| !matches!(*w, "env" | "exec" | "command") && (!sets(w) || quoted(w))).filter(|w| !sets(w))?;
     let program = crate::termtext::shell_name(first);
     AGENTS.into_iter().find(|a| *a == program && *a != kind)
 }

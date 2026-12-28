@@ -270,7 +270,7 @@ fn ac291_an_agents_host_is_one_its_project_maps() {
 fn ac137_a_command_that_starts_the_other_kinds_program_is_not_kept_and_a_kept_one_is_said() {
     let with = |kind: &str, command: &str| Given { kind: kind.into(), command: command.into(), ..opus() }.check();
     let codex = "This command starts Codex, and Kind is Claude Code: change one of them.";
-    for command in ["codex", "codex --search", "/opt/homebrew/bin/codex", "env CODEX_HOME=/srv/x codex", "RUST_LOG=a/b exec codex"] {
+    for command in ["codex", "codex --search", "/opt/homebrew/bin/codex", "env CODEX_HOME=/srv/x codex", "RUST_LOG=a/b exec codex", r#""$HOME"/bin/codex"#] {
         assert_eq!(with("claude", command).unwrap_err(), codex, "{command}");
     }
     assert_eq!(with("codex", "claude --model opus").unwrap_err(), "This command starts Claude Code, and Kind is Codex: change one of them.");

@@ -270,14 +270,15 @@ function send(m) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(m));
   else say("Not connected");
 }
-const openSession = async (key) => { if (await windowed.mayLeave()) location.href = sessionUrl(key); };
+const leaving = (go) => async (to) => { if (await windowed.mayLeave()) go(to); };   // from an agent's window, over a task's
+const openSession = leaving((key) => { location.href = sessionUrl(key); });
 const folds = foldedCards((id) => openTask(id));
 const side = boardSessions({ chosen: () => filters().project, openTask, send, narrow, newSession: (p) => p && newSession(projectOf(p.id) ?? p), project: projectOf, agents: () => meta.agents ?? [], readings: () => readings });
 const runs = runWindow({ addAgent: (project) => agents.add(project), noFolder: askFolder, done: (waits) => { if (waits) say(waits); readSoon(); } });
 const composer = sessionComposer({ getMeta: () => meta, dragging: () => dragging, started: readSoon });
 const agents = agentsSection({ getMeta: () => meta, chosen: () => filters().project, reload: loadMeta, slots: () => slots, liveRow: (key) => liveRows.get(key), composer,
   refreshQueue: async (id) => { const got = await load(); return got ? (got.queue?.[id] ?? []) : undefined; },
-  dragging: () => dragging, given: () => dragging ?? (picked.size ? pickedTasks() : null), run: runThem, openSession, readings: () => readings, openTask });
+  dragging: () => dragging, given: () => dragging ?? (picked.size ? pickedTasks() : null), run: runThem, openSession, readings: () => readings, openTask: leaving((id) => openTask(id)) });
 $("sesscompose").before(agents.box);            // the pool's cards, then + Session's dock under them (AC-204)
 const scheduled = scheduledSection({ getMeta: () => meta, chosen: () => filters().project, openTask });
 $("schedbar").append(scheduled.box);
