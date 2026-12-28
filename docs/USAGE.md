@@ -629,11 +629,12 @@ it has no shell and no other tool.
   and Turn off; it has no Close. Only you type into it; no tool closes it.
 - It starts again after its agent exits, its pane closes or the machine reboots. After three failed starts
   within ten minutes it stops, its row says why, and a critical report says so once.
-- **Turn off** takes its tools away at once and ends its agent when its turn is over.
+- **Turn off** takes its tools away at once and ends its agent when its turn is over. Runs it started or
+  queued go on: stop them on the board.
 - Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
   production, secret or change of rules may rest on its word: an instruction, not a wall
   ([SECURITY.md](../SECURITY.md#a-projects-boss)).
-- Not there yet: your standing rules for it, looks by the clock, its reading of and typing into other
+- Not there yet: what your answer about production holds back, your standing rules for it, looks by the clock, its reading of and typing into other
   sessions, and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project
