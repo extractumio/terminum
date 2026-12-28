@@ -828,9 +828,9 @@ Scenario: AC-117 happy path — short and long lines as tiles
 
 Scenario: AC-117 happy path — the line names its project
   Given API-12 of project "Terminum"
-  Then its line reads "Terminum: API-12 waits for you" with the stripe and name of terminum-agents.md AC-39's reminder, on both pages
+  Then its line reads "Terminum: API-12 waits for you" with the dot and name of terminum-agents.md AC-39's reminder, on both pages
   And terminumd says the task's project with its line; the page never guesses it from the ID's prefix
-  And a task of Default has neither stripe nor name
+  And a task of Default has neither dot nor name
 
 Scenario: AC-117 edge — closed and seen
   When the user closes the line, opens the task or moves it on

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // terminum-agents.md AC-39 and terminum-kanban.md AC-117 against a fake terminumd (fake.mjs): a waiting line names its
-// project, "<name>:" (32 characters at most, then "…") and a 4 px stripe in its color at its left edge; a session in no
-// project and a task in Default have neither, and every mark stands where the others' do; a rename shows in place.
+// project, "<name>:" (32 characters at most, then "…") and a round 8 px dot in its color before its mark, no stripe along its
+// side; a session in no project and a task in Default have neither; a rename shows in place.
 import { check, runningIn, until } from "./check.mjs";
 import { drawn, group, item, openPage, SIZES } from "./fake.mjs";
 
@@ -19,9 +19,15 @@ const reveal = async (page) => { if (await page.isVisible('#askcount [data-kind=
 
 const lines = (page) => page.evaluate(() => [...document.querySelectorAll("#asks .ask:not([hidden])")].map((c) => {
   const r = c.getBoundingClientRect(), m = c.querySelector(".state").getBoundingClientRect(), p = c.querySelector(".proj");
-  const shadow = getComputedStyle(c).boxShadow, ink = c.style.getPropertyValue("--proj");
+  const ink = c.style.getPropertyValue("--proj"), d = getComputedStyle(c, "::before"), probe = c.appendChild(document.createElement("i"));
+  probe.style.background = ink;
+  const fill = getComputedStyle(probe).backgroundColor;
+  probe.remove();
   return { text: c.querySelector(".go").textContent, name: p?.textContent ?? null, title: c.querySelector(".go").title, markAt: Math.round(m.left - r.left),
-    stripe: /inset/.test(shadow) && /\b4px 0px 0px/.test(shadow) && !!ink,
+    // the dot: round, 8 px, its project's color, on the line's middle, ending before the mark; no stripe along the side
+    dot: !!ink && d.content !== "none" && `${d.width} ${d.height} ${d.borderRadius}` === "8px 8px 50%" && d.backgroundColor === fill && getComputedStyle(c).boxShadow === "none"
+      && parseFloat(d.left) + 8 < m.left - r.left && Math.abs(c.clientTop + parseFloat(d.top) + parseFloat(d.marginTop) + 4 - r.height / 2) <= 1,
+    plain: d.content === "none",
     ink, nameW: p ? p.getBoundingClientRect().width / r.width : 0, weight: p ? getComputedStyle(p).fontWeight : null };
 }));
 
@@ -39,12 +45,14 @@ export async function webBannerProj(browser, name) {
     await until(async () => (await lines(page)).length === 3, 6000);
     let got = await lines(page);
     const by = (t) => got.find((l) => l.text.includes(t));
-    check(`AC-39 ${at} a session of a project: "<name>:" before its words, weight 600, a stripe in its color`,
-      by("build")?.text.startsWith("Terminum:build waits") && by("build").name === "Terminum:" && by("build").weight === "600" && by("build").stripe, JSON.stringify(got));
+    check(`AC-39 ${at} a session of a project: "<name>:" before its words, weight 600, a round dot in its color before its mark, no stripe along its side`,
+      by("build")?.text.startsWith("Terminum:build waits") && by("build").name === "Terminum:" && by("build").weight === "600" && by("build").dot, JSON.stringify(got));
     check(`AC-39 ${at} a name over 32 characters: its first 32, then "…:", the key's title the whole name`,
       by("portal")?.name === `${[...LONG].slice(0, 32).join("").trimEnd()}…:` && by("portal").title === `Open portal (${LONG})`, JSON.stringify(by("portal")));
-    check(`AC-39 ${at} a session in no project: no stripe, no name, its mark where the others' stand`,
-      by("scratch")?.name === null && !by("scratch").ink && new Set(got.map((l) => l.markAt)).size === 1, JSON.stringify(got));
+    // lines: every mark where the terminal's text starts, the dot in the gutter; tiles have none, so a project's mark stands after its dot
+    const tiles = await page.evaluate(() => matchMedia("(hover: hover) and (min-width: 861px)").matches);
+    check(`AC-39 ${at} a session in no project: no dot, no name; ${tiles ? "a project's tiles' marks 12 px further in, after their dots" : "its mark where the others' stand"}`,
+      by("scratch")?.name === null && !by("scratch").ink && by("scratch").plain && by("build").markAt === by("portal").markAt && by("build").markAt - by("scratch").markAt === (tiles ? 12 : 0), JSON.stringify(got));
     if (size.startsWith("390")) check(`AC-39 ${at} on a phone the name takes at most 45% of the line, nothing scrolls sideways`,
       by("portal").nameW <= 0.451 && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), JSON.stringify(by("portal")));
     await page.evaluate(() => { window.__kept = [...document.querySelectorAll("#asks .ask")].find((c) => c.textContent.includes("portal")); });
@@ -57,9 +65,9 @@ export async function webBannerProj(browser, name) {
     await until(async () => (await page.evaluate(() => document.querySelectorAll("#asks .taskline").length)) === 2, 6000);
     await reveal(page);
     got = await lines(page);
-    check(`AC-117 ${at} a task's line names the project terminumd says, with its stripe`,
-      by("T-7")?.text.startsWith("Terminum:T-7 waits for you") && by("T-7").stripe, JSON.stringify(got));
-    check(`AC-117 ${at} a task in Default: no stripe, no name`, by("T-8")?.name === null && !by("T-8").ink, JSON.stringify(got));
+    check(`AC-117 ${at} a task's line names the project terminumd says, with its dot`,
+      by("T-7")?.text.startsWith("Terminum:T-7 waits for you") && by("T-7").dot, JSON.stringify(got));
+    check(`AC-117 ${at} a task in Default: no dot, no name`, by("T-8")?.name === null && !by("T-8").ink && by("T-8").plain, JSON.stringify(got));
     check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
     await f.context.close();
   }

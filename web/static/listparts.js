@@ -70,7 +70,7 @@ export function shortName(name, most = 32) {
   return cs.length <= most ? name : `${cs.slice(0, most).join("").trimEnd()}…`;
 }
 
-/** A waiting line in its project's stripe and name (terminum-agents.md AC-39, terminum-kanban.md AC-117); `p` none (no
+/** A waiting line with its project's dot and name (terminum-agents.md AC-39, terminum-kanban.md AC-117); `p` none (no
  *  project, Default) takes both off. Written only when changed: the lines are a live region. Answers the whole name
  *  when it was cut, for the key's title. */
 export function tagProject(line, p) {
@@ -86,7 +86,7 @@ export function tagProject(line, p) {
 }
 
 /** In `box`'s lines, which follow a line of the same project (`sameproj`): as tiles such a one leaves the name
- *  out, its stripe saying it (style.css; terminum-kanban.md AC-117). Called as the box changes (askfold.js). */
+ *  out, its dot saying it (style.css; terminum-kanban.md AC-117). Called as the box changes (askfold.js). */
 export function markSameProject(box) {
   let last = null;
   for (const c of box.children) {
