@@ -11,6 +11,7 @@ use super::stage::Theirs;
 use super::*;
 use crate::dispatcher::{unanswered, Held};
 use crate::tasks::ops::Task;
+use crate::tasks::store::DISPATCHER;
 
 const DAY: i64 = 24 * 3600;
 
@@ -35,7 +36,7 @@ fn row(stage: &Theirs, task: &Task) -> Option<kept::Kept> {
 
 /// The walk's try of `task`'s kept answer: whether its card changed.
 async fn tried(stage: &Theirs, task: &Task) -> bool {
-    later::try_one(&stage.app, &row(stage, task).expect("an answer is kept")).await.unwrap()
+    later::try_one(&stage.app, &task.key).await.unwrap()
 }
 
 /// The last line terminum wrote on the task.
@@ -163,7 +164,7 @@ async fn ac285_a_kept_answer_a_try_claimed_and_never_ended_is_not_typed_again() 
     assert!(tried(&stage, &task).await);
     assert!(stage.typed_nothing() && row(&stage, &task).is_none());
     let said = told_last(&stage, &task);
-    assert!(said.contains("while typing it: look in its window") && said.ends_with("It stays here as your comment."), "{said}");
+    assert!(said.contains("while typing it, and it may not have gone: look in its window") && said.ends_with("It stays here as your comment."), "{said}");
     assert!(commented(&history(&stage.app.tasks, &task.id), "Use v2"), "the human's text is never lost");
     assert_eq!(status(&stage, &task), "WAIT FOR HUMAN");
     let seen: Option<String> = stage.app.tasks.with(|tx| tx.query_row("SELECT line_seen FROM tasks WHERE id = ?1", [&task.key], |r| r.get(0)).map_err(ops::sql)).unwrap();
@@ -185,7 +186,7 @@ async fn ac285_a_kept_answer_tmux_took_the_paste_of_ends_whatever_follows() {
     stage.tm.read(&["set-hook", "-g", "after-paste-buffer", &format!("set-option -p -t {} {} 'claude conv-1 t2 working'", stage.pane, crate::tmux::turnmark::OPTION)]);
     assert!(tried(&stage, &task).await);
     assert!(row(&stage, &task).is_none(), "ended once tmux took the paste");
-    assert!(told_last(&stage, &task).starts_with("The kept answer was pasted into its session and not sent: tmux did not take Enter"), "{}", told_last(&stage, &task));
+    assert!(told_last(&stage, &task).starts_with("The kept answer was not sent, and may stand in its session's input box (tmux did not take Enter"), "{}", told_last(&stage, &task));
     assert!(commented(&history(&stage.app.tasks, &task.id), "Use v2"), "the words may still be sent: the agent then reads what it was told of");
     assert!(stage.typed_nothing(), "no Enter");
 }
@@ -250,14 +251,20 @@ async fn ac285_a_try_only_types_or_waits_and_ends_what_its_session_can_no_longer
     // unlinked
     let (_, _, said) = ended_by("later-unlinked", async |stage, task| sql(stage, "UPDATE tasks SET session_key = NULL WHERE id = ?1", task)).await;
     assert!(said.contains("the task is no longer linked to that session"), "{said}");
-    // a run of the task started
-    let (_, _, said) = ended_by("later-run", async |stage, task| {
-        stage.app.tasks.with(|tx| {
-            let run = runs::add(tx, &runs::Run { agent_id: "held".into(), project: task.project.clone(), ..Default::default() }, std::slice::from_ref(&task.key), Default::default(), 1)?;
-            runs::change(tx, &run, |r| r.state = runs::Phase::Working).map(drop)
-        }).unwrap();
+    // a run holds the task while it still waits
+    let run = |stage: &Theirs, task: &Task| stage.app.tasks.with(|tx| {
+        let run = runs::add(tx, &runs::Run { agent_id: "held".into(), project: task.project.clone(), ..Default::default() }, std::slice::from_ref(&task.key), Default::default(), 1)?;
+        runs::change(tx, &run, |r| r.state = runs::Phase::Working).map(drop)
+    }).unwrap();
+    let (stage, task, said) = ended_by("later-run", async |stage, task| run(stage, task)).await;
+    assert!(said.contains("a run of the task was queued or holds it") && commented(&history(&stage.app.tasks, &task.id), "Use v2"), "{said}");
+    // a run that started moved it on: its question waits no more, the text stays in the line alone
+    let (stage, task, said) = ended_by("later-ran", async |stage, task| {
+        run(stage, task);
+        stage.app.tasks.with(|tx| ops::move_to(tx, DISPATCHER, &task.id, "IN PROGRESS", ops::now())).unwrap();
     }).await;
-    assert!(said.contains("a run of the task was started or queued"), "{said}");
+    assert_eq!(said, "The kept answer did not go to its session: its question no longer waits for an answer. It was: Use v2");
+    assert!(!commented(&history(&stage.app.tasks, &task.id), "Use v2"));
     // its agent asked again: the text stays in the line alone, never as the answer to the newer question
     let (stage, task, said) = ended_by("later-asked", async |stage, task| {
         let who = Who { conversation: Some("conv-1".into()), key: stage.key(), agent: "claude".into(), title: "Agent".into(), project: None, dir: None, supervisor: false };
@@ -336,4 +343,56 @@ async fn ac285_ac294_a_kept_answers_end_without_going_starts_the_day_again() {
     assert_eq!(stage.cancel(&task.id).await.0, StatusCode::OK);
     assert_eq!(due(now + DAY - 60), Vec::<String>::new(), "cancelled: a day from then, as from any key that did not move it on");
     assert_eq!(due(now + DAY + 60), vec![task.id.clone()]);
+}
+
+#[tokio::test]
+async fn ac285_a_try_reads_its_answer_anew_and_a_cancelled_one_leaves_nothing() {
+    let (stage, task, question) = kept_at_work("later-anew").await;
+    let old = row(&stage, &task).unwrap();
+    // cancelled and answered again while a walk held the first: the try knows the task alone and types the newer
+    assert_eq!(stage.cancel(&task.id).await.0, StatusCode::OK);
+    let (_, said) = stage.press(&task.id, json!({"choice": "answer", "question": question, "text": "Use v3"})).await;
+    assert_eq!(said["kept"], true, "{said}");
+    hook(&stage, "Stop");
+    assert!(tried(&stage, &task).await);
+    assert_eq!(stage.prompts(1).await.len(), 1);
+    let h = history(&stage.app.tasks, &task.id);
+    assert!(commented(&h, "Use v3") && !commented(&h, "Use v2"), "{h:?}");
+    // an ending with a copy read before: its answer is gone, so nothing of it is written
+    let before = h.len();
+    stage.app.tasks.with(|tx| later::end(tx, &ops::get(tx, &task.id)?, &old, "its session closed")).unwrap();
+    let h = history(&stage.app.tasks, &task.id);
+    assert!(h.len() == before && !commented(&h, "Use v2"), "{h:?}");
+}
+
+#[tokio::test]
+async fn ac285_a_server_that_goes_as_tmux_takes_the_paste_ends_the_kept_answer() {
+    let (stage, task, _) = kept_at_work("later-gone").await;
+    hook(&stage, "Stop");
+    // no answer to the paste, or none to what follows it: nothing says tmux did not take it
+    stage.tm.read(&["set-hook", "-g", "after-paste-buffer", "kill-server"]);
+    assert!(tried(&stage, &task).await);
+    assert!(row(&stage, &task).is_none(), "never released: it could be typed again");
+    assert!(told_last(&stage, &task).starts_with("The kept answer was not sent, and may stand in its session's input box ("), "{}", told_last(&stage, &task));
+    assert!(commented(&history(&stage.app.tasks, &task.id), "Use v2"));
+}
+
+#[tokio::test]
+async fn ac285_only_an_answer_that_could_go_is_kept_and_one_not_read_ends_by_itself() {
+    let stage = Theirs::new("later-fit", "claude", "").await;
+    let (task, question) = stage.asked_here("claude", options());
+    hook(&stage, "UserPromptSubmit");
+    // an option the question does not have, a text over a comment's size: refused at the press, as where they go at once
+    let (status, said) = stage.press(&task.id, json!({"choice": "option", "question": question, "option": "v9"})).await;
+    assert!(status == StatusCode::BAD_REQUEST && row(&stage, &task).is_none(), "{said}");
+    let (_, said) = stage.press(&task.id, json!({"choice": "answer", "question": question, "text": "x".repeat(300_000)})).await;
+    assert_eq!(said["error"].as_str(), Some("Comment: at most 256 KiB"));
+    assert!(row(&stage, &task).is_none());
+    // a kept answer the store holds in words this terminumd does not read: ended, saying what it holds
+    let (_, said) = stage.press(&task.id, json!({"choice": "answer", "question": question, "text": "Use v2"})).await;
+    assert_eq!(said["kept"], true, "{said}");
+    sql(&stage, "UPDATE answer_waits SET body = '{\"was\": \"Use v2\"}' WHERE task = ?1", &task);
+    assert!(tried(&stage, &task).await);
+    let gone: bool = stage.app.tasks.with(|tx| kept::has(tx, &task.key)).map(|has| !has).unwrap();
+    assert!(gone && told_last(&stage, &task).ends_with("It was: {\"was\": \"Use v2\"}"), "{}", told_last(&stage, &task));
 }

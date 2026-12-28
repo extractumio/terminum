@@ -54,10 +54,9 @@ struct Asks {
     report: bool,
 }
 
-/// SQL: task `t` of WAIT FOR HUMAN or FAILED needs its human: a waiting one neither with its answer queued for an agent
-/// (AC-169) nor with one kept for its session (terminum-dispatcher.md AC-285).
+/// SQL: task `t` of WAIT FOR HUMAN or FAILED needs its human: a failed one, or a waiting one not answered yet.
 fn needs_human() -> String {
-    format!("(t.status = 'FAILED' OR (NOT {} AND {}))", crate::dispatcher::waits::queued_task("t"), crate::dispatcher::answer::kept::none_kept("t"))
+    format!("(t.status = 'FAILED' OR {})", crate::dispatcher::answer::kept::unanswered("t"))
 }
 
 /// WAIT FOR HUMAN and FAILED, or only task `one` (its store key) of them; the reason is the one its mover gave with

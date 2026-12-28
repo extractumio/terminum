@@ -3,7 +3,6 @@
 -- the page sent it; `session`: the pane it is for; `typing`: a try claimed it before tmux was touched.
 CREATE TABLE answer_waits (
     task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-    question TEXT NOT NULL,
     session TEXT NOT NULL,
     body TEXT NOT NULL,
     why TEXT NOT NULL,

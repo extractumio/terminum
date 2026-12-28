@@ -42,6 +42,16 @@ impl std::fmt::Display for Miss {
     }
 }
 
+impl Miss {
+    /// What a human's press says of it (RUN's, an answer's).
+    pub(super) fn said(&self) -> String {
+        match self {
+            Miss::NotEmpty(_) => "The session is not at an empty input box: answer there first".to_string(),
+            Miss::Other(why) => format!("Not delivered: {why}"),
+        }
+    }
+}
+
 fn other(why: impl Into<String>) -> Miss {
     Miss::Other(why.into())
 }
@@ -276,14 +286,14 @@ pub(super) async fn human_at(app: &Shared, server: &Server, pane: &str, quiet: D
 /// and its box empty, no tmux mode, no human typing since `since`; tmux judges the mark, the program and the
 /// mode again in the commands that type. A press its pane's turn mark admitted (`by.turn`): the mark's agent must
 /// be the one in front, and tmux judges the mark's value again too.
-pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by: Admitted<'_>, task: &str, text: &str, since: std::time::Instant) -> Result<(), Undelivered> {
+pub(super) async fn open_theirs<'a>(app: &'a Shared, server: &'a Server, pane: &'a str, by: Admitted<'a>, text: &'a str, since: std::time::Instant) -> Result<Open<'a>, Undelivered> {
     let Admitted { mark, turn } = by;
     let before = |miss| Undelivered { miss, pasted: false, lasting: false };
     let never = |miss| Undelivered { miss, pasted: false, lasting: true };
     if has_stray(text) {
         return Err(never(other("the words have control or invisible characters")));
     }
-    let _held = tokio::time::timeout(QUEUE, server.typing(pane).lock_owned()).await
+    let held = tokio::time::timeout(QUEUE, server.typing(pane).lock_owned()).await
         .map_err(|_| before(other("its typing queue did not become available within 5 seconds")))?;
     let key = server.key(pane);
     let said = server.run(format!("display -p -t {pane} '#{{@terminum-run}}\t#{{pane_in_mode}}\t#{{pane_current_command}}'")).await.map_err(|e| before(other(format!("tmux does not answer: {e}"))))?;
@@ -295,31 +305,67 @@ pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by
     if field(1) != "0" {
         return Err(before(other("the pane is in a tmux mode")));
     }
-    let command = field(2);
+    let command = field(2).to_string();
     let marked = turn.and_then(turnmark::parse);
-    let kind = app.hooks.agent_in_front(&key, command)
+    let kind = app.hooks.agent_in_front(&key, &command)
         .ok_or_else(|| never(other(format!("no coding agent runs in front (its program: {command}): answer in its window"))))?;
     if marked.as_ref().is_some_and(|m| m.agent != kind) {
         return Err(never(other(format!("another coding agent runs in front than the one that asked (its program: {command}): answer in its window"))));
     }
-    // idle only on its hooks' word: Claude Code's box reads empty while it works. A record that says its turn's
-    // state decides, also one that came back since the mark admitted the press (another conversation's: never);
-    // with none, the mark's own word
-    let over = || match (app.hooks.heard(&key), &marked) {
-        (Some((session, _)), Some(mark)) if session != mark.session => false,
-        (Some((_, Some(over))), _) => over,
-        _ => marked.is_some(),
-    };
-    let busy = |at| if !over() { Err(other(WORKING)) }
-        else if app.inputs.human_since(&key, at) { Err(other("a human typed in its pane")) } else { Ok(()) };
-    busy(since).map_err(before)?;
+    let open = Open { app, server, pane, by, text, since, key, command, kind, marked, _held: held };
+    open.busy().map_err(before)?;
     empty_box(server, pane, kind).await.map_err(before)?;
-    let client = server.client(pane).ok_or_else(|| before(other("tmux does not answer")))?;
-    let to = Target { pane, client: &client, mark, agent_live: mark.is_some(), command: Some(command), kind, first: false, turn };
-    let busy = &busy;
-    let (entered, pasted) = paste_and_enter(app, server, text, to, crate::inputs::Who::press("dispatcher.answer", task),
-        move |_| async move { busy(since) }).await;
-    entered.map_err(|miss| Undelivered { miss, pasted, lasting: false })
+    Ok(open)
+}
+
+/// A pane AC-285's gate found ready for `text`, its typing queue held: what the store keeps of the answer is written
+/// between this and `deliver`, so a pane that cannot take it has nothing written of it.
+pub(super) struct Open<'a> {
+    app: &'a Shared,
+    server: &'a Server,
+    pane: &'a str,
+    by: Admitted<'a>,
+    text: &'a str,
+    since: std::time::Instant,
+    key: String,
+    command: String,
+    kind: &'static str,
+    marked: Option<turnmark::Mark>,
+    _held: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Open<'_> {
+    /// Idle only on its hooks' word: Claude Code's box reads empty while it works. A record that says its turn's
+    /// state decides, also one that came back since the mark admitted the press (another conversation's: never);
+    /// with none, the mark's own word. And no human typed there since `since`.
+    fn busy(&self) -> Result<(), Miss> {
+        let over = match (self.app.hooks.heard(&self.key), &self.marked) {
+            (Some((session, _)), Some(mark)) if session != mark.session => false,
+            (Some((_, Some(over))), _) => over,
+            _ => self.marked.is_some(),
+        };
+        if !over { Err(other(WORKING)) }
+        else if self.app.inputs.human_since(&self.key, self.since) { Err(other("a human typed in its pane")) } else { Ok(()) }
+    }
+
+    /// Pastes the words for `task` and sends them, every check read again before the paste and before the Enter.
+    pub(super) async fn deliver(self, task: &str) -> Result<(), Undelivered> {
+        let before = |miss| Undelivered { miss, pasted: false, lasting: false };
+        self.busy().map_err(before)?;
+        let client = self.server.client(self.pane).ok_or_else(|| before(other("tmux does not answer")))?;
+        let Admitted { mark, turn } = self.by;
+        let to = Target { pane: self.pane, client: &client, mark, agent_live: mark.is_some(), command: Some(&self.command), kind: self.kind, first: false, turn };
+        let this = &self;
+        let (entered, pasted) = paste_and_enter(self.app, self.server, self.text, to, crate::inputs::Who::press("dispatcher.answer", task),
+            move |_| async move { this.busy() }).await;
+        entered.map_err(|miss| Undelivered { miss, pasted, lasting: false })
+    }
+}
+
+/// `open_theirs`, then `deliver`, with nothing between them.
+#[cfg(test)]
+pub(super) async fn deliver_theirs(app: &Shared, server: &Server, pane: &str, by: Admitted<'_>, task: &str, text: &str, since: std::time::Instant) -> Result<(), Undelivered> {
+    open_theirs(app, server, pane, by, text, since).await?.deliver(task).await
 }
 
 /// Where the gate types: the pane and its server's client, the run's mark the pane must still hold (none: no run's),
@@ -346,12 +392,16 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
         Ok(buffer) => buffer,
         Err(e) => return (Err(other(e)), false),
     };
+    // a paste no answer came to (the link failed, AC-132) may stand in the box: nothing says tmux did not take it
+    let mut unknown = false;
     let pasted = match check(false).await {
-        Ok(()) => guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await
-            .map_err(|error| other(format!("tmux did not take the paste: {error}"))),
+        Ok(()) => guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await.map_err(|error| {
+            unknown = client.no_answer(&error);
+            other(format!("tmux {} the paste: {error}", if unknown { "did not answer" } else { "did not take" }))
+        }),
         Err(miss) => Err(miss),
     };
-    let took = pasted.is_ok();
+    let took = pasted.is_ok() || unknown;
     let shown = match pasted {
         Ok(()) => shown(server, pane, to.kind, text, to.first).await,
         Err(miss) => Err(miss),

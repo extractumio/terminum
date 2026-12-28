@@ -152,11 +152,17 @@ async fn press(State(app): State<Shared>, Path(id): Path<String>, Json(body): Js
     answer(done)
 }
 
-/// The one press, Cancel or try at a time on the task `id`: held while it lasts.
+/// The one press, Cancel or kept answer's try at a time on the task of store key `key`, as a RUN of it: held while
+/// it lasts, none while another is under way.
+fn turn(app: &Shared, key: &str) -> Option<super::Held> {
+    super::Held::take(app, |d| &d.pressing, &format!("task:{key}"))
+}
+
+/// `turn` for a key pressed on task `id`: refused while another is under way.
 async fn hold(app: &Shared, id: &str) -> Result<super::Held, String> {
     let wanted = id.to_string();
     let key = store(app, move |tx| ops::key_of(tx, &wanted)).await?;
-    super::Held::take(app, |d| &d.pressing, &format!("task:{key}")).ok_or_else(|| BUSY.to_string())
+    turn(app, &key).ok_or_else(|| BUSY.to_string())
 }
 
 /// The history's line of a press that went: its choice, the question, the column it left, how it went.
@@ -290,8 +296,6 @@ async fn went_anyway(app: &Shared, id: &str, a: Answered, way: &'static str) -> 
     }
 }
 
-
-
 /// The task `id` its question `a` still waits on, no run holding it: Close and Accept and close may end it.
 fn free(tx: &rusqlite::Transaction, id: &str, a: &Answered) -> Result<ops::Task, String> {
     let t = ops::get(tx, id)?;
@@ -353,23 +357,22 @@ fn archive(tx: &rusqlite::Transaction, id: &str, a: &Answered, text: &str, attac
 /// The answer into a live session the human opened (`answer_type.rs`): typed now, or, where the session cannot take
 /// it now for a reason that passes by itself, kept for it (`answer_kept.rs`); refused where the reason does not.
 async fn typed(app: &Shared, theirs: Theirs, press: Press) -> Result<Value, String> {
-    let words = press.words();
-    match typing::try_typing(app, &theirs, &press.answered, &words, &press.files, false).await? {
-        Tried::Went => {
-            app.dispatcher.later.typed(&theirs.key);
-            Ok(json!({"typed": theirs.key}))
-        }
+    match typing::try_typing(app, &theirs, &press, false).await? {
+        Tried::Went => Ok(json!({"typed": theirs.key})),
         Tried::Pasted(said) | Tried::Missed { said, lasting: true, .. } => Err(said),
         Tried::Missed { why, .. } => keep_for_later(app, &theirs, press, why).await,
     }
 }
 
-/// The press kept for its session, `why` it did not go now: the walk types it once the session can take it.
+/// The press kept for its session, `why` it did not go now: the walk types it once the session can take it. Only
+/// one that could go: its option one of the question's, its text a comment's size.
 async fn keep_for_later(app: &Shared, theirs: &Theirs, press: Press, why: String) -> Result<Value, String> {
+    tried(app, &theirs.task.id, &press.answered).await?;
     let (id, session, said) = (theirs.task.id.clone(), theirs.key.clone(), why.clone());
     store(app, move |tx| {
         let t = ops::get(tx, &id)?;
         choices::still_waits(tx, &t, &press.answered.question)?;
+        ops::check_comment(&press.words())?;
         kept::add(tx, &t.key, &session, &press, &said, ops::now())
     }).await?;
     Ok(json!({"kept": true, "why": why}))

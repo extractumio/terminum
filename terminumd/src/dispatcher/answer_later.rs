@@ -15,12 +15,12 @@ use rusqlite::Transaction;
 use serde_json::{json, Value};
 
 use super::kept::{self, Kept};
-use super::typing::{self, Theirs, Tried, ANOTHER, UNREAD};
-use super::{hold, Choice};
+use super::typing::{self, Theirs, Tried, ANOTHER, READS, UNLINKED, UNREAD};
+use super::{hold, turn, Choice};
 use crate::app::Shared;
 use crate::dispatcher::places::linked_panes;
-use crate::dispatcher::{gate, runs, store, unanswered, waits, Cause, Held};
-use crate::tasks::api::{answer, told};
+use crate::dispatcher::{gate, runs, store, unanswered, waits, Cause};
+use crate::tasks::api::{told, told_answer};
 use crate::tasks::store::{DISPATCHER, HUMAN};
 use crate::tasks::{choices, comments, ops};
 use crate::tmux::PaneState;
@@ -31,7 +31,7 @@ const DAY: i64 = 24 * 3600;
 /// or of terminum's last typing there.
 const QUIET: Duration = Duration::from_secs(60);
 
-fn quiet() -> Duration {
+pub(super) fn quiet() -> Duration {
     QUIET / crate::dispatcher::scale() as u32
 }
 
@@ -63,77 +63,94 @@ impl Tries {
     }
 }
 
-/// What a kept answer says when it ends without going.
-fn not_gone(why: &str) -> String {
-    format!("The kept answer did not go to its session: {why}.")
-}
-
-/// Ends `row` without its going, `why` on its task, which asks for its human again. The human's text stays: as the
-/// human's comment while the question still `waits` (a RUN then carries it), else in the line alone, as a comment
-/// would pass for the answer to a newer question.
-fn end(tx: &Transaction, t: &ops::Task, row: &Kept, why: &str, waits: bool) -> Result<(), String> {
-    let (press, mut words) = (&row.press, not_gone(why));
-    if press.answered.choice != Choice::Answer || !waits {
-        words.push_str(&format!(" It was: {}", press.words()));
-    } else {
-        // a file the sweep took meanwhile never keeps the text from staying
-        comments::keep_human_comment(tx, &t.id, press.text.trim(), &crate::tasks::files::still_free(tx, &press.files)?, ops::now())?;
-        words.push_str(" It stays here as your comment.");
+/// Ends `row` without its going, `why` on its task, which asks for its human again; nothing where it is already
+/// gone (cancelled since it was read). The human's text stays: as the human's comment while the question still waits
+/// (a RUN then carries it), else in the line alone, its files on that line, as a comment would pass for the answer
+/// to a newer question.
+pub(super) fn end(tx: &Transaction, t: &ops::Task, row: &Kept, why: &str) -> Result<(), String> {
+    if !kept::has(tx, &t.key)? {
+        return Ok(());
     }
-    kept::call_off(tx, &t.key, DISPATCHER, &words).map(drop)
+    let (press, mut words) = (&row.press, format!("The kept answer did not go to its session: {why}."));
+    let answer = press.answered.choice == Choice::Answer;
+    // a file the sweep took meanwhile never keeps the text from staying
+    let files = if answer { crate::tasks::files::still_free(tx, &press.files)? } else { Vec::new() };
+    if answer && choices::still_waits(tx, t, &press.answered.question).is_ok() {
+        comments::keep_human_comment(tx, &t.id, press.text.trim(), &files, ops::now())?;
+        words.push_str(" It stays here as your comment.");
+        return kept::call_off(tx, &t.key, DISPATCHER, &words).map(drop);
+    }
+    words.push_str(&format!(" It was: {}", press.words()));
+    match kept::call_off(tx, &t.key, DISPATCHER, &words)? {
+        Some(line) => crate::tasks::files::attach(tx, &files, &t.id, Some(&line)),
+        None => Ok(()),
+    }
 }
 
 /// A task Close or Accept and close ends: its kept answer goes with it, the text as the human's comment.
 pub(super) fn closed(tx: &Transaction, t: &ops::Task) -> Result<(), String> {
     match kept::of_task(tx, &t.key)? {
-        Some(row) => end(tx, t, &row, "the task was closed", true),
+        Some(row) => end(tx, t, &row, "the task was closed"),
         None => Ok(()),
     }
 }
 
-/// What a kept answer stands for now, read anew: the session to try, or nothing more (it ended here).
-fn stands(tx: &Transaction, row: &Kept, now: i64) -> Result<Option<Theirs>, String> {
+/// What the answer kept for `task` stands for now, read anew under its task's turn: the answer and the session to
+/// try, or nothing more: it is gone (cancelled, delivered), or it ended here.
+fn stands(tx: &Transaction, task: &str, now: i64) -> Result<Option<(Kept, Theirs)>, String> {
+    let row = match kept::held(tx, task)? {
+        Some(Ok(row)) => row,
+        None => return Ok(None),
+        // one that is not read is never typed, and holds up no other: it ends with what the store holds of it
+        Some(Err(press)) => {
+            return kept::call_off(tx, task, DISPATCHER, &format!("The kept answer did not go to its session: this terminum does not read it. It was: {press}")).map(|_| None);
+        }
+    };
     let t = ops::get(tx, &row.task)?;
     let question = &row.press.answered.question;
-    let waits = choices::still_waits(tx, &t, question).is_ok();
-    let over = |why: &str| end(tx, &t, row, why, waits).map(|()| None);
+    let over = |why: &str| end(tx, &t, &row, why).map(|()| None);
     if row.typing {
-        return over("terminum stopped, or could not record it, while typing it: look in its window");
+        return over("terminum stopped, or could not record it, while typing it, and it may not have gone: look in its window");
     }
-    if !waits {
+    if choices::still_waits(tx, &t, question).is_err() {
         return over("its question no longer waits for an answer");
     }
     if now - row.at >= DAY {
         let why = format!("its session did not take it in 24 hours ({})", row.why);
-        end(tx, &t, row, &why, true)?;
+        end(tx, &t, &row, &why)?;
         if unanswered::may_fail(tx, &t.key)? {
             crate::tasks::failure::fail(tx, DISPATCHER, &t.id, Cause::Unanswered, &format!("Its answer was kept, and {why}."), now)?;
         }
         return Ok(None);
     }
     if waits::of_task(tx, &t.key)?.is_some() || runs::holding(tx, &t.key)?.is_some() {
-        return over("a run of the task was started or queued");
+        return over("a run of the task was queued or holds it");
     }
     if t.session.as_deref() != Some(row.session.as_str()) {
         return over("the task is no longer linked to that session");
     }
     match typing::theirs(tx, t.clone(), question) {
-        Ok(Some(theirs)) => Ok(Some(theirs)),
+        Ok(Some(theirs)) => Ok(Some((row, theirs))),
         Ok(None) => over("its session is its own run's now"),
         Err(_) => over("its session is Dispatcher's run of other work"),
     }
 }
 
-/// One try of `row`: whether its task's card changed.
-pub(super) async fn try_one(app: &Shared, row: &Kept) -> Result<bool, String> {
-    let Some(_held) = Held::take(app, |d| &d.pressing, &format!("task:{}", row.task)) else { return Ok(false) };
-    let (wanted, now) = (row.clone(), ops::now());
-    let Some(theirs) = store(app, move |tx| stands(tx, &wanted, now)).await? else { return Ok(true) };
-    let task = row.task.clone();
-    let waits_on = |why: String| async move { store(app, move |tx| kept::say(tx, &task, &why)).await };
+/// One try of the answer kept for `task` (its store key): whether its task's card changed.
+pub(super) async fn try_one(app: &Shared, task: &str) -> Result<bool, String> {
+    let Some(_held) = turn(app, task) else { return Ok(false) };
+    let (wanted, now) = (task.to_string(), ops::now());
+    let Some((row, theirs)) = store(app, move |tx| stands(tx, &wanted, now)).await? else { return Ok(true) };
+    let waits_on = |why: String| async {
+        if why == row.why {
+            return Ok(false);
+        }
+        let task = row.task.clone();
+        store(app, move |tx| kept::say(tx, &task, &why)).await
+    };
     let over = |why: &'static str| {
         let (wanted, t) = (row.clone(), theirs.task.clone());
-        async move { store(app, move |tx| end(tx, &t, &wanted, why, true)).await.map(|()| true) }
+        async move { store(app, move |tx| end(tx, &t, &wanted, why)).await.map(|()| true) }
     };
     match linked_panes(app, &theirs.task.id, &[]).await(&theirs.key) {
         PaneState::Open => {}
@@ -145,21 +162,19 @@ pub(super) async fn try_one(app: &Shared, row: &Kept) -> Result<bool, String> {
         return Ok(false);
     }
     let Some((server, pane)) = app.tmux.resolve(&theirs.key) else { return waits_on(UNREAD.to_string()).await };
-    match gate::human_at(app, &server, &pane, quiet()).await {
-        Ok(false) => {}
-        Ok(true) => return waits_on("a human was at its session's keys within the last minute".to_string()).await,
-        Err(e) => return waits_on(format!("tmux does not answer: {e}")).await,
+    match tokio::time::timeout(READS, gate::human_at(app, &server, &pane, quiet())).await {
+        Ok(Ok(false)) => {}
+        Ok(Ok(true)) => return waits_on("a human was at its session's keys within the last minute".to_string()).await,
+        Ok(Err(e)) => return waits_on(format!("tmux does not answer: {e}")).await,
+        Err(_) => return waits_on(UNREAD.to_string()).await,
     }
-    let press = &row.press;
-    match typing::try_typing(app, &theirs, &press.answered, &press.words(), &press.files, true).await {
-        Ok(Tried::Went | Tried::Pasted(_)) => {
-            app.dispatcher.later.typed(&theirs.key);
-            Ok(true)
-        }
+    match typing::try_typing(app, &theirs, &row.press, true).await {
+        Ok(Tried::Went | Tried::Pasted(_)) => Ok(true),
         // another conversation at two tries in a row: a program started in the pane may speak for it a moment
         Ok(Tried::Missed { why, .. }) if why == ANOTHER && row.why == ANOTHER => over(ANOTHER).await,
         Ok(Tried::Missed { why, .. }) => waits_on(why).await,
         Err(why) if why == crate::tasks::files::FILE_GONE => over("a file sent with it is gone").await,
+        Err(why) if why == UNLINKED => over("the task is no longer linked to that session").await,
         Err(why) => waits_on(why).await,
     }
 }
@@ -170,12 +185,15 @@ pub(in crate::dispatcher) async fn due(app: &Shared) {
     if first.elapsed() < quiet() {
         return;
     }
-    let Ok(rows) = store(app, kept::all).await else { return };
-    for row in rows {
-        match try_one(app, &row).await {
-            Ok(true) => told(app, &row.task),
+    let tasks = match store(app, kept::tasks).await {
+        Ok(tasks) => tasks,
+        Err(e) => return tracing::warn!(event = "dispatcher.answer_later", error = %e),
+    };
+    for task in tasks {
+        match try_one(app, &task).await {
+            Ok(true) => told(app, &task),
             Ok(false) => {}
-            Err(e) => tracing::warn!(event = "dispatcher.answer_later", task = %row.task, error = %e),
+            Err(e) => tracing::warn!(event = "dispatcher.answer_later", task = %task, error = %e),
         }
     }
 }
@@ -183,11 +201,7 @@ pub(in crate::dispatcher) async fn due(app: &Shared) {
 /// Cancel: the kept answer of task `id` is gone, its history saying only that it was cancelled; its text and files
 /// go back to the page's field.
 pub(super) async fn cancel(State(app): State<Shared>, Path(id): Path<String>) -> Response {
-    let done = cancelled(&app, &id).await;
-    if done.is_ok() {
-        told(&app, &id);
-    }
-    answer(done)
+    told_answer(&app, &id, cancelled(&app, &id).await)
 }
 
 async fn cancelled(app: &Shared, id: &str) -> Result<Value, String> {

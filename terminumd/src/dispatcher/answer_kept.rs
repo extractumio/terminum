@@ -37,19 +37,27 @@ fn of_row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
 }
 
+/// The row as a kept answer, or, where this terminumd does not read its press, the press as the store holds it.
 fn read((task, session, body, why, typing, at): Row) -> Result<Kept, String> {
-    let press = serde_json::from_str(&body).map_err(|e| format!("a kept answer is not read: {e}"))?;
-    Ok(Kept { task, session, press, why, typing, at })
+    match serde_json::from_str(&body) {
+        Ok(press) => Ok(Kept { task, session, press, why, typing, at }),
+        Err(_) => Err(body),
+    }
 }
 
-/// Every kept answer, oldest first.
-pub(super) fn all(tx: &Transaction) -> Result<Vec<Kept>, String> {
-    rows(tx, &format!("{SELECT} ORDER BY at, rowid"), [], of_row)?.into_iter().map(read).collect()
+/// The tasks with a kept answer, by their store keys, the oldest answer first.
+pub(super) fn tasks(tx: &Transaction) -> Result<Vec<String>, String> {
+    rows(tx, "SELECT task FROM answer_waits ORDER BY at, rowid", [], |r| r.get(0))
+}
+
+/// What is kept for the task of store key `task`: the answer, or, of one not read, its press as the store holds it.
+pub(super) fn held(tx: &Transaction, task: &str) -> Result<Option<Result<Kept, String>>, String> {
+    Ok(tx.query_row(&format!("{SELECT} WHERE task = ?1"), [task], of_row).optional().map_err(sql)?.map(read))
 }
 
 /// The answer kept for the task of store key `task`.
 pub(super) fn of_task(tx: &Transaction, task: &str) -> Result<Option<Kept>, String> {
-    tx.query_row(&format!("{SELECT} WHERE task = ?1"), [task], of_row).optional().map_err(sql)?.map(read).transpose()
+    held(tx, task)?.map(|row| row.map_err(|_| "Its kept answer is not read: the next walk ends it.".to_string())).transpose()
 }
 
 /// Whether an answer is kept for `task`.
@@ -60,8 +68,7 @@ pub(super) fn has(tx: &Transaction, task: &str) -> Result<bool, String> {
 /// Keeps `press` for `task`'s `session`, `why` it did not go now.
 pub(super) fn add(tx: &Transaction, task: &str, session: &str, press: &Press, why: &str, at: i64) -> Result<(), String> {
     let body = serde_json::to_string(press).map_err(|e| e.to_string())?;
-    tx.execute("INSERT INTO answer_waits (task, question, session, body, why, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        (task, &press.answered.question, session, body, why, at)).map(drop).map_err(sql)
+    tx.execute("INSERT INTO answer_waits (task, session, body, why, at) VALUES (?1, ?2, ?3, ?4, ?5)", (task, session, body, why, at)).map(drop).map_err(sql)
 }
 
 /// A try takes `task`'s kept answer before tmux is touched; refused when it is gone or taken.
@@ -83,20 +90,20 @@ pub(super) fn remove(tx: &Transaction, task: &str) -> Result<bool, String> {
 }
 
 /// The kept answer of `task` ends without going, by `author` (terminum, or the human's Cancel), `words` saying so on
-/// it: whether one was kept. Its line asks for the human again (tasks/marks.rs: a line once seen would stay silent),
-/// and its day without an answer counts from now (`ended`).
-pub(super) fn call_off(tx: &Transaction, task: &str, author: &str, words: &str) -> Result<bool, String> {
+/// it: that line's event, or none where no answer was kept. Its line asks for the human again (tasks/marks.rs: a line
+/// once seen would stay silent), and its day without an answer counts from now (`ended`).
+pub(super) fn call_off(tx: &Transaction, task: &str, author: &str, words: &str) -> Result<Option<String>, String> {
     if !remove(tx, task)? {
-        return Ok(false);
+        return Ok(None);
     }
-    ops::log(tx, task, author, "told", words, Some(&serde_json::json!({"answer_kept": "ended"})), ops::now())?;
-    tx.execute("UPDATE tasks SET line_seen = NULL WHERE id = ?1", [task]).map(|_| true).map_err(sql)
+    tx.execute("UPDATE tasks SET line_seen = NULL WHERE id = ?1", [task]).map_err(sql)?;
+    ops::log(tx, task, author, "told", words, Some(&serde_json::json!({"answer_kept": "ended"})), ops::now()).map(Some)
 }
 
 /// SQL: event `e` is the line of a kept answer that ended without going: a day without an answer counts from it
 /// (unanswered.rs), as from a human's key that did not move the task on.
 pub(crate) fn ended(e: &str) -> String {
-    format!("json_extract({e}.data, '$.answer_kept') IS NOT NULL")
+    format!("({e}.kind = 'told' AND json_extract({e}.data, '$.answer_kept') IS NOT NULL)")
 }
 
 /// Why `task`'s kept answer did not go at this try; whether that changed what its card says.
@@ -104,10 +111,10 @@ pub(super) fn say(tx: &Transaction, task: &str, why: &str) -> Result<bool, Strin
     tx.execute("UPDATE answer_waits SET why = ?2 WHERE task = ?1 AND why <> ?2", (task, why)).map(|n| n > 0).map_err(sql)
 }
 
-/// The condition of a task `t` with no answer kept: one with a kept answer waits for no human (unanswered.rs,
-/// tasks/marks.rs).
-pub(crate) fn none_kept(t: &str) -> String {
-    format!("NOT EXISTS (SELECT 1 FROM answer_waits k WHERE k.task = {t}.id)")
+/// SQL: task `t` of WAIT FOR HUMAN is unanswered: no answer is queued for its agent (AC-169) nor kept for its
+/// session; an answered one waits for no human (unanswered.rs, tasks/marks.rs, the Supervisor's measure).
+pub(crate) fn unanswered(t: &str) -> String {
+    format!("(NOT {} AND NOT EXISTS (SELECT 1 FROM answer_waits k WHERE k.task = {t}.id))", crate::dispatcher::waits::queued_task(t))
 }
 
 /// What each card of `keys` says of its kept answer: why it has not gone yet.

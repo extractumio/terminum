@@ -8,7 +8,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::gate::{self, Miss};
+use super::gate;
 use super::runs::{self, How, Phase, Run, Started};
 use super::press::{again_words, answers_of, bring_back, facts, way, ways, with_open, Facts, Way};
 use super::pool;
@@ -339,10 +339,7 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
                     let (id, was) = (r.id.clone(), r.turn_ended);
                     let _ = store(app, move |tx| runs::change(tx, &id, |now| now.turn_ended = was).map(drop)).await;
                 }
-                return Err(match miss {
-                    Miss::NotEmpty(_) => "The session is not at an empty input box: answer there first".to_string(),
-                    Miss::Other(why) => format!("Not delivered: {why}"),
-                });
+                return Err(miss.said());
             }
             went_on(app, &r, &tasks, kept.manager.is_some(), again.through).await
         }

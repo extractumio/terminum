@@ -5,9 +5,9 @@
 
 use std::time::Instant;
 
-use super::{choose, keep, kept, Answered, Choice};
+use super::{choose, keep, kept, Choice, Press};
 use crate::app::Shared;
-use crate::dispatcher::gate::{self, Miss, NotHeld, Undelivered};
+use crate::dispatcher::gate::{self, NotHeld, Undelivered};
 use crate::dispatcher::{runs, store};
 use crate::tasks::ops;
 use crate::tasks::store::{DISPATCHER, HUMAN};
@@ -27,6 +27,10 @@ pub(super) const NO_END: &str = "Its session's agent is at work, or its last tur
 /// Why a kept answer has not gone, in a card's words: the pane holds another conversation.
 pub(super) const ANOTHER: &str = "its session holds another conversation than the one that asked";
 pub(super) const UNREAD: &str = "its session's server is not read now";
+/// The task was linked to another session, or to none, while its answer was on its way.
+pub(super) const UNLINKED: &str = "The task is no longer linked to that session.";
+/// How long a kept answer's try waits for a tmux read before its paste: a host that hangs holds up no walk.
+pub(super) const READS: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A task linked to a session the human opened, the conversation that asked it there, and the mark of its + Session's
 /// run, if one.
@@ -76,65 +80,72 @@ fn not_held(why: NotHeld) -> Tried {
     }
 }
 
-/// What a press says of a miss.
-fn said(miss: &Miss) -> String {
-    match miss {
-        Miss::NotEmpty(_) => "The session is not at an empty input box: answer there first".to_string(),
-        Miss::Other(why) => format!("Not delivered: {why}"),
-    }
-}
-
-/// Tries to type the fixed words of answer `a` into `theirs`' pane, only while it holds the conversation that asked,
-/// on terminumd's record of its hooks or the pane's own mark (`gate::holds`). The answer's comment `text` (Answer's
-/// text, or the other presses' words, as RUN keeps them) and its option are kept first, as the agent reads them by
-/// get_task once the words go in; a try tmux took no paste of keeps nothing. `later`: a kept answer's try, which
-/// claims its row before tmux is touched and ends it once tmux took the paste, so it is typed once whatever follows.
-pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, a: &Answered, text: &str, attached: &[String], later: bool) -> Result<Tried, String> {
-    let since = Instant::now();
+/// Tries to type the fixed words of `press` into `theirs`' pane, only while it holds the conversation that asked, on
+/// terminumd's record of its hooks or the pane's own mark (`gate::holds`), and is ready for them (`gate::open_theirs`):
+/// a pane that is not has nothing written of the answer. Then the answer's comment (Answer's text, or the other
+/// presses' words, as RUN keeps them) and its option are kept, as the agent reads them by get_task once the words go
+/// in; a try tmux took no paste of takes them back. `later`: a kept answer's try, which claims its row before tmux is
+/// touched and ends it once tmux took the paste, so it is typed once whatever follows; no human's key in the pane for
+/// `later::quiet()` before it, and its reads of a host that does not answer are given up after `READS`.
+pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, later: bool) -> Result<Tried, String> {
+    let now = Instant::now();
+    let since = if later { now.checked_sub(super::later::quiet()).unwrap_or(now) } else { now };
     let Theirs { task, key, asker, mark } = theirs;
     let (server, pane) = app.tmux.resolve(key).ok_or("Its session is gone.")?;
-    let turn = match gate::holds(app, &server, &pane, asker.as_deref()).await {
+    let held = gate::holds(app, &server, &pane, asker.as_deref());
+    let turn = match if later { tokio::time::timeout(READS, held).await.unwrap_or(Err(NotHeld::NotRead)) } else { held.await } {
         Ok(turn) => turn,
         Err(why) => return Ok(not_held(why)),
     };
+    let typed = if later { Choice::later(&task.id) } else { press.answered.choice.typed(&task.id) };
+    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref() };
+    let open = match gate::open_theirs(app, &server, &pane, by, &typed, since).await {
+        Ok(open) => open,
+        Err(Undelivered { miss, lasting, .. }) => return Ok(Tried::Missed { said: miss.said(), why: miss.to_string(), lasting }),
+    };
     // the task's own ID, never the route's spelling of it
-    let (id, session, pressed, words, files) = (task.id.clone(), key.clone(), a.clone(), text.to_string(), attached.to_vec());
+    let (id, session, pressed) = (task.id.clone(), key.clone(), press.clone());
     let (comment, chosen) = store(app, move |tx| {
         let t = ops::get(tx, &id)?;
-        choices::still_waits(tx, &t, &pressed.question)?;
+        choices::still_waits(tx, &t, &pressed.answered.question)?;
+        if t.session.as_deref() != Some(session.as_str()) {
+            return Err(UNLINKED.to_string());
+        }
         ops::check_free(tx, &session, &t.key)?;
         if later {
             kept::claim(tx, &t.key)?;
         }
         // the choice first, so a press again after a miss finds its comment the latest and keeps no second one
-        let chosen = choose(tx, &t, &pressed)?;
+        let chosen = choose(tx, &t, &pressed.answered)?;
         // only Answer's files go: the other presses leave the field and its files unsent
-        let files = if pressed.choice == Choice::Answer { &files[..] } else { &[] };
-        let (comment, new) = comments::keep_human_comment(tx, &id, &words, files, ops::now())?;
+        let files = if pressed.answered.choice == Choice::Answer { &pressed.files[..] } else { &[] };
+        let (comment, new) = comments::keep_human_comment(tx, &id, &pressed.words(), files, ops::now())?;
         Ok((new.then_some(comment), chosen))
     }).await?;
-    let typed = if later { Choice::later(&task.id) } else { a.choice.typed(&task.id) };
-    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref() };
     let (id, row) = (task.id.clone(), task.key.clone());
-    match gate::deliver_theirs(app, &server, &pane, by, &task.id, &typed, since).await {
+    let went = open.deliver(&task.id).await;
+    if !matches!(went, Err(Undelivered { pasted: false, .. })) {
+        app.dispatcher.later.typed(key);           // tmux took words there: no other answer's for a minute
+    }
+    match went {
         Err(Undelivered { miss, pasted: false, lasting }) => {
             let events: Vec<String> = comment.into_iter().chain(chosen).collect();
             store(app, move |tx| {
                 events.iter().try_for_each(|event| comments::retract(tx, event))?;
                 if later { kept::release(tx, &row) } else { Ok(()) }
             }).await?;
-            Ok(Tried::Missed { said: said(&miss), why: miss.to_string(), lasting })
+            Ok(Tried::Missed { said: miss.said(), why: miss.to_string(), lasting })
         }
         // pasted, it may still be sent: the agent then reads the answer it was told of
         Err(Undelivered { miss, pasted: true, .. }) => {
             if later {
-                let words = format!("The kept answer was pasted into its session and not sent: {miss}. It stands in its input box: look in its window.");
+                let words = format!("The kept answer was not sent, and may stand in its session's input box ({miss}): look in its window.");
                 store(app, move |tx| kept::call_off(tx, &row, DISPATCHER, &words)).await?;
             }
-            Ok(Tried::Pasted(said(&miss)))
+            Ok(Tried::Pasted(miss.said()))
         }
         Ok(()) => {
-            let pressed = a.clone();
+            let pressed = press.answered.clone();
             store(app, move |tx| {
                 keep(tx, &id, &pressed, "typed")?;
                 ops::move_marked(tx, HUMAN, &id, "IN PROGRESS", Some(("answered", "the human answered on the board")), ops::now())?;

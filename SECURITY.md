@@ -161,7 +161,7 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
   take it at your press (its agent works, its box holds a draft) the page says the answer is kept, and the same
   words are typed later without you at the keys: within 24 hours of the press, while its question still waits
   and you have not cancelled it, every check read anew then, no key of yours in that pane for 60 s (a page's, or
-  a terminal's attached to its tmux session), never again once tmux took the paste; a kept answer starts no run,
+  that of a terminal attached by hand that shows the pane), never again once tmux took the paste or gave no answer to it; a kept answer starts no run,
   and no agent's tool shows, keeps or cancels one. Where terminumd no longer
   holds what the pane's hooks said (it restarted, a host's link dropped), the conversation and its turn's end are
   read from the mark the agent's own hook keeps in the pane's tmux option, and tmux judges that mark again in the
