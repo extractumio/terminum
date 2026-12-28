@@ -97,7 +97,7 @@ Scenario: AC-39 happy path — states
   And done so, its row and the header show a quiet terminal mark after the state's place ("Done; a shell, a monitor or a task it started still runs") while the footer still counts them, read every 6 s (with hooks too, for that pane only); the mark goes when the count goes or a turn of the agent starts, and never shows while it works, waits or failed
   But a count of agents (local agents, teams, background and remote dynamic workflows, cloud sessions) keeps it working however long they run: they end on their own; "← 1 agent" is Claude Code's agents view's count of other background sessions waiting on the user, not this turn's work
   And on a screen without Claude Code's input box (Codex) the last 10 rows saying agents still run ("2 agents still running", "1 subagent is running", "3 background agents are still running", "Waiting for 2 agents") keep it working; "2 agents finished, none running" does not
-  And the row's bar (one color per theme) breathes every 1.4 s while the agent works (with reduced motion too: a state, nothing moves), never while it is done, with that quiet mark or without (next scenario); a dot reads as an unread message; the header's dot (terminum.md AC-01) stands still
+  And the row's bar (its color: terminum.md AC-01, AC-92) breathes every 1.4 s while the agent works (with reduced motion too: a state, nothing moves), never while it is done, with that quiet mark or without (next scenario); a dot reads as an unread message; the header's bar stands still
   And a waiting row's ? goes from the row and the header as soon as the user shows that session (it was seen), and comes back only when the agent waits anew after it stopped waiting
 
 Scenario: AC-39 edge — work it started runs on past the 10 minutes
@@ -131,13 +131,13 @@ Scenario: AC-39 edge — a turn's end is never lost
 
 Scenario: AC-39 happy path — reminders
   When an agent in a pane not shown has waited 2.5 s
-  Then "<title> waits for your answer" stands at the terminal's top under the banners: a tile for each waiting session, laid out as `terminum-kanban.md` AC-117's tiles, the first starting where the terminal's text does (three at most on a computer, the third with "+N more"; where the floating buttons float they fold into `terminum-kanban.md` AC-117's two counters, opened there as lines across the sheet), its ? in the waiting yellow on a faint tint of it (no card, no shadow); a tile that follows one of the same project leaves its project's name out, its stripe saying it; a click opens that pane, × closes it; it goes 2.5 s after the pane stops waiting or when shown; a reminder closed or seen comes back only when the pane asks again
+  Then "<title> waits for your answer" stands at the terminal's top under the banners: a tile for each waiting session, laid out as `terminum-kanban.md` AC-117's tiles, the first starting where the terminal's text does (three at most on a computer, the third with "+N more"; where the floating buttons float they fold into `terminum-kanban.md` AC-117's two counters, opened there as lines across the sheet), its ? in the waiting yellow on a faint tint of it (no card, no shadow); a tile that follows one of the same project leaves its project's name out, its dot saying it; a click opens that pane, × closes it; it goes 2.5 s after the pane stops waiting or when shown; a reminder closed or seen comes back only when the pane asks again
 
 Scenario: AC-39 happy path — a reminder names its project
   Given the waiting session belongs to project "Terminum" (as the list places it: a window's other panes and quick shells go with their session)
-  Then its reminder reads "Terminum: <title> waits for your answer": the name in weight 600, in the project's color mixed as the list's project header, a 4 px stripe of the project's color down the line's left edge, the ? still where the terminal's text starts
+  Then its reminder reads "Terminum: <title> waits for your answer": the name in weight 600, in the project's color mixed as the list's project header, a round 8 px dot of the project's color before the ?, on the line's middle, in the gutter of a line, whose ? stays where the terminal's text starts, and inside a tile, whose ? follows it; never a stripe along the line's side
   And a name of more than 32 characters shows its first 32 (counted as characters, never splitting one) then "…", and the line's tooltip holds the whole name; on a narrow screen the name takes at most 45% of the line
-  And a session in no project has neither stripe nor name, its ? where the others' stand
+  And a session in no project has neither dot nor name, its line's ? where the others' stand
   When the project is renamed, recolored, or the session moves to another project
   Then the line changes in place, never removed and added again
 
