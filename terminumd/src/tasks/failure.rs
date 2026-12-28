@@ -7,6 +7,9 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::ops::{self, sql, Task};
+use super::{agents, schedules};
+use crate::cli::agentsetup::label;
+use crate::dispatcher::runs;
 
 /// What failed a task, by what running it again takes. Its code is kept on the move (`$.cause`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +46,10 @@ const ALL: [Cause; 12] = [Cause::Interrupted, Cause::Unanswered, Cause::TurnFail
 /// What RUN does with a task (terminum-dispatcher.md AC-122): whose agent has a conversation, and with none.
 const GOES_ON: &str = "it goes on in its agent's conversation";
 const STARTS: &str = "a new conversation starts with the task's text and its comments";
+
+/// How the reason begins of a session whose window opened and whose agent did not take its task
+/// (terminum-dispatcher.md AC-121).
+pub(crate) const DID_NOT_START: &str = "Session did not start: ";
 
 impl Cause {
     pub fn code(self) -> &'static str {
@@ -146,12 +153,38 @@ pub(super) fn by_agent(tx: &Transaction, me: &str, t: &Task, args: &Value, at: i
     fail_with(tx, me, id, kept, &why, at)
 }
 
+/// A session of `t` that did not start, `run` its last: the agent and the command line it ran, without secrets, and what
+/// to do: what to put right, the agent Run starts on, and whether its schedule starts it so again.
+fn failed_start(tx: &Transaction, t: &Task, run: &runs::Run) -> Result<(Value, String), String> {
+    let agent = agents::in_project(tx, &run.agent_id, &t.project)?;
+    let name = agent.as_ref().map_or(&run.agent_name, |a| &a.name);
+    let as_it_ran = agent.as_ref().filter(|a| a.line == run.command);
+    let press = match (&agent, as_it_ran) {
+        (None, _) => format!("{name} is no longer in the pool. Press Run"),
+        (_, None) => format!("{name} has been changed since. Press Run"),
+        (_, Some(a)) => match agents::other_program(&a.kind, &a.command) {
+            Some(other) => format!("{name}'s command starts {}, and its Kind is {}: change one of them in its window, then press Run", label(other), label(&a.kind)),
+            None => format!("Put right what the reason names, in {name}'s command or where it starts, then press Run"),
+        },
+    };
+    let on = match agents::starts_on(tx, t)? {
+        Some(a) if a.id == run.agent_id => format!(": it starts on {}.", a.name),
+        Some(a) => format!(": it starts on {}; Agent, in this window, chooses another.", a.name),
+        None => " and choose its agent.".into(),
+    };
+    let again = schedules::of_task(tx, &t.key)?.filter(|s| as_it_ran.is_some() && !s.paused && s.deleted_at.is_none() && s.agent == run.agent_id)
+        .map(|s| format!(" Until then {} starts it the same way at each firing.", s.key)).unwrap_or_default();
+    let start = json!({"agent": name, "agent_id": agent.as_ref().map(|a| &a.id), "command": crate::sent::redact(&run.command)});
+    Ok((start, format!("{press}{on}{again}")))
+}
+
 /// Why `t` failed, for its window and the tools (AC-296); none unless it stands in FAILED.
 pub fn of(tx: &Transaction, t: &Task) -> Result<Option<Value>, String> {
     if t.status != "FAILED" {
         return Ok(None);
     }
-    let run = if crate::dispatcher::runs::last_of(tx, &t.key)?.is_some_and(|r| r.agent_session.is_some()) { GOES_ON } else { STARTS };
+    let last = runs::last_of(tx, &t.key)?;
+    let run = if last.as_ref().is_some_and(|r| r.agent_session.is_some()) { GOES_ON } else { STARTS };
     // a move of before a reason was required: an agent's comment just before it said why, never a question
     let moved = tx.query_row(&format!("SELECT m.at, u.name, m.text, json_extract(m.data, '$.cause'), json_extract(m.data, '$.waits_for'), coalesce({why},
             (SELECT c.text FROM events c WHERE u.kind = 'agent' AND c.task = m.task AND c.kind = 'comment' AND c.author = m.author AND c.rowid < m.rowid
@@ -173,7 +206,16 @@ pub fn of(tx: &Transaction, t: &Task) -> Result<Option<Value>, String> {
     }
     // no reason at all: its own words, who moved it
     let why = why.or(words).unwrap_or_default();
-    Ok(Some(json!({"why": why, "by": by, "at": at, "cause": cause.code(), "recoverable": recoverable, "recover": recover})))
+    let mut start = None;
+    if let Some(run) = last.filter(|_| cause == Cause::NotStarted && why.starts_with(DID_NOT_START)) {
+        let (what, steps) = failed_start(tx, t, &run)?;
+        (start, recover) = (Some(what), steps);
+    }
+    let mut said = json!({"why": why, "by": by, "at": at, "cause": cause.code(), "recoverable": recoverable, "recover": recover});
+    if let Some(start) = start {
+        said["start"] = start;
+    }
+    Ok(Some(said))
 }
 
 #[cfg(test)]

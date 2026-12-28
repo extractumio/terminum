@@ -237,7 +237,8 @@ pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &s
         StartMiss::Other(why) => (None, why.to_string()),
     };
     let shown = crate::sent::redact(&tail.join("\n"));
-    let words = if shown.is_empty() { format!("Session did not start: {why}") } else { format!("Session did not start: {why}\n\n```\n{shown}\n```") };
+    let said = format!("{}{why}", crate::tasks::failure::DID_NOT_START);
+    let words = if shown.is_empty() { said } else { format!("{said}\n\n```\n{shown}\n```") };
     if r.ad_hoc() {                                    // no task to say it on: the pages say it (AC-142)
         super::acts::note(app, format!("{} did not start: {why}", r.kind));
     }

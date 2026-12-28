@@ -288,9 +288,16 @@ Scenario Outline: AC-137 failure — refused where it was typed
     | no project, by a request | An agent needs a project. |
     | no command | An agent needs a command. |
     | a command of 1,001 characters | An agent's command is 1000 characters at most. |
+    | "codex", "/opt/homebrew/bin/codex" or "env X=1 codex" under Claude Code | This command starts Codex, and Kind is Claude Code: change one of them. |
+    | "claude --model opus" under Codex | This command starts Claude Code, and Kind is Codex: change one of them. |
     | a command holding a line break, another control character, or a character that hides what it reads | An agent's command is one line, with no control or invisible characters. |
     | 0 or 101 at once | At once is 1 to 100. |
     | a limit that is no positive number | A limit is a positive number of million tokens, or empty. |
+
+Scenario: AC-137 edge — a command terminum cannot judge
+  When the user keeps, under Claude Code, a function's or a script's name (claude-work, codex-as-claude) or a command that begins with another program (nice codex)
+  Then it is kept as typed: only a command whose first word, after env, exec or a variable's assignment, is the other kind's program is refused
+  And an agent kept so before terminum judged it stays, its window saying those words as it opens
 
 Scenario: AC-137 failure — not an agent's to change
   When an agent calls any tool of `terminum mcp`

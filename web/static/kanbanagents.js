@@ -12,7 +12,7 @@ import { asTyped } from "./astyped.js";
 import { slotState } from "./cardstate.js";
 import { queueKey, queueList } from "./kanbanqueue.js";
 import { rail } from "./kanbanrail.js";
-import { $, agentColor, agentsOf, api, button, fillSelect, guardCancel, keptRings, onlyProject, projectOptions, showError, slotsUsed } from "./kanbanutil.js";
+import { $, agentColor, agentsOf, api, button, fillSelect, guardCancel, keptRings, onlyProject, projectOptions, say as sayOnBoard, showError, slotsUsed } from "./kanbanutil.js";
 
 const KINDS = ["claude", "codex"];                 // their commands are their names: what a kind fills in
 
@@ -210,7 +210,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
     fillEfforts(v.effort);
     fillHosts(v.host ?? "");
     showView(a);
-    say("");
+    say(a?.wrong ?? "");                           // one kept before terminumd judged its command (AC-137)
     queue.show(a, a ? queueOf(a) : [], true);
     $("agenthead").textContent = a ? a.name : "Add agent";
     $("agentok").textContent = a ? "Save" : "Add";
@@ -273,5 +273,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
     open(null, false, project);
     return new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
   };
-  return { box, draw, add, rows };
+  /** The window of agent `id`, from a task's window; one gone meanwhile is said. */
+  const openId = (id) => { const a = getMeta().agents.find((x) => x.id === id); if (a) open(a); else sayOnBoard("That agent is gone."); };
+  return { box, draw, add, rows, openId };
 }

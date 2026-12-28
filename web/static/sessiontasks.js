@@ -8,7 +8,7 @@ import { plural, read, write } from "./listparts.js";
 import { $, api, readMeta, say, statusBox } from "./kanbanutil.js";
 import { taskWindow } from "./kanbanwin.js";
 import { runWindow } from "./kanbanrun.js";
-import { newTaskUrl, taskUrl } from "./tasklink.js";
+import { agentUrl, newTaskUrl, routineUrl, taskUrl } from "./tasklink.js";
 import { recordTasks } from "./converttask.js";
 import { boardFor } from "./sections.js";
 
@@ -110,7 +110,8 @@ export function sessionTasks({ sid, name, toast, placed, panes, projects }) {
       if (!windowed) {
         const runs = runWindow({ addAgent: () => { location.href = "/kanban/"; }, noFolder: (_, words) => say(words), done: () => windowed.refresh() });
         windowed = taskWindow({ getMeta: () => meta, runs, openTask: open,
-          newSubtask: (t) => { location.href = newTaskUrl("", t.project, t.id); } });
+          newSubtask: (t) => { location.href = newTaskUrl("", t.project, t.id); },
+          openAgent: (id) => { location.href = agentUrl(id); }, openSchedule: (key) => { location.href = routineUrl(key); } });
       }
       await windowed.open(id);
     } catch (e) { say(`${e.message} (${taskUrl(id)})`); }

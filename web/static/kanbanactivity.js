@@ -37,14 +37,22 @@ function reactsTo(t) {
 const RECOVERY = new Map([[true, ["Recoverable", "st-wait-for-human"]], [false, ["Not recoverable", "st-failed"]], [null, ["Cause unknown", ""]]]);
 
 /** Why a task failed (terminum-kanban.md AC-296), all of it terminumd's: who failed it and when, the reason, whether it
- *  can be run again and what to do; a card in the danger color. */
-function failureRow(f) {
+ *  can be run again and what to do; a card in the danger color. For a session that did not start, also what was run:
+ *  its agent, whose name opens its window by `openAgent(id)` while the pool has it, and the command line. */
+function failureRow(f, openAgent) {
   const li = el("li", "ev ev-comment ev-failure"), head = el("div", "evhead");
   if (f.by) head.append(el("strong", null, f.by), timeOf(f.at, shortStamp(f.at)));
   const said = el("div", "markdown"), way = el("div", "evrecover"), [label, box] = RECOVERY.get(f.recoverable ?? null);
   renderInto(said, f.why);
   way.append(el("span", `stbox word ${box}`, label), el("p", null, f.recover));
-  li.append(head, said, way);
+  li.append(head, said);
+  if (f.start) {
+    const ran = el("p", "evstart markdown"), { agent, agent_id: id, command } = f.start;
+    const who = id ? Object.assign(button("linklike", agent, () => openAgent(id)), { title: "Open its window" }) : agent;
+    ran.append(who, " ran ", el("code", null, command));
+    li.append(ran);
+  }
+  li.append(way);
   return li;
 }
 
@@ -52,7 +60,7 @@ function failureRow(f) {
  *  asks, then runs; `asked`: the waiting question's keys (kanbananswer.js answerKeys), its options' keys going with
  *  them. Answers `lead`: the part that stands first, or null (always with `leads` off: all of it reads in order); and
  *  `rest`: the conversation, without what leads. */
-export function activity(t, { refresh, confirmed, asked, leads = true }) {
+export function activity(t, { refresh, confirmed, asked, openAgent, leads = true }) {
   // what each question's recorded choice picked, one option for each of its decisions
   const choices = new Map(t.history.filter((e) => e.choice).map((e) => [e.choice.question, e.choice.options ?? [e.choice.option]]));
   const questions = new Map(t.history.filter((e) => e.question).map((e) => [e.id, decisionsOf(e.question)]));
@@ -171,7 +179,7 @@ export function activity(t, { refresh, confirmed, asked, leads = true }) {
   const failed = leads ? t.failure : null, first = leads ? reactsTo(t) : null, others = t.history.filter((e) => e !== first?.e);
   const comments = others.filter((e) => e.kind === "comment").length, lead = failed || first;
   return {
-    lead: failed ? part("leads", "Why it failed", [failureRow(failed)]) : first ? part("leads", first.heading, [eventRow(first.e)]) : null,
+    lead: failed ? part("leads", "Why it failed", [failureRow(failed, openAgent)]) : first ? part("leads", first.heading, [eventRow(first.e)]) : null,
     rest: lead ? part("activity", `Earlier ${comments} · newest first`, others.reverse().map(eventRow)) : part("activity", `Conversation ${comments}`, others.map(eventRow)),
   };
 }

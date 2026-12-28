@@ -16,6 +16,7 @@ use super::ops::{rows, sql};
 use super::store::DEFAULT_PROJECT;
 use crate::app::Shared;
 use crate::termtext::{has_control, stray};
+use crate::cli::agentsetup::label;
 use crate::tmux::hookstate::AGENTS;
 
 const MOST_NAME: usize = 40;
@@ -88,6 +89,20 @@ fn command_line(kind: &str, command: &str, effort: &str) -> String {
     format!("{command}{}{effort}", inline_words(kind, command))
 }
 
+/// The other kind's program when `command` plainly starts it, by its file's name: `codex` under Claude Code. Its first
+/// word after variables, `env` and `exec`; a shell function's or a script's own name, or a command that begins with
+/// another program, is not judged (AC-137).
+pub fn other_program(kind: &str, command: &str) -> Option<&'static str> {
+    let first = command.split_whitespace().find(|w| !matches!(*w, "env" | "exec" | "command") && !w.split('/').next().is_some_and(|w| w.contains('=')))?;
+    let program = first.rsplit('/').next()?;
+    AGENTS.into_iter().find(|a| *a == program && *a != kind)
+}
+
+/// Why an agent of `kind` does not run by `command`: its window says it, and keeps no such pair.
+fn wrong_kind(kind: &str, command: &str) -> Option<String> {
+    other_program(kind, command).map(|other| format!("This command starts {}, and Kind is {}: change one of them.", label(other), label(kind)))
+}
+
 /// What a page keeps, trimmed.
 pub(crate) struct Given {
     /// a new one's project; a change never moves one
@@ -143,6 +158,9 @@ impl Given {
         }
         if has_control(&self.command) {
             return Err("An agent's command is one line, with no control or invisible characters.".into());
+        }
+        if let Some(words) = wrong_kind(&self.kind, &self.command) {
+            return Err(words);
         }
         if !self.effort.is_empty() {
             if !EFFORTS.iter().any(|(kind, levels)| *kind == self.kind && levels.contains(&self.effort.as_str())) {
@@ -240,13 +258,34 @@ pub fn of(tx: &Transaction, project: Option<&str>) -> Result<Vec<Agent>, String>
     project.map_or_else(|| list(tx), |p| of_project(tx, p))
 }
 
-/// `project`'s pool, or every pool, as a page shows it: each with what it spent in the last 7 and 30 days (AC-143).
+/// The agent a Run of `t` starts on at once (terminum-dispatcher.md AC-122): the one chosen for it, the last its project
+/// used, or the pool's only one. None: RUN's window asks for one, Run goes on where the task's last run is, or a
+/// session a human linked stands in its way.
+pub fn starts_on(tx: &Transaction, t: &super::ops::Task) -> Result<Option<Agent>, String> {
+    use crate::dispatcher::runs::{self, Phase};
+    let last = runs::last_of(tx, &t.key)?;
+    let goes_on = last.as_ref().is_some_and(|r| r.agent_session.is_some() || !(r.is_over() || r.state == Phase::Gone));
+    if goes_on || (t.session.is_some() && last.is_none_or(|r| r.pane_key != t.session)) {
+        return Ok(None);
+    }
+    let mut pool = of_project(tx, &t.project)?;
+    for id in [super::auto::agent_of(tx, &t.key)?, runs::last_agent(tx, &t.project)?].into_iter().flatten() {
+        if let Some(i) = pool.iter().position(|a| a.id == id) {
+            return Ok(Some(pool.swap_remove(i)));
+        }
+    }
+    Ok(if pool.len() == 1 { pool.pop() } else { None })
+}
+
+/// `project`'s pool, or every pool, as a page shows it: each with what it spent in the last 7 and 30 days (AC-143), and
+/// what is wrong with one kept before its command was judged (AC-137).
 pub fn listed(tx: &Transaction, now: i64, project: Option<&str>) -> Result<Vec<Value>, String> {
     let spent = crate::dispatcher::usage::of_agents(tx, now)?;
-    Ok(of(tx, project)?.into_iter().map(|a| {
+    Ok(of(tx, project)?.iter().map(|a| {
         let (week, month) = spent.get(&a.id).copied().unwrap_or((0, 0));
         let mut v = json!(a);
         v["spent"] = json!({"week": week, "month": month});
+        v["wrong"] = json!(wrong_kind(&a.kind, &a.command));
         v
     }).collect())
 }

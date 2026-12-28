@@ -20,7 +20,7 @@ pub(super) async fn window(State(app): State<Shared>, Path(id): Path<String>) ->
         let kept = crate::dispatcher::answer::kept::on_cards(tx, &[&t.key])?.remove(&t.key);
         let kids = query::subtasks(tx, &t.key)?;
         let from = super::schedules::of_task(tx, &t.key)?.map(|s| json!({"key": s.key, "title": s.title}));
-        let runs_on = super::auto::agent_of(tx, &t.key)?;
+        let runs_on = (super::auto::agent_of(tx, &t.key)?, super::agents::starts_on(tx, &t)?.map(|a| json!({"id": a.id, "name": a.name})));
         let lists = super::attrs::lists_of(tx, &t.key)?;
         let active_question = super::choices::asked(tx, &t)?;
         let reports = crate::reports::inbox::of_task(tx, &t.key)?;
@@ -53,7 +53,9 @@ pub(super) async fn window(State(app): State<Shared>, Path(id): Path<String>) ->
             v["answer_kept"] = json!(why);            // its answer waits for its session (terminum-dispatcher.md AC-285)
         }
         v["schedule"] = json!(from);
-        v["runs_on"] = json!(runs_on);                // the agent a human chose to run it (terminum-dispatcher.md AC-170)
+        let (chosen, starts_on) = runs_on;
+        v["runs_on"] = json!(chosen);                 // the agent a human chose to run it (terminum-dispatcher.md AC-170)
+        v["starts_on"] = json!(starts_on);            // the one Run starts it on at once, said before the press (AC-122)
         if let Some(agent) = agent {
             v["agent"] = agent;
         }

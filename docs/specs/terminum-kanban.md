@@ -1045,6 +1045,16 @@ Scenario: AC-296 edge — its next run fails before its agent takes it
   Then API-12 failed anew: its window says that failure, "Conversation … could not be continued: …" with "Press Run from scratch, on its Status line: a new conversation starts with the task's text and its comments.", never the steps of the failure before
   And its history keeps both; its line (AC-117) says the new one
 
+Scenario: AC-296 failure — its session did not start
+  Given Opus, of kind Claude Code, whose command is "codex", and API-12, FAILED for "Session did not start: the program ended with exit 2" and the screen it left (terminum-dispatcher.md AC-121)
+  When the user opens its window
+  Then under the reason stands "Opus ran codex --effort high": the command line as that run had it, its secrets left out as in the sent history (terminum-terminal.md AC-90); a press on Opus opens that agent's window (terminum-dispatcher.md AC-137), from the session page on the board
+  And the steps say "Opus's command starts Codex, and its Kind is Claude Code: change one of them in its window, then press Run: it starts on Opus."; for another cause "Put right what the reason names, in Opus's command or where it starts, then press Run: it starts on Opus."
+  And once Opus's command is another they say "Opus has been changed since. Press Run: it starts on Opus."; with Opus deleted, "Opus is no longer in the pool.", its name no link
+  And where Run would start another agent than Opus they name that one, and that Agent, in this window, chooses another; where terminum does not know which, "press Run and choose its agent."
+  And for a routine's task, while its routine is not paused and Opus as it was, they end "Until then SCH-1 starts it the same way at each firing."
+  But a start refused before anything ran (no folder, no hooks, a wait called off) names no command: its steps are its cause's
+
 Scenario: AC-296 edge — a failure older than the causes
   Given a store in which tasks failed before a move kept its cause
   When terminumd upgrades it
@@ -1422,7 +1432,7 @@ Scenario: AC-150 happy path — listed and opened
   When the user presses it
   Then its pane lists API-30…API-33, each its ID in its status's box and its title cut at 80 characters
   When the user presses API-31
-  Then the board's own task window opens over the session page: the same parts, keys, RUN and its window; New subtask goes to the board's new-task window
+  Then the board's own task window opens over the session page: the same parts, keys, RUN and its window; New subtask goes to the board's new-task window, the routine that made it and the agent whose start failed (AC-296) to theirs on the board
 
 Scenario: AC-150 edge — a press while tasks change elsewhere
   Given the pane lists API-30…API-33
@@ -1612,7 +1622,7 @@ Sample event: `{"task":"API-12","at":1792003600,"author":"Dispatcher","kind":"co
 | `PATCH /api/task-projects/<id> {prefix?, template?}` | a project's ID letters (AC-148) and its template (AC-145), besides its name and folder |
 | `GET /api/task-files/<id>` | header sign-in only, never an address (terminum.md AC-09): the page fetches and shows a blob, as `web/static/shown.js` does; `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`; inline only for PNG, JPEG, GIF, WebP |
 
-**A failure (AC-296).** A move to FAILED keeps `cause` in its event's data, beside `from`, `to` and its run; the reason is the `why` event its mover writes with it: the first of its mover after it, at its time, never a later note. A failure anew of a FAILED task is a move from FAILED to FAILED. `GET /api/tasks/API-12` and `get_task` say `failure` while the task is FAILED: `{why, by, at, cause, recoverable, recover}`, `recoverable` null when not known, `recover` the steps in words (`tasks/failure.rs`, the only writer and reader).
+**A failure (AC-296).** A move to FAILED keeps `cause` in its event's data, beside `from`, `to` and its run; the reason is the `why` event its mover writes with it: the first of its mover after it, at its time, never a later note. A failure anew of a FAILED task is a move from FAILED to FAILED. `GET /api/tasks/API-12` and `get_task` say `failure` while the task is FAILED: `{why, by, at, cause, recoverable, recover, start?}`, `recoverable` null when not known, `start` `{agent, agent_id, command}` of a session that did not start (`agent_id` null once the pool has it no more), `recover` the steps in words (`tasks/failure.rs`, the only writer and reader).
 
 | Cause | Fails by it | Recoverable | What to do |
 |---|---|---|---|
@@ -1621,7 +1631,7 @@ Sample event: `{"task":"API-12","at":1792003600,"author":"Dispatcher","kind":"co
 | `turn_failed` | the agent's turn failed: a usage limit, the model's service | yes | wait until that is over, then Run |
 | `budget` | its time budget used | yes | Run: the budget starts anew; raise Budget first if the work needs longer |
 | `memory` | its memory limit exceeded | yes | Run; if it happens again, raise the project's limit or split the task |
-| `not_started` | its session did not start; its wait for a start was called off | yes | remove the cause its reason names, then Run |
+| `not_started` | its session did not start; its wait for a start was called off | yes | remove the cause its reason names, then Run; the steps name its agent and what of it to change where its session was opened |
 | `no_conversation` | its conversation could not be continued | yes | Run from scratch |
 | `gave_up` | a human's Give up | yes | Run takes it up again |
 | `blocked` | its agent: it depends on a task that failed first (`waits_for`, kept on the move) | yes | deal with that task, then Run on its main task, or on it when it has none |
@@ -1686,14 +1696,14 @@ Depends on: nothing more.
 - [x] AC-282 — `web/test/e2e_dlgkeys.mjs` (⌘⇧↩ sends and runs, Close closes, a refused one stays), `web/test/e2e_liveboardpool.mjs` (the real page: ⌘⇧L archives and closes the window, Bring back keeps it)
 - [x] AC-119 — `cargo test tasks::store`
 - [x] AC-136 — `cargo test tasks::tell` (fresh settlement with and without background work, a new prompt), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_livebackground.mjs` (monitor-only Stop, work ending, immediate failure), `web/test/cardstate.test.mjs` (its background work)
-- [x] AC-296 — `cargo test tasks::failure` (each cause, an agent's move with and without its reason, `waits_for`, a failure kept as it failed, one anew, the reason's own line, no move to FAILED but by `fail`), `cargo test dispatcher::runs` (a run that ends before its agent takes its tasks), `cargo test tasks::store::failure_tests` (the upgrade), `cargo test tasks::tools` (`move_task`, `get_task`), `cargo test tasks::marks` (the line's reason), `web/test/e2e_taskwin.mjs` (`node web/test/e2e_all.mjs webTaskWin`: what leads, the three labels, the card's color, long steps), `web/test/e2e_liveboard.mjs` (`node web/test/e2e_live.mjs board`: the real page and terminumd, a task whose session closed)
+- [x] AC-296 — `cargo test tasks::failure` (each cause, an agent's move with and without its reason, `waits_for`, a session that did not start with its command, its agent and its routine, a failure kept as it failed, one anew, the reason's own line, no move to FAILED but by `fail`), `cargo test dispatcher::runs` (a run that ends before its agent takes its tasks), `cargo test tasks::store::failure_tests` (the upgrade), `cargo test tasks::tools` (`move_task`, `get_task`), `cargo test tasks::marks` (the line's reason), `web/test/e2e_taskwin.mjs` (`node web/test/e2e_all.mjs webTaskWin`: what leads, the three labels, the card's color, long steps, the command a session did not start with), `web/test/e2e_livenostart.mjs` (that command on the real page, its agent's window, Run on it), `web/test/e2e_liveboard.mjs` (`node web/test/e2e_live.mjs board`: the real page and terminumd, a task whose session closed)
 - [x] AC-133 — `web/test/e2e_taskclose.mjs` (pending reads after ×, Esc and Back; a deliberate reopen; a Save press under a refresh), `web/test/e2e_liveclose.mjs` (a real subtask read held while its parent's window closes, a real change under a Save press, two quick field changes with the first answer held, a refused one going back, a text saved under a comment's edit; `node web/test/e2e_live.mjs boardtasks`), `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardbusy.mjs` (a file that lands late; alone: `node web/test/e2e_live.mjs boardpool`) (`node web/test/e2e_live.mjs board` also measures §9's budgets on AS-112's tasks: `liveBoardScale`)
 - [x] AC-134 — `web/test/e2e_liveboardsession.mjs`, `cargo test page::plans`
 - [x] AC-139 — `cargo test page::projects`, `cargo test tasks::folder`, `web/test/e2e_liveboardagents.mjs` (a 200-character folder, the picker up, in, Cancel and Choose), `web/test/e2e_boardtype.mjs` (the cog with one project and with several, tabs inside a phone)
 - [x] AC-135 — `web/test/e2e_liveboardsession.mjs`, `web/test/e2e_liveboard.mjs`, `web/test/e2e_dock.mjs`
 - [x] AC-148 — `cargo test tasks::slugs`, `cargo test tasks::store` (an older store), `web/test/e2e_liveboardids.mjs`
 - [x] AC-149 — `web/test/e2e_liveboardids.mjs`, `web/test/e2e_taskwin.mjs` (the parts, the kinds' bars, what leads, a change while open), `ui/test/said.test.mjs` and `web/test/e2e_said.mjs` (label lines as sections)
-- [x] AC-150 — `web/test/e2e_livenotes.mjs` (counted, listed, the task window on the session page), `cargo test tasks::ops` (a restore, a server started anew)
+- [x] AC-150 — `web/test/e2e_livenotes.mjs` (counted, listed, the task window on the session page), `web/test/e2e_livenostart.mjs` (a routine's and an agent's window by address), `cargo test tasks::ops` (a restore, a server started anew)
 - [x] AC-203 — `web/test/e2e_boardrail.mjs` (`node web/test/e2e_all.mjs webBoardRail`: 1900 px and a phone), the rails' column and a tablet's in `web/test/e2e_boardpanel.mjs`, Routines' strip in `web/test/e2e_liveschedules.mjs`
 - [x] AC-120 — `cargo test tasks::tools` (pages, a host's file), `scripts/e2e_remote_agents.py` (get_file on a host, with files off), `scripts/e2e_remote_sshd_agents.py`
 - [x] AC-145 — `cargo test tasks::tools` (refused with what to do, the template), `cargo test tasks::template`, `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`

@@ -12,6 +12,10 @@ export const boardUrl = (project) => (project ? `/kanban/?project=${encodeURICom
 /** The board's new-task window, for a session and its project (AC-106), a subtask of `parent` (AC-112). */
 export const newTaskUrl = (session, project, parent) => `/kanban/?new=1&session=${encodeURIComponent(session)}${project ? `&for=${encodeURIComponent(project)}` : ""}${parent ? `&parent=${encodeURIComponent(parent)}` : ""}`;
 
+/** The board with the window of agent `id`, or of the routine `key` ("SCH-1"), open (AC-150). */
+export const agentUrl = (id) => `/kanban/?agent=${encodeURIComponent(id)}`;
+export const routineUrl = (key) => `/kanban/?routine=${encodeURIComponent(key)}`;
+
 /** A part of an address, as readable as it can stay: its colons kept (AC-134). */
 const readable = (part) => encodeURIComponent(part).replaceAll("%3A", ":");
 

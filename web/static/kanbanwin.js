@@ -7,7 +7,7 @@
 import { askConfirm, choose, oneAtATime } from "./dialogs.js";
 import { batchPart } from "./kanbanbatch.js";
 import { el, iconButton, read, write } from "./listparts.js";
-import { $, SEVERITIES, agentChip, agentsOf, api, button, download, fillSelect, guardQueuedRun, knownAgent, onFiles, onSend, madeChanged, renderInto, row, say, selectField, sessionOptions, statusTag, upload, withFileLink, withoutFileLinks, goneFiles, goneSaid, sayRefused, writePreview } from "./kanbanutil.js";
+import { $, SEVERITIES, agentChip, agentsOf, api, button, download, fillSelect, guardQueuedRun, onFiles, onSend, madeChanged, renderInto, row, say, selectField, sessionOptions, statusTag, upload, withFileLink, withoutFileLinks, goneFiles, goneSaid, sayRefused, writePreview } from "./kanbanutil.js";
 import { taskBoxes } from "./taskboxes.js";
 import { activity, editor } from "./kanbanactivity.js";
 import { answerKeys, closeKey } from "./kanbananswer.js";
@@ -22,7 +22,7 @@ const EDITS = ".tasktext textarea:not(:disabled), .markdown textarea:not(:disabl
 // or a box over the window (AC-184), or a Details field being typed in (AC-199): nothing redraws under it
 const HELD = `${EDITS}, .xbox.full, .taskattrs input:focus`;
 
-export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }) {
+export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, openAgent }) {
   taskBoxes();
   const box = $("taskbox"), body = $("taskbody");
   let shown = null, drawn = "", opening = 0, reading = 0;
@@ -305,19 +305,11 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     const n = noteFor(t.id);
     return commentAction(n, async (current) => {
       try {
-        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: t.runs_on, atOnce: !scratch }) !== true) return;
+        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: t.starts_on?.id ?? t.runs_on, atOnce: !scratch }) !== true) return;
       } catch (e) { await sayRefused(e, n.prune); return; }
       n.sent();
       if (current()) await tryClose();
     });
-  }
-
-  /** The agent a first Run of `t` starts on at once, by name: its own, its project's last, the pool's only one;
-   *  null for a later run, or with none known: RUN's window asks (kanbanrun.js). */
-  function firstOn(t) {
-    if (t.session || t.agent?.conversation) return null;
-    const meta = getMeta();
-    return knownAgent(agentsOf(meta, t.project), [t.runs_on, meta.last_agents?.[t.project]])?.name ?? null;
   }
 
   /** The window's keys at its foot, for `t` as it stands: what is seldom pressed at the left (Close, Stop waiting,
@@ -332,7 +324,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
       commentId = t.id;
     }
     const save = commentSave, run = commentRun;
-    const busy = t.waits || (t.run_holds && t.status === "IN PROGRESS"), on = firstOn(t);
+    const busy = t.waits || (t.run_holds && t.status === "IN PROGRESS"), on = t.starts_on?.name;   // terminumd's word
     save.classList.toggle("primary", Boolean(busy));
     save.onclick = () => commentAction(n, () => keepComment(n, t));
     // its label written only when it changes: a redraw under a held key would lose WebKit's click (AC-122)
@@ -414,7 +406,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     // its agent's question waits: Answer stands for Run, Continue with Recommended beside Close (Accept and close in
     // its place on a result to check), its options go on as they are pressed (terminum-dispatcher.md AC-285)
     const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
-    const { lead, rest } = activity(t, { refresh, confirmed, asked, leads });
+    const { lead, rest } = activity(t, { refresh, confirmed, asked, openAgent, leads });
     leads = Boolean(lead);
     n.area.placeholder = `${lead && t.status === "WAIT FOR HUMAN" ? "Your answer" : "Comment"}, Markdown. Drop or paste files here.`;
     // the comment being written stays where it is, never taken out: its focus, cursor and files on their way stay too

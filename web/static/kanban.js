@@ -8,9 +8,9 @@ import "./pop.js";
 import { pageColors } from "./contrast.js";
 import { withScheme } from "./schemes.js";
 import { askConfirm } from "./dialogs.js";
-import { sessionUrl, takeSelection } from "./tasklink.js";
+import { sessionUrl } from "./tasklink.js";
 import { taskWindow } from "./kanbanwin.js";
-import { taskAddress } from "./kanbanroute.js";
+import { openAsked, taskAddress } from "./kanbanroute.js";
 import { taskForm } from "./kanbanform.js";
 import { archivedWindow } from "./kanbanarchive.js";
 import { spentLine, usageWords } from "./kanbanspend.js";
@@ -387,7 +387,7 @@ const project = projectWindow({ getMeta: () => meta, reload: loadMeta, agents, a
 /** What goes by the pool and the projects shown. */
 const drawPool = () => { agents.draw(); side.limits.draw(); scheduled.draw(); project.refresh(); auto.draw(); };
 const needs = taskLines($("asks"), (id) => openTask(id), say, projectOf);
-const windowed = taskWindow({ getMeta: () => meta, runs, openTask, newSubtask: (t) => form.open({ parent: t.id, project: t.project }), openSchedule: (key) => scheduled.openKey(key) });
+const windowed = taskWindow({ getMeta: () => meta, runs, openTask, newSubtask: (t) => form.open({ parent: t.id, project: t.project }), openSchedule: (key) => scheduled.openKey(key), openAgent: (id) => agents.openId(id) });
 const address = taskAddress({ windowed, needs });
 const form = taskForm({ getMeta: () => meta, getFilter: filters, onMade: madeHidden, onRun: runMade, slots: () => slots });
 
@@ -492,9 +492,4 @@ columnsRead = true;
 await Promise.all([load(), scheduled.load()]);
 address.route();
 onIncidents((items) => { incidents = items; draw(); });
-const asked = new URLSearchParams(location.search);
-if (asked.get("new") === "1") {
-  form.open({ session: asked.get("session"), project: asked.get("for"), parent: asked.get("parent") ?? undefined, text: takeSelection() });
-  for (const k of ["new", "session", "for", "parent"]) asked.delete(k);
-  history.replaceState(null, "", `/kanban/${asked.size ? `?${asked}` : ""}`);
-}
+openAsked({ form, agents, scheduled });
