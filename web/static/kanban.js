@@ -363,7 +363,7 @@ async function loadMeta() {
     const gone = filters().project.filter((p) => !meta.projects.some((x) => x.id === p));
     if (gone.length) { say(`A filter named a project that is gone: ${gone.join(", ")}`); bar.setFilters({ project: filters().project.filter((p) => !gone.includes(p)) }); }
     bar.draw();
-    drawPool();
+    drawPool(); needs.projects();
   } catch (e) {
     failed.meta = e.message;
     metaWait = setTimeout(loadMeta, 2000);         // its projects and filters: read again by themselves, as the columns are

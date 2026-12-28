@@ -115,7 +115,7 @@ type Reading = (i64, Vec<Window>, Via);
 /// Whether two readings are of one account (AC-292): their longest window is the same and resets at the same time,
 /// and so does a shorter one both name, unless the older reading's had started anew when the newer was read. Nothing
 /// an agent says names its account; a window's reset time is the account's own. A window one of them lacks, or
-/// one with no reset time, says nothing.
+/// one with no reset time, says nothing. Of two of the same second `b` is the newer.
 fn one_account(a: &Reading, b: &Reading) -> bool {
     let (older, newer) = if a.0 <= b.0 { (a, b) } else { (b, a) };
     let longest = |r: &Reading| r.1.iter().map(|w| w.minutes).max();
@@ -129,14 +129,15 @@ fn one_account(a: &Reading, b: &Reading) -> bool {
     })
 }
 
-/// A reading of `kind` newer than a machine's `own` and of the same account (AC-292), the newest, with the machine
-/// that read it; none: its own is what it shows. One that lacks a window `own` names, still under way when it came,
-/// is not taken: a window the account has would go unsaid.
-fn newer<'a>(all: &'a BTreeMap<(String, String), Entry>, kind: &str, own: &Reading) -> Option<(&'a str, &'a Reading)> {
+/// A reading of `kind` newer than `host`'s `own` and of the same account (AC-292), the newest, with the machine
+/// that read it; none: its own is what it shows. Of readings of the same second the last machine's by name is the
+/// newer, so they too show one number. One that lacks a window `own` names, still under way when it came, is not
+/// taken: a window the account has would go unsaid.
+fn newer<'a>(all: &'a BTreeMap<(String, String), Entry>, (host, kind): &(String, String), own: &Reading) -> Option<(&'a str, &'a Reading)> {
     let names_all = |r: &Reading| own.1.iter().all(|w| w.resets_at.is_some_and(|x| x <= r.0) || r.1.iter().any(|o| o.minutes == w.minutes));
     all.iter().filter(|((_, k), _)| k == kind).filter_map(|((h, _), e)| Some((h.as_str(), e.shown()?)))
-        .filter(|(_, r)| r.0 > own.0 && one_account(r, own) && names_all(r))
-        .max_by_key(|(_, r)| r.0)
+        .filter(|(h, r)| (r.0, *h) > (own.0, host.as_str()) && one_account(own, r) && names_all(r))
+        .max_by_key(|(h, r)| (r.0, *h))
 }
 
 impl Entry {
@@ -247,7 +248,7 @@ impl Readings {
         let all = self.0.lock();
         nested(all.iter().map(|(k, e)| {
             let mut v = e.shown().map_or_else(|| json!({}), |own| {
-                let lent = newer(&all, &k.1, own).filter(|_| !e.unasked);
+                let lent = newer(&all, k, own).filter(|_| !e.unasked);
                 let (at, w, via) = lent.map_or(own, |(_, r)| r);
                 let mut v = row(*at, w, *via);
                 if let Some((from, _)) = lent {

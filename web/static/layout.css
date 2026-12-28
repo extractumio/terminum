@@ -56,6 +56,7 @@
   #current .tline { height: 22px; }
   #current .tline > :is(#rename, #curplan, .copydir) { margin-block: calc(-1 * var(--title-in)); }
   #current .tline .copydir { --ik: var(--icon-key); margin-left: 2px; }
+  #curbar { height: calc(var(--title-in) + 22px + 3px + 16px); }
   #bar .sections a { height: var(--icon-key); }
   #bar #views button { height: calc(var(--icon-key) - 2 * var(--sp-0)); }
 }

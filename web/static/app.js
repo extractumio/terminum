@@ -301,7 +301,7 @@ function onMessage(m) {
     case "plan": case "plannew": showCurrent.plan.onMessage(m); break;   // the Plan pane (AC-97)
     case "sentone": case "sentnew": sent.onMessage(m); break;
     case "taskchange": madeHere.heard(m); break;   // the tasks made in the session shown (terminum-kanban.md AC-150)
-    case "projects": st.projects = Array.isArray(m.items) ? m.items : []; st.listOrder = Array.isArray(m.order) ? m.order : []; place.note(); bookmarks.changed(); reminders.draw(); break;   // the list, the projects the list below it names, the lines' names
+    case "projects": st.projects = Array.isArray(m.items) ? m.items : []; st.listOrder = Array.isArray(m.order) ? m.order : []; place.note(); bookmarks.changed(); reminders.draw(); tasks.projects(); break;   // the list, the projects the list below it names, the lines' names
     case "taskmarks": setTaskMarks(m); bookmarks.changed(); tasks.marks(m); break;   // the rows' marks, the Plan button (terminum-kanban.md AC-113)
     case "created": if (!m.stay) pick(m.id); if (m.note) toast(m.note, 6000); break;
   }

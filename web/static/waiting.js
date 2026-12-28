@@ -13,7 +13,7 @@ import { tagProject } from "./listparts.js";
 
 const STEADY = 2500;
 
-/** `projectOf(id)`: the project that holds session `id`, or null: its line's stripe and name. */
+/** `projectOf(id)`: the project that holds session `id`, or null: its line's dot and name. */
 export function waitingCards(box, onOpen, projectOf = () => null) {
   const asking = new Map();        // id -> {since, title}: waiting, as the last layout said
   const leaving = new Map();       // id -> {since, title}: stopped waiting after it counted
