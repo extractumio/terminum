@@ -600,7 +600,7 @@ Scenario: AC-13 edge — a window made for a page
   Then the page names the grid its place gives it (its frame laid out as it will stand, below or at the side, measured and put back before any paint, at the view's text size; a phone, which shows it alone: the view's own) and its window starts at those columns and rows, within AC-13's bounds; a frame 860 px wide or narrower lays its page out as a phone's, so its rows may differ from those named and it is sized once more in height
   When a human starts an agent's session by + Session (terminum-dispatcher.md AC-142, AC-204), from the board or the session page
   Then the request names the grid of the terminal that browser last held (the session page keeps it in the browser with every size it sends; an embedded page keeps none) and the session's window starts at it, in a tmux session made for it and in one that stands; a browser that held no terminal names none and the window starts at tmux's own size
-  But in the user's own tmux (AC-89) the window starts at the size that tmux gives it: its options are the user's
+  But in the user's own tmux (AC-89) the window starts at the size that tmux gives it: its options are the user's; as does one beside a pane whose session the list does not show as terminum's own (a session just detached, a pane no list has named yet)
 Scenario: AC-13 edge — a touch screen's keyboard
   Given an iPhone's page sized %3 to 46×32, Claude Code there in its default TUI (or Codex on the normal screen)
   When the on-screen keyboard or the hot keys panel comes up, the view holds 14 rows, and the page types
