@@ -186,9 +186,11 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #rename:hover { color: var(--t-fg); background: var(--chrome-2); }
 /* the header's details: one line of text that ends in an ellipsis, so the folder at its end
    gives way first; it starts with the title, after the state's column */
-#curbar { flex: 0 0 auto; display: flex; height: 40px; margin-right: 6px; }
+/* before the title, on its line's middle: a dot in the shown session's project's color, its folder's with none
+   (header.js); never a bar along the header's side */
+#curbar { flex: 0 0 auto; align-self: flex-start; display: flex; align-items: center; height: 22px; margin-right: 6px; }
 #curbar:empty { display: none; }
-#curbar .pbar { margin: 0; }
+#curbar .pbar { align-self: center; width: 8px; height: 8px; min-height: 0; margin: 0; border-radius: 50%; }
 #cursub { display: flex; align-items: center; height: 16px; line-height: 16px; padding-left: 48px; overflow: clip visible; }   /* under the title: after the state and the mark (header.js); the Copy's target reaches over the line */
 #cursub > .dir { flex-shrink: 100; min-width: 6ch; }   /* the folder gives way after the titles */
 #cursub > .where { flex-shrink: .5; min-width: 4ch; }   /* session:window: gives way last */
@@ -197,13 +199,13 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
 #cursub:empty { display: none; }
 /* a computer: the title, ✎ and Plan are keys on the line of the header's keys, level with the list's and
    docked Files' heads (centred in --h-bar); the folder line hangs under them, 7 px from the title's text.
-   The mark, the title and the folder start 7 px right of the terminal's text (#term's 16 px): the folder's
-   bar in the gutter before them, the agent's state after the title; a tablet's: layout.css */
+   The mark, the title and the folder start 7 px right of the terminal's text (#term's 16 px): the session's
+   dot in the gutter before them, the agent's state after the title; a tablet's: layout.css */
 @media (min-width: 861px) {
   :root { --h-head: 68px; }   /* the header there: its keys' line, then the folder line */
   #bar { align-items: flex-start; min-height: var(--h-head); padding-top: calc(env(safe-area-inset-top) + (var(--h-bar) - var(--icon-key)) / 2); }
   .nav-head { margin-bottom: calc(var(--h-head) - var(--h-bar)); }   /* the list's first group starts where the terminal does */
-  #bar { padding-left: calc(16px - 4px - 6px); }   /* #term's text edge less #curbar and its margin */
+  #bar { padding-left: calc(16px - 8px - 2px); }   /* #term's text edge less #curbar and its margin */
   #current { align-items: flex-start; }
   #curstate { order: 1; }
   #curstate:empty { display: none; }
@@ -211,7 +213,7 @@ svg.lu.two { width: calc(var(--s, 16px) * 50 / 24); }   /* two icons side by sid
   #cursub { padding-left: 0; }
   #current .lines { gap: 3px; padding-left: 7px; }
   #current .tline { height: var(--icon-key); }
-  #curbar { height: calc(var(--icon-key) + 3px + 16px); }
+  #curbar { height: var(--icon-key); margin-right: 2px; }
   #current #rename { --ik: var(--icon-key); margin: 0 0 0 var(--sp-1); }
   #current #curplan { height: var(--icon-key); min-width: var(--icon-key); margin: 0 0 0 2px; }
   body.docked #sidehead { align-items: flex-start; padding-top: calc((var(--h-bar) - var(--icon-key)) / 2); }

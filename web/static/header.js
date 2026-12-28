@@ -30,8 +30,8 @@ export function headerParts(group, item, follow = following()) {
   return { folder: at >= 0 ? sub[at] : null, path: item.dir || (at >= 0 ? sub[at] : null), where, rest: rest.filter(Boolean) };
 }
 
-/** copy(text): the page's Copy (input.js), the selection kept. Returns show(found). */
-export function pageHeader({ narrow, copy, renaming, setAgent, send, sid, toChat, tasks, toast, onShown }) {
+/** copy(text): the page's Copy (input.js), the selection kept; project(): the shown session's project or null. Returns show(found). */
+export function pageHeader({ narrow, copy, renaming, setAgent, send, sid, toChat, tasks, toast, onShown, project }) {
   const plan = planPane({ send, sid, toChat, tasks });   // the shown session's plan (AC-97): its progress here, its pane
   let peeking = 0, shown = null;
   const unpeek = () => { clearTimeout(peeking); peeking = 0; $("bar").classList.remove("peek"); };
@@ -71,7 +71,7 @@ export function pageHeader({ narrow, copy, renaming, setAgent, send, sid, toChat
         parts.push([set]);
       }
       $("cursub").replaceChildren(...parts.flatMap((p, i) => (i ? [span("sep", "·"), ...p] : p)));
-      $("curbar").replaceChildren(folderBar(it, true));   // still: the list's bar breathes while it works
+      $("curbar").replaceChildren(folderBar(it, true, false, project()));   // the list's bar as a dot (style.css #curbar), still: the list's breathes while it works
       $("curagent").replaceChildren(agentMark(it, 16));
       full(textForm(it.title), path ? (it.host ? `${it.host}:${path}` : path) : "");
     }

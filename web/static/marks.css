@@ -47,7 +47,7 @@ body:has(#markcopy:not([hidden])) #fabs #copyfab { display: none !important; }
 #msgrail .dot.mark::before { background: var(--mark); }
 #msgrail .dot.remind::before { background: var(--remind); }
 #msgrail .dot.end::before { background: var(--answer); }
-#msgrail .dot.ask::before { width: 6px; background: var(--ask); box-shadow: none; -webkit-mask: var(--markline) repeat-y center; mask: var(--markline) repeat-y center; }   /* a wave, as its line beside the text: apart from an answer's pale blue bar */
+#msgrail .dot.ask::before { background: var(--ask); }
 :root { --answer: color-mix(in srgb, cornflowerblue 45%, #fff); }
 :root.light { --answer: cornflowerblue; }   /* the pale one is too faint on a light page */
 #msgrail .dot:hover::before, #msgrail .dot:focus-visible::before { width: 6px; }
