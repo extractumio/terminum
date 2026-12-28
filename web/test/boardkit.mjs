@@ -52,12 +52,17 @@ export async function showColumnOf(page, id) {
   const status = await page.$eval(`.card[data-id="${id}"]`, (c) => { const col = c.closest(".col"); return col.offsetWidth ? "" : col.dataset.status; }).catch(() => "");
   if (status) await page.click(`#colswitch button[data-status="${status}"]`);
 }
-/** A card in sight: drawn, then its column shown, then visible (`timeout` each wait). */
-export async function cardInSight(page, id, timeout) {
+/** A card in sight: drawn, then its column shown, then visible (`timeout` each). The column is looked for anew each
+ *  second: the page may move the card after it was read, into a column whose tab is not the one shown. */
+export async function cardInSight(page, id, timeout = 30000) {
   const sel = `.card[data-id="${id}"]`;
   await page.waitForSelector(sel, { state: "attached", timeout });
-  await showColumnOf(page, id);
-  await page.waitForSelector(sel, { timeout });
+  for (const end = Date.now() + timeout; ;) {
+    await showColumnOf(page, id);
+    const left = end - Date.now(), wait = page.waitForSelector(sel, { timeout: Math.max(1, Math.min(1000, left)) });
+    if (left <= 1000) return void await wait;       // the last look: its error is the check's
+    if (await wait.then(() => true, () => false)) return;
+  }
 }
 /** A press that opens a task's window: a folded card's first press shows it whole (terminum-kanban.md AC-159). What a
  *  press did is read from the page: its window's address, or the card shown whole, pressed once more; a press on a
