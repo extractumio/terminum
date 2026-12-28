@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // A routine whose agent's program ends at its start, against a real private terminumd (terminum-schedules.md AC-162):
-// what its card, its firing and the board say, and a repaired agent's run: `node web/test/e2e_live.mjs chromium liveNoStart`.
+// what its card, its firing and the board say; what the task's window says was run and what to change (terminum-kanban.md
+// AC-296), the way from it to the agent's window, and the repaired agent's run: `node web/test/e2e_live.mjs chromium liveNoStart`.
 import { check, until } from "./check.mjs";
 import { boardKit, scheduleDue } from "./boardkit.mjs";
 
@@ -40,10 +41,27 @@ export async function liveNoStart(page, live) {
     JSON.stringify({ first: first.task, second, failed: await failed() }));
   check("AC-162 the one before is archived, not gone", Boolean((await j(`/api/tasks/${first.task}`)).archived_at));
 
-  // the agent repaired, the human runs that task from the board they have open: it ran, whatever its firing says
-  await j(`/api/task-agents/${a}`, "PATCH", { ...agent, command: works });
+  // the human reads that task on the board they have open: what was run, on which agent, what to change; and changes it
   await page.click("#schedgrid .schedlast button");
   await page.waitForSelector("#taskbox[open] .evrecover");
+  const words = (at) => page.textContent(`#taskbox ${at}`), again = "press Run: it starts on Quitter.";
+  check("AC-296 its window says the command line that was run, and on which agent", (await words(".evstart")).startsWith(`Quitter ran ${agent.command}`), await words(".evstart"));
+  check("AC-296 and what to put right, its routine's next firings failing the same way until then",
+    await words(".evrecover p") === `Put right what the reason names, in Quitter's command or where it starts, then ${again} Until then ${routine.key} starts it the same way at each firing.`, await words(".evrecover p"));
+  const runSays = () => page.getAttribute('#taskacts button[data-key="Enter"]', "title");
+  check("AC-122 Run names the agent it starts on", (await runSays()).startsWith("On Quitter: "), await runSays());
+  await page.click("#taskbox .evstart button");
+  check("AC-296 a press on its name opens that agent's window", await until(async () => await page.isVisible("#agentbox[open]") && await page.inputValue("#agentname") === "Quitter"));
+  const keep = async (command) => { await page.fill("#agentcommand", command); await page.click("#agentok"); };
+  await keep("env X=1 codex");
+  const wrong = "This command starts Codex, and Kind is Claude Code: change one of them.";
+  check("AC-137 refused: a command that starts the other kind's program", await until(async () => await page.textContent("#agenterror") === wrong) && await page.isVisible("#agentbox[open]"), await page.textContent("#agenterror"));
+  await keep(works);
+  check("AC-296 repaired, that agent's window closes on the task's, whose steps say so",
+    await until(async () => !(await page.isVisible("#agentbox")) && await words(".evrecover p") === "Quitter has been changed since. Press Run: it starts on Quitter."), await words(".evrecover p"));
+  check("AC-296 what was run stays as it was", (await words(".evstart")).startsWith(`Quitter ran ${agent.command}`), await words(".evstart"));
+
+  // the human runs it: it ran, whatever its firing says
   await page.click('#taskacts button[data-key="Enter"]');
   check("AC-162 a human's RUN of it on the repaired agent finishes it", await until(async () => (await j(`/api/tasks/${second}`)).status === "DONE", 30000), (await j(`/api/tasks/${second}`)).status);
   check("AC-162 AC-163 and the routine's card on that page has nothing more to say", await until(async () => await page.$("#schedgrid .schedcard") && !(await page.$("#schedgrid .schedfailed"))), await said());
@@ -52,5 +70,10 @@ export async function liveNoStart(page, live) {
   await page.goto(`${live.base}/scheduled/?schedule=${routine.key}`);
   const lines = () => page.locator("#fires .fstate.failed").allTextContents();
   check("AC-164 in words, on both firings' lines", await until(async () => { const l = await lines(); return l.length === 2 && l.every((w) => w.startsWith("did not start")); }), JSON.stringify(await lines()));
+  // another page asks for the agent's or the routine's window by address
+  for (const [asked, box] of [[`agent=${a}`, "#agentbox"], [`routine=${routine.key}`, "#schedbox"]]) {
+    await page.goto(`${live.base}/kanban/?${asked}`);
+    check(`AC-150 /kanban/?${asked.split("=")[0]}= opens its window and leaves the address`, await until(() => page.isVisible(`${box}[open]`)) && !new URL(page.url()).search, page.url());
+  }
   await j(`/api/schedules/${routine.id}`, "DELETE");
 }
