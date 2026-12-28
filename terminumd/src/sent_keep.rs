@@ -40,22 +40,23 @@ fn written(path: &Path) -> std::io::Result<Option<std::time::SystemTime>> {
 
 impl Sent {
     /// Removes the project folders nothing wrote for KEEP_DAYS (AC-316; their answers' ends are past keeping, their
-    /// panes' quotes idle as long): this module's files, then the folder when that emptied it; how many went. In
-    /// every project folder, a replaced file's temporary copy a crash left goes after a day (`config::sweep_leftovers`). Only folders named as
-    /// `id` names them, in a root that is no link; one whose age cannot be told is left. Blocking.
-    pub fn sweep(&self) -> usize {
+    /// panes' quotes idle as long): this module's files, then the folder when that emptied it. In every project folder,
+    /// a replaced file's temporary copy a crash left goes after a day (`config::sweep_leftovers`). How many folders
+    /// and how many copies went. Only folders named as `id` names them, in a root that is no link; one whose age
+    /// cannot be told is left. Blocking.
+    pub fn sweep(&self) -> (usize, usize) {
         let _w = self.write.lock();
         if !self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return 0;
+            return (0, 0);
         }
         let cutoff = std::time::SystemTime::now() - Duration::from_secs(KEEP_DAYS * 86_400);
-        let mut gone = 0;
+        let (mut gone, mut leftovers) = (0, 0);
         for dir in std::fs::read_dir(&self.root).into_iter().flatten().flatten() {
             if !(dir.file_type().is_ok_and(|t| t.is_dir()) && is_project(&dir.file_name())) {
                 continue;
             }
             let path = dir.path();
-            crate::config::sweep_leftovers(&path);
+            leftovers += crate::config::sweep_leftovers(&path);
             let files = FILES.map(|f| path.join(f));
             let Ok(times) = files.iter().map(|f| written(f)).collect::<std::io::Result<Vec<_>>>() else { continue };
             if times.into_iter().flatten().max().is_some_and(|newest| newest >= cutoff) {
@@ -66,7 +67,7 @@ impl Sent {
             }
             gone += usize::from(std::fs::remove_dir(&path).is_ok());
         }
-        gone
+        (gone, leftovers)
     }
 }
 
@@ -129,17 +130,17 @@ mod tests {
         std::fs::create_dir(dir.join("archive")).unwrap();
         std::fs::write(dir.join("archive/meta.json"), b"{}").unwrap();
         age(&dir.join("archive/meta.json"), KEEP_DAYS + 1);
-        assert_eq!(s.sweep(), 1);
+        assert_eq!(s.sweep(), (1, 1));
         assert!(!folder("/idle").exists() && folder("/live").join("ends.jsonl").is_file() && dir.join("archive/meta.json").is_file());
         let names = |d: PathBuf| { let mut n: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(); n.sort(); n };
         assert_eq!(names(folder("/mixed")), ["note"], "only this module's files went");
         assert_eq!(names(folder("/live")), [".asked.json.1.3.new", ".other.new", "asked.json", "ends.jsonl", "meta.json", "quotes.json"]);
         assert!(dir.join("00000000000000ff").exists() && dir.join("file").exists());
         std::fs::remove_file(folder("/mixed").join("note")).unwrap();
-        assert_eq!(s.sweep(), 1, "an emptied folder that could not go then goes now, whatever its own age");
-        assert_eq!(Sent::new(dir.join("absent")).sweep(), 0);
+        assert_eq!(s.sweep(), (1, 0), "an emptied folder that could not go then goes now, whatever its own age");
+        assert_eq!(Sent::new(dir.join("absent")).sweep(), (0, 0));
         std::os::unix::fs::symlink(&dir, dir.join("root")).unwrap();
-        assert_eq!(Sent::new(dir.join("root")).sweep(), 0, "a linked root is not swept");
+        assert_eq!(Sent::new(dir.join("root")).sweep(), (0, 0), "a linked root is not swept");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

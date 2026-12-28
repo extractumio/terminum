@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { check, shownPane, slack, until } from "./check.mjs";
+import { check, runInTerm, shownPane, slack, until } from "./check.mjs";
 
 export async function liveFolds(page, { tmux, work }) {
   const pane = await shownPane(page, { tmux, work });
@@ -22,11 +22,7 @@ export async function liveFolds(page, { tmux, work }) {
   // … and a listing: 24 nearly equal lines
   const list = path.join(work, "list.txt"), names = Array.from({ length: 24 }, (_, i) => `src/pkg${i}/file${i}.py`);
   fs.writeFileSync(list, names.join("\n") + "\n");
-  const cat = async (file) => {
-    await page.click("#term");
-    await page.keyboard.type(`clear; cat ${file}`);
-    await page.keyboard.press("Enter");
-  };
+  const cat = (file) => runInTerm(page, `clear; cat ${file}`);
   // the labels of the folds drawn under `sel`
   const labels = (sel) => page.evaluate((sel) => [...document.querySelectorAll(`${sel} .ln.wg-fold`)]
     .map((h) => h.shadowRoot?.querySelector('[data-act="fold"]')?.textContent ?? ""), sel);

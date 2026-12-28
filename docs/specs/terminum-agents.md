@@ -35,7 +35,7 @@ Out of scope (explicit):
 - Sent history: `terminum-terminal.md` AC-90.
 - States for other agents: OpenCode gets only a mark (`terminum.md` AC-01).
 - Tasks and agents' task tools: `terminum-kanban.md`.
-- Typing into a pane for an agent's hook or tool: a hook observes, a reminder and a comment's notice (`terminum-dispatcher.md` AC-209) reach the agent as context, the plan's question at a turn's end (AC-97) as its Stop hook's decision. What types: this spec's AC-153 (fixed keys only), `terminum-kanban.md` AC-114 and `terminum-dispatcher.md`.
+- Typing into a pane for an agent's hook or tool: a hook observes, a reminder and a comment's notice (`terminum-dispatcher.md` AC-209) reach the agent as context, the plan's question at a turn's end (AC-97) as its Stop hook's decision. What types: this spec's AC-153 and AC-306 (fixed keys; AC-306 the agent's own command line too), AC-179 (a manager's text into another session of its project) and `terminum-dispatcher.md`.
 
 ## 3. Assumptions, dependencies, open questions
 
@@ -90,14 +90,14 @@ Open questions: none.
 ```gherkin
 Scenario: AC-39 happy path — states
   Given panes run Claude Code and Codex (by #{pane_current_command}, the window's name while no shell is in front, Claude Code's title marks, or Codex's words on the screen of a pane whose program is `node`)
-  Then each shows, in the list and the header: its bar pulsing while it works, no other mark (a spinner in the title, "✻ Doing… (…)" on screen, "esc to interrupt"); before its title a flashing amber question mark while it waits for the user (a question, a permission prompt, "Esc to cancel", Codex's "[ ! ] Action Required" title or "enter to submit answer"; its words read as one line, so a narrow pane that breaks them over rows, "Esc to" / "cancel", still says so), a red alert sign when it stopped on an error ("API Error", overloaded, a usage limit, out of credits, a retry limit, high load), no mark when done; only the screen's last 25 rows count, read by terminumd when the title changed or 6 s passed
+  Then each shows, in the list and the header: its row's bar pulsing while it works, no other mark (a spinner in the title, "✻ Doing… (…)" on screen, "esc to interrupt"); before its title a flashing amber question mark while it waits for the user (a question, a permission prompt, "Esc to cancel", Codex's "[ ! ] Action Required" title or "enter to submit answer"; its words read as one line, so a narrow pane that breaks them over rows, "Esc to" / "cancel", still says so), a red alert sign when it stopped on an error ("API Error", overloaded, a usage limit, out of credits, a retry limit, high load), no mark when done; only the screen's last 25 rows count, read by terminumd when the title changed or 6 s passed
   And Claude Code's turn line "✻ Waiting for 2 background agents to finish" ("1 background agent and 1 dynamic workflow") is working: its subagents still run; the newest turn line counts (a later "✻ Worked for 3m 2s" is done)
   And Claude Code whose footer, under its input box, counts work in the background ("⏵⏵ bypass permissions on · 1 shell, 1 monitor"; also local agents, teams, dynamic workflows, cloud sessions, MCP tasks, "N background tasks") is working until that count goes: its session goes on; a turn line's "· 1 shell still running" alone is not (it stays after the shell ended), nor an Artifact comment monitor; only the rows right under Claude Code's input box (a rule, "❯", a rule) count, each item a number and its word ("1 shell script added" is not one); with hooks, a Stop's turn waits while that footer, read for that pane only then, counts work (the row shows working), and ends once the count has gone
   And a count of shells, monitors or tasks alone keeps the session working for 10 minutes at most (BACKGROUND_LIMIT), from when it alone kept it so (with hooks, from the Stop): a background job that never ends (a dev server, `tail -f`, a monitor) then leaves it done, its turn ended; the count counts anew after a turn of the agent itself
   And done so, its row and the header show a quiet terminal mark after the state's place ("Done; a shell, a monitor or a task it started still runs") while the footer still counts them, read every 6 s (with hooks too, for that pane only); the mark goes when the count goes or a turn of the agent starts, and never shows while it works, waits or failed
   But a count of agents (local agents, teams, background and remote dynamic workflows, cloud sessions) keeps it working however long they run: they end on their own; "← 1 agent" is Claude Code's agents view's count of other background sessions waiting on the user, not this turn's work
   And on a screen without Claude Code's input box (Codex) the last 10 rows saying agents still run ("2 agents still running", "1 subagent is running", "3 background agents are still running", "Waiting for 2 agents") keep it working; "2 agents finished, none running" does not
-  And the row's bar (one color per theme) breathes every 1.4 s while the agent works (not with reduced motion), never while it is done, with that quiet mark or without (next scenario); a dot reads as an unread message; the header's bar stands still
+  And the row's bar (one color per theme) breathes every 1.4 s while the agent works (with reduced motion too: a state, nothing moves), never while it is done, with that quiet mark or without (next scenario); a dot reads as an unread message; the header's bar stands still
   And a waiting row's ? goes from the row and the header as soon as the user shows that session (it was seen), and comes back only when the agent waits anew after it stopped waiting
 
 Scenario: AC-39 edge — work it started runs on past the 10 minutes
@@ -357,7 +357,7 @@ Scenario: AC-155 happy path — listed, found, run
   Given `terminum mcp` started by the agent in a terminum pane
   When the agent lists the tools
   Then it gets search_tools, get_tool_info, execute_tool and update_session_plan (the plan, sent at every step with a schema the client checks), nothing else
-  And wherever terminum's instructions, reminder or Dispatcher's fixed prompts name another tool, they write its call: `execute_tool("finish_task", {id, result})`, `execute_tool("get_task", {id})`, `execute_tool("get_file", {task, name})`, `execute_tool("create_task", {title, type, severity, text})`, `execute_tool("ask_human", {id, questions})`, each argument the tool's own and every required one there; the instructions write the plan's call with its shape, `update_session_plan {items: [{text, status}]}`, and say that any other tool is found with search_tools and run with execute_tool(name, arguments): a client that defers the tools' schemas shows the agent these words alone before its first call
+  And wherever terminum's instructions, reminder or Dispatcher's fixed prompts name another tool, they write its call: `execute_tool("finish_task", {id, result})`, `execute_tool("get_task", {id})`, `execute_tool("get_file", {task, name})`, `execute_tool("create_task", {title, type, severity, text})`, `execute_tool("ask_human", {id, questions})`, each argument the tool's own and every required one there; the instructions write the plan's call with its shape, `update_session_plan {items: [{text, status}]}`, and name search_tools and execute_tool for any other tool, execute_tool's shape shown by the calls above: a client that defers the tools' schemas shows the agent these words alone before its first call
   And they say to call finish_task before stopping, and ask_human when the step left is a human's, so its task waits in WAIT FOR HUMAN rather than staying IN PROGRESS with its agent stopped (terminum-supervisor.md AC-213 `flow.stuck`)
   When the agent calls search_tools {query: "change a task's priority"}
   Then it answers "Tools for "change a task's priority", best first (? optional):", then at most 5 numbered lines, the first "1. update_task(archive?: yes, id, parent?, reason?, severity?: P0|P1|P2|P3, text?, title?) [tasks]: Changes a task of your project: …", each a tool's signature (enums inline), its area and its description's first sentence; then how to run one
@@ -1019,8 +1019,8 @@ sequenceDiagram
   H->>D: POST /hook, POST /agent, to every sink
   D->>D: state, turn's end, plan, records; plans.json, web-bookmarks.json
   D->>P: the list's item (state, tool, why, subagents, plan, unread), marks
-  D-->>H: 204, {remind}, or {text, error}
-  H-->>A: nothing, additionalContext on the reminder event, or the tool's answer
+  D-->>H: 204, {remind}, {close_plan}, or {text, error}
+  H-->>A: nothing, additionalContext on the reminder event, the Stop's decision, or the tool's answer
 ```
 
 
@@ -1028,6 +1028,7 @@ sequenceDiagram
 
 | AC | Gap | Evidence |
 |---|---|---|
+| AC-97 | The hook's `final` post and early exit were not run in a real session. Codex is never asked: its going on at a Stop hook's decision is not measured, and a changed entry waits for trust in /hooks. | `terminumd/src/cli/hook.rs`, `terminumd/src/cli/agentsetup.rs` (`stop_command`) |
 | AC-39 | A changed wording of Claude Code or Codex shows no state. | `terminumd/src/tmux/agentstate.rs:25` |
 | AC-39 | Codex's startup prompts (trust, update) show no state; nor does a `node` Codex with a typed draft and no other mark, until it is sent; nor does a custom `[tui].terminal_title` mark a question. | `terminumd/src/tmux/agentstate.rs:37`, `terminumd/src/tmux/agentstate.rs:62` |
 | AC-39 | An error still in the last 25 rows after a later finished turn reads as failed. | `terminumd/src/tmux/agentstate.rs:325` |
@@ -1057,8 +1058,8 @@ sequenceDiagram
 | Interface | Shape |
 |---|---|
 | `terminum hooks [status\|install\|remove] [claude\|codex]` | AC-39, AC-97; a person's command |
-| `terminum hook claude\|codex` | run by the agent's hooks: the event's JSON on stdin (its first 1 MiB kept, the rest read and dropped); posts to every sink at once: the local terminumd's socket (`TM_APP_DIR`, else `~/.terminum/state`), then the Macs' links in `~/.terminum/run`; prints at most `{"hookSpecificOutput":{"hookEventName":…,"additionalContext":…}}`; keeps its pane's turn mark in tmux (`terminum-dispatcher.md` §9 "Turn mark") |
-| `POST /hook` on `terminumd.sock` | `{agent, socket, socket_path, pane, event, session?, turn?, sub?, subtype?, kind?, error?, cwd?, model?, tool?, message?, asks?, plan?, prompt?, argv?, opts?}` → 204, or 200 `{"remind": text}` for a reminder, `"argv": true` asking for the agent's command line (event `Argv`, AC-153) |
+| `terminum hook claude\|codex [--prompt-context\|--stop-check]` | run by the agent's hooks: the event's JSON on stdin (its first 1 MiB kept, the rest read and dropped); posts to every sink at once: the local terminumd's socket (`TM_APP_DIR`, else `~/.terminum/state`), then the Macs' links in `~/.terminum/run`; prints at most `{"hookSpecificOutput":{"hookEventName":…,"additionalContext":…}}`, or on a Stop `{"decision":"block","reason":…}` (AC-97); keeps its pane's turn mark in tmux (`terminum-dispatcher.md` §9 "Turn mark") |
+| `POST /hook` on `terminumd.sock` | `{agent, socket, socket_path, pane, event, session?, turn?, sub?, subtype?, kind?, error?, cwd?, model?, tool?, message?, asks?, stop_active?, background?, stop_check?, stop_id?, final?, plan?, prompt?, argv?, opts?}` → 204, or 200 `{"remind": text}` for a reminder, `{"close_plan": text}` for a Stop held back (AC-97), `"argv": true` asking for the agent's command line (event `Argv`, AC-153) |
 | `POST /agent` on `terminumd.sock` | `{socket, socket_path, pane, tool, args, session?}` → always 200 `{text, error}`; the tool `probe` asks whether terminumd knows the pane |
 | `GET /health` on the socket | adds `hooks: {claude\|codex: <Unix seconds last heard>}` |
 | `terminum mcp` | MCP over stdio, one JSON-RPC message a line, at most 1 MiB; protocol versions 2025-11-25, 2025-06-18, 2025-03-26 (default 2025-06-18); serverInfo name `terminum`; the pane from `TMUX` and `TMUX_PANE`, the session from `_meta.sessionId` |
@@ -1069,7 +1070,7 @@ sequenceDiagram
 
 Hook fields, cut to these characters: argv 300, opts 1000 in all (AC-153), event 40, socket 64, socket_path 300, session, turn and sub 100, subtype 60, kind 40, error 60, cwd 1000, model 80, tool 80, message 200, prompt 20,000. `asks` is one bit: the last message ended in a question mark. `turn` is `turn_id`, else `prompt_id`.
 
-Events run: Claude Code SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, SubagentStart, SubagentStop, PreCompact, PostCompact, SessionEnd, and PostToolBatch. UserPromptSubmit and PostToolBatch are synchronous with a 2 s timeout. The others are async with a 3 s timeout (AC-39); Codex SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse, Stop, SubagentStart, SubagentStop, PostCompact, SessionEnd, Interrupt, async with a 3 s timeout except UserPromptSubmit (synchronous, 2 s) and SessionEnd (synchronous, 3 s) (AC-39).
+Events run: Claude Code SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, SubagentStart, SubagentStop, PreCompact, PostCompact, SessionEnd, and PostToolBatch. UserPromptSubmit and PostToolBatch are synchronous with a 2 s timeout, Stop with a 3 s one (`--stop-check`, AC-97). The others are async with a 3 s timeout (AC-39); Codex SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse, Stop, SubagentStart, SubagentStop, PostCompact, SessionEnd, Interrupt, async with a 3 s timeout except UserPromptSubmit (synchronous, 2 s) and SessionEnd (synchronous, 3 s) (AC-39).
 
 MCP tools:
 
@@ -1127,12 +1128,13 @@ Limits a scenario states are not repeated.
 | Intents kept (AC-301) | 5,000 a project | the oldest goes |
 | A `claude` call at `terminum hooks install` (in a refresh: AC-97) | 60 s | said |
 
-### Security
-
-- Hooks: `terminum hook` sends a few fields of each event, never a tool's output, a file's text or the agent's answer, only to terminumd's private socket (0600 in a 0700 folder: only the user's own processes reach it), or a Mac's link on a host. Left: any process of the user's can post there. A made-up event can change a listed pane's shown state and its tool and wait texts, add a sent entry, show three integers and shape-checked subagent IDs on a task's card and, for a session Dispatcher started, move its task as that event would. None of its words runs; only a session ID of a shape that is no flag and no shell word reaches a command line, and only the agent's name with a session's and a turn's ID of that shape reaches tmux, as the pane's turn mark the hook itself keeps (`terminum-dispatcher.md` §9 "Turn mark").
 - Several terminumds hearing one pane (a host's links to two Macs) judge AC-97's question each by its own copy of the plan: where one asks and another does not, that other ends the turn at the first Stop and hears the agent's next Stop as one more end.
 - Claude Code waits for its Stop hook at every turn's end: terminum's 150 ms and, in a task's session, the read of the turn's usage (at most 3 s, the hook's timeout).
 - A prompt's hook and a turn's end also wait for tmux to take the pane's turn mark (`terminum-dispatcher.md` §9 "Turn mark"): one tmux command, a few milliseconds, at most 1 s when tmux is slow.
+
+### Security
+
+- Hooks: `terminum hook` sends a few fields of each event, never a tool's output, a file's text or the agent's answer, only to terminumd's private socket (0600 in a 0700 folder: only the user's own processes reach it), or a Mac's link on a host. Left: any process of the user's can post there. A made-up event can change a listed pane's shown state and its tool and wait texts, add a sent entry, show three integers and shape-checked subagent IDs on a task's card and, for a session Dispatcher started, move its task as that event would. None of its words runs; only a session ID of a shape that is no flag and no shell word reaches a command line, and only the agent's name with a session's and a turn's ID of that shape reaches tmux, as the pane's turn mark the hook itself keeps (`terminum-dispatcher.md` §9 "Turn mark").
 - Codex trusts a hook entry by the hash of the entry in `hooks.json`, not of the `terminum` program it names: an upgrade of terminum changes what the hook does without a new trust prompt (terminum keeps its entries byte for byte, so a trusted entry stays trusted). Its MCP tools in `config.toml` are approved without a prompt (AC-97).
 - The installer writes only terminum's plugin folder, Codex's `hooks.json` and `config.toml` and its own marker.
 - execute_tool runs only a tool of the catalog, through the same checks and terminumd's own rules as a direct call; an agent's client that allows execute_tool without asking allows every tool behind it (AC-155).
@@ -1165,7 +1167,7 @@ All cases are shipped; nothing is staged.
 
 - [x] AC-39 — `cargo test tmux::agentstate`, `cargo test tmux::hookstate`, `cargo test tmux::titles`, `cargo test cli::` (`terminumd/src/cli/tests/hooks_tests.rs`), `scripts/e2e_agentstate.py`, `scripts/e2e_hooks.py`, `web/test/e2e_app.mjs`, `web/test/e2e_rows.mjs`, `web/test/e2e_look.mjs`, `web/test/cardstate.test.mjs` (work it started runs on), `web/test/e2e_askfold.mjs` (reminders folded into a counter), `web/test/e2e_bannerproj.mjs` (a reminder's project)
 - [x] AC-93 — `cargo test page::unread`, `cargo test page::turns`, `scripts/e2e_hooks.py`, `web/test/e2e_projects.mjs`
-- [x] AC-97 — `cargo test plans` (the question at a turn's end: `plans_stop_tests.rs`), `cargo test ac97_a_stop` (the Stop held back in the hook's handler, a turn cut off, the hook's fields and decision), `cargo test page::plans`, `cargo test cli::` (`terminumd/src/cli/mcp_tests.rs`, `hookplan_tests.rs`, `tests/hooks_tests.rs`, `tests/refresh_tests.rs`); by hand, one real Claude Code run on a Sonnet model with a Stop hook printing the decision: it went on once, its second Stop carried `stop_hook_active`; not checked: the hook's `final` post and early exit in a real session; not built: Codex's Stop in the foreground (its going on at a Stop hook's decision is not measured, and a changed entry waits for trust in /hooks), `web/test/plans.test.mjs`, `web/test/e2e_plans.mjs`, `web/test/e2e_plansfind.mjs`, `web/test/e2e_planslook.mjs`, `web/test/e2e_liveplans.mjs`
+- [x] AC-97 — `cargo test plans` (the question at a turn's end: `plans_stop_tests.rs`), `cargo test ac97_a_stop` (the Stop held back in the hook's handler, a turn cut off, the hook's fields and decision), `cargo test page::plans`, `cargo test cli::` (`terminumd/src/cli/mcp_tests.rs`, `hookplan_tests.rs`, `tests/hooks_tests.rs`, `tests/refresh_tests.rs`); by hand, one real Claude Code run on a Sonnet model with a Stop hook printing the decision: it went on once, its second Stop carried `stop_hook_active`; `scripts/e2e_hooks.py` (a Stop held back and the one that ends the turn, by the real hook), `web/test/plans.test.mjs`, `web/test/e2e_plans.mjs`, `web/test/e2e_plansfind.mjs`, `web/test/e2e_planslook.mjs`, `web/test/e2e_liveplans.mjs`
 - [x] AC-98 — `cargo test agentapi`, `cargo test agentmarks`, `cargo test page::bookmarks`, `web/test/e2e_marksscope.mjs`
 - [x] AC-155 — `cargo test cli::mcp` (`terminumd/src/cli/mcp_meta_tests.rs`, `mcp_search.rs`, `mcp_tests.rs`, `mcp_tasks.rs`, `mcp_metrics.rs`), `cargo test tasks::tools` (`ac145_an_agent_s_text_follows_its_project_s_template`), `web/test/e2e_liveplans.mjs`
 - [x] AC-174 — `cargo test roles`, `cargo test tasks::ops` (a run's pane across a restore), `cargo test cli::mcp` (`mcp_tests.rs`, `mcp_manager.rs`), `scripts/e2e_roles.py`

@@ -246,7 +246,9 @@ Loading third-party code inside the terminal server would give it the owner's te
 Keep this socket separate from the CLI socket and the owner routes under /api/hub. No request bodies or
 credentials in logs. Revocation prevents new work, preserves history until explicit deletion and cannot recall an answer already pulled.
 Deleting a connection removes its history and verifier. Recreating the name creates a separate namespace.
-The DB opens on demand. A store failure returns 503 in Hub and leaves other sections usable.
+The DB opens on demand. A store failure, or its lock held for 2 s, returns 503
+"Hub storage unavailable." and leaves other sections usable. The socket takes 16 connections at once, one request
+each (one more is closed unread); a request's head, then its body and answer, get 5 s each (408).
 
 **Example** POST /v1/messages, JSON up to 64 KiB, timestamps in Unix seconds UTC.
 

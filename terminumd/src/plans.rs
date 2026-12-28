@@ -367,6 +367,8 @@ impl Plans {
         for k in &gone {
             self.archive_one(&mut cur, k);
         }
+        // a pane with no plan may have left a Stop's record
+        self.held.lock().retain(|k, _| !k.starts_with(prefix) || live.contains(k.as_str()));
         !gone.is_empty()
     }
 }

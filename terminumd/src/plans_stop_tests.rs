@@ -131,4 +131,11 @@ fn ac97_a_held_stop_ends_its_turn_when_the_turn_is_cut_off() {
     asked(q.stop(K, &stop(), false));
     q.retain("tmux:local:terminum:", &[]);
     assert_eq!(q.overtaken(K, &ev("SessionEnd", json!({}))), None);
+    // one with no plan leaves no record of a Stop its hook gave up on
+    let bare = Plans::default();
+    let mut last = with("final");
+    last["stop_id"] = json!("7-1");
+    bare.stop(K, &last, false);
+    bare.retain("tmux:local:terminum:", &[]);
+    assert!(bare.held.lock().is_empty());
 }

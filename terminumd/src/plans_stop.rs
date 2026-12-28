@@ -74,7 +74,7 @@ impl Plans {
         if open.iter().all(|t| p.stop_asked.contains(t)) {
             return Gate::Pass;
         }
-        let what = if open.len() == 1 { "1 item".to_string() } else { format!("{} items", open.len()) };
+        let what = crate::cli::commands::plural(open.len() as u64, "item");
         p.stop_asked = open;
         self.held.lock().insert(key.to_string(), Held::Stop(ev.clone()));
         Gate::Ask(format!("{QUESTION}{}", CLOSE.replace("{n}", &what).replace("{done}", &p.done().to_string()).replace("{total}", &p.items.len().to_string())))

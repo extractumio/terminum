@@ -4,7 +4,7 @@
 // by + and a search over the project's tasks, and lets one go by ×; nothing is typed as a list of IDs. terminumd
 // decides what stands: a refusal is said and the pane shows what is kept.
 import { el, iconButton } from "./listparts.js";
-import { api, button, fillSelect, statusTag } from "./kanbanutil.js";
+import { api, button, fillSelect, saves, statusTag } from "./kanbanutil.js";
 
 export const TYPES = ["Feature", "Bug", "Debt", "Story"];
 export const LISTS = [["blocked_by", "Blocked by", "Why it waits for it"], ["follow_ups", "Follow-ups", "Why it follows"]];
@@ -26,17 +26,6 @@ async function findTasks(project, text, left) {
   const q = new URLSearchParams({ project, q: text, subtasks: "1", sort: "recent", limit: String(FOUND_MOST + left.length) });
   const { tasks } = await api(`/api/tasks?${q}`);
   return tasks.filter((t) => !left.includes(t.id)).slice(0, FOUND_MOST);
-}
-
-/** `node`'s change goes to terminumd by `send(value)`; refused, it shows again what terminumd holds (and `after()`
- *  runs): `was`, or what it took from this field since. The pane is not drawn anew while a field of it has the focus,
- *  so the value it was drawn with can be older than the one kept. */
-function saves(node, send, was, after = () => {}) {
-  node.addEventListener("change", async () => {
-    const value = node.value.trim();
-    if (await send(value)) was = value;
-    else { node.value = was; after(); }
-  });
 }
 
 /** The pane. `v`: {type, external_link, target, blocked_by, follow_ups: [{id, title, status, reason}]}; `self`: the

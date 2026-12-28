@@ -327,7 +327,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                     if crate::supervisor::experiment_review::source(tx,&t.key)?.is_some() {
                         return Err("Record the independent review with finish_task.".into());
                     }
-                    super::finish::after_its_subtasks(tx, &t)?;
+                    super::finish::may_end(tx, &t)?;
                 }
                 if to == "FAILED" {
                     super::failure::by_agent(tx, &me()?, &t, args, at)?;   // never without its reason (AC-296)

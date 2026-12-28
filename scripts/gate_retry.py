@@ -142,8 +142,6 @@ class Retry:
     def decide(self, step, command, log, began):
         """(the retry's command or None, the checks, the step's record entry), said as it goes."""
         said, entry = lines(log), {}
-        if cases := gate_record.failure_cases(said):
-            entry["failed_cases"] = cases
         if broke := crash(began, said):
             entry["crash"] = broke
             print(red(f"crash: {broke}, while {step} ran: an external program, said as such"), flush=True)

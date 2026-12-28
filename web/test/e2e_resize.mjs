@@ -6,7 +6,7 @@
 // comes, and is drawn scaled when it does not come within 2 s.
 
 import { check, runningIn } from "./check.mjs";
-import { drawn, line, openPage, pause, SIZES } from "./fake.mjs";
+import { drawn, line, openPage, pause, SIZES, settledSize, sizesOf } from "./fake.mjs";
 
 const SID = "tmux:local:terminum:%1";
 
@@ -24,8 +24,8 @@ async function resize(browser, { phone, device, alt }) {
   const f = await openPage(browser, { device: phone ? { ...device, viewport: { width: 700, height: 844 } } : device });
   const { page, sent } = f;
   await drawn(page);
-  const sizes = () => sent.filter((m) => m.t === "size");
-  const settled = async () => { for (let n = -1; n !== sizes().length;) { n = sizes().length; await pause(page, 600); } return sizes().at(-1); };
+  const sizes = () => sizesOf(sent);
+  const settled = () => settledSize(page, sent, 600);
   // tmux's pane at `cols`, its rows full
   const frame = (cols) => f.say({ t: "screen", sid: SID, full: true, n: 6, cols, rows: 6, alt,
     ch: Array.from({ length: 6 }, (_, i) => [i, line(`${i}`.padEnd(cols, "x"))]) });

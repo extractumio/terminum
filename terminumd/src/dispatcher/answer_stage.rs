@@ -12,7 +12,7 @@ use super::asked_by;
 use crate::dispatcher::screen::Screen;
 use crate::tasks::ops::Task;
 use crate::tasks::store::Store;
-use crate::tmux::{args::quote, server::Link};
+use crate::tmux::{args::quote, server::Link, turnmark};
 
 /// How long the stand-in may take to draw its box or to take a prompt: a busy machine's seconds, never waited out
 /// where it answers.
@@ -59,6 +59,22 @@ impl Theirs {
     /// The pane's agent says by its hooks that it runs conversation `session`.
     pub(super) fn hooked(&self, kind: &str, session: &str) {
         self.app.hooks.apply(&self.key(), &json!({"agent": kind, "event": "SessionStart", "session": session}), std::time::Instant::now());
+    }
+
+    /// The pane's turn mark, as its agent's hook keeps it (cli/hookturn.rs).
+    pub(super) fn marked(&self, value: &str) {
+        self.tm.read(&["set-option", "-p", "-t", &self.pane, turnmark::OPTION, value]);
+    }
+
+    /// The pane's turn mark becomes `value` the moment tmux takes a paste.
+    pub(super) fn marked_at_a_paste(&self, value: &str) {
+        self.tm.read(&["set-hook", "-g", "after-paste-buffer", &format!("set-option -p -t {} {} '{value}'", self.pane, turnmark::OPTION)]);
+    }
+
+    /// terminumd's records of this server's hooks go, as with a restart or a host's link (links.rs).
+    pub(super) fn forgotten(&self) {
+        crate::links::forget(&self.app.hooks, "local");
+        assert_eq!(self.app.hooks.heard(&self.key()), None);
     }
 
     /// A task linked to this pane, asked there by conversation "conv-1", which its hooks say runs there now.

@@ -6,7 +6,7 @@
 // only where Files can show it.
 import fs from "node:fs";
 import path from "node:path";
-import { check, slack } from "./check.mjs";
+import { check, runInTerm, slack } from "./check.mjs";
 
 const MR = "https://git.example/a/-/merge_requests/318";
 const LONG = Array.from({ length: 40 }, (_, i) => `part${i}`).join(" ");   // wider than the pane: tmux wraps it
@@ -15,9 +15,7 @@ export async function liveLinks(page, { work }) {
   const file = path.join(work, "links.txt");
   fs.writeFileSync(file, `see \x1b]8;id=a1;${MR}\x1b\\Attack and Compromise Detection — MR !318\x1b]8;;\x1b\\ and \x1b]8;;javascript:alert(1)\x1b\\evil\x1b]8;;\x1b\\ end\n\x1b]8;;${MR}\x1b\\${LONG}\x1b]8;;\x1b\\ after\n`);
   await page.evaluate(() => { window.opened = []; window.open = (u) => { window.opened.push(u); return null; }; });
-  await page.click("#term");
-  await page.keyboard.type(`clear; cat ${file}`);
-  await page.keyboard.press("Enter");
+  await runInTerm(page, `clear; cat ${file}`);
   const link = await page.waitForFunction(() => {
     const e = [...document.querySelectorAll("#term .ln .olink")].find((s) => s.textContent.includes("MR !318"));
     if (!e) return null;

@@ -1551,6 +1551,7 @@ Comments and history are one table, `events`: a window lists them in one order. 
 
 | AC | Gap | Evidence |
 |---|---|---|
+| AC-117 | A task whose answer is kept for its session still counts in WAIT FOR HUMAN's head, the phone tab and its parent's badge, which AC-117 gives to unanswered tasks alone. | `terminumd/src/tasks/query.rs` (`counts`), `terminumd/src/tasks/family.rs` (`boxes`) |
 | AC-113, AC-115 | A refusal names a session by its pane (Session %7), not its title. | `terminumd/src/tasks/columns.rs` |
 | AC-119 | The session list says nothing of a store that cannot be read; the board's banner does. | `web/static/kanban.js` |
 | AC-154 | An agent may take a human's free task (take_task) and finish it (finish_task): DONE, then archived after 2 days (AC-118), with no human deciding. | `terminumd/src/tasks/tools.rs` |
@@ -1616,7 +1617,7 @@ Sample event: `{"task":"API-12","at":1792003600,"author":"Dispatcher","kind":"co
 | Cause | Fails by it | Recoverable | What to do |
 |---|---|---|---|
 | `interrupted` | its session, window, pane, tmux server or agent ended; no activity or no result for an hour; a silent subagent; a run not resumed | yes | Run: it goes on in its agent's conversation (none: a new one starts, here and below) |
-| `unanswered` | no answer in 24 hours | yes | answer in a comment, then Run |
+| `unanswered` | no answer in 24 hours, or an answer kept for its session that did not take it in 24 hours (`terminum-dispatcher.md` AC-285; its text then stands on the task as a comment) | yes | answer in a comment, then Run |
 | `turn_failed` | the agent's turn failed: a usage limit, the model's service | yes | wait until that is over, then Run |
 | `budget` | its time budget used | yes | Run: the budget starts anew; raise Budget first if the work needs longer |
 | `memory` | its memory limit exceeded | yes | Run; if it happens again, raise the project's limit or split the task |

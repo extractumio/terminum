@@ -5,7 +5,7 @@
 //! over only the turn the mark still names, tmux comparing and setting at once, so an end that comes late (Codex's
 //! hooks run in the background) or one whose prompt was never marked changes nothing; a session's start or end takes
 //! away another conversation's mark, never makes one; an event the hook cannot read takes the mark away. An end
-//! that is missed leaves the turn working: an answer refused. A prompt tmux did not take within LIMIT leaves the
+//! that is missed leaves the turn working: an answer waits, kept. A prompt tmux did not take within LIMIT leaves the
 //! turn before it marked over: the one miss that is not a refusal, as long as tmux is that slow.
 
 use std::process::Command;
@@ -30,6 +30,11 @@ fn words(of: &[&str]) -> Vec<String> {
     of.iter().map(|w| w.to_string()).collect()
 }
 
+/// tmux's arguments that take pane `pane`'s mark off.
+fn unset_words(pane: &str) -> Vec<String> {
+    turnmark::unset(pane).split(' ').map(str::to_string).collect()
+}
+
 /// tmux's arguments for `ev`'s mark at `at`; None when the event changes nothing of it there.
 pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
     let s = |k: &str| ev[k].as_str().unwrap_or("");
@@ -44,12 +49,12 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
     Some(match (s("event"), at) {
         ("UserPromptSubmit", At::First) => match turnmark::value(agent, session, turn, false) {
             Some(working) => words(&["set-option", "-p", "-t", pane, OPTION, &working]),
-            None => words(&unset.split(' ').collect::<Vec<_>>()),
+            None => unset_words(pane),
         },
         // a compaction starts the same session again mid-turn: its mark stays
         ("SessionStart", At::First) => match turnmark::names(agent, session) {
             Some(mine) => when(&mine, "", &unset),
-            None => words(&unset.split(' ').collect::<Vec<_>>()),
+            None => unset_words(pane),
         },
         ("SessionEnd", At::First) => when(&turnmark::names(agent, session)?, &unset, ""),
         // work it started runs on in the background: the turn only pauses
@@ -73,7 +78,7 @@ pub(super) fn keep(ev: &Value, at: At) {
 pub(super) fn forget(tmux_env: &str, pane: &str) {
     let digits = pane.strip_prefix('%').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     if let Some(socket) = tmux_env.split(',').next().filter(|_| digits) {
-        tmux(socket, &words(&turnmark::unset(pane).split(' ').collect::<Vec<_>>()));
+        tmux(socket, &unset_words(pane));
     }
 }
 

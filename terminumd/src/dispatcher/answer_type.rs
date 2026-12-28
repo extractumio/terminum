@@ -71,6 +71,10 @@ fn missed(said: &str, why: &str, lasting: bool) -> Tried {
     Tried::Missed { said: said.to_string(), why: why.to_string(), lasting }
 }
 
+fn undelivered(miss: &gate::Miss, lasting: bool) -> Tried {
+    missed(&miss.said(), &miss.to_string(), lasting)
+}
+
 fn not_held(why: NotHeld) -> Tried {
     match why {
         NotHeld::Other => missed(NOT_THE_ASKER, ANOTHER, true),
@@ -101,7 +105,7 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
     let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref() };
     let open = match gate::open_theirs(app, &server, &pane, by, &typed, since).await {
         Ok(open) => open,
-        Err(Undelivered { miss, lasting, .. }) => return Ok(Tried::Missed { said: miss.said(), why: miss.to_string(), lasting }),
+        Err(Undelivered { miss, lasting, .. }) => return Ok(undelivered(&miss, lasting)),
     };
     // the task's own ID, never the route's spelling of it
     let (id, session, pressed) = (task.id.clone(), key.clone(), press.clone());
@@ -134,7 +138,7 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
                 events.iter().try_for_each(|event| comments::retract(tx, event))?;
                 if later { kept::release(tx, &row) } else { Ok(()) }
             }).await?;
-            Ok(Tried::Missed { said: miss.said(), why: miss.to_string(), lasting })
+            Ok(undelivered(&miss, lasting))
         }
         // pasted, it may still be sent: the agent then reads the answer it was told of
         Err(Undelivered { miss, pasted: true, .. }) => {

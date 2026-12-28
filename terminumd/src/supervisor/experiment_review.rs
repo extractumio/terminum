@@ -13,6 +13,11 @@ fn canonical(title:&str)->Option<String> {
     (mac || super::experiment_value::nightly(name).is_some()).then(||name.into())
 }
 
+/// SQL: experiment `x` may start or integrate as far as its critique goes: an optimization only once its plan was approved.
+pub(crate) fn plan_approved(x:&str)->String {
+    format!("(NOT {x}.optimization OR EXISTS (SELECT 1 FROM supervisor_approved_reviews a WHERE a.source={x}.task AND a.patch=''))")
+}
+
 pub(super) fn duplicate(tx:&Transaction,project:&str,canonical:&str)->Result<Option<String>,String> {
     tx.query_row("SELECT slug FROM tasks WHERE project=?1 AND archived_at IS NULL AND status NOT IN ('DONE','FAILED')
         AND lower(title) IN (?2,?2||' (p1)','bug: '||?2,'bug: '||?2||' (p1)') ORDER BY created_at LIMIT 1",
@@ -91,7 +96,7 @@ fn decision(result:&str)->Result<&str,String> {
     }
 }
 
-pub(crate) fn finish(tx:&Transaction,task:&str,pane:&str,result:&str,_at:i64)->Result<(),String> {
+pub(crate) fn finish(tx:&Transaction,task:&str,pane:&str,result:&str)->Result<(),String> {
     let Some(source)=source(tx,task)? else {return Ok(())};
     let valid:bool=tx.query_row("SELECT EXISTS (SELECT 1 FROM runs r JOIN run_tasks m ON m.run=r.id
         JOIN supervisor_reviews v ON m.task=v.task JOIN supervisor_experiments x ON x.task=v.source AND x.project=r.project
@@ -153,8 +158,7 @@ pub(crate) fn check(store:&crate::tasks::store::Store,project:&str,tasks:&[Strin
                 return Err("Automatic work of this type is disabled. Return this change for owner review.".into());
             }
             let (metric,submitted,approved):(String,Option<String>,bool)=tx.query_row(
-                "SELECT metric,submitted_sha,NOT optimization OR EXISTS (SELECT 1 FROM supervisor_approved_reviews v WHERE v.source=x.task AND v.patch='')
-                FROM supervisor_experiments x WHERE x.task=?1",[key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql)?;
+                &format!("SELECT metric,submitted_sha,{} FROM supervisor_experiments x WHERE x.task=?1",plan_approved("x")),[key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(sql)?;
             if !approved {return Err("Optimization requires an approved independent critique.".into());}
             return Ok(Some((super::settings::read(tx,project)?.settings.charter.surfaces,metric,submitted)));
         }

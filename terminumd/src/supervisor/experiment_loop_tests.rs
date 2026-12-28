@@ -58,9 +58,9 @@ fn ac303_every_expensive_step_requires_an_independent_decision() {
     f.write("UPDATE runs SET state='working',started_how='auto',pane_key='reviewer' WHERE id='review'",[]);
     f.store.with(|tx| {
         let vote="Impact: fifteen minutes\nRisk: coverage loss\nEffort: twenty minutes\nEvidence: repeat twice\nDecision: approve";
-        assert!(review::finish(tx,&review,"other",vote,NOW).is_err());
-        assert!(review::finish(tx,&review,"reviewer","Decision: approve",NOW).is_err());
-        review::finish(tx,&review,"reviewer",vote,NOW)?;
+        assert!(review::finish(tx,&review,"other",vote).is_err());
+        assert!(review::finish(tx,&review,"reviewer","Decision: approve").is_err());
+        review::finish(tx,&review,"reviewer",vote)?;
         tx.execute("UPDATE tasks SET status='DONE' WHERE id=?1",[&review]).map_err(sql)?;
         assert!(allowed(tx,PROJECT,&source,NOW)?);
         Ok(())

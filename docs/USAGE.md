@@ -158,7 +158,7 @@ separate installations from then on and are never merged back.
 
 | Thing | What you can do |
 |---|---|
-| A row | Hatched = unread (its agent ended a turn nobody saw). Clone opens a window beside it in its folder. |
+| A row | Hatched = unread (its agent ended a turn nobody saw). Its bar pulses while its agent works; a flashing ? = it waits for you, a red triangle = it stopped on an error, a quiet terminal mark = done, with a shell or task it started still running. Clone opens a window beside it in its folder. |
 | Reorder | Drag a row, or a group's or a project's header. |
 | A row's menu (right click; touch: rest a finger, lift) | Clone, Add to Project, Mark as Unread or Read, Diagnostics…, Split Below, Right, Left, moves, Move to Session, Close. |
 | Diagnostics… | What terminumd and tmux see of the pane, for a bug report. It holds the pane's folder, host and title: check before sharing. |
@@ -192,7 +192,7 @@ settings.json (browsers that did not choose).
   first (↑ older, ↓ newer); Jump to message, Insert into chat (no Enter). The blue number under it: the tasks made in
   this session.
 - **Side marks** (wide window, the right edge): your messages (white), ends of the agent's answers
-  (pale blue), bookmarks (orange), reminders (pink); press one to go there. Off in Settings.
+  (pale blue), bookmarks (orange), reminders (pink), quotes you asked about (a blue wave); press one to go there. Off in Settings.
 - **Ask**: select text, press the blue speech bubble with a question mark, type a question: Add to
   Chat puts the selection as a numbered Markdown quote (`> Quote #0007`) and your question into the
   input, without Enter. The asked text keeps a light blue wavy line.
@@ -367,7 +367,7 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
 - **Agents** stand over the columns. Each project has its own pool (the Agents tab of its window).
   An agent's window: its subscription stripes and reset times, its tokens of 7 and 30 days, its
   live sessions with their tasks.
-- **Limits** under the session list, on both pages: for the machine the shown session runs on and
+- **Limits** under the session list, on both pages, on a computer's window: for the machine the shown session runs on and
   its project, redrawn for each session you show (no session: this machine),
   a bar for each subscription window (5h, week, a month when the account has one): the fill is
   what is used, under it the window's name and when it resets; then the agents' own token limits, side by side where the list is wide enough. A subscription is told by its agent's mark, its name and machine in the hover; limits of a machine other than the shown session's stand under that machine's name. A kind whose account has no subscription limits
@@ -1144,7 +1144,8 @@ command lines. For a remote producer, run a trusted relay locally. There is no p
 | POST `/v1/messages/{id}/receipt` | Send `{"status":"delivered"}` or `{"status":"failed"}` after a definite result. Reconcile uncertain outcomes with the provider before recording a receipt. |
 
 Use UTC Unix seconds. Send at most 64 KiB of JSON including an optional `file` with `name` and `text`.
-Each connection accepts 10,000 events. The next new event gets 429. Use one stable thread_key per topic.
+Each connection accepts 10,000 events. The next new event gets 429.
+The socket takes 16 connections at once: after a closed connection, a 408 or a 503, send the same `event_id` again. Use one stable thread_key per topic.
 Fields `impact`, `severity` and `urgency` each range from 0 to 3. Use `due_at` for priority, `expires_at`
 to stop accepting answers. A simple notification omits `response`. Free text uses `{"kind":"text"}`.
 

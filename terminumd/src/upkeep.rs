@@ -41,11 +41,11 @@ pub async fn daily(app: Shared) {
         let a = app.clone();
         let _ = tokio::task::spawn_blocking(move || {
             a.tasks.prune_backups();
-            let leftovers: usize = [&a.cfg.dir, &a.cfg.home].iter().map(|dir| crate::config::sweep_leftovers(dir)).sum();
+            let (folders, in_folders) = a.sent.sweep();
+            let leftovers = in_folders + [&a.cfg.dir, &a.cfg.home].iter().map(|dir| crate::config::sweep_leftovers(dir)).sum::<usize>();
             if leftovers > 0 {
                 tracing::info!(event = "upkeep.leftovers", leftovers, "temporary files a killed write left removed");
             }
-            let folders = a.sent.sweep();
             if folders > 0 {
                 tracing::info!(event = "upkeep.sessions", folders, "project folders not written for 180 days removed");
             }

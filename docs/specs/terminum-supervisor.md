@@ -252,6 +252,12 @@ Scenario: AC-213 happy path — stuck work reaches the owner
   When API-20 leaves IN PROGRESS, gains an event, or a sample sees its agent at work again
   Then the next evaluation resolves the flow.stuck signal
 
+Scenario: AC-213 happy path — stuck work no session holds
+  Given API's P2 task API-21 is IN PROGRESS with no session linked, no run of it going on, no press of it queued and no place in the integration queue
+  And a day has passed since its last event
+  When code scores its flow.stuck signal
+  Then its impact is 1 by the rule `stuck_work`, with "No session, queued run or integration owns this work. Resume it or record the blocker."
+
 Scenario: AC-213 happy path — stuck work whose remaining step is the owner's
   Given API-20's flow.stuck signal fired, and its agent's last comment says only a check on the owner's iPad is left
   When the signal's round, on the small tier at Advisor level or above, reads API-20's history, its agents' words as data
@@ -269,7 +275,8 @@ Scenario Outline: AC-213 edge — work that is not stuck
     | state |
     | its agent works, runs background work, or waits for a human's answer |
     | it is a main task with subtasks, never run, linked to its project's manager session, which is open |
-    | a Dispatcher run of it holds that session, or a press of it waits in a queue |
+    | a Dispatcher run of it goes on, or a press of it waits in a queue |
+    | it waits in the integration queue |
     | its last event is the Supervisor's own comment, and the day counts from the event before it |
 
 Scenario: AC-213 failure — no session sample
@@ -1729,6 +1736,7 @@ Scenario: AC-315 happy path — one accountable repair
   Then identify each direct failure by runner, step, commit, version, original log and available case evidence
   And keep the Mac blocker separate from each local step, including newly added steps
   And the nightly and the Operator share the repair for the same failure in either arrival order
+  And create_task with a nightly failure's title ("the nightly full run is red at <step> on <commit>", "the Mac test runner is red in the nightly full run on <commit>") answers "This nightly failure is already tracked by <task>. Add evidence there." while one is open, and with measured repairs on, for any step but build, "The Operator owns this nightly failure. Let the rehearsal collector create the measured repair from its runner record."
   And a successful retry supplies evidence of instability without claiming a direct blocker
   And a detached return stays visible with its next step until the repair reaches publication
   And a failed or changed check cannot earn savings from incomparable measurements
@@ -1739,6 +1747,18 @@ Scenario: AC-315 edge — review before Verify
   And reject modified checks, relaxed assertions, permission changes and high-risk surfaces
   And recheck approval before publishing, with review tasks unable to integrate
   And keep the measured task open while its submission awaits publication
+
+Scenario: AC-315 failure — no approval for the exact change, or an end too early
+  Given API-41, a measured repair queued for integration whose change needs a review, its review task made
+  Then API-41 waits in the queue for the review for 24 hours at most, and takes none of the places for Verify
+  When the review is rejected, ends without a decision or gives none in that time
+  Then API-41 is returned as a red check with "Exact test change lacks independent approval. Review the decision and resolve the blocker."
+  When the review's agent calls finish_task without a line "Impact:", "Risk:", "Effort:" or "Evidence:"
+  Then it is refused with "Include a concrete Impact: line in the review.", naming the one missing
+  When it queues its task for integration, moves it to DONE, or another session finishes it
+  Then it is refused with "An independent review cannot integrate changes.", "Record the independent review with finish_task." or "Only the independent review run may record a decision."
+  When API-41 was returned and its agent finishes it before a submitted commit of it is published
+  Then it is refused with "The repair is still unpublished. Resolve the return and resubmit this task, or record the blocker."
 
 Scenario: AC-315 edge — repaired check changes
   Given a published failure repair and a revised check on its runner
@@ -1814,6 +1834,7 @@ These cases have remaining behavior or verification gaps. Section 11 names the c
 
 | AC | Open gap |
 |---|---|
+| AC-212 | `flow.starved` leaves out a P1 an agent made that holds up no other work, and `product.user_bug_age` every P1 Bug an agent made: the detectors' rows name every P0 and P1. |
 | AC-212 | Named queries and firing and non-firing tests are missing for `drift.misrouted` (still reported unavailable), `drift.rule_break`, `drift.scope`, `arch.spec_drift`, `process.handoff_overdue`, `process.rules_growth` and `process.rule_recurs`. |
 | AC-238 | A fix task's text uses the default task sections even where the project keeps its own template (terminum-kanban.md AC-145). |
 | AC-240 | One drifting session is kept as a question with no task, which Decisions waiting does not list: the item reaches no list. |
@@ -1854,11 +1875,11 @@ The collector runs off the async workers through a read-only store connection. E
 
 | Rule | Measurement and input |
 |---|---|
-| `flow.wait_human_age` | Wait over the age threshold or blocking other tasks. Store. |
+| `flow.wait_human_age` | Wait over the age threshold or blocking other tasks, of tasks with no answer queued or kept (`terminum-dispatcher.md` AC-169, AC-285). Store. |
 | `flow.failed_no_reason`, `flow.failed_repeat`, `flow.rerun_after_done` | Reasonless failures above baseline, two or more failed runs on one task, and reruns after DONE. A failure belongs to the run its FAILED move names, the task's latest run then, when that run launched; else to the task's latest launch in an earlier second. A named run never launched, or a launch in the failure's own second with no named run, leaves its run unavailable. Store. |
 | `flow.returned` | Returned tasks above baseline and red rounds. Integration. |
 | `flow.starved` | P0 or P1 TODO age beyond its limit while slots are free. Store. |
-| `flow.stuck` | A task IN PROGRESS linked to a session that no Dispatcher run of it holds and no queued press of it waits for, nobody working on it (its pane closed, no agent there, or its agent stopped, failed or ended) past its limit, a day by default: the age since the later of its last event, the Supervisor's own left out, and the last session sample that saw its agent at work, waiting for a human, running background work or subagents. A main task with subtasks never run, linked to its project's manager session while that is open, is held, not stuck (`terminum-dispatcher.md` AC-185). A session whose agent ended reads as closed, as its card's "no agent" does, though a human may work there by hand: its round judges from the history. Its evidence is the task, its last event and the last sample that saw it worked on, never the latest sample, so a stuck task keeps one signal revision and gets one round; a later stuck spell of the same task keeps that signal's round. The collector samples each such task's session from the session list every 15 minutes; a task without a sample in the last 30 minutes is unavailable input. Snapshots; present state only. |
+| `flow.stuck` | A task IN PROGRESS, not in the integration queue, that no Dispatcher run of it holds and no queued press of it waits for, nobody working on it (no session linked, its pane closed, no agent there, or its agent stopped, failed or ended) past its limit, a day by default: the age since the later of its last event, the Supervisor's own left out, and the last session sample that saw its agent at work, waiting for a human, running background work or subagents. A main task with subtasks never run, linked to its project's manager session while that is open, is held, not stuck (`terminum-dispatcher.md` AC-185). A session whose agent ended reads as closed, as its card's "no agent" does, though a human may work there by hand: its round judges from the history. Its evidence is the task, its last event and the last sample that saw it worked on, never the latest sample, so a stuck task keeps one signal revision and gets one round; a later stuck spell of the same task keeps that signal's round. The collector samples each such task's session from the session list every 15 minutes; a task without a sample in the last 30 minutes is unavailable input. Snapshots; present state only. |
 | `flow.lead_time_shift`, `flow.backlog_growth` | Median or p90 lead time shift, and created tasks outnumbering closed tasks for the configured number of weeks. Store. |
 | `flow.cost_outlier`, `flow.schedule_health` | Dispatcher run spend above the type's p95 or failed-run spend above baseline, and skipped or failed firings or a routine failing twice. Store. |
 | `flow.queue_growth`, `flow.limit_near` | Increasing waits over configured samples and predicted subscription limit at current use. Snapshots. |
@@ -2106,7 +2127,8 @@ One direct failure with a content ID qualifies. A successful retry breaks clean 
 windows and is ineligible as a direct failure. Two legacy failures or two slow
 runs qualify if both are within seven days and the latest within two. Compare speed with
 the preceding three samples within 21 days. Require a 30% increase and a floor of 5 ms
-for echo or cached pages, 25 ms for cold listings, 10 MB for RSS or 30 seconds for timed work.
+for echo, cached pages and a project's `_ms` measure, 25 ms for cold listings, 10 MB for RSS and a
+project's `_mb` measure, or 30 seconds for timed work. The first 32 readings of a performance record count.
 The goal is two clean runs within 110% of the reference or two passes for a failed step.
 Single-task first-round integration time includes the batch's final processing.
 On each 15-second sweep, compare the gate file's identity, length and modification time
@@ -2117,6 +2139,8 @@ observation or an identical non-daily snapshot advances the watch. Diff size use
 Keep the contiguous suffix of the latest workload after first-parent filtering. Identify
 rehearsal steps by command, tools and test inputs, product measurements by benchmark inputs
 and tools, and single-task batches by stage commands and candidate test and runner trees.
+A board step's test inputs are the board's suites and the shared harness: another live suite's
+change keeps its workload, though not its pass (`terminum-lifecycle.md` AC-201).
 Exclude unversioned measurements from admission and proof. A newer workload retires an
 untouched pending episode. Retain the task and history. Three clean timings at least 300 s
 each, maximum at most 120% of minimum, qualify for a P2 optimization targeting 85% of minimum.
@@ -2152,8 +2176,9 @@ Two later direct passes on a revised check establish health separately from attr
 Keep both workload IDs and withhold savings.
 
 Each optimization requires a separate ten-minute Dispatcher critique of impact, risk,
-effort and falsifiable evidence. A review cannot integrate. Review a small isolated edit
-of the affected existing end-to-end test before Verify. Pin submission and blob identities,
+effort and falsifiable evidence. A review cannot integrate. Review before Verify an edit of one
+existing test file with its mode unchanged: `scripts/<step>.py` of a failing `e2e_*` step or a board
+suite of a board step, at most 80 changed lines and 16,000 bytes of diff. Pin submission and blob identities,
 exclude changed assertions, budgets, mixed paths and T2 or higher, and recheck at publication.
 
 For signals first seen over 30 days, divide distinct non-shadow signals with a right and no
@@ -2168,7 +2193,9 @@ target Bug with a single tracked failing step. AC-238 register tasks stay manual
 The owner switch, Operator, an enabled gate probe, a default worker, active integration
 with Check, task integrity, evidence freshness and quota hold at selection and slot acquisition.
 A task has a 30-minute budget. Allow one concurrent repair and two automatic starts per rolling day.
-A failed attempt stays stopped. After a confirmed improvement, two new misses may open a fresh episode.
+An open attempt holds the one place for a day from its start, then only while a run of it goes on or
+it is in the integration queue. A failed attempt stays stopped but for the one replacement above. After
+a confirmed improvement, two new misses or one direct failure may open a fresh episode.
 Measured work integrates separately. Protected paths and T2/T3 changes require separate review.
 Results follow the published candidate and its descendants. Missing data stays inconclusive.
 
