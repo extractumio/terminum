@@ -311,7 +311,10 @@ pub fn on_cards(tx: &Transaction, keys: &[&str]) -> Result<HashMap<String, CardW
 enum Due {
     Press(String, Value),
     Stays,
+    /// called off: what a human or an agent did with its task decided it, in these words
     Off(String, String),
+    /// it cannot start any more, these words saying why
+    Cannot(String, String),
     /// a task it waited for will not be DONE: a human decides, these words asking (AC-210)
     Asks(String, super::after::Asked),
     Close(String, String),
@@ -320,7 +323,7 @@ enum Due {
 fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
     let t = ops::get(tx, &w.task)?;
     let Some(a) = agents::in_project(tx, &w.agent, &w.project)? else {
-        return Ok(Due::Off(t.id, "Its wait was called off: its agent is no longer in the pool. Run it again.".into()));
+        return Ok(Due::Cannot(t.id, "Its wait was called off: its agent is no longer in the pool. Run it again.".into()));
     };
     if t.archived_at.is_some() {
         return Ok(Due::Off(t.id, "Its wait was called off: it was archived.".into()));
@@ -347,13 +350,15 @@ fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
     Ok(Due::Press(t.id, w.body.clone()))
 }
 
-/// The press of the wait of `task` was refused, `words` saying why: it is called off, and a firing's task did not start
-/// (terminum-schedules.md AC-162); one called off meanwhile is a decision, said by what made it. Whether a firing failed.
-fn refused(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
-    if of_task(tx, task)?.is_none() {
-        return Ok(false);
+/// `task` did not start after its wait, `words` saying why: its wait is called off, or went as its run was made, whose
+/// window did not open. A firing's own did not start (terminum-schedules.md AC-162). Whether it was one's.
+fn did_not_start(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
+    if of_task(tx, task)?.is_some() {
+        call_off(tx, task, words)?;
+    } else {
+        ops::log(tx, task, DISPATCHER, "told", words, None, ops::now())?;
+        super::fire::wait_ended(tx, task, words)?;
     }
-    call_off(tx, task, words)?;
     crate::tasks::schedules::start_failed(tx, task, words)
 }
 
@@ -364,25 +369,28 @@ pub async fn start_due(app: &Shared) {
     for w in waiting {
         let wanted = w.clone();
         let decided = super::store(app, move |tx| {
-            let d = due(tx, &wanted)?;
+            let (d, mut firing) = (due(tx, &wanted)?, false);
             match &d {
+                Due::Cannot(_, words) => firing = did_not_start(tx, &wanted.task, words)?,
                 Due::Off(_, words) => call_off(tx, &wanted.task, words)?,
                 Due::Asks(id, asked) => super::after::ask(tx, &wanted.task, id, asked)?,
                 _ => {}
             }
-            Ok(d)
+            Ok((d, firing))
         }).await;
+        let (decided, mut firing) = decided.map_or_else(|e| (Err(e), false), |(d, firing)| (Ok(d), firing));
         let id = match decided {
             Ok(Due::Press(id, body)) => {
-                if let Err(why) = super::api::press_again(app, &id, body, true).await {
-                    let (task, words) = (w.task.clone(), format!("Did not start after its wait: {why}"));
-                    if super::store(app, move |tx| refused(tx, &task, &words)).await == Ok(true) {
-                        crate::tasks::schedulesapi::heard(app);
+                match super::api::press_again(app, &id, body, true).await {
+                    Err(why) if why != super::api::WAIT_GONE => {   // that one is a decision, said by what made it
+                        let (task, words) = (w.task.clone(), format!("Did not start after its wait: {why}"));
+                        firing = super::store(app, move |tx| did_not_start(tx, &task, &words)).await == Ok(true);
                     }
+                    _ => {}
                 }
                 id
             }
-            Ok(Due::Off(id, _) | Due::Asks(id, _)) => id,
+            Ok(Due::Off(id, _) | Due::Cannot(id, _) | Due::Asks(id, _)) => id,
             // closed, the next walk presses it, first of the line; one that stays open was said on its task
             Ok(Due::Close(run, key)) => {
                 let _ = super::api::close_idle(app, &run, &key).await;
@@ -394,6 +402,9 @@ pub async fn start_due(app: &Shared) {
                 continue;
             }
         };
+        if firing {
+            crate::tasks::schedulesapi::heard(app);   // its schedule's card says it
+        }
         crate::tasks::api::told(app, &id);
     }
 }

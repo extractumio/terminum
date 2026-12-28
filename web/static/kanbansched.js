@@ -101,5 +101,7 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
   }
   /** The window of the schedule `key` names ("SCH-1"), from a task's window. */
   const openKey = (key) => { const s = schedules.find((x) => x.key === key); if (s) win.open(s); };
-  return { box, draw, load, openKey };
+  /** A task changed: a card says its schedule's last one, its status and why it did not start. */
+  const changed = ({ id, history }) => { if (!history && schedules.some((s) => s.last && (!id || s.last.task === id))) load(); };
+  return { box, draw, load, openKey, changed };
 }

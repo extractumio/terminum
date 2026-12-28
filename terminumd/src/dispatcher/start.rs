@@ -371,7 +371,12 @@ async fn watching(app: &Shared, id: &str) {
                 return did_not_start(app, &r, Some((&server, &pane)), StartMiss::Other(why)).await;
             }
         } else {
-            match gate::read(&server, &pane, &r.kind).await.unwrap_or(Screen::Unknown) {
+            let read = gate::read(&server, &pane, &r.kind).await;
+            // its window closed, also under a question nobody answers any more; a link that is down says nothing
+            if read.as_ref().is_err_and(|e| e.contains("can't find pane")) {
+                return did_not_start(app, &r, None, StartMiss::Other("its window is gone")).await;
+            }
+            match read.unwrap_or(Screen::Unknown) {
                 Screen::Asks if r.state != Phase::Asking => now_asking(app, &r).await,
                 Screen::Asks => {}
                 Screen::Empty if r.ad_hoc() => {

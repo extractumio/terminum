@@ -102,3 +102,19 @@ fn ac296_the_upgrade_gives_old_failures_their_cause() {
     let kept: String = db.query_row("SELECT data FROM events WHERE id = 'm0'", [], |r| r.get(0)).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"from": "IN PROGRESS", "to": "FAILED", "cause": "unanswered"}), "what the move kept stays");
 }
+
+/// terminum-schedules.md AC-162: of the tasks schedules made before, one an agent owns ran.
+#[test]
+fn ac162_the_upgrade_marks_the_firings_whose_task_an_agent_took() {
+    let path = crate::testutil::fresh_dir("store-taken").join("kanban.sqlite");
+    let mut db = Connection::open(&path).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..79]).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = OFF;
+        INSERT INTO users (id, kind, name, role) VALUES ('agent:pool:a', 'agent', 'A', 'agent');
+        INSERT INTO tasks (id, number, slug, project, title, status, severity, rank, owner, updated_at, body) VALUES
+            ('ran', 1, 'S_T-1', 'default', 'ran', 'FAILED', 'P2', 1, 'agent:pool:a', 1, ''), ('not', 2, 'S_T-2', 'default', 'not', 'FAILED', 'P2', 2, 'dispatcher', 1, '');
+        INSERT INTO schedule_fires (schedule, due_at, at, task, state, missed) VALUES ('s', 1, 1, 'ran', 'started', 0), ('s', 2, 2, 'not', 'failed', 0), ('s', 3, 3, NULL, 'skipped', 0);").unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS).unwrap();
+    let taken: String = db.query_row("SELECT group_concat(taken, '') FROM (SELECT taken FROM schedule_fires ORDER BY id)", [], |r| r.get(0)).unwrap();
+    assert_eq!(taken, "100");
+}

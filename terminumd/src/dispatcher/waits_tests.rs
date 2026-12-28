@@ -107,7 +107,7 @@ fn ac158_a_wait_stays_while_full_and_goes_when_its_task_moved_was_archived_or_it
         assert!(matches!(due(tx, &of_task(tx, &u.key)?.unwrap())?, Due::Off(_, w) if w.contains("archived")));
         let v = task(tx, "api");
         add(tx, &v, "gone", "api", &json!({}), 10)?;
-        assert!(matches!(due(tx, &of_task(tx, &v.key)?.unwrap())?, Due::Off(_, w) if w.contains("no longer in the pool")));
+        assert!(matches!(due(tx, &of_task(tx, &v.key)?.unwrap())?, Due::Cannot(_, w) if w.contains("no longer in the pool")));
         Ok(())
     }).unwrap();
 }

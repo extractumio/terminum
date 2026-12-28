@@ -140,8 +140,8 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
 /// `stays` has found none a human pressed.
 fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, run_now_by: Option<&str>, now: i64) -> Result<(String, i64, Option<i64>), String> {
-    // a start that fails each time leaves one card, the last: the one before it never ran
-    if let Some((old, _)) = schedules::never_started(tx, s)? {
+    // a start that fails each time leaves one card, the last: those before it never ran
+    for old in schedules::never_ran(tx, s)? {
         ops::archive(tx, DISPATCHER, &old, true, now)?;
     }
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
@@ -195,7 +195,9 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Re
             }
         }
     };
-    start(app, &s, &task, fire, (Some(requester), place)).await;
+    if let Some(_held) = pressing(app, fire) {
+        start(app, &s, &task, fire, (Some(requester), place)).await;
+    }
     crate::tasks::schedulesapi::heard(app);
     Ok(task)
 }
@@ -207,6 +209,11 @@ fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> 
         super::fail_one(tx, task, Cause::NotStarted, &words)?;
     }
     schedules::fire_is(tx, fire, "failed", Some(&words))
+}
+
+/// Firing `fire` is pressed by one at a time: Run now, off the walk, or the walk that finds its task made and not run.
+fn pressing(app: &Shared, fire: i64) -> Option<super::Held> {
+    super::Held::take(app, |d| &d.pressing, &format!("fire:{fire}"))
 }
 
 /// Runs a schedule's task on its agent as RUN's route would; a refusal fails the task, and the schedule goes on:
@@ -236,8 +243,12 @@ pub async fn due(app: &Shared) {
     let mut heard = !unstarted.is_empty();
     let now = ops::now();
     for (fire, task, made_at) in unstarted {
+        let Some(_held) = pressing(app, fire) else { continue };
         // its press may have gone through before terminumd ended: a run or a wait of it is its start
         let found = store(app, move |tx| {
+            if !schedules::unstarted(tx)?.iter().any(|(made, ..)| *made == fire) {
+                return Ok(None);                       // Run now pressed it since
+            }
             let t = ops::get(tx, &task)?;
             let pressed = runs::last_of(tx, &t.key)?.is_some() || super::waits::of_task(tx, &t.key)?.is_some();
             let by = if pressed {
@@ -247,15 +258,16 @@ pub async fn due(app: &Shared) {
                 run_now_by(tx, &t.key)?
             };
             let owner = schedules::of_task(tx, &t.key)?;
-            Ok((t, owner, pressed, by))
+            Ok(Some((t, owner, pressed, by)))
         }).await;
+        let Ok(Some(found)) = found else { continue };
         match found {
-            Ok((_, _, true, _)) => {}
+            (_, _, true, _) => {}
             // out of its time, as a firing missed (AC-162)
-            Ok((t, Some(_), false, _)) if t.status == "IN PROGRESS" && now - made_at > LATE => {
+            (t, Some(_), false, _) if t.status == "IN PROGRESS" && now - made_at > LATE => {
                 let _ = store(app, move |tx| not_started(tx, &t.id, fire, "terminumd stopped before its run began.")).await;
             }
-            Ok((t, Some(owner), false, by)) if t.status == "IN PROGRESS" && t.archived_at.is_none() => start(app, &owner, &t.id, fire, (by.as_deref(), None)).await,
+            (t, Some(owner), false, by) if t.status == "IN PROGRESS" && t.archived_at.is_none() => start(app, &owner, &t.id, fire, (by.as_deref(), None)).await,
             _ => { let _ = store(app, move |tx| schedules::fire_is(tx, fire, "called off", Some("Its task was moved or archived before it ran."))).await; }
         }
     }

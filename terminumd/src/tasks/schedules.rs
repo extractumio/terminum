@@ -406,7 +406,7 @@ pub fn listed(tx: &Transaction, now: i64) -> Result<Vec<Value>, String> {
         let report = reports.get(&s.id);
         v["report"] = json!(report.map(|(id, at, _)| json!({"id": id, "at": at})));
         v["unread"] = json!(report.map_or(0, |r| r.2));
-        v["failed_why"] = json!(never_started(tx, &s)?.map(|(_, why)| why));
+        v["failed_why"] = json!(failed_why(tx, &s)?);
         out.push(v);
     }
     Ok(out)
@@ -436,15 +436,15 @@ pub fn fire_started(tx: &Transaction, fire: i64, prompt: Option<&str>) -> Result
     tx.execute("UPDATE schedule_fires SET state = CASE state WHEN 'made' THEN 'started' ELSE state END, prompt = coalesce(?2, prompt) WHERE id = ?1", (fire, prompt)).map(drop).map_err(sql)
 }
 
-/// No agent has taken task `t`: the one that does is its owner from then on (dispatcher/hooks.rs `accept`).
-const UNTAKEN: &str = "NOT EXISTS (SELECT 1 FROM users u WHERE u.id = t.owner AND u.kind = 'agent')";
+/// An agent took `task` (its key): from then on it is a task that ran, whatever becomes of it (AC-162).
+pub fn taken(tx: &Transaction, task: &str) -> Result<(), String> {
+    tx.execute("UPDATE schedule_fires SET taken = 1 WHERE task = ?1", [task]).map(drop).map_err(sql)
+}
 
-/// A start of `task` (its key) failed after its press went through, or its press from a wait was refused: the firing
-/// that made it did not start, by the first line of `words`, unless an agent has taken it before (AC-162). Whether
-/// one was written.
+/// A start of `task` (its key) failed after its press went through, or its press from its wait was refused: the firing that
+/// made it did not start, by the first line of `words`, unless an agent took it before (AC-162). Whether one was written.
 pub fn start_failed(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
-    let update = format!("UPDATE schedule_fires SET state = 'failed', why = ?2 WHERE task = ?1 AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?1 AND {UNTAKEN})");
-    tx.execute(&update, (task, words.lines().next())).map(|n| n > 0).map_err(sql)
+    tx.execute("UPDATE schedule_fires SET state = 'failed', why = ?2 WHERE task = ?1 AND NOT taken", (task, words.lines().next())).map(|n| n > 0).map_err(sql)
 }
 
 /// A firing's state changes.
@@ -458,18 +458,30 @@ pub fn unstarted(tx: &Transaction) -> Result<Vec<(i64, String, i64)>, String> {
     rows(tx, "SELECT f.id, t.slug, f.at FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.state = 'made' ORDER BY f.id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
 }
 
-/// The task of `s`'s last firing, if it did not start and still stands FAILED on the board: its ID and why. Its
-/// schedule's card says why, and the next firing's task takes its place (AC-162, AC-163). Not one an agent has
-/// taken since, by a human's RUN.
-pub fn never_started(tx: &Transaction, s: &Schedule) -> Result<Option<(String, String)>, String> {
-    let last: Option<(String, Option<String>, bool)> = tx.query_row(&format!("SELECT t.slug, f.why, f.state = 'failed' AND t.status = 'FAILED' AND t.archived_at IS NULL AND {UNTAKEN}
-                  FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.schedule = ?1 ORDER BY f.id DESC LIMIT 1"), [&s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(sql)?;
-    Ok(last.filter(|(_, _, failed)| *failed).map(|(id, why, _)| (id, why.unwrap_or_default())))
+/// Over a firing `f` and its task `t`: it did not start, no agent took it since, and it stands FAILED on the board.
+const NEVER_RAN: &str = "f.state = 'failed' AND NOT f.taken AND t.status = 'FAILED' AND t.archived_at IS NULL";
+
+/// The tasks of `s` that never ran, by their IDs: its next task takes their place on the board (AC-162).
+pub fn never_ran(tx: &Transaction, s: &Schedule) -> Result<Vec<String>, String> {
+    rows(tx, &format!("SELECT t.slug FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.schedule = ?1 AND {NEVER_RAN}"), [&s.id], |r| r.get(0))
 }
 
-/// A task of `s` IN PROGRESS that runs, the newest, by its ID (AC-162): its run about to be asked for, or a run of it
-/// not over. A wait for room is no run (`waits::of_schedule`); one left IN PROGRESS with neither stops no firing.
+/// Why the task of `s`'s last firing never ran, for its card (AC-163); none when it did.
+fn failed_why(tx: &Transaction, s: &Schedule) -> Result<Option<String>, String> {
+    let last: Option<(bool, Option<String>)> = tx.query_row(&format!("SELECT {NEVER_RAN}, f.why FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.schedule = ?1 ORDER BY f.id DESC LIMIT 1"),
+        [&s.id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+    Ok(last.filter(|(never, _)| *never).and_then(|(_, why)| why))
+}
+
+/// A task of `s` that runs, the newest, by its ID (AC-162): one IN PROGRESS whose run is about to be asked for or not over,
+/// or one a human runs again whose session starts. A wait for room is no run (`waits::of_schedule`); one left IN PROGRESS
+/// with neither stops no firing.
 pub fn running_task(tx: &Transaction, s: &Schedule) -> Result<Option<String>, String> {
+    let starts = "SELECT t.slug FROM runs r JOIN run_tasks m ON m.run = r.id JOIN schedule_fires f ON f.task = m.task JOIN tasks t ON t.id = f.task
+                  WHERE f.schedule = ?1 AND r.state IN ('starting', 'typed') ORDER BY f.id DESC LIMIT 1";
+    if let Some(id) = tx.query_row(starts, [&s.id], |r| r.get(0)).optional().map_err(sql)? {
+        return Ok(Some(id));
+    }
     // from the few tasks IN PROGRESS to their firings, never through a schedule's whole history
     tx.query_row(&format!("SELECT t.slug FROM tasks t CROSS JOIN schedule_fires f ON f.task = t.id WHERE f.schedule = ?1 AND t.status = 'IN PROGRESS' AND t.archived_at IS NULL
                   AND (f.state = 'made' OR EXISTS (SELECT 1 FROM run_tasks m JOIN runs r ON r.id = m.run WHERE m.task = t.id AND {}))

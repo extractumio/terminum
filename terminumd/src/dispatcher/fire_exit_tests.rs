@@ -18,7 +18,8 @@ fn pressed(tx: &rusqlite::Transaction, id: &str, fire: Option<i64>) -> Result<ru
 /// Its agent takes `run`, as its first hook says it.
 fn taken(tx: &rusqlite::Transaction, mut run: runs::Run) -> Result<runs::Run, String> {
     assert!(super::super::hooks::accept(tx, &mut run)?);
-    runs::save(tx, &run).map(|()| run)
+    runs::save(tx, &run)?;
+    runs::by_id(tx, &run.id)                           // with its tasks as they stand since
 }
 
 /// `run`'s program ends at once, which the watch of its start hears.
@@ -56,10 +57,13 @@ async fn ac162_a_program_that_ends_at_its_start_fails_its_firing_and_leaves_one_
         assert_eq!(schedules::listed(tx, NOW + 26 * 60)?[0]["failed_why"], serde_json::Value::Null, "the words go once one starts");
         Ok((next, taken(tx, run)?))
     }).await.unwrap();
-    // one its agent took fails later, and a human's RUN of it does not start: its firing started all the same
-    store(&app, move |tx| super::super::fail_task(tx, &run, Cause::Budget, "Its budget ended.")).await.unwrap();
+    // one its agent took fails later, the human takes it over, and a RUN of it does not start: its firing started all the same
     let again = second.clone();
-    let run = store(&app, move |tx| pressed(tx, &again, None)).await.unwrap();
+    let run = store(&app, move |tx| {
+        super::super::fail_task(tx, &run, Cause::Budget, "Its budget ended.")?;
+        ops::set_owner(tx, &ops::key_of(tx, &again)?, HUMAN, NOW + 30 * 60)?;
+        pressed(tx, &again, None)
+    }).await.unwrap();
     exits(&app, &run).await;
     let sid = s.id.clone();
     store(&app, move |tx| {
@@ -78,13 +82,16 @@ async fn ac162_a_task_a_human_ran_after_its_firing_failed_is_never_taken_for_one
     let (root, app) = crate::testutil::app_with_tasks("fire-exits-ran");
     let (s, id) = exited_at_start(&app).await;
     store(&app, move |tx| {
-        ops::move_to(tx, HUMAN, &id, "IN PROGRESS", NOW + 12 * 60)?;
-        assert_eq!(schedules::listed(tx, NOW + 12 * 60)?[0]["failed_why"], serde_json::Value::Null);
         let run = pressed(tx, &id, None)?;
+        // FAILED until its agent takes it: a firing due meanwhile is skipped, the task stays where the human runs it
+        assert!(matches!(decide(tx, &s, NOW + 25 * 60, false)?, Next::Skipped), "it starts");
+        assert_eq!((ops::get(tx, &id)?.status.as_str(), ops::get(tx, &id)?.archived_at), ("FAILED", None));
         let run = taken(tx, run)?;
+        assert_eq!(schedules::listed(tx, NOW + 26 * 60)?[0]["failed_why"], serde_json::Value::Null);
         super::super::fail_task(tx, &run, Cause::Interrupted, "The session ended without a result.")?;
-        assert_eq!(schedules::listed(tx, NOW + 13 * 60)?[0]["failed_why"], serde_json::Value::Null, "it started, by the human");
-        made(decide(tx, &schedules::by_id(tx, &s.id)?, NOW + 25 * 60, false)?);
+        ops::set_owner(tx, &ops::key_of(tx, &id)?, HUMAN, NOW + 27 * 60)?;
+        assert_eq!(schedules::listed(tx, NOW + 28 * 60)?[0]["failed_why"], serde_json::Value::Null, "it started, by the human");
+        made(decide(tx, &schedules::by_id(tx, &s.id)?, NOW + 40 * 60, false)?);
         assert_eq!(ops::get(tx, &id)?.archived_at, None, "its work stays on the board");
         Ok(())
     }).await.unwrap();
@@ -92,7 +99,8 @@ async fn ac162_a_task_a_human_ran_after_its_firing_failed_is_never_taken_for_one
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A start that stopped at its program's own question (a folder to trust) and ended there never ran either.
+/// A start that stopped at its program's own question (a folder to trust) and ended there never ran either, nor did
+/// the one fired while it stood: both cards go.
 #[tokio::test]
 async fn ac162_a_program_that_asks_first_and_ends_is_one_that_did_not_start() {
     let (root, app) = crate::testutil::app_with_tasks("fire-exits-asking");
@@ -101,13 +109,19 @@ async fn ac162_a_program_that_asks_first_and_ends_is_one_that_did_not_start() {
         let (task, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
         let run = pressed(tx, &task, Some(fire))?;
         super::super::move_task(tx, &run, "WAIT FOR HUMAN", "Answer in its window")?;
-        Ok((s.id, task, runs::change(tx, &run.id, |r| r.state = runs::Phase::Asking)?))
+        let run = runs::change(tx, &run.id, |r| r.state = runs::Phase::Asking)?;
+        let (next, fire) = made(decide(tx, &s, NOW + 25 * 60, false)?);
+        Ok((s.id, [task, next.clone()], [run, pressed(tx, &next, Some(fire))?]))
     }).await.unwrap();
-    exits(&app, &run).await;
+    for run in &run {
+        exits(&app, run).await;
+    }
     store(&app, move |tx| {
-        assert_eq!(schedules::listed(tx, NOW + 11 * 60)?[0]["failed_why"], "Session did not start: the program ended with exit 2");
-        made(decide(tx, &schedules::by_id(tx, &sid)?, NOW + 25 * 60, false)?);
-        assert!(ops::get(tx, &id)?.archived_at.is_some(), "one card");
+        assert_eq!(schedules::listed(tx, NOW + 26 * 60)?[0]["failed_why"], "Session did not start: the program ended with exit 2");
+        made(decide(tx, &schedules::by_id(tx, &sid)?, NOW + 40 * 60, false)?);
+        for id in id {
+            assert!(ops::get(tx, &id)?.archived_at.is_some(), "one card, the new one: {id}");
+        }
         Ok(())
     }).await.unwrap();
     drop(app);
@@ -126,4 +140,60 @@ fn ac162_a_firing_already_failed_is_not_written_started_after_it() {
         assert_eq!((fires[0]["state"].as_str(), fires[0]["prompt"].as_str()), (Some("failed"), Some("its prompt")));
         Ok(())
     }).unwrap();
+}
+
+/// Its window closed by hand under that question, which nobody can answer any more.
+#[tokio::test]
+async fn ac162_a_window_closed_at_the_program_s_question_is_a_start_that_failed() {
+    let tm = crate::testutil::Tmux::start("fire-asks-closed", (120, 24), "/bin/sh").expect("private tmux");
+    let tmux = crate::config::find_program("tmux", "TM_TMUX").expect("tmux on PATH");
+    let link = crate::tmux::server::Link::Local { tmux, socket: tm.socket.clone(), conf: "/dev/null".into() };
+    let (root, mut app) = crate::testutil::app_linked(&tm.socket, link);
+    std::sync::Arc::get_mut(&mut app).unwrap().tasks = std::sync::Arc::new(crate::tasks::store::Store::open(root.join("kanban.sqlite")));
+    app.tmux.local.sync_clients(&["main".to_string()]).unwrap();
+    let pane = tm.read(&["new-window", "-d", "-t", "main", "-P", "-F", "#{pane_id}", "sleep 300"]).trim().to_string();
+    let key = app.tmux.local.key(&pane);
+    let run = store(&app, move |tx| {
+        let s = schedule(tx, 2, every_15());
+        let (task, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        let run = pressed(tx, &task, Some(fire))?;
+        super::super::move_task(tx, &run, "WAIT FOR HUMAN", "Answer in its window")?;
+        Ok(runs::change(tx, &run.id, |r| { r.state = runs::Phase::Asking; r.pane_key = Some(key); })?.id)
+    }).await.unwrap();
+    super::super::start::watch(&app, &run);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let state = || app.tasks.with(|tx| Ok((runs::by_id(tx, &run)?.state, schedules::listed(tx, NOW + 11 * 60)?[0]["failed_why"].clone()))).unwrap();
+    assert_eq!(state(), (runs::Phase::Asking, serde_json::Value::Null), "it may stand all night");
+    tm.read(&["kill-pane", "-t", &pane]);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while state().0 == runs::Phase::Asking {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }).await.expect("the closed window is seen");
+    assert_eq!(state().1, "Session did not start: its window is gone");
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Run now presses its firing off the walk: a walk that comes meanwhile leaves it, and one after it has nothing to press.
+#[tokio::test]
+async fn ac162_a_walk_does_not_press_a_firing_that_run_now_presses() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-pressed-twice");
+    let (task, fire) = store(&app, |tx| {
+        tx.execute("UPDATE projects SET dir = '' WHERE id = 'default'", []).map_err(ops::sql)?;   // a second press would be refused
+        let s = schedule(tx, 1, every_15());
+        let now = ops::now();
+        let (task, fire, _) = super::made(tx, &s, (now, 0), "Run now.", Some(HUMAN), now)?;
+        schedules::pause(tx, &s.id, "for the test", now)?;
+        Ok((task, fire))
+    }).await.unwrap();
+    let is = || app.tasks.with(|tx| Ok((ops::get(tx, &task)?.status, crate::tasks::schedulesapi::fires_of(tx, None, None, 1)?[0]["state"].clone()))).unwrap();
+    let held = pressing(&app, fire).unwrap();
+    due(&app).await;
+    assert_eq!(is(), ("IN PROGRESS".to_string(), "made".into()), "it is pressed already");
+    drop(held);
+    due(&app).await;
+    assert_eq!(is(), ("FAILED".to_string(), "failed".into()), "left made by a terminumd that ended, the walk presses it");
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -40,14 +40,13 @@ export async function liveNoStart(page, live) {
     JSON.stringify({ first: first.task, second, failed: await failed() }));
   check("AC-162 the one before is archived, not gone", Boolean((await j(`/api/tasks/${first.task}`)).archived_at));
 
-  // the agent repaired, the human runs that task: it ran, whatever its firing says
+  // the agent repaired, the human runs that task from the board they have open: it ran, whatever its firing says
   await j(`/api/task-agents/${a}`, "PATCH", { ...agent, command: works });
-  await page.goto(`${live.base}/kanban/${second}`);
+  await page.click("#schedgrid .schedlast button");
   await page.waitForSelector("#taskbox[open] .evrecover");
   await page.click('#taskacts button[data-key="Enter"]');
   check("AC-162 a human's RUN of it on the repaired agent finishes it", await until(async () => (await j(`/api/tasks/${second}`)).status === "DONE", 30000), (await j(`/api/tasks/${second}`)).status);
-  await open(`?project=${project}`);
-  check("AC-162 and the routine's card has nothing more to say", await until(async () => await page.isVisible("#schedgrid .schedcard") && !(await page.$("#schedgrid .schedfailed"))), await said());
+  check("AC-162 AC-163 and the routine's card on that page has nothing more to say", await until(async () => await page.$("#schedgrid .schedcard") && !(await page.$("#schedgrid .schedfailed"))), await said());
   f = await fire();
   check("AC-164 the Scheduled page keeps that its firing did not start", f.task === second && f.state === "failed" && f.status === "DONE", JSON.stringify(f));
   await page.goto(`${live.base}/scheduled/?schedule=${routine.key}`);
