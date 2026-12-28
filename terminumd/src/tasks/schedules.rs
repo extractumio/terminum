@@ -431,9 +431,15 @@ pub fn fired(tx: &Transaction, s: &Schedule, (due, missed): (i64, i64), task: Op
 }
 
 /// A firing's task started, or waits for room, with what it was sent: kept for the Scheduled page, as a run's own
-/// prompt goes once it is taken (AC-164).
+/// prompt goes once it is taken (AC-164). One whose program ended before this was written stays failed.
 pub fn fire_started(tx: &Transaction, fire: i64, prompt: &str) -> Result<(), String> {
-    tx.execute("UPDATE schedule_fires SET state = 'started', prompt = ?2 WHERE id = ?1", rusqlite::params![fire, prompt]).map(drop).map_err(sql)
+    tx.execute("UPDATE schedule_fires SET state = CASE state WHEN 'made' THEN 'started' ELSE state END, prompt = ?2 WHERE id = ?1", rusqlite::params![fire, prompt]).map(drop).map_err(sql)
+}
+
+/// The firing that made `task` (its key) did not start it, `why` in one line, though its press went through (AC-162);
+/// a second run of it, such as its conversation going on, is no start of the firing's. Whether one was written.
+pub fn start_failed(tx: &Transaction, task: &str, why: &str) -> Result<bool, String> {
+    tx.execute("UPDATE schedule_fires SET state = 'failed', why = ?2 WHERE task = ?1 AND (SELECT count(*) FROM run_tasks WHERE task = ?1) < 2", (task, why)).map(|n| n > 0).map_err(sql)
 }
 
 /// A firing's state changes.
@@ -448,9 +454,12 @@ pub fn unstarted(tx: &Transaction) -> Result<Vec<(i64, String, i64)>, String> {
 }
 
 /// The task of `s`'s last firing, if it did not start and still stands FAILED on the board: its ID and why. Its
-/// schedule's card says why, and the next firing's task takes its place (AC-162, AC-163).
+/// schedule's card says why, and the next firing's task takes its place (AC-162, AC-163). One a human's RUN started
+/// since has been somewhere else than FAILED for a start: it is no longer one.
 pub fn never_started(tx: &Transaction, s: &Schedule) -> Result<Option<(String, String)>, String> {
     let last: Option<(String, Option<String>, bool)> = tx.query_row("SELECT t.slug, f.why, f.state = 'failed' AND t.status = 'FAILED' AND t.archived_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.kind = 'move'
+                        AND json_extract(e.data, '$.to') <> 'IN PROGRESS' AND json_extract(e.data, '$.cause') IS NOT 'not_started')
                   FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.schedule = ?1 ORDER BY f.id DESC LIMIT 1", [&s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(sql)?;
     Ok(last.filter(|(_, _, failed)| *failed).map(|(id, why, _)| (id, why.unwrap_or_default())))
 }

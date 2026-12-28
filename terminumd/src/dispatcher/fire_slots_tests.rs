@@ -122,6 +122,33 @@ async fn ac182_run_now_supersedes_a_waiting_task_but_not_a_human_s() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Its firing's press went through as a wait; pressed again with room, RUN's route refuses it: its project has no folder.
+#[tokio::test]
+async fn ac162_a_start_refused_after_its_wait_fails_its_firing_and_leaves_one_card() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-wait-refused");
+    let (s, old) = store(&app, |tx| {
+        let s = schedule(tx, 1, every_15());
+        let (old, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        waiting(tx, &old, json!({"agent": "a", "how": "schedule"}));
+        schedules::fire_started(tx, fire, "its prompt")?;
+        tx.execute("UPDATE projects SET dir = '' WHERE id = 'default'", []).map_err(ops::sql)?;
+        Ok((s, old))
+    }).await.unwrap();
+    waits::start_due(&app).await;
+    store(&app, move |tx| {
+        assert_eq!(ops::get(tx, &old)?.status, "FAILED", "{}", ops::history(tx, &old)?);
+        let fires = crate::tasks::schedulesapi::fires_of(tx, None, None, 10)?;
+        let why = fires[0]["why"].as_str().unwrap_or_default();
+        assert!(fires[0]["state"] == "failed" && why.starts_with("Did not start after its wait: "), "{fires:?}");
+        assert_eq!(schedules::listed(tx, NOW + 11 * 60)?[0]["failed_why"], why);
+        made(decide(tx, &schedules::by_id(tx, &s.id)?, NOW + 25 * 60, false)?);
+        assert!(ops::get(tx, &old)?.archived_at.is_some(), "one card");
+        Ok(())
+    }).await.unwrap();
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn ac162_a_human_s_run_waiting_behind_a_firing_s_wait_still_skips_the_next() {
     open("fire-two-waits").with(|tx| {

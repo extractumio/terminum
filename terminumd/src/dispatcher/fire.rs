@@ -107,10 +107,6 @@ fn decide(tx: &rusqlite::Transaction, s: &Schedule, now: i64, closed: bool) -> R
         return Ok(Next::Close(r.id));
     }
     advance(tx)?;
-    // a start that fails at each firing leaves one card, the last: the one before it never ran
-    if let Some((old, _)) = schedules::never_started(tx, s)? {
-        ops::archive(tx, DISPATCHER, &old, true, now)?;
-    }
     let (task, fire, place) = made(tx, s, (due, missed), &format!("Dispatcher made it from schedule {}, due {}.", s.key, cron::when_words(due)), None, now)?;
     if s.once_at.is_some() {
         schedules::pause(tx, &s.id, "ran once", now)?;
@@ -144,6 +140,10 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
 /// `stays` has found none a human pressed.
 fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, run_now_by: Option<&str>, now: i64) -> Result<(String, i64, Option<i64>), String> {
+    // a start that fails each time leaves one card, the last: the one before it never ran
+    if let Some((old, _)) = schedules::never_started(tx, s)? {
+        ops::archive(tx, DISPATCHER, &old, true, now)?;
+    }
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
     ops::set_budget(tx, DISPATCHER, &t.id, Some(s.budget_seconds / 60), now)?;
     let data = run_now_by.map(|by| json!({"run_now_by": by}));
@@ -207,6 +207,13 @@ fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> 
         super::fail_one(tx, task, Cause::NotStarted, &words)?;
     }
     schedules::fire_is(tx, fire, "failed", Some(&words))
+}
+
+/// A start of `task` (its key), asked for by `how`, that went through its press and failed after it: its program
+/// ended, its box never came, or its press from a wait was refused. The firing whose own start it was did not start
+/// (AC-162), `words` its failure's; a human's RUN is no firing's. Whether it was one.
+pub(super) fn start_failed(tx: &rusqlite::Transaction, task: &str, how: runs::How, words: &str) -> Result<bool, String> {
+    Ok(how == runs::How::Schedule && schedules::start_failed(tx, task, words.lines().next().unwrap_or(words))?)
 }
 
 /// Runs a schedule's task on its agent as RUN's route would; a refusal fails the task, and the schedule goes on:

@@ -20,6 +20,7 @@ import { liveWaitingRun } from "./e2e_livewaiting.mjs";
 import { liveHub } from "./e2e_livehub.mjs";
 import { liveHistory, liveHistoryPhone } from "./e2e_livehistory.mjs";
 import { liveFolded, liveSchedules } from "./e2e_liveschedules.mjs";
+import { liveNoStart } from "./e2e_livenostart.mjs";
 import { liveQueue } from "./e2e_livequeue.mjs";
 import { liveAuto, livePrerequisite } from "./e2e_liveauto.mjs";
 import { liveIconKeys } from "./e2e_liveiconkeys.mjs";
@@ -29,6 +30,6 @@ const edge = (part) => (p, o) => liveBoardEdge(p, { ...o, part });
 /** The board's suites in their order, by the name a run starts one alone with (the full run's retry): each on a page of its own */
 export const BY_NAME = { liveNotes, liveHub, liveBoard, liveBoardSort, liveBoardEdge0: edge(0), liveBoardEdge1: edge(1), liveBoardSessions, liveBoardAgents,
   liveBoardBusy, liveBoardSignin, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveBackground, liveArchived, liveHistory, liveFolded,
-  liveSchedules, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise, liveCi };
+  liveSchedules, liveNoStart, liveQueue, liveAuto, livePrerequisite, liveMain, liveIconKeys, liveWaitingRun, liveRaise, liveCi };
 export const BOARDS = Object.keys(BY_NAME).filter((n) => n !== "liveNotes");
-export { liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys };
+export { liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveNoStart, liveQueue, liveAuto, livePrerequisite, liveIconKeys };

@@ -41,7 +41,7 @@ import { livePrograms } from "./e2e_liveprogs.mjs";
 import { liveKeys } from "./e2e_livekeys.mjs";
 import { livePlans } from "./e2e_liveplans.mjs";
 import { layoutKept } from "./e2e_livelayout.mjs";
-import { BOARDS, BY_NAME, liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
+import { BOARDS, BY_NAME, liveBoardSignin, liveBoardSort, liveBoardPhone, liveBoardScale, liveBoardSessionsPhone, liveBoardAgents, liveIncidents, liveMain, liveBoardBusy, liveBoardTasks, liveBoardIds, liveBoardAttrs, liveDispatcher, liveDispatcherReal, liveBackground, liveArchived, liveWaitingRun, liveHistory, liveHistoryPhone, liveFolded, liveSchedules, liveNoStart, liveQueue, liveAuto, livePrerequisite, liveIconKeys } from "./e2e_liveboards.mjs";
 import { liveIntegrationSlots } from "./e2e_liveintegrationslots.mjs";
 import { SHORT, INCIDENTS_ALONE, REPLY_ALONE, SORT_ALONE, BOARD_ALONE, TASKS_ALONE, WAITING_ALONE, POOL_ALONE, SMOKE, LINKS_ALONE, HISTORY_ALONE,
   AUTO_ALONE, PREREQUISITE_ALONE, SCHEDULES_ALONE, NOTES_ALONE, ICONS_ALONE, REQUESTS_ALONE, SIGNIN_ALONE, QUEUE_ALONE, INTEGRATION_SLOTS_ALONE, MAIN_ALONE, BACKGROUND_ALONE, ARCHIVED_ALONE, FOLDS_ALONE, FOLDED_ALONE, SPLIT_ALONE, RAISE_ALONE, NO_BOARDS, BOARDS_STEP } from "./e2e_livemodes.mjs";
@@ -226,7 +226,7 @@ async function wide(browser, name) {
     return ctx;
   }
   if (SCHEDULES_ALONE || QUEUE_ALONE) {
-    await boards(QUEUE_ALONE ? [liveQueue] : [liveFolded, liveSchedules, liveQueue]);
+    await boards(QUEUE_ALONE ? [liveQueue] : [liveFolded, liveSchedules, liveNoStart, liveQueue]);
     return ctx;
   }
   if (TASKS_ALONE) {

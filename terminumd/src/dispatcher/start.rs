@@ -194,7 +194,7 @@ pub(super) async fn marked_command(server: &Server, pane: &str, run: &str, line:
     gate::guarded(&client, run, pane, line, false).await
 }
 
-enum StartMiss<'a> {
+pub(super) enum StartMiss<'a> {
     Exit(i32),
     Other(&'a str),
 }
@@ -225,7 +225,7 @@ fn codex_resume_missing(tx: &rusqlite::Transaction, run: &mut Run, words: &str) 
 }
 
 /// Report a start error with the screen's last rows, redacted; the window stays (AC-121, AC-122).
-async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss: StartMiss<'_>) {
+pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss: StartMiss<'_>) {
     let rows = match at {
         Some((s, pane)) => s.run(format!("capture-pane -p -J -t {pane}")).await.unwrap_or_default(),
         None => Vec::new(),
@@ -245,11 +245,11 @@ async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss:
     let done = store(app, move |tx| {
         let mut now = runs::by_id(tx, &id)?;
         if !now.is_starting() {
-            return Ok(());                            // its first hook or task tool accepted it while the screen was read
+            return Ok(false);                         // its first hook or task tool accepted it while the screen was read
         }
         if let Some(session) = exit.and_then(|code| missing_codex_session(&now, code, &rows)) {
             let words = format!("Codex could not find saved conversation {session}. Restore it and press RUN to try again, or choose Run from scratch.");
-            return codex_resume_missing(tx, &mut now, &words);
+            return codex_resume_missing(tx, &mut now, &words).map(|()| false);
         }
         now.gone();
         now.prompt = None;
@@ -258,10 +258,12 @@ async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss:
             now.agent_session = None;
         }
         runs::save(tx, &now)?;
-        super::fail_start(tx, &now, Cause::NotStarted, &words)
+        super::fail_start(tx, &now, Cause::NotStarted, &words)?;
+        super::fire::start_failed(tx, &now.task, runs::started(tx, &now.id)?.0, &words)
     }).await;
-    if let Err(e) = done {
-        tracing::warn!(event = "dispatcher.start", error = %e);
+    match done {
+        Ok(firing) => if firing { crate::tasks::schedulesapi::heard(app) },
+        Err(e) => tracing::warn!(event = "dispatcher.start", error = %e),
     }
     super::told_all(app, r);
 }
