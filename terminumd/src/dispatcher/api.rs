@@ -21,6 +21,7 @@ use crate::supervisor::experiments;
 use crate::tasks::api::{answer, told};
 use crate::tasks::ops::{self, Task};
 use crate::tasks::store::HUMAN;
+use crate::tasks::voice::Voice;
 
 #[path = "api_offer.rs"]
 mod offer;
@@ -65,7 +66,7 @@ pub(super) struct Press {
     #[serde(skip)]
     auto: bool,
     #[serde(skip)]
-    supervisor: Option<crate::roles::Boss>,
+    supervisor: Option<crate::roles::Actor>,
     #[serde(skip)]
     pub(super) hold_release: Option<hold::Release>,
     /// the project that picked this task by order, checked again when the press takes a slot
@@ -115,7 +116,7 @@ impl Press {
         }
         goes.auto = self.auto;
         goes.supervisor = self.supervisor.is_some();
-        goes.manager = self.manager.is_some();
+        goes.voice = Voice::of(self.by());
         if self.prompt_rev.as_ref().is_some_and(|rev| *rev != goes.rev()) {
             return Err("The task's text changed: look at it again.".to_string());
         }
@@ -341,7 +342,7 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
                 }
                 return Err(miss.said());
             }
-            went_on(app, &r, &tasks, kept.manager.is_some(), again.through).await
+            went_on(app, &r, &tasks, Voice::of(kept.by()), again.through).await
         }
         Way::Shell(r) | Way::Anew(r) => {
             let (server, pane) = pane_of(app, &r)?;
@@ -378,7 +379,7 @@ fn continuation(tx: &rusqlite::Transaction, way: &Way, tasks: &[Task], press: &P
     if press.how == How::Integration && let Some(words) = crate::integrate::agent::red_again(tx, &tasks[0].key, &crate::config::tm_home(), answers.as_deref())? {
         return Ok(words.into());
     }
-    let words = with_open(again_words(id, &ops::user_name(tx, press.by())?, draft, answers.as_deref(), press.manager.is_some()), tasks);
+    let words = with_open(again_words(id, &ops::user_name(tx, press.by())?, draft, answers.as_deref(), Voice::of(press.by())), tasks);
     Ok(words.into())
 }
 

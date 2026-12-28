@@ -52,7 +52,7 @@ async fn call(app: &crate::app::Shared, key: &str, tool: &str, args: Value) -> R
 #[tokio::test]
 async fn ac174_only_a_plus_session_s_session_is_its_project_s_manager() {
     let (app, _) = app("roles-who");
-    let role = |key: &'static str| app.tasks.with(move |tx| Ok(boss(tx, key)?.map(|b| (b.project, b.name)))).unwrap();
+    let role = |key: &'static str| app.tasks.with(move |tx| Ok(manager_in(tx, key)?.map(|b| (b.project, b.name)))).unwrap();
     assert_eq!(role(BOSS), Some(("api".into(), "Opus · manager".into())), "+ Session's run: its project's manager");
     assert_eq!(role(WORKER), None, "a run with a task is a worker, whoever started it");
     assert_eq!(role(PLAIN), None, "a pane with no run is a worker: a new window gives no role");
@@ -268,7 +268,7 @@ fn member(app: &crate::app::Shared, key: &str, project: &str) {
 #[tokio::test]
 async fn ac174_a_session_the_human_opened_in_a_project_is_its_manager() {
     let (app, _) = app("roles-opened");
-    let role = |key: &'static str| app.tasks.with(move |tx| Ok(boss(tx, key)?.map(|b| (b.project, b.name)))).unwrap();
+    let role = |key: &'static str| app.tasks.with(move |tx| Ok(manager_in(tx, key)?.map(|b| (b.project, b.name)))).unwrap();
     const DEFAULTS: &str = "tmux:local:t:%4";
     member(&app, PLAIN, "api");
     member(&app, WORKER, "api");

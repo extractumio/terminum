@@ -11,6 +11,7 @@ use crate::tasks::{closeout, files};
 use crate::tasks::ops::{self, Task};
 use crate::tasks::closeout::{ask_only, questions_shape, removable, waits_for_task};
 use crate::tasks::schedules::Schedule;
+use crate::tasks::voice::Voice;
 
 /// How an agent of a run gives its result (terminum-agents.md AC-155: not listed, run through execute_tool).
 pub(super) const FINISH: &str = "execute_tool(\"finish_task\", {id, result})";
@@ -33,15 +34,15 @@ pub(super) const COMMENT_SEPARATOR: &str = "\n\n---\n\n";
 
 /// What RUN types when it goes on (AC-122, AC-157): after the agent asked, the humans' answers since, else the
 /// press's comment; never "read the comments": an agent's comment there would stand as an instruction.
-pub(super) fn again_words(id: &str, who: &str, comment: Option<&str>, answers: Option<&[String]>, manager: bool) -> String {
-    let boss = boss(manager);
+pub(super) fn again_words(id: &str, who: &str, comment: Option<&str>, answers: Option<&[String]>, by: Voice) -> String {
+    let presser = by.words();
     match (answers, comment) {
-        (Some([]), _) => format!("{id}: {boss} ran it again with no answer: decide with what you have, or ask again by {ASK_HUMAN}."),
+        (Some([]), _) => format!("{id}: {presser} ran it again with no answer: decide with what you have, or ask again by {ASK_HUMAN}."),
         // a manager's press brings the humans' answers and its own message: neither is said to be the other's
-        (Some(said), _) if manager => format!("{id}: answers to your questions follow, the humans' comments and the project's manager's message. Go on with the task, taking them into account.\n\n{}", said.join(COMMENT_SEPARATOR)),
-        (Some(said), _) => format!("{id}: {boss} answered your questions in the comments below. Go on with the task, taking them into account.\n\n{}", said.join(COMMENT_SEPARATOR)),
+        (Some(said), _) if by != Voice::Human => format!("{id}: answers to your questions follow, the humans' comments and {presser}'s message. Go on with the task, taking them into account.\n\n{}", said.join(COMMENT_SEPARATOR)),
+        (Some(said), _) => format!("{id}: {presser} answered your questions in the comments below. Go on with the task, taking them into account.\n\n{}", said.join(COMMENT_SEPARATOR)),
         (None, Some(c)) => format!("{id}: a new comment by {who} follows. Go on with the task, taking it into account.\n\n{c}"),
-        (None, None) => format!("{id}: {boss} ran it again: go on with the task."),
+        (None, None) => format!("{id}: {presser} ran it again: go on with the task."),
     }
 }
 
@@ -87,17 +88,6 @@ pub(super) fn named(tasks: &[Task]) -> String {
     words
 }
 
-/// Who a run's words name as the one who pressed: the human, or the project's manager by its run_task
-/// (terminum-agents.md AC-179), so an agent's words never stand as a human's.
-pub(super) fn boss(manager: bool) -> &'static str {
-    if manager { "the project's manager" } else { "the human" }
-}
-
-/// `boss`, a sentence's first word.
-pub(super) fn the_boss(manager: bool) -> &'static str {
-    if manager { "The project's manager" } else { "The human" }
-}
-
 /// Over this, the prompt names the task's text instead of carrying it (AC-121).
 pub(super) const MOST_PROMPT: usize = 20_000;
 
@@ -124,8 +114,8 @@ pub(super) struct Facts {
     /// a round started it, no human: its words name the task and carry none of its text
     pub(super) auto: bool,
     pub(super) supervisor: bool,
-    /// the project's manager pressed, by its tool: the words say so
-    pub(super) manager: bool,
+    /// who pressed: the project's manager or its Boss by its tool, the words say so
+    pub(super) voice: Voice,
     /// a batch's integration task: the project's Prompt with the batch's facts (terminum-integration.md AC-194)
     pub(super) integration: Option<String>,
 }
@@ -165,7 +155,7 @@ pub(super) fn facts(tx: &rusqlite::Transaction, tasks: &[Task], message: Option<
         round: crate::tasks::auto::round_of(tx, &t.key)?,
         auto: false,
         supervisor: false,
-        manager: false,
+        voice: Voice::Human,
         integration: None,
     })
 }
@@ -174,7 +164,7 @@ impl Facts {
     /// What goes with one task: as before; several go by their numbers, so no text an agent wrote stands beside
     /// the human's words (AC-138). `message`: what the human wrote for the agent.
     pub(super) fn prompt(&self, message: Option<&str>) -> String {
-        let who = the_boss(self.manager);
+        let who = self.voice.starts();
         let said = message.map(|m| format!("{who}'s message: {m}"));
         let (t, body) = (&self.tasks[0], &self.texts[0]);
         // a batch's integration task: the project's Prompt, the batch's facts in it, nothing of its tasks' words;
@@ -205,7 +195,7 @@ impl Facts {
         // a schedule's task goes as the schedule's run, in its own words (terminum-schedules.md AC-162)
         if let Some((s, again)) = &self.schedule {
             // its first run is the firing's or a Run now's; any after is a RUN, the human's or the manager's
-            let by = if self.manager { Initiator::Manager } else if *again { Initiator::Human } else { self.schedule_initiator };
+            let by = if self.voice != Voice::Human || *again { Initiator::By(self.voice) } else { self.schedule_initiator };
             let run = fire::prompt(s, &t.id, &t.title, body, *again, by);
             return match said { Some(m) => format!("{m}\n\n{run}"), None => run };
         }

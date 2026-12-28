@@ -170,7 +170,7 @@ pub(crate) async fn run(app: &Shared, key: &str, other: bool, mark: Mark, tool: 
             agent: "supervisor".into(), dir: None, supervisor: true };
         return crate::agentapi::task_tool_of(app, who, None, other, tool, args).await;
     }
-    let actor = super::Boss { key: key.into(), user: user(&mark.project),
+    let actor = super::Actor { key: key.into(), user: user(&mark.project),
         project: mark.project, name: "Supervisor".into() };
     match tool.as_str() {
         "run_task" => start(app, actor, &args).await,
@@ -190,7 +190,7 @@ pub(crate) fn user(project: &str) -> String {
     format!("supervisor:{project}")
 }
 
-async fn start(app: &Shared, actor: super::Boss, args: &Value) -> Result<String, String> {
+async fn start(app: &Shared, actor: super::Actor, args: &Value) -> Result<String, String> {
     run_args(args)?;
     let id = super::arg(args, "id")?.to_string();
     let name = super::arg(args, "agent")?.to_string();

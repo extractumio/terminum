@@ -4,14 +4,14 @@
 
 use serde_json::{json, Value};
 
-use super::{arg, in_project, opt, supervisor, yes, Boss, DATA};
+use super::{arg, in_project, opt, supervisor, yes, Actor, DATA};
 use crate::app::Shared;
 use crate::dispatcher::{runs, waits};
 use crate::tasks::api::store;
 use crate::tasks::{agents, ops};
 
-pub async fn list_runs(app: &Shared, boss: &Boss) -> Result<String, String> {
-    let project = boss.project.clone();
+pub async fn list_runs(app: &Shared, actor: &Actor) -> Result<String, String> {
+    let project = actor.project.clone();
     let listed = store(app, move |tx| {
         let waits: Vec<Value> = ops::rows(tx, &format!("SELECT t.slug, a.name FROM run_waits w JOIN tasks t ON t.id = w.task LEFT JOIN agents a ON a.id = w.agent_id WHERE w.project = ?1 AND w.after IS NULL ORDER BY {}", waits::ORDER),
                                           [&project], |r| Ok(json!({"task": r.get::<_, String>(0)?, "waits_for": r.get::<_, Option<String>>(1)?})))?;
@@ -38,16 +38,16 @@ pub fn agent_named(tx: &rusqlite::Transaction, project: &str, named: &str) -> Re
         .ok_or_else(|| format!("Your project's pool has no agent {named:?}: {}.", if all.is_empty() { "it is empty".to_string() } else { all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") }))
 }
 
-pub async fn run_task(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
+pub async fn run_task(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let id = arg(args, "id")?.to_string();
-    let (b, wanted, named) = (boss.clone(), id.clone(), opt(args, "agent").map(str::to_string));
+    let (b, wanted, named) = (actor.clone(), id.clone(), opt(args, "agent").map(str::to_string));
     let agent = store(app, move |tx| {
         in_project(tx, &b, &wanted)?;
         named.map(|n| agent_named(tx, &b.project, &n)).transpose()
     }).await?;
     let comment = args["comment"].as_str().map(crate::plans::rules::clean).filter(|c| !c.trim().is_empty());
     let name = agent.as_ref().map(|a| a.name.clone());
-    let done = crate::dispatcher::api::press_by_manager(app, &id, &boss.user, agent.map(|a| a.id), comment, (yes(args, "fresh"), yes(args, "queue"), yes(args, "reopen"))).await?;
+    let done = crate::dispatcher::api::press_by_manager(app, &id, &actor.user, agent.map(|a| a.id), comment, (yes(args, "fresh"), yes(args, "queue"), yes(args, "reopen"))).await?;
     let on = name.map(|n| format!(" on {n}")).unwrap_or_default();
     Ok(if let Some(words) = done["waits"].as_str() {
         format!("{id} waits for a slot: {words}")
@@ -59,12 +59,12 @@ pub async fn run_task(app: &Shared, boss: &Boss, args: &Value) -> Result<String,
 }
 
 /// Moves an existing press, never starts one: scope, order and history share admission's store transaction (AC-169).
-pub async fn promote_queued_task(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
-    promote_queued(app, boss, args, false).await
+pub async fn promote_queued_task(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    promote_queued(app, actor, args, false).await
 }
 
-pub(super) async fn promote_queued(app: &Shared, boss: &Boss, args: &Value, supervised: bool) -> Result<String, String> {
-    let (b, id) = (boss.clone(), arg(args, "id")?.to_string());
+pub(super) async fn promote_queued(app: &Shared, actor: &Actor, args: &Value, supervised: bool) -> Result<String, String> {
+    let (b, id) = (actor.clone(), arg(args, "id")?.to_string());
     let result = store(app, move |tx| {
         let t = in_project(tx, &b, &id)?;
         let gone = || format!("{} waits no more: it started, or its wait was called off.", t.id);
@@ -110,10 +110,10 @@ pub(super) async fn promote_queued(app: &Shared, boss: &Boss, args: &Value, supe
     Ok(format!("{id} {} at the front of {name}'s queue{}. It starts when there is room.", if moved { "is now" } else { "is already" }, if behind { ", behind its schedules' tasks" } else { "" }))
 }
 
-pub async fn stop_task(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
+pub async fn stop_task(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let id = arg(args, "id")?.to_string();
     let why = reason(args, "why")?;
-    let (scope, actor) = (boss.clone(), boss.clone());
+    let (scope, actor) = (actor.clone(), actor.clone());
     let stopped = crate::dispatcher::letgo::gave_up_checked(app, &id, crate::dispatcher::letgo::Giver::Manager, move |tx, wanted| {
         in_project(tx, &scope, wanted).map(drop)
     }, move |tx, ids| {
@@ -127,8 +127,8 @@ pub async fn stop_task(app: &Shared, boss: &Boss, args: &Value) -> Result<String
     Ok(format!("Stopped: {}. It waits in TODO; its slot is free. Its window stays, and an agent still working there goes on: close_session ends it.", stopped.join(", ")))
 }
 
-pub async fn dashboard(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
-    let (tab, period, project) = (args["tab"].as_str().unwrap_or("system").to_string(), crate::dashboard::Period::of(args["period"].as_str().unwrap_or("")), boss.project.clone());
+pub async fn dashboard(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    let (tab, period, project) = (args["tab"].as_str().unwrap_or("system").to_string(), crate::dashboard::Period::of(args["period"].as_str().unwrap_or("")), actor.project.clone());
     let colors = crate::messages::api::colors(app);
     let numbers = store(app, move |tx| crate::dashboard::numbers(tx, crate::inputs::now_ms(), &tab, period, Some(&project), &colors)).await?;
     Ok(numbers.to_string())
@@ -154,10 +154,10 @@ fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, Str
 
 /// A task of the manager's project, its subtasks with it, to another project (AC-295): each takes that project's
 /// next free ID, the ID it had still finds it; its session unlinked; the reason the manager's comment on it.
-pub async fn move_task_to_project(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
+pub async fn move_task_to_project(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (id, named) = (arg(args, "id")?.to_string(), arg(args, "project")?.to_string());
     let reason = reason(args, "reason")?;
-    let b = boss.clone();
+    let b = actor.clone();
     let (was, moved, kids, name) = store(app, move |tx| {
         let t = in_project(tx, &b, &id)?;
         let (to, name) = project_named(tx, &named)?;

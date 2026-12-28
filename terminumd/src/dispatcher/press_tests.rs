@@ -210,11 +210,11 @@ fn ac157_after_its_questions_only_the_humans_answers_go_back() {
         assert_eq!(ops::answers(tx, &b.id)?, None, "no questions: no answers, the press's comment goes as ever");
         let said = ops::answers(tx, &a.id)?.unwrap();
         assert_eq!(said, ["v2", "and keep v1 a month"], "the humans' since the questions, an agent's never");
-        let words = again_words(&a.id, "alex", Some("and keep v1 a month"), Some(&said), false);
+        let words = again_words(&a.id, "alex", Some("and keep v1 a month"), Some(&said), Voice::Human);
         assert!(words.starts_with(&format!("{}: the human answered your questions", a.id)) && words.contains("v2\n\n---\n\nand keep v1 a month"), "{words}");
         assert!(!words.contains("SYSTEM") && !words.contains("get_task"));
-        assert!(again_words(&a.id, "alex", None, Some(&[]), false).contains(&format!("with no answer: decide with what you have, or ask again by {ASK_HUMAN}")));
-        assert!(again_words(&a.id, "alex", Some("use v2"), None, false).contains("a new comment by alex follows. Go on with the task"));
+        assert!(again_words(&a.id, "alex", None, Some(&[]), Voice::Human).contains(&format!("with no answer: decide with what you have, or ask again by {ASK_HUMAN}")));
+        assert!(again_words(&a.id, "alex", Some("use v2"), None, Voice::Human).contains("a new comment by alex follows. Go on with the task"));
         Ok(())
     }).unwrap();
 }
@@ -281,15 +281,15 @@ fn ac179_a_manager_s_press_says_whose_words_they_are() {
     store_of("api-manager").with(|tx| {
         let a = made(tx, "Fix it", "the text");
         let mut goes = facts(tx, std::slice::from_ref(&a), None)?;
-        goes.manager = true;
+        goes.voice = Voice::Manager;
         let prompt = goes.prompt(Some("be brief"));
         assert!(prompt.starts_with(&format!("The project's manager ran task {}: Fix it\n\nThe project's manager's message: be brief\n\nthe text", a.id)), "{prompt}");
         assert!(!prompt.contains("The human ran") && !prompt.contains("The human's message"), "an agent's words never stand as a human's");
         // going on: its answers and its bare press are the manager's too
         let said = ["use v2".to_string()];
-        assert!(again_words(&a.id, "Opus · manager", None, Some(&said), true).starts_with(&format!("{}: answers to your questions follow, the humans' comments and the project's manager's message.", a.id)));
-        assert!(again_words(&a.id, "Opus · manager", None, None, true).ends_with("the project's manager ran it again: go on with the task."));
-        assert!(again_words(&a.id, "Opus · manager", Some("and v3"), None, true).contains("a new comment by Opus · manager follows"));
+        assert!(again_words(&a.id, "Opus · manager", None, Some(&said), Voice::Manager).starts_with(&format!("{}: answers to your questions follow, the humans' comments and the project's manager's message.", a.id)));
+        assert!(again_words(&a.id, "Opus · manager", None, None, Voice::Manager).ends_with("the project's manager ran it again: go on with the task."));
+        assert!(again_words(&a.id, "Opus · manager", Some("and v3"), None, Voice::Manager).contains("a new comment by Opus · manager follows"));
         Ok(())
     }).unwrap();
 }
@@ -304,7 +304,7 @@ fn ac179_a_manager_s_run_of_a_schedule_s_task_says_whose_words_they_are() {
         let s = crate::tasks::schedules::by_id(tx, &id)?;
         let t = made(tx, "Nightly", "Check them.");
         let mut goes = facts(tx, std::slice::from_ref(&t), None)?;
-        (goes.schedule, goes.manager) = (Some((s, true)), true);
+        (goes.schedule, goes.voice) = (Some((s, true)), Voice::Manager);
         let prompt = goes.prompt(Some("be brief"));
         assert!(prompt.starts_with(&format!("The project's manager's message: be brief\n\nThe project's manager ran task {} again: Nightly. A task of terminum's schedule SCH-1 \"Nightly\" (every day at 03:00), set by the project's manager.", t.id)), "{prompt}");
         assert!(!prompt.contains("The human ran") && !prompt.contains("set by a human"), "an agent's words never stand as a human's: {prompt}");

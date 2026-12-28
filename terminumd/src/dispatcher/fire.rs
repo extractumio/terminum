@@ -8,13 +8,14 @@
 use rusqlite::OptionalExtension;
 use serde_json::json;
 
-use super::press::{boss, budget_words, the_boss, ASK, FINISH};
+use super::press::{budget_words, ASK, FINISH};
 use super::{pool, runs, store, Cause, DISPATCHER};
 use crate::app::Shared;
 use crate::tasks::{agents, cron};
 use crate::tasks::ops::{self, NewTask};
 use crate::tasks::schedules::{self, Schedule};
 use crate::tasks::store::HUMAN;
+use crate::tasks::voice::Voice;
 
 /// A firing runs within this of its due time, in seconds; later it is missed: the Mac slept or terminumd was not running.
 const LATE: i64 = 120;
@@ -23,16 +24,14 @@ const LATE: i64 = 120;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Initiator {
     Due,
-    Human,
-    Manager,
+    By(Voice),
 }
 
 impl Initiator {
     pub(super) fn of(run_now_by: Option<&str>) -> Self {
         match run_now_by {
             None => Self::Due,
-            Some(HUMAN) => Self::Human,
-            Some(_) => Self::Manager,
+            Some(user) => Self::By(Voice::of(user)),
         }
     }
 }
@@ -42,12 +41,12 @@ impl Initiator {
 pub fn prompt(s: &Schedule, task: &str, title: &str, body: &str, again: bool, by: Initiator) -> String {
     let words = s.words();
     let cadence = words.chars().next().map_or(String::new(), |c| c.to_lowercase().chain(words.chars().skip(1)).collect());
-    let set_by = if s.by_manager { boss(true) } else { "a human" };
+    let set_by = if s.by_manager { Voice::Manager.words() } else { "a human" };
     let schedule = format!("terminum's schedule {} \"{}\" ({cadence}), set by {set_by}", s.key, s.title);
     let mut parts = vec![match (again, by) {
-        (true, _) => format!("{} ran task {task} again: {title}. A task of {schedule}.", the_boss(by == Initiator::Manager)),
-        (false, Initiator::Manager) => format!("Task {task}: {title}. A run of {schedule}, started now by {}; no human watches it.", boss(true)),
-        (false, Initiator::Human) => format!("Task {task}: {title}. A run of {schedule}, started now by a human."),
+        (true, by) => format!("{} ran task {task} again: {title}. A task of {schedule}.", if let Initiator::By(by) = by { by } else { Voice::Human }.starts()),
+        (false, Initiator::By(by)) if by != Voice::Human => format!("Task {task}: {title}. A run of {schedule}, started now by {}; no human watches it.", by.words()),
+        (false, Initiator::By(_)) => format!("Task {task}: {title}. A run of {schedule}, started now by a human."),
         (false, Initiator::Due) => format!("Task {task}: {title}. A scheduled run of {schedule}; no human started this run or watches it now."),
     }];
     if body.chars().count() > super::press::MOST_PROMPT {

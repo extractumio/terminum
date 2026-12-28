@@ -15,6 +15,7 @@ use super::{move_one, move_task, pool, procs, say, start, store, Cause};
 use crate::app::Shared;
 use crate::tasks::agents;
 use crate::tasks::ops::{self, Task};
+use crate::tasks::voice::Voice;
 use crate::tmux::Server;
 
 /// The conversation goes on in a new window (AC-122), on its agent's slot or waiting for one (AC-158), with every task
@@ -100,8 +101,8 @@ pub(super) async fn could_not_continue(app: &Shared, r: &Run, why: &str) -> Resu
 
 /// RUN goes on in its live session: every clock starts anew; each finished task of the press reopens (a main task's
 /// subtasks with it, AC-185), an open one with the others waiting with it.
-pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], manager: bool, through: Vec<(String, String)>) -> Result<Value, String> {
-    let (id, all, words) = (r.id.clone(), tasks.to_vec(), if manager { "The project's manager ran it again." } else { "The human ran it again." });
+pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], by: Voice, through: Vec<(String, String)>) -> Result<Value, String> {
+    let (id, all, words) = (r.id.clone(), tasks.to_vec(), format!("{} ran it again.", by.starts()));
     let done = store(app, move |tx| {
         let now = runs::change(tx, &id, |now| { now.state = Phase::Working; now.new_work(); })?;
         recent::record(tx, &through)?;
@@ -109,14 +110,14 @@ pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], manager: bool
         for t in &all {
             bring_back(tx, &t.id)?;
             if super::plan::finished(&t.status) {
-                move_one(tx, &t.id, "IN PROGRESS", words)?;
+                move_one(tx, &t.id, "IN PROGRESS", &words)?;
                 runs::reopened(tx, &t.key)?;
             } else {
                 open = true;
             }
         }
         if open {
-            move_task(tx, &now, "IN PROGRESS", words)?;
+            move_task(tx, &now, "IN PROGRESS", &words)?;
         }
         Ok(now.id)
     }).await?;

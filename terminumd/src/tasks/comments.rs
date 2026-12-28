@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::files::File;
+use super::voice::Voice;
 use super::ops::{check_comment, key_of, log, rows, sql, touch, user_name};
 
 /// The latest comment's event if the human already kept these words (a retried Run).
@@ -22,10 +23,10 @@ pub fn comment(tx: &Transaction, author: &str, id: &str, text: &str, at: i64) ->
     comment_with(tx, author, id, text, None, at)
 }
 
-/// A comment by `author`; a project's manager's (terminum-agents.md AC-174) marked so, as a fresh start and a notice
-/// say whose it is (terminum-dispatcher.md AC-209): the event's id.
+/// A comment by `author`; a project's manager's (terminum-agents.md AC-174) or its Boss's marked so, as a fresh start
+/// and a notice say whose it is (terminum-dispatcher.md AC-209): the event's id.
 pub fn comment_as(tx: &Transaction, author: &str, manager: bool, id: &str, text: &str, at: i64) -> Result<String, String> {
-    comment_with(tx, author, id, text, manager.then(|| json!({"by": "manager"})).as_ref(), at)
+    comment_with(tx, author, id, text, manager.then(|| json!({"by": Voice::of(author).mark()})).as_ref(), at)
 }
 
 /// The row of task ?1's last questions (AC-157): the humans' comments after it are their answers.
@@ -35,15 +36,15 @@ pub(crate) fn last_question(tx: &Transaction, key: &str) -> Result<Option<i64>, 
     tx.query_row(ASKED, [key], |r| r.get(0)).map_err(sql)
 }
 
-/// Whether event `e` is a comment marked as a project's manager's by `comment_as`, as SQL.
-pub(crate) const BY_MANAGER: &str = "coalesce(json_extract(e.data, '$.by') = 'manager', 0)";
+/// Whose comment event `e` is marked as by `comment_as` (`Voice::marked`), as SQL; NULL: its author's own.
+pub(crate) const BY: &str = "json_extract(e.data, '$.by')";
 
 /// What a fresh start carries of a task's comments (terminum-dispatcher.md AC-209): the humans' and the project's
-/// manager's, oldest first, each with its author's name and whether a manager wrote it; and how many agents wrote,
+/// manager's, oldest first, each with its author's name and whose word it is; and how many agents wrote,
 /// whose words it never carries. Dispatcher's lines are neither.
 #[derive(Debug, Default, PartialEq)]
 pub struct Carried {
-    pub theirs: Vec<(String, bool, String)>,
+    pub theirs: Vec<(String, Voice, String)>,
     pub agents: usize,
 }
 
@@ -54,14 +55,14 @@ pub fn carried(tx: &Transaction, id: &str, message: Option<&str>, answered: bool
     let key = key_of(tx, id)?;
     let asked: Option<i64> = if answered { last_question(tx, &key)? } else { None };
     // an agent's words are only counted: they are not read
-    let all = rows(tx, &format!("SELECT e.rowid, u.name, u.kind, {BY_MANAGER}, CASE WHEN u.kind = 'human' OR {BY_MANAGER} THEN coalesce(e.text, '') END
+    let all = rows(tx, &format!("SELECT e.rowid, u.name, u.kind, {BY}, CASE WHEN u.kind = 'human' OR {BY} IN ('manager', 'boss') THEN coalesce(e.text, '') END
                                  FROM events e JOIN users u ON u.id = e.author WHERE e.task = ?1 AND e.kind = 'comment' AND u.kind <> 'system' ORDER BY e.at, e.rowid"),
-                   [&key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, Option<String>>(4)?)))?;
+                   [&key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))?;
     let mut out = Carried::default();
-    for (row, name, kind, manager, text) in all {
+    for (row, name, kind, by, text) in all {
         match text {
             Some(_) if kind == "human" && asked.is_some_and(|q| row > q) => {}
-            Some(text) => out.theirs.push((name, manager, text)),
+            Some(text) => out.theirs.push((name, Voice::marked(by.as_deref()).unwrap_or_default(), text)),
             None => out.agents += 1,
         }
     }

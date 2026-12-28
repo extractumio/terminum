@@ -38,5 +38,6 @@ pub mod tell;
 pub mod template;
 pub mod tools;
 pub mod users;
+pub mod voice;
 mod waitfor;
 mod windowapi;
