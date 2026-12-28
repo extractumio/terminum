@@ -73,7 +73,8 @@ export async function liveNoStart(page, live) {
   // another page asks for the agent's or the routine's window by address
   for (const [asked, box] of [[`agent=${a}`, "#agentbox"], [`routine=${routine.key}`, "#schedbox"]]) {
     await page.goto(`${live.base}/kanban/?${asked}`);
-    check(`AC-150 /kanban/?${asked.split("=")[0]}= opens its window and leaves the address`, await until(() => page.isVisible(`${box}[open]`)) && !new URL(page.url()).search, page.url());
+    const [name] = asked.split("=");               // the project last chosen may come back beside it (AC-111)
+    check(`AC-150 /kanban/?${name}= opens its window and leaves the address`, await until(async () => await page.isVisible(`${box}[open]`) && !new URL(page.url()).searchParams.has(name)), page.url());
   }
   await j(`/api/schedules/${routine.id}`, "DELETE");
 }
