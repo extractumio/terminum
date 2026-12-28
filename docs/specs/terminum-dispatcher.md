@@ -2581,6 +2581,7 @@ Scenario: AC-166 happy path — what a session leaves is on the board
   Given API-12's session made API-31 and API-32 with create_task since API-12 last went to IN PROGRESS, and API-32 is archived
   When its agent calls finish_task {id: "API-12", result}
   Then terminum writes "Tasks made in its session: API-31." on API-12 under the result, and the tool's answer holds it
+  And however many it names, it holds them all; the task's window folds a long one (terminum-kanban.md AC-149)
   And the line is the board's word, not the agent's: a follow-up the result names that the line lacks was not made in this session
   And every move to DONE or FAILED writes it, whoever moves: Dispatcher's (no activity, the budget, the agent's end) and a human's too
   And a session that made no task, a task with no session and a task never IN PROGRESS get no line

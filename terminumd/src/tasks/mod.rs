@@ -19,6 +19,7 @@ mod fileapi;
 pub(crate) mod finish;
 pub mod files;
 pub mod folder;
+mod folds;
 pub mod integration;
 pub mod integration_queue;
 mod groom;

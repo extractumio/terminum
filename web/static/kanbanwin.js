@@ -36,6 +36,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
   let leads = true;
   /** Whether its Details show unfolded: kept through the window's redraws, folded for each task opened. */
   let attrsOpen = false;
+  let unfolded = new Set();                        // the folds of its history opened, as its Details
 
   const flushKeys = () => { const paint = pendingKeys; pendingKeys = null; paint?.(); };
   const keyHeld = () => commentSave?.matches(":active") || commentRun?.matches(":active");
@@ -410,11 +411,12 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     shown = t;
     drawn = JSON.stringify(t);
     $("tasktitle").textContent = `${t.id} ${t.title}`;
+    const pressed = body.contains(document.activeElement) && document.activeElement.dataset.fold;
     const scroll = body.scrollTop, n = noteFor(t.id), kin = family(t, { openTask, newSubtask, patch, send });
     // its agent's question waits: Answer stands for Run, Continue with Recommended beside Close (Accept and close in
     // its place on a result to check), its options go on as they are pressed (terminum-dispatcher.md AC-285)
     const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
-    const { lead, rest } = activity(t, { refresh, confirmed, asked, leads });
+    const { lead, rest } = activity(t, { refresh, confirmed, asked, unfolded, leads });
     leads = Boolean(lead);
     n.area.placeholder = `${lead && t.status === "WAIT FOR HUMAN" ? "Your answer" : "Comment"}, Markdown. Drop or paste files here.`;
     // the comment being written stays where it is, never taken out: its focus, cursor and files on their way stay too
@@ -427,6 +429,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     } else n.wrap.before(own(t), kin, rest);
     commentKeys(t, n, asked);
     body.scrollTop = scroll;
+    if (pressed) body.querySelector(`[data-fold="${pressed}"]`)?.focus({ preventScroll: true });   // its history redraws at each turn's end
   }
 
   /** The newest asked is the one that shows, whichever answers last; whether this read opened it. */
@@ -440,7 +443,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     }
     if (mine !== opening) return false;
     const anew = !box.open || shown?.id !== t.id;
-    if (anew) { leads = true; attrsOpen = false; }
+    if (anew) { leads = true; attrsOpen = false; unfolded = new Set(); }
     if (!box.open) {                              // reopening is a new press target, even for the same task,
       commentId = null;
       if (!note?.uploads) note = null;            // and its comment is read from its draft again, unless files are on their way
