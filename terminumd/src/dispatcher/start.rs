@@ -52,33 +52,34 @@ fn tmux_of(server: &Server) -> String {
 }
 
 /// A new window: after the project's last session on this server, else in a session of its name,
-/// made when there is none; its pane and where it stands.
-async fn open_window(app: &Shared, server: &Arc<Server>, project: Option<(&str, &str)>, folder: &str, command: &str, staged: bool, grid: Grid) -> Result<(String, String), String> {
-    let cmd = if staged { "/bin/sleep 120".into() } else { window_command(folder, command, &tmux_of(server), false) };
-    let fmt = "-P -F '#{pane_id} #{session_name}:#{window_index}'";
+/// made when there is none; its pane and where it stands. It starts at the opening's grid (startsize.rs).
+async fn open_window(app: &Shared, o: &Opening<'_>, staged: bool) -> Result<(String, String), String> {
+    let (server, project) = (o.server, o.project);
+    let cmd = if staged { "/bin/sleep 120".into() } else { window_command(o.folder, o.command, &tmux_of(server), false) };
+    let shown = format!("-P -F '#{{pane_id}} #{{session_name}}:#{{window_index}}' {cmd}");
+    let rest = format!("-d {shown}");
     let last = project.and_then(|(id, _)| {
         let ps = app.projects.lock();
         ps.by_id(id).and_then(|p| p.members.iter().rev().filter_map(|k| app.tmux.resolve(k)).find(|(s, _)| Arc::ptr_eq(s, server)).map(|(_, pane)| pane))
     });
     let window = match &last {
-        Some(pane) => crate::page::sessions::window_of(server, pane).await.ok(),
+        Some(pane) => crate::page::sessions::window_of(server, pane).await.ok().map(|w| (w, pane)),
         None => None,
     };
     let in_session = |s: &str| format!("-t {}", args::quote(&format!("={s}:")));
-    let made = if let (Some(w), Some(pane)) = (window, &last) {
-        let grid = startsize::allowed(grid, server, &server.session_of(pane).unwrap_or_default());
-        startsize::window(server, grid, &format!("-t {w}"), format!("new-window -d -a -t {w} {fmt} {cmd}")).await
+    let made = if let Some((w, pane)) = window {
+        // beside a member's window: that session may be the user's own (AC-89)
+        startsize::window(server, startsize::allowed_at(o.grid, server, pane), &format!("-a -t {w}"), &rest).await
     } else if !server.is_local() {
         // a host shows only the session terminumd holds there (terminum-remote.md OQ-81)
-        let at = in_session(HOST_SESSION);
-        startsize::window(server, grid, &at, format!("new-window -d {at} {fmt} {cmd}")).await
+        startsize::window(server, o.grid, &in_session(HOST_SESSION), &rest).await
     } else {
         let wanted = args::project_session(project.map_or("tasks", |(_, name)| name))?;
         let sessions = server.run("list-sessions -F '#{session_name}'").await.unwrap_or_default();
         let target = if sessions.contains(&wanted) { Some(wanted.clone()) } else if project.is_none() { sessions.first().cloned() } else { None };
         match target {
-            Some(s) => startsize::window(server, grid, &in_session(&s), format!("new-window -d {} {fmt} {cmd}", in_session(&s))).await,
-            None => startsize::session(server, grid, &wanted, &format!("{fmt} {cmd}")).await,
+            Some(s) => startsize::window(server, o.grid, &in_session(&s), &rest).await,
+            None => startsize::session(server, o.grid, &wanted, &shown).await,
         }
     };
     let first = made.map_err(|e| format!("No new window: {e}"))?.into_iter().next().unwrap_or_default();
@@ -126,7 +127,7 @@ pub(super) async fn open_supervisor(app: &Shared, o: Opening<'_>) -> Result<Stri
 
 /// `staged`: a Supervisor round's pane, marked before its program starts (AC-234); else the program starts at once.
 async fn open_pane(app: &Shared, o: Opening<'_>, staged: bool) -> Result<String, String> {
-    let (pane, place) = open_window(app, o.server, o.project, o.folder, o.command, staged, o.grid).await?;
+    let (pane, place) = open_window(app, &o, staged).await?;
     if !staged {
         crate::inputs::wrote(app, crate::inputs::Who::dispatcher("dispatcher.start", o.run, o.tasks, o.agent), "launch", o.server, &pane, o.command, None, o.project);
     }

@@ -47,7 +47,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
    *  on the alternate screen are their grid. */
   const keeps = (alt = view.alt) => !alt && coarse.matches && !!agent();
   /** The grid that fits the terminal at the chosen text size (not the scaled one). */
-  const fit = (more = 0) => view.gridFit(view.chosenSize(), more);
+  const fit = (more = 0, taller = 0) => view.gridFit(view.chosenSize(), more, taller);
   /** The px of the page's main column beside the terminal: docked Files, a quick shell at its side. */
   const beside = () => { const t = term.offsetWidth; return t ? Math.max(0, $("main").clientWidth - t) : 0; };
   /** The grid to send: that one, with `most`, the columns the view would hold with those panels
@@ -288,7 +288,7 @@ export function paneSizing({ view, send, sid, refit, notify, copied, coarse, age
       return !term.hidden && term.clientWidth && holds(g) ? g : {}; },
     /** The grid of a terminal as this one in a box w × h px (none named: this one's own): a quick shell's, before
      *  it is made (quick.js); {} while this one is hidden. */
-    gridIn: (w = term.clientWidth, h = term.clientHeight) => (!term.hidden && term.clientWidth ? view.gridFit(view.chosenSize(), w - term.clientWidth, h - term.clientHeight) : {}),
+    gridIn: (w = term.clientWidth, h = term.clientHeight) => (!term.hidden && term.clientWidth ? fit(w - term.clientWidth, h - term.clientHeight) : {}),
     /** Another screen sized the pane: drawn as it is until this page sizes it. */
     elsewhere: () => !!elsewhere,
     /** A pane was opened: this view's size goes to terminumd. */

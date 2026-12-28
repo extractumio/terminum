@@ -10,7 +10,7 @@ export function write(key, v) { try { if (v) localStorage.setItem(key, JSON.stri
  *  agent is started in from any page of it starts at that grid (terminum.md AC-13); none before a terminal was shown. */
 const GRID = "tm.grid";
 export const keepGrid = (cols, rows) => write(GRID, [cols, rows]);
-export const keptGrid = () => read(GRID) ?? undefined;
+export const keptGrid = () => { const g = read(GRID); return Array.isArray(g) && g.length === 2 && g.every((n) => Number.isInteger(n) && n > 0) ? g : undefined; };
 
 /** "1 task", "2 tasks". */
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

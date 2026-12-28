@@ -206,8 +206,8 @@ fn grid_for(page: &Page, server: &Server, session: &str) -> Grid {
 
 /// A new window at `target` ("-a -t @2": right after it) in `dir`, at `grid` (startsize.rs): its pane's id.
 async fn open_window(server: &Server, grid: Grid, target: &str, dir: &str) -> Result<String, String> {
-    let line = format!("new-window {target} -c {} -P -F '#{{pane_id}}'", args::format_arg(dir));
-    let made = startsize::window(server, grid, target.trim_start_matches("-a "), line).await.map_err(|e| format!("No new window: {}", said(&e)))?;
+    let rest = format!("-c {} -P -F '#{{pane_id}}'", args::format_arg(dir));
+    let made = startsize::window(server, grid, target, &rest).await.map_err(|e| format!("No new window: {}", said(&e)))?;
     Ok(made.into_iter().next().unwrap_or_default())
 }
 
