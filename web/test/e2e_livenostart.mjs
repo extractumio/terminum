@@ -2,13 +2,13 @@
 // A routine whose agent's program ends at its start, against a real private terminumd (terminum-schedules.md AC-162):
 // what its card, its firing and the board say, and a repaired agent's run: `node web/test/e2e_live.mjs chromium liveNoStart`.
 import { check, until } from "./check.mjs";
-import { boardKit, intoStore } from "./boardkit.mjs";
+import { boardKit, scheduleDue } from "./boardkit.mjs";
 
 const FAKE = new URL("../../scripts/fake_agent.py", import.meta.url).pathname;
 const WHY = "Session did not start: the program ended with exit 7";
 
 export async function liveNoStart(page, live) {
-  const { j, open, cli, card } = boardKit(page, live);
+  const { j, open, cli } = boardKit(page, live);
   const works = `python3 -I ${FAKE} ${cli} --kind claude`;
   const project = (await j("/api/task-projects", "POST", { name: "Broken start", dir: live.work })).id;
   const agent = { project, name: "Quitter", kind: "claude", command: `${works} --start fast`, at_once: 2 };
@@ -18,17 +18,17 @@ export async function liveNoStart(page, live) {
   await open(`?project=${project}`);
   if (await page.getAttribute("#railsched", "aria-expanded") === "false") await page.click("#railsched");
   const mine = async () => (await j("/api/schedules")).schedules.find((s) => s.id === routine.id);
-  const said = () => page.textContent("#schedgrid .schedfailed").catch(() => "");
+  const said = async () => (await page.locator("#schedgrid .schedfailed").allTextContents()).join("|");
   const failed = async () => (await j(`/api/tasks?project=${project}&status=FAILED`)).tasks.map((t) => t.id);
 
   // due: the window opens, so the press goes through; the program ends then
-  intoStore(live.app, `UPDATE schedules SET cron = '*/1 * * * *', last_due = last_due - 3600 WHERE id = '${routine.id}'`);
+  scheduleDue(live.app, routine.id);
   let first;
   check("AC-162 a firing whose program ends at its start fails its task", await until(async () => {
     first = (await mine()).last;
     return first?.status === "FAILED";
   }, 20000), JSON.stringify(first));
-  intoStore(live.app, `UPDATE schedules SET cron = '0 0 1 1 *' WHERE id = '${routine.id}'`);
+  scheduleDue(live.app, routine.id, false);
   check("AC-162 AC-163 the routine's card says why, unasked", await until(async () => await said() === WHY), await said());
   const fire = async () => (await j(`/api/schedule-fires?schedule=${routine.key}`)).fires[0];
   let f = await fire();

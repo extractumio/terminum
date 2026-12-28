@@ -130,7 +130,7 @@ async fn ac162_a_start_refused_after_its_wait_fails_its_firing_and_leaves_one_ca
         let s = schedule(tx, 1, every_15());
         let (old, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
         waiting(tx, &old, json!({"agent": "a", "how": "schedule"}));
-        schedules::fire_started(tx, fire, "its prompt")?;
+        schedules::fire_started(tx, fire, Some("its prompt"))?;
         tx.execute("UPDATE projects SET dir = '' WHERE id = 'default'", []).map_err(ops::sql)?;
         Ok((s, old))
     }).await.unwrap();

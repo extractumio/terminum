@@ -259,10 +259,11 @@ pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &s
         }
         runs::save(tx, &now)?;
         super::fail_start(tx, &now, Cause::NotStarted, &words)?;
-        super::fire::start_failed(tx, &now.task, runs::started(tx, &now.id)?.0, &words)
+        crate::tasks::schedules::start_failed(tx, &now.task, &words)
     }).await;
     match done {
-        Ok(firing) => if firing { crate::tasks::schedulesapi::heard(app) },
+        Ok(true) => crate::tasks::schedulesapi::heard(app),   // a firing's: its schedule's card says it
+        Ok(false) => {}
         Err(e) => tracing::warn!(event = "dispatcher.start", error = %e),
     }
     super::told_all(app, r);

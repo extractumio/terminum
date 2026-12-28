@@ -128,7 +128,7 @@ fn ac162_a_wait_for_room_called_off_fails_a_task_that_never_ran() {
         assert_eq!(ops::get(tx, &id)?.status, "FAILED", "nothing works on it");
         // one left IN PROGRESS with no run, no wait and its start asked for stops no firing
         let (left, fire) = made(decide(tx, &s, NOW + 25 * 60, false)?);
-        schedules::fire_started(tx, fire, "its prompt")?;
+        schedules::fire_started(tx, fire, Some("its prompt"))?;
         assert_eq!(ops::get(tx, &left)?.status, "IN PROGRESS");
         let (next, _) = made(decide(tx, &s, NOW + 40 * 60, false)?);
         assert_ne!(next, left);
@@ -161,99 +161,6 @@ async fn ac162_a_start_that_fails_fails_its_task_and_the_next_firing_tries_again
     assert_eq!((said.0.as_str(), said.1.as_str(), said.2), (Some("failed"), Some(why.as_str()), true), "the firing says why; the next one makes a task, and the one that never started leaves the board");
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
-}
-
-/// A firing's task pressed as `start` presses it: its run, about to be watched, its firing written.
-fn pressed(tx: &rusqlite::Transaction, id: &str, fire: i64, how: runs::How) -> Result<runs::Run, String> {
-    let key = ops::key_of(tx, id)?;
-    let like = runs::Run { agent_id: "a".into(), kind: "claude".into(), command: "claude".into(), folder: "/srv".into(), project: "default".into(), ..Default::default() };
-    let run = runs::add(tx, &like, &[key], runs::Started::of(how), NOW)?;
-    if how == runs::How::Schedule {
-        schedules::fire_started(tx, fire, "its prompt")?;
-    }
-    runs::by_id(tx, &run)
-}
-
-/// The window opened, so the press went through; its program ends at once, which the watch hears later.
-#[tokio::test]
-async fn ac162_a_program_that_ends_at_its_start_fails_its_firing_and_leaves_one_card() {
-    use super::super::start::{did_not_start, StartMiss};
-    let (root, app) = crate::testutil::app_with_tasks("fire-exits");
-    let (s, first, run) = store(&app, |tx| {
-        let s = schedule(tx, 2, every_15());
-        let (task, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
-        let run = pressed(tx, &task, fire, runs::How::Schedule)?;
-        Ok((s, task, run))
-    }).await.unwrap();
-    did_not_start(&app, &run, None, StartMiss::Exit(2)).await;
-    let (sid, id) = (s.id.clone(), first.clone());
-    let (second, run) = store(&app, move |tx| {
-        let why = "Session did not start: the program ended with exit 2";
-        assert_eq!(ops::get(tx, &id)?.status, "FAILED");
-        let fires = crate::tasks::schedulesapi::fires_of(tx, None, None, 10)?;
-        assert_eq!((fires[0]["state"].as_str(), fires[0]["why"].as_str()), (Some("failed"), Some(why)), "the firing says it");
-        assert_eq!(fires[0]["prompt"], "its prompt", "what went in stays");
-        assert_eq!(schedules::listed(tx, NOW + 11 * 60)?[0]["failed_why"], why, "and its schedule's card");
-        let (next, fire) = made(decide(tx, &schedules::by_id(tx, &sid)?, NOW + 25 * 60, false)?);
-        assert!(ops::get(tx, &id)?.archived_at.is_some(), "one card: the one before never ran");
-        let run = pressed(tx, &next, fire, runs::How::Schedule)?;
-        assert_eq!(schedules::listed(tx, NOW + 26 * 60)?[0]["failed_why"], serde_json::Value::Null, "the words go once one starts");
-        Ok((next, runs::change(tx, &run.id, |r| r.state = runs::Phase::Working)?))
-    }).await.unwrap();
-    // one its agent took fails later, and a human's RUN of it does not start: its firing started all the same
-    store(&app, move |tx| super::super::fail_task(tx, &run, Cause::Budget, "Its budget ended.")).await.unwrap();
-    let again = second.clone();
-    let run = store(&app, move |tx| pressed(tx, &again, 0, runs::How::Run)).await.unwrap();
-    did_not_start(&app, &run, None, StartMiss::Exit(2)).await;
-    let sid = s.id.clone();
-    store(&app, move |tx| {
-        assert_eq!(crate::tasks::schedulesapi::fires_of(tx, None, None, 10)?[0]["state"], "started");
-        made(decide(tx, &schedules::by_id(tx, &sid)?, NOW + 40 * 60, false)?);
-        assert_eq!(ops::get(tx, &second)?.archived_at, None, "it ran: it stays for the human");
-        Ok(())
-    }).await.unwrap();
-    drop(app);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-/// The human repairs what was wrong and runs the task: from then on it is a task that ran.
-#[tokio::test]
-async fn ac162_a_task_a_human_ran_after_its_firing_failed_is_never_taken_for_one_that_did_not_start() {
-    use super::super::start::{did_not_start, StartMiss};
-    let (root, app) = crate::testutil::app_with_tasks("fire-exits-ran");
-    let (s, id, run) = store(&app, |tx| {
-        let s = schedule(tx, 2, every_15());
-        let (task, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
-        let run = pressed(tx, &task, fire, runs::How::Schedule)?;
-        Ok((s, task, run))
-    }).await.unwrap();
-    did_not_start(&app, &run, None, StartMiss::Exit(2)).await;
-    store(&app, move |tx| {
-        ops::move_to(tx, HUMAN, &id, "IN PROGRESS", NOW + 12 * 60)?;
-        assert_eq!(schedules::listed(tx, NOW + 12 * 60)?[0]["failed_why"], serde_json::Value::Null);
-        let run = pressed(tx, &id, 0, runs::How::Run)?;
-        super::super::fail_task(tx, &run, Cause::Interrupted, "The session ended without a result.")?;
-        assert_eq!(schedules::listed(tx, NOW + 13 * 60)?[0]["failed_why"], serde_json::Value::Null, "it started, by the human");
-        made(decide(tx, &schedules::by_id(tx, &s.id)?, NOW + 25 * 60, false)?);
-        assert_eq!(ops::get(tx, &id)?.archived_at, None, "its work stays on the board");
-        Ok(())
-    }).await.unwrap();
-    drop(app);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-/// Its program can end before the press that opened its window is written as started.
-#[test]
-fn ac162_a_firing_already_failed_is_not_written_started_after_it() {
-    open("fire-exits-first").with(|tx| {
-        let s = schedule(tx, 1, every_15());
-        let (_, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
-        schedules::fire_is(tx, fire, "failed", Some("Session did not start: the program ended with exit 2"))?;
-        schedules::fire_started(tx, fire, "its prompt")?;
-        let fires = crate::tasks::schedulesapi::fires_of(tx, None, None, 10)?;
-        assert_eq!((fires[0]["state"].as_str(), fires[0]["prompt"].as_str()), (Some("failed"), Some("its prompt")));
-        Ok(())
-    }).unwrap();
 }
 
 #[test]

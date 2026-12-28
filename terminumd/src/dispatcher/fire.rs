@@ -209,13 +209,6 @@ fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> 
     schedules::fire_is(tx, fire, "failed", Some(&words))
 }
 
-/// A start of `task` (its key), asked for by `how`, that went through its press and failed after it: its program
-/// ended, its box never came, or its press from a wait was refused. The firing whose own start it was did not start
-/// (AC-162), `words` its failure's; a human's RUN is no firing's. Whether it was one.
-pub(super) fn start_failed(tx: &rusqlite::Transaction, task: &str, how: runs::How, words: &str) -> Result<bool, String> {
-    Ok(how == runs::How::Schedule && schedules::start_failed(tx, task, words.lines().next().unwrap_or(words))?)
-}
-
 /// Runs a schedule's task on its agent as RUN's route would; a refusal fails the task, and the schedule goes on:
 /// its next firing tries again. `run_now_by`: the user who requested Run now; `place`: the
 /// place in the line its wait takes, should it wait: the one of the wait it superseded (AC-162).
@@ -230,7 +223,7 @@ async fn start(app: &Shared, s: &Schedule, task: &str, fire: i64, (run_now_by, p
                 super::waits::take_place(tx, &t.key, pos)?;
             }
             // the firing's own words, as its run was sent them: that run exists now, and a RUN after it would be a human's
-            schedules::fire_started(tx, fire, &prompt(&s_now, &t.id, &t.title, &ops::text_of(tx, &t.id)?, false, by))
+            schedules::fire_started(tx, fire, Some(&prompt(&s_now, &t.id, &t.title, &ops::text_of(tx, &t.id)?, false, by)))
         }
         Err(why) => not_started(tx, &id, fire, &why),
     }).await;
@@ -248,7 +241,7 @@ pub async fn due(app: &Shared) {
             let t = ops::get(tx, &task)?;
             let pressed = runs::last_of(tx, &t.key)?.is_some() || super::waits::of_task(tx, &t.key)?.is_some();
             let by = if pressed {
-                schedules::fire_is(tx, fire, "started", None)?;
+                schedules::fire_started(tx, fire, None)?;
                 None
             } else {
                 run_now_by(tx, &t.key)?
@@ -316,3 +309,7 @@ mod tests;
 #[cfg(test)]
 #[path = "fire_slots_tests.rs"]
 mod slots_tests;
+
+#[cfg(test)]
+#[path = "fire_exit_tests.rs"]
+mod exit_tests;

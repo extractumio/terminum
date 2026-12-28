@@ -10,7 +10,6 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
 use super::pool;
-use super::runs::How;
 use crate::app::Shared;
 use crate::tasks::agents;
 use crate::tasks::ops::{self, rows, sql};
@@ -99,12 +98,7 @@ impl Wait {
     /// A human pressed it: no manager, no Dispatcher (terminum-dispatcher.md AC-183); a newer run of its schedule never
     /// supersedes it (terminum-schedules.md AC-162).
     pub fn by_human(&self) -> bool {
-        self.body["manager"].is_null() && !self.how().automatic()
-    }
-
-    /// The way it was asked for (AC-183).
-    fn how(&self) -> How {
-        self.body["how"].as_str().and_then(How::of_word).unwrap_or_default()
+        self.body["manager"].is_null() && !super::runs::How::of_word(self.body["how"].as_str().unwrap_or("run")).is_some_and(super::runs::How::automatic)
     }
 
     /// Whether it stands before a press of a task of that kind (`scheduled`) at `place` in the line.
@@ -353,12 +347,14 @@ fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
     Ok(Due::Press(t.id, w.body.clone()))
 }
 
-/// The press of wait `w` was refused, `words` saying why: it is called off, and a firing's own did not start
-/// (terminum-schedules.md AC-162). One called off meanwhile was said by what did it. Whether a firing's failed.
-fn refused(tx: &Transaction, w: &Wait, words: &str) -> Result<bool, String> {
-    let stands = of_task(tx, &w.task)?.is_some();
-    call_off(tx, &w.task, words)?;
-    Ok(stands && super::fire::start_failed(tx, &w.task, w.how(), words)?)
+/// The press of the wait of `task` was refused, `words` saying why: it is called off, and a firing's task did not start
+/// (terminum-schedules.md AC-162); one called off meanwhile is a decision, said by what made it. Whether a firing failed.
+fn refused(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
+    if of_task(tx, task)?.is_none() {
+        return Ok(false);
+    }
+    call_off(tx, task, words)?;
+    crate::tasks::schedules::start_failed(tx, task, words)
 }
 
 /// Each wait in turn, oldest first: one with room is pressed again as RUN's route would press it now; what that
@@ -379,8 +375,8 @@ pub async fn start_due(app: &Shared) {
         let id = match decided {
             Ok(Due::Press(id, body)) => {
                 if let Err(why) = super::api::press_again(app, &id, body, true).await {
-                    let (w, words) = (w.clone(), format!("Did not start after its wait: {why}"));
-                    if super::store(app, move |tx| refused(tx, &w, &words)).await.is_ok_and(|firing| firing) {
+                    let (task, words) = (w.task.clone(), format!("Did not start after its wait: {why}"));
+                    if super::store(app, move |tx| refused(tx, &task, &words)).await == Ok(true) {
                         crate::tasks::schedulesapi::heard(app);
                     }
                 }
