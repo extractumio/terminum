@@ -51,6 +51,15 @@ const FAILED = { ...TASK, id: "API-18", status: "FAILED", files: [], history: [
 const HOPELESS = { ...FAILED, id: "API-19", failure: { why: "The API it needs was shut down.", by: "Claude Opus", at: AT - 10, cause: "agent_said", recoverable: false,
   recover: `Its agent found that it cannot be done as it is written, so running it again as it is would end the same. ${"Change its text or split it, then press Run; or close it. ".repeat(4)}` } };
 const UNKNOWN = { ...FAILED, id: "API-20", failure: { why: "Codex moved it from IN PROGRESS to FAILED", by: "Codex", at: AT - 10, cause: "unknown", recoverable: null, recover: "Its cause was not recorded." } };
+// a task its session held for days (AC-149): turn ends over and over, a line between two runs of them, many tasks made
+const ends = (from, n) => Array.from({ length: n }, (_, i) => ({ id: `t${from + i}`, kind: "told", author_kind: "system", author_name: "Dispatcher", at: AT - 86400 * 3 + (from + i) * 60, turn_end: true,
+  text: i % 2 ? "The agent stopped with this task open" : "The agent's turn ended while its background work runs with this task open" }));
+const IDS = Array.from({ length: 121 }, (_, i) => `API-${100 + i}`), MADE = `Tasks made in its session: ${IDS.join(", ")}.`;
+const LONG = { ...TASK, id: "API-21", status: "FAILED", files: [], failure: FAILED.failure, history: [
+  { id: "l1", kind: "event", author_kind: "human", author_name: "alex", at: AT - 86400 * 4, text: "alex made it" },
+  ...ends(0, 8), { id: "l2", kind: "told", author_kind: "system", author_name: "Dispatcher", at: AT - 86400 * 2, text: "The agent stopped: rate_limit" }, ...ends(4000, 2),
+  { id: "l3", kind: "told", author_kind: "system", author_name: "Dispatcher", at: AT, text: MADE, brief: `Tasks made in its session: ${IDS.slice(0, 10).join(", ")}`, more: 111 },
+] };
 const META = { projects: [{ id: "default", name: "Default" }], users: [{ id: "alex", name: "alex" }], sessions: [{ key: "k1", title: "api" }], agents: [{ id: "a1", project: "default", name: "Claude Opus", color: 0 }], hosts: [], most_bytes: 1e7 };
 
 /** Opens the window on TASK and measures it: every box as [left, top, right, bottom], rounded. */
@@ -137,6 +146,30 @@ const failed = (page) => page.evaluate(async () => {
   return shown;
 });
 
+/** The window on LONG: its history as it opens, a fold and the many tasks opened, a redraw, then opened anew; the
+ *  headings of windows with comments. */
+const folds = (page) => page.evaluate(async () => {
+  const body = document.getElementById("taskbody"), q = (s) => body.querySelector(`.activity ${s}`);
+  const heading = () => q("h3").textContent, open = async (id) => { await window.taskwin.tryClose(); await window.taskwin.open(id); };
+  const rows = () => [...body.querySelectorAll(".activity .sechead + .history > li")].map((li) => li.querySelector(":scope > .linklike, :scope > .evtext").textContent);
+  const state = () => ({ rows: rows(), inside: [...body.querySelectorAll(".ev-fold .evtext")].map((e) => e.textContent), expanded: q(".ev-fold > .linklike").getAttribute("aria-expanded"), over: body.scrollWidth - body.clientWidth });
+  const heads = {};
+  for (const id of ["API-14", "API-18"]) { await open(id); heads[id] = heading(); }
+  await open("API-21");
+  heads["API-21"] = heading();
+  const shut = { ...state(), times: q(".ev-fold").querySelectorAll("time").length, tall: [".ev-fold > .linklike", ".evtext .linklike"].map((s) => q(s).getBoundingClientRect().height) };
+  q(".ev-fold > .linklike").click();
+  q(".evtext .linklike").click();
+  const opened = state();
+  window.longer = true;                                // another turn ends while it is open
+  await window.taskwin.refresh();
+  const redrawn = state();
+  q(".ev-fold > .linklike").click();
+  const folded = state();
+  await open("API-21");
+  return { heads, shut, opened, redrawn, folded, anew: state() };
+});
+
 /** How the failure card's words read on it (WCAG's ratio, the least of them) on a dark and a light theme: the mover's
  *  name, the reason, the steps, each label's word on its box; a screenshot of each with TM_TEST_SHOTS. */
 async function failureReads(page, tag) {
@@ -190,6 +223,8 @@ export async function webTaskWin(browser, name) {
     await f.page.route("**/api/tasks/API-16/read", (r) => { read = `${r.request().method()} ${new URL(r.request().url()).pathname}`; r.fulfill({ contentType: "application/json", body: "{\"ok\":true}" }); });
     await serveRenderers(f.page);                 // a failure's reason is Markdown: the screen it quotes
     for (const t of [FAILED, HOPELESS, UNKNOWN]) await f.page.route(`**/api/tasks/${t.id}`, (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(t) }));
+    await f.page.route("**/api/tasks/API-21", async (r) => { const more = await f.page.evaluate(() => window.longer) ? [...LONG.history.slice(0, 9), { ...LONG.history[8], id: "t8" }, ...LONG.history.slice(9)] : LONG.history;
+      r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...LONG, history: more }) }); });
     await drawn(f.page);
     const m = await measure(f.page), said = JSON.stringify({ fields: m.fields, lines: m.lines, inner: m.inner, status: m.status, keys: m.keys });
     check("AC-149 its fields in the new-task window's order: Project, Severity, Agent, Owner, Session, Budget", m.fields.map((x) => x.name).join() === "Project,Severity,Agent,Owner,Session,Budget, minutes", said);
@@ -267,6 +302,17 @@ export async function webTaskWin(browser, name) {
     check("AC-296 the card is in the danger color, its bar and its tint, and no comment stands for its reason: its agent's question reads with the rest",
       one.bar === "rgb(255, 107, 94)" && one.fill !== one.plain && one.rest.join("|") === "Session did not start: the program ended with exit 1|Dispatcher moved it from IN PROGRESS to FAILED|v1 or v2?", flSaid);
     check("AC-296 long steps wrap inside the card; nothing reaches past the window's edge", Object.values(fl).every((x) => x.over <= 0 && x.inside), flSaid);
+    const fo = await folds(f.page), foSaid = JSON.stringify(fo), brief = `${LONG.history.at(-1).brief} and 111 more`, two = ends(4000, 2).map((e) => e.text).reverse();
+    check("AC-149 its heading counts its comments in words, and with none says no number",
+      fo.heads["API-14"] === "Earlier · 3 comments · newest first" && fo.heads["API-18"] === "Earlier · 1 comment · newest first" && fo.heads["API-21"] === "Earlier · newest first", foSaid);
+    check("AC-149 many turn ends in a row read as one line, two as they are, another line parting them; of many tasks made the first 10",
+      fo.shut.rows.join("|") === [brief, ...two, "The agent stopped: rate_limit", "The agent's turn ended 8 times with this task open", "alex made it"].join("|")
+      && fo.shut.times === 2 && fo.shut.expanded === "false" && !fo.shut.inside.length, foSaid);
+    check("AC-149 a press shows what is folded, in the order around it; a redraw keeps it open; another press folds it",
+      fo.opened.expanded === "true" && fo.opened.inside.join("|") === ends(0, 8).map((e) => e.text).reverse().join("|") && fo.opened.rows[0] === MADE
+      && fo.redrawn.expanded === "true" && fo.redrawn.inside.length === 9 && fo.redrawn.rows[0] === MADE && fo.folded.expanded === "false" && !fo.folded.inside.length, foSaid);
+    check("AC-149 the window opened again folds them all; nothing reaches past its edge",
+      fo.anew.expanded === "false" && fo.anew.rows[0] === brief && [fo.shut, fo.opened].every((x) => x.over <= 0) && (!phone || fo.shut.tall.every((h) => h >= 40)), foSaid);
     const reads = await failureReads(f.page, `${name}-${size}`);
     check("AC-296 the card's words read on it, each label's on its box, on a dark and a light theme (4.5:1)", Object.values(reads).every((ratio) => ratio >= 4.5), JSON.stringify(reads));
     await f.page.evaluate(async () => { await window.taskwin.tryClose(); await window.taskwin.open("API-12"); });
@@ -276,8 +322,9 @@ export async function webTaskWin(browser, name) {
     await staleRead(f.page);
     if (process.env.TM_TEST_SHOTS) {
       fs.mkdirSync(process.env.TM_TEST_SHOTS, { recursive: true });
-      for (const [id, what] of [["API-12", "read"], ["API-14", "asked"]]) {
-        await f.page.evaluate(async (task) => { window.agentAsked = false; await window.taskwin.tryClose(); await window.taskwin.open(task); }, id);
+      for (const [id, what] of [["API-12", "read"], ["API-14", "asked"], ["API-21", "folds"]]) {
+        await f.page.evaluate(async (task) => { window.agentAsked = false; await window.taskwin.tryClose(); await window.taskwin.open(task);
+          if (task === "API-21") { document.querySelector("#taskbody .ev-fold > .linklike").click(); document.querySelector("#taskbody .activity").scrollIntoView(); } }, id);
         await f.page.screenshot({ path: path.join(process.env.TM_TEST_SHOTS, `taskwin-${what}-${name}-${size}.png`) });
       }
     }

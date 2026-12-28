@@ -322,6 +322,13 @@ pub fn language_of(tx: &Transaction, project: &str) -> Result<String, String> {
     Ok(ops::project_text(tx, project, ops::LANGUAGE_COLUMN)?.unwrap_or_else(|| DEFAULT_LANGUAGE.to_string()))
 }
 
+/// How the line of the tasks a session made begins.
+pub const MADE: &str = "Tasks made in its session: ";
+
+pub fn made_words(ids: &[String]) -> String {
+    format!("{MADE}{}.", ids.join(", "))
+}
+
 /// What `task`'s session leaves on the board, said on the task when it goes to DONE or FAILED (AC-166): the tasks its
 /// session's agent made since `task` last went to IN PROGRESS (a schedule's task: since it was made there), still
 /// there, oldest first. None with no session, with a task never IN PROGRESS, or with none made.
@@ -331,7 +338,7 @@ pub fn made_line(tx: &Transaction, task: &Task) -> Result<Option<String>, String
                 AND t.created_at >= coalesce((SELECT max(e.at) FROM events e WHERE e.task = ?2 AND e.kind = 'move' AND json_extract(e.data, '$.to') = 'IN PROGRESS'),
                                              (SELECT x.created_at FROM tasks x JOIN schedule_fires f ON f.task = x.id WHERE x.id = ?2))
               ORDER BY t.number", (pane, &task.key), |r| r.get(0))?;
-    Ok((!made.is_empty()).then(|| format!("Tasks made in its session: {}.", made.join(", "))))
+    Ok((!made.is_empty()).then(|| made_words(&made)))
 }
 
 fn prefixes(tx: &Transaction) -> Result<Vec<String>, String> {

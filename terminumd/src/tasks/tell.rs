@@ -183,16 +183,16 @@ fn say_told(tx: &rusqlite::Transaction, lines: &[Line], at: i64) -> Result<HashS
     Ok(said)
 }
 
+/// A turn's end with its task open: nothing left running, or its background work still running (AC-136).
+pub const STOPPED: &str = "The agent stopped with this task open";
+pub const STOPPED_IN_BACKGROUND: &str = "The agent's turn ended while its background work runs with this task open";
+
 /// What a turn's end says of the task its session works on (AC-136), as hookstate read it: a turn
 /// that ends in a question or while subagents run is no stop. Done waits for its fresh layout
 /// to settle the end and say whether background work still runs (`None`: not settled yet).
 fn ended_words(state: State, why: &str, background: Option<bool>) -> Option<String> {
     match state {
-        State::Done => background.map(|runs| if runs {
-            "The agent's turn ended while its background work runs with this task open"
-        } else {
-            "The agent stopped with this task open"
-        }.to_string()),
+        State::Done => background.map(|runs| if runs { STOPPED_IN_BACKGROUND } else { STOPPED }.to_string()),
         State::Failed => Some(format!("The agent stopped: {}", if why.is_empty() { "an error" } else { why })),
         _ => None,
     }
