@@ -73,3 +73,15 @@ test("a space typed at a full row's end leaves the cursor alone on the next row:
   assert.equal(inputWraps(ROW.slice(0, 60), "", 80, true), false);              // a short row: a new line the user began
   assert.equal(inputWraps(ROW, "  x", 80, true), true);                         // the next letter: the same line still
 });
+
+test("rows set in columns (a menu's names and notes) are never joined: each stays a line of its own", () => {
+  const cols = 84;
+  const menu = ["    /auto-mode-setup            Teach auto mode about your environment and more", "    /autocompact                Set how full the context gets before auto-summari…"];
+  assert.equal(menu[0].length > cols - 6, true);
+  assert.equal(wrapsInto(menu[0], menu[1], cols), false);
+  assert.equal(wrapsInto("  ! for shell mode       esc twice to clear input         ctrl+shift+_ to undo", "  / for commands         shift+tab to cycle modes         ctrl+z to suspend", cols), false);
+  // prose that goes on into a row of columns, and a row of columns into prose
+  assert.equal(wrapsInto("  " + "word ".repeat(16), "name       note", cols), false);
+  // two spaces after a full stop are prose
+  assert.equal(wrapsInto("  " + "word ".repeat(14) + "end.  Next one", "goes on here.", cols), true);
+});

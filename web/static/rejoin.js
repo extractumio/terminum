@@ -16,7 +16,7 @@ export function wrapsInto(a, b, cols, room = cols - 4) {
   if (!a || !b.trim()) return false;
   if (BOXED.test(a.trim()) || BOXED.test(b.trim())) return false;
   const next = b.trimStart();
-  if (STARTS_NEW.test(next)) return false;
+  if (STARTS_NEW.test(next) || COLUMNS.test(a) || COLUMNS.test(b)) return false;
   // Right-aligned or centered text is padded in front, which makes a short line look full.
   const indent = (t) => t.length - t.trimStart().length;
   if (indent(a) > cols / 4 || indent(b) > cols / 4) return false;
@@ -31,6 +31,10 @@ export function inputWraps(a, b, cols, cursor) {
   if (!b.trim()) return cursor && !!a && a.length >= cols - 2;
   return wrapsInto(a, b, cols, cols - 2);
 }
+
+// Text set in columns (a menu's name and its note, a table without rules): a gap of three or more
+// spaces after the row's text began; prose has none
+const COLUMNS = /\S {3,}\S/;
 
 const NEW_TOKEN = /^(?:\/|~\/|\.\.?\/|[a-z][\w+.-]*:\/\/)/i;   // how a path or an address starts
 
