@@ -44,10 +44,10 @@ export async function liveNoStart(page, live) {
   // the human reads that task on the board they have open: what was run, on which agent, what to change; and changes it
   await page.click("#schedgrid .schedlast button");
   await page.waitForSelector("#taskbox[open] .evrecover");
-  const words = (at) => page.textContent(`#taskbox ${at}`), again = "press Run: it starts on Quitter.";
+  const words = (at) => page.textContent(`#taskbox ${at}`);
   check("AC-296 its window says the command line that was run, and on which agent", (await words(".evstart")).startsWith(`Quitter ran ${agent.command}`), await words(".evstart"));
-  check("AC-296 and what to put right, its routine's next firings failing the same way until then",
-    await words(".evrecover p") === `Put right what the reason names, in Quitter's command or where it starts, then ${again} Until then ${routine.key} starts it the same way at each firing.`, await words(".evrecover p"));
+  check("AC-296 and what to do, its routine's next firings starting the same way until then",
+    await words(".evrecover p") === `Remove the cause named above, then press Run: it starts on Quitter. ${routine.key} starts Quitter the same way at each firing until the cause is removed.`, await words(".evrecover p"));
   const runSays = () => page.getAttribute('#taskacts button[data-key="Enter"]', "title");
   check("AC-122 Run names the agent it starts on", (await runSays()).startsWith("On Quitter: "), await runSays());
   await page.click("#taskbox .evstart button");
@@ -58,7 +58,7 @@ export async function liveNoStart(page, live) {
   check("AC-137 refused: a command that starts the other kind's program", await until(async () => await page.textContent("#agenterror") === wrong) && await page.isVisible("#agentbox[open]"), await page.textContent("#agenterror"));
   await keep(works);
   check("AC-296 repaired, that agent's window closes on the task's, whose steps say so",
-    await until(async () => !(await page.isVisible("#agentbox")) && await words(".evrecover p") === "Quitter has been changed since. Press Run: it starts on Quitter."), await words(".evrecover p"));
+    await until(async () => !(await page.isVisible("#agentbox")) && await words(".evrecover p") === "Quitter has another command line now. Press Run: it starts on Quitter."), await words(".evrecover p"));
   check("AC-296 what was run stays as it was", (await words(".evstart")).startsWith(`Quitter ran ${agent.command}`), await words(".evstart"));
 
   // the human runs it: it ran, whatever its firing says

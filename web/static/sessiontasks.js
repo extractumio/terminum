@@ -108,10 +108,11 @@ export function sessionTasks({ sid, name, toast, placed, panes, projects }) {
     try {
       meta = await readMeta();
       if (!windowed) {
+        const leave = async (url) => { if (await windowed.tryClose()) location.href = url; };   // an edit not saved is asked about
         const runs = runWindow({ addAgent: () => { location.href = "/kanban/"; }, noFolder: (_, words) => say(words), done: () => windowed.refresh() });
         windowed = taskWindow({ getMeta: () => meta, runs, openTask: open,
           newSubtask: (t) => { location.href = newTaskUrl("", t.project, t.id); },
-          openAgent: (id) => { location.href = agentUrl(id); }, openSchedule: (key) => { location.href = routineUrl(key); } });
+          openAgent: (id) => leave(agentUrl(id)), openSchedule: (key) => leave(routineUrl(key)) });
       }
       await windowed.open(id);
     } catch (e) { say(`${e.message} (${taskUrl(id)})`); }

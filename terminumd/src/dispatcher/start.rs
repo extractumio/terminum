@@ -232,7 +232,7 @@ pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &s
     };
     let tail: Vec<&str> = rows.iter().map(String::as_str).rev().skip_while(|l| l.trim().is_empty()).take(20).collect::<Vec<_>>().into_iter().rev().collect();
     let (exit, why) = match miss {
-        StartMiss::Exit(NO_FOLDER) => (None, format!("The folder {} does not exist there", r.folder)),
+        StartMiss::Exit(NO_FOLDER) => (None, crate::tasks::failure::no_folder(&r.folder)),
         StartMiss::Exit(code) => (Some(code), format!("the program ended with exit {code}")),
         StartMiss::Other(why) => (None, why.to_string()),
     };

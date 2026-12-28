@@ -411,17 +411,17 @@ pub(super) fn moved_to(tx: &rusqlite::Transaction, tasks: &[Task], last: Option<
 }
 
 /// The run a press goes on from, its agent as the pool has it now: the operator's change of its command holds for
-/// what goes on (AC-122, AC-156); an agent deleted since, or its project's no more: the run's own.
+/// what goes on (AC-122, AC-156); one deleted since, its project's no more, or of another kind than its session: the run's.
 fn as_pool_has(tx: &rusqlite::Transaction, r: Run) -> Result<Run, String> {
     Ok(match crate::tasks::agents::in_project(tx, &r.agent_id, &r.project)? {
-        Some(a) => on_agent(r, a),
-        None => r,
+        Some(a) if a.kind == r.kind || (r.agent_session.is_none() && !r.holds_slot()) => on_agent(r, a),
+        _ => r,
     })
 }
 
-/// `r` going on on agent `a`, as the pool has it: its name, color and command line.
+/// `r` going on on agent `a`, as the pool has it: its name, color, kind and command line.
 fn on_agent(r: Run, a: crate::tasks::agents::Agent) -> Run {
-    Run { agent_id: a.id, agent_name: a.name, agent_color: a.color, command: a.line, ..r }
+    Run { agent_id: a.id, agent_name: a.name, agent_color: a.color, kind: a.kind, command: a.line, ..r }
 }
 
 /// A press's tasks, how it goes on, and the agent its conversation moves from.

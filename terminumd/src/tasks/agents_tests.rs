@@ -274,8 +274,8 @@ fn ac137_a_command_that_starts_the_other_kinds_program_is_not_kept_and_a_kept_on
         assert_eq!(with("claude", command).unwrap_err(), codex, "{command}");
     }
     assert_eq!(with("codex", "claude --model opus").unwrap_err(), "This command starts Claude Code, and Kind is Codex: change one of them.");
-    // its own program, or one terminum cannot judge: a function's or a script's name, another program first
-    for command in ["claude", "/usr/local/bin/claude --model opus", "codex-as-claude", "work", "nice codex", "claude --append-system-prompt codex"] {
+    // its own program, or one terminum cannot judge: a function's or a script's name, another program first, quotes
+    for command in ["claude", "/usr/local/bin/claude --model opus", "codex-as-claude", "work", "nice codex", "claude --append-system-prompt codex", r#"env PROFILE="my codex profile" claude"#] {
         with("claude", command).unwrap_or_else(|e| panic!("{command}: {e}"));
     }
     open("agents-wrong-kind").with(|tx| {

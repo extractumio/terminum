@@ -85,6 +85,8 @@ export function runWindow({ addAgent, noFolder, done }) {
   const settled = () => {
     const first = fresh || offer.first;
     if (limit() || (!first && offer.moved) || (first && (offer.by_agent || offer.ids.length > 1))) return false;
+    // the one its window named is gone since: another is a choice (its key said which it starts on)
+    if (first && preferred && !offer.agents.some((a) => a.id === preferred)) return false;
     return !first || Boolean(knownAgent(offer.agents, [preferred, offer.last]));
   };
 

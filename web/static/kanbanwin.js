@@ -305,7 +305,8 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     const n = noteFor(t.id);
     return commentAction(n, async (current) => {
       try {
-        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: t.starts_on?.id ?? t.runs_on, atOnce: !scratch }) !== true) return;
+        const now = changesLeft ? await lastChange.then(() => api(`/api/tasks/${t.id}`)) : t;   // an Agent chosen just now counts
+        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: now.starts_on?.id ?? now.runs_on, atOnce: !scratch }) !== true) return;
       } catch (e) { await sayRefused(e, n.prune); return; }
       n.sent();
       if (current()) await tryClose();

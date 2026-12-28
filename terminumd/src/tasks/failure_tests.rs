@@ -195,9 +195,16 @@ fn ac296_a_session_that_did_not_start_says_what_was_run_and_what_to_put_right() 
     assert!(ran.starts_with("codex --api-key ") && ran.ends_with(" --effort high") && !ran.contains("sk-ant-"), "as it ran, its secrets left out: {ran}");
     let steps = |id: &str| failure(&s, id).unwrap()["recover"].as_str().unwrap().to_string();
     assert_eq!(steps(&t.id), "Opus's command starts Codex, and its Kind is Claude Code: change one of them in its window, then press Run: it starts on Opus.");
+    // a later run still at its start, on another agent, is not the one that failed: its command is not blamed
+    let later = s.with(|tx| {
+        let like = runs::Run { agent_id: "b".into(), agent_name: "Later".into(), kind: "claude".into(), command: "claude".into(), project: t.project.clone(), ..Default::default() };
+        runs::add(tx, &like, std::slice::from_ref(&t.key), runs::Started::of(runs::How::Run), 35)
+    }).unwrap();
+    assert_eq!(failure(&s, &t.id).unwrap().get("start"), None);
+    s.with(|tx| tx.execute_batch(&format!("DELETE FROM run_tasks WHERE run = '{later}'; DELETE FROM runs WHERE id = '{later}'")).map_err(sql)).unwrap();
     // put right: the steps say so, the command stays as it ran
     agent("command = 'claude'");
-    assert_eq!(steps(&t.id), "Opus has been changed since. Press Run: it starts on Opus.");
+    assert_eq!(steps(&t.id), "Opus has another command line now. Press Run: it starts on Opus.");
     assert_eq!(failure(&s, &t.id).unwrap()["start"]["command"], ran);
     // a cause only the reason knows, a schedule's task; and Run would take another agent
     let made = s.with(|tx| {
@@ -209,23 +216,32 @@ fn ac296_a_session_that_did_not_start_says_what_was_run_and_what_to_put_right() 
         did_not_start(tx, &made)?;
         Ok(made)
     }).unwrap();
-    let right = "Put right what the reason names, in Opus's command or where it starts, then press Run: it starts on ";
-    let again = " Until then SCH-1 starts it the same way at each firing.";
-    assert_eq!(steps(&made.id), format!("{right}Opus.{again}"));
+    let repeats = " SCH-1 starts Opus the same way at each firing until the cause is removed.";
+    assert_eq!(steps(&made.id), format!("Remove the cause named above, then press Run: it starts on Opus.{repeats}"));
     s.with(|tx| {
         tx.execute("INSERT INTO agents (id, project, name, kind, command, color, at_once) VALUES ('b', 'default', 'Fixer', 'claude', 'claude', 1, 1)", []).map_err(sql)?;
         crate::tasks::auto::set_agent(tx, &made.id, Some("b"), 40)
     }).unwrap();
-    assert_eq!(steps(&made.id), format!("{right}Fixer; Agent, in this window, chooses another.{again}"));
+    assert_eq!(steps(&made.id), format!("Press Run: it starts on Fixer, not Opus.{repeats}"));
     s.with(|tx| tx.execute_batch("UPDATE schedules SET paused = 1").map_err(sql)).unwrap();
-    assert_eq!(steps(&made.id), format!("{right}Fixer; Agent, in this window, chooses another."), "a paused one starts nothing");
+    assert_eq!(steps(&made.id), "Press Run: it starts on Fixer, not Opus.", "a paused one starts nothing");
     // gone from the pool: its name stays, no window to open
     s.with(|tx| tx.execute_batch("DELETE FROM agents WHERE id = 'a'").map_err(sql)).unwrap();
     let f = failure(&s, &t.id).unwrap();
-    assert_eq!((&f["start"]["agent_id"], &f["recover"]), (&Value::Null, &json!("Opus is no longer in the pool. Press Run: it starts on Fixer; Agent, in this window, chooses another.")));
-    // a start refused before anything ran names no command
+    assert_eq!((&f["start"]["agent_id"], &f["recover"]), (&Value::Null, &json!("Opus is no longer in the pool. Press Run: it starts on Fixer.")));
+    // a start refused before anything ran names no command, nor does a window whose folder was not there
     let refused = task(&s, "refused");
     s.with(|tx| fail(tx, DISPATCHER, &refused.id, Cause::NotStarted, "It did not start: API has no folder.", 30)).unwrap();
     let f = failure(&s, &refused.id).unwrap();
-    assert_eq!((f.get("start"), &f["recover"]), (None, &json!("Remove the cause named above, then press Run.")));
+    let none = (None, &json!("Remove the cause named above, then press Run."));
+    assert_eq!((f.get("start"), &f["recover"]), none);
+    s.with(|tx| {
+        let like = runs::Run { agent_id: "b".into(), kind: "claude".into(), command: "claude".into(), folder: "/srv/api".into(), project: "default".into(), ..Default::default() };
+        let run = runs::add(tx, &like, std::slice::from_ref(&refused.key), runs::Started::of(runs::How::Run), 50)?;
+        runs::change(tx, &run, |r| r.gone())?;
+        again(tx, DISPATCHER, &refused.id, Cause::NotStarted, &format!("{DID_NOT_START}{}", no_folder("/srv/api")), 60)
+    }).unwrap();
+    let f = failure(&s, &refused.id).unwrap();
+    assert_eq!(f["why"], "Session did not start: The folder /srv/api does not exist there");
+    assert_eq!((f.get("start"), &f["recover"]), none);
 }

@@ -42,7 +42,7 @@ const REPORTED = { ...TASK, id: "API-16", status: "DONE", files: [], reports: ["
 ] };
 // a failed task (AC-296): terminumd says why, whoever commented last; its agent's old question is not its reason
 const WHY = "Session did not start: the program ended with exit 1\n\n```\nzsh: command not found: claude\n```";
-const STEPS = "Put right what the reason names, in Claude Opus's command or where it starts, then press Run: it starts on Claude Opus.";
+const STEPS = "Remove the cause named above, then press Run: it starts on Claude Opus. SCH-1 starts Claude Opus the same way at each firing until the cause is removed.";
 const LINE = `codex --config ${"model_reasoning_effort=high,".repeat(9)} --effort high`;
 const FAILED = { ...TASK, id: "API-18", status: "FAILED", files: [], history: [
   said("f1", "agent", "Claude Opus", AT - 90, "v1 or v2?", { questions: true }),
@@ -101,6 +101,26 @@ const conversation = (page) => page.evaluate(async () => {
   await window.taskwin.refresh();
   return { asked, read, stays: { parts: parts(), last: lines().at(-1) } };
 });
+
+/** The session page's own window on FAILED, from its Tasks pane, its text being edited: a press on the agent's name asks
+ *  before it leaves for the board (AC-296); what stood after Cancel, and where Discard led. */
+async function leaves(page) {
+  const json = (r, data) => r.fulfill({ contentType: "application/json", body: JSON.stringify(data) });
+  await page.route("**/api/tasks/meta", (r) => json(r, META));
+  await page.route("**/api/tasks?made_in=*", (r) => json(r, { tasks: [FAILED] }));
+  await page.route("**/kanban/?agent=*", (r) => r.fulfill({ contentType: "text/html", body: "<title>Board</title>" }));
+  await page.reload();
+  await page.click("#tasksfab");
+  await page.click("#tplist .tpitem");
+  await page.click('#taskbody .tasktext button[aria-label="Edit"]');
+  await page.fill("#taskbody .tasktext textarea", "Half a thought");
+  const press = async (key) => { await page.click("#taskbody .evstart button"); await page.click(`#confirmbox[open] ${key}`); };
+  await press('button:has-text("Cancel")');
+  const kept = await page.inputValue("#taskbody .tasktext textarea");
+  await press("#confirmok");
+  await page.waitForURL("**/kanban/?agent=*");
+  return { kept, to: new URL(page.url()).search };
+}
 
 /** The window on REPORTED, its Done pressed, then on ASKED: what leads, the field's words, the keys at its foot. */
 const reported = (page) => page.evaluate(async () => {
@@ -289,6 +309,8 @@ export async function webTaskWin(browser, name) {
         await f.page.screenshot({ path: path.join(process.env.TM_TEST_SHOTS, `taskwin-${what}-${name}-${size}.png`) });
       }
     }
+    const left = phone ? null : await leaves(f.page).catch((e) => ({ why: e.message }));   // a phone's page opens on its list
+    if (left) check("AC-296 from the session page its agent's name leads to the board's window of it, an edit not saved asked about first", left.kept === "Half a thought" && left.to === "?agent=a1", JSON.stringify(left));
     check("no page errors", !f.errors.length, f.errors.join(" | "));
     await f.close();
   }

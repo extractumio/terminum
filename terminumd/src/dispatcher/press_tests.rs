@@ -269,6 +269,12 @@ fn ac156_going_on_starts_the_agent_s_command_as_the_pool_has_it_now() {
         let (_, w, from) = ways(tx, &t.id, &[], None, false, &closed)?;
         assert!(matches!(&w, Ok(Way::Resume(r)) if r.command == format!("myclaude{} --effort high", inline_words("claude", "")) && r.agent_session.as_deref() == Some("c0ffee")), "the operator changed claude to myclaude: the resume starts that");
         assert_eq!(from, None, "its own agent: nothing moves");
+        // its kind changed: a conversation stays with the program that has it; with none, the agent as it is now
+        tx.execute("UPDATE agents SET kind = 'codex', command = 'codex', effort = '' WHERE id = 'a'", []).map_err(ops::sql)?;
+        assert!(matches!(ways(tx, &t.id, &[], None, false, &closed)?.1, Ok(Way::Resume(r)) if (r.kind.as_str(), r.command.as_str()) == ("claude", "claude")));
+        runs::change(tx, &old, |r| { r.gone(); r.agent_session = None; r.pane_key = Some("tmux:local:t:%9".into()); })?;
+        assert!(matches!(ways(tx, &t.id, &[], None, false, &closed)?.1, Ok(Way::Anew(r)) if r.kind == "codex" && r.command.starts_with("codex ")), "its failed window starts Codex, read as Codex");
+        runs::change(tx, &old, |r| { r.state = Phase::Closed; r.agent_session = Some("c0ffee".into()); r.pane_key = None; })?;
         tx.execute("DELETE FROM agents WHERE id = 'a'", []).map_err(ops::sql)?;
         let (_, w, _) = ways(tx, &t.id, &[], None, false, &closed)?;
         assert!(matches!(&w, Ok(Way::Resume(r)) if r.command == "claude"), "an agent deleted since: the run's own");

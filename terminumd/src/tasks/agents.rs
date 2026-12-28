@@ -90,11 +90,12 @@ fn command_line(kind: &str, command: &str, effort: &str) -> String {
 }
 
 /// The other kind's program when `command` plainly starts it, by its file's name: `codex` under Claude Code. Its first
-/// word after variables, `env` and `exec`; a shell function's or a script's own name, or a command that begins with
-/// another program, is not judged (AC-137).
+/// word after variables, `env` and `exec`; a shell function's or a script's own name, a command that begins with
+/// another program, or one after a variable whose value is quoted, is not judged (AC-137).
 pub fn other_program(kind: &str, command: &str) -> Option<&'static str> {
-    let first = command.split_whitespace().find(|w| !matches!(*w, "env" | "exec" | "command") && !w.split('/').next().is_some_and(|w| w.contains('=')))?;
-    let program = first.rsplit('/').next()?;
+    let sets = |w: &str| w.split('/').next().is_some_and(|w| w.contains('='));
+    let first = command.split_whitespace().find(|w| !matches!(*w, "env" | "exec" | "command") && (!sets(w) || w.contains(['\'', '"', '\\'])))?;
+    let program = crate::termtext::shell_name(first);
     AGENTS.into_iter().find(|a| *a == program && *a != kind)
 }
 
@@ -262,9 +263,9 @@ pub fn of(tx: &Transaction, project: Option<&str>) -> Result<Vec<Agent>, String>
 /// used, or the pool's only one. None: RUN's window asks for one, Run goes on where the task's last run is, or a
 /// session a human linked stands in its way.
 pub fn starts_on(tx: &Transaction, t: &super::ops::Task) -> Result<Option<Agent>, String> {
-    use crate::dispatcher::runs::{self, Phase};
+    use crate::dispatcher::runs;
     let last = runs::last_of(tx, &t.key)?;
-    let goes_on = last.as_ref().is_some_and(|r| r.agent_session.is_some() || !(r.is_over() || r.state == Phase::Gone));
+    let goes_on = last.as_ref().is_some_and(|r| r.agent_session.is_some() || r.holds_slot());
     if goes_on || (t.session.is_some() && last.is_none_or(|r| r.pane_key != t.session)) {
         return Ok(None);
     }

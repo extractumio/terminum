@@ -185,6 +185,29 @@ export async function webTaskRun(browser, name) {
         if (shown) await pressCancel(page, "#runbox");
         await close();
       }
+      // what Run's title said is what it starts on: that agent gone since, or another chosen just before the press
+      n = sent.length;
+      all[6].starts_on = { id: "a9", name: "Gone" };
+      await first({});
+      check("AC-122 the agent Run named is gone since: RUN's window asks, no other one is taken silently", await until(() => page.isVisible("#runbox[open]")) && sent.length === n, JSON.stringify(sent.slice(n)));
+      await pressCancel(page, "#runbox");
+      await close();
+      all[6].starts_on = null;
+      offer = { first: true, last: null, agents: [...META.agents, { id: "a2", name: "Codex", kind: "codex", color: 1, line: "codex" }] };
+      let keep = null;
+      await page.route("**/api/tasks/API-7/agent", async (r) => {
+        await new Promise((done) => { keep = done; });
+        all[6].starts_on = { id: r.request().postDataJSON().agent, name: "Claude" };
+        return json(r, {});
+      });
+      await open("API-7");
+      await page.locator("#taskbox .fieldgrid label", { hasText: "Agent" }).locator("select").selectOption("a1");
+      await run().click();
+      if (!await until(() => keep !== null)) throw new Error("the Agent's change was not sent");
+      const early = previews;
+      keep();
+      check("AC-122 an Agent chosen just before the press is the one it starts on", await until(async () => sent.length === n + 1 && await both() === "false,false") && sent.at(-1).agent === "a1" && previews === early + 1, JSON.stringify([sent.slice(n), previews - early, await both()]));
+      all[6].starts_on = null;
       const room = { words: "Claude runs API-1.", close: null, queue: "Add it to Claude's queue?" };
       n = sent.length;
       await first({ agents: [{ ...META.agents[0], full: room }] });

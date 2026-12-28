@@ -125,6 +125,7 @@ Scenario: AC-121 happy path — Run in the task's window
   And its agent is known and has room: the task's Agent, else the last one chosen for its project, else the pool's only one
   When the user presses Run in its window
   Then the run starts at once on that agent, named in Run's title, the comment being written as the human's message; no dialog opens and the task's window closes
+  And an Agent chosen in that window just before the press is the one it starts on; the agent Run's title names gone from the pool since, RUN's window asks, never another agent silently
   When an agent wrote part of its text, or it brings subtasks, or no agent is known, or the agent is at its limit (AC-169)
   Then the dialog above opens, nothing sent: an agent's words are read before they go
   When terminumd refuses the start, or finds no room after all
@@ -1662,8 +1663,9 @@ Scenario: AC-156 happy path — the operator changes it
   Given API-12's session started with "claude" and is closed, its conversation known
   When the operator changes Opus reviewer's command to "myclaude" and the human presses RUN
   Then the conversation resumes with "myclaude --resume <id>": the pool's command as it is now
-  When the agent was deleted since
+  When the agent was deleted since, or its Kind is another now
   Then the run's own command resumes it (AC-141)
+  But a run whose session did not start has no conversation to keep: RUN starts the agent as it is now, its new Kind too, in the window that failed
 
 Scenario: AC-156 edge — what its window says
   When the operator opens an agent's window

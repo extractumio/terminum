@@ -1048,12 +1048,12 @@ Scenario: AC-296 edge — its next run fails before its agent takes it
 Scenario: AC-296 failure — its session did not start
   Given Opus, of kind Claude Code, whose command is "codex", and API-12, FAILED for "Session did not start: the program ended with exit 2" and the screen it left (terminum-dispatcher.md AC-121)
   When the user opens its window
-  Then under the reason stands "Opus ran codex --effort high": the command line as that run had it, its secrets left out as in the sent history (terminum-terminal.md AC-90); a press on Opus opens that agent's window (terminum-dispatcher.md AC-137), from the session page on the board
-  And the steps say "Opus's command starts Codex, and its Kind is Claude Code: change one of them in its window, then press Run: it starts on Opus."; for another cause "Put right what the reason names, in Opus's command or where it starts, then press Run: it starts on Opus."
-  And once Opus's command is another they say "Opus has been changed since. Press Run: it starts on Opus."; with Opus deleted, "Opus is no longer in the pool.", its name no link
-  And where Run would start another agent than Opus they name that one, and that Agent, in this window, chooses another; where terminum does not know which, "press Run and choose its agent."
-  And for a routine's task, while its routine is not paused and Opus as it was, they end "Until then SCH-1 starts it the same way at each firing."
-  But a start refused before anything ran (no folder, no hooks, a wait called off) names no command: its steps are its cause's
+  Then under the reason stands "Opus ran codex --effort high …": the whole command line as that run had it, with what terminum adds, its secrets left out as in the sent history (terminum-terminal.md AC-90); a press on Opus opens that agent's window (terminum-dispatcher.md AC-137), from the session page on the board
+  And the steps say "Opus's command starts Codex, and its Kind is Claude Code: change one of them in its window, then press Run: it starts on Opus."; for another cause "Remove the cause named above, then press Run: it starts on Opus."
+  And once Opus's command is another they say "Opus has another command line now. Press Run: it starts on Opus."; with Opus deleted, "Opus is no longer in the pool.", its name no link
+  And where Run would start another agent they say "Press Run: it starts on Fixer, not Opus."; where RUN's window asks for one, they name none
+  And for a routine's task, while its routine is not paused and Opus as it was, they end "SCH-1 starts Opus the same way at each firing until the cause is removed."
+  But a start in which no command ran (the folder not there, no hooks, a wait called off) names none: its steps are its cause's
 
 Scenario: AC-296 edge — a failure older than the causes
   Given a store in which tasks failed before a move kept its cause
