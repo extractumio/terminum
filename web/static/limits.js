@@ -19,23 +19,22 @@ export const level = (pct) => (pct > 90 ? "high" : pct >= 40 ? "mid" : "low");
 export const old = (reading, now) => reading?.at != null && now - reading.at > 2 * HOUR;
 
 /** Whose limits the list shows (AC-304): the kinds read on the machine of the session shown (`session`: {host ("" for
- *  this machine), agent}), its own agent's kind there even when not read, and, with `project` in view, its agents' kinds
- *  on the machines they start on and its agents that have a limit of their own; neither in view: the kinds read on this
- *  machine. A kind's old reading has a part only where the kind is the shown session's own or a pool agent's on that
- *  machine: no one else's is asked there any more. `subs`: [{kind, host, reading}], those with windows, those
+ *  this machine), agent}, or null), its own agent's kind there even when not read, and, with `project` in view, its
+ *  agents' kinds on the machines they start on and its agents that have a limit of their own; neither in view: the kinds read on this
+ *  machine. A reading old at `now` (seconds) of a kind terminumd says is asked there no more (`asked: false`) has no
+ *  part. `subs`: [{kind, host, reading}], those with windows, those
  *  terminumd said have none (an account with no limits, a usage command that failed): they say so, and the session's
  *  own unread ({}): "not read"; `own`: [{agent, bars: [{label, used}]}], an agent's tokens of the last 7 and 30 days
  *  in percent of its limit (AC-143). */
-export function limitsOf(project, agents, readings, session = null, now = Date.now() / 1000) {
+export function limitsOf(project, agents, readings, session, now) {
   const mine = project ? agents.filter((a) => a.project === project.id) : [];
   const on = (host) => (host ? readings?.hosts?.[host] : readings) ?? {};
   const where = session?.host ?? "", itself = session?.agent ? [where, session.agent] : null;
-  const asked = (host, kind) => (host === itself?.[0] && kind === itself[1]) || agents.some((a) => (a.host ?? "") === host && a.kind === kind);
   const read = session || !project ? Object.keys(on(where)).filter((k) => k !== "hosts").map((kind) => [where, kind]) : [];
   const seen = new Set(), subs = [];
   for (const [host, kind] of [...(itself ? [itself] : []), ...read, ...mine.map((a) => [a.host ?? "", a.kind])]) {
     const key = `${host}\n${kind}`, reading = on(host)[kind];
-    if (seen.has(key) || (old(reading, now) && !asked(host, kind))) continue;
+    if (seen.has(key) || (old(reading, now) && reading.asked === false)) continue;
     seen.add(key);
     if ((reading?.at != null && reading.windows?.length) || reading?.no_limits || reading?.failed || (host === itself?.[0] && kind === itself[1])) subs.push({ kind, host, reading: reading ?? {} });
   }

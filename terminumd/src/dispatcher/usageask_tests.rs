@@ -28,17 +28,33 @@ fn ac168_a_task_ended_when_a_run_has_fewer_open_or_is_gone() {
     assert!(!ended(&m(&[("r0", 0)]), &m(&[])), "a session with no task closed: no task ended");
 }
 
-/// AC-292: a kind is asked where the list shows a session of it, on this Mac and on a host.
+/// AC-292: a kind is asked where a pool agent of it starts or the list shows a session of it, on this Mac and on a host.
 #[test]
-fn ac292_the_list_s_sessions_say_where_a_kind_is_asked() {
+fn ac292_a_kind_is_asked_where_the_pool_or_the_list_has_it() {
     let layout = json!([
         {"id": "local/main", "items": [{"id": "tmux:local:terminum:%1", "host": null, "agent": "claude"}, {"id": "tmux:local:terminum:%2", "host": null, "agent": null, "shell": true}]},
         {"id": "devbox/main", "items": [{"id": "tmux:devbox:default:%1", "host": "devbox", "agent": "codex"}, {"id": "tmux:devbox:default:%2", "host": "devbox", "agent": "codex"},
                                          {"id": "tmux:devbox:default:%3", "host": "devbox", "agent": "gemini"}]},
     ]);
     let pair = |host: &str, kind: &str| (host.to_string(), kind.to_string());
-    assert_eq!(listed(&layout), BTreeSet::from([pair("", "claude"), pair("devbox", "codex")]), "each machine's kinds once; a shell and a program terminum does not know: none");
-    assert!(listed(&json!(null)).is_empty());
+    assert_eq!(where_asked(Vec::new(), &layout), BTreeMap::from([(pair("", "claude"), false), (pair("devbox", "codex"), false)]),
+               "each machine's kinds once; a shell and a program terminum does not know: none");
+    assert_eq!(where_asked(vec![pair("devbox", "codex"), pair("build", "claude")], &layout), BTreeMap::from([(pair("", "claude"), false), (pair("build", "claude"), true), (pair("devbox", "codex"), true)]),
+               "a pool agent's machine with no session listed; one in both is asked once, as the pool's");
+    assert!(where_asked(Vec::new(), &json!(null)).is_empty(), "a list not read yet: no session's machine");
+}
+
+/// AC-292: a failure where the list alone says a kind is asked waits the hour; where a pool agent starts, ten minutes.
+#[test]
+fn ac292_a_failed_ask_with_no_pool_agent_there_waits_the_hour() {
+    let (mut listed, mut pool, line) = (Kind::default(), Kind::default(), Some("u"));
+    assert!(listed.step(open(&[]), line, Last::Read, false, 0) && pool.step(open(&[]), line, Last::Read, true, 0), "both at the first beat");
+    done(&mut listed);
+    done(&mut pool);
+    assert!(pool.step(open(&[]), line, Last::Failed, true, RUNNING_EVERY), "a pool agent's: ten minutes after its failure");
+    assert!(!listed.step(open(&[]), line, Last::Failed, false, RUNNING_EVERY), "the list's alone: not yet");
+    assert!(!listed.step(open(&[]), line, Last::Failed, false, IDLE_EVERY - 1));
+    assert!(listed.step(open(&[]), line, Last::Failed, false, IDLE_EVERY), "an hour after it");
 }
 
 /// An ask that ended, as Busy's drop says it.
@@ -49,52 +65,52 @@ fn done(k: &mut Kind) {
 #[test]
 fn ac168_a_task_ending_too_soon_after_an_ask_is_asked_for_later() {
     let (mut k, line) = (Kind::default(), Some("u"));
-    assert!(k.step(open(&[("r1", 1)]), line, Last::Read, 0), "the first beat asks");
-    assert!(!k.step(open(&[("r1", 1)]), line, Last::Read, 10), "busy");
+    assert!(k.step(open(&[("r1", 1)]), line, Last::Read, true, 0), "the first beat asks");
+    assert!(!k.step(open(&[("r1", 1)]), line, Last::Read, true, 10), "busy");
     done(&mut k);
-    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, 30), "its task ended 30 s after the ask: not yet");
-    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, 45));
-    assert!(k.step(open(&[("r1", 0)]), line, Last::Read, 60), "a minute after the ask: that end is asked for");
+    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, true, 30), "its task ended 30 s after the ask: not yet");
+    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, true, 45));
+    assert!(k.step(open(&[("r1", 0)]), line, Last::Read, true, 60), "a minute after the ask: that end is asked for");
     done(&mut k);
-    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, 200), "then idle: hourly");
-    assert!(k.step(open(&[]), line, Last::Read, 60 + IDLE_EVERY));
+    assert!(!k.step(open(&[("r1", 0)]), line, Last::Read, true, 200), "then idle: hourly");
+    assert!(k.step(open(&[]), line, Last::Read, true, 60 + IDLE_EVERY));
 }
 
 #[test]
 fn ac168_a_task_ending_during_an_ask_is_asked_for_after_it() {
     let (mut k, line) = (Kind::default(), Some("u"));
-    assert!(k.step(open(&[("r1", 2)]), line, Last::Read, 0));
-    assert!(!k.step(open(&[("r1", 1)]), line, Last::Read, 70), "a task ended while it is asked: busy");
+    assert!(k.step(open(&[("r1", 2)]), line, Last::Read, true, 0));
+    assert!(!k.step(open(&[("r1", 1)]), line, Last::Read, true, 70), "a task ended while it is asked: busy");
     done(&mut k);
-    assert!(k.step(open(&[("r1", 1)]), line, Last::Read, 100), "asked once that ask is over");
+    assert!(k.step(open(&[("r1", 1)]), line, Last::Read, true, 100), "asked once that ask is over");
 }
 
 #[test]
 fn ac168_a_failed_ask_is_tried_again_in_ten_minutes_and_a_changed_line_at_once() {
     let mut k = Kind::default();
-    assert!(k.step(open(&[]), Some("u"), Last::Read, 0));
+    assert!(k.step(open(&[]), Some("u"), Last::Read, true, 0));
     done(&mut k);
-    assert!(!k.step(open(&[]), Some("u"), Last::Failed, RUNNING_EVERY - 1));
-    assert!(k.step(open(&[]), Some("u"), Last::Failed, RUNNING_EVERY), "failed: as often as while working");
+    assert!(!k.step(open(&[]), Some("u"), Last::Failed, true, RUNNING_EVERY - 1));
+    assert!(k.step(open(&[]), Some("u"), Last::Failed, true, RUNNING_EVERY), "failed: as often as while working");
     done(&mut k);
-    assert!(k.step(open(&[]), Some("v"), Last::Read, RUNNING_EVERY + 5), "its line changed: at once");
+    assert!(k.step(open(&[]), Some("v"), Last::Read, true, RUNNING_EVERY + 5), "its line changed: at once");
     done(&mut k);
-    assert!(!k.step(open(&[("r1", 1)]), None, Last::Read, IDLE_EVERY * 9), "no line: never");
+    assert!(!k.step(open(&[("r1", 1)]), None, Last::Read, true, IDLE_EVERY * 9), "no line: never");
 }
 
 #[test]
 fn ac168_an_account_with_no_limits_is_asked_hourly_at_most() {
     let mut k = Kind::default();
-    assert!(k.step(open(&[("r1", 1)]), Some("u"), Last::Read, 0));
+    assert!(k.step(open(&[("r1", 1)]), Some("u"), Last::Read, true, 0));
     done(&mut k);
-    assert!(!k.step(open(&[("r1", 1)]), Some("u"), Last::NoLimits, RUNNING_EVERY), "a run working: not every ten minutes");
-    assert!(!k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, LEAST_GAP + 5), "a task ended: not soon after");
-    assert!(!k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, IDLE_EVERY - 1));
-    assert!(k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, IDLE_EVERY), "hourly");
+    assert!(!k.step(open(&[("r1", 1)]), Some("u"), Last::NoLimits, true, RUNNING_EVERY), "a run working: not every ten minutes");
+    assert!(!k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, true, LEAST_GAP + 5), "a task ended: not soon after");
+    assert!(!k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, true, IDLE_EVERY - 1));
+    assert!(k.step(open(&[("r1", 0)]), Some("u"), Last::NoLimits, true, IDLE_EVERY), "hourly");
     done(&mut k);
-    assert!(k.step(open(&[("r1", 1)]), Some("u"), Last::Failed, IDLE_EVERY + RUNNING_EVERY), "a failure after it: ten minutes again");
+    assert!(k.step(open(&[("r1", 1)]), Some("u"), Last::Failed, true, IDLE_EVERY + RUNNING_EVERY), "a failure after it: ten minutes again");
     done(&mut k);
-    assert!(k.step(open(&[]), Some("v"), Last::NoLimits, IDLE_EVERY + RUNNING_EVERY + 1), "its line changed: at once, whatever it said");
+    assert!(k.step(open(&[]), Some("v"), Last::NoLimits, true, IDLE_EVERY + RUNNING_EVERY + 1), "its line changed: at once, whatever it said");
 }
 
 #[tokio::test]

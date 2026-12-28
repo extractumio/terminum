@@ -4,11 +4,11 @@
 //! kind's subscription windows without a model call:
 //! when terminumd starts or the line changes, every RUNNING_EVERY while a run of that kind has an open task or its
 //! last ask failed, as soon as one of its tasks ends, else every IDLE_EVERY (and only that when its account has no
-//! subscription limits); only on a machine where a pool agent of the kind starts or the list shows a session of it,
-//! and where the list alone says so, every IDLE_EVERY, a failure too. Its numbers
+//! subscription limits); only on a machine where a pool agent of the kind starts or the list shows a session of it
+//! (`where_asked`), and where the list alone says so, every IDLE_EVERY, a failure too. Its numbers
 //! alone are kept, as a session's are, in the store's `meta` table.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -73,9 +73,11 @@ fn ended(was: &HashMap<String, usize>, now: &HashMap<String, usize>) -> bool {
 }
 
 impl Kind {
-    /// A beat at `now` with its live runs' `open` tasks, its command `line` if any, and how its `last` ask ended:
-    /// whether to ask it now, marked busy then.
-    fn step(&mut self, open: HashMap<String, usize>, line: Option<&str>, last: Last, now: i64) -> bool {
+    /// A beat at `now` with its live runs' `open` tasks, its command `line` if any, how its `last` ask ended, and
+    /// whether a `pool` agent of it starts on its machine (else the list alone shows a session of it, AC-292, and no
+    /// run waits for its reading: a failure there is asked again as a reading is): whether to ask it now, marked
+    /// busy then.
+    fn step(&mut self, open: HashMap<String, usize>, line: Option<&str>, last: Last, pool: bool, now: i64) -> bool {
         let was = std::mem::replace(&mut self.open, open);
         // kept until an ask starts: a task that ends during an ask, or too soon after one, is asked for later
         self.ended |= ended(&was, &self.open);
@@ -84,7 +86,7 @@ impl Kind {
         let working = self.open.values().any(|n| *n > 0);
         let (often, soon) = match last {
             Last::NoLimits => (false, false),
-            Last::Failed => (true, self.ended),
+            Last::Failed => (pool, self.ended),
             Last::Read => (working, self.ended),
         };
         if self.busy || !due(asked, now, often, soon) {
@@ -118,11 +120,18 @@ fn load_once(tx: &Transaction, loaded: &AtomicBool, readings: &Readings) -> Resu
     Ok(())
 }
 
-/// The machines ("" for this Mac) and kinds of the agent sessions the list shows (AC-292).
-fn listed(layout: &Value) -> BTreeSet<(String, String)> {
-    crate::page::marks::layout_rows(layout)
-        .filter_map(|row| Some((row["host"].as_str().unwrap_or("").to_string(), crate::tmux::hookstate::agent(row["agent"].as_str()?)?.to_string())))
-        .collect()
+/// Where each kind is asked (AC-292), by machine ("" for this Mac) and kind: true where a pool agent of it starts
+/// (`pool`), false where the session list (`layout`) alone shows a session of it.
+fn where_asked(pool: Vec<(String, String)>, layout: &Value) -> BTreeMap<(String, String), bool> {
+    let listed = crate::page::marks::layout_rows(layout)
+        .filter_map(|row| Some((row["host"].as_str().unwrap_or("").to_string(), crate::tmux::hookstate::agent(row["agent"].as_str()?)?.to_string())));
+    listed.map(|pair| (pair, false)).chain(pool.into_iter().map(|pair| (pair, true))).collect()
+}
+
+/// Whether `host`'s ("": this Mac's) session list is read: its link up and its last list whole.
+fn list_read(app: &Shared, host: &str) -> bool {
+    let server = if host.is_empty() { Some(app.tmux.local.clone()) } else { app.tmux.host(host) };
+    server.is_some_and(|s| s.connected() && s.list.with_told(|t| t.is_some_and(|t| t.ok)))
 }
 
 /// Each walk's beat: asks every kind that is due, on this Mac and on each host, where a pool agent of it starts or the
@@ -137,9 +146,12 @@ pub async fn beat(app: &Shared) {
         Ok((pairs, ops::rows(tx, &open, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)? as usize)))?))
     }).await else { return };
     let now = ops::now();
-    let pool: BTreeSet<(String, String)> = pairs.into_iter().collect();
-    let sessions = listed(&app.layout.read());
-    for (host, kind) in pool.union(&sessions).cloned() {
+    let pairs = where_asked(pairs, &app.layout.read());
+    // a kind no longer asked on a machine says so (AC-304); one whose list is not read now is not judged
+    if app.dispatcher.subscriptions.asked(|host| list_read(app, host), |pair| pairs.contains_key(pair)) {
+        tell(app);
+    }
+    for ((host, kind), pool) in pairs {
         // a host's: only while its link is up, by the recipe terminumd holds it with
         let recipe = if host.is_empty() { None } else {
             let Some(r) = crate::hosts::recipe_of(app, &host).filter(|_| app.tmux.host(&host).is_some_and(|s| s.connected())) else { continue };
@@ -147,13 +159,9 @@ pub async fn beat(app: &Shared) {
         };
         let open: HashMap<String, usize> = live.iter().filter(|(_, h, k, _)| *h == host && *k == kind).map(|(run, _, _, n)| (run.clone(), *n)).collect();
         let line = app.looks.settings.read().usage_commands.get(&kind).filter(|l| !l.is_empty()).cloned();
+        let last = app.dispatcher.subscriptions.last(&host, &kind);
         let slot = (host.clone(), kind.clone());
-        // a failure where only the user's sessions are waits its hour, as a reading does: no run is held up by it
-        let last = match app.dispatcher.subscriptions.last(&host, &kind) {
-            Last::Failed if !pool.contains(&slot) => Last::Read,
-            last => last,
-        };
-        if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), last, now) {
+        if !app.dispatcher.asking.kinds.lock().entry(slot.clone()).or_default().step(open, line.as_deref(), last, pool, now) {
             continue;
         }
         let (busy, line) = (Busy(app.clone(), slot), line.unwrap_or_default());

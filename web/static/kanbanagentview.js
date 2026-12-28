@@ -76,7 +76,7 @@ function spent(a) {
 }
 
 /** When a session of its kind says its windows (AC-168). */
-export const sessionSays = (kind) => (kind === "codex" ? "when one of its turns ends" : "through a status line running terminum statusline");
+const sessionSays = (kind) => (kind === "codex" ? "when one of its turns ends" : "through a status line running terminum statusline");
 /** How a reading comes, when none has. */
 export const howTo = (kind) => `${agentName(kind)}'s limits come from its usage command (dispatcher.usageCommands in settings.json), hourly and as its tasks run and end, and from a session ${sessionSays(kind)} (docs/USAGE.md).`;
 

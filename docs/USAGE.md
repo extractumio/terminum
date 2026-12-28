@@ -374,8 +374,8 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
   says "no limits", one whose usage command failed "not read", as does the shown session's agent when
   nothing read it on that machine. Hover a bar for its percent and the details. Machines signed in
   to one account show the same numbers, the newest reading, and the hover says which machine read
-  it. A kind no one uses on a machine any more (no session of it in the list, no pool agent there)
-  drops out once its reading is two hours old.
+  it. A kind no longer asked on a machine (no session of it in the list, no pool agent there)
+  keeps that machine's own last numbers and drops out once they are two hours old.
 - **Sections**: Agent Pool, Routines and Task Management, each named on a rail at its left. The
   pool's and Routines' rails fold their section to one strip that keeps its +; each section's +
   tile follows its last card.
