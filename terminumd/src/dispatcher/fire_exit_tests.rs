@@ -83,7 +83,11 @@ async fn ac162_a_task_a_human_ran_after_its_firing_failed_is_never_taken_for_one
     let (s, id) = exited_at_start(&app).await;
     store(&app, move |tx| {
         let run = pressed(tx, &id, None)?;
-        // FAILED until its agent takes it: a firing due meanwhile is skipped, the task stays where the human runs it
+        // FAILED until its agent takes it, also while its program asks: a firing due meanwhile is skipped, the task stays
+        for state in [runs::Phase::Starting, runs::Phase::Asking, runs::Phase::Typed] {
+            runs::change(tx, &run.id, |r| r.state = state)?;
+            assert_eq!(schedules::running_task(tx, &s)?.as_ref(), Some(&id), "{state:?}");
+        }
         assert!(matches!(decide(tx, &s, NOW + 25 * 60, false)?, Next::Skipped), "it starts");
         assert_eq!((ops::get(tx, &id)?.status.as_str(), ops::get(tx, &id)?.archived_at), ("FAILED", None));
         let run = taken(tx, run)?;
@@ -92,6 +96,26 @@ async fn ac162_a_task_a_human_ran_after_its_firing_failed_is_never_taken_for_one
         ops::set_owner(tx, &ops::key_of(tx, &id)?, HUMAN, NOW + 27 * 60)?;
         assert_eq!(schedules::listed(tx, NOW + 28 * 60)?[0]["failed_why"], serde_json::Value::Null, "it started, by the human");
         made(decide(tx, &schedules::by_id(tx, &s.id)?, NOW + 40 * 60, false)?);
+        assert_eq!(ops::get(tx, &id)?.archived_at, None, "its work stays on the board");
+        Ok(())
+    }).await.unwrap();
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Its window stands after its program ended: the human starts the agent there by hand and prompts it.
+#[tokio::test]
+async fn ac162_a_task_a_human_took_up_in_its_window_is_never_taken_for_one_that_did_not_start() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-exits-by-hand");
+    let (s, id) = exited_at_start(&app).await;
+    store(&app, move |tx| {
+        let key = ops::key_of(tx, &id)?;
+        let mut run = runs::last_of(tx, &key)?.unwrap();
+        super::super::hooks::apply(tx, &mut run, &json!({"agent": "claude", "event": "UserPromptSubmit", "prompt": "Go on with it"}), false)?;
+        runs::save(tx, &run)?;
+        assert_eq!(ops::get(tx, &id)?.status, "IN PROGRESS", "new work in its session");
+        super::super::fail_task(tx, &runs::by_id(tx, &run.id)?, Cause::TurnFailed, "Its turn failed.")?;
+        made(decide(tx, &schedules::by_id(tx, &s.id)?, NOW + 25 * 60, false)?);
         assert_eq!(ops::get(tx, &id)?.archived_at, None, "its work stays on the board");
         Ok(())
     }).await.unwrap();
@@ -188,12 +212,13 @@ async fn ac162_a_walk_does_not_press_a_firing_that_run_now_presses() {
         Ok((task, fire))
     }).await.unwrap();
     let is = || app.tasks.with(|tx| Ok((ops::get(tx, &task)?.status, crate::tasks::schedulesapi::fires_of(tx, None, None, 1)?[0]["state"].clone()))).unwrap();
-    let held = pressing(&app, fire).unwrap();
+    let held = pressing(&app, fire).await.unwrap();
     due(&app).await;
     assert_eq!(is(), ("IN PROGRESS".to_string(), "made".into()), "it is pressed already");
     drop(held);
     due(&app).await;
     assert_eq!(is(), ("FAILED".to_string(), "failed".into()), "left made by a terminumd that ended, the walk presses it");
+    assert!(pressing(&app, fire).await.is_none(), "pressed, it is no one's to press again");
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }

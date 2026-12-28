@@ -103,18 +103,25 @@ fn ac296_the_upgrade_gives_old_failures_their_cause() {
     assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"from": "IN PROGRESS", "to": "FAILED", "cause": "unanswered"}), "what the move kept stays");
 }
 
-/// terminum-schedules.md AC-162: of the tasks schedules made before, one an agent owns ran.
+/// terminum-schedules.md AC-162: of the tasks schedules made before, those that may have run are marked so, and the
+/// firing of one whose session did not start is written failed with why.
 #[test]
 fn ac162_the_upgrade_marks_the_firings_whose_task_an_agent_took() {
     let path = crate::testutil::fresh_dir("store-taken").join("kanban.sqlite");
     let mut db = Connection::open(&path).unwrap();
     upgrade(&mut db, &path, &MIGRATIONS[..79]).unwrap();
-    db.execute_batch("PRAGMA foreign_keys = OFF;
+    db.execute_batch(r#"PRAGMA foreign_keys = OFF;
         INSERT INTO users (id, kind, name, role) VALUES ('agent:pool:a', 'agent', 'A', 'agent');
         INSERT INTO tasks (id, number, slug, project, title, status, severity, rank, owner, updated_at, body) VALUES
-            ('ran', 1, 'S_T-1', 'default', 'ran', 'FAILED', 'P2', 1, 'agent:pool:a', 1, ''), ('not', 2, 'S_T-2', 'default', 'not', 'FAILED', 'P2', 2, 'dispatcher', 1, '');
-        INSERT INTO schedule_fires (schedule, due_at, at, task, state, missed) VALUES ('s', 1, 1, 'ran', 'started', 0), ('s', 2, 2, 'not', 'failed', 0), ('s', 3, 3, NULL, 'skipped', 0);").unwrap();
+            ('ran', 1, 'S_T-1', 'default', 'ran', 'FAILED', 'P2', 1, 'agent:pool:a', 1, ''), ('not', 2, 'S_T-2', 'default', 'not', 'FAILED', 'P2', 2, 'dispatcher', 1, ''),
+            ('later', 3, 'S_T-3', 'default', 'later', 'FAILED', 'P2', 3, 'dispatcher', 1, ''), ('exits', 4, 'S_T-4', 'default', 'exits', 'FAILED', 'P2', 4, 'dispatcher', 1, ''),
+            ('own', 5, 'S_T-5', 'default', 'own', 'FAILED', 'P2', 5, 'dispatcher', 1, '');
+        INSERT INTO run_tasks (run, task) VALUES ('r1', 'later'), ('r2', 'exits');
+        INSERT INTO events (id, task, at, author, kind, text, data) VALUES
+            ('e1', 'exits', 4, 'dispatcher', 'move', 'm', '{"from": "IN PROGRESS", "to": "FAILED"}'), ('e2', 'exits', 4, 'dispatcher', 'why', 'Session did not start: exit 2' || char(10) || 'its screen', NULL),
+            ('e3', 'own', 5, 'dispatcher', 'why', 'Session did not start: exit 2', NULL), ('e4', 'own', 6, 'dispatcher', 'move', 'm', '{"from": "FAILED", "to": "IN PROGRESS"}');
+        INSERT INTO schedule_fires (schedule, due_at, at, task, state, missed) VALUES ('s', 1, 1, 'ran', 'started', 0), ('s', 2, 2, 'not', 'failed', 0), ('s', 3, 3, NULL, 'skipped', 0), ('s', 4, 4, 'later', 'failed', 0), ('s', 5, 5, 'exits', 'started', 0), ('s', 6, 6, 'own', 'started', 0);"#).unwrap();
     upgrade(&mut db, &path, &MIGRATIONS).unwrap();
-    let taken: String = db.query_row("SELECT group_concat(taken, '') FROM (SELECT taken FROM schedule_fires ORDER BY id)", [], |r| r.get(0)).unwrap();
-    assert_eq!(taken, "100");
+    let shown: String = db.query_row("SELECT group_concat(line, '; ') FROM (SELECT coalesce(task, '-') || ' ' || state || ' ' || taken || ' ' || coalesce(why, '-') AS line FROM schedule_fires ORDER BY id)", [], |r| r.get(0)).unwrap();
+    assert_eq!(shown, "ran started 1 -; not failed 0 -; - skipped 0 -; later failed 1 -; exits failed 0 Session did not start: exit 2; own started 1 -");
 }

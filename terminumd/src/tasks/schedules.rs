@@ -436,18 +436,17 @@ pub fn fire_started(tx: &Transaction, fire: i64, prompt: Option<&str>) -> Result
     tx.execute("UPDATE schedule_fires SET state = CASE state WHEN 'made' THEN 'started' ELSE state END, prompt = coalesce(?2, prompt) WHERE id = ?1", (fire, prompt)).map(drop).map_err(sql)
 }
 
-/// An agent took `task` (its key): from then on it is a task that ran, whatever becomes of it (AC-162).
+/// Work on `task` (its key) began: its agent took it, or it went to IN PROGRESS again. It is a task that ran from then on (AC-162).
 pub fn taken(tx: &Transaction, task: &str) -> Result<(), String> {
     tx.execute("UPDATE schedule_fires SET taken = 1 WHERE task = ?1", [task]).map(drop).map_err(sql)
 }
 
 /// A start of `task` (its key) failed after its press went through, or its press from its wait was refused: the firing that
-/// made it did not start, by the first line of `words`, unless an agent took it before (AC-162). Whether one was written.
+/// made it did not start, by the first line of `words`, unless it ran before (AC-162). Whether one was written.
 pub fn start_failed(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
     tx.execute("UPDATE schedule_fires SET state = 'failed', why = ?2 WHERE task = ?1 AND NOT taken", (task, words.lines().next())).map(|n| n > 0).map_err(sql)
 }
 
-/// A firing's state changes.
 pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: Option<&str>) -> Result<(), String> {
     tx.execute("UPDATE schedule_fires SET state = ?2, why = coalesce(?3, why) WHERE id = ?1", rusqlite::params![fire, state, why]).map(drop).map_err(sql)
 }
@@ -458,7 +457,7 @@ pub fn unstarted(tx: &Transaction) -> Result<Vec<(i64, String, i64)>, String> {
     rows(tx, "SELECT f.id, t.slug, f.at FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.state = 'made' ORDER BY f.id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
 }
 
-/// Over a firing `f` and its task `t`: it did not start, no agent took it since, and it stands FAILED on the board.
+/// Over a firing `f` and its task `t`: it did not start, nor ran since, and it stands FAILED on the board.
 const NEVER_RAN: &str = "f.state = 'failed' AND NOT f.taken AND t.status = 'FAILED' AND t.archived_at IS NULL";
 
 /// The tasks of `s` that never ran, by their IDs: its next task takes their place on the board (AC-162).
@@ -477,8 +476,9 @@ fn failed_why(tx: &Transaction, s: &Schedule) -> Result<Option<String>, String> 
 /// or one a human runs again whose session starts. A wait for room is no run (`waits::of_schedule`); one left IN PROGRESS
 /// with neither stops no firing.
 pub fn running_task(tx: &Transaction, s: &Schedule) -> Result<Option<String>, String> {
+    // a question before its box leaves a FAILED task there, where a firing's own moves to WAIT FOR HUMAN
     let starts = "SELECT t.slug FROM runs r JOIN run_tasks m ON m.run = r.id JOIN schedule_fires f ON f.task = m.task JOIN tasks t ON t.id = f.task
-                  WHERE f.schedule = ?1 AND r.state IN ('starting', 'typed') ORDER BY f.id DESC LIMIT 1";
+                  WHERE f.schedule = ?1 AND (r.state IN ('starting', 'typed') OR (r.state = 'asking' AND t.status = 'FAILED')) ORDER BY f.id DESC LIMIT 1";
     if let Some(id) = tx.query_row(starts, [&s.id], |r| r.get(0)).optional().map_err(sql)? {
         return Ok(Some(id));
     }

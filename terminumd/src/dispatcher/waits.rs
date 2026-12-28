@@ -321,6 +321,9 @@ enum Due {
 }
 
 fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
+    if !stands(tx, w)? {
+        return Ok(Due::Stays);                         // a newer press waits in its place: the next walk's
+    }
     let t = ops::get(tx, &w.task)?;
     let Some(a) = agents::in_project(tx, &w.agent, &w.project)? else {
         return Ok(Due::Cannot(t.id, "Its wait was called off: its agent is no longer in the pool. Run it again.".into()));
@@ -350,16 +353,19 @@ fn due(tx: &Transaction, w: &Wait) -> Result<Due, String> {
     Ok(Due::Press(t.id, w.body.clone()))
 }
 
-/// `task` did not start after its wait, `words` saying why: its wait is called off, or went as its run was made, whose
-/// window did not open. A firing's own did not start (terminum-schedules.md AC-162). Whether it was one's.
-fn did_not_start(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
-    if of_task(tx, task)?.is_some() {
-        call_off(tx, task, words)?;
-    } else {
-        ops::log(tx, task, DISPATCHER, "told", words, None, ops::now())?;
-        super::fire::wait_ended(tx, task, words)?;
+/// Wait `w` as it was read still stands: no newer press took its place.
+fn stands(tx: &Transaction, w: &Wait) -> Result<bool, String> {
+    Ok(of_task(tx, &w.task)?.is_some_and(|now| (now.agent, now.body) == (w.agent.clone(), w.body.clone())))
+}
+
+/// The task of `w` cannot start, `words` saying why: its wait is called off, and a firing's own did not start
+/// (terminum-schedules.md AC-162). One gone meanwhile was called off by a decision, or became a run, each said there.
+fn did_not_start(tx: &Transaction, w: &Wait, words: &str) -> Result<(), String> {
+    if !stands(tx, w)? {
+        return Ok(());
     }
-    crate::tasks::schedules::start_failed(tx, task, words)
+    call_off(tx, &w.task, words)?;
+    crate::tasks::schedules::start_failed(tx, &w.task, words).map(drop)
 }
 
 /// Each wait in turn, oldest first: one with room is pressed again as RUN's route would press it now; what that
@@ -369,24 +375,19 @@ pub async fn start_due(app: &Shared) {
     for w in waiting {
         let wanted = w.clone();
         let decided = super::store(app, move |tx| {
-            let (d, mut firing) = (due(tx, &wanted)?, false);
+            let d = due(tx, &wanted)?;
             match &d {
-                Due::Cannot(_, words) => firing = did_not_start(tx, &wanted.task, words)?,
+                Due::Cannot(_, words) => did_not_start(tx, &wanted, words)?,
                 Due::Off(_, words) => call_off(tx, &wanted.task, words)?,
                 Due::Asks(id, asked) => super::after::ask(tx, &wanted.task, id, asked)?,
                 _ => {}
             }
-            Ok((d, firing))
+            Ok(d)
         }).await;
-        let (decided, mut firing) = decided.map_or_else(|e| (Err(e), false), |(d, firing)| (Ok(d), firing));
         let id = match decided {
             Ok(Due::Press(id, body)) => {
-                match super::api::press_again(app, &id, body, true).await {
-                    Err(why) if why != super::api::WAIT_GONE => {   // that one is a decision, said by what made it
-                        let (task, words) = (w.task.clone(), format!("Did not start after its wait: {why}"));
-                        firing = super::store(app, move |tx| did_not_start(tx, &task, &words)).await == Ok(true);
-                    }
-                    _ => {}
+                if let Err(why) = super::api::press_again(app, &id, body, true).await {
+                    let _ = super::store(app, move |tx| did_not_start(tx, &w, &format!("Did not start after its wait: {why}"))).await;
                 }
                 id
             }
@@ -402,9 +403,6 @@ pub async fn start_due(app: &Shared) {
                 continue;
             }
         };
-        if firing {
-            crate::tasks::schedulesapi::heard(app);   // its schedule's card says it
-        }
         crate::tasks::api::told(app, &id);
     }
 }

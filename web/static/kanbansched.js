@@ -17,7 +17,7 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
   const add = iconButton("addtile", "plus", "Add routine", "Add a routine: a task that runs on a cadence on one agent", () => win.open(), 16);
   add.id = "newschedule";
   box.append(list);
-  let schedules = [], drawn = "";
+  let schedules = [], drawn = "", loading = 0;
   const win = scheduleWindow({ getMeta, chosen, changed: () => load() });
   const railed = rail($("schedbar"), box, { key: "tm.board.schedules", open: false, add: () => win.open() });
 
@@ -93,9 +93,13 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
     if (!mine.length) list.append(el("p", "colempty", "No routines yet: + adds a task that runs on a cadence."));
   }
 
+  /** Reads them anew; the newest read stands, whichever answers last (AC-133). */
   async function load() {
+    const mine = ++loading;
     try {
-      schedules = (await api("/api/schedules")).schedules;
+      const got = (await api("/api/schedules")).schedules;
+      if (mine !== loading) return;
+      schedules = got;
       draw();
     } catch (e) { say(`The routines could not be read: ${e.message}`); }
   }

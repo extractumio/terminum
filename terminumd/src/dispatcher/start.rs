@@ -245,11 +245,11 @@ pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &s
     let done = store(app, move |tx| {
         let mut now = runs::by_id(tx, &id)?;
         if !now.is_starting() {
-            return Ok(false);                         // its first hook or task tool accepted it while the screen was read
+            return Ok(());                            // its first hook or task tool accepted it while the screen was read
         }
         if let Some(session) = exit.and_then(|code| missing_codex_session(&now, code, &rows)) {
             let words = format!("Codex could not find saved conversation {session}. Restore it and press RUN to try again, or choose Run from scratch.");
-            return codex_resume_missing(tx, &mut now, &words).map(|()| false);
+            return codex_resume_missing(tx, &mut now, &words);
         }
         now.gone();
         now.prompt = None;
@@ -259,12 +259,10 @@ pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &s
         }
         runs::save(tx, &now)?;
         super::fail_start(tx, &now, Cause::NotStarted, &words)?;
-        crate::tasks::schedules::start_failed(tx, &now.task, &words)
+        crate::tasks::schedules::start_failed(tx, &now.task, &words).map(drop)
     }).await;
-    match done {
-        Ok(true) => crate::tasks::schedulesapi::heard(app),   // a firing's: its schedule's card says it
-        Ok(false) => {}
-        Err(e) => tracing::warn!(event = "dispatcher.start", error = %e),
+    if let Err(e) = done {
+        tracing::warn!(event = "dispatcher.start", error = %e);
     }
     super::told_all(app, r);
 }

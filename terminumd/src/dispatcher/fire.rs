@@ -195,7 +195,7 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Re
             }
         }
     };
-    if let Some(_held) = pressing(app, fire) {
+    if let Some(_held) = pressing(app, fire).await {
         start(app, &s, &task, fire, (Some(requester), place)).await;
     }
     crate::tasks::schedulesapi::heard(app);
@@ -211,9 +211,21 @@ fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> 
     schedules::fire_is(tx, fire, "failed", Some(&words))
 }
 
-/// Firing `fire` is pressed by one at a time: Run now, off the walk, or the walk that finds its task made and not run.
-fn pressing(app: &Shared, fire: i64) -> Option<super::Held> {
-    super::Held::take(app, |d| &d.pressing, &format!("fire:{fire}"))
+/// Firing `fire` is pressed once, by Run now, off the walk, or by a walk that finds its task made and not run: held
+/// for the one whose turn it is, while no other has pressed it.
+async fn pressing(app: &Shared, fire: i64) -> Option<super::Held> {
+    let held = super::Held::take(app, |d| &d.pressing, &format!("fire:{fire}"))?;
+    let made = store(app, move |tx| Ok(schedules::unstarted(tx)?.iter().any(|(made, ..)| *made == fire))).await;
+    (made == Ok(true)).then_some(held)
+}
+
+/// The window of a run of task `id` did not open, `why`: with its run closed, a firing's own did not start (AC-162).
+pub(super) fn not_opened(tx: &rusqlite::Transaction, id: &str, why: &str) -> Result<(), String> {
+    let (t, words) = (ops::get(tx, id)?, format!("It did not start: {why}"));
+    if t.status == "IN PROGRESS" && schedules::start_failed(tx, &t.key, &words)? {
+        wait_ended(tx, &t.key, &words)?;
+    }
+    Ok(())
 }
 
 /// Runs a schedule's task on its agent as RUN's route would; a refusal fails the task, and the schedule goes on:
@@ -243,12 +255,9 @@ pub async fn due(app: &Shared) {
     let mut heard = !unstarted.is_empty();
     let now = ops::now();
     for (fire, task, made_at) in unstarted {
-        let Some(_held) = pressing(app, fire) else { continue };
+        let Some(_held) = pressing(app, fire).await else { continue };
         // its press may have gone through before terminumd ended: a run or a wait of it is its start
         let found = store(app, move |tx| {
-            if !schedules::unstarted(tx)?.iter().any(|(made, ..)| *made == fire) {
-                return Ok(None);                       // Run now pressed it since
-            }
             let t = ops::get(tx, &task)?;
             let pressed = runs::last_of(tx, &t.key)?.is_some() || super::waits::of_task(tx, &t.key)?.is_some();
             let by = if pressed {
@@ -258,16 +267,15 @@ pub async fn due(app: &Shared) {
                 run_now_by(tx, &t.key)?
             };
             let owner = schedules::of_task(tx, &t.key)?;
-            Ok(Some((t, owner, pressed, by)))
+            Ok((t, owner, pressed, by))
         }).await;
-        let Ok(Some(found)) = found else { continue };
         match found {
-            (_, _, true, _) => {}
+            Ok((_, _, true, _)) => {}
             // out of its time, as a firing missed (AC-162)
-            (t, Some(_), false, _) if t.status == "IN PROGRESS" && now - made_at > LATE => {
+            Ok((t, Some(_), false, _)) if t.status == "IN PROGRESS" && now - made_at > LATE => {
                 let _ = store(app, move |tx| not_started(tx, &t.id, fire, "terminumd stopped before its run began.")).await;
             }
-            (t, Some(owner), false, by) if t.status == "IN PROGRESS" && t.archived_at.is_none() => start(app, &owner, &t.id, fire, (by.as_deref(), None)).await,
+            Ok((t, Some(owner), false, by)) if t.status == "IN PROGRESS" && t.archived_at.is_none() => start(app, &owner, &t.id, fire, (by.as_deref(), None)).await,
             _ => { let _ = store(app, move |tx| schedules::fire_is(tx, fire, "called off", Some("Its task was moved or archived before it ran."))).await; }
         }
     }

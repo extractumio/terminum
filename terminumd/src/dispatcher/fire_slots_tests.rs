@@ -126,10 +126,9 @@ async fn ac182_run_now_supersedes_a_waiting_task_but_not_a_human_s() {
 /// open once its run took the wait's place, or its agent has gone.
 #[tokio::test]
 async fn ac162_a_start_that_fails_after_its_wait_fails_its_firing_and_leaves_one_card() {
-    let after = "Did not start after its wait: ";
     for (name, broken, words) in [
-        ("refused", "UPDATE projects SET dir = '' WHERE id = 'default'", after),
-        ("no-window", "UPDATE projects SET dir = '/srv/api' WHERE id = 'default'", after),
+        ("refused", "UPDATE projects SET dir = '' WHERE id = 'default'", "Did not start after its wait: Default has no folder"),
+        ("no-window", "", "It did not start: No new window"),
         ("no-agent", "UPDATE schedules SET agent_id = 'b'; DELETE FROM agents WHERE id = 'a'", "Its wait was called off: its agent is no longer in the pool."),
     ] {
         does_not_start_after_its_wait(name, broken, words).await;

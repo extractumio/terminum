@@ -432,3 +432,19 @@ fn ac210_a_wait_for_other_tasks_called_off_lets_go_of_its_run_and_the_task_stays
         Ok(())
     }).unwrap();
 }
+
+/// A walk decides over the waits it read; one a newer press replaced meanwhile is the next walk's.
+#[test]
+fn ac158_a_wait_replaced_since_it_was_read_is_left_alone() {
+    store("waits-replaced").with(|tx| {
+        let t = task(tx, "api");
+        add(tx, &t, "gone", "api", &json!({"agent": "gone"}), 1)?;
+        let read = of_task(tx, &t.key)?.unwrap();
+        assert!(matches!(due(tx, &read)?, Due::Cannot(..)), "its agent is no longer in the pool");
+        add(tx, &t, "a", "api", &json!({"agent": "a"}), 2)?;
+        assert!(matches!(due(tx, &read)?, Due::Stays));
+        did_not_start(tx, &read, "Did not start after its wait: refused.")?;
+        assert_eq!(of_task(tx, &t.key)?.unwrap().agent, "a", "the newer press waits on");
+        Ok(())
+    }).unwrap();
+}
