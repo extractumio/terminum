@@ -211,7 +211,7 @@ export function agentsSection({ getMeta, chosen, reload, refreshQueue, slots: co
     fillHosts(v.host ?? "");
     showView(a);
     queue.show(a, a ? queueOf(a) : [], true);
-    say(a?.wrong ?? "");                           // after its queue, whose show clears the line: one kept before terminumd judged its command (AC-137)
+    if (a?.wrong) say(a.wrong);                    // over what its queue says: one kept before terminumd judged its command (AC-137)
     $("agenthead").textContent = a ? a.name : "Add agent";
     $("agentok").textContent = a ? "Save" : "Add";
     $("agentdrop").hidden = !a;

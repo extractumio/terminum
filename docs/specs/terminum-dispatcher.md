@@ -1665,7 +1665,7 @@ Scenario: AC-156 happy path — the operator changes it
   Then the conversation resumes with "myclaude --resume <id>": the pool's command as it is now
   When the agent was deleted since, or its Kind is another now
   Then the run's own command resumes it (AC-141)
-  But a run whose session did not start has no conversation to keep: RUN starts the agent as it is now, its new Kind too, in the window that failed
+  But with its Kind another and no conversation known (its session did not start), RUN starts a new session on the agent as it is now
 
 Scenario: AC-156 edge — what its window says
   When the operator opens an agent's window

@@ -1048,7 +1048,7 @@ Scenario: AC-296 edge — its next run fails before its agent takes it
 Scenario: AC-296 failure — its session did not start
   Given Opus, of kind Claude Code, whose command is "codex", and API-12, FAILED for "Session did not start: the program ended with exit 2" and the screen it left (terminum-dispatcher.md AC-121)
   When the user opens its window
-  Then under the reason stands "Opus ran codex --effort high …": the whole command line as that run had it, with what terminum adds, its secrets left out as in the sent history (terminum-terminal.md AC-90); a press on Opus opens that agent's window (terminum-dispatcher.md AC-137), from the session page on the board
+  Then under the reason stands "Opus ran codex --effort high …": that agent's whole command line as that run had it, with what terminum adds but a conversation's resume, its secrets left out as in the sent history (terminum-terminal.md AC-90); a press on Opus opens that agent's window (terminum-dispatcher.md AC-137), from the session page on the board
   And the steps say "Opus's command starts Codex, and its Kind is Claude Code: change one of them in its window, then press Run: it starts on Opus."; for another cause "Remove the cause named above, then press Run: it starts on Opus."
   And once Opus's command is another they say "Opus has another command line now. Press Run: it starts on Opus."; with Opus deleted, "Opus is no longer in the pool.", its name no link
   And where Run would start another agent they say "Press Run: it starts on Fixer, not Opus."; where RUN's window asks for one, they name none

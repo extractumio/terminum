@@ -56,9 +56,15 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     return done;
   };
 
-  /** The agent Auto-Dispatcher starts it on, by its own route, in the same turns: whether terminumd took it. */
-  const setAgent = (id, agent) => inTurn(() => api(`/api/tasks/${id}/agent`, { method: "PUT", body: { agent: agent || null } })
-    .then(() => true, (e) => { say(e.message); return false; }));
+  /** The agent Auto-Dispatcher starts it on, by its own route, in the same turns: whether terminumd took it. Run goes by
+   *  the one chosen here until the window shows what stands. */
+  let choice = null;
+  const setAgent = (id, agent) => {
+    const kept = inTurn(() => api(`/api/tasks/${id}/agent`, { method: "PUT", body: { agent: agent || null } })
+      .then(() => true, (e) => { say(e.message); return false; }));
+    choice = { id, agent, kept };
+    return kept;
+  };
 
   /** A change of a field, in its turn: whether terminumd took it. The board hears of it from terminumd. */
   const patch = (id, change) => inTurn(() => changeField(id, change));
@@ -305,8 +311,9 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     const n = noteFor(t.id);
     return commentAction(n, async (current) => {
       try {
-        const now = changesLeft ? await lastChange.then(() => api(`/api/tasks/${t.id}`)) : t;   // an Agent chosen just now counts
-        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: now.starts_on?.id ?? now.runs_on, atOnce: !scratch }) !== true) return;
+        const chosen = choice?.id === t.id ? choice : null;
+        if (chosen && !await chosen.kept) return;   // refused, and said: nothing starts on the one before
+        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: chosen ? chosen.agent : t.starts_on?.id ?? t.runs_on, atOnce: !scratch }) !== true) return;
       } catch (e) { await sayRefused(e, n.prune); return; }
       n.sent();
       if (current()) await tryClose();
@@ -402,6 +409,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
     if (shown?.id === t.id) attrsOpen = body.querySelector(".taskown .taskattrs")?.open ?? attrsOpen;
     shown = t;
     drawn = JSON.stringify(t);
+    if (!changesLeft) choice = null;
     $("tasktitle").textContent = `${t.id} ${t.title}`;
     const scroll = body.scrollTop, n = noteFor(t.id), kin = family(t, { openTask, newSubtask, patch, send });
     // its agent's question waits: Answer stands for Run, Continue with Recommended beside Close (Accept and close in
@@ -447,9 +455,12 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
   /** A text being edited, changed from what shows. */
   const edited = () => [...body.querySelectorAll(EDITS)].some((a) => a.value !== a.defaultValue);
 
-  /** Closes it; an edit not saved is asked about first. Whether it closed. */
+  /** Whether the page may leave it: an edit not saved is asked about first. */
+  const mayLeave = async () => !box.open || !edited() || askConfirm("Discard your edit? It is not saved.", "Discard");
+
+  /** Closes it, if it may be left. Whether it closed. */
   async function tryClose() {
-    if (box.open && edited() && !await askConfirm("Discard your edit? It is not saved.", "Discard")) return false;
+    if (!await mayLeave()) return false;
     opening++;                                  // a read still waiting cannot reopen what the user closed
     pendingKeys = null;
     box.close();
@@ -477,5 +488,5 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, 
   $("taskclose").addEventListener("click", tryClose);
   box.addEventListener("cancel", (e) => { if (e.defaultPrevented) return; e.preventDefault(); tryClose(); });   // held while a comment is kept (AC-165)
   box.addEventListener("close", () => { if (!box.open) pendingKeys = null; });
-  return { open, refresh, tryClose, shows: (id) => box.open && shown?.id === id, shownId: () => shown?.id };
+  return { open, refresh, tryClose, mayLeave, shows: (id) => box.open && shown?.id === id, shownId: () => shown?.id };
 }

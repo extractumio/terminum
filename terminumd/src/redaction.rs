@@ -18,7 +18,7 @@ fn secretish(w: &str) -> bool {
 
 /// A value of a known secret's shape, whatever its name.
 fn shaped(v: &str) -> bool {
-    let v = v.trim_matches(|c: char| "'\"`(),;".contains(c));
+    let v = v.trim_matches(|c: char| "$'\"`(),;".contains(c));
     SECRET_SHAPE.iter().any(|s| v.starts_with(s) && v.len() >= s.len() + 12)
 }
 
@@ -189,6 +189,7 @@ mod tests {
         // a known secret's shape under a name that says nothing (terminum-kanban.md AC-296's command line)
         let pat = ["ghp", "0123456789abcdef0123"].join("_");
         assert_eq!(redact(&format!("env GH_PAT='{pat}' codex --yolo")), "env GH_PAT=[redacted] codex --yolo");
+        assert_eq!(redact(&format!("GH_PAT=$'{pat}' codex")), "GH_PAT=[redacted] codex");
         assert_eq!(redact("env PROFILE=sk-short codex"), "env PROFILE=sk-short codex");
     }
 

@@ -94,7 +94,8 @@ fn command_line(kind: &str, command: &str, effort: &str) -> String {
 /// another program, or one after a variable whose value is quoted, is not judged (AC-137).
 pub fn other_program(kind: &str, command: &str) -> Option<&'static str> {
     let sets = |w: &str| w.split('/').next().is_some_and(|w| w.contains('='));
-    let first = command.split_whitespace().find(|w| !matches!(*w, "env" | "exec" | "command") && (!sets(w) || w.contains(['\'', '"', '\\'])))?;
+    let quoted = |w: &str| w.contains(['\'', '"', '\\']);
+    let first = command.split_whitespace().find(|w| !matches!(*w, "env" | "exec" | "command") && (!sets(w) || quoted(w))).filter(|w| !quoted(w))?;
     let program = crate::termtext::shell_name(first);
     AGENTS.into_iter().find(|a| *a == program && *a != kind)
 }
@@ -257,6 +258,13 @@ pub fn move_to_default(tx: &Transaction, project: &str) -> Result<(), String> {
 /// `project`'s pool, or every pool, as they were added.
 pub fn of(tx: &Transaction, project: Option<&str>) -> Result<Vec<Agent>, String> {
     project.map_or_else(|| list(tx), |p| of_project(tx, p))
+}
+
+/// `last` ended with no conversation, and its agent is of another kind now: nothing of it goes on, a new session starts
+/// with that kind's checks (terminum-dispatcher.md AC-156).
+pub fn another_kind(tx: &Transaction, last: Option<&crate::dispatcher::runs::Run>) -> Result<bool, String> {
+    let Some(r) = last.filter(|r| !r.holds_slot() && r.agent_session.is_none()) else { return Ok(false) };
+    Ok(in_project(tx, &r.agent_id, &r.project)?.is_some_and(|a| a.kind != r.kind))
 }
 
 /// The agent a Run of `t` starts on at once (terminum-dispatcher.md AC-122): the one chosen for it, the last its project

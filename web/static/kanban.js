@@ -270,7 +270,7 @@ function send(m) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(m));
   else say("Not connected");
 }
-const openSession = (key) => { location.href = sessionUrl(key); };
+const openSession = async (key) => { if (await windowed.mayLeave()) location.href = sessionUrl(key); };
 const folds = foldedCards((id) => openTask(id));
 const side = boardSessions({ chosen: () => filters().project, openTask, send, narrow, newSession: (p) => p && newSession(projectOf(p.id) ?? p), project: projectOf, agents: () => meta.agents ?? [], readings: () => readings });
 const runs = runWindow({ addAgent: (project) => agents.add(project), noFolder: askFolder, done: (waits) => { if (waits) say(waits); readSoon(); } });

@@ -105,12 +105,13 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
       return true;
     } catch (e) { say(`The routines could not be read: ${e.message}`); }
   }
-  /** The window of the schedule `key` names ("SCH-1"), from a task's window or the address, by the newest read. */
+  /** The window of the schedule `key` names ("SCH-1"), from a task's window or the address: one not read yet, once the
+   *  newest read came. */
   async function openKey(key) {
-    let last, came;
-    do { last = newest; came = await last; } while (last !== newest);
-    const s = schedules.find((x) => x.key === key);
-    if (s) win.open(s);
+    const known = () => schedules.find((x) => x.key === key);
+    let last = null, came = false;
+    while (!known() && last !== newest) { last = newest; came = await last; }
+    if (known()) win.open(known());
     else if (came) say("That routine is gone.");
   }
   /** A task changed: a card says its schedule's last one, its status and why it did not start. */

@@ -176,8 +176,7 @@ fn failed_start(tx: &Transaction, t: &Task, run: &runs::Run) -> Result<(Value, S
     };
     let again = schedules::of_task(tx, &t.key)?.filter(|s| as_it_ran.is_some() && !s.paused && s.deleted_at.is_none() && s.agent == run.agent_id)
         .map(|s| format!(" {} starts {name} the same way at each firing until the cause is removed.", s.key)).unwrap_or_default();
-    let line = crate::dispatcher::start::resume_command(run).unwrap_or_else(|_| run.command.clone());   // a conversation it kept went on
-    let start = json!({"agent": name, "agent_id": agent.as_ref().map(|a| &a.id), "command": crate::sent::redact(&line)});
+    let start = json!({"agent": name, "agent_id": agent.as_ref().map(|a| &a.id), "command": crate::sent::redact(&run.command)});
     Ok((start, steps + &again))
 }
 
@@ -210,7 +209,7 @@ pub fn of(tx: &Transaction, t: &Task) -> Result<Option<Value>, String> {
     // no reason at all: its own words, who moved it
     let why = why.or(words).unwrap_or_default();
     let mut start = None;
-    if let Some(run) = last.filter(|run| cause == Cause::NotStarted && in_run.is_none_or(|id| id == run.id) && why.strip_prefix(DID_NOT_START).is_some_and(|w| !w.starts_with(&no_folder(&run.folder)))) {
+    if let Some(run) = last.filter(|run| cause == Cause::NotStarted && in_run.as_ref() == Some(&run.id) && why.strip_prefix(DID_NOT_START).is_some_and(|w| !w.starts_with(&no_folder(&run.folder)))) {
         let (what, steps) = failed_start(tx, t, &run)?;
         (start, recover) = (Some(what), steps);
     }

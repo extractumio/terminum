@@ -194,9 +194,10 @@ export async function webTaskRun(browser, name) {
       await close();
       all[6].starts_on = null;
       offer = { first: true, last: null, agents: [...META.agents, { id: "a2", name: "Codex", kind: "codex", color: 1, line: "codex" }] };
-      let keep = null;
+      let keep = null, refuseAgent = false;
       await page.route("**/api/tasks/API-7/agent", async (r) => {
         await new Promise((done) => { keep = done; });
+        if (refuseAgent) return json(r, { error: "That agent is gone." }, 400);
         all[6].starts_on = { id: r.request().postDataJSON().agent, name: "Claude" };
         return json(r, {});
       });
@@ -207,6 +208,15 @@ export async function webTaskRun(browser, name) {
       const early = previews;
       keep();
       check("AC-122 an Agent chosen just before the press is the one it starts on", await until(async () => sent.length === n + 1 && await both() === "false,false") && sent.at(-1).agent === "a1" && previews === early + 1, JSON.stringify([sent.slice(n), previews - early, await both()]));
+      n = sent.length;
+      [refuseAgent, keep] = [true, null];
+      await open("API-7");
+      await page.locator("#taskbox .fieldgrid label", { hasText: "Agent" }).locator("select").selectOption("");
+      await run().click();
+      if (!await until(() => keep !== null)) throw new Error("the refused Agent's change was not sent");
+      keep();
+      check("AC-122 an Agent refused is said, and nothing starts on the one before", await until(async () => /That agent is gone/.test(await page.textContent("#toast")) && await run().isEnabled()) && sent.length === n && await both() === "false,true", JSON.stringify([sent.slice(n), await both()]));
+      await close();
       all[6].starts_on = null;
       const room = { words: "Claude runs API-1.", close: null, queue: "Add it to Claude's queue?" };
       n = sent.length;
