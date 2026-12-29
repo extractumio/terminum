@@ -748,14 +748,19 @@ Store: tables `boss_seats` and `boss_chapters` (`tasks/schema81.sql`); routes `G
 row in one transaction, so a call whose row cannot be written does nothing. The row takes its end once, in the act's
 own transaction where the act is one (create_task, update_task, add_comment): neither stands without the other. A
 refused call has its whole row, whoever refuses it: the role's reach, a missing `why`, a wrong argument, a subagent, the
-Boss turned off. A run_task that left its comment and started nothing is "partly", its result saying so. A row's
-subject is the ID of a task that exists or a session's title, never an argument's words; a result quotes no argument;
-`why` and the result are one line, a secret left out by its shape. A row can be undone when its act is create_task,
-update_task or add_comment. The seat's events are written in the transaction that makes them so. Reading is no row, nor is
+Boss turned off; the client there refuses none itself, as it does another role's. A project's Boss acts one call at a
+time, so what a refused run_task left is told from the next call's: "partly", its result saying that its comment stays,
+that the task changed, or that words may stand unsent in the session's box.
+A row names the task by the ID of one that exists, and the session, one of the project alone, by its title. Its result
+holds none of the call's words, however quoted, but task IDs, the pool agents' names and the values the tool lists.
+`why`, the title and the result are one line, a secret left out by its shape. A row can be undone when its act is create_task,
+update_task or add_comment. The seat's events are written in the transaction that makes them so; a start's row
+is written before tmux is asked and ends with its answer, and each failed start is counted once. Reading is no row, nor is
 a name that is no tool of the role.
-Nobody rewrites it: triggers of the store refuse an UPDATE of a row but its one end, any of a remark, and a DELETE
-under 180 days, a later migration's among them; a table's rebuild fails while they stand. A day's upkeep deletes
-what is older, remarks first. An installation moved without a project (`terminum-lifecycle.md` AC-297) leaves its rows out of the copy.
+Nobody rewrites it: triggers of the store refuse an UPDATE of a row but its one end, any of a remark, an INSERT over
+either, and a DELETE under 180 days; an upgrade of the store that would lose or change a row or a remark fails whole, its
+guards standing. A day's upkeep deletes what is older, remarks first. An installation moved without a project
+(`terminum-lifecycle.md` AC-297) leaves its rows out of the copy, those of projects deleted before it too when it names the ones to keep.
 The rows outlive their project. What stays: whoever writes the server's own files can change them, and a loss of power can take
 the last moments with their acts.
 Store: tables `boss_journal` and `boss_remarks` (`tasks/schema82.sql`); routes `GET …/boss/journal?show=&before=`
@@ -798,7 +803,7 @@ read: a reader on a small model is a later stage (§10).
 | A card's act | one call; 7 days |
 | `why` | required on a call that acts, 300 characters |
 | Constitution | 6,000 words; working state 2,000 words |
-| Journal | 180 days; a page 100 rows; a result 300 characters; a remark 1,000; a call with no end after 10 minutes is said to have none recorded |
+| Journal | 180 days; a page 100 rows; a result 300 characters; a remark 1,000; a row with no end is under way, or, opened before terminumd last started, said to have none recorded |
 
 **Residual risk.** The Boss reads screens, tasks and comments others wrote. One that follows an
 instruction found there is one tool call from a text of its choosing, typed into a session or given
@@ -823,7 +828,7 @@ it read, with the owner there to see it.
 - [x] AC-318 — the seat's start, its restart after the agent's exit and a closed pane, its agent going on over terminumd's restart, three failed starts with one critical report, a second seat and off on a private tmux in `scripts/e2e_boss.py`; what each look decides, a restored tmux and the store in `boss::tests`; no hand of a manager's send_to_session and close_session, a page, Restore again or the idle exit on it in `scripts/e2e_boss.py` and `roles::boss::tests`; the row, its menu and the tab in `webBoss` of `web/test/e2e_all.mjs`, wide and phone.
 - [x] AC-319 — the role's tools, `why`, its reach, its words, the owner's questions, archives and secrets left out in `roles::boss::tests` and `dispatcher::press::boss_tests`; the command line and the process it started in `boss::start::tests`; a seat's own agent, one started with a shell in its pane, a call from outside it and the log's line in `scripts/e2e_boss.py`, a stand-in for the agent. Which kinds can hold the seat: AS-321.
 - [ ] AC-320 — the tab's save and limits in `web/test/e2e_all.mjs`; the brief's order in `terminumd` tests.
-- [x] AC-321 — a row per act, done, partly done or refused, in the act's transaction, no act without its row, no argument's words in it in `roles::boss::tests::journal`; no change, no deletion under 180 days, the seat's events, the filters, the remark in `boss::journal::tests`; every later migration, and one that drops the table, in `tasks::store::journal_tests`; a project left out of a moved installation in `relocate::tests_projects`; the panel, its filters, its remark and the seat's states in `webBossPanel` of `web/test/e2e_all.mjs`, wide and phone; a whole run's rows over terminumd's restarts, by the routes, the Boss off too, in `scripts/e2e_boss_journal.py`, run by `scripts/e2e_boss.py`.
+- [x] AC-321 — a row per act, done, partly done or refused, in the act's transaction, no act without its row, no argument's words in it in `roles::boss::tests::journal`; no change, no deletion under 180 days, the seat's events, the filters, the remark in `boss::journal::tests`; every later migration, and one that loses or changes a row, in `tasks::store::journal_tests`; what the client forwards in `cli::mcp::tests::boss`; a project left out of a moved installation in `relocate::tests_projects`; the panel, its filters, its remark and the seat's states in `webBossPanel` of `web/test/e2e_all.mjs`, wide and phone; a whole run's rows over terminumd's restarts, by the routes, the Boss off too, in `scripts/e2e_boss_journal.py`, run by `scripts/e2e_boss.py`.
 - [ ] AC-322 — typed, kept, refused and the human first in `scripts/e2e_boss.py` on a private tmux with a stand-in agent; the paragraph followed by a real model in a run behind `TM_TEST_REAL_BOSS`.
 - [ ] AC-323 — each wake with its facts, joined and dropped, in `scripts/e2e_boss.py`.
 - [ ] AC-324 — the two rhythms, the digest's lines, the pause and the missed look in `terminumd` tests with a clock; tokens kept in `scripts/e2e_boss.py`.
