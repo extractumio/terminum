@@ -106,6 +106,8 @@ pub fn agent(files: Files, token: String) -> Router {
         // would outlive the sign-in it was opened with (AC-09)
         .route("/api/events", get(crate::panel_api::events))
         .route("/api/paste", bounded(post(crate::remote::agent_paste), crate::page::upload::MAX_BYTES))
+        // the project's sessions there, for its Boss (terminum-boss.md AC-330): never on the page's listener
+        .route("/api/transcript", post(crate::remote::agent_transcript))
         .layer(middleware::from_fn_with_state(Arc::<str>::from(token), agent_guard))
         .with_state(files)
 }

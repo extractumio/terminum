@@ -65,6 +65,9 @@ impl Role {
         if supervisor::round_tools::NAMES.contains(&tool) {
             return matches!(self, Self::Supervisor(Some(_)));
         }
+        if super::boss::READING.contains(&tool) {
+            return self == Self::Boss;
+        }
         match self {
             Self::Token { .. } if matches!(tool, supervisor::design_gates::RECORD | supervisor::design_gates::BRIEF) => false,
             Self::Manager | Self::Token { manager: true } => true,

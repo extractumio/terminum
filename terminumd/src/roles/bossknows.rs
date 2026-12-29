@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! What the Boss learns of a session at one look (`terminum-boss.md` AC-330): get_session's facts, and its own card of it.
+
+use std::collections::HashMap;
+
+use rusqlite::OptionalExtension;
+use serde_json::Value;
+
+use super::bossread::{asked, cursors, readings, turns, when, why, Asked, SEAT};
+use super::{arg, Actor, DATA};
+use crate::app::Shared;
+use crate::boss::lives;
+use crate::tasks::api::store;
+use crate::tasks::ops::sql;
+use crate::tasks::store::HUMAN;
+use crate::tmux::agentstate::State;
+use crate::transcript::ask::now_ms;
+use crate::transcript::turns::Since;
+
+/// The words a card holds.
+const CARD_WORDS: usize = 100;
+
+/// get_session: where a session stands, from what terminumd keeps, one look at its transcript's end, and its screen.
+pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    let (asked, known) = known(app, actor, args).await?;
+    let key = &asked.session.key;
+    let place = app.tmux.resolve(key).filter(|_| asked.session.open);
+    let Some((server, pane)) = place else {
+        let end = if asked.session.open { "Its tmux server is not watched now.".to_string() } else { format!("Closed {}.", when(asked.session.ended_at)) };
+        return Ok(format!("{DATA}\n{end}\n\n{known}"));
+    };
+    let state = match app.hooks.ended_as(key) {
+        _ if app.hooks.working(key) => "at work".to_string(),
+        Some((State::Waiting, why)) => format!("waits for an answer{}{why}", if why.is_empty() { "" } else { ": " }),
+        Some((State::Failed, why)) => format!("its last turn failed{}{why}", if why.is_empty() { "" } else { ": " }),
+        Some((State::Done, _)) => "idle, its turn ended".into(),
+        Some((State::Working, _)) => "not known: its hooks have been silent since its turn began".into(),
+        None => "not known: its hooks say nothing".into(),
+    };
+    // the screen last, and never in the way of the rest
+    let shown = super::sessions::shown(app, key, &server, &pane, args).await.unwrap_or_else(|e| format!("Its screen: {e}"));
+    Ok(format!("{DATA}\nState: {state}.\n\n{known}{shown}"))
+}
+
+/// note {session}: the Boss's card of a session, in place of the one before.
+pub(super) async fn note(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    let text = crate::sent::redact(arg(args, "text")?);
+    if text.split_whitespace().count() > CARD_WORDS {
+        return Err(format!("A card is at most {CARD_WORDS} words: what you would want to know of the session a month from now."));
+    }
+    if text.split(['\n', '\t']).any(crate::termtext::has_control) {
+        return Err("Not kept: the text has control or invisible characters.".into());
+    }
+    let (project, args) = (actor.project.clone(), args.clone());
+    let name = store(app, move |tx| {
+        let asked = asked(tx, &project, &args)?;
+        if args["session"] == SEAT {
+            return Err("A card is of another session: a chapter has its own note.".into());
+        }
+        tx.execute("INSERT INTO boss_sessions (project, life, card, card_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET card = ?3, card_at = ?4", (&project, asked.session.life, text, now_ms())).map_err(sql)?;
+        Ok(asked.name)
+    }).await?;
+    Ok(format!("Your card of {name} is kept: get_session gives it back."))
+}
+
+/// What get_session says of a session's history: its last words, the Boss's card, what is new since the Boss read it.
+async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, String), String> {
+    let project = actor.project.clone();
+    let given = args.clone();
+    let (asked, cursors, card) = store(app, move |tx| {
+        let asked = asked(tx, &project, &given)?;
+        let card: Option<(Option<String>, Option<i64>)> = tx.query_row("SELECT card, card_at FROM boss_sessions WHERE project = ?1 AND life = ?2", (&project, asked.session.life), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+        let cursors = cursors(tx, &project, asked.session.life)?;
+        Ok((asked, cursors, card.and_then(|(text, at)| Some((text?, at?)))))
+    }).await?;
+    let mut out = String::new();
+    if let Some((text, at)) = &card {
+        out.push_str(&format!("Your card of it, {}:\n{text}\n\n", when(*at)));
+    }
+    let list = readings(app, &asked, |t| Some(cursors.get(&t.number).map_or_else(Since::default, |c| c.0.clone())));
+    let read = match turns(app, &asked, list.clone(), 0).await {
+        Ok(read) if read.iter().any(Result::is_ok) => read,
+        Ok(read) => {
+            let e = read.iter().find_map(|r| r.as_ref().err()).map_or_else(String::new, why);
+            out.push_str(&format!("No history for {}: {e}.\n\n", asked.name));
+            return Ok((asked, out));
+        }
+        Err(e) => {
+            out.push_str(&format!("No history for {}: {e}.\n\n", asked.name));
+            return Ok((asked, out));
+        }
+    };
+    let numbers: Vec<(i64, Vec<String>)> = list.iter().zip(&read).filter_map(|(r, t)| Some((r.source.number, t.as_ref().ok()?.turns.iter().map(|t| t.own.clone()).collect()))).collect();
+    let senders = store(app, move |tx| numbers.iter().map(|(n, turns)| Ok((*n, lives::senders(tx, *n, turns)?))).collect::<Result<HashMap<_, _>, String>>()).await?;
+    let (mut n, mut human, mut errors, mut after, mut partial) = (0, 0, 0, 0, false);
+    for (r, t) in list.iter().zip(&read) {
+        let Ok(t) = t else { continue };
+        partial |= t.partial;
+        for turn in &t.turns {
+            n += 1;
+            errors += turn.errors;
+            human += usize::from(senders[&r.source.number].get(&turn.own).is_some_and(|s| s == HUMAN));
+            after += usize::from(card.as_ref().is_some_and(|(_, at)| turn.at > *at));
+        }
+    }
+    if let Some((words, at)) = read.iter().filter_map(|t| t.as_ref().ok()).filter(|t| !t.words.is_empty()).map(|t| (&t.words, t.words_at)).max_by_key(|(_, at)| *at) {
+        out.push_str(&format!("Its last ended turn's last words, {}:\n{words}\n\n", when(at)));
+    }
+    let since = if cursors.is_empty() { "In its history, none of it read by you yet" } else { "New since you read it" };
+    let card = if card.is_some() { format!("; {after} of them after the card was written") } else { String::new() };
+    let more = if partial { "at least " } else { "" };
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    out.push_str(&if n == 0 { format!("{since}: nothing.\n\n") } else { format!("{since}: {more}{n} turn{}, {human} started by the human, {errors} tool error{}{card}. get_history reads them.\n\n", s(n), s(errors as usize)) });
+    Ok((asked, out))
+}

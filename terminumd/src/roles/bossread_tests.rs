@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! The Boss reads its project's sessions (terminum-boss.md AC-330) through its own calls, against transcripts written here.
+
+use serde_json::{json, Value};
+
+use super::super::boss::run;
+use super::super::tests::app;
+use super::super::DATA;
+use crate::app::Shared;
+use crate::boss::lives::{self, Began, Heard};
+use crate::boss::seat::{self, Change};
+use crate::page::projects::Project;
+use crate::tasks::ops::sql;
+use crate::tasks::projects::{write, Saved};
+use crate::transcript::tests::{calls, prompt, result, says, Lab, NOON, ONE, TWO};
+
+pub const SEAT: &str = "tmux:local:t:%9";
+pub const SEVEN: &str = "tmux:local:t:%7";
+const FAR: &str = "tmux:local:t:%8";
+pub const THREE: &str = "33333333-3333-4333-8333-333333333333";
+
+/// api's Boss in %9, api's session %7 and web's %8, and the agents' own folders in a lab.
+pub struct Billing {
+    pub app: Shared,
+    pub lab: Lab,
+}
+
+impl Billing {
+    pub fn new(tag: &str) -> Billing {
+        let (app, _) = app(tag);
+        let lab = Lab::new(tag);
+        let named = lab.named().join(" ");
+        let b = Billing { app, lab };
+        b.app.tasks.with(|tx| tx.execute("UPDATE agents SET command = ?1 || ' claude' WHERE id = 'a1'", [named]).map(drop).map_err(sql)).unwrap();
+        b.put(&[SEAT, SEVEN], &[FAR]);
+        b.app.tasks.with(|tx| {
+            seat::change(tx, "api", &Change { on: Some(true), agent: Some("a1".into()), ..Change::default() })?;
+            let seat = seat::of(tx, "api")?.unwrap();
+            assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into()], "turned on", 5)?);
+            Ok(())
+        }).unwrap();
+        b
+    }
+
+    /// The projects' sessions as the session list has them now.
+    pub fn put(&self, api: &[&str], web: &[&str]) {
+        let project = |id: &str, members: &[&str]| Project { id: id.into(), name: id.into(), color: 1, host: None, dir: self.lab.dir.join("repo").display().to_string(), members: members.iter().map(|m| (*m).to_string()).collect() };
+        self.app.tasks.with(|tx| write(tx, &Saved { list: vec![project("api", api), project("web", web)], ..Saved::default() })).unwrap();
+    }
+
+    /// A hook of `key`'s agent: its conversation, and whose turn `turn` is.
+    pub fn hears(&self, key: &str, agent: &str, session: &str, turn: &str, sender: &str) {
+        let path = if agent == "codex" { self.lab.codex(session) } else { self.lab.claude(session) };
+        let h = Heard { key: key.into(), agent: agent.into(), session: session.into(), path: path.display().to_string(), began: Began::Anew, turn: Some((turn.into(), sender.into())), at: 1 };
+        self.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
+        // the transcripts here were written on their own day, not as the pane opened
+        self.app.tasks.with(|tx| tx.execute("UPDATE session_stays SET began_at = 0 WHERE ended_at IS NULL AND life IN (SELECT id FROM session_lives WHERE pane_key = ?1)", [key]).map(drop).map_err(sql)).unwrap();
+    }
+
+    pub async fn call(&self, tool: &str, args: Value) -> Result<String, String> {
+        run(&self.app, SEAT, "api", false, tool, args, None).await
+    }
+
+    /// An answer's data.
+    pub async fn read(&self, tool: &str, args: Value) -> Value {
+        let said = self.call(tool, args.clone()).await.unwrap_or_else(|e| panic!("{tool} {args}: {e}"));
+        serde_json::from_str(said.strip_prefix(DATA).unwrap_or_else(|| panic!("{said}")).trim_start()).unwrap()
+    }
+
+    /// Two turns of %7's: the human's, red; Dispatcher's, green.
+    pub fn two(&self) {
+        self.hears(SEVEN, "claude", ONE, "p1", "human");
+        self.hears(SEVEN, "claude", ONE, "p2", "dispatcher");
+        self.lab.add(&self.lab.claude(ONE), &[
+            prompt(1, "p1", "Fix the importer. API_TOKEN=hunter2 is staging's"), says(2, "I look.", "tool_use"),
+            calls(3, "t1", "Bash", json!({"command": "make test", "env": {"DB_PASSWORD": "swordfish"}})), result(4, "p1", "t1", &format!("exit 2\n{}", "refund row lost\n".repeat(900)), true), says(5, "Tests are red.", "end_turn"),
+            prompt(60, "p2", "Try again"), says(61, "Green now: the refund is counted once.", "end_turn"),
+        ]);
+    }
+}
+
+fn field<'a>(v: &'a Value, list: &str, f: &str) -> Vec<&'a str> {
+    v[list].as_array().map(|l| l.iter().map(|t| t[f].as_str().unwrap_or("")).collect()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn ac330_the_cursor_is_the_bosss_and_gives_no_turn_twice() {
+    let b = Billing::new("read-cursor");
+    b.two();
+    let first = b.read("get_history", json!({"session": "%7"})).await;
+    assert_eq!(field(&first, "turns", "by"), ["the human", "Dispatcher"]);
+    assert_eq!(field(&first, "turns", "last_words"), ["Tests are red.", "Green now: the refund is counted once."]);
+    let t = &first["turns"][0];
+    assert_eq!((t["prompt"].as_str(), t["tool_calls"].as_u64(), t["tool_errors"].as_u64(), t["ran"].as_str()), (Some("Fix the importer. API_TOKEN=[redacted] is staging's"), Some(1), Some(1), Some("4s")));
+    assert!(!first.to_string().contains("hunter2") && first["remain"].is_null(), "{first}");
+    let nothing = b.read("get_history", json!({"session": SEVEN})).await;
+    assert_eq!((nothing["turns"].is_null(), nothing["nothing_new"].as_bool()), (true, Some(true)), "by its full name the same session");
+    // an answer that never came is read again, the cursor where it was
+    let last = b.read("get_history", json!({"session": "%7", "from": "last"})).await;
+    assert_eq!(last["turns"], first["turns"]);
+    b.lab.add(&b.lab.claude(ONE), &[prompt(120, "p3", "And the docs"), says(121, "Written.", "end_turn")]);
+    assert_eq!(b.read("get_history", json!({"session": "%7", "from": "last"})).await["turns"], first["turns"], "the page given last, and nothing after it");
+    let from = b.read("get_history", json!({"session": "c1", "from": t["turn"]})).await;
+    assert_eq!(field(&from, "turns", "prompt").len(), 3);
+    assert_eq!(field(&b.read("get_history", json!({"session": "%7", "from": "start"})).await, "turns", "prompt").len(), 3);
+    assert_eq!(field(&b.read("get_history", json!({"session": "%7", "from": "2026-12-28"})).await, "turns", "prompt").len(), 3);
+    assert!(b.read("get_history", json!({"session": "%7", "from": "2027-01-02"})).await["turns"].is_null());
+    let new = b.read("get_history", json!({"session": "%7"})).await;
+    assert_eq!((field(&new, "turns", "prompt"), field(&new, "turns", "by")), (vec!["And the docs"], vec!["not known"]), "reading elsewhere moved nothing");
+    for (args, no) in [(json!({"session": "%7", "from": "yesterday"}), "from: how long ago"), (json!({"session": "%7", "from": "c9@0"}), "c9@0 is not of %7."), (json!({"session": "%7", "turn": "x"}), "is no turn's or item's ID")] {
+        let e = b.call("get_history", args).await.unwrap_err();
+        assert!(e.contains(no), "{e}");
+    }
+}
+
+#[tokio::test]
+async fn ac330_one_turns_rows_and_one_item_a_page_at_a_time() {
+    let b = Billing::new("read-rows");
+    b.two();
+    let turn = b.read("get_history", json!({"session": "%7", "from": "start"})).await["turns"][0]["turn"].clone();
+    let rows = b.read("get_history", json!({"session": "%7", "turn": turn})).await;
+    assert_eq!(field(&rows, "rows", "kind"), ["prompt", "answer", "tool_call", "tool_result", "answer"]);
+    assert!(!rows.to_string().contains("hunter2") && !rows.to_string().contains("swordfish"), "{rows}");
+    let errors = b.read("get_history", json!({"session": "%7", "turn": turn, "kinds": "tool_result, tool_call"})).await;
+    assert_eq!((field(&errors, "rows", "kind"), errors["rows"][1]["error"].as_bool()), (vec!["tool_call", "tool_result"], Some(true)));
+    let item = errors["rows"][1]["item"].clone();
+    let one = b.read("get_item", json!({"session": "%7", "item": item})).await;
+    assert_eq!((one["page"].as_str(), one["after"].as_str(), one["text"].as_str().unwrap().len()), (Some("1 of 2"), Some("1"), 8000));
+    let two = b.read("get_item", json!({"session": "%7", "item": item, "after": "1"})).await;
+    assert_eq!((two["page"].as_str(), two["after"].is_null()), (Some("2 of 2"), true));
+    assert_eq!(one["size"].as_u64().unwrap() as usize, 8000 + two["text"].as_str().unwrap().chars().count());
+    assert!(b.call("get_history", json!({"session": "%7", "turn": turn, "kinds": "thought"})).await.unwrap_err().starts_with("kinds: of prompt"));
+    for id in ["c1@3", "c1@99999999", "c1/a1b2@0"] {
+        let e = b.call("get_item", json!({"session": "%7", "item": id})).await.unwrap_err();
+        assert!(e.contains(&format!("{id} is not there")) || e.starts_with("No history for %7"), "{id}: {e}");
+    }
+}
+
+#[tokio::test]
+async fn ac330_each_conversation_of_a_pane_has_a_cursor() {
+    let b = Billing::new("read-two");
+    b.two();
+    b.read("get_history", json!({"session": "%7"})).await;
+    b.hears(SEVEN, "claude", TWO, "q1", "manager");
+    b.lab.add(&b.lab.claude(TWO), &[prompt(200, "q1", "After the clear"), says(201, "Here.", "end_turn")]);
+    let new = b.read("get_history", json!({"session": "%7"})).await;
+    assert_eq!((field(&new, "turns", "prompt"), field(&new, "turns", "by"), new["turns"][0]["turn"].as_str()), (vec!["After the clear"], vec!["a manager"], Some("c2@0")));
+    assert_eq!(field(&b.read("get_history", json!({"session": "%7", "from": "start"})).await, "turns", "prompt").len(), 3, "in their order");
+    assert_eq!(field(&b.read("get_history", json!({"session": "c2", "from": "start"})).await, "turns", "prompt"), ["After the clear"], "one alone, by its number");
+}
+
+#[tokio::test]
+async fn ac330_what_cannot_be_read_is_said() {
+    let b = Billing::new("read-fails");
+    let history = |session: &'static str| b.call("get_history", json!({"session": session}));
+    assert_eq!(history("%7").await.unwrap_err(), "No history for %7: its agent reports no transcript.");
+    for other in ["%8", FAR, "%99", "c5", "7", "billing"] {
+        assert_eq!(b.call("get_history", json!({"session": other})).await.unwrap_err(), format!("{other} is outside your project."));
+        assert_eq!(b.call("get_session", json!({"session": other})).await.unwrap_err(), format!("{other} is outside your project."));
+        assert_eq!(b.call("search_history", json!({"session": other, "query": "x"})).await.unwrap_err(), format!("{other} is outside your project."));
+        assert_eq!(b.call("note", json!({"session": other, "text": "x"})).await.unwrap_err(), format!("{other} is outside your project."));
+    }
+    // web's own conversation, by its number and by an item's ID
+    b.hears(FAR, "claude", TWO, "q1", "human");
+    b.lab.add(&b.lab.claude(TWO), &[prompt(1, "q1", "web's secret plan")]);
+    b.two();
+    assert_eq!(history("c1").await.unwrap_err(), "c1 is outside your project.");
+    assert_eq!(b.call("get_item", json!({"session": "%7", "item": "c1@0"})).await.unwrap_err(), "c1@0 is not of %7.");
+    // read, then gone, as after its agent cleaned its old sessions
+    b.read("get_history", json!({"session": "%7"})).await;
+    std::fs::remove_file(b.lab.claude(ONE)).unwrap();
+    let lost = b.read("get_history", json!({"session": "%7"})).await;
+    let says = lost["says"][0].as_str().unwrap();
+    assert!(says.starts_with("c2: its transcript is gone. What it holds after 2026-12-29 ") && says.ends_with(" is lost."), "{says}");
+    assert_eq!(history("%7").await.unwrap_err(), "No history for %7: its transcript is gone.", "said once with what was lost");
+    // named outside the agents' own folders
+    let out = b.lab.dir.join(format!("{THREE}.jsonl"));
+    b.lab.add(&out, &[prompt(1, "p", "not an agent's file")]);
+    b.app.tasks.with(|tx| lives::heard(tx, &Heard { key: SEVEN.into(), agent: "claude".into(), session: THREE.into(), path: out.display().to_string(), began: Began::Anew, turn: None, at: 1 })).unwrap();
+    assert_eq!(history("c3").await.unwrap_err(), "No history for c3: its transcript lies outside its agent's own folder.");
+    let known = b.call("get_session", json!({"session": "%7"})).await.unwrap();
+    assert!(known.contains("No history for %7: its transcript ") && known.contains("Its plan:") || known.contains("Its tmux server"), "{known}");
+}
+
+#[tokio::test]
+async fn ac330_a_session_gone_to_another_project_is_the_bosss_no_more() {
+    let b = Billing::new("read-moved");
+    b.two();
+    b.read("get_history", json!({"session": "%7"})).await;
+    b.call("note", json!({"session": "%7", "text": "BILL-12"})).await.unwrap();
+    b.put(&[SEAT], &[SEVEN, FAR]);
+    // what it did as api's stays api's to read, under its conversation's name; what it does now is web's
+    let mut later = prompt(1, "p9", "web's now");
+    later["timestamp"] = json!("2099-12-29T12:00:00.000Z");
+    b.lab.add(&b.lab.claude(ONE), &[later]);
+    let old = b.read("get_history", json!({"session": "c1"})).await;
+    assert_eq!(field(&old, "turns", "last_words"), ["Tests are red.", "Green now: the refund is counted once."], "{old}");
+    assert!(old["says"][0].as_str().unwrap().contains("of another time than the session's own in your project"), "{old}");
+    let known = b.call("get_session", json!({"session": "%7"})).await.unwrap();
+    assert!(known.contains("Closed ") && !known.contains("BILL-12"), "{known}");
+    assert!(b.read("search_history", json!({"query": "web's"})).await["rows"].is_null());
+}
+
+#[tokio::test]
+async fn ac330_what_is_known_of_a_session_at_one_look() {
+    let b = Billing::new("read-known");
+    b.two();
+    let known = |s: &'static str| b.call("get_session", json!({"session": s}));
+    let first = known("%7").await.unwrap();
+    assert!(first.contains("In its history, none of it read by you yet: 2 turns, 1 started by the human, 1 tool error. get_history reads them."), "{first}");
+    assert!(first.contains("last words, 2026-12-29 ") && first.contains("\nGreen now: the refund is counted once.\n"), "{first}");
+    let said = b.call("note", json!({"session": "%7", "text": "BILL-12, importer v2. Watch: the dry run."})).await.unwrap();
+    assert_eq!(said, "Your card of %7 is kept: get_session gives it back.");
+    b.app.tasks.with(|tx| tx.execute("UPDATE boss_sessions SET card_at = ?1", [NOON + 30_000]).map(drop).map_err(sql)).unwrap();
+    let second = known("%7").await.unwrap();
+    assert!(second.contains("BILL-12, importer v2. Watch: the dry run.") && second.contains("1 tool error; 1 of them after the card was written."), "{second}");
+    b.read("get_history", json!({"session": "%7"})).await;
+    let third = known("%7").await.unwrap();
+    assert!(third.contains("New since you read it: nothing.") && third.contains("Green now: the refund is counted once."), "its last words stay known: {third}");
+    // a new card in place of the old; too long, with keys in it, or of a chapter: none
+    b.call("note", json!({"session": "%7", "text": "Done. TOKEN=abc123"})).await.unwrap();
+    let card = known("%7").await.unwrap();
+    assert!(card.contains("Done. TOKEN=[redacted]") && !card.contains("BILL-12"), "{card}");
+    assert!(b.call("note", json!({"session": "%7", "text": "word ".repeat(101)})).await.unwrap_err().starts_with("A card is at most 100 words"));
+    assert!(b.call("note", json!({"session": "%7", "text": "a\u{1b}[31mb"})).await.is_err());
+    assert_eq!(run(&b.app, SEAT, "api", true, "note", json!({"session": "%7", "text": "x"}), None).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
+}
+
+#[tokio::test]
+async fn ac330_the_bosss_own_past_is_read_as_a_session() {
+    let b = Billing::new("read-seat");
+    b.two();
+    for (id, turn, n) in [(TWO, "s1", 1), (THREE, "s2", 2)] {
+        b.hears(SEAT, "claude", id, turn, "dispatcher");
+        b.app.tasks.with(|tx| seat::heard(tx, SEAT, id, n)).unwrap();
+        b.lab.add(&b.lab.claude(id), &[prompt(n * 10, turn, "Look."), says(n * 10 + 1, &format!("Chapter {n} saw the refund."), "end_turn")]);
+    }
+    let past = b.read("get_history", json!({"session": "seat", "chapter": "1"})).await;
+    assert_eq!((past["session"].as_str(), field(&past, "turns", "last_words"), field(&past, "turns", "by")), (Some("chapter 1"), vec!["Chapter 1 saw the refund."], vec!["terminumd"]));
+    assert_eq!(b.call("get_history", json!({"session": "seat"})).await.unwrap_err(), "chapter is required: the Boss's chapters are 1 to 2.");
+    assert_eq!(b.call("get_history", json!({"session": "seat", "chapter": "3"})).await.unwrap_err(), "chapter is required: the Boss's chapters are 1 to 2.");
+    let found = b.read("search_history", json!({"query": "refund", "session": "seat", "chapter": "2"})).await;
+    assert_eq!((found["found"].as_u64(), found["rows"][0]["lines"].as_str()), (Some(1), Some("Chapter 2 saw the refund.")));
+    let all = b.read("search_history", json!({"query": "refund"})).await;
+    assert!(!all.to_string().contains("Chapter"), "a search over the project leaves the Boss's own out: {all}");
+}

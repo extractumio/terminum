@@ -7,7 +7,7 @@ use rusqlite::Transaction;
 use serde_json::Value;
 
 use super::peer::{self, Peer};
-use super::{reads, Actor, MANAGER_TOOLS, SUBAGENT};
+use super::{bossfiles, bossfind, bossknows, bossread, reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::seat::{self, Seat, State};
 use crate::tasks::api::store;
@@ -15,9 +15,12 @@ use crate::tasks::groom::NO_PARENT;
 use crate::tasks::tools::Who;
 use crate::tmux::Server;
 
-/// The tools a turn terminumd started runs, of those terminum has; reading and typing into sessions come with their own
-/// cases (AC-330, AC-322).
-const OWN: [&str; 8] = ["list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard"];
+/// The tools a turn terminumd started runs, of those terminum has, beside its own (`READING`); typing into sessions comes
+/// with its own case (AC-322).
+const OWN: [&str; 10] = ["list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard", "list_sessions", "get_session"];
+/// What reads its project's sessions and files, and its card of a session: the Boss's alone (AC-330, AC-331).
+pub(crate) const READING: [&str; 7] = ["get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files"];
+const NOTE: &str = "note";
 /// The most a `why` holds, in characters.
 pub(crate) const WHY_MOST: usize = 300;
 pub(crate) const WHY: &str = "why";
@@ -31,12 +34,12 @@ const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's.";
 
 /// Whether the Boss finds `tool`: its own, and a manager's.
 pub(crate) fn finds(tool: &str) -> bool {
-    OWN.contains(&tool) || MANAGER_TOOLS.contains(&tool)
+    OWN.contains(&tool) || READING.contains(&tool) || MANAGER_TOOLS.contains(&tool)
 }
 
 /// Whether a call of `tool` says why, for the owner to read.
 pub(crate) fn says_why(tool: &str) -> bool {
-    finds(tool) && !reads(tool)
+    finds(tool) && !reads(tool) && !READING.contains(&tool)
 }
 
 /// Whether the call comes from the seat's own agent: a process under its pane whose program terminumd started, by
@@ -80,6 +83,17 @@ async fn answered(app: &Shared, key: &str, project: &str, other: bool, tool: &st
         named.iter().try_for_each(|id| super::in_project(tx, &actor, id).map(drop))?;
         Ok(actor)
     }).await?;
+    match tool {
+        "get_session" => return bossknows::session(app, &actor, &args).await,
+        "get_history" => return bossread::history(app, &actor, &args).await,
+        "get_item" => return bossread::item(app, &actor, &args).await,
+        "search_history" => return bossfind::search(app, &actor, &args).await,
+        NOTE => return bossknows::note(app, &actor, &args).await,
+        "list_files" => return bossfiles::list(app, &actor, &args).await,
+        "read_file" => return bossfiles::file(app, &actor, &args).await,
+        "search_files" => return bossfiles::search(app, &actor, &args).await,
+        _ => {}
+    }
     if MANAGER_TOOLS.contains(&tool) {
         return super::run(app, &actor, tool, &args).await;
     }
@@ -92,15 +106,15 @@ fn may_run(other: bool, tool: &str, args: &Value, why: Option<&str>) -> Result<(
     if !finds(tool) {
         return Err(no_tool(tool));
     }
+    if other && (says_why(tool) || tool == NOTE) {
+        return Err(SUBAGENT.replace("manager's", "Boss's"));
+    }
     if says_why(tool) {
-        if other {
-            return Err(SUBAGENT.replace("manager's", "Boss's"));
-        }
         check_why(why.or(args[WHY].as_str()))?;
     }
     // a manager's other tools, and an archive, wait for the owner's turn or his Confirm (AC-333)
     let archives = tool == "update_task" && !args["archive"].is_null();
-    if OWN.contains(&tool) && !archives { Ok(()) } else { Err(NOT_HIS_TURN.into()) }
+    if (OWN.contains(&tool) || READING.contains(&tool)) && !archives { Ok(()) } else { Err(NOT_HIS_TURN.into()) }
 }
 
 /// The Boss of `project` at its pane `key`, read anew: Turn off takes the role away at the press (AC-318).

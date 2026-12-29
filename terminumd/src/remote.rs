@@ -23,10 +23,13 @@ use serde_json::{json, Value};
 use crate::events::{Event, Moved, Stamp};
 use crate::http::err;
 use crate::app::Shared;
+use crate::transcript::ask as transcript;
 
 const BODY_MAX: usize = 64 << 20;
 const RESPONSE_WAIT: Duration = Duration::from_secs(30);
 const BODY_WAIT: Duration = Duration::from_secs(120);
+/// An answer from a host's transcripts, at most: its turns and rows are cut there.
+const TRANSCRIPT_MAX: usize = 16 << 20;
 /// Endpoints a remote host serves; everything else stays on the Mac.
 const FORWARDED: [&str; 8] = ["/api/ls", "/api/file", "/api/raw", "/api/fs/mkdir", "/api/fs/touch", "/api/fs/upload", "/api/fs/rename", "/api/fs/trash"];
 
@@ -286,6 +289,36 @@ pub async fn agent_paste(axum::extract::Query(q): axum::extract::Query<PasteName
     match crate::http::blocking(move || crate::page::upload::save_in(&dir, &name, &body)).await {
         Ok(Ok(p)) => Json(json!({"path": p.display().to_string()})).into_response(),
         Ok(Err(e)) => err(StatusCode::BAD_REQUEST, "not_saved", e),
+        Err(r) => r,
+    }
+}
+
+/// What `host`'s transcripts say, read there by its agent (terminum-boss.md AC-330).
+pub async fn transcript(app: &Shared, host: &str, ask: &transcript::Request) -> Result<transcript::Answer, String> {
+    let agent = app.remotes.get(host).ok_or("its files are not enabled in Files")?;
+    let wait = transcript::TIME + Duration::from_secs(5);
+    let body = serde_json::to_vec(ask).map_err(|e| e.to_string())?;
+    let req = hyper::Request::builder()
+        .method(Method::POST)
+        .uri("/api/transcript")
+        .header(header::HOST, crate::agent::HOST)
+        .header(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))
+        .header("x-tm-token", &agent.token)
+        .body(Body::from(body))
+        .map_err(|e| e.to_string())?;
+    let (res, connection) = send_with_deadline(&agent, req, wait).await?;
+    let status = res.status();
+    let bytes = Limited::new(finite_body(res.into_body(), connection, wait), TRANSCRIPT_MAX).collect().await.map_err(|e| e.to_string())?.to_bytes();
+    if !status.is_success() {
+        return Err(format!("its agent answered {status}"));
+    }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+/// On an agent: `POST /api/transcript` (terminum-boss.md AC-330), read by its own clock and its own folders.
+pub async fn agent_transcript(Json(ask): Json<transcript::Request>) -> Response {
+    match crate::http::blocking(move || ask.received().answer()).await {
+        Ok(answer) => Json(answer).into_response(),
         Err(r) => r,
     }
 }

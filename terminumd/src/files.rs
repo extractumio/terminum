@@ -109,6 +109,11 @@ pub fn open_regular(path: &Path) -> Result<(fs::File, fs::Metadata), OpError> {
     Ok((f, meta))
 }
 
+/// Whether a file that begins so is not text.
+pub fn is_binary(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0)
+}
+
 pub fn read_view(path: &Path, text_max: u64, roots: &Roots) -> Result<FileView, OpError> {
     let (f, meta) = open_regular(path)?;
     let size = meta.len();
@@ -116,7 +121,7 @@ pub fn read_view(path: &Path, text_max: u64, roots: &Roots) -> Result<FileView, 
     let want = if truncated { TRUNCATED_BYTES } else { size as usize };
     let mut buf = Vec::with_capacity(want.min(64 << 20));
     f.take(want as u64).read_to_end(&mut buf).map_err(|e| io(e, path))?;
-    let binary = buf[..buf.len().min(SNIFF_BYTES)].contains(&0);
+    let binary = is_binary(&buf);
     let mime = mime_guess::from_path(path).first().map(|m| m.essence_str().to_string());
     let (text, utf8) = if binary {
         (None, true)

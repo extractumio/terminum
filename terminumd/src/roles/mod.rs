@@ -15,6 +15,10 @@ use crate::tasks::voice::Voice;
 
 mod agents;
 pub(crate) mod boss;
+mod bossfiles;
+mod bossfind;
+mod bossknows;
+mod bossread;
 pub mod peer;
 mod schedules;
 mod sessions;
