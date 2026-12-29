@@ -19,9 +19,8 @@ use crate::tasks::api::store;
 use crate::tasks::marks;
 use crate::tasks::ops::{self, sql, Task};
 
-pub(super) use find::{find, turned_on};
-pub(super) use give::give;
-pub(super) use give::ours;
+pub(super) use find::{find, turned_on, unanswered, IN_FRONT, UNANSWERED};
+pub(super) use give::{give, ours, waited};
 pub(crate) use give::{handed, heard, Offer};
 pub(super) use quiet::Looked;
 
@@ -167,7 +166,7 @@ fn sorted(tx: &Transaction, project: &str) -> Result<(Vec<Wake>, Vec<Gone>), Str
 }
 
 /// The open tasks of the session in pane `key`, those of `project` alone: one it holds of another is not this Boss's to hear.
-fn tasks_of(tx: &Transaction, project: &str, key: &str) -> Result<Vec<Task>, String> {
+pub(super) fn tasks_of(tx: &Transaction, project: &str, key: &str) -> Result<Vec<Task>, String> {
     let all = marks::of_session(tx, key)?.iter().map(|id| ops::get(tx, id)).collect::<Result<Vec<_>, _>>()?;
     Ok(all.into_iter().filter(|t| t.project == project).collect())
 }
@@ -230,11 +229,12 @@ pub(super) fn given(tx: &Transaction, project: &str, told: &Told, by: &str, at: 
     Ok(())
 }
 
-/// What a text of facts told of: its wakes, and the last of those left out that it counted (0: none).
+/// What a text of facts told of: its wakes, the last of those left out that it counted (0: none), and the digest in it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Told {
     pub wakes: Vec<i64>,
     pub left: i64,
+    pub digest: Option<super::looks::Shown>,
 }
 
 /// A chapter of `project` begins: what waited longer than 15 minutes is dropped, but the owner's word.
@@ -259,4 +259,4 @@ pub(super) fn prune(tx: &Transaction, old: i64) -> Result<usize, String> {
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(super) mod tests;

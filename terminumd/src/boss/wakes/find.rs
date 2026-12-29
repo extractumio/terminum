@@ -17,10 +17,10 @@ use crate::tasks::ops::{self, sql};
 use crate::tasks::store::HUMAN;
 
 /// A turn's end is nobody's once no human typed in its session for this many seconds.
-const UNANSWERED: i64 = 5 * 60;
+pub(in crate::boss) const UNANSWERED: i64 = 5 * 60;
 
 /// The conversations in front of the open sessions of project ?1: `c`, of session `l`, in its stay `s`.
-pub(super) const IN_FRONT: &str = "FROM session_stays s JOIN session_lives l ON l.id = s.life AND l.gone = 0
+pub(in crate::boss) const IN_FRONT: &str = "FROM session_stays s JOIN session_lives l ON l.id = s.life AND l.gone = 0
     JOIN conversation_runs r ON r.id = (SELECT max(id) FROM conversation_runs WHERE life = l.id) JOIN conversations c ON c.id = r.conversation
     WHERE s.project = ?1 AND s.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversation_runs o WHERE o.conversation = c.id AND o.id > r.id)";
 
@@ -93,7 +93,7 @@ pub(super) fn ended(tx: &Transaction, project: &str, pane: &str, from: i64, now:
 }
 
 /// Whether the turn that ended in session `key` is nobody's: none runs there, and no human has been at its keys.
-pub(super) async fn unanswered(app: &Shared, key: &str) -> bool {
+pub(in crate::boss) async fn unanswered(app: &Shared, key: &str) -> bool {
     !app.hooks.working(key) && !at_hand(app, key).await
 }
 

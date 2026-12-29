@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{brief, journal};
+use super::{brief, journal, looks};
 use crate::tasks::agents::{self, Agent};
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::DEFAULT_PROJECT;
@@ -65,11 +65,17 @@ pub struct Seat {
     fails: Vec<i64>,
     /// why its last start failed, where terminumd stopped trying; none: it tries
     pub cause: Option<String>,
+    /// when it last took a digest, or was turned on (AC-324)
+    pub digest: i64,
+    /// what terminumd did as it took none for two intervals
+    pub missed: Option<looks::Missed>,
+    /// its look whose answer is not read yet: its row of the journal
+    pub look: Option<i64>,
     /// the brief its conversation has not read yet (AC-320)
     pub owed: Option<brief::Owed>,
 }
 
-const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause";
+const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed, look";
 
 fn of_row(r: &Row) -> rusqlite::Result<Seat> {
     let list = |i: usize| r.get::<_, String>(i);
@@ -80,7 +86,7 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
         words: serde_json::from_str(&list(6)?).unwrap_or_default(),
         started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get(8)?, again: r.get(9)?,
         fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?,
-        owed: brief::Owed::of(r.get(12)?),
+        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), look: r.get(14)?, owed: brief::Owed::of(r.get(15)?),
     })
 }
 
@@ -176,6 +182,7 @@ pub fn change(tx: &Transaction, project: &str, to: &Change) -> Result<(), String
             // its agent still ending keeps the seat: nothing starts anew
             begin(tx, project, (was == State::Off).then_some(TURNED_ON))?;
             super::wakes::turned_on(tx, project, ops::now())?;
+            looks::turned_on(tx, project, ops::now())?;
             journal::seat(tx, project, "Turned on", "by the owner", ops::now())
         }
         (Some(false), State::On) => {
@@ -197,7 +204,7 @@ pub fn restart(tx: &Transaction, project: &str) -> Result<(), String> {
 }
 
 fn begin(tx: &Transaction, project: &str, again: Option<&str>) -> Result<(), String> {
-    tx.execute("UPDATE boss_seats SET state = 'on', again = ?2, cause = NULL, fails = '[]' WHERE project = ?1", (project, again))
+    tx.execute("UPDATE boss_seats SET state = 'on', again = ?2, cause = NULL, fails = '[]', missed = NULL WHERE project = ?1", (project, again))
         .map(drop).map_err(sql)
 }
 
@@ -254,8 +261,9 @@ pub fn heard(tx: &Transaction, key: &str, session: &str, at: i64) -> Result<bool
     Ok(true)
 }
 
-/// The chapter going on has ended.
+/// The chapter going on has ended, with the look it was asked.
 fn ended(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
+    looks::cut(tx, project, at)?;
     tx.execute("UPDATE boss_chapters SET ended_at = ?2 WHERE project = ?1 AND ended_at IS NULL", (project, at)).map(drop).map_err(sql)
 }
 

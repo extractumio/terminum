@@ -16,7 +16,7 @@ fn task(tx: &Transaction, project: &str, title: &str, linked: bool) -> Result<St
 }
 
 fn all_of(wakes: &[Wake]) -> Told {
-    Told { wakes: wakes.iter().map(|w| w.id).collect(), left: 0 }
+    Told { wakes: wakes.iter().map(|w| w.id).collect(), ..Told::default() }
 }
 
 /// A wake of %7's subagent "s1", silent for twenty minutes in the conversation in front.

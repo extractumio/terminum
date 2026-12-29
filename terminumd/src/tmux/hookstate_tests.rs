@@ -472,3 +472,25 @@ fn ac153_the_folder_a_session_began_in_is_kept_while_it_moves_and_its_command_li
     assert_eq!(h.started(K).map(|s| (s.agent, s.folder, s.folder_is_start)), Some(("codex", "/srv/x".into(), false)),
                "a record made by a prompt (a start not heard, a restart) knows only where it works");
 }
+
+#[test]
+fn ac324_how_long_an_agent_and_its_subagents_said_nothing_and_whether_a_tool_runs() {
+    let (h, t0) = (Hooks::default(), Instant::now());
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let says = |event: &str, more: Value, s: u64| { h.apply("%1", &ev("claude", event, more), at(s)); };
+    let silent = |s: u64| h.silent("%1", at(s)).map(|(quiet, tool)| (quiet.as_secs(), tool));
+    assert_eq!(silent(0), None, "its hooks said nothing yet");
+    says("UserPromptSubmit", json!({"turn": "p1"}), 0);
+    says("PreToolUse", json!({"tool": "Bash"}), 10);
+    assert_eq!(silent(1000), Some((990, true)), "a build may be quiet for long");
+    says("PostToolUse", json!({"tool": "Bash"}), 1010);
+    says("SubagentStart", json!({"sub": "a1", "subtype": "Explore"}), 1020);
+    says("PreToolUse", json!({"sub": "a1", "tool": "Grep"}), 1030);
+    assert_eq!(silent(1040), Some((10, true)), "a subagent's word and its tool count");
+    says("PostToolUse", json!({"sub": "a1", "tool": "Grep"}), 1050);
+    assert_eq!(silent(1950), Some((900, false)));
+    // a tool a human cut off says no end: the next prompt ends it
+    says("PreToolUse", json!({"tool": "Bash"}), 2000);
+    says("UserPromptSubmit", json!({"turn": "p2"}), 2010);
+    assert_eq!(silent(2020), Some((10, false)));
+}

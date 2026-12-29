@@ -9,6 +9,7 @@ mod constitution;
 pub(crate) mod journal;
 pub(crate) mod kept;
 pub(crate) mod lives;
+mod looks;
 pub(crate) mod notes;
 pub(crate) mod seat;
 pub(crate) mod start;
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use rusqlite::Transaction;
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
@@ -39,7 +41,7 @@ use crate::tmux::Server;
 
 /// Whether `prompt` is words terminumd types into a seat, whoever pressed Enter on them.
 pub(crate) fn ours(prompt: &str) -> bool {
-    brief::asks(prompt) || wakes::ours(prompt)
+    brief::asks(prompt) || wakes::ours(prompt) || crate::dispatcher::same_prompt(looks::WORDS, prompt)
 }
 
 /// What a seat's pane answers every caller and the page that would type into it or close it (AC-318).
@@ -82,6 +84,8 @@ pub struct Boss {
     offers: Mutex<HashMap<String, wakes::Offer>>,
     /// the last look at the subagents of each project with a Boss
     looks: Mutex<HashMap<String, wakes::Looked>>,
+    /// the clock of each seat's next look, by project (AC-324)
+    clocks: Mutex<HashMap<String, looks::Clock>>,
     /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane
     marks: Mutex<HashMap<String, String>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
@@ -133,9 +137,9 @@ impl Boss {
     /// The seats as the store holds them; whether a row changed.
     pub(crate) fn took(&self, seats: &[Seat]) -> bool {
         *self.panes.lock() = seats.iter().filter(|s| s.state != State::Off).filter_map(|s| s.pane.clone().map(|key| (key, s.project.clone()))).collect();
-        let asking = self.asking.lock();
+        let (asking, clocks) = (self.asking.lock(), self.clocks.lock());
         let rows: HashMap<String, Value> = seats.iter().filter(|s| s.state != State::Off || s.started > 0)
-            .map(|s| (s.project.clone(), row(s, asking.contains(&s.project)))).collect();
+            .map(|s| (s.project.clone(), row(s, asking.contains(&s.project), clocks.get(&s.project).is_some_and(|c| c.draft)))).collect();
         let mut held = self.rows.lock();
         let changed = *held != rows;
         *held = rows;
@@ -143,8 +147,9 @@ impl Boss {
     }
 }
 
-/// The seat's row: its state, its pane and terminumd's words (AC-318). `stopped`: on, but its agent does not start.
-fn row(s: &Seat, asks: bool) -> Value {
+/// The seat's row: its state, its pane and terminumd's words (AC-318). `stopped`: on, but its agent does not start;
+/// `draft`: the owner's draft holds its look back.
+fn row(s: &Seat, asks: bool, draft: bool) -> Value {
     let (state, says) = match (s.state, &s.cause) {
         (State::Off, _) => ("off", "Boss is off".to_string()),
         (State::Ending, _) => ("ending", "Boss is off · its agent is ending".into()),
@@ -154,7 +159,7 @@ fn row(s: &Seat, asks: bool) -> Value {
         (State::On, None) if s.owed.as_ref().is_some_and(|o| o.unread(ops::now())) => ("on", "The Boss has not read its brief: press Restart".into()),
         (State::On, None) => ("on", String::new()),
     };
-    json!({"state": state, "key": s.pane, "says": says})
+    json!({"state": state, "key": s.pane, "says": looks::said(s, draft, says)})
 }
 
 /// What tmux says of a seat's pane.
@@ -294,7 +299,7 @@ async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
     if due == Due::Nothing {
         let wakes = if s.state == State::On { wakes::find(app, s).await? } else { Vec::new() };
         let Some((server, pane)) = place else { return Ok(false) };
-        return Ok(brief::give(app, s, &server, &pane).await? || wakes::give(app, s, &server, &pane, wakes).await?);
+        return Ok(looks::read(app, s).await? || brief::give(app, s, &server, &pane).await? || wakes::give(app, s, &server, &pane, wakes).await?);
     }
     match (due, place) {
         (Due::Start { why, failed }, place) => again(app, s, place, &why, failed).await,
@@ -355,7 +360,7 @@ async fn fails(app: &Shared, s: &Seat, place: Option<&start::Place>, cause: Stri
     let stopped = store(app, move |tx| {
         let stops = seat::failed(tx, &was, &cause, ops::now())?;
         if stops == Some(true) {
-            report(tx, &was.project, &cause, &screen)?;
+            gave_up(tx, &was.project, &cause, &screen)?;
         }
         Ok(stops)
     }).await?;
@@ -365,13 +370,19 @@ async fn fails(app: &Shared, s: &Seat, place: Option<&start::Place>, cause: Stri
     Ok(stopped != Some(false))
 }
 
-fn report(tx: &rusqlite::Transaction, project: &str, cause: &str, screen: &str) -> Result<(), String> {
-    use crate::reports::record::{create, kind, role, New};
+/// Three starts failed: its cause and its `screen`'s last lines.
+fn gave_up(tx: &Transaction, project: &str, cause: &str, screen: &str) -> Result<(), String> {
     let name = ops::project_place(tx, project)?.0;
     let fence = if screen.is_empty() { String::new() } else { format!("\n\nIts screen's last lines:\n\n````\n{}\n````", screen.replace("````", "")) };
+    report(tx, project, format!("The Boss of {name} does not start"), cause,
+        format!("Three starts failed within 10 minutes, so terminum stopped trying. The last: {cause}.\n\nPress Restart in the Boss's row once its cause is gone.{fence}"))
+}
+
+/// A critical report on the seat of `project`, terminum's word.
+fn report(tx: &Transaction, project: &str, title: String, summary: &str, body: String) -> Result<(), String> {
+    use crate::reports::record::{create, kind, role, New};
     create(tx, New {
-        project: project.into(), title: format!("The Boss of {name} does not start"), summary: cause.chars().take(200).collect(),
-        body: format!("Three starts failed within 10 minutes, so terminum stopped trying. The last: {cause}.\n\nPress Restart in the Boss's row once its cause is gone.{fence}"),
+        project: project.into(), title, summary: summary.chars().take(200).collect(), body,
         critical: true, author: seat::user(tx, project)?.0, role: role::TERMINUM, kind: kind::FAILED, ..New::default()
     }, ops::now()).map(drop)
 }

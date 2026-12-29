@@ -49,6 +49,13 @@ pub(super) fn list(tx: &Transaction, project: &str) -> Result<Vec<Value>, String
     }).collect())
 }
 
+/// The notes past their `due` at `now`, the longest first: each its ID, its words, its `due`.
+pub(super) fn due(tx: &Transaction, project: &str, now: i64) -> Result<Vec<(i64, String, i64)>, String> {
+    let mut past: Vec<(i64, String, i64)> = all(tx, project)?.into_iter().filter_map(|n| Some((n.id, n.text, n.due.filter(|due| *due <= now)?))).collect();
+    past.sort_by_key(|n| n.2);
+    Ok(past)
+}
+
 /// Keeps a note: what the call answers, which is what its row of the journal says.
 fn keep(tx: &Transaction, project: &str, text: &str, due: Option<&str>, now: i64) -> Result<String, String> {
     let text = crate::plans::rules::clean(text);

@@ -130,7 +130,8 @@ pub(crate) fn idle_agents(app: &Shared) -> Vec<(String, String, String)> {
     }).collect()
 }
 
-fn busy(app: &Shared, key: &str) -> bool {
+/// Whether the agent in pane `key` is at work, or none that can be idle is known there.
+pub(crate) fn busy(app: &Shared, key: &str) -> bool {
     app.hooks.working(key) || find_item(&app.layout.read(), key).and_then(idle_agent).is_none()
 }
 

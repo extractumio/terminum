@@ -21,11 +21,12 @@ const REMARK_MOST: usize = 1000;
 /// The rows of one page of the panel.
 const PAGE: usize = 100;
 /// What a look with nothing to do answers (AC-324).
-const ON_PLAN: &str = "on plan";
+pub(super) const ON_PLAN: &str = "on plan";
 
-/// Whose row it is; `look` is what a look will write (AC-324).
+/// Whose row it is.
 pub(crate) const ACT: &str = "act";
 pub(super) const WAKE: &str = "wake";
+pub(super) const LOOK: &str = "look";
 const SEAT: &str = "seat";
 
 /// A row as it is opened.
@@ -99,6 +100,7 @@ pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     let old: i64 = tx.query_row("SELECT unixepoch() - 180 * 86400", [], |r| r.get(0)).map_err(sql)?;
     tx.execute("DELETE FROM boss_remarks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
     super::wakes::prune(tx, old)?;
+    tx.execute("DELETE FROM boss_looks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
     tx.execute("DELETE FROM boss_journal WHERE at <= ?1", [old]).map_err(sql)
 }
 
@@ -146,7 +148,7 @@ impl Show {
 
 /// A page of `project`'s rows, newest first, from below `before`, each with the owner's remarks; and whether more
 /// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start; a wake's
-/// `waits`.
+/// `waits`. A look's row has its `tokens`, an act's the time of the `look` in whose turn it was made (AC-324).
 pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
     let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, up)?;
     let more = rows.len() > PAGE;
@@ -157,7 +159,10 @@ pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i
 /// `project`'s rows that `which` names, the newest first, `most` of them; -1: all.
 fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Result<Vec<Value>, String> {
     let query = format!("SELECT id, at, kind, what, task, session, why, typed, outcome, result, lasting, (SELECT json_group_array(json_object('id', r.id, 'text', r.text, 'at', r.at)
-          ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id) FROM boss_journal
+          ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id),
+          (SELECT json_object('input', l.input, 'cache_read', l.cache_read, 'cache_write', l.cache_write, 'output', l.output) FROM boss_looks l WHERE l.row = boss_journal.id AND l.output IS NOT NULL),
+          CASE kind WHEN '{ACT}' THEN (SELECT l.at FROM boss_journal l WHERE l.id = (SELECT max(id) FROM boss_journal o WHERE o.project = ?1 AND o.kind = '{LOOK}' AND o.id < boss_journal.id)
+            AND (l.ended_at IS NULL OR l.ended_at >= boss_journal.at)) END FROM boss_journal
         WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2");
     ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
@@ -166,7 +171,8 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
         let open = if kind.as_deref() == Some(WAKE) { "waits" } else if at < up { "unknown" } else { "running" };
         let outcome = text(8)?.unwrap_or_else(|| open.into());
         Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": kind, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
-            "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default()}))
+            "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default(),
+            "tokens": text(12)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()), "look": r.get::<_, Option<i64>>(13)?}))
     })
 }
 
@@ -177,7 +183,7 @@ pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, up:
     let (all, mut size) = (rows.len(), 0);
     for (n, row) in rows.iter_mut().enumerate() {
         if let Some(fields) = row.as_object_mut() {
-            fields.retain(|name, value| name != "id" && name != "lasting" && !value.is_null() && *value != json!([]));
+            fields.retain(|name, value| !["id", "lasting", "tokens", "look"].contains(&name.as_str()) && !value.is_null() && *value != json!([]));
         }
         row["at"] = json!(stamp(row["at"].as_i64().unwrap_or_default()));
         for remark in row.get_mut("remarks").and_then(Value::as_array_mut).into_iter().flatten() {

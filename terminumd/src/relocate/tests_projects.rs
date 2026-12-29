@@ -58,7 +58,8 @@ fn split(tag: &str) -> Fixture {
                 ('gone', unixepoch(), 'act', 'run_task', 'it is due in a project deleted since');
             INSERT INTO boss_constitutions (project, parts, rev) VALUES ('web', '{{\"rules\":\"{WEB} rules\"}}', 1), ('api', '{{\"rules\":\"api rules\"}}', 1);
             INSERT INTO boss_notes (project, text, at) VALUES ('web', '{WEB} promised', 3), ('api', 'api promised', 3);
-            INSERT INTO boss_remarks (row, text, at) SELECT id, project || '{WEB} seen', 3 FROM boss_journal WHERE project = 'web' UNION ALL SELECT id, 'api seen', 3 FROM boss_journal WHERE project = 'api';")).map_err(sql)?;
+            INSERT INTO boss_remarks (row, text, at) SELECT id, project || '{WEB} seen', 3 FROM boss_journal WHERE project = 'web' UNION ALL SELECT id, 'api seen', 3 FROM boss_journal WHERE project = 'api';
+            INSERT INTO boss_looks (row, project, conversation, turn) SELECT id, project, project || '{WEB} talk', 'p1' FROM boss_journal WHERE project = 'web';")).map_err(sql)?;
         let web = ops::create(tx, HUMAN, NewTask { title: format!("{WEB} title"), text: format!("{WEB} body"), project: Some("web".into()), session: Some(K7.into()), ..Default::default() }, 2)?;
         crate::tasks::comments::comment(tx, HUMAN, &web.id, &format!("{WEB} comment"), 2)?;
         let api = ops::create(tx, HUMAN, NewTask { title: "blocked".into(), project: Some("api".into()), ..Default::default() }, 2)?;

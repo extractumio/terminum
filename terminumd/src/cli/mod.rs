@@ -12,7 +12,7 @@ pub mod hook;
 mod hookargv;
 pub mod statusline;
 mod hookplan;
-mod hooktokens;
+pub(crate) mod hooktokens;
 mod hookturn;
 pub(crate) mod hostmode;
 mod ctx;
