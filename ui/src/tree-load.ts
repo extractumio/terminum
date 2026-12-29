@@ -6,6 +6,8 @@
 import { api, isPage, join, type Page } from "./api";
 import { PAGE, type DirNode } from "./tree-rows";
 
+const ASKS = 10;   // for one page of a folder whose listing other pages keep replacing
+
 /** What paging reads from, and tells, the tree. */
 export interface PagerHost {
   readonly epoch: number;                               // bumps on re-root
@@ -41,16 +43,19 @@ export class Pager {
     n.pending.add(page);
     const epoch = this.host.epoch, read = n.read;
     try {
-      let r: Page;
-      for (;;) {
+      let r: Page | null;
+      for (let left = ASKS; ;) {
         const had = n.gen;
-        r = await api<Page>("GET", "/api/ls", { query: this.host.query({ path: n.path, offset: page * PAGE }), is: isPage });
-        const loading = r.status === "loading";       // backend still reading a huge folder
+        r = await api<Page>("GET", "/api/ls", { query: this.host.query({ path: n.path, offset: page * PAGE }), is: isPage })
+          .catch((e) => { if (had === n.gen) throw e; return null; });
+        const loading = r?.status === "loading";      // backend still reading a huge folder
         if (loading) await new Promise((res) => setTimeout(res, 300));
         if (epoch !== this.host.epoch || read !== n.read) return;
-        // Another page brought another listing while this one was asked for: which is the older
-        // cannot be told (a restarted terminumd or Agent counts from 1 again), so it is asked anew.
-        if (!loading && (r.gen === n.gen || had === n.gen)) break;
+        if (loading) continue;
+        if (r && (r.gen === n.gen || had === n.gen)) break;
+        // Another page brought another listing while this one was asked for: this answer may be the
+        // older (an error has no number to tell by), so it is asked anew.
+        if (!--left) return;                          // it changes each time: whoever needs the page asks again
       }
       const replaced = r.gen !== n.gen, reread = n.loaded && replaced;
       const error = r.status === "error" ? r.error : undefined, moved = !n.loaded || replaced || n.error !== error;

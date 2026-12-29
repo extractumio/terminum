@@ -191,53 +191,71 @@ test("AC-35 a forced refresh supersedes a shared pending page and keeps its pend
   assert.equal(n.pages.get(0)[0].n, "new");
 });
 
-/** Two pages of a folder asked for together, `n` holding listing `gen`. */
-function two(gen = 1) {
+/** Pages 1 and 2 of a folder of 1205 rows asked for together, listing `gen` held. */
+function two(gen = 10) {
   const { n, pager } = setup();
   n.children.clear();
   Object.assign(n, { gen, total: 1205 });
   const reads = [pager.load(n, 1), pager.load(n, 2)];
-  /** Answers the last request for `offset`: listing `gen` of `total` rows, its first row named by both; 0: the folder is gone. */
-  const answer = async (offset, gen, total) => {
-    const call = globalThis.__calls.findLast((c) => c.args[2].query.offset === offset && !c.answered);
-    call.answered = true;
-    call.resolve(gen ? { ...listing(gen, [`${gen}@${offset}`]), total } : { ...listing(0, []), total: 0, status: "error", error: "gone" });
-    await tick();
+  const asked = (page) => globalThis.__calls.filter((c) => c.args[2].query.offset === page * 500);
+  return {
+    n, asked, all: Promise.all(reads), first: (page) => n.pages.get(page)?.[0]?.n,
+    /** Answers the newest request for `page`: listing `gen` of `total` rows, its first row named by both. */
+    async answer(page, gen, total = 1205) { asked(page).at(-1).resolve({ ...listing(gen, [`${gen}/${page}`]), total }); await tick(); },
+    async gone(page) { asked(page).at(-1).resolve({ ...listing(0, []), total: 0, status: "error", error: "gone" }); await tick(); },
+    async fail(page) { asked(page).at(-1).reject(new Error("host unreachable")); await tick(); },
   };
-  const first = (page) => n.pages.get(page)?.[0]?.n;
-  return { n, reads, answer, first, asked: (offset) => globalThis.__calls.filter((c) => c.args[2].query.offset === offset).length };
 }
 
-test("AC-61 of two pages asked together, the older listing's never replaces the newer's, whichever comes first", async () => {
-  for (const newerFirst of [true, false]) {
-    const { n, reads, answer, first, asked } = two();
-    await (newerFirst ? answer(500, 2, 1100) : answer(1000, 1, 1205));
-    await (newerFirst ? answer(1000, 1, 1205) : answer(500, 2, 1100));
-    assert.deepEqual([n.gen, n.total, first(1)], [2, 1100, "2@500"], `newer first: ${newerFirst}`);
-    assert.equal(asked(1000), newerFirst ? 2 : 1, "the page it came for is asked anew");
-    if (newerFirst) await answer(1000, 2, 1100);
-    await Promise.all(reads);
-    assert.equal(first(2), newerFirst ? "2@1000" : undefined);
-  }
+test("AC-61 of two pages asked together, the older listing's never replaces the newer's: it is asked anew", async () => {
+  const { n, asked, all, first, answer } = two();
+  await answer(1, 12, 1100);
+  await answer(2, 11);
+  assert.deepEqual([n.gen, n.total, first(1), first(2)], [12, 1100, "12/1", undefined]);
+  await answer(2, 12, 1100);
+  await all;
+  assert.deepEqual([n.gen, first(1), first(2), asked(2).length, n.pending.size], [12, "12/1", "12/2", 2, 0]);
 });
 
-test("AC-61 a restarted terminumd's listing, counted from 1 again, is taken", async () => {
-  const { n, reads, answer, first } = two(90);
-  await answer(500, 3, 700);
-  assert.deepEqual([n.gen, n.total, first(1)], [3, 700, "3@500"]);
-  await answer(1000, 90, 1205);                     // the old process's: larger, and older
-  assert.equal(n.gen, 3);
-  await answer(1000, 3, 700);
-  await Promise.all(reads);
-  assert.deepEqual([n.gen, n.total, first(1), first(2)], [3, 700, "3@500", "3@1000"]);
+test("AC-61 two pages of one listing are asked for once each", async () => {
+  const same = two();
+  await same.answer(1, 11); await same.answer(2, 11);
+  await same.all;
+  assert.deepEqual([same.first(1), same.first(2), globalThis.__calls.length], ["11/1", "11/2", 2]);
 });
 
 test("AC-61 a folder found gone is not brought back by the older page beside it", async () => {
-  const { n, reads, answer } = two();
-  await answer(500, 0);
-  await answer(1000, 2, 1205);
+  const { n, all, answer, gone } = two();
+  await gone(1);
+  await answer(2, 11);
   assert.deepEqual([n.error, n.total], ["gone", 0]);
-  await answer(1000, 0);
-  await Promise.all(reads);
+  await gone(2);
+  await all;
   assert.deepEqual([n.error, n.total, n.pages.size], ["gone", 0, 0]);
+});
+
+test("AC-61 a page's request that fails after another page brought a newer listing is asked anew; failing again, it says why", async () => {
+  const { n, all, first, answer, fail } = two();
+  await answer(1, 11);
+  await fail(2);
+  assert.deepEqual([n.error, first(1)], [undefined, "11/1"]);
+  await fail(2);
+  await all;
+  assert.equal(n.error, "host unreachable");
+});
+
+test("AC-61 a page whose folder changes with every answer is given up, not asked for without end", async () => {
+  const { n, pager } = setup();
+  n.children.clear();
+  const last = () => globalThis.__calls.at(-1), read = pager.load(n, 1);
+  let gen = 100, asks = 0, done = false;
+  read.then(() => { done = true; });
+  for (; !done && asks < 50; asks++) {
+    const mine = last();
+    n.gen = gen += 2;                               // another page's answer
+    mine.resolve({ ...listing(gen - 1, ["x"]), total: 1205 });
+    await tick();
+  }
+  assert.ok(done && asks === 10, `${asks} requests`);
+  assert.deepEqual([n.pages.size, n.pending.size], [0, 0]);
 });
