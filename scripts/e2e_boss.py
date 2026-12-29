@@ -4,7 +4,7 @@
 standing in for Claude Code: turned on it runs as the project's session on terminumd's own command line, is told it is
 the Boss and gets its tools alone; a second seat is refused; it starts again after its agent's exit, a closed
 pane and a tmux started anew, and goes on over terminumd's restart; three failed starts stop it with one critical report; another process
-in its pane gets no tool; turned off it has none at once and its agent is asked to exit; its journal then
+in its pane gets no tool; turned off it has none at once and its agent, idle, is asked to exit; its journal then
 (scripts/e2e_boss_journal.py).
 
     python3 scripts/e2e_boss.py      (needs terminumd built: cd terminumd && cargo build)
@@ -252,14 +252,14 @@ def main():
         again = runs_again(tried + 2, "its last start was silent")
         check("AC-318 a start that reports no session within its minute is made again in the same pane", again["pane"] == pane and row()["state"] == "on", [again["pane"], row()])
 
-        # turned off
+        # turned off: a draft stands in its box, so it is not asked to exit yet, and it goes on
+        tmux("send-keys", "-t", pane, "-l", "hold on")
         st, said = call(boss, "PUT", {"on": False})
         check("AC-318 Turn off is answered at once, its agent said to be ending", st == 200 and said["on"] is False and said["row"]["says"] in ("Boss is off · its agent is ending", "Boss is off"), said["row"])
-        gone = seat.dir / "ask-0.json"      # the agent may have ended before it reads it: either way no tool answers
-        gone.write_text(json.dumps({"mcp": [{"method": "tools/call", "params": {"name": "execute_tool", "arguments": {"name": "list_tasks", "arguments": {}}}}]}))
+        late = seat.run(("list_tasks", {}), ("add_comment", {"id": task, "text": "Keep v1 for a month.", "why": "it went on"}), ("stop_task", {"id": task, "why": "it went on"}))
+        check("AC-318 the press takes the role away: every later call of its agent answers The Boss is off.", late == [("The Boss is off.", True)] * 3 and row()["state"] == "ending", [late, row()])
+        tmux("send-keys", "-t", pane, "C-c")
         off = wait_for(row, lambda r: r.get("state") == "off", 30)
-        late = seat.dir / "said-0.json"
-        check("AC-318 the press takes the role away: a later call of its agent answers The Boss is off.", not late.exists() or "The Boss is off." in late.read_text(), late.exists() and late.read_text()[-600:])
         time.sleep(6)
         check("AC-318 its agent was asked to exit and ended; the row stays with Turn on, its chapters readable, nothing starts",
               off["says"] == "Boss is off" and off["state"] == "off" and len(seat.starts()) == tried + 2 and causes()[0] == "its last start was silent" and call(boss)[1]["production"] is False, [off, causes()])

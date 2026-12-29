@@ -8,10 +8,18 @@ while the Boss is off.
 import json
 import sqlite3
 
-from e2e_ws import check, wait_for
+from e2e_ws import check
 
-LIVED = ["Turned on", "Seat started", "Seat restarted", "Third start failed, no other follows", "Restart pressed", "Turned off", "Seat ended"]
-NO_WHY = "why is required: one line the owner will read."
+LIMIT = "its agent ended with exit 1: You have hit your weekly limit"
+LIVED = [                                               # the seat's life in e2e_boss.py, event by event: what, why
+    ("Turned on", "by the owner"), ("Seat started", "turned on"),
+    ("Seat restarted", "its agent exited"), ("Seat restarted", "its pane was closed"), ("Seat restarted", "its agent exited"), ("Seat restarted", "its terminal server restarted"),
+    ("Restart pressed", "by the owner"), ("Seat restarted", "restarted by the owner"),
+    ("Seat restarted", "its agent exited"), ("Start failed", LIMIT), ("Seat restarted", "its agent exited"), ("Start failed", LIMIT), ("Seat restarted", "its agent exited"), ("Third start failed, no other follows", LIMIT),
+    ("Restart pressed", "by the owner"), ("Seat restarted", "restarted by the owner"), ("Start failed", "no session start was reported within a minute: ? for shortcuts"), ("Seat restarted", "its last start was silent"),
+    ("Turned off", "by the owner"), ("Seat ended", "its agent ended"), ("Turned on", "by the owner"), ("Seat started", "turned on"),
+]
+NO_WHY, OFF = "why is required: one line the owner will read.", "The Boss is off."
 
 
 def journal(call, anyone, seat, store, boss, task):
@@ -27,22 +35,20 @@ def journal(call, anyone, seat, store, boss, task):
                 return got
             before = part["rows"][-1]["id"]
 
-    made = rows("?show=acts")[::-1][:4]
-    check("AC-321 each call that acted is a row in its order, done or refused; reading and a name that is no tool are none",
-          [(r["what"], r["subject"], r["outcome"], r["result"]) for r in made[:3]] == [("add_comment", task, "refused", NO_WHY), ("add_comment", task, "done", f"Comment kept on {task}."),
-                                                                                     ("stop_task", task, "refused", "Not run: this turn is not the owner's.")]
-          and (made[3]["what"], made[3]["outcome"]) == ("send_to_session", "refused"), made)
-    check("AC-321 a row holds its why and no other word of the arguments", [r["why"] for r in made] == [None, "the owner asked for it", "it is old", "y"] and "Keep v1" not in json.dumps(made), made)
-    life = rows("?show=seat")
-    said = [r["what"] for r in life]
-    causes = {r["result"] for r in life if r["what"] == "Seat restarted"}
-    check("AC-321 the seat's life is rows, each start with its cause, over terminumd's restarts", said[-2:] == ["Seat started", "Turned on"] and all(w in said for w in LIVED)
-          and {"its agent exited", "its pane was closed", "restarted by the owner", "its last start was silent"} <= causes and said[:2] in (["Seat started", "Turned on"], ["Seat restarted", "Turned on"]), [said, causes])
+    made = rows("?show=acts")[::-1]
+    said = [(r["what"], r["task"] or r["session"], r["why"], r["outcome"], r["result"]) for r in made]
+    check("AC-321 each call that acted is a row in its order, done or refused, with its why, also once the Boss is off; reading and a name that is no tool are none", said == [
+        ("add_comment", task, None, "refused", NO_WHY), ("add_comment", task, "the owner asked for it", "done", f"Comment kept on {task}."),
+        ("stop_task", task, "it is old", "refused", "Not run: this turn is not the owner's."), ("send_to_session", "Billing · Boss", "y", "refused", "Not run: this turn is not the owner's."),
+        ("add_comment", task, "it went on", "refused", OFF), ("stop_task", task, "it went on", "refused", OFF)], said)
+    check("AC-321 no row holds another word of the arguments", "Keep v1" not in json.dumps(made), made)
+    life = [(r["what"], r["why"]) for r in rows("?show=seat")[::-1]]
+    check("AC-321 the seat's life is rows, each event once, in order, with its cause, over terminumd's restarts", life == LIVED and all(r["outcome"] == "done" for r in rows("?show=seat")), life)
 
-    count = len(rows("?show=acts"))
-    seat.run(("add_comment", {"id": task, "txt": "x", "why": "a wrong name"}), ("run_task", {"id": "NONE-1", "why": "it is due"}))
-    wrong = rows("?show=acts")
-    check("AC-321 a call with a wrong argument is a row, refused, as is one on no task", len(wrong) == count + 2 and [(r["what"], r["outcome"], r["why"]) for r in wrong[:2]] == [("run_task", "refused", "it is due"), ("add_comment", "refused", "a wrong name")], wrong[:2])
+    seat.run(("add_comment", {"id": task, "txt": "words", "why": "a wrong name"}), ("run_task", {"id": "NONE-1", "why": "it is due"}), ("add_comment", "words"))
+    wrong = [(r["what"], r["why"], r["outcome"]) for r in rows("?show=acts")[::-1][len(made):]]
+    check("AC-321 a call with a wrong argument, on no task or with no arguments' object is a row, refused", wrong == [("add_comment", "a wrong name", "refused"), ("run_task", "it is due", "refused"), ("add_comment", None, "refused")]
+          and "words" not in json.dumps(rows("?show=acts")), rows("?show=acts")[:3])
 
     # the owner's remark; nobody else's, no other change
     at = f"{boss}/journal/{made[1]['id']}"
@@ -54,7 +60,7 @@ def journal(call, anyone, seat, store, boss, task):
                *(call(path, method, {})[0] for path in (at, f"{boss}/journal") for method in ("DELETE", "PUT", "PATCH", "POST"))]
     check("AC-321 only the signed-in page reads it; no request changes or deletes a row", refused[:4] == [401, 401, 400, 400] and all(st in (404, 405) for st in refused[4:]) and rows() == was, refused)
     with sqlite3.connect(store, timeout=10) as db:
-        for change in ("UPDATE boss_journal SET why = 'x'", "DELETE FROM boss_journal", "DELETE FROM boss_remarks"):
+        for change in ("UPDATE boss_journal SET why = 'x'", "DELETE FROM boss_journal", "UPDATE boss_remarks SET text = 'x'", "INSERT OR REPLACE INTO boss_remarks SELECT id, row, 'x', at FROM boss_remarks", "DELETE FROM boss_remarks"):
             try:
                 db.execute(change)
                 check(f"AC-321 the store refuses: {change}", False)
@@ -62,5 +68,5 @@ def journal(call, anyone, seat, store, boss, task):
                 check(f"AC-321 the store refuses: {change}", "journal" in str(e) or "remark" in str(e), e)
 
     call(boss, "PUT", {"on": False})
-    off = wait_for(page, lambda p: p["row"]["state"] == "off", 30)
-    check("AC-321 the Boss off, its journal is read and says so", off["name"] == "Billing" and off["row"]["says"] == "Boss is off" and [r["what"] for r in off["rows"][:2]] == ["Seat ended", "Turned off"], off["rows"][:2])
+    off = page()
+    check("AC-321 the Boss off, its journal is read and says so", off["name"] == "Billing" and off["row"]["says"].startswith("Boss is off") and "Turned off" in [r["what"] for r in off["rows"][:2]], [off["row"], off["rows"][:2]])
