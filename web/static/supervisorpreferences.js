@@ -150,6 +150,8 @@ export function preferences(view, agents, { request, run }) {
   const engine = edit.field("Engine project", select(boards, saved.engine_board ?? ""), (v, out) => { out.engine_board = v || null; });
   const tiers = TIERS.map(([key, title]) => edit.field(`${title} tier`, select(choices, saved.tiers[key] ?? ""),
     (v, out) => { out.tiers[key] = v || null; }));
+  // AC-251: a design review never waits for a human
+  const reviewer = edit.field("Design reviewer", select(choices, saved.tiers.design ?? ""), (v, out) => { out.tiers.design = v || null; });
   // AC-237: a round's one limit, the owner's
   const minutes = number(saved.round_minutes, { min: 5, max: 240, step: 1 });
   minutes.required = true;
@@ -228,9 +230,10 @@ export function preferences(view, agents, { request, run }) {
   }) : null;
 
   const node = stack(level, hint("Auto-Dispatch controls measured repairs. Investigations start on request."),
+    reviewer, hint("Reviews a change to files other parts rely on (the Surface map), by itself: when the task's agent asks, when Verify returns the change for want of a review, or after 20 minutes without one. None: no review starts, and the task's agent is told to arrange one."),
     charterSection, ...(template ? [template] : []), detectors(edit, saved, view.detector_defaults),
     section("Advanced settings", engine,
-    section("Tier agents and rounds", hint("With no tier agents selected, the Supervisor runs on code alone. A round starts only when you press Investigate or Talk."),
+    section("Tier agents and rounds", hint("With no tier agents selected, no investigation runs an agent. A round starts only when you press Investigate or Talk."),
     grid(...tiers), hint("An Investigate round ends at this limit; Talk has none."), grid(roundMinutes)),
   indicatorSection, surfaceSection, probeSection,
   section("Feedback probes", hint("Use an approved custom probe and the HTTPS prefix for its numbered references."),

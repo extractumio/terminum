@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::tasks::ops::rows;
 
-use super::{Evidence, Measurements, Query, Reading, catalog::integration_on, flow::project_events, impact::Source,
-    probe_rules::INTEGRATION_OFF};
+use super::{Evidence, Measurements, Query, Reading, flow::project_events, impact::Source};
 
 const REVIEW: &str = "A design-review gate is a check of process, in no weekly project total; the rework a missed review causes is sized by flow.returned.";
 const NO_MAP: &str = "No T2 or T3 surface is configured.";
@@ -30,14 +29,14 @@ pub(super) fn surface_touched(q: &Query<'_, '_>) -> Result<Measurements, String>
     })
 }
 
-/// `arch.review_missing`: each task whose Verify found a T2 or T3 change without its review record, by the notice it left.
+/// `arch.review_missing`: each task whose Verify found a T2 or T3 change without its review record, or that was DONE
+/// without one, by the comment it left.
 pub(super) fn review_missing(q: &Query<'_, '_>) -> Result<Measurements, String> {
     if !surfaces_on(q)? { return Ok(Measurements::missing(NO_MAP)); }
-    if !integration_on(q.tx, q.project)? { return Ok(Measurements::missing(INTEGRATION_OFF)); }
     let notices = rows(q.tx, &format!("{} SELECT task, id FROM project_events e
         WHERE e.at >= ?3 AND e.kind = 'comment' AND json_extract(e.data, '$.design_gate') = ?4
         ORDER BY e.at, e.seq", project_events()),
-        (q.project, q.window.end, q.window.start, super::verify_review::REVIEW_MISSING), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        (q.project, q.window.end, q.window.start, super::design_gates::REVIEW_MISSING), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut tasks = BTreeMap::<String, Vec<Evidence>>::new();
     for (task, event) in notices { tasks.entry(task).or_default().push(super::flow::events(event)); }
     Ok(Measurements {

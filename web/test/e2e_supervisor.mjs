@@ -6,6 +6,8 @@ import { surfacePreview } from "./e2e_surface_preview.mjs";
 import { scorecardFixture, checkScorecard, outsideSettings, checkOutsideSave, SMALL_RATE, MISSING_RATE } from "./e2e_supervisor_scorecard.mjs";
 import { configFixture, checkConfiguration } from "./e2e_supervisor_config.mjs";
 import { SCORE, TEMPLATES, templateDraft } from "./e2e_supervisor_templates.mjs";
+import { criticalLine } from "./e2e_supervisor_line.mjs";
+import { checkDesignReviews, checkReviewerSave, chooseReviewer, designReviews } from "./e2e_supervisor_reviewer.mjs";
 import { waitingHours, checkWaitingSave } from "./e2e_supervisor_waiting.mjs";
 import { ROOT, RULE, DATE, COMMAND, LITERAL, SETTINGS, DEFAULTS, SIGNAL, INCIDENT, HOLD, PROBLEM, SPENDING } from "./e2e_supervisor_fixtures.mjs";
 const json = (route, obj, status = 200) => route.fulfill({ status, json: obj });
@@ -96,7 +98,7 @@ async function fixture(page, theme) {
       experiments: [{ task: "API-42", metric: "echo_ms", status: "FAILED", archived: true, baseline: 70, goal: 50, observed: 43, samples: 2, verdict: "improved", via: "API-45", critic: "API-46", review: "approve", effort: 60, commit: "a".repeat(40) }],
       agent_rates: [{ task_type: "Debt", agent: "mine", agent_name: "API agent",
         failure: SMALL_RATE, return: MISSING_RATE, questions: SMALL_RATE, cost: SMALL_RATE }],
-      ...configuration.screen(),
+      ...configuration.screen(), design_reviews: designReviews,
       outcomes: [{ detector: RULE, response: "R5", right: 0, wrong: Number(wrong), undecided: 2, pending: 0 }],
       breakers: breaker ? [{ id: 5, detector: RULE, response: "R5", opened_at: DATE, cards: ["API-41"] }] : [], indicators: [SCORE], holds: activeHolds(),
       investigations_enabled: true, spending: SPENDING, marked_tasks_eligible: false, probes: [{ source: "gate_record", state: "source unavailable" }],
@@ -171,6 +173,7 @@ async function settingsTab(page, { calls, refuseSave }, suffix, phone) {
     await panel.getByText("The Supervisor is off. Holds still in effect: Integration queue paused · Run stopped · API-2.", { exact: true }).isVisible());
   check("AC-298 the short form omits unused inputs", await panel.getByLabel("Code host").count() === 0
     && await panel.getByText("Allocation target", { exact: true }).count() === 0);
+  await chooseReviewer(panel);
   await openGroup(page, "Advanced settings");
   await openGroup(page, "Tier agents and rounds");
   const small = panel.getByLabel("Small tier");
@@ -180,35 +183,7 @@ async function settingsTab(page, { calls, refuseSave }, suffix, phone) {
     && await panel.getByLabel("Independent tier").count() === 0);
   await small.selectOption("mine");
   await openGroup(page, "Critical line");
-  const line = panel.locator('[data-section="Critical line"]');
-  const test = line.getByRole("button", { name: "Send a test alert" });
-  await test.waitFor();
-  check("AC-227 the critical line names shared settings and starts without a channel",
-    await test.isDisabled() && await line.getByText("Delivery settings apply to every project.").isVisible()
-    && await line.getByLabel("Quiet hours start").inputValue() === "23:00"
-    && await line.getByLabel("First repeat, minutes").inputValue() === "10");
-  await shot(page, `supervisor-critical-line-${suffix}`);
-  const paths = line.getByLabel("Channel executables", { exact: false });
-  await paths.fill("/opt/example/channel-one\n/opt/example/channel-two");
-  const saveLine = line.getByRole("button", { name: "Save line settings" });
-  await saveLine.click();
-  await line.getByText("Critical line settings saved.").waitFor();
-  check("AC-227 the line saves ordered channels separately from project settings",
-    calls.find(({ method, suffix }) => method === "PUT" && suffix === "/line").body.settings.channels.join(",")
-      === "/opt/example/channel-one,/opt/example/channel-two" && await saveLine.evaluate((node) => node === document.activeElement));
-  await line.getByLabel("Saved channel to test").selectOption("1");
-  await test.click();
-  await line.getByText("Exit status 17.").waitFor();
-  await test.click();
-  await line.getByText("The command accepted the test alert.", { exact: false }).waitFor();
-  check("AC-229 the tab reports both outcomes for the selected saved channel",
-    calls.filter(({ suffix }) => suffix === "/line/test").every(({ body }) => body.channel === 1 && body.revision === 1));
-  await shot(page, `supervisor-line-result-${suffix}`);
-  check("AC-229 the line controls fit and have touch-size buttons on a phone",
-    await line.locator("button").evaluateAll((buttons, touch) => buttons.every((key) => {
-      const box = key.getBoundingClientRect();
-      return box.left >= 0 && box.right <= innerWidth && (!touch || (box.width >= 40 && box.height >= 40));
-    }), phone));
+  await criticalLine(page, panel, calls, suffix, phone);
   await openGroup(page, "Surface map");
   await surfacePreview(page, panel, calls, suffix, phone);
   await outsideSettings(page, panel, suffix, phone);
@@ -244,6 +219,7 @@ async function settingsTab(page, { calls, refuseSave }, suffix, phone) {
   check("AC-263 Save keeps the edited target", JSON.stringify(keep.settings.charter.indicator_targets) === JSON.stringify({ stability: "Keep the demo ready for user trials." }));
   await checkOutsideSave(panel, keep.settings);
   checkWaitingSave(keep.settings);
+  checkReviewerSave(keep.settings);
   await page.locator("#supervisoron").click();
   await until(() => page.getByText("Scan complete. Less than three weeks of history.").isVisible());
   check("AC-218 the project reports how many hooks exceeded tracking capacity",
@@ -374,6 +350,7 @@ async function screen(page, suffix, phone) {
   check("AC-247 restoring autonomy removes the breaker and preserves the recorded verdict",
     await until(() => page.getByText("No open breakers.").isVisible())
     && await page.locator("#sv-outcomes").getByText(/1 wrong/).isVisible());
+  await checkDesignReviews(page);
   await shot(page, `supervisor-screen-${suffix}`);
   const rates = page.locator("#sv-agent-rates summary").first();
   await rates.focus();

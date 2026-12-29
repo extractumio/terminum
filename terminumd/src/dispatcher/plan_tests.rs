@@ -462,7 +462,8 @@ fn ac205_what_is_not_resumed_fails_as_before_with_why() {
     }
     assert!(step(&mut seen_in("INTEGRATION"), &anew).iter().all(|a| !matches!(a, Act::Resume { .. } | Act::Move { .. } | Act::Fail { .. })), "a queued task stays queued");
     for (r, why) in [(Run { state: Phase::Gone, ..seen_in("IN PROGRESS") }, "its agent had ended"), (Run { state: Phase::Ending, ..seen_in("IN PROGRESS") }, "being ended at a limit"),
-                     (Run { agent_session: None, ..seen_in("IN PROGRESS") }, "no conversation known"), (Run { server_id: None, ..seen_in("IN PROGRESS") }, "its server never seen")] {
+                     (Run { agent_session: None, ..seen_in("IN PROGRESS") }, "no conversation known"), (Run { server_id: None, ..seen_in("IN PROGRESS") }, "its server never seen"),
+                     (Run { review: true, ..seen_in("IN PROGRESS") }, "a design's review: its second look is another run (AC-251)")] {
         let mut r = r;
         assert!(!step(&mut r, &anew).iter().any(|a| matches!(a, Act::Resume { .. })), "{why}");
     }

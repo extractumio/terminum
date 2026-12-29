@@ -5,7 +5,7 @@
 
 /** A card's session from its live row in the session list: the fields terminumd's card gives it (tasks/api.rs
  *  `with_session`), so a live update drops none of them. */
-export const liveSession = (it) => ({ key: it.id, state: it.state, agent: it.agent, why: it.why, background: !!it.background, closed: false });
+export const liveSession = (it) => ({ key: it.id, state: it.state, agent: it.agent, why: it.why, background: !!it.background, review: !!it.review, closed: false });
 
 /** Whether a session's row reads as at work (terminum-agents.md AC-39): its agent works (the row's bar and the
  *  board's dot pulse by it). Its turn over with work it started still running is done: a quiet mark, no pulse. */
@@ -45,7 +45,7 @@ export function slotState(s, row) {
   if (s.integration && row?.state !== "waiting" && !atWork(row)) return "integration";
   if (s.idle && !atWork(row)) return "idle";
   if (["starting", "typed"].includes(s.state)) return "starting";
-  if (s.state === "asking" || row?.state === "waiting") return "waits";
+  if (s.state === "asking" || row?.state === "waiting") return row?.review ? "idle" : "waits";   // a design's review waits for no human (AC-251)
   return row?.state === "done" ? "idle" : "working";
 }
 
@@ -61,6 +61,7 @@ export function cardState(t) {
   if (t.run) return line("waiting", t.run === "asking" ? "answer in its window" : "starting");
   if (s.closed) return line("closed", "session closed");
   if (s.state === "failed") return line("failed", `failed: ${(s.why || "an error").replaceAll("_", " ")}`);
+  if (s.state === "waiting" && s.review) return line("stopped", "stopped at a question", "A design's review asks no human: Dispatcher ends it soon, and the reviewer looks once more.");
   if (s.state === "waiting") return line("waiting", "waits for you", s.why);
   if (s.state === "working" || !open) return null;
   // its turn ended while a shell or monitor it started still runs (its checks, a landing): the agent goes on
