@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { slack, thrown } from "../../web/test/check.mjs";
+import { slack, thrown, until } from "../../web/test/check.mjs";
 import { manyPanels } from "./e2e_sockets.mjs";
 import { layoutTools, splitterCancel } from "./e2e_layout.mjs";
 import { panelReview } from "./e2e_panel_review.mjs";
@@ -269,7 +269,7 @@ try {
   await page.click("#collapse");
   await page.click("#expand");
   await within("AC-68 expand all opens nested folders", (ms) => page.waitForSelector(row("src/a/b"), { timeout: ms }));
-  const said = await toastText();
+  const said = await page.waitForFunction(() => /^Expanded .*/.exec(document.getElementById("toast").textContent)?.[0], null, { timeout: slack(5000) }).then((h) => h.jsonValue(), toastText);
   check("AC-68 heavy folders stay collapsed", !(await page.$(`${row("node_modules")} .chev.open`)) && !(await page.$(`${row(".git")} .chev.open`)));
   check("AC-68 toast names the skipped folders", /^Expanded \d+ folders · skipped 2 \((node_modules, \.git|\.git, node_modules)\)$/.test(said), said);
   await page.waitForTimeout(800);
@@ -329,7 +329,7 @@ try {
   await page.waitForTimeout(800);                      // the workspace write is debounced
   const opened = async () => {                         // the open folders drawn with the tree at its top: it draws the rows in sight
     await page.$eval("#tree", (t) => { t.scrollTop = 0; }); await page.waitForTimeout(100);
-    return page.$$eval("#tree .chev.open", (c) => c.length);
+    return page.$$eval("#tree .chev.open", (c) => c.map((e) => e.parentElement.dataset.p.split("/").slice(-2).join("/")).join(" "));
   };
   const openBefore = await opened();
   let noticed = "";
@@ -341,9 +341,8 @@ try {
   // AC-71 the pane's state survived the restart (workspaces.json)
   await page.reload();
   await within("AC-71 after a restart the tabs are back", (ms) => page.waitForSelector('.tab .tname:text("greet.py")', { timeout: ms }));
-  await page.waitForTimeout(500);
-  const openAfter = await opened();
-  check("AC-71 … and the expanded folders", openAfter === openBefore && openBefore > 0, `${openAfter} of ${openBefore}`);
+  const back = await until(async () => (await opened()) === openBefore, 5000);
+  check("AC-71 … and the expanded folders", back && !!openBefore, `${await opened()}, of ${openBefore}`);
   // a save while terminumd is away fails loud and keeps the edit (the tree, all open, scrolled to its row: it draws what shows)
   // the tree is virtual: scrolled down a screen at a time, each drawn before the next (from the top
   // again past the bottom), until the row is drawn

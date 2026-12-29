@@ -49,13 +49,14 @@ export async function manyPanels(browser, row, secret) {
   let crashed = 0;
   // a pane each, never shown before: a pane's kept scroll and open folders can leave a row undrawn
   await within(`AC-61 ${PANELS} panels at once all load their tree`, async (ms) => {
-    const loads = await Promise.allSettled(Array.from({ length: PANELS }, async (_, i) => {
+    const late = new Promise((_, no) => setTimeout(no, ms, new Error(`not loaded after ${ms} ms`)));   // a page being made has no limit of its own
+    const loads = await Promise.allSettled(Array.from({ length: PANELS }, (_, i) => Promise.race([late, (async () => {
       const p = pages[i] = await ctx.newPage();
       p.on("websocket", (ws) => sockets.push(ws.url()));
       p.on("crash", () => crashed++);
       await p.goto(panelUrl(`many-${i}`), { timeout: ms });
       await p.waitForSelector(row("src"), { timeout: ms });
-    }));
+    })()])));
     const red = [...loads.entries()].filter(([, l]) => l.status === "rejected");
     if (!red.length) return;
     const [[i, { reason }]] = red;
