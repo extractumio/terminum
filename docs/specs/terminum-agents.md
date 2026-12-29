@@ -538,7 +538,7 @@ Scenario: AC-179 happy path — the project's sessions
   When it calls send_to_session {session, text: "Go on with the second step."}
   Then the text is pasted into that pane from a tmux buffer, behind the pane's own typing, then Enter (enter "no": none); the input log holds it, sender `manager`, component `manager.send`
   When it calls close_session {session}
-  Then that pane and its program end
+  Then that pane and its program end, and a task left open there says it was closed by the manager, by its name (terminum-kanban.md AC-113)
 
 Scenario: AC-179 failure — outside its reach
   When the task, schedule or session named is another project's
@@ -1157,7 +1157,7 @@ Codex's hooks.json is kept byte for byte on install and upgrade (AC-97): a missi
 
 ### Logging and observability
 
-`hook.turn_end {key, by}`, `manager.tool {tool, by, project, ok}`, `manager.not_from_pane {tool, key}`, `manager.closed {key, by}`, `tokens.from_pane {action}`, `idleexit.ended {key, kind, days, session, folder, argv, title}`, `idleexit.unsaid {pane, error}`, `idleexit.stayed {key, kind, why}`, `plans.unsaved`, `unread.unsaved`, `bookmark.deleted_by_agent`, `bookmark.changed_by_agent`, `record.closed_by_other_session {id, pane, of}`, `notes.import`, `notice.shown {key, kind, pid}`, `notice.restarted {key, line}` (AC-306; a refused press logs nothing, the page says why), `intents.unsaved {error}`.
+`hook.turn_end {key, by}`, `manager.tool {tool, by, project, ok}`, `manager.not_from_pane {tool, key}`, `manager.closed {key, by, from}`, `session.closed {key, by, page, web}` (Close Session on a page), `session.not_closed {key, by, error}` (either's, tmux refused it or did not answer), `task.session_gone {task, key, by}` (a task FAILED as its session closed; "no record" for nobody known), `tokens.from_pane {action}`, `idleexit.ended {key, kind, days, session, folder, argv, title}`, `idleexit.unsaid {pane, error}`, `idleexit.stayed {key, kind, why}`, `plans.unsaved`, `unread.unsaved`, `bookmark.deleted_by_agent`, `bookmark.changed_by_agent`, `record.closed_by_other_session {id, pane, of}`, `notes.import`, `notice.shown {key, kind, pid}`, `notice.restarted {key, line}` (AC-306; a refused press logs nothing, the page says why), `intents.unsaved {error}`.
 
 ## 10. Delivery stages
 

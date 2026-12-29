@@ -70,16 +70,20 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
     }
     if closed == Closed::All {
         links_changed(app, {
-            let prefix = prefix.clone();
-            move |tx, now| stored::links_dropped(tx, &prefix, now)
+            let (a, prefix) = (app.clone(), prefix.clone());
+            move |tx, now| {
+                // taken in the store's turn: an earlier list's word on the old server, still waiting for it, reads them first
+                crate::dispatcher::closed::closed_with_server(tx, &a.dispatcher.closers.take(&prefix), now)?;
+                stored::links_dropped(tx, &prefix, now)
+            }
         }).await;
     }
     let live: HashSet<String> = every.iter().cloned().collect();
     if closed == Closed::NotLive && app.task_marks.working_gone(&prefix, &live) {
         // a task still IN PROGRESS in a session that closed fails: nobody works on it any more (AC-113); the list
         // goes on without waiting for the store's turn, and a task linked too lately is judged by a later one
-        let (app, prefix, live) = (app.clone(), prefix.clone(), live.clone());
-        tokio::spawn(async move { links_changed(&app, move |tx, now| crate::dispatcher::closed::sessions_closed(tx, &prefix, &live, now)).await });
+        let (app, a, prefix, live) = (app.clone(), app.clone(), prefix.clone(), live.clone());
+        tokio::spawn(async move { links_changed(&app, move |tx, now| crate::dispatcher::closed::sessions_closed(tx, &prefix, &live, &a.dispatcher.closers, now)).await });
     }
     lost_marks::orphan(app, move |k| k.starts_with(&prefix) && match closed {
         Closed::None => false,
@@ -91,6 +95,7 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
 /// The server of `prefix` was restored (AC-15; `panes`: old id, new id, its kept panes paired
 /// with themselves): its sessions keep their projects and bookmarks, before its lists are read.
 pub async fn restarted(app: &Shared, prefix: &str, panes: &[(String, String)]) {
+    app.dispatcher.closers.take(prefix);
     ready(app).await;
     if app.projects.lock().restarted(prefix, panes) {
         save(app).await;

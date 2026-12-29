@@ -77,7 +77,7 @@ async fn drop_one(State(app): State<Shared>, Path(id): Path<String>) -> Response
 
 /// Run now on a schedule's card (AC-182): its task made and started whatever its cadence.
 async fn run_now(State(app): State<Shared>, Path(id): Path<String>) -> Response {
-    let who = store(&app, |tx| ops::user_name(tx, HUMAN)).await.unwrap_or_else(|_| "A human".into());
+    let who = crate::tasks::api::human_name(&app).await;
     answer(crate::dispatcher::fire::now(&app, &id, &who, None).await.map(|task| json!({"task": task})))
 }
 
