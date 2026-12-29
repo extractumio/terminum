@@ -4,6 +4,7 @@
 //! roles/boss.rs's.
 
 mod api;
+pub(crate) mod lives;
 pub(crate) mod seat;
 pub(crate) mod start;
 
@@ -50,6 +51,10 @@ pub struct Boss {
     /// a seat's agent that asks something of its own before it starts, by project
     asking: Mutex<HashSet<String>>,
     quits: Mutex<HashMap<String, Instant>>,
+    /// main agents' hooks that say where a conversation runs, in the order they came, until the store has them
+    pub(crate) talks: Mutex<Vec<lives::Heard>>,
+    /// one call at a time moves its cursors, and one search at a time reads (AC-330)
+    pub(crate) reading: tokio::sync::Mutex<()>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
     opening: tokio::sync::Mutex<()>,
 }

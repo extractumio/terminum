@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! Whose time a pane's and a conversation's is (terminum-boss.md AC-330), as the projects are written and hooks heard.
+
+use super::*;
+use crate::page::projects::Project;
+use crate::tasks::projects::write;
+use crate::tasks::store::Store;
+
+const PANE: &str = "tmux:local:t:%3";
+const OTHER: &str = "tmux:local:t:%5";
+const SERVER: &str = "tmux:local:t:";
+const DAY: i64 = 86_400_000;
+const FOREVER: i64 = i64::MAX;
+
+fn store_of(tag: &str) -> Store {
+    Store::open(crate::testutil::fresh_store_path(&format!("lives-{tag}")))
+}
+
+/// Projects b and w with these members, on a server of this identity.
+fn saved(b: &[&str], w: &[&str], identity: &str) -> Saved {
+    let project = |id: &str, members: &[&str]| Project { id: id.into(), name: id.into(), color: 0, host: None, dir: "/w".into(), members: members.iter().map(|m| (*m).to_string()).collect() };
+    Saved { list: vec![project("b", b), project("w", w)], servers: [(SERVER.to_string(), identity.to_string())].into(), ..Saved::default() }
+}
+
+/// As `projects::write` does it, at a time of the test's own.
+fn put(s: &Store, saved: &Saved, now: i64) {
+    s.with(|tx| {
+        panes_moved(tx, saved)?;
+        for p in &saved.list {
+            tx.execute("INSERT OR IGNORE INTO projects (id, name, color, dir, place) VALUES (?1, ?1, 0, '/w', (SELECT count(*) FROM projects))", [&p.id]).map_err(sql)?;
+        }
+        for (start, id) in &saved.servers {
+            tx.execute("INSERT INTO servers (start, terminum_id) VALUES (?1, ?2) ON CONFLICT DO UPDATE SET terminum_id = ?2", (start, id)).map_err(sql)?;
+        }
+        settled(tx, saved, now)
+    }).unwrap();
+}
+
+fn hears(s: &Store, key: &str, session: &str, began: Began, at: i64) {
+    let h = Heard { key: key.into(), agent: "claude".into(), session: session.into(), path: format!("/t/{session}.jsonl"), began, turn: Some((format!("p{at}"), "human".into())), at };
+    s.with(|tx| heard(tx, &h)).unwrap();
+}
+
+/// A project's sessions: their key, whether open, and each conversation with its time.
+fn of(s: &Store, project: &str) -> Vec<(String, bool, Vec<(String, Vec<(i64, i64)>)>)> {
+    s.with(|tx| sessions(tx, project, 0)).unwrap().into_iter()
+        .map(|s| (s.key, s.open, s.talks.into_iter().map(|t| (t.session, t.spans)).collect())).collect()
+}
+
+fn one(key: &str, open: bool, talks: &[(&str, &[(i64, i64)])]) -> (String, bool, Vec<(String, Vec<(i64, i64)>)>) {
+    (key.into(), open, talks.iter().map(|(t, spans)| ((*t).into(), spans.to_vec())).collect())
+}
+
+#[test]
+fn ac330_a_session_that_moved_is_each_projects_for_its_own_time() {
+    let s = store_of("moved");
+    put(&s, &saved(&[PANE], &[], "i"), 10_000);
+    hears(&s, PANE, "one", Began::Anew, 11_000);
+    assert_eq!(of(&s, "b"), [one(PANE, true, &[("one", &[(8000, FOREVER)])])], "a new pane's agent may speak before its project is written");
+    s.with(|tx| {
+        let life = sessions(tx, "b", 0)?[0].life;
+        tx.execute("INSERT INTO boss_reads VALUES ('b', ?1, 1, '{}', 5)", [life]).map_err(sql)?;
+        tx.execute("INSERT INTO boss_sessions (project, life, card, card_at) VALUES ('b', ?1, 'its card', 5)", [life]).map(drop).map_err(sql)
+    }).unwrap();
+    let kept = || s.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM boss_reads) + (SELECT count(*) FROM boss_sessions)", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
+    put(&s, &saved(&[PANE], &[], "i"), 15_000);
+    assert_eq!(kept(), 2, "nothing moved, nothing goes");
+    put(&s, &saved(&[], &[PANE], "i"), 20_000);
+    assert_eq!(of(&s, "b"), [one(PANE, false, &[("one", &[(8000, 20_000)])])]);
+    assert_eq!(of(&s, "w"), [one(PANE, true, &[("one", &[(20_000, FOREVER)])])], "of what it did before the move nothing");
+    assert_eq!(kept(), 0, "the cursor and the card go from the project it left");
+    // back again, by way of no project
+    put(&s, &saved(&[], &[], "i"), 30_000);
+    put(&s, &saved(&[PANE], &[], "i"), 40_000);
+    assert_eq!(of(&s, "b"), [one(PANE, true, &[("one", &[(8000, 20_000), (40_000, FOREVER)])])]);
+    assert_eq!(of(&s, "w"), [one(PANE, false, &[("one", &[(20_000, 30_000)])])]);
+}
+
+#[test]
+fn ac330_a_server_made_again_keeps_each_session_its_own_under_new_numbers() {
+    let s = store_of("restored");
+    put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
+    hears(&s, PANE, "one", Began::Anew, 11_000);
+    hears(&s, OTHER, "two", Began::Anew, 11_000);
+    // %3 is made again as %5, and %5 as %7: the numbers overlap
+    let mut again = saved(&["tmux:local:t:%5"], &["tmux:local:t:%7"], "i2");
+    again.restored = vec![(SERVER.into(), vec![("%3".into(), "%5".into()), ("%5".into(), "%7".into())])];
+    s.with(|tx| tx.execute("DELETE FROM servers", []).map(drop).map_err(sql)).unwrap();
+    put(&s, &again, 20_000);
+    assert_eq!(of(&s, "b"), [one("tmux:local:t:%5", true, &[("one", &[(8000, FOREVER)])])]);
+    assert_eq!(of(&s, "w"), [one("tmux:local:t:%7", true, &[("two", &[(8000, FOREVER)])])]);
+    // one not made again is closed, and its number is another's from here on
+    let mut third = saved(&["tmux:local:t:%5"], &[], "i3");
+    third.restored = vec![(SERVER.into(), vec![("%7".into(), "%5".into())])];
+    s.with(|tx| tx.execute("DELETE FROM servers", []).map(drop).map_err(sql)).unwrap();
+    put(&s, &third, 30_000);
+    assert_eq!(of(&s, "b"), [one("tmux:local:t:%5", false, &[("one", &[(8000, 30_000)])]), one("tmux:local:t:%5", true, &[("two", &[(30_000, FOREVER)])])], "w's session is b's from the restore on");
+    assert_eq!(of(&s, "w"), [one("tmux:local:t:%5", false, &[("two", &[(8000, 30_000)])])]);
+}
+
+#[test]
+fn ac330_a_server_started_anew_gives_its_numbers_to_other_sessions() {
+    let s = store_of("anew");
+    put(&s, &saved(&[PANE], &[], "i"), 10_000);
+    hears(&s, PANE, "one", Began::Anew, 11_000);
+    // the same number in the same project, on a server of another identity
+    put(&s, &saved(&[PANE], &[], "i2"), 20_000);
+    hears(&s, PANE, "two", Began::Anew, 21_000);
+    assert_eq!(of(&s, "b"), [one(PANE, false, &[("one", &[(8000, 20_000)])]), one(PANE, true, &[("two", &[(18_000, FOREVER)])])]);
+}
+
+#[test]
+fn ac330_a_conversation_is_where_it_was_heard_last() {
+    let s = store_of("talks");
+    put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
+    hears(&s, PANE, "one", Began::Anew, 11_000);
+    hears(&s, PANE, "one", Began::Unsaid, 12_000);
+    // a clear: the pane's second conversation
+    hears(&s, PANE, "two", Began::Anew, 13_000);
+    assert_eq!(of(&s, "b")[0].2.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["one", "two"], "in the order they came");
+    // the first is resumed in the other project's pane: what it does there is that project's alone
+    hears(&s, OTHER, "one", Began::Before, 20_000);
+    assert_eq!(of(&s, "b"), [one(PANE, true, &[("one", &[(8000, 18_000)]), ("two", &[(8000, FOREVER)])])]);
+    assert_eq!(of(&s, "w"), [one(OTHER, true, &[("one", &[(18_000, FOREVER)])])], "nor is what it did before");
+    // resumed in a pane of no project: nobody's
+    hears(&s, "tmux:local:t:%8", "one", Began::Before, 30_000);
+    assert_eq!(of(&s, "w"), [one(OTHER, true, &[("one", &[(18_000, 28_000)])])]);
+    // one never heard of before that ran already: from its file's age, no earlier than nobody said
+    hears(&s, OTHER, "three", Began::Unsaid, 40_000);
+    let three = s.with(|tx| sessions(tx, "w", 0)).unwrap().remove(0).talks.remove(1);
+    assert_eq!((three.session.as_str(), three.heard, three.spans), ("three", Some(40_000), vec![(8000, FOREVER)]));
+    // a pane of no project alone is not kept
+    hears(&s, "tmux:local:t:%8", "stranger", Began::Anew, 41_000);
+    assert_eq!(s.with(|tx| tx.query_row("SELECT count(*) FROM conversations", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 3);
+    assert_eq!(s.with(|tx| senders(tx, 1, &["p11000".into(), "p99".into()])).unwrap(), [("p11000".to_string(), "human".to_string())].into());
+}
+
+#[test]
+fn ac330_what_is_known_of_a_session_goes_thirty_days_after_it_closed() {
+    let s = store_of("kept");
+    put(&s, &saved(&[PANE, OTHER], &[], "i"), 10_000);
+    hears(&s, PANE, "one", Began::Anew, 11_000);
+    hears(&s, OTHER, "two", Began::Anew, 11_000);
+    put(&s, &saved(&[OTHER], &[], "i"), DAY);
+    assert_eq!(s.with(|tx| sessions(tx, "b", DAY + 1)).unwrap().len(), 1, "asked for those closed later");
+    let count = |table: &str| s.with(|tx| tx.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
+    put(&s, &saved(&[OTHER, "tmux:local:t:%9"], &[], "i"), DAY + KEPT_MS);
+    assert_eq!((count("session_lives"), count("conversations"), count("conversation_turns")), (3, 2, 2), "thirty days, no less");
+    // the seat's own chapter outlives its pane
+    s.with(|tx| {
+        tx.execute("INSERT INTO boss_chapters (project, session, cause, began_at) VALUES ('b', 'two', 'turned on', 1)", []).map(drop).map_err(sql)
+    }).unwrap();
+    put(&s, &saved(&[], &[], "i"), DAY + KEPT_MS + 1);
+    put(&s, &saved(&["tmux:local:t:%4"], &[], "i"), DAY + 2 * KEPT_MS + 2);
+    assert_eq!((count("session_lives"), count("conversations"), count("conversation_turns")), (1, 1, 1));
+    let (chapter, all) = s.with(|tx| chapter(tx, "b", 1)).unwrap();
+    assert_eq!((chapter.unwrap().session, all), ("two".to_string(), 1));
+    assert_eq!(s.with(|tx| Ok(super::chapter(tx, "b", 2)?.0)).unwrap(), None);
+}
+
+#[test]
+fn ac330_the_projects_written_carry_their_panes_stays() {
+    let s = store_of("written");
+    s.with(|tx| write(tx, &saved(&[PANE], &[OTHER], "i"))).unwrap();
+    let mut again = saved(&[OTHER], &[], "i2");
+    again.restored = vec![(SERVER.into(), vec![("%3".into(), "%5".into())])];
+    s.with(|tx| write(tx, &again)).unwrap();
+    assert_eq!(of(&s, "b").iter().map(|s| (s.0.as_str(), s.1)).collect::<Vec<_>>(), [(OTHER, true)], "one session, made again under another number");
+    // its project deleted, a session is nobody's
+    let mut left = saved(&[], &[], "i2");
+    left.list.remove(0);
+    s.with(|tx| write(tx, &left)).unwrap();
+    assert_eq!(s.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM session_stays WHERE project = 'b'), (SELECT count(*) FROM session_lives)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(sql)).unwrap().0, 0);
+}

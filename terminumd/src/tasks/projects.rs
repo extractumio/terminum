@@ -35,6 +35,9 @@ pub struct Saved {
     pub list: Vec<Project>,
     pub servers: BTreeMap<String, String>,
     pub order: Vec<String>,
+    /// the tmux servers made again since the last write: their panes' new keys are in `list` already
+    #[serde(skip)]
+    pub restored: Vec<crate::boss::lives::Restored>,
 }
 
 fn read(tx: &Transaction) -> Result<Saved, String> {
@@ -44,12 +47,13 @@ fn read(tx: &Transaction) -> Result<Saved, String> {
     }
     let servers = rows(tx, "SELECT start, terminum_id FROM servers", [], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect();
     let order = rows(tx, "SELECT part FROM list_order ORDER BY place", [], |r| r.get(0))?;
-    Ok(Saved { list, servers, order })
+    Ok(Saved { list, servers, order, restored: Vec::new() })
 }
 
 /// Writes them whole. A project gone from `list` that still holds tasks is refused by the foreign
 /// key: `move_tasks_to_default` comes first.
 pub fn write(tx: &Transaction, saved: &Saved) -> Result<(), String> {
+    crate::boss::lives::panes_moved(tx, saved)?;
     tx.execute("DELETE FROM project_members", []).map_err(sql)?;
     let kept: Vec<&str> = saved.list.iter().map(|p| p.id.as_str()).collect();
     let on_disk: Vec<String> = rows(tx, "SELECT id FROM projects WHERE is_default = 0", [], |r| r.get(0))?;
@@ -64,6 +68,7 @@ pub fn write(tx: &Transaction, saved: &Saved) -> Result<(), String> {
             tx.execute("INSERT INTO project_members (project, pane_key, place) VALUES (?1, ?2, ?3)", (&p.id, key, at as i64)).map_err(sql)?;
         }
     }
+    crate::boss::lives::settled(tx, saved, crate::transcript::ask::now_ms())?;
     tx.execute("DELETE FROM servers", []).map_err(sql)?;
     for (start, id) in &saved.servers {
         tx.execute("INSERT INTO servers (start, terminum_id) VALUES (?1, ?2)", (start, id)).map_err(sql)?;

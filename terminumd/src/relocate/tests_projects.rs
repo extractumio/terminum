@@ -72,7 +72,12 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO schedules (id, cron, number, project, title, body, severity, agent_id, budget_seconds, last_due, author, created_at, updated_at)
                 VALUES ('sc-web', '0 3 * * *', 900, 'web', '{WEB} nightly', '{WEB} sweep', 'P2', 'ag-web', 60, 0, 'human', 2, 2);
             INSERT INTO reports (project, number, slug, title, summary, author, role, session_key, task, created_at, updated_at, body)
-                VALUES ('web', 1, '{WEB}-r', '{WEB} report', 's', 'human', 'worker', '{K7}', '{web}', 2, 2, '{WEB} found');",
+                VALUES ('web', 1, '{WEB}-r', '{WEB} report', 's', 'human', 'worker', '{K7}', '{web}', 2, 2, '{WEB} found');
+            INSERT INTO session_lives (id, pane_key, project) VALUES (70, '{K3}', 'api'), (71, '{K7}', 'web');
+            INSERT INTO session_stays (life, project, began_at) VALUES (70, 'api', 1), (71, 'web', 1);
+            INSERT INTO conversations (id, agent, session, path) VALUES (70, 'claude', 'talk', '/Users/alex/.claude/projects/api/talk.jsonl'), (71, 'claude', '{WEB}-talk', '/Users/alex/{WEB}.jsonl');
+            INSERT INTO conversation_runs (conversation, life, began_at) VALUES (70, 70, 1), (71, 71, 1);
+            INSERT INTO conversation_turns (conversation, turn, sender) VALUES (70, 'p1', 'human'), (71, '{WEB}-p1', 'human');",
             web = web.key, api = api.key, under = under.key)).map_err(sql)?;
         Ok(())
     }).unwrap();
@@ -167,6 +172,8 @@ fn ac297_keep_only_the_named_projects() {
         "a kept task made in a removed project's pane loses the link, and the pane is not kept for it");
     assert_eq!(rows(&db, "SELECT part FROM list_order"), ["p:api"], "the tmux groups' places are no kept project's");
     assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_line_failures"), ["0"]);
+    assert_eq!(rows(&db, "SELECT l.pane_key || ' ' || c.session || ' ' || t.turn FROM conversations c JOIN conversation_turns t ON t.conversation = c.id JOIN conversation_runs r ON r.conversation = c.id JOIN session_lives l ON l.id = r.life"),
+        ["tmux:mac:default:%3 talk p1"], "a kept session's conversation goes with it, a removed one's is gone");
     assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
     let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1", "tmux:mac:default:%11"].into();
     assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'api note'"), ["tmux:mac:default:%11"], "a pane of no member project that only api names is api's");

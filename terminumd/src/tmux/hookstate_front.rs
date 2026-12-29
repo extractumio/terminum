@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! What the answer's gate asks of a pane's record (AC-285): the coding agent in front, the program its hooks' start or
-//! prompt found there whatever its name, and how much its hooks said.
-use super::{Hooks, State};
+//! prompt found there whatever its name, and how much its hooks said; and which turn is at work (terminum-boss.md AC-330).
+use super::{Hooks, State, WAIT_LEASE};
 
 impl Hooks {
     /// The program tmux found in front of pane `key` once its main agent's start or prompt was applied (sock.rs):
@@ -15,6 +15,19 @@ impl Hooks {
     /// Whether pane `key`'s record holds the program found in front: a prompt then asks tmux no more (AC-285).
     pub fn front_found(&self, key: &str) -> bool {
         self.recs.lock().get(key).is_some_and(|r| r.front.is_some())
+    }
+
+    /// The turn pane `key`'s main agent is at work on, or asks something in, "" where its hooks do not name it; none once
+    /// it stopped, or its lease ran out (terminum-boss.md AC-330).
+    pub fn turn_at_work(&self, key: &str) -> Option<String> {
+        let recs = self.recs.lock();
+        let r = recs.get(key).filter(|r| !r.waits && (r.turn.is_empty() || r.stopped.as_deref() != Some(r.turn.as_str())))?;
+        let lease = match r.state? {
+            State::Working => r.working_lease(),
+            State::Waiting => WAIT_LEASE,
+            _ => return None,
+        };
+        (r.at.elapsed() < lease).then(|| r.turn.clone())
     }
 
     /// Pane `key`'s conversation as its hooks last said, and whether its turn is over where they also said its

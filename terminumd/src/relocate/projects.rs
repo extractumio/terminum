@@ -197,15 +197,17 @@ fn labels(conn: &Connection) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// The tables that belong to no project and hang off none by a foreign key, and what a keep scope does with
-/// them; a drop scope keeps them whole. A table in none of the three classes (a `project` column, a foreign key,
+/// them; a drop scope keeps them whole, but conversations no session held. A table in none of the three classes (a `project` column, a foreign key,
 /// this list) fails a test (tests_projects.rs).
-pub(super) const SHARED: [(&str, &str); 7] = [
+pub(super) const SHARED: [(&str, &str); 9] = [
     ("users", "kept: the human and system users, the kept pool agents' and the agents a kept row names"),
     ("meta", "kept: the installation's settings"),
     ("supervisor_line", "kept: the installation's critical line"),
     ("servers", "kept: the servers' identities, by the map"),
     ("list_order", "kept: the kept projects' places; the tmux groups' go"),
     ("supervisor_line_failures", "removed: the critical line's log"),
+    ("conversations", "kept: those a kept session held"),
+    ("conversation_turns", "kept: those of a kept conversation"),
     ("sqlite_sequence", "kept: SQLite's own counters"),
 ];
 
@@ -319,6 +321,7 @@ pub fn sweep(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<(),
         }
         lost = Some(now);
     }
+    report.add("conversations", "dropped: no kept session held them", crate::boss::lives::of_no_pane(tx)?);
     if scope.keep {
         let named: Vec<String> = fks.iter().filter(|f| f.parent == "users").map(|f| format!("SELECT \"{0}\" FROM \"{1}\" WHERE \"{0}\" IS NOT NULL", f.from, f.child)).collect();
         let n = tx.execute(&format!("DELETE FROM users WHERE kind = 'agent' AND id NOT IN (SELECT 'agent:pool:' || id FROM agents) \
