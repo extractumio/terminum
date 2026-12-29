@@ -405,8 +405,9 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
   scratch is on the Status line.
 - **Comment notices** reach the open session's agent through its hooks. The next prompt or tool
   call carries the task ID and who wrote the comment. The agent reads the comment in `get_task`.
-  With older hooks, the notice waits for a tool call. Restart Claude Code or Codex to load updated
-  hooks, and trust the changed UserPromptSubmit hook in Codex's `/hooks`. Run has the agent act now.
+  A notice that waits outlives a restart of terminumd. With older hooks, it waits for a tool call.
+  Restart Claude Code or Codex to load updated hooks, and trust the changed UserPromptSubmit hook in
+  Codex's `/hooks`. Run has the agent act now.
   Each comment says "told the session", "waiting to tell the session" or "not told the session"
   (the history line says why). A session's
   own agent hears nothing of its own comments.
