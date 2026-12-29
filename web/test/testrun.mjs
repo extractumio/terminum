@@ -39,7 +39,7 @@ const removeDeadSockets = () => {
   }
 };
 
-/** A short temporary folder removed when this run exits, a signal's exit (endOnSignal) included. */
+/** A short temporary folder removed when this run exits, a signal's exit (endOnAbort) included. */
 export const ownTmp = (prefix) => {
   const dir = fs.realpathSync(fs.mkdtempSync(`${shortTmp()}/${prefix}`));
   process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));

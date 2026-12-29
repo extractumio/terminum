@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { check, inSuite, playwright, ranToItsEnd, recordLivePageError, liveResult, runningIn, shownPane, slack, until, within } from "./check.mjs";
 import { freePort, own, shortTmp } from "./testrun.mjs";
-import { endOnSignal, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
+import { endOnAbort, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
 import { liveDrop, livePaste } from "./e2e_livepaste.mjs";
 import { liveQuick } from "./e2e_livequick.mjs";
 import { ciPrograms } from "./e2e_liveci.mjs";
@@ -119,9 +119,8 @@ async function start(clock = process.env.TM_TEST_CLOCK_SCALE ?? "300") {
   throw new Error("terminumd did not start");
 }
 const stop = () => (proc ? stopChild(proc) : Promise.resolve());   // SIGTERM, then SIGKILL
-/** Everything this run started ends, once: from its `finally`, or from a signal (a timeout or
- *  Ctrl-C), which in Node skips every `finally`. */
-const teardown = endOnSignal(async () => {
+/** Everything this run started ends, once: from its `finally`, a signal (a timeout, Ctrl-C) or an error outside its `try`. */
+const teardown = endOnAbort(async () => {
   ended = true;
   runningIn("");
   try { await stop(); } finally {   // its tmux server ends even when terminumd would not, before the folders go

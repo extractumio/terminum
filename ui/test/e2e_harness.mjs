@@ -9,14 +9,17 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { freePort, own, shortTmp } from "../../web/test/testrun.mjs";
-import { endOnSignal, stopChild } from "./process-stop.mjs";
+import { endOnAbort, stopChild } from "./process-stop.mjs";
 
 // this run's: checks in several worktrees at once never meet (testrun.mjs)
 export const PORT = await freePort();
 export const TMUX_SOCKET = own("tm-test-panel");
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 export const BIN = process.env.TM_BIN ?? path.resolve(HERE, "../../terminumd/target/debug/terminumd");
-fs.accessSync(BIN, fs.constants.X_OK); // fail before making resources when the build is not ready
+// fail before making resources when a build is not ready
+fs.accessSync(BIN, fs.constants.X_OK);
+// terminumd plays the build the UI bundle was made for, or every panel would reload itself (AC-16)
+const UI_BUILD = fs.readFileSync(path.resolve(HERE, "../.build-id"), "utf8").trim();
 export const SB = fs.realpathSync(fs.mkdtempSync(`${shortTmp()}/tm-e2e-`)); // the sandbox: the only writable root
 // short folders: the CLI socket's path must stay under 104 bytes
 const HOME = fs.mkdtempSync(`${shortTmp()}/tmh-`);
@@ -31,6 +34,20 @@ export const onSocket = (method, p, body) => new Promise((resolve, reject) => {
   });
   req.on("error", reject);
   req.end(body === undefined ? undefined : JSON.stringify(body));
+});
+
+const TMUX = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
+const shellEnv = { PATH: "/usr/bin:/bin", HOME, TERM: "xterm-256color", LANG: "en_US.UTF-8", PS1: "$ ", ENV: "", ...(process.env.TMUX_TMPDIR ? { TMUX_TMPDIR: process.env.TMUX_TMPDIR } : {}) };
+export const tmux = (...args) => execFileSync(TMUX, ["-f", "/dev/null", "-L", TMUX_SOCKET, ...args], { env: shellEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+let server = null, ended = false;
+export const stopServer = async () => { if (server) await stopChild(server); };
+/** Everything this harness started ends, once: from the run's `finally`, a signal (a timeout,
+ *  Ctrl-C) or an error outside its `try`. */
+export const cleanup = endOnAbort(async () => {
+  ended = true;
+  await stopServer();
+  try { tmux("kill-server"); } catch { /* gone */ }
+  for (const d of [SB, HOME, APP]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 // ── sandbox ──────────────────────────────────────────────────────────────────
@@ -69,17 +86,10 @@ for (const d of ["src/a/b", "node_modules/x", ".git/objects"]) fs.mkdirSync(`${S
 fs.writeFileSync(`${SB}/docs/logo.png`, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
 
 // ── the private tmux server: plain sh panes, so typed text is easy to read back ─
-const TMUX = execFileSync("/bin/sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim();
-const shellEnv = { PATH: "/usr/bin:/bin", HOME, TERM: "xterm-256color", LANG: "en_US.UTF-8", PS1: "$ ", ENV: "", ...(process.env.TMUX_TMPDIR ? { TMUX_TMPDIR: process.env.TMUX_TMPDIR } : {}) };
-export const tmux = (...args) => execFileSync(TMUX, ["-f", "/dev/null", "-L", TMUX_SOCKET, ...args], { env: shellEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const removeDirs = () => { for (const d of [SB, HOME, APP]) fs.rmSync(d, { recursive: true, force: true }); };
-let panes;
-try {
-  try { tmux("kill-server"); } catch { /* none left over */ }
-  tmux("new-session", "-d", "-s", "main", "-x", "120", "-y", "30", "-c", SB, "/bin/sh");
-  tmux("new-window", "-t", "main", "-c", `${SB}/src`, "/bin/sh");
-  panes = tmux("list-panes", "-s", "-t", "main", "-F", "#{pane_id}").trim().split("\n");
-} catch (e) { removeDirs(); throw e; }
+try { tmux("kill-server"); } catch { /* none left over */ }
+tmux("new-session", "-d", "-s", "main", "-x", "120", "-y", "30", "-c", SB, "/bin/sh");
+tmux("new-window", "-t", "main", "-c", `${SB}/src`, "/bin/sh");
+const panes = tmux("list-panes", "-s", "-t", "main", "-F", "#{pane_id}").trim().split("\n");
 /** The state keys of the two panes (`tmux:<host>:<socket>:%N`): A in the sandbox, B in src. */
 export const PANE_A = `tmux:local:${TMUX_SOCKET}:${panes[0]}`;
 export const PANE_B = `tmux:local:${TMUX_SOCKET}:${panes[1]}`;
@@ -94,18 +104,8 @@ export const panelUrl = (pane = PANE_A, cwd = SB, host = null) =>
   `${base}/fb/?${new URLSearchParams({ key: pane, cwd, ...(host ? { host } : {}) })}`;
 
 // ── terminumd ────────────────────────────────────────────────────────────────
-// terminumd plays the build the UI bundle was made for, or every panel would reload itself (AC-16)
-const UI_BUILD = fs.readFileSync(path.resolve(HERE, "../.build-id"), "utf8").trim();
-let server = null;
-export const stopServer = async () => { if (server) await stopChild(server); };
-/** Everything this harness started ends, once: from the run's `finally`, or from a signal (a
- *  timeout or Ctrl-C), which in Node skips every `finally`. */
-export const cleanup = endOnSignal(async () => {
-  await stopServer();
-  try { tmux("kill-server"); } catch { /* gone */ }
-  removeDirs();
-});
 async function start(env = {}) {
+  if (ended) throw new Error("the run was ended");   // while a check had terminumd stopped
   // the child is noted at once: a signal while it starts still ends it
   server = spawn(BIN, [], {
     env: {

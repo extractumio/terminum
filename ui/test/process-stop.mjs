@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// Ending what a test started, a signal ending the run too.
+// Ending what a test started, a signal or an uncaught error ending the run too.
 import os from "node:os";
+import { ranToItsEnd } from "../../web/test/check.mjs";
 
 // Stop only the child the harness owns, and wait before deleting its state or tmux.
 export async function stopChild(child, grace = 5000) {
@@ -22,24 +23,28 @@ export async function stopChild(child, grace = 5000) {
   }
 }
 
-/** Playwright's launch options that leave SIGINT, SIGTERM and SIGHUP to `endOnSignal`: its own
+/** Playwright's launch options that leave SIGINT, SIGTERM and SIGHUP to `endOnAbort`: its own
  *  SIGINT handler exits once the browsers close, before a teardown ends. Its exit handler still
  *  kills the browsers. */
 export const NO_SIGNALS = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 
-/** A run ended by SIGINT, SIGTERM or SIGHUP ends what it started too: Node's default for them
- *  exits at once, skipping every `finally`, and a test's terminumd and tmux server outlive it.
- *  `teardown` runs once, from the signal or from the `finally` that calls the returned function;
- *  after a signal the run exits as the signal would (128 + its number), and a second one ends
- *  it at once. */
-export function endOnSignal(teardown) {
-  let ran = null;
+/** A run ended by SIGINT, SIGTERM or SIGHUP, or by an error nothing caught (a browser that crashes
+ *  before the run's `try`), ends what it started too: Node exits at once on each, and a test's
+ *  terminumd and tmux server outlive it. Call it before the first of them starts.
+ *  `teardown` runs once, from here or from the `finally` that calls the returned function; then a
+ *  signal exits as it would by itself (128 + its number), a second one at once, and an error, said
+ *  as a FAIL, exits 1. What else fails while the teardown runs is said and does not cut it short,
+ *  and a `finally` waiting on it goes no further, so the run cannot end as passed. */
+export function endOnAbort(teardown) {
+  let ran = null, aborted = null;
   const once = () => (ran ??= Promise.resolve().then(teardown));
+  const abort = (status) => { aborted ??= once().catch((e) => console.error(e)).finally(() => process.exit(status)); };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.once(sig, () => {
       console.error(`${sig}: ending what this run started`);
-      once().catch((e) => console.error(e)).finally(() => process.exit(128 + os.constants.signals[sig]));
+      abort(128 + os.constants.signals[sig]);
     });
   }
-  return once;
+  process.on("uncaughtException", (e) => { ranToItsEnd(e); abort(1); });   // a rejection no one awaits too
+  return () => once().then(() => aborted);
 }

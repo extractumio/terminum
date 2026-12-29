@@ -30,11 +30,11 @@ import { watchDiagnostics } from "./e2e_watch.mjs";
 // playwright-core is a devDependency; PLAYWRIGHT_CORE may point at another copy
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
 
-const browser = await chromium.launch(NO_SIGNALS);   // signals end the run through the harness's cleanup
+const browser = await chromium.launch(NO_SIGNALS);   // signals, and an error before the `try`, end the run through the harness's cleanup
 const context = await browser.newContext({ viewport: { width: 520, height: 900 } });
 const page = await context.newPage();
 const watchWithin = watchDiagnostics(page);
-const SECRET = await signIn(page).catch(async (e) => { await cleanup(); throw e; });
+const SECRET = await signIn(page);
 const H = (extra = {}) => ({ "X-TM-Session": SECRET, ...extra });
 const errors = [];
 page.on("pageerror", (e) => errors.push(thrown(e)));
