@@ -91,7 +91,7 @@ async fn processor(app: &Shared, sessions: &[Session]) -> HashMap<String, f64> {
     read.into_iter().flatten().collect()
 }
 
-/// A subagent's clock, as the store holds it (schema86.sql).
+/// A subagent's clock, as the store holds it (schema87.sql).
 pub(super) struct Clock {
     pub sub: String,
     pub kind: String,

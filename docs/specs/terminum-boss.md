@@ -826,7 +826,7 @@ then 2, 15 at most, or with the next wake. A prompt carries 9,000 characters of 
 a file, which the Boss cannot open. A brief takes 30,000. Of a session's tasks five are named and the others counted, so one fact fits any prompt; a
 question or a screen is cut to its room, and says so and where the whole is. The owner's remark is kept with its wake, whole, though its
 row goes with its 180 days. Turn off and Restart wait for what is being typed into the seat, and nothing is typed after them. The clock of a silence is the store's, so a restart stops it and does not set it back.
-Store: tables `boss_wakes`, `last_turns`, `quiet_subs` (`tasks/schema86.sql`). Code: `terminumd/src/boss/wakes/`
+Store: tables `boss_wakes`, `last_turns`, `quiet_subs` (`tasks/schema87.sql`). Code: `terminumd/src/boss/wakes/`
 (a new kind of wake joins at `Kind`, a new fact in `facts.rs`), `terminumd/src/tmux/hookstate_subs.rs`.
 
 **The Boss's text (AC-322).** The gate is AC-285's (`terminum-dispatcher.md` §9 "The typing gate", "Kept answers"), with any run's
