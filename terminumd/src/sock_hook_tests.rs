@@ -265,8 +265,7 @@ async fn ac285_a_slow_tmux_never_holds_a_start_or_a_prompt() {
 /// a helper's link, so these bodies are taken for as long as its words are (runlink.rs `UP`).
 #[tokio::test]
 async fn ac84_an_older_helpers_events_and_calls_are_taken() {
-    // its folder goes with the process: the store keeps the turn's end a moment after the hook's answer
-    let (_, app) = crate::testutil::app_with_tasks("hook-older");
+    let (root, app) = crate::testutil::app_with_tasks("hook-older");
     let link = crate::tmux::server::Link::Ssh { ssh: "unused".into(), args: vec!["alex@devbox.example".into()] };
     let server = crate::tmux::Server::new("devbox", "default", link, app.changed.clone());
     app.tmux.add_host(server.clone());
@@ -286,4 +285,6 @@ async fn ac84_an_older_helpers_events_and_calls_are_taken() {
     let stop = post(&format!(r#"{{"agent": "claude", "cwd": "/home/alex/api", "event": "Stop", "round_usage": true, "session": "s1", "turn": "p1", {at}}}"#)).await;
     assert_eq!(stop.status(), StatusCode::NO_CONTENT, "never held back: this helper cannot carry the plan's question");
     assert!(!app.hooks.working(&key), "its Stop ends the turn");
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
 }
