@@ -195,6 +195,15 @@ async fn ac162_a_window_closed_at_the_program_s_question_is_a_start_that_failed(
         }
     }).await.expect("the closed window is seen");
     assert_eq!(state().1, "Session did not start: its window is gone");
+    // closed once its prompt was typed: whatever the start waited for went with its window
+    let typed = store(&app, move |tx| {
+        let s = schedule(tx, 2, every_15());
+        let (task, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        let run = pressed(tx, &task, Some(fire))?;
+        runs::change(tx, &run.id, |r| r.state = runs::Phase::Typed)
+    }).await.unwrap();
+    super::super::start::did_not_start(&app, &typed, Some((&app.tmux.local, &pane)), super::super::start::StartMiss::Other("the prompt was not taken in 30 s")).await;
+    assert_eq!(app.tasks.with(|tx| schedules::listed(tx, NOW + 11 * 60)).unwrap()[1]["failed_why"], "Session did not start: its window is gone");
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }

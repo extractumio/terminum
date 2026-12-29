@@ -4,7 +4,6 @@
 //! a human or an agent linked, once its server's full list lacks it or the server started anew.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use rusqlite::Transaction;
@@ -15,16 +14,15 @@ use crate::tasks::store::DISPATCHER;
 
 /// Why a task left IN PROGRESS when its session's tmux server started anew.
 pub const SERVER_ANEW: &str = "Its session closed with this task open, without a result: its tmux server started anew.";
-/// What closed a session when nobody closed it in terminum, an `exit` typed in its page included.
-const BY_ITSELF: &str = "its shell ended or tmux closed it, nobody in terminum did";
-/// Who closed a session is known this long: its server's next list, or the walk, asks.
-const KNOWN_FOR: Duration = Duration::from_secs(24 * 3600);
+/// What is known of a close `Closers` holds nobody for: an `exit` typed in its page is one, and so is a close
+/// before terminumd started, or one tmux did not answer.
+const NO_RECORD: &str = "terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it";
 
 /// Why a task left IN PROGRESS when its session closed: by `who` in terminum, or by itself.
 pub fn session_closed(who: Option<&str>) -> String {
     match who {
         Some(who) => format!("Its session was closed by {who} with this task open, without a result."),
-        None => format!("Its session closed with this task open, without a result: {BY_ITSELF}."),
+        None => format!("Its session closed with this task open, without a result; {NO_RECORD}."),
     }
 }
 
@@ -32,7 +30,7 @@ pub fn session_closed(who: Option<&str>) -> String {
 pub(super) fn window_closed(who: Option<&str>) -> String {
     match who {
         Some(who) => format!("Its window was closed by {who}."),
-        None => format!("Its window was closed: {BY_ITSELF}."),
+        None => format!("Its window was closed; {NO_RECORD}."),
     }
 }
 
@@ -44,38 +42,43 @@ pub(super) fn start_lost(app: &Shared, r: &super::runs::Run) -> String {
     }
 }
 
-/// The sessions closed in terminum, by pane key: who closed each, and when.
+/// The sessions closed in terminum since terminumd started, by pane key: who closed each. A pane's number names it
+/// alone for its server's life.
 #[derive(Default)]
-pub struct Closers(Mutex<HashMap<String, (String, Instant)>>);
+pub struct Closers(Mutex<HashMap<String, String>>);
 
 impl Closers {
-    /// Who closed `key` in terminum; none: nobody did.
+    /// Who closed `key` in terminum, if that is known.
     pub fn who(&self, key: &str) -> Option<String> {
-        self.0.lock().get(key).map(|(who, _)| who.clone())
+        self.0.lock().get(key).cloned()
     }
 
-    /// The server of `prefix` started anew: its pane numbers name other panes.
-    pub fn forget(&self, prefix: &str) {
-        self.0.lock().retain(|key, _| !key.starts_with(prefix));
+    /// The server of `prefix` started anew: its pane numbers name other panes from here on. Who closed the old ones.
+    pub fn take(&self, prefix: &str) -> HashMap<String, String> {
+        self.0.lock().extract_if(|key, _| key.starts_with(prefix)).collect()
     }
 
-    fn put(&self, key: &str, who: (String, Instant)) -> Option<(String, Instant)> {
+    /// Whether `who` is the first to close `key`.
+    fn first(&self, key: &str, who: &str) -> bool {
         let mut all = self.0.lock();
-        all.retain(|_, (_, at)| at.elapsed() < KNOWN_FOR);
-        all.insert(key.to_string(), who)
+        let first = !all.contains_key(key);
+        if first {
+            all.insert(key.to_string(), who.to_string());
+        }
+        first
     }
 }
 
-/// Closes session `key` for `who`, their name: known before tmux is asked, as its list may lack the pane before its answer
-/// is here. One that did not close is still whoever's closed it before, or nobody's.
+/// Closes session `key` for `who`, their name: known before tmux is asked, as its list may lack the pane before its
+/// answer is here. A close that failed names nobody; the log keeps who asked and why it failed.
 pub async fn close(app: &Shared, key: &str, who: &str) -> Result<(), String> {
     let closers = &app.dispatcher.closers;
-    let before = closers.put(key, (who.to_string(), Instant::now()));
+    let first = closers.first(key, who);
     let done = crate::page::sessions::kill(app, key).await;
-    if done.is_err() {
-        match before {
-            Some(first) => { closers.put(key, first); }
-            None => { closers.0.lock().remove(key); }
+    if let Err(error) = &done {
+        tracing::warn!(event = "session.not_closed", key = %key, by = %who, error = %error);
+        if first {
+            closers.0.lock().remove(key);
         }
     }
     done
@@ -97,11 +100,28 @@ pub fn sessions_closed(tx: &Transaction, prefix: &str, every: &HashSet<String>, 
         (like, now - settle()), |r| Ok((r.get(0)?, r.get(1)?)))?;
     let mut moved = 0;
     for (task, key) in open {
-        if !every.contains(&key) && session_ended(tx, &task, &session_closed(closers.who(&key).as_deref()), now)? {
+        if every.contains(&key) {
+            continue;
+        }
+        let who = closers.who(&key);
+        if session_ended(tx, &task, &session_closed(who.as_deref()), now)? {
+            tracing::info!(event = "task.session_gone", task = %task, key = %key, by = who.as_deref().unwrap_or("no record"));
             moved += 1;
         }
     }
     Ok(moved)
+}
+
+/// The tasks IN PROGRESS whose sessions were closed in terminum (`by`: pane key, who) on a server that ended with its
+/// last one and started anew: said before their links drop (`tasks::projects::links_dropped`).
+pub fn closed_with_server(tx: &Transaction, by: &HashMap<String, String>, now: i64) -> Result<(), String> {
+    for (key, who) in by {
+        let tasks: Vec<String> = rows(tx, "SELECT id FROM tasks WHERE session_key = ?1", [key], |r| r.get(0))?;
+        for task in tasks {
+            session_ended(tx, &task, &session_closed(Some(who)), now)?;
+        }
+    }
+    Ok(())
 }
 
 /// Task `task` (its store key), its session gone, FAILED with `why` when it is IN PROGRESS. One a Dispatcher run still holds is

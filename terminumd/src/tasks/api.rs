@@ -60,6 +60,11 @@ pub(crate) async fn snapshot<T: Send + 'static>(app: &Shared, read: impl FnOnce(
     off(move || store.snapshot(super::store::SCHEMA_VERSION, read)).await
 }
 
+/// The human's name, as it stands in a task's history and the log.
+pub(crate) async fn human_name(app: &Shared) -> String {
+    snapshot(app, |tx| super::ops::user_name(tx, super::store::HUMAN)).await.unwrap_or_else(|_| "A human".into())
+}
+
 pub(crate) fn answer<T: Serialize>(done: Result<T, String>) -> Response {
     match done {
         Ok(v) => Json(v).into_response(),

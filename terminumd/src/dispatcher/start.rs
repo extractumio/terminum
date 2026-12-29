@@ -194,8 +194,12 @@ pub(super) async fn marked_command(server: &Server, pane: &str, run: &str, line:
     gate::guarded(&client, run, pane, line, false).await
 }
 
+/// What tmux says of a pane that is gone.
+const NO_PANE: &str = "can't find pane";
+
 pub(super) enum StartMiss<'a> {
     Exit(i32),
+    Gone,
     Other(&'a str),
 }
 
@@ -226,14 +230,18 @@ fn codex_resume_missing(tx: &rusqlite::Transaction, run: &mut Run, words: &str) 
 
 /// Report a start error with the screen's last rows, redacted; the window stays (AC-121, AC-122).
 pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss: StartMiss<'_>) {
-    let rows = match at {
-        Some((s, pane)) => s.run(format!("capture-pane -p -J -t {pane}")).await.unwrap_or_default(),
-        None => Vec::new(),
+    let (rows, miss) = match at {
+        Some((s, pane)) => match s.run(format!("capture-pane -p -J -t {pane}")).await {
+            Err(e) if e.contains(NO_PANE) => (Vec::new(), StartMiss::Gone),   // whatever it waited for, it went with its window
+            read => (read.unwrap_or_default(), miss),
+        },
+        None => (Vec::new(), miss),
     };
     let tail: Vec<&str> = rows.iter().map(String::as_str).rev().skip_while(|l| l.trim().is_empty()).take(20).collect::<Vec<_>>().into_iter().rev().collect();
     let (exit, why) = match miss {
         StartMiss::Exit(NO_FOLDER) => (None, crate::tasks::failure::no_folder(&r.folder)),
         StartMiss::Exit(code) => (Some(code), format!("the program ended with exit {code}")),
+        StartMiss::Gone => (None, super::closed::start_lost(app, r)),
         StartMiss::Other(why) => (None, why.to_string()),
     };
     let shown = crate::sent::redact(&tail.join("\n"));
@@ -358,7 +366,7 @@ async fn watching(app: &Shared, id: &str) {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             }
-            return did_not_start(app, &r, None, StartMiss::Other(&super::closed::start_lost(app, &r))).await;
+            return did_not_start(app, &r, None, StartMiss::Gone).await;
         };
         if let Some(code) = exit_of(&server, &pane).await {
             return did_not_start(app, &r, Some((&server, &pane)), StartMiss::Exit(code)).await;
@@ -372,8 +380,8 @@ async fn watching(app: &Shared, id: &str) {
         } else {
             let read = gate::read(&server, &pane, &r.kind).await;
             // its window closed, also under a question nobody answers any more; a link that is down says nothing
-            if read.as_ref().is_err_and(|e| e.contains("can't find pane")) {
-                return did_not_start(app, &r, None, StartMiss::Other(&super::closed::start_lost(app, &r))).await;
+            if read.as_ref().is_err_and(|e| e.contains(NO_PANE)) {
+                return did_not_start(app, &r, None, StartMiss::Gone).await;
             }
             match read.unwrap_or(Screen::Unknown) {
                 Screen::Asks if r.state != Phase::Asking => now_asking(app, &r).await,

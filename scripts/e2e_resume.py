@@ -99,7 +99,7 @@ def main():
         # 2. a window closed by hand, its server running on
         tmux_on(SOCKET, "kill-pane", "-t", b_key.rsplit(":", 1)[1])
         check("AC-205 a window closed by hand is no server's end: FAILED, nothing resumed",
-              wait_for(lambda: w.get(b).get("status") == "FAILED", bool, 20, 0.5, last=True) and "Its window was closed." in w.history(b)
+              wait_for(lambda: w.get(b).get("status") == "FAILED", bool, 20, 0.5, last=True) and "Its window was closed; terminum has no record of who closed it" in w.history(b)
               and "resumes it" not in w.history(b), w.history(b))
         # 1. the server ends under A's and C's runs and is back, their agent's slots lowered to one meanwhile
         st, said = w.call(f"/api/task-agents/{w.agent}", "PATCH", {**w.given, "at_once": 1})

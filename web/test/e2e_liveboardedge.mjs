@@ -372,7 +372,7 @@ ${"z".repeat(400)}
       const id = await make("its pane closes", { session: key }); await j(`/api/tasks/${id}`, "PATCH", { status: "IN PROGRESS" }); await open();
       tmux("kill-pane", "-t", pane);
       check("AC-113 a closed pane is said, and its task in progress is FAILED", await until(async () => /session closed/.test(await page.textContent(card(id))) && await st(id) === "FAILED", 8000), `${await st(id)}: ${await page.textContent(card(id))}`);
-      check("  its history says why", (await j(`/api/tasks/${id}`)).history.some((e) => e.text === "Its session closed with this task open, without a result: its shell ended or tmux closed it, nobody in terminum did."));
+      check("  its history says why", (await j(`/api/tasks/${id}`)).history.some((e) => e.text === "Its session closed with this task open, without a result; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it."));
     },
     async closed_on_a_page() {
       const pane = newPane("closedhere"), key = await keyOf(pane);

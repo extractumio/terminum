@@ -11,6 +11,7 @@ runs a schedule now.
 """
 import json
 import os
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -63,7 +64,7 @@ def main():
     def tool(called, **args):
         return f"{shlex.quote(BIN)} tool {called} {shlex.quote(json.dumps(args))}"
 
-    def accept_manager(key, number):
+    def accept(key, number, whose="the manager's"):
         """The shell stand-in takes its first prompt, as an agent does, before the scaled startup deadline."""
         wait_layout(ws, lambda gs: any(it["id"] == key for g in gs for it in g["items"]), 10)
         event = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": f"roles-manager-{number}", "cwd": work, "prompt": "Manage this test project."})
@@ -74,7 +75,7 @@ def main():
             with sqlite3.connect(f"file:{os.path.join(t.app, 'kanban.sqlite')}?mode=ro", uri=True) as db:
                 return db.execute("SELECT state FROM runs WHERE pane_key = ?", [key]).fetchone()
 
-        check("setup: the manager's shell stand-in acknowledges startup", rc == "0" and wait_for(state, lambda s: s == ("working",), 10, 0.2), out)
+        check(f"setup: {whose} shell stand-in acknowledges startup", rc == "0" and wait_for(state, lambda s: s == ("working",), 10, 0.2), out)
 
     try:
         t.start()
@@ -94,7 +95,7 @@ def main():
         check("setup: + Session opens the manager's session", st == 200 and said.get("key"), said)
         boss_key = said["key"]
         boss = boss_key.rsplit(":", 1)[1]
-        accept_manager(boss_key, 1)
+        accept(boss_key, 1)
         st, said = call(f"/api/task-projects/{project}/session", "POST", {"agent": shell, "grid": [101, 31]})
         other_key = said["key"]
         other = other_key.rsplit(":", 1)[1]
@@ -102,7 +103,7 @@ def main():
         kept = tmux("show-options", "-t", tmux("display", "-p", "-t", boss, "#{session_name}").strip() + ":", "default-size").strip()
         check("AC-13 + Session's window starts at the grid its request names, in a session made for it and in one that stands; no size stays on the session",
               sizes == ["97x33", "101x31"] and kept == "", (sizes, kept))
-        accept_manager(other_key, 2)
+        accept(other_key, 2)
 
         marked = lambda gs: all(it.get("manager") for g in gs for it in g["items"] if it["id"] in (boss_key, other_key)) and any(it["id"] == other_key for g in gs for it in g["items"])  # noqa: E731
         rows = {it["id"]: it for g in wait_layout(ws, marked, 10) for it in g["items"]}
@@ -229,6 +230,7 @@ def main():
         other_key = (wait_for(lambda: call(f"/api/tasks/{worked}")[1].get("session"), bool, 20, 0.3, last=True) or {}).get("key")
         check("setup: run_task opens a worker's session to type into", rc == "0" and other_key, out)
         other = other_key.rsplit(":", 1)[1]
+        accept(other_key, 3, "the worker's")
         mark = os.path.join(work, "typed-by-manager")
         out, rc = typed(boss, tool("send_to_session", session=other_key, text=f"echo sent > {mark}"))
         check("AC-179 send_to_session types into another session of the project, with Enter", rc == "0" and wait_for(lambda: os.path.exists(mark), bool, 10, 0.2), out)
@@ -243,9 +245,9 @@ def main():
         out, rc = typed(boss, tool("close_session", session=other_key))
         gone = wait_for(lambda: tmux("list-panes", "-a", "-F", "#{pane_id}").split(), lambda panes: other not in panes, 10, 0.2, last=True)
         check("AC-179 close_session ends another session of the project", rc == "0" and other not in gone, out)
-        said = wait_for(lambda: [e.get("text") for e in call(f"/api/tasks/{worked}")[1]["history"]], lambda texts: any("its window was closed by Shell · manager" in (text or "") for text in texts), 40, 0.5, last=True)
-        # a shell stands in for its agent, so its start is still under way
-        check("AC-113 its task says the manager closed it, by its name", "Session did not start: its window was closed by Shell · manager" in (said or []), said)
+        said = wait_for(lambda: [e.get("text") for e in call(f"/api/tasks/{worked}")[1]["history"]], lambda texts: "Its window was closed by Shell · manager." in texts, 40, 0.5, last=True)
+        check("AC-113 its task says the manager closed it, by its name", "Its window was closed by Shell · manager." in (said or []), said)
+        check("AC-179 and the log says from where", re.search(rf"manager\.closed.*{re.escape(other_key)}.*{re.escape(boss_key)}", open(t.log_path).read()), t.log()[-300:])
 
         # agents and schedules by the manager, and a schedule run now
         out, rc = typed(boss, tool("create_agent", name="Second", kind="claude", command=f"python3 -I {FAKE} {BIN} --kind claude"))

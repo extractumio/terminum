@@ -536,10 +536,10 @@ Scenario: AC-113 happy path — a session closes
   And WAIT FOR HUMAN, TODO, DONE and FAILED keep theirs: a human's step, work not begun, or work over
   And its history says one of, <who> the human's name on a page's Close Session or the manager's on its close_session:
     | "Its session was closed by <who> with this task open, without a result." |
-    | "Its session closed with this task open, without a result: its shell ended or tmux closed it, nobody in terminum did." |
+    | "Its session closed with this task open, without a result; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it." |
     | "Its session closed with this task open, without a result: its tmux server started anew." |
-  And a run's task says so of its window: "Its window was closed by <who>.", "Its window was closed: its shell ended or tmux closed it, nobody in terminum did.", or while it starts "Session did not start: its window was closed by <who>", "… its window is gone"
-  And a close that failed names nobody; who closed a session is held in memory for a day, so a terminumd restarted between the close and its server's next list says that nobody in terminum did
+  And a run's task says so of its window: "Its window was closed by <who>.", "Its window was closed; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it.", or while it starts "Session did not start: its window was closed by <who>", "… its window is gone"
+  And the first who closed it is named, also when its tmux server ended with it, its last session; a close that failed or that tmux did not answer names nobody, the log says who asked; who closed a session is held in memory, so a terminumd restarted before the reason is written has no record either
   And closing a pane holding an open task names it in the ask: "Close the session api? API-12 is open in it."
 ```
 

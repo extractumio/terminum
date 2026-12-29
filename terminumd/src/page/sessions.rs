@@ -407,8 +407,7 @@ async fn move_window(app: &Shared, id: &str, to: &str) -> Result<(), String> {
 
 /// Close Session (the page asked first), by the human signed in there.
 async fn close(app: &Shared, page: &Page, id: &str) -> Result<(), String> {
-    use crate::tasks::{api::store, store::HUMAN, users::user_name};
-    let who = store(app, |tx| user_name(tx, HUMAN)).await.unwrap_or_else(|_| "a human".into());
+    let who = crate::tasks::api::human_name(app).await;
     crate::dispatcher::closed::close(app, id, &who).await?;
     tracing::info!(event = "session.closed", key = %id, by = %who, page = page.id, web = page.web);
     Ok(())

@@ -69,10 +69,12 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
         save(app).await;
     }
     if closed == Closed::All {
-        app.dispatcher.closers.forget(&prefix);
         links_changed(app, {
-            let prefix = prefix.clone();
-            move |tx, now| stored::links_dropped(tx, &prefix, now)
+            let (prefix, by) = (prefix.clone(), app.dispatcher.closers.take(&prefix));
+            move |tx, now| {
+                crate::dispatcher::closed::closed_with_server(tx, &by, now)?;
+                stored::links_dropped(tx, &prefix, now)
+            }
         }).await;
     }
     let live: HashSet<String> = every.iter().cloned().collect();
@@ -92,7 +94,7 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
 /// The server of `prefix` was restored (AC-15; `panes`: old id, new id, its kept panes paired
 /// with themselves): its sessions keep their projects and bookmarks, before its lists are read.
 pub async fn restarted(app: &Shared, prefix: &str, panes: &[(String, String)]) {
-    app.dispatcher.closers.forget(prefix);
+    app.dispatcher.closers.take(prefix);
     ready(app).await;
     if app.projects.lock().restarted(prefix, panes) {
         save(app).await;

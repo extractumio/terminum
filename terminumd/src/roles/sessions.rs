@@ -133,6 +133,6 @@ async fn typed(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, text: 
 pub async fn close(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
     let (key, ..) = other(app, boss, args, "close").await?;
     crate::dispatcher::closed::close(app, &key, &boss.name).await?;
-    tracing::info!(event = "manager.closed", key = %key, by = %boss.name);
+    tracing::info!(event = "manager.closed", key = %key, by = %boss.name, from = %boss.key);
     Ok(format!("{key} is closed: its program ended. A task its agent ran is no longer held by a session: list_runs and get_task say where it stands."))
 }
