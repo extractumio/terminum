@@ -5,8 +5,8 @@
 //! alone, never the tmux server it started (which lives in the service's cgroup), so the
 //! terminals outlive restarts, upgrades and an uninstall, as under launchd. `OOMPolicy=continue`:
 //! a program of a terminal the kernel ends for memory does not end terminumd. `TasksMax=infinity`:
-//! the terminals' programs have the user's limit of processes, as in a login session, not a
-//! service's default. systemctl is only ever called for the live label when the folders are the
+//! the terminals' processes are not held to systemd's default limit for one service; the user's and
+//! the machine's hold. systemctl is only ever called for the live label when the folders are the
 //! real home's, so a test cannot replace the live service.
 
 use std::path::{Path, PathBuf};

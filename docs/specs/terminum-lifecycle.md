@@ -97,7 +97,7 @@ Scenario: AC-08 happy path — on a Linux server
   And a root with spaces is accepted: the quoted ExecStart and Environment paths preserve them, and terminumd opens its log itself (AC-196)
   And a stop (an upgrade, a rollback, "terminum restart", "terminum uninstall") ends terminumd alone: KillMode=process keeps the tmux server it started, in the service's cgroup, and every terminal with it
   And when memory runs out and the kernel ends a program of a terminal, a compiler for one, terminumd runs on: OOMPolicy=continue, as the terminals share the service's cgroup
-  And the terminals' programs start as long as the user's own limit of processes has room, as in a login session: TasksMax=infinity, not the 15% of the machine's that systemd gives a service
+  And the service adds no limit of its own on the terminals' processes, as a login session adds none: TasksMax=infinity, in place of systemd's default for a service, 15% of the machine's; the user's and the machine's limits hold
   And while "loginctl show-user" says Linger=no, the install and "terminum status" say "linger is off: terminumd and its terminals end when you log out; to keep them from boot and after logout: sudo loginctl enable-linger <user>" (never run by terminum)
   And with no desktop (no DISPLAY nor WAYLAND_DISPLAY) nothing is opened: install and "terminum open" say "From your computer: ssh -L 48080:127.0.0.1:48080 <this server>, then open http://127.0.0.1:48080/", then how tailscale serve publishes it
   And "Reveal in Finder" and "Open with Default App" are not offered (terminumd's proof says "apps": false) and their API answers 501 "Finder and default apps are on macOS only"

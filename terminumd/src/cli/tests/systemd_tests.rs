@@ -78,6 +78,18 @@ fn start_writes_the_unit_reloads_lets_a_failed_one_start_enables_and_restarts() 
 }
 
 #[test]
+fn ac08_an_installed_service_gets_the_new_unit_at_its_next_start() {
+    let home = Home::new();
+    let (ctx, bin) = ctx(&home);
+    std::fs::create_dir_all(&ctx.units).unwrap();
+    std::fs::write(systemd::unit_path(&ctx), systemd::unit(&ctx).replace("TasksMax=infinity\n", "")).unwrap();
+    systemd::start(&ctx).unwrap();
+    assert_eq!(std::fs::read_to_string(systemd::unit_path(&ctx)).unwrap(), systemd::unit(&ctx));
+    let calls = calls(&bin);
+    assert!(calls[0].ends_with("daemon-reload") && calls.last().unwrap().contains(" restart "), "read again before the restart: {calls:?}");
+}
+
+#[test]
 fn no_user_manager_is_said_and_the_live_label_stays_in_the_real_home() {
     let home = Home::new();
     let (mut ctx, bin) = ctx(&home);
