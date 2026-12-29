@@ -47,6 +47,8 @@ export async function liveSupervisor(page, opts) {
       && b.settings.level === "operator" && !b.settings.charter.never.length;
   }));
 
+  await liveNever(page, panel, () => j(`${api.path}/settings`));
+
   await panel.getByText("Detectors and mutes", { exact: true }).click();
   const detector = panel.locator(`details[data-section="${RULE}"]`);
   await panel.getByText(RULE, { exact: true }).click();
@@ -59,6 +61,14 @@ export async function liveSupervisor(page, opts) {
   await page.click("#supervisoron");
   check("AC-222 the live switch attaches its project independently",
     await until(async () => (await j(api.path)).enabled && !(await j(web.path)).enabled));
+  await until(async () => (await j(api.path)).attachment, 30000);
+  await page.click("#supervisorrefresh");
+  check("AC-222 a scanned project's tab shows the built-in watchdogs and no error",
+    await until(() => panel.getByText("self.collector_dead — Built-in watchdog.", { exact: true }).isVisible())
+    && await page.isHidden("#supervisorswitcherror") && await page.isHidden("#supervisorsaveerror"));
+  const windows = (await j(`${api.path}/settings`)).detector_defaults;
+  check("AC-222 the real settings name no window for a detector of the present state",
+    windows["flow.stuck"].window_days === null && windows[RULE].window_days > 0);
 
   const set = await j(`${web.path}/settings`, "PUT", { revision: 0, settings: { detectors: { [RULE]: { threshold: { absolute: 0 } } } } });
   if (set.code !== 200) throw new Error(set.error);
@@ -95,6 +105,24 @@ export async function liveSupervisor(page, opts) {
   await j(api.path, "PUT", { enabled: false });
   await j(web.path, "PUT", { enabled: false });
   await liveBreaker(page, opts, j, web);
+}
+
+/** AC-213: a fact follows its never line as the owner rewrites it, and is untied when the line is removed; both save. */
+async function liveNever(page, panel, read) {
+  const list = panel.getByLabel("Never list, one rule per line");
+  const saves = async (never, tie) => {
+    await list.fill(never);
+    await page.click("#supervisorok");
+    return until(async () => {
+      const { charter } = (await read()).settings;
+      return charter.never[0] === never && charter.never_checks?.["arch.migration_edited"] === tie;
+    });
+  };
+  check("AC-213 the real save takes a rewritten never line with the fact tied to it",
+    await saves("Never release without review", "Never release without review") && await page.isHidden("#supervisorsaveerror"));
+  await list.fill("");
+  check("AC-213 the real save takes a list the tied line was removed from, and unties its fact",
+    await saves("Keep main green", undefined) && await page.isHidden("#supervisorsaveerror"));
 }
 
 /** AC-240: a date of the charter that passed asks nobody: it is listed, and its key opens the settings on the board. A

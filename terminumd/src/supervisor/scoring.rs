@@ -17,7 +17,7 @@ impl Rule {
             FailedRepeat | VerifyRed | DiffOutlier => (0, 1),
             // Several tasks or one process, code or measurement area; hours of correction.
             FailedWithoutReason | LeadTime | BacklogGrowth | ScheduleHealth | Returned | Flaky | QueueGrowth | LimitNear
-                | AskRate | AgentScorecard | Misrouted | Involvement | Operations | GuardBroken
+                | AskRate | AgentScorecard | Involvement | Operations | GuardBroken
                 | ReleaseTime | Releases | Allocation | External | AnswerLatency | PriorityChurn
                 | OwnerLoad | RubberStamp | SurfaceTouched | ReviewMissing | Hotspot | Dependency
                 | BugCluster | ProbeFailed => (1, 1),

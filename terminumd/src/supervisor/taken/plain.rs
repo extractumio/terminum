@@ -35,7 +35,6 @@ impl Rule {
             Self::SurfaceTouched => ("tasks that change files other parts rely on", "as the level of the change"),
             Self::ReviewMissing => ("changes that landed without the review they needed", "changes"),
             Self::RubberStamp => ("questions where you always take the recommended answer", "answers in a row"),
-            Self::Misrouted => ("work given to an agent too weak or too strong for it", "tasks"),
             Self::Flaky => ("checks that fail once and pass when run again", "repeated checks or failed nightly runs"),
             Self::Hotspot => ("large files that are changed and fixed all the time", "points of change, size and fixes"),
             Self::Dependency => ("new outside packages the code depends on", "packages"),

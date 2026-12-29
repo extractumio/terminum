@@ -14,7 +14,6 @@ use crate::tasks::ops::{self, rows};
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Surfaces {
-    pub t1: Vec<String>,
     pub t2: Vec<String>,
     pub t3: Vec<String>,
     pub t3_terms: Vec<String>,
@@ -22,7 +21,7 @@ pub(super) struct Surfaces {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Tier { T0, T1, T2, T3 }
+pub(super) enum Tier { T2 = 2, T3 = 3 }
 
 impl Tier {
     pub fn number(self) -> u8 { self as u8 }
@@ -38,7 +37,7 @@ impl Surfaces {
     pub fn enabled(&self) -> bool { !self.t2.is_empty() || !self.t3.is_empty() }
 
     pub fn validate(&self) -> Result<(), String> {
-        for patterns in [&self.t1, &self.t2, &self.t3, &self.existing_review, &self.t3_terms] {
+        for patterns in [&self.t2, &self.t3, &self.existing_review, &self.t3_terms] {
             if patterns.len() > 64 || patterns.iter().any(|p| p.trim().is_empty() || p.len() > 240
                 || p.chars().any(char::is_control)) {
                 return Err("Use at most 64 nonblank surface rules per field, each up to 240 bytes.".into());
@@ -59,7 +58,7 @@ impl Surfaces {
     }
 
     pub fn classify(&self, changes: &[Change]) -> Option<Match> {
-        let mut tier = Tier::T0;
+        let mut tier = None;
         let mut paths = Vec::new();
         let mut existing_review = true;
         for change in changes {
@@ -68,20 +67,16 @@ impl Surfaces {
                 if change.added { Tier::T2 } else { Tier::T3 }
             } else if matches(&self.t2) {
                 Tier::T2
-            } else if matches(&self.t1) {
-                Tier::T1
             } else {
                 continue;
             };
-            tier = tier.max(found);
-            if found >= Tier::T2 {
-                existing_review &= matches(&self.existing_review);
-                paths.push(change.path.clone());
-            }
+            tier = tier.max(Some(found));
+            existing_review &= matches(&self.existing_review);
+            paths.push(change.path.clone());
         }
         paths.sort_unstable();
         paths.dedup();
-        (tier != Tier::T0).then_some(Match { tier, existing_review, paths })
+        tier.map(|tier| Match { tier, existing_review, paths })
     }
 }
 
@@ -218,7 +213,7 @@ pub(super) fn preview(map: &Surfaces, repo: &Path, tasks: Vec<PastTask>) -> Prev
         match task.text_tier.into_iter().chain(by_diff.map(|hit| hit.tier)).max() {
             Some(Tier::T2) => result.t2 += 1,
             Some(Tier::T3) => result.t3 += 1,
-            _ => {}
+            None => {}
         }
     }
     result
@@ -260,7 +255,7 @@ pub(crate) fn design_of(store: &crate::tasks::store::Store, project: &str, scope
     let Some(Watched { map, repo, target, .. }) = store.snapshot(super::SCHEMA, |tx| watched(tx, project))? else { return Ok(None) };
     let own = git::checkout(&repo)?;
     let target = git::local_output(&repo, &["rev-parse", "--verify", &target])?;
-    let gated = |changes: &[Change]| map.classify(changes).filter(|hit| hit.tier >= Tier::T2).map(|hit| hit.paths).unwrap_or_default();
+    let gated = |changes: &[Change]| map.classify(changes).map(|hit| hit.paths).unwrap_or_default();
     let range = |head: &str| {
         let base = fork(&repo, target.trim(), head)?;
         let paths = gated(&changes(&repo, &base, head)?);
@@ -297,7 +292,7 @@ pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::
         let Ok(target) = git::local_output(&repo, &["rev-parse", "--verify", &target]) else { continue };
         // the task's gate as the store has it beside the diff: one closed or changed since is told anew
         let tell = |key: &str, id: &str, from: &str, diff: &[Change], current: &dyn Fn(&Transaction, &ops::Task) -> Result<bool, String>| {
-            let Some(hit) = map.classify(diff).filter(|hit| hit.tier >= Tier::T2) else { return Ok(()) };
+            let Some(hit) = map.classify(diff) else { return Ok(()) };
             let (slot, seen) = (format!("{scope}/{key}"), serde_json::json!([from, revision, known.get(key), hit.tier.number(), hit.existing_review, hit.paths]));
             if SEEN.lock().as_ref().is_some_and(|kept| kept.get(&slot) == Some(&seen)) { return Ok(()); }
             let told = store.with(|tx| {

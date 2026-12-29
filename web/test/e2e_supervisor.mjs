@@ -10,7 +10,8 @@ import { takenFixture, checkTaken, checkBreakerKey, checkSettingsLink } from "./
 import { criticalLine } from "./e2e_supervisor_line.mjs";
 import { checkDesignReviews, checkReviewerSave, chooseReviewer, designReviews } from "./e2e_supervisor_reviewer.mjs";
 import { waitingHours, checkWaitingSave } from "./e2e_supervisor_waiting.mjs";
-import { ROOT, RULE, DATE, COMMAND, LITERAL, SETTINGS, DEFAULTS, SIGNAL, INCIDENT, HOLD, PROBLEM, SPENDING } from "./e2e_supervisor_fixtures.mjs";
+import { CHECKS, neverTies } from "./e2e_supervisor_never.mjs";
+import { ROOT, RULE, DATE, COMMAND, LITERAL, SETTINGS, STUCK, DEFAULTS, SIGNAL, INCIDENT, HOLD, PROBLEM, SPENDING } from "./e2e_supervisor_fixtures.mjs";
 const json = (route, obj, status = 200) => route.fulfill({ status, json: obj });
 async function fixture(page, theme) {
   const configuration = configFixture(DATE), taken = takenFixture(DATE);
@@ -48,7 +49,7 @@ async function fixture(page, theme) {
   let failedTest = true, refusedPreview = false;
   let refuseSave;
   const firstSave = new Promise((resolve) => { refuseSave = resolve; });
-  const view = () => ({ revision, settings: saved, detector_defaults: DEFAULTS, templates: TEMPLATES,
+  const view = () => ({ revision, settings: saved, detector_defaults: DEFAULTS, templates: TEMPLATES, never_checks: CHECKS,
     unset_probes: candidate ? ["latency"] : [], confirmed_probes: approved ? ["latency"] : [] });
   await page.route(/\/api\/task-projects\/[^/]+\/supervisor(?:[/?]|$)/, async (route) => {
     const req = route.request(), { pathname, searchParams } = new URL(req.url());
@@ -120,7 +121,8 @@ async function fixture(page, theme) {
     if (suffix === "") {
       if (method === "PUT") enabled = body.enabled;
       const attachment = enabled ? { limited_history: true, detectors: { [RULE]: { can_run: true, mode: "shadow", unavailable: [],
-        observed_thresholds: { failure_count: { min: 2, max: 3 } } } } } : null;
+        observed_thresholds: { failure_count: { min: 2, max: 3 } } }, "self.collector_dead": { can_run: true, mode: "live", unavailable: [] },
+        "self.fights": { can_run: false, mode: "off", unavailable: ["No history."] } } } : null;
       return json(route, { enabled, attachment, hook_overflow: enabled ? 3 : 0, holds: activeHolds() });
     }
     if (suffix === "/line") {
@@ -173,8 +175,8 @@ async function settingsTab(page, { calls, refuseSave }, suffix, phone) {
     && await page.isVisible("#supervisorok") && await page.isHidden("#projectok"));
   check("AC-245 the off tab lists the holds that remain in force",
     await panel.getByText("The Supervisor is off. Holds still in effect: Integration queue paused · Run stopped · API-2.", { exact: true }).isVisible());
-  check("AC-298 the short form omits unused inputs", await panel.getByLabel("Code host").count() === 0
-    && await panel.getByText("Allocation target", { exact: true }).count() === 0);
+  check("AC-298 the short form omits unused inputs", await panel.locator(".fieldrow, .sv-tick")
+    .filter({ hasText: /^(Code host|Allocation target|T1 internal boundaries)/ }).count() === 0);
   await chooseReviewer(panel);
   await openGroup(page, "Advanced settings");
   await openGroup(page, "Tier agents and rounds");
@@ -227,8 +229,17 @@ async function settingsTab(page, { calls, refuseSave }, suffix, phone) {
   check("AC-218 the project reports how many hooks exceeded tracking capacity",
     await page.getByText("Hook tracking missed data from 3 hook events", { exact: false }).isVisible());
   await openGroup(page, "Detectors and mutes");
+  check("AC-222 a scanned project's tab shows its detectors' state and the built-in watchdogs, and no error",
+    await until(() => panel.getByText("self.collector_dead — Built-in watchdog.", { exact: true }).isVisible())
+    && await panel.getByText("self.fights", { exact: false }).count() === 0
+    && await page.isHidden("#supervisorswitcherror") && await page.isHidden("#supervisorsaveerror"));
+  await openGroup(page, STUCK);
   await openGroup(page, RULE);
-  const kind = panel.getByLabel("Threshold", { exact: true });
+  const windows = (name) => panel.locator(`details[data-section="${name}"]`).getByLabel("Window, days").count();
+  check("AC-222 a detector of the present state has no window, and one off by default no settings",
+    await windows(RULE) === 1 && await windows(STUCK) === 0 && await panel.locator('details[data-section="drift.subagents"]').count() === 0);
+  await openGroup(page, STUCK);
+  const kind = panel.locator(`details[data-section="${RULE}"]`).getByLabel("Threshold", { exact: true });
   await kind.selectOption("absolute");
   const limit = panel.getByLabel("Limit", { exact: true });
   await limit.fill("-1");
@@ -266,6 +277,7 @@ async function settingsTab(page, { calls, refuseSave }, suffix, phone) {
   check("AC-222 export downloads the project pack with the default redaction choices",
     (await download).suggestedFilename() === "supervisor-settings.json"
     && calls.some(({ suffix, body }) => suffix === "/export" && !body.include_commands && !body.include_secrets));
+  await neverTies(page, panel, calls, suffix);
 }
 
 async function screen(page, suffix, phone) {

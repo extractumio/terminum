@@ -20,11 +20,20 @@ fn ac212_store_detector_catalog() {
     f.run("clean", "early", "agent", NOW - 100);
     f.transition("clean", NOW - 5, "IN PROGRESS", "DONE");
     let detectors: Vec<_> = Rule::ALL.iter().map(|rule| Fixture::detector(rule.id())).collect();
-    assert_eq!(detectors.len(), 48);
+    assert_eq!(detectors.len(), 47);
     let result = evaluate(&f.store, PROJECT, NOW, &detectors).unwrap();
     for detector in &result.detectors {
         assert!(detector.findings.is_empty(), "{} unexpectedly fired", detector.rule.id());
     }
+}
+
+// AC-222: the detectors whose query reads no window, so the tab offers none.
+#[test]
+fn ac222_detectors_of_the_present_state_have_no_window() {
+    let mut present: Vec<_> = Rule::ALL.iter().filter(|rule| !rule.windowed()).map(|rule| rule.id()).collect();
+    present.sort_unstable();
+    assert_eq!(present, ["drift.stale_plan", "flow.limit_near", "flow.main_red", "flow.queue_growth", "flow.starved", "flow.stuck",
+        "product.external", "product.feedback_age", "product.user_bug_age", "reports.critical", "reports.follow_up_age", "reports.unread_age"]);
 }
 
 #[test]
