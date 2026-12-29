@@ -101,7 +101,7 @@
   .item .tasktitle [role=button]::after { content: ""; position: absolute; inset: -13px 0; }
 }
 
-/* a project's Boss (terminum-boss.md AC-318): its group's first row, terminumd's words and their press under it, greyed while it is off */
+/* a project's Boss (terminum-boss.md AC-318): its group's first row, terminumd's words and their press under it, greyed while it is off; under another session's row, that a text of the Boss waits for it (AC-322) */
 .grp li.boss > .item { padding-right: calc(var(--icon-key-list) + 2 * var(--row-inset)); }   /* its marks in the other rows' column: it has no Clone */
 .grp li.boss.off > .item > :is(.txt, .st, .pbar) { opacity: .55; }
 .grp .bossline { margin: 0 var(--sp-2) var(--sp-1) 40px; font-size: var(--fs-meta); line-height: var(--lh-ui); color: var(--muted-text); overflow-wrap: anywhere; }

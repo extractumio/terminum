@@ -43,6 +43,9 @@ export function crownOf(item) {
   return crown;
 }
 
+/** Under a session's row while a text of its project's Boss waits for it (AC-322). */
+export const waitsLine = () => el("p", "bossline", "A Boss's message waits");
+
 /** The seat's row `li` of `project`: its state, and terminumd's words with their press. */
 export function dressSeat(li, boss, project) {
   li.classList.add("boss");

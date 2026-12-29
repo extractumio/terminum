@@ -257,6 +257,7 @@ body.board-page { margin: 0; overflow: hidden; background: var(--surface-0); col
 /* no state's mark: its title takes the state's column, which only the list's rows line up on (AC-134) */
 .csession .item:has(> .st:empty) > .txt { grid-column: 2 / -1; }
 .csession .st:empty { display: none; }
+.csession .bossline { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); color: var(--muted-text); }   /* a Boss's text waits for it (terminum-boss.md AC-322) */
 .csession .pbar { min-height: 22px; opacity: .75; }
 .csession .pbar.busy { opacity: 1; }
 .cdoing { display: block; padding-left: 20px; font-size: var(--fs-meta); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

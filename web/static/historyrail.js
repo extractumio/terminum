@@ -6,7 +6,7 @@ import { el } from "./listparts.js";
 import { icon } from "./icons.js";
 import { agentMark, agentName } from "./nav.js";
 import { button } from "./kanbanutil.js";
-import { SENDERS } from "./historyrows.js";
+import { RARE, SENDERS } from "./historyrows.js";
 import { $, NONE, addDays, count, dayLabel, dotOf, inkOf, projectLabel, shortDay, today } from "./msgpage.js";
 
 /** What a kind of the address is called: any agent's prompts, a shell's commands, one agent's by its name. */
@@ -43,7 +43,7 @@ export function drawRail({ state, facets, days, projects, change }) {
     ...agents.map(([a, n]) => one("kind", a, kindLabel(a), n, { sub: true, mark: agentMark({ agent: a }) })),
     one("kind", "shell", "Commands", facets.agent?.[""] ?? 0, { mark: agentMark({}) })]);
   const sent = (s) => facets.sender?.[s] ?? 0;
-  rows($("fsender"), Object.keys(SENDERS).filter((s) => s !== "manager" || sent(s) || state.sender === s).map((s) => one("sender", s, senderLabel(s), sent(s))));
+  rows($("fsender"), Object.keys(SENDERS).filter((s) => !RARE.includes(s) || sent(s) || state.sender === s).map((s) => one("sender", s, senderLabel(s), sent(s))));
   const t = today();
   const since = (label, from) => {
     const on = state.from === from && state.to === t;

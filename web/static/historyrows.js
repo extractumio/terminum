@@ -19,7 +19,9 @@ const LINES = 3;
 /** Tasks a row's head names; more are counted ("+2"). */
 const TASKS = 2;
 /** Who sent a message, by the store's user: its word, its hue's class (a task's comment's, taskwin.css), its icon, its title. */
-export const SENDERS = { human: ["You", "by-human"], dispatcher: ["Dispatcher", "by-system", "bot", "Dispatcher typed it, for a task"], manager: ["Manager", "by-agent", "crown", "A project's manager typed it (send_to_session)"] };
+export const SENDERS = { human: ["You", "by-human"], dispatcher: ["Dispatcher", "by-system", "bot", "Dispatcher typed it, for a task"], manager: ["Manager", "by-agent", "crown", "A project's manager typed it (send_to_session)"], boss: ["Boss", "by-agent", "crown", "A project's Boss typed it (send_to_session)"] };
+/** Senders the rail names only once they sent something. */
+export const RARE = ["manager", "boss"];
 
 /** `text` with terminumd's hit marks as <mark>s, into `box`; what goes before the first hit's line is left
  *  out when `short` and that line is past the first LINES (an ellipsis says so). */
