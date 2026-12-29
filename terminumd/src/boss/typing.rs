@@ -58,7 +58,7 @@ pub(crate) async fn try_one(app: &Shared, id: i64, sent: Option<i64>) -> Result<
         },
     };
     match missed {
-        Missed::NoAgent => waits(app, &text, "no coding agent is in front in it".into(), None).await,
+        Missed::NoAgent => waits(app, &text, missed.to_string(), None).await,
         // another conversation at two tries in a row: a program started in the pane may speak for it a moment
         Missed::NotNow(why) if why == ANOTHER && text.why == ANOTHER => ended(app, text, why).await,
         Missed::NotNow(why) => waits(app, &text, why, None).await,
@@ -82,9 +82,11 @@ async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Resu
     let stands = || {
         let (a, row) = (app.clone(), row.clone());
         async move {
-            let typing = store(&a.clone(), move |tx| kept::claim(&a, tx, id, sent)).await?;
-            let _ = row.set(typing);
-            Ok(())
+            match store(&a.clone(), move |tx| kept::claim(&a, tx, id, sent)).await {
+                Ok(Ok(typing)) => { let _ = row.set(typing); Ok(()) }
+                Ok(Err(why)) => Err(Missed::CalledOff(why)),
+                Err(error) => Err(Missed::NotNow(failed(&error))),
+            }
         }
     };
     let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text), Who::boss(&name, &text.facts.tasks), stands).await;
@@ -123,25 +125,30 @@ async fn ended(app: &Shared, text: Kept, why: String) -> Result<Tried, String> {
     Ok(Tried::Ended(why))
 }
 
+fn failed(error: &str) -> String {
+    format!("terminum's store failed: {error}")
+}
+
 /// Keeps `text` and tries it at once, as the call whose row of the journal is `sent`: what came of it, and whether it took
-/// the place of one kept before.
-pub(crate) async fn send(app: &Shared, text: Kept, sent: i64) -> Result<(Tried, bool), String> {
-    let _held = app.boss.sending.lock().await;
+/// the place of one kept before. `_held`: `still`'s, from before the call looked at its session.
+pub(crate) async fn send(app: &Shared, text: Kept, sent: i64, _held: &Still<'_>) -> Result<(Tried, bool), String> {
     let key = text.key.clone();
     let (id, replaced) = store(app, move |tx| kept::keep(tx, &text)).await?;
     app.boss.waits.lock().insert(key, id);
     // from here on it is kept, and the walk tries it whatever fails
     let tried = try_one(app, id, Some(sent)).await.unwrap_or_else(|error| {
         tracing::error!(event = "boss.kept", id, %error);
-        Tried::Waits(format!("terminum's store failed: {error}"))
+        Tried::Waits(failed(&error))
     });
     let _ = read(app).await;
     Ok((tried, replaced))
 }
 
+pub(crate) type Still<'a> = tokio::sync::MutexGuard<'a, ()>;
+
 /// No text is being typed while what this answers is held, and none is begun: a press that turns a Boss off waits for the
 /// one under way, so nothing is typed after it.
-pub(super) async fn still(app: &Shared) -> tokio::sync::MutexGuard<'_, ()> {
+pub(crate) async fn still(app: &Shared) -> Still<'_> {
     app.boss.sending.lock().await
 }
 

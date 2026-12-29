@@ -15,8 +15,10 @@ use crate::tmux::turnmark;
 pub(crate) const ANOTHER: &str = "it holds another conversation than the one the text was sent to";
 const HUMAN_THERE: &str = "a human was at its keys within the last minute";
 
+const MOVED: &str = "its agent's turn changed meanwhile";
+
 /// Why the words did not go.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Missed {
     /// no known coding agent is in front: in a shell the words would be a command
     NoAgent,
@@ -26,6 +28,15 @@ pub(crate) enum Missed {
     CalledOff(String),
     /// tmux took the words, and their Enter is not known to have gone
     NoEnter(String),
+}
+
+impl std::fmt::Display for Missed {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Missed::NoAgent => f.write_str("no coding agent is in front in it"),
+            Missed::NotNow(why) | Missed::CalledOff(why) | Missed::NoEnter(why) => f.write_str(why),
+        }
+    }
 }
 
 fn not_now(why: impl Into<String>) -> Missed {
@@ -41,8 +52,9 @@ pub(crate) struct Front {
     /// its last turn, where it is named; whether its hooks say it ended leaving a question to the user
     pub turn: Option<String>,
     pub asks: bool,
-    /// what its hooks' record said of all three
+    /// what its hooks' record said of all three, and the pane's own mark as it stood
     heard: Option<(String, String, bool)>,
+    mark: String,
 }
 
 /// The coding agent in front of pane `key`; none in front is `NoAgent`.
@@ -59,7 +71,7 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
     if !run.is_empty() && !crate::termtext::good_id(run) {
         return Err(not_now("its pane carries a mark that is not terminum's"));
     }
-    let mark = turnmark::parse(mark);
+    let (said, mark) = (mark, turnmark::parse(mark));
     let named = |said: &str| Some(said.to_string()).filter(|s| !s.is_empty());
     let heard = app.hooks.last_turn(key);
     let (session, turn, asks) = heard.as_ref().map_or((None, None, false), |(session, turn, asks)| (named(session), named(turn), *asks));
@@ -67,7 +79,7 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
     let marked = mark.as_ref().filter(|m| session.as_ref().is_none_or(|s| *s == m.session));
     let asks = asks || marked.is_some_and(|m| m.asks && turn.as_ref().is_none_or(|t| *t == m.turn));
     let turn = turn.or_else(|| marked.and_then(|m| named(&m.turn)));
-    Ok(Front { run: run.to_string(), turn, asks, heard, conversation: session.or(mark.map(|m| m.session)) })
+    Ok(Front { run: run.to_string(), turn, asks, heard, mark: said.to_string(), conversation: session.or(mark.map(|m| m.session)) })
 }
 
 /// Whether run `id`'s session takes no words but its own prompt's: a Supervisor round's, a batch's integration task's,
@@ -79,9 +91,9 @@ pub(crate) fn takes_only_its_prompt(tx: &rusqlite::Transaction, id: &str) -> Res
 /// Pastes `text` into pane `key` as `who`'s and sends it, only while the pane holds `conversation`, its turn over, its
 /// box empty, in no mode, and nobody was at its keys for a minute, by a page or a terminal attached by hand; read once
 /// more before the paste and before the Enter, its last turn still the one `at` found. `stands` is the caller's own word
-/// each of these two times, the pane's typing queue held: its first no types nothing.
+/// each of these two times, the pane's typing queue held: its no before the paste is what this answers.
 pub(crate) async fn type_into<F, Fut>(app: &Shared, key: &str, at: &Front, conversation: &str, text: &str, who: Who, stands: F) -> Result<(), Missed>
-where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), String>> + Send {
+where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), Missed>> + Send {
     let (server, pane) = app.tmux.resolve(key).ok_or_else(|| not_now(UNREAD))?;
     let (server, pane) = (&*server, pane.as_str());
     let later = &app.dispatcher.later;
@@ -103,6 +115,9 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), String>> + Send {
         Ok(turn) => turn,
         Err(why) => return Err(not_now(why.why(ANOTHER))),
     };
+    if turn.as_ref().is_some_and(|turn| *turn != at.mark) {
+        return Err(not_now(MOVED));
+    }
     let since = Instant::now().checked_sub(quiet()).unwrap_or_else(Instant::now);
     let by = Admitted { mark: Some(at.run.as_str()).filter(|run| !run.is_empty()), turn: turn.as_deref(), asker: Some(conversation) };
     let open = match open_theirs(app, server, pane, by, text, since).await {
@@ -111,18 +126,22 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), String>> + Send {
         Err(Undelivered { lasting: true, .. }) => return Err(not_now("its program changed meanwhile")),
         Err(Undelivered { miss, .. }) => return Err(not_now(miss.to_string())),
     };
-    let no = std::sync::OnceLock::new();
+    let no = std::sync::OnceLock::<Missed>::new();
     let (no, stands) = (&no, &stands);
     let went = open.deliver(who, || async move {
         nobody().await?;
         if app.hooks.last_turn(key) != at.heard {
-            return Err("its agent's turn changed meanwhile".to_string());
+            return Err(MOVED.to_string());
         }
-        stands().await.inspect_err(|why| drop(no.set(why.clone())))
+        stands().await.map_err(|missed| {
+            let why = missed.to_string();
+            let _ = no.set(missed);
+            why
+        })
     }).await;
     went.map_err(|Undelivered { miss, pasted, .. }| match no.get() {
         _ if pasted => Missed::NoEnter(format!("{miss}{MAY_STAND}")),
-        Some(why) => Missed::CalledOff(why.clone()),
+        Some(missed) => missed.clone(),
         None => not_now(miss.to_string()),
     })
 }

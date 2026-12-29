@@ -294,6 +294,12 @@ impl Control {
         !self.alive() || [NOT_ANSWERED, NOT_CONNECTED, NOT_KEEPING_UP].contains(&error)
     }
 
+    /// Whether the command `error` answers may have reached tmux all the same: the link failed under it, and it was not one
+    /// refused here, unsent, for too many before it.
+    pub fn may_have_gone(&self, error: &str) -> bool {
+        self.no_answer(error) && error != NOT_KEEPING_UP
+    }
+
     pub fn alive(&self) -> bool {
         self.alive.load(Ordering::Relaxed)
     }

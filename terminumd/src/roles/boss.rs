@@ -155,7 +155,7 @@ fn ended(tx: &Transaction, row: i64, call: &Call, done: Result<String, String>, 
     let (refused, said) = match done { Ok(said) => (said.starts_with(super::tasks::NOT_STARTED), said), Err(said) => (true, said) };
     let left = if refused { left(tx, call, &said, before)? } else { String::new() };
     let waits = match call.tool.as_str() { RUN => said.contains(super::tasks::WAITS), SEND => said.starts_with(bosssend::KEPT), _ => false };
-    let outcome = match refused { false if waits => Outcome::Waits, false => Outcome::Done, true if left.is_empty() => Outcome::Refused, true => Outcome::Partly };
+    let outcome = match refused { false if waits => Outcome::Waits, false => Outcome::Done, true if left.is_empty() && !said.contains(MAY_STAND) => Outcome::Refused, true => Outcome::Partly };
     journal::end(tx, row, outcome, &format!("{left}{}", without_text(tx, call, &said)?), None, ops::now())
 }
 

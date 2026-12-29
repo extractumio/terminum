@@ -72,6 +72,11 @@ pub fn by_task(tx: &Transaction, key: &str) -> Result<Option<Batch>, String> {
     tx.query_row(&format!("{SELECT} WHERE task = ?1"), [key], of_row).optional().map_err(sql)
 }
 
+/// Whether task `id` is a batch's integration task.
+pub fn decides(tx: &Transaction, id: &str) -> Result<bool, String> {
+    Ok(by_task(tx, &ops::key_of(tx, id)?)?.is_some())
+}
+
 /// Whether run `id` holds, or held, a batch's integration task.
 pub fn decided_in(tx: &Transaction, id: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM run_tasks r JOIN integration_batches b ON b.task = r.task WHERE r.run = ?1)", [id], |r| r.get(0)).map_err(sql)

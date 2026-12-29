@@ -80,6 +80,31 @@ async fn ac322_a_question_asked_before_a_restart_still_holds_the_text() {
     assert_eq!(b.prompts(1).await, format!("PROMPT:From the project's Boss, not the human.|{TEXT}"), "without the question it goes");
 }
 
+/// After a restart, with no record of its hooks: a turn that ends while the text waits for the pane, or a context compacted
+/// within a turn, is read from the pane's mark.
+#[tokio::test]
+async fn ac322_the_pane_s_mark_says_what_no_hook_did() {
+    let b = Billing::new("boss-mark", "claude", "").await;
+    b.stage.forgotten();
+    b.stage.marked("claude conv-1 t1 over");
+    let said = b.meanwhile(async { b.stage.marked("claude conv-1 t2 asked") }).await;
+    kept_for(&said, "tmux did not take the paste: its run mark, live agent, foreground program, tmux mode or turn no longer permits typing");
+    // between two reads of the gate's own: what was judged is not what the pane says
+    b.stage.marked("claude conv-1 t2 working");
+    let at = crate::dispatcher::front(&b.stage.app, &b.stage.key()).await.unwrap();
+    b.stage.marked("claude conv-1 t2 asked");
+    let went = crate::dispatcher::type_into_session(&b.stage.app, &b.stage.key(), &at, "conv-1", TEXT, crate::inputs::Who::boss("Boss", &[]), || async { Ok(()) }).await;
+    assert_eq!(went.unwrap_err().to_string(), "its agent's turn changed meanwhile");
+    assert!(b.stage.typed_nothing());
+    // the record idle again by the compaction's start alone, the turn still at work
+    b.hook("UserPromptSubmit", json!({"turn": "t3", "prompt": OWN, "own": true})).await;
+    b.stage.marked("claude conv-1 t3 working");
+    b.hook("SessionStart", json!({"source": "compact"})).await;
+    b.later();
+    assert_eq!(b.kept_for(TEXT).await, "its agent is at work, or its last turn's end was not heard");
+    assert!(b.stage.typed_nothing());
+}
+
 /// A human's prompt may stand unheard behind the first one terminumd hears after its start.
 #[tokio::test]
 async fn ac322_a_prompt_in_terminumd_s_first_minute_drops_what_was_kept_before_it() {
@@ -89,8 +114,18 @@ async fn ac322_a_prompt_in_terminumd_s_first_minute_drops_what_was_kept_before_i
     b.kept_for(TEXT).await;
     b.stage.app.dispatcher.later.just_started();
     b.hook("UserPromptSubmit", json!({"turn": "t4", "prompt": OWN, "own": true})).await;
-    while !b.kept().is_empty() { tokio::time::sleep(Duration::from_millis(10)).await; }
-    assert_eq!(b.last(), dropped("a prompt went into it while terminumd was starting, and one before it may not have been heard"));
+    b.emptied().await;
+    let why = "a prompt went into it while terminumd was starting, and one before it may not have been heard";
+    assert_eq!(b.last(), dropped(why));
+    // before terminumd has read which panes a text waits for
+    b.later();
+    b.kept_for(TEXT).await;
+    let rows = b.rows().len();
+    b.stage.app.boss.forget_waits();
+    b.stage.app.dispatcher.later.just_started();
+    b.hook("UserPromptSubmit", json!({"turn": "t5", "prompt": OWN, "own": true})).await;
+    b.emptied().await;
+    assert_eq!((b.last(), b.rows().len()), (dropped(why), rows + 1));
 }
 
 /// The hook of a human's prompt drops the text that waited then, not the one the Boss sent after it.
@@ -117,8 +152,8 @@ async fn ac322_a_text_cut_off_and_replaced_keeps_its_row() {
     let b = Billing::new("boss-cut", "claude", "my own draft").await;
     b.kept_for(TEXT).await;
     let id = b.kept()[0]["id"].as_i64().unwrap();
-    let row = b.stage.app.tasks.with(|tx| kept::claim(&b.stage.app, tx, id, None)).unwrap();
-    assert_eq!(b.stage.app.tasks.with(|tx| kept::claim(&b.stage.app, tx, id, None)).unwrap(), row, "the same try asks again before its Enter");
+    let row = b.stage.app.tasks.with(|tx| kept::claim(&b.stage.app, tx, id, None)).unwrap().unwrap();
+    assert_eq!(b.stage.app.tasks.with(|tx| kept::claim(&b.stage.app, tx, id, None)).unwrap(), Ok(row), "the same try asks again before its Enter");
     b.kept_for("Land it.").await;
     let ended: (String, String) = b.stage.app.tasks.with(|tx| tx.query_row("SELECT outcome, result FROM boss_journal WHERE id = ?1", [row], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)).unwrap();
     assert_eq!(ended, ("partly".into(), "Not known to be sent: terminumd stopped while typing it; its words may be in the session already.".into()));

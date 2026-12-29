@@ -46,6 +46,7 @@ struct To {
     tasks: Vec<String>,
     run: Option<runs::Run>,
     stay: Option<i64>,
+    seen: i64,
 }
 
 fn never(name: &str) -> String {
@@ -62,13 +63,16 @@ fn to(tx: &Transaction, project: &str, args: &Value) -> Result<To, String> {
         return Err(format!("Not typed: {name} is closed."));
     }
     let (tasks, run) = kept::work(tx, &key)?;
-    let its_own = match &run { Some(run) => takes_only_its_prompt(tx, &run.id)?, None => false };
+    let mut its_own = match &run { Some(run) => takes_only_its_prompt(tx, &run.id)?, None => false };
+    for task in &tasks {
+        its_own |= crate::integrate::store::decides(tx, task)?;
+    }
     if its_own || supervisor::marked(tx, &key)?.is_some() {
         return Err(never(&name));
     }
     let conversation = name.strip_prefix('c').and_then(|n| n.parse::<i64>().ok())
         .map(|n| tx.query_row("SELECT session FROM conversations WHERE id = ?1", [n], |r| r.get(0)).map_err(ops::sql)).transpose()?;
-    Ok(To { stay: lives::stay(tx, &key)?, key, conversation, tasks, run })
+    Ok(To { stay: lives::stay(tx, &key)?, seen: kept::seen(tx)?, key, conversation, tasks, run })
 }
 
 /// What the pane adds to it: the mark of a run that let it go, a question asked in its conversation.
@@ -83,7 +87,8 @@ fn takes(tx: &Transaction, name: &str, run: &str, tasks: &[String], conversation
 pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, row: i64) -> Result<String, String> {
     let (text, name) = (words(args)?, arg(args, "session")?.to_string());
     let (project, given) = (actor.project.clone(), args.clone());
-    let To { key, conversation: named, tasks, run, stay } = store(app, move |tx| to(tx, &project, &given)).await?;
+    let held = typing::still(app).await;
+    let To { key, conversation: named, tasks, run, stay, seen } = store(app, move |tx| to(tx, &project, &given)).await?;
     let at = match front(app, &key).await {
         Ok(at) => at,
         Err(Missed::NoAgent) => return Err(format!("Not typed: no coding agent is in front in {name}; in a shell the text would be a command.")),
@@ -94,12 +99,12 @@ pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, r
     if named.is_some_and(|named| named != conversation) {
         return Err(format!("Not typed: {name} is not the conversation its session holds now: name the session as list_sessions does."));
     }
-    let facts = Facts { conversation, turn: at.turn, asks: at.asks, tasks, run: run.map(|r| r.id), stay };
+    let facts = Facts { conversation, turn: at.turn, asks: at.asks, tasks, run: run.map(|r| r.id), stay, seen };
     let (of, was) = (name.clone(), facts.clone());
     store(app, move |tx| takes(tx, &of, &at.run, &was.tasks, &was.conversation)).await?;
     let title = crate::page::sent::title_of(app, &key);
     let text = Kept { key, project: actor.project.clone(), title: if title.is_empty() { name.clone() } else { title }, text, reason: why.to_string(), facts, at: ops::now(), ..Kept::default() };
-    let (tried, replaced) = typing::send(app, text, row).await?;
+    let (tried, replaced) = typing::send(app, text, row, &held).await?;
     let instead = if replaced { " It takes the place of the text kept there before, which is not typed." } else { "" };
     match tried {
         typing::Tried::Ended(why) => Err(format!("Not typed: {why}.")),

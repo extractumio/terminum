@@ -61,6 +61,8 @@ impl super::Rec {
     /// user; never work, a lapsed lease, or a permission still asked or granted mid-turn. None: no state was said.
     pub(super) fn over(&self) -> Option<bool> {
         Some(match self.state? {
+            // idle by a compaction's start alone, within a turn: no end of it was heard, the pane's mark says it
+            State::Done if self.stopped.is_none() && !self.turn.is_empty() => return None,
             State::Done | State::Failed => true,
             State::Waiting => self.waits,
             State::Working => false,

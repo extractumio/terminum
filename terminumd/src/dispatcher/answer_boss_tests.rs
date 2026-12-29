@@ -90,6 +90,11 @@ impl Billing {
         self.stage.app.tasks.with(|tx| kept::list(tx, "billing")).unwrap()
     }
 
+    /// Nothing is kept any more: a hook's drop comes a moment after it.
+    async fn emptied(&self) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async { while !self.kept().is_empty() { tokio::time::sleep(std::time::Duration::from_millis(10)).await; } }).await.expect("the text is dropped");
+    }
+
     /// The journal's rows of texts, the oldest first.
     fn rows(&self) -> Vec<Row> {
         self.stage.app.tasks.with(|tx| ops::rows(tx, "SELECT what, typed, outcome, result FROM boss_journal WHERE kind = 'act' ORDER BY id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))).unwrap()
@@ -232,6 +237,13 @@ async fn ac322_what_is_never_typed_is_refused_and_nothing_is_kept() {
     let never = format!("Not typed: {pane} is a Supervisor's session or an integration task's: those take no words but their own prompt's.");
     assert_eq!(b.send(TEXT).await.unwrap_err(), never);
     b.stage.app.tasks.with(|tx| runs::change(tx, &id, |r| r.state = Phase::Closed)).unwrap();
+    let batch = |to: Option<&str>| b.stage.app.tasks.with(|tx| {
+        let task: String = tx.query_row("SELECT t.slug FROM tasks t JOIN integration_batches b ON b.task = t.id", [], |r| r.get(0)).map_err(sql)?;
+        ops::link(tx, HUMAN, &task, to, 3)
+    }).unwrap();
+    batch(Some(&b.stage.key()));
+    assert_eq!(b.send(TEXT).await.unwrap_err(), never, "a human linked it to a session of theirs");
+    batch(None);
     b.stage.tm.read(&["set-option", "-p", "-t", pane, "@terminum-run", &id]);
     assert_eq!(b.send(TEXT).await.unwrap_err(), never, "its window's mark");
     assert!(b.kept().is_empty() && b.stage.typed_nothing());
@@ -280,7 +292,7 @@ async fn ac322_a_kept_text_is_dropped_with_a_row_once_its_session_is_not_the_one
     // the human's prompt, heard by its hook
     busy().await;
     b.hook("UserPromptSubmit", json!({"turn": "t3", "prompt": "Leave it, I decide."})).await;
-    while !b.kept().is_empty() { tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+    b.emptied().await;
     gone("a human's prompt went into it after the text was sent");
     // one terminumd did not hear: it was not there
     busy().await;
@@ -290,7 +302,7 @@ async fn ac322_a_kept_text_is_dropped_with_a_row_once_its_session_is_not_the_one
     // the human's answer in the agent's own dialog
     busy().await;
     b.hook("PostToolUse", json!({"turn": "t2", "tool": "AskUserQuestion"})).await;
-    while !b.kept().is_empty() { tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+    b.emptied().await;
     gone("a human answered its question meanwhile");
     // another task, another run
     busy().await;
@@ -298,6 +310,21 @@ async fn ac322_a_kept_text_is_dropped_with_a_row_once_its_session_is_not_the_one
     b.beat().await;
     gone("the session's task changed");
     b.stage.app.tasks.with(|tx| ops::link(tx, HUMAN, &task.id, None, 2)).unwrap();
+    // the same one, let go and taken again between two tries
+    b.stage.app.tasks.with(|tx| ops::link(tx, HUMAN, &task.id, Some(&key), 3)).unwrap();
+    busy().await;
+    b.stage.app.tasks.with(|tx| { ops::link(tx, HUMAN, &task.id, None, 4)?; ops::link(tx, HUMAN, &task.id, Some(&key), 5) }).unwrap();
+    b.beat().await;
+    gone("the session's task changed");
+    // a question its agent asked and its owner answered between two tries
+    busy().await;
+    b.stage.app.tasks.with(|tx| {
+        tx.execute("INSERT INTO events (id, task, author, at, kind, text, data) SELECT 'q1', ?1, id, 5, 'comment', 'v1 or v2?', '{\"questions\": 1}' FROM users WHERE kind = 'agent' LIMIT 1", [&task.key]).map_err(sql)?;
+        tx.execute("INSERT INTO events (id, task, author, at, kind, text) VALUES ('a1', ?1, 'human', 6, 'comment', 'v2')", [&task.key]).map(drop).map_err(sql)
+    }).unwrap();
+    b.beat().await;
+    gone("its agent asked its owner a question after the text was sent");
+    b.stage.app.tasks.with(|tx| ops::link(tx, HUMAN, &task.id, None, 7)).unwrap();
     // a day
     busy().await;
     b.stage.app.tasks.with(|tx| tx.execute("UPDATE boss_texts SET at = at - 86400", []).map(drop).map_err(sql)).unwrap();
@@ -348,7 +375,7 @@ async fn ac322_the_owner_cancels_a_kept_text_and_one_cut_off_is_never_typed_agai
     b.kept_for(TEXT).await;
     b.stage.app.tasks.with(|tx| {
         let id: i64 = tx.query_row("SELECT id FROM boss_texts", [], |r| r.get(0)).map_err(sql)?;
-        kept::claim(&b.stage.app, tx, id, None).map(drop)
+        kept::claim(&b.stage.app, tx, id, None).map(|row| assert!(row.is_ok()))
     }).unwrap();
     assert_eq!((b.last().0.as_str(), b.last().2), ("Kept text typed", None));
     b.beat().await;

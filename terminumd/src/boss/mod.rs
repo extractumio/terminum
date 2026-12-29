@@ -102,6 +102,12 @@ impl Boss {
         if self.holds(key) { Err(seat::STAYS.into()) } else { Ok(()) }
     }
 
+    /// As before terminumd's first look at the store.
+    #[cfg(test)]
+    pub(crate) fn forget_waits(&self) {
+        self.waits.lock().clear();
+    }
+
     /// Whether a text of a Boss's is kept for pane `key` (AC-322).
     pub fn text_waits(&self, key: &str) -> bool {
         self.waits.lock().contains_key(key)

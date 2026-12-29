@@ -419,7 +419,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     let mut unknown = false;
     let pasted = match check(false).await {
         Ok(()) => guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await.map_err(|error| {
-            unknown = client.no_answer(&error);
+            unknown = client.may_have_gone(&error);
             other(format!("tmux {} the paste: {error}", if unknown { "did not answer" } else { "did not take" }))
         }),
         Err(miss) => Err(miss),
@@ -436,7 +436,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
             if by_boss { app.sent.bosses.remember(&key, text) } else { app.dispatcher.remember_typed(&key, text) }
             guarded_front(client, to.mark, pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command, to.turn).await.map_err(|e| {
                 // refused: who sends these words now is the human at the pane
-                let _ = by_boss && !client.no_answer(&e) && app.sent.bosses.has(&key, text, true);
+                let _ = by_boss && !client.may_have_gone(&e) && app.sent.bosses.has(&key, text, true);
                 other(format!("tmux did not take Enter: {e}"))
             })
         }.await,
