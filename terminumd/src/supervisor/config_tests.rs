@@ -273,3 +273,30 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
         Ok(())
     }).unwrap();
 }
+
+// AC-240, AC-253: a change kept for a detector that left the catalog hides itself, never the screen it is listed on.
+#[test]
+fn ac253_a_change_of_a_retired_detector_hides_itself_alone() {
+    let f = fixture("config-retired");
+    f.store.with(|tx| {
+        filed(tx, "round-1", &engine("query"), NOW)?;
+        filed(tx, "round-2", &tune(2.5), NOW + 1)?;
+        let all = listed(tx)?.len();
+        let retired: i64 = tx.query_row("SELECT id FROM supervisor_config_changes WHERE class = 'engine'", [], |r| r.get(0)).map_err(sql)?;
+        tx.execute("UPDATE supervisor_config_changes SET detector = 'drift.misrouted' WHERE id = ?1", [retired]).map_err(sql)?;
+        assert_eq!((all, listed(tx)?.len()), (2, 1));
+        assert!(config::card(tx, PROJECT, retired)?.is_none());
+        assert!(choose(tx, retired, NOW + 2).is_err(), "it is not made");
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac253_a_window_that_changes_nothing_is_no_tuning() {
+    let f = fixture("config-no-window");
+    f.store.with(|tx| {
+        let change = json!({"detector": "flow.stuck", "action": {"operation": "tune", "window_days": 14}});
+        assert!(preview(tx, &change, NOW).unwrap_err().contains("its window changes nothing"));
+        Ok(())
+    }).unwrap();
+}

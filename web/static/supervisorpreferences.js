@@ -81,25 +81,52 @@ function feedbackProbes(edit, existing) {
 
 // AC-213: a never line breaks only when a checked fact the owner tied to it fires.
 function neverChecks(edit, saved, checks, never) {
-  const tied = saved.charter.never_checks ?? {};
-  const choices = checks.map(({ detector, fact }) => {
-    const options = (value) => {
-      const choices = [["", "Not tied to a never rule"], ...lines(never.value).map((line) => [line, line])];
-      if (value && !choices.some(([line]) => line === value)) choices.push([value, `${value} (not in the never list)`]);
-      return choices;
-    };
-    const saved = tied[detector] ?? "";
-    const node = select(options(saved), saved);
-    never.addEventListener("input", () => fillSelect(node, options(node.value), node.value));
-    return { detector, node, field: row(fact, node) };
+  if (!checks.length) return [];
+  const rows = () => never.value.split("\n").map((line) => line.trim());
+  const untouched = never.value;
+  let before = rows();
+  const ties = checks.map(({ detector, fact }) => {
+    const node = select([], ""), gone = hint("Its rule left the never list: choose another, or Save unties this fact.");
+    gone.setAttribute("role", "status");
+    const line = (saved.charter.never_checks?.[detector] ?? "").trim();
+    // `at`: the row of the list it is tied to, so a line that reads as another's while typed stays its own; -1: none
+    const tie = { detector, saved: line, line, at: before.indexOf(line || null), nodes: [row(fact, node), gone], draw() {
+      const now = lines(never.value), left = tie.line && !now.includes(tie.line);
+      fillSelect(node, [["", "Not tied to a never rule"], ...now.map((line) => [line, line]),
+        ...(left ? [[tie.line, `${tie.line} (not in the never list)`]] : [])], tie.line);
+      gone.hidden = !left;
+    } };
+    node.addEventListener("change", () => {
+      tie.line = node.value;
+      tie.at = before.indexOf(tie.line || null);
+      tie.draw();
+    });
+    tie.draw();
+    return tie;
+  });
+  never.addEventListener("input", (event) => {
+    const was = before, now = before = rows(), shorter = Math.min(was.length, now.length);
+    let head = 0, tail = 0;
+    while (head < shorter && was[head] === now[head]) head++;
+    while (tail < shorter - head && was.at(-1 - tail) === now.at(-1 - tail)) tail++;
+    // one line rewritten in its place is the same rule; a template's fill, no InputEvent, brings rules of its own
+    const rewritten = event instanceof InputEvent && was.length - tail === head + 1 && now.length - tail === head + 1 && now[head];
+    for (const tie of ties) {
+      if (tie.at >= was.length - tail) tie.at += now.length - was.length;
+      else if (tie.at >= head && rewritten) tie.line = rewritten;
+      else if (tie.at >= head) tie.at = now.indexOf(tie.line);
+      tie.draw();
+    }
   });
   edit.raw((out) => {
-    const next = Object.fromEntries(choices.filter(({ node }) => node.value).map(({ detector, node }) => [detector, node.value]));
-    if (JSON.stringify(next) !== JSON.stringify(tied)) out.charter.never_checks = next;
+    const now = lines(never.value);
+    if (never.value === untouched && ties.every(({ line, saved }) => line === saved && (!line || now.includes(line)))) return;
+    out.charter.never = now;
+    out.charter.never_checks = Object.fromEntries(ties.filter(({ line }) => now.includes(line)).map(({ detector, line }) => [detector, line]));
   });
-  return choices.length ? [el("h3", null, "Checked never rules"),
+  return [el("h3", null, "Checked never rules"),
     hint("A fact tied to a never rule makes its signal a charter breach: impact 3, and its fix task is P0."),
-    ...choices.map(({ field }) => field)] : [];
+    ...ties.flatMap(({ nodes }) => nodes)];
 }
 
 function charter(edit, saved, inputs, checks) {
@@ -170,7 +197,7 @@ export function preferences(view, agents, { request, run }) {
   });
   const surfaceInputs = new Map();
   const surfaces = [
-    ["t1", "T1 internal boundaries"], ["t2", "T2 contracts"], ["t3", "T3 breaking surfaces"],
+    ["t2", "T2 contracts"], ["t3", "T3 breaking surfaces"],
     ["t3_terms", "T3 phrases in task text"], ["existing_review", "Paths with an existing review process"],
   ].map(([key, label]) => {
     const input = literal(text((saved.charter.surfaces[key] ?? []).join("\n"), "area"));

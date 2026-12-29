@@ -82,7 +82,6 @@ impl RoundMinutes {
     pub(super) fn seconds(self) -> i64 { i64::from(self.0) * 60 }
 }
 
-/// Drops the fields of removed settings from a stored or imported pack, so an older pack still reads.
 /// `value` deserialized once the removed settings are dropped from it, or from its field `part`.
 pub(super) fn from_value<T: serde::de::DeserializeOwned>(mut value: serde_json::Value, part: Option<&str>) -> serde_json::Result<T> {
     if let Some(pack) = match part { Some(part) => value.get_mut(part), None => Some(&mut value) } {
@@ -91,11 +90,20 @@ pub(super) fn from_value<T: serde::de::DeserializeOwned>(mut value: serde_json::
     serde_json::from_value(value)
 }
 
+/// Each removed setting: the JSON pointer of the part of a pack that held it, and its field there.
+const REMOVED: [(&str, &str); 8] = [
+    ("", "budgets"), ("", "language"), ("/tiers", "independent"), ("/probes", "code_host"),
+    ("/guardrails", "decisions_minimum"), ("/guardrails", "decisions_standard_errors"),
+    ("/charter/surfaces", "t1"), ("/detectors", "drift.misrouted"),
+];
+
+/// Drops removed settings from a stored or imported pack, so an older one still reads; so too the window of a detector it changes nothing for.
 fn drop_removed(pack: &mut serde_json::Value) {
-    let Some(pack) = pack.as_object_mut() else { return };
-    pack.remove("budgets");
-    for (part, field) in [("tiers", "independent"), ("guardrails", "decisions_minimum"), ("guardrails", "decisions_standard_errors")] {
-        if let Some(part) = pack.get_mut(part).and_then(serde_json::Value::as_object_mut) { part.remove(field); }
+    for (part, field) in REMOVED {
+        if let Some(part) = pack.pointer_mut(part).and_then(serde_json::Value::as_object_mut) { part.remove(field); }
+    }
+    for (name, detector) in pack.get_mut("detectors").and_then(serde_json::Value::as_object_mut).into_iter().flatten() {
+        if Rule::named(name).is_ok_and(|rule| !rule.windowed()) && let Some(detector) = detector.as_object_mut() { detector.remove("window_days"); }
     }
 }
 
@@ -148,13 +156,12 @@ struct Probes {
     git: bool,
     git_file_line_cap: Option<u32>,
     gate_record: bool,
-    code_host: bool,
     feedback: BTreeMap<String, ReferenceBase>,
 }
 
 impl Default for Probes {
     fn default() -> Self {
-        Self { git: true, git_file_line_cap: None, gate_record: true, code_host: true, feedback: BTreeMap::new() }
+        Self { git: true, git_file_line_cap: None, gate_record: true, feedback: BTreeMap::new() }
     }
 }
 
@@ -202,7 +209,6 @@ pub(super) struct Settings {
     pub detectors: BTreeMap<String, RuleSettings>,
     probes: Probes,
     guardrails: Guardrails,
-    language: Option<String>,
     pub(super) engine_board: Option<String>,
     p0_waiting: super::waiting::Hours,
 }

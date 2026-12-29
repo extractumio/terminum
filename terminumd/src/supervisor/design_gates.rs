@@ -18,7 +18,7 @@ use records::{Verdict, standing};
 pub(crate) use records::task_tool;
 #[cfg(test)]
 pub(super) use records::{Record, brief, record};
-use super::{settings, surfaces::{Match, Tier}};
+use super::{settings, surfaces::Match};
 
 pub(crate) const RECORD: &str = "record_design_review";
 pub(crate) const BRIEF: &str = "request_design_review";
@@ -79,7 +79,6 @@ pub(crate) fn created(tx: &Transaction, author: &str, task: &Task, text: &str, a
 /// What a task's diff, or at its creation its text, says it changes. A diff settles what the text only suggested; else
 /// the higher tier a task reached stays. Files beyond the approved design open its gate again.
 pub(super) fn observe(tx: &Transaction, task: &Task, hit: Match, from_diff: bool, at: i64) -> Result<(), String> {
-    if hit.tier < Tier::T2 { return Ok(()); }
     let mut old = get(tx, &task.key)?;
     if let Some(moved) = old.take_if(|old| old.project != task.project) {
         close(tx, &moved, "Its task moved to another project.", at)?;
