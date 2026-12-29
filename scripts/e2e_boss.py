@@ -103,7 +103,7 @@ def main():
     def runs_again(count, cause, seconds=30):
         """The seat's `count`th start, its session reported and its chapter begun."""
         wait_for(lambda: len(seat.starts()), lambda n: n >= count, seconds)
-        wait_for(lambda: (causes()[0], row().get("says")), lambda got: got == (cause, ""), 20)
+        wait_for(lambda: (causes()[:1], row().get("says")), lambda got: got == ([cause], ""), 20)
         return seat.starts()[-1]
 
     def past_its_start():
