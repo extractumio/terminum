@@ -4,7 +4,7 @@
 use crate::dispatcher::runs;
 use crate::tasks::ops::{self, sql};
 use super::{DAY, Evaluation, Finding, Rule, SCHEMA, Window, engine_tests::{Fixture, PROJECT}, evaluate, holds::{self, Disposition},
-    holds_tests::{PANE, arm, working_lead}, incidents, incidents_api, measure_detector, nudges, runaway, signals};
+    holds_tests::{PANE, arm, comments, waits_for_its_agent, with_agent, working_lead}, incidents, incidents_api, measure_detector, nudges, runaway, signals};
 
 /// gpt-6-sol's output price is $10 a million tokens.
 const DOLLAR: i64 = 100_000;
@@ -135,44 +135,29 @@ fn pass(f: &Fixture, at: i64) -> nudges::Nudges {
     f.store.with(|tx| nudges::collected(tx, PROJECT, at, at)).unwrap()
 }
 
-fn comments(f: &Fixture) -> Vec<String> {
-    f.store.with(|tx| ops::rows(tx, "SELECT text FROM events WHERE task = 'lead' AND kind = 'comment'", [], |r| r.get(0))).unwrap()
-}
-
 #[tokio::test]
 async fn ac241_a_critical_incident_tells_the_session_whose_work_raised_it_once() {
-    let (root, app) = crate::testutil::app_with_tasks("incident-nudge");
-    let f = Fixture::in_path(root.join("state").join("kanban.sqlite"));
+    let (app, f) = with_agent("incident-nudge");
     let at = ops::now();
-    *app.layout.write() = serde_json::json!([{"items": [{"id": PANE, "agent": "codex"}]}]);
-    app.hooks.apply(PANE, &serde_json::json!({"agent": "codex", "event": "SessionStart", "session": "s1"}), std::time::Instant::now());
     spent(&f, 30, at);
     f.write("UPDATE tasks SET session_key = ?1 WHERE id = 'lead'", [PANE]);
 
     let told = pass(&f, at);
     let incident = f.store.snapshot(SCHEMA, incidents_api::pending).unwrap()[0].id;
-    let [(slug, Some(event))] = told.as_slice() else { panic!("one comment with its notice: {told:?}") };
+    waits_for_its_agent(&app, &told).await;
     let (title, summary): (String, String) = f.store.with(|tx| tx.query_row("SELECT title, summary FROM reports WHERE incident = ?1", [incident],
         |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)).unwrap();
-    assert_eq!(title, format!("Incident: task {slug}"), "AC-272: the board's ID, never the store's");
+    assert_eq!(title, format!("Incident: task {}", told[0].0), "AC-272: the board's ID, never the store's");
     assert!(summary.starts_with("Cost outlier: 30 task dollars, threshold "), "{summary}");
     let said = comments(&f);
     assert_eq!(said.len(), 1);
     assert!(said[0].starts_with(&format!("Supervisor opened critical incident {incident} on this task.\n\ntask dollars measured 30 against")), "{}", said[0]);
     assert!(said[0].ends_with("Reassess the work and ask the owner if a decision is needed."), "{}", said[0]);
-    super::holds_api::nudged(&app, &told);
-    for _ in 0..200 {
-        if !app.task_lines.waiting_comments(slug).is_empty() { break }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    assert_eq!(app.task_lines.waiting_comments(slug), std::collections::HashSet::from([event.clone()]));
-    let (_, lines) = app.task_lines.offer(PANE, false).unwrap();
-    assert!(lines.iter().any(|l| l.starts_with(&format!("[terminum] {slug} has a new comment by"))), "{lines:?}");
 
     assert!(pass(&f, at + 10).is_empty(), "the signal's repeat is no news");
     f.cost("original", at + 20, DOLLAR);
-    assert_eq!(pass(&f, at + 30), vec![(slug.clone(), None)], "a grown measure updates the comment with no notice");
-    assert_eq!(comments(&f).len(), 1);
+    assert!(pass(&f, at + 30).is_empty(), "nor is a grown measure: a rewrite would make the next pass due (AC-217)");
+    assert_eq!(comments(&f), said);
     // AC-246, AC-247: spent money keeps the signal, so a judged notice would be wrong each time and pause the rule's alerts.
     let judged: i64 = f.store.with(|tx| tx.query_row("SELECT count(*) FROM supervisor_actions WHERE kind = 'nudge'", [], |r| r.get(0)).map_err(sql)).unwrap();
     assert_eq!(judged, 0);

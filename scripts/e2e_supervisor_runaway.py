@@ -105,10 +105,11 @@ def main():
               and call(f"/api/tasks/{task}")["status"] == "IN PROGRESS"
               and not db("SELECT 1 FROM supervisor_rounds"), (shadow, run_of(task)))
 
-        said = wait_for(comments, bool, 20, 0.3, last=True)
-        check("AC-241 the incident puts one comment on the working run's task, and its session is told or will be",
+        # its notice is queued just after the comment is kept; the fake agent's long tool sends no hook to carry it
+        said = wait_for(comments, lambda rows: rows and rows[0].get("told"), 20, 0.3, last=True)
+        check("AC-241 the incident puts one comment on the working run's task, its notice waiting for the agent's next hook",
               len(said) == 1 and said[0]["text"].startswith("Supervisor opened critical incident ")
-              and said[0].get("told") in ("told", "waiting"), said)
+              and said[0].get("told") == "waiting", said)
 
         # The detector's holds become eligible as after a week attached; a fresh report makes the collector look again.
         # A pass that read the attachment before this write saves its own copy back over it, so the wait writes it

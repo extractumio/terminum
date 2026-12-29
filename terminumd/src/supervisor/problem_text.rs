@@ -63,9 +63,13 @@ pub(super) fn incident_subject(tx: &Transaction, project: &str, kind: &str, id: 
     })
 }
 
+fn reading(detector: &str, metric: &str, value: f64) -> String {
+    format!("{}: {} {}", what(detector), number(value), words(metric))
+}
+
 /// "Cost outlier: 95.57 task dollars, threshold 26.26": what a detector found.
 pub(super) fn found(detector: &str, metric: &str, value: f64, threshold: f64) -> String {
-    format!("{}: {} {}, threshold {}", what(detector), number(value), words(metric), number(threshold))
+    format!("{}, threshold {}", reading(detector, metric, value), number(threshold))
 }
 
 /// One signal in a digest line: what, its number against its baseline in one unit (a minutes measure in hours when
@@ -91,7 +95,7 @@ fn day(at: i64) -> String {
 
 /// "Backlog growth: 4 growing weeks": what fired and its number.
 fn headline(tx: &Transaction, s: &Signal) -> Result<String, String> {
-    Ok(format!("{}: {} {}{}", what(&s.detector), number(s.measure.value), words(&s.metric), subject(tx, s)?))
+    Ok(format!("{}{}", reading(&s.detector, &s.metric, s.measure.value), subject(tx, s)?))
 }
 
 /// The headline and the threshold: "Backlog growth: 4 growing weeks, threshold 3".
