@@ -7,6 +7,7 @@ private terminumd and tmux server, tasks run by Dispatcher on scripts/fake_agent
    conversation, the fixed words typed, the task IN PROGRESS, its history saying so.
 2. A window closed by hand, the server running on: FAILED, nothing resumed.
 3. The server ends again within the hour of that resume: nothing resumed, FAILED with why.
+4. A server that ends with its last session, closed on a page: the session's task says who closed it (AC-113).
 
     python3 scripts/e2e_resume.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -18,7 +19,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, wait_for  # noqa: E402
+from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, wait_for, wait_layout  # noqa: E402
 from e2e_remote import api  # noqa: E402
 from testrun import free_port, own, short_tmp  # noqa: E402
 
@@ -128,6 +129,21 @@ def main():
         check("AC-205 a second end within the hour resumes nothing: FAILED with why",
               wait_for(lambda: w.get(a).get("status") == "FAILED", bool, 60, 0.5, last=True)
               and "Its tmux server ended again within an hour of resuming it: run it once the cause is found." in w.history(a), w.history(a))
+        # 4. a server ends with its last session, closed on a page
+        w.walked()
+        left = wait_for(lambda: tmux_on(SOCKET, "list-panes", "-a", "-F", "#{pane_id}").split(), bool, 30, 0.5, last=True)
+        for pane in left[1:]:
+            tmux_on(SOCKET, "kill-pane", "-t", pane)
+        ws, key = w.t.page(), f"tmux:local:{SOCKET}:{left[0]}"
+        wait_layout(ws, lambda gs: [it["id"] for g in gs for it in g["items"]] == [key])
+        d = w.call("/api/tasks", "POST", {"title": "in the last session", "project": w.project, "session": key})[1]
+        w.call(f"/api/tasks/{d['id']}", "PATCH", {"status": "IN PROGRESS"})
+        w.walked()
+        ws.send({"t": "kill", "id": key})
+        gone = wait_for(lambda: w.get(d["id"]).get("status") == "FAILED", bool, 60, 0.5, last=True)
+        name = w.history(d["id"]).split(" made it")[0]
+        check("AC-113 the last session of a server closed on a page says who closed it, though its server ended with it",
+              gone and f"Its session was closed by {name} with this task open, without a result." in w.history(d["id"]), w.history(d["id"]) or d)
     except Exception as e:   # a step that cannot go on fails the run with terminumd's last words
         check(f"the scenarios run to their end: {e}", False, w.t.log())
     finally:

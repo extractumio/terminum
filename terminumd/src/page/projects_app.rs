@@ -70,9 +70,10 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
     }
     if closed == Closed::All {
         links_changed(app, {
-            let (prefix, by) = (prefix.clone(), app.dispatcher.closers.take(&prefix));
+            let (a, prefix) = (app.clone(), prefix.clone());
             move |tx, now| {
-                crate::dispatcher::closed::closed_with_server(tx, &by, now)?;
+                // taken in the store's turn: an earlier list's word on the old server, still waiting for it, reads them first
+                crate::dispatcher::closed::closed_with_server(tx, &a.dispatcher.closers.take(&prefix), now)?;
                 stored::links_dropped(tx, &prefix, now)
             }
         }).await;

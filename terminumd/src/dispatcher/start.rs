@@ -232,7 +232,7 @@ fn codex_resume_missing(tx: &rusqlite::Transaction, run: &mut Run, words: &str) 
 pub(super) async fn did_not_start(app: &Shared, r: &Run, at: Option<(&Server, &str)>, miss: StartMiss<'_>) {
     let (rows, miss) = match at {
         Some((s, pane)) => match s.run(format!("capture-pane -p -J -t {pane}")).await {
-            Err(e) if e.contains(NO_PANE) => (Vec::new(), StartMiss::Gone),   // whatever it waited for, it went with its window
+            Err(e) if e.contains(NO_PANE) && matches!(miss, StartMiss::Other(_)) => (Vec::new(), StartMiss::Gone),   // what it waited for went with its window
             read => (read.unwrap_or_default(), miss),
         },
         None => (Vec::new(), miss),

@@ -10,7 +10,7 @@ const PREFIX: &str = "tmux:local:t:";
 fn known(who: &[(&str, &str)]) -> Closers {
     let all = Closers::default();
     for (pane, who) in who {
-        all.first(&format!("{PREFIX}{pane}"), who);
+        all.did(&format!("{PREFIX}{pane}"), who);
     }
     all
 }
@@ -37,6 +37,17 @@ fn ac113_a_task_whose_session_closed_says_who_closed_it() {
         assert_eq!(why(tx, &ids[2])?, "Its session closed with this task open, without a result; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it.");
         Ok(())
     }).unwrap();
+}
+
+/// Two press at once: the one tmux answered is named, whoever asked first.
+#[test]
+fn ac113_of_two_who_close_at_once_the_one_tmux_answered_is_named() {
+    let all = Closers::default();
+    all.asked("k", "alex");
+    all.asked("k", "Reviewer · manager");
+    assert_eq!(all.who("k").as_deref(), Some("alex"), "asked first");
+    all.did("k", "Reviewer · manager");
+    assert_eq!(all.who("k").as_deref(), Some("Reviewer · manager"));
 }
 
 /// tmux ends with its last pane, and terminumd starts it anew: the close is still who's it was.
@@ -74,12 +85,12 @@ async fn ac113_a_close_that_failed_is_nobody_s_and_a_server_started_anew_forgets
     let key = |pane: &str| format!("{PREFIX}{pane}");
     assert!(close(&app, &key("%1"), "alex").await.is_err(), "no such session");
     assert_eq!(app.dispatcher.closers.who(&key("%1")), None);
-    assert!(app.dispatcher.closers.first(&key("%1"), "alex"));
+    app.dispatcher.closers.did(&key("%1"), "alex");
     assert!(close(&app, &key("%1"), "sam").await.is_err(), "pressed on another page as well");
     assert_eq!(app.dispatcher.closers.who(&key("%1")).as_deref(), Some("alex"), "the first did it");
     let run = |pane: Option<&str>| Run { pane_key: pane.map(key), ..Default::default() };
     assert_eq!([Some("%1"), Some("%2"), None].map(|pane| start_lost(&app, &run(pane))), ["its window was closed by alex", "its window is gone", "its window is gone"], "a start says it too");
-    assert!(app.dispatcher.closers.first("tmux:devbox:default:%1", "alex"));
+    app.dispatcher.closers.did("tmux:devbox:default:%1", "alex");
     assert_eq!(app.dispatcher.closers.take(PREFIX), HashMap::from([(key("%1"), "alex".to_string())]));
     assert_eq!((app.dispatcher.closers.who(&key("%1")), app.dispatcher.closers.who("tmux:devbox:default:%1").as_deref()), (None, Some("alex")), "its numbers name other panes; another server's stay");
 }

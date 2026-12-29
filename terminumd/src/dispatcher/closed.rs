@@ -58,14 +58,14 @@ impl Closers {
         self.0.lock().extract_if(|key, _| key.starts_with(prefix)).collect()
     }
 
-    /// Whether `who` is the first to close `key`.
-    fn first(&self, key: &str, who: &str) -> bool {
-        let mut all = self.0.lock();
-        let first = !all.contains_key(key);
-        if first {
-            all.insert(key.to_string(), who.to_string());
-        }
-        first
+    /// `who` asks to close `key`, unless somebody did before.
+    fn asked(&self, key: &str, who: &str) {
+        self.0.lock().entry(key.to_string()).or_insert_with(|| who.to_string());
+    }
+
+    /// tmux closed `key` for `who`: it answers so to one alone.
+    fn did(&self, key: &str, who: &str) {
+        self.0.lock().insert(key.to_string(), who.to_string());
     }
 }
 
@@ -73,12 +73,16 @@ impl Closers {
 /// answer is here. A close that failed names nobody; the log keeps who asked and why it failed.
 pub async fn close(app: &Shared, key: &str, who: &str) -> Result<(), String> {
     let closers = &app.dispatcher.closers;
-    let first = closers.first(key, who);
+    let before = closers.who(key);
+    closers.asked(key, who);
     let done = crate::page::sessions::kill(app, key).await;
-    if let Err(error) = &done {
-        tracing::warn!(event = "session.not_closed", key = %key, by = %who, error = %error);
-        if first {
-            closers.0.lock().remove(key);
+    match &done {
+        Ok(()) => closers.did(key, who),
+        Err(error) => {
+            tracing::warn!(event = "session.not_closed", key = %key, by = %who, error = %error);
+            if before.is_none() && closers.who(key).as_deref() == Some(who) {
+                closers.0.lock().remove(key);
+            }
         }
     }
     done
@@ -103,11 +107,16 @@ pub fn sessions_closed(tx: &Transaction, prefix: &str, every: &HashSet<String>, 
         if every.contains(&key) {
             continue;
         }
-        let who = closers.who(&key);
-        if session_ended(tx, &task, &session_closed(who.as_deref()), now)? {
-            tracing::info!(event = "task.session_gone", task = %task, key = %key, by = who.as_deref().unwrap_or("no record"));
-            moved += 1;
-        }
+        moved += usize::from(gone(tx, &task, (&key, closers.who(&key).as_deref()), now)?);
+    }
+    Ok(moved)
+}
+
+/// Task `task` (its store key), its session `key` closed, by `who` if that is known. Whether it moved.
+fn gone(tx: &Transaction, task: &str, (key, who): (&str, Option<&str>), now: i64) -> Result<bool, String> {
+    let moved = session_ended(tx, task, &session_closed(who), now)?;
+    if moved {
+        tracing::info!(event = "task.session_gone", task = %task, key = %key, by = who.unwrap_or("no record"));
     }
     Ok(moved)
 }
@@ -118,7 +127,7 @@ pub fn closed_with_server(tx: &Transaction, by: &HashMap<String, String>, now: i
     for (key, who) in by {
         let tasks: Vec<String> = rows(tx, "SELECT id FROM tasks WHERE session_key = ?1", [key], |r| r.get(0))?;
         for task in tasks {
-            session_ended(tx, &task, &session_closed(Some(who)), now)?;
+            gone(tx, &task, (key, Some(who)), now)?;
         }
     }
     Ok(())
