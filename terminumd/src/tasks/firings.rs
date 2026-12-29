@@ -31,7 +31,8 @@ pub fn fire_started(tx: &Transaction, fire: i64, prompt: Option<&str>) -> Result
     tx.execute("UPDATE schedule_fires SET state = CASE state WHEN 'made' THEN 'started' ELSE state END, prompt = coalesce(?2, prompt) WHERE id = ?1", (fire, prompt)).map(drop).map_err(sql)
 }
 
-/// Work on `task` (its key) began: its agent took it, or it went to IN PROGRESS again. It is a task that ran from then on (AC-162).
+/// Work on `task` (its key) began: its agent took it, it went to IN PROGRESS again, or a human or an agent linked their
+/// session to it. It is a task that ran from then on (AC-162).
 pub fn taken(tx: &Transaction, task: &str) -> Result<(), String> {
     tx.execute("UPDATE schedule_fires SET taken = 1 WHERE task = ?1", [task]).map(drop).map_err(sql)
 }
@@ -40,6 +41,12 @@ pub fn taken(tx: &Transaction, task: &str) -> Result<(), String> {
 /// made it did not start, by the first line of `words`, unless it ran before (AC-162). Whether one was written.
 pub fn start_failed(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
     tx.execute("UPDATE schedule_fires SET state = 'failed', why = ?2 WHERE task = ?1 AND NOT taken", (task, words.lines().next())).map(|n| n > 0).map_err(sql)
+}
+
+/// The wait of `task` (its key) was called off, `words` saying why: the firing that made it ran nothing, unless its agent took
+/// it before or its start failed (AC-162).
+pub fn wait_called_off(tx: &Transaction, task: &str, words: &str) -> Result<(), String> {
+    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state = 'started' AND NOT taken", (task, words)).map(drop).map_err(sql)
 }
 
 pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: Option<&str>) -> Result<(), String> {
@@ -52,28 +59,19 @@ pub fn unstarted(tx: &Transaction) -> Result<Vec<(i64, String, i64)>, String> {
     rows(tx, "SELECT f.id, t.slug, f.at FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.state = 'made' ORDER BY f.id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
 }
 
-/// Over a firing `f` and its task `t`: it did not start, nor ran since, and it stands FAILED on the board.
-const NEVER_RAN: &str = "f.state = 'failed' AND NOT f.taken AND t.status = 'FAILED' AND t.archived_at IS NULL";
+/// Over a firing `f` and its task `t`: it did not start or was called off, nor ran since, and it stands FAILED on the board.
+const NEVER_RAN: &str = "f.state IN ('failed', 'called off') AND NOT f.taken AND t.status = 'FAILED' AND t.archived_at IS NULL";
 
 /// The tasks of `s` that never ran, by their IDs: its next task takes their place on the board (AC-162).
 pub fn never_ran(tx: &Transaction, s: &Schedule) -> Result<Vec<String>, String> {
     rows(tx, &format!("SELECT t.slug FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.schedule = ?1 AND {NEVER_RAN}"), [&s.id], |r| r.get(0))
 }
 
-/// Task `task` (its key), its wait just called off, was superseded by a newer one of its schedule, `words` saying so. When
-/// no agent ever took it its firing ran nothing: written called off, and the newer task stands in its place on the board
-/// (AC-162). Whether it was one.
-pub fn superseded(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
-    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state = 'started' AND NOT taken
-                AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = schedule_fires.task AND t.status = 'FAILED')", (task, words)).map(|n| n > 0).map_err(sql)
-}
-
-/// How many firings of `s` ran nothing since the last task it tried to start, for its card (AC-163): skipped, missed, or
-/// called off before they ran. A task that never ran and waits for room has not been tried.
+/// How many due times of `s` ran nothing since the last firing its agent took or that failed to start, for its card (AC-163):
+/// skipped, missed, or called off while its task waited. One that waits or starts now is neither yet.
 pub(super) fn ran_nothing(tx: &Transaction, s: &Schedule) -> Result<i64, String> {
-    tx.query_row("SELECT coalesce(sum(missed + 1), 0) FROM schedule_fires WHERE schedule = ?1 AND state IN ('skipped', 'called off')
-                  AND id > coalesce((SELECT max(f.id) FROM schedule_fires f WHERE f.schedule = ?1 AND f.task IS NOT NULL AND f.state <> 'called off'
-                      AND (f.taken OR NOT EXISTS (SELECT 1 FROM run_waits w WHERE w.task = f.task))), 0)", [&s.id], |r| r.get(0)).map_err(sql)
+    tx.query_row("SELECT coalesce(sum(missed + (state IN ('skipped', 'called off'))), 0) FROM schedule_fires WHERE schedule = ?1
+                  AND id > coalesce((SELECT max(id) FROM schedule_fires WHERE schedule = ?1 AND (taken OR state = 'failed')), 0)", [&s.id], |r| r.get(0)).map_err(sql)
 }
 
 /// Why the task of `s`'s last firing never ran, for its card (AC-163); none when it did.

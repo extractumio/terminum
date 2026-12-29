@@ -469,6 +469,7 @@ Scenario: AC-122 edge — archived
   Given an archived task whose live session Dispatcher started, DONE or already IN PROGRESS
   When the human types a new prompt in that session, or presses RUN
   Then it returns to the board in IN PROGRESS, in the same transaction
+  And an archived task whose RUN waits for room (AC-158) returns to the board as its wait is kept
   And a prompt terminum typed or the agent wrote itself leaves it archived
 
 Scenario: AC-122 failure — cannot go on

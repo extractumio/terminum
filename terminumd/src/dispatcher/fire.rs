@@ -140,10 +140,6 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
 /// `stays` has found none a human pressed.
 fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, run_now_by: Option<&str>, now: i64) -> Result<(String, i64, Option<i64>), String> {
-    // a start that fails each time leaves one card, the last: those before it never ran
-    for old in schedules::never_ran(tx, s)? {
-        ops::archive(tx, DISPATCHER, &old, true, now)?;
-    }
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
     ops::set_budget(tx, DISPATCHER, &t.id, Some(s.budget_seconds / 60), now)?;
     let data = run_now_by.map(|by| json!({"run_now_by": by}));
@@ -151,12 +147,12 @@ fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why
     let fire = schedules::fired(tx, s, (due, missed), Some(&t.key), "made", None, now)?;
     let mut place = None;
     for w in super::waits::of_schedule(tx, &s.id)? {
-        let words = format!("Superseded by {}, a newer run of {}, while it waited for room.", t.id, s.key);
-        super::waits::call_off(tx, &w.task, &words)?;
-        if schedules::superseded(tx, &w.task, &words)? {
-            ops::archive(tx, DISPATCHER, &ops::get(tx, &w.task)?.id, true, now)?;
-        }
+        super::waits::call_off(tx, &w.task, &format!("Superseded by {}, a newer run of {}, while it waited for room.", t.id, s.key))?;
         place.get_or_insert(w.pos);
+    }
+    // starts that fail and waits called off, firing after firing, leave one card, the last: those before it never ran
+    for old in schedules::never_ran(tx, s)? {
+        ops::archive(tx, DISPATCHER, &old, true, now)?;
     }
     Ok((t.id, fire, place))
 }
@@ -317,11 +313,12 @@ pub fn called_off(tx: &rusqlite::Transaction, id: &str, words: &str) -> Result<(
 }
 
 /// A schedule's task whose wait for room was called off with no run of it live is FAILED with `words`: nothing
-/// works on it (AC-162).
+/// works on it, and one no agent took leaves the board with the next firing (AC-162).
 pub fn wait_ended(tx: &rusqlite::Transaction, task: &str, words: &str) -> Result<(), String> {
     let t = ops::get(tx, task)?;
     if t.status == "IN PROGRESS" && schedules::of_task(tx, &t.key)?.is_some() && runs::last_of(tx, &t.key)?.is_none_or(|r| r.is_over()) {
         super::fail_one(tx, &t.id, Cause::NotStarted, words)?;
+        schedules::wait_called_off(tx, &t.key, words)?;
     }
     Ok(())
 }
