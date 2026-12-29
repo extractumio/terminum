@@ -17,7 +17,7 @@ const json = (r, data) => r.fulfill({ status: 200, contentType: "application/jso
 
 const shown = (page) => page.evaluate(() => {
   const box = document.getElementById("navlimits"), list = document.getElementById("sessions").getBoundingClientRect(), foot = document.querySelector(".nav-foot").getBoundingClientRect(), r = box.getBoundingClientRect();
-  return { hidden: box.hidden || !r.height, scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
+  return { hidden: box.hidden || !r.height, room: Math.round(box.querySelector(".limparts")?.getBoundingClientRect().width ?? 0), scope: box.querySelector(".limscope")?.textContent, between: r.top >= list.bottom - 1 && r.bottom <= (foot.height ? foot.top + 1 : document.getElementById("nav").getBoundingClientRect().bottom - 8), h: Math.round(r.height),
     titleGap: box.querySelector(".limhost, .limpart") ? Math.round(box.querySelector(".limhost, .limpart").getBoundingClientRect().top - box.querySelector(".limtitle").getBoundingClientRect().bottom) : null,
     hosts: [...box.querySelectorAll(".limhost")].map((h) => h.textContent), inside: [...box.querySelectorAll(".limpart, .limhost, .limsaid")].every((e) => e.getBoundingClientRect().right <= r.right && e.scrollWidth <= e.clientWidth),
     parts: [...box.querySelectorAll(".limpart")].map((p) => ({ top: Math.round(p.getBoundingClientRect().top), left: Math.round(p.getBoundingClientRect().left), right: Math.round(p.getBoundingClientRect().right), who: p.querySelector(".limwho")?.textContent ?? /^(.*?)(?:'s subscription)? on /.exec(p.title)?.[1], where: p.querySelector(".limwhere")?.textContent ?? "", host: p.closest(".limgroup")?.querySelector(".limhost").textContent ?? "", hostTop: Math.round(p.closest(".limgroup")?.querySelector(".limhost").getBoundingClientRect().bottom ?? 0), said: p.querySelector(".limsaid")?.textContent ?? "", saidTop: Math.round(p.querySelector(".limsaid")?.getBoundingClientRect().top ?? 0), tip: p.title, markTip: p.querySelector(".agmark")?.title, dot: ((d) => d && [getComputedStyle(d).backgroundColor, getComputedStyle(d, "::before").width, getComputedStyle(d, "::before").backgroundColor])(p.querySelector(".limdot")), stale: p.classList.contains("stale"), named: !!p.querySelector(".limwho")?.getBoundingClientRect().width, rowTop: p.querySelector(".limwin") ? Math.round(p.querySelector(".limwin").getBoundingClientRect().top - p.getBoundingClientRect().top) : null,
@@ -49,12 +49,14 @@ export async function webNavLimits(browser, name) {
     sub && !sub.named && sub.markTip === sub.tip && /^Claude Code's subscription on mac\.example\. Read \w+ \d\d:\d\d from a Claude Code session\.$/.test(sub.tip) && sub.rowTop === 0 && sub.art < -2.5 && sub.art > -3.5 && five.trackTop === week.trackTop && five.capTop === week.capTop && sub.rows.every((r) => r.under && !r.pcts) && own && own.named && own.rowTop > 8, JSON.stringify([sub?.named, sub?.rowTop, own?.named, own?.rowTop]));
   const laid = (v) => JSON.stringify(v && [v.titleGap, ...v.parts.map((q) => [q.top, q.left, q.right, q.rows.map((r) => r.track)])]);
   const readable = (v) => v.parts.every((q) => q.rows.every((r) => r.track >= 32));
-  check(`AC-304 ${at} a narrow list: one part under another, each bar wide enough to read, the title clear of the first`,
-    sub && own && own.top > sub.top && readable(api) && api.titleGap >= 12, laid(api));
+  check(`AC-304 ${at} a narrow list: one part under another, each across the widget, each bar wide enough to read, the title clear of the first`,
+    sub && own && own.top > sub.top && api.parts.every((q) => api.room - (q.right - q.left) <= 1) && readable(api) && api.titleGap >= 12, JSON.stringify([api?.room, laid(api)]));
   await page.evaluate(() => document.documentElement.style.setProperty("--nav-w", "560px"));
   const wide = await until(async () => { const v = await shown(page); return v.parts[0].right <= v.parts[1].left; }) && await shown(page);
   check(`AC-304 ${at} a list wide enough: the parts side by side on one line, neither over the other, each bar still wide enough to read`,
     wide && wide.parts[0].right <= wide.parts[1].left && readable(wide) && wide.h < api.h, laid(wide));
+  const half = (v, q) => Math.abs((q.right - q.left) - (v.room - 16) / 2) <= 1;   // a column of two, the line's 16px gap between them
+  check(`AC-304 ${at} side by side: each part half the line, the two columns from the widget's edge to its edge`, wide && wide.parts.every((q) => half(wide, q)), JSON.stringify([wide?.room, laid(wide)]));
   check(`AC-304 ${at} side by side on one grid: a mark in a box of one size from its bars' top, the bars' ends where their captions' are, the two parts' bars at one height`,
     wide && wide.parts[0].mark.w === 14 && wide.parts[0].mark.h === 14 && wide.parts[0].mark.top === wide.parts[0].rows[0].trackTop && wide.parts.every((q) => q.rows.every((r) => r.under)) && wide.parts[0].rows[0].trackTop === wide.parts[1].rows[0].trackTop, JSON.stringify(wide?.parts.map((q) => [q.mark, q.mid, q.rows.map((r) => [r.trackTop, r.capTop, r.under])])));
   await page.evaluate(() => document.documentElement.style.removeProperty("--nav-w"));
@@ -76,6 +78,8 @@ export async function webNavLimits(browser, name) {
   check(`AC-304 ${at} a session on a host: the widget names the host and holds its kinds, none of this machine's, the title's machine not named again; its own agent, not read there, says "not read" with no bar, its hover how a reading comes`,
     there && there.parts.length === 2 && !there.hosts.length && unread.who === "Claude Code" && unread.said === "not read" && !unread.rows.length && /^Claude Code on devbox\.example: not read yet\..*terminum statusline/.test(unread.tip)
       && codex.who === "Codex" && codex.rows[0]?.name === "month", JSON.stringify(there));
+  check(`AC-304 ${at} a narrow list, parts of one window: half the line is not their room, so each keeps the whole line`,
+    there && codex.top > unread.top && there.parts.every((q) => there.room - (q.right - q.left) <= 1), JSON.stringify([there?.room, laid(there)]));
   // that session in API, whose agents start on this machine: two machines in view
   f.say({ t: "projects", items: [{ ...PROJECTS[0], members: [ID(1), ON_HOST] }, PROJECTS[1]], order: [] });
   const two = await until(async () => (await shown(page)).scope === "API · devbox.example") && await shown(page);
@@ -90,6 +94,8 @@ export async function webNavLimits(browser, name) {
   const [, said2, codex2] = twoWide?.parts ?? [];
   check(`AC-304 ${at} two machines, a list wide enough: a machine's parts side by side on its own line, each line from the widget's left, a part with no windows saying why from its neighbor's bars' top, nothing cut`,
     twoWide && twoWide.inside && said2.top === codex2.top && said2.left === twoWide.parts[0].left && twoWide.parts[0].top < said2.top && said2.saidTop === codex2.rows[0].trackTop && readable(twoWide), JSON.stringify([laid(twoWide), said2?.saidTop, codex2?.rows[0]?.trackTop]));
+  check(`AC-304 ${at} a part alone on its line: no wider than half the line, in the left column of the two under it, the agents' own as well`,
+    twoWide && [twoWide.parts[0], twoWide.parts[3]].every((q) => half(twoWide, q) && q.left === said2.left && q.right <= codex2.left) && half(twoWide, said2) && half(twoWide, codex2), JSON.stringify([twoWide?.room, laid(twoWide)]));
   await page.evaluate(() => document.documentElement.style.removeProperty("--nav-w"));
   f.say({ t: "projects", items: PROJECTS, order: [] });
   await page.click(`#sessions .item[data-id="${ID(2)}"]`);
