@@ -640,7 +640,7 @@ Scenario: AC-224 edge — a run the owner was already alerted of
   When its later turns end at $98 and at $100, its reading falling below level 3 between them while the run works
   Then each reading joins incident 5's timeline; no incident, Inbox report or line notice is added, and no outcome judges the reading (AC-246)
   When the run's own spend reaches $144, half again what it last alerted at
-  Then it alerts again, grouped as any firing
+  Then it alerts again, grouped as any firing but never into an acknowledged incident
   And another run of API-9, or another signal of it, alerts on its own
 
 Scenario: AC-224 edge — an alerted run whose incident closed
@@ -649,6 +649,8 @@ Scenario: AC-224 edge — an alerted run whose incident closed
   Then incident 5 and its card are open again, still acknowledged, with that reading on its timeline; nothing alerts, and an all-clear that still waits is withdrawn
   When nobody had acknowledged it
   Then a new incident opens
+  When a round's escalation has since opened incident 6 for that signal
+  Then the reading joins incident 6, and incident 5 stays closed
 ```
 
 ### AC-225 — Incident visibility [MUST / P0]

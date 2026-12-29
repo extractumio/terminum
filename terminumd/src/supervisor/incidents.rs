@@ -76,12 +76,13 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
         _ => None,
     };
     let (incident, opened) = match (&prior, covered) {
-        (Some(m), _) if level < 3 || stale => (m.incident, false),
-        (_, Some(id)) => {
+        (Some(m), covered) if level < 3 || stale || covered.is_some() => (m.incident, false),
+        (None, Some(id)) => {
             reopen(tx, id, at)?;
             (id, false)
         }
-        _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), at)?,
+        // An acknowledgement covers the money it saw: a run that alerts anew joins no acknowledged incident.
+        _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), finding.raised.is_none(), at)?,
     };
     if opened {
         super::thread::ensure(tx, project, incident, at)?;
@@ -109,7 +110,9 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
     let kind = if level < 3 || stale { "updated" } else { "signal" };
     let event = record_signal(tx, project, fingerprint, (rule.id(), finding.metric, kind),
         Member { incident, level, value, threshold, urgent, evidence_hash: evidence_hash.to_vec() }, at)?;
-    if covered.is_none() {
+    if covered.is_some() {
+        line_queue::refresh(tx, incident, false)?;
+    } else {
         record_alert(tx, &super::signals::get(tx, project, fingerprint)?, event, incident, at)?;
         line_queue::enqueue(tx, incident, if opened { Kind::Opened } else { Kind::Updated }, false)?;
     }
@@ -149,11 +152,12 @@ fn record_alert(tx: &Transaction, signal: &super::Signal, event: i64, incident: 
     super::outcomes::record(tx, signal, super::outcomes::Kind::Alert, &event.to_string(), &incident.to_string(), &raised, at)
 }
 
-fn find_or_open(tx: &Transaction, project: &str, subject: (&str, &str), at: i64) -> Result<(i64, bool), String> {
+/// The subject's open incident that fired within the grouping window, an acknowledged one only if `acknowledged`, else a new one.
+fn find_or_open(tx: &Transaction, project: &str, subject: (&str, &str), acknowledged: bool, at: i64) -> Result<(i64, bool), String> {
     let related = tx.query_row("SELECT id FROM supervisor_incidents
         WHERE project = ?1 AND subject_kind = ?2 AND subject_id = ?3 AND closed_at IS NULL
-          AND last_firing_at BETWEEN ?4 AND ?5 ORDER BY last_firing_at DESC, id DESC LIMIT 1",
-        (project, subject.0, subject.1, at - GROUP_WINDOW, at), |r| r.get::<_, i64>(0))
+          AND last_firing_at BETWEEN ?4 AND ?5 AND (?6 OR acknowledged_at IS NULL) ORDER BY last_firing_at DESC, id DESC LIMIT 1",
+        (project, subject.0, subject.1, at - GROUP_WINDOW, at, acknowledged), |r| r.get::<_, i64>(0))
         .optional().map_err(sql)?;
     if let Some(id) = related {
         tx.execute("UPDATE supervisor_incidents SET last_firing_at = ?2 WHERE id = ?1", (id, at)).map_err(sql)?;
@@ -189,7 +193,7 @@ fn join(tx: &Transaction, signal: &super::Signal, incident: i64, kind: &str, at:
 
 /// Open, or find within the grouping window, the incident of a signal's subject.
 fn open_for(tx: &Transaction, signal: &super::Signal, at: i64) -> Result<(i64, bool), String> {
-    let (id, opened) = find_or_open(tx, &signal.project, (&signal.subject_kind, &signal.subject_id), at)?;
+    let (id, opened) = find_or_open(tx, &signal.project, (&signal.subject_kind, &signal.subject_id), true, at)?;
     if opened { super::thread::ensure(tx, &signal.project, id, at)?; }
     Ok((id, opened))
 }

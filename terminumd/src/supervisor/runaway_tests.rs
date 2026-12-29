@@ -4,7 +4,7 @@
 use crate::dispatcher::runs;
 use crate::tasks::ops::{self, sql};
 use super::{DAY, Evaluation, Finding, Mode, Rule, SCHEMA, Window, engine_tests::{Fixture, PROJECT}, evaluate, holds::{self, Disposition},
-    holds_tests::{PANE, arm, comments, waits_for_its_agent, with_agent, working_lead}, incidents_api, incidents_tests::{events, finding, record},
+    holds_tests::{PANE, arm, comments, waits_for_its_agent, with_agent, working_lead}, incidents, incidents_api, incidents_tests::{events, finding, record},
     measure_detector, nudges, report_rules_tests::acknowledge, runaway, signals};
 
 /// gpt-6-sol's output price is $10 a million tokens.
@@ -233,6 +233,42 @@ fn ac224_a_run_alerts_again_once_its_spend_grew_by_half_since_the_last_alert() {
     let second = incident(&f);
     assert!(second.id != id && second.acknowledged_at.is_none());
     assert_eq!(turn(&f, at + 80 * 60, 29), [2, 2, 2, 0], "$89 of the $90 that alerts next; unacknowledged, its own ladder repeats");
+
+    let (f, id) = alerted("runaway-half-soon", 40, at);
+    acknowledge(&f, id, at + 60);
+    assert_eq!(turn(&f, at + 10 * 60, 20), [2, 2, 2, 2], "within the grouping window: the acknowledgement was of $40");
+    assert_eq!(turn(&f, at + 20 * 60, 30), [2, 2, 3, 1], "$90 joins the incident nobody acknowledged yet, as an update");
+}
+
+#[test]
+fn ac224_an_alerted_runs_reading_leaves_a_rounds_escalation_standing_and_joins_a_waiting_notice() {
+    let at = ops::now();
+    let clears = |f: &Fixture, at| f.store.with(|tx| signals::resolve_rule(tx, PROJECT, Rule::CostOutlier, at)).unwrap();
+    let (f, old) = alerted("runaway-escalated", 40, at);
+    acknowledge(&f, old, at + 60);
+    clears(&f, at + 120);
+    assert_eq!(turn(&f, at + 20 * 60, 0)[0], 1, "its reading is stale: below level 3, no incident takes it");
+    f.store.with(|tx| {
+        let signal = signals::list(tx, PROJECT)?.into_iter().find(|s| s.subject_id == "lead").ok_or("the run's signal")?;
+        incidents::escalate(tx, &signal, at + 21 * 60)
+    }).unwrap();
+    let escalated = incident(&f).id;
+    assert_eq!(turn(&f, at + 22 * 60, 1)[0], 2);
+    assert_eq!((incident(&f).id, incident(&f).acknowledged_at, incident(&f).closed_at), (escalated, None, None));
+    assert!(escalated != old && f.store.snapshot(SCHEMA, incidents_api::pending).unwrap().len() == 1, "the acknowledged incident stays closed");
+
+    // Another signal keeps the incident open while the run's own clears and comes back before the notice goes out.
+    let (f, _) = alerted("runaway-waiting", 40, at);
+    let mut other = finding("lead", 3, 3);
+    other.subject_kind = "task";
+    record(&f.store, PROJECT, at + 60, Mode::Live, vec![other], false);
+    clears(&f, at + 120);
+    let waiting = |f: &Fixture| f.store.with(|tx| tx.query_row("SELECT signals, json_array_length(alerts) FROM supervisor_line_pending", [],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(sql)).unwrap();
+    assert_eq!(waiting(&f), (1, 1));
+    f.cost("original", at + 180, DOLLAR);
+    pass(&f, at + 180);
+    assert_eq!(waiting(&f), (2, 2), "the waiting notice speaks for the run too");
 }
 
 #[test]
