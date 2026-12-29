@@ -372,6 +372,11 @@ impl Projects {
         Some(due.saturating_duration_since(now) + Duration::from_millis(50))
     }
 
+    /// Whether `identity` is the server of `prefix` as its list was last read.
+    pub fn last_seen(&self, prefix: &str, identity: Option<&str>) -> bool {
+        identity.is_some_and(|now| self.servers.get(prefix).is_some_and(|was| was == now))
+    }
+
     /// The server of `prefix` was made again from its checkpoint (AC-15): its members take the
     /// new panes' keys (`panes`: old id, new id), the others go, and its next read adopts it.
     pub fn restarted(&mut self, prefix: &str, panes: &[(String, String)]) -> bool {

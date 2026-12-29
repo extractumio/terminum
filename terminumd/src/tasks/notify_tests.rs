@@ -97,6 +97,30 @@ fn ac209_a_closed_pane_takes_pending_notices_once() {
 }
 
 #[test]
+fn ac209_notices_not_heard_wait_again_after_a_restart() {
+    let path = crate::testutil::fresh_dir("notices-kept").join("waiting-notices.json");
+    let l = Lines::load(path.clone());
+    l.push_comment(KEY, "API-12", "heard", "a human".into());
+    let (n, _) = l.offer(KEY, false).unwrap();
+    l.heard(KEY, n);
+    l.push_comment(KEY, "API-12", "sent", "a human".into());
+    l.offer(KEY, false).unwrap();
+    l.push_comment(KEY, "API-12", "waiting", "an agent".into());
+    l.push(KEY, "API-12", "Dispatcher's warning".into());
+    l.push_comment("tmux:local:t:%8", "API-13", "other", "a human".into());
+    l.save();
+    let back = Lines::load(path.clone());
+    assert_eq!(back.waiting_comments("API-12"), HashSet::from(["sent".into(), "waiting".into()]), "what was heard is not told again");
+    assert_eq!(back.waiting_comments("API-13"), HashSet::from(["other".into()]));
+    let (n, said) = back.offer(KEY, false).unwrap();
+    assert_eq!(said.len(), 2, "Dispatcher's line went with the terminumd that wrote it: {said:?}");
+    assert!(said.iter().all(|s| s.starts_with("[terminum] API-12 has a new comment by a")), "{said:?}");
+    back.heard(KEY, n);
+    back.save();
+    assert!(Lines::load(path).waiting_comments("API-12").is_empty());
+}
+
+#[test]
 fn ac209_each_comment_is_marked_by_what_became_of_its_notice() {
     let s = crate::tasks::store::Store::open(crate::testutil::fresh_dir("notify-marks").join("kanban.sqlite"));
     let (id, c1, c2, c3) = s.with(|tx| {

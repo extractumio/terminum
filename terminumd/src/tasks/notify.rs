@@ -90,6 +90,7 @@ pub fn lost(app: &Shared, lines: Vec<Line>, why: &'static str) {
     }
     let a = app.clone();
     tokio::task::spawn_blocking(move || {
+        a.task_lines.save();
         let at = ops::now();
         let said = a.tasks.with(|tx| Ok(lines.iter().filter_map(|l| match said(tx, l, Some(why), at) {
             Ok(_) => Some(l.task.clone()),
@@ -172,6 +173,8 @@ pub fn comment_added(app: &Shared, task: &str, event: &str, from: Option<&str>) 
             Goes::NoHooks => lost(&a, vec![Line { task, text: String::new(), comments: vec![(event, by)] }], NO_HOOKS),
             Goes::Waits => {
                 let dropped = a.task_lines.push_comment(&key, &task, &event, by);
+                let kept = a.clone();
+                tokio::task::spawn_blocking(move || kept.task_lines.save());
                 lost(&a, dropped.into_iter().collect(), CROWDED);
             }
         }
