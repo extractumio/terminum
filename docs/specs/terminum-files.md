@@ -677,6 +677,7 @@ Scenario: AC-71 happy path — terminumd restarts
   Given in %3 "src" and "src/db" are expanded and the tree is scrolled to row 412
   When terminumd restarts (`terminum-lifecycle.md` AC-14)
   Then the panel reconnects and shows the same, scrolled to row 412 (workspaces.json, debounced 500 ms, atomic, written complete at shutdown)
+  And what the user picks, opens or scrolls while the reconnected panel reads that state stays, unless another page changed the state meanwhile
 
 Scenario: AC-71 failure — a save of the panel's state fails
   When terminumd refuses or does not answer a write of the workspace or the preferences
@@ -910,7 +911,7 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-68 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/tree-expand.test.mjs`
 - [x] AC-69 — `ui/test/e2e_panel.mjs`, `ui/test/icons.test.mjs`
 - [x] AC-70 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_more.mjs`, `web/test/e2e_dock.mjs`, `web/test/e2e_switch.mjs`, `web/test/e2e_app.mjs`, `web/test/e2e_viewpark.mjs`, `web/test/e2e_liveview.mjs`, `web/test/e2e_live.mjs`
-- [x] AC-71 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_saves.mjs` (a write failed on disk: the banner, the retry), `cargo test workspace` (the retry, a PUT's shape)
+- [x] AC-71 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_saves.mjs` (a write failed on disk: the banner, the retry), `ui/test/e2e_panel_races.mjs` (a pick while the reconnect reads), `cargo test workspace` (the retry, a PUT's shape)
 - [ ] AC-72 — no automated check: not built; a test that modifies a file in a git repository and reads its row's "M"
 - [ ] AC-73 — no automated check: not built; a test that drags a row onto a folder and finds the file moved
 - [x] AC-94 — `ui/test/dataparse.test.mjs`, `ui/test/e2e_panel_media.mjs`, `ui/test/e2e_panel.mjs`

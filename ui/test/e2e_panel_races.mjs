@@ -155,6 +155,19 @@ export async function panelRaces(context, secret) {
       await page.keyboard.press("End"); await picked(file(699));
       assert.equal(await row(last).count(), 0);
     });
+    await test("AC-71 a row picked while a reconnect reads the panel's state stays picked, and is saved", async (hold) => {
+      const key = wsKey("race-reconnect"), read = hold(), kept = (p) => until(async () => (await workspace(key)).selected[0] === p, LIMIT);
+      await focus("race-reconnect", many, []); await row(file(1)).click(); assert.ok(await kept(file(1)));
+      await page.route("**/fb/api/workspace?*", async (r) => {
+        if (r.request().method() !== "GET") return r.continue();
+        const response = await r.fetch(); await read.hold(); await r.fulfill({ response });
+      });
+      await page.evaluate(() => window.eventSocket.close()); await read.reached();
+      await page.focus("#tree"); await page.keyboard.press("ArrowDown"); await picked(file(2));
+      read.release();
+      assert.ok(await kept(file(2)), "the newer selection is saved");
+      await picked(file(2));
+    });
     await hostRaces({ page, test, focus, text, edit, saved, toasted, hear, dir });
     check("races: no uncaught page errors", errors.length === 0, errors.join("; "));
   } finally { await page.close(); }   // its folder goes with the sandbox: removed here, the next part's tree would move under it
