@@ -380,8 +380,7 @@ async fn ac330_the_cursor_of_a_conversation_named_alone_is_of_all_its_panes() {
             assert_eq!(prompts(reads("c1").await).len(), 2);
         }
         b.put(&[SEAT, SEVEN, ten], &[FAR]);
-        // past the two seconds a prompt's line may be older than its hook
-        let now = crate::inputs::now_ms() + if first == "%7" { 0 } else { 3000 };
+        let now = crate::inputs::now_ms();
         let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), at: now };
         b.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
         let mut later = prompt(1, "p5", "Go on here");
@@ -402,6 +401,13 @@ async fn ac330_the_cursor_of_a_conversation_named_alone_is_of_all_its_panes() {
         let sub = b.lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl");
         b.lab.add(&sub, &side(vec![calls(90, "s1", "Read", json!({})), result(91, "p2", "s1", "none", false)]));
         assert!(reads("c1").await["turns"][0]["added_to"].is_string());
+        assert_eq!(reads("c1").await["nothing_new"], json!(true));
+        // one that came in the second pane's time is not the first's, and is not passed over for having been read there
+        let mut late = side(vec![result(93, "p5", "s2", "none", false)]);
+        late[0]["timestamp"] = json!("2099-12-29T12:00:01.000Z");
+        b.lab.add(&sub, &late);
+        assert_eq!(reads("%7").await["nothing_new"], json!(true));
+        assert_eq!(prompts(reads("c1").await), ["Go on here"]);
         assert_eq!(reads("c1").await["nothing_new"], json!(true));
     }
 }

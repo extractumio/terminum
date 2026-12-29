@@ -35,12 +35,14 @@ CREATE TABLE conversations (
   UNIQUE (agent, session)
 );
 
--- Where it ran, each from its beginning until the next: `life` NULL in a pane of no project, or one long closed.
+-- Where it ran, each from its beginning until the next, and when a hook first said so: `life` NULL in a pane of no
+-- project, or one long closed.
 CREATE TABLE conversation_runs (
   id INTEGER PRIMARY KEY,
   conversation INTEGER NOT NULL REFERENCES conversations ON DELETE CASCADE,
   life INTEGER REFERENCES session_lives ON DELETE SET NULL,
-  began_at INTEGER NOT NULL
+  began_at INTEGER NOT NULL,
+  heard_at INTEGER NOT NULL
 );
 CREATE INDEX conversation_runs_conversation ON conversation_runs (conversation);
 CREATE INDEX conversation_runs_life ON conversation_runs (life);

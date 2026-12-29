@@ -332,11 +332,20 @@ fn ac330_a_subagent_asked_for_by_name_is_read_whatever_the_others_hold() {
     }
 }
 
+/// A line that tells nothing, over half a megabyte long.
+fn pad(s: i64) -> Value {
+    json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": format!("{s}").repeat(200 << 10)}]})
+}
+
 #[test]
 fn ac330_a_turn_whose_first_item_came_late_is_found_from_a_time_between() {
     let lab = Lab::new("codex-slow");
     let source = session(&lab);
-    let slow = Rollout(Vec::new()).event(100, "task_started", json!({"turn_id": "t5", "root_turn_id": "t5"})).done(130, json!({"type": "UserMessage", "content": [{"type": "text", "text": "After the hooks"}]}));
+    let mut slow = Rollout(Vec::new()).event(100, "task_started", json!({"turn_id": "t5", "root_turn_id": "t5"}));
+    for s in 101..111 {
+        slow = slow.line(s, "response_item", pad(s));
+    }
+    let slow = slow.done(130, json!({"type": "UserMessage", "content": [{"type": "text", "text": "After the hooks"}]}));
     lab.add(&lab.codex(ONE), &slow.0);
     let budget = budget();
     let t = Conversation::open(&source, &budget).unwrap().turns(&Since { from: super::tests::NOON + 128_000, ..Since::default() }, 50, None).unwrap();
@@ -347,7 +356,6 @@ fn ac330_a_turn_whose_first_item_came_late_is_found_from_a_time_between() {
 fn ac330_a_codex_page_of_rows_knows_its_turn_and_tools_however_far_in_it_begins() {
     let lab = Lab::new("codex-far");
     let source = session(&lab);
-    let pad = |s: i64| json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": format!("{s}").repeat(200 << 10)}]});
     let mut far = Rollout(Vec::new()).turn(100, "t4", "t4", "Run it").line(101, "response_item", json!({"type": "function_call", "name": "exec", "call_id": "k1", "arguments": "make"}));
     for s in 102..112 {
         far = far.line(s, "response_item", pad(s));
