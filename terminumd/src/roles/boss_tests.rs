@@ -50,7 +50,8 @@ async fn ac319_every_other_name_is_no_tool_and_a_manager_s_waits_for_the_owner()
     }
     for tool in MANAGER_TOOLS.into_iter().filter(|t| !OWN.contains(t)).collect::<Vec<_>>() {
         let said = call(&app, tool, json!({"id": "x"}), FOR).await.unwrap_err();
-        assert_eq!(said.strip_suffix(NAMES_THEM).filter(|_| tool == "list_agents").unwrap_or(&said), "Not run: this turn is not the owner's.", "{tool}");
+        let pool = if tool == "list_agents" { " Your project's pool: Opus." } else { "" };
+        assert_eq!(said, format!("Not run: this turn is not the owner's.{pool}"), "{tool}: a run needs an agent's name in any turn");
     }
 }
 
@@ -198,8 +199,6 @@ async fn ac319_a_run_with_no_agent_named_names_the_pools() {
     let (app, _) = seated("boss-pool");
     let task = app.tasks.with(|tx| Ok(task_in(tx, "api", "free"))).unwrap();
     assert_eq!(call(&app, "run_task", json!({"id": task}), FOR).await.unwrap_err(), "Name an agent of the project's pool: Opus.");
-    assert!(call(&app, "list_agents", json!({}), None).await.unwrap_err().ends_with(NAMES_THEM), "and it is told so where it looks for them");
-    assert!(crate::cli::definition("run_task").unwrap()["description"].as_str().is_some_and(|d| !d.contains("with no agent")), "a manager lists the pool");
 }
 
 #[tokio::test]

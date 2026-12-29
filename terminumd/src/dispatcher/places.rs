@@ -88,10 +88,10 @@ pub(super) fn local(host: Option<&str>, why: impl FnOnce() -> String) -> Result<
     if host.is_some() { Err(why()) } else { Ok(()) }
 }
 
-/// Why nothing starts where no agent is named: a caller with no tool that lists the pool (a Boss's own turn) learns it here.
+/// Why nothing starts where no agent is named.
 fn unnamed(tx: &rusqlite::Transaction, project: &str) -> String {
-    match agents::of_project(tx, project) {
-        Ok(all) if !all.is_empty() => format!("Name an agent of the project's pool: {}.", all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
+    match agents::of_project(tx, project).and_then(|all| Ok((all.is_empty(), agents::names(tx, project)?))) {
+        Ok((false, names)) => format!("Name an agent of the project's pool: {names}."),
         Ok(_) => "No agents yet: add one first.".into(),
         Err(e) => e,
     }

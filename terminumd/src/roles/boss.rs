@@ -44,8 +44,6 @@ const NOT_THE_SEATS: &str = "This session is not the project's Boss: its agent w
 const NOT_FROM_PANE: &str = "Not done: this call does not come from the Boss's own pane.";
 const NEEDS_WHY: &str = "why is required: one line the owner will read.";
 const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's.";
-/// What list_agents's refusal adds: a request is taken in any turn, and its run needs an agent's name.
-const NAMES_THEM: &str = " For their names call run_task with no agent: nothing starts, and the answer names the pool's.";
 
 /// Whether the Boss finds `tool`: its own, and a manager's.
 pub(crate) fn finds(tool: &str) -> bool {
@@ -115,7 +113,7 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
         "get_history" => bossread::history(app, &actor, &args).await,
         "get_item" => bossread::item(app, &actor, &args).await,
         "search_history" => bossfind::search(app, &actor, &args).await,
-        BRIEF => brief::read(app, &call.project, super::arg(&args, "id")?).await,
+        BRIEF => brief::read(app, &call.project, super::arg(&args, "id")?, !call.other).await,
         NOTE if args["session"].is_string() => bossknows::note(app, &actor, &args, row).await,
         NOTE => notes::note(app, &call.project, &args, row).await,
         "list_files" => bossfiles::list(app, &actor, &args).await,
@@ -262,7 +260,8 @@ fn masked(said: &str) -> String {
 /// names: the one it acts on, and the one it would put it under.
 fn may_reach(tx: &Transaction, call: &Call) -> Result<(Actor, Value), String> {
     let actor = actor(tx, &call.key, &call.project)?;
-    let args = may_run(call)?;
+    // a request is taken in any turn, and its run needs an agent's name
+    let args = may_run(call).or_else(|no| Err(if call.tool == "list_agents" { format!("{no} Your project's pool: {}.", crate::tasks::agents::names(tx, &call.project)?) } else { no }))?;
     // a brief's id is no task's
     for id in ["id", "parent"].into_iter().filter(|_| call.tool != BRIEF).filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
         super::in_project(tx, &actor, id)?;
@@ -285,7 +284,7 @@ fn may_run(call: &Call) -> Result<Value, String> {
     // a manager's other tools, and an archive, wait for the owner's turn or his Confirm (AC-333)
     let archives = tool == "update_task" && !args["archive"].is_null();
     if !(OWN.contains(&tool) || READING.contains(&tool)) || archives {
-        return Err(format!("{NOT_HIS_TURN}{}", if tool == "list_agents" { NAMES_THEM } else { "" }));
+        return Err(NOT_HIS_TURN.into());
     }
     crate::cli::checked(tool, args)
 }
