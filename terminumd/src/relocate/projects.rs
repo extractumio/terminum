@@ -55,8 +55,18 @@ pub fn scope(conn: &Connection, keep: &[String], drop: &[String]) -> Result<Opti
     if keep.is_empty() && ids.contains(DEFAULT_PROJECT) {
         return Err("the Default project is every installation's own: it cannot be dropped".into());
     }
-    let removed = if keep.is_empty() { ids } else { all.into_iter().map(|(id, _)| id).filter(|id| !ids.contains(id)).collect() };
+    let removed = if keep.is_empty() { ids } else { &named_anywhere(conn, all)? - &ids };
     Ok(Some(Scope { keep: !keep.is_empty(), removed, before: Counts::new() }))
+}
+
+/// Every project the store names: `all` of them, and those deleted whose rows it still holds (a log's, the Boss's journal's).
+fn named_anywhere(conn: &Connection, all: Vec<(String, String)>) -> Result<BTreeSet<String>, String> {
+    let mut ids: BTreeSet<String> = all.into_iter().map(|(id, _)| id).collect();
+    for table in project_tables(conn)? {
+        ids.extend(distinct(conn, &table, "project")?);
+    }
+    ids.remove("");                                     // a row of no project
+    Ok(ids)
 }
 
 /// Every table with a `project` column but the projects themselves.
@@ -258,9 +268,7 @@ pub fn remove(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<()
     }
     let ids = scope.ids();
     for table in project_tables(tx)? {
-        let gone = || tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IN (SELECT value FROM json_each(?1))"), [&ids]).map_err(sql);
-        // the store keeps the Boss's journal from any deletion: this is its copy, and the source has every row still
-        let n = if table == "boss_journal" { crate::boss::journal::leaving(tx, gone)? } else { gone()? };
+        let n = tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IN (SELECT value FROM json_each(?1))"), [&ids]).map_err(sql)?;
         report.add(&table, "dropped with their project", n);
     }
     let n = tx.execute("DELETE FROM projects WHERE id IN (SELECT value FROM json_each(?1)) AND id <> ?2", [&ids, DEFAULT_PROJECT]).map_err(sql)?;

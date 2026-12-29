@@ -24,6 +24,8 @@ const SHOWN_FIRST: Duration = Duration::from_secs(30);
 
 /// Why nothing is typed into an agent at work.
 pub(super) const WORKING: &str = "the agent is working";
+/// How a delivery that missed after its paste ends.
+pub(crate) const MAY_STAND: &str = "; its words may stand in the session's input box";
 
 /// What missed.
 #[derive(Debug, PartialEq)]
@@ -456,9 +458,10 @@ async fn deliver_locked(app: &Shared, run: &Run, server: &Server, pane: &str, te
     let who = crate::inputs::Who::dispatcher("dispatcher.gate", &run.id, &run.ids, &run.agent_id);
     // Give up's Enter follows its own Esc: only a Normal delivery is checked again before it
     let (delivery, key) = (&delivery, key.as_str());
-    paste_and_enter(app, server, text, to, who, move |enter| async move {
+    let (entered, took) = paste_and_enter(app, server, text, to, who, move |enter| async move {
         if enter && !matches!(delivery, Delivery::Normal { .. }) { Ok(()) } else { delivery.check(app, run, key).await }
-    }).await.0
+    }).await;
+    entered.map_err(|miss| match miss { Miss::Other(why) if took => other(format!("{why}{MAY_STAND}")), miss => miss })
 }
 
 #[cfg(test)]

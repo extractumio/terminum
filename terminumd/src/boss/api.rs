@@ -78,9 +78,9 @@ struct Asked {
 
 /// A page of the journal, whatever the seat's state, which it says too; a project deleted since has its rows still.
 async fn rows(State(app): State<Shared>, Path(project): Path<String>, Query(asked): Query<Asked>) -> Response {
-    let p = project.clone();
+    let (p, up) = (project.clone(), crate::tasks::ops::now() - app.files.started.elapsed().as_secs() as i64);
     let read = snapshot(&app, move |tx| {
-        let (rows, more) = journal::page(tx, &p, asked.show, asked.before, crate::tasks::ops::now())?;
+        let (rows, more) = journal::page(tx, &p, asked.show, asked.before, up)?;
         Ok(json!({"name": crate::tasks::ops::project_place(tx, &p).ok().map(|(name, ..)| name), "rows": rows, "more": more}))
     }).await;
     answer(with_row(&app, &project, read))

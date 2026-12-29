@@ -198,16 +198,15 @@ fn still(tx: &Transaction, was: &Seat) -> Result<Option<Seat>, String> {
 }
 
 /// A start of the seat `was` under way in pane `key`, which carries `mark`, on the command line `words`: whether it may
-/// go on.
-pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[String], why: &str, at: i64) -> Result<bool, String> {
+/// go on: then its row of the journal, which ends once tmux has answered (start.rs).
+pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[String], why: &str, at: i64) -> Result<Option<i64>, String> {
     if still(tx, was)?.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL WHERE project = ?1",
         (&was.project, key, mark, json!(words).to_string(), why, at)).map_err(sql)?;
     ended(tx, &was.project, at)?;
-    journal::seat(tx, &was.project, if why == TURNED_ON { "Seat started" } else { "Seat restarted" }, why, at)?;
-    Ok(true)
+    journal::coming(tx, &was.project, if why == TURNED_ON { "Seat started" } else { "Seat restarted" }, why, at).map(Some)
 }
 
 /// The last start of the seat `was` failed: whether it is the third within ten minutes, which stops the restarts. None:

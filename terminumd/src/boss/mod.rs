@@ -50,6 +50,10 @@ pub struct Boss {
     rows: Mutex<HashMap<String, Value>>,
     /// a seat's agent that asks something of its own before it starts, by project
     asking: Mutex<HashSet<String>>,
+    /// by project, the start (its time) whose failure is counted: one that no other could follow is seen at each look
+    counted: Mutex<HashMap<String, i64>>,
+    /// one act of a project's Boss at a time: what a refused one left is told from what the next one did
+    acting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     quits: Mutex<HashMap<String, Instant>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
     opening: tokio::sync::Mutex<()>,
@@ -59,6 +63,12 @@ impl Boss {
     /// The beat looks now: a press, a restore or a hook changed what it would do.
     pub fn soon(&self) {
         self.soon.notify_one();
+    }
+
+    /// The turn of `project`'s Boss to act, held until the act's row of the journal has its end.
+    pub(crate) async fn turn(&self, project: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = self.acting.lock().entry(project.to_string()).or_default().clone();
+        turn.lock_owned().await
     }
 
     fn holds_pane(&self, key: &str, project: &str) {
@@ -266,7 +276,7 @@ async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
 /// critical report (AC-318). Nor when that start did not fail after all.
 async fn again(app: &Shared, s: &Seat, place: Option<start::Place>, why: &str, failed: Option<String>) -> Result<(), String> {
     app.boss.asking.lock().remove(&s.project);
-    if let Some(cause) = failed && fails(app, s, place.as_ref(), cause).await? {
+    if let Some(cause) = failed && app.boss.counted.lock().insert(s.project.clone(), s.started) != Some(s.started) && fails(app, s, place.as_ref(), cause).await? {
         return Ok(());
     }
     if let Err(error) = start::start(app, s, place, why).await {

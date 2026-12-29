@@ -11,9 +11,11 @@ use super::{reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::journal::{self, New, Outcome, ACT};
 use crate::boss::seat::{self, Seat, State};
+use crate::dispatcher::MAY_STAND;
 use crate::tasks::api::store;
 use crate::tasks::groom::NO_PARENT;
 use crate::tasks::ops;
+use crate::tasks::store::DISPATCHER;
 use crate::tasks::tools::Who;
 use crate::tasks::voice::BOSS;
 use crate::tmux::Server;
@@ -71,33 +73,27 @@ pub(crate) struct Call {
 }
 
 /// One call of the seat's: its answer. One line of the log a call, with no argument's text.
-pub(crate) async fn run(app: &Shared, call: Call) -> Result<String, String> {
-    let (tool, project, a) = (call.tool.clone(), call.project.clone(), app.clone());
-    // in a task of its own: a caller that goes away does not cut an act off from its row of the journal
-    let done = tokio::spawn(async move { answered(&a, call).await }).await.unwrap_or_else(|_| Err("terminum could not answer the call.".into()));
-    let done = done.map(|said| masked(&said)).map_err(|said| masked(&said));
-    tracing::info!(event = "boss.tool", tool, project, ok = done.is_ok());
-    done
+pub(crate) async fn run(app: &Shared, mut call: Call) -> Result<String, String> {
+    call.why = call.why.or_else(|| call.args[WHY].as_str().map(str::to_string));
+    let app = app.clone();
+    // in a task of its own: a caller that goes away cuts no act off from its row of the journal and its line of the log
+    tokio::spawn(async move {
+        let (tool, project) = (call.tool.clone(), call.project.clone());
+        let done = answered(&app, call).await.map(|said| masked(&said)).map_err(|said| masked(&said));
+        tracing::info!(event = "boss.tool", tool, project, ok = done.is_ok());
+        done
+    }).await.unwrap_or_else(|_| Err("terminum could not answer the call.".into()))
 }
 
 /// A call judged, and one that acts opened as a row of the journal (AC-321), in one transaction: nothing acts without
 /// a row, and one refused here has its row whole. The row's end is written in the act's own transaction where the act
 /// is one, else here once it is answered: a terminumd that ends between leaves a row that says no end was recorded.
 async fn answered(app: &Shared, call: Call) -> Result<String, String> {
-    let (c, may, session) = (call.clone(), may_run(&call), session_named(app, &call.args));
+    let _turn = if acts(&call.tool) { Some(app.boss.turn(&call.project).await) } else { None };
+    let (c, session) = (call.clone(), session_named(app, &call));
     let (judged, row, before) = store(app, move |tx| {
-        let judged = may_reach(tx, &c, may);
-        let row = acts(&c.tool).then(|| {
-            // on whom: the task it names, or the session; words that name neither are no subject
-            let task = super::opt(&c.args, "id").or(super::opt(&c.args, "task")).and_then(|id| ops::get(tx, id).ok()).map(|t| t.id);
-            let subject = task.or(session);
-            let new = New { kind: ACT, what: &c.tool, subject: subject.as_deref(), why: c.why.as_deref().or(c.args[WHY].as_str()), typed: None, lasting: !UNDONE.contains(&c.tool.as_str()) };
-            let row = journal::open(tx, &c.project, &new, ops::now())?;
-            if let Err(why) = &judged {
-                journal::end(tx, row, Outcome::Refused, &without_text(why, &c.args), None, ops::now())?;
-            }
-            Ok::<i64, String>(row)
-        }).transpose()?;
+        let judged = may_reach(tx, &c);
+        let row = if acts(&c.tool) { Some(opened(tx, &c, session, judged.as_ref().err())?) } else { None };
         Ok((judged, row, super::last_event(tx)?))
     }).await?;
     let (actor, args) = judged?;
@@ -116,44 +112,101 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
     done
 }
 
+/// The row of a call that acts, before it does; whole where it is `refused` already. On whom: the task it names, else
+/// the project's session (its key and title), each only where its tool takes one.
+fn opened(tx: &Transaction, call: &Call, session: Option<(String, String)>, refused: Option<&String>) -> Result<i64, String> {
+    let task = super::opt(&call.args, "id").filter(|_| takes(&call.tool)["id"].is_object()).and_then(|id| ops::get(tx, id).ok());
+    let member = |key: &str| tx.query_row("SELECT EXISTS (SELECT 1 FROM project_members WHERE project = ?1 AND pane_key = ?2)", (&call.project, key), |r| r.get(0)).map_err(ops::sql);
+    let session = match session { Some((key, title)) if member(&key)? => Some(title), _ => None };
+    let new = New { kind: ACT, what: &call.tool, task: task.as_ref().map(|t| t.id.as_str()), session: session.as_deref(), why: call.why.as_deref(), typed: None, lasting: !UNDONE.contains(&call.tool.as_str()) };
+    let row = journal::open(tx, &call.project, &new, ops::now())?;
+    if let Some(why) = refused {
+        journal::end(tx, row, Outcome::Refused, &without_text(tx, call, why)?, None, ops::now())?;
+    }
+    Ok(row)
+}
+
 /// The end of a call's row, where its act has not written it.
 fn ended(tx: &Transaction, row: i64, call: &Call, done: Result<String, String>, before: i64) -> Result<bool, String> {
-    let (outcome, words) = match done {
-        Ok(said) if !said.starts_with(super::tasks::NOT_STARTED) => (Outcome::Done, said),
-        Ok(said) | Err(said) => {
-            let words = without_text(&said, &call.args);
-            // a run's comment is kept before its start is judged (terminum-dispatcher.md AC-122): its refusal hides none
-            match left(tx, call, before)?.as_slice() {
-                [] => (Outcome::Refused, words),
-                kinds if kinds.iter().any(|k| k == "comment") => (Outcome::Partly, format!("Its comment stays on the task. {words}")),
-                _ => (Outcome::Partly, format!("What it changed before that stays in the task's history. {words}")),
-            }
+    let (refused, said) = match done { Ok(said) => (said.starts_with(super::tasks::NOT_STARTED), said), Err(said) => (true, said) };
+    let left = if refused { left(tx, call, &said, before)? } else { String::new() };
+    let outcome = match refused { false => Outcome::Done, true if left.is_empty() => Outcome::Refused, true => Outcome::Partly };
+    journal::end(tx, row, outcome, &format!("{left}{}", without_text(tx, call, &said)?), None, ops::now())
+}
+
+/// What a run that was refused left all the same, in words, by the task's events since `before`: its comment is kept
+/// before its start is judged (terminum-dispatcher.md AC-122), a conversation that cannot go on fails its task, and
+/// a paste may stand unsent. The other tools' acts are one transaction, and leave nothing when refused.
+fn left(tx: &Transaction, call: &Call, said: &str, before: i64) -> Result<String, String> {
+    let Some(task) = super::opt(&call.args, "id").filter(|_| call.tool == "run_task").and_then(|id| ops::key_of(tx, id).ok()) else { return Ok(String::new()) };
+    let comment = super::opt(&call.args, "comment").map(crate::plans::rules::clean).unwrap_or_default();
+    let (kept, moved): (bool, bool) = tx.query_row("SELECT coalesce(max(kind = 'comment' AND author = ?3 AND text = ?4), 0), coalesce(max(author = ?5), 0) FROM events WHERE rowid > ?1 AND task = ?2",
+        (before, task, format!("{BOSS}{}", call.project), comment.trim(), DISPATCHER), |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
+    let left = [(kept, "Its comment stays on the task. "), (moved, "Its start changed the task, as the task's history says. "), (said.contains(MAY_STAND), "What it typed may not have been sent. ")];
+    Ok(left.into_iter().filter(|(is, _)| *is).map(|(_, words)| words).collect())
+}
+
+/// The arguments `tool` takes, by name.
+fn takes(tool: &str) -> &'static Value {
+    crate::cli::definition(tool).map_or(&Value::Null, |d| &d["inputSchema"]["properties"])
+}
+
+/// A result's words without those the call was given: a row holds no argument's text beyond `why` (AC-321). A task's
+/// ID, a pool agent's name and a value its tool lists are terminum's own words, and stay.
+fn without_text(tx: &Transaction, call: &Call, words: &str) -> Result<String, String> {
+    let (takes, mut given) = (takes(&call.tool), Vec::new());
+    for (name, value) in call.args.as_object().into_iter().flatten().filter(|(name, _)| *name != WHY) {
+        let listed = |text: &str| takes[name]["enum"].as_array().is_some_and(|all| all.iter().any(|v| v == text));
+        if takes[name].is_null() {
+            given.push(name.clone());
         }
-    };
-    journal::end(tx, row, outcome, &words, None, ops::now())
+        texts(value, &mut |text| if !listed(text) { given.push(text.trim().to_string()) });
+    }
+    let agents: Vec<String> = ops::rows(tx, "SELECT name FROM agents WHERE project = ?1", [&call.project], |r| r.get(0))?;
+    given.retain(|text| !text.is_empty() && !is_id(text) && !agents.contains(text));
+    given.sort_unstable_by_key(|text| std::cmp::Reverse(text.len()));
+    // a refusal quotes an argument as it is, or as Rust shows a text
+    Ok(given.iter().fold(words.to_string(), |said, text| {
+        let shown = format!("{text:?}");
+        cut(&cut(&said, &shown[1..shown.len() - 1]), text)
+    }))
 }
 
-/// What the Boss wrote on the task a run names since event `before`: the kinds of its events. The other tools' acts are
-/// one transaction, and leave nothing when refused.
-fn left(tx: &Transaction, call: &Call, before: i64) -> Result<Vec<String>, String> {
-    let Some(task) = super::opt(&call.args, "id").filter(|_| call.tool == "run_task").and_then(|id| ops::number_of(tx, id).ok()) else { return Ok(Vec::new()) };
-    ops::rows(tx, "SELECT e.kind FROM events e JOIN tasks t ON t.id = e.task WHERE e.rowid > ?1 AND e.author = ?2 AND t.number = ?3",
-        (before, format!("{BOSS}{}", call.project), task), |r| r.get(0))
+/// Every text in `value`, lists and objects too, an object's names among them.
+fn texts(value: &Value, on: &mut impl FnMut(&str)) {
+    match value {
+        Value::String(text) => on(text),
+        Value::Array(all) => all.iter().for_each(|v| texts(v, on)),
+        Value::Object(all) => all.iter().for_each(|(name, v)| { on(name); texts(v, on); }),
+        _ => {}
+    }
 }
 
-/// A refusal's words without the arguments it quotes, but a word of an ID's or a name's length: a row holds no
-/// argument's text beyond `why` (AC-321).
-fn without_text(words: &str, args: &Value) -> String {
-    let given = args.as_object().into_iter().flatten().flat_map(|(k, v)| [Some(k.as_str()), v.as_str()]).flatten().map(str::trim);
-    let mut texts: Vec<&str> = given.filter(|text| text.len() > 40 || text.contains(char::is_whitespace)).collect();
-    texts.sort_unstable_by_key(|text| std::cmp::Reverse(text.len()));
-    texts.iter().fold(words.to_string(), |said, text| said.replace(text, "…"))
+/// Whether `text` has the shape of a task's ID: "API-12".
+fn is_id(text: &str) -> bool {
+    text.split_once('-').is_some_and(|(prefix, n)| (1..=crate::tasks::slugs::PREFIX_MOST).contains(&prefix.len()) && prefix.chars().all(|c| c.is_ascii_alphanumeric())
+        && (1..=9).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// The session a call names, by its title: a pane's key names another pane once its server restarts.
-fn session_named(app: &Shared, args: &Value) -> Option<String> {
-    let session = crate::page::marks::find_item(&app.layout.read(), super::opt(args, "session")?)?.clone();
-    session["title"].as_str().filter(|t| !t.is_empty()).map(str::to_string)
+/// `words` with "…" for each `text` in it that is no part of a longer word.
+fn cut(words: &str, text: &str) -> String {
+    let (mut out, mut from) = (String::new(), 0);
+    for (at, found) in words.match_indices(text) {
+        let end = at + found.len();
+        let joined = |a: Option<char>, b: Option<char>| a.is_some_and(char::is_alphanumeric) && b.is_some_and(char::is_alphanumeric);
+        let part = joined(words[..at].chars().next_back(), text.chars().next()) || joined(text.chars().next_back(), words[end..].chars().next());
+        out.push_str(&words[from..at]);
+        out.push_str(if part { found } else { "…" });
+        from = end;
+    }
+    out + &words[from..]
+}
+
+/// The session a call names, where its tool takes one: its key, and its title: a key names another pane once its
+/// server restarts.
+fn session_named(app: &Shared, call: &Call) -> Option<(String, String)> {
+    let key = super::opt(&call.args, "session").filter(|_| takes(&call.tool)["session"].is_object())?;
+    Some((key.to_string(), crate::page::sent::title_of(app, key))).filter(|(_, title)| !title.is_empty())
 }
 
 /// An answer with secrets left out by their shape, as the message history keeps a prompt: text by text where it is
@@ -170,11 +223,12 @@ fn masked(said: &str) -> String {
 
 /// Whom the call acts for, and the arguments its tool takes, once its project is the Boss's and holds the tasks it
 /// names: the one it acts on, and the one it would put it under.
-fn may_reach(tx: &Transaction, call: &Call, may: Result<Value, String>) -> Result<(Actor, Value), String> {
+fn may_reach(tx: &Transaction, call: &Call) -> Result<(Actor, Value), String> {
     let actor = actor(tx, &call.key, &call.project)?;
-    let args = may?;
-    let named = ["id", "parent"].into_iter().filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT);
-    named.into_iter().try_for_each(|id| super::in_project(tx, &actor, id).map(drop))?;
+    let args = may_run(call)?;
+    for id in ["id", "parent"].into_iter().filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
+        super::in_project(tx, &actor, id)?;
+    }
     Ok((actor, args))
 }
 
@@ -188,7 +242,7 @@ fn may_run(call: &Call) -> Result<Value, String> {
         if call.other {
             return Err(SUBAGENT.replace("manager's", "Boss's"));
         }
-        check_why(call.why.as_deref().or(args[WHY].as_str()))?;
+        check_why(call.why.as_deref())?;
     }
     // a manager's other tools, and an archive, wait for the owner's turn or his Confirm (AC-333)
     let archives = tool == "update_task" && !args["archive"].is_null();
@@ -207,21 +261,15 @@ fn actor(tx: &Transaction, key: &str, project: &str) -> Result<Actor, String> {
     Ok(Actor { key: key.into(), project: project.into(), user, name })
 }
 
+/// A `why` is judged as its row will show it, and none is cut.
 fn check_why(why: Option<&str>) -> Result<(), String> {
-    match why.map(str::trim) {
-        Some(why) if !why.is_empty() && why.chars().count() <= WHY_MOST => Ok(()),
-        _ => Err(NEEDS_WHY.into()),
-    }
+    let shown = why.filter(|why| why.trim().chars().count() <= WHY_MOST).map(|why| journal::line(why, WHY_MOST)).unwrap_or_default();
+    if shown.is_empty() { Err(NEEDS_WHY.into()) } else { Ok(()) }
 }
 
 /// As the catalog says of a name that is no tool (cli/mcp_meta.rs).
 fn no_tool(tool: &str) -> String {
     format!("No tool is named {tool:?}. search_tools finds a tool by what it does.")
-}
-
-/// What a call finds at a seat before its tool is looked at: a Boss turned off answers every call the same.
-pub(super) fn on(seat: &Seat) -> Result<(), String> {
-    if seat.state == State::On { Ok(()) } else { Err(OFF.into()) }
 }
 
 #[cfg(test)]

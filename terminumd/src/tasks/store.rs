@@ -91,8 +91,13 @@ fn upgrade(conn: &mut Connection, path: &Path, migrations: &[&str]) -> rusqlite:
         prune_backups(path);
     }
     let tx = conn.transaction()?;
+    let journal = crate::boss::journal::print(&tx)?;
     for sql in &migrations[version..] {
         tx.execute_batch(sql)?;
+    }
+    // the owner's record of what the Boss did: no upgrade loses or changes a row of it (terminum-boss.md AC-321)
+    if journal.is_some() && crate::boss::journal::print(&tx)? != journal {
+        return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT), Some("the upgrade would change the Boss's journal".into())));
     }
     tx.pragma_update(None, "user_version", migrations.len() as i64)?;
     // a schema's text changed in place (schema28.sql): its version moves, so no connection keeps the old one

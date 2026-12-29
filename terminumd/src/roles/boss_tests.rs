@@ -22,7 +22,7 @@ fn seated(tag: &str) -> (Shared, String) {
         tx.execute("INSERT INTO project_members (project, pane_key, place) VALUES ('api', ?1, 9)", [SEAT]).map_err(sql)?;
         seat::change(tx, "api", &Change { on: Some(true), agent: Some("a1".into()), ..Change::default() })?;
         let seat = seat::of(tx, "api")?.unwrap();
-        assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into(), "--tools".into()], "turned on", 5)?);
+        assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into(), "--tools".into()], "turned on", 5)?.is_some());
         Ok(())
     }).unwrap();
     (app, task)
@@ -128,8 +128,6 @@ async fn ac318_turned_off_it_has_no_tool_and_is_never_a_manager() {
     for (tool, args) in [("get_task", json!({"id": task})), ("run_task", json!({"id": task})), ("list_agents", json!({}))] {
         assert_eq!(call(&app, tool, args, FOR).await.unwrap_err(), "The Boss is off.", "{tool}");
     }
-    let seat = app.tasks.with(|tx| seat::in_pane(tx, SEAT)).unwrap().unwrap();
-    assert_eq!(on(&seat).unwrap_err(), "The Boss is off.");
     assert_eq!(standing(&app), (false, false));
     app.tasks.with(|tx| seat::off(tx, "api", false, 9)).unwrap();
     assert_eq!(standing(&app), (false, false), "nor once it has ended");

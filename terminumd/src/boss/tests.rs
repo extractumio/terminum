@@ -31,7 +31,7 @@ pub(super) fn now(s: &Store) -> Seat {
 pub(super) fn started(s: &Store, at: i64) -> bool {
     let why = now(s).again.unwrap_or_else(|| "its agent exited".into());
     let was = now(s);
-    s.with(|tx| seat::starting(tx, &was, PANE, "m1", &["claude".into()], &why, at)).unwrap()
+    s.with(|tx| seat::starting(tx, &was, PANE, "m1", &["claude".into()], &why, at)).unwrap().is_some()
 }
 
 fn causes(s: &Store) -> Vec<(String, String, bool)> {
@@ -110,7 +110,7 @@ fn ac318_a_look_that_is_out_of_date_starts_and_fails_nothing() {
     assert!(row(&silent, true)["says"].as_str().unwrap().contains("asks something"));
     s.with(|tx| seat::heard(tx, PANE, "s1", 1060)).unwrap();
     assert_eq!(s.with(|tx| seat::failed(tx, &silent, "silent", 1061)).unwrap(), None);
-    assert!(!s.with(|tx| seat::starting(tx, &silent, PANE, "m1", &[], "silent", 1061)).unwrap());
+    assert!(s.with(|tx| seat::starting(tx, &silent, PANE, "m1", &[], "silent", 1061)).unwrap().is_none());
     assert_eq!((now(&s).started, now(&s).heard, causes(&s).len()), (1000, true, 1), "it goes on");
     assert_eq!(row(&now(&s), true)["says"], "", "its question was answered");
     // given up after three, its agent reports after all: it is kept as any
@@ -181,4 +181,24 @@ fn ac318_turned_off_its_agent_ends_and_its_row_stays() {
     press(&s, false).unwrap();
     assert_eq!(due(&now(&s), here(None), 3001, 60), Due::Drop);
     assert_eq!(due(&now(&s), Seen::Gone, 3002, 60), Due::Off { gone: true });
+}
+
+/// A start its replacement could not follow is seen at each look: it is counted once, each try after it once.
+#[tokio::test]
+async fn ac318_one_failed_start_counts_once() {
+    let (_, app) = crate::testutil::app_with_tasks("boss-counted");
+    app.tasks.with(|tx| {
+        tx.execute("INSERT INTO projects (id, name, color, dir, place) VALUES ('b', 'Billing', 1, '/w', 9)", []).map_err(sql)?;
+        tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a', 'b', 'Opus', 'claude', 'claude', '', 0, 2)", []).map(drop).map_err(sql)
+    }).unwrap();
+    press(&app.tasks, true).unwrap();
+    assert!(started(&app.tasks, ops::now()));
+    app.tasks.with(|tx| tx.execute("DELETE FROM agents WHERE id = 'a'", []).map(drop).map_err(sql)).unwrap();      // no other start can be made
+    let s = now(&app.tasks);
+    let failed = || app.tasks.with(|tx| ops::rows(tx, "SELECT what || ': ' || why FROM boss_journal WHERE what LIKE '%failed%' ORDER BY id", [], |r| r.get::<_, String>(0))).unwrap();
+    for tries in 1..=2 {
+        let why = again(&app, &s, None, "its agent exited", Some("its agent ended with exit 1".into())).await.unwrap_err();
+        assert_eq!((why.as_str(), failed().len()), (NO_AGENT, 1 + tries), "{:?}", failed());
+    }
+    assert_eq!(failed(), ["Start failed: its agent ended with exit 1".to_string(), format!("Start failed: {NO_AGENT}"), format!("Third start failed, no other follows: {NO_AGENT}")]);
 }

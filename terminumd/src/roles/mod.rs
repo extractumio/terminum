@@ -166,13 +166,10 @@ pub(crate) async fn pane_caller(
         Ok((Role::from(manager), None, marks, None))
     }).await?;
     if let Some(seat) = seat {
-        // turned off, every process there is told so; its own agent's calls are told in their turn, each that acts with
-        // its row of the journal (terminum-boss.md AC-321)
-        let its = boss::from_seat(&seat, server, pane, peer).await;
-        if probe || its.is_err() {
-            boss::on(&seat)?;
-        }
-        return its.map(|()| (role, Held::Seat(seat.project)));
+        // turned off, its agent stays the seat's: each call of it is refused as such, one that acts with its row of the
+        // journal (terminum-boss.md AC-321)
+        boss::from_seat(&seat, server, pane, peer).await?;
+        return Ok((role, Held::Seat(seat.project)));
     }
     if supervisor::unjudged(peer, &marks) {
         // a process under a Supervisor's pane could name a worker's pane: unknown, it is refused (AC-231)
