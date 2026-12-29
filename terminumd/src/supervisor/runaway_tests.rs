@@ -207,6 +207,18 @@ fn alerted(name: &str, dollars: i64, at: i64) -> (Fixture, i64) {
     (f, id)
 }
 
+/// The run's own signal clears at `at`, and its incident with it when it holds no other.
+fn clears(f: &Fixture, at: i64) {
+    f.store.with(|tx| signals::resolve_rule(tx, PROJECT, Rule::CostOutlier, at)).unwrap();
+}
+
+/// Another critical signal of the run's task.
+fn another_signal(f: &Fixture, at: i64) {
+    let mut other = finding("lead", 3, 3);
+    other.subject_kind = "task";
+    record(&f.store, PROJECT, at, Mode::Live, vec![other], false);
+}
+
 #[test]
 fn ac224_a_long_turn_of_an_alerted_run_joins_its_incident_and_alerts_no_more() {
     let at = ops::now();
@@ -241,9 +253,8 @@ fn ac224_a_run_alerts_again_once_its_spend_grew_by_half_since_the_last_alert() {
 }
 
 #[test]
-fn ac224_an_alerted_runs_reading_leaves_a_rounds_escalation_standing_and_joins_a_waiting_notice() {
+fn ac224_an_alerted_runs_reading_leaves_a_rounds_escalation_standing() {
     let at = ops::now();
-    let clears = |f: &Fixture, at| f.store.with(|tx| signals::resolve_rule(tx, PROJECT, Rule::CostOutlier, at)).unwrap();
     let (f, old) = alerted("runaway-escalated", 40, at);
     acknowledge(&f, old, at + 60);
     clears(&f, at + 120);
@@ -256,12 +267,13 @@ fn ac224_an_alerted_runs_reading_leaves_a_rounds_escalation_standing_and_joins_a
     assert_eq!(turn(&f, at + 22 * 60, 1)[0], 2);
     assert_eq!((incident(&f).id, incident(&f).acknowledged_at, incident(&f).closed_at), (escalated, None, None));
     assert!(escalated != old && f.store.snapshot(SCHEMA, incidents_api::pending).unwrap().len() == 1, "the acknowledged incident stays closed");
+}
 
-    // Another signal keeps the incident open while the run's own clears and comes back before the notice goes out.
+#[test]
+fn ac224_a_run_whose_signal_cleared_and_came_back_is_in_the_incidents_waiting_notice() {
+    let at = ops::now();
     let (f, _) = alerted("runaway-waiting", 40, at);
-    let mut other = finding("lead", 3, 3);
-    other.subject_kind = "task";
-    record(&f.store, PROJECT, at + 60, Mode::Live, vec![other], false);
+    another_signal(&f, at + 60);
     clears(&f, at + 120);
     let waiting = |f: &Fixture| f.store.with(|tx| tx.query_row("SELECT signals, json_array_length(alerts) FROM supervisor_line_pending", [],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(sql)).unwrap();
@@ -274,7 +286,6 @@ fn ac224_an_alerted_runs_reading_leaves_a_rounds_escalation_standing_and_joins_a
 #[test]
 fn ac224_an_acknowledged_incident_that_closed_takes_the_same_runs_next_reading() {
     let at = ops::now();
-    let clears = |f: &Fixture, at| f.store.with(|tx| signals::resolve_rule(tx, PROJECT, Rule::CostOutlier, at)).unwrap();
     let state = |f: &Fixture, id| f.store.with(|tx| tx.query_row("SELECT i.closed_at IS NULL, t.status FROM supervisor_incidents i
         JOIN tasks t ON t.id = i.task WHERE i.id = ?1", [id], |r| Ok((r.get::<_, bool>(0)?, r.get::<_, String>(1)?))).map_err(sql)).unwrap();
     let (f, id) = alerted("runaway-closed", 40, at);
@@ -305,9 +316,7 @@ fn ac224_another_run_or_another_signal_of_the_task_opens_its_own_incident() {
     let (f, id) = alerted("runaway-other-signal", 40, at);
     acknowledge(&f, id, at + 60);
     assert_eq!(turn(&f, at + 20 * 60, 1)[0], 1);
-    let mut other = finding("lead", 3, 3);
-    other.subject_kind = "task";
-    record(&f.store, PROJECT, at + 21 * 60, Mode::Live, vec![other], false);
+    another_signal(&f, at + 21 * 60);
     let opened = incident(&f);
     assert!(opened.id != id && opened.acknowledged_at.is_none(), "a quiet reading holds no window open for another signal");
 }
