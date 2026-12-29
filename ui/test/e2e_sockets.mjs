@@ -45,24 +45,21 @@ export async function manyPanels(browser, row, secret) {
 
   const ctx = await browser.newContext({ viewport: { width: 400, height: 500 } });
   await ctx.addInitScript((s) => localStorage.setItem("tm.session", s), secret);
-  const pages = await Promise.all(Array.from({ length: PANELS }, () => ctx.newPage()));
-  const sockets = [], before = refusals();
+  const sockets = [], pages = [], before = refusals();
   let crashed = 0;
-  for (const p of pages) {
-    p.on("websocket", (ws) => sockets.push(ws.url()));
-    p.on("crash", () => crashed++);
-  }
   // a pane each, never shown before: a pane's kept scroll and open folders can leave a row undrawn
   await within(`AC-61 ${PANELS} panels at once all load their tree`, async (ms) => {
-    const loads = await Promise.allSettled(pages.map(async (p, i) => {
+    const loads = await Promise.allSettled(Array.from({ length: PANELS }, async (_, i) => {
+      const p = pages[i] = await ctx.newPage();
+      p.on("websocket", (ws) => sockets.push(ws.url()));
+      p.on("crash", () => crashed++);
       await p.goto(panelUrl(`many-${i}`), { timeout: ms });
       await p.waitForSelector(row("src"), { timeout: ms });
     }));
-    const bad = loads.findIndex((l) => l.status === "rejected");
-    if (bad >= 0) {
-      const red = loads.filter((l) => l.status === "rejected").length;
-      throw new Error(`${loads[bad].reason.message.split("\n")[0]} (${red} of ${PANELS}, ${crashed} crashed; refused by the machine: ${before} before, ${refusals()} after); panel ${bad} shows ${await shows(pages[bad])}`);
-    }
+    const red = [...loads.entries()].filter(([, l]) => l.status === "rejected");
+    if (!red.length) return;
+    const [[i, { reason }]] = red;
+    throw new Error(`${reason.message.split("\n")[0]} (${red.length} of ${PANELS}, ${crashed} crashed; refused in this container: ${before} before, ${refusals()} after); panel ${i} shows ${pages[i] ? await shows(pages[i]) : "nothing: no page"}`);
   }, 15000);
   check(`AC-61 … each over its own event socket, no secret in its URL`, sockets.filter((u) => u.endsWith("/fb/api/ws")).length === PANELS && sockets.every((u) => !u.includes("t=")), sockets.join(" "));
   await ctx.close();

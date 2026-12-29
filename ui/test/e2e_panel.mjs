@@ -327,7 +327,11 @@ try {
   // AC-16 a short restart: an amber dot, no error, and what changed meanwhile shows up
   await page.click("#expand"); await page.waitForSelector(row("src/a/b"));
   await page.waitForTimeout(800);                      // the workspace write is debounced
-  const openBefore = await page.$$eval("#tree .chev.open", (c) => c.length);
+  const opened = async () => {                         // the open folders drawn with the tree at its top: it draws the rows in sight
+    await page.$eval("#tree", (t) => { t.scrollTop = 0; }); await page.waitForTimeout(100);
+    return page.$$eval("#tree .chev.open", (c) => c.length);
+  };
+  const openBefore = await opened();
   let noticed = "";
   const watchNotice = setInterval(() => void page.textContent("#notice.on", { timeout: 50 }).then((t) => { noticed ||= t ?? ""; }).catch(() => {}), 100);
   await restartServer(1200, () => fs.writeFileSync(`${SB}/during-gap.txt`, "x"));
@@ -338,7 +342,7 @@ try {
   await page.reload();
   await within("AC-71 after a restart the tabs are back", (ms) => page.waitForSelector('.tab .tname:text("greet.py")', { timeout: ms }));
   await page.waitForTimeout(500);
-  const openAfter = await page.$$eval("#tree .chev.open", (c) => c.length);
+  const openAfter = await opened();
   check("AC-71 … and the expanded folders", openAfter === openBefore && openBefore > 0, `${openAfter} of ${openBefore}`);
   // a save while terminumd is away fails loud and keeps the edit (the tree, all open, scrolled to its row: it draws what shows)
   // the tree is virtual: scrolled down a screen at a time, each drawn before the next (from the top
@@ -375,7 +379,6 @@ try {
   await page.focus("#tree"); await page.keyboard.press("ArrowDown"); // the next change is saved
   await within("AC-16 after the save the panel reloads", (ms) => page.waitForFunction(() => window.__before === undefined, null, { timeout: ms }), 8000);
   await within("AC-16 … with its tabs and tree", (ms) => page.waitForSelector(`${row("src")}`, { timeout: ms }));
-  // its tabs come back after its tree
   check("AC-16 … the edited tab is back", await page.waitForSelector('.tab .tname:text("greet.py")', { timeout: slack(5000) }).then(() => true, () => false));
   check("AC-16 the saved text is on disk", fs.readFileSync(`${SB}/greet.py`, "utf8").includes("# gap"));
   await page.evaluate(() => { window.__after = 1; });
@@ -469,8 +472,6 @@ try {
   // AC-71, AC-52 the Panel's own writes refused or their answer lost: last, as it leaves the tree changed
   const sp = await context.newPage();                  // its own tab: the sign-in kept, the tree as the sandbox has it
   sp.on("pageerror", (e) => errors.push(`saves: ${thrown(e)}`));
-  await sp.goto(panelUrl());
-  await sp.waitForSelector(row("src"));
   await panelSaves(sp);
   await sp.close();
 
