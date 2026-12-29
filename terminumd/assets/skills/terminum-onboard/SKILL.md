@@ -16,7 +16,7 @@ Every tool named below runs as `execute_tool("<name>", {...})`; every argument i
 
 terminumd refuses these to every agent, by design. Never try to work around it; end with the exact presses instead:
 
-- turning the Supervisor on, its Level and its four tiers (project window › Supervisor tab);
+- turning the Supervisor on, its Level, its three tiers and its Design reviewer (project window › Supervisor tab);
 - turning Auto-Dispatcher on and its settings (project window › Auto-Dispatch tab);
 - integration (project window › Integration tab), the project's folder and name (General tab);
 - the Supervisor's charter while the Supervisor is on.

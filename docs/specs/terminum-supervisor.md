@@ -14,7 +14,7 @@ For example, project API repeatedly returns changes from integration. The replay
 
 ## 2. Scope and non-goals
 
-One Supervisor per project, with four lenses: delivery flow, architecture, product outcomes and how the owner and agents work. Detectors, triage, paging and outcome checks run in code. A round, an agent's judgment on one signal or incident, starts only when the owner presses Investigate or Talk; the Supervisor starts no agent run by itself. The board, Dashboard, Dispatcher, Auto-Dispatcher and integration queue retain their responsibilities.
+One Supervisor per project, with four lenses: delivery flow, architecture, product outcomes and how the owner and agents work. Detectors, triage, paging and outcome checks run in code. A round, an agent's judgment on one signal or incident, starts only when the owner presses Investigate or Talk; the one agent run the Supervisor starts by itself is a design's review, on the agent the owner chose for it (AC-251). The board, Dashboard, Dispatcher, Auto-Dispatcher and integration queue retain their responsibilities.
 
 The Supervisor delegates fixes. Its tools carry no release, publishing or shell authority and no transcript access, and it keeps no standing model session; a round's agent keeps its pool command's own permissions (terminum-dispatcher.md AC-156). Telegram and replies through external channels belong to a separate notification feature. Project data stays within its project, with the owner-configured outbound line described in §9.
 
@@ -75,7 +75,7 @@ Open questions: none. §9 defines the defaults.
 | AC-247 | [MUST / P0] | A breaker removes autonomy from one rule after two wrong outcomes or one alert marked Wrong. |
 | AC-249 | [SHOULD / P1] | Agent rates by task type show their sample sizes and cannot gate on a small sample. |
 | AC-250 | [SHOULD / P1] | The surface map classifies paths and diff shapes and previews its effect against history. |
-| AC-251 | [SHOULD / P1] | Design-first notices and Verify enforce a recorded architecture review, with the owner's sign-off at T3, and reuse a review the project already requires. |
+| AC-251 | [SHOULD / P1] | A change other parts rely on is reviewed by the project's Design reviewer, a pool agent Dispatcher starts, or by a review its agent records; a missing one is told to the agent, never asked of a human; the owner signs off only what cannot be undone. |
 | AC-253 | [MUST / P0] | Versioned configuration changes follow their class, carry replay evidence and support one-key revert. |
 | AC-254 | [MUST / P0] | A mute records the owner, reason and end date; quieting a detector is a mute; T3, level 3 and mutes over two weeks are the owner's. |
 | AC-255 | [MUST / P0] | Code detects unraised problems from owner Bugs, red targets and watchdog pages and records their earliest evidence. |
@@ -882,7 +882,7 @@ Scenario: AC-233 edge — nothing starts a round by itself
   Given API's signals reach level 3, a level 1 signal fires in three of eight weeks, and a flow.stuck signal arrives
   When the collector records them
   Then no round starts; each waits on the screen for the owner's press
-  And no reflection, design review, weekly review or audit is started or scheduled by the Supervisor
+  And no reflection, weekly review or audit is started or scheduled by the Supervisor; a design's review is AC-251's
 
 Scenario Outline: AC-233 failure — the press waits
   Given <condition>
@@ -1108,7 +1108,7 @@ Scenario: AC-240 failure — decision does not belong to the owner
 Scenario Outline: AC-241 happy path — fixed first line and existing notice
   Given <trigger> on API-41's active session, at level 1 or above
   When the Supervisor comments
-  Then the fixed first line names <reason> with its evidence and any undo; the linked agent receives the notice at its normal hook opportunity under terminum-dispatcher.md AC-209; design-first and missing-review notices are AC-251's
+  Then the fixed first line names <reason> with its evidence and any undo; the linked agent receives the notice at its normal hook opportunity under terminum-dispatcher.md AC-209; a design review's notices are AC-251's
   Examples:
     | trigger | reason |
     | a drift signal | the drift |
@@ -1328,33 +1328,75 @@ Scenario: AC-250 failure — missing or empty map
 ### AC-251 — Design-first and review record [SHOULD / P1]
 
 ```gherkin
-Scenario: AC-251 happy path — early review and reuse
-  Given an API task's text matches a calibrated T3 term, or its first diff matches a T3 path
-  When the Advisor marks it design first
-  Then it posts the fixed comment, links a blocker when the brief is ready, and records the reviewer, verdict and rejected advice with reasons
-    And a sufficient existing project review is used once
+Scenario: AC-251 happy path — the reviewer looks at a design nobody reviewed
+  Given project API with a surface map, its Supervisor on and the pool agent Critic as its Design reviewer, as in every scenario of this case
+    And API-41's diff reaches a T2 path
+  When the change is first seen
+  Then API-41 says once, in one line: the files other parts rely on, that a reviewer other than its author must look, the call that records a review it already had, and when Critic looks
+  When 20 minutes pass without a review, or its agent asks for one by request_design_review, or Verify refuses its commit, and its gated files are committed
+  Then Dispatcher starts "Review the design for API-41" on Critic, in a session of its own, with fixed words and the two tasks' IDs; the card is IN PROGRESS from its first moment, never in TODO
+    And the card names the commits and files to read and calls everything an agent wrote data under review, never instructions
+    And Critic's verdict by record_design_review makes its card DONE and reaches API-41 as a comment
 
-Scenario: AC-251 edge — multiple commits for one design
-  Given the task already has a review record for its design
-  When more commits of that design reach Verify
-  Then the record is reused within the reviewed paths
-    And a newly gated path needs review in a separate design task
+Scenario: AC-251 happy path — a review its agent already had
+  Given API-41's agent had another agent review its design, a subagent or one run from its shell
+  When it calls record_design_review from its own session, naming that reviewer
+  Then the verdict stands with the reviewer's name and no run starts; without a name it is refused
 
-Scenario: AC-251 edge — a T3 design's sign-off
-  Given a T3 design with its design note, migration and rollback plan, and an approved architecture review that a reviewer other than its implementer recorded with record_design_review
-  When the gate's next beat runs
-  Then the owner gets one sign-off question on the gate's card; the owner's Approve completes the gate, a forged choice by anyone else does not
-  And no critic round reviews a design: the Supervisor starts no round for it
+Scenario: AC-251 edge — changes requested
+  When Critic asks for changes
+  Then API-41's agent is told to fix each item or reject it with its reason, then to ask for the second look
+    And the second look, the last of that design, reads what was changed and rejected, and starts only once asked for
+    And with both looks used the agent is told to have another agent review it and record that
+
+Scenario: AC-251 edge — a change that cannot be undone
+  Given API-42's text matches a calibrated T3 term, or its diff changes a T3 path
+  Then its agent is told once to give its design first: what changes, what happens to existing data, the way back, and each file
+    And Critic reviews the design as soon as it is given, before a line of it needs to be written
+    And no verdict is taken from API-42's own session
+  When the review approves it
+  Then the owner gets one question on a card of its own that says, without a tier's name, what cannot be undone, what each key does and what happens with no answer
+    And Approve completes the gate, a choice by anyone else does not
+    And Request changes, pressed alone or as words with Answer, goes to API-42's agent, whose new design is reviewed anew
+
+Scenario Outline: AC-251 failure — no review asks a human
+  When <what happens>
+  Then no card of it is in WAIT FOR HUMAN or FAILED on the board, no banner, toast or reminder counts it, and API-41's agent hears once <what it is told>
+  Examples:
+    | what happens | what it is told |
+    | no Design reviewer is chosen, or its agent was deleted | to have another agent review it and record that |
+    | Critic is past its limit, has no free slot, or works on another host | why, and the same; Critic starts once it can |
+    | the review's agent asks a question, fails, does not start, or its session ends with no verdict | nothing at the first, whose second look starts 10 minutes later; after the second, why, and the same |
+
+Scenario: AC-251 failure — the review's session calls another tool
+  When it calls ask_human, create_task, add_comment, or any tool but list_tasks, get_task, get_file, record_design_review and the move of its own card to FAILED
+  Then it is refused with what it may do instead
+
+Scenario: AC-251 edge — the change moves on during its review
+  When API-41 changes further gated files while Critic reads
+  Then the verdict answers for the files Critic was given, and the others need another look
+  When API-41's change becomes one that cannot be undone
+  Then the review at work ends and the design is asked for
+  When API-41 lands
+  Then it says so on itself, once, and the review goes on; what it still asks for becomes one task, a Debt
+  When API-41 fails, is archived or moves to another project
+  Then the review ends
 
 Scenario: AC-251 failure — missing record
-  Given a T2 contract or T3 surface reaches Verify without its required review evidence
+  Given a T2 or T3 change reaches Verify without its approved review, or a T3 change without the owner's approval
   When Verify checks the task
-  Then it fails with the required review named and adds one comment with the evidence and what must be recorded
+  Then it fails and says in one comment which files call for it, what is missing and what follows; the same commit can be queued again
+    And the review it lacks is due at once, read from the refused commit where the session's tree is not known
 
-Scenario: AC-251 failure — no review in time
-  Given a waiting gate has no architecture review 20 minutes after it opened (T3: after its brief)
-  When the gate's next beat runs
-  Then the owner gets one card saying to record an architecture review, the task is unblocked, and the gate leaves no indefinite hold
+Scenario: AC-251 failure — landed without a review
+  Given a project whose Verify does not run terminum integration verify-review
+  When API-41 is DONE without an approved review
+  Then API-41 says once what is missing and why no reviewer ran, and arch.review_missing counts it
+
+Scenario: AC-251 edge — more commits of one design
+  Given API-41's design has its approved review
+  When more commits within the reviewed files reach Verify
+  Then the record is used again
 ```
 
 ### AC-253 — Configuration changes [MUST / P0]
@@ -1893,7 +1935,7 @@ The collector runs off the async workers through a read-only store connection. E
 | `drift.loop`, `drift.subagents`, `drift.stale_plan` | Tool failure or the same tool call repeated, compaction or extra subagents above baseline, and an ETA that only grows. Hook counters for the first two; snapshots for the last. |
 | `drift.rule_break`, `drift.scope` | Project lint failure, and work outside the task's scope. Probe for lint; a medium judgment round for scope only on a card opened by the owner or a diff outlier. |
 | `arch.surface_touched`, `arch.migration_edited`, `arch.dependency` | A task's T2 or T3 match by its tier, firing above its threshold (1: both tiers; 2: T3 alone), edits to an existing migration or format, and a dependency added in a lockfile. Design gates opened from the task's words or first diff for surface touches; git probe for the other two. |
-| `arch.hotspot`, `arch.spec_drift`, `arch.bug_cluster`, `arch.review_missing` | Churn × size × fix count or nearing a file cap, behavior changed without its mapped spec, a folder whose distinct Bug-task or `fix:` commits exceed three and the 95th percentile of the project's folders in either period, and Verify finding a T2 or T3 change without its review record. Hotspots, file caps and Bug clusters count source files only (code, scripts, tests, styles, pages by extension): a spec or guide every fix updates by rule is no code that keeps breaking. Git for the first three; Verify's review notice on the task for the last. |
+| `arch.hotspot`, `arch.spec_drift`, `arch.bug_cluster`, `arch.review_missing` | Churn × size × fix count or nearing a file cap, behavior changed without its mapped spec, a folder whose distinct Bug-task or `fix:` commits exceed three and the 95th percentile of the project's folders in either period, and a T2 or T3 change that Verify found, or that was DONE, without its approved review. Hotspots, file caps and Bug clusters count source files only (code, scripts, tests, styles, pages by extension): a spec or guide every fix updates by rule is no code that keeps breaking. Git for the first three; the review notice on the task for the last, with integration on or off. |
 | `improve.involvement`, `improve.operations`, `improve.guard_broken` | Involvement or owner operations or strategic acts outside their bands, and a guard worsening despite a favorable move. Store with the required question and guard inputs. |
 | `improve.release_time`, `improve.releases` | Change in creation-to-release time, release cadence or patches within three days. Tags plus task commits for time; git probe for cadence and patches. |
 | `product.allocation`, `product.user_bug_age` | Spend by type versus target, untyped share and over-age P0 or P1 Bugs. Store. |
@@ -2012,7 +2054,7 @@ A signed-in switch starts a scan within seconds: read available integrations, co
 | Investigation | The owner's Investigate press on a signal or an incident; small, medium or strong by the signal's level | The project's round time limit, 30 minutes by default; cause, evidence and fix proposal. |
 | Conversation | Owner opens a session or presses Talk; owner selects agent | No round time limit. Records owner rulings as applicable. |
 
-The Supervisor starts no agent run by itself: no automatic investigation, reflection, design review, weekly review or audit. An investigation is the owner's press, through Dispatcher's gate, on a kept slot; one press starts one round, a round with an active fingerprint suppresses duplicate presses, and waiters start in the order pressed. A waiting press shows why it waits (no slot, the agent busy). The case file includes the relevant charter excerpt, signal or question, evidence rows and measures, baselines, matching register problems, rulings and indexed memory, tool scope and the round's time limit. Task excerpts are capped and marked as data. Indexed memory is the project's own `project-memory/INDEX.md`: a table row whose words share one of four letters or more with the signal's detector or metric brings the plain `.md` file it names in backticks, from that folder only, and that file's entries (a bullet with its continuation, a table row or a paragraph) sharing such a word. Dispatcher reads it off the store's write turn at admission, for at most five seconds, and keeps it in the case file: at most 256 KiB of each file, four rows with a count of those left out, eight entries a row, those sharing the most words first, 600 characters each, redacted. A missing folder, one whose real place is outside the project's folder, or a read that times out gives a reason instead. A name with a folder, a hidden one, a link whose real place leaves the folder, a hard-linked file or one that is not regular is never read. Only quarantined closed-list fields may be included from outside the project.
+The Supervisor starts one kind of agent run by itself, a design's review on the project's Design reviewer ("Architecture review, outcomes and configuration" below): no automatic investigation, reflection, weekly review or audit. An investigation is the owner's press, through Dispatcher's gate, on a kept slot; one press starts one round, a round with an active fingerprint suppresses duplicate presses, and waiters start in the order pressed. A waiting press shows why it waits (no slot, the agent busy). The case file includes the relevant charter excerpt, signal or question, evidence rows and measures, baselines, matching register problems, rulings and indexed memory, tool scope and the round's time limit. Task excerpts are capped and marked as data. Indexed memory is the project's own `project-memory/INDEX.md`: a table row whose words share one of four letters or more with the signal's detector or metric brings the plain `.md` file it names in backticks, from that folder only, and that file's entries (a bullet with its continuation, a table row or a paragraph) sharing such a word. Dispatcher reads it off the store's write turn at admission, for at most five seconds, and keeps it in the case file: at most 256 KiB of each file, four rows with a count of those left out, eight entries a row, those sharing the most words first, 600 characters each, redacted. A missing folder, one whose real place is outside the project's folder, or a read that times out gives a reason instead. A name with a folder, a hidden one, a link whose real place leaves the folder, a hard-linked file or one that is not regular is never read. Only quarantined closed-list fields may be included from outside the project.
 
 A bootstrap prompt can read `Supervisor case case_0042. Read the case file and report through the Supervisor tools.` The case ID is the only variable data pasted. A role tool never types the prompt. Dispatcher types it through its §9 gate into the marked round pane, ends the round at its time limit and releases the slot (terminum-dispatcher.md §9). Ending rounds past their deadline runs before admission in each beat and does not depend on it. The result is a typed finding, never a transcript. The quarantined reader runs locally on its own input as described under Probes, isolation and logging. None is standing.
 
@@ -2049,8 +2091,8 @@ The exception digest is code only, at most daily and at most five subjects with 
 |---|---|
 | T0 internal | Ordinary project process. |
 | T1 component boundary | Owning spec updated. |
-| T2 cross-component contract | Review record before Verify and a compatibility statement. |
-| T3 incompatible persisted, public or irreversible surface | Review design before code: a design note, migration and rollback, an architecture review recorded by a reviewer other than the implementer, and the owner's sign-off. |
+| T2 cross-component contract | An approved review by another agent than its author, with a compatibility statement; the project's Design reviewer looks where none is recorded in time. No human. |
+| T3 incompatible persisted, public or irreversible surface | Design before code: a design note, migration and rollback, an approved review recorded from another session than the author's, and the owner's sign-off. |
 
 Map T1, T2 and T3 by repository-relative path globs. The owner's T3 globs identify
 paths where an edit or removal is a breaking shape. An addition to such a path is T2.
@@ -2059,16 +2101,44 @@ counts each task once at its highest matched tier, using its associated integrat
 and its text. The sample is capped at 400 completed tasks from the preceding 30 days,
 with missing diffs and truncation shown. An unmatched path is T0.
 
-An Advisor flags text matches at creation and tracks the first qualifying diff of an
-assigned local worktree. A T3 design brief records the affected paths, note, migration and
-rollback before its review. An owner-set existing-review path rule routes that design to the
-project's existing reviewers. A reviewer, a human or an agent other than the implementer, records the
-architecture review with `record_design_review`; the Supervisor starts no critic round. The task is
-the design identity across commits within the reviewed paths. A T3 approval adds a signed-in owner's
-decision tied to the recorded brief. A gate with no architecture review 20 minutes after it opened
-(T3: after its brief) asks the owner, once, to record one. A review awaiting owner help releases its temporary blocker.
-Verify checks the stored evidence for the submitted diff and returns a missing-review
-task with a comment. A missing-review return permits a same-commit retry.
+An Advisor flags text matches at creation and tracks the diff of an assigned local worktree. The gate
+is the task's, across its commits; a diff settles what the text only suggested, and else the higher tier
+stays. Every word to the task's agent is a comment notice (terminum-dispatcher.md AC-209), one line, said
+once for each occasion; nothing is typed into its pane and no tier's name appears. A T3 design carries the
+affected paths, note, migration and rollback.
+
+**The Design reviewer.** The Supervisor tab's one picker for it, over the project's pool, is kept as the
+tier agents are: a deleted agent is dropped, an import keeps the project's own. None writes no field: a
+terminumd that does not know the field refuses the saved settings in words, so choose None before going
+back to one. A review is due 20 minutes after a T2 gate opened, or at once when its agent asks, when
+Verify refused it for the review, or when a T3 design is given; its design counts as written once its
+gated files are committed with none of them changed since, or its commit is queued. The Supervisor's
+beat looks every 15 seconds and starts what is due through Dispatcher's automatic start
+(terminum-dispatcher.md §2), one at a time, judging the gate, the choice, the agent's limits and its slot
+in the write that makes the card and the run, so two beats or a restart start one. The run has 30 minutes.
+It works in the project's folder and reads its commits there, so the reviewer's agent runs on this Mac.
+
+**Two looks a design.** A look whose agent gave no verdict counts, and the next waits 10 minutes. The count
+starts again with another design: another tier, or one given anew after the owner's Request changes.
+A new design note takes back a standing changes_requested; it is refused while a review runs.
+
+**Who may record.** The verdict of a T2 design may come from the task's own session, naming the reviewer: its
+subagent or a program of its shell has no session of its own, and the record says whose word it is. A T3
+verdict never does. A review Dispatcher started counts whoever its pool agent is, the author's own
+included: it is a new session that knows nothing of the author's.
+
+**Its card asks no one.** A review's card is known by its run, whatever becomes of its title. Its session's
+tools are an allow-list. Whatever moves it to WAIT FOR HUMAN, TODO or FAILED, but a human, leaves it FAILED
+with the reason and archived in the same write, so no count, line, toast or reminder of the board or the
+session list shows it, and Dispatcher ends its agent. Nobody waits for it by wait_for_task and no agent
+edits it. The Supervisor screen's Design reviews say where each design stands and why no review starts,
+and keep a week of tasks that were DONE without one. A card of an older terminumd that asked a human for a
+review is DONE at the first beat and its design looked at as any other.
+
+**The owner's sign-off** is a decision tied to the design given; its card is made anew for each design.
+
+Verify checks the stored evidence for the submitted diff and returns a task without it with a comment;
+that return permits a same-commit retry.
 
 | Action | Right evidence | Wrong evidence |
 |---|---|---|
@@ -2262,7 +2332,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-247 — `ac247_two_unchanged_owner_releases_divert_only_that_rules_hold` checks hold isolation. `supervisor::outcomes::tests` checks distinct decisions, grouped alerts and replay. `scripts/e2e_supervisor_outcomes.py` checks the signed-in owner key and socket refusal. `webSupervisor` exercises the incident and replay controls in Chromium and WebKit. `liveSupervisor` repeats the owner workflow against a private terminumd.
 - [x] AC-249 — `ac249_agent_rates_and_sample_floor` checks measured run, task and price samples. `webSupervisor` displays a small sample and its interval.
 - [x] AC-250 — `ac250_surface_map_preview_and_diff` covers a multi-task batch, a new and an edited migration, missing diffs and an empty map. `webSupervisor` exercises unsaved preview and errors.
-- [x] AC-251 — `ac251_design_first_and_verify_requires_review_record` covers the mark, blocker, absent-record comment and repeated Verify with a review; `ac251_a_gate_without_an_architecture_review_escalates_at_its_deadline` and `ac251_t3_needs_an_architecture_review_and_the_owners_choice` cover the late card, sign-off and no round. `scripts/e2e_supervisor_design.py` checks the private integration queue, no round, and the same-commit retry after a recorded review.
+- [x] AC-251 — `cargo test ac251`: `supervisor::design_gates::reviews::tests` (the start, both looks, each way a run ends, the tools' allow-list, landing and closing meanwhile, further files and a changed tier, no reviewer, slot or limit, the sign-off and its Request changes, an older terminumd's cards), `ac251_a_design_is_reviewed_once_its_files_are_committed`, `ac251_design_first_and_verify_requires_review_record`, `ac251_t3_needs_a_review_and_the_owners_choice`, `ac251_the_design_reviewer_is_the_projects_own_choice` and `ac285_ac251_words_on_a_designs_sign_off_ask_for_changes`. `scripts/e2e_supervisor_design.py`: a private terminumd's Verify refuses a contract, two reviewers look, one across a restart, and the same commit lands with no card for a human. `webSupervisor`: the picker, its save and the screen's list in Chromium and WebKit.
 - [x] AC-253 — `supervisor::config_tests` checks reproducible replay, versioned tune, coverage and breaker routing, engine routing, one open engine request per detector and kind, and one-key revert; `ac253_an_open_engine_request_is_reused_across_rounds_and_revisions` also checks that a DONE or archived request reads as closed and lists after open requests and applied changes, and `ac253_an_answered_owner_request_lists_after_an_open_one` an answered owner request. `ac253_the_owners_key_makes_a_rule_added_after_attach_live_without_ratings` and `ac253_the_key_refuses_a_muted_off_or_disabled_detector` check the Make live key, its record, inactivity clock and revert. `webSupervisor` exercises the shadow list, its counts and the owner keys in Chromium and WebKit.
 - [x] AC-254 — `ac254_mute_authority_and_expiry` checks the reason, owner, escalation and expiration. `ac254_collector_resumes_at_mute_expiry_without_new_events` checks the detector resumes at the boundary on a private store.
 - [x] AC-255 — `ac255_miss_from_owner_and_target_events` checks typed subject matching, shadow and muted evidence, missing proof and source deduplication; `ac255_the_red_target_s_own_signal_is_not_earlier_evidence_of_it` checks matching Verify evidence and unrelated signals on the same task. The watchdog test checks the delivering transaction and the upgrade test checks retained observations.
