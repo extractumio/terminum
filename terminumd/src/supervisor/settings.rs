@@ -359,6 +359,14 @@ pub(crate) fn strong_agent(tx: &Transaction, project: &str) -> Result<Option<Str
     Ok(read(tx, project)?.settings.tiers.strong)
 }
 
+/// The charter's mission, priorities and nevers as the owner saved them (terminum-boss.md DEP-320); none where they say
+/// nothing, or are a manager's draft.
+pub(crate) fn owners_charter(tx: &Transaction, project: &str) -> Result<Option<(String, Vec<String>, Vec<String>)>, String> {
+    let c = read(tx, project)?.settings.charter;
+    let empty = c.mission.trim().is_empty() && c.priorities.is_empty() && c.never.is_empty();
+    Ok((!empty && !c.drafted_by_manager).then_some((c.mission, c.priorities, c.never)))
+}
+
 /// The most a project's saved settings hold, in bytes.
 pub(crate) const MOST: usize = 64 * 1024;
 
