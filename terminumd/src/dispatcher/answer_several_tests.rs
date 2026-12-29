@@ -78,3 +78,27 @@ async fn ac285_ac230_several_picks_into_a_live_session_type_the_fixed_words() {
     assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "options": ["keep", "mon", "no"], "recommended": false})));
     assert_eq!(store_status(&stage, &task.id), "IN PROGRESS");
 }
+
+/// terminum-supervisor.md AC-251: what the owner writes on a design's sign-off asks for changes; it approves nothing and starts nothing.
+#[tokio::test]
+async fn ac285_ac251_words_on_a_designs_sign_off_ask_for_changes() {
+    let stage = Theirs::new("answer-sign-off", "claude", "").await;
+    let (card, question) = stage.app.tasks.with(|tx| {
+        let (t, card) = (ops::create(tx, HUMAN, NewTask { title: "Change the format".into(), ..Default::default() }, 1)?,
+            ops::create(tx, HUMAN, NewTask { title: "Decide on the design".into(), ..Default::default() }, 1)?);
+        let by = crate::roles::supervisor::author(tx, &t.project)?;
+        let options = json!({"kind": "strategic", "options": [{"id": "approve", "label": "Approve"}, {"id": "revise", "label": "Request changes"}], "recommended": "revise"});
+        let question = crate::tasks::comments::wait_for_owner(tx, &by, &card, ASKED, &options, 2)?;
+        tx.execute("INSERT INTO supervisor_design_gates (task, project, tier, evidence, scope, existing_review, opened, deadline, status, blocker, owner_question)
+            VALUES (?1, ?2, 3, 'x', '[]', 0, 1, 1, 'escalated', ?3, ?4)", (&t.key, &t.project, &card.key, &question)).map_err(ops::sql)?;
+        Ok((card, question))
+    }).unwrap();
+    let (status, said) = stage.press(&card.id, json!({"choice": "answer", "question": question, "text": "Keep the old table a month."})).await;
+    assert_eq!((status, said.clone()), (StatusCode::OK, json!({"recorded": true})), "{said}");
+    let h = history(&stage.app.tasks, &card.id);
+    assert!(commented(&h, "Keep the old table a month."), "the words are the owner's comment");
+    assert!(h.iter().any(|e| e["choice"] == json!({"question": question, "option": "revise"})), "and ask for changes");
+    let line = &h.iter().find(|e| e["kind"] == "answer").unwrap()["answer"];
+    assert_eq!((&line["option"], &line["way"]), (&json!("revise"), &json!("recorded")));
+    assert!(stage.typed_nothing());
+}

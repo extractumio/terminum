@@ -254,10 +254,10 @@ async fn type_prompt(app: &Shared, r: &Run, server: &Server, pane: &str, prompt:
         app.hooks.session(&server.key(pane)).map(|(_, s)| s).filter(|s| hooks::good_id(s))
     };
     let wrote = store(app, move |tx| {
+        // called off since it was read: what it was started for is over
+        if !runs::by_id(tx, &id)?.is_starting() { return Err("Its start was called off.".into()); }
         runs::change(tx, &id, |now| {
-            if now.is_starting() {
-                now.state = Phase::Typed;
-            }
+            now.state = Phase::Typed;
             if let Some(s) = session {
                 now.agent_session.get_or_insert(s);
             }

@@ -57,6 +57,9 @@ pub(super) fn wait(tx: &Transaction, who: &Who, args: &Value, at: i64) -> Result
         if b.key == t.key {
             return Err(format!("{id} cannot wait for itself."));
         }
+        if crate::supervisor::design_gates::reviews::is_card(tx, &b.key)? {
+            return Err(format!("{} is a design's review: do not wait for it. Go on meanwhile; its verdict comes as a comment on the task it reviews.", b.id));
+        }
         if let Some(how) = ended(&b.status, b.archived_at.is_some()) {
             return Err(format!("{} is {how}: it will not be DONE. If {id} cannot go on without it, ask a human by execute_tool(\"ask_human\", {{id, questions}}).", b.id));
         }

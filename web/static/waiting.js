@@ -85,7 +85,7 @@ export function waitingCards(box, onOpen, projectOf = () => null) {
       const now = performance.now(), items = groups.flatMap((g) => g.items), ids = new Set(items.map((it) => it.id));
       for (const it of items) {
         const w = asking.get(it.id);
-        if (it.state === "waiting" || it.state === "failed") {
+        if (!it.review && (it.state === "waiting" || it.state === "failed")) {   // a design's review asks no human (AC-251)
           leaving.delete(it.id);
           asking.set(it.id, { since: w?.since ?? now, title: it.title, why: it.why, failed: it.state === "failed" });
         } else if (w) {

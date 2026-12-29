@@ -10,7 +10,8 @@ round (terminum-dispatcher.md AC-170) starts its first candidates, one for each 
 is worked on; any other stops at once. `--stubborn`: SIGTERM is ignored. `--start trust`: a question before its box; `--start
 quits`: ends after receiving its first paste, without echoing or taking it; `--start
 none`: never a box; `--start fast`: exits at once with 7; `--start slow`: its first paste shows 3 s late, as a busy
-machine's does, and a prompt pasted twice is not worked on. `--title`: an idle OSC title after Stop to
+machine's does, and a prompt pasted twice is not worked on. `--verdict <word>`: a design's review it is given
+(terminum-supervisor.md AC-251) ends with that verdict, once the file of `--verdict-after`, if any, exists; REDESIGNS: it gives its task's design. `--title`: an idle OSC title after Stop to
 identify the stand-in after terminumd restarts; `--prompts <file>`: each prompt it takes, a line; `--stop-after <file>`: hold Stop until the file exists and write
 <file>.sent after attempting the hook, so the test can place it during downtime."""
 import json
@@ -244,6 +245,16 @@ def main():
                     tool("dispatch_task", {"id": task, "why": "RICE 3×2×1÷1 = 6: the first in line"})
                 finish(round_of[1])
                 hook("Stop", last_assistant_message="dispatched")
+            elif opt("--verdict", "") and (design := re.search(rf"a review of the design of ({TASK_ID})", prompt)):
+                while (after := opt("--verdict-after", "")) and not os.path.exists(after):
+                    time.sleep(0.1)
+                items = {"items": "Name the fallback"} if opt("--verdict", "") == "changes_requested" else {}
+                tool("execute_tool", {"name": "record_design_review", "arguments": {"id": design[1], "verdict": opt("--verdict", ""),
+                                                                                   "compatibility": "Older clients read both forms.", **items}})
+                hook("Stop", last_assistant_message="reviewed")
+            elif "REDESIGNS" in prompt:
+                tool("execute_tool", {"name": "request_design_review", "arguments": {"id": tasks[0], "design_note": "The fallback is named."}})
+                hook("Stop", last_assistant_message="given")
             elif "LIMIT" in prompt:
                 hook("StopFailure", error="rate_limit")
             elif "DIES" in prompt:

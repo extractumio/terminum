@@ -240,24 +240,54 @@ fn merge_edges(repo: &Path, base: &str, candidate: &str) -> std::collections::Ha
     }).collect()
 }
 
+/// A project's watched map, its checkout on this Mac and the ref its tasks land on; none: nothing is watched.
+struct Watched { revision: i64, map: Surfaces, repo: std::path::PathBuf, target: String }
+
+fn watched(tx: &Transaction, project: &str) -> Result<Option<Watched>, String> {
+    use super::{settings, verify_review};
+    if !super::register::advisor_enabled(tx, project)? { return Ok(None); }
+    let saved = settings::read(tx, project)?;
+    let map = saved.settings.charter.surfaces;
+    if !map.enabled() { return Ok(None); }
+    let Ok(repo) = verify_review::project_dir(tx, project) else { return Ok(None); };
+    let target = verify_review::reference(&crate::tasks::integration::read(tx, project)?.target)?;
+    Ok(Some(Watched { revision: saved.revision, map, repo, target }))
+}
+
+/// The commits a design's review reads: where its change left the target and its newest, `queued`, else the head of
+/// its `tree`, else the commit `submitted` last; none while a gated file of the tree is not committed, or no commit
+/// changes one.
+pub(crate) fn design_of(store: &crate::tasks::store::Store, project: &str, queued: Option<&str>, tree: Option<&Path>, submitted: Option<&str>) -> Result<Option<(String, String)>, String> {
+    let Some(Watched { map, repo, target, .. }) = store.snapshot(super::SCHEMA, |tx| watched(tx, project))? else { return Ok(None) };
+    let own = git::checkout(&repo)?;
+    let target = git::local_output(&repo, &["rev-parse", "--verify", &target])?;
+    let gated = |changes: &[Change]| map.classify(changes).is_some_and(|hit| hit.tier >= Tier::T2);
+    let range = |head: &str| {
+        let base = fork(&repo, target.trim(), head)?;
+        Ok::<_, String>(gated(&changes(&repo, &base, head)?).then(|| (base, head.to_owned())))
+    };
+    if let Some(commit) = queued { return range(commit); }
+    if let Some(checkout) = tree.and_then(|tree| git::checkout(tree).ok()).filter(|c| c.common == own.common) {
+        let status = git::local_output(&checkout.root, &["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"])?;
+        let loose: Vec<Change> = status.split_terminator('\0').filter_map(|row| Some(Change { path: row.get(3..)?.into(), added: false })).collect();
+        if gated(&loose) { return Ok(None); }
+        if let Some(found) = range(&checkout.head)? { return Ok(Some(found)); }
+    }
+    submitted.map_or(Ok(None), range)
+}
+
 /// Observe only an assigned, unambiguous local worktree belonging to the project's repository.
 pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::integrate::notices::Tree], at: i64) -> Result<(), String> {
-    use crate::tasks::integration;
-    use std::collections::BTreeSet;
-    use super::{design_gates, settings, verify_review};
+    use std::collections::{BTreeSet, HashSet};
+    use super::{design_gates, settings};
 
     let scopes: BTreeSet<_> = trees.iter().filter(|tree| tree.working).map(|tree| tree.project.as_str()).collect();
     for project in scopes {
         let selected = store.snapshot(super::SCHEMA, |tx| {
-            if !super::register::advisor_enabled(tx, project)? { return Ok(None); }
-            let saved = settings::read(tx, project)?;
-            let map = saved.settings.charter.surfaces;
-            if !map.enabled() { return Ok(None); }
-            let Ok(repo) = verify_review::project_dir(tx, project) else { return Ok(None); };
-            let target = verify_review::reference(&integration::read(tx, project)?.target)?;
-            Ok(Some((saved.revision, map, repo, target, format!("design_gate/{}", tx.path().unwrap_or_default()))))
+            let Some(watched) = watched(tx, project)? else { return Ok(None) };
+            Ok(Some((watched, design_gates::open_in(tx, project)?, format!("design_gate/{}", tx.path().unwrap_or_default()))))
         })?;
-        let Some((revision, map, repo, target, scope)) = selected else { continue };
+        let Some((Watched { revision, map, repo, target }, open, scope)): Option<(Watched, HashSet<String>, String)> = selected else { continue };
         let Ok(own) = git::checkout(&repo) else { continue };
         let Ok(target) = git::local_output(&repo, &["rev-parse", "--verify", &target]) else { continue };
         let candidates: Vec<_> = trees.iter().filter(|t| t.working && t.project == project)
@@ -272,7 +302,8 @@ pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::
             let Ok(base) = fork(root, target.trim(), &checkout.head) else { continue };
             let Ok(diff) = changes_worktree(root, &base) else { continue };
             let Some(hit) = map.classify(&diff).filter(|hit| hit.tier >= Tier::T2) else { continue };
-            let seen = serde_json::json!([project, tree.task, tree.session, revision, hit.tier.number(), hit.evidence, hit.existing_review, hit.paths]);
+            // a task taken up again after its gate closed is looked at anew
+            let seen = serde_json::json!([project, tree.task, tree.session, revision, open.contains(&tree.task), hit.tier.number(), hit.evidence, hit.existing_review, hit.paths]);
             crate::integrate::notices::remember(&scope, seen, || store.with(|tx| {
                 let task = ops::get(tx, &tree.id)?;
                 let current = task.key == tree.task && task.project == project && task.status == "IN PROGRESS"

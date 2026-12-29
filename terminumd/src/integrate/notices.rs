@@ -46,7 +46,7 @@ pub fn since(tx: &Transaction, after: i64) -> Result<(Vec<Notice>, i64), String>
     let notices = ops::rows(tx, "SELECT e.task, t.slug, t.session_key, coalesce(e.text, ''), json_extract(e.data, '$.left') FROM events e JOIN tasks t ON t.id = e.task
                    WHERE e.rowid > ?1 AND e.kind = 'comment' AND json_extract(e.data, '$.notice') IS NOT NULL
                      AND (e.author = ?2 OR (e.author = 'supervisor:' || t.project
-                         AND json_extract(e.data, '$.design_gate') IN ('design_first', 'review_missing')))
+                         AND json_extract(e.data, '$.design_gate') IS NOT NULL))
                      ORDER BY e.rowid",
         (after, DISPATCHER), |r| Ok(Notice { task: r.get(0)?, id: r.get(1)?, session: r.get(2)?, text: r.get(3)?, left: r.get(4)? }))?;
     Ok((notices, last(tx)?.max(after)))

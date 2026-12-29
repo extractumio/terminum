@@ -12,6 +12,7 @@ use super::plan::{self, Act};
 use super::runs::{self, Phase, Run};
 use super::{gate, procs, say, scale, start, store, BEAT};
 use crate::app::Shared;
+use crate::supervisor::design_gates::words;
 use crate::tasks::{files, ops};
 use crate::tmux::Server;
 
@@ -195,14 +196,17 @@ pub(super) async fn do_later(app: &Shared, l: Later) {
         return super::resume::after_restart(app, l.run, identity).await;
     }
     if let Act::SubagentFailed(words) = &l.act {
-        note(app, format!("{}: {words}", l.run.names()));
+        if !l.run.review { note(app, format!("{}: {words}", l.run.names())); }
         return super::told_all(app, &l.run);
     }
     let Some((server, pane)) = l.run.place(app) else { return };
     let (task, key) = (l.run.names(), server.key(&pane));
     let done = match l.act {
         Act::Warn(left) => {
-            let text = format!("[terminum Dispatcher] {task}: {} minutes of the {}-minute budget are left. Write the result with {} and end your subagents now. Then the agent is ended and unsaved work is lost.", (left.max(0) + 59) / 60, l.run.budget.unwrap_or(0) / 60, super::press::FINISH);
+            let minutes = (left.max(0) + 59) / 60;
+            let text = if l.run.review { words::last_warning(&task, minutes) } else {
+                format!("[terminum Dispatcher] {task}: {minutes} minutes of the {}-minute budget are left. Write the result with {} and end your subagents now. Then the agent is ended and unsaved work is lost.", l.run.budget.unwrap_or(0) / 60, super::press::FINISH)
+            };
             tell(app, &l.run, &server, &pane, text, "The last warning").await;
             went(app, &l.run, |r| r.warned |= plan::warn_due(r)).await;
             Ok(())
@@ -210,7 +214,7 @@ pub(super) async fn do_later(app: &Shared, l: Later) {
         Act::MemoryWarn(gib) => {
             let text = format!("[terminum Dispatcher] {task}: its session uses {gib:.1} GiB of memory. End what it does not need.");
             tell(app, &l.run, &server, &pane, text, "The memory warning").await;
-            note(app, format!("{task}'s session uses {gib:.1} GiB of memory"));
+            if !l.run.review { note(app, format!("{task}'s session uses {gib:.1} GiB of memory")); }
             went(app, &l.run, |r| r.memory_warned = true).await;
             Ok(())
         }
@@ -234,7 +238,7 @@ pub(super) async fn do_later(app: &Shared, l: Later) {
         }
         Act::SubagentTell(ids) => subagent_tell(app, &l.run, &server, &pane, &key, ids).await,
         Act::Nudge => {
-            let text = plan::nudge_words(&task);
+            let text = if l.run.review { words::nudge(&task) } else { plan::nudge_words(&task) };
             // its hour starts once it went; a miss (a draft, a mode, a turn begun) is asked again by a later walk, and
             // an hour of nothing ends it all the same (AC-123)
             let mark: fn(&mut Run) = if gate::deliver(app, &l.run, &server, &pane, &text, false).await.is_ok() {

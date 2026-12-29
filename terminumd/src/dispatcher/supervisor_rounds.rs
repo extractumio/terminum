@@ -9,7 +9,7 @@ use crate::supervisor::rounds;
 use crate::tasks::ops::{self, now, rows, sql};
 use crate::tmux::Server;
 
-use super::{Held, firstprompt, places, pool, procs, runs::{self, Phase, Run}, scale, start, store};
+use super::{Held, design_reviews, firstprompt, places, pool, procs, runs::{self, Phase, Run}, scale, start, store};
 
 const MEMORY_READ: Duration = Duration::from_secs(5);
 /// With no round open, the owner's requests are read on a press's wake, else this often while a project's
@@ -20,6 +20,7 @@ pub(crate) async fn watch(app: Shared) {
     let mut clock = tokio::time::interval(Duration::from_secs(2));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (mut busy, mut looked) = (true, std::time::Instant::now());
+    let mut reviewed = looked;
     loop {
         tokio::select! {
             _ = clock.tick() => {}
@@ -27,6 +28,10 @@ pub(crate) async fn watch(app: Shared) {
         }
         let look = busy || (app.supervisor.any_on() && looked.elapsed() >= IDLE_LOOK);
         if look { looked = std::time::Instant::now(); }
+        if app.supervisor.any_on() && reviewed.elapsed() >= design_reviews::LOOK {
+            reviewed = std::time::Instant::now();
+            design_reviews::look(&app);
+        }
         let (open, done) = beat(&app, look).await;
         busy = open;
         if let Err(error) = done {
@@ -71,7 +76,7 @@ async fn beat(app: &Shared, look: bool) -> (bool, Result<(), String>) {
 async fn gates(app: &Shared) -> Result<(), String> {
     let a = app.clone();
     let due = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx|
-        crate::supervisor::design_gates::due(tx, now()))).await?;
+        crate::supervisor::design_gates::due(tx))).await?;
     if due {
         let changed = store(app, |tx| crate::supervisor::design_gates::advance(tx, now())).await?;
         for id in changed { crate::tasks::api::told(app, &id); }
