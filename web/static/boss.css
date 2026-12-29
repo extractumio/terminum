@@ -19,12 +19,10 @@
 .bossend, .bosslasts { color: var(--muted-text); font-size: var(--fs-meta); }
 .bossend:is(.refused, .partly, .unknown) { color: var(--danger-text); }
 .bosswhy { font-size: var(--fs-body); }
-.bossresult, .bossby { color: var(--muted-text); font-size: var(--fs-small); }
 .bosstyped, .bosstext { white-space: pre-wrap; font-size: var(--fs-small); }
 .bossremark { --lbar: var(--said-human); padding-block: var(--sp-2); padding-right: var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); max-width: 100%; box-sizing: border-box; }
 .bossform { display: grid; gap: var(--sp-2); width: 100%; }
-.bossform[hidden] { display: none; }
-.bossform .field { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--sp-2); font: var(--fs-body)/var(--lh-prose) var(--ui); }
+.bossform .field { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--sp-2); font: var(--size)/var(--lh-prose) var(--term-font); }
 @media (min-width: 861px) {   /* a row's key at its right, so a day reads as lines */
   .bossrow { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-3); }
   .bossrow > :not(.textkey) { grid-column: 1; }

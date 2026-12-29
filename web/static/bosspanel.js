@@ -3,8 +3,7 @@
 // 100 at a time, by filter, each with the owner's remarks; and the seat's state, whatever it is. terminumd writes every
 // row; the page reads them, and sends a remark.
 import { bossUrl } from "./bossmenu.js";
-import { oneAtATime } from "./dialogs.js";
-import { alertLine, button, showError, stamp } from "./kanbanutil.js";
+import { alertLine, button, onSend, showError, stamp, timeOf } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
 import { $, api, dayLabel, dayOf, hmOf, loadMeta, readQuery, writeQuery } from "./msgpage.js";
 import { boardUrl, taskUrl } from "./tasklink.js";
@@ -13,67 +12,92 @@ const KEYS = ["project", "show"];
 const FILTERS = [["", "All"], ["acts", "Acts"], ["plan", "Looks on plan"], ["wakes", "Wakes"], ["seat", "The seat"]];
 const NONE = { "": "No row yet: each act of the Boss and each event of its seat stands here.", acts: "No act yet.", plan: "No look answered “on plan” yet.", wakes: "No wake yet.", seat: "The seat has no event yet." };
 const OUTCOMES = { done: "Done", refused: "Refused", partly: "Partly done", running: "Under way", unknown: "No end recorded" };
-const REMARK_MOST = 1000, PAGE = 100;                    // terminumd's (terminum-boss.md §9)
-const TASK = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+const PAGE = 100;                                       // terminumd's (terminum-boss.md §9)
 
 let state = readQuery(KEYS), shown = [], shownFor = null, loading = 0;
-/** Remarks begun and not yet saved, by row: a row drawn anew opens with its own. */
-const drafts = new Map();
+/** Remarks being written, by row: { text, error, busy }. A row's form is drawn from its own, so a list read anew
+    meanwhile keeps the words, what was refused of them, and a save under way. */
+const writing = new Map();
+/** Remarks saved here: { row, id, text, at }. A list asked for before the save does not have them. */
+const saved = [];
 const url = () => `${bossUrl(state.project)}/journal`;
 
 /** A tool's name as words: "add_comment" is "Add comment". */
 const inWords = (what) => (what.charAt(0).toUpperCase() + what.slice(1)).replaceAll("_", " ");
 
-function onWhom(subject) {
-  if (!TASK.test(subject)) return el("span", "bosswhom", subject);
-  const link = el("a", "bosswhom", subject);
-  link.href = taskUrl(subject);
+function onWhom({ task, session }) {
+  if (!task) return el("span", "bosswhom", session);
+  const link = el("a", "bosswhom", task);
+  link.href = taskUrl(task);
   return link;
 }
 
-/** The remarks of `r` and the form that adds one; `redraw` puts the row anew. */
-function remarks(r, redraw) {
-  const said = r.remarks.map((m) => part("div", "bossremark", el("p", "bossby", `You, ${stamp(m.at)}`), el("p", "bosstext", m.text)));
-  const input = Object.assign(el("textarea", "field"), { rows: 3, maxLength: REMARK_MOST, required: true });
-  input.setAttribute("aria-label", "Your remark on this row");
-  const error = alertLine(), form = part("form", "bossform", input), keys = el("div", "mtools");
-  const show = (on) => { form.hidden = !on; open.hidden = on; };
-  const open = button("textkey", "Add remark", () => { show(true); input.focus(); });
-  const close = () => { drafts.delete(r.id); input.value = ""; show(false); showError(error, ""); open.focus(); };
-  const save = Object.assign(el("button", "textkey primary", "Save remark"), { type: "submit" });
-  keys.append(save, button("textkey", "Cancel", close));
-  form.append(el("p", "msay", "It is kept with this row."), error, keys);
-  input.value = drafts.get(r.id) ?? "";
-  show(drafts.has(r.id));
-  input.addEventListener("input", () => { if (input.value) drafts.set(r.id, input.value); else drafts.delete(r.id); });
-  form.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
-  const send = oneAtATime(form, async () => {
-    showError(error, "");
-    const text = input.value.trim();
-    if (!text) return showError(error, "Write the remark first.");
-    try {
-      r.remarks.push(await api(`${url()}/${r.id}/remarks`, { method: "POST", body: { text } }));
-      drafts.delete(r.id);
-      redraw();
-    } catch (e) { showError(error, e.message); }
-  });
-  form.addEventListener("submit", (e) => { e.preventDefault(); send(); });
-  return [...said, open, form];
+/** Row `id` drawn anew where it stands, the focus kept in it. */
+function redraw(id) {
+  const old = document.querySelector(`.bossrow[data-row="${id}"]`), r = shown.find((x) => x.id === id);
+  if (!old || !r) return;                               // another filter is shown
+  const held = old.contains(document.activeElement), anew = row(r);
+  old.replaceWith(anew);
+  if (held) anew.querySelector(writing.has(id) ? "textarea" : "button").focus();
 }
 
-/** One row: when, what, on whom, what became of it; under them why, the result, the words typed. */
+async function save(id) {
+  const draft = writing.get(id), text = draft.text.trim();
+  if (draft.busy) return;
+  Object.assign(draft, text ? { busy: true, error: "" } : { error: "Write the remark first." });
+  redraw(id);
+  if (!text) return;
+  try {
+    saved.push({ row: id, ...await api(`${url()}/${id}/remarks`, { method: "POST", body: { text } }) });
+    writing.delete(id);
+    withSaved(shown);
+  } catch (e) { Object.assign(draft, { busy: false, error: e.message }); }
+  redraw(id);
+}
+
+/** `rows` with the remarks saved here that they were read without. */
+function withSaved(rows) {
+  for (const { row: id, ...m } of saved) {
+    const r = rows.find((x) => x.id === id);
+    if (r && !r.remarks.some((x) => x.id === m.id)) r.remarks.push(m);
+  }
+  return rows;
+}
+
+/** The form that adds a remark to row `id`, as its `draft` stands. */
+function remarkForm(id, draft) {
+  const input = Object.assign(el("textarea", "field"), { rows: 3, value: draft.text, readOnly: draft.busy });
+  input.setAttribute("aria-label", "Your remark on this row");
+  const error = alertLine(), close = () => { if (!draft.busy) { writing.delete(id); redraw(id); } };
+  showError(error, draft.error);
+  const keep = Object.assign(el("button", "textkey primary", "Save remark"), { type: "submit" }), drop = button("textkey", "Cancel", close);
+  keep.disabled = drop.disabled = draft.busy;
+  const form = part("form", "bossform", input, el("p", "msay", "It is kept with this row."), error, part("div", "mtools", keep, drop));
+  input.addEventListener("input", () => { draft.text = input.value; });
+  onSend(input, () => save(id));
+  form.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+  form.addEventListener("submit", (e) => { e.preventDefault(); save(id); });
+  return form;
+}
+
+/** One row: when, what, on whom, what became of it; under them why, the result, the words typed, the remarks. */
 function row(r) {
-  const seat = r.kind === "seat", box = el("article", "bossrow");
-  const head = part("div", "bossline1", el("time", "bosswhen", hmOf(r.at * 1000)), el("strong", "bosswhat", inWords(r.what)));
-  head.querySelector("time").title = stamp(r.at);
-  if (r.subject) head.append(onWhom(r.subject));
-  if (!seat) head.append(el("span", `bossend ${r.outcome}`, OUTCOMES[r.outcome] ?? r.outcome));
+  const box = el("article", "bossrow"), draft = writing.get(r.id);
+  box.dataset.row = r.id;
+  const head = part("div", "bossline1", timeOf(r.at, hmOf(r.at * 1000), "bosswhen"), el("strong", "bosswhat", inWords(r.what)));
+  if (r.task || r.session) head.append(onWhom(r));
+  if (r.kind !== "seat" || r.outcome !== "done") head.append(el("span", `bossend ${r.outcome}`, OUTCOMES[r.outcome] ?? r.outcome));
   if (r.lasting) head.append(el("span", "bosslasts", "cannot be undone"));
   box.append(head);
   if (r.why) box.append(el("p", "bosswhy", r.why));
   if (r.typed) box.append(el("p", "bosstyped", r.typed));
-  if (r.result) box.append(el("p", "bossresult", r.result));
-  box.append(...remarks(r, () => { const again = row(r); box.replaceWith(again); again.querySelector("button").focus(); }));
+  if (r.result) box.append(el("p", "bossresult msay", r.result));
+  box.append(...r.remarks.map((m) => part("div", "bossremark", el("p", "msay", `You, ${stamp(m.at)}`), el("p", "bosstext", m.text))));
+  box.append(draft ? remarkForm(r.id, draft) : button("textkey", "Add remark", () => {
+    writing.set(r.id, { text: "", error: "", busy: false });
+    redraw(r.id);
+    document.querySelector(`.bossrow[data-row="${r.id}"] textarea`).focus();
+  }));
   return box;
 }
 
@@ -82,15 +106,25 @@ const filters = FILTERS.map(([show, label]) => {
   key.dataset.show = show;
   return key;
 });
-const pressed = () => { for (const key of filters) key.setAttribute("aria-pressed", String((state.show ?? "") === key.dataset.show)); };
+const pressed = () => { for (const key of filters) key.setAttribute("aria-pressed", String((state.show) === key.dataset.show)); };
+
+/** `rows` under those that stand, each day's under its name. */
+function add(rows) {
+  for (const r of rows) {
+    const day = dayOf(new Date(r.at * 1000));
+    let last = $("bossrows").lastElementChild;
+    if (last?.dataset.day !== String(day)) {
+      last = part("section", "bossday", el("h3", null, dayLabel(day)));
+      last.dataset.day = day;
+      $("bossrows").append(last);
+    }
+    last.append(row(r));
+  }
+}
 
 function draw() {
-  const days = new Map();
-  for (const r of shown) {
-    const day = dayOf(new Date(r.at * 1000));
-    days.set(day, [...days.get(day) ?? [], r]);
-  }
-  $("bossrows").replaceChildren(...[...days].map(([day, rows]) => part("section", "bossday", el("h3", null, dayLabel(day)), ...rows.map(row))));
+  $("bossrows").replaceChildren();
+  add(shown);
   if (!shown.length) $("bossrows").append(el("p", "mempty", NONE[shownFor] ?? NONE[""]));
 }
 
@@ -105,18 +139,21 @@ function drawSeat({ name, row: seat }) {
 
 /** The rows anew, or the next page after those shown. A failure says so and keeps what is shown, but no other filter's. */
 async function load(more = false) {
-  const mine = ++loading, show = state.show ?? "", q = new URLSearchParams();
+  const show = state.show, q = new URLSearchParams();
+  if (more && shownFor !== show) return;                // the rows shown are another filter's: its own are on their way
+  const mine = ++loading;
   if (show) q.set("show", show);
-  if (more && shown.length) q.set("before", String(shown.at(-1).id));
+  if (more) q.set("before", String(shown.at(-1).id));
   try {
     const got = await api(`${url()}${q.size ? `?${q}` : ""}`);
     if (mine !== loading) return;
-    shown = more ? [...shown, ...got.rows] : got.rows;
+    const rows = withSaved(got.rows);
+    shown = more ? [...shown, ...rows] : rows;
     shownFor = show;
     $("bossmore").hidden = !got.more;
     showError($("bosserr"), "");
     drawSeat(got);
-    draw();
+    if (more) add(rows); else draw();
   } catch (e) {
     if (mine !== loading) return;
     showError($("bosserr"), `The journal could not be read: ${e.message}`);
@@ -128,7 +165,7 @@ async function load(more = false) {
 }
 
 /** A look back at the page reads it anew, unless a redraw would take a remark being written or the older rows shown. */
-const settled = () => !document.querySelector(".bossform:not([hidden])") && shown.length <= PAGE;
+const settled = () => !writing.size && shown.length <= PAGE;
 
 $("bossboard").href = boardUrl(state.project);
 $("bossagain").addEventListener("click", () => load());
@@ -137,5 +174,5 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && se
 addEventListener("popstate", () => { state = readQuery(KEYS); pressed(); load(); });
 $("bossfilters").append(...filters);
 pressed();
-try { await loadMeta(); } catch (e) { showError($("bosserr"), e.message); }
-await load();
+loadMeta().catch((e) => showError($("bossthemeerr"), e.message));
+load();
