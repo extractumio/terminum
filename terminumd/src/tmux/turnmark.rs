@@ -2,7 +2,7 @@
 //! A pane's turn mark (terminum-dispatcher.md AC-285): the conversation its coding agent holds and whether that
 //! conversation's turn is over, kept by the agent's own hook in the pane's tmux option `@terminum-turn`
 //! (cli/hookturn.rs). It outlives terminumd and a host's link and goes with the pane, so the answer's gate still
-//! knows both once terminumd's record of the hooks is gone. Only that gate reads it.
+//! knows both once terminumd's record of the hooks is gone, and a comment's notice (AC-209) that the agent has hooks.
 
 use super::hookstate;
 use crate::termtext::good_id;
@@ -59,6 +59,12 @@ pub fn parse(value: &str) -> Option<Mark> {
         _ => return None,
     };
     fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over })
+}
+
+/// The mark `pane` carries, as tmux gives it ("": none); `parse` reads it.
+pub async fn read(server: &super::Server, pane: &str) -> Result<String, String> {
+    let said = server.run(format!("display -p -t {pane} '#{{{OPTION}}}'")).await?;
+    Ok(said.first().map_or("", |line| line.trim()).to_string())
 }
 
 /// The tmux command that takes the mark off `pane`.
