@@ -189,10 +189,7 @@ class Bound(Target, unittest.TestCase):
         self.assertEqual(self.said, ["target: 20.0 GiB, under its bound of 20.0 GiB: nothing removed"])
 
     def test_a_failure_is_said_and_stops_nothing(self):  # AC-206
-        with mock.patch.object(target_bound, "bound", side_effect=PermissionError("denied")), \
-             mock.patch.object(target_bound, "make_room"), \
-             mock.patch.object(target_bound.worktree, "primary_of", return_value=self.tree), \
-             mock.patch.object(build_caches, "place", return_value=None):
+        with mock.patch.object(target_bound.worktree, "primary_of", side_effect=PermissionError("denied")):
             target_bound.keep(self.tree, self.said.append)
         self.assertEqual(self.said, ["target: its bound was not kept: denied"])
 
@@ -229,6 +226,7 @@ class Bound(Target, unittest.TestCase):
     def test_an_incremental_cache_no_build_wrote_for_three_days_goes_under_the_bound_too(self):  # AC-206
         old = self.write(self.deps.parent / "incremental" / "terminumd-old" / "s-1" / "query-cache.bin", 64).parents[1]
         self.age(old, target_bound.UNUSED_S + 60)
+        self.age(self.write(old.parent / ".DS_Store", 4), target_bound.UNUSED_S + 60)   # no cache of cargo's
         fd = self.hold()
         self.bound(1 << 40)
         self.assertTrue(old.exists(), "a build runs there")

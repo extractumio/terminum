@@ -42,7 +42,7 @@ SHARED = (".toolchain", "local.mk", "CLAUDE.local.md", "project-memory", ".claud
 # repository-wide and append-only; no trailing slash: a symlink to a folder is no folder to git
 EXCLUDES = ("/.worktrees", *(f"/{name}" for name in SHARED), "/terminumd/target")
 # ignored but rebuilt by make or cargo: removing a tree may drop them
-REBUILT = ("ui/node_modules/", "ui/dist/", "ui/.build-id", "terminumd/target", "dist/", ".checks/",
+REBUILT = ("ui/node_modules/", "ui/dist/", "ui/.build-id", "terminumd/target/", "dist/", ".checks/",
            ".playwright-cli/", ".ruff_cache/")
 REBUILT_NAMES = ("__pycache__", ".DS_Store")
 IDLE = 600             # seconds with no commit, no index write: an agent between commands is no process to see
@@ -268,10 +268,12 @@ def add(slug, kind="feat", base="origin/main", cwd=".", branch=None):
 
 
 def working_in(tree, snapshot=None):
-    """{pid: command} of the processes whose current folder is in `tree`, this one excepted."""
-    tree = str(Path(tree).resolve())
+    """{pid: command} of the processes whose current folder is in `tree` or, on another disk, its build cache, this one
+    excepted."""
+    folders = [os.path.realpath(folder) for folder in (tree, Path(tree) / "terminumd" / "target")]
     snapshot = directories() if snapshot is None else snapshot
-    return {pid: command for pid, (command, folder) in snapshot.items() if pid != os.getpid() and within(folder, tree)}
+    return {pid: command for pid, (command, at) in snapshot.items()
+            if pid != os.getpid() and any(within(at, folder) for folder in folders)}
 
 
 def merged(rev, cwd):

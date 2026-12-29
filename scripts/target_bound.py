@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """Every checkout's build cache under a bound and out of backups (spec AC-206, which says where it is kept). A target
-without cargo's cache tag (a clone made it) is marked as cargo marks its own. Under the bound nothing is removed. Over it,
-each executable's object files that its debug map no longer names go first: on macOS every incremental build of a
-crate leaves its previous objects in `deps` beside the new ones, and nothing else removes them. The executables,
-libraries, fingerprints and the incremental cache stay, so the next build stays incremental. Still over, build
-folders are emptied one at a time, under the locks still held, until it is under: the `debug` ones (they grow) first,
-`release` and the cross-compiled ones (`make install` packages them) last, only where that gets it under. In a
-worktree, each emptied folder gets the primary's dependencies' builds cloned back. If Cargo holds a profile lock, that
-profile is left in place and nothing is emptied. The sweep also empties the debug builds of trees idle a day
-(free_idle).
+without cargo's cache tag (a clone made it) is marked as cargo marks its own. Incremental caches no build wrote for days
+go first (prune_incremental); under the bound nothing else is removed. Over it, each executable's object files that its
+debug map no longer names go first: on macOS every incremental build of a crate leaves its previous objects in `deps`
+beside the new ones, and nothing else removes them. The executables, libraries, fingerprints and the incremental caches
+in use stay, so the next build stays incremental. Still over, build folders are emptied one at a time, under the locks
+still held, until it is under: the `debug` ones (they grow) first, `release` and the cross-compiled ones (`make install`
+packages them) last, only where that gets it under. In a worktree, each emptied folder gets the primary's dependencies'
+builds cloned back. If Cargo holds a profile lock, that profile is left in place and nothing is emptied. The sweep also
+empties the debug builds of trees idle a day, sooner while the build caches' own disk (build_caches.py) is short of
+space (free_idle).
 
   target_bound.py [<tree>]   keeps the bound of <tree>'s terminumd/target (default: this checkout)"""
 from contextlib import ExitStack, suppress
@@ -52,6 +53,10 @@ def build_folders(target):
     return sorted(lock.parent for pattern in ("*/", "*/*/") for lock in target.glob(pattern + cargo_profile.LEGACY_LOCK))
 
 
+def debug_folders(target):
+    return [folder for folder in build_folders(target) if folder.name == "debug"]
+
+
 def debug_map(executable, run=subprocess.run):
     """The names of the object files `executable`'s debug map points at (macOS's N_OSO entries, as `nm -ap` lists
     them); None when nm cannot tell."""
@@ -86,8 +91,8 @@ def prune_incremental(target):
     freed = 0
     for folder in build_folders(target):
         with cargo_profile.try_lock(folder) as got:
-            units = (folder / "incremental").iterdir() if got and (folder / "incremental").is_dir() else ()
-            if unused := [unit for unit in units if time.time() - unit.stat().st_mtime > UNUSED_S]:
+            units = (folder / "incremental").glob("*") if got else ()
+            if unused := [unit for unit in units if unit.is_dir() and time.time() - unit.stat().st_mtime > UNUSED_S]:
                 freed += sum(disk_uses(unused).values())
                 for unit in unused:
                     shutil.rmtree(unit)
@@ -194,7 +199,7 @@ def caches_disk(primary):
 
 def unused_for(tree, branch, target):
     """Seconds since the tree's last commit, checkout or staging, or the last build in one of its debug folders."""
-    built = [p.stat().st_mtime for f in build_folders(target) if f.name == "debug" for p in (f / "deps", f / "incremental") if p.is_dir()]
+    built = [folder.stat().st_mtime for debug in debug_folders(target) for folder in (debug / "deps", debug / "incremental") if folder.is_dir()]
     return min(worktree.idle_for(tree, branch), time.time() - max(built, default=0))
 
 
@@ -210,15 +215,16 @@ def free_idle(primary, building=None):
     for tree, branch in worktree.trees(primary).items():
         with suppress(*gone):
             target = tree / "terminumd" / "target"
-            if tree.parent == primary / ".worktrees" and target.is_dir():
+            if tree.parent == primary / build_caches.TREES and target.is_dir() and tree != building:
                 idle[tree] = unused_for(tree, branch, target)
     for tree in sorted(idle, key=lambda tree: (tree.name == "rehearse", -idle[tree])):
         with suppress(*gone):
             target = tree / "terminumd" / "target"
-            days, there = REHEARSE_DAYS if tree.name == "rehearse" else 1, target.stat().st_dev == disk
+            days = REHEARSE_DAYS if tree.name == "rehearse" else 1
+            there = target.stat().st_dev == disk
             if idle[tree] >= days * IDLE_S:
                 why = "idle a day" if days == 1 else f"idle {days} days"
-            elif there and short > 0 and idle[tree] >= ROOM_IDLE_S and tree != building:
+            elif there and short > 0 and idle[tree] >= ROOM_IDLE_S:
                 why = "its disk is short of space"
             else:
                 continue
@@ -232,7 +238,7 @@ def free_idle(primary, building=None):
 def empty_debug(tree, target):
     """`tree`'s debug build folders emptied under their locks: their names and the bytes freed; none while a process
     works in the tree (it may run what debug holds: tests, a server)."""
-    full = [f for f in build_folders(target) if f.name == "debug" and any(e.name not in cargo_profile.LOCKS for e in f.iterdir())]
+    full = [f for f in debug_folders(target) if any(e.name not in cargo_profile.LOCKS for e in f.iterdir())]
     if not full or worktree.working_in(tree):
         return [], 0
     size, emptied = disk_use(target), []

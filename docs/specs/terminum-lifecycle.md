@@ -73,7 +73,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-200 | [SHOULD / P1] | A release promotes a commit: `make release` pins the newest commit of origin/main that passed the full run in 48 hours, or differs from one only in docs, else origin/main, or `PIN=`, and runs its full run with the Mac test runner's checks beside it, the build and the tag in a tree of its own detached at it, by that commit's own code, while landings, Afters and installs go on; a fix for a red release lands first and is pinned. |
 | AC-201 | [SHOULD / P1] | The full run keeps a pass per step, keyed by the files the step reads and the machine's tools, shared by every tree, and runs only the steps without one (live two per browser: its board's suites and the rest), so docs read by no step keep every pass but the scan's and a fixed step runs again alone; a forced run red on a key that passed is said; its steps see only an allow-listed environment; a budget over under its own load is said and judged on a quiet machine; a red step of real programs runs its red checks or suites once more, alone by name where it names them, never for a check of code changed since its step last passed or one retried in 3 of the last 7 runs, said in red, in a task and in the release notes; each run and each release leaves a line in a record; a pass is kept 7 days, scripts' test reports for the newest 3 runs. |
 | AC-202 | [SHOULD / P1] | A nightly schedule runs every rehearsal step on origin/main, even after a pass on the same content, and judges the budgets on a quiet machine. A red step makes a task naming the commits since the last full pass. A weekly schedule runs /simplify and /docs-review over what landed since its last run, with findings filed as ordinary tasks. Releases require neither schedule. |
-| AC-206 | [SHOULD / P1] | Every checkout (the primary, a worktree, the integration candidate's, `.worktrees/release`, `.worktrees/rehearse`) keeps `terminumd/target` out of Time Machine, on a disk of its own where the repository names one, and under a bound of 20 GiB, kept where a build begins there: over it, the object files no executable of the current build names go first, the current build's stay so the next build is incremental; a target still over has its build folders emptied, debug first, release and the cross-compiled ones last; a build running there is never cleaned under it; a tree in `.worktrees` idle a day has its debug builds emptied, sooner while that disk has under 20 GiB free; `dist/agents` holds one build a platform. |
+| AC-206 | [SHOULD / P1] | Every checkout (the primary, a worktree, the integration candidate's, `.worktrees/release`, `.worktrees/rehearse`) keeps `terminumd/target` out of Time Machine, on a disk of its own where the repository names one, and under a bound of 20 GiB, kept where a build begins there: over it, the object files no executable of the current build names go first, the current build's stay so the next build is incremental; a target still over has its build folders emptied, debug first, release and the cross-compiled ones last; a build running there is never cleaned under it; an incremental cache no build wrote for 3 days goes; a tree in `.worktrees` idle a day has its debug builds emptied, sooner while that disk has under 20 GiB free; `dist/agents` holds one build a platform. |
 | AC-297 | [SHOULD / P1] | `terminum relocate` turns a copy of a stopped server's state into a valid state for another server, offline and never in place: every stored pane key, key prefix and host follows a map of servers, what a dropped server or host held goes, sign-ins are not copied, and an old place left in a structured field fails it; the source is only read; a rehearsal copy, also from a running server, runs beside the live one and acts on nothing; a copy may keep only some projects, or drop some and stay on the same machine, so one installation splits into two; the old machine's own sessions may stay as history, never reached. |
 | AC-316 | [SHOULD / P1] | What an ended ssh, a killed terminumd, an old upgrade or an idle project left under `~/.terminum` goes by itself, at a start or within a day; §9 lists every entry of the folder with its bound, or says that it is kept. |
 
@@ -1446,7 +1446,7 @@ Scenario: AC-206 happy path — an idle tree's debug builds go
   Given a tree in .worktrees (a task's, or .worktrees/release) with no commit, checkout, staging or build for a day (its index, its branch's log and its debug folders untouched), no process working in it, its terminumd/target/debug at 8.7 GiB
   When `scripts/worktree.py sweep` runs (Claude Code's Stop hook, `worktree.py add`, a landing's Cleanup)
   Then each of its debug build folders is emptied under its locks, which stay, and the sweep says "term-790: idle a day, debug emptied, 8.6 GiB freed"
-  And its release and cross-compiled builds stay, as do its work, branch and files; cargo rebuilds debug when work there goes on
+  And its release builds, the cross-compiled ones too, stay, as do its work, branch and files; cargo rebuilds debug when work there goes on
   And .worktrees/rehearse waits 3 days idle, so the nightly rehearsal (AC-202) finds it warm, and its line says "idle 3 days"
   And a folder cargo holds stays, a tree used within the day or with a process working in it (its tests may run what debug holds) is not touched, the primary checkout and the integration candidate's tree never are, and one that cannot be read is left for the next sweep
 
@@ -1468,7 +1468,7 @@ Scenario: AC-206 edge — that disk short of space
   Given the caches' disk has under 20 GiB free (`ROOM_GIB`)
   When a checkout's bound is kept, or the sweep runs
   Then the debug builds on that disk of the trees in .worktrees unused for an hour are emptied, the longest unused first and .worktrees/rehearse last, until their sizes make up what is short: "term-790: its disk is short of space, debug emptied, 8.6 GiB freed"
-  And what the idle rule never touches stays here too: a folder cargo holds, a tree a process works in, release and cross-compiled builds, the primary checkout and the integration candidate's tree; nor is the tree about to build emptied
+  And what the idle rule never touches stays here too: a folder cargo holds, a tree a process works in, there or in its cache, release builds, the cross-compiled ones too, the primary checkout and the integration candidate's tree; nor is the tree about to build emptied
   And on any disk, a build that starts with under 20 GiB free says how much is free and that `git config terminum.caches` names another; with no folder named nothing is emptied for space, as a disk with snapshots gives it back only later
 
 Scenario: AC-206 edge — a cache and its tree part
@@ -1477,8 +1477,12 @@ Scenario: AC-206 edge — a cache and its tree part
   And where that disk was emptied under a tree's link, the sweep, `worktree.py link` or the next bound makes an empty cache there again, for cargo to build in
 
 Scenario: AC-206 failure — a caches' folder that cannot be used
-  Given the folder named is relative, inside the checkout or around it, holds files of others, is another checkout's, or cannot be written
+  Given the folder named is relative, inside the checkout or around it, holds files of others, is another checkout's, leads out of itself by a link, or cannot be written, its disk gone among them
   Then nothing is written there or removed from it, the line says "not on the build caches' disk: <why>", and cargo builds in the tree
+
+Scenario: AC-206 edge — sessions make and remove caches at once
+  Given a sweep found the tree "billing" gone, and another session makes a tree of that name meanwhile
+  Then one of them works on the caches at a time and judges anew what is there, so the new tree's cache is never the one removed
 
 Scenario: AC-206 happy path — one agents' build a platform
   Given dist/agents/linux-x86_64/terminumd, its BUILD naming another agent id (a hash of terminumd's sources) or another build

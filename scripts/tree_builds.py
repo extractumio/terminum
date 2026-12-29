@@ -80,7 +80,7 @@ def link_target(tree, primary):
             if not cloned and not target.is_symlink():
                 target.rmdir()
             notes.append("terminumd/target: no clone on this disk; cargo builds it")
-            return "; ".join(notes)
+            break
         cloned.append(profile)
     if cloned:
         notes.insert(0, f"cloned terminumd/target/{{{','.join(cloned)}}} (their dependencies' builds; terminumd itself rebuilds)")

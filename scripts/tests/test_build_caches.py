@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """scripts/build_caches.py (spec AC-206): terminumd/target on a disk of its own, against a throwaway repository."""
+import contextlib
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -46,7 +49,7 @@ class Caches(Repo):
             path, lines = worktree.add("billing", cwd=self.primary)
         self.assertIn("no clone on this disk; cargo builds it", "\n".join(lines))
         self.assertTrue((path / "terminumd/target").is_dir())
-        self.assertEqual(list(self.cache("billing").iterdir()), [])
+        self.assertEqual([f.name for f in self.cache("billing").iterdir()], ["CACHEDIR.TAG"])
 
     def test_a_target_a_checkout_has_stays_until_it_is_removed(self):  # AC-206
         said = []
@@ -77,13 +80,84 @@ class Caches(Repo):
             self.assertIn(f"kept in {self.cache('billing')}", "\n".join(again(path, self.primary)))
             self.assertTrue(target.is_dir())
 
+    def test_a_cache_whose_disk_is_gone_leaves_the_tree_a_folder_cargo_can_make(self):  # AC-206
+        path, _ = worktree.add("billing", cwd=self.primary)
+        shutil.rmtree(self.caches)
+        self.caches.write_text("no folder can be made here")
+        self.assertRegex("\n".join(build_caches.sweep(self.primary)), "not on the build caches' disk: .*\nbuild caches not swept: ")
+        (path / "terminumd/target/debug").mkdir(parents=True)
+
+    def test_a_sweep_never_takes_the_cache_of_a_tree_made_meanwhile(self):  # AC-206
+        path, _ = worktree.add("billing", cwd=self.primary)
+        aside = path.rename(self.primary / "aside")
+        real = build_caches.turn
+
+        @contextlib.contextmanager
+        def late(caches):   # the tree is back by the time the sweep has its turn
+            aside.rename(path)
+            with real(caches):
+                yield
+        with mock.patch.object(build_caches, "turn", late):
+            self.assertEqual(build_caches.sweep(self.primary), [])
+        self.assertTrue(self.cache("billing").is_dir())
+
+    def test_one_session_at_a_time(self):  # AC-206
+        path, _ = worktree.add("billing", cwd=self.primary)
+        (path / "terminumd/target").unlink()
+        said = []
+        with build_caches.turn(build_caches.caches_of(self.primary)):
+            other = threading.Thread(target=lambda: said.append(build_caches.place(path, self.primary)))
+            other.start()
+            other.join(0.3)
+            self.assertEqual(said, [], "waits for its turn")
+        other.join(10)
+        self.assertEqual(said, [f"kept in {self.cache('billing')}"])
+
+    def test_a_process_in_the_cache_keeps_the_tree(self):  # AC-206
+        path, _ = worktree.add("billing", cwd=self.primary)
+        shell = subprocess.Popen(["sleep", "300"], cwd=path / "terminumd/target")
+        try:
+            with self.assertRaisesRegex(worktree.Refused, "processes work in"):
+                worktree.remove("billing", cwd=self.primary)
+        finally:
+            shell.kill()
+            shell.wait()
+
+    def test_links_and_files_of_others_are_left_alone(self):  # AC-206
+        worktree.add("billing", cwd=self.primary)
+        work = Path(self.tmp.name).resolve() / "work"
+        (work / "gone/terminumd/target").mkdir(parents=True)
+        trees = self.caches / ".worktrees"
+        (trees / ".DS_Store").touch()
+        (trees / "gone").symlink_to(work / "gone")
+        (trees / "left").mkdir()
+        self.assertEqual(build_caches.sweep(self.primary), [f"removed the build cache {trees / 'left'}: its tree is gone"])
+        path, lines = worktree.add("gone", cwd=self.primary)
+        self.assertRegex("\n".join(lines), "not on the build caches' disk: .* leads out of")
+        trees.rename(work / "trees")
+        trees.symlink_to(work / "trees")
+        (work / "trees/left").mkdir()
+        self.assertRegex("\n".join(build_caches.sweep(self.primary)), "build caches not swept: .* is a link")
+        self.assertTrue((work / "gone/terminumd/target").is_dir() and (work / "trees/left").is_dir())
+
+    def test_an_ignored_folder_named_like_the_target_keeps_the_tree(self):  # AC-104
+        path, _ = worktree.add("billing", cwd=self.primary)
+        with (self.primary / ".git/info/exclude").open("a") as ignored:
+            ignored.write("/terminumd/target-*\n")
+        (path / "terminumd/target-backup").mkdir()
+        (path / "terminumd/target-backup/work.txt").write_text("saved by hand")
+        self.assertEqual(worktree.kept_files(path), ["terminumd/target-backup/"])
+
     def test_a_folder_that_is_not_its_own_is_never_written_or_cleaned(self):  # AC-206
         foreign = Path(self.tmp.name).resolve() / "foreign"
         (foreign / ".worktrees/other").mkdir(parents=True)
         claimed = Path(self.tmp.name).resolve() / "claimed"
         (claimed / ".worktrees/other").mkdir(parents=True)
         (claimed / build_caches.OWNER).write_text("/Users/alex/another\n")
-        for n, (folder, why) in enumerate(((foreign, "holds other files"), (claimed, "/Users/alex/another's caches"),
+        broken = Path(self.tmp.name).resolve() / "broken"
+        broken.mkdir()
+        (broken / build_caches.OWNER).write_bytes(b"\xff\xfe")
+        for n, (folder, why) in enumerate(((foreign, "holds other files"), (claimed, "/Users/alex/another's caches"), (broken, "name another"),
                                            ("caches", "no absolute path outside"), (self.primary, "no absolute path outside"),
                                            (self.primary / "x", "no absolute path outside"), (self.primary.parent, "no absolute path outside"))):
             with self.subTest(folder=folder):
