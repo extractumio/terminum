@@ -172,7 +172,7 @@ async fn ac330_what_cannot_be_read_is_said() {
     let lost = b.read("get_history", json!({"session": "%7"})).await;
     let says = lost["says"][0].as_str().unwrap();
     assert!(says.starts_with("c2: its transcript is gone. What it holds after 2026-12-29 ") && says.ends_with(" is lost."), "{says}");
-    assert_eq!(history("%7").await.unwrap_err(), "No history for %7: its transcript is gone.", "said once with what was lost");
+    assert_eq!(history("%7").await.unwrap_err(), "No history for %7: its transcript is not there: its agent has written none yet, or removed it.", "said once with what was lost");
     // named outside the agents' own folders
     let out = b.lab.dir.join(format!("{THREE}.jsonl"));
     b.lab.add(&out, &[prompt(1, "p", "not an agent's file")]);

@@ -92,7 +92,7 @@ fn ac330_a_search_cut_short_says_what_it_did_not_read_and_where_to_go_on() {
     let v = all.answer(&names, false);
     assert_eq!((lines(&v), v["before"].as_str(), v["found"].as_u64()), (vec!["a"], Some("501"), Some(2)), "{v}");
     let says = v["says"].to_string();
-    for said in ["1 older matches held back", "Read in part: %7 back to 1970-01-01", "Not read: %8.", "No history for %9: its transcript is gone.", "No history for %10: its host devbox does not answer."] {
+    for said in ["1 older matches held back", "Read in part: %7 back to 1970-01-01", "Not read: %8.", "No history for %9: its transcript is not there: its agent has written none yet, or removed it.", "No history for %10: its host devbox does not answer."] {
         assert!(says.contains(said), "{said}: {says}");
     }
 }

@@ -51,14 +51,14 @@ pub(super) async fn read(app: &Shared, key: &str, ask: Ask) -> Result<Answer, St
     }
     crate::remote::transcript(app, host, &request).await.map_err(|error| {
         tracing::info!(event = "boss.host_silent", host, %error);
-        format!("its host {host} does not answer")
+        format!("its host {host} does not answer: {error}")
     })
 }
 
 /// Why a transcript was not read, after its session's or conversation's name.
 pub(super) fn why(r: &Refused) -> String {
     match r {
-        Refused::Gone => "its transcript is gone".into(),
+        Refused::Gone => "its transcript is not there: its agent has written none yet, or removed it".into(),
         Refused::Outside => "its transcript lies outside its agent's own folder".into(),
         Refused::Unread(e) => format!("its transcript could not be read: {e}"),
     }
@@ -272,11 +272,13 @@ impl Said {
             let turns = match turns {
                 Ok(turns) => turns,
                 Err(e) => {
-                    let lost = cursor.map_or(String::new(), |(_, at)| format!(" What it holds after {} is lost.", when(*at)));
-                    out.says.push(format!("c{number}: {}.{lost}", why(e)));
-                    if *e == Refused::Gone && cursor.is_some() {
-                        moved.push((number, None));
-                    }
+                    out.says.push(match cursor {
+                        Some((_, at)) if *e == Refused::Gone => {
+                            moved.push((number, None));
+                            format!("c{number}: its transcript is gone. What it holds after {} is lost.", when(*at))
+                        }
+                        _ => format!("c{number}: {}.", why(e)),
+                    });
                     continue;
                 }
             };
