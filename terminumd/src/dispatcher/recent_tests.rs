@@ -14,6 +14,7 @@ use tower::ServiceExt;
 use super::super::runs::{self, Phase, Run};
 use crate::tasks::ops::{self, Task};
 use crate::tasks::store::{DISPATCHER, HUMAN, Store};
+use crate::tasks::voice::Voice;
 use crate::tmux::args::quote;
 use crate::tmux::server::Link;
 
@@ -80,7 +81,7 @@ async fn ac122_save_twice_then_run_sends_each_human_comment_once_in_order() {
     assert_eq!(post(&api, &task, "comments", json!({"text": "Use the v2 API"})).await.0, StatusCode::OK);
     app.tasks.with(|tx| {
         let agent = ops::pool_user(tx, "test-agent", "Agent")?;
-        ops::comment_as(tx, &agent, true, &task.id, "Manager words", ops::now())?;
+        ops::comment_as(tx, &agent, Some(Voice::Manager), &task.id, "Manager words", ops::now())?;
         ops::comment(tx, DISPATCHER, &task.id, "Dispatcher words", ops::now()).map(drop)
     }).unwrap();
     assert_eq!(post(&api, &task, "comments", json!({"text": "Keep the old route"})).await.0, StatusCode::OK);

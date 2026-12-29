@@ -78,6 +78,7 @@ pub fn write(tx: &Transaction, saved: &Saved) -> Result<(), String> {
 /// A deleted project's tasks stand in Default, each one's history saying so (AC-110). How many.
 /// Existing schedules refuse deletion; deleted ones keep their history in Default (terminum-schedules.md AC-160).
 pub fn move_tasks_to_default(tx: &Transaction, project: &str, name: &str, now: i64) -> Result<usize, String> {
+    crate::boss::seat::ended_first(tx, project)?;
     let schedules: Vec<String> = rows(tx, "SELECT 'SCH-' || number FROM schedules WHERE project = ?1 AND deleted_at IS NULL ORDER BY number", [project], |r| r.get(0))?;
     if !schedules.is_empty() {
         return Err(format!("{name} has schedules {}: move or delete them first.", schedules.join(", ")));
@@ -129,6 +130,7 @@ pub fn links_dropped(tx: &Transaction, prefix: &str, now: i64) -> Result<usize, 
     follow(tx, "tasks", "made_in", prefix, None)?;
     follow(tx, "runs", "pane_key", prefix, None)?;
     supervisor_panes(tx, prefix, &[])?;
+    crate::boss::seat::all_lost(tx, prefix, now)?;
     let linked = on_server(tx, "tasks", "session_key", prefix)?;
     for (task, _) in &linked {
         drop_link(tx, task, now)?;

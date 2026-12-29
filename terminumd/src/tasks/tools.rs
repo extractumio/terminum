@@ -148,6 +148,9 @@ pub(crate) fn author(tx: &Transaction, who: &Who) -> Result<String, String> {
     if who.supervisor {
         return crate::roles::supervisor::author(tx, who.project.as_deref().ok_or("The Supervisor has no project.")?);
     }
+    if let Some(seat) = crate::boss::seat::in_pane(tx, &who.key)? {
+        return crate::boss::seat::user(tx, &seat.project).map(|(user, _)| user);
+    }
     match crate::dispatcher::runs::in_pane(tx, &who.key)? {
         Some(r) => ops::pool_user(tx, &r.agent_id, &r.agent_name),
         None => ops::agent_user(tx, &who.agent, &who.title),
@@ -375,7 +378,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 if who.supervisor { crate::supervisor::task_policy::check(tx, &task, at)?; }
                 // a project's manager's comment is marked so: a fresh start says whose it is (terminum-dispatcher.md AC-209)
                 let text = rules::clean(arg(args, "text")?);
-                let event = ops::comment_as(tx, &me()?, manager.is_some(), id, &text, at)?;
+                let event = ops::comment_as(tx, &me()?, manager.map(|(by, _)| by), id, &text, at)?;
                 if who.supervisor { crate::supervisor::action_tasks::comment(tx, &task, &who.key, &event, false, at)?; }
                 *noted = Some((id.to_string(), event));
                 Ok((format!("Comment kept on {id}."), vec![id.to_string()]))

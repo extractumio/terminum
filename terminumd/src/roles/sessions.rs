@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{arg, number, Boss, DATA};
+use super::{arg, number, Actor, DATA};
 use crate::app::Shared;
 use crate::dispatcher::runs;
 use crate::tasks::api::store;
@@ -21,15 +21,18 @@ const LINES_MOST: i64 = 500;
 const BEFORE_ENTER: Duration = Duration::from_millis(250);
 
 /// The project's panes, as the session list holds them.
-fn members(app: &Shared, boss: &Boss) -> Vec<String> {
-    app.projects.lock().by_id(&boss.project).map(|p| p.members.clone()).unwrap_or_default()
+fn members(app: &Shared, actor: &Actor) -> Vec<String> {
+    app.projects.lock().by_id(&actor.project).map(|p| p.members.clone()).unwrap_or_default()
 }
 
 /// Another session of the manager's project, by the name list_sessions gave it: its key, server and pane. Never a
 /// manager's: one the human opened is theirs to type into and close, not an agent's (AC-179).
-async fn other(app: &Shared, boss: &Boss, args: &Value, to: &str) -> Result<(String, Arc<Server>, String), String> {
-    let (key, (server, pane)) = of_project(app, boss, args)?;
-    if key == boss.key {
+async fn other(app: &Shared, actor: &Actor, args: &Value, to: &str) -> Result<(String, Arc<Server>, String), String> {
+    let (key, (server, pane)) = of_project(app, actor, args)?;
+    if app.boss.holds(&key) {
+        return Err(crate::boss::HANDS_OFF.into());
+    }
+    if key == actor.key {
         return Err(format!("That is your own session: {to} another one."));
     }
     let k = key.clone();
@@ -48,16 +51,16 @@ async fn other(app: &Shared, boss: &Boss, args: &Value, to: &str) -> Result<(Str
     Ok((key, server, pane))
 }
 
-fn of_project(app: &Shared, boss: &Boss, args: &Value) -> Result<(String, (Arc<Server>, String)), String> {
+fn of_project(app: &Shared, actor: &Actor, args: &Value) -> Result<(String, (Arc<Server>, String)), String> {
     let key = arg(args, "session")?.to_string();
-    if !members(app, boss).contains(&key) {
+    if !members(app, actor).contains(&key) {
         return Err(format!("Your project has no session {key:?}: list_sessions shows them."));
     }
     let place = app.tmux.resolve(&key).ok_or("That session is gone.")?;
     Ok((key, place))
 }
 
-pub async fn list(app: &Shared, boss: &Boss) -> Result<String, String> {
+pub async fn list(app: &Shared, actor: &Actor) -> Result<String, String> {
     let (held, managers, marked) = store(app, move |tx| {
         let live = runs::live(tx)?;
         let managers = super::managers(tx, &live)?;
@@ -66,17 +69,17 @@ pub async fn list(app: &Shared, boss: &Boss) -> Result<String, String> {
     }).await?;
     let now = crate::auth::store::unix_now();
     let layout = app.layout.read();
-    let sessions: Vec<Value> = members(app, boss).iter().filter(|k| app.tmux.resolve(k).is_some()).map(|key| {
+    let sessions: Vec<Value> = members(app, actor).iter().filter(|k| app.tmux.resolve(k).is_some()).map(|key| {
         let working = app.hooks.working(key);
         let plan = app.plans.details(key, working, now);
         let run = held.get(key);
         json!({
             "session": key,
             "title": crate::page::marks::find_item(&layout, key).and_then(|row| row["title"].as_str()).unwrap_or(""),
-            "you": *key == boss.key,
+            "you": *key == actor.key,
             "agent": app.hooks.session(key).map(|(agent, _)| agent),
             "working": working,
-            "role": if marked.contains(key) { super::Role::Supervisor(None) } else { super::Role::from(managers.contains(key)) }.name(),
+            "role": if app.boss.holds(key) { super::Role::Boss } else if marked.contains(key) { super::Role::Supervisor(None) } else { super::Role::from(managers.contains(key)) }.name(),
             "run": run.map(|r| json!({"tasks": r.ids, "agent": r.agent_name, "state": r.state.label(), "asked_a_human": r.asked})),
             "plan": plan.map(|d| json!({"doing": d.row.doing, "done": d.row.done, "total": d.row.total})),
         })
@@ -84,8 +87,8 @@ pub async fn list(app: &Shared, boss: &Boss) -> Result<String, String> {
     Ok(format!("{DATA}\n{}", json!(sessions)))
 }
 
-pub async fn get(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
-    let (key, (server, pane)) = of_project(app, boss, args)?;
+pub async fn get(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    let (key, (server, pane)) = of_project(app, actor, args)?;
     let lines = number(args, "lines", 1..=LINES_MOST)?.unwrap_or(LINES) as usize;
     let screen = server.run(format!("capture-pane -p -J -t {pane} -S -{lines}")).await.map_err(|e| format!("tmux does not answer: {e}"))?;
     let shown = crate::lastlines::tail(&[screen.iter().map(|l| crate::termtext::clean(l, false)).collect()], lines);
@@ -93,8 +96,8 @@ pub async fn get(app: &Shared, boss: &Boss, args: &Value) -> Result<String, Stri
     Ok(format!("{DATA}\nIts plan:\n{plan}\n\nIts screen's last lines:\n{shown}"))
 }
 
-pub async fn send(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
-    let (key, server, pane) = other(app, boss, args, "type into").await?;
+pub async fn send(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    let (key, server, pane) = other(app, actor, args, "type into").await?;
     let text = args["text"].as_str().unwrap_or("").trim_end_matches(['\n', '\r']);
     if text.trim().is_empty() {
         return Err("text is required".into());
@@ -105,9 +108,9 @@ pub async fn send(app: &Shared, boss: &Boss, args: &Value) -> Result<String, Str
     }
     let enter = args["enter"] != "no";
     let done = typed(app, &server, &pane, &key, text, enter).await;
-    let project = app.projects.lock().by_id(&boss.project).map(|p| (p.id.clone(), p.name.clone()));
+    let project = app.projects.lock().by_id(&actor.project).map(|p| (p.id.clone(), p.name.clone()));
     let words = if enter && done.is_ok() { format!("{text}<Enter>") } else { text.to_string() };
-    crate::inputs::wrote(app, crate::inputs::Who::manager("manager.send", &boss.name), "prompt", &server, &pane, &words, done.as_ref().err().cloned(), project.as_ref().map(|(i, n)| (i.as_str(), n.as_str())));
+    crate::inputs::wrote(app, crate::inputs::Who::manager("manager.send", &actor.name), "prompt", &server, &pane, &words, done.as_ref().err().cloned(), project.as_ref().map(|(i, n)| (i.as_str(), n.as_str())));
     done?;
     Ok(format!("Typed into {key}{}. get_session shows what it does with it.", if enter { ", with Enter" } else { ", no Enter" }))
 }
@@ -130,9 +133,9 @@ async fn typed(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, text: 
     Ok(())
 }
 
-pub async fn close(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
-    let (key, ..) = other(app, boss, args, "close").await?;
-    crate::dispatcher::closed::close(app, &key, &boss.name).await?;
-    tracing::info!(event = "manager.closed", key = %key, by = %boss.name, from = %boss.key);
+pub async fn close(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    let (key, ..) = other(app, actor, args, "close").await?;
+    crate::dispatcher::closed::close(app, &key, &actor.name).await?;
+    tracing::info!(event = "manager.closed", key = %key, by = %actor.name, from = %actor.key);
     Ok(format!("{key} is closed: its program ended. A task its agent ran is no longer held by a session: list_runs and get_task say where it stands."))
 }

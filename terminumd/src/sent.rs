@@ -56,7 +56,7 @@ mod redaction;
 #[path = "sent_keep.rs"]
 mod keep;
 use keep::expire;
-pub use redaction::redact;
+pub use redaction::{redact, redact_json};
 
 impl Sent {
     pub fn new(root: PathBuf) -> Sent {

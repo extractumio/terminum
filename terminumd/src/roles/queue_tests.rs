@@ -29,7 +29,7 @@ async fn ac169_a_manager_moves_the_whole_press_preserving_metadata_and_other_age
         Ok((ids[0].clone(), ids[1].clone(), ids[2].clone(), ids[3].clone(), ids[4].clone(), ids[5].clone(), saved, occupied))
     }).unwrap();
     assert_eq!(order(&app), [one.clone(), other.clone(), two.clone(), urgent.clone()], "severity edits do not sort the queue");
-    let said = call(&app, BOSS, "promote_queued_task", json!({"id": urgent})).await.unwrap();
+    let said = call(&app, MANAGER, "promote_queued_task", json!({"id": urgent})).await.unwrap();
     assert!(said.contains("is now at the front of Opus's queue"), "{said}");
     assert_eq!(order(&app), [urgent.clone(), other.clone(), one.clone(), two.clone()], "only this agent's occupied positions are redistributed");
     let path: String = app.tasks.with(|tx| {
@@ -47,11 +47,11 @@ async fn ac169_a_manager_moves_the_whole_press_preserving_metadata_and_other_age
         assert!(history.contains("Opus · manager moved it to the front of Opus's queue."), "{history}");
         tx.query_row("PRAGMA database_list", [], |r| r.get(2)).map_err(sql)
     }).unwrap();
-    let listed = call(&app, BOSS, "list_runs", json!({})).await.unwrap();
+    let listed = call(&app, MANAGER, "list_runs", json!({})).await.unwrap();
     let listed: Value = serde_json::from_str(listed.split_once('\n').unwrap().1).unwrap();
     assert_eq!(listed["waiting_for_a_slot"].as_array().unwrap().iter().map(|w| w["task"].as_str().unwrap()).collect::<Vec<_>>(), [urgent.as_str(), other.as_str(), one.as_str(), two.as_str()]);
     let history = app.tasks.with(|tx| ops::history(tx, &urgent)).unwrap();
-    assert!(call(&app, BOSS, "promote_queued_task", json!({"id": urgent})).await.unwrap().contains("is already"));
+    assert!(call(&app, MANAGER, "promote_queued_task", json!({"id": urgent})).await.unwrap().contains("is already"));
     assert_eq!(app.tasks.with(|tx| ops::history(tx, &urgent)).unwrap(), history, "idempotent promotion adds no event");
     let expected = order(&app);
     let reopened = crate::tasks::store::Store::open(path.into());
@@ -74,14 +74,14 @@ async fn ac169_promotion_refuses_foreign_stale_and_non_primary_waits_without_cha
     }).unwrap();
     let before = order(&app);
     for (id, words) in [(&foreign, "is outside your project"), (&moved, "wait is outside your project"), (&working, "no waiting run of its own"), (&secondary, "no waiting run of its own")] {
-        let why = call(&app, BOSS, "promote_queued_task", json!({"id": id})).await.unwrap_err();
+        let why = call(&app, MANAGER, "promote_queued_task", json!({"id": id})).await.unwrap_err();
         assert!(why.contains(words), "{id}: {why}");
         assert_eq!(order(&app), before);
     }
     assert!(call(&app, WORKER, "promote_queued_task", json!({"id": primary})).await.unwrap_err().contains("it is a worker's"));
-    assert_eq!(in_pane(&app, BOSS, true, true, "promote_queued_task", &json!({"id": primary})).await.unwrap_err(), SUBAGENT);
+    assert_eq!(in_pane(&app, MANAGER, true, true, "promote_queued_task", &json!({"id": primary})).await.unwrap_err(), SUBAGENT);
     app.tasks.with(|tx| waits::remove(tx, &ops::key_of(tx, &primary)?).map(drop)).unwrap();
-    assert!(call(&app, BOSS, "promote_queued_task", json!({"id": primary})).await.unwrap_err().contains("no waiting run of its own"));
+    assert!(call(&app, MANAGER, "promote_queued_task", json!({"id": primary})).await.unwrap_err().contains("no waiting run of its own"));
 }
 
 #[tokio::test]
@@ -99,14 +99,14 @@ async fn ac161_a_promotion_stops_behind_a_schedule_s_task() {
         Ok((ids[0].clone(), ids[1].clone(), ids[2].clone()))
     }).unwrap();
     assert_eq!(order(&app), [mine.clone(), first.clone(), second.clone()], "a schedule's task waits ahead");
-    let said = call(&app, BOSS, "promote_queued_task", json!({"id": second})).await.unwrap();
+    let said = call(&app, MANAGER, "promote_queued_task", json!({"id": second})).await.unwrap();
     assert!(said.contains("is now at the front of Opus's queue, behind its schedules' tasks"), "{said}");
     assert_eq!(order(&app), [mine.clone(), second.clone(), first.clone()]);
-    let listed = call(&app, BOSS, "list_runs", json!({})).await.unwrap();
+    let listed = call(&app, MANAGER, "list_runs", json!({})).await.unwrap();
     let listed: Value = serde_json::from_str(listed.split_once('\n').unwrap().1).unwrap();
     assert_eq!(listed["waiting_for_a_slot"].as_array().unwrap().iter().map(|w| w["task"].as_str().unwrap()).collect::<Vec<_>>(), [mine.as_str(), second.as_str(), first.as_str()], "list_runs reads the line's order");
-    assert!(call(&app, BOSS, "promote_queued_task", json!({"id": second})).await.unwrap().contains("is already"));
-    assert!(call(&app, BOSS, "promote_queued_task", json!({"id": mine})).await.unwrap().contains("is already at the front of Opus's queue."));
+    assert!(call(&app, MANAGER, "promote_queued_task", json!({"id": second})).await.unwrap().contains("is already"));
+    assert!(call(&app, MANAGER, "promote_queued_task", json!({"id": mine})).await.unwrap().contains("is already at the front of Opus's queue."));
 }
 
 #[tokio::test]
@@ -119,7 +119,7 @@ async fn ac210_list_runs_names_the_tasks_a_wait_is_for_and_those_needing_a_run_n
         queue(tx, &slot, "a1", json!({}), 6);
         Ok((waiter, idle, slot))
     }).unwrap();
-    let listed = call(&app, BOSS, "list_runs", json!({})).await.unwrap();
+    let listed = call(&app, MANAGER, "list_runs", json!({})).await.unwrap();
     let listed: Value = serde_json::from_str(listed.split_once('\n').unwrap().1).unwrap();
     assert_eq!(listed["waiting_for_a_slot"], json!([{"task": slot, "waits_for": "Opus"}]), "a wait for tasks holds no slot");
     assert_eq!(listed["waiting_for_tasks"], json!([{"task": waiter, "waits_for": [working, idle], "needs_a_run": [idle]}]),

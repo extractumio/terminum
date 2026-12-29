@@ -279,6 +279,7 @@ pub async fn make(exec: &Exec<'_>, sessions: &[Value], existing: &[String], into
 pub async fn hand_on(app: &Shared, exec: &Exec<'_>, server: &Server, saved: &Value, kept: Vec<(String, String)>, m: &mut Made) {
     let prefix = server.key("");
     crate::page::projects::restarted(app, &prefix, &[m.panes.clone(), kept].concat()).await;
+    crate::boss::restored(app, exec, &prefix, &m.panes).await;
     let (old, now) = (saved["identity"].as_str(), exec.identity().await);
     crate::page::unread::restarted(app, &prefix, old, now.as_deref(), &m.panes);
     m.lines = crate::lastlines::restarted(app, &server.id(), old, now, &m.panes).await;

@@ -6,7 +6,7 @@
 use rusqlite::Transaction;
 use serde_json::{json, Value};
 
-use super::{arg, number, Boss, DATA};
+use super::{arg, number, Actor, DATA};
 use crate::app::Shared;
 use crate::tasks::api::store;
 use crate::tasks::{agents, auto, closeout, integration, limits, ops, slugs, template};
@@ -67,8 +67,8 @@ fn folder_gap(shown: &mut Value) {
     }
 }
 
-pub async fn get(app: &Shared, boss: &Boss) -> Result<String, String> {
-    let project = boss.project.clone();
+pub async fn get(app: &Shared, actor: &Actor) -> Result<String, String> {
+    let project = actor.project.clone();
     let mut shown = store(app, move |tx| setup(tx, &project)).await?;
     let shown = crate::http::off(move || { folder_gap(&mut shown); Ok::<_, String>(shown) }).await?;
     Ok(format!("{DATA}\n{shown}"))
@@ -114,8 +114,8 @@ pub(crate) fn update(tx: &Transaction, project: &str, args: &Value) -> Result<Ve
     Ok(changed)
 }
 
-pub async fn change(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
-    let (project, args) = (boss.project.clone(), args.clone());
+pub async fn change(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+    let (project, args) = (actor.project.clone(), args.clone());
     let changed = store(app, move |tx| update(tx, &project, &args)).await?;
     if changed.iter().any(|c| matches!(*c, "ID letters" | "language" | "task template")) {
         crate::tasks::api::told(app, "");              // every card's ID may have changed with the letters
@@ -124,9 +124,9 @@ pub async fn change(app: &Shared, boss: &Boss, args: &Value) -> Result<String, S
     Ok(format!("Changed: {}.", changed.join(", ")))
 }
 
-pub async fn charter(app: &Shared, boss: &Boss, args: &Value) -> Result<String, String> {
+pub async fn charter(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let revision = number(args, "revision", 0..=i64::MAX)?.ok_or("revision is required: get_project_setup shows it")?;
-    let (project, text) = (boss.project.clone(), arg(args, "charter")?.to_string());
+    let (project, text) = (actor.project.clone(), arg(args, "charter")?.to_string());
     // the Supervisor is off: nothing to wake, its tab reads the settings when opened
     let revision = store(app, move |tx| crate::supervisor::charter::set_by_manager(tx, &project, revision, &text)).await?;
     Ok(format!("The Supervisor's charter is saved at revision {revision}; the owner reviews it in the Supervisor tab before Enabled."))

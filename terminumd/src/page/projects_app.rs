@@ -13,7 +13,13 @@ use crate::page::{lost_marks, Page};
 
 fn message(app: &Shared) -> String {
     let projects = app.projects.lock();
-    json!({"t": "projects", "items": projects.list(), "order": projects.list_order()}).to_string()
+    let mut items = json!(projects.list());
+    for p in items.as_array_mut().into_iter().flatten() {
+        if let Some(row) = p["id"].as_str().and_then(|id| app.boss.row(id)) {
+            p["boss"] = row;                            // its Boss's seat, the group's first row (terminum-boss.md AC-318)
+        }
+    }
+    json!({"t": "projects", "items": items, "order": projects.list_order()}).to_string()
 }
 
 /// A page that connects learns the projects.
@@ -164,6 +170,9 @@ pub async fn handle(app: &Shared, page: &Page, msg: &Value) {
     let (host, dir) = if action == "add" { crate::page::marks::find_item(&app.layout.read(), &key).map(crate::page::marks::project_of).unwrap_or_default() } else { Default::default() };
     let a = app.clone();
     let done = crate::http::off(move || {
+        if matches!(action.as_str(), "add" | "remove") {
+            a.boss.may_leave(&key)?;
+        }
         let mut ps = a.projects.lock();
         match action.as_str() {
             "add" if crate::tmux::parse_key(&key).is_some() => match project.as_deref() {

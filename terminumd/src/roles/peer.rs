@@ -23,20 +23,24 @@ impl Connected<IncomingStream<'_, UnixListener>> for Peer {
     }
 }
 
-/// Whether `pid` or an ancestor of it is one of `roots`, by one `ps` of every process's parent (off the async workers).
+/// Whether `pid` or an ancestor of it is one of `roots`.
 fn descends(pid: u32, roots: &[u32]) -> bool {
-    let Some(parents) = crate::process::parents() else { return false };
-    let mut at = pid;
+    lineage(pid, roots).is_some()
+}
+
+/// `pid` and its ancestors up to one of `roots`, by one `ps` of every process's parent (off the async workers); none
+/// where it is under none of them.
+fn lineage(pid: u32, roots: &[u32]) -> Option<Vec<u32>> {
+    let parents = crate::process::parents()?;
+    let mut line = vec![pid];
     for _ in 0..UP {
+        let at = *line.last()?;
         if roots.contains(&at) {
-            return true;
+            return Some(line);
         }
-        match parents.get(&at) {
-            Some(parent) if *parent > 1 => at = *parent,
-            _ => return false,
-        }
+        line.push(*parents.get(&at).filter(|parent| **parent > 1)?);
     }
-    false
+    None
 }
 
 /// Whether process `pid` runs under a process of `roots`.
@@ -63,6 +67,16 @@ pub async fn in_pane(peer: Peer, server: &crate::tmux::Server, pane: &str) -> bo
             true
         }
     }
+}
+
+/// The command lines of the caller's ancestors, itself among them, up to `pane`'s first process; none where the call
+/// does not come from under that pane, or the system does not name its process.
+pub(crate) async fn above(peer: Peer, server: &crate::tmux::Server, pane: &str) -> Option<Vec<Vec<String>>> {
+    let (pid, roots) = (peer.0?, pane_pids(server, Some(pane)).await);
+    tokio::task::spawn_blocking(move || {
+        let line = lineage(pid, &roots)?;
+        Some(line.into_iter().filter_map(crate::process::argv).collect())
+    }).await.ok()?
 }
 
 /// A live round also requires the pane's current tmux run mark and its agent still in front.

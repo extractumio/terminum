@@ -62,8 +62,20 @@ fn as125_claude_a_multi_line_draft_is_held() {
 fn as125_claude_its_trust_question_asks_and_never_reads_as_a_box() {
     let trust = rows(" Accessing workspace:\n\n /private/tmp\n\n ❯ No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel");
     assert_eq!(read("claude", &trust), Screen::Asks);
+    // as Claude Code 2.1.358 draws it: a rule above, its footer in small letters
+    let trust = rows(&format!("{}\n Trust this folder?\n │ /private/tmp\n Files here can run code without asking. Learn more\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel", "─".repeat(100)));
+    assert_eq!(read("claude", &trust), Screen::Asks);
     let numbered = rows(" Do you want to proceed?\n ❯ 1. Yes\n   2. No");
     assert_eq!(read("claude", &numbered), Screen::Asks);
+}
+
+/// A draft's words are no footer: a pane that holds one is never closed.
+#[test]
+fn as125_a_draft_that_names_a_key_is_held() {
+    let codex = rows("\u{1b}[1m›\u{1b}[0m say enter to confirm, esc to cancel\n\n  ? for shortcuts");
+    assert_eq!(read("codex", &codex), Screen::Holds("say enter to confirm, esc to cancel".into()));
+    let claude = rows(&format!("{RULE}\n\u{1b}[39m❯\u{a0}say enter to confirm\n{RULE}"));
+    assert_eq!(read("claude", &claude), Screen::Holds("say enter to confirm".into()));
 }
 
 #[test]

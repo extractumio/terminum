@@ -43,11 +43,12 @@ pub fn confined(home: &Path, env: impl Fn(&str) -> Option<std::ffi::OsString>) -
 /// without channels, every open run let go (its tasks stay where they stand, so the board counts as the source's),
 /// and no integration batch left to follow or tidy (its trees are the live installation's).
 pub fn store(tx: &Transaction, report: &mut Report) -> Result<(), String> {
-    let steps: [(&str, &str); 8] = [
+    let steps: [(&str, &str); 9] = [
         ("schedules paused", "UPDATE schedules SET paused = 1, paused_why = ?1 WHERE paused = 0 AND deleted_at IS NULL"),
         ("projects' Auto-Dispatcher off", "UPDATE projects SET auto_on = 0, auto_off_why = ?1 WHERE auto_on = 1"),
         ("projects' integration off", "UPDATE project_integration SET is_on = 0 WHERE is_on = 1"),
         ("projects' Supervisor off", "UPDATE project_supervisor SET enabled = 0 WHERE enabled = 1"),
+        ("projects' Bosses off", "UPDATE boss_seats SET state = 'off', pane_key = NULL, again = NULL WHERE state <> 'off'"),
         ("open runs let go", "UPDATE runs SET state = 'left' WHERE state NOT IN ('closed', 'left')"),
         ("integration batches given up", "UPDATE integration_batches SET state = 'given up' WHERE state NOT IN ('ended', 'given up')"),
         ("integration trees forgotten", "UPDATE integration_batches SET agent_tree = NULL, pane = NULL WHERE agent_tree IS NOT NULL OR pane IS NOT NULL"),

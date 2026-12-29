@@ -65,16 +65,19 @@ pub async fn read(server: &Server, pane: &str, kind: &str) -> Result<Screen, Str
 /// What the gate's other branch prints: the pane was no more `run`'s, or its agent's exit was recorded.
 const REFUSED: &str = "terminum-gate-refused";
 
-/// `line`, if at that moment the pane is still `run`'s with its agent's exit not recorded: tmux judges
+/// `line`, if at that moment the pane still carries `mark`, `agent_live`: with its agent's exit not recorded: tmux judges
 /// both in the command that types; the answer is `line`'s own (`Control::run_if`).
-pub(super) async fn guarded(client: &Control, run: &str, pane: &str, line: &str, agent_live: bool) -> Result<(), String> {
-    guarded_front(client, Some(run), pane, line, agent_live, None, None).await
+pub(super) async fn guarded(client: &Control, mark: (&str, &str), pane: &str, line: &str, agent_live: bool) -> Result<(), String> {
+    guarded_front(client, mark, pane, line, agent_live, None, None).await
 }
 
-/// `line` while the pane is still `run`'s; `None`: while it is still no run's (AC-285). `turn`: also while the pane's
-/// turn mark is still the one that admitted the press.
-async fn guarded_front(client: &Control, run: Option<&str>, pane: &str, line: &str, agent_live: bool, command: Option<&str>, turn: Option<&str>) -> Result<(), String> {
-    let marked = format!("#{{==:#{{@terminum-run}},{}}}", run.unwrap_or(""));
+/// The pane option a run marks its pane by.
+pub(super) const RUN: &str = "@terminum-run";
+
+/// `line` while the pane carries `mark`, an option and its value; "": while it carries none (AC-285). `turn`: also while
+/// the pane's turn mark is still the one that admitted the press.
+async fn guarded_front(client: &Control, mark: (&str, &str), pane: &str, line: &str, agent_live: bool, command: Option<&str>, turn: Option<&str>) -> Result<(), String> {
+    let marked = format!("#{{==:#{{{}}},{}}}", mark.0, mark.1);
     let test = if agent_live { format!("#{{&&:{marked},#{{==:#{{@terminum-exit}},}}}}") } else { marked };
     let test = match turn {
         Some(mark) => format!("#{{&&:{test},{}}}", turnmark::is(mark)),
@@ -157,7 +160,7 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     if app.inputs.human_since(&server.key(pane), at) {
         return Err(other("a human typed in its pane"));
     }
-    let sent = guarded_front(&client, Some(&run.id), pane, &format!("send-keys -t {pane} Escape"), true, Some(command), None).await;
+    let sent = guarded_front(&client, (RUN, &run.id), pane, &format!("send-keys -t {pane} Escape"), true, Some(command), None).await;
     let who = crate::inputs::Who::dispatcher("dispatcher.give_up", &run.id, &run.ids, &run.agent_id);
     if let Some((server, _)) = app.tmux.resolve(&server.key(pane)) {
         crate::inputs::wrote(app, who, "key", &server, pane, "<Esc>", sent.as_ref().err().cloned(), None);
@@ -396,7 +399,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     // a paste no answer came to (the link failed, AC-132) may stand in the box: nothing says tmux did not take it
     let mut unknown = false;
     let pasted = match check(false).await {
-        Ok(()) => guarded_front(client, to.mark, pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await.map_err(|error| {
+        Ok(()) => guarded_front(client, (RUN, to.mark.unwrap_or("")), pane, &format!("paste-buffer -p -b {buffer} -t {pane}"), to.agent_live, to.command, to.turn).await.map_err(|error| {
             unknown = client.no_answer(&error);
             other(format!("tmux {} the paste: {error}", if unknown { "did not answer" } else { "did not take" }))
         }),
@@ -412,7 +415,7 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
         Ok(()) => async {
             check(true).await?;
             app.dispatcher.remember_typed(&key, text);
-            guarded_front(client, to.mark, pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command, to.turn).await.map_err(|e| other(format!("tmux did not take Enter: {e}")))
+            guarded_front(client, (RUN, to.mark.unwrap_or("")), pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command, to.turn).await.map_err(|e| other(format!("tmux did not take Enter: {e}")))
         }.await,
         Err(m) => Err(m),
     };

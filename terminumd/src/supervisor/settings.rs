@@ -354,6 +354,11 @@ pub(super) fn read(tx: &Transaction, project: &str) -> Result<Saved, String> {
     Ok(Saved { revision, settings })
 }
 
+/// The project's strong-tier agent, by its id (terminum-boss.md OQ-318).
+pub(crate) fn strong_agent(tx: &Transaction, project: &str) -> Result<Option<String>, String> {
+    Ok(read(tx, project)?.settings.tiers.strong)
+}
+
 /// The most a project's saved settings hold, in bytes.
 pub(crate) const MOST: usize = 64 * 1024;
 

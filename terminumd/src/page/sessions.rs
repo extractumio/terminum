@@ -415,6 +415,9 @@ async fn close(app: &Shared, page: &Page, id: &str) -> Result<(), String> {
 
 /// The pane's program ends with it; `dispatcher::closed::close` calls it, which remembers who asked.
 pub(crate) async fn kill(app: &Shared, id: &str) -> Result<(), String> {
+    if app.boss.holds(id) {
+        return Err(crate::boss::HANDS_OFF.into());
+    }
     let (server, pane) = app.tmux.resolve(id).ok_or(super::CLOSED)?;
     server.run(format!("kill-pane -t {pane}")).await.map_err(|e| format!("Not closed: {}", said(&e)))?;
     Ok(())

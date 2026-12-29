@@ -57,13 +57,16 @@ async fn edit_project(State(app): State<Shared>, Path(id): Path<String>, Json(bo
     if let Some(Some(h)) = &host && !app.looks.settings.read().hosts.contains_key(h) {
         return refuse(StatusCode::BAD_REQUEST, format!("terminum knows no server {h}: add it to the session list first."));
     }
-    let moves = matches!(host, Some(Some(_)));
-    if moves || prefix.is_some() || template.is_some() || language.is_some() {
+    let (moves, leaves) = (matches!(host, Some(Some(_))), dir.as_deref().is_some_and(|d| d.trim().is_empty()));
+    if moves || leaves || prefix.is_some() || template.is_some() || language.is_some() {
         let p = id.clone();
         let done = store(&app, move |tx| {
             super::ops::check_project(tx, &p)?;
             if moves {
                 super::integration::stays_here(tx, &p)?;
+            }
+            if moves || leaves {
+                crate::boss::seat::stays_here(tx, &p)?;
             }
             if let Some(t) = &template {
                 super::template::set(tx, &p, t)?;

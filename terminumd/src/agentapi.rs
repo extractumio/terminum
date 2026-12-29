@@ -74,12 +74,12 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
     let Some(server) = server.filter(|s| s.session_of(pane).is_some()) else { return answer(NOT_IN_PANE, true) };
     let key = server.key(pane);
     let probe = body["tool"] == "probe";
-    let (role, mark) = match roles::pane_caller(&app, &server, pane, local, probe).await {
+    let (role, held) = match roles::pane_caller(&app, &server, pane, local, probe).await {
         Ok(caller) => caller,
         Err(why) => return answer(&why, true),
     };
     if probe {
-        return Json(json!({"text": "terminum knows this pane.", "error": false, "role": role.name(), "level": role.level()}));
+        return Json(json!({"text": "terminum knows this pane.", "error": false, "role": role.name(), "level": role.level(), "project": roles::seat_project(&app, &held)}));
     }
     let hooked = app.hooks.session(&key);
     let asked: Option<String> = body["session"].as_str().map(|s| crate::termtext::clean(s, false).chars().take(100).collect());
@@ -88,7 +88,12 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
     let (hooks, session) = (hooked.is_some(), main.or(asked));
     let caller = Caller { agent: hooked.map_or(crate::plans::UNKNOWN, |(a, _)| a).to_string(), session, key, hooks, other };
     let (tool, args) = (body["tool"].as_str().unwrap_or("").to_string(), body["args"].clone());
-    if let Some(mark) = mark {
+    if let roles::Held::Seat(project) = &held {
+        let mut reply = said(roles::boss::run(&app, &caller.key, project, caller.other, &tool, args, body[roles::boss::WHY].as_str()).await);
+        reply.0["role"] = json!(role.name());
+        return reply;
+    }
+    if let roles::Held::Supervisor(mark) = held {
         let role = mark.role.name();
         let mut reply = said(roles::supervisor::run(&app, &caller.key, caller.other, mark, tool, args).await);
         reply.0["role"] = json!(role);

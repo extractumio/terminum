@@ -160,7 +160,7 @@ See [Message Hub](docs/USAGE.md#message-hub) for configuration and limits.
 
 - **Typing**: only in a pane it started and marked, at that agent's empty box, and only what the
   typing gate of `terminum-dispatcher.md` §9 lists: task IDs with fixed words; the prompt of a
-  human's RUN, with the human comments saved since its previous run on a continuation (AC-122) and, on a fresh start, the humans' and the project's manager's comments, each said to be whose (AC-209); a schedule's; a project's manager's; the integration
+  human's RUN, with the human comments saved since its previous run on a continuation (AC-122) and, on a fresh start, the humans' and the project's manager's comments, each said to be whose (AC-209); a schedule's; a project's manager's; a project's Boss's, said to be its; the integration
   queue's own words; your first prompt in + Session's box, once, into the pane that request
   started (`terminum-dispatcher.md` AC-204); your reply to a report made in a task's Dispatcher run, as a RUN of
   that task in that run's conversation, never a fresh or grouped start, in fixed words naming the task and the
@@ -234,6 +234,26 @@ Supervisor's switch, level and tiers stay yours. It also writes, changes and del
 - **Tokens** (`terminum tokens`, AC-181) give a program outside a pane a role in one project:
   keep one in the program's environment, never on a command line.
 - **Left**: all of it guards against an agent that errs, never against a process of yours.
+
+### A project's Boss
+
+Off until you turn it on in a project's window (`terminum-boss.md` and its §9). terminumd then keeps one session for the project,
+starts it again after an exit, a closed terminal or a reboot (three failed starts in 10 minutes stop that), and its agent acts on the
+project with no press of yours. Turn off takes its role away at once, also while its agent works its turn out.
+
+- **By itself** it reads the project's tasks, runs and numbers, makes and changes tasks, comments, and starts tasks on the pool's
+  agents, each with that agent's permissions, a bypassing one's too. No tool of it releases, tags, publishes, pushes, signs, turns
+  integration or Auto-Dispatcher on or off, or changes its own tools or your answer about production.
+- **Its client** is started by terminumd's own command line, terminum's tools its only ones: no shell, web, other MCP server or
+  subagent, and permission prompts on. Only an agent that can be started so holds the seat: Claude Code; Codex cannot. A process
+  started otherwise gets none of its tools.
+- **The seat** is closed by no tool, and no agent types into it.
+- **What reaches other agents**: its comment on a task it starts is read by an agent that may run commands without asking. It is
+  said to be the Boss's, never yours, and no release, publication, production act, secret or change of rules may rest on it.
+- **Left**: what it reads (a task, a comment) is one tool call from words of its choosing before an agent with a shell.
+  What it reads may reach its model's provider; text is masked by a secret's
+  shape, so one written in plain words is not. **Turn it on only where you would leave a manager unwatched, and keep the agents'
+  week and month limits set.**
 
 ### The integration queue
 
