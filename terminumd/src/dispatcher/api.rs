@@ -87,6 +87,10 @@ pub(super) struct Press {
     /// pressed again from its wait (AC-158): it goes only while that wait stands; never read from a request or a kept wait
     #[serde(skip)]
     waited: bool,
+    /// a firing's own press, not from a wait: it starts what that firing made, once, and goes on with nothing
+    /// (terminum-schedules.md AC-160); never read from a request or a kept wait
+    #[serde(skip)]
+    firing: bool,
     /// a human's reply to a report (terminum-reports.md AC-270): never read from a request
     #[serde(skip)]
     reply: bool,
@@ -213,7 +217,7 @@ pub(super) async fn press_again(app: &Shared, id: &str, body: Value, waited: boo
     let mut body: Press = serde_json::from_value(body).map_err(|e| format!("its kept press is not readable: {e}"))?;
     body.close = None;
     body.queue = true;                             // a wait, or a schedule's standing press: it waits again
-    body.waited = waited;
+    (body.waited, body.firing) = (waited, !waited);
     pressed(app, id, body).await
 }
 
@@ -269,12 +273,12 @@ pub(crate) async fn press_by_manager(app: &Shared, id: &str, user: &str, agent: 
     pressed(app, id, Press { agent, comment, fresh, queue, manager: Some(user.to_string()), manager_reopen: reopen, ..Default::default() }).await
 }
 
-async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
+pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     let comment = body.comment.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
     if comment.as_deref().is_some_and(gate::has_stray) {
         return Err("The message has control or invisible characters.".to_string());
     }
-    let (wanted, said, attached, fresh, also, agent) = (id.to_string(), comment.clone(), body.files.clone(), body.fresh, body.also.clone(), body.agent.clone());
+    let (wanted, said, attached, fresh, also, agent) = (id.to_string(), comment.clone(), body.files.clone(), body.fresh || body.firing, body.also.clone(), body.agent.clone());
     let pane = linked_panes(app, &wanted, &also).await;
     let (a, mut kept) = (app.clone(), body);
     let (tasks, prepared, kept, show_comment) = store(app, move |tx| {
@@ -437,7 +441,13 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         if closing && let Some(full) = pool::check_for(tx, &ag, &project, (now.len() == 1).then_some(now[0].key.as_str()), None)? {
             return Err(full.words);
         }
-        if let Some(kept) = wait_if_full(tx, &ag, &project, (&now[0], now.len() == 1), None, (&kept, said.as_deref(), &attached))? {
+        let full = wait_if_full(tx, &ag, &project, (&now[0], now.len() == 1), None, (&kept, said.as_deref(), &attached))?;
+        match &full {
+            Some(Kept::Offered(_)) => {}
+            Some(_) => super::fire::taken_by_press(tx, &now[..1], kept.firing)?,        // the wait is its first task's
+            None => super::fire::taken_by_press(tx, &now, kept.firing)?,
+        }
+        if let Some(kept) = full {
             return Ok(Some(Next::Kept(kept)));
         }
         let prompt = goes.prompt(said.as_deref());
