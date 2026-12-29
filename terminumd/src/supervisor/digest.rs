@@ -23,11 +23,6 @@ const SUBJECTS_MOST: usize = 5;
 pub(super) const OPERATIONAL: &str = "(s.state!='new' OR coalesce(json_extract(s.scores,'$.charter_breach'),0)
           OR (s.detector NOT LIKE 'self.%' AND s.detector NOT LIKE 'owner.%'
           AND s.detector NOT IN ('arch.hotspot','drift.subagents','drift.stale_plan','flow.cost_outlier')))
-        AND (s.detector NOT IN ('flow.starved','product.user_bug_age')
-          OR coalesce(json_extract(s.scores,'$.charter_breach'),0)
-          OR NOT EXISTS (SELECT 1 FROM tasks a WHERE a.project=s.project AND a.id=s.subject_id
-            AND a.by_agent AND a.severity!='P0' AND NOT EXISTS
-              (SELECT 1 FROM supervisor_blocked_work w WHERE w.project=a.project AND w.blocker=a.id)))
         AND s.detector NOT IN ('self.unjudged','self.fights','self.round_failed','self.budget')";
 
 #[derive(Serialize)]
