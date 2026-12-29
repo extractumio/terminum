@@ -63,7 +63,7 @@ export async function panelRaces(context, secret) {
   const many = `${dir}/many`, file = (i) => `${many}/f${String(i).padStart(4, "0")}.txt`, last = file(1204);
   // rows for the tree's whole height, but not for what open tabs leave it
   const tall = `${dir}/tall`, line = (i) => `${tall}/t${String(i).padStart(2, "0")}.txt`;
-  fs.mkdirSync(many, { recursive: true }); fs.mkdirSync(tall);
+  for (const d of [many, tall, `${dir}/nest/deep`]) fs.mkdirSync(d, { recursive: true });
   for (let i = 0; i < 32; i++) fs.writeFileSync(line(i), "x");
   for (let i = 0; i < 1205; i++) fs.writeFileSync(file(i), "x");
   for (const [name, content] of Object.entries({ "crlf.py": "one\r\ntwo\r\n", "rename.py": "rename\n", "close.py": "close\n", "trash.py": "trash\n",
@@ -76,12 +76,16 @@ export async function panelRaces(context, secret) {
       await edit("three"); await page.keyboard.press("ControlOrMeta+s"); await saved();
       assert.equal(fs.readFileSync(`${dir}/crlf.py`, "utf8"), "one\r\ntwo\r\nthree");
     });
-    await test("AC-58 ⌘S after a rename saves the editor's text under the new name", async () => {
+    await test("AC-58 the editor keeps the keys while a rename ends, and ⌘S saves its text under the new name", async (hold) => {
       await focus("race-rename", dir, [`${dir}/rename.py`]); await text("rename");
       await row(`${dir}/rename.py`).click(); await page.focus("#tree"); await page.keyboard.press("F2");
+      const list = hold();
+      await page.route("**/fb/api/ls?*", async (r) => { await list.hold(); await r.continue(); });
       await page.locator(".inline-edit.on input").fill("renamed.py"); await page.keyboard.press("Enter");
-      await page.locator('.tab.active .tname:text("renamed.py")').waitFor();
-      await edit("after rename"); await page.keyboard.press("ControlOrMeta+s"); await saved();
+      await page.locator('.tab.active .tname:text("renamed.py")').waitFor(); await list.reached();
+      await edit("after ");
+      list.release(); await picked(`${dir}/renamed.py`); await page.waitForTimeout(150);
+      await page.keyboard.type("rename"); await page.keyboard.press("ControlOrMeta+s"); await saved();
       assert.equal(fs.readFileSync(`${dir}/renamed.py`, "utf8"), "rename\nafter rename");
     });
     await test("AC-56 Save on closing a tab keeps what was typed while it was sent", async (hold) => {
@@ -180,6 +184,18 @@ export async function panelRaces(context, secret) {
       assert.equal(await page.$eval("#tree", (t) => t.scrollTop), 154);
       await focus("race-selected", tall, [line(0)], "", { selected: [line(31)] }); await text("x");
       await inView(line(31));
+    });
+    await test("AC-55 a file opened while the tree still opens its folders is saved with all of them and the tabs", async (hold) => {
+      const key = wsKey("race-restore"), open = [`${dir}/nest`, `${dir}/nest/deep`], was = `${dir}/crlf.py`, now = `${dir}/close.py`, slow = hold();
+      const state = async () => { const w = await workspace(key); return [w.expanded.toSorted(), w.selected, w.tabs.map((t) => t.path)]; };
+      await page.route("**/fb/api/ls?*", async (r) => { if (new URL(r.request().url()).searchParams.get("path") === open[0]) await slow.hold(); await r.continue(); });
+      await focus("race-restore", dir, [was], "", { expanded: open, selected: [was] }); await slow.reached();
+      await row(now).click(); await picked(now);
+      await page.waitForTimeout(800);                 // a write is debounced by 300 ms
+      assert.deepEqual(await state(), [open, [was], [was]], "nothing is saved of a tree half open");
+      slow.release();
+      assert.ok(await until(async () => (await state())[1][0] === now, LIMIT), "the pick is saved");
+      assert.deepEqual(await state(), [open, [now], [was, now]]);
     });
     await hostRaces({ page, test, focus, text, edit, saved, toasted, hear, dir });
     check("races: no uncaught page errors", errors.length === 0, errors.join("; "));
