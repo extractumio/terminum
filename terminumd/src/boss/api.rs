@@ -105,5 +105,7 @@ struct Remark {
 }
 
 async fn remark(State(app): State<Shared>, Path((project, row)): Path<(String, i64)>, Json(said): Json<Remark>) -> Response {
-    answer(store(&app, move |tx| journal::remark(tx, &project, row, &said.text, crate::tasks::ops::now())).await)
+    let kept = store(&app, move |tx| journal::remark(tx, &project, row, &said.text, crate::tasks::ops::now())).await;
+    app.boss.soon();                               // the Boss hears of it now
+    answer(kept)
 }

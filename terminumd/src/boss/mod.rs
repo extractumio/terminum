@@ -14,6 +14,7 @@ pub(crate) mod seat;
 pub(crate) mod start;
 mod texts;
 pub(crate) mod typing;
+pub(crate) mod wakes;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -72,6 +73,12 @@ pub struct Boss {
     pub(crate) sending: tokio::sync::Mutex<()>,
     /// the panes a kept text waits for, each with its text
     waits: Mutex<HashMap<String, i64>>,
+    /// the facts on their way to a seat's prompt hook, by its pane (AC-323)
+    offers: Mutex<HashMap<String, wakes::Offer>>,
+    /// the last look at the subagents of each project with a Boss
+    looks: Mutex<HashMap<String, wakes::Looked>>,
+    /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane
+    marks: Mutex<HashMap<String, String>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
     opening: tokio::sync::Mutex<()>,
 }
@@ -222,6 +229,7 @@ async fn beat(app: &Shared) -> Result<bool, String> {
         return Ok(false);
     }
     let panes = panes(&app.tmux.local).await;
+    lives::marked(app, panes.as_deref().unwrap_or_default());
     // side by side: one seat's exit takes seconds, and no other project's Boss waits for it
     let acted = futures_util::future::join_all(live.iter().map(|s| async {
         let seen = seen(s, &app.tmux.local, panes.as_deref());
@@ -248,23 +256,26 @@ async fn read(app: &Shared) -> Result<Vec<Seat>, String> {
     Ok(seats)
 }
 
-/// The panes of this machine's own tmux: (ID, the seat's mark, its recorded exit); none while terminumd has not read
+/// A pane of this machine's own tmux: its ID, the seat's mark, its recorded exit, its agent's turn mark.
+type Pane = (String, String, String, String);
+
+/// The panes of this machine's own tmux; none while terminumd has not read
 /// its list, a restore among that, whose panes have no keys yet.
-async fn panes(server: &Server) -> Option<Vec<(String, String, String)>> {
+async fn panes(server: &Server) -> Option<Vec<Pane>> {
     if !server.connected() || !server.list.with_told(|t| t.is_some_and(|t| t.ok && t.every.is_some())) {
         return None;
     }
-    let rows = crate::idle_exit::ask(server, format!("list-panes -a -F '#{{pane_id}}\t#{{{}}}\t#{{@terminum-exit}}'", start::MARK)).await.ok()?;
+    let rows = crate::idle_exit::ask(server, format!("list-panes -a -F '#{{pane_id}}\t#{{{}}}\t#{{@terminum-exit}}\t#{{{}}}'", start::MARK, crate::tmux::turnmark::OPTION)).await.ok()?;
     Some(rows.iter().filter_map(|row| {
         let mut f = row.split('\t').map(str::to_string);
-        Some((f.next()?, f.next()?, f.next()?))
+        Some((f.next()?, f.next()?, f.next()?, f.next()?))
     }).collect())
 }
 
-fn seen(s: &Seat, server: &Server, panes: Option<&[(String, String, String)]>) -> Seen {
+fn seen(s: &Seat, server: &Server, panes: Option<&[Pane]>) -> Seen {
     let Some(panes) = panes else { return Seen::Unread };
-    let its = |(id, mark, _): &&(String, String, String)| s.pane.as_deref() == Some(server.key(id).as_str()) && s.mark.as_deref() == Some(mark);
-    panes.iter().find(its).map_or(Seen::Gone, |(.., exit)| Seen::Here { exit: exit.parse().ok() })
+    let its = |(id, mark, ..): &&Pane| s.pane.as_deref() == Some(server.key(id).as_str()) && s.mark.as_deref() == Some(mark);
+    panes.iter().find(its).map_or(Seen::Gone, |(_, _, exit, _)| Seen::Here { exit: exit.parse().ok() })
 }
 
 /// Whether it did anything.
@@ -276,7 +287,9 @@ async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
         tracing::info!(event = "boss.seat", project = %s.project, due = ?due);
     }
     if due == Due::Nothing {
-        return match place { Some((server, pane)) => brief::give(app, s, &server, &pane).await, None => Ok(false) };
+        let wakes = if s.state == State::On { wakes::find(app, s).await? } else { Vec::new() };
+        let Some((server, pane)) = place else { return Ok(false) };
+        return Ok(brief::give(app, s, &server, &pane).await? || wakes::give(app, s, &server, &pane, wakes).await?);
     }
     match (due, place) {
         (Due::Start { why, failed }, place) => again(app, s, place, &why, failed).await,

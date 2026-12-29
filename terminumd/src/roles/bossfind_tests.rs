@@ -190,7 +190,7 @@ async fn ac330_a_session_whose_conversation_the_seat_took_up_is_searched_as_befo
     let b = Billing::new("find-taken");
     b.two();
     let second = now_ms() / 1000;
-    let h = lives::Heard { key: SEAT.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, at: second * 1000 + 500 };
+    let h = lives::Heard { key: SEAT.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, end: None, at: second * 1000 + 500 };
     b.app.tasks.with(|tx| { lives::heard(tx, &h)?; crate::boss::seat::heard(tx, SEAT, ONE, second).map(drop) }).unwrap();
     let rows = super::snapshot(&b.app, |tx| super::searched(tx, "api", &json!({}))).await.unwrap();
     assert_eq!(rows.iter().map(|a| (a.name.as_str(), a.session.talks[0].spans.clone())).collect::<Vec<_>>(), [("%7", vec![(0, second * 1000 + 500)])]);
@@ -226,7 +226,7 @@ async fn ac330_a_search_of_a_session_that_moved_meanwhile_is_refused_whole() {
     let before = was().await.unwrap();
     assert!(super::unmoved(&b.app, "api", &json!({}), before.clone()).await.is_ok());
     // its conversation goes on in web's pane, by a hook the store has not taken yet
-    b.app.boss.talks.lock().push(lives::Heard { key: "tmux:local:t:%8".into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, at: now_ms() });
+    b.app.boss.talks.lock().push(lives::Heard { key: "tmux:local:t:%8".into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, end: None, at: now_ms() });
     assert_eq!(super::unmoved(&b.app, "api", &json!({}), before).await.err().unwrap(), "%7 moved, closed or went on in another pane while it was read: ask again.");
     let before = was().await.unwrap();
     b.put(&[SEAT], &["tmux:local:t:%8", SEVEN]);

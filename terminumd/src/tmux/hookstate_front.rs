@@ -43,6 +43,15 @@ impl Hooks {
         self.recs.lock().get(key).map(|r| (r.session.clone(), r.turn.clone(), r.waits))
     }
 
+    /// The turn of pane `key`'s main agent that ended last, while no other goes on (terminum-boss.md AC-323): its agent, its
+    /// conversation, its ID, and how it ended: "asks", "failed" or "ended". None where its hooks name no turn.
+    pub fn turn_ended(&self, key: &str) -> Option<(&'static str, String, String, &'static str)> {
+        let recs = self.recs.lock();
+        let r = recs.get(key).filter(|r| r.over() == Some(true) && !r.turn.is_empty())?;
+        let how = match r.state? { State::Waiting => "asks", State::Failed => "failed", _ => "ended" };
+        Some((r.agent, r.session.clone(), r.turn.clone(), how))
+    }
+
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
     /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
     pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {

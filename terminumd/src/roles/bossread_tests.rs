@@ -56,7 +56,7 @@ impl Billing {
     /// A hook of `key`'s agent: its conversation, and whose turn `turn` is.
     pub fn hears(&self, key: &str, agent: &str, session: &str, turn: &str, sender: &str) {
         let path = if agent == "codex" { self.lab.codex(session) } else { self.lab.claude(session) };
-        let h = Heard { key: key.into(), agent: agent.into(), session: session.into(), path: path.display().to_string(), began: Began::Anew, turn: Some((turn.into(), sender.into())), at: 1 };
+        let h = Heard { key: key.into(), agent: agent.into(), session: session.into(), path: path.display().to_string(), began: Began::Anew, turn: Some((turn.into(), sender.into())), end: None, at: 1 };
         self.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
         // the transcripts here were written on their own day, not as the pane opened
         self.app.tasks.with(|tx| tx.execute("UPDATE session_stays SET began_at = 0 WHERE ended_at IS NULL AND life IN (SELECT id FROM session_lives WHERE pane_key = ?1)", [key]).map(drop).map_err(sql)).unwrap();
@@ -181,7 +181,7 @@ async fn ac330_what_cannot_be_read_is_said() {
     // named outside the agents' own folders
     let out = b.lab.dir.join(format!("{THREE}.jsonl"));
     b.lab.add(&out, &[prompt(1, "p", "not an agent's file")]);
-    b.app.tasks.with(|tx| lives::heard(tx, &Heard { key: SEVEN.into(), agent: "claude".into(), session: THREE.into(), path: out.display().to_string(), began: Began::Anew, turn: None, at: 1 })).unwrap();
+    b.app.tasks.with(|tx| lives::heard(tx, &Heard { key: SEVEN.into(), agent: "claude".into(), session: THREE.into(), path: out.display().to_string(), began: Began::Anew, turn: None, end: None, at: 1 })).unwrap();
     assert_eq!(history("c3").await.unwrap_err(), "No history for c3: its transcript lies outside its agent's own folder.");
     let known = b.call("get_session", json!({"session": "%7"})).await.unwrap();
     assert!(known.contains("No history for %7: its transcript ") && known.contains("Its plan:") || known.contains("Its tmux server"), "{known}");
@@ -359,7 +359,7 @@ async fn ac330_a_conversation_resumed_in_another_of_the_projects_panes_is_one_by
     let ten = "tmux:local:t:%10";
     b.put(&[SEAT, ten], &[FAR]);
     let now = crate::inputs::now_ms();
-    let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), at: now };
+    let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), end: None, at: now };
     b.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
     let mut later = prompt(1, "p5", "Go on here");
     later["timestamp"] = json!("2099-12-29T12:00:00.000Z");
@@ -381,7 +381,7 @@ async fn ac330_the_cursor_of_a_conversation_named_alone_is_of_all_its_panes() {
         }
         b.put(&[SEAT, SEVEN, ten], &[FAR]);
         let now = crate::inputs::now_ms();
-        let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), at: now };
+        let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), end: None, at: now };
         b.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
         let mut later = prompt(1, "p5", "Go on here");
         later["timestamp"] = json!("2099-12-29T12:00:00.000Z");

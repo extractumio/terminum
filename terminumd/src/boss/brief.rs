@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
 use super::seat::{self, Seat, State};
-use super::{constitution, journal, notes};
+use super::{constitution, journal, notes, wakes};
 use crate::app::Shared;
 use crate::dispatcher::SeatMiss as Miss;
 use crate::roles::bosspast;
@@ -162,12 +162,21 @@ pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> R
         crate::sent::redact_json(&mut rows);
         said.push_str(&format!("\n\n{title}:\n{}", if rows == json!([]) { "none".into() } else { rows.to_string() }));
     }
+    // read again, it tells of none: what waits by then comes with its own prompt
+    let woke = if kept.again { None } else { wakes::of_brief(app, project).await? };
+    if let Some(facts) = &woke {
+        said.push_str(&format!("\n\nWhat would have woken you, and waits:\n{}", facts.text));
+    }
     let p = project.to_string();
     store(app, move |tx| {
         if going(tx, &p)?.is_none_or(|c| c.0 != kept.chapter) {
             return Err("Another conversation of yours began while this brief was read: its own prompt names its brief.".into());
         }
-        tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed' AND ?2", (kept.chapter, main)).map(drop).map_err(sql)
+        let read = tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed' AND ?2", (kept.chapter, main)).map_err(sql)? == 1;
+        match woke {
+            Some(facts) if read => wakes::given(tx, &p, &facts.told, "Given to the Boss with its brief.", ops::now()),
+            _ => Ok(()),
+        }
     }).await?;
     app.boss.soon();
     Ok(said)

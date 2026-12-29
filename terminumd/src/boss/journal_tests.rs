@@ -52,7 +52,7 @@ fn ac321_the_store_itself_changes_and_deletes_no_row() {
         assert!(done(tx, open, "again", None, at).is_err(), "an act whose row has ended is not kept");
         Ok(())
     }).unwrap();
-    let row = &shown(&s, Show::All)[0];
+    let row = &shown(&s, Show::Acts)[0];
     assert_eq!((row["outcome"].as_str(), row["task"].as_str(), row["lasting"].as_bool()), (Some("refused"), Some("BILL-2"), Some(false)), "what was refused has nothing to undo");
 }
 
@@ -67,7 +67,7 @@ fn ac321_rows_are_kept_180_days_and_go_with_their_remarks() {
         s.with(|tx| remark(tx, "b", row, "Seen.", at)).unwrap();
     }
     assert_eq!(s.with(prune).unwrap(), 2);
-    let left: Vec<i64> = shown(&s, Show::All).iter().map(|r| r["id"].as_i64().unwrap()).collect();
+    let left: Vec<i64> = shown(&s, Show::Acts).iter().map(|r| r["id"].as_i64().unwrap()).collect();
     assert_eq!(left, [young]);
     assert_eq!(s.with(|tx| tx.query_row("SELECT count(*) FROM boss_remarks", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 1);
     assert_eq!(s.with(prune).unwrap(), 0);
@@ -142,11 +142,11 @@ fn ac321_the_owner_s_remark_is_kept_with_its_row() {
     let say = |project: &'static str, row: i64, text: &str| { let text = text.to_string(); s.with(move |tx| remark(tx, project, row, &text, at)) };
     say("b", row, "  P2 was right,\nsee \"the plan\".  ").unwrap();
     let kept = say("b", row, &"\u{1F600}".repeat(REMARK_MOST)).unwrap();
-    assert_eq!(shown(&s, Show::All)[0]["remarks"], json!([{"id": 1, "text": "P2 was right,\nsee \"the plan\".", "at": at}, kept]));
-    for (project, row, text) in [("b", row, " \n "), ("b", row, "x".repeat(REMARK_MOST + 1).as_str()), ("n", row, "Another project's."), ("b", row + 1, "No such row.")] {
+    assert_eq!(shown(&s, Show::Acts)[0]["remarks"], json!([{"id": 1, "text": "P2 was right,\nsee \"the plan\".", "at": at}, kept]));
+    for (project, row, text) in [("b", row, " \n "), ("b", row, "x".repeat(REMARK_MOST + 1).as_str()), ("n", row, "Another project's."), ("b", row + 100, "No such row.")] {
         assert!(say(project, row, text).is_err(), "{project} {row}");
     }
-    assert_eq!(shown(&s, Show::All)[0]["remarks"].as_array().unwrap().len(), 2);
+    assert_eq!(shown(&s, Show::Acts)[0]["remarks"].as_array().unwrap().len(), 2);
 }
 
 #[test]

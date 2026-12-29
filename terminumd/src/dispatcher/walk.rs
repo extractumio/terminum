@@ -19,7 +19,7 @@ use crate::tmux::agentstate::{background_tasks, Background};
 use crate::tmux::Server;
 
 /// CPU seconds in a beat over which an agent's tree counts as active (§9 Activity, AS-127).
-const CPU_ACTIVE: f64 = 3.0;
+pub(crate) const CPU_ACTIVE: f64 = 3.0;
 /// How long this walk waits for a tmux read or deferred work on one run.
 const LIST_WAIT: Duration = Duration::from_secs(2);
 

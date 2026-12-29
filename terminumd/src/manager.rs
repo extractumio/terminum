@@ -306,6 +306,7 @@ pub async fn publish(app: &Shared, server: &Arc<Server>, fresh: bool, replaced: 
 pub fn hook_turn_ended(app: &Shared, key: &str, by: &str) {
     tracing::info!(event = "hook.turn_end", key, by);
     app.turns.hook_ended(key, Instant::now());
+    crate::boss::lives::turn_ended(app, key);    // when it ended, kept for the project's Boss (terminum-boss.md AC-323)
     match app.tmux.resolve(key) {
         Some((server, _)) => { lists::request(app, &server); }   // its server's list alone
         None => app.dirty.notify_one(),

@@ -156,6 +156,9 @@ pub(crate) async fn unready(app: &Shared, server: &Server, pane: &str, key: &str
     if app.inputs.human_since(key, at) { Some("a human typed in it meanwhile".into()) } else { why }
 }
 
+/// What `not_idle` says of a box somebody is writing in.
+pub(crate) const DRAFT: &str = "its box holds a draft";
+
 /// What of `unready` the pane itself says, whoever types there meanwhile.
 pub(crate) async fn not_idle(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str, p: &Pane, program: &str) -> Option<String> {
     if program.is_empty() || p.command != program {
@@ -167,7 +170,7 @@ pub(crate) async fn not_idle(app: &Shared, server: &Server, pane: &str, key: &st
     match crate::dispatcher::read_screen(server, pane, kind).await {
         Err(e) => Some(e),
         Ok(Screen::Empty) => None,
-        Ok(Screen::Holds(_)) => Some("its box holds a draft".into()),
+        Ok(Screen::Holds(_)) => Some(DRAFT.into()),
         Ok(Screen::Asks) => Some("it asks a question".into()),
         Ok(Screen::Unknown) => Some(format!("its screen is not known ({kind})")),
     }
