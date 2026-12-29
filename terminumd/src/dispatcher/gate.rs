@@ -24,8 +24,8 @@ const SHOWN_FIRST: Duration = Duration::from_secs(30);
 
 /// Why nothing is typed into an agent at work.
 pub(super) const WORKING: &str = "the agent is working";
-/// How a delivery that missed after its paste ends.
-pub(crate) const MAY_STAND: &str = "; its words may stand in the session's input box";
+/// How a press ends that failed after its paste: in the session's box, or sent.
+pub(crate) const MAY_STAND: &str = "; its words may be in the session already";
 
 /// What missed.
 #[derive(Debug, PartialEq)]

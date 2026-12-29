@@ -61,6 +61,8 @@ pub(crate) fn open(tx: &Transaction, project: &str, new: &New, at: i64) -> Resul
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Outcome {
     Done,
+    /// done, and nothing more than a wait: a person can still call it off
+    Waits,
     /// refused, and what it had written by then stays
     Partly,
     Refused,
@@ -69,7 +71,7 @@ pub(crate) enum Outcome {
 /// The end of a row still open: what became of it, in terminumd's words. `made`: the task the act made, where the row
 /// named none. Whether the row took it: one that has its end keeps it.
 pub(crate) fn end(tx: &Transaction, row: i64, outcome: Outcome, words: &str, made: Option<&str>, at: i64) -> Result<bool, String> {
-    let word = match outcome { Outcome::Done => "done", Outcome::Partly => "partly", Outcome::Refused => "refused" };
+    let word = match outcome { Outcome::Done | Outcome::Waits => "done", Outcome::Partly => "partly", Outcome::Refused => "refused" };
     tx.execute("UPDATE boss_journal SET outcome = ?2, result = nullif(?3, ''), task = coalesce(task, ?4), lasting = lasting AND ?5, ended_at = ?6
         WHERE id = ?1 AND outcome IS NULL", (row, word, line(words, RESULT_MOST), made, outcome == Outcome::Done, at)).map(|n| n == 1).map_err(sql)
 }

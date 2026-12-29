@@ -39,6 +39,25 @@ fn ac321_the_boss_s_client_sends_each_act_terminumd_would_refuse() {
     assert!(last.contains("The Boss is off."), "{last}");
 }
 
+/// terminumd has just started: it answers before it knows its panes, or with an error that names no role.
+#[test]
+fn ac321_an_answer_with_no_role_makes_the_boss_s_client_no_worker_s() {
+    let (got, env, probes) = (RefCell::new(Vec::new()), env(Some(TMUX), Some("%3"), None), RefCell::new(vec![json!("boss"), Value::Null, Value::Null]));
+    let forward = |b: &Value| {
+        if b["tool"] == "probe" {
+            let role = probes.borrow_mut().drain(..1).next().expect("no probe more");
+            return Ok((200, Some(json!({"text": crate::plans::rules::NOT_IN_PANE, "error": role.is_null(), "role": role}))));
+        }
+        got.borrow_mut().push(b["tool"].clone());
+        Ok((200, Some(json!({"text": "Kept.", "error": false, "role": "boss"}))))
+    };
+    for (name, args) in [("add_comment", json!({"id": "API-1", "text": "x", "why": "y"})), ("run_task", json!({"id": "API-1", "why": "y"})), ("add_comment", json!({"id": "API-1", "text": "x", "why": "y"}))] {
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "execute_tool", "arguments": {"name": name, "arguments": args}}}).to_string();
+        answer(&line, &env, &forward).unwrap();
+    }
+    assert_eq!(got.into_inner(), ["add_comment", "run_task", "add_comment"]);
+}
+
 #[test]
 fn ac321_another_role_s_client_refuses_them_itself() {
     let (got, last) = sent("worker", &[("add_comment", json!("no object"))]);

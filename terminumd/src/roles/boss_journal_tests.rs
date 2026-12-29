@@ -131,9 +131,9 @@ async fn ac321_a_row_names_no_other_project_s_session() {
     assert_eq!(on, [Some("api worker TOKEN=[redacted]".into()), None, Some(task)]);
 }
 
-/// Two calls at once: neither's row says what the other did.
+/// Two runs at once: neither's row says what the other did. No other act waits for a run.
 #[tokio::test]
-async fn ac321_acts_of_one_boss_take_turns() {
+async fn ac321_runs_of_one_boss_take_turns() {
     let (app, task) = seated("journal-turns");
     let turn = app.boss.turn("api").await;
     let mut waits = std::pin::pin!(call(&app, "run_task", json!({"id": task}), FOR));
@@ -141,13 +141,13 @@ async fn ac321_acts_of_one_boss_take_turns() {
         assert!(futures_util::poll!(waits.as_mut()).is_pending());
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    assert!(rows(&app).is_empty(), "it waits for the act before it");
-    call(&app, "get_task", json!({"id": task}), None).await.unwrap();          // reading waits for none
+    assert!(rows(&app).is_empty(), "it waits for the run before it");
+    call(&app, "add_comment", json!({"id": task, "text": "x"}), FOR).await.unwrap();
     drop(turn);
     waits.await.unwrap_err();
     let both = futures_util::future::join(call(&app, "run_task", json!({"id": task}), FOR), call(&app, "run_task", json!({"id": task, "comment": "Keep v1."}), FOR)).await;
     assert!(both.0.is_err() && both.1.is_err());
-    let mut outcomes: Vec<String> = rows(&app).into_iter().skip(1).filter_map(|r| r.3).collect();
+    let mut outcomes: Vec<String> = rows(&app).into_iter().skip(2).filter_map(|r| r.3).collect();
     outcomes.sort();
     assert_eq!(outcomes, ["partly", "refused"], "only the run with the comment left one");
 }
@@ -159,12 +159,42 @@ async fn ac321_a_refused_run_says_that_it_changed_its_task() {
     app.tasks.with(|tx| {
         let key = ops::key_of(tx, &task)?;
         let run = runs::last_of(tx, &key)?.expect("its worker's");
-        runs::change(tx, &run.id, |r| { r.state = runs::Phase::Closed; r.agent_session = Some("c0ffee".into()); r.folder = "/nowhere/api".into(); })?;
+        runs::change(tx, &run.id, |r| { r.state = runs::Phase::Closed; r.agent_session = Some("c0ffee".into()); })?;      // its folder /w is no folder here
         ops::link(tx, crate::tasks::store::HUMAN, &task, None, 9).map(drop)
     }).unwrap();
     let why = call(&app, "run_task", json!({"id": task}), FOR).await.unwrap_err();
     assert_eq!(app.tasks.with(|tx| Ok(ops::get(tx, &task)?.status)).unwrap(), "FAILED", "{why}");
     assert_eq!(rows(&app), [act("run_task", Some(&task), "partly", &format!("Its start changed the task, as the task's history says. {why}"), false)]);
+}
+
+/// A run is made before tmux is asked for its window: where tmux refuses, the row says that it was made.
+#[tokio::test]
+async fn ac321_a_run_that_failed_at_its_start_is_said_to_be_made() {
+    let (app, task) = seated("journal-made");
+    let folder = crate::testutil::fresh_dir("journal-made-folder");
+    app.tasks.with(|tx| {
+        let run = runs::last_of(tx, &ops::key_of(tx, &task)?)?.expect("its worker's");
+        runs::change(tx, &run.id, |r| { r.state = runs::Phase::Closed; r.agent_session = Some("c0ffee".into()); })?;
+        tx.execute("UPDATE runs SET folder = ?1", [folder.to_string_lossy()]).map_err(sql)?;
+        ops::link(tx, crate::tasks::store::HUMAN, &task, None, 9).map(drop)
+    }).unwrap();
+    let why = call(&app, "run_task", json!({"id": task}), FOR).await.unwrap_err();
+    let row = rows(&app).pop().unwrap();
+    assert_eq!((row.3.as_deref(), row.4.as_deref().is_some_and(|said| said.contains("It made a run that failed at its start. "))), (Some("partly"), true), "{why}: {row:?}");
+}
+
+/// A run that waits for a slot started nothing: a person can call it off, so its row does not say "cannot be undone".
+#[tokio::test]
+async fn ac321_a_run_that_only_waits_can_be_undone() {
+    let (app, task) = seated("journal-waits");
+    let lasting = |said: &'static str| app.tasks.with(|tx| {
+        let call = Call { key: SEAT.into(), project: "api".into(), other: false, tool: RUN.into(), args: json!({"id": task}), why: FOR.map(str::to_string) };
+        let row = opened(tx, &call, None, None)?;
+        ended(tx, row, &call, Ok(format!("{task}{said}")), (super::super::super::last_event(tx)?, last_run(tx)?))?;
+        tx.query_row("SELECT outcome, lasting FROM boss_journal WHERE id = ?1", [row], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).map_err(sql)
+    }).unwrap();
+    assert_eq!(lasting(" waits for a slot: 2 run on Opus."), ("done".into(), false));
+    assert_eq!(lasting(" runs on Opus: a worker's session has it."), ("done".into(), true));
 }
 
 #[tokio::test]

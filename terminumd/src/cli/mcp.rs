@@ -221,6 +221,8 @@ fn knows(env: &Env, forward: Forward) -> bool {
                 Some("boss") => Role::Boss,
                 Some("supervisor") => Role::Supervisor(serde_json::from_value(v["level"].clone()).ok()),
                 _ if env.role.get().is_supervisor() => Role::Supervisor(None),
+                // an answer that names no role (terminumd has just started) takes none away: terminumd judges each call
+                _ if env.role.get() == Role::Boss => Role::Boss,
                 _ => Role::Worker,
             });
             if let Some(role) = role {
@@ -310,9 +312,9 @@ fn meta(name: &str, args: &Value, session: Option<&str>, env: &Env, forward: For
     }
     // search_tools or get_tool_info asked through execute_tool is answered as itself
     let (name, args) = m::unwrapped(name, args);
-    // the role chooses what search and describe show; running a tool every session has asks nothing, once it is known
+    // the role chooses what search and describe show; running a tool every session has asks nothing, once the pane is known
     let asks = name != "execute_tool" || args.get("name").and_then(Value::as_str).is_some_and(super::mcp_catalog::manager_only);
-    let role = if asks || env.known.get().is_none() || env.role.get().is_supervisor() { role(env, forward) } else { env.role.get() };
+    let role = if asks || env.known.get() != Some(true) || env.role.get().is_supervisor() { role(env, forward) } else { env.role.get() };
     let answer = match name {
         "execute_tool" => match m::target(args, role) {
             Ok((tool, arguments)) => return call(tool, &arguments, session, env, forward),

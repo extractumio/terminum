@@ -165,7 +165,7 @@ async function load(more = false) {
 }
 
 /** A look back at the page reads it anew, unless a redraw would take a remark being written or the older rows shown. */
-const settled = () => !writing.size && shown.length <= PAGE;
+const settled = () => !document.querySelector(".bossform") && shown.length <= PAGE;
 
 $("bossboard").href = boardUrl(state.project);
 $("bossagain").addEventListener("click", () => load());

@@ -25,6 +25,8 @@ use crate::tmux::Server;
 const OWN: [&str; 8] = ["list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard"];
 /// Of the tools that act, those whose act a person can take back; every other act's row says it cannot be undone.
 const UNDONE: [&str; 3] = ["create_task", "update_task", "add_comment"];
+/// The one tool whose act is no single transaction.
+const RUN: &str = "run_task";
 /// The most a `why` holds, in characters.
 pub(crate) const WHY_MOST: usize = 300;
 pub(crate) const WHY: &str = "why";
@@ -89,12 +91,12 @@ pub(crate) async fn run(app: &Shared, mut call: Call) -> Result<String, String> 
 /// a row, and one refused here has its row whole. The row's end is written in the act's own transaction where the act
 /// is one, else here once it is answered: a terminumd that ends between leaves a row that says no end was recorded.
 async fn answered(app: &Shared, call: Call) -> Result<String, String> {
-    let _turn = if acts(&call.tool) { Some(app.boss.turn(&call.project).await) } else { None };
+    let _turn = if call.tool == RUN { Some(app.boss.turn(&call.project).await) } else { None };
     let (c, session) = (call.clone(), session_named(app, &call));
     let (judged, row, before) = store(app, move |tx| {
         let judged = may_reach(tx, &c);
         let row = if acts(&c.tool) { Some(opened(tx, &c, session, judged.as_ref().err())?) } else { None };
-        Ok((judged, row, super::last_event(tx)?))
+        Ok((judged, row, (super::last_event(tx)?, last_run(tx)?)))
     }).await?;
     let (actor, args) = judged?;
     let done = if MANAGER_TOOLS.contains(&call.tool.as_str()) {
@@ -127,23 +129,31 @@ fn opened(tx: &Transaction, call: &Call, session: Option<(String, String)>, refu
 }
 
 /// The end of a call's row, where its act has not written it.
-fn ended(tx: &Transaction, row: i64, call: &Call, done: Result<String, String>, before: i64) -> Result<bool, String> {
+fn ended(tx: &Transaction, row: i64, call: &Call, done: Result<String, String>, before: (i64, i64)) -> Result<bool, String> {
     let (refused, said) = match done { Ok(said) => (said.starts_with(super::tasks::NOT_STARTED), said), Err(said) => (true, said) };
     let left = if refused { left(tx, call, &said, before)? } else { String::new() };
-    let outcome = match refused { false => Outcome::Done, true if left.is_empty() => Outcome::Refused, true => Outcome::Partly };
+    let waits = call.tool == RUN && said.contains(super::tasks::WAITS);
+    let outcome = match refused { false if waits => Outcome::Waits, false => Outcome::Done, true if left.is_empty() => Outcome::Refused, true => Outcome::Partly };
     journal::end(tx, row, outcome, &format!("{left}{}", without_text(tx, call, &said)?), None, ops::now())
 }
 
-/// What a run that was refused left all the same, in words, by the task's events since `before`: its comment is kept
-/// before its start is judged (terminum-dispatcher.md AC-122), a conversation that cannot go on fails its task, and
-/// a paste may stand unsent. The other tools' acts are one transaction, and leave nothing when refused.
-fn left(tx: &Transaction, call: &Call, said: &str, before: i64) -> Result<String, String> {
-    let Some(task) = super::opt(&call.args, "id").filter(|_| call.tool == "run_task").and_then(|id| ops::key_of(tx, id).ok()) else { return Ok(String::new()) };
+/// What a run that was refused left all the same, in words, by the task's events and runs since `before`: its comment is
+/// kept before its start is judged (terminum-dispatcher.md AC-122), a conversation that cannot go on fails its task,
+/// a run is made before tmux is asked for it, and a paste may have gone in. The other tools' acts are one transaction,
+/// and leave nothing when refused.
+fn left(tx: &Transaction, call: &Call, said: &str, before: (i64, i64)) -> Result<String, String> {
+    let Some(task) = super::opt(&call.args, "id").filter(|_| call.tool == RUN).and_then(|id| ops::key_of(tx, id).ok()) else { return Ok(String::new()) };
     let comment = super::opt(&call.args, "comment").map(crate::plans::rules::clean).unwrap_or_default();
-    let (kept, moved): (bool, bool) = tx.query_row("SELECT coalesce(max(kind = 'comment' AND author = ?3 AND text = ?4), 0), coalesce(max(author = ?5), 0) FROM events WHERE rowid > ?1 AND task = ?2",
-        (before, task, format!("{BOSS}{}", call.project), comment.trim(), DISPATCHER), |r| Ok((r.get(0)?, r.get(1)?))).map_err(ops::sql)?;
-    let left = [(kept, "Its comment stays on the task. "), (moved, "Its start changed the task, as the task's history says. "), (said.contains(MAY_STAND), "What it typed may not have been sent. ")];
+    let (kept, moved, made): (bool, bool, bool) = tx.query_row("SELECT coalesce(max(kind = 'comment' AND author = ?3 AND text = ?4), 0), coalesce(max(author = ?5), 0),
+        EXISTS (SELECT 1 FROM run_tasks WHERE rowid > ?6 AND task = ?2) FROM events WHERE rowid > ?1 AND task = ?2",
+        (before.0, task, format!("{BOSS}{}", call.project), comment.trim(), DISPATCHER, before.1), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(ops::sql)?;
+    let left = [(kept, "Its comment stays on the task. "), (moved, "Its start changed the task, as the task's history says. "), (made, "It made a run that failed at its start. "), (said.contains(MAY_STAND), "Its words may be in the session already. ")];
     Ok(left.into_iter().filter(|(is, _)| *is).map(|(_, words)| words).collect())
+}
+
+/// The newest row of a task in a run.
+fn last_run(tx: &Transaction) -> Result<i64, String> {
+    tx.query_row("SELECT coalesce(max(rowid), 0) FROM run_tasks", [], |r| r.get(0)).map_err(ops::sql)
 }
 
 /// The arguments `tool` takes, by name.

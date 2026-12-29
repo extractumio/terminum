@@ -41,6 +41,8 @@ pub fn agent_named(tx: &rusqlite::Transaction, project: &str, named: &str) -> Re
 
 /// How run_task's answer begins where nothing was started.
 pub(super) const NOT_STARTED: &str = "Not started:";
+/// What run_task's answer says after the task's ID where the start waits for a slot.
+pub(super) const WAITS: &str = " waits for a slot: ";
 
 pub async fn run_task(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let id = arg(args, "id")?.to_string();
@@ -54,7 +56,7 @@ pub async fn run_task(app: &Shared, actor: &Actor, args: &Value) -> Result<Strin
     let done = crate::dispatcher::api::press_by_manager(app, &id, &actor.user, agent.map(|a| a.id), comment, (yes(args, "fresh"), yes(args, "queue"), yes(args, "reopen"))).await?;
     let on = name.map(|n| format!(" on {n}")).unwrap_or_default();
     Ok(if let Some(words) = done["waits"].as_str() {
-        format!("{id} waits for a slot: {words}")
+        format!("{id}{WAITS}{words}")
     } else if let Some(words) = done["full"]["words"].as_str() {
         format!("{NOT_STARTED} {words} Nothing waits: call run_task again with queue \"yes\" to wait for a slot, or choose another agent.")
     } else {

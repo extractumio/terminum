@@ -748,13 +748,13 @@ Store: tables `boss_seats` and `boss_chapters` (`tasks/schema81.sql`); routes `G
 row in one transaction, so a call whose row cannot be written does nothing. The row takes its end once, in the act's
 own transaction where the act is one (create_task, update_task, add_comment): neither stands without the other. A
 refused call has its whole row, whoever refuses it: the role's reach, a missing `why`, a wrong argument, a subagent, the
-Boss turned off; the client there refuses none itself, as it does another role's. A project's Boss acts one call at a
-time, so what a refused run_task left is told from the next call's: "partly", its result saying that its comment stays,
-that the task changed, or that words may stand unsent in the session's box.
+Boss turned off; the client there refuses none itself, as it does another role's. A project's Boss runs one task at a
+time, so what a refused run_task left is told from the next one's: "partly", its result saying that its comment stays,
+that the task changed, that a run was made and failed at its start, or that its words may be in the session already.
 A row names the task by the ID of one that exists, and the session, one of the project alone, by its title. Its result
 holds none of the call's words, however quoted, but task IDs, the pool agents' names and the values the tool lists.
 `why`, the title and the result are one line, a secret left out by its shape. A row can be undone when its act is create_task,
-update_task or add_comment. The seat's events are written in the transaction that makes them so; a start's row
+update_task or add_comment, or a run that only waits for a slot. The seat's events are written in the transaction that makes them so; a start's row
 is written before tmux is asked and ends with its answer, and each failed start is counted once. Reading is no row, nor is
 a name that is no tool of the role.
 Nobody rewrites it: triggers of the store refuse an UPDATE of a row but its one end, any of a remark, an INSERT over

@@ -141,6 +141,18 @@ async function thePanel(browser, name, size, device) {
     await field.fill("\u{1F600}".repeat(600));
     await page.keyboard.press("Control+Enter");
     check(`AC-321 ${at} Ctrl+Enter saves; a character counts as terminumd counts it`, await until(async () => (await seen(page)).rows[0].remarks.length === 2, 3000) && [...asked.at(-1)[2].text].length === 600, String([...asked.at(-1)[2].text].length));
+    // a look back at the page reads it anew, not over a remark being written there; one another filter hides stops nothing
+    const back = async () => { const n = asked.length; await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); return until(() => asked.length > n, 1000); };
+    await first.getByRole("button", { name: "Add remark" }).click();
+    await field.fill("Later.");
+    const over = await back();
+    await page.getByRole("button", { name: "The seat", exact: true }).click();
+    await until(async () => (await seen(page)).rows.length === 1, 3000);
+    const hidden = await back();
+    await page.getByRole("button", { name: "All", exact: true }).click();
+    await until(async () => (await seen(page)).rows.length === 8, 3000);
+    check(`AC-321 ${at} a look back reads the rows anew, but not over a remark being written`, !over && hidden && await field.inputValue() === "Later.", JSON.stringify([over, hidden]));
+    await first.getByRole("button", { name: "Cancel" }).click();
     // the next page, after the last row shown
     state.more = true;
     await page.click("#bossagain");
