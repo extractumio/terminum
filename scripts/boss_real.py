@@ -62,6 +62,7 @@ def seated(t, boss, seat, work, tmux):
     program = shutil.which("claude", path=os.environ["PATH"])
     (seat.dir / "claude").write_text('#!/bin/sh\ncase " $* " in *" --model sonnet "*" --strict-mcp-config "*|*" --strict-mcp-config "*" --model sonnet "*) ;; *) exec sleep 1800;; esac\n'
                                      + login(t) + f'exec {shlex.quote(program)} "$@"\n')
+    was = db("SELECT max(id) FROM boss_chapters")[0][0] or 0
     boss.restart()
 
     def screen(lines=400):
@@ -69,11 +70,12 @@ def seated(t, boss, seat, work, tmux):
 
     def trusted():
         """It has begun its first turn; a folder it does not know is trusted on the way."""
-        now = screen(0)
-        if "trust" in now and "❯" in now and "Your brief is" not in now:
-            boss.keys(*(["Down", "Enter"] if "❯ No" in now or "No, exit" in now.split("❯", 1)[1].splitlines()[0] else ["Enter"]))
+        now = screen(0)                                 # what stood in the seat before it may still be above
+        chosen = now.rsplit("❯", 1)[1].splitlines()[0] if "❯" in now else ""
+        if "trust" in now and ("No, exit" in chosen or "Yes, I trust" in chosen):
+            boss.keys(*(["Down", "Enter"] if "No, exit" in chosen else ["Enter"]))
             time.sleep(1)
-        return db("SELECT brief FROM boss_chapters WHERE ended_at IS NULL")
+        return db("SELECT brief FROM boss_chapters WHERE ended_at IS NULL AND id > ?", was)
 
     wait_for(trusted, lambda rows: rows == [("read",)], 120)
     settled = partial(still, screen)
