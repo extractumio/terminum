@@ -34,9 +34,11 @@ pub async fn list_runs(app: &Shared, actor: &Actor) -> Result<String, String> {
 
 /// The agent of `project`'s pool named `named`: by its name, else its id.
 pub fn agent_named(tx: &rusqlite::Transaction, project: &str, named: &str) -> Result<agents::Agent, String> {
-    let all = agents::of_project(tx, project)?;
-    all.iter().find(|a| a.name == named).or_else(|| all.iter().find(|a| a.id == named)).cloned()
-        .ok_or_else(|| format!("Your project's pool has no agent {named:?}: {}.", if all.is_empty() { "it is empty".to_string() } else { all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") }))
+    let mut all = agents::of_project(tx, project)?;
+    match all.iter().position(|a| a.name == named).or_else(|| all.iter().position(|a| a.id == named)) {
+        Some(i) => Ok(all.swap_remove(i)),
+        None => Err(format!("Your project's pool has no agent {named:?}: {}.", agents::names(&all))),
+    }
 }
 
 /// How run_task's answer begins where nothing was started.

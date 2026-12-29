@@ -56,6 +56,8 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO project_supervisor (project, enabled, generation, enabled_at) VALUES ('web', 1, 1, 1);
             INSERT INTO boss_journal (project, at, kind, what, why) VALUES ('web', unixepoch(), 'act', 'run_task', '{WEB} is due'), ('api', unixepoch(), 'act', 'run_task', 'api is due'),
                 ('gone', unixepoch(), 'act', 'run_task', 'it is due in a project deleted since');
+            INSERT INTO boss_constitutions (project, parts, rev) VALUES ('web', '{{\"rules\":\"{WEB} rules\"}}', 1), ('api', '{{\"rules\":\"api rules\"}}', 1);
+            INSERT INTO boss_notes (project, text, at) VALUES ('web', '{WEB} promised', 3), ('api', 'api promised', 3);
             INSERT INTO boss_remarks (row, text, at) SELECT id, project || '{WEB} seen', 3 FROM boss_journal WHERE project = 'web' UNION ALL SELECT id, 'api seen', 3 FROM boss_journal WHERE project = 'api';")).map_err(sql)?;
         let web = ops::create(tx, HUMAN, NewTask { title: format!("{WEB} title"), text: format!("{WEB} body"), project: Some("web".into()), session: Some(K7.into()), ..Default::default() }, 2)?;
         crate::tasks::comments::comment(tx, HUMAN, &web.id, &format!("{WEB} comment"), 2)?;
@@ -188,6 +190,7 @@ fn ac297_keep_only_the_named_projects() {
     assert_eq!(rows(&db, "SELECT l.pane_key || ' ' || s.pane_key FROM session_lives l JOIN session_stays s ON s.life = l.id WHERE l.gone = 1"), ["tmux:mac:default:%7 tmux:mac:default:%7"],
         "a kept project's session of before stays, though its number is a removed project's pane today");
     assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
+    assert_eq!(rows(&db, "SELECT c.parts || ' ' || n.text FROM boss_constitutions c JOIN boss_notes n USING (project)"), ["{\"rules\":\"api rules\"} api promised"], "a kept project's Boss keeps its owner's text and its notes");
     journal_of(&db, &["api, api seen"]);           // a deleted project is none of those kept
     let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1", "tmux:mac:default:%11"].into();
     assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'api note'"), ["tmux:mac:default:%11"], "a pane of no member project that only api names is api's");

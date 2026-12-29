@@ -16,6 +16,14 @@ testrun = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(testrun)
 
 
+def once_one(listed):
+    """What `listed` names once it names one: a pane's child has its server's command line until it runs its own program."""
+    end = time.monotonic() + 5
+    while len(listed()) != 1 and time.monotonic() < end:
+        time.sleep(0.05)
+    return listed()
+
+
 class Servers(unittest.TestCase):
     def test_only_this_runs_sockets_match(self):
         ps = """7 /opt/homebrew/bin/tmux -L tm-test-remote-41 -f /dev/null -u -C new-session -A
@@ -39,7 +47,7 @@ class Servers(unittest.TestCase):
             self.assertEqual(subprocess.run(["tmux", "-L", name, "kill-server"], env=env, capture_output=True).returncode, 1,
                              "kill-server cannot reach it")
             listed = lambda: testrun.own_server_pids(subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout, {name})
-            self.assertEqual(len(listed()), 1)
+            self.assertEqual(len(once_one(listed)), 1)
             before = set(testrun._sockets)
             testrun._sockets.add(name)
             try:
@@ -67,7 +75,7 @@ class Servers(unittest.TestCase):
                 subprocess.run(["tmux", "-L", name, "-f", "/dev/null", "new-session", "-d", "sleep 60"], check=True)
                 (Path(home) / f"tmux-{os.getuid()}" / name).unlink()  # what a dying predecessor does
                 listed = lambda: testrun.own_server_pids(subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout, {name})  # noqa: E731
-                self.assertEqual(len(listed()), 1)
+                self.assertEqual(len(once_one(listed)), 1)
                 e2e_ws.end_tmux(name)
                 end = time.monotonic() + 5
                 while listed() and time.monotonic() < end:

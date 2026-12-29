@@ -41,6 +41,16 @@ fn ac321_every_later_migration_leaves_the_journal_as_it_was() {
 }
 
 #[test]
+fn ac320_an_upgrade_with_a_boss_at_work_owes_its_chapter_a_brief_and_types_nothing() {
+    let (mut conn, path, _) = journaled("briefs-later");
+    conn.execute_batch("INSERT INTO projects (id, name, color, dir, place) VALUES ('api', 'api', 1, '/w', 0);
+        INSERT INTO boss_seats (project, state, heard) VALUES ('api', 'on', 1);
+        INSERT INTO boss_chapters (project, session, cause, began_at, ended_at) VALUES ('api', 's1', 'turned on', 1, 2), ('api', 's2', 'a new conversation', 2, NULL);").unwrap();
+    upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
+    assert_eq!(read(&conn, "SELECT session || ' ' || coalesce(brief, 'none') || ' ' || brief_tries FROM boss_chapters ORDER BY id"), ["s1 none 0", "s2 owed 1000"], "its agent has no tool that reads one: its row asks for a Restart");
+}
+
+#[test]
 fn ac321_an_upgrade_that_loses_or_changes_a_row_fails_whole() {
     let (mut conn, path, version) = journaled("journal-rebuilt");
     let was = (read(&conn, ROWS), read(&conn, REMARKS));

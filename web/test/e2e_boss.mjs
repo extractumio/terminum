@@ -40,12 +40,21 @@ async function openMenu(page, phone) {
   await pause(page, 400);                          // the lift of the finger that opened it is no press (menubox.js)
 }
 
+const PARTS = [["persona", "Persona and tone", "Be short and plain."], ["goals", "Goals and nevers", "Mission: bills that are right."], ["owners", "What stays the owner's", "- A release."],
+  ["rules", "Standing rules", "1. Restate it in one line."], ["works", "How the owner works", "Nothing is written here yet."]];
+/** A constitution as terminumd answers it: `written`: the parts the owner wrote, by key. */
+export const constitutionOf = (written, rev = 0) => {
+  const parts = PARTS.map(([key, title, text]) => ({ key, title, text: written[key] ?? text, written: key in written }));
+  return { rev, words: parts.reduce((n, p) => n + p.text.split(/\s+/).length, 0), most: 6000, parts };
+};
+
 /** terminumd's Boss routes, `state` its answer; what was asked of them. */
 async function bossRoutes(page, state) {
   const asked = [];
   await page.route("**/api/task-projects/b/boss**", async (r) => {
     const req = r.request(), url = new URL(req.url()).pathname, body = req.method() === "PUT" ? JSON.parse(req.postData()) : null;
     if (req.method() !== "GET") asked.push([req.method(), url.split("/").pop(), body]);
+    if (url.endsWith("/constitution")) return json(r, ...(state.constitution?.(body) ?? [constitutionOf({})]));
     if (body && state.late) { await pause(page, state.late); return json(r, { error: "That project is gone." }, 400); }
     if (body?.on === true && state.refuse) return json(r, { error: state.refuse }, 400);
     if (body) Object.assign(state, body, "on" in body && { row: body.on ? ON : ENDING });
@@ -135,21 +144,27 @@ async function theRow(browser, name, size, device) {
   } finally { await f.close(); }
 }
 
-async function theTab(browser, name, size, device) {
-  const at = `(${name} ${size})`, phone = !!device.isMobile;
+const META = { projects: [{ id: "b", name: "Billing", color: 0, host: null, dir: "/Users/alex/billing", prefix: "BILL" }], users: [], sessions: [], hosts: [], last_agents: {}, limits: [], global_limits: { warn: 8, end: 12 },
+  agents: [{ id: "a", project: "b", name: "Opus", kind: "claude", color: 0, line: "claude", at_once: 2 }, { id: "c", project: "b", name: "Codex", kind: "codex", color: 1, line: "codex", at_once: 1 }] };
+/** The Boss tab of Billing's window, open in a page of its own: `openPage`'s answer and what was asked of the routes. */
+export async function openTab(browser, device, state) {
   const f = await openPage(browser, { device, layout: LAYOUT }), { page } = f;
-  const meta = { projects: [{ id: "b", name: "Billing", color: 0, host: null, dir: "/Users/alex/billing", prefix: "BILL" }], users: [], sessions: [], hosts: [], last_agents: {}, limits: [], global_limits: { warn: 8, end: 12 },
-    agents: [{ id: "a", project: "b", name: "Opus", kind: "claude", color: 0, line: "claude", at_once: 2 }, { id: "c", project: "b", name: "Codex", kind: "codex", color: 1, line: "codex", at_once: 1 }] };
+  await drawn(page);
+  await fakeBoard(page, { meta: () => META, tasks: () => [], counts: {} });
+  const asked = await bossRoutes(page, state);
+  await page.goto(`${ORIGIN}/kanban/?project=b`);
+  await page.waitForFunction(() => document.body.dataset.socket === "open");
+  await page.click("#projectcog");
+  await page.waitForSelector("#projectbox[open]");
+  await page.click("#projectboss");
+  await page.waitForSelector("#bosspanel .integrationgroup:not([hidden])");
+  return { ...f, asked };
+}
+
+async function theTab(browser, name, size, device) {
+  const at = `(${name} ${size})`, phone = !!device.isMobile, state = {};
+  const f = await openTab(browser, device, state), { page, asked } = f;
   try {
-    await drawn(page);
-    await fakeBoard(page, { meta: () => meta, tasks: () => [], counts: {} });
-    const state = {}, asked = await bossRoutes(page, state);
-    await page.goto(`${ORIGIN}/kanban/?project=b`);
-    await page.waitForFunction(() => document.body.dataset.socket === "open");
-    await page.click("#projectcog");
-    await page.waitForSelector("#projectbox[open]");
-    await page.click("#projectboss");
-    await page.waitForSelector("#bosspanel .integrationgroup:not([hidden])");
     const tab = () => page.evaluate(() => {
       const box = document.getElementById("projectbox"), key = document.getElementById("bossok"), r = key.getBoundingClientRect();
       const choices = [...document.querySelectorAll("#bosspanel .choice")].map((c) => c.getBoundingClientRect());

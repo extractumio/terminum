@@ -10,8 +10,10 @@ use super::peer::{self, Peer};
 use super::{bossasked, bossfiles, bossfind, bossknows, bossread, reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::journal::{self, New, Outcome, ACT};
+use crate::boss::{brief, notes};
 use crate::boss::seat::{self, Seat, State};
 use crate::dispatcher::MAY_STAND;
+use crate::tasks::agents;
 use crate::tasks::api::store;
 use crate::tasks::groom::NO_PARENT;
 use crate::tasks::ops;
@@ -23,11 +25,13 @@ use crate::tmux::Server;
 /// The tools a turn terminumd started runs, of those terminum has, beside its own (`READING`); typing into sessions comes
 /// with its own case (AC-322).
 const OWN: [&str; 10] = ["list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard", "list_sessions", "get_session"];
-/// What reads its project's sessions and files, and its card of a session: the Boss's alone (AC-330, AC-331).
-pub(crate) const READING: [&str; 7] = ["get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files"];
+/// The Boss's alone: its brief and its notes (AC-320), what reads its project's sessions and files, and its card of a
+/// session (AC-330, AC-331).
+pub(crate) const READING: [&str; 8] = [BRIEF, "get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files"];
 const NOTE: &str = "note";
-/// Of the tools that act, those whose act a person can take back, and the card, which the next one replaces; every other
-/// act's row says it cannot be undone.
+const BRIEF: &str = "get_brief";
+/// Of the tools that act, those whose act a person can take back, and the Boss's own memory; every other act's row
+/// says it cannot be undone.
 const UNDONE: [&str; 4] = ["create_task", "update_task", "add_comment", NOTE];
 /// The one tool whose act is no single transaction.
 const RUN: &str = "run_task";
@@ -85,8 +89,9 @@ pub(crate) async fn run(app: &Shared, mut call: Call) -> Result<String, String> 
     // in a task of its own: a caller that goes away cuts no act off from its row of the journal and its line of the log
     tokio::spawn(async move {
         let (tool, project) = (call.tool.clone(), call.project.clone());
-        // a file's lines are masked before they are numbered: a number after "password:" is no value
-        let done = answered(&app, call).await.map(|said| if tool == "read_file" { said } else { masked(&said) }).map_err(|said| masked(&said));
+        // a file's lines are masked before they are numbered: a number after "password:" is no value; and a brief's
+        // records before they stand under the constitution, which is given as the owner wrote it
+        let done = answered(&app, call).await.map(|said| if tool == "read_file" || tool == BRIEF { said } else { masked(&said) }).map_err(|said| masked(&said));
         tracing::info!(event = "boss.tool", tool, project, ok = done.is_ok());
         done
     }).await.unwrap_or_else(|_| Err("terminum could not answer the call.".into()))
@@ -109,7 +114,9 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
         "get_history" => bossread::history(app, &actor, &args).await,
         "get_item" => bossread::item(app, &actor, &args).await,
         "search_history" => bossfind::search(app, &actor, &args).await,
-        NOTE => bossknows::note(app, &actor, &args, row).await,
+        BRIEF => brief::read(app, &call.project, super::arg(&args, "id")?, !call.other).await,
+        NOTE if args["session"].is_string() => bossknows::note(app, &actor, &args, row).await,
+        NOTE => notes::note(app, &call.project, &args, row).await,
         "list_files" => bossfiles::list(app, &actor, &args).await,
         "read_file" => bossfiles::file(app, &actor, &args).await,
         "search_files" => bossfiles::search(app, &actor, &args).await,
@@ -254,8 +261,10 @@ fn masked(said: &str) -> String {
 /// names: the one it acts on, and the one it would put it under.
 fn may_reach(tx: &Transaction, call: &Call) -> Result<(Actor, Value), String> {
     let actor = actor(tx, &call.key, &call.project)?;
-    let args = may_run(call)?;
-    for id in ["id", "parent"].into_iter().filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
+    // a request is taken in any turn, and its run needs an agent's name
+    let args = may_run(call).or_else(|no| Err(if call.tool == "list_agents" { format!("{no} Your project's pool: {}.", agents::names(&agents::of_project(tx, &call.project)?)) } else { no }))?;
+    // a brief's id is no task's
+    for id in ["id", "parent"].into_iter().filter(|_| call.tool != BRIEF).filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
         super::in_project(tx, &actor, id)?;
     }
     Ok((actor, args))

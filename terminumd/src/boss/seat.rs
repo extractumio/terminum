@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::journal;
+use super::{brief, journal};
 use crate::tasks::agents::{self, Agent};
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::DEFAULT_PROJECT;
@@ -65,6 +65,8 @@ pub struct Seat {
     fails: Vec<i64>,
     /// why its last start failed, where terminumd stopped trying; none: it tries
     pub cause: Option<String>,
+    /// the brief its conversation has not read yet (AC-320)
+    pub owed: Option<brief::Owed>,
 }
 
 const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause";
@@ -78,20 +80,26 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
         words: serde_json::from_str(&list(6)?).unwrap_or_default(),
         started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get(8)?, again: r.get(9)?,
         fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?,
+        owed: brief::Owed::of(r.get(12)?),
     })
 }
 
+/// The read of the seats `which` names, as of_row takes them.
+fn select(which: &str) -> String {
+    format!("SELECT {COLUMNS}, {} FROM boss_seats {which}", brief::COLUMN)
+}
+
 pub fn all(tx: &Transaction) -> Result<Vec<Seat>, String> {
-    ops::rows(tx, &format!("SELECT {COLUMNS} FROM boss_seats ORDER BY project"), [], of_row)
+    ops::rows(tx, &select("ORDER BY project"), [], of_row)
 }
 
 pub fn of(tx: &Transaction, project: &str) -> Result<Option<Seat>, String> {
-    tx.prepare_cached(&format!("SELECT {COLUMNS} FROM boss_seats WHERE project = ?1")).map_err(sql)?.query_row([project], of_row).optional().map_err(sql)
+    tx.prepare_cached(&select("WHERE project = ?1")).map_err(sql)?.query_row([project], of_row).optional().map_err(sql)
 }
 
 /// The seat whose pane `key` is, on or off.
 pub fn in_pane(tx: &Transaction, key: &str) -> Result<Option<Seat>, String> {
-    tx.prepare_cached(&format!("SELECT {COLUMNS} FROM boss_seats WHERE pane_key = ?1")).map_err(sql)?.query_row([key], of_row).optional().map_err(sql)
+    tx.prepare_cached(&select("WHERE pane_key = ?1")).map_err(sql)?.query_row([key], of_row).optional().map_err(sql)
 }
 
 /// The Boss as the store's user who writes, under its project's name.
@@ -238,8 +246,8 @@ pub fn heard(tx: &Transaction, key: &str, session: &str, at: i64) -> Result<bool
     }
     ended(tx, project, at)?;
     // the start's first conversation says why the start was made; a later one is the owner's /clear or resume
-    tx.execute("INSERT INTO boss_chapters (project, session, cause, began_at)
-        SELECT project, ?2, CASE WHEN ?3 THEN 'a new conversation' ELSE why END, ?4 FROM boss_seats WHERE project = ?1", (project, session, seat.heard, at)).map_err(sql)?;
+    tx.execute("INSERT INTO boss_chapters (project, session, cause, began_at, brief)
+        SELECT project, ?2, CASE WHEN ?3 THEN 'a new conversation' ELSE why END, ?4, 'owed' FROM boss_seats WHERE project = ?1", (project, session, seat.heard, at)).map_err(sql)?;
     Ok(true)
 }
 

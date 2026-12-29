@@ -224,6 +224,11 @@ pub fn of_project(tx: &Transaction, project: &str) -> Result<Vec<Agent>, String>
     rows(tx, &format!("{SELECT} WHERE project = ?1 ORDER BY rowid"), [project], of_row)
 }
 
+/// Their names, for the words that tell a caller which there are.
+pub fn names(all: &[Agent]) -> String {
+    if all.is_empty() { "it is empty".into() } else { all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") }
+}
+
 /// One of `project`'s pool. Another project's is none here, as one deleted is: nothing of a project starts,
 /// queues, schedules or names it (AC-137).
 pub fn in_project(tx: &Transaction, id: &str, project: &str) -> Result<Option<Agent>, String> {

@@ -151,18 +151,20 @@ async fn holds(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str,
 /// still runs in front, idle, in no tmux mode, its box shown empty, no human having typed since `at`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn unready(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str, p: &Pane, program: &str, at: Instant) -> Option<String> {
+    let why = not_idle(app, server, pane, key, kind, p, program).await;
+    // last: a human's keys wait behind this queue, marked before it; their prompt's hook marks it too
+    if app.inputs.human_since(key, at) { Some("a human typed in it meanwhile".into()) } else { why }
+}
+
+/// What of `unready` the pane itself says, whoever types there meanwhile.
+pub(crate) async fn not_idle(app: &Shared, server: &Server, pane: &str, key: &str, kind: &str, p: &Pane, program: &str) -> Option<String> {
     if program.is_empty() || p.command != program {
         return Some(format!("{program} no longer runs in front"));
     }
     if p.in_mode || busy(app, key) {
         return Some("it is at work, or the pane is in a tmux mode".into());
     }
-    let screen = crate::dispatcher::read_screen(server, pane, kind).await;
-    // last: a human's keys wait behind this queue, marked before it; their prompt's hook marks it too
-    if app.inputs.human_since(key, at) {
-        return Some("a human typed in it meanwhile".into());
-    }
-    match screen {
+    match crate::dispatcher::read_screen(server, pane, kind).await {
         Err(e) => Some(e),
         Ok(Screen::Empty) => None,
         Ok(Screen::Holds(_)) => Some("its box holds a draft".into()),
