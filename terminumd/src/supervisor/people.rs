@@ -131,7 +131,8 @@ pub(super) const QUESTIONS: &str = "questions AS (
             AND json_extract(h.data, '$.choice.question') = q.id),
         (SELECT min(h.seq) FROM project_events h WHERE h.task = q.task AND h.seq > q.seq
             AND (q.next IS NULL OR h.seq < q.next) AND h.kind = 'comment' AND h.author = 'human'
-            AND h.text IS NOT NULL AND h.at >= q.at AND json_extract(h.data, '$.choice.question') IS NULL))
+            AND h.text IS NOT NULL AND h.at >= q.at AND json_extract(h.data, '$.choice.question') IS NULL
+            AND json_extract(h.data, '$.taken') IS NULL))
 )";
 
 pub(super) fn answer_latency(q: &Query<'_, '_>) -> Result<Measurements, String> {

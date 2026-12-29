@@ -205,8 +205,7 @@ pub(super) enum Next {
 pub(super) enum Kept {
     Waits(String),
     Offered(pool::Full),
-    /// The Supervisor's, its rule's breaker open: listed on its screen (terminum-supervisor.md AC-247).
-    NotDone,
+    NotDone,   // the Supervisor's, its rule's breaker open: listed on its screen (terminum-supervisor.md AC-247)
 }
 
 /// What a press from a wait is refused with when its wait went meanwhile.
@@ -369,7 +368,7 @@ fn continuation(tx: &rusqlite::Transaction, way: &Way, tasks: &[Task], press: &P
     let id = &tasks[0].id;
     // Dispatcher goes on after a prerequisite wait in fixed words with the task IDs alone (AC-210).
     if !press.after.is_empty() {
-        return Ok(with_open(super::after::go_on(id, &press.after), tasks).into());
+        return Ok((with_open(super::after::go_on(id, &press.after), tasks) + &recent::chosen(tx, tasks)?).into());
     }
     if !press.how.automatic() && press.manager.is_none() {
         let saved = recent::saved(tx, tasks, &press.kept_comments, asked)?;
@@ -385,7 +384,7 @@ fn continuation(tx: &rusqlite::Transaction, way: &Way, tasks: &[Task], press: &P
         return Ok(words.into());
     }
     let words = with_open(again_words(id, &ops::user_name(tx, press.by())?, draft, answers.as_deref(), Voice::of(press.by())), tasks);
-    Ok(words.into())
+    Ok((words + &recent::chosen(tx, tasks)?).into())
 }
 
 async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<String>) -> Result<Value, String> {

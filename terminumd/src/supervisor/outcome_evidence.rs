@@ -184,7 +184,7 @@ fn card(tx: &Transaction, project: &str, a: &Action) -> Result<Judgment, String>
         (SELECT json_extract(e.data, '$.choice.option') FROM events e WHERE e.task = t.id
           AND e.kind = 'comment' AND e.author = 'human' AND json_extract(e.data, '$.choice.question') = q.id),
         EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.rowid > q.rowid AND e.kind = 'comment'
-          AND e.author = 'human' AND json_extract(e.data, '$.choice.question') IS NULL
+          AND e.author = 'human' AND json_extract(e.data, '$.choice.question') IS NULL AND json_extract(e.data, '$.taken') IS NULL
           AND e.rowid < coalesce((SELECT min(next.rowid) FROM events next WHERE next.task = t.id
             AND next.rowid > q.rowid AND json_extract(next.data, '$.questions') = 1), 9223372036854775807)),
         (SELECT e.at FROM events e WHERE e.task = t.id AND e.kind = 'comment' AND e.author = 'human'
