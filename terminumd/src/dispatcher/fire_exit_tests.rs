@@ -321,6 +321,41 @@ async fn ac160_a_pause_leaves_what_runs_and_what_a_human_took() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A press that came to no slot and no place in the line leaves the firing to its own: one offered the queue and not
+/// agreed, and one still being prepared, which a walk waits out. A window that did not open is said by its firing, wherever
+/// a human moved its task.
+#[tokio::test]
+async fn ac160_a_press_that_took_nothing_leaves_the_firing_to_its_own() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-left-to-its-own");
+    let (s, (id, fire)) = store(&app, |tx| {
+        let s = schedule(tx, 1, every_15());
+        schedules::pause(tx, &s.id, "by a human", ops::now())?;
+        let other = ops::create(tx, HUMAN, NewTask { title: "holds the agent's one slot".into(), ..Default::default() }, NOW)?;
+        let run = pressed(tx, &other.id, None)?;
+        taken(tx, run)?;
+        let made = unpressed(tx, &s)?;
+        Ok((s, made))
+    }).await.unwrap();
+    let still = ("IN PROGRESS".to_string(), 0, "made".to_string(), String::new());
+    let offered = super::super::api::pressed(&app, &id, serde_json::from_value(json!({"agent": "a"})).unwrap()).await.unwrap();
+    assert!(offered["full"].is_object(), "{offered}");
+    assert_eq!(stands(&app, &id), still);
+    let key = app.tasks.with(|tx| ops::key_of(tx, &id)).unwrap();
+    let preparing = super::super::Held::take(&app, |d| &d.pressing, &format!("task:{key}")).unwrap();
+    start(&app, &s, &id, fire, (None, None)).await;
+    assert_eq!(stands(&app, &id), still);
+    drop(preparing);
+    due(&app).await;
+    assert_eq!((stands(&app, &id).2.as_str(), app.tasks.with(|tx| Ok(super::super::waits::of_task(tx, &key)?.is_some())).unwrap()), ("started", true), "the walk presses it: it waits");
+    app.tasks.with(|tx| {
+        ops::move_to(tx, HUMAN, &id, "WAIT FOR HUMAN", ops::now())?;
+        not_opened(tx, &id, "No new window")
+    }).unwrap();
+    assert_eq!(stands(&app, &id), ("WAIT FOR HUMAN".into(), 0, "failed".into(), "It did not start: No new window".into()));
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A human's RUN that comes before the firing's own press takes its place: that press neither starts a second run nor fails
 /// the task. Run now of a routine paused before is no less a firing: it runs.
 #[tokio::test]
@@ -335,14 +370,16 @@ async fn ac160_a_human_s_run_takes_the_firing_and_a_paused_routine_still_runs_no
         let made = unpressed(tx, &s)?;
         Ok((s, made))
     }).await.unwrap();
-    super::super::api::pressed(&app, &id, serde_json::from_value(json!({"agent": "a", "queue": true})).unwrap()).await.unwrap();
-    let waits = || app.tasks.with(|tx| Ok(super::super::waits::of_task(tx, &ops::key_of(tx, &id)?)?.map(|w| w.body["how"].clone()))).unwrap();
+    // with another task of theirs, ahead of it: each task of the press is taken (terminum-dispatcher.md AC-138)
+    let first = app.tasks.with(|tx| ops::create(tx, HUMAN, NewTask { title: "run with it".into(), ..Default::default() }, NOW)).unwrap().id;
+    super::super::api::pressed(&app, &first, serde_json::from_value(json!({"agent": "a", "queue": true, "also": [id]})).unwrap()).await.unwrap();
+    let waits = || app.tasks.with(|tx| Ok(super::super::waits::of_task(tx, &ops::key_of(tx, &first)?)?.map(|w| w.body["how"].clone()))).unwrap();
     assert_eq!((stands(&app, &id), waits()), (("IN PROGRESS".into(), 0, "started".into(), String::new()), Some(json!("run"))));
     start(&app, &s, &id, fire, (None, None)).await;
     assert_eq!((stands(&app, &id), waits()), (("IN PROGRESS".into(), 0, "started".into(), String::new()), Some(json!("run"))), "the human's wait stands");
     let sid = s.id.clone();
     store(&app, move |tx| {
-        super::super::waits::remove(tx, &ops::key_of(tx, &id)?)?;
+        super::super::waits::remove(tx, &ops::key_of(tx, &first)?)?;
         tx.execute("UPDATE agents SET at_once = 3", []).map(drop).map_err(ops::sql)
     }).await.unwrap();
     let ran = now(&app, &sid, HUMAN, None).await.unwrap();

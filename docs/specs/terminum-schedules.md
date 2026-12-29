@@ -111,11 +111,12 @@ Scenario: AC-160 edge — paused or deleted as it fires
   When SCH-1 is paused or deleted
   Then S_TERM-41 is called off and FAILED with the same words, its firing "called off" with them, and that press starts nothing, however late it comes and whatever a human did with S_TERM-41 since
   And one a human archived, or took on by a move or a link, keeps its column, its firing "called off" all the same
-  But a S_TERM-41 whose press went through goes on, and Run now on a schedule already paused still runs (AC-182)
+  But a S_TERM-41 whose run began goes on, one waiting for room is called off as above, and Run now on a schedule already paused still runs (AC-182)
 
 Scenario: AC-160 edge — a human's RUN before the firing's own press
-  When a human's RUN of S_TERM-41 takes its slot or its place in the queue first
+  When a human's RUN of S_TERM-41, alone or with other tasks, takes its slot or its place in the queue first
   Then that RUN stands for the firing: the firing's own press starts nothing and fails nothing
+  But a RUN that took neither, as one offered the queue and not agreed (terminum-dispatcher.md AC-169), leaves S_TERM-41 to the firing's own press
 
 Scenario: AC-160 failure — deleting a project with schedules
   Given Billing has SCH-1 and SCH-2, neither deleted, even if paused or already run once

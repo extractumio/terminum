@@ -417,11 +417,6 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
             return Ok(None);
         }
         kept.still_waits(tx, &now[0].key)?;
-        // whoever's press takes the slot or a place in the line takes a firing not pressed yet with it (terminum-schedules.md AC-160)
-        let took = crate::tasks::schedules::pressed(tx, &now[0].key)?;
-        if kept.firing && !took {
-            return Err("its firing was called off, or its task run, meanwhile.".to_string());
-        }
         for t in &now {
             way(t, runs::last_of(tx, &t.key)?, true, &|k| at.tmux.pane_state(k))?;
         }
@@ -446,7 +441,11 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         if closing && let Some(full) = pool::check_for(tx, &ag, &project, (now.len() == 1).then_some(now[0].key.as_str()), None)? {
             return Err(full.words);
         }
-        if let Some(kept) = wait_if_full(tx, &ag, &project, (&now[0], now.len() == 1), None, (&kept, said.as_deref(), &attached))? {
+        let full = wait_if_full(tx, &ag, &project, (&now[0], now.len() == 1), None, (&kept, said.as_deref(), &attached))?;
+        if !matches!(full, Some(Kept::Offered(_))) {
+            super::fire::taken_by_press(tx, &now, kept.firing)?;
+        }
+        if let Some(kept) = full {
             return Ok(Some(Next::Kept(kept)));
         }
         let prompt = goes.prompt(said.as_deref());

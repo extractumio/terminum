@@ -216,6 +216,16 @@ fn ends_unpressed(tx: &rusqlite::Transaction, task: &str, fire: i64, state: &str
     Ok(())
 }
 
+/// A press of `tasks`, whoever's, takes a slot or a place in the line, and with it each firing that made one of them and is not
+/// pressed yet: that firing's own press then starts nothing. `own`: this is that press, which goes by this alone (AC-160).
+pub(super) fn taken_by_press(tx: &rusqlite::Transaction, tasks: &[ops::Task], own: bool) -> Result<(), String> {
+    let mut took = false;
+    for t in tasks {
+        took |= schedules::pressed(tx, &t.key)?;
+    }
+    if own && !took { Err("its firing was called off, or its task run, meanwhile.".to_string()) } else { Ok(()) }
+}
+
 /// Firing `fire` is pressed once, by Run now, off the walk, or by a walk that finds its task made and not run: held
 /// for the one whose turn it is, while no other has pressed it.
 async fn pressing(app: &Shared, fire: i64) -> Option<super::Held> {
@@ -227,7 +237,7 @@ async fn pressing(app: &Shared, fire: i64) -> Option<super::Held> {
 /// The window of a run of task `id` did not open, `why`: with its run closed, a firing's own did not start (AC-162).
 pub(super) fn not_opened(tx: &rusqlite::Transaction, id: &str, why: &str) -> Result<(), String> {
     let (t, words) = (ops::get(tx, id)?, format!("It did not start: {why}"));
-    if t.status == "IN PROGRESS" && schedules::start_failed(tx, &t.key, &words)? {
+    if schedules::start_failed(tx, &t.key, &words)? && t.status == "IN PROGRESS" {
         wait_ended(tx, &t.key, &words)?;
     }
     Ok(())
@@ -249,6 +259,8 @@ async fn start(app: &Shared, s: &Schedule, task: &str, fire: i64, (run_now_by, p
             // the firing's own words, as its run was sent them: that run exists now, and a RUN after it would be a human's
             schedules::fire_started(tx, fire, Some(&prompt(&s_now, &t.id, &t.title, &ops::text_of(tx, &t.id)?, false, by)))
         }
+        // another press of it is on its way: should that one come to nothing, a walk presses this again
+        Err(why) if why == super::prerequisite::PREPARING => Ok(()),
         Err(why) => not_started(tx, &id, fire, &why),
     }).await;
     crate::tasks::api::told(app, task);
