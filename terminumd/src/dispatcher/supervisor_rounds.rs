@@ -75,8 +75,7 @@ async fn beat(app: &Shared, look: bool) -> (bool, Result<(), String>) {
 
 async fn gates(app: &Shared) -> Result<(), String> {
     let a = app.clone();
-    let due = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx|
-        crate::supervisor::design_gates::due(tx))).await?;
+    let due = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, crate::supervisor::design_gates::due)).await?;
     if due {
         let changed = store(app, |tx| crate::supervisor::design_gates::advance(tx, now())).await?;
         for id in changed { crate::tasks::api::told(app, &id); }

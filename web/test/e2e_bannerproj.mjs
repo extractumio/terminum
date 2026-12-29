@@ -39,14 +39,15 @@ export async function webBannerProj(browser, name) {
     const { page } = f;
     await drawn(page);
     f.say(projects(LONG));
-    f.say({ t: "layout", groups: [group("main", [item(ID(1), "api"), asking(4, "build"), asking(5, "portal"), asking(6, "scratch"),
-      item(ID(7), "critic", { index: "7", state: "waiting", review: true })])] });
+    f.say({ t: "layout", groups: [group("main", [item(ID(1), "api"), item(ID(7), "critic", { index: "7", state: "waiting", review: true }),
+      item(ID(8), "judge", { index: "8", state: "failed", review: true }), asking(4, "build"), asking(5, "portal"), asking(6, "scratch")])] });
     await until(async () => (await page.locator('#askcount [data-kind="waiting"]').isVisible()) || (await lines(page)).length === 3, 6000);
     await reveal(page);
     await until(async () => (await lines(page)).length === 3, 6000);
     let got = await lines(page);
-    check(`AC-251 ${at} a design's review that stopped at a question is no line: no human answers it`,
-      got.length === 3 && !got.some((l) => l.text.includes("critic")), JSON.stringify(got.map((l) => l.text)));
+    const every = await page.evaluate(() => [...document.querySelectorAll("#asks .ask")].map((c) => c.textContent));   // hidden ones too
+    check(`AC-251 ${at} a design's review that stopped at a question or failed is no line and in no count: no human answers it`,
+      got.length === 3 && every.length === 3 && !every.some((words) => /critic|judge|more/.test(words)), JSON.stringify(every));
     const by = (t) => got.find((l) => l.text.includes(t));
     check(`AC-39 ${at} a session of a project: "<name>:" before its words, weight 600, a round dot in its color before its mark, no stripe along its side`,
       by("build")?.text.startsWith("Terminum:build waits") && by("build").name === "Terminum:" && by("build").weight === "600" && by("build").dot, JSON.stringify(got));

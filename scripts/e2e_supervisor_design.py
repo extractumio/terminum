@@ -70,6 +70,7 @@ def main():
             first = wait_for(lambda: reviews(task), lambda got: got and got[0][0] == "DONE", 60, last=True)
             check("AC-251 the reviewer reads the refused commit in a run of its own and its card is DONE by its verdict",
                   len(first) == 1 and first[0][:2] == ("DONE", "review") and first[0][3] == doubts, first)
+            check("AC-251 what it was given to read is the refused commit's own change", f"Read contract.txt at {sha}." in w.history(task), w.history(task))
             check("AC-251 what it asks to change reaches the task", "Name the fallback" in w.history(task) and "reject it with your reason" in w.history(task), w.history(task))
             rounds = rows("SELECT count(*) FROM supervisor_rounds")[0][0]
             check("AC-251 a review is no Supervisor round", rounds == 0, rounds)

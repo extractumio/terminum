@@ -363,6 +363,12 @@ pub(super) fn read(tx: &Transaction, project: &str) -> Result<Saved, String> {
     Ok(Saved { revision, settings })
 }
 
+/// Takes agent `id` out of the saved settings that name it their Design reviewer: with none saved, no field an older
+/// terminumd refuses is left in them (AC-251).
+pub(crate) fn forget_reviewer(tx: &Transaction, id: &str) -> Result<(), String> {
+    tx.execute("UPDATE supervisor_settings SET pack = json_remove(pack, '$.tiers.design') WHERE json_extract(pack, '$.tiers.design') = ?1", [id]).map(drop).map_err(sql)
+}
+
 /// The project's strong-tier agent, by its id (terminum-boss.md OQ-318).
 pub(crate) fn strong_agent(tx: &Transaction, project: &str) -> Result<Option<String>, String> {
     Ok(read(tx, project)?.settings.tiers.strong)

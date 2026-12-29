@@ -95,9 +95,9 @@ pub(super) fn observe(tx: &Transaction, task: &Task, hit: Match, from_diff: bool
                 VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, ?7)", rusqlite::params![task.key, task.project, tier, hit.existing_review, at, deadline, scope]).map_err(sql)?;
         }
         Some(old) => {
-            let guessed = from_diff && old.scope.is_empty() && old.brief.is_none();
-            if tier < old.tier && !guessed || !from_diff && tier <= old.tier { return Ok(()); }
-            if tier != old.tier {
+            if !from_diff && tier <= old.tier { return Ok(()); }
+            let guessed = old.scope.is_empty() && old.brief.is_none();
+            if tier > old.tier || tier < old.tier && guessed {
                 // another kind of design: a review of the old one no longer answers for it
                 reviews::end(tx, old, "The task's change needs another review by now.", at)?;
                 tx.execute("UPDATE supervisor_design_gates SET tier = ?2, existing_review = ?3, opened = ?4, deadline = ?5, scope = ?6,
@@ -107,9 +107,11 @@ pub(super) fn observe(tx: &Transaction, task: &Task, hit: Match, from_diff: bool
                 tx.execute("UPDATE supervisor_design_gates SET existing_review = ?2, scope = ?3 WHERE task = ?1",
                     rusqlite::params![task.key, hit.existing_review, scope]).map_err(sql)?;
                 let now = get(tx, &task.key)?.ok_or("Missing design gate.")?;
-                // a signed design keeps its evidence until its agent gives the new one
-                if tier == 2 && now.status == "closed" && !standing(tx, &now)?.is_some_and(|v| v.approved) {
-                    tx.execute("UPDATE supervisor_design_gates SET status = 'waiting', deadline = ?2 WHERE task = ?1", (&task.key, deadline)).map_err(sql)?;
+                let signed = signed(tx, &now)?;
+                if now.status == "closed" && !(standing(tx, &now)?.is_some_and(|v| v.approved) && (now.tier == 2 || signed)) {
+                    // taken up again before its design was settled, or grown since; what the owner signed stays theirs
+                    tx.execute("UPDATE supervisor_design_gates SET status = 'waiting', deadline = ?2, blocker = iif(?3, blocker, NULL),
+                        owner_question = iif(?3, owner_question, NULL) WHERE task = ?1", (&task.key, deadline, signed)).map_err(sql)?;
                 }
             }
         }
@@ -184,12 +186,13 @@ impl Missing {
     }
 }
 
-/// What `gate`'s design lacks for a change of `paths` at `tier`.
-pub(super) fn missing(tx: &Transaction, gate: &Gate, tier: u8, paths: &[String]) -> Result<Option<Missing>, String> {
+/// What `gate`'s design lacks for a change of `paths`.
+pub(super) fn missing(tx: &Transaction, gate: &Gate, paths: &[String]) -> Result<Option<Missing>, String> {
+    let tier = gate.tier;
     if tier == 3 && gate.brief.is_none() { return Ok(Some(Missing::Design)); }
     let Some(verdict) = records::newest(tx, gate, tier)?.filter(|v| v.approved) else { return Ok(Some(Missing::Review(tier))) };
     if paths.iter().any(|p| !verdict.scope.contains(p)) { return Ok(Some(Missing::Files(tier))); }
-    Ok((tier == 3 && choice(tx, gate)?.as_deref() != Some(APPROVES)).then_some(Missing::Owner))
+    Ok((tier == 3 && !signed(tx, gate)?).then_some(Missing::Owner))
 }
 
 /// What Verify answers a change that lacks `missing`; a review it lacks starts now: what was submitted is written whole.
@@ -197,6 +200,7 @@ pub(super) fn refused(tx: &Transaction, gate: &Gate, task: &Task, missing: Missi
     let next = match missing {
         Missing::Owner => words::OWNER_HAS_IT.to_string(),
         Missing::Design | Missing::Files(3) => format!("Now {}.", words::give_design(&task.id)),
+        _ if gate.tier == 3 && !gate.uncovered().is_empty() => format!("Its design does not name them all. Now {}.", words::give_design(&task.id)),
         _ if standing(tx, gate)?.is_some_and(|v| !v.approved) => format!("The last review asked for changes: make them, or reject them with your reasons. {}", words::second_look(&task.id, gate.tier)),
         _ => {
             tx.execute("UPDATE supervisor_design_gates SET deadline = min(deadline, ?2) WHERE task = ?1", (&gate.key, at)).map_err(sql)?;
@@ -210,6 +214,11 @@ pub(super) fn refused(tx: &Transaction, gate: &Gate, task: &Task, missing: Missi
 fn choice(tx: &Transaction, gate: &Gate) -> Result<Option<String>, String> {
     tx.query_row("SELECT json_extract(data, '$.choice.option') FROM events WHERE task = ?1 AND kind = 'comment' AND author = ?2
         AND json_extract(data, '$.choice.question') = ?3", (&gate.blocker, HUMAN, &gate.question), |r| r.get(0)).optional().map_err(sql)
+}
+
+/// Whether the owner approved the design.
+pub(super) fn signed(tx: &Transaction, gate: &Gate) -> Result<bool, String> {
+    Ok(choice(tx, gate)?.as_deref() == Some(APPROVES))
 }
 
 /// Whether `question` is `card`'s open sign-off, whose written answer asks for changes (terminum-dispatcher.md AC-285).
@@ -233,6 +242,8 @@ enum Step {
     Off,
     /// an approved design the owner signs off
     Ask(Verdict),
+    /// the change grew beyond the design the owner was asked about
+    Outgrown,
     Signed,
     SentBack,
 }
@@ -251,7 +262,7 @@ fn step(tx: &Transaction, gate: &Gate, task: &Task) -> Result<Option<Step>, Stri
     }
     if task.status == "DONE" {
         if gate.scope.is_empty() { return Ok(Some(Step::Close)); }
-        let missing = missing(tx, gate, gate.tier, &gate.scope)?;
+        let missing = missing(tx, gate, &gate.scope)?;
         return Ok(match missing {
             Some(m) if !reviews::landed_said(tx, &gate.key)? => Some(Step::Landed(m)),
             _ => live.is_none().then_some(Step::Close),
@@ -262,8 +273,10 @@ fn step(tx: &Transaction, gate: &Gate, task: &Task) -> Result<Option<Step>, Stri
     if !on(tx, &gate.project)? { return Ok(live.map(|_| Step::Off)); }
     if signing {
         return Ok(match choice(tx, gate)?.as_deref() {
-            Some(APPROVES) => Some(Step::Signed),
-            Some(_) => Some(Step::SentBack),
+            Some(answer) if answer != APPROVES => Some(Step::SentBack),
+            // one signed before it grew waits for its new design; one still asked about is taken back
+            _ if approved.is_none() => (gate.status == "escalated").then_some(Step::Outgrown),
+            Some(_) => Some(Step::Signed),
             None => (!open).then_some(Step::SentBack),
         });
     }
@@ -278,16 +291,21 @@ fn on(tx: &Transaction, project: &str) -> Result<bool, String> {
     Ok(super::register::advisor_enabled(tx, project)? && settings::read(tx, project)?.settings.charter.surfaces.enabled())
 }
 
-/// The open gates and their tasks, of one project or of all, those of what cannot be undone first.
+/// The open gates and their tasks, of one project or of all, those of what cannot be undone first: of tasks at work or
+/// over, and those with a card. Of a task nobody works on nothing is due, however many there are.
 fn open(tx: &Transaction, project: Option<&str>) -> Result<Vec<(Gate, Task)>, String> {
     rows(tx, "SELECT g.task, t.slug FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task
-        WHERE g.status <> 'closed' AND (?1 IS NULL OR g.project = ?1) ORDER BY g.tier DESC, g.opened LIMIT 128", [project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        WHERE g.status <> 'closed' AND (?1 IS NULL OR g.project = ?1)
+          AND (t.status NOT IN ('TODO', 'WAIT FOR HUMAN') OR t.archived_at IS NOT NULL OR t.project <> g.project OR g.blocker IS NOT NULL
+            OR EXISTS (SELECT 1 FROM supervisor_design_records r WHERE r.task = g.task))
+        ORDER BY g.tier DESC, g.opened", [project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .into_iter().map(|(key, id)| Ok((get(tx, &key)?.ok_or("Missing design gate.")?, ops::get(tx, &id)?))).collect()
 }
 
-/// The keys of a project's tasks with an open gate.
-pub(super) fn open_in(tx: &Transaction, project: &str) -> Result<std::collections::HashSet<String>, String> {
-    Ok(rows(tx, "SELECT task FROM supervisor_design_gates WHERE project = ?1 AND status <> 'closed'", [project], |r| r.get(0))?.into_iter().collect())
+/// The gates of a project's tasks not DONE, as kept, by task key.
+pub(super) fn known(tx: &Transaction, project: &str) -> Result<std::collections::HashMap<String, String>, String> {
+    Ok(rows(tx, "SELECT g.task, g.status || ' ' || g.tier || ' ' || g.scope FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task
+        WHERE g.project = ?1 AND t.status <> 'DONE'", [project], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect())
 }
 
 pub(crate) fn due(tx: &Transaction) -> Result<bool, String> {
@@ -321,11 +339,16 @@ pub(crate) fn advance(tx: &Transaction, at: i64) -> Result<Vec<String>, String> 
                 crate::tasks::failure::fail(tx, &by, &card.id, Cause::Interrupted, "Its session ended without a verdict.", at)?;
                 changed.push(card.id);
             }
-            Step::Landed(missing) => {
-                let text = words::landed_without(&task.id, &gate.scope, missing.words(), &reviews::state(tx, &gate, &task, at)?);
-                ops::log(tx, &gate.key, &by, "comment", &text, Some(&json!({"design_gate": REVIEW_MISSING, "landed": true})), at)?;
-            }
+            Step::Landed(missing) => say_landed(tx, &gate, &task, missing, at)?,
             Step::Ask(verdict) => changed.push(ask_owner(tx, &gate, &task, &verdict, at)?),
+            Step::Outgrown => {
+                if let Some(card) = card_of(tx, &gate)?.filter(|c| c.open) {
+                    ops::log(tx, &card.key, &by, "told", &words::outgrown(&task.id), None, at)?;
+                    ops::move_to(tx, &by, &card.id, "DONE", at)?;
+                    changed.push(card.id);
+                }
+                tx.execute("UPDATE supervisor_design_gates SET owner_question = NULL, blocker = NULL, status = 'waiting' WHERE task = ?1", [&gate.key]).map_err(sql)?;
+            }
             Step::Signed => {
                 close(tx, &gate, "", at)?;
                 tell("signed", words::signed(&task.id))?;
@@ -344,6 +367,19 @@ pub(crate) fn advance(tx: &Transaction, at: i64) -> Result<Vec<String>, String> 
         changed.push(task.id);
     }
     Ok(changed)
+}
+
+/// Says and counts that `task` is DONE without what its design needed, as it stood then.
+fn say_landed(tx: &Transaction, gate: &Gate, task: &Task, missing: Missing, at: i64) -> Result<(), String> {
+    let lacks = words::landed_without(&task.id, &gate.scope, missing.words());
+    let text = format!("{lacks} {}", reviews::state(tx, gate, task, at)?);
+    ops::log(tx, &gate.key, &author(tx, &gate.project)?, "comment", &text, Some(&json!({"design_gate": REVIEW_MISSING, "landed": true, "lacks": lacks})), at).map(drop)
+}
+
+/// The same before a verdict that comes later than the task's DONE is kept: an approval then hides no landing.
+fn landed_before(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Result<(), String> {
+    if gate.scope.is_empty() || reviews::landed_said(tx, &gate.key)? { return Ok(()); }
+    missing(tx, gate, &gate.scope)?.map_or(Ok(()), |missing| say_landed(tx, gate, task, missing, at))
 }
 
 /// The owner's sign-off, on a card of its own: one that had a run would turn the answer into another.

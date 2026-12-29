@@ -10,12 +10,15 @@ use rusqlite::Transaction;
 use super::{api, auto, places, pool, runs::Run, store, usage, Held};
 use crate::app::Shared;
 use crate::http::off;
-use crate::supervisor::design_gates::reviews::{self, Commits, Due, Found};
-use crate::supervisor::surfaces;
+use crate::supervisor::design_gates::reviews::{self, Due, Found};
+use crate::supervisor::surfaces::{self, Committed};
 use crate::tasks::{agents::Agent, api::told, failure::Cause, integration_queue, ops::{now, Task}};
 
 /// How often the due gates are looked at: each look reads its task's tree with git.
 pub(super) const LOOK: Duration = Duration::from_secs(30);
+
+/// Whether `r` is a review whose card is over: its first prompt is not typed, and none it had already counts as taken.
+pub(super) fn called_off(r: &Run) -> bool { r.review && r.open.is_empty() }
 
 /// What keeps `agent` from starting a review of `task` now: its kind and its words.
 pub(crate) fn no_review_room(tx: &Transaction, agent: &Agent, task: &Task, at: i64) -> Result<Option<(&'static str, String)>, String> {
@@ -50,7 +53,12 @@ async fn review(app: &Shared, id: &str) -> Result<(), String> {
         Found::Told => { told(app, id); return Ok(()); }
         Found::Nothing => return Ok(()),
     };
-    let Some(commits) = committed(app, &gate).await? else { return Ok(()) };
+    let commits = match committed(app, &gate).await {
+        // of a change that cannot be undone the given design is enough, before a line of it is written
+        Ok(None) | Err(_) if gate.design_first() => Ok(None),
+        Ok(None) => return Ok(()),                     // its agent has not committed it whole yet
+        found => found,
+    };
     let project = gate.task.project.clone();
     let place = async {
         let place = places::place(app, &project, Some(agent.id)).await?;
@@ -58,7 +66,8 @@ async fn review(app: &Shared, id: &str) -> Result<(), String> {
         Ok::<_, String>(place)
     }.await;
     let (wanted, folder) = (id.to_string(), place.as_ref().map(|p| p.2.clone()).unwrap_or_default());
-    let here = place.as_ref().map(|p| p.0.clone()).map_err(Clone::clone);
+    let here = commits.and_then(|commits| place.as_ref().map(|p| (p.0.clone(), commits)).map_err(Clone::clone));
+    let submitted = gate.submitted().map(str::to_string);
     // the gate, the choice, the limits and the slot are judged anew with the write that takes them
     let (found, started) = store(app, move |tx| {
         let (gate, agent) = match reviews::still_due(tx, &wanted, now())? {
@@ -67,11 +76,12 @@ async fn review(app: &Shared, id: &str) -> Result<(), String> {
         };
         match here {
             Err(why) => Ok((reviews::unavailable(tx, &gate, "place", &why, now())?, None)),
-            // chosen anew meanwhile: the next look starts on that one
-            Ok(here) if here.id != agent.id || here.line != agent.line => Ok((Found::Nothing, None)),
-            Ok(agent) => {
+            // its agent chosen or changed anew, its commit another by now: the next look starts from that
+            Ok((here, commits)) if (&here.id, &here.line, &here.host) != (&agent.id, &agent.line, &agent.host)
+                || gate.submitted() != submitted.as_deref() || !gate.held_by(commits.as_ref()) => Ok((Found::Nothing, None)),
+            Ok((_, commits)) => {
                 let like = Run::of(&agent, None, folder, gate.task.project.clone(), None);
-                Ok((Found::Told, Some(reviews::start(tx, &gate, &agent, like, &commits, now())?)))
+                Ok((Found::Told, Some(reviews::start(tx, &gate, &agent, like, commits.as_ref(), now())?)))
             }
         }
     }).await?;
@@ -87,16 +97,38 @@ async fn review(app: &Shared, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The design as git has it; none: its agent has not committed it whole yet. Of a change that cannot be undone the
-/// given design is enough, before a line of it is written.
-async fn committed(app: &Shared, gate: &Due) -> Result<Option<Commits>, String> {
+/// The design as git has it; none: no commit holds it whole.
+async fn committed(app: &Shared, gate: &Due) -> Result<Option<Committed>, String> {
     let (key, project, session) = (gate.task.key.clone(), gate.task.project.clone(), gate.task.session.clone());
     let queued = store(app, move |tx| Ok(integration_queue::entry_of(tx, &key)?.map(|e| e.commit))).await?;
     let tree: Option<PathBuf> = session.and_then(|key| {
         let layout = app.layout.read();
         crate::integrate::notices::tree_dir(crate::page::marks::find_item(&layout, &key)?)
     });
-    let (a, first, submitted) = (app.clone(), gate.design_first(), gate.submitted().map(str::to_string));
-    let found = off(move || surfaces::design_of(&a.tasks, &project, queued.as_deref(), tree.as_deref(), submitted.as_deref())).await?;
-    Ok((found.is_some() || first).then_some(found))
+    let (a, scope, submitted) = (app.clone(), gate.scope().to_vec(), gate.submitted().map(str::to_string));
+    off(move || surfaces::design_of(&a.tasks, &project, &scope, queued.as_deref(), tree.as_deref(), submitted.as_deref())).await
+        .map_err(|why| format!("its commits could not be read: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatcher::{runs::{self, How, Phase, Started}, start::{did_not_start, StartMiss}};
+    use crate::tasks::{ops::{self, NewTask}, store::HUMAN};
+
+    /// Its agent may still take its prompt: it is ended before another look starts, and its card asks nobody.
+    #[tokio::test]
+    async fn ac251_a_review_whose_start_is_missed_is_ended() {
+        let (_root, app) = crate::testutil::app_with_tasks("review-miss");
+        let (card, run) = store(&app, |tx| {
+            let card = ops::create(tx, HUMAN, NewTask { title: "Review the design for API-1".into(), ..NewTask::default() }, now())?;
+            ops::move_to(tx, HUMAN, &card.id, "IN PROGRESS", now())?;
+            let like = Run { state: Phase::Typed, prompt: Some("x".into()), project: card.project.clone(), ..Run::default() };
+            let run = runs::add(tx, &like, std::slice::from_ref(&card.key), Started::of(How::Review), now())?;
+            Ok((card.id, runs::by_id(tx, &run)?))
+        }).await.unwrap();
+        did_not_start(&app, &run, None, StartMiss::Other("the prompt was not taken in 30 s")).await;
+        let (card, run) = store(&app, move |tx| Ok((ops::get(tx, &card)?, runs::by_id(tx, &run.id)?))).await.unwrap();
+        assert_eq!((card.status.as_str(), card.archived_at.is_some(), run.state), ("FAILED", true, Phase::Ending));
+    }
 }

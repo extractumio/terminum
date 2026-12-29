@@ -64,17 +64,18 @@ pub(super) struct Verdict {
     /// the reviewer's name
     pub reviewer: String,
     pub scope: Vec<String>,
+    pub at: i64,
     pub record: Record,
 }
 
 /// The newest verdict on `gate`'s design at `tier` or above.
 pub(super) fn newest(tx: &Transaction, gate: &Gate, tier: u8) -> Result<Option<Verdict>, String> {
-    let row: Option<(String, String, String, String, String)> = tx.query_row("SELECT r.verdict, r.author, u.name, r.scope, r.record FROM supervisor_design_records r
+    let row: Option<(String, String, String, String, String, i64)> = tx.query_row("SELECT r.verdict, r.author, u.name, r.scope, r.record, r.at FROM supervisor_design_records r
         JOIN users u ON u.id = r.author WHERE r.task = ?1 AND r.role = 'architecture' AND r.tier >= ?2", (&gate.key, tier),
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional().map_err(sql)?;
-    row.map(|(verdict, by, name, scope, record)| {
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).optional().map_err(sql)?;
+    row.map(|(verdict, by, name, scope, record, at)| {
         let record: Record = serde_json::from_str(&record).map_err(|e| e.to_string())?;
-        Ok(Verdict { by, approved: verdict == "approved", reviewer: if record.reviewer.is_empty() { name } else { record.reviewer.clone() },
+        Ok(Verdict { by, at, approved: verdict == "approved", reviewer: if record.reviewer.is_empty() { name } else { record.reviewer.clone() },
             scope: serde_json::from_str(&scope).map_err(|e| e.to_string())?, record })
     }).transpose()
 }
@@ -107,6 +108,8 @@ pub(in crate::supervisor) fn brief(tx: &Transaction, task: &Task, by: &str, draf
     if files.iter().any(|f| f.path.split('/').any(|part| part.is_empty() || part == "." || part == "..") || f.path.contains(['*', '?'])) {
         return Err("Use exact repository-relative paths, one per line.".into());
     }
+    let lacking: Vec<String> = gate.scope.iter().filter(|p| whole && !design.files().contains(p)).cloned().collect();
+    if !lacking.is_empty() { return Err(format!("{} also changes {}: add them to paths, and say in design_note what changes there.", task.id, words::files(&lacking))); }
     if gate.status == "escalated" { return Err("This design was approved and waits for the owner's sign-off: their answer comes as a comment on the task.".into()); }
     if let Some(card) = reviews::live(tx, &gate)? { return Err(format!("A review of this design runs now, in {}: wait for its verdict, a comment on the task.", card.id)); }
     let verdict = standing(tx, &gate)?;
@@ -118,8 +121,8 @@ pub(in crate::supervisor) fn brief(tx: &Transaction, task: &Task, by: &str, draf
     tx.execute("DELETE FROM supervisor_design_records WHERE task = ?1", [&task.key]).map_err(sql)?;
     let encoded = serde_json::to_string(&design).map_err(|e| e.to_string())?;
     tx.execute("UPDATE supervisor_design_gates SET brief = ?2, deadline = ?3, status = 'waiting', owner_question = NULL, blocker = NULL,
-        opened = CASE WHEN status = 'closed' AND tier = 3 THEN ?3 ELSE opened END WHERE task = ?1", (&task.key, encoded, at)).map_err(sql)?;
-    ops::comment(tx, by, &task.id, &format!("Design note\n\n{}", design.said()), at)?;
+        opened = iif(?4, ?3, opened) WHERE task = ?1", (&task.key, encoded, at, super::signed(tx, &gate)?)).map_err(sql)?;
+    ops::comment(tx, by, &task.id, &format!("Design note\n\n{}{}", design.said(), words::listed("\n\nFiles it changes:\n", &design.files())), at)?;
     let gate = marked(tx, task)?;
     Ok(format!("Your design is kept as a comment on {}. {}", task.id, reviews::next(tx, &gate, task, at)?))
 }
@@ -163,6 +166,7 @@ pub(in crate::supervisor) fn record(tx: &Transaction, task: &Task, by: &str, key
         if gate.brief.is_none() { return Err("The design comes first: its agent gives it by request_design_review.".into()); }
         if newest(tx, &gate, 3)?.is_some_and(|v| v.by != by) { return Err("A verdict on this design stands: its agent answers it with a new design first.".into()); }
     }
+    if task.status == "DONE" { super::landed_before(tx, &gate, task, at)?; }
     // what the reviewer saw, whatever the task changed since
     let (tier, scope) = match &look {
         Some(look) => (look.tier, look.paths.clone()),
@@ -213,8 +217,10 @@ fn said(r: &Record, name: &str, own: bool) -> String {
 /// The one task of what a review still asks of work that landed meanwhile, made in the reviewer's name.
 fn follow_up(tx: &Transaction, task: &Task, by: &str, name: &str, items: &str, at: i64) -> Result<String, String> {
     let (title, text) = words::follow_up(&task.id, name, items);
-    let made = ops::create(tx, by, NewTask { title, text, project: Some(task.project.clone()), severity: Some("P2".into()), ..NewTask::default() }, at)?;
-    ops::log(tx, &task.key, by, "told", &format!("What the design review still asks for is {}.", made.id), None, at)?;
+    let made = ops::create(tx, by, NewTask { title, text, project: Some(task.project.clone()), severity: Some("P2".into()),
+        // an agent's words, as RUN then says of them; no limit of open tasks loses a verdict
+        by_agent: Some(i64::MAX), ..NewTask::default() }, at)?;
+    ops::log(tx, &task.key, by, "told", &format!("What the design review still asks for is {}.", made.id), Some(&json!({"design_gate": "follow_up", "made": made.id})), at)?;
     Ok(made.id)
 }
 

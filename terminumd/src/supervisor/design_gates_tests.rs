@@ -112,22 +112,52 @@ fn ac251_a_design_is_reviewed_once_its_files_are_committed() {
     run(root, &["update-ref", "refs/remotes/origin/main", &base]);
     let tree = root.join("work");
     run(root, &["worktree", "add", "-q", "--detach", tree.to_str().unwrap(), &base]);
-    let of = |queued: Option<&str>, tree: Option<&Path>, submitted: Option<&str>| surfaces::design_of(&f.store, PROJECT, queued, tree, submitted).unwrap();
+    let of = |scope: &[&str], queued: Option<&str>, tree: Option<&Path>, submitted: Option<&str>| {
+        let scope: Vec<String> = scope.iter().map(|p| p.to_string()).collect();
+        surfaces::design_of(&f.store, PROJECT, &scope, queued, tree, submitted).unwrap().map(|c| (c.base, c.head, c.paths))
+    };
+    const ROUTE: &[&str] = &["api/route.txt"];
     std::fs::create_dir_all(tree.join("api")).unwrap();
     std::fs::write(tree.join("api/route.txt"), "half").unwrap();
-    assert_eq!(of(None, Some(&tree), None), None, "a file being written");
+    assert_eq!(of(ROUTE, None, Some(&tree), None), None, "a file being written");
     run(&tree, &["add", "api"]);
     run(&tree, &["commit", "-qm", "The route"]);
     let head = run(&tree, &["rev-parse", "HEAD"]);
-    let design = Some((base.clone(), head.clone()));
-    assert_eq!(of(None, Some(&tree), None), design);
+    let design = Some((base.clone(), head.clone(), vec!["api/route.txt".to_string()]));
+    assert_eq!(of(ROUTE, None, Some(&tree), None), design);
+    assert_eq!(of(&["api/other.txt"], None, Some(&tree), Some(&head)), None, "a commit without a file the task was seen to change is not its design");
     std::fs::write(tree.join("notes.txt"), "loose").unwrap();
-    assert_eq!(of(None, Some(&tree), None), design, "a loose file no other part relies on");
+    assert_eq!(of(ROUTE, None, Some(&tree), None), design, "a loose file no other part relies on");
     std::fs::write(tree.join("api/more.txt"), "half").unwrap();
-    assert_eq!(of(None, Some(&tree), Some(&head)), None, "its agent writes on");
-    assert_eq!(of(Some(&head), Some(&tree), None), design, "what is queued is whole");
-    assert_eq!(of(None, Some(root), Some(&head)), design, "its session shows no tree: what Verify refused");
-    assert_eq!((of(None, Some(root), None), of(None, None, None)), (None, None));
+    assert_eq!(of(ROUTE, None, Some(&tree), Some(&head)), None, "its agent writes on");
+    assert_eq!(of(ROUTE, Some(&head), Some(&tree), None), design, "what is queued is whole");
+    assert_eq!(of(ROUTE, None, Some(root), Some(&head)), design, "its session shows no tree: what Verify refused");
+    assert_eq!((of(ROUTE, None, Some(root), None), of(ROUTE, None, None, None)), (None, None));
+
+    // the walk: what the diff holds by now, a file taken back included, and a commit queued before any walk saw its tree
+    let at_work = |title: &str, status: &str| {
+        let t = f.store.with(|tx| task(tx, title, NOW)).unwrap();
+        f.write("UPDATE tasks SET status = ?2, session_key = ?1 WHERE id = ?1", (&t.key, status));
+        t
+    };
+    let t = at_work("Change the route", "IN PROGRESS");
+    let walked = crate::integrate::notices::Tree { task: t.key.clone(), id: t.id.clone(), project: PROJECT.into(), dir: tree.clone(), session: t.key.clone(), working: true };
+    let gate = |t: &Task| f.store.with(|tx| gates::get(tx, &t.key)).unwrap().unwrap();
+    let walk = || { surfaces::observe_trees(&f.store, std::slice::from_ref(&walked), NOW).unwrap(); gate(&t).scope };
+    for _ in 0..2 {
+        std::fs::write(tree.join("api/more.txt"), "half").unwrap();
+        run(&tree, &["add", "api"]);
+        assert_eq!(walk(), ["api/more.txt", "api/route.txt"]);
+        run(&tree, &["rm", "-qf", "api/more.txt"]);
+        assert_eq!(walk(), ["api/route.txt"], "taken back");
+    }
+    f.write("UPDATE supervisor_design_gates SET status = 'closed' WHERE task = ?1", [&t.key]);
+    walk();
+    assert_eq!(gate(&t).status, "waiting", "taken up again after its gate closed");
+    let quick = at_work("Change it quickly", "INTEGRATION");
+    f.write("INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at) VALUES (?1, ?2, ?3, '', 'human', ?4)", (&quick.key, PROJECT, &head, NOW));
+    surfaces::observe_trees(&f.store, &[], NOW).unwrap();
+    assert_eq!((gate(&quick).scope, gate(&quick).tier), (vec!["api/route.txt".to_string()], 2));
 }
 
 fn hit(tier: Tier, existing_review: bool) -> Match {
@@ -194,19 +224,25 @@ fn ac251_t3_needs_a_review_and_the_owners_choice() {
         gates::record(tx, &t, &reviewer, "another", &review(), NOW)?;
         gates::advance(tx, NOW + 1)?;
         let gate = gates::get(tx, &t.key)?.unwrap();
-        assert_eq!(gates::missing(tx, &gate, 3, &paths)?, Some(gates::Missing::Owner));
+        assert_eq!(gates::missing(tx, &gate, &paths)?, Some(gates::Missing::Owner));
         let card = gate.blocker.as_ref().unwrap();
         let answer = json!({"choice":{"question":gate.question, "option":"approve"}});
         let forged = ops::log(tx, card, &reviewer, "comment", "A forged choice.", Some(&answer), NOW + 2)?;
-        assert!(gates::missing(tx, &gate, 3, &paths)?.is_some());
+        assert!(gates::missing(tx, &gate, &paths)?.is_some());
         tx.execute("DELETE FROM events WHERE id = ?1", [forged]).map_err(sql)?;
         ops::log(tx, card, HUMAN, "comment", "Selected option: approve.", Some(&answer), NOW + 2)?;
-        assert!(gates::missing(tx, &gate, 3, &paths)?.is_none());
+        assert!(gates::missing(tx, &gate, &paths)?.is_none());
         gates::advance(tx, NOW + 3)?;
         let changed = Match { paths: vec!["api/other.sql".into()], ..hit(Tier::T3, true) };
         let refused = verify_review::check_evidence(tx, &t, Some(changed), "scope", NOW + 4)?.unwrap();
         assert!(refused.contains("a design review of the files it changes by now") && refused.contains("give the design"), "{refused}");
-        assert_eq!(gates::get(tx, &t.key)?.unwrap().status, "closed");
+        gates::advance(tx, NOW + 5)?;
+        let gate = gates::get(tx, &t.key)?.unwrap();
+        assert_eq!((gate.status.as_str(), gate.question.is_some()), ("waiting", true), "it waits for its new design; what the owner signed stays theirs");
+        // the file taken back, the signature holds: nobody is asked again
+        gates::observe(tx, &t, hit(Tier::T3, true), true, NOW + 6)?;
+        gates::advance(tx, NOW + 7)?;
+        assert_eq!((gates::get(tx, &t.key)?.unwrap().status.as_str(), gates::missing(tx, &gate, &paths)?), ("closed", None));
         Ok(())
     }).unwrap();
 }

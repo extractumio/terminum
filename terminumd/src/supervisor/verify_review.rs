@@ -79,13 +79,13 @@ fn check(app: &Shared, request: &Request, verify: Verify) -> Result<Option<Strin
 pub(super) fn check_evidence(tx: &Transaction, task: &ops::Task, hit: Option<surfaces::Match>,
     attempt: &str, at: i64) -> Result<Option<String>, String> {
     let Some(hit) = hit else { return Ok(None); };
-    let (tier, paths) = (hit.tier.number(), hit.paths.clone());
+    let paths = hit.paths.clone();
     gates::observe(tx, task, hit, true, at)?;
     let gate = gates::get(tx, &task.key)?.ok_or("Missing design gate.")?;
-    let Some(missing) = gates::missing(tx, &gate, tier, &paths)? else { return Ok(None); };
+    let Some(missing) = gates::missing(tx, &gate, &paths)? else { return Ok(None); };
     let words = gates::refused(tx, &gate, task, missing, &paths, at)?;
     let by = gates::author(tx, &task.project)?;
-    let condition = format!("T{tier}: {}", missing.words());
+    let condition = format!("T{}: {}", gate.tier, missing.words());
     if !ops::noticed(tx, &by, &task.key, "review_condition", &condition)? {
         ops::notice(tx, &by, &task.id, &words, json!({"design_gate":gates::REVIEW_MISSING,"review_condition":condition}), at)?;
     }

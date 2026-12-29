@@ -136,6 +136,9 @@ fn ac251_the_design_reviewer_is_the_projects_own_choice() {
     assert_eq!(gap(), (json!("reviewer"), None));
     save(3, true, json!("sonnet")).unwrap();
     assert_eq!(pack(&f)["tiers"]["design"], "reviewer", "an import keeps the project's own");
-    f.write("DELETE FROM agents WHERE id = 'reviewer'", []);
+    let stored = || f.store.with(|tx| tx.query_row("SELECT pack FROM supervisor_settings WHERE project = ?1", [PROJECT], |r| r.get::<_, String>(0)).map_err(crate::tasks::ops::sql)).unwrap();
+    assert!(stored().contains("\"design\""));
+    f.store.with(|tx| crate::tasks::agents::remove(tx, "reviewer")).unwrap();
     assert!(pack(&f)["tiers"].get("design").is_none(), "a deleted agent is no reviewer");
+    assert!(!stored().contains("\"design\""), "nor in the saved settings, which an older terminum reads: {}", stored());
 }

@@ -255,7 +255,8 @@ async fn type_prompt(app: &Shared, r: &Run, server: &Server, pane: &str, prompt:
     };
     let wrote = store(app, move |tx| {
         // called off since it was read: what it was started for is over
-        if !runs::by_id(tx, &id)?.is_starting() { return Err("Its start was called off.".into()); }
+        let now = runs::by_id(tx, &id)?;
+        if !now.is_starting() || super::design_reviews::called_off(&now) { return Err("Its start was called off.".into()); }
         runs::change(tx, &id, |now| {
             now.state = Phase::Typed;
             if let Some(s) = session {

@@ -249,8 +249,12 @@ def main():
                 while (after := opt("--verdict-after", "")) and not os.path.exists(after):
                     time.sleep(0.1)
                 items = {"items": "Name the fallback"} if opt("--verdict", "") == "changes_requested" else {}
+                # it reads what its card names, as the real one does: a card of the wrong commit shows in its verdict
+                card = tool("execute_tool", {"name": "get_task", "arguments": {"id": tasks[0]}})["content"][0]["text"]
+                base, head = re.search(r"git diff ([0-9a-f]{40}) ([0-9a-f]{40})", card).groups()
+                names = subprocess.run(["git", "diff", "--name-only", base, head], text=True, capture_output=True, timeout=8).stdout.split()
                 tool("execute_tool", {"name": "record_design_review", "arguments": {"id": design[1], "verdict": opt("--verdict", ""),
-                                                                                   "compatibility": "Older clients read both forms.", **items}})
+                                                                                   "compatibility": f"Read {', '.join(names)} at {head}.", **items}})
                 hook("Stop", last_assistant_message="reviewed")
             elif "REDESIGNS" in prompt:
                 tool("execute_tool", {"name": "request_design_review", "arguments": {"id": tasks[0], "design_note": "The fallback is named."}})

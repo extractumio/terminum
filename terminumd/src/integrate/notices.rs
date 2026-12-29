@@ -145,7 +145,7 @@ fn told(scope: &str, key: serde_json::Value, say: impl FnOnce() -> Result<(), St
 }
 
 /// `say` once per key, until it answers `true`: a walk's unchanged findings take no store turn (TERM-1237).
-pub(crate) fn remember(scope: &str, key: serde_json::Value, say: impl FnOnce() -> Result<bool, String>) -> Result<(), String> {
+fn remember(scope: &str, key: serde_json::Value, say: impl FnOnce() -> Result<bool, String>) -> Result<(), String> {
     let key = json!([scope, key]).to_string();
     if TOLD.lock().as_ref().is_some_and(|s| s.contains(&key)) {
         return Ok(());

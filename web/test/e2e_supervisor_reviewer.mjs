@@ -9,13 +9,25 @@ export async function chooseReviewer(panel) {
     await reviewer.isVisible() && await reviewer.inputValue() === ""
     && await reviewer.locator("option").allTextContents().then((v) => v.join(",") === "None,API agent")
     && await panel.getByText("None: no review starts, and the task's agent is told to arrange one.", { exact: false }).isVisible());
+  await reviewer.focus();
+  const look = await reviewer.evaluate((node, level) => {
+    const at = node.getBoundingClientRect(), own = getComputedStyle(node);
+    return { focused: document.activeElement === node, ring: own.outlineStyle !== "none" || own.boxShadow !== "none",
+      alike: at.height === level.getBoundingClientRect().height, inside: at.left >= 0 && at.right <= innerWidth };
+  }, await panel.getByLabel("Level", { exact: true }).elementHandle());
+  check("AC-251 the picker takes the keyboard's focus and shows it, stays inside the page and is as high as the Level beside it",
+    look.focused && look.ring && look.alike && look.inside, JSON.stringify(look));
+  await reviewer.selectOption("mine");
+  await reviewer.selectOption("");
+  check("AC-251 a chosen reviewer can be taken back to None", await reviewer.inputValue() === "");
   await reviewer.selectOption("mine");
 }
 
 /** What the screen's fake answers, and what the page shows of it. */
 export const designReviews = [
   { task: "API-7", title: "Change the route", state: "No review starts: no Design reviewer is chosen for this project." },
-  { task: "API-3", title: "Rename a field", state: "It is DONE without an approved design review: no Design reviewer is chosen for this project.", landed: true },
+  { task: "API-3", title: `Rename a field ${"in-every-saved-document".repeat(6)}`, landed: true,
+    state: `API-3 is DONE without an approved design review. It changed files other parts rely on: \`src/${"storage-".repeat(16)}\`. Critic asked for changes since: API-9.` },
 ];
 
 export async function checkDesignReviews(page) {

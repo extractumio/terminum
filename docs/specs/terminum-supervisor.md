@@ -1240,7 +1240,7 @@ Scenario: AC-245 failure — a level 3 that names no runaway run
 Scenario: AC-245 failure — below threshold or beyond authority
   Given a low-level signal or an Advisor asks to stop a run, delete work or revert a commit
   When terminumd checks the hold
-  Then it refuses the request; an Advisor's design-first comment and review blocker use AC-251
+  Then it refuses the request; an Advisor's design-first comment uses AC-251
 ```
 
 ### AC-246 — Outcome checks [MUST / P0]
@@ -1352,12 +1352,22 @@ Scenario: AC-251 edge — changes requested
 Scenario: AC-251 edge — a change that cannot be undone
   Given API-42's text matches a calibrated T3 term, or its diff changes a T3 path
   Then its agent is told once to give its design first: what changes, what happens to existing data, the way back, and each file
-    And Critic reviews the design as soon as it is given, before a line of it needs to be written
+    And a design that leaves out a file the diff changes is refused with that file's name
+    And Critic reviews the design as soon as it is given, before a line of it needs to be written, whatever git answers
     And no verdict is taken from API-42's own session
   When the review approves it
   Then the owner gets one question on a card of its own that says, without a tier's name, what cannot be undone, what each key does and what happens with no answer
     And Approve completes the gate, a choice by anyone else does not
     And Request changes, pressed alone or as words with Answer, goes to API-42's agent, whose new design is reviewed anew
+
+Scenario: AC-251 edge — the change moves on while the owner is asked
+  Given API-42's reviewed design waits for the owner's sign-off
+  When its diff changes a file that design does not name
+  Then the owner's card is DONE saying so, an answer to it approves nothing, and API-42's agent is asked for its new design
+  When API-42 fails and is taken up again with the design it had
+  Then the review stands and the owner is asked anew
+  When a signed design's extra files are taken back
+  Then the owner's approval stands and nobody is asked again
 
 Scenario Outline: AC-251 failure — no review asks a human
   When <what happens>
@@ -1369,7 +1379,7 @@ Scenario Outline: AC-251 failure — no review asks a human
     | the review's agent asks a question, fails, does not start, or its session ends with no verdict | nothing at the first, whose second look starts 10 minutes later; after the second, why, and the same |
 
 Scenario: AC-251 failure — the review's session calls another tool
-  When it calls ask_human, create_task, add_comment, or any tool but list_tasks, get_task, get_file, record_design_review and the move of its own card to FAILED
+  When it calls ask_human, create_task, add_comment, or any task, report or feedback tool but list_tasks, get_task, get_file, record_design_review and the move of its own card to FAILED
   Then it is refused with what it may do instead
 
 Scenario: AC-251 edge — the change moves on during its review
@@ -1378,9 +1388,10 @@ Scenario: AC-251 edge — the change moves on during its review
   When API-41's change becomes one that cannot be undone
   Then the review at work ends and the design is asked for
   When API-41 lands
-  Then it says so on itself, once, and the review goes on; what it still asks for becomes one task, a Debt
+  Then it says so on itself, once, before any later verdict is kept, and the review goes on; what it still asks for becomes one task, a Debt marked as an agent's words
+    And the Supervisor screen says what became of that review
   When API-41 fails, is archived or moves to another project
-  Then the review ends
+  Then the review ends, one whose agent is only starting included
 
 Scenario: AC-251 failure — missing record
   Given a T2 or T3 change reaches Verify without its approved review, or a T3 change without the owner's approval
@@ -1392,6 +1403,7 @@ Scenario: AC-251 failure — landed without a review
   Given a project whose Verify does not run terminum integration verify-review
   When API-41 is DONE without an approved review
   Then API-41 says once what is missing and why no reviewer ran, and arch.review_missing counts it
+    And a change written and queued between two walks over the trees is seen by its queued commit
 
 Scenario: AC-251 edge — more commits of one design
   Given API-41's design has its approved review
@@ -2069,7 +2081,6 @@ Rank problems by impact level and, within it, `share × weeks standing × confid
 | Give up the marked run (terminum-dispatcher.md AC-138) | RUN resumes the task. |
 | Pause Auto-Dispatcher | Its project switch. |
 | Pause integration or take a queued task out | The corresponding queue action (terminum-integration.md AC-193). |
-| Design first (Advisor) | Unlink the review blocker. This is distinct from an Operator's runtime hold. |
 
 An Operator hold names a current signal at level 2 or higher, its detector and response, and its undo. Code's own run hold, without a round, is the Give up of the one marked run a `runaway_run` raise names, at confidence 0.7 or above, with every check of an Operator hold; a released stop of that signal and task is never applied again, and a shadow stop is recorded once. A task hold requires evidence naming that task. The ledger records the actor and time of application and release, and records shadow proposals without effect. The signed-in owner or authorized Operator uses the hold's undo. Requeuing from the hold restores the withdrawn commit and result for a waiting entry outside an active batch. RUN reopens the tasks that were still open when the run was stopped. A project's pause joins the incident as an active cause until released. Disabling the Supervisor stops its work and lists every hold still in force.
 
@@ -2103,23 +2114,30 @@ with missing diffs and truncation shown. An unmatched path is T0.
 
 An Advisor flags text matches at creation and tracks the diff of an assigned local worktree. The gate
 is the task's, across its commits; a diff settles what the text only suggested, and else the higher tier
-stays. Every word to the task's agent is a comment notice (terminum-dispatcher.md AC-209), one line, said
+stays, for Verify too, while the files it asks about are those the diff holds by now. The walk reads each
+assigned tree, and the commit of each queued task. A gate of a task nobody works on waits and holds back no
+other. Every word to the task's agent is a comment notice (terminum-dispatcher.md AC-209), one line, said
 once for each occasion; nothing is typed into its pane and no tier's name appears. A T3 design carries the
 affected paths, note, migration and rollback.
 
 **The Design reviewer.** The Supervisor tab's one picker for it, over the project's pool, is kept as the
 tier agents are: a deleted agent is dropped, an import keeps the project's own. None writes no field: a
 terminumd that does not know the field refuses the saved settings in words, so choose None before going
-back to one. A review is due 20 minutes after a T2 gate opened, or at once when its agent asks, when
-Verify refused it for the review, or when a T3 design is given; its design counts as written once its
-gated files are committed with none of them changed since, or its commit is queued. The Supervisor's
-beat looks every 15 seconds and starts what is due through Dispatcher's automatic start
+back to one; deleting the agent takes it out of the saved settings. A review is due 20 minutes after a T2 gate opened, or at once when its agent asks, when
+Verify refused it for the review, or when a T3 design is given; its design counts as written once one
+commit holds every gated file the task was seen to change, with none of them changed since, or its commit
+is queued. The verdict answers for the gated files of that commit, or for the files a T3 design names; the
+reviewer and the owner see each of them, exact. The Supervisor's
+beat looks every 30 seconds and starts what is due through Dispatcher's automatic start
 (terminum-dispatcher.md §2), one at a time, judging the gate, the choice, the agent's limits and its slot
 in the write that makes the card and the run, so two beats or a restart start one. The run has 30 minutes.
 It works in the project's folder and reads its commits there, so the reviewer's agent runs on this Mac.
 
 **Two looks a design.** A look whose agent gave no verdict counts, and the next waits 10 minutes. The count
-starts again with another design: another tier, or one given anew after the owner's Request changes.
+starts again with another design: another tier, one given anew after the owner's Request changes, or one
+that grew after the owner signed it. The second look is told to check the first's items only where it gave some.
+A review its tmux server's end cut off is not resumed as other runs are (terminum-dispatcher.md AC-205): the
+second look is all it has. One whose start is missed is ended before that look starts.
 A new design note takes back a standing changes_requested; it is refused while a review runs.
 
 **Who may record.** The verdict of a T2 design may come from the task's own session, naming the reviewer: its
@@ -2128,9 +2146,11 @@ verdict never does. A review Dispatcher started counts whoever its pool agent is
 included: it is a new session that knows nothing of the author's.
 
 **Its card asks no one.** A review's card is known by its run, whatever becomes of its title. Its session's
-tools are an allow-list. Whatever moves it to WAIT FOR HUMAN, TODO or FAILED, but a human, leaves it FAILED
+task tools are an allow-list; its own session plan stays its to keep. Whatever moves it to WAIT FOR HUMAN, TODO or FAILED, but a human, leaves it FAILED
 with the reason and archived in the same write, so no count, line, toast or reminder of the board or the
-session list shows it, and Dispatcher ends its agent. Nobody waits for it by wait_for_task and no agent
+session list shows it, and Dispatcher ends its agent; until then its card and its slot say that it stopped,
+never that it waits for the human. What a human does by hand is the human's: a card they drag stays where they put it, and a
+session they gave up on is theirs, its verdict one of any other session's. Nobody waits for it by wait_for_task and no agent
 edits it. The Supervisor screen's Design reviews say where each design stands and why no review starts,
 and keep a week of tasks that were DONE without one. A card of an older terminumd that asked a human for a
 review is DONE at the first beat and its design looked at as any other.
@@ -2332,7 +2352,7 @@ Enable none of the runtime cases by default. The stages below list the cases in 
 - [x] AC-247 — `ac247_two_unchanged_owner_releases_divert_only_that_rules_hold` checks hold isolation. `supervisor::outcomes::tests` checks distinct decisions, grouped alerts and replay. `scripts/e2e_supervisor_outcomes.py` checks the signed-in owner key and socket refusal. `webSupervisor` exercises the incident and replay controls in Chromium and WebKit. `liveSupervisor` repeats the owner workflow against a private terminumd.
 - [x] AC-249 — `ac249_agent_rates_and_sample_floor` checks measured run, task and price samples. `webSupervisor` displays a small sample and its interval.
 - [x] AC-250 — `ac250_surface_map_preview_and_diff` covers a multi-task batch, a new and an edited migration, missing diffs and an empty map. `webSupervisor` exercises unsaved preview and errors.
-- [x] AC-251 — `cargo test ac251`: `supervisor::design_gates::reviews::tests` (the start, both looks, each way a run ends, the tools' allow-list, landing and closing meanwhile, further files and a changed tier, no reviewer, slot or limit, the sign-off and its Request changes, an older terminumd's cards), `ac251_a_design_is_reviewed_once_its_files_are_committed`, `ac251_design_first_and_verify_requires_review_record`, `ac251_t3_needs_a_review_and_the_owners_choice`, `ac251_the_design_reviewer_is_the_projects_own_choice` and `ac285_ac251_words_on_a_designs_sign_off_ask_for_changes`. `scripts/e2e_supervisor_design.py`: a private terminumd's Verify refuses a contract, two reviewers look, one across a restart, and the same commit lands with no card for a human. `webSupervisor`: the picker, its save and the screen's list in Chromium and WebKit.
+- [x] AC-251 — `cargo test ac251`: `supervisor::design_gates::reviews::tests` (the start, both looks, each way a run ends, the tools' allow-list, landing and closing meanwhile, further files and a changed tier, no reviewer, slot or limit, the sign-off and its Request changes, an older terminumd's cards) and its `edge_tests` (a kept higher tier, a change that grows under its question, a task taken up again, a verdict after DONE, idle tasks' gates, a review called off as it starts, looks counted by design, every file named), `ac251_a_review_whose_start_is_missed_is_ended`, `ac251_a_design_review_s_panes_say_that_no_human_is_asked`, `ac251_a_design_is_reviewed_once_its_files_are_committed`, `ac251_design_first_and_verify_requires_review_record`, `ac251_t3_needs_a_review_and_the_owners_choice`, `ac251_the_design_reviewer_is_the_projects_own_choice` and `ac285_ac251_words_on_a_designs_sign_off_ask_for_changes`. `scripts/e2e_supervisor_design.py`: a private terminumd's Verify refuses a contract, two reviewers each read the refused commit, one across a restart, and the same commit lands with no card for a human. `webSupervisor`: the picker, its save and the screen's list; `webBannerProj`: a reviewer's session that stopped or failed is in no line and no count, in Chromium and WebKit. `web/test/cardstate.test.mjs`: its card's and slot's words.
 - [x] AC-253 — `supervisor::config_tests` checks reproducible replay, versioned tune, coverage and breaker routing, engine routing, one open engine request per detector and kind, and one-key revert; `ac253_an_open_engine_request_is_reused_across_rounds_and_revisions` also checks that a DONE or archived request reads as closed and lists after open requests and applied changes, and `ac253_an_answered_owner_request_lists_after_an_open_one` an answered owner request. `ac253_the_owners_key_makes_a_rule_added_after_attach_live_without_ratings` and `ac253_the_key_refuses_a_muted_off_or_disabled_detector` check the Make live key, its record, inactivity clock and revert. `webSupervisor` exercises the shadow list, its counts and the owner keys in Chromium and WebKit.
 - [x] AC-254 — `ac254_mute_authority_and_expiry` checks the reason, owner, escalation and expiration. `ac254_collector_resumes_at_mute_expiry_without_new_events` checks the detector resumes at the boundary on a private store.
 - [x] AC-255 — `ac255_miss_from_owner_and_target_events` checks typed subject matching, shadow and muted evidence, missing proof and source deduplication; `ac255_the_red_target_s_own_signal_is_not_earlier_evidence_of_it` checks matching Verify evidence and unrelated signals on the same task. The watchdog test checks the delivering transaction and the upgrade test checks retained observations.

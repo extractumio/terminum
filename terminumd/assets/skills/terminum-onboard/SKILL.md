@@ -66,8 +66,9 @@ to you.
   (t3: data, auth, billing, migrations, install, release).
 - **Pool**: one agent per model you can start here (`command -v claude`, `command -v codex`): "Claude Sonnet"
   (`claude --model sonnet`), "Claude Opus" (`claude --model opus`), "Codex" (`codex`). Keep agents the pool has.
-- **Tiers to recommend**: Small: the cheapest model; Medium and Strong: the strongest; Independent: another model
-  family than the others (Codex beside Claude), else the strongest.
+- **Tiers to recommend**: Small: the cheapest model; Medium and Strong: the strongest.
+- **Design reviewer to recommend**, with a surface map: another model family than the workers' (Codex beside
+  Claude), else the strongest, started without a bypass of its permission questions.
 - **Level to recommend**: Advisor (it opens problems and tasks); Operator only when the user wants it to stop
   runaway runs and pause dispatching by itself.
 - **Routines** (1-3, from what the project has): a nightly run of its test command on the main branch that files a
@@ -115,6 +116,6 @@ Short, in the user's language:
 - **Where**: the board at `/kanban/`, the project window's tabs (Agents, Auto-Dispatch, Supervisor, Memory limits),
   the Supervisor screen from the Supervisor tab.
 - **Your presses**: review the drafted charter in the Supervisor tab and Save it; each remaining gap of the human's with its exact values, for example "Supervisor tab: Small =
-  Claude Sonnet, Medium = Claude Opus, Strong = Claude Opus, Independent = Codex, Level = Advisor, then Enabled";
+  Claude Sonnet, Medium = Claude Opus, Strong = Claude Opus, Design reviewer = Codex, Level = Advisor, then Enabled";
   "Auto-Dispatch tab: on, P0 and P1", if the user wanted it.
 - **Defaults used** without the user's answer, and what you could not find.
