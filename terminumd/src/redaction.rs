@@ -33,7 +33,8 @@ fn parts(w: &str) -> Vec<String> {
     w.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).map(str::to_lowercase).collect()
 }
 
-/// `redact` for each text of a JSON, so its shape holds; a field whose name holds a secret goes whole.
+/// `redact` for each text of a JSON, so its shape holds; a text under a name like a secret's is hidden (a number stays:
+/// a count of tokens), a field whose name holds a secret goes whole.
 pub fn redact_json(value: &mut serde_json::Value) {
     use serde_json::Value;
     match value {
@@ -41,9 +42,18 @@ pub fn redact_json(value: &mut serde_json::Value) {
         Value::Array(items) => items.iter_mut().for_each(redact_json),
         Value::Object(object) => {
             object.retain(|key, _| redact(key) == *key);
-            object.values_mut().for_each(redact_json);
+            object.iter_mut().for_each(|(key, value)| if secretish(key) { hide(value) } else { redact_json(value) });
         }
         _ => {}
+    }
+}
+
+fn hide(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) if !text.is_empty() => *text = "[redacted]".into(),
+        Value::Array(items) => items.iter_mut().for_each(hide),
+        other => redact_json(other),
     }
 }
 
@@ -51,7 +61,17 @@ pub fn redact_json(value: &mut serde_json::Value) {
 /// `"name":"value"` inside a word (compact JSON), `--name value` for a name like a secret's,
 /// `Bearer value`, words of a known secret's shape and private key blocks.
 pub fn redact(text: &str) -> String {
-    let text = pem_out(text);
+    redacted(text, |_| String::new())
+}
+
+/// `redact` with every line where it was: a value hidden over several leaves as many lines (terminum-boss.md AC-331).
+pub fn redact_lines(text: &str) -> String {
+    redacted(text, |hidden| hidden.chars().filter(|c| *c == '\n').collect())
+}
+
+/// `after`: what follows a hidden part in its place.
+fn redacted(text: &str, after: impl Fn(&str) -> String) -> String {
+    let text = pem_out(text, &after);
     let mut out = String::with_capacity(text.len());
     let (mut hide_next, mut named) = (false, false);
     let mut at = 0;
@@ -72,27 +92,34 @@ pub fn redact(text: &str) -> String {
         let spaced = named_before && (matches!(word, ":=" | "?=" | "+=")
             || (word.starts_with('=') && !word.starts_with("==") && !word.starts_with("=>")));
         if spaced && word.starts_with('=') && word.len() > 1 {
-            (hide_next, at) = (false, value_end(&text, at + 1, None));
+            let end = value_end(&text, at + 1, None);
             out.push_str("=[redacted]");
+            out.push_str(&after(&text[at..end]));
+            (hide_next, at) = (false, end);
             continue;
         }
         // a key before a ':' in the same word (`{"token":"ab=="}`) is `keyed`'s: its value may hold '='
         let assigned = word.split_once('=').filter(|(k, v)| !v.is_empty() && !k.contains(':') && (secretish(k) || shaped(v))).map(|(k, _)| k);
         if let Some(k) = assigned.filter(|_| !value) {
             let opened = k.chars().next().filter(|q| matches!(q, '\'' | '"') && !k[1..].contains(*q));
-            (hide_next, at) = (false, value_end(&text, at + k.len() + 1, opened));
-            out.push_str(&format!("{k}=[redacted]"));
+            let end = value_end(&text, at + k.len() + 1, opened);
+            out.push_str(&format!("{k}=[redacted]{}", after(&text[at..end])));
+            (hide_next, at) = (false, end);
             continue;
         }
         if value || shaped(bare) {
-            (hide_next, at) = (false, value_end(&text, at, None));
+            let end = value_end(&text, at, None);
             out.push_str("[redacted]");
+            out.push_str(&after(&text[at..end]));
+            (hide_next, at) = (false, end);
             continue;
         }
         if let Some(colon) = keyed(word) {
-            (hide_next, at) = (false, json_value_end(&text, at + colon + 1));
+            let end = json_value_end(&text, at + colon + 1);
             out.push_str(&word[..=colon]);
             out.push_str("[redacted]");
+            out.push_str(&after(&text[at..end]));
+            (hide_next, at) = (false, end);
             continue;
         }
         let key = bare.trim_end_matches(['=', ':']).trim_matches('"');
@@ -162,7 +189,7 @@ fn json_value_end(text: &str, start: usize) -> usize {
 }
 
 /// `text` with every "-----BEGIN … PRIVATE KEY-----" block replaced by "[redacted]".
-fn pem_out(text: &str) -> String {
+fn pem_out(text: &str, after: &impl Fn(&str) -> String) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(i) = rest.find("-----BEGIN ") {
@@ -170,6 +197,7 @@ fn pem_out(text: &str) -> String {
         let close = rest[end + 16..].find("PRIVATE KEY-----").map_or(rest.len(), |e| end + 16 + e + 16);
         out.push_str(&rest[..i]);
         out.push_str("[redacted]");
+        out.push_str(&after(&rest[i..close]));
         rest = &rest[close..];
     }
     out.push_str(rest);
@@ -205,6 +233,22 @@ mod tests {
         assert_eq!(redact(&format!("env GH_PAT='{pat}' codex --yolo")), "env GH_PAT=[redacted] codex --yolo");
         assert_eq!(redact(&format!("GH_PAT=$'{pat}' codex")), "GH_PAT=[redacted] codex");
         assert_eq!(redact("env PROFILE=sk-short codex"), "env PROFILE=sk-short codex");
+    }
+
+    /// terminum-boss.md AC-330: a tool's input is JSON, and AC-331: a file keeps its line numbers.
+    #[test]
+    fn a_text_under_a_secrets_name_is_hidden_and_a_files_lines_stay_where_they_were() {
+        let mut v = serde_json::json!({"env": {"DB_PASSWORD": "hunter2", "USER": "alex"}, "api_key": ["one", "two"], "tokens": 12, "secret": {"note": "plain"}, "token": ""});
+        redact_json(&mut v);
+        assert_eq!(v, serde_json::json!({"env": {"DB_PASSWORD": "[redacted]", "USER": "alex"}, "api_key": ["[redacted]", "[redacted]"], "tokens": 12, "secret": {"note": "plain"}, "token": ""}));
+        let begin = ["-----BEGIN RSA", "PRIVATE KEY-----"].join(" ");
+        for text in ["one\nPASSWORD=\"a\nb\nc\" two\nthree".to_string(), format!("k:\n{begin}\nabc\ndef\n{}\nend", begin.replace("BEGIN", "END")),
+                     "a\ntoken: 'never\nclosed\n".into(), "x\npassword =\n\"y\nz\"\nlast".into(), "{\"token\":\"a\nb\"}\nc".into(), "plain\r\ntext\n".into()] {
+            let shown = redact_lines(&text);
+            assert_eq!(shown.matches('\n').count(), text.matches('\n').count(), "{shown:?}");
+            assert_eq!(shown.replace('\n', ""), redact(&text).replace('\n', ""));
+        }
+        assert_eq!(redact_lines("PASSWORD=\"a\nb\" kept\nnext"), "PASSWORD=[redacted]\n kept\nnext");
     }
 
     #[test]

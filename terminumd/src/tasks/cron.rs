@@ -163,6 +163,26 @@ pub fn stamp(at: i64) -> String {
     local(at).map_or_else(String::new, |l| format!("{:04}-{:02}-{:02} {:02}:{:02}", l.year, l.month, l.day, l.hour, l.minute))
 }
 
+/// `at` with its second: "2026-11-11 10:49:07".
+pub fn stamp_seconds(at: i64) -> String {
+    format!("{}:{:02}", stamp(at), at.rem_euclid(60))
+}
+
+/// The unix seconds of a time as `stamp` writes it, or of a day's beginning, by this machine's clock.
+pub(crate) fn unix(text: &str) -> Option<i64> {
+    let (date, time) = text.split_once(' ').unwrap_or((text, "00:00"));
+    let [year, month, day] = date.split('-').map(str::parse::<i32>).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()?;
+    let [hours, minutes] = time.split(':').map(str::parse::<i32>).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()?;
+    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(0..24).contains(&hours) || !(0..60).contains(&minutes) {
+        return None;
+    }
+    // SAFETY: a tm of whole fields in their ranges; mktime reads and normalizes it
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_isdst) = (year - 1900, month - 1, day, hours, minutes, -1);
+    let at = unsafe { libc::mktime(&mut tm) };
+    (at > 0).then_some(at)
+}
+
 pub(crate) fn minute_of_day(at: i64) -> Option<u16> {
     local(at).map(|time| (time.hour * 60 + time.minute) as u16)
 }
