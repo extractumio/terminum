@@ -18,6 +18,8 @@ const LIMIT: usize = 5;
 const LIMIT_MOST: usize = 10;
 const QUERY_MOST: usize = 500;
 const NAMES_MOST: usize = 5;
+/// The most characters of an answer Claude Code lets a tool ask it to show.
+const ANSWER_MOST: usize = 500_000;
 
 /// The areas, for search_tools' description; with their tools' names for an empty search.
 fn areas(names: bool, role: Role) -> String {
@@ -54,6 +56,13 @@ pub fn definitions(role: Role) -> Vec<Value> {
 /// tools/list: the meta tools, then the direct ones.
 pub fn listed(role: Role) -> Vec<Value> {
     let mut all = definitions(role);
+    if role == Role::Boss {
+        // Claude Code writes a longer answer than its default into a file, which the seat has no tool to read: a brief
+        // comes whole (terminum-boss.md AC-320)
+        for d in all.iter_mut().filter(|d| d["name"] == "execute_tool") {
+            d["_meta"] = json!({"anthropic/maxResultSizeChars": ANSWER_MOST});
+        }
+    }
     all.extend(DIRECT.iter().filter_map(|n| catalog::definition_for(role, n).cloned()));
     all
 }

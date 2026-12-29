@@ -202,6 +202,7 @@ pub(super) fn listed(tools: &[Tool]) -> Vec<Value> {
                 "status" => json!({"type": "string", "enum": COLUMNS}),
                 "to" => json!({"type": "string", "enum": moves()}),
                 "severity" => json!({"type": "string", "enum": SEVERITIES}),
+                "remove" if tool.name == "note" => json!({"type": "string"}),
                 "archive" | "remove" | "unread" | "closes" => json!({"type": "string", "enum": ARCHIVE}),
                 "critical" => json!({"type": "string", "enum": YES_NO}),
                 "list" => json!({"type": "string", "enum": LISTS}),

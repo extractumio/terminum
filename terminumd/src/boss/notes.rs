@@ -5,7 +5,10 @@
 use rusqlite::Transaction;
 use serde_json::{json, Value};
 
-use super::constitution::words;
+use super::{constitution::words, journal};
+use crate::app::Shared;
+use crate::roles::opt;
+use crate::tasks::api::store;
 use crate::tasks::cron::{stamp, unix};
 use crate::tasks::ops::{self, sql};
 
@@ -40,7 +43,7 @@ pub(super) fn list(tx: &Transaction, project: &str) -> Result<Vec<Value>, String
 }
 
 /// Keeps a note: what the call answers, which is what its row of the journal says.
-pub(crate) fn keep(tx: &Transaction, project: &str, text: &str, due: Option<&str>, now: i64) -> Result<String, String> {
+fn keep(tx: &Transaction, project: &str, text: &str, due: Option<&str>, now: i64) -> Result<String, String> {
     let text = crate::plans::rules::clean(text);
     if text.is_empty() {
         return Err("text is required: the note's words.".into());
@@ -68,13 +71,29 @@ pub(crate) fn keep(tx: &Transaction, project: &str, text: &str, due: Option<&str
 }
 
 /// Removes the note `id` (as `list` names it).
-pub(crate) fn remove(tx: &Transaction, project: &str, id: &str) -> Result<String, String> {
+fn remove(tx: &Transaction, project: &str, id: &str) -> Result<String, String> {
     let none = || format!("No note {} stands in your working state.", crate::termtext::escaped(id));
     let n: i64 = id.trim().parse().map_err(|_| none())?;
     match tx.execute("DELETE FROM boss_notes WHERE id = ?1 AND project = ?2", (n, project)).map_err(sql)? {
         0 => Err(none()),
         _ => Ok(format!("Note {n} removed.")),
     }
+}
+
+/// note {text, due} and note {remove}: a change of the working state, and the end of its `row` of the journal (AC-321).
+pub(crate) async fn note(app: &Shared, project: &str, args: &Value, row: Option<i64>) -> Result<String, String> {
+    let (project, args) = (project.to_string(), args.clone());
+    store(app, move |tx| {
+        let now = ops::now();
+        let said = match opt(&args, "remove") {
+            Some(id) => remove(tx, &project, id)?,
+            None => keep(tx, &project, &crate::sent::redact(opt(&args, "text").unwrap_or("")), opt(&args, "due"), now)?,
+        };
+        if let Some(row) = row {
+            journal::done(tx, row, &said, None, now)?;
+        }
+        Ok(said)
+    }).await
 }
 
 #[cfg(test)]

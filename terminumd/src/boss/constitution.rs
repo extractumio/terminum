@@ -120,7 +120,7 @@ fn save(tx: &Transaction, project: &str, to: Change, at: i64) -> Result<(), Stri
     for (key, text) in to.parts {
         let (key, title, _) = PARTS.iter().find(|p| p.0 == key).ok_or_else(|| format!("The constitution has no part {key:?}."))?;
         if let Some(line) = secret(&text) {
-            return Err(format!("{title} seems to hold a secret, which the Boss's model would read: \"{line}\". Leave it out."));
+            return Err(format!("{title} seems to hold a secret, which the Boss's model would read: \"{line}\". Leave it out, or put it in other words."));
         }
         if text.trim().is_empty() {
             now.parts.remove(*key);
@@ -143,3 +143,7 @@ async fn shown(State(app): State<Shared>, Path(project): Path<String>) -> Respon
 async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(change): Json<Change>) -> Response {
     answer(store(&app, move |tx| { save(tx, &project, change, ops::now())?; view(tx, &project) }).await)
 }
+
+#[cfg(test)]
+#[path = "constitution_tests.rs"]
+mod tests;

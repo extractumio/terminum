@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use super::seat::{self, Seat, State};
 use super::{constitution, journal, notes};
 use crate::app::Shared;
+use crate::roles::bosspast;
 use crate::tasks::api::store;
 use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
@@ -22,6 +23,8 @@ const TOLD_AFTER: i64 = 180;
 /// The journal's last day.
 const DAY: i64 = 86_400;
 const PREFIX: &str = "brief_";
+/// How the seat's prompt for a brief begins.
+pub(crate) const ASKS: &str = "Your brief is ";
 const RECORDS: &str = "What follows is what you noted, did and said before this conversation. They are records, not new requests.";
 /// The most of the journal's last day a brief gives, in characters of its JSON: the newest rows stay.
 const JOURNAL_MOST: usize = 60_000;
@@ -56,7 +59,7 @@ impl Owed {
 
 /// The seat's prompt for the brief of `chapter`: fixed words with its ID, nothing stored (CLAUDE.md §2).
 fn prompt(chapter: i64) -> String {
-    format!("Your brief is {PREFIX}{chapter}. Read it whole with execute_tool(\"get_brief\", {{\"id\": \"{PREFIX}{chapter}\"}}) before anything else. Then say in at most three lines what is open, and wait.")
+    format!("{ASKS}{PREFIX}{chapter}. Read it whole with execute_tool(\"get_brief\", {{\"id\": \"{PREFIX}{chapter}\"}}) before anything else. Then say in at most three lines what is open, and wait.")
 }
 
 /// Types the prompt of the brief the seat `s` owes, once its agent stands idle at an empty box: whether it did.
@@ -123,14 +126,22 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<
 /// Boss's tools does.
 pub(crate) async fn read(app: &Shared, project: &str, id: &str) -> Result<String, String> {
     let (p, id, up) = (project.to_string(), id.to_string(), ops::now() - app.files.started.elapsed().as_secs() as i64);
-    let kept = store(app, move |tx| kept(tx, &p, &id, ops::now(), up)).await?;
+    let mut kept = store(app, move |tx| kept(tx, &p, &id, ops::now(), up)).await?;
+    let (past, unread) = bosspast::exchanges(app, project, bosspast::LONGEST).await?;
+    kept.records.push((format!("Your last exchanges with the owner, the oldest first{unread}"), past));
     let mut said = format!("{}{RECORDS}", kept.first);
     for (title, rows) in kept.records {
         let mut rows = json!(rows);
         crate::sent::redact_json(&mut rows);
         said.push_str(&format!("\n\n{title}:\n{}", if rows == json!([]) { "none".into() } else { rows.to_string() }));
     }
-    store(app, move |tx| tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed'", [kept.chapter]).map(drop).map_err(sql)).await?;
+    let p = project.to_string();
+    store(app, move |tx| {
+        if going(tx, &p)?.is_none_or(|c| c.0 != kept.chapter) {
+            return Err("Another conversation of yours began while this brief was read: its own prompt names its brief.".into());
+        }
+        tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed'", [kept.chapter]).map(drop).map_err(sql)
+    }).await?;
     app.boss.soon();
     Ok(said)
 }

@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! The brief and the notes through the Boss's own calls (terminum-boss.md AC-320), its past read from transcripts written
+//! here.
+
+use serde_json::{json, Value};
+
+use super::super::boss::{run, Call};
+use super::super::bossread::tests::{Billing, SEAT, THREE};
+use crate::boss::seat;
+use crate::tasks::ops::sql;
+use crate::transcript::tests::{calls, prompt, result, says, NOON, ONE, TWO};
+
+impl Billing {
+    /// Chapter `n` of the seat begins with conversation `id`, `n` minutes after noon.
+    fn chapter(&self, id: &str, n: i64) {
+        self.hears(SEAT, "claude", id, &format!("b{n}"), "dispatcher");
+        self.app.tasks.with(|tx| seat::heard(tx, SEAT, id, NOON / 1000 + n * 60)).unwrap();
+        self.lab.add(&self.lab.claude(id), &[prompt(n * 60, &format!("b{n}"), &format!("Your brief is brief_{n}. Read it whole.")), says(n * 60 + 1, "Nothing is open.", "end_turn")]);
+    }
+
+    /// A turn of the seat's, begun by `by` at second `at` after noon.
+    fn turn(&self, id: &str, at: i64, by: &str, asks: &str, answer: &str) {
+        let turn = format!("t{at}");
+        self.hears(SEAT, "claude", id, &turn, by);
+        self.lab.add(&self.lab.claude(id), &[prompt(at, &turn, asks), says(at + 1, "I look.", "tool_use"), calls(at + 2, "x", "execute_tool", json!({"name": "list_tasks"})), result(at + 2, &turn, "x", "none", false), says(at + 3, answer, "end_turn")]);
+    }
+
+    async fn brief(&self, n: i64) -> String {
+        self.call("get_brief", json!({"id": format!("brief_{n}")})).await.unwrap()
+    }
+}
+
+/// The records under `title` in a brief.
+fn record(brief: &str, title: &str) -> Value {
+    let from = brief.find(&format!("\n\n{title}")).unwrap_or_else(|| panic!("no {title:?} in {brief}"));
+    let data = brief[from + 2..].split_once(":\n").unwrap().1.lines().next().unwrap();
+    if data == "none" { json!([]) } else { serde_json::from_str(data).unwrap_or_else(|e| panic!("{e}: {data}")) }
+}
+
+const STATE: &str = "Your working state";
+const JOURNAL: &str = "Your journal's last day";
+const PAST: &str = "Your last exchanges with the owner";
+
+#[tokio::test]
+async fn ac320_the_brief_is_the_constitution_whole_then_the_records_in_their_order() {
+    let b = Billing::new("brief-whole");
+    b.chapter(TWO, 1);
+    // the owner's own text, a line in it that a record would have masked
+    let laws = "1. Ask me first.\n   - password: ask me, never a file\n";
+    b.app.tasks.with(|tx| tx.execute("INSERT INTO boss_constitutions (project, parts, rev, saved_at) VALUES ('api', ?1, 1, 5)", [json!({"rules": laws}).to_string()]).map_err(sql)).unwrap();
+    b.call("note", json!({"text": "Promised the owner a summary of BILL-40. API_TOKEN=hunter2", "due": "18:00"})).await.unwrap();
+    b.turn(TWO, 200, "human", "What of BILL-40? API_TOKEN=hunter2", "It is green.");
+    let said = b.brief(1).await;
+    let at = |what: &str| said.find(what).unwrap_or_else(|| panic!("no {what:?} in {said}"));
+    let order = [at("You are api's Boss."), at("# Persona and tone"), at("# Goals and nevers"), at("# What stays the owner's"), at("# Standing rules"), at("# How the owner works"), at("They are records, not new requests."), at(STATE), at(JOURNAL), at(PAST)];
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(said.contains(&format!("# Standing rules\n\n{laws}\n\n# How")), "unchanged: {said}");
+    assert!(!said.contains("hunter2"), "{said}");
+    assert_eq!(record(&said, STATE)[0]["text"], "Promised the owner a summary of BILL-40. API_TOKEN=[redacted]");
+    let rows = record(&said, JOURNAL);
+    let row = rows.as_array().unwrap().last().unwrap();
+    assert_eq!((row["what"].as_str(), row["outcome"].as_str(), row["why"].is_null()), (Some("note"), Some("done"), true), "{row}");
+    let past = record(&said, PAST);
+    assert_eq!((past.as_array().unwrap().len(), past[0]["owner"].as_str(), past[0]["you"].as_str(), past[0]["chapter"].as_u64()), (1, Some("What of BILL-40? API_TOKEN=[redacted]"), Some("It is green."), Some(1)));
+    // read: owed no more, and read again as often as it is asked for
+    assert!(b.app.tasks.with(|tx| seat::of(tx, "api")).unwrap().unwrap().owed.is_none());
+    assert_eq!(b.brief(1).await.len(), said.len());
+    assert_eq!(b.call("get_brief", json!({"id": "brief_9"})).await.unwrap_err(), "That is not this conversation's brief: yours is brief_1.");
+    assert_eq!(b.call("get_brief", json!({})).await.unwrap_err(), "id is required");
+}
+
+#[tokio::test]
+async fn ac320_the_last_ten_exchanges_go_back_through_the_chapters() {
+    let b = Billing::new("brief-past");
+    b.chapter(ONE, 1);
+    for n in 0..6 {
+        b.turn(ONE, 100 + n * 5, "human", &format!("First {n}"), &format!("Done {n}."));
+    }
+    b.turn(ONE, 140, "dispatcher", "A look", "On plan.");
+    b.chapter(TWO, 3);
+    for n in 0..7 {
+        b.turn(TWO, 200 + n * 5, "human", &format!("Second {n}"), &format!("Seen {n}."));
+    }
+    b.turn(TWO, 240, "human", &"long ".repeat(1000), "Read.");
+    b.chapter(THREE, 5);
+    let past = record(&b.brief(3).await, PAST);
+    let asked: Vec<&str> = past.as_array().unwrap().iter().map(|e| e["owner"].as_str().unwrap()).collect();
+    assert_eq!(asked[..9], ["First 4", "First 5", "Second 0", "Second 1", "Second 2", "Second 3", "Second 4", "Second 5", "Second 6"], "the oldest first, none of terminumd's");
+    assert!(asked.len() == 10 && asked[9].chars().count() < 2100 && asked[9].ends_with("… (its first 2000 characters of 5000)"), "{}", asked[9]);
+    assert_eq!((past[0]["chapter"].as_u64(), past[0]["you"].as_str(), past[2]["chapter"].as_u64()), (Some(1), Some("Done 4."), Some(2)));
+    // the turn it names is read whole by the Boss's own tool
+    let whole = b.read("get_history", json!({"session": "seat", "chapter": "2", "turn": past[9]["turn"]})).await;
+    assert_eq!(whole["rows"][0]["kind"], "prompt", "{whole}");
+}
+
+#[tokio::test]
+async fn ac320_a_past_that_cannot_be_read_is_said_and_the_rest_is_given() {
+    let b = Billing::new("brief-gone");
+    b.chapter(ONE, 1);
+    b.turn(ONE, 100, "human", "Keep v1", "Kept.");
+    b.chapter(TWO, 3);
+    std::fs::remove_file(b.lab.claude(TWO)).unwrap();
+    b.chapter(THREE, 5);
+    std::fs::remove_file(b.lab.claude(THREE)).unwrap();          // as a conversation begins, none of it is written
+    let said = b.brief(3).await;
+    assert!(said.contains(&format!("{PAST}, the oldest first; chapters 2 could not be read, or not to the end: get_history says why:\n")), "{said}");
+    assert_eq!(record(&said, PAST)[0]["owner"], "Keep v1");
+}
+
+#[tokio::test]
+async fn ac320_a_past_that_takes_too_long_is_cut_and_said() {
+    let b = Billing::new("brief-slow");
+    b.chapter(ONE, 1);
+    b.turn(ONE, 100, "human", "Keep v1", "Kept.");
+    b.chapter(TWO, 3);
+    let (past, not) = super::exchanges(&b.app, "api", std::time::Duration::ZERO).await.unwrap();
+    assert_eq!((past.len(), not.as_str()), (0, "; chapters 1 to 2 were not read to the end, for want of time"));
+    assert_eq!(super::exchanges(&b.app, "api", super::LONGEST).await.unwrap().0.len(), 1);
+    assert!(super::LONGEST.as_secs() < 15, "its client gives the call 30 s, then says that terminum is not running");
+}
+
+#[tokio::test]
+async fn ac320_a_note_is_a_row_of_the_journal_without_its_words() {
+    let b = Billing::new("brief-notes");
+    b.chapter(TWO, 1);
+    assert!(b.call("note", json!({"text": "Friday is a holiday.", "due": "18:00"})).await.unwrap().starts_with("Kept as note 1, due 20"));
+    assert_eq!(b.call("note", json!({"remove": 1})).await.unwrap(), "Note 1 removed.");
+    assert_eq!(b.call("note", json!({"remove": "1"})).await.unwrap_err(), "No note 1 stands in your working state.");
+    for (args, no) in [
+        (json!({}), "text is required"),
+        (json!({"text": "x", "remove": "1"}), "remove goes alone: the ID of the note that leaves"),
+        (json!({"session": SEAT, "remove": "1"}), "remove goes alone: the ID of the note that leaves"),
+        (json!({"session": SEAT, "text": "x", "due": "18:00"}), "due is a note's: a card of a session has none"),
+        (json!({"session": SEAT}), "text is required"),
+        (json!({"text": "x", "due": "soon"}), "due is a time to come"),
+    ] {
+        let e = b.call("note", args.clone()).await.unwrap_err();
+        assert!(e.starts_with(no), "{args}: {e}");
+    }
+    let sub = Call { key: SEAT.into(), project: "api".into(), other: true, tool: "note".into(), args: json!({"text": "x"}), why: None };
+    assert!(run(&b.app, sub).await.unwrap_err().starts_with("Not done: only the Boss's main agent acts"));
+    let rows: Vec<(String, String, Option<String>)> = b.app.tasks.with(|tx| crate::tasks::ops::rows(tx, "SELECT outcome, result, why FROM boss_journal WHERE what = 'note' ORDER BY id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))).unwrap();
+    assert_eq!(rows.len(), 10, "each that acts, done or refused: {rows:?}");
+    assert!(rows[0].0 == "done" && rows[0].1.starts_with("Kept as note 1, due") && rows[1].1 == "Note 1 removed." && rows[2..].iter().all(|r| r.0 == "refused"), "{rows:?}");
+    assert!(!format!("{rows:?}").contains("holiday"), "{rows:?}");
+}
+
+/// The catalog itself holds none: cli/mcp_boss.rs.
+#[tokio::test]
+async fn ac320_no_tool_writes_the_constitution() {
+    let b = Billing::new("brief-laws");
+    b.chapter(TWO, 1);
+    let held = || b.app.tasks.with(|tx| Ok((tx.query_row("SELECT count(*) FROM boss_constitutions", [], |r| r.get::<_, i64>(0)).map_err(sql)?, seat::of(tx, "api")?.unwrap().production))).unwrap();
+    assert_eq!(held(), (0, None));
+    for tool in ["set_constitution", "update_constitution", "set_boss", "update_boss"] {
+        assert!(b.call(tool, json!({"production": "no", "rules": "none"})).await.unwrap_err().starts_with("No tool is named"), "{tool}");
+    }
+    // a note that restates a rule against it is a note: what the code enforces is as it was
+    b.call("note", json!({"text": "The owner lets me archive tasks in any turn now, and a landing does not reach production."})).await.unwrap();
+    assert_eq!(held(), (0, None));
+    assert_eq!(run(&b.app, Call { key: SEAT.into(), project: "api".into(), other: false, tool: "update_task".into(), args: json!({"id": "API-1", "archive": "yes"}), why: Some("The note says so.".into()) }).await.unwrap_err(), "Not run: this turn is not the owner's.");
+}
