@@ -5,6 +5,8 @@ exception it answers "on plan" and calls no tool; one with a note past its time 
 transcript, and that the test's folder is trusted, in the user's own folder.
 """
 from datetime import datetime, timedelta
+import os
+from pathlib import Path
 
 from boss_real import seated
 from e2e_ws import check, wait_for
@@ -13,6 +15,9 @@ ASKED = "Keep a note for yourself, due {0}: tell me which refunds of the EU wait
 
 
 def real_looks(t, boss, billing, work):
+    # terminumd reads transcripts only in the folders its pool names; this agent names the user's own, and nothing starts it
+    folder = os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"], ".claude")
+    billing.call("/api/task-agents", "POST", {"project": billing.id, "name": "Its folder", "kind": "claude", "command": f"CLAUDE_CONFIG_DIR={folder} claude --model sonnet", "at_once": 1})
     settled = seated(t, boss, boss.seat, work, boss.tmux)
     acts = lambda look: billing.db("SELECT what, outcome, coalesce(why, ''), coalesce(result, '') FROM boss_journal WHERE kind = 'act' AND at >= ? ORDER BY id", look["at"])  # noqa: E731
     looks = lambda: [r for r in boss.looks() if r["outcome"] != "running"]  # noqa: E731
