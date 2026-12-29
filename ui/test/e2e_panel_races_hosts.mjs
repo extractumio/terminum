@@ -94,7 +94,8 @@ export async function hostRaces({ page, test, focus, text, edit, saved, toasted,
     on("GET", (r) => answer(r, { path: readme, etag: "new-readme", text: "# Rescanned clean tab" }));
     await hear("rescan", { host: A }); await page.locator('.md-body h1:text("Rescanned clean tab")').waitFor();
     on("GET", (r) => r.fulfill({ status: 404, json: { error: "no_agent", message: "Agent disconnected" } }));
-    await hear("rescan", { host: A }); await page.waitForTimeout(150);
+    const gone = page.waitForResponse((r) => r.status() === 404 && r.url().includes("/fb/api/file"));
+    await hear("rescan", { host: A }); await (await gone).finished(); await page.waitForTimeout(150);
     assert.equal(await page.locator('.banner:has-text("Deleted on disk")').count(), 0);
   });
 }

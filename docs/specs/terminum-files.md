@@ -476,7 +476,7 @@ Scenario: AC-66 happy path — two files, a range
   Then both are in the Trash; a ⇧-click from "a.log" to "e.log" selects 5 rows and "Copy Path" copies 5 lines
 
 Scenario: AC-66 edge — remembered, across unloaded pages
-  Then a selection of 3 items comes back after a pane switch (AC-55); a range across unloaded pages loads them in bounded batches and selects all; a pane or root switch cancels it without a partial destructive target, and so does a page that cannot be read, an end of the range deleted meanwhile or a folder that never stands still, which a toast says; any other file made, written or deleted there meanwhile does not: the range is what stands between the two rows the user named
+  Then a selection of 3 items comes back after a pane switch (AC-55); a range across unloaded pages loads them in bounded batches and selects all; a pane or root switch cancels it without a partial destructive target, and so does a folder that cannot be read, an end of the range deleted or moved past the other meanwhile, or a folder that never stands still, which a toast says; any other file made, written or deleted there meanwhile does not: the range is what stands between the two rows the user named
 ```
 
 ### AC-67 — Links and HTML documents [SHOULD / P1]

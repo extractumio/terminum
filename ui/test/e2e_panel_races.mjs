@@ -145,11 +145,12 @@ export async function panelRaces(context, secret) {
       await focus("race-page-order", many, [], host); await row(file(0)).waitFor();
       await page.focus("#tree"); await page.keyboard.press("End"); await late.reached();
       const rows = (n) => until(() => page.evaluate((want) => { const el = document.querySelector("#tree"), h = el.querySelector(".row").offsetHeight; return Math.round(el.querySelector(".spacer").offsetHeight / h) === want; }, n), LIMIT);
+      const seen = () => page.evaluate(() => { const s = document.querySelector("#tree .spacer"), h = s.offsetHeight; window.others = 0; new MutationObserver(() => { if (s.offsetHeight !== h) window.others++; }).observe(s, { attributes: true }); });
       const older = page.waitForResponse((r) => r.url().includes("offset=1000") && r.request().headers()["x-tm-host"] === host);
       gen = 2;
-      await hear("rescan", { host }); assert.ok(await rows(700), "the newer listing shows");
+      await hear("rescan", { host }); assert.ok(await rows(700), "the newer listing shows"); await seen();
       late.release(); await (await older).finished(); await page.waitForTimeout(150);
-      assert.ok(await rows(700), "the older answer changed nothing");
+      assert.equal(await page.evaluate(() => window.others), 0, "the older answer never showed");
       await page.keyboard.press("Home"); await picked(file(0));
       await page.keyboard.press("End"); await picked(file(699));
       assert.equal(await row(last).count(), 0);

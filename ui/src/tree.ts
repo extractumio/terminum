@@ -341,10 +341,12 @@ export class Tree {
     return true;
   }
 
-  /** Row `p`'s index once the reads under way are in (its page read when none holds it); -1 when it is not shown. */
+  /** Row `p`'s index once the reads under way are in (its page read when none holds it); -1 when it is not shown,
+   *  also when a folder it is in, at any depth, cannot be read. */
   async rowOf(p: string): Promise<number> {
     const parent = this.nodes.get(dirname(p)), idx = parent ? await this.locate(parent, basename(p)) : null;
-    return parent && idx != null && !parent.error ? indexOf(parent, idx, this.rows) : -1;
+    const at = parent && idx != null ? indexOf(parent, idx, this.rows) : -1;
+    return this.descAt(at)?.p === p ? at : -1;
   }
 
   /** Row `p`'s index now, -1 when no page read holds it: the rows drawn can be behind (a name's field just

@@ -22,7 +22,7 @@ export class TreeInput {
 
   select(p: string, i: number, mode: "one" | "toggle" | "range" = "one") {
     if (mode === "range" && this.t.anchor >= 0) {
-      void this.rangeTo(i);
+      void this.rangeTo(i, true, p);
       return;
     }
     this.t.pick();
@@ -38,10 +38,11 @@ export class TreeInput {
     this.t.queue();
   }
 
-  /** Selects row `i`, or with `range` the rows from the anchor to it, reading the pages it lacks. When rows move
-   *  meanwhile (a file made or gone, a folder opened) both ends are found again by name and the range is read
-   *  anew. An end that is gone, a page that cannot be read, rows that never stand still: nothing, never a part. */
-  async rangeTo(i: number, range = true) {
+  /** Selects row `i`, or with `range` the rows from the anchor to it, reading the pages it lacks; `name` is the row
+   *  the user pressed, which may stand elsewhere already. When rows move meanwhile (a file made or gone, a folder
+   *  opened) both ends are found again by name and the range is read anew. An end that is gone or now stands past
+   *  the other, a folder that cannot be read, rows that never stand still: nothing, never a part or other rows. */
+  async rangeTo(i: number, range = true, name?: string) {
     if (!this.t.root) return;
     const picks = this.t.pick(), root = this.t.root, epoch = this.t.epoch;
     const newest = () => epoch === this.t.epoch && picks === this.t.picks;
@@ -51,7 +52,7 @@ export class TreeInput {
     // where row `index` stands now: by its name; on a page not read yet it has none: the last row stays the
     // last one, another keeps its number. -1: it is gone
     const follow = (index: number) => {
-      const p = pathAt(index), tail = index === last();
+      const p = (index === i && name) || pathAt(index), tail = index === last();
       return async () => (p ? this.t.rowOf(p) : tail ? last() : Math.min(index, last()));
     };
     let [a, b] = !range ? [i, i] : this.t.anchor < i ? [this.t.anchor, i] : [i, this.t.anchor];
@@ -59,7 +60,8 @@ export class TreeInput {
     if (!range) this.t.anchor = i;
     this.t.cursor = i;
     this.t.selected.clear();
-    let version = rows.version, done = false;
+    const unread = new Set([...rows.nodes.values()].filter((n) => n.error));   // shown so to the user, who ranges over them
+    let version = name && pathAt(i) !== name ? -1 : rows.version, done = false;
     for (let left = TRIES, failed = false; left && !done && !failed; left--) {
       if (range) await this.t.pager.still();
       if (version !== rows.version) {
@@ -70,13 +72,12 @@ export class TreeInput {
       const selected = new Set<string>();
       done = await selectRange(a, b, async (index) => {
         const d = rowAt(root, index, 0, rows);
-        if (d.kind !== "entry") return null;
+        if (d.kind !== "entry") { failed ||= !!d.dir.error && !unread.has(d.dir); return null; }
         if (!d.row) await this.t.load(d.dir, Math.floor(d.idx / PAGE));
-        failed = !!d.dir.error;
         const p = pathAt(index);
         if (!p) version = -1;       // a newer read of the folder dropped the page's answer: read anew
         return p;
-      }, () => newest() && version === rows.version, (p) => selected.add(p));
+      }, () => newest() && !failed && version === rows.version, (p) => selected.add(p));
       if (!newest()) return;
       if (done) this.t.selected = selected;
     }
