@@ -56,6 +56,7 @@ test("AC-102 an error nothing caught is said as a FAIL and runs the teardown to 
   const { status, stdout, ended } = run(`throw new Error("no browser");`);
   assert.deepEqual([status, ended], [1, 1]);
   assert.match(stdout, /^FAIL .*no browser/m);
+  assert.equal(run("throw null;").ended, 1);
 });
 
 test("AC-102 errors while the teardown runs neither cut it short nor let the run end as passed", () => {

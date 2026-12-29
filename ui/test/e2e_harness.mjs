@@ -19,11 +19,12 @@ export const BIN = process.env.TM_BIN ?? path.resolve(HERE, "../../terminumd/tar
 // fail before making resources when a build is not ready
 fs.accessSync(BIN, fs.constants.X_OK);
 // terminumd plays the build the UI bundle was made for, or every panel would reload itself (AC-16)
-const UI_BUILD = fs.readFileSync(path.resolve(HERE, "../.build-id"), "utf8").trim();
+const UI_BUILD = process.env.TM_BUILD_ID ?? fs.readFileSync(path.resolve(HERE, "../.build-id"), "utf8").trim();
 export const SB = ownTmp("tm-e2e-"); // the sandbox: the only writable root
 // short folders: the CLI socket's path must stay under 104 bytes
 const HOME = ownTmp("tmh-");
 export const APP = ownTmp("tma-");
+process.env.TMPDIR = ownTmp("tmb-"); // the browsers': Playwright leaves its folders there when a launch fails
 export const base = `http://127.0.0.1:${PORT}`;
 
 /** terminumd's CLI socket: the password and health (`fetch` cannot use a Unix socket). */
