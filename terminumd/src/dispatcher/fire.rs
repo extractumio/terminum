@@ -201,12 +201,17 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Re
     Ok(task)
 }
 
-/// A firing's task did not start, `why`: FAILED unless it ended meanwhile, the firing saying the same words. One called
-/// off meanwhile has its reason, and what its task does since is a human's (AC-160).
+/// A firing's task did not start, `why`.
 fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> Result<(), String> {
-    let words = format!("It did not start: {why}");
-    if schedules::fire_is(tx, fire, "failed", Some(&words))? && !super::plan::finished(&ops::get(tx, task)?.status) {
-        super::fail_one(tx, task, Cause::NotStarted, &words)?;
+    ends_unpressed(tx, task, fire, "failed", &format!("It did not start: {why}"))
+}
+
+/// Firing `fire` ends as `state` before its press went through, its task FAILED with the same `words`; one that a human's RUN
+/// pressed or that somebody took on, moved or archived meanwhile stays as it is (AC-160, AC-162).
+fn ends_unpressed(tx: &rusqlite::Transaction, task: &str, fire: i64, state: &str, words: &str) -> Result<(), String> {
+    let t = ops::get(tx, task)?;
+    if schedules::fire_is(tx, fire, state, words)? && t.status == "IN PROGRESS" && t.archived_at.is_none() {
+        super::fail_one(tx, task, Cause::NotStarted, words)?;
     }
     Ok(())
 }
@@ -215,7 +220,7 @@ fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> 
 /// for the one whose turn it is, while no other has pressed it.
 async fn pressing(app: &Shared, fire: i64) -> Option<super::Held> {
     let held = super::Held::take(app, |d| &d.pressing, &format!("fire:{fire}"))?;
-    let made = store(app, move |tx| Ok(schedules::unstarted(tx)?.iter().any(|(made, ..)| *made == fire))).await;
+    let made = store(app, move |tx| Ok(schedules::unstarted(tx, None)?.iter().any(|(made, ..)| *made == fire))).await;
     (made == Ok(true)).then_some(held)
 }
 
@@ -251,7 +256,7 @@ async fn start(app: &Shared, s: &Schedule, task: &str, fire: i64, (run_now_by, p
 
 /// Each schedule due, and each task made but never run (AC-162). Called by the walk, one at a time.
 pub async fn due(app: &Shared) {
-    let Ok((active, unstarted)) = store(app, |tx| Ok((schedules::active(tx)?, schedules::unstarted(tx)?))).await else { return };
+    let Ok((active, unstarted)) = store(app, |tx| Ok((schedules::active(tx)?, schedules::unstarted(tx, None)?))).await else { return };
     let mut heard = !unstarted.is_empty();
     let now = ops::now();
     for (fire, task, made_at) in unstarted {
@@ -276,7 +281,7 @@ pub async fn due(app: &Shared) {
                 let _ = store(app, move |tx| not_started(tx, &t.id, fire, "terminumd stopped before its run began.")).await;
             }
             Ok((t, Some(owner), false, by)) if t.status == "IN PROGRESS" && t.archived_at.is_none() => start(app, &owner, &t.id, fire, (by.as_deref(), None)).await,
-            _ => { let _ = store(app, move |tx| schedules::fire_is(tx, fire, "called off", Some("Its task was moved or archived before it ran."))).await; }
+            _ => { let _ = store(app, move |tx| schedules::fire_is(tx, fire, "called off", "Its task was moved or archived before it ran.")).await; }
         }
     }
     // one moment for every schedule: a start that takes long makes no later one late
@@ -307,15 +312,15 @@ pub async fn due(app: &Shared) {
     }
 }
 
-/// What schedule `id` made and nobody works on is called off, `words` saying why (AC-160): a task waiting for room, and one
-/// made whose press has not gone through, which then starts nothing (`Press::still_stands`).
+/// What schedule `id` made and has not started is called off, `words` saying why (AC-160): a task waiting for room, and one
+/// whose press has not gone through, which that press then finds taken from it (`schedules::pressed`).
 pub fn called_off(tx: &rusqlite::Transaction, id: &str, words: &str) -> Result<(), String> {
     super::waits::of_schedule(tx, id)?.iter().try_for_each(|w| super::waits::call_off(tx, &w.task, words))?;
-    schedules::unpressed(tx, id)?.iter().try_for_each(|task| wait_ended(tx, task, words))
+    schedules::unstarted(tx, Some(id))?.iter().try_for_each(|(fire, task, _)| ends_unpressed(tx, task, *fire, "called off", words))
 }
 
-/// A schedule's task whose wait for room or press was called off with no run of it live is FAILED with `words` when it was
-/// IN PROGRESS: nothing works on it, and one no agent took leaves the board with the next firing (AC-162).
+/// A schedule's task whose wait for room was called off with no run of it live is FAILED with `words` when it was IN PROGRESS:
+/// nothing works on it, and one no agent took leaves the board with the next firing (AC-162).
 pub fn wait_ended(tx: &rusqlite::Transaction, task: &str, words: &str) -> Result<(), String> {
     let t = ops::get(tx, task)?;
     if schedules::of_task(tx, &t.key)?.is_none() || runs::last_of(tx, &t.key)?.is_some_and(|r| !r.is_over()) {

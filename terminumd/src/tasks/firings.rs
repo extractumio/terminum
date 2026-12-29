@@ -31,6 +31,12 @@ pub fn fire_started(tx: &Transaction, fire: i64, prompt: Option<&str>) -> Result
     tx.execute("UPDATE schedule_fires SET state = CASE state WHEN 'made' THEN 'started' ELSE state END, prompt = coalesce(?2, prompt) WHERE id = ?1", (fire, prompt)).map(drop).map_err(sql)
 }
 
+/// A press of `task` (its key) takes its slot, or a place in the line: the firing that made it is pressed, by that press and
+/// no later one (AC-160, AC-162). Whether it was still to be.
+pub fn pressed(tx: &Transaction, task: &str) -> Result<bool, String> {
+    tx.execute("UPDATE schedule_fires SET state = 'started' WHERE task = ?1 AND state = 'made'", [task]).map(|n| n > 0).map_err(sql)
+}
+
 /// Work on `task` (its key) began: its agent took it, it went to IN PROGRESS again, or a human or an agent linked their
 /// session to it. It is a task that ran from then on (AC-162).
 pub fn taken(tx: &Transaction, task: &str) -> Result<(), String> {
@@ -44,31 +50,23 @@ pub fn start_failed(tx: &Transaction, task: &str, words: &str) -> Result<bool, S
 }
 
 /// The wait of `task` (its key) was called off, `words` saying why: the firing that made it ran nothing, unless its agent took
-/// it before or its start failed (AC-162). One still 'made' was called off between its wait and `fire_started`.
+/// it before or its start failed (AC-162).
 pub fn wait_called_off(tx: &Transaction, task: &str, words: &str) -> Result<(), String> {
-    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state IN ('made', 'started') AND NOT taken", (task, words)).map(drop).map_err(sql)
+    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state = 'started' AND NOT taken", (task, words)).map(drop).map_err(sql)
 }
 
-/// Whether the firing that made `task` (its key) was called off: nothing presses it any more (AC-160).
-pub fn was_called_off(tx: &Transaction, task: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM schedule_fires WHERE task = ?1 AND state = 'called off')", [task], |r| r.get(0)).map_err(sql)
+/// Firing `fire` ends as `state`, `why` saying it, its press not gone through; one pressed or called off before keeps its end
+/// (AC-160). Whether it ended so and nobody took its task on meanwhile.
+pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: &str) -> Result<bool, String> {
+    tx.query_row("UPDATE schedule_fires SET state = ?2, why = ?3 WHERE id = ?1 AND state = 'made' RETURNING NOT taken", (fire, state, why), |r| r.get(0))
+        .optional().map(|own| own.unwrap_or(false)).map_err(sql)
 }
 
-/// Firing `fire` is `state` now, `why` saying it; one called off meanwhile keeps its reason (AC-160). Whether it was written.
-pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: Option<&str>) -> Result<bool, String> {
-    tx.execute("UPDATE schedule_fires SET state = ?2, why = coalesce(?3, why) WHERE id = ?1 AND state <> 'called off'", rusqlite::params![fire, state, why]).map(|n| n > 0).map_err(sql)
-}
-
-/// The tasks (keys) schedule `schedule` made whose press has not gone through and nobody works on: no run, no wait (AC-160).
-pub fn unpressed(tx: &Transaction, schedule: &str) -> Result<Vec<String>, String> {
-    rows(tx, "SELECT f.task FROM schedule_fires f WHERE f.schedule = ?1 AND f.state = 'made' AND NOT f.taken
-              AND NOT EXISTS (SELECT 1 FROM run_tasks m WHERE m.task = f.task) AND NOT EXISTS (SELECT 1 FROM run_waits w WHERE w.task = f.task)", [schedule], |r| r.get(0))
-}
-
-/// Firings whose task was made and whose run was never asked for: terminumd ended between the two (AC-162). Its
-/// id, its task, when it was made.
-pub fn unstarted(tx: &Transaction) -> Result<Vec<(i64, String, i64)>, String> {
-    rows(tx, "SELECT f.id, t.slug, f.at FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.state = 'made' ORDER BY f.id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+/// Firings, of `schedule` alone if given, whose task was made and whose press has not gone through: it is on its way, or
+/// terminumd ended between the two (AC-162). Its id, its task, when it was made.
+pub fn unstarted(tx: &Transaction, schedule: Option<&str>) -> Result<Vec<(i64, String, i64)>, String> {
+    rows(tx, "SELECT f.id, t.slug, f.at FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.state = 'made' AND (?1 IS NULL OR f.schedule = ?1) ORDER BY f.id",
+        [schedule], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
 }
 
 /// Over a firing `f` and its task `t`: it did not start or was called off, nor ran since, and it stands FAILED on the board.

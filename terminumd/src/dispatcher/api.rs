@@ -87,6 +87,10 @@ pub(super) struct Press {
     /// pressed again from its wait (AC-158): it goes only while that wait stands; never read from a request or a kept wait
     #[serde(skip)]
     waited: bool,
+    /// a firing's own press, not from a wait: it starts what that firing made, once, and goes on with nothing
+    /// (terminum-schedules.md AC-160); never read from a request or a kept wait
+    #[serde(skip)]
+    firing: bool,
     /// a human's reply to a report (terminum-reports.md AC-270): never read from a request
     #[serde(skip)]
     reply: bool,
@@ -136,15 +140,11 @@ impl Press {
         Press { after: ids.to_vec(), queue: true, ..Press::resumed(how, by) }
     }
 
-    /// A press from a wait goes only while the wait stands, a schedule's own only while its firing is not called off, read
-    /// in the transaction that takes the slot: a newer run of its schedule, a pause or a delete may have come meanwhile
-    /// (terminum-schedules.md AC-160, AC-162).
-    pub(super) fn still_stands(&self, tx: &rusqlite::Transaction, key: &str) -> Result<(), String> {
+    /// A press from a wait goes only while the wait stands, read in the transaction that takes the slot: a newer run of
+    /// its schedule may have called it off meanwhile (terminum-schedules.md AC-162).
+    pub(super) fn still_waits(&self, tx: &rusqlite::Transaction, key: &str) -> Result<(), String> {
         if self.waited && super::waits::of_task(tx, key)?.is_none() {
             return Err(WAIT_GONE.to_string());
-        }
-        if self.how == How::Schedule && crate::tasks::schedules::was_called_off(tx, key)? {
-            return Err(FIRING_OFF.to_string());
         }
         Ok(())
     }
@@ -210,8 +210,6 @@ pub(super) enum Kept {
 
 /// What a press from a wait is refused with when its wait went meanwhile.
 pub(super) const WAIT_GONE: &str = "its wait was called off meanwhile.";
-/// What a firing's press is refused with when the firing was called off meanwhile.
-pub(super) const FIRING_OFF: &str = "its schedule was paused or deleted meanwhile.";
 
 /// A kept press, as its route took it, pressed now: a schedule's standing press, or a wait's (AC-158), `waited`, which
 /// goes only while the wait stands.
@@ -219,7 +217,7 @@ pub(super) async fn press_again(app: &Shared, id: &str, body: Value, waited: boo
     let mut body: Press = serde_json::from_value(body).map_err(|e| format!("its kept press is not readable: {e}"))?;
     body.close = None;
     body.queue = true;                             // a wait, or a schedule's standing press: it waits again
-    body.waited = waited;
+    (body.waited, body.firing) = (waited, !waited);
     pressed(app, id, body).await
 }
 
@@ -275,12 +273,12 @@ pub(crate) async fn press_by_manager(app: &Shared, id: &str, user: &str, agent: 
     pressed(app, id, Press { agent, comment, fresh, queue, manager: Some(user.to_string()), manager_reopen: reopen, ..Default::default() }).await
 }
 
-async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
+pub(super) async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
     let comment = body.comment.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
     if comment.as_deref().is_some_and(gate::has_stray) {
         return Err("The message has control or invisible characters.".to_string());
     }
-    let (wanted, said, attached, fresh, also, agent) = (id.to_string(), comment.clone(), body.files.clone(), body.fresh, body.also.clone(), body.agent.clone());
+    let (wanted, said, attached, fresh, also, agent) = (id.to_string(), comment.clone(), body.files.clone(), body.fresh || body.firing, body.also.clone(), body.agent.clone());
     let pane = linked_panes(app, &wanted, &also).await;
     let (a, mut kept) = (app.clone(), body);
     let (tasks, prepared, kept, show_comment) = store(app, move |tx| {
@@ -418,7 +416,12 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         if !kept.order_allows(tx, &now[0].project)? {
             return Ok(None);
         }
-        kept.still_stands(tx, &now[0].key)?;
+        kept.still_waits(tx, &now[0].key)?;
+        // whoever's press takes the slot or a place in the line takes a firing not pressed yet with it (terminum-schedules.md AC-160)
+        let took = crate::tasks::schedules::pressed(tx, &now[0].key)?;
+        if kept.firing && !took {
+            return Err("its firing was called off, or its task run, meanwhile.".to_string());
+        }
         for t in &now {
             way(t, runs::last_of(tx, &t.key)?, true, &|k| at.tmux.pane_state(k))?;
         }
