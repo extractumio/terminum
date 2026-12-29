@@ -89,7 +89,7 @@ def slot(root, step, pool, amount, waiting_for, landing=False, say=print, sleep=
                     if turn.take():
                         line.leave()   # the next in line may take a slot now
                         turn.hold_as(f"{Path(root).name} {step}")
-                        yield
+                        yield turn
                         return
             why = f"while {deferred}" if deferred else (f"for {waiting_for}: {', '.join(t.holder() for t in turns)}"
                                                         + (f"; {ahead} waiting before it" if ahead else ""))

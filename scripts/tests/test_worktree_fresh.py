@@ -52,7 +52,7 @@ class Fresh(Repo):
         own, _ = worktree.add("own", cwd=self.primary)
         commit(own, "own.txt")
         scripts = ("scripts/land.py", "scripts/test_scripts.py", "scripts/check_slots.py",
-                   "scripts/heavy_slots.py", "scripts/live_slots.py")
+                   "scripts/heavy_slots.py", "scripts/live_slots.py", "scripts/rustc_slots.py")
         for script in scripts:
             self.push_from_another_clone(script)
         self.forget_fetch()
