@@ -27,7 +27,7 @@ def real_words(t, billing, boss, start, work, tmux):
     script = Path(t.root, "claude.sh")
     script.write_text(login(t) + "exec "
                       + shlex.join([program, "--model", "sonnet", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", after("--mcp-config"), "--settings", after("--settings"),
-                                    "--permission-mode", "acceptEdits", "--allowedTools", "Bash(make:*)"]) + "\n")
+                                    "--permission-mode", "acceptEdits", "--allowedTools", "Bash(make:*)", "mcp__terminum"]) + "\n")
     pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "real", "-c", str(work), f"sh {script}").strip()
     billing.takes(f"tmux:local:{t.tmux_socket}:{pane}")
     screen = lambda: tmux("capture-pane", "-p", "-S", "-400", "-t", pane)  # noqa: E731
