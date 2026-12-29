@@ -154,6 +154,31 @@ fn ac243_digest_names_each_subject_once_with_its_link_and_leaves_resolved_out() 
     }).unwrap();
 }
 
+// AC-212: who made a task changes neither age rule, nor what the screen's queue and the digest name.
+#[test]
+fn ac212_an_agents_p1_bug_raises_both_age_signals() {
+    let f = Fixture::new("agent-p1");
+    enabled(&f, NOW - DAY);
+    f.agent("agent");
+    f.task("bug", Some("Bug"), "P1", "TODO", NOW - 3 * DAY);
+    f.write("UPDATE tasks SET by_agent = 1, slug = 'BUG-1' WHERE id = 'bug'", []);
+    for rule in [super::Rule::Starved, super::Rule::UserBugAge] {
+        f.live(rule, NOW).record(&f.store).unwrap();
+    }
+    f.store.with(|tx| {
+        let queue = super::screen::attention(tx, PROJECT, NOW + 1)?;
+        assert_eq!(queue.len(), 1, "{queue:?}");
+        assert_eq!(queue[0]["subject"], "BUG-1");
+        let mut rules: Vec<_> = queue[0]["evidence"].as_array().unwrap().iter().map(|e| e["rule"].as_str().unwrap()).collect();
+        rules.sort_unstable();
+        assert_eq!(rules, ["flow.starved", "product.user_bug_age"]);
+        assert!(digest::publish(tx, PROJECT, NOW + 1)?);
+        let summary: String = tx.query_row("SELECT summary FROM reports WHERE kind = 'digest'", [], |r| r.get(0)).map_err(sql)?;
+        assert_eq!(summary, "2 open signals on 1 subject");
+        Ok(())
+    }).unwrap();
+}
+
 #[test]
 fn ac243_digest_keeps_one_unit_names_a_session_and_skips_a_day_of_resolved_signals() {
     let f = Fixture::new("digest-units");
