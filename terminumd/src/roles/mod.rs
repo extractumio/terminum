@@ -19,6 +19,7 @@ mod bossasked;
 mod bossfiles;
 mod bossfind;
 mod bossknows;
+pub(crate) mod bosspast;
 mod bossread;
 pub mod peer;
 mod schedules;

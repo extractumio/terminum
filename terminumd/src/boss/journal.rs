@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::plans::rules::clean;
+use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
 
 /// The most a row keeps of a call's result and of a session's title, and an owner's remark holds, in characters.
@@ -144,19 +145,48 @@ impl Show {
 /// A page of `project`'s rows, newest first, from below `before`, each with the owner's remarks; and whether more
 /// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start.
 pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
+    let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, up)?;
+    let more = rows.len() > PAGE;
+    rows.truncate(PAGE);
+    Ok((rows, more))
+}
+
+/// `project`'s rows that `which` names, the newest first, `most` of them; -1: all.
+fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Result<Vec<Value>, String> {
     let query = format!("SELECT id, at, kind, what, task, session, why, typed, outcome, result, lasting, (SELECT json_group_array(json_object('id', r.id, 'text', r.text, 'at', r.at)
           ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id) FROM boss_journal
-        WHERE project = ?1 AND id < ?2 AND {} ORDER BY id DESC LIMIT ?3", show.rows());
-    let mut rows = ops::rows(tx, &query, (project, before.unwrap_or(i64::MAX), PAGE as i64 + 1), |r| {
+        WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2");
+    ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
         let at: i64 = r.get(1)?;
         let outcome = text(8)?.unwrap_or_else(|| if at < up { "unknown" } else { "running" }.into());
         Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": text(2)?, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
             "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default()}))
-    })?;
-    let more = rows.len() > PAGE;
-    rows.truncate(PAGE);
-    Ok((rows, more))
+    })
+}
+
+/// `project`'s rows from `from` on for a brief (AC-320), the oldest first; over `most` characters of JSON the oldest are
+/// left out: how many.
+pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, up: i64) -> Result<(Vec<Value>, usize), String> {
+    let mut rows = read(tx, project, &format!("at >= {from}"), -1, up)?;
+    let (all, mut size) = (rows.len(), 0);
+    for (n, row) in rows.iter_mut().enumerate() {
+        if let Some(fields) = row.as_object_mut() {
+            fields.retain(|name, value| name != "id" && name != "lasting" && !value.is_null() && *value != json!([]));
+        }
+        row["at"] = json!(stamp(row["at"].as_i64().unwrap_or_default()));
+        for remark in row.get_mut("remarks").and_then(Value::as_array_mut).into_iter().flatten() {
+            *remark = remark["text"].take();
+        }
+        size += row.to_string().chars().count();
+        if size > most {
+            rows.truncate(n);
+            break;
+        }
+    }
+    let left = all - rows.len();
+    rows.reverse();
+    Ok((rows, left))
 }
 
 /// The owner's remark on `project`'s row, as it is kept.

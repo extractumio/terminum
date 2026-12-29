@@ -124,7 +124,7 @@ fn ac303_upgrade_preserves_only_existing_permissions_and_queued_full_commits() {
     assert_eq!(one("SELECT published_task FROM supervisor_experiments"),"review");
 }
 
-/// Cards of before schema 84: a configuration change, a paused action, a charter date, drift, two choices, a card once
+/// Cards of before schema 85: a configuration change, a paused action, a charter date, drift, two choices, a card once
 /// run, one a session holds and one already answered.
 const OLD_CARDS: &str = r#"
     INSERT INTO users (id, name, kind, role) VALUES ('supervisor:default', 'Supervisor', 'agent', 'agent');
@@ -172,10 +172,10 @@ const OLD_CARDS: &str = r#"
 
 #[test]
 fn ac240_the_upgrade_lists_the_questions_kept_so_far_and_closes_the_cards_nobody_worked_on() {
-    let path = crate::testutil::fresh_dir("store-schema84").join("kanban.sqlite");
+    let path = crate::testutil::fresh_dir("store-schema85").join("kanban.sqlite");
     let mut db = Connection::open(&path).unwrap();
     db.pragma_update(None, "foreign_keys", "ON").unwrap();
-    upgrade(&mut db, &path, &MIGRATIONS[..83]).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..84]).unwrap();
     db.execute_batch(OLD_CARDS).unwrap();
     drop(db);
     let read = |sql: &str| {

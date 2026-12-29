@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! AC-240: the questions an older terminum kept, most as cards that waited for the owner. The store's change lists
-//! each without words (schema84.sql); this, in the opening transaction, writes them, keeps what the owner answered,
+//! each without words (schema85.sql); this, in the opening transaction, writes them, keeps what the owner answered,
 //! and closes a card nobody worked on. Done once: a listed question has its words afterwards.
 
 use rusqlite::{OptionalExtension, Transaction};

@@ -63,16 +63,27 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
         return Ok(());
     }
 
+    // A run the owner was alerted of joins that incident without another alert until its spend grew by half (AC-224).
+    let covered = match rule {
+        Rule::CostOutlier => super::runaway::covered(tx, project, fingerprint, finding)?,
+        _ => None,
+    };
+    let anew = finding.raised.is_some() && covered.is_none();
     // Only fresh critical evidence extends the grouping window. A level or measurement change
-    // against unchanged evidence updates the current incident, even after that window; so does an
-    // author's finding that shrank or was reworded while its incident is open: nothing new was declared.
-    let stale = same_evidence || match &prior {
+    // against unchanged evidence updates the current incident, even after that window, unless a run alerts anew; so
+    // does an author's finding that shrank or was reworded while its incident is open: nothing new was declared.
+    let stale = !anew && (same_evidence || match &prior {
         Some(m) if rule.authored() && value <= m.value => is_open(tx, m.incident)?,
         _ => false,
-    };
-    let (incident, opened) = match &prior {
-        Some(m) if level < 3 || stale => (m.incident, false),
-        _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), at)?,
+    });
+    let (incident, opened) = match (&prior, covered) {
+        (Some(m), covered) if level < 3 || stale || covered.is_some() => (m.incident, false),
+        (None, Some(id)) => {
+            reopen(tx, id, at)?;
+            (id, false)
+        }
+        // An acknowledgement covers the money it saw: a run that alerts anew joins no acknowledged incident.
+        _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), !anew, at)?,
     };
     if opened {
         super::thread::ensure(tx, project, incident, at)?;
@@ -98,9 +109,14 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
         super::report_rules::alerted(tx, incident, &finding.evidence)?;
     }
     let kind = if level < 3 || stale { "updated" } else { "signal" };
-    record_signal(tx, project, fingerprint, (rule.id(), finding.metric, kind),
+    let event = record_signal(tx, project, fingerprint, (rule.id(), finding.metric, kind),
         Member { incident, level, value, threshold, urgent, evidence_hash: evidence_hash.to_vec() }, at)?;
-    line_queue::enqueue(tx, incident, if opened { Kind::Opened } else { Kind::Updated }, false)?;
+    if covered.is_some() {
+        line_queue::refresh(tx, incident, false)?;
+    } else {
+        record_alert(tx, &super::signals::get(tx, project, fingerprint)?, event, incident, at)?;
+        line_queue::enqueue(tx, incident, if opened { Kind::Opened } else { Kind::Updated }, false)?;
+    }
     if let Some(old) = prior.filter(|m| m.incident != incident)
         && !close_if_clear(tx, old.incident, at, Some(incident), old.urgent)?
     {
@@ -112,8 +128,9 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
     Ok(())
 }
 
+/// Adds the reading to its incident's timeline and answers its event.
 fn record_signal(tx: &Transaction, project: &str, fingerprint: &str, words: (&str, &str, &str),
-    member: Member, at: i64) -> Result<(), String>
+    member: Member, at: i64) -> Result<i64, String>
 {
     super::thread::anchor_live(tx, project, fingerprint, member.incident, at)?;
     let event: i64 = tx.query_row("INSERT INTO supervisor_incident_events
@@ -121,21 +138,27 @@ fn record_signal(tx: &Transaction, project: &str, fingerprint: &str, words: (&st
         VALUES (?1, ?2, ?3, 'system', ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
         params![member.incident, at, words.2, fingerprint, words.0, words.1, member.level, member.value, member.threshold],
         |r| r.get(0)).map_err(sql)?;
-    let signal = super::signals::get(tx, project, fingerprint)?;
-    super::outcomes::record(tx, &signal, super::outcomes::Kind::Alert, &event.to_string(), &member.incident.to_string(), "", at)?;
     tx.execute("INSERT INTO supervisor_incident_signals VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
         ON CONFLICT (fingerprint) DO UPDATE SET incident = excluded.incident, level = excluded.level,
           evidence_hash = excluded.evidence_hash, value = excluded.value, threshold = excluded.threshold,
           event = excluded.event, urgent = excluded.urgent",
         (fingerprint, member.incident, member.level, &member.evidence_hash, member.value,
-            member.threshold, event, member.urgent)).map(drop).map_err(sql)
+            member.threshold, event, member.urgent)).map_err(sql)?;
+    Ok(event)
 }
 
-fn find_or_open(tx: &Transaction, project: &str, subject: (&str, &str), at: i64) -> Result<(i64, bool), String> {
+/// The decision to alert on `event`, judged later (AC-246), with the runaway raise it stood on (`runaway::covered`).
+fn record_alert(tx: &Transaction, signal: &super::Signal, event: i64, incident: i64, at: i64) -> Result<(), String> {
+    let raised = signal.raised.as_ref().map(super::signals::encode).transpose()?.unwrap_or_default();
+    super::outcomes::record(tx, signal, super::outcomes::Kind::Alert, &event.to_string(), &incident.to_string(), &raised, at)
+}
+
+/// The subject's open incident that fired within the grouping window, an acknowledged one only if `acknowledged`, else a new one.
+fn find_or_open(tx: &Transaction, project: &str, subject: (&str, &str), acknowledged: bool, at: i64) -> Result<(i64, bool), String> {
     let related = tx.query_row("SELECT id FROM supervisor_incidents
         WHERE project = ?1 AND subject_kind = ?2 AND subject_id = ?3 AND closed_at IS NULL
-          AND last_firing_at BETWEEN ?4 AND ?5 ORDER BY last_firing_at DESC, id DESC LIMIT 1",
-        (project, subject.0, subject.1, at - GROUP_WINDOW, at), |r| r.get::<_, i64>(0))
+          AND last_firing_at BETWEEN ?4 AND ?5 AND (?6 OR acknowledged_at IS NULL) ORDER BY last_firing_at DESC, id DESC LIMIT 1",
+        (project, subject.0, subject.1, at - GROUP_WINDOW, at, acknowledged), |r| r.get::<_, i64>(0))
         .optional().map_err(sql)?;
     if let Some(id) = related {
         tx.execute("UPDATE supervisor_incidents SET last_firing_at = ?2 WHERE id = ?1", (id, at)).map_err(sql)?;
@@ -165,12 +188,13 @@ fn join(tx: &Transaction, signal: &super::Signal, incident: i64, kind: &str, at:
     let member = Member { incident, level: signal.level, value: signal.measure.value,
         threshold: signal.measure.threshold, urgent: signal.charter_breach || signal.scores.reversibility == 3,
         evidence_hash: Sha256::digest(evidence).to_vec() };
-    record_signal(tx, &signal.project, &signal.fingerprint, (&signal.detector, &signal.metric, kind), member, at)
+    let event = record_signal(tx, &signal.project, &signal.fingerprint, (&signal.detector, &signal.metric, kind), member, at)?;
+    record_alert(tx, signal, event, incident, at)
 }
 
 /// Open, or find within the grouping window, the incident of a signal's subject.
 fn open_for(tx: &Transaction, signal: &super::Signal, at: i64) -> Result<(i64, bool), String> {
-    let (id, opened) = find_or_open(tx, &signal.project, (&signal.subject_kind, &signal.subject_id), at)?;
+    let (id, opened) = find_or_open(tx, &signal.project, (&signal.subject_kind, &signal.subject_id), true, at)?;
     if opened { super::thread::ensure(tx, &signal.project, id, at)?; }
     Ok((id, opened))
 }
@@ -250,6 +274,18 @@ fn close_if_clear(tx: &Transaction, id: i64, at: i64, continued: Option<i64>, ur
         line_queue::enqueue(tx, id, notice, urgent)?;
     }
     Ok(changed != 0)
+}
+
+/// The cause of an acknowledged incident is active again (AC-224): its card is back, and no all-clear goes out. Its
+/// grouping window is over: nobody acknowledged what else fires on its subject from here on.
+fn reopen(tx: &Transaction, id: i64, at: i64) -> Result<(), String> {
+    let closed = tx.execute("UPDATE supervisor_incidents SET closed_at = NULL, last_firing_at = min(last_firing_at, ?2)
+        WHERE id = ?1 AND closed_at IS NOT NULL", (id, at - GROUP_WINDOW - 1)).map_err(sql)?;
+    if closed != 0 {
+        super::thread::reopen(tx, id, at)?;
+        line_queue::withdraw_all_clear(tx, id)?;
+    }
+    Ok(())
 }
 
 pub(super) fn revision(tx: &Transaction) -> Result<i64, String> {

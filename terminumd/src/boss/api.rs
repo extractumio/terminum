@@ -23,6 +23,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/task-projects/{id}/boss/restart", post(restart))
         .route("/api/task-projects/{id}/boss/journal", get(rows))
         .route("/api/task-projects/{id}/boss/journal/{row}/remarks", post(remark))
+        .merge(super::constitution::routes())
 }
 
 /// The tab's answer: the seat, the pool's agents with those that can hold it, and its past chapters.

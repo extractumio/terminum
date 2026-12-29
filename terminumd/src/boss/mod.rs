@@ -4,10 +4,14 @@
 //! roles/boss.rs's.
 
 mod api;
+pub(crate) mod brief;
+mod constitution;
 pub(crate) mod journal;
 pub(crate) mod lives;
+pub(crate) mod notes;
 pub(crate) mod seat;
 pub(crate) mod start;
+mod texts;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -118,6 +122,7 @@ fn row(s: &Seat, asks: bool) -> Value {
         (State::On, Some(cause)) => ("stopped", format!("The Boss does not start: {cause}")),
         (State::On, None) if asks && !s.heard => ("on", "The Boss's agent asks something before it starts: answer in its terminal".into()),
         (State::On, None) if !s.heard || s.again.is_some() => ("on", "The Boss is starting".into()),
+        (State::On, None) if s.owed.as_ref().is_some_and(|o| o.unread(ops::now())) => ("on", "The Boss has not read its brief: press Restart".into()),
         (State::On, None) => ("on", String::new()),
     };
     json!({"state": state, "key": s.pane, "says": says})
@@ -251,7 +256,7 @@ async fn act(app: &Shared, s: &Seat, seen: Seen) -> Result<bool, String> {
         tracing::info!(event = "boss.seat", project = %s.project, due = ?due);
     }
     if due == Due::Nothing {
-        return Ok(false);
+        return match place { Some((server, pane)) => brief::give(app, s, &server, &pane).await, None => Ok(false) };
     }
     match (due, place) {
         (Due::Start { why, failed }, place) => again(app, s, place, &why, failed).await,
