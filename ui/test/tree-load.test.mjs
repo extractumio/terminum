@@ -12,7 +12,7 @@ const { Pager } = await load("src/tree-load.ts", { plugins: [stubs({
     export const dirname = (p) => p.slice(0, p.lastIndexOf("/"));
     ${DEFERRED_API}`,
 })] });
-const listing = (gen, names) => ({ status: "ok", gen, total: 2, writable: true, entries: names.map((n) => ({ n })) });
+const listing = (gen, names) => ({ status: "ready", gen, total: 2, writable: true, entries: names.map((n) => ({ n })) });
 
 function setup() {
   globalThis.__calls = [];
@@ -110,7 +110,7 @@ test("AC-35 a failed or missing lookup never returns an index without its row", 
     else globalThis.__calls[0].resolve({ gen: 2, located: fail === "missing" ? null : 0 });
     await tick();
     if (fail === "page") globalThis.__calls[1].reject(new Error("offline"));
-    if (fail === "gone") globalThis.__calls[1].resolve(listing(3, ["other"]));
+    if (fail === "gone") for (const ask of [1, 2]) { globalThis.__calls[ask].resolve(listing(3, ["other"])); await tick(); }   // once more: the first may predate the lookup
     assert.equal(await found, null, fail);
   }
 });
@@ -201,7 +201,7 @@ function two(gen = 10) {
   return {
     n, asked, all: Promise.all(reads), first: (page) => n.pages.get(page)?.[0]?.n,
     /** Answers the newest request for `page`: listing `gen` of `total` rows, its first row named by both. */
-    async answer(page, gen, total = 1205) { asked(page).at(-1).resolve({ ...listing(gen, [`${gen}/${page}`]), total }); await tick(); },
+    async answer(page, gen, total = 1205) { asked(page).at(-1).resolve({ ...listing(gen, [`${gen}-${page}`]), total }); await tick(); },
     async gone(page) { asked(page).at(-1).resolve({ ...listing(0, []), total: 0, status: "error", error: "gone" }); await tick(); },
     async fail(page) { asked(page).at(-1).reject(new Error("host unreachable")); await tick(); },
   };
@@ -211,17 +211,17 @@ test("AC-61 of two pages asked together, the older listing's never replaces the 
   const { n, asked, all, first, answer } = two();
   await answer(1, 12, 1100);
   await answer(2, 11);
-  assert.deepEqual([n.gen, n.total, first(1), first(2)], [12, 1100, "12/1", undefined]);
+  assert.deepEqual([n.gen, n.total, first(1), first(2)], [12, 1100, "12-1", undefined]);
   await answer(2, 12, 1100);
   await all;
-  assert.deepEqual([n.gen, first(1), first(2), asked(2).length, n.pending.size], [12, "12/1", "12/2", 2, 0]);
+  assert.deepEqual([n.gen, first(1), first(2), asked(2).length, n.pending.size], [12, "12-1", "12-2", 2, 0]);
 });
 
 test("AC-61 two pages of one listing are asked for once each", async () => {
   const same = two();
   await same.answer(1, 11); await same.answer(2, 11);
   await same.all;
-  assert.deepEqual([same.first(1), same.first(2), globalThis.__calls.length], ["11/1", "11/2", 2]);
+  assert.deepEqual([same.first(1), same.first(2), globalThis.__calls.length], ["11-1", "11-2", 2]);
 });
 
 test("AC-61 a folder found gone is not brought back by the older page beside it", async () => {
@@ -238,10 +238,22 @@ test("AC-61 a page's request that fails after another page brought a newer listi
   const { n, all, first, answer, fail } = two();
   await answer(1, 11);
   await fail(2);
-  assert.deepEqual([n.error, first(1)], [undefined, "11/1"]);
+  assert.deepEqual([n.error, first(1)], [undefined, "11-1"]);
   await fail(2);
   await all;
   assert.equal(n.error, "host unreachable");
+});
+
+test("AC-61 a lookup that joined a page asked before a restart finds the entry in the new process's listing, whatever its number", async () => {
+  const { n, pager } = setup();
+  n.children.clear(); n.gen = 90;
+  const old = pager.load(n, 0), found = pager.locate(n, "shots");
+  globalThis.__calls[1].resolve({ gen: 1, located: 0 });
+  await tick();
+  globalThis.__calls[0].resolve(listing(90, ["a"]));
+  await old; await tick();
+  globalThis.__calls[2].resolve(listing(1, ["shots", "a"]));
+  assert.equal(await found, 0);
 });
 
 test("AC-61 a page whose folder changes with every answer is given up, not asked for without end", async () => {

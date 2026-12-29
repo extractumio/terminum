@@ -144,8 +144,8 @@ export class Pager {
     const page = Math.floor(r.located / PAGE);
     if (r.gen !== n.gen || !n.pages.has(page)) {
       await this.load(n, page);
-      // A read already in flight can predate the locate. Once it settles, ask afresh.
-      if (epoch === this.host.epoch && !n.error && n.gen < r.gen) await this.load(n, page);
+      // A read already in flight can predate the locate. Once it settled without the entry, ask afresh.
+      if (epoch === this.host.epoch && !n.error && n.gen !== r.gen && this.cached(n, name) === null) await this.load(n, page);
     }
     return epoch === this.host.epoch ? this.cached(n, name) : null;
   }
