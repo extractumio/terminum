@@ -17,9 +17,6 @@ a real Sonnet model in the seat, woken twice (scripts/boss_real_wakes.py).
 import json
 import os
 from pathlib import Path
-import re
-import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -28,8 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_boss_typing as sessions  # noqa: E402
 from boss_real_wakes import real_wakes  # noqa: E402
 from e2e_boss import Seat  # noqa: E402
-from e2e_boss_brief import Seated  # noqa: E402
-from e2e_boss_history import Billing, Model, offline  # noqa: E402
+from e2e_boss_brief import claude_for, Mind, no_claude, Seated  # noqa: E402
+from e2e_boss_history import Billing  # noqa: E402
 from e2e_ws import BIN, Terminumd, check, summary, wait_for  # noqa: E402
 
 REAL = os.environ.get("TM_TEST_REAL_BOSS") == "1"
@@ -204,41 +201,31 @@ def off(boss, billing):
     check("AC-323 told by the brief, no prompt repeats them", not boss.times(made) and ("The owner's remark", "done", "Given to the Boss with its brief.") in boss.rows(), boss.rows()[-3:])
 
 
-class Mind(Model):
-    """The model's stand-in in the seat: it reads the brief it is asked to, and keeps what each prompt carried."""
-    given = []
+class Woken(Mind):
+    """The model's stand-in in the seat, which keeps what each wake's prompt carried."""
+    wakes = []
 
     def reply(self, said, parts, asked):
-        brief = re.search(r"Your brief is (brief_\d+)\.", said)
-        if brief and any(t["name"] == "mcp__terminum__execute_tool" for t in asked.get("tools", [])) and not any(p.get("type") == "tool_result" for p in parts):
-            return [{"type": "tool_use", "id": "toolu_1", "name": "mcp__terminum__execute_tool", "input": {"name": "get_brief", "arguments": {"id": brief[1]}}}], "tool_use"
         if WORDS in said:
-            Mind.given.append(said)
-        return [{"type": "text", "text": "Nothing is open."}], "end_turn"
+            self.wakes.append(said)
+        return super().reply(said, parts, asked)
 
 
 def claude_itself(t, boss, billing, work):
     """Facts as long as they get: its client gives them to the model whole, never as a file's name."""
-    program = None if os.environ.get("TM_TEST_NO_CLAUDE") == "1" else shutil.which("claude", path=os.environ["PATH"])
-    if not program:
-        print("SKIP Claude Code in the seat: no claude on the PATH, or TM_TEST_NO_CLAUDE=1")
+    if no_claude():
         return
     boss.tool("note", text="A note to remark on.")
-    model, env = offline(t, work, Mind)
-    (boss.seat.dir / "claude").write_text(f'#!/bin/sh\n{env}exec {shlex.quote(program)} "$@"\n')
-    try:
+    with claude_for(t, boss.seat, work, Woken):
         boss.restart()
         wait_for(lambda: tmux("capture-pane", "-p", "-t", boss.pane()), lambda s: "Nothing is open." in s, 60)
-        row = boss.act()
         remarks = [f"{'Mind the words. ' * 61}The end of {n:02}." for n in range(12)]     # each of nearly 1,000 characters, the most: more than one prompt holds
+        row = boss.act()
         for text in remarks:
             boss.remark(row, text)
-        given = wait_for(lambda: Mind.given, lambda g: all(any(text in one for one in g) for text in remarks), 60)
+        given = wait_for(lambda: Woken.wakes, lambda g: all(any(text in one for one in g) for text in remarks), 60)
         check("AC-323 Claude Code gives its model every fact whole, what one prompt cannot hold with the next", all(sum(text in one for one in given) == 1 for text in remarks) and not any("Output too large" in one or "persisted" in one for one in given) and len(given) > 1, [[len(one), one[:300]] for one in given])
         check("AC-323 the first says how many wait", any(" for the next prompt, as this one is full." in one for one in given[:-1]) and " for the next prompt" not in given[-1], [one[:600] for one in given])
-    finally:
-        model.shutdown()
-        model.server_close()
 
 
 def woken(t, boss, billing, work):

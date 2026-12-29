@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::app::Shared;
-use crate::boss::lives::{self, Began, End, Heard};
+use crate::boss::lives::{self, Began, End, Heard, Over};
 use crate::boss::seat::{self, Change};
 use crate::page::projects::Project;
 use crate::tasks::ops::NewTask;
@@ -42,16 +42,16 @@ fn members(tx: &Transaction, b: &[&str], p: &[&str], at: i64) -> Result<(), Stri
     lives::settled(tx, &Saved { list: vec![project("b", b), project("p", p)], ..Saved::default() }, at * 1000)
 }
 
-fn hears(tx: &Transaction, key: &str, session: &str, turn: Option<&str>, end: Option<End>, at: i64) -> Result<(), String> {
-    lives::heard(tx, &Heard { key: key.into(), agent: "claude".into(), session: session.into(), path: format!("/t/{session}"), began: Began::Before, turn: turn.map(|t| (t.into(), "human".into())), end, at: at * 1000 })
-}
-
 fn prompts(tx: &Transaction, key: &str, session: &str, turn: &str, at: i64) -> Result<(), String> {
-    hears(tx, key, session, Some(turn), None, at)
+    lives::heard(tx, &Heard { key: key.into(), agent: "claude".into(), session: session.into(), path: format!("/t/{session}"), began: Began::Before, turn: Some((turn.into(), "human".into())), at: at * 1000 })
 }
 
-fn ends(tx: &Transaction, key: &str, session: &str, turn: &str, how: &'static str, at: i64) -> Result<(), String> {
-    hears(tx, key, session, None, Some(End::Turn(turn.into(), how)), at)
+fn over(tx: &Transaction, session: &str, end: End, at: i64) -> Result<(), String> {
+    lives::ended(tx, &Over { agent: "claude".into(), session: session.into(), end, at: at * 1000 })
+}
+
+fn ends(tx: &Transaction, session: &str, turn: &str, how: &'static str, at: i64) -> Result<(), String> {
+    over(tx, session, End::Turn(turn.into(), how), at)
 }
 
 fn turns_due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
@@ -62,9 +62,14 @@ fn turns_due(tx: &Transaction, now: i64) -> Result<Vec<String>, String> {
 fn raised(tx: &Transaction, now: i64) -> Result<usize, String> {
     let due = find::ended(tx, "b", SEAT, NOW - 8900, now)?;
     for e in &due {
-        raise(tx, "b", &find::of_turn(e, "Parser", None), now)?;
+        raise(tx, "b", &e.event("Parser".into(), None), now)?;
     }
     Ok(due.len())
+}
+
+/// Raises the wake of each task that waits since `from`.
+fn asks(tx: &Transaction, from: i64, now: i64) -> Result<(), String> {
+    find::asked(tx, "b", from)?.iter().try_for_each(|e| raise(tx, "b", e, now).map(drop))
 }
 
 fn other(tx: &Transaction, n: i64, at: i64) -> Result<bool, String> {
@@ -86,7 +91,7 @@ async fn ac323_a_turn_s_end_wakes_once_after_five_minutes() {
     let app = billing("wakes-turn");
     app.tasks.with(|tx| {
         assert_eq!(turns_due(tx, NOW)?, [""; 0], "it runs");
-        ends(tx, SEVEN, "one", "p1", "asks", NOW - 400)?;
+        ends(tx, "one", "p1", "asks", NOW - 400)?;
         assert_eq!(turns_due(tx, NOW - 101)?, [""; 0], "not five minutes yet");
         assert_eq!(turns_due(tx, NOW - 100)?, ["p1"]);
         assert_eq!((raised(tx, NOW)?, raised(tx, NOW)?), (1, 0), "one wake for one end");
@@ -95,11 +100,11 @@ async fn ac323_a_turn_s_end_wakes_once_after_five_minutes() {
         assert_eq!((raised(tx, NOW + 300_000)?, journal_rows(tx)?), (0, vec![("Turn ended".into(), "done Given.".into())]));
         // the seat's own turn is none
         prompts(tx, SEAT, "boss", "s1", NOW - 500)?;
-        ends(tx, SEAT, "boss", "s1", "ended", NOW - 400)?;
+        ends(tx, "boss", "s1", "ended", NOW - 400)?;
         assert_eq!(turns_due(tx, NOW)?, [""; 0]);
         // one over before the seat was turned on
         prompts(tx, SEVEN, "one", "p2", NOW - 9400)?;
-        ends(tx, SEVEN, "one", "p2", "ended", NOW - 9300)?;
+        ends(tx, "one", "p2", "ended", NOW - 9300)?;
         assert_eq!(turns_due(tx, NOW)?, [""; 0]);
         Ok(())
     }).unwrap();
@@ -111,14 +116,14 @@ async fn ac323_an_end_heard_late_or_never_begun_is_put_in_its_place() {
     app.tasks.with(|tx| {
         let last = |tx: &Transaction| tx.query_row("SELECT turn, how, at FROM last_turns", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?))).map_err(sql);
         prompts(tx, SEVEN, "one", "p2", NOW - 600)?;
-        ends(tx, SEVEN, "one", "p1", "ended", NOW - 599)?;
+        ends(tx, "one", "p1", "ended", NOW - 599)?;
         assert_eq!(last(tx)?, ("p2".into(), None, NOW - 600), "a later turn has begun");
-        ends(tx, SEVEN, "one", "p2", "ended", NOW - 500)?;
-        ends(tx, SEVEN, "one", "p2", "asks", NOW - 100)?;
+        ends(tx, "one", "p2", "ended", NOW - 500)?;
+        ends(tx, "one", "p2", "asks", NOW - 100)?;
         assert_eq!(last(tx)?, ("p2".into(), Some("ended".into()), NOW - 500), "the pane's mark says again what the hooks said");
-        ends(tx, SEVEN, "one", "p3", "asks", NOW - 50)?;
+        ends(tx, "one", "p3", "asks", NOW - 50)?;
         assert_eq!(last(tx)?, ("p3".into(), Some("asks".into()), NOW - 50), "it began while terminumd was down");
-        hears(tx, SEVEN, "one", None, Some(End::Agent), NOW)?;
+        over(tx, "one", End::Agent, NOW)?;
         assert!(last(tx).is_err(), "its agent ended: no turn waits for anybody");
         Ok(())
     }).unwrap();
@@ -128,14 +133,14 @@ async fn ac323_an_end_heard_late_or_never_begun_is_put_in_its_place() {
 async fn ac323_a_session_that_left_takes_its_wakes_and_turns_with_it() {
     let app = billing("wakes-left");
     app.tasks.with(|tx| {
-        ends(tx, SEVEN, "one", "p1", "ended", NOW - 400)?;
+        ends(tx, "one", "p1", "ended", NOW - 400)?;
         members(tx, &[SEAT], &[SEVEN], NOW - 200)?;
         assert_eq!(turns_due(tx, NOW)?, [""; 0], "it is Payroll's now");
         assert!(find::ended(tx, "p", "", NOW - 8900, NOW)?.is_empty(), "and its end was Billing's");
         members(tx, &[SEAT, SEVEN], &[], NOW - 100)?;
         assert_eq!(turns_due(tx, NOW)?, [""; 0], "back again: that end is of the time before");
         prompts(tx, SEVEN, "one", "p2", NOW + 10)?;
-        ends(tx, SEVEN, "one", "p2", "ended", NOW + 20)?;
+        ends(tx, "one", "p2", "ended", NOW + 20)?;
         assert_eq!(raised(tx, NOW + 400)?, 1);
         assert_eq!(standing(tx, "b", NOW + 400)?.len(), 1);
         members(tx, &[SEAT], &[SEVEN], NOW + 500)?;
@@ -148,23 +153,23 @@ async fn ac323_a_session_that_left_takes_its_wakes_and_turns_with_it() {
 async fn ac323_a_new_turn_or_an_answered_task_ends_its_wake() {
     let app = billing("wakes-passed");
     app.tasks.with(|tx| {
-        ends(tx, SEVEN, "one", "p1", "ended", NOW - 400)?;
+        ends(tx, "one", "p1", "ended", NOW - 400)?;
         raised(tx, NOW)?;
         prompts(tx, SEVEN, "one", "p2", NOW + 1)?;
         assert!(standing(tx, "b", NOW + 2)?.is_empty());
         let id = ops::create(tx, HUMAN, NewTask { title: "Pay twice".into(), text: "body".into(), project: Some("b".into()), ..Default::default() }, NOW)?.id;
-        find::asked(tx, "b", NOW - 8900, NOW)?;
+        asks(tx, NOW - 8900, NOW)?;
         assert!(standing(tx, "b", NOW)?.is_empty(), "it waits for nobody");
         ops::move_to(tx, HUMAN, &id, "WAIT FOR HUMAN", NOW + 3)?;
-        for _ in 0..2 { find::asked(tx, "b", NOW - 8900, NOW + 4)?; }
+        for _ in 0..2 { asks(tx, NOW - 8900, NOW + 4)?; }
         assert_eq!(standing(tx, "b", NOW + 4)?.iter().map(|w| w.kind).collect::<Vec<_>>(), [Kind::Asks], "once");
         // out and in again: the first entry is history, the second is news
         ops::move_to(tx, HUMAN, &id, "TODO", NOW + 5)?;
         ops::move_to(tx, HUMAN, &id, "WAIT FOR HUMAN", NOW + 5)?;
-        find::asked(tx, "b", NOW - 8900, NOW + 6)?;
+        asks(tx, NOW - 8900, NOW + 6)?;
         assert_eq!((standing(tx, "b", NOW + 6)?.len(), states(tx)?), (1, vec!["gone".into(), "gone".into(), "waiting".to_string()]));
         // one that waited before the seat was turned on is no news
-        find::asked(tx, "b", NOW + 60, NOW + 60)?;
+        asks(tx, NOW + 60, NOW + 60)?;
         assert_eq!(states(tx)?.len(), 3);
         Ok(())
     }).unwrap();
@@ -268,6 +273,12 @@ async fn ac323_silent_subagents_wake_once_in_any_session() {
         // it ended: nothing is left to tell
         look(NOW + 1830, Some(crate::tmux::hookstate::subs::SubsSeen { all: Vec::new(), ..seen.clone() }))?;
         assert!(standing(tx, "b", NOW + 1830)?.is_empty());
+        // its agent ended, whose end no event of its subagents tells: their clocks go too
+        look(NOW + 1860, Some(seen.clone()))?;
+        let clocks = || tx.query_row("SELECT count(*) FROM quiet_subs", [], |r| r.get::<_, i64>(0)).map_err(sql);
+        assert_eq!(clocks()?, 2);
+        over(tx, "one", End::Agent, NOW + 1870)?;
+        assert_eq!(clocks()?, 0);
         Ok(())
     }).unwrap();
 }
@@ -312,7 +323,7 @@ async fn ac323_a_question_is_told_with_its_kind_options_and_the_recommended() {
     let wakes = app.tasks.with(|tx| {
         let id = ops::create(tx, HUMAN, NewTask { title: "Pay twice".into(), text: "body".into(), project: Some("b".into()), ..Default::default() }, NOW)?;
         crate::tasks::comments::wait_for_owner(tx, HUMAN, &id, "Which of them?\nIt matters.", &question, NOW + 1)?;
-        find::asked(tx, "b", NOW - 8900, NOW + 2)?;
+        asks(tx, NOW - 8900, NOW + 2)?;
         let row = journal::open(tx, "b", &New { kind: "act", what: "add_comment", task: Some(&id.id), ..New::default() }, NOW)?;
         journal::remark(tx, "b", row, "Never pay twice", NOW + 3)?;
         standing(tx, "b", NOW + 4)

@@ -7,12 +7,13 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 
-use super::{quiet, raise, standing, Event, Kind, Wake, LATEST};
+use super::{known, quiet, raise, sorted, standing, Event, Kind, Wake, LATEST};
 use crate::app::Shared;
 use crate::boss::lives;
 use crate::boss::seat::Seat;
 use crate::dispatcher::scale;
-use crate::tasks::api::store;
+use crate::tasks::api::{snapshot, store};
+use crate::tasks::marks;
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::HUMAN;
 
@@ -39,48 +40,64 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
         tracing::warn!(event = "boss.subagents", project = %seat.project, %error);
     }
     let (project, pane) = (seat.project.clone(), seat.pane.clone().unwrap_or_default());
-    let (ended, waiting) = store(app, move |tx| {
-        let (now, from) = (ops::now(), tx.query_row("SELECT wakes_from FROM boss_seats WHERE project = ?1", [&project], |r| r.get(0)).map_err(sql)?);
-        asked(tx, &project, from, now)?;
-        Ok((ended(tx, &project, &pane, from, now)?, standing(tx, &project, now)?))
+    // most beats find nothing new, and leave the store's writer to others
+    let (from, asking, ended, waiting, passed) = snapshot(app, move |tx| {
+        let from = tx.query_row("SELECT wakes_from FROM boss_seats WHERE project = ?1", [&project], |r| r.get(0)).map_err(sql)?;
+        let (waiting, gone) = sorted(tx, &project)?;
+        Ok((from, !asked(tx, &project, from)?.is_empty(), ended(tx, &project, &pane, from, ops::now())?, waiting, !gone.is_empty()))
     }).await?;
-    let mut nobodys = Vec::new();
-    for turn in ended {
-        if !app.hooks.working(&turn.key) && !at_hand(app, &turn.key).await {
-            let title = crate::page::sent::title_of(app, &turn.key);
-            nobodys.push((turn, title));
-        }
-    }
-    if nobodys.is_empty() {
+    let nobodys = futures_util::future::join_all(ended.into_iter().map(|turn| async move { unanswered(app, &turn.key).await.then_some(turn) })).await;
+    let nobodys: Vec<(Ended, String)> = nobodys.into_iter().flatten().map(|turn| { let title = crate::page::sent::title_of(app, &turn.key); (turn, title) }).collect();
+    if !asking && nobodys.is_empty() && !passed {
         return Ok(waiting);
     }
     let project = seat.project.clone();
     store(app, move |tx| {
-        for (turn, title) in &nobodys {
-            let task = crate::tasks::marks::of_session(tx, &turn.key)?.into_iter().next();
-            raise(tx, &project, &of_turn(turn, title, task.as_deref()), ops::now())?;
+        let now = ops::now();
+        for event in asked(tx, &project, from)? {
+            raise(tx, &project, &event, now)?;
         }
-        standing(tx, &project, ops::now())
+        for (turn, title) in nobodys {
+            let task = marks::of_session(tx, &turn.key)?.into_iter().next();
+            raise(tx, &project, &turn.event(title, task), now)?;
+        }
+        standing(tx, &project, now)
     }).await
 }
 
-/// The wake of `turn`, which ended in the session called `title`.
-pub(super) fn of_turn<'a>(turn: &Ended, title: &'a str, task: Option<&'a str>) -> Event<'a> {
-    Event { kind: Kind::Turn, of: format!("{}:{}", turn.conversation, turn.turn), stay: Some(turn.stay), session: Some(title), task, data: json!({"conversation": turn.conversation, "turn": turn.turn}) }
+impl Ended {
+    /// What tells it from every other turn.
+    fn of(&self) -> String {
+        format!("{}:{}", self.conversation, self.turn)
+    }
+
+    /// Its event, in the session called `title`.
+    pub fn event(&self, title: String, task: Option<String>) -> Event {
+        Event { kind: Kind::Turn, of: self.of(), stay: Some(self.stay), session: Some(title), task, data: json!({"conversation": self.conversation, "turn": self.turn}) }
+    }
 }
 
 /// The turns that ended in `project` 5 minutes ago or more, in the stay their session is in now, and told of by no wake;
 /// none of the seat's own, `pane`. Its wake would have come 5 minutes after the end: none before `from`.
 pub(super) fn ended(tx: &Transaction, project: &str, pane: &str, from: i64, now: i64) -> Result<Vec<Ended>, String> {
     let wait = UNANSWERED / scale();
-    ops::rows(tx, &format!("SELECT f.conversation, t.turn, f.key, f.stay FROM (SELECT c.id AS conversation, l.pane_key AS key, s.id AS stay, s.began_at AS came {IN_FRONT}) f
+    let mut all = ops::rows(tx, &format!("SELECT f.conversation, t.turn, f.key, f.stay FROM (SELECT c.id AS conversation, l.pane_key AS key, s.id AS stay, s.began_at AS came {IN_FRONT}) f
         JOIN last_turns t ON t.conversation = f.conversation AND t.how IS NOT NULL AND t.at BETWEEN ?3 AND ?4 AND t.at * 1000 + 999 >= f.came
-        WHERE f.key <> ?2 AND NOT EXISTS (SELECT 1 FROM boss_wakes w WHERE w.project = ?1 AND w.about = 'turn:' || f.conversation || ':' || t.turn)"),
-        (project, pane, from - wait, now - wait), |r| Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)? }))
+        WHERE f.key <> ?2"),
+        (project, pane, from - wait, now - wait), |r| Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)? }))?;
+    let told = all.iter().map(|e: &Ended| known(tx, project, Kind::Turn, &e.of())).collect::<Result<Vec<_>, _>>()?;
+    let mut told = told.into_iter();
+    all.retain(|_| !told.next().unwrap_or(false));
+    Ok(all)
+}
+
+/// Whether the turn that ended in session `key` is nobody's: none runs there, and no human has been at its keys.
+pub(super) async fn unanswered(app: &Shared, key: &str) -> bool {
+    !app.hooks.working(key) && !at_hand(app, key).await
 }
 
 /// Whether a human was at the keys of session `key` within 5 minutes, or nobody can say: before terminumd's start too.
-pub(super) async fn at_hand(app: &Shared, key: &str) -> bool {
+async fn at_hand(app: &Shared, key: &str) -> bool {
     let Some((server, pane)) = app.tmux.resolve(key) else { return true };
     let quiet = Duration::from_secs((UNANSWERED / scale()) as u64);
     if crate::dispatcher::human_at(app, &server, &pane, quiet).await.unwrap_or(true) {
@@ -108,14 +125,17 @@ pub(super) fn entered(tx: &Transaction, project: &str, id: &str) -> Result<Optio
         |r| Ok(Entered { event: r.get(0)?, at: r.get(1)?, words: r.get(2)? })).optional().map_err(sql)
 }
 
-/// Raises a wake for each task that entered WAIT FOR HUMAN since `from`, and waits there.
-pub(super) fn asked(tx: &Transaction, project: &str, from: i64, now: i64) -> Result<(), String> {
+/// The tasks that entered WAIT FOR HUMAN since `from` and wait there, told of by no wake.
+pub(super) fn asked(tx: &Transaction, project: &str, from: i64) -> Result<Vec<Event>, String> {
     let there: Vec<(String, String)> = ops::rows(tx, "SELECT id, slug FROM tasks WHERE project = ?1 AND status = 'WAIT FOR HUMAN' AND archived_at IS NULL", [project], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let mut all = Vec::new();
     for (key, slug) in there {
         let Some(entry) = entered(tx, project, &key)?.filter(|e| e.at >= from) else { continue };
-        raise(tx, project, &Event { kind: Kind::Asks, of: entry.event.clone(), stay: None, session: None, task: Some(&slug), data: json!({"task": key, "event": entry.event}) }, now)?;
+        if !known(tx, project, Kind::Asks, &entry.event)? {
+            all.push(Event { kind: Kind::Asks, of: entry.event.clone(), stay: None, session: None, task: Some(slug), data: json!({"task": key, "event": entry.event}) });
+        }
     }
-    Ok(())
+    Ok(all)
 }
 
 /// `project`'s Boss is turned on at `at`: what came earlier than 15 minutes before wakes it no more.

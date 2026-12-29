@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! How the wakes that wait reach the Boss (`terminum-boss.md` AC-323): fixed words typed into its seat by the gate, and
 //! their facts, never typed, handed to the prompt hook those words start. The facts are owed until that hook says it
-//! printed them; what other words terminumd types with facts goes by `deliver` too.
+//! printed them.
 
 use serde_json::Value;
 
 use super::facts::{self, Facts};
-use super::{behind_a_draft, given, Told, Wake};
+use super::{behind_a_draft, given, Told, Wake, BEHIND_A_DRAFT};
 use crate::app::Shared;
 use crate::boss::seat::{self, Seat, State};
 use crate::boss::{start, typing};
@@ -37,7 +37,7 @@ pub(crate) struct Offer {
 }
 
 /// Whether `prompt` is the words a wake types, whoever pressed Enter on them.
-pub(crate) fn ours(prompt: &str) -> bool {
+pub(in crate::boss) fn ours(prompt: &str) -> bool {
     same_prompt(WORDS, prompt)
 }
 
@@ -54,20 +54,20 @@ pub(in crate::boss) async fn give(app: &Shared, s: &Seat, server: &Server, pane:
     // asked before the facts are gathered: a draft may stand for hours, and each session's screen is read for them
     let Some(front) = idle_exit::read(server, pane).await else { return Ok(false) };
     if let Some(why) = idle_exit::not_idle(app, server, pane, &server.key(pane), "claude", &front, &front.command).await {
-        if why == DRAFT {
+        if why == DRAFT && wakes.iter().filter(|w| !w.kind.owners()).count() > BEHIND_A_DRAFT {
             let project = s.project.clone();
             store(app, move |tx| behind_a_draft(tx, &project, ops::now())).await?;
         }
         return Ok(false);
     }
     match facts::compose(app, &s.project, wakes, facts::OF_A_PROMPT).await? {
-        Some(facts) => deliver(app, s, server, pane, WORDS, "boss.wake", facts).await,
+        Some(facts) => deliver(app, s, server, pane, facts).await,
         None => Ok(false),
     }
 }
 
-/// Types `words` into the seat `s`, `facts` waiting for the prompt hook they start: whether it did.
-async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, words: &str, component: &'static str, facts: Facts) -> Result<bool, String> {
+/// Types the wake's words into the seat `s`, `facts` waiting for the prompt hook they start: whether it did.
+async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Facts) -> Result<bool, String> {
     // a Turn off waits for this, and nothing is typed after it
     let _still = typing::still(app).await;
     let (key, told) = (server.key(pane), facts.told.clone());
@@ -79,12 +79,12 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, words: &st
         app.boss.offers.lock().insert(key.clone(), offer);
         Ok(())
     };
-    let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), words, component, go).await;
+    let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), WORDS, "boss.wake", go).await;
     match &done {
-        Ok(()) => tracing::info!(event = component, project = %s.project, wakes = told.wakes.len(), "typed"),
-        Err(Miss { why, took: None }) => tracing::debug!(event = component, project = %s.project, why, "not yet"),
+        Ok(()) => tracing::info!(event = "boss.wake", project = %s.project, wakes = told.wakes.len(), "typed"),
+        Err(Miss { why, took: None }) => tracing::debug!(event = "boss.wake", project = %s.project, why, "not yet"),
         Err(Miss { why, took }) => {
-            tracing::warn!(event = component, project = %s.project, why, took);
+            tracing::warn!(event = "boss.wake", project = %s.project, why, took);
             // the words may stand in the box: whoever sends them there sends them with their facts
             if *took == Some(false) {
                 app.boss.offers.lock().remove(&key);

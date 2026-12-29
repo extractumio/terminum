@@ -9,6 +9,9 @@ CREATE TABLE last_turns (
   at INTEGER NOT NULL
 ) WITHOUT ROWID;
 
+-- The stays that go on, looked through at each beat of a seat: one that ended is kept 30 days.
+CREATE INDEX session_stays_open ON session_stays (project) WHERE ended_at IS NULL;
+
 -- The subagents at work in the sessions of a project with a Boss, each with the seconds it was seen silent and idle since
 -- it `began` to be so: only looks count, the last one at `looked`. `told`: its silence woke the Boss.
 CREATE TABLE quiet_subs (

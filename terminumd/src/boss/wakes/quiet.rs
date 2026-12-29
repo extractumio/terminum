@@ -4,7 +4,7 @@
 //! a restart of terminumd stops it and does not set it back; time nobody looked at counts for nothing.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
@@ -12,16 +12,13 @@ use serde_json::{json, Value};
 use super::{raise, Event, Kind};
 use crate::app::Shared;
 use crate::boss::seat::Seat;
-use crate::dispatcher::{procs, scale, CPU_ACTIVE};
-use crate::tasks::api::store;
+use crate::dispatcher::{procs, scale, worked, BEAT, GAP};
+use crate::tasks::api::{snapshot, store};
 use crate::tasks::ops::{self, sql};
 use crate::tmux::hookstate::subs::SubsSeen;
 
 /// A subagent silent and idle this long, in seconds, while its main agent waits, wakes the Boss.
 const SILENT: i64 = 20 * 60;
-/// Between two looks; one that comes later than the second adds nothing to a clock.
-const EVERY: i64 = 30;
-const GAP: i64 = 120;
 
 /// The last look at a project's subagents: when, and the processor time of each pane's processes then.
 pub(in crate::boss) struct Looked {
@@ -40,18 +37,18 @@ pub(super) struct Session {
     pub busy: Option<bool>,
 }
 
-/// One look at the subagents of the seat's project, twice a minute.
+/// One look at the subagents of the seat's project, at most one a beat of Dispatcher's walk, whose figures these are.
 pub(super) async fn look(app: &Shared, seat: &Seat) -> Result<(), String> {
     let now = Instant::now();
     let before = {
         let mut all = app.boss.looks.lock();
-        if all.get(&seat.project).is_some_and(|l| now.duration_since(l.at) < Duration::from_millis((EVERY * 1000 / scale()) as u64)) {
+        if all.get(&seat.project).is_some_and(|l| now.duration_since(l.at) < BEAT / scale() as u32) {
             return Ok(());
         }
         all.insert(seat.project.clone(), Looked { at: now, cpu: HashMap::new() }).map(|l| l.cpu).unwrap_or_default()
     };
     let project = seat.project.clone();
-    let open = store(app, move |tx| ops::rows(tx, &format!("SELECT c.id, c.session, l.pane_key, s.id, EXISTS (SELECT 1 FROM quiet_subs q WHERE q.conversation = c.id) {}", super::find::IN_FRONT), [&project],
+    let open = snapshot(app, move |tx| ops::rows(tx, &format!("SELECT c.id, c.session, l.pane_key, s.id, EXISTS (SELECT 1 FROM quiet_subs q WHERE q.conversation = c.id) {}", super::find::IN_FRONT), [&project],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, bool>(4)?)))).await?;
     let mut sessions: Vec<Session> = open.into_iter().filter(|(_, _, key, ..)| Some(key) != seat.pane.as_ref()).filter_map(|(conversation, id, key, stay, kept)| {
         let seen = app.hooks.subs(&key, now);
@@ -64,7 +61,9 @@ pub(super) async fn look(app: &Shared, seat: &Seat) -> Result<(), String> {
     }
     let cpu = processor(app, &sessions).await;
     for s in &mut sessions {
-        s.busy = cpu.get(&s.key).zip(before.get(&s.key)).map(|(now, was)| now - was >= CPU_ACTIVE / scale() as f64);
+        // no agent in front (it was killed, or a page has not said yet): nothing is known of its subagents
+        let there = crate::page::marks::find_item(&app.layout.read(), &s.key).is_some_and(|it| it["agent"].is_string());
+        s.busy = cpu.get(&s.key).zip(before.get(&s.key)).filter(|_| there).map(|(now, was)| worked(*was, *now));
     }
     if let Some(looked) = app.boss.looks.lock().get_mut(&seat.project) {
         looked.cpu = cpu;
@@ -133,7 +132,7 @@ pub(super) fn counted(tx: &Transaction, project: &str, session: &Session, title:
     let Some(first) = due.first() else { return Ok(()) };
     let of = format!("{conversation}:{}:{}", first["sub"].as_str().unwrap_or_default(), first["began"]);
     let task = crate::tasks::marks::of_session(tx, &session.key)?.into_iter().next();
-    raise(tx, project, &Event { kind: Kind::Silent, of, stay: Some(session.stay), session: Some(title), task: task.as_deref(), data: json!({"conversation": conversation, "subs": due}) }, now).map(drop)
+    raise(tx, project, &Event { kind: Kind::Silent, of, stay: Some(session.stay), session: Some(title.into()), task, data: json!({"conversation": conversation, "subs": due}) }, now).map(drop)
 }
 
 impl Clock {

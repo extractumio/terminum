@@ -12,6 +12,7 @@ owner's exchange before a clear.
 TM_TEST_NO_CLAUDE=1, or no claude on the PATH: Claude Code's own part is skipped, and said. TM_TEST_REAL_BOSS=1: a real
 Sonnet model in the seat instead of both (scripts/boss_real.py).
 """
+from contextlib import contextmanager
 from functools import partial
 import json
 import os
@@ -141,19 +142,35 @@ class Mind(Model):
         return [{"type": "text", "text": "It is green."}], "end_turn"
 
 
+@contextmanager
+def claude_for(t, seat, work, mind):
+    """Claude Code itself is what the seat starts next, `mind` its model."""
+    model, env = offline(t, work, mind)
+    (seat.dir / "claude").write_text(f'#!/bin/sh\n{env}exec {shlex.quote(shutil.which("claude", path=os.environ["PATH"]))} "$@"\n')
+    try:
+        yield
+    finally:
+        model.shutdown()
+        model.server_close()
+
+
+def no_claude():
+    """Whether Claude Code's own part is skipped, which is said."""
+    if os.environ.get("TM_TEST_NO_CLAUDE") != "1" and shutil.which("claude", path=os.environ["PATH"]):
+        return False
+    print("SKIP Claude Code in the seat: no claude on the PATH, or TM_TEST_NO_CLAUDE=1")
+    return True
+
+
 def claude_itself(t, boss, seat, work):
-    program = None if os.environ.get("TM_TEST_NO_CLAUDE") == "1" else shutil.which("claude", path=os.environ["PATH"])
-    if not program:
-        print("SKIP Claude Code in the seat: no claude on the PATH, or TM_TEST_NO_CLAUDE=1")
+    if no_claude():
         return
     # nearly 6,000 words of twelve characters: more than the client shows of a tool's answer unless it is asked to
     room = boss.laws()
     long = "\n".join(["Bills are right."] + ["longestword"] * (room["most"] - room["words"] - 120) + [END])
     kept = boss.laws(rev=room["rev"], parts={"goals": long})
     check("AC-320 a long constitution is kept", kept.get("rev") == room["rev"] + 1 and len(long) > 50_000, [kept.get("error"), len(long)])
-    model, env = offline(t, work, Mind)
-    (seat.dir / "claude").write_text(f'#!/bin/sh\n{env}exec {shlex.quote(program)} "$@"\n')
-    try:
+    with claude_for(t, seat, work, Mind):
         boss.restart()
         brief = wait_for(lambda: Mind.given, lambda g: len(g) == 1, 60)[0]
         check("AC-320 Claude Code gives its model the brief whole, the constitution's last word and the records after it", END in brief and "Your last exchanges with the owner" in brief and len(brief) > 50_000, [len(brief), brief[:300], brief[-300:]])
@@ -166,9 +183,6 @@ def claude_itself(t, boss, seat, work):
         after = wait_for(lambda: Mind.given, lambda g: len(g) == 2, 60)[1]
         past = record(after, "Your last exchanges with the owner")
         check("AC-320 after a clear its next brief holds the owner's exchange, and none of terminumd's prompts", [(e["owner"], e["you"]) for e in past] == [("What of BILL-40?", "It is green.")], past)
-    finally:
-        model.shutdown()
-        model.server_close()
 
 
 def main():

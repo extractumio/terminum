@@ -11,7 +11,8 @@ use crate::app::Shared;
 use crate::boss::{journal, kept, lives};
 use crate::cli::commands::plural;
 use crate::plans::Details;
-use crate::tasks::api::store;
+use crate::tasks::api::snapshot;
+use crate::tasks::choices;
 use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
 use crate::tmux::agentstate::State;
@@ -28,7 +29,6 @@ const WIDE: usize = 240;
 const SHORT: usize = 160;
 /// A status block: as many lines that begin with a label of their own ("Tests: …").
 const LABELS: usize = 3;
-const CUT: &str = "…";
 
 /// The facts of wakes as one text, and which ones it tells of.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,7 +74,7 @@ struct Session {
 pub(super) async fn compose(app: &Shared, project: &str, wakes: Vec<Wake>, most: usize) -> Result<Option<Facts>, String> {
     let p = project.to_string();
     let again = wakes.iter().any(|w| w.tries > 0);
-    let (name, kept, left) = store(app, move |tx| {
+    let (name, kept, left) = snapshot(app, move |tx| {
         // one that cannot be told of waits on, and holds up no other
         let kept: Vec<Kept> = wakes.into_iter().filter_map(|w| told(tx, &p, w).inspect_err(|error| tracing::warn!(event = "boss.wake", project = %p, %error)).ok()).collect();
         Ok((ops::project_place(tx, &p)?.0, kept, left_out(tx, &p)?))
@@ -150,7 +150,7 @@ fn asks(tx: &Transaction, project: &str, key: &str) -> Result<(Vec<String>, Opti
     let t = ops::get(tx, &name)?;
     let entry = find::entered(tx, project, key)?.ok_or("The task waits no more.")?;
     let mut least = vec![format!("{} “{}” waits for a human since {}.", t.id, short(&t.title), stamp(entry.at))];
-    let Some(question) = crate::tasks::choices::waiting(tx, &t)? else {
+    let Some(question) = choices::waiting(tx, &t)? else {
         least.push(format!("It has no question of an agent's: {}.", short(&entry.words)));
         return Ok((least, None));
     };
@@ -160,7 +160,7 @@ fn asks(tx: &Transaction, project: &str, key: &str) -> Result<(Vec<String>, Opti
         least.push(format!("Its question is {kind}."));
     }
     let mut lines = Vec::new();
-    let decisions = recorded["decisions"].as_array().cloned().unwrap_or_else(|| if recorded["options"].is_array() { vec![recorded.clone()] } else { Vec::new() });
+    let decisions = choices::each(&recorded);
     for (n, one) in decisions.iter().enumerate() {
         let of = if decisions.len() > 1 { format!(" of question {}", n + 1) } else { String::new() };
         if let Some(best) = one["recommended"].as_str() {
@@ -178,7 +178,7 @@ fn asks(tx: &Transaction, project: &str, key: &str) -> Result<(Vec<String>, Opti
 async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
     let Kept { wake, mut least, mut body, session } = kept;
     if let Some(Session { key, came }) = &session {
-        if wake.kind == Kind::Turn && (app.hooks.working(key) || find::at_hand(app, key).await) {
+        if wake.kind == Kind::Turn && !find::unanswered(app, key).await {
             return None;
         }
         least.insert(0, format!("Session {key} “{}”.", short(&crate::page::sent::title_of(app, key))));
@@ -204,7 +204,8 @@ async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
 /// A line of a body: no control character, no secret, not too long.
 fn body_line(line: &str) -> String {
     let line = crate::sent::redact(&crate::termtext::clean(line, false));
-    match line.char_indices().nth(WIDE) { Some((at, _)) => format!("{}{CUT}", &line[..at]), None => line }
+    let shown = crate::inputs::text::cut(&line, WIDE);
+    if shown.len() < line.len() { format!("{shown}…") } else { line }
 }
 
 /// The last lines of `key`'s screen, or why there are none.
@@ -213,15 +214,14 @@ async fn screen(app: &Shared, key: &str, came: Option<i64>) -> Result<Vec<String
         return Err("It came to your project from another one: its screen, which may show that one's, is not given.".into());
     }
     let (server, pane) = app.tmux.resolve(key).ok_or("Its tmux server is not watched now: its screen is not known.")?;
-    let rows = server.run(format!("capture-pane -p -J -t {pane} -S -{SCREEN}")).await.map_err(|e| format!("Its screen is not known: tmux does not answer: {e}."))?;
-    let shown = crate::lastlines::tail(&[rows.iter().map(|l| crate::termtext::clean(l, false)).collect()], SCREEN);
+    let shown = crate::lastlines::shown(&server, &pane, SCREEN).await.map_err(|e| format!("Its screen is not known: tmux does not answer: {e}."))?;
     Ok(shown.lines().map(str::to_string).collect())
 }
 
 /// Its plan's step and count; of a session that came from another project, only of a plan begun here.
 fn plan(app: &Shared, key: &str, came: Option<i64>) -> String {
-    let details = app.plans.details(key, app.hooks.working(key), crate::auth::store::unix_now());
-    let Some(Details { items, row, .. }) = details.filter(|d| !d.items.is_empty() && came.is_none_or(|came| d.begun as i64 * 1000 >= came)) else { return "It has no plan.".into() };
+    let details = app.plans.details_since(key, app.hooks.working(key), crate::auth::store::unix_now(), came);
+    let Some(Details { items, row, .. }) = details else { return "It has no plan.".into() };
     let at = items.iter().find(|i| i.status == "in_progress").or_else(|| items.iter().find(|i| i.status != "completed"));
     format!("Its plan: {} of {} steps done{}.", row.done, row.total, at.map_or(String::new(), |i| format!(", at “{}”", short(&i.text))))
 }

@@ -66,7 +66,7 @@ fn prompt(chapter: i64) -> String {
 }
 
 /// Whether `text` begins as that prompt does, whatever its chapter: terminumd's words, not the owner's.
-pub(crate) fn asks(text: &str) -> bool {
+pub(super) fn asks(text: &str) -> bool {
     let id = text.strip_prefix(OPENS).and_then(|t| t.strip_prefix(PREFIX));
     id.is_some_and(|t| t.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(THEN))
 }

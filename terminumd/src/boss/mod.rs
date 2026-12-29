@@ -37,6 +37,11 @@ use crate::tasks::ops;
 use crate::tasks::store::DISPATCHER;
 use crate::tmux::Server;
 
+/// Whether `prompt` is words terminumd types into a seat, whoever pressed Enter on them.
+pub(crate) fn ours(prompt: &str) -> bool {
+    brief::asks(prompt) || wakes::ours(prompt)
+}
+
 /// What a seat's pane answers every caller and the page that would type into it or close it (AC-318).
 pub const HANDS_OFF: &str = "That is the project's Boss: only the owner types into it, and nobody closes it.";
 
@@ -64,7 +69,7 @@ pub struct Boss {
     starting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     quits: Mutex<HashMap<String, Instant>>,
     /// main agents' hooks that say where a conversation runs, in the order they came, until the store has them
-    pub(crate) talks: Mutex<Vec<lives::Heard>>,
+    pub(crate) talks: Mutex<Vec<lives::Said>>,
     /// the turn to write them
     hearing: Mutex<()>,
     /// one search at a time reads, for all projects (AC-330, AC-331)

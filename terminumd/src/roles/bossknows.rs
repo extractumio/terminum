@@ -62,7 +62,7 @@ pub(super) fn state(working: bool, ended: Option<(State, String)>, moved: bool) 
 /// plan's items where all were given since, and of the rest, which may be older, nothing.
 pub(super) fn since(app: &Shared, key: &str, came: i64) -> String {
     let now = crate::auth::store::unix_now();
-    let given = app.plans.details(key, app.hooks.working(key), now).filter(|d| !d.items.is_empty() && d.begun as i64 * 1000 >= came);
+    let given = app.plans.details_since(key, app.hooks.working(key), now, Some(came));
     let plan = given.map_or_else(|| "None since then.".into(), |d| plan_lines(&Details { title: None, row: Row { doing: None, ..d.row }, ..d }, now));
     format!("It came to your project from another one, {}: what it did before is not shown, nor its screen, which may still hold it. get_history reads what it did here.\n\nIts plan:\n{plan}", when(came))
 }

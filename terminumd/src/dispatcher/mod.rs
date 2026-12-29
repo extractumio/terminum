@@ -42,7 +42,7 @@ pub mod subscriptions;
 pub(crate) mod start;
 mod typed;
 mod walk;
-pub(crate) use walk::CPU_ACTIVE;
+pub(crate) use walk::worked;
 pub(crate) mod unanswered;
 pub(crate) mod supervisor_rounds;
 pub(crate) mod supervisor_talk;
@@ -84,8 +84,8 @@ pub(crate) use gate::{has_stray, human_at, read as read_screen, seat::{type_into
 pub use walk::run as walking;
 
 /// The walk's beat; a gap over GAP adds nothing to a clock (AC-131).
-const BEAT: Duration = Duration::from_secs(30);
-const GAP: i64 = 120;
+pub(crate) const BEAT: Duration = Duration::from_secs(30);
+pub(crate) const GAP: i64 = 120;
 /// What terminum typed is known for this long, in seconds: the hook's prompt is matched to it (§9).
 const TYPED_FOR: u64 = 300;
 

@@ -139,13 +139,19 @@ pub struct Heard {
     pub began: Began,
     /// the turn a prompt begins, and whose it is
     pub turn: Option<(String, String)>,
-    /// what ended: no conversation or prompt is told of then
-    pub end: Option<End>,
     pub at: i64,
 }
 
-/// What ended in a conversation that is known (AC-323).
-#[derive(Clone, Debug, PartialEq)]
+/// What ended in a conversation (AC-323).
+#[derive(Clone, Debug)]
+pub struct Over {
+    pub agent: String,
+    pub session: String,
+    pub end: End,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug)]
 pub enum End {
     /// its main agent's turn, and how: "asks", "failed" or "ended"
     Turn(String, &'static str),
@@ -153,12 +159,19 @@ pub enum End {
     Agent,
 }
 
+/// What the hooks said, in the order they came.
+#[derive(Clone, Debug)]
+pub enum Said {
+    Heard(Heard),
+    Over(Over),
+}
+
 /// A main agent's hook that names its conversation and its transcript: kept in the order the hooks came. `sender`: whose
 /// its prompt is, unless the agent's own.
 pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     let of = |k: &str| ev[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     if ev["event"] == "SessionEnd" {
-        return over(app, key, of("agent"), of("session"), End::Agent);
+        return over(app, of("agent"), of("session"), End::Agent);
     }
     let (Some(agent), Some(session), Some(path), Some(event)) = (of("agent"), of("session"), of("transcript"), ev["event"].as_str()) else { return };
     let began = match (event, ev["source"].as_str()) {
@@ -168,23 +181,24 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     };
     let whose = if ev["own"] == true { ITS_OWN } else { sender };
     let turn = of("turn").filter(|_| event == "UserPromptSubmit").map(|turn| (turn, whose.to_string()));
-    push(app, Heard { key: key.into(), agent, session, path, began, turn, end: None, at: now_ms() });
+    push(app, Said::Heard(Heard { key: key.into(), agent, session, path, began, turn, at: now_ms() }));
 }
 
 /// Pane `key`'s main agent ended its turn, on its hooks' word or as its screen shows no subagent at work any more.
 pub fn turn_ended(app: &Shared, key: &str) {
     if let Some((agent, session, turn, how)) = app.hooks.turn_ended(key) {
-        over(app, key, Some(agent.into()), Some(session), End::Turn(turn, how));
+        over(app, Some(agent.into()), Some(session), End::Turn(turn, how));
     }
 }
 
-fn over(app: &Shared, key: &str, agent: Option<String>, session: Option<String>, end: End) {
-    let (Some(agent), Some(session)) = (agent, session) else { return };
-    push(app, Heard { key: key.into(), agent, session, path: String::new(), began: Began::Before, turn: None, end: Some(end), at: now_ms() });
+fn over(app: &Shared, agent: Option<String>, session: Option<String>, end: End) {
+    if let (Some(agent), Some(session)) = (agent, session) {
+        push(app, Said::Over(Over { agent, session, end, at: now_ms() }));
+    }
 }
 
-fn push(app: &Shared, heard: Heard) {
-    app.boss.talks.lock().push(heard);
+fn push(app: &Shared, said: Said) {
+    app.boss.talks.lock().push(said);
     let app = app.clone();
     tokio::spawn(async move { caught_up(&app).await });
 }
@@ -196,10 +210,14 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
     // to its end, whoever asked and went away
     off(move || {
         let _turn = app.boss.hearing.lock();
-        let heard_now = app.boss.talks.lock().clone();
-        if !heard_now.is_empty() {
-            app.tasks.with(|tx| heard_now.iter().try_for_each(|h| heard(tx, h))).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
-            app.boss.talks.lock().drain(..heard_now.len());
+        let said = app.boss.talks.lock().clone();
+        if !said.is_empty() {
+            let kept = |tx: &Transaction| said.iter().try_for_each(|s| match s {
+                Said::Heard(h) => heard(tx, h),
+                Said::Over(o) => ended(tx, o),
+            });
+            app.tasks.with(kept).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
+            app.boss.talks.lock().drain(..said.len());
         }
         Ok(())
     }).await
@@ -214,7 +232,7 @@ pub fn marked(app: &Shared, panes: &[super::Pane]) {
             continue;
         }
         if let Some(m) = crate::tmux::turnmark::parse(mark).filter(|m| m.over) {
-            over(app, &key, Some(m.agent.into()), Some(m.session), End::Turn(m.turn, if m.asks { "asks" } else { "ended" }));
+            over(app, Some(m.agent.into()), Some(m.session), End::Turn(m.turn, if m.asks { "asks" } else { "ended" }));
         }
     }
 }
@@ -237,19 +255,25 @@ fn turn_over(tx: &Transaction, number: i64, turn: &str, how: &str, at: i64) -> R
     if stands { turned(tx, number, turn, Some(how), at) } else { Ok(()) }
 }
 
-/// Keeps where conversation `h` runs, and who began its turn; or what ended in it.
+/// The number of the conversation `agent` calls `session`.
+fn number(tx: &Transaction, agent: &str, session: &str) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT id FROM conversations WHERE agent = ?1 AND session = ?2", (agent, session), |r| r.get(0)).optional().map_err(sql)
+}
+
+/// Keeps what ended in a conversation that is known; with its agent, its turn and its subagents' clocks are over.
+pub fn ended(tx: &Transaction, o: &Over) -> Result<(), String> {
+    let Some(number) = number(tx, &o.agent, &o.session)? else { return Ok(()) };
+    match &o.end {
+        End::Turn(turn, how) => turn_over(tx, number, turn, how, o.at),
+        End::Agent => ["last_turns", "quiet_subs"].iter().try_for_each(|table| tx.execute(&format!("DELETE FROM {table} WHERE conversation = ?1"), [number]).map(drop).map_err(sql)),
+    }
+}
+
+/// Keeps where conversation `h` runs, and who began its turn.
 pub fn heard(tx: &Transaction, h: &Heard) -> Result<(), String> {
     let life: Option<i64> = tx.query_row("SELECT l.id FROM session_lives l WHERE l.pane_key = ?1 AND l.gone = 0
         AND EXISTS (SELECT 1 FROM session_stays s WHERE s.life = l.id AND s.ended_at IS NULL)", [&h.key], |r| r.get(0)).optional().map_err(sql)?;
-    let known: Option<i64> = tx.query_row("SELECT id FROM conversations WHERE agent = ?1 AND session = ?2", (&h.agent, &h.session), |r| r.get(0)).optional().map_err(sql)?;
-    if let Some(end) = &h.end {
-        return match (known, end) {
-            (None, _) => Ok(()),
-            (Some(number), End::Turn(turn, how)) => turn_over(tx, number, turn, how, h.at),
-            (Some(number), End::Agent) => tx.execute("DELETE FROM last_turns WHERE conversation = ?1", [number]).map(drop).map_err(sql),
-        };
-    }
-    let number = match (known, life) {
+    let number = match (number(tx, &h.agent, &h.session)?, life) {
         (None, None) => return Ok(()),                       // no project's, and none knew it
         (Some(number), _) => {
             tx.execute("UPDATE conversations SET path = ?2 WHERE id = ?1 AND path <> ?2", (number, &h.path)).map_err(sql)?;

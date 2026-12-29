@@ -11,7 +11,7 @@ use super::bossasked::{asked, kept, read, stands, when, why, SEAT};
 use super::bossread::turns;
 use crate::app::Shared;
 use crate::boss::lives;
-use crate::boss::brief::asks;
+use crate::boss::ours;
 use crate::tasks::api::store;
 use crate::tasks::store::HUMAN;
 use crate::transcript::ask::{Answer, Ask};
@@ -75,7 +75,7 @@ async fn of_chapter(app: &Shared, project: &str, n: usize, found: &mut Vec<Value
     let senders = store(app, move |tx| lives::senders(tx, &numbers)).await?;
     // terminumd and the owner alone type into the seat: a prompt whose hook was not heard, on a busy machine, is the
     // owner's unless its words are terminumd's; one of terminumd's typed as it ended may be heard as a human's
-    all.retain(|(s, t)| senders.get(&s.number).and_then(|of| of.get(&t.own)).map_or(!t.by_itself, |by| by == HUMAN) && !asks(&t.prompt) && !crate::boss::wakes::ours(&t.prompt));
+    all.retain(|(s, t)| senders.get(&s.number).and_then(|of| of.get(&t.own)).map_or(!t.by_itself, |by| by == HUMAN) && !ours(&t.prompt));
     for (source, turn) in all.iter().rev().take(EXCHANGES - found.len()) {
         let one = exchange(app, &asked.session.key, n, source, turn).await?;
         lives::caught_up(app).await?;
