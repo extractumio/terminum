@@ -637,7 +637,11 @@ it has no shell and no other tool.
 - Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
   production, secret or change of rules may rest on its word: an instruction, not a wall
   ([SECURITY.md](../SECURITY.md#a-projects-boss)).
-- Not there yet: what your answer about production holds back, your standing rules for it, looks by the clock, its reading of and typing into other
+- **What it did**: **Decisions** in the Boss tab opens the Boss panel: each of its acts, done or refused, and each
+  start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
+  its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row. No agent changes or deletes a
+  row; terminum keeps them 180 days, also when the Boss is off.
+- Not there yet: your remarks reaching it, what your answer about production holds back, your standing rules for it, looks by the clock, its reading of and typing into other
   sessions, and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project
