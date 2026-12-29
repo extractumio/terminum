@@ -48,7 +48,8 @@ pub async fn keep(app: &Shared, host: &str, path: &str, key: &str, text: &str, i
     }
 }
 
-fn title_of(app: &Shared, key: &str) -> String {
+/// The title of session `key`; empty where no list has it.
+pub(crate) fn title_of(app: &Shared, key: &str) -> String {
     super::marks::find_item(&app.layout.read(), key).and_then(|it| it["title"].as_str().map(str::to_string)).unwrap_or_default()
 }
 

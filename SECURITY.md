@@ -250,6 +250,7 @@ project with no press of yours. Turn off takes its role away at once, also while
 - **The seat** is closed by no tool, and no agent types into it.
 - **What reaches other agents**: its comment on a task it starts is read by an agent that may run commands without asking. It is
   said to be the Boss's, never yours, and no release, publication, production act, secret or change of rules may rest on it.
+- **The journal**: terminumd writes a row for each of its acts, done or refused; no agent's tool changes or deletes one.
 - **Left**: what it reads (a task, a comment) is one tool call from words of its choosing before an agent with a shell.
   What it reads may reach its model's provider; text is masked by a secret's
   shape, so one written in plain words is not. **Turn it on only where you would leave a manager unwatched, and keep the agents'

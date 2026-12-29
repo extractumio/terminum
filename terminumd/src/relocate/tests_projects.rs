@@ -53,7 +53,10 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO inputs (at, ended, sender, component, kind, text, bytes, pane, machine, project, version) VALUES (3, 3, 'human', 'page', 'keys', '{WEB} keys', 9, '{LAB}', 'lab', 'web', 'v');
             INSERT INTO user_interaction (at, ended, kind, surface, target, n, amount, pane, project, device) VALUES (3, 3, 'click', 'list', '{DEF}x', 1, 0, NULL, NULL, 'mac');
             INSERT INTO supervisor_line_failures (channel, failure) VALUES (1, '{DEF} line');
-            INSERT INTO project_supervisor (project, enabled, generation, enabled_at) VALUES ('web', 1, 1, 1);")).map_err(sql)?;
+            INSERT INTO project_supervisor (project, enabled, generation, enabled_at) VALUES ('web', 1, 1, 1);
+            INSERT INTO boss_journal (project, at, kind, what, why) VALUES ('web', unixepoch(), 'act', 'run_task', '{WEB} is due'), ('api', unixepoch(), 'act', 'run_task', 'api is due'),
+                ('gone', unixepoch(), 'act', 'run_task', 'it is due in a project deleted since');
+            INSERT INTO boss_remarks (row, text, at) SELECT id, project || '{WEB} seen', 3 FROM boss_journal WHERE project = 'web' UNION ALL SELECT id, 'api seen', 3 FROM boss_journal WHERE project = 'api';")).map_err(sql)?;
         let web = ops::create(tx, HUMAN, NewTask { title: format!("{WEB} title"), text: format!("{WEB} body"), project: Some("web".into()), session: Some(K7.into()), ..Default::default() }, 2)?;
         crate::tasks::comments::comment(tx, HUMAN, &web.id, &format!("{WEB} comment"), 2)?;
         let api = ops::create(tx, HUMAN, NewTask { title: "blocked".into(), project: Some("api".into()), ..Default::default() }, 2)?;
@@ -153,6 +156,12 @@ fn nothing_left(to: &Path, removed: &[&str], kept: &BTreeSet<&str>, words: &[&st
     assert!(stray.is_empty(), "files name panes outside the kept ones: {stray:?}");
 }
 
+/// The copy's journal is `whose`, and guarded as the source's (terminum-boss.md AC-321).
+fn journal_of(db: &Path, whose: &[&str]) {
+    assert_eq!(rows(db, "SELECT j.project || coalesce(', ' || r.text, '') FROM boss_journal j LEFT JOIN boss_remarks r ON r.row = j.id ORDER BY j.id"), whose);
+    assert!(Connection::open(db).unwrap().execute("DELETE FROM boss_journal", []).unwrap_err().to_string().contains("is kept 180 days"));
+}
+
 #[test]
 fn ac297_keep_only_the_named_projects() {
     let f = split("ko");
@@ -168,6 +177,7 @@ fn ac297_keep_only_the_named_projects() {
     assert_eq!(rows(&db, "SELECT part FROM list_order"), ["p:api"], "the tmux groups' places are no kept project's");
     assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_line_failures"), ["0"]);
     assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
+    journal_of(&db, &["api, api seen"]);           // a deleted project is none of those kept
     let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1", "tmux:mac:default:%11"].into();
     assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'api note'"), ["tmux:mac:default:%11"], "a pane of no member project that only api names is api's");
     nothing_left(&f.to, &["web", "default"], &kept, &[WEB, DEF]);
@@ -199,6 +209,7 @@ fn ac297_drop_projects_on_the_same_machine() {
     let kept: BTreeSet<&str> = [K3, "tmux:devbox:default:%1", "tmux:ci:default:%2", K9, K11].into();
     nothing_left(&f.to, &["web"], &kept, &[&format!("{WEB} "), &format!("{WEB}.example"), &format!("/{WEB}")]);
     assert_eq!(rows(&db, "SELECT name FROM users WHERE id = 'agent:pool:ag-web'"), [format!("{WEB}bot")], "shared rows stay whole, users among them");
+    journal_of(&db, &["api, api seen", "gone"]);
     let layout = read(&f.to.join("state/layout.json"));
     assert_eq!(layout["sessions"].as_array().unwrap().len(), 1, "the own tmux keeps api's session only: {layout}");
     assert_eq!(layout["identity"], "aaaa", "the same machine keeps its own tmux's identity");
