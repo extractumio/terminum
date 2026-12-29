@@ -1666,7 +1666,7 @@ Scenario: AC-205 edge — what is not resumed
 
 Scenario: AC-205 edge — a window closed by hand
   Given API-12's window closed by a human while its server runs on: its identity is the one its run last saw
-  Then nothing resumes: API-12 is FAILED with "Its window was closed." as AC-144 says
+  Then nothing resumes: API-12 is FAILED saying who closed it (terminum-kanban.md AC-113), as AC-144 says
 
 Scenario: AC-205 failure — the server ends again within the hour
   Given Dispatcher resumed runs after the local server ended at 10:00

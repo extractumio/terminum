@@ -63,7 +63,7 @@ Open questions: none.
 | AC-110 | [MUST / P0] | The session list and the board share projects; a project needs no session, its last session closing leaves it; Default holds what has no project and is no real project; deleting a project moves its sessions and tasks to Default. |
 | AC-111 | [SHOULD / P1] | Filters by severity, owner and text, and the projects chosen (AC-135), kept in the URL; Find, the text's, stands in TODO's head and narrows every column. |
 | AC-112 | [SHOULD / P1] | One level of subtasks, each a full task with a parent: made, put under another task, taken out; outside TODO a subtask is a card of its own in its column, in TODO only with TODO subtasks on; a parent FAILED or WAIT FOR HUMAN with a subtask open stands in TODO, saying its own status; the parent's card shows each as a box of its ID in its status's color, and how many FAILED and WAIT FOR HUMAN in a red and a waiting-colored box, folded too. |
-| AC-113 | [MUST / P0] | A task has at most one session, a session one IN PROGRESS task at most; moving a task across projects asks about its session; a closed session is said on the card, and a task IN PROGRESS in it is FAILED. |
+| AC-113 | [MUST / P0] | A task has at most one session, a session one IN PROGRESS task at most; moving a task across projects asks about its session; a closed session is said on the card, and a task IN PROGRESS in it is FAILED, saying who closed it. |
 | AC-114 | [MUST / P0] | [DROPPED: a human moves a task only by running it, AC-107] |
 | AC-115 | [MUST / P0] | `terminum mcp` lists, reads, makes, moves, comments and finishes tasks of the agent's project, whatever session made or holds them, but one a human's RUN holds in another session; a free task can be taken. |
 | AC-145 | [MUST / P0] | What an agent leaves undone reaches its project's board by `create_task`: only what must be done, its type said (AC-199: by `type` or its title's first word Bug:, Feat:, Debt:, Story:), with its severity, a bug's never below P2, its text in the sections of its project's template (a setting of the project; by default problem or goal, context, expected result, prerequisites). |
@@ -530,10 +530,16 @@ Scenario: AC-113 happy path — across projects
 Scenario: AC-113 happy path — a session closes
   When API-12's session closes
   Then its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window
-  And when API-12 was IN PROGRESS it is FAILED, its history saying "Its session closed with this task open, without a result." and its window that Run takes it up again (AC-296): nobody works on it any more, so it never stays in progress
+  And when API-12 was IN PROGRESS it is FAILED, its history saying who closed the session (below) and its window that Run takes it up again (AC-296): nobody works on it any more, so it never stays in progress
   And its session is closed once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
   And a task a Dispatcher run still holds is that run's: its walk fails it or resumes it (terminum-dispatcher.md AC-123, AC-205); a live batch's integration task ends with its batch (terminum-integration.md AC-194)
   And WAIT FOR HUMAN, TODO, DONE and FAILED keep theirs: a human's step, work not begun, or work over
+  And its history says one of, <who> the human's name on a page's Close Session or the manager's on its close_session:
+    | "Its session was closed by <who> with this task open, without a result." |
+    | "Its session closed with this task open, without a result; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it." |
+    | "Its session closed with this task open, without a result: its tmux server started anew." |
+  And a run's task says so of its window: "Its window was closed by <who>.", "Its window was closed; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it.", or while it starts "Session did not start: its window was closed by <who>", "… its window is gone"
+  And the first who closed it is named, also when its tmux server ended with it, its last session; a close that failed or that tmux did not answer names nobody, the log says who asked; who closed a session is held in memory, so a terminumd restarted before the reason is written has no record either
   And closing a pane holding an open task names it in the ask: "Close the session api? API-12 is open in it."
 ```
 
@@ -1040,7 +1046,7 @@ Scenario: AC-296 edge — a task that depends on one that failed
   But a waits_for naming the task itself, another project's task, one that is not FAILED or none there is refused, and nothing moves
 
 Scenario: AC-296 edge — its next run fails before its agent takes it
-  Given API-12, FAILED for "Its window was closed.", its window saying "Press Run: it goes on in its agent's conversation."
+  Given API-12, FAILED for "Its window was closed by alex.", its window saying "Press Run: it goes on in its agent's conversation."
   When the human presses Run and its conversation cannot go on (terminum-dispatcher.md AC-122), or its session does not start (AC-121)
   Then API-12 failed anew: its window says that failure, "Conversation … could not be continued: …" with "Press Run from scratch, on its Status line: a new conversation starts with the task's text and its comments.", never the steps of the failure before
   And its history keeps both; its line (AC-117) says the new one
@@ -1698,7 +1704,7 @@ Depends on: nothing more.
 - [x] AC-110 — `cargo test page::projects`, `scripts/e2e_core.py`, `web/test/e2e_projects.mjs`, `web/test/e2e_livelistplace.mjs`, `web/test/e2e_liveboard.mjs`
 - [x] AC-111 — `cargo test tasks::ops`, `web/test/e2e_liveboard.mjs`, Find in TODO's head in `web/test/e2e_boardpanel.mjs`, a phone's in its head in `web/test/e2e_boardphone.mjs`
 - [x] AC-112 — `cargo test tasks::ops` (a card of its own in every column but TODO, counted where it is listed), `cargo test tasks::query` (a parent FAILED or waiting with a subtask open listed and counted in TODO), `cargo test tasks::family`, `web/test/e2e_liveboardtasks.mjs` (the key off: a card outside TODO saying whose, under its parent in one column, its head's count; a waiting parent in TODO saying its status), `web/test/e2e_liveboardids.mjs`
-- [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back; a task in progress fails when its session closes), `cargo test tasks::marks` (`terminumd/src/dispatcher/closed.rs`), `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_taskmarks.mjs`
+- [x] AC-113 — `cargo test tasks::ops` (a task whose session could not follow goes back; a task in progress fails when its session closes), `cargo test dispatcher::closed` (who closed it, a close that failed, a server started anew), `scripts/e2e_roles.py` (closed by a manager), `scripts/e2e_resume.py` (closed in tmux; the last session of a server), `cargo test tasks::marks` (`terminumd/src/dispatcher/closed.rs`), `web/test/e2e_liveboard.mjs`, `web/test/e2e_liveboardedge.mjs`, `web/test/e2e_taskmarks.mjs`
 - [x] AC-115 — `cargo test tasks::tools`, `cargo test tasks::ops::tests::ac115` and `cargo test settings::tests::ac115` (the agents' limit: 10000 by default, as configured, wrong values), `cargo test cli::mcp`, `web/test/e2e_livenotes.mjs`, `web/test/e2e_livearchived.mjs` (archived moves and results refused; unchanged history)
 - [x] AC-116 — `web/test/e2e_livenotes.mjs` (Convert to task from the list and the bar, Cancel, a refusal, Create, pressed twice, two tabs at once, the link to its line; `node web/test/e2e_live.mjs notes`)
 - [x] AC-117 — `cargo test tasks::marks`, `web/test/e2e_livedispatcher.mjs`, `web/test/e2e_tasklines.mjs` (the tiles too), `web/test/e2e_bannerproj.mjs` (its project), `web/test/e2e_askfold.mjs` (the counters), `web/test/e2e_boardphone.mjs` (the board's counters, their pulse)
