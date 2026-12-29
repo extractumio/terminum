@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
 /* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-304): a title, then a line of parts, one
-   per subscription or agent, side by side while each has its room (104px a window), else one under another; a part
-   is no wider than half the line (two columns, a part alone on its line in the left one) wherever half is its room,
-   else the whole line is its own; parts of a machine the title does not mean: a line per machine under its name, the
-   agents' own after them. A part is its head and its windows
-   in one line, a window its bar over a caption, its name left and its note right. A subscription's head is its mark
+   per subscription or agent, in two columns: a part is half the line (the left half when alone on it) where half is
+   its room (104px a window), else the whole line; parts of a machine the title does not mean: a line per machine
+   under its name, the agents' own after them. A part is its head and its windows in one line, a window its bar over a caption, its name left and its note right. A subscription's head is its mark
    alone, in a box of one size from its bars' top (`marked`: its name in the hover); with no windows, why stands
    where the bars would. An agent's own head is a line over its windows; parts on one line stand on their captions, so
    their bars share their tops. The bar's fill is what is used, in AC-168's green, yellow and red. */
@@ -19,10 +17,11 @@
 .limscope { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-weight: 400; letter-spacing: 0; text-transform: none; }
 .limhost { margin-bottom: var(--sp-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t-fg); }
 .limparts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
-/* `--half`: a column of two with the line's gap between them. The cap is `--half` while the room fits in it, else
-   100%: the difference times a large number is far under zero or far over the line, never between. */
+/* `--half`: a column of two, the line's gap between them. The width is `--half` while the room fits in it, else 100%:
+   the list's width is whole pixels (listtools.js), so room less half is zero, under it, or half a pixel and more,
+   which the large number takes past the line. */
 .limpart { --room: calc(var(--n, 1) * 104px + 20px); --half: calc((100% - var(--sp-4)) / 2);
-  flex: var(--n, 1) 1 var(--room); max-width: max(var(--half), min(100%, calc((var(--room) - var(--half)) * 9999))); display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; align-content: end; min-width: 0; }
+  flex: none; width: clamp(var(--half), (var(--room) - var(--half)) * 9999, 100%); display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 3px; align-content: end; min-width: 0; }
 .limpart.marked { grid-template-columns: 14px minmax(0, 1fr); column-gap: 6px; align-items: start; }
 .limpart.stale { opacity: .55; }   /* read over two hours ago, as the board's stripes */
 .limhead { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; color: var(--t-fg); font-size: var(--fs-meta); }
