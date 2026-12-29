@@ -242,6 +242,9 @@ const WORKED_CARDS: &str = r#"
         SELECT id + 10, project, detector, class, author, at + id, generation, revision, proposal, replay, previous, next, task FROM (
             SELECT 1 AS id, 'k27' AS task, project, detector, class, author, at, generation, revision, proposal, replay, previous, next FROM supervisor_config_changes WHERE id = 1
             UNION ALL SELECT 2, 'k28', project, detector, class, author, at, generation, revision, proposal, replay, previous, next FROM supervisor_config_changes WHERE id = 1);
+    INSERT INTO supervisor_config_changes (id, project, detector, class, author, at, generation, revision, proposal, replay, previous, next, task) VALUES
+        (13, 'default', 'gone.check', 'owner', 'r', 93, 1, 0, '{"detector":"gone.check","action":{"operation":"owner_review","target":"charter"}}', '{}', 'null', 'null', 'k7'),
+        (14, 'default', 'owner.priority_churn', 'owner', 'r', 94, 1, 0, 'not json', '{}', 'null', 'null', 'k8');
 "#;
 
 #[test]
@@ -278,6 +281,7 @@ fn ac240_the_upgrade_leaves_a_card_that_is_more_than_a_question_and_lists_one_qu
     let words = read("SELECT came FROM supervisor_taken WHERE source = '[\"claude/words\"]'").remove(0);
     assert!(words.contains("TASK-24") && words.contains("What does \\[this\\](x) mean?"), "{words}");
     assert!(read("SELECT card FROM supervisor_taken").iter().all(|card| !card.contains("other project")), "no word of another project's task");
-    assert_eq!(read("SELECT source FROM supervisor_taken WHERE kind = 'change'"), ["12"], "one change asked about three times is listed once");
+    assert_eq!(read("SELECT source FROM supervisor_taken WHERE kind = 'change' ORDER BY id"), ["12", "13", "14"],
+        "one change asked about three times is listed once, beside one of a check that is gone and one that cannot be read");
     assert_eq!(read("SELECT group_concat(task) FROM (SELECT task FROM supervisor_question_cards ORDER BY task)"), ["k1,k2,k21,k24,k25,k27,k28,k3,k4,k5,k6"], "these were only questions: no work");
 }

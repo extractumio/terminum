@@ -25,12 +25,16 @@ fn effect(change: &Proposal, next: &Option<RuleSettings>) -> Result<Effect, Stri
 
 fn same(a: &Effect, b: &Effect) -> bool { a[0] == b[0] || !a[1].is_empty() && a[1] == b[1] }
 
-/// The changes listed among the decisions taken that the owner chose nothing on, newest first.
+/// The changes listed among the decisions taken that the owner chose nothing on, newest first; one that cannot be read,
+/// as of a check that is gone, is the same as none, so it stops neither a start nor a proposal.
 fn undecided(tx: &Transaction, project: &str) -> Result<Vec<(Submitted, Effect)>, String> {
-    rows(tx, "SELECT c.id, c.class, NULL, c.proposal, c.next FROM supervisor_taken k JOIN supervisor_config_changes c ON c.id = CAST(k.source AS INTEGER)
+    let listed = rows(tx, "SELECT c.id, c.class, NULL, c.proposal, c.next FROM supervisor_taken k JOIN supervisor_config_changes c ON c.id = CAST(k.source AS INTEGER)
         WHERE k.project = ?1 AND k.kind = 'change' AND k.chosen_at IS NULL ORDER BY c.id DESC", [project],
-        |r| Ok((submitted(r)?, signals::decode::<Proposal>(r, 3)?, signals::decode::<Option<RuleSettings>>(r, 4)?)))?
-        .into_iter().map(|(listed, change, next)| Ok((listed, effect(&change, &next)?))).collect()
+        |r| Ok((submitted(r)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?;
+    Ok(listed.into_iter().filter_map(|(listed, change, next)| {
+        let (change, next) = (serde_json::from_str(&change).ok()?, serde_json::from_str(&next).ok()?);
+        Some((listed, effect(&change, &next).ok()?))
+    }).collect())
 }
 
 /// The same change listed already: two never stand there.

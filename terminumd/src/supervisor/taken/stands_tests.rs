@@ -127,6 +127,20 @@ fn ac253_a_change_written_in_another_way_is_listed_once() {
 }
 
 #[test]
+fn ac240_ac253_a_listed_change_that_cannot_be_read_stops_neither_the_page_nor_a_proposal() {
+    let f = with_failures("stands-unreadable", 2);
+    f.store.with(|tx| filed(tx, "round-1", &tune(2.5), NOW).map(drop)).unwrap();
+    f.write("UPDATE supervisor_config_changes SET detector = 'gone.check', proposal = replace(proposal, 'flow.failed_repeat', 'gone.check')", []);
+    f.store.with(|tx| {
+        filed(tx, "round-2", &tune(2.5), NOW + 1)?;
+        let listed = page(tx, PROJECT, None, NOW + 1)?.entries;
+        assert_eq!(listed.len(), 2);
+        assert!(listed[0].gone.is_none() && listed[1].gone.as_deref().is_some_and(|why| why.contains("no longer keeps")));
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn ac240_ac253_a_listed_engine_request_follows_where_requests_go_and_the_switch() {
     let f = fixture("stands-engine");
     f.store.with(|tx| {
