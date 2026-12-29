@@ -486,7 +486,7 @@ Scenario: AC-276 edge — read, the signal clears
 
 Scenario: AC-276 edge — it alerts once
   Given R_API-8 alerted, by its incident or its own line
-  When it is made unread again, its incident closed; or one of its subject's reports is deleted; or the Supervisor is turned on after its line
+  When it is made unread again, its incident closed (or since open again, terminum-supervisor.md AC-224); or one of its subject's reports is deleted; or the Supervisor is turned on after its line
   Then nothing alerts again: an incident is updated, never opened anew, for reports that alerted already
   And a report the owner replied to, or a Supervisor round wrote, never feeds an incident
 

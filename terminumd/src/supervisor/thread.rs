@@ -98,10 +98,20 @@ pub(super) fn rule(tx: &Transaction, incident: i64, reason: &str, at: i64) -> Re
 }
 
 pub(super) fn clear(tx: &Transaction, incident: i64, at: i64) -> Result<(), String> {
+    follow(tx, incident, ("TODO", "DONE"), at)
+}
+
+/// Undoes `clear` for an incident that is open again.
+pub(super) fn reopen(tx: &Transaction, incident: i64, at: i64) -> Result<(), String> {
+    follow(tx, incident, ("DONE", "TODO"), at)
+}
+
+/// Moves a thread nobody took or moved along with its incident.
+fn follow(tx: &Transaction, incident: i64, (from, to): (&str, &str), at: i64) -> Result<(), String> {
     let task: Option<String> = tx.query_row("SELECT t.slug FROM supervisor_incidents i JOIN tasks t ON t.id = i.task AND t.project = i.project
-        WHERE i.id = ?1 AND t.status = 'TODO' AND t.session_key IS NULL AND t.archived_at IS NULL
+        WHERE i.id = ?1 AND t.status = ?2 AND t.session_key IS NULL AND t.archived_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.author = 'human' AND e.kind = 'move')",
-        [incident], |r| r.get(0)).optional().map_err(sql)?;
-    if let Some(task) = task { ops::move_to(tx, crate::tasks::store::DISPATCHER, &task, "DONE", at)?; }
+        (incident, from), |r| r.get(0)).optional().map_err(sql)?;
+    if let Some(task) = task { ops::move_to(tx, crate::tasks::store::DISPATCHER, &task, to, at)?; }
     Ok(())
 }
