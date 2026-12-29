@@ -10,7 +10,7 @@ import { hostRegressions } from "./e2e_review_hosts.mjs";
 import { NO_SIGNALS } from "./process-stop.mjs";
 import { thrown } from "../../web/test/check.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
-const browser = await chromium.launch(NO_SIGNALS);   // signals, and an error before the `try`, end the run through the harness's cleanup
+const browser = await chromium.launch(NO_SIGNALS);
 const page = await browser.newPage({ viewport: { width: 520, height: 900 } });
 const SECRET = await signIn(page);
 const errors = [];

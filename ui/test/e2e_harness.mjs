@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { freePort, own, shortTmp } from "../../web/test/testrun.mjs";
+import { freePort, own, ownTmp } from "../../web/test/testrun.mjs";
 import { endOnAbort, stopChild } from "./process-stop.mjs";
 
 // this run's: checks in several worktrees at once never meet (testrun.mjs)
@@ -20,10 +20,10 @@ export const BIN = process.env.TM_BIN ?? path.resolve(HERE, "../../terminumd/tar
 fs.accessSync(BIN, fs.constants.X_OK);
 // terminumd plays the build the UI bundle was made for, or every panel would reload itself (AC-16)
 const UI_BUILD = fs.readFileSync(path.resolve(HERE, "../.build-id"), "utf8").trim();
-export const SB = fs.realpathSync(fs.mkdtempSync(`${shortTmp()}/tm-e2e-`)); // the sandbox: the only writable root
+export const SB = ownTmp("tm-e2e-"); // the sandbox: the only writable root
 // short folders: the CLI socket's path must stay under 104 bytes
-const HOME = fs.mkdtempSync(`${shortTmp()}/tmh-`);
-export const APP = fs.mkdtempSync(`${shortTmp()}/tma-`);
+const HOME = ownTmp("tmh-");
+export const APP = ownTmp("tma-");
 export const base = `http://127.0.0.1:${PORT}`;
 
 /** terminumd's CLI socket: the password and health (`fetch` cannot use a Unix socket). */
@@ -42,12 +42,10 @@ export const tmux = (...args) => execFileSync(TMUX, ["-f", "/dev/null", "-L", TM
 let server = null, ended = false;
 export const stopServer = async () => { if (server) await stopChild(server); };
 /** Everything this harness started ends, once: from the run's `finally`, a signal (a timeout,
- *  Ctrl-C) or an error outside its `try`. */
+ *  Ctrl-C) or an error outside its `try`; its folders go as the run exits (ownTmp). */
 export const cleanup = endOnAbort(async () => {
   ended = true;
-  await stopServer();
-  try { tmux("kill-server"); } catch { /* gone */ }
-  for (const d of [SB, HOME, APP]) fs.rmSync(d, { recursive: true, force: true });
+  try { await stopServer(); } finally { try { tmux("kill-server"); } catch { /* gone */ } }
 });
 
 // ── sandbox ──────────────────────────────────────────────────────────────────

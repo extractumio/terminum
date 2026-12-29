@@ -28,17 +28,15 @@ export async function stopChild(child, grace = 5000) {
  *  kills the browsers. */
 export const NO_SIGNALS = { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false };
 
-/** A run ended by SIGINT, SIGTERM or SIGHUP, or by an error nothing caught (a browser that crashes
- *  before the run's `try`), ends what it started too: Node exits at once on each, and a test's
- *  terminumd and tmux server outlive it. Call it before the first of them starts.
- *  `teardown` runs once, from here or from the `finally` that calls the returned function; then a
- *  signal exits as it would by itself (128 + its number), a second one at once, and an error, said
- *  as a FAIL, exits 1. What else fails while the teardown runs is said and does not cut it short,
- *  and a `finally` waiting on it goes no further, so the run cannot end as passed. */
+/** Runs `teardown` when SIGINT, SIGTERM, SIGHUP or an error nothing caught ends the run: Node exits at
+ *  once on each, and a test's terminumd and tmux server outlive it. Call it before the first starts.
+ *  It runs once, from here or from the `finally` that calls the returned function, and errors meanwhile
+ *  do not cut it short. Then the run exits, that `finally` going no further: 128 + a signal's number (a
+ *  second signal ends it at once), 1 after an error, said as a FAIL. */
 export function endOnAbort(teardown) {
-  let ran = null, aborted = null;
+  let ran = null;
   const once = () => (ran ??= Promise.resolve().then(teardown));
-  const abort = (status) => { aborted ??= once().catch((e) => console.error(e)).finally(() => process.exit(status)); };
+  const abort = (status) => { ran = once().catch((e) => console.error(e)).finally(() => process.exit(status)); };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.once(sig, () => {
       console.error(`${sig}: ending what this run started`);
@@ -46,5 +44,5 @@ export function endOnAbort(teardown) {
     });
   }
   process.on("uncaughtException", (e) => { ranToItsEnd(e); abort(1); });   // a rejection no one awaits too
-  return () => once().then(() => aborted);
+  return () => once().then(() => ran);   // an abort meanwhile: its exit is awaited too
 }

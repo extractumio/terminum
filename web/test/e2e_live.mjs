@@ -18,7 +18,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { check, inSuite, playwright, ranToItsEnd, recordLivePageError, liveResult, runningIn, shownPane, slack, until, within } from "./check.mjs";
-import { freePort, own, shortTmp } from "./testrun.mjs";
+import { freePort, own, ownTmp } from "./testrun.mjs";
 import { endOnAbort, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
 import { liveDrop, livePaste } from "./e2e_livepaste.mjs";
 import { liveQuick } from "./e2e_livequick.mjs";
@@ -56,8 +56,8 @@ const BIN = process.env.TERMINUMD_BIN ?? path.join(ROOT, "terminumd/target/debug
 // this run's: checks in several worktrees at once never meet, and purge() ends only this run's server
 const PORT = await freePort(), SOCKET = own("tm-test-live");
 const BASE = `http://127.0.0.1:${PORT}`;
-const tmp = fs.mkdtempSync(`${shortTmp()}/tml-`);
-const HOME = path.join(tmp, "h"), APP = path.join(tmp, "a"), WORK = fs.realpathSync(fs.mkdtempSync(`${shortTmp()}/tmlw-`));
+const tmp = ownTmp("tml-");
+const HOME = path.join(tmp, "h"), APP = path.join(tmp, "a"), WORK = ownTmp("tmlw-");
 fs.mkdirSync(HOME);
 for (const f of ["alpha.txt", "beta.md"]) fs.writeFileSync(path.join(WORK, f), `${f}\n`);
 // macOS's drag pasteboard played by a stub (dragged.rs runs TM_OSASCRIPT): it answers drag.json, else no paths; the user's own drag is never read
@@ -119,13 +119,12 @@ async function start(clock = process.env.TM_TEST_CLOCK_SCALE ?? "300") {
   throw new Error("terminumd did not start");
 }
 const stop = () => (proc ? stopChild(proc) : Promise.resolve());   // SIGTERM, then SIGKILL
-/** Everything this run started ends, once: from its `finally`, a signal (a timeout, Ctrl-C) or an error outside its `try`. */
+/** Everything this run started ends, once: from its `finally`, a signal (a timeout, Ctrl-C) or an error outside its `try`;
+ *  its folders go as it exits (ownTmp). */
 const teardown = endOnAbort(async () => {
   ended = true;
   runningIn("");
-  try { await stop(); } finally {   // its tmux server ends even when terminumd would not, before the folders go
-    purge(); for (const dir of [tmp, WORK]) fs.rmSync(dir, { recursive: true, force: true });
-  }
+  try { await stop(); } finally { purge(); }   // its tmux server ends even when terminumd would not
 });
 // The password, set once as `terminum password` does (a new one would sign every page out).
 const PASSWORD = "correct horse battery";

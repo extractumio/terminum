@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { ownTmp } from "../../web/test/testrun.mjs";
 
 const here = (file) => fileURLToPath(new URL(file, import.meta.url));
-const tmp = ownTmp("tmst-");
+const tmp = ownTmp("tm-start-");
 const TM_BIN = path.join(tmp, "terminumd.cjs"), PLAYWRIGHT_CORE = path.join(tmp, "browser.mjs");
 fs.writeFileSync(TM_BIN, `#!${process.execPath}
 const server = () => require("node:http").createServer((req, res) => res.end(JSON.stringify({ secret: "0".repeat(64) })));
