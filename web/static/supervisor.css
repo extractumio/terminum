@@ -30,6 +30,7 @@
 .sv-reading { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-2); font-size: var(--fs-small); }
 .sv-reading dd { color: var(--muted-text); font-variant-numeric: tabular-nums; }
 .sv-evidence { margin: 0; padding-inline-start: var(--sp-4); font-size: var(--fs-small); }
+.sv-choices { margin: 0; padding: 0; list-style: none; }
 .sv-touch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--key-r); }
 @media (max-width: 860px), (pointer: coarse) {
   .supervisor .sv-touch, .supervisor .textkey { min-height: var(--key-h-touch); min-width: var(--key-h-touch); }

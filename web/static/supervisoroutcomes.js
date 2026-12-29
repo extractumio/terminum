@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 import { oneAtATime } from "./dialogs.js";
 import { $, alertLine, api, button, showError, stamp } from "./kanbanutil.js";
-import { el, textKey } from "./listparts.js";
-import { taskUrl } from "./tasklink.js";
+import { el } from "./listparts.js";
 import { actions, part, stack } from "./supervisorfields.js";
 
 function config(c) {
@@ -14,6 +13,7 @@ function config(c) {
 
 function breaker(b, path, refresh) {
   const panel = part("details", "sv-panel", el("summary", "sv-touch", `${b.detector} / ${b.response} · Breaker open`));
+  panel.id = `breaker-${b.id}`;
   const error = alertLine();
   const card = stack(), keys = actions();
   const url = `${path}/breakers/${b.id}`;
@@ -39,16 +39,21 @@ function breaker(b, path, refresh) {
       restore.focus();
     } catch (e) { showError(error, e.message); }
   })));
-  const cards = b.cards.map((id) => {
-    const link = el("a", "textkey", id);
-    link.href = taskUrl(id);
-    textKey(link);
-    return link;
-  });
-  panel.append(stack(el("p", "msay", `Opened ${stamp(b.opened_at)}. The rule’s holds, runs and alerts now ask for a decision.`),
-    ...(cards.length ? [part("div", "sv-actions", ...cards)] : []), keys, card, error));
+  panel.append(stack(el("p", "msay", `Opened ${stamp(b.opened_at)}. ${b.check ? `This is ${b.check}. ` : ""}It may not act by itself: what it would have done is listed under Decided without you.`),
+    keys, card, error));
   return panel;
 }
+
+/** The paused check this page's address names (AC-240), opened and in view. */
+export function showBreaker() {
+  const panel = $(/^#(breaker-\d+)$/.exec(location.hash)?.[1]);
+  if (!panel) return;
+  $("sv-history").open = panel.open = true;
+  panel.scrollIntoView({ block: "start" });
+  panel.querySelector("summary").focus();
+}
+// a key followed twice changes no address, so the click is heard, not the hash
+document.addEventListener("click", (e) => { if (e.target.closest?.('a[href*="#breaker-"]')) setTimeout(showBreaker); });
 
 export function drawRuleOutcomes(data, path, refresh) {
   const opened = data.breakers ?? [];
