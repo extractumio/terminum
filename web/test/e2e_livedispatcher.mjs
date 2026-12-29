@@ -7,21 +7,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardKit, cardInSight, intoStore, lastRunOf, nap, paneAlive, pressRun, withTaskSessions } from "./boardkit.mjs";
+import { boardKit, cardInSight, intoStore, lastRunOf, nap, paneAlive, pressRun, taskKit, withTaskSessions } from "./boardkit.mjs";
 import { check, slack, until } from "./check.mjs";
 import { subagentWaits } from "./e2e_livesubagents.mjs";
 
 const FAKE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/fake_agent.py");
-
-export const taskKit = (j) => {
-  const status = async (id) => (await j(`/api/tasks/${id}`)).status;
-  return {
-    status,
-    history: async (id) => (await j(`/api/tasks/${id}`)).history.map((e) => e.text ?? "").join(" | "),
-    paneOf: async (id) => (await j(`/api/tasks/${id}`)).session?.key?.split(":").pop(),
-    hasStatus: (id, s, ms = 8000) => until(async () => await status(id) === s, ms),
-  };
-};
 
 export async function liveDispatcher(page, opts) {
   const { base, tmux, work, app, shots, stop, start, requestOnly } = opts;

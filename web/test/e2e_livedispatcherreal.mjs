@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// Dispatcher against the real Claude Code and Codex, only when asked (e2e_live.mjs, TM_TEST_REAL_AGENTS=1): what the
-// fake agent of e2e_livedispatcher.mjs stands in for, their own screens and hooks.
-import { boardKit, cardInSight, nap } from "./boardkit.mjs";
+// Dispatcher against the real Claude Code and Codex, whom e2e_livedispatcher.mjs has a fake agent for.
+import { boardKit, cardInSight, nap, taskKit } from "./boardkit.mjs";
 import { check, until } from "./check.mjs";
-import { taskKit } from "./e2e_livedispatcher.mjs";
 
 /** The real programs, when asked (TM_TEST_REAL_AGENTS=1, TM_TEST_CLOCK_SCALE=1): the user's Claude Code
  *  and Codex logins, a few short model calls; outside every gate. Their own screens and hooks hold the
