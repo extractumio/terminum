@@ -38,7 +38,7 @@ fn the_unit_stops_terminumd_alone_starts_at_login_and_restarts_for_ever() {
     let home = Home::new();
     let (ctx, _) = ctx(&home);
     let unit = systemd::unit(&ctx);
-    for line in ["KillMode=process", "OOMPolicy=continue", "Restart=always", "RestartSec=1", "StartLimitIntervalSec=0", "WantedBy=default.target"] {
+    for line in ["KillMode=process", "OOMPolicy=continue", "TasksMax=infinity", "Restart=always", "RestartSec=1", "StartLimitIntervalSec=0", "WantedBy=default.target"] {
         assert!(unit.lines().any(|l| l == line), "{line} in:\n{unit}");
     }
     let program = ctx.program().display().to_string();
