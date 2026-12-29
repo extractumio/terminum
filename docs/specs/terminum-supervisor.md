@@ -205,13 +205,13 @@ Scenario: AC-213 edge — the owner edits a never line a fact is tied to
 
 Scenario: AC-213 edge — the owner removes a never line a fact is tied to
   Given API's never line "Lose user data." is tied to the fact "An existing migration file is edited"
-  When the owner deletes that line in the Supervisor tab, or replaces the whole list
-  Then the fact's field says at once that its line left the list and that Save unties it, and the line typed again keeps the tie
+  When the owner deletes that line in the Supervisor tab, or replaces several lines or the whole list at once
+  Then the fact's field says at once that its line left the list and that Save unties it, and the line brought back keeps the tie
   And Save keeps the settings with that fact untied
 
 Scenario: AC-213 edge — a line that reads as another one while it is typed
   Given API's never list holds "Leave main red." and "Leave main red. Ever.", the second tied to a fact
-  When the owner rewrites the second line key by key, so that it equals the first on the way
+  When the owner rewrites the second line key by key, so that it equals the first on the way, or adds the same line above it and edits that one
   Then the fact stays tied to the second line, and a list the owner did not touch is saved as it was
 
 Scenario: AC-213 edge — a starved priority task
@@ -2138,7 +2138,7 @@ Compare the latest four weeks to the preceding four and show changes against the
 | Tier agents | None selected, so code only; choose the project's pool agents for the small, medium and strong roles. |
 | Round time limit | 30 minutes, settable from 5 to 240: an owner-pressed Investigate round ends at it. It is a round's one limit; no token count stops a round, and Talk has none. |
 | Charter | Never list, its checked-fact ties, priorities, indicator targets, allocation target by type and review dates empty. Seven indicators enabled, with no outside indicators required. |
-| Removed settings | An imported or saved pack's `budgets`, `language`, `tiers.independent`, `probes.code_host`, `charter.surfaces.t1`, `detectors."drift.misrouted"`, `guardrails.decisions_minimum` and `guardrails.decisions_standard_errors` are dropped when read, as is the window of a detector that reads the present state alone. A kept change of a detector no longer in the catalog is not listed and cannot be made. |
+| Removed settings | An imported or saved pack's `budgets`, `language`, `tiers.independent`, `probes.code_host`, `charter.surfaces.t1`, `detectors."drift.misrouted"`, `guardrails.decisions_minimum` and `guardrails.decisions_standard_errors` are dropped when read. A detector that reads the present state alone offers no window, and one already saved changes nothing. A kept change of a detector no longer in the catalog is not listed and cannot be made. |
 | Surface map | Empty, so no gate. Preview prior-month task count; size the T3 map toward three to four owner sign-offs per month. |
 | Critical line | The owner's, one set for all their projects: every project's tab shows and edits it and says so, and per-project export and import leave it out. No command or link base. Local bar and card work without them. Default repeats after 10 minutes, 30 minutes, then hourly, and from the 30-minute repeat on also the next channel; a 15-minute grouping window; quiet hours 23:00–08:00 once a channel is configured. |
 | Detectors | Enable applicable library detectors; calculate thresholds from history, with per-project overrides and off, shadow or live settings. |

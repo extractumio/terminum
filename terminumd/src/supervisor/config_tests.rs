@@ -279,6 +279,9 @@ fn ac253_an_open_engine_request_is_reused_across_rounds_and_revisions() {
 fn ac253_a_change_of_a_retired_detector_hides_itself_alone() {
     let f = fixture("config-retired");
     f.store.with(|tx| {
+        let mut saved = settings::read(tx, PROJECT)?;
+        saved.settings.engine_board = Some(OTHER.into());
+        settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW - 1)?;
         filed(tx, "round-1", &engine("query"), NOW)?;
         filed(tx, "round-2", &tune(2.5), NOW + 1)?;
         let all = listed(tx)?.len();
@@ -286,7 +289,7 @@ fn ac253_a_change_of_a_retired_detector_hides_itself_alone() {
         tx.execute("UPDATE supervisor_config_changes SET detector = 'drift.misrouted' WHERE id = ?1", [retired]).map_err(sql)?;
         assert_eq!((all, listed(tx)?.len()), (2, 1));
         assert!(config::card(tx, PROJECT, retired)?.is_none());
-        assert!(choose(tx, retired, NOW + 2).is_err(), "it is not made");
+        assert_eq!(config::choose(tx, PROJECT, retired, NOW + 2).unwrap_err(), "That configuration change is gone.");
         Ok(())
     }).unwrap();
 }

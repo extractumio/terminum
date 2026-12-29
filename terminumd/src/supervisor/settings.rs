@@ -97,13 +97,10 @@ const REMOVED: [(&str, &str); 8] = [
     ("/charter/surfaces", "t1"), ("/detectors", "drift.misrouted"),
 ];
 
-/// Drops removed settings from a stored or imported pack, so an older one still reads; so too the window of a detector it changes nothing for.
+/// Drops removed settings from a stored or imported pack, so an older one still reads.
 fn drop_removed(pack: &mut serde_json::Value) {
     for (part, field) in REMOVED {
         if let Some(part) = pack.pointer_mut(part).and_then(serde_json::Value::as_object_mut) { part.remove(field); }
-    }
-    for (name, detector) in pack.get_mut("detectors").and_then(serde_json::Value::as_object_mut).into_iter().flatten() {
-        if Rule::named(name).is_ok_and(|rule| !rule.windowed()) && let Some(detector) = detector.as_object_mut() { detector.remove("window_days"); }
     }
 }
 

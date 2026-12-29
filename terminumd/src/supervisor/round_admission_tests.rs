@@ -104,16 +104,16 @@ fn ac220_a_pack_with_removed_settings_still_reads() {
         json!({"level":"advisor","budgets":{"judgment_percent":3.0,"round_token_ceiling":100},
             "tiers":{"independent":"gone"},"language":"English","probes":{"code_host":true,"git":false},
             "charter":{"mission":"Kept.","users":["Accountants"],"risk_appetite":"Low","surfaces":{"t1":["src/**"],"t2":["api/**"]}},
-            "detectors":{"drift.misrouted":{"mode":"shadow"},"flow.stuck":{"mode":"shadow","window_days":14},"flow.rerun":{"window_days":14}}}).to_string()));
+            "detectors":{"drift.misrouted":{"mode":"shadow"},"flow.stuck":{"mode":"shadow"}}}).to_string()));
     let saved = f.store.with(|tx| settings::read(tx, PROJECT)).unwrap();
     assert_eq!((saved.revision, saved.settings.round_minutes.0), (3, 30));
     f.store.with(|tx| settings::write(tx, PROJECT, 3, saved.settings, false).map(drop)).unwrap();
     let stored = f.store.with(|tx| tx.query_row("SELECT pack FROM supervisor_settings", [], |r| r.get::<_, String>(0)).map_err(crate::tasks::ops::sql)).unwrap();
     let pack: serde_json::Value = serde_json::from_str(&stored).unwrap();
     let kept = json!({"mission": pack["charter"]["mission"], "t2": pack["charter"]["surfaces"]["t2"], "git": pack["probes"]["git"], "stuck": pack["detectors"]["flow.stuck"]["mode"],
-        "window": pack["detectors"]["flow.rerun"]["window_days"], "users": pack["charter"]["users"], "risk": pack["charter"]["risk_appetite"]});
-    assert_eq!(kept, json!({"mission": "Kept.", "t2": ["api/**"], "git": false, "stuck": "shadow", "window": 14, "users": ["Accountants"], "risk": "Low"}), "the settings beside them stay");
-    for gone in ["/budgets", "/language", "/tiers/independent", "/probes/code_host", "/charter/surfaces/t1", "/detectors/drift.misrouted", "/detectors/flow.stuck/window_days"] {
+        "users": pack["charter"]["users"], "risk": pack["charter"]["risk_appetite"]});
+    assert_eq!(kept, json!({"mission": "Kept.", "t2": ["api/**"], "git": false, "stuck": "shadow", "users": ["Accountants"], "risk": "Low"}), "the settings beside them stay");
+    for gone in ["/budgets", "/language", "/tiers/independent", "/probes/code_host", "/charter/surfaces/t1", "/detectors/drift.misrouted"] {
         assert!(pack.pointer(gone).is_none(), "{gone}: {pack}");
     }
     f.write("UPDATE supervisor_settings SET pack = json_set(pack, '$.unknown', 1)", []);

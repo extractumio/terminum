@@ -79,18 +79,34 @@ function feedbackProbes(edit, existing) {
   return stack(entries, actions(addKey));
 }
 
+/** Which rows of a list an edit touched: rows `first` to `last` became `first` to `end`; `whole(row)`: where a touched row
+ *  the edit left whole stands now, else -1. `from`: where the selection began before the edit, the caret is read after it. */
+function editedRows(was, field, from) {
+  const now = field.value, most = Math.min(was.length, now.length), row = (text, at) => text.slice(0, at).split("\n").length - 1;
+  let head = Math.min(from, field.selectionStart), tail = now.length - field.selectionEnd;
+  if (head + tail > most || was.slice(0, head) !== now.slice(0, head) || was.slice(was.length - tail) !== now.slice(now.length - tail)) {
+    head = tail = 0;   // an undo, a correction: what differs says it
+    while (head < most && was[head] === now[head]) head++;
+    while (tail < most - head && was.at(-1 - tail) === now.at(-1 - tail)) tail++;
+  }
+  const to = was.length - tail, first = row(was, head), last = row(was, to), end = row(now, now.length - tail);
+  const whole = (at) => at === last && (!to || was[to - 1] === "\n") ? end
+    : at === first && (head === was.length || was[head] === "\n") ? first : -1;
+  return { first, last, end, whole };
+}
+
 // AC-213: a never line breaks only when a checked fact the owner tied to it fires.
 function neverChecks(edit, saved, checks, never) {
   if (!checks.length) return [];
   const rows = () => never.value.split("\n").map((line) => line.trim());
   const untouched = never.value;
-  let before = rows();
+  let before = never.value, from = 0;
   const ties = checks.map(({ detector, fact }) => {
     const node = select([], ""), gone = hint("Its rule left the never list: choose another, or Save unties this fact.");
     gone.setAttribute("role", "status");
     const line = (saved.charter.never_checks?.[detector] ?? "").trim();
     // `at`: the row of the list it is tied to, so a line that reads as another's while typed stays its own; -1: none
-    const tie = { detector, saved: line, line, at: before.indexOf(line || null), nodes: [row(fact, node), gone], draw() {
+    const tie = { detector, saved: line, line, at: rows().indexOf(line || null), nodes: [row(fact, node), gone], draw() {
       const now = lines(never.value), left = tie.line && !now.includes(tie.line);
       fillSelect(node, [["", "Not tied to a never rule"], ...now.map((line) => [line, line]),
         ...(left ? [[tie.line, `${tie.line} (not in the never list)`]] : [])], tie.line);
@@ -98,29 +114,33 @@ function neverChecks(edit, saved, checks, never) {
     } };
     node.addEventListener("change", () => {
       tie.line = node.value;
-      tie.at = before.indexOf(tie.line || null);
+      tie.at = rows().indexOf(tie.line || null);
       tie.draw();
     });
     tie.draw();
     return tie;
   });
+  never.addEventListener("beforeinput", () => { from = never.selectionStart; });
   never.addEventListener("input", (event) => {
-    const was = before, now = before = rows(), shorter = Math.min(was.length, now.length);
-    let head = 0, tail = 0;
-    while (head < shorter && was[head] === now[head]) head++;
-    while (tail < shorter - head && was.at(-1 - tail) === now.at(-1 - tail)) tail++;
-    // one line rewritten in its place is the same rule; a template's fill, no InputEvent, brings rules of its own
-    const rewritten = event instanceof InputEvent && was.length - tail === head + 1 && now.length - tail === head + 1 && now[head];
+    // a template's fill, no InputEvent, brings rules of its own: a tie finds its line there or is gone
+    const edited = event instanceof InputEvent ? editedRows(before, never, from) : null, now = rows();
+    // one line rewritten in its place is the same rule; a blank row filled is a new one
+    const rewritten = edited && edited.first === edited.last && edited.first === edited.end && before.split("\n")[edited.first].trim();
+    before = never.value;
     for (const tie of ties) {
-      if (tie.at >= was.length - tail) tie.at += now.length - was.length;
-      else if (tie.at >= head && rewritten) tie.line = rewritten;
-      else if (tie.at >= head) tie.at = now.indexOf(tie.line);
+      if (!edited) tie.at = -1;
+      else if (tie.at > edited.last) tie.at += edited.end - edited.last;
+      else if (tie.at >= edited.first && !rewritten) tie.at = edited.whole(tie.at);
+      else if (tie.at === edited.first) tie.line = now[tie.at] || tie.line;
+      if (now[tie.at] !== tie.line) tie.at = -1;
+      // a line back by an undo or a paste is the one that left; one typed anew key by key may yet become another
+      if (tie.at < 0 && !rewritten) tie.at = now.indexOf(tie.line || null);
       tie.draw();
     }
   });
   edit.raw((out) => {
     const now = lines(never.value);
-    if (never.value === untouched && ties.every(({ line, saved }) => line === saved && (!line || now.includes(line)))) return;
+    if (never.value === untouched && ties.every(({ line, saved }) => line === saved)) return;
     out.charter.never = now;
     out.charter.never_checks = Object.fromEntries(ties.filter(({ line }) => now.includes(line)).map(({ detector, line }) => [detector, line]));
   });

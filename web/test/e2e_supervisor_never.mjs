@@ -64,6 +64,25 @@ export async function neverTies(page, panel, calls, suffix) {
   await list.evaluate((node) => node.setSelectionRange(0, 0));
   await page.keyboard.press("Enter");
   check("AC-213 a line added above keeps every tie", await red.inputValue() === RED && await gone.count() === 0);
+  await typed(RED, RED, []);
+  await list.evaluate((node) => node.setSelectionRange(0, 0));
+  await page.keyboard.insertText(`${RED}\n`);
+  await list.evaluate((node, at) => node.setSelectionRange(at, at), RED.length);
+  await page.keyboard.type("!");
+  check("AC-213 a fact stays with its line when a copy put above it is edited",
+    await list.inputValue() === `${RED}!\n${RED}` && await red.inputValue() === RED && await gone.count() === 0);
+  await typed(`${LOSE}\n${RED}`, RED, []);
+  await list.fill(`${LOSE}\nAnother rule.`);
+  check("AC-213 a list replaced whole passes no tie to the line in its place",
+    await gone.count() === 1 && await red.inputValue() === RED);
+  await typed(`${LOSE}\n${RED}`, RED, []);
+  await list.evaluate((node, at) => node.setSelectionRange(at, node.value.length), LOSE.length);
+  await page.keyboard.press("Delete");
+  const left = await gone.count();
+  await page.keyboard.insertText(`\n${RED}`);
+  await page.keyboard.type("!");
+  check("AC-213 a removed line put back is tied again and followed", left === 1
+    && await red.inputValue() === `${RED}!` && await gone.count() === 0);
 
   await typed(RED, RED, []);
   await panel.getByLabel("Project type").selectOption("prototype");
