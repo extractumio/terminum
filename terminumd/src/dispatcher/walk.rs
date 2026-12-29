@@ -104,6 +104,23 @@ fn said_once(tx: &rusqlite::Transaction, r: &Run, words: &str) -> Result<bool, S
     say(tx, r, words).map(|()| true)
 }
 
+/// What of `act` the store alone holds is written, on `r` and its tasks; what is to do after the transaction comes back.
+pub(super) fn written(tx: &rusqlite::Transaction, r: &mut Run, act: Act) -> Result<Option<Act>, String> {
+    match act {
+        Act::Move { to, words } => {
+            move_task(tx, r, to, &words)?;
+            r.status = to.to_string();
+        }
+        Act::Fail { cause, words } => {
+            super::fail_task(tx, r, cause, &words)?;
+            r.status = "FAILED".to_string();
+        }
+        Act::Say(words) => say(tx, r, &words)?,
+        act => return Ok(Some(act)),
+    }
+    Ok(None)
+}
+
 fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, mut r: Run, read: Read, (now, at): (i64, Instant)) -> Result<Walked, String> {
     let (mut later, mut changed, mut used) = (Vec::new(), Vec::new(), HashMap::new());
     if r.is_starting() {
@@ -139,22 +156,9 @@ fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, 
         }
     }
     for act in acts {
-        match act {
-            Act::Move { to, words } => {
-                move_task(tx, &r, to, &words)?;
-                r.status = to.to_string();
-                changed.extend(r.ids.iter().cloned());
-            }
-            Act::Fail { cause, words } => {
-                super::fail_task(tx, &r, cause, &words)?;
-                r.status = "FAILED".to_string();
-                changed.extend(r.ids.iter().cloned());
-            }
-            Act::Say(words) => {
-                say(tx, &r, &words)?;
-                changed.extend(r.ids.iter().cloned());
-            }
-            act => later.push(Later { run: r.clone(), act, at }),
+        match written(tx, &mut r, act)? {
+            None => changed.extend(r.ids.iter().cloned()),
+            Some(act) => later.push(Later { run: r.clone(), act, at }),
         }
     }
     // A wait recorded by a tool, a human or this very walk takes precedence over the watchdog.

@@ -46,8 +46,8 @@ pub(super) fn move_with(tx: &Transaction, author: &str, id: &str, status: &str, 
         return Err(format!("{} goes to INTEGRATION only by integrate: it queues its commit.", task.id));
     }
     // a batch's integration task ends with its batch (terminum-integration.md AC-194): its keys decide, not a move
-    // Dispatcher's own moves of it: its run starting and waiting for a human
-    let runs_it = author == super::store::DISPATCHER && ["IN PROGRESS", "WAIT FOR HUMAN"].contains(&status);
+    // Dispatcher's own moves of it: its run starting, waiting for a human, and ending with nothing decided
+    let runs_it = author == super::store::DISPATCHER && ["IN PROGRESS", "WAIT FOR HUMAN", "FAILED"].contains(&status);
     if let Some(n) = crate::integrate::store::live_by_task(tx, &task.key)? && !runs_it {
         return Err(format!("{} is batch {n}'s integration task: it ends with its batch.", task.id));
     }
