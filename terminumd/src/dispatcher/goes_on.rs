@@ -18,6 +18,9 @@ use crate::tasks::ops::{self, Task};
 use crate::tasks::voice::Voice;
 use crate::tmux::Server;
 
+/// What a press is refused with when its run's window was closed since the press read it.
+const CLOSED_MEANWHILE: &str = "The session was closed while Run was being prepared: run it again.";
+
 /// The conversation goes on in a new window (AC-122), on its agent's slot or waiting for one (AC-158), with every task
 /// of the press: a main task's subtasks go on with it (AC-185).
 pub(super) async fn resume(app: &Shared, r: Run, tasks: &[Task], again: Again, kept: Press) -> Result<Value, String> {
@@ -104,6 +107,9 @@ pub(super) async fn could_not_continue(app: &Shared, r: &Run, why: &str) -> Resu
 pub(super) async fn went_on(app: &Shared, r: &Run, tasks: &[Task], by: Voice, through: Vec<(String, String)>) -> Result<Value, String> {
     let (id, all, words) = (r.id.clone(), tasks.to_vec(), format!("{} ran it again.", by.starts()));
     let done = store(app, move |tx| {
+        if runs::by_id(tx, &id)?.is_over() {
+            return Err(CLOSED_MEANWHILE.to_string());
+        }
         let now = runs::change(tx, &id, |now| { now.state = Phase::Working; now.new_work(); })?;
         recent::record(tx, &through)?;
         let mut open = false;
@@ -140,6 +146,10 @@ async fn next_run(app: &Shared, r: &Run, tasks: &[Task], again: Again, kept: Pre
             if runs::last_of(tx, &t.key)?.is_none_or(|latest| latest.id != old.id) {
                 return Err(format!("{} already has a newer run.", t.id));
             }
+        }
+        // whoever closed its window meanwhile stopped it: a resume by itself does not go on over that (AC-205)
+        if old.state != Phase::Closed && runs::by_id(tx, &old.id)?.state == Phase::Closed {
+            return Err(CLOSED_MEANWHILE.to_string());
         }
         // an agent deleted since has no slot to take: its run's own settings start, or nothing waits for it
         let agent = agents::in_project(tx, &old.agent_id, &old.project)?;

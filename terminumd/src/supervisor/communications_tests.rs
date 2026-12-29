@@ -4,7 +4,7 @@
 use rusqlite::Transaction;
 use serde_json::json;
 use crate::tasks::ops::{self, sql};
-use super::{DAY, WEEK, decisions, digest, engine_tests::{Fixture, NOW, OTHER, PROJECT}, nudges, register};
+use super::{DAY, WEEK, decisions, digest, engine_tests::{Fixture, NOW, OTHER, PROJECT}, incidents, nudges, register, signals};
 
 fn enabled(f: &Fixture, at: i64) {
     f.write("INSERT INTO project_supervisor (project, enabled, generation, enabled_at, last_ok)
@@ -91,6 +91,65 @@ fn ac241_nudge_updates_one_comment() {
         assert_eq!(count, 1);
         Ok(())
     }).unwrap();
+}
+
+/// Signal `key` opens a new incident, its earlier one closed, answering its number.
+fn incident(f: &Fixture, key: &str) -> i64 {
+    f.store.with(|tx| {
+        tx.execute("UPDATE supervisor_incidents SET closed_at = ?1 WHERE closed_at IS NULL", [NOW]).map_err(sql)?;
+        incidents::escalate(tx, &signals::get(tx, PROJECT, key)?, NOW)?;
+        Ok(incidents::open_incident_of(tx, key)?.expect("an open incident"))
+    }).unwrap()
+}
+
+#[test]
+fn ac241_an_incident_is_news_on_a_comment_that_already_stands() {
+    let f = Fixture::new("nudge-incident");
+    f.task("work", Some("Bug"), "P2", "IN PROGRESS", NOW);
+    f.write("UPDATE tasks SET slug = 'WORK-1', session_key = 'tmux:local:t:%1' WHERE id = 'work'", []);
+    seed(&f, "drift", "work", 1, "raised", NOW);
+    let collected = || f.store.with(|tx| nudges::collected(tx, PROJECT, NOW, NOW)).unwrap();
+    let first = collected();
+    let [(_, Some(event))] = first.as_slice() else { panic!("the drift's comment and notice: {first:?}") };
+    for _ in 0..2 {
+        // the second time the signal went on into a new incident (AC-224)
+        let id = incident(&f, "drift");
+        assert_eq!(collected(), first, "the same comment, its notice again");
+        assert!(collected().is_empty(), "once an incident");
+        let said: String = f.store.with(|tx| tx.query_row("SELECT text FROM events WHERE id = ?1", [event], |r| r.get(0)).map_err(sql)).unwrap();
+        assert!(said.starts_with(&format!("Supervisor opened critical incident {id} on this task.\n\n")), "{said}");
+    }
+    let judged: i64 = f.store.with(|tx| tx.query_row("SELECT count(*) FROM supervisor_actions WHERE kind = 'nudge'", [], |r| r.get(0)).map_err(sql)).unwrap();
+    assert_eq!(judged, 1, "the drift notice alone is judged");
+}
+
+/// A round raised a signal of measured level 0 (AC-213); then the register names its problem.
+#[test]
+fn ac241_an_escalation_from_level_0_tells_the_session_and_a_problem_found_later_is_news() {
+    let f = Fixture::new("nudge-escalated");
+    f.task("work", Some("Bug"), "P2", "IN PROGRESS", NOW);
+    f.write("UPDATE tasks SET slug = 'WORK-1', session_key = 'tmux:local:t:%1' WHERE id = 'work'", []);
+    seed(&f, "stuck", "work", 0, "raised", NOW);
+    f.write("UPDATE supervisor_signals SET detector = 'flow.stuck'", []);
+    f.write("INSERT INTO supervisor_escalations (fingerprint, project, round, score, evidence, reason, at)
+        VALUES ('stuck', ?1, 'round', 'blast', '[]', 'Checked.', ?2)", (PROJECT, NOW));
+    let collected = || f.store.with(|tx| nudges::collected(tx, PROJECT, NOW, NOW)).unwrap();
+    let judged = || f.store.with(|tx| tx.query_row("SELECT count(*) FROM supervisor_actions WHERE kind = 'nudge'", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
+    assert!(collected().is_empty(), "no incident yet");
+    incident(&f, "stuck");
+    let told = collected();
+    assert!(matches!(told.as_slice(), [(task, Some(_))] if task == "WORK-1"), "{told:?}");
+    assert_eq!(judged(), 0);
+    f.store.with(|tx| confirmed(tx, "stuck", NOW)).unwrap();
+    assert_eq!(collected(), told, "a judged reason is told to the agent, on the same comment");
+    assert_eq!(judged(), 1);
+    assert!(collected().is_empty());
+    f.write("UPDATE supervisor_problems SET state = 'suspected'", []);
+    assert_eq!(collected(), [("WORK-1".to_string(), None)], "a withdrawn problem leaves the comment, with no notice");
+    f.write("UPDATE supervisor_signals SET measure = json_set(measure, '$.value', 10)", []);
+    assert!(collected().is_empty(), "then the incident alone keeps it as it is");
+    let said: String = f.store.with(|tx| tx.query_row("SELECT text FROM events WHERE id = ?1", [&told[0].1], |r| r.get(0)).map_err(sql)).unwrap();
+    assert!(!said.contains("hypothesis") && said.contains("measured 4 against"), "{said}");
 }
 
 #[test]

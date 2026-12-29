@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""AC-213, AC-245: the cost outlier's runaway raise through the real collector, Dispatcher and owner keys in a
+"""AC-213, AC-241, AC-245: the cost outlier's runaway raise through the real collector, Dispatcher and owner keys in a
 private terminumd and tmux. A Bug task's marked run of the fake agent (scripts/fake_agent.py) spends far past
 twenty earlier Bug tasks: Auto-Dispatcher started it, and the detector raises it to level 3; while replay has not qualified holds the stop is a
-shadow and the run works on; once holds are eligible code stops the run without a round; the owner's RUN of the
+shadow, the run works on and the incident's comment tells its session; once holds are eligible code stops the run without a round; the owner's RUN of the
 unchanged work starts again and code does not stop it again.
 
     python3 scripts/e2e_supervisor_runaway.py      (needs terminumd built: cd terminumd && cargo build)
@@ -55,6 +55,10 @@ def main():
         return db("SELECT h.id, h.shadow, h.released_at FROM supervisor_holds h JOIN tasks t ON t.id = h.target "
                   "WHERE h.kind = 'stop_run' AND t.slug = ? ORDER BY h.id", [slug])
 
+    def comments():
+        return [e for e in call(f"/api/tasks/{task}")["history"]
+                if e["kind"] == "comment" and e["text"].startswith("Supervisor ")]
+
     def signal(slug):
         rows = db("SELECT json_extract(s.scores, '$.impact'), json_extract(s.scores, '$.raised.run') FROM supervisor_signals s "
                   "JOIN tasks t ON t.id = s.subject_id WHERE s.detector = ? AND s.metric = 'task_dollars' AND t.slug = ?",
@@ -101,6 +105,12 @@ def main():
               and call(f"/api/tasks/{task}")["status"] == "IN PROGRESS"
               and not db("SELECT 1 FROM supervisor_rounds"), (shadow, run_of(task)))
 
+        # its notice is queued just after the comment is kept; the fake agent's long tool sends no hook to carry it
+        said = wait_for(comments, lambda rows: rows and rows[0].get("told"), 20, 0.3, last=True)
+        check("AC-241 the incident puts one comment on the working run's task, its notice waiting for the agent's next hook",
+              len(said) == 1 and said[0]["text"].startswith("Supervisor opened critical incident ")
+              and said[0].get("told") == "waiting", said)
+
         # The detector's holds become eligible as after a week attached; a fresh report makes the collector look again.
         # A pass that read the attachment before this write saves its own copy back over it, so the wait writes it
         # again until it holds; a usage report alone makes no pass due (AC-217), so each write adds a journal row.
@@ -122,6 +132,11 @@ def main():
               live and call(f"/api/tasks/{task}")["status"] == "FAILED" and run_of(task)[0][0] == original
               and run_of(task)[0][1] in ("left", "closed") and any(h["id"] == live[0][0] and h["undo"] == "RUN" for h in held)
               and not db("SELECT 1 FROM supervisor_rounds"), (live, run_of(task), held))
+
+        said = comments()
+        check("AC-241 the stop updates that comment: held first, then the incident",
+              len(said) == 1 and said[0]["text"].startswith("Supervisor held this work: ")
+              and "Supervisor opened critical incident " in said[0]["text"], said)
 
         call(f"/api/tasks/{task}/run", "POST", {"agent": agent})
         resumed = wait_for(lambda: run_of(task), lambda rows: rows and rows[0][0] != original

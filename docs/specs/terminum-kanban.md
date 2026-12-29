@@ -531,7 +531,7 @@ Scenario: AC-113 happy path — a session closes
   When API-12's session closes
   Then its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window
   And when API-12 was IN PROGRESS it is FAILED, its history saying who closed the session (below) and its window that Run takes it up again (AC-296): nobody works on it any more, so it never stays in progress
-  And its session is closed once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
+  And its session is closed as soon as terminum closed it, else once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
   And a task a Dispatcher run still holds is that run's: its walk fails it or resumes it (terminum-dispatcher.md AC-123, AC-205); a live batch's integration task ends with its batch (terminum-integration.md AC-194)
   And WAIT FOR HUMAN, TODO, DONE and FAILED keep theirs: a human's step, work not begun, or work over
   And its history says one of, <who> the human's name on a page's Close Session or the manager's on its close_session:
@@ -539,6 +539,7 @@ Scenario: AC-113 happy path — a session closes
     | "Its session closed with this task open, without a result; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it." |
     | "Its session closed with this task open, without a result: its tmux server started anew." |
   And a run's task says so of its window: "Its window was closed by <who>.", "Its window was closed; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it.", or while it starts "Session did not start: its window was closed by <who>", "… its window is gone"
+  And a task linked to another session while the close was on its way goes on there; a close whose tmux server was started anew meanwhile closes nothing: "Not closed: its tmux server was reconnected meanwhile, and another window may have its place. Look and close it again."
   And the first who closed it is named, also when its tmux server ended with it, its last session; a close that failed or that tmux did not answer names nobody, the log says who asked; who closed a session is held in memory, so a terminumd restarted before the reason is written has no record either
   And closing a pane holding an open task names it in the ask: "Close the session api? API-12 is open in it."
 ```
