@@ -37,7 +37,7 @@ pub(super) fn wrong(tx: &Transaction, project: &str, action: &outcomes::Action, 
     if !alert && action.id <= cutoff { return Ok(()); }
     if !alert {
         let wrong: i64 = tx.query_row("SELECT count(*) FROM (
-            SELECT a.id FROM supervisor_actions a WHERE a.project = ?1 AND a.detector = ?2 AND a.response = ?3
+            SELECT a.id FROM supervisor_judged a WHERE a.project = ?1 AND a.detector = ?2 AND a.response = ?3
               AND a.id > ?4 AND EXISTS (SELECT 1 FROM supervisor_outcomes o WHERE o.action = a.id AND o.verdict = 'wrong')
             LIMIT 2)", (project, &action.detector, &action.response, cutoff), |r| r.get(0)).map_err(sql)?;
         if wrong < 2 { return Ok(()); }

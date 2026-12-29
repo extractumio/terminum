@@ -19,6 +19,9 @@ use super::{breakers, config_changes, decisions, signals};
 /// How many entries one reading of the screen lists.
 const PAGE: usize = 50;
 const UNREADABLE: &str = "This decision's record is unreadable.";
+/// Of an entry whose source is gone, as a round's choice is once its host was dropped with its runs.
+const LOST: &str = "terminum no longer keeps what this came from, so nothing can be made of it here.";
+const MOVED: &str = "What this key does changed since this page was drawn. Press Refresh, read it again, then press.";
 
 /// What a decision taken is about: each has its writer in `words`, and its presses, if any, in `press`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,7 +95,7 @@ pub(super) fn sources(tx: &Transaction, project: &str, kind: Kind) -> Result<Vec
     rows(tx, "SELECT source FROM supervisor_taken WHERE project = ?1 AND kind = ?2 ORDER BY id", (project, kind.name()), |r| r.get(0))
 }
 
-/// Takes an entry nobody chose on off the list: a newer one says the same and more.
+/// Takes an entry nobody chose on off the list: a newer one says the same, or the same and more.
 pub(super) fn replaced(tx: &Transaction, project: &str, kind: Kind, source: &str) -> Result<(), String> {
     tx.execute("DELETE FROM supervisor_taken WHERE project = ?1 AND kind = ?2 AND source = ?3 AND chosen_at IS NULL",
         (project, kind.name(), source)).map(drop).map_err(sql)
@@ -107,7 +110,7 @@ pub(super) struct Entry {
     /// The key the owner pressed, by its words.
     pub chosen: Option<String>,
     pub chosen_at: Option<i64>,
-    /// What came of it.
+    /// What came of it; of one still open, the owner's words on its card of before.
     pub came: Option<String>,
     /// Why its keys that press, or that lead to a paused check, are gone.
     pub gone: Option<String>,
@@ -131,10 +134,17 @@ pub(super) fn page(tx: &Transaction, project: &str, before: Option<i64>, at: i64
         if entry.chosen_at.is_some() {
             entry.card.keys.clear();
         } else {
-            let kind = Kind::named(&kind)?;
-            // where its keys lead changes with the problem's tasks
-            if kind == Kind::Choice { entry.card = decisions::card(tx, project, source.parse().map_err(|_| UNREADABLE)?, entry.at)?; }
-            entry.gone = gone(tx, project, kind, &source, at)?;
+            match stands(tx, project, Kind::named(&kind)?, &source, entry.at, at) {
+                Ok((card, gone)) => {
+                    if let Some(card) = card { entry.card = card; }
+                    entry.gone = gone;
+                }
+                // one that cannot be read costs itself alone
+                Err(error) => {
+                    tracing::warn!(event = "supervisor.taken", entry = entry.id, %error);
+                    entry.gone = Some(LOST.into());
+                }
+            }
             if entry.gone.is_some() { entry.card.keys.retain(|key| key.act != Act::Press && key.id != words::BREAKER); }
         }
         Ok(entry)
@@ -142,15 +152,20 @@ pub(super) fn page(tx: &Transaction, project: &str, before: Option<i64>, at: i64
     Ok(Page { next: entries.last().filter(|_| more).map(|entry| entry.id), entries })
 }
 
-/// Why a press on this entry no longer fits, in the owner's words, if it does not.
-fn gone(tx: &Transaction, project: &str, kind: Kind, source: &str, at: i64) -> Result<Option<String>, String> {
-    let id = || source.parse().map_err(|_| UNREADABLE.to_string());
-    match kind {
-        Kind::Change => config_changes::gone(tx, project, id()?, at),
-        Kind::Choice => decisions::gone(tx, project, id()?),
-        Kind::Paused => Ok((!breakers::is_open(tx, project, breakers::parts(source)?.0)?).then(|| "The check acts by itself again.".into())),
-        Kind::Charter | Kind::Drift => Ok(None),
-    }
+/// An open entry as things stand: its words anew where what a key does moves with the problem's tasks or the project's
+/// settings (`None`: those kept), and why a press on it no longer fits, in the owner's words, if it does not.
+fn stands(tx: &Transaction, project: &str, kind: Kind, source: &str, taken_at: i64, at: i64) -> Result<(Option<Card>, Option<String>), String> {
+    let (card, gone) = match kind {
+        Kind::Change => {
+            let id = source.parse().map_err(|_| UNREADABLE)?;
+            (config_changes::card(tx, project, id)?, config_changes::gone(tx, project, id, at)?)
+        }
+        Kind::Choice => (decisions::card(tx, project, source, taken_at)?, decisions::gone(tx, project, source)?),
+        Kind::Paused => return Ok((None, (!breakers::is_open(tx, project, breakers::parts(source)?.0)?).then(|| "The check acts by itself again.".into()))),
+        Kind::Charter | Kind::Drift => return Ok((None, None)),
+    };
+    let gone = if card.is_none() { Some(LOST.into()) } else { gone };
+    Ok((card, gone))
 }
 
 /// What a press did: words for the entry, and the task it went to with the comment its session hears of.
@@ -161,25 +176,29 @@ pub(super) struct Done {
     pub comment: Option<String>,
 }
 
-/// The owner's press of key `key` on entry `id`: carried out in `tx`, kept on the entry. The same press again does nothing.
-pub(super) fn press(tx: &Transaction, project: &str, id: i64, key: &str, at: i64) -> Result<Option<Done>, String> {
-    let (kind, source, card, chosen) = tx.query_row("SELECT kind, source, card, chosen FROM supervisor_taken WHERE project = ?1 AND id = ?2",
-        (project, id), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, signals::decode::<Card>(r, 2)?, r.get::<_, Option<String>>(3)?)))
+/// The owner's press of key `key` on entry `id`, which said `next` of it: carried out in `tx`, kept on the entry with its
+/// words as they stood. The same press again does nothing; one that would do something else by now is refused.
+pub(super) fn press(tx: &Transaction, project: &str, id: i64, key: &str, next: &str, at: i64) -> Result<Option<Done>, String> {
+    let (kind, source, kept, taken_at, chosen) = tx.query_row("SELECT kind, source, card, at, chosen FROM supervisor_taken WHERE project = ?1 AND id = ?2",
+        (project, id), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, signals::decode::<Card>(r, 2)?, r.get(3)?, r.get::<_, Option<String>>(4)?)))
         .optional().map_err(sql)?.ok_or("That decision is no longer listed: a newer one replaced it.")?;
-    let key = card.keys.iter().find(|k| k.id == key && k.act == Act::Press).ok_or("That decision has no such key.")?;
+    let pressed = |card: &Card| card.keys.iter().find(|k| k.id == key && k.act == Act::Press).map(|k| (k.label.clone(), k.next.clone())).ok_or("That decision has no such key.");
     if let Some(chosen) = chosen {
-        return if chosen == key.label { Ok(None) } else { Err(format!("You already chose “{chosen}” here.")) };
+        return if chosen == pressed(&kept)?.0 { Ok(None) } else { Err(format!("You already chose “{chosen}” here.")) };
     }
     let kind = Kind::named(&kind)?;
-    if let Some(why) = gone(tx, project, kind, &source, at)? { return Err(why); }
-    let source: i64 = source.parse().map_err(|_| UNREADABLE)?;
+    let (card, gone) = stands(tx, project, kind, &source, taken_at, at)?;
+    if let Some(why) = gone { return Err(why); }
+    let card = card.unwrap_or(kept);
+    let (label, does) = pressed(&card)?;
+    if does != next { return Err(MOVED.into()); }
     let done = match kind {
-        Kind::Change => config_changes::choose(tx, project, source, at)?,
-        Kind::Choice => decisions::choose(tx, project, source, &key.id, at)?,
+        Kind::Change => config_changes::choose(tx, project, source.parse().map_err(|_| UNREADABLE)?, at)?,
+        Kind::Choice => decisions::choose(tx, project, &source, key, at)?,
         Kind::Paused | Kind::Charter | Kind::Drift => return Err("That decision has no such key.".into()),
     };
-    tx.execute("UPDATE supervisor_taken SET chosen = ?2, chosen_at = ?3, pressed = 1, came = ?4 WHERE id = ?1",
-        (id, &key.label, at, &done.came)).map_err(sql)?;
+    tx.execute("UPDATE supervisor_taken SET chosen = ?2, chosen_at = ?3, pressed = 1, came = ?4, card = ?5 WHERE id = ?1",
+        (id, &label, at, &done.came, signals::encode(&card)?)).map_err(sql)?;
     Ok(Some(done))
 }
 
@@ -202,4 +221,8 @@ pub(super) fn waiting(tx: &Transaction, project: &str) -> Result<Vec<Waiting>, S
 
 #[cfg(test)]
 #[path = "taken/tests.rs"]
-mod tests;
+pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "taken/stands_tests.rs"]
+mod stands_tests;

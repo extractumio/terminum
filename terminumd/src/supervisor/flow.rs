@@ -47,17 +47,16 @@ pub(super) fn history_bounds(tx: &Transaction, project: &str, limit: i64) -> Res
         (project, limit, key), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
 }
 
-/// Each task's first DONE; a card closed because its question moved to the Supervisor screen (AC-240) finished no work.
+/// Each task's first DONE; a card that was only ever a question of an older terminum's Supervisor (AC-240) finished no work.
 pub(super) const FIRST_DONE: &str = "first_done AS NOT MATERIALIZED (
     SELECT e.id, e.task, e.at FROM project_events e WHERE e.kind = 'move' AND json_extract(e.data, '$.to') = 'DONE'
-    AND json_extract(e.data, '$.listed') IS NULL
+    AND e.task NOT IN (SELECT task FROM supervisor_question_cards)
     AND e.seq = (SELECT min(x.seq) FROM project_events x WHERE x.task = e.task AND x.kind = 'move'
         AND json_extract(x.data, '$.to') = 'DONE')
 )";
 
-/// The event `e` made a task that counts as work, on `FIRST_DONE`'s terms: a card closed so was none.
-pub(super) const MADE: &str = "e.kind = 'made' AND NOT EXISTS (SELECT 1 FROM events x WHERE x.task = e.task AND x.kind = 'move'
-    AND json_extract(x.data, '$.listed') IS NOT NULL)";
+/// The event `e` made a task that counts as work, on `FIRST_DONE`'s terms.
+pub(super) const MADE: &str = "e.kind = 'made' AND e.task NOT IN (SELECT task FROM supervisor_question_cards)";
 
 pub(super) const LAUNCH: &str = "i.component = 'dispatcher.start' AND i.kind = 'launch' AND i.error IS NULL";
 

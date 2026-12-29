@@ -22,7 +22,7 @@ function key(panel, { id, label, next, act, recommended }, press, said) {
   const words = recommended ? `${label} (recommended)` : label;
   const node = act.open ? el("a", "textkey", words) : button("textkey", words, act.copy
     ? async () => { said.textContent = (await copyText(act.copy)).said; }
-    : () => press(id));
+    : () => press(id, next));
   if (act.open) node.href = act.open;
   const hint = el("p", "msay wrap", next);
   hint.id = `${panel.id}-${id}`;
@@ -36,9 +36,10 @@ function body(panel, entry, path, box, refresh) {
   const said = el("p", "msay");
   said.setAttribute("role", "status");
   const { error, press } = ownerKeys(() => { pressed = panel.id; return refresh(); }, box);
-  const choose = (id) => press(`${path}/decided/${entry.id}`, { key: id });
+  // with what the page said the key does: terminumd refuses one that would do something else by now
+  const choose = (id, next) => press(`${path}/decided/${entry.id}`, { key: id, next });
   return part("div", "sv-stack", prose(happened), prose(decided),
-    ...(chosen ? [prose(`${stamp(chosen_at)}: you chose “${chosen}”.${came ? ` ${came}` : ""}`)] : []),
+    ...(chosen ? [el("p", "wrap", `${stamp(chosen_at)}: you chose “${chosen}”.`)] : []), ...(came ? [prose(came)] : []),
     ...(gone ? [el("p", "wrap", gone)] : []),
     ...(keys.length ? [part("ul", "sv-stack sv-choices", ...keys.map((k) => key(panel, k, choose, said)))] : []), said, error);
 }

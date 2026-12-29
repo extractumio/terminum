@@ -154,7 +154,8 @@ async fn hand_to_human(app: &Shared, key: String, project: String, value: Value)
 fn plain_choices(questions: &str, value: &Value) -> Result<(), String> {
     let several = value["decisions"].as_array().into_iter().flatten().map(|decision| &decision["options"]);
     let labels = std::iter::once(&value["options"]).chain(several).filter_map(Value::as_array).flatten().filter_map(|option| option["label"].as_str());
-    super::taken::plain::check(&std::iter::once(questions).chain(labels).collect::<Vec<_>>())
+    super::taken::plain::check_markdown(questions)?;
+    super::taken::plain::check(&labels.collect::<Vec<_>>())
 }
 
 fn run_of(tx: &Transaction, key: &str, project: &str, tool: &str) -> Result<String, String> {

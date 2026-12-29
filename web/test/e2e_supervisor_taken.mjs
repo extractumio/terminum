@@ -7,6 +7,7 @@ const IDLE = "Nothing changes if you do nothing.";
 const LIMIT = "A check keeps its settings: tasks that wait for you longer than usual";
 const PAUSED = "Not stopped: the run of API-2";
 const DRIFT = "Kept under watch: 2 sessions that work unlike the others";
+const WROTE = "On its card, API-9, you wrote: “Look at it next week”.";
 export const COPIED = "/retro claude/s1 codex/s2";
 
 /** Terminumd's list: 52 entries, the newest three with every kind of key, 50 at a time. */
@@ -21,7 +22,7 @@ export function takenFixture(at) {
       { id: "open", label: "Open API-2", next: "Opens the task, where Give up stops its run.", act: { open: "/kanban/API-2" }, recommended: false },
       { id: "breaker", label: "Let this check act again", next: "Opens the check on this screen.", act: { open: "/supervisor/?project=api#breaker-5" }, recommended: false }]),
     entry(150, DRIFT, [
-      { id: "copy", label: "Copy the command that finds the cause", next: "Paste it into a Claude Code session of this project.", act: { copy: COPIED }, recommended: true }]),
+      { id: "copy", label: "Copy the command that finds the cause", next: "Paste it into a Claude Code session of this project.", act: { copy: COPIED }, recommended: true }], { came: WROTE }),
     ...Array.from({ length: 49 }, (_, i) => entry(149 - i, `Older entry ${i + 1}`, [], i ? {} : { gone: "The check has other settings since." })),
   ];
   let refusals = 1;
@@ -35,6 +36,8 @@ export function takenFixture(at) {
     answer(suffix, method, query, body) {
       if (suffix === "/decided") return [page(Number(query.get("before")))];
       if (suffix !== "/decided/152" || method !== "POST") return null;
+      const said = entries.find((e) => e.id === 152).keys.find((k) => k.id === body.key);
+      if (Object.keys(body).sort().join() !== "key,next" || body.next !== said?.next) return [{ error: "The press did not say what its key does next." }, 400];
       if (refusals-- > 0) return [{ error: "The check has other settings since. Read it again." }, 400];
       entries = entries.map((e) => e.id !== 152 ? e : { ...e, chosen: e.keys.find((k) => k.id === body.key).label, chosen_at: at,
         came: "The change is made.", keys: [] });
@@ -88,6 +91,8 @@ export async function checkTaken(page, suffix) {
 
   const drift = entry(DRIFT);
   await drift.locator("summary").click();
+  check("AC-240 the owner's words on the card of before stand on an entry that is still open",
+    await until(() => drift.getByText(WROTE, { exact: true }).isVisible()) && !(await drift.textContent()).includes("you chose"));
   await spyCopies(page);
   await drift.getByRole("button", { name: "Copy the command that finds the cause (recommended)", exact: true }).click();
   check("AC-240 a key that copies says what it copied",

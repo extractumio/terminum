@@ -86,7 +86,17 @@ impl Rule {
     }
 }
 
-/// `text` as a reader sees it: a Markdown link by its words, not its address.
+/// `text`, an agent's or the owner's, inside Markdown of terminum's: read as it was written, no link or mark of its own.
+pub(in crate::supervisor) fn literally(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "\\`*_[]<>#|~!&".contains(c) { out.push('\\'); }
+        out.push(c);
+    }
+    out
+}
+
+/// Markdown as a reader sees it: a link by its words, not its address.
 fn shown(text: &str) -> String {
     let (mut out, mut rest) = (String::with_capacity(text.len()), text);
     while let Some(at) = rest.find("](") {
@@ -97,9 +107,18 @@ fn shown(text: &str) -> String {
     out + rest
 }
 
-/// Refuses a round's words that hold what only terminum reads, naming it (AC-240).
+/// Refuses a round's words, shown as they are written, that hold what only terminum reads, naming it (AC-240).
 pub(in crate::supervisor) fn check(texts: &[&str]) -> Result<(), String> {
-    match texts.iter().find_map(|text| unplain(text)) {
+    refuse(texts.iter().find_map(|text| unplain(text)))
+}
+
+/// `check` of a round's Markdown, whose links stand there by their words.
+pub(in crate::supervisor) fn check_markdown(text: &str) -> Result<(), String> {
+    refuse(unplain(&shown(text)))
+}
+
+fn refuse(found: Option<String>) -> Result<(), String> {
+    match found {
         Some(what) => Err(format!("A newcomer reads this once and decides: say in words what it is, or leave out {what}.")),
         None => Ok(()),
     }
@@ -107,7 +126,6 @@ pub(in crate::supervisor) fn check(texts: &[&str]) -> Result<(), String> {
 
 /// What in `text` only terminum reads, if anything: its owner's cards leave it out or say it in words (AC-240).
 pub(in crate::supervisor) fn unplain(text: &str) -> Option<String> {
-    let text = shown(text);
     if ["{\"", "[{", "\":"].iter().any(|mark| text.contains(mark)) { return Some("JSON".into()); }
     let known = Rule::ALL.iter().map(|rule| rule.id()).chain(UNAVAILABLE.iter().map(|(name, _)| *name)).chain(["self.round_failed"]);
     if let Some(name) = known.into_iter().find(|name| text.contains(name)) { return Some(format!("the detector name {name}")); }
@@ -144,10 +162,20 @@ mod tests {
         {
             assert!(unplain(text).is_some_and(|found| found.contains(what)), "{text}");
         }
-        for text in ["TERM-12 cost 95.57 dollars, over 26.26", "[TERM-12](/supervisor/?signal=0123456789abcdef0123)",
+        for text in ["TERM-12 cost 95.57 dollars, over 26.26",
             "Session 0b1c2d3e-1111-4222-8333-444455556666", "Version 2026-12-29, 5 of 10 runs", "RAID5 and R2D2"]
         {
             assert_eq!(unplain(text), None, "{text}");
         }
+        let link = "[TERM-12](/supervisor/?signal=0123456789abcdef0123)";
+        assert!(check(&[link]).is_err() && check_markdown(link).is_ok(), "an address hides only where a link is drawn");
+        assert!(check(&["[Keep](flow.failed_repeat)"]).is_err(), "a key's label is shown as it is written");
+    }
+
+    #[test]
+    fn ac240_an_agents_words_draw_no_link_or_mark() {
+        assert_eq!(literally("See [the task](https://evil.example) *now* `x` <b> a\\b"),
+            "See \\[the task\\](https://evil.example) \\*now\\* \\`x\\` \\<b\\> a\\\\b");
+        assert_eq!(literally("Split it, 2 of 3 (soon)."), "Split it, 2 of 3 (soon).");
     }
 }

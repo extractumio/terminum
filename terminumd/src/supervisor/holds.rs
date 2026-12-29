@@ -194,19 +194,16 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
         WHERE fingerprint = ?1 AND kind = ?2 AND target = ?3 AND released_by = ?4 AND released_at > ?5)",
         (&signal.fingerprint, kind.name(), target, HUMAN, at - super::DAY), |r| r.get(0)).map_err(sql)?;
     if blocked { return Err("The owner released this hold. The Supervisor waits 24 hours.".into()); }
+    holdable(tx, project, kind, task.as_ref(), at)?;
     if super::breakers::divert(tx, &signal, super::breakers::Wanted::Hold(kind), target, reason, at)? { return Ok(None); }
     let baseline = super::outcome_evidence::hold_target(tx, project, kind.name(), target)?;
     let mut run = None;
     let undo = match (kind, task.as_ref()) {
         (Kind::PauseDispatch, None) => {
-            if !auto::setting(tx, project)?.on { return Err("Auto-Dispatcher is already off.".into()); }
             auto::turn_off(tx, project, PAUSED_DISPATCH)?;
             None
         }
         (Kind::PauseIntegration, None) => {
-            let paused: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM project_integration
-                WHERE project = ?1 AND paused)", [project], |r| r.get(0)).map_err(sql)?;
-            if paused { return Err("The integration queue is already paused.".into()); }
             column::set_paused(tx, project, true)?;
             None
         }
@@ -236,6 +233,23 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
     }
     let nudges = super::nudges::held(tx, &signal, at)?;
     Ok(Some(Applied { id, shadow, run, task: task.map(|t| t.id), nudges }))
+}
+
+/// Refuses a hold on what does not go on anyway, before a paused rule's is listed as not done (AC-247): an entry says
+/// that what it would have held goes on.
+fn holdable(tx: &Transaction, project: &str, kind: Kind, task: Option<&Task>, at: i64) -> Result<(), String> {
+    match (kind, task) {
+        (Kind::PauseDispatch, _) if !auto::setting(tx, project)?.on => Err("Auto-Dispatcher is already off.".into()),
+        (Kind::PauseIntegration, _) => match tx.query_row("SELECT paused FROM project_integration WHERE project = ?1 AND is_on", [project],
+            |r| r.get::<_, bool>(0)).optional().map_err(sql)? {
+            None => Err("Integration is off for this project.".into()),
+            Some(true) => Err("The integration queue is already paused.".into()),
+            Some(false) => Ok(()),
+        },
+        (Kind::TakeOut, Some(t)) if t.status != ops::INTEGRATION => Err(format!("{} is not queued.", t.id)),
+        (Kind::StopRun, Some(t)) => stoppable(tx, t, at).map(drop),
+        _ => Ok(()),
+    }
 }
 
 /// The task's marked run while it works: what a run hold stops and what a runaway raise names (AC-245, AC-213).

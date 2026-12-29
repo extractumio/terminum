@@ -10,6 +10,10 @@ use crate::tasks::{ops::{rows, sql}, store::HUMAN};
 use super::{DAY, Detector, Mode, Rule, Threshold, config_engine::{self, EngineRequirement}, config_replay::{self, Receipt}, rounds, settings::{self, Mute, RuleSettings, Saved, Settings}, signals,
     taken::{self, Done, words::{self, Proposed}}};
 
+#[path = "config_listed.rs"]
+mod listed;
+pub(super) use listed::once;
+
 pub(crate) const PREVIEW: &str = "replay_config_change";
 pub(crate) const PROPOSE: &str = "propose_config_change";
 const MAX_MUTE: i64 = 14 * DAY;
@@ -259,7 +263,7 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
         return Ok(open);
     }
     // listed once, whichever round proposes it; one the settings moved under is listed anew
-    if let Some(same) = listed(tx, project, &proposal)? {
+    if let Some(same) = listed::same_as(tx, project, &change, &p.next)? {
         // with an engine project chosen since, the request goes there
         if engine_board.is_none() && gone(tx, project, same.change, at)?.is_none() { return Ok(Submitted { decided: Some(LISTED), ..same }); }
         taken::replaced(tx, project, taken::Kind::Change, &same.change.to_string())?;
@@ -293,7 +297,8 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
             done.task = Some(config_engine::create(tx, &board, p.rule, requirement, what, id, at)?.id);
         }
         (Class::Engine(_) | Class::Owner, _) => {
-            taken::put(tx, project, taken::Kind::Change, &id.to_string(), &card(tx, project, id)?, at)?;
+            let card = card(tx, project, id)?.ok_or(MISSING)?;
+            taken::put(tx, project, taken::Kind::Change, &id.to_string(), &card, at)?;
             done.decided = Some(LISTED);
         }
     }
@@ -302,14 +307,6 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
 
 fn submitted(r: &rusqlite::Row) -> rusqlite::Result<Submitted> {
     Ok(Submitted { change: r.get(0)?, class: r.get(1)?, task: r.get(2)?, decided: None })
-}
-
-/// The same change listed among the decisions taken, the owner having chosen nothing on it: two never stand there.
-fn listed(tx: &Transaction, project: &str, proposal: &str) -> Result<Option<Submitted>, String> {
-    tx.query_row("SELECT c.id, c.class, NULL FROM supervisor_taken k JOIN supervisor_config_changes c ON c.id = CAST(k.source AS INTEGER)
-        WHERE k.project = ?1 AND k.kind = 'change' AND k.chosen_at IS NULL
-        AND json_remove(c.proposal, '$.action.what') = json_remove(?2, '$.action.what') ORDER BY c.id DESC LIMIT 1", (project, proposal),
-        submitted).optional().map_err(sql)
 }
 
 /// One engine request per detector and kind while its task is open on `board`, where engine requests go now,
@@ -353,49 +350,58 @@ struct Record {
 impl Record {
     /// The check as set before the change and after it.
     fn detectors(&self) -> (Detector, Detector) {
-        let set = |config: &Option<RuleSettings>| {
-            let mut settings = Settings::default();
-            if let Some(config) = config { settings.detectors.insert(self.rule.id().into(), config.clone()); }
-            settings.detector(self.rule)
-        };
-        (set(&self.previous), set(&self.next))
+        (set(self.rule, &self.previous), set(self.rule, &self.next))
     }
 }
 
-fn record(tx: &Transaction, project: &str, id: i64) -> Result<Record, String> {
-    let (name, author, at, generation, revision, proposal, replay, previous, next) = tx.query_row("SELECT detector, author, at, generation,
-        revision, proposal, replay, previous, next FROM supervisor_config_changes WHERE project = ?1 AND id = ?2", (project, id),
-        |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, signals::decode(r, 5)?, signals::decode(r, 6)?,
-            signals::decode(r, 7)?, signals::decode(r, 8)?))).optional().map_err(sql)?.ok_or("That configuration change is gone.")?;
-    Ok(Record { rule: rule(&name)?, author, at, generation, revision, proposal, replay, previous, next })
+/// The check as `config` sets it, what it leaves out as the catalog has it.
+fn set(rule: Rule, config: &Option<RuleSettings>) -> Detector {
+    let mut settings = Settings::default();
+    if let Some(config) = config { settings.detectors.insert(rule.id().into(), config.clone()); }
+    settings.detector(rule)
 }
 
-/// The words of change `id`, which only the owner makes, for the Supervisor screen (AC-240).
-pub(super) fn card(tx: &Transaction, project: &str, id: i64) -> Result<taken::Card, String> {
-    let c = record(tx, project, id)?;
+const MISSING: &str = "That configuration change is gone.";
+
+fn record(tx: &Transaction, project: &str, id: i64) -> Result<Option<Record>, String> {
+    let found = tx.query_row("SELECT detector, author, at, generation,
+        revision, proposal, replay, previous, next FROM supervisor_config_changes WHERE project = ?1 AND id = ?2", (project, id),
+        |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, signals::decode(r, 5)?, signals::decode(r, 6)?,
+            signals::decode(r, 7)?, signals::decode(r, 8)?))).optional().map_err(sql)?;
+    let Some((name, author, at, generation, revision, proposal, replay, previous, next)) = found else { return Ok(None) };
+    Ok(Some(Record { rule: rule(&name)?, author, at, generation, revision, proposal, replay, previous, next }))
+}
+
+/// The words of change `id`, which only the owner makes, for the Supervisor screen (AC-240); none: it is gone.
+pub(super) fn card(tx: &Transaction, project: &str, id: i64) -> Result<Option<taken::Card>, String> {
+    let Some(c) = record(tx, project, id)? else { return Ok(None) };
     let link = tx.query_row("SELECT fingerprint FROM supervisor_rounds WHERE run = ?1 AND project = ?2", (&c.author, project),
         |r| r.get::<_, String>(0)).optional().map_err(sql)?.map(|found| super::problem_text::signal_link(project, &found));
     let (before, after) = c.detectors();
     let proposed = match &c.proposal.action {
-        Change::OwnerReview { target } => return Ok(words::owned(c.rule, project, target, link, c.at)),
-        Change::Engine { requirement, what } => return Ok(words::engine(c.rule, project, &requirement.missing(what.as_deref()), link, c.at)),
+        Change::OwnerReview { target } => return Ok(Some(words::owned(c.rule, project, target, &c.replay, link, c.at))),
+        Change::Engine { requirement, what } => {
+            let to = config_engine::chosen(tx, project)?;
+            return Ok(Some(words::engine(c.rule, project, to.as_ref().map(|(_, name)| name.as_str()), &requirement.missing(what.as_deref()), link, c.at)));
+        }
         Change::Tune { .. } => Proposed::Limits { before: &before, after: &after },
         Change::Enable | Change::Promote => Proposed::On,
         Change::Remove => Proposed::Off,
         Change::Mute { mode, reason, until } => Proposed::Quiet { mode: (*mode).into(), reason, until: *until },
     };
-    Ok(words::change(c.rule, &proposed, &c.replay, link, c.at))
+    Ok(Some(words::change(c.rule, &proposed, &c.replay, link, c.at)))
 }
 
 /// Why the owner's key no longer makes change `id`, not made so far, if it does not (AC-240).
 pub(super) fn gone(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<Option<String>, String> {
-    let c = record(tx, project, id)?;
-    if let Change::Engine { .. } = c.proposal.action {
-        let open = open_engine_request(tx, project, &signals::encode(&c.proposal)?, project)?;
-        return Ok(open.and_then(|open| open.task).map(|task| format!("{task} asks for this already.")));
-    }
+    let Some(c) = record(tx, project, id)? else { return Ok(None) };
     if rounds::enabled(tx, project)? != Some(c.generation) {
         return Ok(Some("The Supervisor was switched off since, so this can no longer be made from here.".into()));
+    }
+    if let Change::Engine { .. } = c.proposal.action {
+        let board = config_engine::chosen(tx, project)?.map_or_else(|| project.to_string(), |(board, _)| board);
+        let open = open_engine_request(tx, project, &signals::encode(&c.proposal)?, &board)?;
+        return Ok(open.and_then(|open| open.task).map(|task| format!("{task} asks for this already.")));
     }
     if settings::revision(tx, project)? != c.revision {
         return Ok(Some("The Supervisor's settings changed since, so what this was tried on no longer holds.".into()));
@@ -403,11 +409,13 @@ pub(super) fn gone(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<
     Ok(matches!(c.proposal.action, Change::Mute { until, .. } if until <= at).then(|| "The time it was to be quiet has passed.".into()))
 }
 
-/// The owner's key on change `id`, which is not `gone`: it is made, or its engine request becomes a task here.
+/// The owner's key on change `id`, which is not `gone`: it is made, or its engine request becomes a task, here or in the
+/// project chosen for them since, whose board reads none of the round's words.
 pub(super) fn choose(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<Done, String> {
-    let c = record(tx, project, id)?;
+    let c = record(tx, project, id)?.ok_or(MISSING)?;
     if let Change::Engine { requirement, what } = &c.proposal.action {
-        let task = config_engine::create(tx, project, c.rule, *requirement, what.as_deref(), id, at)?;
+        let board = config_engine::chosen(tx, project)?.map_or_else(|| project.to_string(), |(board, _)| board);
+        let task = config_engine::create(tx, &board, c.rule, *requirement, what.as_deref().filter(|_| board == project), id, at)?;
         return Ok(Done { came: format!("{} is in TODO. {}", super::problem_text::task_link(&task.id), words::STARTS), task: Some(task), comment: None });
     }
     let mut next = c.next;
@@ -473,7 +481,7 @@ pub(super) fn list(tx: &Transaction, project: &str, after: i64) -> Result<Vec<En
         ORDER BY decision NOT IN ('queued', 'applied'), id DESC LIMIT 50",
         (project, after), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?;
     found.into_iter().map(|(id, at, by_owner, applied, reverted, task, decision)| {
-        let c = record(tx, project, id)?;
+        let c = record(tx, project, id)?.ok_or(MISSING)?;
         let (before, after) = c.detectors();
         let changed = match &c.proposal.action {
             Change::Engine { requirement, what } => vec![format!("It would need {}.", requirement.missing(what.as_deref()))],

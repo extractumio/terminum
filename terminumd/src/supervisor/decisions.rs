@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{dispatcher::plan, tasks::{comments, ops::{self, rows, sql}, store::HUMAN}};
+use crate::{dispatcher::plan, tasks::{comments, ops::{self, rows, sql}}};
 
 use super::{flow, problem_text::{signal_link, task_link}, register, signals, taken::{self, Done, words::{self, Choosing, Drifting}}};
 
@@ -131,35 +131,39 @@ fn recurring_question(tx: &Transaction, project: &str, event: &str, at: i64) -> 
     Ok(text)
 }
 
-/// Lists each choice whose finding was accepted, in place of an older one on its problem the owner chose nothing on.
+/// Lists each choice whose finding was accepted.
 pub(super) fn advance(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
     if !register::advisor_enabled(tx, project)? { return Ok(()); }
-    let ready = rows(tx, "SELECT d.id, d.problem, d.kind FROM supervisor_decisions d JOIN supervisor_rounds q ON q.run = d.source_run
+    let ready = rows(tx, "SELECT d.id, d.source_run FROM supervisor_decisions d JOIN supervisor_rounds q ON q.run = d.source_run
         WHERE d.project = ?1 AND q.project = d.project AND NOT d.published
             AND q.finding IS NOT NULL AND q.failure IS NULL ORDER BY d.id LIMIT 20",
-        [project], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?;
-    for (id, problem, kind) in ready {
+        [project], |r| Ok((r.get::<_, i64>(0)?, format!("{}:{}", r.get::<_, i64>(0)?, r.get::<_, String>(1)?))))?;
+    for (id, source) in ready {
         tx.execute("UPDATE supervisor_decisions SET published = 1 WHERE id = ?1", [id]).map_err(sql)?;
-        if !register::get(tx, project, problem, at)?.active() { continue; }
-        let older = rows(tx, "SELECT CAST(id AS TEXT) FROM supervisor_decisions WHERE problem = ?1 AND kind = ?2 AND id <> ?3 AND published",
-            (problem, &kind, id), |r| r.get::<_, String>(0))?;
-        for source in older { taken::replaced(tx, project, taken::Kind::Choice, &source)?; }
-        taken::put(tx, project, taken::Kind::Choice, &id.to_string(), &card(tx, project, id, at)?, at)?;
+        // one whose problem closed meanwhile too, its entry saying so: what was found is not lost
+        let card = card(tx, project, &source, at)?.ok_or("The choice just read is gone.")?;
+        taken::put(tx, project, taken::Kind::Choice, &source, &card, at)?;
     }
     Ok(())
 }
 
-/// The words of choice `id`, for the Supervisor screen.
-pub(super) fn card(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<taken::Card, String> {
-    let (problem, kind, why, kept, question, link) = tx.query_row("SELECT d.problem, d.kind, d.question, d.choices, d.recurring,
+/// The choice an entry's `source` names, `<id>:<run>`: a number alone is given again once its round is dropped with its
+/// host's runs.
+const CHOICE: &str = "d.project = ?1 AND d.id = CAST(?2 AS INTEGER) AND d.id || ':' || d.source_run = ?2";
+
+/// The words of the choice `source` names, for the Supervisor screen; none: it was dropped.
+pub(super) fn card(tx: &Transaction, project: &str, source: &str, at: i64) -> Result<Option<taken::Card>, String> {
+    let found = tx.query_row(&format!("SELECT d.problem, d.kind, d.question, d.choices, d.recurring,
             (SELECT fingerprint FROM supervisor_rounds WHERE run = d.source_run)
-        FROM supervisor_decisions d WHERE d.id = ?1 AND d.project = ?2", (id, project), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?, signals::decode::<Kept>(r, 3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?))).map_err(sql)?;
+        FROM supervisor_decisions d WHERE {CHOICE}"), (project, source), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?, signals::decode::<Kept>(r, 3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?))).optional().map_err(sql)?;
+    let Some((problem, kind, why, kept, question, link)) = found else { return Ok(None) };
     let p = register::get(tx, project, problem, at)?;
     // an older terminum kept the whole question here
     let why = why.strip_prefix("Why you are needed:\n").and_then(|text| text.split_once("\n\n")).map_or(why.as_str(), |(why, _)| why);
     let fix = open_fix(tx, &p)?.map(|task| task.id);
-    Ok(words::choice(&Choosing { kind: &kind, problem: &p.title, why, kept: &kept, fix, question: question.as_deref(), link: link.map(|found| signal_link(project, &found)) }, at))
+    let choosing = Choosing { kind: &kind, problem: &p.title, why, kept: &kept, fix, question: question.as_deref(), link: link.map(|found| signal_link(project, &found)) };
+    Ok(Some(words::choice(&choosing, at)))
 }
 
 /// The problem's newest fix task still to be done on the board.
@@ -171,29 +175,33 @@ fn open_fix(tx: &Transaction, p: &register::Problem) -> Result<Option<ops::Task>
     Ok(None)
 }
 
-/// Why choice `id` has nothing left to choose, if it has not.
-pub(super) fn gone(tx: &Transaction, project: &str, id: i64) -> Result<Option<String>, String> {
-    let state: String = tx.query_row("SELECT p.state FROM supervisor_decisions d JOIN supervisor_problems p ON p.id = d.problem
-        WHERE d.id = ?1 AND d.project = ?2", (id, project), |r| r.get(0)).map_err(sql)?;
-    Ok((!register::is_active(&state)).then(|| "The problem it was about is closed.".into()))
+/// Why the choice `source` names has nothing left to choose, if it has not.
+pub(super) fn gone(tx: &Transaction, project: &str, source: &str) -> Result<Option<String>, String> {
+    let found = tx.query_row(&format!("SELECT p.state, EXISTS (SELECT 1 FROM supervisor_decisions n WHERE n.problem = d.problem AND n.kind = d.kind
+            AND n.published AND n.id > d.id)
+        FROM supervisor_decisions d JOIN supervisor_problems p ON p.id = d.problem WHERE {CHOICE}"), (project, source),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).optional().map_err(sql)?;
+    Ok(found.and_then(|(state, newer)| if register::is_active(&state) { newer.then(|| "A newer choice on the same problem replaced it.".into()) }
+        else { Some("The problem it was about is closed.".into()) }))
 }
 
 /// The owner's choice of `option`: kept with the problem, where the next investigation reads it. One that leaves work
 /// goes, as the owner's word, to the problem's open fix task, or to a new one, which nothing starts by itself (AC-238).
-pub(super) fn choose(tx: &Transaction, project: &str, id: i64, option: &str, at: i64) -> Result<Done, String> {
-    let (problem, kept) = tx.query_row("SELECT problem, choices FROM supervisor_decisions WHERE id = ?1 AND project = ?2", (id, project),
-        |r| Ok((r.get::<_, i64>(0)?, signals::decode::<Kept>(r, 1)?))).map_err(sql)?;
+pub(super) fn choose(tx: &Transaction, project: &str, source: &str, option: &str, at: i64) -> Result<Done, String> {
+    let (id, problem, kept) = tx.query_row(&format!("SELECT d.id, d.problem, d.choices FROM supervisor_decisions d WHERE {CHOICE}"), (project, source),
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, signals::decode::<Kept>(r, 2)?))).map_err(sql)?;
     let option = kept.options.iter().find(|o| o.id == option).ok_or("That choice has no such option.")?;
     let p = register::get(tx, project, problem, at)?;
     register::event(tx, problem, at, &p.state, &format!("The owner chose: {}", option.label))?;
     if option.work != Some(true) {
-        return Ok(Done { came: "Kept with the problem. Nothing else was left to do.".into(), ..Done::default() });
+        let left = if option.work.is_some() { "Nothing else was left to do." } else { "No task was made for it." };
+        return Ok(Done { came: format!("Kept with the problem. {left}"), ..Done::default() });
     }
     let (task, made) = match open_fix(tx, &p)? {
         Some(task) => (task, false),
         None => (ops::get(tx, &super::fix_tasks::make(tx, project, &p, at)?)?, true),
     };
-    let comment = comments::comment(tx, HUMAN, &task.id, &format!("My choice, made on the Supervisor screen: {}", option.label), at)?;
+    let comment = comments::from_screen(tx, &task.id, &format!("My choice, made on the Supervisor screen: {}", option.label), id, at)?;
     let went = if made { format!("{} was made for it, in TODO.", task_link(&task.id)) } else { format!("Your choice is on {}, the task for the fix.", task_link(&task.id)) };
     Ok(Done { came: format!("{went} {}", words::STARTS), task: Some(task), comment: Some(comment) })
 }

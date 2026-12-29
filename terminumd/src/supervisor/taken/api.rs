@@ -25,12 +25,16 @@ pub(super) async fn more(State(app): State<Shared>, Path(project): Path<String>,
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Press { pub key: String }
+pub(super) struct Press {
+    pub key: String,
+    /// What the page said the key does next.
+    pub next: String,
+}
 
 pub(super) async fn press(State(app): State<Shared>, Path((project, id)): Path<(String, i64)>, Json(input): Json<Press>) -> Response {
     let done = store(&app, move |tx| {
         check_project(tx, &project)?;
-        super::press(tx, &project, id, &input.key, now())
+        super::press(tx, &project, id, &input.key, &input.next, now())
     }).await;
     answer(done.map(|done| {
         match done.map(|done| (done.task, done.comment)) {

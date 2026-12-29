@@ -13,7 +13,7 @@ CREATE TABLE supervisor_taken (
   chosen_at INTEGER,
   pressed INTEGER NOT NULL DEFAULT 0 CHECK (pressed IN (0, 1)),  -- by its key on the Supervisor screen, not on a card of before
   came TEXT,
-  task TEXT REFERENCES tasks ON DELETE SET NULL,
+  task TEXT,             -- its card on the board, dropped below
   UNIQUE (project, kind, source)
 );
 CREATE INDEX supervisor_taken_by_project ON supervisor_taken (project, id);
@@ -30,16 +30,25 @@ SELECT project, kind, source, at, task FROM (
   UNION ALL SELECT q.project, 'charter', q.field || ':' || q.due, t.created_at, q.task
     FROM supervisor_charter_questions q JOIN tasks t ON t.id = q.task
   UNION ALL SELECT project, 'drift', subjects, at, task FROM supervisor_drift_questions
-  UNION ALL SELECT d.project, 'choice', CAST(d.id AS TEXT), coalesce(t.created_at, q.found_at, q.deadline), d.task
+  UNION ALL SELECT d.project, 'choice', d.id || ':' || d.source_run, coalesce(t.created_at, q.found_at, q.deadline), d.task
     FROM supervisor_decisions d JOIN supervisor_rounds q ON q.run = d.source_run LEFT JOIN tasks t ON t.id = d.task
     WHERE d.published AND NOT EXISTS (SELECT 1 FROM supervisor_decisions n WHERE n.problem = d.problem AND n.kind = d.kind
       AND n.published AND n.id > d.id AND (d.task IS NULL OR n.task IS d.task))
 ) ORDER BY at;
 
+-- The cards they stood on, each with the newest question it asked: an earlier one on the same card was replaced there.
+-- The start that follows leaves here those that were only ever a question: no work, neither made nor finished.
+CREATE TABLE supervisor_question_cards (
+  task TEXT PRIMARY KEY REFERENCES tasks ON DELETE CASCADE,
+  entry INTEGER NOT NULL  -- in supervisor_taken, for that start alone
+);
+INSERT INTO supervisor_question_cards SELECT task, max(id) FROM supervisor_taken WHERE task IS NOT NULL GROUP BY task;
+ALTER TABLE supervisor_taken DROP COLUMN task;
+
 -- An action no longer judged, its card a question that waits no more: in no rate, never due.
 ALTER TABLE supervisor_actions ADD COLUMN retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1));
 UPDATE supervisor_actions SET retired = 1, next_days = NULL
-  WHERE kind = 'card' AND target IN (SELECT task FROM supervisor_taken WHERE task IS NOT NULL);
+  WHERE kind = 'card' AND target IN (SELECT task FROM supervisor_question_cards);
 -- What every rate reads; a verdict given before stays evidence that the rule was looked at or useful.
 CREATE VIEW supervisor_judged AS SELECT * FROM supervisor_actions WHERE NOT retired;
 

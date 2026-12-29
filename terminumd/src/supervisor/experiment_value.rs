@@ -11,7 +11,7 @@ pub(super) fn read(tx: &Transaction, project: &str, at: i64) -> Result<Value, St
     let (total, useful, unjudged): (i64,i64,i64) = tx.query_row(&format!("WITH assessed AS (
         SELECT s.fingerprint, count(*) FILTER (WHERE o.verdict='right') good,
             count(*) FILTER (WHERE o.verdict='wrong') bad
-        FROM supervisor_signals s LEFT JOIN supervisor_actions a
+        FROM supervisor_signals s LEFT JOIN supervisor_judged a
           ON a.project=s.project AND a.fingerprint=s.fingerprint {LATEST}
         WHERE s.project=?1 AND s.first_seen BETWEEN ?2 AND ?3 AND s.state!='shadow'
         GROUP BY s.fingerprint)

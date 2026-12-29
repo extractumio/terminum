@@ -25,6 +25,13 @@ impl EngineRequirement {
     }
 }
 
+/// The project the owner chose to receive the engine requests of `project`, if any: its ID and its name.
+pub(super) fn chosen(tx: &Transaction, project: &str) -> Result<Option<(String, String)>, String> {
+    let Some(board) = super::settings::read(tx, project)?.settings.engine_board else { return Ok(None) };
+    let name = tx.query_row("SELECT name FROM projects WHERE id = ?1", [&board], |r| r.get(0)).map_err(sql)?;
+    Ok(Some((board, name)))
+}
+
 pub(super) fn create(tx: &Transaction, board: &str, detector: Rule, requirement: EngineRequirement, what: Option<&str>, change: i64, at: i64) -> Result<Task, String> {
     let kind = match requirement {
         EngineRequirement::Query => "named query",

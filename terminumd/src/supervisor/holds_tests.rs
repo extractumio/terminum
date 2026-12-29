@@ -197,6 +197,13 @@ fn ac247_two_unchanged_owner_releases_divert_only_that_rules_hold() {
             assert_eq!(super::breakers::open_id(tx, PROJECT, Rule::FailedRepeat.id(), "R4")?.is_some(), step == 1);
         }
         let now = at + 2 * (super::DAY + 10);
+        // what does not go on anyway is refused, not listed as something that goes on
+        tx.execute("UPDATE projects SET auto_on = 0 WHERE id = ?1", [PROJECT]).map_err(sql)?;
+        assert_eq!(pause("hold-signal", now).err().as_deref(), Some("Auto-Dispatcher is already off."));
+        let queue = |fingerprint: &str| holds::apply(tx, PROJECT, Request { signal: fingerprint.into(), kind: Kind::PauseIntegration, task: None, reason: "Measured risk.".into() }, "system", now);
+        assert_eq!(queue("hold-signal").err().as_deref(), Some("Integration is off for this project."));
+        assert_eq!(tx.query_row("SELECT count(*) FROM supervisor_taken", [], |r| r.get::<_, i64>(0)).map_err(sql)?, 0);
+        tx.execute("UPDATE projects SET auto_on = 1 WHERE id = ?1", [PROJECT]).map_err(sql)?;
         assert!(pause("hold-signal", now)?.is_none());
         assert!(auto::setting(tx, PROJECT)?.on, "the breaker did not pause the queue");
         assert!(pause("hold-signal", now + 1)?.is_none());

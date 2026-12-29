@@ -7,7 +7,7 @@ use percent_encoding::utf8_percent_encode;
 use crate::supervisor::{Detector, Mode, Rule, breakers::Wanted, config_changes::OwnerTarget, config_replay::Receipt, decisions::Kept, holds::Kind as Hold,
     problem_text::{ENCODED, day, number, task_link, task_url}};
 
-use super::{Act, Card, Key, plain::unplain};
+use super::{Act, Card, Key, plain::{literally, unplain}};
 
 /// The key that makes a proposed change, or an engine request a task.
 pub(in crate::supervisor) const DO: &str = "do";
@@ -27,7 +27,7 @@ fn found(link: Option<String>) -> Option<Key> {
 
 /// A round's own words in a sentence of code's, left out when they are not plain.
 fn said(lead: &str, words: &str) -> String {
-    if words.is_empty() || unplain(words).is_some() { String::new() } else { format!(" {lead}: “{}”.", words.trim_end_matches('.')) }
+    if words.is_empty() || unplain(words).is_some() { String::new() } else { format!(" {lead}: “{}”.", literally(words.trim_end_matches('.'))) }
 }
 
 /// One proposed change of a check, by what it would do.
@@ -44,17 +44,32 @@ pub(in crate::supervisor) fn tried(replay: &Receipt) -> String {
         return "The project's records cannot show how often it would have reported.".into();
     };
     let (before, after) = (replay.before.firings, replay.after.firings);
-    let times = |n: usize| match n { 0 => "nothing".into(), 1 => "once".into(), n => format!("{n} times") };
     let compared = match (before, after) {
         (0, 0) => "nothing, as now".into(),
         _ if before == after => format!("{}, as often as now", times(after)),
         _ => format!("{} instead of {}", times(after), times(before)),
     };
-    let quality = match replay.judged() {
+    format!("Tried on the project's past data, week by week from {} to {}, the check would have reported {compared}.{}", day(first), day(replay.at), quality(replay))
+}
+
+/// How often the check reports as it is, where nothing else was tried on it: its reports heard elsewhere, or a setting
+/// that is not its own.
+fn reports(replay: &Receipt) -> String {
+    let Some(first) = replay.first.filter(|_| replay.measured()) else {
+        return "The project's records cannot show how often it reports.".into();
+    };
+    format!("On the project's past data, week by week from {} to {}, the check as it is reports {}.{}", day(first), day(replay.at), times(replay.before.firings), quality(replay))
+}
+
+fn times(n: usize) -> String {
+    match n { 0 => "nothing".into(), 1 => "once".into(), n => format!("{n} times") }
+}
+
+fn quality(replay: &Receipt) -> String {
+    match replay.judged() {
         Some((right, wrong)) => format!(" Of its reports then, {right} proved right and {wrong} wrong."),
         None => " Nobody has marked those reports right or wrong, so this says how often, not how well.".into(),
-    };
-    format!("Tried on the project's past data, week by week from {} to {}, the check would have reported {compared}.{quality}", day(first), day(replay.at))
+    }
 }
 
 /// A change of one check that only the owner makes (AC-253): it was not made.
@@ -86,7 +101,7 @@ pub(in crate::supervisor) fn change(rule: Rule, proposed: &Proposed, replay: &Re
                 _ => ("would keep its findings to this screen", "Show its findings only here", "Until that day its findings are only listed on this screen; after it the check reports as before."),
             };
             (format!("A check keeps reporting: {watches}"),
-             format!("On {on}, an investigation proposed to quiet {check} until {}. Until then it {how}.{}", day(*until), self::said("Its reason", reason)),
+             format!("On {on}, an investigation proposed to quiet {check} until {}. Until then it {how}.{} {}", day(*until), self::said("Its reason", reason), reports(replay)),
              "The check goes on reporting.", label, next)
         }
     };
@@ -111,7 +126,7 @@ pub(in crate::supervisor) fn made(rule: Rule, before: &Detector, after: &Detecto
 }
 
 /// The owner's own settings a round asked them to look at again.
-pub(in crate::supervisor) fn owned(rule: Rule, project: &str, what: &OwnerTarget, link: Option<String>, at: i64) -> Card {
+pub(in crate::supervisor) fn owned(rule: Rule, project: &str, what: &OwnerTarget, replay: &Receipt, link: Option<String>, at: i64) -> Card {
     let (title, what) = match what {
         OwnerTarget::Page => ("What alerts you at once stays as it is", "which findings alert you at once"),
         OwnerTarget::Charter => ("The project's charter stays as it is", "the project's charter: its goal, priorities and what must never happen"),
@@ -120,19 +135,24 @@ pub(in crate::supervisor) fn owned(rule: Rule, project: &str, what: &OwnerTarget
     let mut keys = vec![Key::new("open", "Open the settings", "Opens the project's settings on the Supervisor tab, where you change it.", settings(project, "supervisor"))];
     keys.extend(found(link));
     Card { title: title.into(),
-        happened: format!("On {}, an investigation of {} proposed that you look again at {what}. Only you set it.", day(at), rule.check()),
+        happened: format!("On {}, an investigation of {} proposed that you look again at {what}. {} Only you set it.", day(at), rule.check(), reports(replay)),
         decided: format!("It stays as it is. {IDLE}"), keys }
 }
 
-/// A request for something the Supervisor cannot do yet, with no project chosen to take it.
-pub(in crate::supervisor) fn engine(rule: Rule, project: &str, needs: &str, link: Option<String>, at: i64) -> Card {
+/// A request for something the Supervisor cannot do yet, made while no project was chosen to take it; `to`: the name of
+/// the one chosen since.
+pub(in crate::supervisor) fn engine(rule: Rule, project: &str, to: Option<&str>, needs: &str, link: Option<String>, at: i64) -> Card {
+    let (receives, there) = match to {
+        Some(name) => (format!("The project “{}” receives such requests.", literally(name)), format!("the project “{name}”")),
+        None => ("No project is chosen to receive such requests.".into(), "this project".into()),
+    };
     let mut keys = vec![
-        Key::new(DO, "Make it a task", &format!("A task to build it goes to TODO in this project. {STARTS}"), Act::Press),
+        Key::new(DO, "Make it a task", &format!("A task to build it goes to TODO in {there}. {STARTS}"), Act::Press),
         Key::new("open", "Choose where such requests go", "Opens the project's settings on the Supervisor tab: with an Engine project chosen, the next such request becomes a task there.", settings(project, "supervisor")),
     ];
     keys.extend(found(link));
     Card { title: format!("A check lacks something it needs: {}", rule.watches()),
-        happened: format!("On {}, an investigation found that {} would need {needs}. No project is chosen to receive such requests.", day(at), rule.check()),
+        happened: format!("On {}, an investigation found that {} would need {}. {receives}", day(at), rule.check(), literally(needs)),
         decided: format!("No task was made, and the check works as it did. {IDLE}"), keys }
 }
 
@@ -202,6 +222,9 @@ pub(in crate::supervisor) fn charter(project: &str, field: &str, due: i64) -> Ca
 /// One session over its limit: its name, the task it works on, its count of what, its limit.
 pub(in crate::supervisor) struct Drifting { pub session: String, pub task: Option<String>, pub metric: String, pub value: f64, pub limit: f64 }
 
+/// A session's name in Markdown, as it is.
+fn code(name: &str) -> String { format!("`{}`", name.replace('`', "'")) }
+
 pub(in crate::supervisor) fn drift(sessions: &[Drifting], unknown: &[String]) -> Card {
     let lines = sessions.iter().map(|s| {
         let what = match s.metric.as_str() {
@@ -209,10 +232,10 @@ pub(in crate::supervisor) fn drift(sessions: &[Drifting], unknown: &[String]) ->
             "subagent_starts" => "helper agents started", _ => "unusual steps",
         };
         let on = s.task.as_deref().map(|task| format!(", working on {}", task_link(task))).unwrap_or_default();
-        format!("- `{}`{on}: {} {what} in a day, where the limit is {}", s.session, number(s.value), number(s.limit))
+        format!("- {}{on}: {} {what} in a day, where the limit is {}", code(&s.session), number(s.value), number(s.limit))
     }).collect::<Vec<_>>().join("\n");
     let left = if unknown.is_empty() { String::new() } else {
-        format!("\n\nNot counted, no numbers kept: {}.", unknown.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>().join(", "))
+        format!("\n\nNot counted, no numbers kept: {}.", unknown.iter().map(|s| code(s)).collect::<Vec<_>>().join(", "))
     };
     let many = sessions.len() != 1;
     let names = sessions.iter().map(|s| s.session.as_str()).collect::<Vec<_>>().join(" ");
@@ -242,9 +265,13 @@ pub(in crate::supervisor) fn choice(c: &Choosing, at: i64) -> Card {
         "standing_rule" => "No standing answer chosen for a question you get again and again".into(),
         _ => format!("Nothing chosen yet: {problem}"),
     };
-    let question = c.question.map(|q| format!(" The question: “{}”.", crate::inputs::text::cut(q, 200))).unwrap_or_default();
+    let question = c.question.map(|q| crate::plans::rules::clean_with(q, false)).map(|q| if unplain(&q).is_some() {
+        " The question itself holds terms only agents use, so it is not shown here.".into()
+    } else {
+        format!(" The question: “{}”.", literally(crate::inputs::text::cut(&q, 200)))
+    }).unwrap_or_default();
     let label = c.kept.options.iter().find(|offer| offer.id == c.kept.recommended).map_or("", |offer| offer.label.as_str());
-    let advice = if label.is_empty() || unplain(label).is_some() { String::new() } else { format!(" It recommends “{label}”.{}", said("Why", &c.kept.because)) };
+    let advice = if label.is_empty() || unplain(label).is_some() { String::new() } else { format!(" It recommends “{}”.{}", literally(label), said("Why", &c.kept.because)) };
     let stays = c.fix.as_deref().map_or_else(|| "The problem stays open and is measured again.".into(),
         |fix| format!("The problem stays open and is measured again; {}, the task for its fix, stays as it is.", task_link(fix)));
     let mut keys: Vec<Key> = c.kept.options.iter().map(|offer| Key { recommended: offer.id == c.kept.recommended, ..Key::new(&offer.id, &offer.label, &match (offer.work, &c.fix) {
@@ -255,6 +282,6 @@ pub(in crate::supervisor) fn choice(c: &Choosing, at: i64) -> Card {
     }, Act::Press) }).collect();
     keys.extend(found(c.link.clone()));
     Card { title,
-        happened: format!("On {}, an investigation of “{problem}” found several ways to go on.{}{question}{advice}", day(at), said("Why it is yours to choose", c.why)),
+        happened: format!("On {}, an investigation of “{}” found several ways to go on.{}{question}{advice}", day(at), literally(problem), said("Why it is yours to choose", c.why)),
         decided: format!("Nothing was chosen, so nothing was done. {stays}{}", said("Cost of waiting", &c.kept.waiting)), keys }
 }

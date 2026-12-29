@@ -67,7 +67,7 @@ pub(super) fn engine(requirement: &str) -> Value {
 /// The owner's key on change `id`, listed among the decisions taken.
 fn choose(tx: &Transaction, id: i64, at: i64) -> Result<(), String> {
     let entry: i64 = tx.query_row("SELECT id FROM supervisor_taken WHERE kind = 'change' AND source = ?1", [id.to_string()], |r| r.get(0)).map_err(sql)?;
-    super::taken::press(tx, PROJECT, entry, "do", at).map(drop)
+    super::taken::tests::press(tx, PROJECT, entry, "do", at).map(drop)
 }
 
 #[test]

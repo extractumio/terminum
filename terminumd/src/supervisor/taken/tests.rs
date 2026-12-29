@@ -5,21 +5,28 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::{Act, Entry, Kind, page, plain::unplain, press};
+use super::{Act, Done, Entry, Kind, page, plain};
 use crate::supervisor::{DAY, Rule, WEEK, breakers::{self, Wanted}, communications_tests::{choice, confirmed, seed}, config_tests::{engine, filed, fixture, tune, with_failures},
     decisions, engine_tests::{Fixture, NOW, OTHER, PROJECT}, holds, register, settings, signals};
 use crate::tasks::ops::{self, sql};
 
-fn entries(f: &Fixture) -> Vec<Entry> {
+pub(super) fn entries(f: &Fixture) -> Vec<Entry> {
     f.store.with(|tx| Ok(page(tx, PROJECT, None, NOW)?.entries)).unwrap()
 }
 
-fn count(f: &Fixture, query: &str) -> i64 {
+/// A press as the page sends it, with what it said the key does.
+pub(in crate::supervisor) fn press(tx: &rusqlite::Transaction, project: &str, id: i64, key: &str, at: i64) -> Result<Option<Done>, String> {
+    let next = page(tx, PROJECT, None, at)?.entries.into_iter().find(|e| e.id == id)
+        .and_then(|e| e.card.keys.into_iter().find(|k| k.id == key)).map(|k| k.next).unwrap_or_default();
+    super::press(tx, project, id, key, &next, at)
+}
+
+pub(super) fn count(f: &Fixture, query: &str) -> i64 {
     f.store.with(|tx| tx.query_row(query, [], |r| r.get(0)).map_err(sql)).unwrap()
 }
 
 /// A round `run` on signal `key` whose finding was accepted.
-fn round(f: &Fixture, key: &str, run: &str) {
+pub(super) fn round(f: &Fixture, key: &str, run: &str) {
     f.run("work", run, "agent", NOW);
     f.write("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline, finding, ended_at)
         VALUES (?1, ?1, ?2, 1, ?3, 1, '{}', ?4, '{}', ?4)", (run, PROJECT, key, NOW + 600));
@@ -27,7 +34,7 @@ fn round(f: &Fixture, key: &str, run: &str) {
 
 /// What a newcomer meets in one entry, held to AC-240: what happened, what was decided and what that means, and keys
 /// that each say what they do next, in words alone.
-fn held(entry: &Entry) {
+pub(super) fn held(entry: &Entry) {
     let card = &entry.card;
     let mut words = vec![&card.title, &card.happened, &card.decided];
     for key in &card.keys { words.extend([&key.label, &key.next]); }
@@ -35,7 +42,7 @@ fn held(entry: &Entry) {
     let whole = words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join("\n");
     for text in words {
         assert!(!text.trim().is_empty(), "{whole}");
-        assert_eq!(unplain(text), None, "{text}\n\n{whole}");
+        assert_eq!(plain::check_markdown(text), Ok(()), "{text}\n\n{whole}");
     }
     assert!(card.title.chars().count() <= 200 && !card.title.contains("Supervisor"), "a title says what it is about: {}", card.title);
     assert!(card.happened.ends_with(['.', ')', '”', '?']) || card.happened.contains("\n- "), "{whole}");
@@ -254,7 +261,7 @@ fn ac240_ac253_an_engine_request_becomes_a_task_by_its_key_or_goes_to_the_projec
 }
 
 /// A fixture with one choice listed on a confirmed problem, and that problem.
-fn choosing(name: &str) -> (Fixture, i64) {
+pub(super) fn choosing(name: &str) -> (Fixture, i64) {
     let f = with_failures(name, 2);
     f.task("work", Some("Bug"), "P2", "IN PROGRESS", NOW - WEEK);
     f.write("UPDATE tasks SET slug = 'TERM-' || number", []);
@@ -322,7 +329,7 @@ fn ac240_a_choice_that_leaves_no_work_is_kept_with_its_problem() {
 }
 
 #[test]
-fn ac240_a_newer_choice_replaces_an_open_one_and_a_closed_problem_takes_the_keys() {
+fn ac240_a_newer_choice_takes_the_keys_of_an_open_one_and_a_closed_problem_takes_all() {
     let (f, problem) = choosing("taken-newer");
     f.store.with(|tx| {
         let old = page(tx, PROJECT, None, NOW)?.entries.remove(0);
@@ -330,8 +337,10 @@ fn ac240_a_newer_choice_replaces_an_open_one_and_a_closed_problem_takes_the_keys
         decisions::propose(tx, PROJECT, Some("round-high"), choice(problem, "fix_options", None), NOW + 1)?;
         decisions::advance(tx, PROJECT, NOW + 1)?;
         let listed = page(tx, PROJECT, None, NOW + 1)?.entries;
-        assert_eq!(listed.len(), 1);
-        assert!(press(tx, PROJECT, old.id, "first", NOW + 2).unwrap_err().contains("a newer one replaced it"));
+        assert_eq!((listed.len(), listed[0].gone.as_deref(), listed[1].id), (2, None, old.id));
+        assert_eq!(listed[1].gone.as_deref(), Some("A newer choice on the same problem replaced it."), "what it asked is not lost");
+        held(&listed[1]);
+        assert!(press(tx, PROJECT, old.id, "first", NOW + 2).unwrap_err().contains("A newer choice"));
         tx.execute("UPDATE supervisor_problems SET state = 'accepted' WHERE id = ?1", [problem]).map_err(sql)?;
         let entry = page(tx, PROJECT, None, NOW + 2)?.entries.remove(0);
         assert_eq!(entry.gone.as_deref(), Some("The problem it was about is closed."));
@@ -402,7 +411,8 @@ async fn ac240_the_owner_reads_on_and_presses_through_the_signed_in_routes() {
         (status, serde_json::from_slice::<Value>(&axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap()).unwrap())
     };
     let more = |project: &str| super::api::more(State(app.clone()), Path(project.into()), Query(Before { before: newer }));
-    let press = |id: i64, key: &str| super::api::press(State(app.clone()), Path((PROJECT.into(), id)), Json(Press { key: key.into() }));
+    let next = entries(&f)[1].card.keys[0].next.clone();
+    let press = |id: i64, key: &str| super::api::press(State(app.clone()), Path((PROJECT.into(), id)), Json(Press { key: key.into(), next: next.clone() }));
     let (status, page) = read(more(PROJECT).await).await;
     assert_eq!((status, page["entries"][0]["id"].as_i64(), &page["entries"][1], &page["next"]), (StatusCode::OK, Some(older), &Value::Null, &Value::Null), "{page}");
     assert_eq!(page["entries"][0]["keys"][0], json!({"id": "do", "label": "Make it a task", "act": "press",

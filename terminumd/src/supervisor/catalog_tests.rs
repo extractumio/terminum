@@ -131,16 +131,26 @@ fn ac212_lead_time_and_consecutive_backlog_growth() {
 
 #[test]
 fn ac240_a_card_moved_to_the_screen_was_neither_made_nor_finished() {
-    let growing = |listed: bool| {
-        let f = Fixture::new("listed-cards");
+    let question = |f: &Fixture, card: &str| f.write("INSERT INTO supervisor_question_cards VALUES (?1, 1)", [card]);
+    let growing = |only_questions: bool| {
+        let f = Fixture::new("listed-made");
         for week in 0..3 {
             let card = format!("card-{week}");
-            f.task(&card, None, "P2", "DONE", NOW - DAY - week * WEEK);
-            if listed { f.event(&card, NOW - 60, "dispatcher", "move", "", Some(serde_json::json!({"from":"WAIT FOR HUMAN","to":"DONE","listed":true}))); }
+            f.task(&card, None, "P2", "WAIT FOR HUMAN", NOW - DAY - week * WEEK);
+            if only_questions { question(&f, &card); }
         }
         observed(&f, "flow.backlog_growth").len()
     };
-    assert_eq!((growing(false), growing(true)), (1, 0));
+    assert_eq!((growing(false), growing(true)), (1, 0), "made");
+    let finished = |only_question: bool| {
+        let f = Fixture::new("listed-finished");
+        for week in 0..3 { f.task(&format!("task-{week}"), None, "P2", "TODO", NOW - DAY - week * WEEK); }
+        f.task("card", None, "P2", "DONE", NOW - 20 * WEEK);
+        f.transition("card", NOW - 60, "WAIT FOR HUMAN", "DONE");
+        if only_question { question(&f, "card"); }
+        observed(&f, "flow.backlog_growth").len()
+    };
+    assert_eq!((finished(false), finished(true)), (0, 1), "finished: a closed question makes up for no new task");
 }
 
 #[test]
