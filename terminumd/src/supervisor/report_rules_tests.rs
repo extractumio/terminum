@@ -69,7 +69,7 @@ fn ac276_a_critical_report_opens_its_task_s_incident_and_alerts_once() {
 }
 
 /// The owner's Acknowledge press: the incident acknowledged, its reports read (incidents_api.rs).
-fn acknowledge(f: &Fixture, id: i64, at: i64) {
+pub(super) fn acknowledge(f: &Fixture, id: i64, at: i64) {
     f.store.with(|tx| { assert!(incidents::act(tx, id, Action::Acknowledge, at)?); record::read_of_incident(tx, id, at) }).unwrap();
 }
 
@@ -179,6 +179,11 @@ fn ac276_a_report_alerts_once_whatever_happens_to_it_later() {
         critical: true, author: HUMAN.into(), role: role::SUPERVISOR, ..New::default() }, NOW + 4000).map(|(key, _, _)| key)).unwrap();
     assert_eq!(alert(&f, &own).0, None);
     assert_eq!(open_incidents(&f), 0);
+
+    // nor does the unread one once its incident is open again for another signal (terminum-supervisor.md AC-224)
+    f.write("UPDATE supervisor_incidents SET closed_at = NULL WHERE id = ?1", [id]);
+    f.live(Rule::ReportCritical, NOW + 2 * DAY).record(&f.store).unwrap();
+    assert_eq!(open_incidents(&f), 1, "only the reopened incident");
 }
 
 #[test]

@@ -7,14 +7,14 @@ use super::engine_tests::{Fixture, NOW, OTHER, PROJECT};
 use super::incidents::{self, Action};
 use super::incidents_api::{self, Event, Incident};
 
-fn finding(subject: &str, level: u8, n: i64) -> Finding {
+pub(super) fn finding(subject: &str, level: u8, n: i64) -> Finding {
     let mut found = Reading::new("project", subject, "failed_deliveries", n as f64, vec![Evidence::Inputs(n)], super::impact::Source::Present)
         .finding(Threshold::Absolute(0.0), Window { before: NOW - 2, start: NOW - 1, end: NOW }).unwrap();
     found.scores = Scores { impact: level, ..Scores::default() };
     found
 }
 
-fn record(store: &Store, project: &str, at: i64, mode: Mode, findings: Vec<Finding>, unavailable: bool) {
+pub(super) fn record(store: &Store, project: &str, at: i64, mode: Mode, findings: Vec<Finding>, unavailable: bool) {
     Evaluation { project: project.into(), at, detectors: vec![Checked {
         rule: Rule::LineDead, mode, findings,
         unavailable: if unavailable { vec!["Pending reading"] } else { vec![] },
@@ -26,7 +26,7 @@ fn all(store: &Store) -> Vec<Incident> {
     store.snapshot(SCHEMA, incidents_api::pending).unwrap()
 }
 
-fn events(store: &Store, id: i64) -> Vec<Event> {
+pub(super) fn events(store: &Store, id: i64) -> Vec<Event> {
     store.snapshot(SCHEMA, |tx| incidents_api::events(tx, id, None)).unwrap()
 }
 

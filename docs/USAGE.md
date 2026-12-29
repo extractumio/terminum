@@ -867,7 +867,9 @@ A manually requested Record level investigation uses the small tier. Choose loca
 pool agents in **Tiers**. Dispatcher starts the agent with fixed words and a case
 ID and ends it when it returns a checked finding or reaches the project's **Round time limit**,
 30 minutes unless you set another, from 5 to 240, in the Supervisor tab. It is a round's one
-limit: no token count stops it. Critical alerts go out independently. Task and comment excerpts appear in capped data fields
+limit: no token count stops it. Critical alerts go out independently. An expensive run alerts
+you once, and again each time its spend has grown by half since; what it spends between is on
+its incident's timeline. Task and comment excerpts appear in capped data fields
 in the retained case. So does the project's matching memory: keep `project-memory/INDEX.md`
 in the project's folder, really there rather than linked from elsewhere, a table whose rows
 each name a Markdown file of that folder in backticks (which rows match: terminum-supervisor.md §9, "Caller, rounds and case files").

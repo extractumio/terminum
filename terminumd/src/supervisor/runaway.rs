@@ -5,10 +5,11 @@
 //! weekly samples, and lapses at the next evaluation once the run no longer works: the recorded scores return to
 //! the measured ones. Usage arrives as turns end, so the stop acts between turns, never inside one.
 
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::{Window, spend::usage_reports};
+use super::{Finding, Window, signals, spend::usage_reports};
+use crate::tasks::ops::sql;
 
 pub(super) const RULE: &str = "runaway_run";
 /// The run's own spend must reach this many times its type's threshold (the p95 of earlier tasks, or the floor).
@@ -21,6 +22,8 @@ const FLOOR_DOLLARS: f64 = 20.0;
 const BASELINE_TASKS: usize = 20;
 /// The run's last usage report is at most this old: it is still spending.
 const FRESH_SECONDS: i64 = 15 * 60;
+/// AC-224: a run alerts the owner again once its own spend reaches this many times what it last alerted at.
+const ALERT_AGAIN: f64 = 1.5;
 
 /// Unpriced usage makes the week's priced total a lower bound, which would overstate the run's share.
 pub(super) const UNPRICED_WEEK: &str =
@@ -76,4 +79,21 @@ pub(super) fn judge(tx: &Transaction, project: &str, at: i64, task: &str, runs: 
     };
     Ok((run.dollars >= WEEK_SHARE * week).then(|| Raised { score: "impact".into(), from: 0, rule: RULE.into(),
         run: marked.id, run_dollars: run.dollars, week_dollars: week }))
+}
+
+/// AC-224: the incident that already alerted the owner of the run behind signal `fingerprint`, when `finding` says too
+/// little new to alert again: a raise of that run under half again the spend it alerted at, or no raise while the run
+/// still works, its reading only stale between two turns. An incident that closed unacknowledged covers nothing.
+pub(super) fn covered(tx: &Transaction, project: &str, fingerprint: &str, finding: &Finding) -> Result<Option<i64>, String> {
+    let last = tx.query_row("SELECT i.id, a.baseline, i.closed_at IS NULL OR i.acknowledged_at IS NOT NULL
+        FROM supervisor_actions a JOIN supervisor_incidents i ON i.id = CAST(a.target AS INTEGER)
+        WHERE a.project = ?1 AND a.kind = 'alert' AND a.fingerprint = ?2 AND a.baseline <> '' ORDER BY a.id DESC LIMIT 1",
+        (project, fingerprint), |r| Ok((r.get::<_, i64>(0)?, signals::decode::<Raised>(r, 1)?, r.get::<_, bool>(2)?)))
+        .optional().map_err(sql)?;
+    let Some((incident, alerted, true)) = last else { return Ok(None) };
+    let same = match &finding.raised {
+        Some(now) => now.run == alerted.run && now.run_dollars < ALERT_AGAIN * alerted.run_dollars,
+        None => super::holds::marked_run_of(tx, project, &finding.subject_id)?.is_some_and(|run| run.id == alerted.run),
+    };
+    Ok(same.then_some(incident))
 }
