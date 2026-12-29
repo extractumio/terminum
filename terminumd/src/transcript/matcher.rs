@@ -16,6 +16,8 @@ pub struct Matcher {
     all: Vec<Regex>,
     /// what a word's raw line of JSON holds, where it holds the word: a letter or digit is never escaped there
     raw: Vec<Regex>,
+    /// what a text holds before anything in it is hidden, where it holds the word after
+    bare: Vec<Regex>,
 }
 
 fn compiled(pattern: &str, any_case: bool) -> Result<Regex, String> {
@@ -42,19 +44,28 @@ impl Matcher {
             return Err(format!("query is at most {MOST} characters."));
         }
         if let Some(pattern) = query.strip_prefix('/').and_then(|q| q.strip_suffix('/')).filter(|p| !p.is_empty()) {
-            return Ok(Matcher { all: vec![compiled(pattern, false)?], raw: Vec::new() });
+            return Ok(Matcher { all: vec![compiled(pattern, false)?], raw: Vec::new(), bare: Vec::new() });
         }
         let words = || query.split_whitespace();
-        let run = |w: &str| w.split(|c: char| !c.is_ascii_alphanumeric()).max_by_key(|r| r.len()).unwrap_or("").to_string();
+        // the longest part of a word that `of` takes whole
+        let run = |w: &str, of: fn(char) -> bool| w.split(|c| !of(c)).max_by_key(|r| r.len()).unwrap_or("").to_string();
+        let each = |runs: &mut dyn Iterator<Item = String>| runs.map(|r| compiled(&r, true)).collect::<Result<Vec<_>, _>>();
         Ok(Matcher {
             all: words().map(|w| compiled(&plain(w), true)).collect::<Result<_, _>>()?,
-            raw: words().map(run).filter(|r| r.len() > 1).map(|r| compiled(&r, true)).collect::<Result<_, _>>()?,
+            raw: each(&mut words().map(|w| run(w, |c| c.is_ascii_alphanumeric())).filter(|r| r.len() > 1))?,
+            // "[redacted]" is put in; nothing else is
+            bare: each(&mut words().map(|w| run(w, char::is_alphanumeric)).filter(|r| !"redacted".contains(&r.to_lowercase())))?,
         })
     }
 
     /// Whether a raw line may hold a match: told before it is parsed.
     pub fn may(&self, raw: &[u8]) -> bool {
         self.raw.iter().all(|r| r.is_match(raw))
+    }
+
+    /// Whether `text` may match once its secrets are hidden: told before they are looked for.
+    pub fn holds(&self, text: &str) -> bool {
+        self.bare.iter().all(|r| r.is_match(text))
     }
 
     /// Where the first word is found in `text`, if all are.

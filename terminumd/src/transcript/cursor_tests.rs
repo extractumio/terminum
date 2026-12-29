@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use super::ask::{Answer, Ask, Reading, Request};
 use super::lines::{self, Budget};
 use super::rows::Which;
-use super::tests::{after, budget, calls, prompt, result, rows, says, side, turns, two_turns, Lab, NOON, ONE};
+use super::tests::{after, budget, calls, last_words, prompt, result, rows, says, side, turns, two_turns, Lab, NOON, ONE, TWO};
 use super::turns::{Conversation, Since, Source, Turns};
 
 fn within(source: &Source, bytes: u64, since: &Since, most: usize, running: Option<&str>) -> Turns {
@@ -160,11 +161,13 @@ fn ac330_last_words_that_came_after_the_cursor_are_the_last() {
     lab.add(&lab.claude(ONE), &[prompt(1, "p1", "Go"), says(2, "I look.", "tool_use")]);
     let source = lab.source("claude", ONE);
     let first = turns(&source, &Since::default(), None);
-    assert_eq!(first.words, "I look.");
+    assert_eq!(last_words(&source, &Since::default()).0, "I look.");
     lab.add(&lab.claude(ONE), &[says(3, "Found it.", "end_turn")]);
     let t = turns(&source, &after(&first), None);
-    assert_eq!((t.words.as_str(), t.words_at, t.again[0].added, t.again[0].words.as_str()), ("Found it.", NOON + 3000, 1, "Found it."));
-    assert_eq!(turns(&source, &after(&t), None).words, "Found it.");
+    assert_eq!((t.again[0].added, t.again[0].words.as_str()), (1, "Found it."));
+    for since in [after(&first), after(&t)] {
+        assert_eq!(last_words(&source, &since), ("Found it.".to_string(), NOON + 3000));
+    }
 }
 
 #[test]
@@ -195,4 +198,75 @@ fn ac330_a_turns_rows_go_on_past_what_one_call_reads() {
     let one = read(&Which { agent: Some("a1b2".into()), ..Which::default() }, 100);
     assert_eq!((one.rows.len(), one.partial, one.next), (1, false, None));
     assert_eq!(rows(&source, &Which { agent: Some("nobody".into()), ..Which::default() }).rows.len(), 0);
+}
+
+#[test]
+fn ac330_subagents_of_one_name_are_as_many_as_they_were() {
+    let lab = Lab::new("same-name");
+    let source = two_turns(&lab);
+    let sub = |id: &str| lab.claude(ONE).with_extension("").join(format!("subagents/agent-{id}.jsonl"));
+    for id in ["a1b2", "c3d4"] {
+        lab.raw(&sub(id).with_extension("meta.json"), r#"{"agentType": "Explore", "description": "Look"}"#);
+        lab.add(&sub(id), &side(vec![prompt(3, "p1", "Look around")]));
+    }
+    let names: Vec<_> = turns(&source, &Since::default(), None).turns[0].subagents.clone().into_iter().collect();
+    assert_eq!(names, [("a1b2".to_string(), "Look".to_string()), ("c3d4".into(), "Look".into())]);
+}
+
+#[test]
+fn ac330_a_subagents_file_shorter_than_it_was_read_is_read_from_its_start() {
+    let lab = Lab::new("sub-shrunk");
+    let source = two_turns(&lab);
+    let sub = lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl");
+    lab.add(&sub, &side((0..20).map(|i| calls(3, &format!("s{i}"), "Read", json!({}))).collect()));
+    let since = after(&turns(&source, &Since::default(), None));
+    std::fs::remove_file(&sub).unwrap();
+    lab.add(&sub, &side(vec![result(70, "p1", "s", "anew", true)]));
+    let t = turns(&source, &since, None);
+    assert_eq!(t.again.iter().map(|t| (t.own.as_str(), t.added, t.errors)).collect::<Vec<_>>(), [("p1", 1, 1)]);
+    assert_eq!(t.places["a1b2"], std::fs::metadata(&sub).unwrap().len());
+}
+
+#[test]
+fn ac330_turns_from_a_time_on_are_found_in_a_transcript_longer_than_a_call_reads() {
+    let lab = Lab::new("from-long");
+    for i in 0..400 {
+        lab.add(&lab.claude(ONE), &[prompt(i * 20, &format!("p{i}"), "Go"), says(i * 20 + 5, &"word ".repeat(2000), "end_turn")]);
+    }
+    let since = Since { from: NOON + 397 * 20_000, ..Since::default() };
+    let t = within(&lab.source("claude", ONE), 1 << 20, &since, 50, None);
+    assert_eq!((owns(&t), t.partial), (vec!["p397", "p398", "p399"], false));
+    // to the very second a turn began, the one before it is none of them
+    let t = within(&lab.source("claude", ONE), 1 << 20, &Since { from: NOON + 399 * 20_000 + 1, ..Since::default() }, 50, None);
+    assert_eq!((owns(&t), t.partial), (vec![], false));
+}
+
+#[test]
+fn ac330_a_conversation_another_one_left_nothing_to_read_with_says_so() {
+    let lab = Lab::new("starved");
+    lab.add(&lab.claude(ONE), &[prompt(1, "p1", "Go")]);
+    lab.add(&lab.claude(ONE), &(2..60).map(|i| says(i, &"word ".repeat(100), "tool_use")).collect::<Vec<_>>());
+    lab.add(&lab.claude(TWO), &[prompt(100, "q1", "And this"), says(101, "Done.", "end_turn")]);
+    let read = |id: &str| Reading { source: lab.source("claude", id), ..Reading::default() };
+    let request = Request { bytes: 8000, ..Request::new(Ask::Turns(vec![read(ONE), read(TWO)], 50)) };
+    let Answer::Turns(all) = request.answer() else { panic!() };
+    let second = all[1].as_ref().unwrap();
+    assert!(second.turns.is_empty() && second.partial, "{second:?}");
+}
+
+#[test]
+fn ac330_rows_after_a_subagents_late_item_stay_its_turns() {
+    let lab = Lab::new("rows-after");
+    let source = two_turns(&lab);
+    let sub = lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl");
+    // its last item is newer than the turn's own, and than the next turn's beginning
+    lab.add(&sub, &side(vec![prompt(3, "p1", "Look around"), calls(4, "s1", "Read", json!({})), result(70, "p1", "s1", "none", true)]));
+    let turn = turns(&source, &Since::default(), None).turns[0].byte;
+    let all = rows(&source, &Which { turn, ..Which::default() });
+    let ids = |r: &super::rows::Rows| r.rows.iter().map(|r| r.place.id(7)).collect::<Vec<_>>();
+    assert_eq!((all.rows.len(), all.rows.last().unwrap().who.is_empty()), (8, false));
+    for (i, row) in all.rows.iter().enumerate() {
+        let rest = rows(&source, &Which { turn, after: Some(row.place.clone()), ..Which::default() });
+        assert_eq!(ids(&rest), ids(&all)[i + 1..], "after row {i}");
+    }
 }

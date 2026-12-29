@@ -7,14 +7,15 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use super::place::{self, Refused};
+use super::place;
+use crate::files::{open_judged, Refused};
 use super::rows::Which;
 use super::tests::{at, budget, prompt, says, Lab, NOON, ONE, TWO};
 use super::turns::{Conversation, Since, Source, Turns};
 use super::Kind;
 
 /// Made on the lab's own day, as Codex's threads name it.
-const CHILD: &str = "01a2c1ab-ee00-7000-8000-000000000001";
+pub const CHILD: &str = "01a2c1ab-ee00-7000-8000-000000000001";
 
 struct Rollout(Vec<Value>);
 
@@ -50,7 +51,7 @@ impl Rollout {
     }
 }
 
-fn session(lab: &Lab) -> Source {
+pub fn session(lab: &Lab) -> Source {
     let r = Rollout::new(ONE, json!({}))
         .turn(1, "t1", "t1", "Fix the importer")
         .line(2, "response_item", json!({"type": "custom_tool_call", "call_id": "k1", "name": "exec", "namespace": "functions", "input": "run(\"make test\")"}))
@@ -86,7 +87,7 @@ fn ac330_codexs_turns_and_rows_with_its_subagents_own_part_alone() {
     let t = turns(&source);
     let of: Vec<_> = t.turns.iter().map(|t| (t.own.as_str(), t.prompt.as_str(), t.words.as_str(), t.calls, t.errors, t.cut)).collect();
     assert_eq!(of, [("t1", "Fix the importer", "Tests are red.", 1, 1, false), ("t2", "", "", 0, 0, false), ("t3", "Go on", "", 0, 0, true)]);
-    assert_eq!((t.turns[0].ms, t.turns[0].subagents.iter().map(String::as_str).collect::<Vec<_>>()), (Some(8000), vec!["/root/looker"]));
+    assert_eq!((t.turns[0].ms, t.turns[0].subagents.values().map(String::as_str).collect::<Vec<_>>()), (Some(8000), vec!["/root/looker"]));
 
     let budget = budget();
     let c = Conversation::open(&source, &budget).unwrap();
@@ -176,16 +177,16 @@ fn ac330_a_subagents_file_is_its_own_conversations_and_no_link_out_of_it() {
     lab.add(&subs.join("workflows/wf_1/agent-deep.jsonl"), &[prompt(1, "p1", "Mine too")]);
     symlink(lab.claude(TWO), subs.join("agent-link.jsonl")).unwrap();
     assert_eq!(place::subagents(&main).into_iter().map(|(id, _)| id).collect::<Vec<_>>(), ["deep", "good"]);
-    assert!(place::subagent(&main, "good").is_ok() && place::subagent(&main, "deep").is_ok());
-    for id in ["link", "../../x", "", "none"] {
-        assert!(place::subagent(&main, id).is_err(), "{id}");
+    assert!(place::subagents(&main).iter().all(|(_, path)| place::subagent_at(&main, path).is_ok()));
+    for path in [subs.join("agent-link.jsonl"), subs.join("agent-none.jsonl"), subs.join("../../x"), lab.claude(TWO)] {
+        assert!(place::subagent_at(&main, &path).is_err(), "{path:?}");
     }
     // the whole folder a link to another conversation's: its files lie elsewhere
     let (theirs, mine) = (lab.claude(TWO).with_extension(""), lab.claude(TWO).with_extension("").join("subagents"));
     lab.add(&mine.join("agent-other.jsonl"), &[prompt(1, "p1", "Theirs")]);
     fs::remove_dir_all(lab.claude(ONE).with_extension("")).unwrap();
     symlink(theirs, lab.claude(ONE).with_extension("")).unwrap();
-    assert_eq!(place::subagent(&main, "other").err(), Some(Refused::Outside));
+    assert_eq!(place::subagent_at(&main, &subs.join("agent-other.jsonl")).err(), Some(Refused::Outside));
 }
 
 #[test]
@@ -208,7 +209,7 @@ fn ac331_a_file_replaced_while_it_is_opened_is_judged_by_what_was_opened() {
         });
         let mut read = 0;
         for _ in 0..3000 {
-            if let Ok(mut o) = place::open(&link, |real| real.file_name().is_some_and(|n| n == "a.txt")) {
+            if let Ok(mut o) = open_judged(&link, |real| real.file_name().is_some_and(|n| n == "a.txt")) {
                 let mut text = String::new();
                 std::io::Read::read_to_string(&mut o.file, &mut text).unwrap();
                 assert_eq!(text, "fine");
@@ -248,5 +249,24 @@ fn ac330_a_turn_that_only_began_is_the_next_readings() {
     lab.add(&path, &r.0[began + 1..]);
     let next = read(&super::tests::after(&first));
     assert_eq!(next.turns.iter().map(|t| (t.own.as_str(), t.prompt.as_str())).collect::<Vec<_>>(), [("t2", "And the docs")]);
-    assert_eq!((next.again.len(), next.words.as_str()), (0, "Written."));
+    assert_eq!((next.again.len(), super::tests::last_words(&source, &Since::default()).0.as_str()), (0, "Written."));
+}
+
+#[test]
+fn ac330_what_a_codex_subagent_says_late_is_of_its_turn_however_long_that_was() {
+    let lab = Lab::new("codex-late");
+    let source = session(&lab);
+    let of_child = |s: i64, text: &str| Rollout(Vec::new()).says(s, text).0.into_iter().map(|mut line| {
+        line["ordinal"] = json!(100 + s);                 // its own, not one copied of its parent's
+        line
+    }).collect::<Vec<_>>();
+    // more in the one turn than a look back would find its beginning in
+    for i in 0..6 {
+        lab.add(&lab.codex(CHILD), &of_child(8, &format!("{i} {}", "word ".repeat(200 << 10))));
+    }
+    let since = super::tests::after(&turns(&source));
+    lab.add(&lab.codex(CHILD), &of_child(40, "One thing more."));
+    let budget = budget();
+    let t = Conversation::open(&source, &budget).unwrap().turns(&since, 50, None).unwrap();
+    assert_eq!(t.again.iter().map(|t| (t.own.as_str(), t.added, t.prompt.as_str(), t.unplaced)).collect::<Vec<_>>(), [("t1", 1, "Fix the importer", false)]);
 }

@@ -9,10 +9,10 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::lines::Budget;
-use super::place::Refused;
 use super::rows::{Place, Rows, Which};
 use super::turns::{Conversation, Since, Source, Turns};
 use super::Kind;
+use crate::files::Refused;
 
 pub const ONE: &str = "11111111-1111-4111-8111-111111111111";
 pub const TWO: &str = "22222222-2222-4222-8222-222222222222";
@@ -75,6 +75,13 @@ pub fn budget() -> Budget {
     Budget::new(200 << 20, Duration::from_secs(60))
 }
 
+/// The last words of all and when they were said, as get_session asks for them.
+pub fn last_words(source: &Source, since: &Since) -> (String, i64) {
+    let budget = budget();
+    let t = Conversation::open(source, &budget).unwrap().turns(since, 0, None).unwrap();
+    (t.words, t.words_at)
+}
+
 pub fn turns(source: &Source, since: &Since, running: Option<&str>) -> Turns {
     let budget = budget();
     Conversation::open(source, &budget).unwrap().turns(since, 50, running).unwrap()
@@ -82,7 +89,7 @@ pub fn turns(source: &Source, since: &Since, running: Option<&str>) -> Turns {
 
 /// The cursor a reading left.
 pub fn after(t: &Turns) -> Since {
-    Since { places: t.places.clone(), turn: t.turn.clone(), again: true, ..Since::default() }
+    Since { places: t.places.clone(), within: t.within.clone(), turn: t.turn.clone(), again: true, ..Since::default() }
 }
 
 pub fn rows(source: &Source, which: &Which) -> Rows {
@@ -141,13 +148,14 @@ pub fn two_turns(lab: &Lab) -> Source {
 #[test]
 fn ac330_claude_codes_turns_say_who_asked_what_and_how_it_ended() {
     let lab = Lab::new("claude-turns");
-    let t = turns(&two_turns(&lab), &Since::default(), None);
+    let source = two_turns(&lab);
+    let t = turns(&source, &Since::default(), None);
     assert_eq!((t.turns.len(), t.given, t.lost, t.partial, t.unread), (2, 2, false, false, 0));
     let first = &t.turns[0];
     assert_eq!((first.own.as_str(), first.prompt.as_str(), first.words.as_str()), ("p1", "Fix the importer", "Tests are red."));
     assert_eq!((first.at, first.last_at, first.ms), (NOON + 1000, NOON + 5000, Some(4000)));
     assert_eq!((first.calls, first.errors, first.items, first.ended, first.cut, first.by_itself), (1, 1, 5, true, false, false));
-    assert_eq!((t.words.as_str(), t.words_at), ("Green now.", NOON + 61_000));
+    assert_eq!(last_words(&source, &Since::default()), ("Green now.".to_string(), NOON + 61_000));
 }
 
 #[test]
@@ -210,7 +218,7 @@ fn ac330_the_cursor_gives_no_turn_twice_and_waits_for_a_running_one_and_a_line_h
     let source = two_turns(&lab);
     let first = turns(&source, &Since::default(), None);
     let none = turns(&source, &after(&first), None);
-    assert_eq!((none.turns.len(), none.again.len(), &none.places, none.words.as_str()), (0, 0, &first.places, "Green now."));
+    assert_eq!((none.turns.len(), none.again.len(), &none.places, last_words(&source, &after(&first)).0.as_str()), (0, 0, &first.places, "Green now."));
 
     // a prompt whose line is only half there, then whole, its turn at work
     let line = prompt(120, "p3", "Now the docs").to_string();
@@ -236,7 +244,7 @@ fn ac330_what_is_added_to_a_turn_already_read_gives_it_once_more() {
     lab.raw(&sub.with_extension("meta.json"), r#"{"agentType": "Explore", "description": "Look at the importer"}"#);
     lab.add(&sub, &side(vec![prompt(3, "p1", "Look around"), calls(4, "s1", "Read", json!({"file_path": "a.rs"}))]));
     let first = turns(&source, &Since::default(), None);
-    assert_eq!((first.turns[0].calls, first.turns[0].subagents.iter().next().map(String::as_str)), (2, Some("Look at the importer")));
+    assert_eq!((first.turns[0].calls, first.turns[0].subagents.values().next().map(String::as_str)), (2, Some("Look at the importer")));
 
     lab.add(&sub, &side(vec![result(70, "p1", "s1", "no such file", true), says(71, "It is not there.", "end_turn")]));
     let more = turns(&source, &after(&first), None);

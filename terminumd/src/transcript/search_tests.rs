@@ -151,3 +151,22 @@ fn ac330_a_machines_clock_is_the_same_from_call_to_call() {
     assert_eq!([clock(0), clock(40), clock(700), clock(-900)], [0; 4], "a request's way is no difference");
     assert_eq!([clock(3_600_010), clock(3_600_300), clock(-3_599_900)], [3_600_000, 3_600_000, -3_600_000]);
 }
+
+#[test]
+fn ac330_a_text_is_redacted_only_where_it_may_match_and_none_is_missed_for_it() {
+    let m = |q: &str| Matcher::new(q).unwrap();
+    assert!(m("importer").holds("Fix the Importer now") && !m("importer").holds("Fix the ledger"));
+    // what stands in a secret's place is found too, and an expression is asked of the text as it is given
+    assert!(m("redacted").holds("API_KEY=abc") && m("key=[redacted]").holds("API_KEY=abc") && m("/^x$/").holds("anything"));
+    assert!(m("naïve").holds("a NAÏVE try"));
+}
+
+#[test]
+fn ac330_a_codex_subagent_that_outlived_its_parents_last_line_is_searched_too() {
+    let lab = Lab::new("search-outlived");
+    let source = super::codex_tests::session(&lab);
+    let child = lab.codex(super::codex_tests::CHILD);
+    lab.add(&child, &[json!({"timestamp": super::tests::at(3600), "type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "Text", "text": "The refund, an hour later"}], "phase": "final_answer"}}})]);
+    let f = found(&[source], &Query { since: NOON + 600_000, ..query("refund") });
+    assert_eq!(f.hits.iter().map(|h| (h.who.as_str(), h.lines.as_str())).collect::<Vec<_>>(), [("/root/looker", "The refund, an hour later")]);
+}

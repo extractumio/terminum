@@ -1,76 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! Which files are read as a transcript (`terminum-boss.md` AC-330), and the one way a file is opened for the Boss
-//! (AC-331 too): opened first, then judged by where the opened file really lies, so nothing put in a path's place
-//! between a look and a read is ever read. A hook only names a transcript; where one may lie is terminumd's own word.
+//! Which files are read as a transcript (`terminum-boss.md` AC-330): a hook only names one, where one may lie is
+//! terminumd's own word, held against where the file opened really lies (`files::open_judged`).
 
-use std::fs::{self, File};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
-use crate::ops::OpError;
-
-/// A file open for reading and where it really lies.
-#[derive(Debug)]
-pub struct Opened {
-    pub file: File,
-    pub meta: fs::Metadata,
-    pub real: PathBuf,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Refused {
-    Gone,
-    Outside,
-    Unread(String),
-}
-
-/// Times a file replaced while it was being opened is opened again.
-const AGAIN: usize = 3;
-
-/// Opens the regular file at `path` if `fits` takes where it really lies.
-pub fn open(path: &Path, fits: impl Fn(&Path) -> bool) -> Result<Opened, Refused> {
-    for _ in 0..AGAIN {
-        let (file, _) = crate::files::open_regular(path).map_err(|e| match e {
-            OpError::Missing(_) => Refused::Gone,
-            e => Refused::Unread(e.message().to_string()),
-        })?;
-        let meta = file.metadata().map_err(|e| Refused::Unread(e.to_string()))?;
-        // replaced meanwhile: its name is no more its own, and a system says so in that name
-        if meta.nlink() == 0 {
-            continue;
-        }
-        let real = real_path(&file).map_err(|e| Refused::Unread(e.to_string()))?;
-        if fs::metadata(&real).is_ok_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino())) {
-            return if fits(&real) { Ok(Opened { file, meta, real }) } else { Err(Refused::Outside) };
-        }
-    }
-    Err(Refused::Gone)
-}
-
-#[cfg(target_os = "linux")]
-fn real_path(file: &File) -> std::io::Result<PathBuf> {
-    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn real_path(file: &File) -> std::io::Result<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    let mut buf = vec![0u8; libc::PATH_MAX as usize];
-    // SAFETY: F_GETPATH writes a path of at most PATH_MAX bytes, its end included, into the buffer given
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == -1 {
-        return Err(std::io::Error::last_os_error());
-    }
-    buf.truncate(buf.iter().position(|b| *b == 0).unwrap_or(0));
-    Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)))
-}
-
-/// When a file was last written, unix ms.
-pub fn written_at(meta: &fs::Metadata) -> i64 {
-    meta.mtime().saturating_mul(1000) + meta.mtime_nsec() / 1_000_000
-}
+use crate::files::{open_judged, Opened, Refused};
 
 /// The variable that moves an agent's own folder, and where the folder is without it.
 fn home_of(agent: &str) -> (&'static str, &'static str) {
@@ -126,10 +61,10 @@ pub fn transcript(agent: &str, path: &str, id: &str, named: &[String]) -> Result
     }
     let (path, roots) = (Path::new(path), roots(agent, named));
     let ours = |real: &Path| is_of(agent, real, id) && roots.iter().any(|r| real.starts_with(r));
-    match open(path, ours) {
+    match open_judged(path, ours) {
         Err(Refused::Gone) if agent == "codex" && is_of(agent, path, id) => {
             let name = path.file_name().unwrap_or_default();
-            roots.iter().find_map(|r| open(&r.join(name), ours).ok()).ok_or(Refused::Gone)
+            roots.iter().find_map(|r| open_judged(&r.join(name), ours).ok()).ok_or(Refused::Gone)
         }
         done => done,
     }
@@ -159,23 +94,15 @@ pub fn is_word(id: &str) -> bool {
     !id.is_empty() && id.len() <= 100 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Opens subagent `id`'s file of the Claude Code conversation at `main` (where it really lies).
-pub fn subagent(main: &Path, id: &str) -> Result<Opened, Refused> {
-    let (_, path) = subagents(main).into_iter().find(|(name, _)| name == id).ok_or(Refused::Gone)?;
-    subagent_at(main, &path)
-}
-
 /// Opens a subagent's file `path`, one of `subagents(main)`.
 pub fn subagent_at(main: &Path, path: &Path) -> Result<Opened, Refused> {
     let dir = main.with_extension("").join("subagents");
-    open(path, |real| real.starts_with(&dir))
+    open_judged(path, |real| real.starts_with(&dir))
 }
 
-/// What Claude Code notes of a subagent beside its file: what it was started for, else its type.
-pub fn subagent_name(main: &Path, id: &str) -> Option<String> {
-    let dir = main.with_extension("").join("subagents");
-    let (_, path) = subagents(main).into_iter().find(|(name, _)| name == id)?;
-    let noted = open(&path.with_extension("meta.json"), |real| real.starts_with(&dir)).ok()?;
+/// What Claude Code notes of the subagent of file `path` beside it: what it was started for, else its type.
+pub fn subagent_name(main: &Path, path: &Path) -> Option<String> {
+    let noted = subagent_at(main, &path.with_extension("meta.json")).ok()?;
     let mut text = String::new();
     std::io::Read::read_to_string(&mut std::io::Read::take(noted.file, 1 << 16), &mut text).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -197,5 +124,5 @@ pub fn thread(main: &Path, id: &str, named: &[String]) -> Result<Opened, Refused
     }
     dirs.extend(roots.iter().cloned());
     let found = dirs.iter().flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()).find(|p| is_of("codex", p, id));
-    open(&found.ok_or(Refused::Gone)?, |real| is_of("codex", real, id) && roots.iter().any(|r| real.starts_with(r)))
+    open_judged(&found.ok_or(Refused::Gone)?, |real| is_of("codex", real, id) && roots.iter().any(|r| real.starts_with(r)))
 }

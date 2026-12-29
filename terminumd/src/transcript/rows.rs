@@ -2,16 +2,18 @@
 //! One turn's items as rows, and one item whole (`terminum-boss.md` AC-330). An item is named by its file, the byte
 //! its line begins at and its place among that line's items; what a name points at is judged anew by the item's own time.
 
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
 use std::io;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use super::lines::{self, Budget};
-use super::place::{self, Refused};
-use super::turns::{Conversation, Places, Read};
+use super::turns::{Conversation, Places};
 use super::{cut, Item, Kind, Said};
+use crate::files::{Opened, Refused};
 
 /// The characters of a row.
 const ROW: usize = 200;
@@ -53,6 +55,7 @@ pub struct Row {
     pub kind: Kind,
     pub tool: String,
     pub error: bool,
+    /// its beginning, or the page of it asked for
     pub text: String,
     /// the characters of the whole item
     pub size: usize,
@@ -81,18 +84,6 @@ pub struct Rows {
     pub partial: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Whole {
-    pub at: i64,
-    pub who: String,
-    pub kind: Kind,
-    pub tool: String,
-    pub error: bool,
-    /// the page asked for
-    pub text: String,
-    pub size: usize,
-}
-
 /// What the texts of the rows given may read, past what the call reads to find them.
 const TEXTS: (u64, Duration) = (32 << 20, Duration::from_secs(2));
 
@@ -100,8 +91,7 @@ impl Conversation<'_> {
     /// The turn that begins at `byte`, or that an item there is of in a file that begins in the middle of one, and since
     /// when; none where neither stands.
     fn turn_at(&self, byte: u64) -> Option<(String, i64)> {
-        let line = lines::one_at(&self.main.file, byte, self.budget)?;
-        let said = self.parser(&self.main.file, false, "", byte).line(&line).ok()?;
+        let said = self.says_at(&self.main.file, false, byte, self.budget)?;
         let own = said.iter().find_map(|s| if let Said::Turn(own) = s { Some(own.clone()) } else { None });
         let at = said.iter().find_map(|s| if let Said::Item(item) = s { Some(item.at) } else { None });
         (own.is_some() || at.is_some()).then(|| (own.unwrap_or_default(), at.unwrap_or(0)))
@@ -118,57 +108,51 @@ impl Conversation<'_> {
             },
             None => None,
         };
-        // what is given already is not read again, however long the turn; Codex's lines there may name a subagent
+        // what is given already is not read again, however long the turn. A subagent's item may be newer than the turn's own
+        // lines, and Codex's lines name its subagents: those from the beginning
         let from = match &after {
-            Some((at, _)) if !self.codex() => lines::begin_at(&self.main.file, (which.turn, self.main.meta.len()), *at + self.source.clock, self.budget)?,
+            Some((at, place)) if !self.codex() && place.sub.is_empty() => lines::begin_at(&self.main.file, (which.turn, place.byte), at.saturating_add(self.source.clock), self.budget)?,
             _ => which.turn,
         };
         let mut rows: Vec<Row> = Vec::new();
         let mut children = BTreeMap::new();
-        let push = |rows: &mut Vec<Row>, place: Place, who: &str, item: Item| {
+        let push = |rows: &mut Vec<Row>, sub: &str, byte: u64, who: &str, item: Item| {
             if self.source.sees(item.at) {
-                rows.push(Row { place, at: item.at, who: who.to_string(), kind: item.kind, tool: item.tool, error: item.error, text: String::new(), size: 0 });
+                rows.push(Row { place: Place { sub: sub.to_string(), byte, n: item.n }, at: item.at, who: who.to_string(), kind: item.kind, tool: item.tool, error: item.error, text: String::new(), size: 0 });
             }
         };
         let main_only = which.agent.as_deref() == Some("main");
         // one subagent's rows alone need none of the main agent's lines, but Codex's to know it by
         let sub_only = which.agent.is_some() && !main_only && !self.codex();
-        let read = if sub_only { Read { end: from, unread: 0, whole: true } } else { self.each(&self.main.file, false, if self.codex() { "" } else { &own }, from, None, |byte, said| {
-            let mut n = 0;
+        let main_whole = sub_only || self.each(&self.main.file, false, if self.codex() { "" } else { &own }, from, None, |byte, said| {
             for one in said {
                 match one {
                     Said::Turn(_) if byte != which.turn => return false,
-                    Said::Item(item) => {
-                        push(&mut rows, Place { sub: String::new(), byte, n }, "", item);
-                        n += 1;
-                    }
+                    Said::Item(item) => push(&mut rows, "", byte, "", item),
                     Said::Child { id, name } => { children.insert(id, name); }
                     _ => {}
                 }
             }
             true
-        })? };
-        let (mut whole, mut failed) = (read.whole, Ok(()));
+        })?.whole;
+        let (mut whole, mut failed) = (main_whole, Ok(()));
         if !main_only {
             whole &= self.each_sub(&Places::new(), &mut children, |id, children| {
                 let Ok(opened) = self.sub(id) else { return };
+                if !self.codex() && self.written_at(&opened) < began {
+                    return;
+                }
                 let name = self.name(id, children.get(id));
                 // Codex's are read all the same: their lines alone name those they started
-                if !self.codex() && (which.agent.as_ref().is_some_and(|a| *a != name && a != id) || place::written_at(&opened.meta) - self.source.clock < began) {
+                if !self.codex() && which.agent.as_ref().is_some_and(|a| *a != name && a != id) {
                     return;
                 }
                 let mut its = false;
                 let read = self.each(&opened.file, true, "", 0, None, |byte, said| {
-                    let mut n = 0;
                     for one in said {
                         match one {
                             Said::Turn(turn) => its = turn == own,
-                            Said::Item(item) => {
-                                if its {
-                                    push(&mut rows, Place { sub: id.to_string(), byte, n }, &name, item);
-                                }
-                                n += 1;
-                            }
+                            Said::Item(item) if its => push(&mut rows, id, byte, &name, item),
                             Said::Child { id, name } => { children.insert(id, name); }
                             _ => {}
                         }
@@ -193,16 +177,27 @@ impl Conversation<'_> {
         if let Some(agent) = &which.agent {
             rows.retain(|r| if main_only { r.who.is_empty() } else { r.who == *agent || r.place.sub == *agent });
         }
-        let last = rows.iter().rfind(|_| !read.whole).map(|r| r.place.clone());
+        let last = if main_whole { None } else { rows.last().map(|r| r.place.clone()) };
         rows.retain(|r| which.kinds.is_empty() || which.kinds.contains(&r.kind));
         let mut given = rows.len().min(most);
         let texts = Budget::new(TEXTS.0, TEXTS.1);
+        let mut opened: HashMap<String, Opened> = HashMap::new();
         for (i, r) in rows[..given].iter_mut().enumerate() {
             if i > 0 && texts.spent() {
                 given = i;
                 break;
             }
-            if let Ok(Some(item)) = self.at(&r.place, &texts) {
+            let file = match r.place.sub.as_str() {
+                "" => &self.main.file,
+                sub => match opened.entry(sub.to_string()) {
+                    Entry::Occupied(known) => &known.into_mut().file,
+                    Entry::Vacant(new) => match self.sub(sub) {
+                        Ok(file) => &new.insert(file).file,
+                        Err(_) => continue,                  // removed since its lines were read
+                    },
+                },
+            };
+            if let Some(item) = self.item(file, &r.place, &texts) {
                 let whole = item.shown();
                 (r.text, r.size) = (cut(&whole, ROW), whole.chars().count());
             }
@@ -215,20 +210,23 @@ impl Conversation<'_> {
 
     /// The item at `place`, where one stands that may be seen.
     fn at(&self, place: &Place, budget: &Budget) -> Result<Option<Item>, Refused> {
-        let sub = !place.sub.is_empty();
-        let opened = if sub { Some(self.sub(&place.sub)?) } else { None };
-        let file = opened.as_ref().map_or(&self.main.file, |o| &o.file);
-        let mut parser = self.parser(file, sub, "", place.byte);
-        let said = lines::one_at(file, place.byte, budget).and_then(|line| parser.line(&line).ok()).unwrap_or_default();
-        let item = said.into_iter().filter_map(|s| if let Said::Item(item) = s { Some(item) } else { None }).nth(place.n);
-        Ok(item.filter(|i| self.source.sees(i.at)))
+        if place.sub.is_empty() {
+            return Ok(self.item(&self.main.file, place, budget));
+        }
+        Ok(self.item(&self.sub(&place.sub)?.file, place, budget))
     }
 
-    /// `most` characters of the item at `place`, from character `from` on.
-    pub fn whole(&self, place: &Place, from: usize, most: usize) -> Result<Option<Whole>, Refused> {
+    /// As `at`, of the file it names.
+    fn item(&self, file: &File, place: &Place, budget: &Budget) -> Option<Item> {
+        let said = self.says_at(file, !place.sub.is_empty(), place.byte, budget)?;
+        said.into_iter().find_map(|s| if let Said::Item(i) = s { Some(i).filter(|i| i.n == place.n && self.source.sees(i.at)) } else { None })
+    }
+
+    /// The item at `place`, its text `most` characters from character `from` on.
+    pub fn whole(&self, place: &Place, from: usize, most: usize) -> Result<Option<Row>, Refused> {
         let Some(item) = self.at(place, self.budget)? else { return Ok(None) };
         let text = item.shown();
         let who = if place.sub.is_empty() { String::new() } else { self.name(&place.sub, None) };
-        Ok(Some(Whole { at: item.at, who, kind: item.kind, size: text.chars().count(), text: text.chars().skip(from).take(most).collect(), tool: item.tool, error: item.error }))
+        Ok(Some(Row { place: place.clone(), at: item.at, who, kind: item.kind, size: text.chars().count(), text: text.chars().skip(from).take(most).collect(), tool: item.tool, error: item.error }))
     }
 }

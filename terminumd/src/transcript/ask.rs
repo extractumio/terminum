@@ -8,10 +8,11 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::lines::Budget;
-use super::place::Refused;
-use super::rows::{Place, Rows, Which, Whole};
+use super::rows::{Place, Row, Rows, Which};
 use super::search::{Found, Query};
 use super::turns::{Conversation, Since, Source, Turns};
+use crate::files::Refused;
+use crate::inputs::now_ms;
 
 /// The most one call reads, and the longest it takes.
 pub const BYTES: u64 = 200 << 20;
@@ -43,7 +44,7 @@ pub enum Ask {
 pub enum Answer {
     Turns(Vec<Result<Turns, Refused>>),
     Rows(Result<Option<Rows>, Refused>),
-    Item(Result<Option<Whole>, Refused>),
+    Item(Result<Option<Row>, Refused>),
     Search(Result<Found, String>),
 }
 
@@ -64,10 +65,6 @@ const SAME_CLOCK_MS: i64 = 1500;
 /// seconds, so what one call answers is where the next looks for it.
 fn clock_of(apart: i64) -> i64 {
     if apart.abs() < SAME_CLOCK_MS { 0 } else { (apart + 500).div_euclid(1000) * 1000 }
-}
-
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
 }
 
 fn fresh(source: &Source) -> bool {

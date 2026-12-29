@@ -14,6 +14,8 @@ pub mod rows;
 pub mod search;
 pub mod turns;
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -44,11 +46,13 @@ pub struct Item {
     pub error: bool,
     /// a prompt no one typed: the agent's program wrote it
     pub own: bool,
+    /// its place among its line's items, the first 0
+    pub n: usize,
 }
 
 impl Item {
     fn new(kind: Kind, at: i64, text: impl Into<String>) -> Item {
-        Item { kind, at, tool: String::new(), text: text.into(), input: None, error: false, own: false }
+        Item { kind, at, tool: String::new(), text: text.into(), input: None, error: false, own: false, n: 0 }
     }
 
     /// A tool's call; an input that is itself a text of JSON is read as that.
@@ -59,6 +63,11 @@ impl Item {
             Value::Null => Item { tool, ..Item::new(Kind::ToolCall, at, "") },
             json => Item { tool, input: Some(json.clone()), ..Item::new(Kind::ToolCall, at, "") },
         }
+    }
+
+    /// Its whole text as it was written: never to leave.
+    fn raw(&self) -> Cow<'_, str> {
+        self.input.as_ref().map_or(Cow::Borrowed(self.text.as_str()), |input| Cow::Owned(input.to_string()))
     }
 
     /// Its whole text as it may leave: redacted.
@@ -120,10 +129,9 @@ impl Parser {
             Agent::Claude(p) => p.line(&v),
             Agent::Codex(p) => p.line(&v),
         };
-        for one in &mut said {
-            if let Said::Item(item) = one && item.at != 0 {
-                item.at -= self.clock;
-            }
+        let items = said.iter_mut().filter_map(|s| if let Said::Item(item) = s { Some(item) } else { None });
+        for (n, item) in items.enumerate() {
+            (item.n, item.at) = (n, if item.at == 0 { 0 } else { item.at - self.clock });
         }
         Ok(said)
     }
@@ -136,29 +144,16 @@ pub fn excerpt(text: &str, most: usize) -> String {
 
 /// `text`, redacted already, on one line and cut.
 pub fn cut(text: &str, most: usize) -> String {
-    let mut out = String::new();
-    let mut left = most;
-    for word in text.split_whitespace() {
-        let n = word.chars().count() + usize::from(!out.is_empty());
-        if !out.is_empty() && left > 0 {
-            out.push(' ');
-        }
-        if n > left {
-            out.extend(word.chars().take(left.saturating_sub(usize::from(!out.is_empty()))));
-            out.push('…');
-            return out;
-        }
-        out.push_str(word);
-        left -= n;
-    }
-    out
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let head = crate::inputs::text::cut(&line, most);
+    if head.len() < line.len() { format!("{head}…") } else { line }
 }
 
 /// A transcript's time ("2026-12-29T12:08:36.441Z") in unix ms; 0 for anything else.
 fn millis(v: &Value) -> i64 {
     let ms = |s: &str| {
         let part = s.split_once('.').map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).chain([b'0'; 3]).take(3).fold(0, |n, d| n * 10 + i64::from(d - b'0')));
-        Some(crate::dispatcher::iso_seconds(s)? * 1000 + part)
+        Some(crate::dispatcher::usageread::iso_seconds(s)? * 1000 + part)
     };
     v.as_str().and_then(ms).unwrap_or(0)
 }

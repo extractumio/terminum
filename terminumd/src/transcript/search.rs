@@ -5,20 +5,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use super::lines::{self, time_of, Budget, Lines, PART, STEP_BACK};
 use super::matcher::Matcher;
-use super::place::{self, Opened, Refused};
+use super::place;
 use super::rows::Place;
 use super::turns::{Conversation, Source};
 use super::{Kind, Said};
+use crate::files::{open_judged, written_at, Opened, Refused};
 
 /// What a Codex line that names a subagent says, and how near its beginning.
 const CHILD: &[u8] = b"SubAgentActivity";
 const HEAD: usize = 600;
+/// How long a subagent of Codex's, which its parent's lines alone name, may go on after they did.
+const OUTLIVES: i64 = 86_400_000;
 /// Within how much of a file's beginning a line says when it began.
 const FIRST: u64 = 1 << 16;
 
@@ -35,6 +39,11 @@ pub struct Query {
 }
 
 impl Query {
+    /// Whether rows of this kind are asked for.
+    pub fn wants(&self, kind: Kind) -> bool {
+        self.kinds.is_empty() || self.kinds.contains(&kind)
+    }
+
     /// Whether a row at `at` named `id` lies before the place asked to go on from.
     pub fn takes(&self, at: i64, id: &str) -> bool {
         at >= self.since && self.before.as_ref().is_none_or(|(t, past)| at < *t || (at == *t && !past.is_empty() && id > past.as_str()))
@@ -59,8 +68,8 @@ pub struct Hit {
 pub struct Found {
     pub hits: Vec<Hit>,
     pub count: usize,
-    /// of each prompt that matches its source and its time: the same may be kept where it was typed
-    pub prompts: Vec<(usize, i64)>,
+    /// of each prompt that matches its source, its time and its beginning: the same may be kept where it was typed
+    pub prompts: Vec<(usize, i64, String)>,
     /// the sources the budget left unread, or half read
     pub unread: BTreeMap<usize, Unread>,
     pub refused: BTreeMap<usize, Refused>,
@@ -78,8 +87,9 @@ pub struct Unread {
 struct Back {
     of: usize,
     sub: String,
-    /// where it really lies, judged once
+    /// where it really lies, judged once, and which file that was
     real: PathBuf,
+    ino: (u64, u64),
     /// its subagent's name, once a row needs it
     who: Option<String>,
     /// its lines from this byte on are read, or none of those asked for; 0: done
@@ -88,6 +98,8 @@ struct Back {
     newest: i64,
     /// the oldest line read
     read: Option<i64>,
+    /// how far back its lines are asked for
+    since: i64,
 }
 
 struct Search<'a> {
@@ -105,19 +117,25 @@ pub fn search(sources: &[Source], query: &Query, budget: &Budget) -> Result<Foun
     Ok(s.found)
 }
 
+/// The beginning of a prompt, redacted already, that says whether two are one: its words, whatever is between them.
+pub fn head(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        out.push_str(word);
+        if out.len() > 100 {
+            break;
+        }
+    }
+    super::cut(&out, 100)
+}
+
 pub fn newest_first(a: &Hit, b: &Hit) -> std::cmp::Ordering {
     b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id))
 }
 
 /// Whether every line of `file` is newer than `at` (by its own clock), as its first lines say.
 fn begins_after(file: &File, at: i64, budget: &Budget) -> io::Result<bool> {
-    let mut lines = Lines::new(file.try_clone()?, 0, Some(FIRST))?;
-    while let Some(line) = lines.next(budget)? {
-        if let Some(t) = line.bytes.and_then(time_of) {
-            return Ok(t > at.saturating_add(STEP_BACK));
-        }
-    }
-    Ok(false)
+    Ok(Lines::new(file, 0, Some(FIRST))?.time(budget)?.is_some_and(|t| t > at.saturating_add(STEP_BACK)))
 }
 
 impl Search<'_> {
@@ -127,10 +145,11 @@ impl Search<'_> {
             match Conversation::open(source, self.budget) {
                 Ok(c) => {
                     let (real, codex) = (c.main.real.clone(), c.codex());
-                    self.file(source, of, "", c.main)?;
+                    let since = self.query.since.saturating_sub(if codex { OUTLIVES } else { 0 });
+                    self.file(source, of, "", Some(String::new()), since, c.main)?;
                     for (id, path) in if codex { Vec::new() } else { place::subagents(&real) } {
                         if let Ok(opened) = place::subagent_at(&real, &path) {
-                            self.file(source, of, &id, opened)?;
+                            self.file(source, of, &id, None, self.query.since, opened)?;
                         }
                     }
                 }
@@ -149,49 +168,58 @@ impl Search<'_> {
             };
             for (id, name) in self.part(&c, i)? {
                 if known.insert((of, id.clone())) && let Ok(opened) = c.sub(&id) {
-                    self.file(&sources[of], of, &id, opened)?;
-                    if let Some(b) = self.files.last_mut().filter(|b| b.sub == id) {
-                        b.who = Some(c.name(&id, Some(&name)));
-                    }
+                    self.file(&sources[of], of, &id, Some(c.name(&id, Some(&name))), self.query.since, opened)?;
                 }
             }
         }
-        for b in self.files.iter().filter(|b| b.end > 0) {
-            let u = self.found.unread.entry(b.of).or_insert(Unread { back_to: b.newest, read: b.read });
-            (u.back_to, u.read) = (u.back_to.max(b.newest), u.read.max(b.read));
+        for b in std::mem::take(&mut self.files).into_iter().filter(|b| b.end > 0) {
+            self.unread(b.of, Unread { back_to: b.newest, read: b.read });
         }
         self.found.hits.sort_by(newest_first);
         self.found.hits.truncate(self.query.most + 1);
         Ok(())
     }
 
-    /// A file of `source`'s, the main one or its subagent `sub`'s, is to be read from what is asked for on.
-    fn file(&mut self, source: &Source, of: usize, sub: &str, opened: Opened) -> io::Result<()> {
-        let (mut end, mut newest) = (opened.meta.len(), place::written_at(&opened.meta) - source.clock);
-        if newest < self.query.since {
+    /// Of source `of` some is left unread: with what is of its other files.
+    fn unread(&mut self, of: usize, left: Unread) {
+        let u = self.found.unread.entry(of).or_insert(left.clone());
+        (u.back_to, u.read) = (u.back_to.max(left.back_to), u.read.max(left.read));
+    }
+
+    /// A file of `source`'s, the main one or its subagent `sub`'s, called `who`, is to be read back to `since`.
+    fn file(&mut self, source: &Source, of: usize, sub: &str, who: Option<String>, since: i64, opened: Opened) -> io::Result<()> {
+        let (mut end, mut newest) = (opened.meta.len(), written_at(&opened.meta) - source.clock);
+        if newest < since {
             return Ok(());
         }
         if let Some((at, _)) = &self.query.before && *at < newest {
-            if begins_after(&opened.file, at + source.clock, self.budget)? {
+            if begins_after(&opened.file, at.saturating_add(source.clock), self.budget)? {
                 return Ok(());
             }
-            end = lines::end_at(&opened.file, end, at + source.clock, self.budget)?;
+            end = lines::end_at(&opened.file, end, at.saturating_add(source.clock), self.budget)?;
             newest = newest.min(at.saturating_add(STEP_BACK));
         }
-        self.files.push(Back { of, sub: sub.into(), real: opened.real, who: sub.is_empty().then(String::new), end, newest, read: None });
+        self.files.push(Back { of, sub: sub.into(), real: opened.real, ino: (opened.meta.dev(), opened.meta.ino()), who, end, newest, read: None, since });
         Ok(())
     }
 
     /// Reads the last unread part of file `i`: its matches are kept, the subagents it names answered.
     fn part(&mut self, c: &Conversation, i: usize) -> io::Result<Vec<(String, String)>> {
         let b = &mut self.files[i];
-        let file = if b.sub.is_empty() { Some(c.main.file.try_clone()?) } else { place::open(&b.real, |real| real == b.real).ok().map(|o| o.file) };
-        let Some(file) = file else {
-            b.end = 0;                                       // a subagent's, removed since
+        let its_own;
+        let opened = if b.sub.is_empty() { Some(&c.main) } else {
+            its_own = open_judged(&b.real, |real| real == b.real).ok();
+            its_own.as_ref()
+        };
+        // removed since it was looked at, or another in its place: what is left of it is not read by this call
+        let Some(Opened { file, .. }) = opened.filter(|o| (o.meta.dev(), o.meta.ino()) == b.ino && o.meta.len() >= b.end) else {
+            b.end = 0;
+            let (of, left) = (b.of, Unread { back_to: b.newest, read: b.read });
+            self.unread(of, left);
             return Ok(Vec::new());
         };
-        let from = lines::before(&file, b.end, PART, self.budget)?;
-        let mut parser = c.parser(&file, !b.sub.is_empty(), "", from);
+        let from = lines::before(file, b.end, PART, self.budget)?;
+        let mut parser = c.parser(file, !b.sub.is_empty(), "", from);
         let mut lines = Lines::new(file, from, Some(b.end))?;
         let (mut oldest, mut children, mut kept, mut prompts) = (None, Vec::new(), Vec::new(), Vec::new());
         while let Some(line) = lines.next(self.budget)? {
@@ -204,20 +232,18 @@ impl Search<'_> {
             if !names && !self.matcher.may(raw) {
                 continue;
             }
-            let mut n = 0;
             for said in parser.line(raw).unwrap_or_default() {
                 match said {
                     Said::Item(item) => {
-                        let id = Place { sub: b.sub.clone(), byte, n }.id(c.source.number);
-                        n += 1;
-                        let asked = self.query.kinds.is_empty() || self.query.kinds.contains(&item.kind);
-                        if !asked || !c.source.sees(item.at) {
+                        if !self.query.wants(item.kind) || !c.source.sees(item.at) || !self.matcher.holds(&item.raw()) {
                             continue;
                         }
-                        let Some(lines) = self.matcher.line(&item.shown()) else { continue };
+                        let text = item.shown();
+                        let Some(lines) = self.matcher.line(&text) else { continue };
                         if item.kind == Kind::Prompt {
-                            prompts.push((b.of, item.at));
+                            prompts.push((b.of, item.at, head(&text)));
                         }
+                        let id = Place { sub: b.sub.clone(), byte, n: item.n }.id(c.source.number);
                         if self.query.takes(item.at, &id) {
                             let who = b.who.get_or_insert_with(|| c.name(&b.sub, None)).clone();
                             kept.push(Hit { of: b.of, id, at: item.at, who, kind: item.kind, tool: item.tool, error: item.error, lines });
@@ -234,7 +260,7 @@ impl Search<'_> {
         b.end = from;
         b.read = oldest.into_iter().chain(b.read).min();
         b.newest = b.newest.min(oldest.map_or(i64::MAX, |t| t.saturating_add(STEP_BACK)));
-        if b.newest < self.query.since {
+        if b.newest < b.since {
             b.end = 0;                                       // what is left is older than what is asked for
         }
         self.found.count += kept.len();

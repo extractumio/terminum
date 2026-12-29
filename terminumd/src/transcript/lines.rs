@@ -4,7 +4,8 @@
 
 use std::cell::Cell;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::os::unix::fs::FileExt;
 use std::time::{Duration, Instant};
 
 /// The longest line read; a longer one is passed over and counted.
@@ -32,9 +33,30 @@ pub struct Line<'a> {
 }
 
 impl Lines {
-    pub fn new(mut file: File, from: u64, until: Option<u64>) -> io::Result<Lines> {
+    /// To read a file through.
+    pub fn new(file: &File, from: u64, until: Option<u64>) -> io::Result<Lines> {
+        Lines::ahead(1 << 18, file, from, until)
+    }
+
+    /// To read a line or two.
+    fn few(file: &File, from: u64, until: Option<u64>) -> io::Result<Lines> {
+        Lines::ahead(1 << 13, file, from, until)
+    }
+
+    fn ahead(bytes: usize, file: &File, from: u64, until: Option<u64>) -> io::Result<Lines> {
+        let mut file = file.try_clone()?;
         file.seek(SeekFrom::Start(from))?;
-        Ok(Lines { reader: BufReader::with_capacity(1 << 18, file), at: from, until: until.unwrap_or(u64::MAX), buf: Vec::new(), cut: false })
+        Ok(Lines { reader: BufReader::with_capacity(bytes, file), at: from, until: until.unwrap_or(u64::MAX), buf: Vec::new(), cut: false })
+    }
+
+    /// The time of the first line from here on that says one.
+    pub fn time(&mut self, budget: &Budget) -> io::Result<Option<i64>> {
+        while let Some(line) = self.next(budget)? {
+            if let Some(time) = line.bytes.and_then(time_of) {
+                return Ok(Some(time));
+            }
+        }
+        Ok(None)
     }
 
     /// The next whole line; none at the end, before a line still being written, or where the budget ends.
@@ -141,11 +163,8 @@ fn split(file: &File, range: (u64, u64), at: i64, budget: &Budget) -> io::Result
     let (mut low, mut high) = range;
     while high - low > PART && !budget.spent() {
         let from = before(file, low + (high - low) / 2, PART / 16, budget)?;
-        let (mut lines, mut time) = (Lines::new(file.try_clone()?, from, Some(high))?, None);
-        while time.is_none() && let Some(line) = lines.next(budget)? {
-            time = line.bytes.and_then(time_of);
-        }
-        match time {
+        let mut lines = Lines::few(file, from, Some(high))?;
+        match lines.time(budget)? {
             Some(t) if t > at && from > low => high = from,
             Some(t) if t <= at && lines.at > low && lines.at < high => low = lines.at,
             _ => break,
@@ -166,12 +185,10 @@ pub fn begin_at(file: &File, range: (u64, u64), at: i64, budget: &Budget) -> io:
 
 /// The first newline of `file` from byte `from` on, before `to`.
 fn newline(file: &File, from: u64, to: u64, budget: &Budget) -> io::Result<Option<u64>> {
-    let mut file = file.try_clone()?;
-    file.seek(SeekFrom::Start(from))?;
     let (mut at, mut chunk) = (from, vec![0; 1 << 16]);
     while at < to {
         let most = chunk.len().min(usize::try_from(to - at).unwrap_or(usize::MAX));
-        let n = file.read(&mut chunk[..most])?;
+        let n = file.read_at(&mut chunk[..most], at)?;
         if n == 0 {
             break;
         }
@@ -186,18 +203,16 @@ fn newline(file: &File, from: u64, to: u64, budget: &Budget) -> io::Result<Optio
 
 /// The whole line that begins at `at`, if one does: counted in `budget`, read past its end too, as one line is little.
 pub fn one_at(file: &File, at: u64, budget: &Budget) -> Option<Vec<u8>> {
-    let mut file = file.try_clone().ok()?;
     if at > 0 {
         let mut before = [0u8];
-        file.seek(SeekFrom::Start(at - 1)).ok()?;
-        file.read_exact(&mut before).ok()?;
+        file.read_exact_at(&mut before, at - 1).ok()?;
         if before != *b"\n" {
             return None;
         }
     }
-    let own = Budget::new(LINE_MOST as u64 + (1 << 18), Duration::from_secs(5));
-    let mut lines = Lines::new(file, at, None).ok()?;
-    let line = lines.next(&own).ok()?.and_then(|l| l.bytes.map(<[u8]>::to_vec));
-    budget.read(line.as_ref().map_or(0, |l| l.len() as u64));
+    let most = LINE_MOST as u64 + (1 << 18);
+    let own = Budget::new(most, Duration::from_secs(5));
+    let line = Lines::few(file, at, None).ok()?.next(&own).ok()?.and_then(|l| l.bytes.map(<[u8]>::to_vec));
+    budget.read(most - own.left.get());
     line
 }
