@@ -4,10 +4,13 @@
 import { el } from "./listparts.js";
 import { countOf, dollars } from "./kanbanutil.js";
 
+/** Every kind of tokens model calls took. */
+export const tokenWords = (s) => `${s.input.toLocaleString("en")} in, ${s.output.toLocaleString("en")} out, ${s.cache_write.toLocaleString("en")} written to the cache, ${s.cache_read.toLocaleString("en")} read from it`;
+
 /** What a finished task's sessions spent (terminum-dispatcher.md AC-129): tokens that count, dollars where known. */
 export function spentLine(s) {
   const line = el("span", "cspent", [countOf(s.counted), s.usd != null ? dollars(s.usd) : null].filter(Boolean).join(" · "));
-  line.title = [`${s.input.toLocaleString("en")} in, ${s.output.toLocaleString("en")} out, ${s.cache_write.toLocaleString("en")} written to the cache, ${s.cache_read.toLocaleString("en")} read from it`,
+  line.title = [tokenWords(s),
     s.usd != null ? "an estimate at list prices" : "no price known for its model", s.with.length ? `for this and ${s.with.join(", ")} together` : null].filter(Boolean).join("; ");
   return line;
 }

@@ -2,8 +2,9 @@
 // The Boss panel at /boss/?project=<id> (terminum-boss.md AC-321), Decisions: the journal's rows by day, newest first,
 // 100 at a time, by filter, each with the owner's remarks; and the seat's state, whatever it is. terminumd writes every
 // row; the page reads them, and sends a remark. Above them the texts kept for sessions that cannot take them now, each
-// with its Cancel (AC-322).
+// with its Cancel (AC-322). A look's row says its tokens, an act's the look it was made in (AC-324).
 import { bossUrl } from "./bossmenu.js";
+import { tokenWords } from "./kanbanspend.js";
 import { alertLine, button, onSend, showError, stamp, timeOf } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
 import { $, api, dayLabel, dayOf, hmOf, loadMeta, readQuery, writeQuery } from "./msgpage.js";
@@ -90,11 +91,13 @@ function row(r) {
   const head = part("div", "bossline1", timeOf(r.at, hmOf(r.at * 1000), "bosswhen"), el("strong", "bosswhat", inWords(r.what)));
   if (r.task || r.session) head.append(onWhom(r));
   if (r.kind !== "seat" || r.outcome !== "done") head.append(el("span", `bossend ${r.outcome}`, (r.kind === "wake" && WAKES[r.outcome]) || (OUTCOMES[r.outcome] ?? r.outcome)));
+  if (r.look) head.append(el("span", "bosswhen", `in the look of ${hmOf(r.look * 1000)}`));
   if (r.lasting) head.append(el("span", "bosslasts", "cannot be undone"));
   box.append(head);
   if (r.why) box.append(el("p", "bosswhy", r.why));
   if (r.typed) box.append(el("p", "bosstyped", r.typed));
   if (r.result) box.append(el("p", "bossresult msay", r.result));
+  if (r.tokens) box.append(el("p", "bosswhen", `Tokens: ${tokenWords(r.tokens)}`));
   box.append(...r.remarks.map((m) => part("div", "bossremark", el("p", "msay", `You, ${stamp(m.at)}`), el("p", "bosstext", m.text))));
   box.append(draft ? remarkForm(r.id, draft) : button("textkey", "Add remark", () => {
     writing.set(r.id, { text: "", error: "", busy: false });

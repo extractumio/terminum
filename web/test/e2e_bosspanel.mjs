@@ -2,7 +2,7 @@
 // terminum-boss.md AC-321 on the page against a fake terminumd (fake.mjs), wide and on a phone: the Boss panel's
 // Decisions, reached from the Boss tab: the rows by day, newest first, with what each says; the filters; a remark kept
 // with its row, one begun never lost; the next page; the seat's state while it restarts, is off or its project is gone.
-// And AC-322's texts kept for sessions, each with its Cancel.
+// And AC-322's texts kept for sessions, each with its Cancel; AC-324's looks, with their tokens and the acts made in them.
 import { check, runningIn, until } from "./check.mjs";
 import { contrast } from "../static/contrast.js";
 import { LIGHT, openPage, ORIGIN, shot, SIZES, THEME } from "./fake.mjs";
@@ -11,10 +11,10 @@ const NOW = new Date().setHours(12, 0, 0, 0) / 1000, DAY = 86_400;   // noon: no
 const row = (id, kind, what, extra = {}) => ({ id, kind, what, at: NOW - (100 - id), task: null, session: null, why: null, typed: null, outcome: "done", result: null, lasting: false, remarks: [], ...extra });
 const ROWS = [
   row(9, "act", "send_to_session", { session: "api", why: "The build is red.", typed: "Run the tests again.\nThen stop.", result: "Sent.", lasting: true }),
-  row(8, "act", "stop_task", { task: "BILL-4", why: "It loops.", outcome: "refused", result: "Not run: this turn is not the owner's." }),
+  row(8, "act", "stop_task", { task: "BILL-4", why: "It loops.", outcome: "refused", result: "Not run: this turn is not the owner's.", look: NOW - 95 }),
   row(7, "act", "run_task", { task: "BILL-3", why: "It is due.", outcome: "partly", result: "Its comment stays on the task. Not started: its agent is at its limit." }),
   row(6, "act", "run_task", { task: "BILL-2", why: "<b>bold</b> " + "a".repeat(280), outcome: "unknown" }),
-  row(5, "look", "Look", { result: "on plan" }),
+  row(5, "look", "Look", { result: "on plan", tokens: { input: 3, cache_read: 61200, cache_write: 1450, output: 6 } }),
   row(42, "wake", "Task waits for a human", { at: NOW - 96, task: "BILL-2", outcome: "waits" }),
   row(41, "wake", "Turn ended", { at: NOW - 96, session: "api", outcome: "refused", result: "Not given: the session went on." }),
   row(4, "wake", "Turn ended", { session: "api", result: "Given to the Boss with a prompt." }),
@@ -78,7 +78,7 @@ const seen = (page) => page.evaluate(() => {
   const rows = [...document.querySelectorAll("#bossrows .bossrow")];
   return { title: document.getElementById("bosstitle").textContent, state: document.getElementById("bossstate").textContent, error: text(document, "#bosserr:not([hidden])"), empty: text(document, ".mempty"),
     days: [...document.querySelectorAll("#bossrows .bossday")].map((d) => [d.querySelector("h3").textContent, d.querySelectorAll(".bossrow").length]),
-    rows: rows.map((r) => ({ what: text(r, ".bosswhat"), whom: text(r, ".bosswhom"), link: r.querySelector("a.bosswhom")?.getAttribute("href") ?? null, end: text(r, ".bossend"), lasts: text(r, ".bosslasts"), why: text(r, ".bosswhy"), typed: text(r, ".bosstyped"), result: text(r, ".bossresult"), remarks: [...r.querySelectorAll(".bosstext")].map((p) => p.innerText) })),
+    rows: rows.map((r) => ({ what: text(r, ".bosswhat"), whom: text(r, ".bosswhom"), link: r.querySelector("a.bosswhom")?.getAttribute("href") ?? null, end: text(r, ".bossend"), lasts: text(r, ".bosslasts"), notes: [...r.querySelectorAll("span.bosswhen, p.bosswhen")].map((n) => n.innerText), why: text(r, ".bosswhy"), typed: text(r, ".bosstyped"), result: text(r, ".bossresult"), remarks: [...r.querySelectorAll(".bosstext")].map((p) => p.innerText) })),
     ink: rows.every((r) => { const a = r.querySelector("a.bosswhom"); return !a || getComputedStyle(a).color === getComputedStyle(r).color; }),   // never the browser's blue
     on: document.querySelector("#bossfilters [aria-pressed=true]")?.textContent, more: !document.getElementById("bossmore").hidden,
     keys: Math.min(...[...document.querySelectorAll(".bosspanel :is(button, a.textkey)")].filter((b) => b.offsetWidth).map(tall)),
@@ -122,6 +122,8 @@ async function thePanel(browser, name, size, device) {
     check(`AC-321 ${at} a row says on whom, why, the words typed, the result and "cannot be undone" where so`,
       sent.whom === "api" && sent.link === null && sent.why === "The build is red." && sent.typed === "Run the tests again.\nThen stop." && sent.result === "Sent." && sent.lasts === "cannot be undone" && all.rows.filter((r) => r.lasts).length === 1 && stopped.link === "/kanban/BILL-4", JSON.stringify(sent));
     check(`AC-321 ${at} what was refused, done in part or left without an end says so`, [sent.end, stopped.end, partly.end, cut.end].join() === "Done,Refused,Partly done,No end recorded" && all.rows[8].end === null && all.rows[8].why === "its agent exited", JSON.stringify(all.rows.map((r) => r.end)));
+    check(`AC-324 ${at} a look says its answer and its tokens, an act the look it was made in`,
+      all.rows[4].result === "on plan" && all.rows[4].notes.join() === "Tokens: 3 in, 6 out, 1,450 written to the cache, 61,200 read from it" && /^in the look of \d\d:\d\d$/.test(stopped.notes.join()) && all.rows.filter((r) => r.notes.length).length === 2, JSON.stringify([all.rows[4], stopped]));
     check(`AC-323 ${at} an event that was to wake the Boss waits, was given, or was not and says why`, all.rows.slice(5, 8).map((r) => r.end).join() === "Waits,Not given,Given" && all.rows[6].result === "Not given: the session went on.", JSON.stringify(all.rows.slice(5, 8)));
     check(`AC-321 ${at} a row's words are text, never markup, its task link in the text's ink, and nothing overflows`, cut.why.startsWith("<b>bold</b> aaa") && all.wide && all.ink && all.section === "Kanban", JSON.stringify(cut));
     check(`AC-321 ${at} the keys are a finger's on a phone`, !phone || all.keys >= 44, String(all.keys));
