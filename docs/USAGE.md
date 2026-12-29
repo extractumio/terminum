@@ -659,7 +659,7 @@ task template or memory limits only when you ask.
 
 - **A folder in no project yet**: it asks you for one press, the session's row menu › Add to
   Project › New project…; the session is then the project's manager.
-- **Yours alone, with their values in its summary**: the Supervisor's Enabled, Level and tiers
+- **Yours alone, with their values in its summary**: the Supervisor's Enabled, Level, tiers and Design reviewer
   (Supervisor tab), Auto-Dispatcher (Auto-Dispatch tab), integration, the folder.
 - **The charter** is written only while the Supervisor is off and its charter is empty or still the
   agent's draft; the Supervisor tab marks the draft until your Save. Otherwise the agent shows its
@@ -726,7 +726,7 @@ You can also start with the default settings and leave the template unused.
 Turn on the switch to scan the project's retained history. Use **Refresh scan** to see which
 detectors can run and their calibrated thresholds. With fewer than
 three weeks of history, ordinary findings have impact at most 1. The default Operator level
-uses code alone until you choose tier agents from the project's pool. Live-at-attach rules
+uses code alone until you choose tier agents or a Design reviewer from the project's pool. Live-at-attach rules
 can raise findings immediately. Their holds stay in shadow until seven days pass or replay
 verifies at least two-thirds of three or more past firings. A verified charter breach bypasses
 that wait. A detector enabled after attach starts in shadow. Turning a live rule off
@@ -800,26 +800,44 @@ sample. A probe that omits the list leaves the detector unavailable and says so.
 
 In **Surface map**, enter repository-relative patterns, one per line. Use `*` and `?`
 within a path segment and `**` as a whole segment for any depth. T1 identifies internal
-boundaries. T2 contracts require an architecture review. A change or deletion on a T3 path
-requires the T3 review. A new file on the same path requires a T2 review. Add a small set
+boundaries. T2 paths are contracts other parts rely on: a change to one needs a design review by another
+agent. A change or deletion on a T3 path cannot be undone: it needs its design reviewed first and your
+sign-off. A new file on a T3 path is reviewed as T2. Add a small set
 of T3 phrases to flag likely designs when their tasks are created. **Preview last month**
 counts the tasks the draft map would have gated by tier. It shows coverage for completed
 tasks and identifies how many lack a recorded diff. The map starts empty.
 
-For a design-first task, use `request_design_review` with the task ID, design note,
-migration, rollback plan and affected paths, one exact path per line for T3. Put those path patterns in **Paths with an existing review process**
-so the Supervisor can use the existing reviewers. Each reviewer uses `record_design_review`
-from their own session, a human or an agent other than the implementer, to leave the
-architecture verdict, compatibility statement and rejected advice with reasons. T3 also
-needs your sign-off on its decision card. The review record follows the task's commits within
-the reviewed paths. Open a new task if the design expands to other gated paths.
-The Supervisor starts no review round. With no architecture review 20 minutes after the gate
-opened (T3: after its brief), its linked blocker is released and a card asks you to record one.
+**Design reviewer**, in sight in the same tab, is the pool agent that makes these reviews. Choose one that
+runs on this Mac, best another model than your workers', without a bypass of its permission questions.
+With one chosen, a review never comes to you:
+
+- The task's agent is told once which of its files need the review. If it already had another agent look,
+  it records that with `record_design_review`, naming the reviewer.
+- With no review 20 minutes later, once the design is committed, terminum starts **Review the design for
+  …** on the reviewer, at most twice a design. It starts sooner when the agent asks with
+  `request_design_review`, when the commit is queued for integration, or when Verify returned it for want of a review.
+- What the review asks to change goes to the task's agent as a comment: it fixes each item or says why
+  not, then asks for the second look. If the task landed meanwhile, the open items become one task.
+- A review that could not start or ended without a verdict is told to the task's agent, never asked of you.
+  **Design reviews** on the Supervisor screen says where each design stands, why no reviewer ran, and
+  which tasks landed without a review.
+
+With **None** no review starts: the task's agent is told to arrange one itself.
+
+For a change that cannot be undone the agent first gives its design by `request_design_review`: the design
+note, what happens to existing data, the way back, and each file, one a line. After an approved review
+you get one card. **Approve the design** lets the agent go on. **Request changes**, or what you write with
+**Answer**, goes to its agent, and the new design is reviewed again before you see it. With no answer
+nothing is approved. If the change grows while it asks, the card closes and the larger design comes back to
+you once it is reviewed.
+
+Before you go back to an older terminum, set the Design reviewer to None and press Save: a version that does
+not know it refuses the project's Supervisor settings.
 
 To enforce the saved map during integration, put `terminum integration verify-review`
 in the project's **Verify** command. Put it first and join further commands with `&&`.
-A missing record returns the task with the evidence and the review it needs. Record the
-review and queue the same commit again. The check is opt-in, uses the task's submitted
+A missing review returns the task, says what is missing and starts the reviewer. Once the review is
+recorded, queue the same commit again. The check is opt-in, uses the task's submitted
 diff, and works when the project runs at Advisor or Operator.
 
 **Open Supervisor screen** groups open issues by subject. **Diagnostics and history** contains the scoreboard and signal archive. Open an indicator
@@ -833,8 +851,8 @@ A signal's response level, from 0 to 3, shows as its word: Record, Digest, Card 
 level, the number in a tooltip. Level 3 is the strongest response, the reverse of task severities,
 where P0 is the highest (`docs/specs/terminum-supervisor.md` §9).
 
-Only your press starts a round: the Supervisor starts no agent by itself, whatever a signal's
-level. One round can run per fingerprint, and one press starts one round. When several
+Only your press starts a round, whatever a signal's level. The one agent the Supervisor starts by
+itself is the Design reviewer, where you chose one, at the Advisor level too. One round can run per fingerprint, and one press starts one round. When several
 presses wait for the same slot, the first pressed goes first.
 
 Investigations use the small, medium and strong tiers for Digest, Card and Incident levels.

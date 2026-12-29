@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! AC-250: one classifier for the live gate and its history preview.
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
+use parking_lot::Mutex;
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +31,6 @@ impl Tier {
 pub(super) struct Match {
     pub tier: Tier,
     pub existing_review: bool,
-    pub evidence: String,
     pub paths: Vec<String>,
 }
 
@@ -49,18 +50,16 @@ impl Surfaces {
     pub fn text_match(&self, title: &str, text: &str) -> Option<Match> {
         if self.t3.is_empty() || self.t3_terms.is_empty() { return None; }
         let words = format!("{title}\n{text}").to_lowercase();
-        self.t3_terms.iter().find(|term| {
+        self.t3_terms.iter().any(|term| {
             words.match_indices(&term.to_lowercase()).any(|(start, found)| {
                 !words[..start].ends_with(char::is_alphanumeric)
                     && !words[start + found.len()..].starts_with(char::is_alphanumeric)
             })
-        }).map(|term| Match { tier: Tier::T3, existing_review: false,
-            evidence: format!("Task text matched the rule {term:?}."), paths: Vec::new() })
+        }).then(|| Match { tier: Tier::T3, existing_review: false, paths: Vec::new() })
     }
 
     pub fn classify(&self, changes: &[Change]) -> Option<Match> {
         let mut tier = Tier::T0;
-        let mut names = Vec::new();
         let mut paths = Vec::new();
         let mut existing_review = true;
         for change in changes {
@@ -79,13 +78,10 @@ impl Surfaces {
                 existing_review &= matches(&self.existing_review);
                 paths.push(change.path.clone());
             }
-            if names.len() < 5 {
-                names.push(format!("{} {}", if change.added { "added" } else { "changed" }, change.path.escape_debug()));
-            }
         }
         paths.sort_unstable();
         paths.dedup();
-        (tier != Tier::T0).then(|| Match { tier, existing_review, paths, evidence: format!("Diff: {}.", names.join(", ")) })
+        (tier != Tier::T0).then_some(Match { tier, existing_review, paths })
     }
 }
 
@@ -240,26 +236,90 @@ fn merge_edges(repo: &Path, base: &str, candidate: &str) -> std::collections::Ha
     }).collect()
 }
 
-/// Observe only an assigned, unambiguous local worktree belonging to the project's repository.
-pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::integrate::notices::Tree], at: i64) -> Result<(), String> {
-    use crate::tasks::integration;
-    use std::collections::BTreeSet;
-    use super::{design_gates, settings, verify_review};
+/// A project's watched map, its checkout on this Mac and the ref its tasks land on; none: nothing is watched.
+struct Watched { revision: i64, map: Surfaces, repo: std::path::PathBuf, target: String }
 
-    let scopes: BTreeSet<_> = trees.iter().filter(|tree| tree.working).map(|tree| tree.project.as_str()).collect();
+fn watched(tx: &Transaction, project: &str) -> Result<Option<Watched>, String> {
+    use super::{settings, verify_review};
+    if !super::register::advisor_enabled(tx, project)? { return Ok(None); }
+    let saved = settings::read(tx, project)?;
+    let map = saved.settings.charter.surfaces;
+    if !map.enabled() { return Ok(None); }
+    let Ok(repo) = verify_review::project_dir(tx, project) else { return Ok(None); };
+    let target = verify_review::reference(&crate::tasks::integration::read(tx, project)?.target)?;
+    Ok(Some(Watched { revision: saved.revision, map, repo, target }))
+}
+
+/// What a review reads: the commit its change left the target at, its newest, and the gated files between them.
+#[derive(Clone)]
+pub(crate) struct Committed { pub base: String, pub head: String, pub paths: Vec<String> }
+
+/// The commit that holds a design whole, every file of `scope` in it: `queued`, else the head of its `tree`, else the
+/// one `submitted` last; none while a gated file of the tree is not committed, or no commit holds them.
+pub(crate) fn design_of(store: &crate::tasks::store::Store, project: &str, scope: &[String], queued: Option<&str>, tree: Option<&Path>, submitted: Option<&str>) -> Result<Option<Committed>, String> {
+    let Some(Watched { map, repo, target, .. }) = store.snapshot(super::SCHEMA, |tx| watched(tx, project))? else { return Ok(None) };
+    let own = git::checkout(&repo)?;
+    let target = git::local_output(&repo, &["rev-parse", "--verify", &target])?;
+    let gated = |changes: &[Change]| map.classify(changes).filter(|hit| hit.tier >= Tier::T2).map(|hit| hit.paths).unwrap_or_default();
+    let range = |head: &str| {
+        let base = fork(&repo, target.trim(), head)?;
+        let paths = gated(&changes(&repo, &base, head)?);
+        Ok::<_, String>((!paths.is_empty() && scope.iter().all(|p| paths.contains(p))).then(|| Committed { base, head: head.to_owned(), paths }))
+    };
+    if let Some(commit) = queued { return range(commit); }
+    if let Some(checkout) = tree.and_then(|tree| git::checkout(tree).ok()).filter(|c| c.common == own.common) {
+        let status = git::local_output(&checkout.root, &["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"])?;
+        let loose: Vec<Change> = status.split_terminator('\0').filter_map(|row| Some(Change { path: row.get(3..)?.into(), added: false })).collect();
+        if !gated(&loose).is_empty() { return Ok(None); }
+        if let Some(found) = range(&checkout.head)? { return Ok(Some(found)); }
+    }
+    submitted.map_or(Ok(None), range)
+}
+
+/// What the last walk found of each task, by store and task: the same again takes no store turn.
+static SEEN: Mutex<Option<HashMap<String, serde_json::Value>>> = Mutex::new(None);
+
+/// Tells a task's gate what its diff changes by now: from its assigned, unambiguous local worktree of the project's
+/// repository, or from its queued commit, which a task done between two walks is seen by.
+pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::integrate::notices::Tree], at: i64) -> Result<(), String> {
+    use super::design_gates;
+
+    let queued: Vec<(String, String, String, String)> = store.snapshot(super::SCHEMA, |tx| ops::rows(tx, "SELECT e.task, t.slug, e.project, e.commit_sha
+        FROM integration_entries e JOIN tasks t ON t.id = e.task WHERE t.status = 'INTEGRATION'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))))?;
+    let scopes: BTreeSet<_> = trees.iter().filter(|tree| tree.working).map(|tree| tree.project.as_str()).chain(queued.iter().map(|q| q.2.as_str())).collect();
     for project in scopes {
         let selected = store.snapshot(super::SCHEMA, |tx| {
-            if !super::register::advisor_enabled(tx, project)? { return Ok(None); }
-            let saved = settings::read(tx, project)?;
-            let map = saved.settings.charter.surfaces;
-            if !map.enabled() { return Ok(None); }
-            let Ok(repo) = verify_review::project_dir(tx, project) else { return Ok(None); };
-            let target = verify_review::reference(&integration::read(tx, project)?.target)?;
-            Ok(Some((saved.revision, map, repo, target, format!("design_gate/{}", tx.path().unwrap_or_default()))))
+            let Some(watched) = watched(tx, project)? else { return Ok(None) };
+            Ok(Some((watched, design_gates::known(tx, project)?, tx.path().unwrap_or_default().to_string())))
         })?;
-        let Some((revision, map, repo, target, scope)) = selected else { continue };
+        let Some((Watched { revision, map, repo, target }, known, scope)): Option<(Watched, HashMap<String, String>, String)> = selected else { continue };
         let Ok(own) = git::checkout(&repo) else { continue };
         let Ok(target) = git::local_output(&repo, &["rev-parse", "--verify", &target]) else { continue };
+        // the task's gate as the store has it beside the diff: one closed or changed since is told anew
+        let tell = |key: &str, id: &str, from: &str, diff: &[Change], current: &dyn Fn(&Transaction, &ops::Task) -> Result<bool, String>| {
+            let Some(hit) = map.classify(diff).filter(|hit| hit.tier >= Tier::T2) else { return Ok(()) };
+            let (slot, seen) = (format!("{scope}/{key}"), serde_json::json!([from, revision, known.get(key), hit.tier.number(), hit.existing_review, hit.paths]));
+            if SEEN.lock().as_ref().is_some_and(|kept| kept.get(&slot) == Some(&seen)) { return Ok(()); }
+            let told = store.with(|tx| {
+                let task = ops::get(tx, id)?;
+                let holds = task.key == key && task.project == project && task.archived_at.is_none() && current(tx, &task)?
+                    && super::register::advisor_enabled(tx, project)? && super::settings::revision(tx, project)? == revision;
+                if holds { design_gates::observe(tx, &task, hit, true, at)?; }
+                Ok(holds)
+            })?;
+            if told {
+                let mut kept = SEEN.lock();
+                let kept = kept.get_or_insert_with(HashMap::new);
+                if kept.len() > 10_000 { kept.clear(); }
+                kept.insert(slot, seen);
+            }
+            Ok::<_, String>(())
+        };
+        for (key, id, _, commit) in queued.iter().filter(|q| q.2 == project) {
+            let Ok(diff) = fork(&repo, target.trim(), commit).and_then(|base| changes(&repo, &base, commit)) else { continue };
+            tell(key, id, commit, &diff, &|tx, task| Ok(task.status == ops::INTEGRATION
+                && crate::tasks::integration_queue::entry_of(tx, &task.key)?.is_some_and(|e| &e.commit == commit)))?;
+        }
         let candidates: Vec<_> = trees.iter().filter(|t| t.working && t.project == project)
             .take(30).filter_map(|t| Some((t, git::checkout(&t.dir).ok()?))).collect();
         for (tree, checkout) in &candidates {
@@ -269,19 +329,8 @@ pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::
             {
                 continue;
             }
-            let Ok(base) = fork(root, target.trim(), &checkout.head) else { continue };
-            let Ok(diff) = changes_worktree(root, &base) else { continue };
-            let Some(hit) = map.classify(&diff).filter(|hit| hit.tier >= Tier::T2) else { continue };
-            let seen = serde_json::json!([project, tree.task, tree.session, revision, hit.tier.number(), hit.evidence, hit.existing_review, hit.paths]);
-            crate::integrate::notices::remember(&scope, seen, || store.with(|tx| {
-                let task = ops::get(tx, &tree.id)?;
-                let current = task.key == tree.task && task.project == project && task.status == "IN PROGRESS"
-                    && task.session.as_deref() == Some(&tree.session) && task.archived_at.is_none()
-                    && super::register::advisor_enabled(tx, project)?
-                    && settings::revision(tx, project)? == revision;
-                if current { design_gates::observe(tx, &task, hit, true, at)?; }
-                Ok(current)
-            }))?;
+            let Ok(diff) = fork(root, target.trim(), &checkout.head).and_then(|base| changes_worktree(root, &base)) else { continue };
+            tell(&tree.task, &tree.id, &tree.session, &diff, &|_, task| Ok(task.status == "IN PROGRESS" && task.session.as_deref() == Some(&tree.session)))?;
         }
     }
     Ok(())

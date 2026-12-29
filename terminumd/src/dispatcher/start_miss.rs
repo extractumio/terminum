@@ -76,6 +76,8 @@ pub(in crate::dispatcher) async fn did_not_start(app: &Shared, r: &Run, at: Opti
             return codex_resume_missing(tx, &mut now, &words);
         }
         now.gone();
+        // a review's agent may still take its prompt, and another look would start beside it: it is ended (terminum-supervisor.md AC-251)
+        if now.review && exit.is_none() { now.state = Phase::Ending; }
         now.prompt = None;
         // Codex stores only a conversation carried into this run or confirmed by a prompt.
         if now.kind != "codex" {

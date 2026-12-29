@@ -38,6 +38,15 @@ test("AC-210 with Auto-Dispatch off, a prerequisite nobody runs is named as need
   assert.equal(cardState(task(null, { status: "TODO", waits_for: ["API-9"], needs_run: [] })).words, "waits for API-9", "an empty list says nothing more");
 });
 
+test("AC-251 a design's review that stopped at a question waits for no human, on its card and in its agent's slot", () => {
+  const row = { id: "k", state: "waiting", agent: "codex", why: "a permission", review: true };
+  const said = cardState(task(liveSession(row)));
+  assert.deepEqual([said.cls, said.words], ["stopped", "stopped at a question"]);
+  assert.equal(slotState({ state: "working" }, row), "idle");
+  assert.equal(slotState({ state: "asking" }, row), "idle");
+  assert.equal(cardState(task(liveSession({ ...row, review: undefined }))).words, "waits for you");
+});
+
 test("AC-138 AC-169 integration sessions stay visible and keep actual activity honest", () => {
   const slot = { state: "working", integration: true };
   assert.equal(slotState(slot, null), "integration");
@@ -73,7 +82,7 @@ test("AC-136 working, a finished task, a wait and a failure", () => {
 
 test("AC-136 a live update of the session list keeps its background mark", () => {
   const row = { id: "tmux:local:terminum:%2", state: "done", agent: "claude", why: null, background: true, title: "t" };
-  assert.deepEqual(liveSession(row), { key: row.id, state: "done", agent: "claude", why: null, background: true, closed: false });
+  assert.deepEqual(liveSession(row), { key: row.id, state: "done", agent: "claude", why: null, background: true, review: false, closed: false });
   assert.equal(cardState({ status: "IN PROGRESS", session: liveSession(row) }).words, "background work runs");
   assert.equal(liveSession({ ...row, background: undefined }).background, false);
 });

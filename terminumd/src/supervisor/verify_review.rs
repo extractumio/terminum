@@ -15,8 +15,6 @@ use crate::tasks::{api, integration, ops::{self, sql}};
 use super::{design_gates as gates, settings, surfaces::{self, Tier}};
 
 pub(crate) const MISSING_EXIT: i32 = 73;
-/// The `design_gate` mark of Verify's notice that a T2 or T3 change lacks its review: `arch.review_missing` counts it.
-pub(super) const REVIEW_MISSING: &str = "review_missing";
 const NO_VERIFY: &str = "This command runs inside its project's active integration Verify.";
 
 #[derive(Clone, Deserialize)]
@@ -72,31 +70,24 @@ fn check(app: &Shared, request: &Request, verify: Verify) -> Result<Option<Strin
         {
             return Err("The project or surface map changed during Verify. Run Verify again.".into());
         }
-        check_evidence(tx, &current.task, hit, &verify.attempt, ops::now())
+        let refused = check_evidence(tx, &current.task, hit, &verify.attempt, ops::now())?;
+        if refused.is_some() { gates::keep_submitted(tx, &current.task.key, &verify.sha)?; }
+        Ok(refused)
     })
 }
 
 pub(super) fn check_evidence(tx: &Transaction, task: &ops::Task, hit: Option<surfaces::Match>,
     attempt: &str, at: i64) -> Result<Option<String>, String> {
     let Some(hit) = hit else { return Ok(None); };
-    let tier = hit.tier.number();
-    let evidence = hit.evidence.clone();
     let paths = hit.paths.clone();
     gates::observe(tx, task, hit, true, at)?;
-    tx.execute("UPDATE supervisor_design_gates SET deadline = ?2 WHERE task = ?1 AND deadline = 0",
-        (&task.key, at + gates::TIME_LIMIT)).map_err(sql)?;
     let gate = gates::get(tx, &task.key)?.ok_or("Missing design gate.")?;
-    let missing = if gates::covers(tx, &gate, tier, &paths)? {
-        gates::missing(tx, &gate, tier)?
-    } else {
-        Some("a review on a separate task for the expanded design")
-    };
-    let Some(missing) = missing else { return Ok(None); };
-    let words = format!("T{tier} Verify needs {missing} on {}.\n\n{evidence}", task.id);
+    let Some(missing) = gates::missing(tx, &gate, &paths)? else { return Ok(None); };
+    let words = gates::refused(tx, &gate, task, missing, &paths, at)?;
     let by = gates::author(tx, &task.project)?;
-    let condition = format!("T{tier}: {missing}");
+    let condition = format!("T{}: {}", gate.tier, missing.words());
     if !ops::noticed(tx, &by, &task.key, "review_condition", &condition)? {
-        ops::notice(tx, &by, &task.id, &words, json!({"design_gate":REVIEW_MISSING,"review_condition":condition}), at)?;
+        ops::notice(tx, &by, &task.id, &words, json!({"design_gate":gates::REVIEW_MISSING,"review_condition":condition}), at)?;
     }
     tx.execute("INSERT OR IGNORE INTO supervisor_design_verify_misses (task, attempt) VALUES (?1, ?2)",
         (&task.key, attempt)).map_err(sql)?;
