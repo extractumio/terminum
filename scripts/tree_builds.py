@@ -11,8 +11,8 @@ import sys
 import build_caches
 import cargo_profile
 
-
-CLONE = ["cp", "-R", "-c"] if sys.platform == "darwin" else ["cp", "-R", "--reflink=always"]
+# with the files' times (`-c` keeps them by itself): cargo builds again what is newer than its dependent's record
+CLONE = ["cp", "-R", "-c"] if sys.platform == "darwin" else ["cp", "-Rp", "--reflink=always"]
 
 
 def clone(source, target):

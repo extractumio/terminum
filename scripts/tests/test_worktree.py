@@ -133,6 +133,17 @@ class Worktrees(Repo):
         self.assertEqual(sh(self.primary, "git", "status", "--porcelain"), "", ".worktrees is excluded")
         self.assertIn("thing", "\n".join(worktree.listing(self.primary)))
 
+    @unittest.skipIf(sys.platform == "darwin", "clonefile keeps them by itself")
+    def test_a_clone_keeps_the_files_times(self):  # AC-104
+        source, target = Path(self.tmp.name) / "source", Path(self.tmp.name) / "target"
+        source.mkdir()
+        (source / "libdep.rlib").touch()
+        os.utime(source / "libdep.rlib", (1000, 1000))
+        anywhere = [word for word in tree_builds.CLONE if word != "--reflink=always"]   # a disk without reflinks too
+        with mock.patch.object(tree_builds, "CLONE", anywhere):
+            self.assertTrue(tree_builds.clone(source, target))
+        self.assertEqual((target / "libdep.rlib").stat().st_mtime, 1000)
+
     def test_link_skips_a_busy_profile_and_clones_the_idle_one(self):  # AC-104
         primary_target = self.primary / "terminumd/target"
         for index, name in enumerate((".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")):
