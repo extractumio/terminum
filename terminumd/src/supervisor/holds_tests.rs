@@ -213,7 +213,7 @@ fn ac247_two_unchanged_owner_releases_divert_only_that_rules_hold() {
     }).unwrap();
 }
 
-const PANE: &str = "tmux:local:t:%41";
+pub(super) const PANE: &str = "tmux:local:t:%41";
 
 /// A level 2 failed-repeat signal on a working task, which no other nudge trigger covers, stopped by a hold.
 fn stop_run(f: &Fixture, at: i64) -> (String, Result<Disposition, String>) {

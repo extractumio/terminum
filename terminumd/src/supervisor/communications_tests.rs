@@ -93,6 +93,40 @@ fn ac241_nudge_updates_one_comment() {
     }).unwrap();
 }
 
+/// Signal `key` joins a new incident on `task`, answering its number.
+fn incident(f: &Fixture, key: &str, task: &str) -> i64 {
+    f.store.with(|tx| {
+        let id: i64 = tx.query_row("INSERT INTO supervisor_incidents (project, subject_kind, subject_id, opened_at, last_firing_at)
+            VALUES (?1, 'task', ?2, ?3, ?3) RETURNING id", (PROJECT, task, NOW), |r| r.get(0)).map_err(sql)?;
+        let event: i64 = tx.query_row("INSERT INTO supervisor_incident_events (incident, at, kind, actor, fingerprint)
+            VALUES (?1, ?2, 'signal', 'system', ?3) RETURNING id", (id, NOW, key), |r| r.get(0)).map_err(sql)?;
+        tx.execute("INSERT OR REPLACE INTO supervisor_incident_signals (fingerprint, incident, level, evidence_hash, value, threshold, event)
+            VALUES (?1, ?2, 3, x'00', 4, 2, ?3)", (key, id, event)).map_err(sql)?;
+        Ok(id)
+    }).unwrap()
+}
+
+#[test]
+fn ac241_an_incident_is_news_on_a_comment_that_already_stands() {
+    let f = Fixture::new("nudge-incident");
+    f.task("work", Some("Bug"), "P2", "IN PROGRESS", NOW);
+    f.write("UPDATE tasks SET slug = 'WORK-1', session_key = 'tmux:local:t:%1' WHERE id = 'work'", []);
+    seed(&f, "drift", "work", 3, "raised", NOW);
+    let collected = || f.store.with(|tx| nudges::collected(tx, PROJECT, NOW, NOW)).unwrap();
+    let first = collected();
+    let [(_, Some(event))] = first.as_slice() else { panic!("the drift's comment and notice: {first:?}") };
+    for _ in 0..2 {
+        // the second time the signal went on into a new incident (AC-224)
+        let id = incident(&f, "drift", "work");
+        assert_eq!(collected(), first, "the same comment, its notice again");
+        assert!(collected().is_empty(), "once an incident");
+        let said: String = f.store.with(|tx| tx.query_row("SELECT text FROM events WHERE id = ?1", [event], |r| r.get(0)).map_err(sql)).unwrap();
+        assert!(said.starts_with(&format!("Supervisor opened critical incident {id} on this task.\n\n")), "{said}");
+    }
+    let judged: i64 = f.store.with(|tx| tx.query_row("SELECT count(*) FROM supervisor_actions WHERE kind = 'nudge'", [], |r| r.get(0)).map_err(sql)).unwrap();
+    assert_eq!(judged, 1, "the drift notice alone is judged");
+}
+
 #[test]
 fn ac243_digest_only_when_new() {
     let f = Fixture::new("exception-digest");

@@ -429,7 +429,7 @@ Scenario: AC-272 happy path — the Supervisor
   When the Supervisor's daily digest has news (terminum-supervisor.md AC-243)
   Then it is also a report: title "Supervisor digest, <date>", its lines as the body, source "Supervisor", type digest, not critical
   When the Supervisor opens an incident (terminum-supervisor.md AC-224)
-  Then a critical report "Incident: <the incident's title>", type incident, with its first evidence and a link to the incident's card is made, alerting as AC-271's edge says
+  Then a critical report "Incident: <what it is about>", a task by its ID ("Incident: task API-7"), type incident, its summary the first evidence in words ("Cost outlier: 95.57 task dollars, threshold 26.26"), with a link to the incident's card is made, alerting as AC-271's edge says
   And a round may report to the owner by create_report as the Supervisor caller (AC-266)
 ```
 

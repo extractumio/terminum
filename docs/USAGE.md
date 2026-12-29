@@ -937,8 +937,9 @@ work of that type. Running sessions remain available.
 **Decisions and reports** on the Supervisor screen links the decision cards.
 A checked, high-impact choice that belongs to you opens a **WAIT FOR HUMAN** card
 with options, evidence and the cost of waiting. Lesser decisions appear together
-in **Decisions waiting** on the Supervisor screen. A drift notice, known problem or hold adds one comment per
-signal and task. The linked agent hears about the comment at its next usual hook.
+in **Decisions waiting** on the Supervisor screen. A drift notice, known problem, hold or critical incident adds
+one comment per signal and task. The linked agent hears about the comment at its next usual hook, so the session
+whose work raised a critical incident knows of it too; an incident on a task no session is linked to adds none.
 
 The **Exception digest** on the same screen appears only with new live or
 digest-mode signals at Digest level or higher. It shows at most five measurements,

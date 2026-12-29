@@ -17,12 +17,12 @@ const EVIDENCE_MOST: usize = 20;
 /// A task ID or project ID kept readable in a link (`TERM-12`).
 const ENCODED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
 
-fn number(v: f64) -> String {
+pub(super) fn number(v: f64) -> String {
     let s = format!("{v:.2}");
     s.trim_end_matches('0').trim_end_matches('.').into()
 }
 
-fn words(s: &str) -> String {
+pub(super) fn words(s: &str) -> String {
     s.replace('_', " ")
 }
 
@@ -52,6 +52,20 @@ pub(super) fn subject_name(tx: &Transaction, project: &str, kind: &str, id: &str
         "task" => task_link(&task_name(tx, project, id)?),
         kind => format!("{} `{id}`", capitalized(&words(kind))),
     })
+}
+
+/// What an incident is about, in its report's title: a task by its board ID, never the store's (terminum-reports.md AC-272).
+pub(super) fn incident_subject(tx: &Transaction, project: &str, kind: &str, id: &str) -> Result<String, String> {
+    Ok(match kind {
+        "project" => "the whole project".into(),
+        "task" => format!("task {}", task_name(tx, project, id)?),
+        kind => format!("{} {id}", words(kind)),
+    })
+}
+
+/// "Cost outlier: 95.57 task dollars, threshold 26.26": what a detector found.
+pub(super) fn found(detector: &str, metric: &str, value: f64, threshold: f64) -> String {
+    format!("{}: {} {}, threshold {}", what(detector), number(value), words(metric), number(threshold))
 }
 
 /// One signal in a digest line: what, its number against its baseline in one unit (a minutes measure in hours when
