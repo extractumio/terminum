@@ -357,6 +357,7 @@ impl<'a> RunPane<'a> {
         let facts = Facts {
             pane: p.is_some(),
             marked: p.is_some_and(|p| p.mark == self.run.id),
+            closed_by: app.dispatcher.closers.who(&self.key),
             exit: p.and_then(|p| p.exit),
             alive: under && p.is_some_and(|p| p.exit.is_none()),
             waiting: self.waiting,

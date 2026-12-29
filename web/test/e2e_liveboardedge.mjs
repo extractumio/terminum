@@ -372,7 +372,21 @@ ${"z".repeat(400)}
       const id = await make("its pane closes", { session: key }); await j(`/api/tasks/${id}`, "PATCH", { status: "IN PROGRESS" }); await open();
       tmux("kill-pane", "-t", pane);
       check("AC-113 a closed pane is said, and its task in progress is FAILED", await until(async () => /session closed/.test(await page.textContent(card(id))) && await st(id) === "FAILED", 8000), `${await st(id)}: ${await page.textContent(card(id))}`);
-      check("  its history says why", (await j(`/api/tasks/${id}`)).history.some((e) => /Its session closed with this task open/.test(e.text ?? "")));
+      check("  its history says why", (await j(`/api/tasks/${id}`)).history.some((e) => e.text === "Its session closed with this task open, without a result: its shell ended or tmux closed it, nobody in terminum did."));
+    },
+    async closed_on_a_page() {
+      const pane = newPane("closedhere"), key = await keyOf(pane);
+      const id = await make("closed by its human", { session: key }); await j(`/api/tasks/${id}`, "PATCH", { status: "IN PROGRESS" });
+      await page.goto(`${base}/sessions/`);
+      const row = `#sessions .item[data-id="${key}"]`;
+      await page.waitForSelector(row, { state: "attached", timeout: 10000 });
+      await page.$eval(row, (b) => b.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 60, clientY: 200 })));
+      await page.click('#rowmenu button:has-text("Close Session")');
+      await page.click("#confirmok");
+      check("AC-113 Close Session on a page fails its task in progress", await until(async () => await st(id) === "FAILED", 15000), await st(id));
+      const said = (await j(`/api/tasks/${id}`)).history.map((e) => e.text), me = said.find((t) => t.endsWith(" made it"))?.slice(0, -" made it".length);
+      check("  its history says who closed it", me && said.includes(`Its session was closed by ${me} with this task open, without a result.`), JSON.stringify({ me, said }));
+      await open();
     },
     async two_tabs_same_card() {
       const id = await make("two tabs"); await open();

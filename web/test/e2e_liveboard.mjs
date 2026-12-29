@@ -240,7 +240,7 @@ export async function liveBoard(page, { base, tmux, work, app, shots }) {
   const why = await page.$eval("#taskbox .leads", (lead) => ({ heading: lead.querySelector("h3").textContent, who: lead.querySelector(".evhead strong").textContent,
     why: lead.querySelector(".markdown").textContent.trim(), label: lead.querySelector(".evrecover .stbox").textContent, steps: lead.querySelector(".evrecover p").textContent }));
   check("AC-296 its window leads with why it failed, that it can be run again and how", why.heading === "Why it failed" && why.who === "Dispatcher"
-    && why.why === "Its session closed with this task open, without a result." && why.label === "Recoverable" && why.steps === "Press Run: a new conversation starts with the task's text and its comments.", JSON.stringify(why));
+    && why.why === "Its session closed with this task open, without a result: its shell ended or tmux closed it, nobody in terminum did." && why.label === "Recoverable" && why.steps === "Press Run: a new conversation starts with the task's text and its comments.", JSON.stringify(why));
   await page.click("#taskclose");
   if (shown) await page.click(`#colswitch button[data-status="${shown}"]`);
 

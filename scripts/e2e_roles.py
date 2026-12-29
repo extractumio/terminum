@@ -243,6 +243,9 @@ def main():
         out, rc = typed(boss, tool("close_session", session=other_key))
         gone = wait_for(lambda: tmux("list-panes", "-a", "-F", "#{pane_id}").split(), lambda panes: other not in panes, 10, 0.2, last=True)
         check("AC-179 close_session ends another session of the project", rc == "0" and other not in gone, out)
+        said = wait_for(lambda: [e.get("text") for e in call(f"/api/tasks/{worked}")[1]["history"]], lambda texts: any("its window was closed by Shell · manager" in (text or "") for text in texts), 40, 0.5, last=True)
+        # a shell stands in for its agent, so its start is still under way
+        check("AC-113 its task says the manager closed it, by its name", "Session did not start: its window was closed by Shell · manager" in (said or []), said)
 
         # agents and schedules by the manager, and a schedule run now
         out, rc = typed(boss, tool("create_agent", name="Second", kind="claude", command=f"python3 -I {FAKE} {BIN} --kind claude"))

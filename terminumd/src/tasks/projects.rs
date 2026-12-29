@@ -172,7 +172,7 @@ fn on_server(tx: &Transaction, table: &str, column: &str, prefix: &str) -> Resul
 fn drop_link(tx: &Transaction, task: &str, now: i64) -> Result<(), String> {
     tx.execute("UPDATE tasks SET session_key = NULL, updated_at = ?1 WHERE id = ?2", (now, task)).map_err(sql)?;
     log(tx, task, DISPATCHER, "session", "Its tmux server started anew: the session's link was dropped", None, now)?;
-    crate::dispatcher::closed::session_ended(tx, task, now).map(drop)
+    crate::dispatcher::closed::session_ended(tx, task, crate::dispatcher::closed::SERVER_ANEW, now).map(drop)
 }
 
 /// What projects.json held, read as an older terminum wrote it; one that cannot be read is set

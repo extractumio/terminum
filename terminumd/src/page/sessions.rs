@@ -98,7 +98,7 @@ pub async fn handle(app: &Shared, page: &Arc<Page>, msg: &Value, at: super::clie
         "renamegroup" => rename_group(app, &s("group"), &s("name")).await,
         "reorder" => reorder(app, &s("group"), msg["ids"].as_array().cloned().unwrap_or_default()).await,
         "move" => move_window(app, &s("id"), &s("session")).await,
-        "kill" => kill(app, &s("id")).await,
+        "kill" => close(app, page, &s("id")).await,
         _ => Ok(()),
     };
     match result {
@@ -405,7 +405,16 @@ async fn move_window(app: &Shared, id: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// "Close pane" (the page asked first): the program in it ends.
+/// Close Session (the page asked first), by the human signed in there.
+async fn close(app: &Shared, page: &Page, id: &str) -> Result<(), String> {
+    use crate::tasks::{api::store, store::HUMAN, users::user_name};
+    let who = store(app, |tx| user_name(tx, HUMAN)).await.unwrap_or_else(|_| "a human".into());
+    crate::dispatcher::closed::close(app, id, &who).await?;
+    tracing::info!(event = "session.closed", key = %id, by = %who, page = page.id, web = page.web);
+    Ok(())
+}
+
+/// The pane's program ends with it; `dispatcher::closed::close` calls it, which remembers who asked.
 pub(crate) async fn kill(app: &Shared, id: &str) -> Result<(), String> {
     let (server, pane) = app.tmux.resolve(id).ok_or(super::CLOSED)?;
     server.run(format!("kill-pane -t {pane}")).await.map_err(|e| format!("Not closed: {}", said(&e)))?;

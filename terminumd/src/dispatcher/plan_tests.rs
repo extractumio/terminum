@@ -456,7 +456,7 @@ fn ac205_what_is_not_resumed_fails_as_before_with_why() {
     let anew = Facts { pane: false, identity: Some("b2".into()), ..up(30) };
     let failed = |r: &mut Run, f: &Facts| moved(&step(r, f));
     assert_eq!(failed(&mut seen_in("IN PROGRESS"), &Facts { identity: Some("a1".into()), ..anew.clone() }),
-        Some(("FAILED", "Its window was closed.".to_string())), "the same server: a window closed by hand");
+        Some(("FAILED", crate::dispatcher::closed::window_closed(None))), "the same server: a window closed");
     for status in ["WAIT FOR HUMAN", "TODO"] {
         assert_eq!(failed(&mut seen_in(status), &anew), Some(("FAILED", "Its tmux server started anew.".to_string())), "{status}");
     }

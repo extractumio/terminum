@@ -358,7 +358,7 @@ async fn watching(app: &Shared, id: &str) {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             }
-            return did_not_start(app, &r, None, StartMiss::Other("its window is gone")).await;
+            return did_not_start(app, &r, None, StartMiss::Other(&super::closed::start_lost(app, &r))).await;
         };
         if let Some(code) = exit_of(&server, &pane).await {
             return did_not_start(app, &r, Some((&server, &pane)), StartMiss::Exit(code)).await;
@@ -373,7 +373,7 @@ async fn watching(app: &Shared, id: &str) {
             let read = gate::read(&server, &pane, &r.kind).await;
             // its window closed, also under a question nobody answers any more; a link that is down says nothing
             if read.as_ref().is_err_and(|e| e.contains("can't find pane")) {
-                return did_not_start(app, &r, None, StartMiss::Other("its window is gone")).await;
+                return did_not_start(app, &r, None, StartMiss::Other(&super::closed::start_lost(app, &r))).await;
             }
             match read.unwrap_or(Screen::Unknown) {
                 Screen::Asks if r.state != Phase::Asking => now_asking(app, &r).await,

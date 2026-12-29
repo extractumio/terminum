@@ -48,6 +48,8 @@ pub struct Facts {
     /// the pane still stands, and carries this run's mark
     pub pane: bool,
     pub marked: bool,
+    /// who closed the pane in terminum, if anybody did (terminum-kanban.md AC-113)
+    pub closed_by: Option<String>,
     /// what the window command recorded
     pub exit: Option<i32>,
     /// the agent's process still runs under the pane's shell
@@ -155,11 +157,17 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         if f.pane {
             run.pane_key = None;
         }
-        let words = if anew.is_some() { "Its tmux server started anew." } else if f.pane { "Its pane is no longer this run's: the link is dropped." } else { "Its window was closed." };
-        if movable {
-            acts.push(Act::Fail { cause: Cause::Interrupted, words: words.to_string() });
+        let words = if anew.is_some() {
+            "Its tmux server started anew.".to_string()
+        } else if f.pane {
+            "Its pane is no longer this run's: the link is dropped.".to_string()
         } else {
-            acts.push(Act::Say(format!("Session ended: {}", words.to_lowercase())));
+            super::closed::window_closed(f.closed_by.as_deref())
+        };
+        if movable {
+            acts.push(Act::Fail { cause: Cause::Interrupted, words });
+        } else {
+            acts.push(Act::Say(format!("Session ended: {}", words.replacen("Its", "its", 1))));
         }
         return acts;
     }

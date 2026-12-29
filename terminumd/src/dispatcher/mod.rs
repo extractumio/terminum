@@ -97,6 +97,8 @@ pub struct Dispatcher {
     managers: Mutex<HashSet<String>>,
     rows_changed: std::sync::atomic::AtomicBool,
     closing: closing::Held,
+    /// who closed which session in terminum (terminum-kanban.md AC-113)
+    pub closers: closed::Closers,
     /// hooks' events, in the order they came (AC-131)
     events: hooks::Events,
     /// what terminum typed, by pane
