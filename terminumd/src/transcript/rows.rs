@@ -111,9 +111,9 @@ impl Conversation<'_> {
             None => None,
         };
         // what is given already is not read again, however long the turn; but a subagent's item may be newer than the turn's
-        // own lines
+        // own lines, and Codex's lines say what they are of in the ones before them
         let from = match &after {
-            Some((at, place)) if place.sub.is_empty() => lines::begin_at(&self.main.file, (which.turn, place.byte), at.saturating_add(self.source.clock), self.budget)?,
+            Some((at, place)) if place.sub.is_empty() && !self.codex() => lines::begin_at(&self.main.file, (which.turn, place.byte), at.saturating_add(self.source.clock), self.budget)?,
             _ => which.turn,
         };
         let mut rows: Vec<Row> = Vec::new();

@@ -342,3 +342,25 @@ fn ac330_a_turn_whose_first_item_came_late_is_found_from_a_time_between() {
     let t = Conversation::open(&source, &budget).unwrap().turns(&Since { from: super::tests::NOON + 128_000, ..Since::default() }, 50, None).unwrap();
     assert_eq!(t.turns.iter().map(|t| t.prompt.as_str()).collect::<Vec<_>>(), ["After the hooks"]);
 }
+
+#[test]
+fn ac330_a_codex_page_of_rows_knows_its_turn_and_tools_however_far_in_it_begins() {
+    let lab = Lab::new("codex-far");
+    let source = session(&lab);
+    let pad = |s: i64| json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": format!("{s}").repeat(200 << 10)}]});
+    let mut far = Rollout(Vec::new()).turn(100, "t4", "t4", "Run it").line(101, "response_item", json!({"type": "function_call", "name": "exec", "call_id": "k1", "arguments": "make"}));
+    for s in 102..112 {
+        far = far.line(s, "response_item", pad(s));
+    }
+    far = far.says(120, "It runs.").line(121, "response_item", json!({"type": "function_call_output", "call_id": "k1", "output": "green"})).event(122, "task_complete", json!({"turn_id": "t4"}));
+    lab.add(&lab.codex(ONE), &far.0);
+    let all = turns(&source).turns;
+    let (before, last) = (&all[all.len() - 2], &all[all.len() - 1]);
+    let budget = budget();
+    let c = Conversation::open(&source, &budget).unwrap();
+    let rows = c.rows(&Which { turn: last.byte, ..Which::default() }, 100).unwrap().unwrap().rows;
+    let says = rows.iter().find(|r| r.text == "It runs.").unwrap().place.clone();
+    let after = |turn: u64| c.rows(&Which { turn, after: Some(says.clone()), ..Which::default() }, 100).unwrap().unwrap().rows.into_iter().map(|r| (r.tool, r.text)).collect::<Vec<_>>();
+    assert_eq!(after(last.byte), [("exec".to_string(), "green".to_string())]);
+    assert_eq!(after(before.byte), [], "a later turn's rows are not this one's");
+}
