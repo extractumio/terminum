@@ -1405,8 +1405,10 @@ terminum hosts off|on|retry|remove|files-remove devbox
 - **No thanks** keeps the terminal and remembers your choice across reconnects and restarts.
   The host's **…** menu lets you install later. Changing the SSH recipe asks again. Typing
   `ssh` in a terminal never triggers setup.
-- **Update agent** in that menu installs the matching build when versions differ. **Force reinstall**
-  also works on the current build. Both keep your Files and coding progress choices.
+- **Update agent** in that menu installs the matching build when versions differ. Until then Files on
+  that host is off, while coding agents' states, plans and order go on through the older agent; when it
+  is too old for that, the list says so. **Force reinstall** also works on the current build. Both keep
+  your Files and coding progress choices.
 - **Settings → Auto-update remote agents** updates installed agents on all connected hosts when
   their build differs, including hosts that connect later. It starts off (`autoUpdateAgents` in
   `settings.json`). A missing agent always needs manual installation.

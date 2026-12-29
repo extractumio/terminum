@@ -100,6 +100,11 @@ pub(super) fn automatic(app: &Shared) -> bool {
     app.looks.settings.read().auto_update_agents
 }
 
+/// The attached host's helper of another build is to be updated by itself (AC-84).
+pub(super) fn due(app: &Shared, host: &str) -> bool {
+    automatic(app) && tunnel::state(app, host) == "outdated" && attached(app, host).is_ok()
+}
+
 /// Called in the helper turn, after seeing another build or receiving
 /// an explicit repair. Re-check the connection and permission after probing.
 pub(super) async fn replace(app: &Shared, host: &str, recipe: &[String], auto: bool) -> Result<(), String> {

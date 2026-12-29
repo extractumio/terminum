@@ -56,6 +56,27 @@ fn link_lines_and_retry_timing() {
     assert!(refused_why("devbox.example").contains("devbox.example's sshd"));
 }
 
+/// AC-84: a helper of another build keeps the agents' link when it speaks of it in this protocol's words.
+#[tokio::test]
+async fn ac84_an_older_helper_keeps_the_link_it_speaks_of() {
+    let (root, app) = crate::testutil::app("older-link");
+    let agents = |v: &str| app.looks.settings.write().hosts.insert("devbox".into(), serde_json::json!({"files": "enabled", "agents": v}));
+    agents("enabled");
+    for (asked, line, kept) in [
+        (true, "terminumd-agent link: up", true),
+        (true, "terminumd-agent link: refused", true),   // asked again at its back-off's end, as this build's
+        (true, "terminumd-agent link: up 2", false),
+        (true, "", false),
+        (false, "", true),                               // in that back-off: not asked, so it said nothing
+    ] {
+        assert_eq!(served(&app, "devbox", asked, said(line).as_ref()), kept, "{asked} {line:?}");
+    }
+    agents("off");
+    assert!(!served(&app, "devbox", false, None), "agents off: Files alone needs this build's");
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn the_mac_id_is_made_once_and_kept() {
     let d = crate::testutil::temp_root().join(format!("tm-macid-{}", crate::auth::crypto::random_hex::<4>()));

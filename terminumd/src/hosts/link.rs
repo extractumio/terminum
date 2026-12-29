@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::app::Shared;
+use crate::runlink;
 
 /// A refused forward is tried again after this long.
 pub const RETRY: Duration = Duration::from_secs(600);
@@ -95,10 +96,16 @@ pub enum Said {
 
 pub fn said(line: &str) -> Option<Said> {
     match line.trim() {
-        "terminumd-agent link: up" => Some(Said::Up),
-        "terminumd-agent link: refused" => Some(Said::Refused),
+        runlink::UP => Some(Said::Up),
+        runlink::REFUSED => Some(Said::Refused),
         _ => None,
     }
+}
+
+/// Whether a helper of another build keeps the agents' link (AC-84): it spoke of the link in this
+/// protocol's words (runlink.rs). One not `asked`, in a refusal's back-off, is asked at its end.
+pub(super) fn served(app: &Shared, host: &str, asked: bool, said: Option<&Said>) -> bool {
+    wanted(app, host) && (said.is_some() || !asked)
 }
 
 /// The agents state the host listing shows when its sshd refused the forward.

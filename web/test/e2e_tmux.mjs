@@ -207,6 +207,13 @@ export async function webTmux(browser, name) {
       await pause(page);
       check(`AC-83/84 confirm ${action} for this SSH destination`, last("hostaction").action === action && last("hostaction").target === "recipe");
     }
+    for (const [files, agents, off] of [["enabled", "up", " Off until then: Files."], ["declined", "up", ""],
+      ["enabled", "waits for Update agent", " Off until then: Files; coding agents' states, plans and order."]]) {
+      f.say({ t: "layout", groups: [...LAYOUT, host("attached", { files, agents, deployment: { status: "outdated", target: "recipe" } })] });
+      await pause(page);
+      const note = await page.textContent(".agentnotice");
+      check(`AC-84 an older agent, Files ${files}, agents ${agents}: the note says what is off`, note === `Agent update available in the host menu.${off}`, note);
+    }
     f.say({ t: "layout", groups: [...LAYOUT, host("attached", { agents: "off" })] });
     await pause(page);
     await headClick(page, G, ".hostbtn");
