@@ -49,10 +49,10 @@ export async function panelRaces(context, secret) {
   const headers = { "X-TM-Session": secret, "Content-Type": "application/json", Origin: base };
   const workspaceUrl = (key) => `${base}/fb/api/workspace?key=${encodeURIComponent(key)}`;
   const workspace = async (key) => (await fetch(workspaceUrl(key), { headers })).json();
-  /** Shows pane `key` (on `host`) in `root` with `tabs` open: its workspace, then the panel at its URL. */
-  const focus = async (key, root, tabs, host = "") => {
+  /** Shows pane `key` (on `host`) in `root` with `tabs` open: its workspace (`kept`: more of it), then the panel at its URL. */
+  const focus = async (key, root, tabs, host = "", kept = {}) => {
     for (let left = 3; ; left--) {
-      const body = { ...await workspace(wsKey(key, host)), root, tabs: tabs.map((path) => ({ path, view: "auto" })), active_tab: tabs.length ? 0 : null, expanded: [], selected: [], scroll: 0 };
+      const body = { ...await workspace(wsKey(key, host)), root, tabs: tabs.map((path) => ({ path, view: "auto" })), active_tab: tabs.length ? 0 : null, expanded: [], selected: [], scroll: 0, ...kept };
       const r = await fetch(workspaceUrl(wsKey(key, host)), { method: "PUT", headers, body: JSON.stringify(body) });
       if (r.status === 200) break;
       assert.ok(r.status === 409 && left > 1, `${r.status} ${await r.text()}`);   // 409: the last panel's own save came between
@@ -61,7 +61,10 @@ export async function panelRaces(context, secret) {
   };
 
   const many = `${dir}/many`, file = (i) => `${many}/f${String(i).padStart(4, "0")}.txt`, last = file(1204);
-  fs.mkdirSync(many, { recursive: true });
+  // rows for the tree's whole height, but not for what open tabs leave it
+  const tall = `${dir}/tall`, line = (i) => `${tall}/t${String(i).padStart(2, "0")}.txt`;
+  fs.mkdirSync(many, { recursive: true }); fs.mkdirSync(tall);
+  for (let i = 0; i < 32; i++) fs.writeFileSync(line(i), "x");
   for (let i = 0; i < 1205; i++) fs.writeFileSync(file(i), "x");
   for (const [name, content] of Object.entries({ "crlf.py": "one\r\ntwo\r\n", "rename.py": "rename\n", "close.py": "close\n", "trash.py": "trash\n",
     "percent.html": '<h1>Percent image</h1><img src="100%.png">', "encoded.md": "![reserved](a%23b%3Fc.png)" })) fs.writeFileSync(`${dir}/${name}`, content);
@@ -167,6 +170,16 @@ export async function panelRaces(context, secret) {
       read.release();
       assert.ok(await kept(file(2)), "the newer selection is saved");
       await picked(file(2));
+    });
+    await test("AC-55 with tabs open, a load brings back the tree's scroll, or shows the selected row", async () => {
+      const inView = (p) => page.waitForFunction((sel) => {
+        const t = document.querySelector("#tree").getBoundingClientRect(), r = document.querySelector(sel)?.getBoundingClientRect();
+        return r && r.top >= t.top - 1 && r.bottom <= t.bottom + 1;
+      }, `#tree .row.sel[data-p="${p}"]`);
+      await focus("race-scroll", tall, [line(0)], "", { scroll: 154 }); await text("x");
+      assert.equal(await page.$eval("#tree", (t) => t.scrollTop), 154);
+      await focus("race-selected", tall, [line(0)], "", { selected: [line(31)] }); await text("x");
+      await inView(line(31));
     });
     await hostRaces({ page, test, focus, text, edit, saved, toasted, hear, dir });
     check("races: no uncaught page errors", errors.length === 0, errors.join("; "));

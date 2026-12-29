@@ -216,6 +216,7 @@ Scenario: AC-55 happy path — switching panes restores state
   Given in pane %3 (root ~/work/api) "src" and "src/db" are expanded, "src/db/pool.rs" selected, tabs "README.md" and "pool.rs" open with "pool.rs" active
   When the page shows %4 and then %3 again (or reloads)
   Then "src" and "src/db" are expanded, "pool.rs" selected and scrolled into view, the tabs back with "pool.rs" active (the workspace is keyed by the panel's web:["", "tmux:local:default:%3"], kept by terminumd)
+  And a tree scrolled elsewhere is back at that place, the room of the open tabs taken before it scrolls
 
 Scenario: AC-55 edge — cd clears the tree, keeps tabs
   When the user runs "cd ~/work/web" in %3
@@ -375,7 +376,7 @@ Scenario: AC-61 edge — a failed watch, bursts and stale listings
   And newly tracked files are checked even if the edit preceded the workspace save; missing paths stay tracked so recreation is detected; a metadata error other than not-found is not a deletion
   And reconciliation performs no directory enumeration and no blocking filesystem work on an async worker
   When "npm install" writes 40,000 files into an expanded "node_modules"
-  Then the tree updates at most twice a second; an older listing page arriving after a fresh one cannot replace it, nor an older re-finding of an expanded folder's children collapse one a newer read found
+  Then the tree updates at most twice a second; an older listing page arriving after a fresh one cannot replace it, also when the two were asked for together (it is asked for anew; a restarted terminumd or Agent, whose listings count from 1 again, is still taken), nor an older re-finding of an expanded folder's children collapse one a newer read found
   And of two re-checks of an open file, or a re-check sent before a save, the older answer arriving last is dropped: the tab keeps the newer content
 
 Scenario: AC-61 edge — changes during every folder scan
@@ -895,7 +896,7 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-52 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/e2e_layout.mjs` (the splitter), `cargo test listing`, `scripts/bench_ls.sh`
 - [x] AC-53 — `ui/test/e2e_panel.mjs`, `cargo test files`
 - [x] AC-54 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_docs.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/markdown.test.mjs`
-- [x] AC-55 — `ui/test/e2e_panel.mjs`, `cargo test workspace`
+- [x] AC-55 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `cargo test workspace`
 - [x] AC-56 — `ui/test/e2e_panel.mjs`, `ui/test/viewer-save.test.mjs`, `cargo test ops` (a stop's leftover copies swept), `cargo test refused_body` (the 413 reaches the client)
 - [x] AC-57 — `ui/test/e2e_panel.mjs`, `ui/test/tree-cancel.test.mjs`, `ui/test/tree-edit.test.mjs`, `web/test/e2e_live.mjs`, `cargo test ops`
 - [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/tree-edit.test.mjs`, `cargo test ops`
