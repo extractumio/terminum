@@ -107,6 +107,7 @@ function saveNow(): Promise<void> {
 const inSync = (snap = snapshot()) => !snap || !key || content(snap) === content(ws!);
 
 async function saveOnce() {
+  if (tree.restoring) return scheduleSave();   // a part of the state would replace the whole
   const snap = snapshot(), k = key;
   if (!snap || !k || inSync(snap)) return;
   const previous = ws, run = workspaceRun;
@@ -154,21 +155,16 @@ async function loadWorkspace(k: string) {
 
 const folder = new PaneFolder(PIN_CWD, () => (key ? loadWorkspace(key) : null));
 
-/** The tree leaves the open tabs their share of the height, or has it all. */
-const tabsRoom = (has: boolean) => void $("app").classList.toggle("has-tabs", has);
-
 async function applyWorkspace(pane: Pane) {
-  const paneKey = key;
   const sameTree = ws && shownOf(ws) === shownOf(pane) && tree.root?.path === shownOf(pane) &&
     JSON.stringify([...tree.expanded].sort()) === JSON.stringify([...pane.expanded].sort());
   ws = pane; // restoring it below is then a no-op for saveNow
   browsing = pane.browse;
-  tabsRoom(pane.tabs.length + viewer.tabs.length > 0);   // before the tree scrolls, for the height they leave it
+  // before the tree: it scrolls in the height the tabs leave it
+  if (JSON.stringify(viewer.tabs) !== JSON.stringify(pane.tabs) || viewer.active !== pane.active_tab) viewer.setTabs(pane.tabs, pane.active_tab);
   if (sameTree) { tree.pick(); tree.selected = new Set(pane.selected); tree.queue(); }
   else await tree.setRoot(shownOf(pane), pane.expanded, pane.selected, pane.scroll);
-  if (key !== paneKey || ws !== pane) return;
   viewer.refreshTools();
-  if (JSON.stringify(viewer.tabs) !== JSON.stringify(pane.tabs) || viewer.active !== pane.active_tab) viewer.setTabs(pane.tabs, pane.active_tab);
   renderHeader(term);
 }
 
@@ -368,7 +364,7 @@ const browse = new Browse({
 
 const viewer = new Viewer($("tabs"), $("tools"), $("vbody"), {
   changed: scheduleSave,
-  layout: tabsRoom,
+  layout: (has) => $("app").classList.toggle("has-tabs", has),
   reveal: (p) => { if (!revealOutside(p)) revealInTree(p); },
   canReveal: (p) => { const root = VIEW ? (pageRoot?.host === scope ? pageRoot.path : null) : tree.root?.path; return !!root && isUnder(p, root) && p !== root; },
   active: (p) => pathBar?.show(p),

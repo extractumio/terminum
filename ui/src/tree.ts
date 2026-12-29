@@ -47,6 +47,8 @@ export class Tree {
   epoch = 0;                 // bumps on re-root; stale async results are dropped
   private expandRun = 0;             // bumps on expand all and any collapse; cancels a running one
   private rooting: Promise<void> | null = null;   // the newest setRoot still restoring
+  /** Open folders or a scroll are still being brought back: the tree does not hold the pane's state yet. */
+  restoring = false;
   private rooted: (() => void)[] = [];           // reveals waiting for it
   picks = 0;                 // bumps on each newer selection (pick); an older reveal or paged range yields to it
   private held = 0;                  // a timer while the last tree's rows stay drawn for the one being read (hold)
@@ -89,9 +91,10 @@ export class Tree {
 
   /** Show `root`, restoring `expanded`, `selected` and the scroll position. */
   async setRoot(root: string, expanded: string[], selected: string[], scroll = 0) {
+    this.restoring = expanded.length > 0 || scroll > 0;
     const run = this.rooting = this.restore(root, expanded, selected, scroll);
     try { await run; } finally {
-      if (this.rooting === run) { this.rooting = null; for (const go of this.rooted.splice(0)) go(); }
+      if (this.rooting === run) { this.rooting = null; this.restoring = false; for (const go of this.rooted.splice(0)) go(); }
     }
   }
 
