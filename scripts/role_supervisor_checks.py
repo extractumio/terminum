@@ -100,9 +100,11 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
     # and what agents told is read at every level (terminum-agents.md AC-300, AC-301)
     observer = {"list_tasks", "get_task", "get_case_file", "list_signals", "get_signal", "get_metric", "record_finding", "get_report", "list_reports",
                 "list_feedback", "list_intents"}
-    advisor = observer | {"create_report", "append_to_report", "attach_report_file", "add_comment", "ask_human", "open_problem", "update_problem", "propose_rank", "propose_decision",
+    advisor = observer | {"create_report", "append_to_report", "attach_report_file", "add_comment", "open_problem", "update_problem", "propose_rank", "propose_decision",
                           "post_incident_answer", "hand_to_human", "replay_config_change", "propose_config_change"}
     hold_tools = {"hold", "release_hold"}
+    asks_nothing = ("The Supervisor asks nothing by ask_human. Give the owner a choice on a register problem by propose_decision; "
+                    "hand over a stuck task, in its own investigation, by hand_to_human.")
     operator = advisor | {"update_report", "delete_report", "run_task", "promote_queued_task", "stop_task", "list_runs", "get_dashboard"} | hold_tools
     view = call(settings)[1]
 
@@ -161,7 +163,7 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
         answers = raw(pane, [(name, {}, {}) for name in requests])
         assert len(answers) == len(requests)
         for name, answer in zip(requests, answers):
-            refused = f'The {level} Supervisor cannot call "{name}".'
+            refused = asks_nothing if name == "ask_human" else f'The {level} Supervisor cannot call "{name}".'
             validated = answer["text"] in {"id is required", "title is required", "Title: 1–200 characters"} or (
                 name in hold_tools | {"stop_task"} and "missing field" in answer["text"])
             check(f"AC-231 {level} reaches {name}'s own validation" if name in allowed else f"AC-231 {level} is refused {name}",
@@ -189,7 +191,8 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
             check("AC-236 Advisor cannot open a problem with no signal", empty["error"], empty)
             questions = "Why you are needed: choose the fixture's format.\nRecommended:\n1. Text: easy to read. Other options: table.\nDetails: both fixtures cover the case."
             asked = wire("ask_human", {"id": question, "questions": questions})
-            check("AC-231 Advisor can ask on its own task", not asked["error"] and call(f"/api/tasks/{question}")[1]["status"] == "WAIT FOR HUMAN", asked)
+            check("AC-240 a Supervisor's question makes no task wait for the owner",
+                  asked["error"] and asked["text"] == asks_nothing and call(f"/api/tasks/{question}")[1]["status"] != "WAIT FOR HUMAN", asked)
 
     for option in ("comment", "fresh", "queue"):
         answer = wire("run_task", {"id": task, "agent": "Fake", option: "fixture"})

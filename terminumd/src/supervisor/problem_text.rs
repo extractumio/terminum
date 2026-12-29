@@ -15,7 +15,7 @@ use super::{Evidence, Signal, register::{Fix, Problem}, round_evidence, signals}
 /// Evidence rows written into a task; the signal's page lists them all.
 const EVIDENCE_MOST: usize = 20;
 /// A task ID or project ID kept readable in a link (`TERM-12`).
-const ENCODED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
+pub(super) const ENCODED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.');
 
 pub(super) fn number(v: f64) -> String {
     let s = format!("{v:.2}");
@@ -89,7 +89,7 @@ fn subject(tx: &Transaction, s: &Signal) -> Result<String, String> {
     })
 }
 
-fn day(at: i64) -> String {
+pub(super) fn day(at: i64) -> String {
     crate::dashboard::civil(at.div_euclid(86_400))
 }
 
@@ -137,7 +137,7 @@ fn row(tx: &Transaction, project: &str, e: &Evidence) -> Result<String, String> 
     Ok(text)
 }
 
-fn signal_link(project: &str, fp: &str) -> String {
+pub(super) fn signal_link(project: &str, fp: &str) -> String {
     format!("/supervisor/?project={}&signal={fp}#signal-{fp}", utf8_percent_encode(project, ENCODED))
 }
 

@@ -47,8 +47,10 @@ pub(super) fn history_bounds(tx: &Transaction, project: &str, limit: i64) -> Res
         (project, limit, key), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
 }
 
+/// Each task's first DONE; a card closed because its question moved to the Supervisor screen (AC-240) finished no work.
 pub(super) const FIRST_DONE: &str = "first_done AS NOT MATERIALIZED (
     SELECT e.id, e.task, e.at FROM project_events e WHERE e.kind = 'move' AND json_extract(e.data, '$.to') = 'DONE'
+    AND json_extract(e.data, '$.listed') IS NULL
     AND e.seq = (SELECT min(x.seq) FROM project_events x WHERE x.task = e.task AND x.kind = 'move'
         AND json_extract(x.data, '$.to') = 'DONE')
 )";

@@ -319,7 +319,7 @@ fn ac231_ac232_each_level_allows_exactly_its_list_of_the_catalog() {
     // what agents told is read at every level (terminum-agents.md AC-300, AC-301)
     let observer = ["list_tasks", "get_task", "get_report", "list_reports", "list_feedback", "list_intents"].into_iter()
         .chain(crate::supervisor::round_tools::NAMES.iter().copied()).collect::<Vec<_>>();
-    let advisor = ["add_comment", "ask_human", "create_report", "append_to_report", "attach_report_file"].into_iter()
+    let advisor = ["add_comment", "create_report", "append_to_report", "attach_report_file"].into_iter()
         .chain(crate::supervisor::round_tools::ADVISOR.iter().copied()).collect::<Vec<_>>();
     let operator = ["run_task", "promote_queued_task", "stop_task", "list_runs", "get_dashboard", "update_report", "delete_report"];
     let expected = [(Observer, observer.len()), (Advisor, observer.len() + advisor.len()), (Operator, observer.len() + advisor.len() + operator.len())];

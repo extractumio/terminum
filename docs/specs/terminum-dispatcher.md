@@ -1959,8 +1959,8 @@ Scenario: AC-285 happy path — options of several questions
   When the page sends one option, too few or too many, or an option of another question
   Then it is refused with "Choose an option for each of its 3 questions." or "That option is not on the question." before anything is typed or a RUN window opens, and the task stays in WAIT FOR HUMAN
 
-Scenario: AC-285 edge — the Supervisor's own decision card
-  Given a card the project's Supervisor asked itself with recorded options, on a task no agent ever ran or held (terminum-supervisor.md AC-230)
+Scenario: AC-285 edge — the Supervisor's own question
+  Given a design's sign-off the project's Supervisor asked with recorded options, on a task no agent ever ran or held (terminum-supervisor.md AC-251)
   When the user presses one of its options, or Continue with Recommended
   Then the option is recorded as the owner's decision with the press's line ("recorded"), for the Supervisor to act on; no run starts and nothing is typed
   And a question the Supervisor hands to the human on a task an agent ran (terminum-supervisor.md AC-213, `hand_to_human`) goes on as any other: its agent resumes with the option
@@ -2056,8 +2056,8 @@ Scenario: AC-294 edge — its agent waits in its window
   Then it fails as any
 
 Scenario: AC-294 edge — the Supervisor's question
-  Given a task whose newest question is its project's Supervisor's (terminum-supervisor.md AC-240)
-  Then this clock leaves it: the Supervisor's screen lists that decision while it waits
+  Given a task whose newest question is its project's Supervisor's: a stuck task handed over or a design's sign-off, the two alone it asks on the board (terminum-supervisor.md AC-240)
+  Then this clock leaves it: only the human can take it, and the Supervisor's screen links it while it waits
   When an agent or Dispatcher asks on it after
   Then it fails as any
 

@@ -10,20 +10,19 @@ use crate::tasks::{agents, api::store, ops};
 
 pub(crate) async fn press_by_supervisor(app: &Shared, id: &str, agent: &str, caller: Actor) -> Result<Value, String> {
     let (wanted, scope) = (id.to_owned(), caller.clone());
-    let (refusal, cards) = store(app, move |tx| {
+    let refusal = store(app, move |tx| {
         supervisor::require(tx, &scope.key, &scope.project, "run_task")?;
         let tasks = super::super::press::members(tx, &wanted, &[])?;
         for task in &tasks {
             if task.project != scope.project { return Err("The task is outside this project.".into()); }
             if let Some(why) = crate::supervisor::task_policy::record_override(tx, task, ops::now())? {
-                return Ok((Some(why), Vec::new()));
+                return Ok(Some(why));
             }
         }
-        let cards = crate::supervisor::action_tasks::divert_group(tx, &tasks, Some(&scope.key), ops::now())?;
-        Ok((None, cards))
+        let diverted = crate::supervisor::action_tasks::divert_group(tx, &tasks, Some(&scope.key), ops::now())?;
+        Ok(diverted.then(|| crate::supervisor::breakers::NOT_DONE.into()))
     }).await?;
     if let Some(why) = refusal { return Err(why); }
-    if !cards.is_empty() { return Ok(card_answer(app, cards)); }
     pressed(app, id, Press { agent: Some(agent.into()), auto: true, fresh: true, how: How::Auto,
         supervisor: Some(caller), ..Default::default() }).await
 }
@@ -87,12 +86,7 @@ pub(super) fn divert(tx: &Transaction, press: &Press, tasks: &[Task]) -> Result<
     if let Some(caller) = &press.supervisor {
         supervisor::require(tx, &caller.key, &caller.project, "run_task")?;
     }
-    let cards = crate::supervisor::action_tasks::divert_group(tx, tasks,
+    let diverted = crate::supervisor::action_tasks::divert_group(tx, tasks,
         press.supervisor.as_ref().map(|caller| caller.key.as_str()), ops::now())?;
-    Ok((!cards.is_empty()).then_some(Kept::DecisionCards(cards)))
-}
-
-pub(super) fn card_answer(app: &Shared, cards: Vec<String>) -> Value {
-    for id in &cards { super::told(app, id); }
-    serde_json::json!({"decision_cards": cards})
+    Ok(diverted.then_some(Kept::NotDone))
 }

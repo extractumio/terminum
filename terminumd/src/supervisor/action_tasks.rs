@@ -41,14 +41,13 @@ fn origin(tx: &Transaction, project: &str, key: &str, pane: Option<&str>) -> Res
     Ok(run_signal(tx, project, &run)?.map(|s| { let response = s.response.into(); (s, response) }))
 }
 
-pub(crate) fn divert(tx: &Transaction, project: &str, key: &str, id: &str, pane: Option<&str>,
-    kind: &str, at: i64) -> Result<Option<breakers::Card>, String>
+/// Whether the start or promotion of task `key` is not done, its rule's breaker open (AC-247).
+pub(crate) fn divert(tx: &Transaction, project: &str, key: &str, pane: Option<&str>,
+    kind: &str, at: i64) -> Result<bool, String>
 {
-    if pane.is_none() && super::rounds::enabled(tx, project)?.is_none() { return Ok(None); }
-    let Some((s, response)) = origin(tx, project, key, pane)? else { return Ok(None) };
-    let words = if kind == "promote" { format!("The Supervisor would promote {id} in the run queue.") }
-        else { format!("The Supervisor would start {id}.") };
-    breakers::divert_rule(tx, &s, &response, kind, key, &words, at)
+    if pane.is_none() && super::rounds::enabled(tx, project)?.is_none() { return Ok(false); }
+    let Some((s, response)) = origin(tx, project, key, pane)? else { return Ok(false) };
+    breakers::divert_rule(tx, &s, &response, kind, key, "", at)
 }
 
 pub(crate) fn record_run(tx: &Transaction, task: &Task, pane: Option<&str>, source: &str, run: &str, at: i64)
@@ -70,28 +69,24 @@ pub(crate) fn comment(tx: &Transaction, task: &Task, pane: &str, event: &str, qu
     outcomes::unattributed(tx, &task.project, kind, event, &task.key, at)
 }
 
-pub(crate) fn divert_group(tx: &Transaction, tasks: &[Task], pane: Option<&str>, at: i64)
-    -> Result<Vec<String>, String>
-{
-    let mut cards = Vec::new();
-    if let [lead, ..] = tasks && !has_breaker(tx, &lead.project)? { return Ok(cards); }
+pub(crate) fn divert_group(tx: &Transaction, tasks: &[Task], pane: Option<&str>, at: i64) -> Result<bool, String> {
+    if let [lead, ..] = tasks && !has_breaker(tx, &lead.project)? { return Ok(false); }
+    let mut diverted = false;
     for task in tasks {
-        if let Some(card) = divert(tx, &task.project, &task.key, &task.id, pane, "run", at)? {
-            cards.push(card.task);
-        }
+        diverted |= divert(tx, &task.project, &task.key, pane, "run", at)?;
     }
-    Ok(cards)
+    Ok(diverted)
 }
 
-pub(crate) fn diverted_hold_run(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<Option<breakers::Card>, String> {
+pub(crate) fn diverted_hold_run(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<bool, String> {
     let held = tx.query_row("SELECT h.fingerprint, h.response, h.target FROM supervisor_holds h
         JOIN supervisor_breakers b ON b.project = h.project AND b.detector = h.detector AND b.response = h.response
         WHERE h.project = ?1 AND h.id = ?2 AND h.released_at IS NULL AND h.kind = 'stop_run' AND b.closed_at IS NULL",
         (project, id), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
         .optional().map_err(sql)?;
-    let Some((fingerprint, response, target)) = held else { return Ok(None) };
+    let Some((fingerprint, response, target)) = held else { return Ok(false) };
     let signal = signals::get(tx, project, &fingerprint)?;
-    breakers::divert_rule(tx, &signal, &response, "resume_run", &target, "The Supervisor would restart the held run.", at)
+    breakers::divert_rule(tx, &signal, &response, "resume_run", &target, "", at)
 }
 
 pub(crate) fn has_breaker(tx: &Transaction, project: &str) -> Result<bool, String> {

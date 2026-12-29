@@ -138,7 +138,7 @@ fn link_signal(tx: &Transaction, problem: i64, signal: &Signal) -> Result<(), St
     Ok(())
 }
 
-fn event(tx: &Transaction, problem: i64, at: i64, state: &str, detail: &str) -> Result<(), String> {
+pub(super) fn event(tx: &Transaction, problem: i64, at: i64, state: &str, detail: &str) -> Result<(), String> {
     tx.execute("INSERT INTO supervisor_problem_events (problem, at, state, detail) VALUES (?1, ?2, ?3, ?4)",
         (problem, at, state, detail)).map_err(sql)?;
     Ok(())

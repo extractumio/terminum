@@ -147,7 +147,8 @@ fn state(tx: &Transaction, signal: &Signal, at: i64) -> Result<HoldState, String
 
 pub(super) enum Disposition {
     Applied(Applied),
-    Card(super::breakers::Card),
+    /// Its rule's breaker is open: a decision taken, for the owner to change (AC-247).
+    NotDone,
 }
 
 pub(super) struct Applied {
@@ -198,9 +199,7 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
         WHERE fingerprint = ?1 AND kind = ?2 AND target = ?3 AND released_by = ?4 AND released_at > ?5)",
         (&signal.fingerprint, kind.name(), target, HUMAN, at - super::DAY), |r| r.get(0)).map_err(sql)?;
     if blocked { return Err("The owner released this hold. The Supervisor waits 24 hours.".into()); }
-    if let Some(card) = super::breakers::divert(tx, &signal, kind.name(), target, reason, at)? {
-        return Ok(Disposition::Card(card));
-    }
+    if super::breakers::divert(tx, &signal, kind.name(), target, reason, at)? { return Ok(Disposition::NotDone); }
     let baseline = super::outcome_evidence::hold_target(tx, project, kind.name(), target)?;
     let mut run = None;
     let undo = match (kind, task.as_ref()) {

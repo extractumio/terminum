@@ -46,7 +46,7 @@ pub(super) fn working_lead(f: &Fixture, at: i64) {
 }
 
 fn applied(result: Disposition) -> Applied {
-    match result { Disposition::Applied(hold) => hold, Disposition::Card(_) => panic!("expected a hold") }
+    match result { Disposition::Applied(hold) => hold, Disposition::NotDone => panic!("expected a hold") }
 }
 
 #[test]
@@ -197,11 +197,12 @@ fn ac247_two_unchanged_owner_releases_divert_only_that_rules_hold() {
             assert_eq!(super::breakers::open_id(tx, PROJECT, Rule::FailedRepeat.id(), "R4")?.is_some(), step == 1);
         }
         let now = at + 2 * (super::DAY + 10);
-        let Disposition::Card(card) = pause("hold-signal", now)? else { panic!("expected an owner decision") };
-        assert_eq!(ops::get(tx, &card.task)?.status, "WAIT FOR HUMAN");
+        assert!(matches!(pause("hold-signal", now)?, Disposition::NotDone));
         assert!(auto::setting(tx, PROJECT)?.on, "the breaker did not pause the queue");
-        let Disposition::Card(retry) = pause("hold-signal", now + 1)? else { panic!("expected the same decision") };
-        assert_eq!(retry.id, card.id);
+        assert!(matches!(pause("hold-signal", now + 1)?, Disposition::NotDone));
+        let listed = super::taken::page(tx, PROJECT, None, now)?.entries;
+        assert_eq!(listed.iter().map(|e| e.card.title.as_str()).collect::<Vec<_>>(), ["Not paused: Auto-Dispatcher"], "listed once for the owner");
+        assert!(listed[0].card.happened.contains("two of its earlier actions proved wrong"), "{:?}", listed[0].card);
         let independent = applied(pause("other-hold", now + 2)?);
         assert!(!auto::setting(tx, PROJECT)?.on, "the other rule still holds");
         tx.execute("UPDATE projects SET auto_default = 'changed' WHERE id = ?1", [PROJECT]).map_err(sql)?;

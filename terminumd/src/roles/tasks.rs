@@ -94,9 +94,9 @@ pub(super) async fn promote_queued(app: &Shared, actor: &Actor, args: &Value, su
         let mut order: Vec<String> = line.into_iter().map(|x| x.task).collect();
         let moved = order.get(front) != Some(&t.key);
         if moved && supervised
-            && let Some(card) = crate::supervisor::action_tasks::divert(tx, &t.project, &t.key, &t.id, Some(&b.key), "promote", ops::now())?
+            && crate::supervisor::action_tasks::divert(tx, &t.project, &t.key, Some(&b.key), "promote", ops::now())?
         {
-            return Ok(Err(card.task));
+            return Ok(None);
         }
         if moved {
             order.retain(|key| key != &t.key);
@@ -106,12 +106,9 @@ pub(super) async fn promote_queued(app: &Shared, actor: &Actor, args: &Value, su
             let event = ops::log(tx, &t.key, &b.user, "why", &format!("{} moved it to the front of {}'s queue.", b.name, a.name), None, at)?;
             if supervised { crate::supervisor::action_tasks::record_run(tx, &t, Some(&b.key), &event, "", at)?; }
         }
-        Ok(Ok((t.id, a.name, moved, front > 0)))
+        Ok(Some((t.id, a.name, moved, front > 0)))
     }).await?;
-    let (id, name, moved, behind) = match result {
-        Ok(moved) => moved,
-        Err(card) => { crate::tasks::api::told(app, &card); return Ok(format!("Owner decision card: {card}.")); }
-    };
+    let (id, name, moved, behind) = result.ok_or(crate::supervisor::breakers::NOT_DONE)?;
     if moved { crate::tasks::api::told(app, &id); }
     Ok(format!("{id} {} at the front of {name}'s queue{}. It starts when there is room.", if moved { "is now" } else { "is already" }, if behind { ", behind its schedules' tasks" } else { "" }))
 }

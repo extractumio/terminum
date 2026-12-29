@@ -18,6 +18,7 @@ mod breach;
 mod catalog;
 pub(crate) mod charter;
 mod decisions;
+pub(crate) mod taken;
 pub(crate) mod config_changes;
 mod config_replay;
 mod config_lifecycle;
@@ -274,6 +275,7 @@ pub(crate) enum Evidence {
     SupervisorHeartbeat { project: String, last_ok: Option<i64> },
     SupervisorRounds(String),
     SupervisorActions(i64),
+    SupervisorTaken(i64),
     SupervisorLine { channel: i64, failure: String },
     Reports(String),
 }

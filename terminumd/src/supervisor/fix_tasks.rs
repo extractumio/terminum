@@ -9,7 +9,7 @@ use crate::tasks::ops::{self, NewTask, sql};
 
 use super::{register::{self, Problem}, task_policy};
 
-fn make(tx: &Transaction, project: &str, p: &Problem, at: i64) -> Result<String, String> {
+pub(super) fn make(tx: &Transaction, project: &str, p: &Problem, at: i64) -> Result<String, String> {
     let by = author(tx, project)?;
     let title = p.title.chars().take(ops::TITLE_MOST).collect();
     let text = super::problem_text::task(tx, project, p)?;

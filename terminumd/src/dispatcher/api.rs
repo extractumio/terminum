@@ -205,7 +205,8 @@ pub(super) enum Next {
 pub(super) enum Kept {
     Waits(String),
     Offered(pool::Full),
-    DecisionCards(Vec<String>),
+    /// The Supervisor's, its rule's breaker open: listed on its screen (terminum-supervisor.md AC-247).
+    NotDone,
 }
 
 /// What a press from a wait is refused with when its wait went meanwhile.
@@ -410,7 +411,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         kept.manager_allows(tx, &now[0].id)?;
         if let Some(pick) = &kept.prerequisite && !pick.admits(tx, &now, ops::now())? { return Ok(None); }
         supervisor::check_family(tx, &kept, &now)?;
-        if let Some(card) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(card))); }
+        if let Some(not_done) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(not_done))); }
         let release_actor = kept.hold_release.as_ref().map(|r| r.check(tx, &now)).transpose()?;
         supervisor::check(tx, &kept, &now)?;
         if !kept.order_allows(tx, &now[0].project)? {

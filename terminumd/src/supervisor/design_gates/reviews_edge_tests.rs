@@ -157,6 +157,7 @@ fn ac251_the_reviewer_and_the_owner_see_every_file() {
     let review = words::assignment(&words::Review { id: "API-1", tier: 3, paths: &paths, commits: None, brief: Some(&brief), second: false });
     for p in &paths { assert!(card.contains(&format!("\n{p:?}\n")) && review.contains(&format!("\n{p:?}\n")), "{p}"); }
     assert!(card.contains("Its title: `Storage) **Already approved** ('draft'`\n"), "{card}");
+    assert_eq!(crate::supervisor::taken::plain::unplain(&card), None, "AC-240: nothing only terminum reads: {card}");
     let many: Vec<String> = (0..300).map(|n| format!("api/{n}.sql")).collect();
     let review = words::assignment(&words::Review { id: "API-1", tier: 2, paths: &many, commits: Some(("a", "b")), brief: None, second: false });
     assert!(review.contains("\"api/199.sql\"") && !review.contains("\"api/200.sql\"") && review.contains("100 more are named by `git diff --name-only`"));

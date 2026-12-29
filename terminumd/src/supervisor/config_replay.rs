@@ -153,17 +153,9 @@ impl Receipt {
         self.after.firings as u128 * 10 < baseline as u128 * 7
     }
 
-    pub(super) fn summary(&self) -> String {
-        let span = self.first.map_or_else(|| "no retained span".into(), |first| format!("{first}–{}", self.at));
-        let quality = if self.before.exact_right + self.before.exact_wrong + self.after.exact_right + self.after.exact_wrong == 0 {
-            "Quality unmeasured. No exact replayed firing had a retained judgment.".into()
-        } else {
-            format!("Exact judgments: {} right and {} wrong before, {} right and {} wrong after.",
-                self.before.exact_right, self.before.exact_wrong, self.after.exact_right, self.after.exact_wrong)
-        };
-        let anchor = self.anchor_firings.map_or_else(String::new, |n| format!(" Before automatic tuning: {n} firings."));
-        format!("Replay over {} ({span} UTC): {} → {} firings at weekly cutoffs. {} labelled weeks. {quality} {} → {} cutoffs with unavailable inputs.{anchor}",
-            self.source, self.before.firings, self.after.firings, self.labeled_weeks.len(),
-            self.before.unavailable_cutoffs, self.after.unavailable_cutoffs)
+    /// How many of the replayed reports a retained judgment calls right and wrong, after the change; none judged: none.
+    pub(super) fn judged(&self) -> Option<(usize, usize)> {
+        let (right, wrong) = (self.after.exact_right, self.after.exact_wrong);
+        (right + wrong > 0).then_some((right, wrong))
     }
 }

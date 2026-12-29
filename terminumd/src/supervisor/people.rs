@@ -259,6 +259,9 @@ pub(super) fn owner_actions(tx: &rusqlite::Transaction, project: &str, from: i64
             };
             Ok((kind, events(r.get(0)?), r.get(1)?))
         })?;
+    // a key on a decision taken without the owner (AC-240); one answered on its card before stands above
+    out.extend(rows(tx, "SELECT id, chosen_at FROM supervisor_taken WHERE project = ?1 AND chosen_at BETWEEN ?2 AND ?3 AND pressed",
+        (project, from, until), |r| Ok((A::StrategicAnswer, Evidence::SupervisorTaken(r.get(0)?), r.get(1)?)))?);
     out.extend(owner_starts(tx, project, from, until)?.into_iter().map(|(id, at)| (A::Run, id, at)));
     Ok(out)
 }

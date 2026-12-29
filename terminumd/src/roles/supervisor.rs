@@ -9,7 +9,9 @@ use crate::supervisor::{self, Level};
 use crate::tasks::{api::store, ops, tools::Who};
 
 const OBSERVER_TOOLS: &[&str] = &["list_tasks", "get_task"];
-const ADVISOR_TOOLS: &[&str] = &["add_comment", "ask_human"];
+const ADVISOR_TOOLS: &[&str] = &["add_comment"];
+/// Its questions are typed (terminum-supervisor.md AC-240): what it asks waits on the board only by hand_to_human.
+const ASKS: &str = "The Supervisor asks nothing by ask_human. Give the owner a choice on a register problem by propose_decision; hand over a stuck task, in its own investigation, by hand_to_human.";
 const OPERATOR_TOOLS: &[&str] = &["run_task", "promote_queued_task", "stop_task", "list_runs", "get_dashboard"];
 
 pub(crate) fn task_tool(tool: &str) -> bool {
@@ -147,6 +149,7 @@ pub(crate) fn run_args(args: &Value) -> Result<(), String> {
 
 /// This entry receives only a server-resolved mark and a call from its own pane.
 pub(crate) async fn run(app: &Shared, key: &str, other: bool, mark: Mark, tool: String, args: Value) -> Result<String, String> {
+    if tool == "ask_human" { return Err(ASKS.into()); }
     if !mark.role.allows(&tool) {
         return Err(mark.role.refusal(&tool));
     }
@@ -159,10 +162,7 @@ pub(crate) async fn run(app: &Shared, key: &str, other: bool, mark: Mark, tool: 
     if supervisor::round_tools::known(&tool) {
         return supervisor::round_tools::run(app, key.into(), mark.project, tool, args).await;
     }
-    if tool == "ask_human" && mark.run.is_some() {
-        return Err("For a Supervisor decision, call propose_decision on this investigation's register problem.".into());
-    }
-    if matches!(tool.as_str(), "add_comment" | "ask_human" | "promote_queued_task") {
+    if matches!(tool.as_str(), "add_comment" | "promote_queued_task") {
         let (pane, scope, action, id) = (key.to_owned(), mark.project.clone(), tool.clone(), super::arg(&args, "id")?.to_owned());
         let blocked = store(app, move |tx| {
             require(tx, &pane, &scope, &action)?;
@@ -204,10 +204,7 @@ async fn start(app: &Shared, actor: super::Actor, args: &Value) -> Result<String
     let named = actor.clone();
     let agent = store(app, move |tx| super::tasks::agent_named(tx, &named.project, &name)).await?;
     let done = crate::dispatcher::api::press_by_supervisor(app, &id, &agent.id, actor).await?;
-    if let Some(cards) = done["decision_cards"].as_array() {
-        let ids = cards.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
-        return Ok(format!("Owner decision cards: {ids}."));
-    }
+    if let Some(why) = done["not_done"].as_str() { return Err(why.into()); }
     if let Some(words) = done["full"]["words"].as_str() {
         return Err(format!("Not started: {words} Nothing waits."));
     }

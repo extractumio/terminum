@@ -26,7 +26,7 @@ pub(super) fn stayed_resolved(at: &str) -> String {
 fn decisions(tx: &Transaction, project: &str) -> Result<(Value, Vec<Value>), String> {
     let groups = rows(tx, &format!("SELECT a.kind, a.detector, a.response,
         count(*) FILTER (WHERE o.verdict = 'right'), count(*) FILTER (WHERE o.verdict = 'wrong'), count(*)
-        FROM supervisor_actions a {LATEST} WHERE a.project = ?1
+        FROM supervisor_actions a {LATEST} WHERE a.project = ?1 AND NOT a.retired
         GROUP BY a.kind, a.detector, a.response ORDER BY a.kind, a.detector, a.response"), [project], |r|
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
             r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?)))?;
