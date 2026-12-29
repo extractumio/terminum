@@ -55,7 +55,8 @@ pub(super) async fn from_seat(seat: &Seat, server: &Server, pane: &str, peer: Op
 /// One call of the seat's: its answer. One line of the log a call, with no argument's text. `other`: it names another
 /// session than the main agent's, a subagent's.
 pub(crate) async fn run(app: &Shared, key: &str, project: &str, other: bool, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
-    let done = answered(app, key, project, other, tool, args, why).await.map(|said| masked(&said)).map_err(|said| masked(&said));
+    // a file's lines are masked before they are numbered: a number after "password:" is no value
+    let done = answered(app, key, project, other, tool, args, why).await.map(|said| if tool == "read_file" { said } else { masked(&said) }).map_err(|said| masked(&said));
     tracing::info!(event = "boss.tool", tool, project, ok = done.is_ok());
     done
 }

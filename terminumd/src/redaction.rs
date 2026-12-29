@@ -39,7 +39,11 @@ pub fn redact_json(value: &mut serde_json::Value) {
     use serde_json::Value;
     match value {
         Value::String(text) => *text = redact(text),
-        Value::Array(items) => items.iter_mut().for_each(redact_json),
+        // a command's words, one by one: what follows `--password` is its value
+        Value::Array(items) => (0..items.len()).for_each(|i| {
+            let named = i.checked_sub(1).and_then(|i| items[i].as_str()).is_some_and(|w| w.starts_with("--") && !w.contains('=') && secretish(w));
+            if named && items[i].as_str().is_some_and(|v| !v.starts_with('-')) { hide(&mut items[i]) } else { redact_json(&mut items[i]) }
+        }),
         Value::Object(object) => {
             object.retain(|key, _| redact(key) == *key);
             object.iter_mut().for_each(|(key, value)| if secretish(key) { hide(value) } else { redact_json(value) });
@@ -241,6 +245,10 @@ mod tests {
         let mut v = serde_json::json!({"env": {"DB_PASSWORD": "hunter2", "USER": "alex"}, "api_key": ["one", "two"], "tokens": 12, "secret": {"note": "plain"}, "token": ""});
         redact_json(&mut v);
         assert_eq!(v, serde_json::json!({"env": {"DB_PASSWORD": "[redacted]", "USER": "alex"}, "api_key": ["[redacted]", "[redacted]"], "tokens": 12, "secret": {"note": "plain"}, "token": ""}));
+        // a command as the list of its words
+        let mut words = serde_json::json!(["mysql", "--password", "hunter2", "--api-key", "--quiet", "--token=abc", "db", "password", "kept"]);
+        redact_json(&mut words);
+        assert_eq!(words, serde_json::json!(["mysql", "--password", "[redacted]", "--api-key", "--quiet", "--token=[redacted]", "db", "password", "kept"]));
         let begin = ["-----BEGIN RSA", "PRIVATE KEY-----"].join(" ");
         for text in ["one\nPASSWORD=\"a\nb\nc\" two\nthree".to_string(), format!("k:\n{begin}\nabc\ndef\n{}\nend", begin.replace("BEGIN", "END")),
                      "a\ntoken: 'never\nclosed\n".into(), "x\npassword =\n\"y\nz\"\nlast".into(), "{\"token\":\"a\nb\"}\nc".into(), "plain\r\ntext\n".into()] {

@@ -246,23 +246,29 @@ pub fn files_on(app: &Shared, host: &str) -> bool {
     app.remotes.get(host).is_some()
 }
 
+/// One request of terminumd's own to a host's agent: its status and its answer, at most `most` bytes, within `wait`.
+async fn post(agent: &Agent, uri: &str, kind: &'static str, body: Body, wait: Duration, most: usize) -> Result<(StatusCode, axum::body::Bytes), String> {
+    let req = hyper::Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::HOST, crate::agent::HOST)
+        .header(header::CONTENT_TYPE, HeaderValue::from_static(kind))
+        .header("x-tm-token", &agent.token)
+        .body(body)
+        .map_err(|e| e.to_string())?;
+    let (res, connection) = send_with_deadline(agent, req, wait).await?;
+    let status = res.status();
+    Ok((status, Limited::new(finite_body(res.into_body(), connection, wait), most).collect().await.map_err(|e| e.to_string())?.to_bytes()))
+}
+
 /// A pasted image or uploaded file saved on `host` through its agent (AC-85): its path there.
 pub async fn paste(app: &Shared, host: &str, name: &str, data: axum::body::Bytes) -> Result<String, String> {
     let Some(agent) = app.remotes.get(host) else {
         return Err(format!("Enable the files of {host} in Files to paste there"));
     };
     let wait = RESPONSE_WAIT + Duration::from_secs(data.len() as u64 / (256 << 10));
-    let req = hyper::Request::builder()
-        .method(Method::POST)
-        .uri(format!("/api/paste?name={}", percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC)))
-        .header(header::HOST, crate::agent::HOST)
-        .header(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"))
-        .header("x-tm-token", &agent.token)
-        .body(Body::from(data))
-        .map_err(|e| e.to_string())?;
-    let (res, connection) = send_with_deadline(&agent, req, wait).await?;
-    let status = res.status();
-    let bytes = Limited::new(finite_body(res.into_body(), connection, wait), 1 << 16).collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let uri = format!("/api/paste?name={}", percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC));
+    let (status, bytes) = post(&agent, &uri, "application/octet-stream", Body::from(data), wait, 1 << 16).await?;
     let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     match v["path"].as_str() {
         Some(p) if status.is_success() && p.starts_with('/') && p.ends_with(&format!("/{name}")) => Ok(p.to_string()),
@@ -296,19 +302,8 @@ pub async fn agent_paste(axum::extract::Query(q): axum::extract::Query<PasteName
 /// What `host`'s transcripts say, read there by its agent (terminum-boss.md AC-330).
 pub async fn transcript(app: &Shared, host: &str, ask: &transcript::Request) -> Result<transcript::Answer, String> {
     let agent = app.remotes.get(host).ok_or("its files are not enabled in Files")?;
-    let wait = transcript::TIME + Duration::from_secs(5);
     let body = serde_json::to_vec(ask).map_err(|e| e.to_string())?;
-    let req = hyper::Request::builder()
-        .method(Method::POST)
-        .uri("/api/transcript")
-        .header(header::HOST, crate::agent::HOST)
-        .header(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))
-        .header("x-tm-token", &agent.token)
-        .body(Body::from(body))
-        .map_err(|e| e.to_string())?;
-    let (res, connection) = send_with_deadline(&agent, req, wait).await?;
-    let status = res.status();
-    let bytes = Limited::new(finite_body(res.into_body(), connection, wait), TRANSCRIPT_MAX).collect().await.map_err(|e| e.to_string())?.to_bytes();
+    let (status, bytes) = post(&agent, "/api/transcript", "application/json", Body::from(body), ask.time + Duration::from_secs(5), TRANSCRIPT_MAX).await?;
     if !status.is_success() {
         return Err(format!("its agent answered {status}"));
     }

@@ -62,19 +62,19 @@ fn living(tx: &Transaction) -> Result<Vec<(i64, String)>, String> {
 pub fn settled(tx: &Transaction, saved: &Saved, now: i64) -> Result<(), String> {
     let members = || saved.list.iter().flat_map(|p| p.members.iter().map(|key| (key.as_str(), p.id.as_str())));
     let of: HashMap<&str, &str> = members().collect();
-    let open: Vec<(i64, i64, String, String, bool)> = rows(tx, "SELECT s.id, l.id, l.pane_key, s.project, l.gone FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.ended_at IS NULL", [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+    let open: Vec<(i64, i64, String, String, bool, bool)> = rows(tx, "SELECT s.id, l.id, l.pane_key, s.project, l.gone, s.pane_key = l.pane_key FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.ended_at IS NULL", [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
     let mut there: HashSet<&str> = HashSet::new();
     let mut moved = false;
-    for (stay, life, key, project, gone) in &open {
+    for (stay, life, key, project, gone, same) in &open {
         let now_in = of.get(key.as_str()).filter(|_| !gone);
-        if now_in == Some(&project.as_str()) {
+        if now_in == Some(&project.as_str()) && *same {
             there.insert(key);
             continue;
         }
         moved = true;
         tx.execute("UPDATE session_stays SET ended_at = ?2 WHERE id = ?1", (stay, now)).map_err(sql)?;
-        if now_in.is_some() {
+        if now_in.is_some_and(|now_in| now_in != project) {
             left(tx, project, *life)?;
         }
     }
@@ -97,7 +97,7 @@ pub fn settled(tx: &Transaction, saved: &Saved, now: i64) -> Result<(), String> 
                 tx.last_insert_rowid()
             }
         };
-        tx.execute("INSERT INTO session_stays (life, project, began_at) VALUES (?1, ?2, ?3)", (life, project, from)).map_err(sql)?;
+        tx.execute("INSERT INTO session_stays (life, project, pane_key, began_at) VALUES (?1, ?2, ?3, ?4)", (life, project, key, from)).map_err(sql)?;
     }
     if moved { forget(tx, now - KEPT_MS) } else { Ok(()) }
 }
@@ -110,16 +110,16 @@ fn left(tx: &Transaction, project: &str, life: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// What closed before `then` goes.
+/// What closed before `then` goes, but the panes of a Boss's own chapters.
 fn forget(tx: &Transaction, then: i64) -> Result<(), String> {
-    tx.execute("DELETE FROM session_lives WHERE NOT EXISTS (SELECT 1 FROM session_stays s WHERE s.life = session_lives.id AND (s.ended_at IS NULL OR s.ended_at >= ?1))", [then]).map_err(sql)?;
+    tx.execute("DELETE FROM session_lives WHERE NOT EXISTS (SELECT 1 FROM session_stays s WHERE s.life = session_lives.id AND (s.ended_at IS NULL OR s.ended_at >= ?1))
+                AND NOT EXISTS (SELECT 1 FROM conversation_runs r JOIN conversations v ON v.id = r.conversation JOIN boss_chapters c ON c.session = v.session WHERE r.life = session_lives.id)", [then]).map_err(sql)?;
     of_no_pane(tx).map(drop)
 }
 
-/// A conversation goes with its last pane, but a Boss's own chapters: how many went.
+/// A conversation goes with its last pane: how many went.
 pub fn of_no_pane(tx: &Transaction) -> Result<usize, String> {
-    tx.execute("DELETE FROM conversations WHERE NOT EXISTS (SELECT 1 FROM conversation_runs r WHERE r.conversation = conversations.id AND r.life IS NOT NULL)
-                AND NOT EXISTS (SELECT 1 FROM boss_chapters c WHERE c.session = conversations.session)", []).map_err(sql)
+    tx.execute("DELETE FROM conversations WHERE NOT EXISTS (SELECT 1 FROM conversation_runs r WHERE r.conversation = conversations.id AND r.life IS NOT NULL)", []).map_err(sql)
 }
 
 /// How a conversation comes to be heard.
@@ -127,10 +127,9 @@ pub fn of_no_pane(tx: &Transaction) -> Result<usize, String> {
 pub enum Began {
     /// it starts with this session: a start, a clear
     Anew,
-    /// it began before, here or elsewhere: a resume, or a copy of another
+    /// it began before, nobody knows where: a resume, a copy of another, one whose start was not heard. What it holds
+    /// from before is nobody's
     Before,
-    /// nobody said: its first event heard is a later one
-    Unsaid,
 }
 
 /// A main agent's hook, as much as is kept of it.
@@ -153,8 +152,7 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     let (Some(agent), Some(session), Some(path), Some(event)) = (of("agent"), of("session"), of("transcript"), ev["event"].as_str()) else { return };
     let began = match (event, ev["source"].as_str()) {
         ("SessionStart", Some("startup" | "clear")) => Began::Anew,
-        ("SessionStart", Some("resume" | "fork")) => Began::Before,
-        ("SessionStart" | "UserPromptSubmit", _) => Began::Unsaid,
+        ("SessionStart" | "UserPromptSubmit", _) => Began::Before,
         _ => return,
     };
     let whose = if ev["own"] == true { ITS_OWN } else { sender };
@@ -188,14 +186,9 @@ pub fn heard(tx: &Transaction, h: &Heard) -> Result<(), String> {
         }
     };
     let last: Option<Option<i64>> = tx.query_row("SELECT life FROM conversation_runs WHERE conversation = ?1 ORDER BY id DESC LIMIT 1", [number], |r| r.get(0)).optional().map_err(sql)?;
-    let run = match (last, h.began) {
-        (Some(last), _) if last == life => None,
-        (None, Began::Anew) => Some((0, None)),
-        (None, Began::Unsaid) => Some((0, Some(h.at))),
-        _ => Some((h.at - EARLY_MS, None)),
-    };
-    if let Some((from, heard)) = run {
-        tx.execute("INSERT INTO conversation_runs (conversation, life, began_at, heard_at) VALUES (?1, ?2, ?3, ?4)", (number, life, from, heard)).map_err(sql)?;
+    if last != Some(life) {
+        let from = if last.is_none() && h.began == Began::Anew { 0 } else { h.at - EARLY_MS };
+        tx.execute("INSERT INTO conversation_runs (conversation, life, began_at) VALUES (?1, ?2, ?3)", (number, life, from)).map_err(sql)?;
     }
     if let (Some((turn, sender)), Some(_)) = (&h.turn, life) {
         tx.execute("INSERT INTO conversation_turns (conversation, turn, sender) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING", (number, turn, sender)).map_err(sql)?;
@@ -214,38 +207,59 @@ pub struct Session {
     pub open: bool,
     /// when it closed, or left; 0 while open
     pub ended_at: i64,
-    /// when it was the project's: [from, to)
-    pub stays: Vec<(i64, i64)>,
+    pub stays: Vec<Stay>,
     pub talks: Vec<Source>,
+}
+
+/// A time a session was the project's, [from, to), and its pane's key then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stay {
+    pub key: String,
+    pub from: i64,
+    pub to: i64,
 }
 
 /// The sessions of `project`, open or closed after `since`, in the order they came.
 pub fn sessions(tx: &Transaction, project: &str, since: i64) -> Result<Vec<Session>, String> {
     let mut all: BTreeMap<i64, Session> = BTreeMap::new();
-    for (life, key, gone, from, to) in rows(tx, "SELECT l.id, l.pane_key, l.gone, s.began_at, s.ended_at FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.project = ?1 ORDER BY s.id", [project],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, i64>(3)?, r.get::<_, Option<i64>>(4)?)))? {
+    for (life, key, gone, then, from, to) in rows(tx, "SELECT l.id, l.pane_key, l.gone, s.pane_key, s.began_at, s.ended_at FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.project = ?1 ORDER BY s.id", [project],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, Option<i64>>(5)?)))? {
         let s = all.entry(life).or_insert(Session { life, key, gone, open: false, ended_at: 0, stays: Vec::new(), talks: Vec::new() });
-        s.stays.push((from, to.unwrap_or(i64::MAX)));
+        s.stays.push(Stay { key: then, from, to: to.unwrap_or(i64::MAX) });
         (s.open, s.ended_at) = (to.is_none(), to.unwrap_or(0));
     }
     all.retain(|_, s| s.open || s.ended_at >= since);
     let named = named(tx)?;
-    let runs: Vec<(Source, Option<i64>, i64, Option<i64>)> = rows(tx, "SELECT c.id, c.agent, c.session, c.path, r.life, r.began_at, r.heard_at FROM conversation_runs r JOIN conversations c ON c.id = r.conversation
+    let runs: Vec<(Source, Option<i64>, i64)> = rows(tx, "SELECT c.id, c.agent, c.session, c.path, r.life, r.began_at FROM conversation_runs r JOIN conversations c ON c.id = r.conversation
         WHERE c.id IN (SELECT r2.conversation FROM conversation_runs r2 JOIN session_stays s ON s.life = r2.life WHERE s.project = ?1) ORDER BY r.id", [project],
-        |r| Ok((Source { number: r.get(0)?, agent: r.get(1)?, session: r.get(2)?, path: r.get(3)?, named: named.clone(), ..Source::default() }, r.get(4)?, r.get(5)?, r.get(6)?)))?;
-    for (i, (talk, life, from, heard)) in runs.iter().enumerate() {
+        |r| Ok((Source { number: r.get(0)?, agent: r.get(1)?, session: r.get(2)?, path: r.get(3)?, named: named.clone(), ..Source::default() }, r.get(4)?, r.get(5)?)))?;
+    for (i, (talk, life, from)) in runs.iter().enumerate() {
         let Some(session) = life.and_then(|l| all.get_mut(&l)) else { continue };
         let to = runs[i + 1..].iter().find(|next| next.0.number == talk.number).map_or(i64::MAX, |next| next.2);
-        let spans = session.stays.iter().map(|(a, b)| (*from.max(a), to.min(*b))).filter(|(a, b)| a < b);
-        match session.talks.iter_mut().find(|t| t.number == talk.number) {
-            Some(known) => known.spans.extend(spans),
-            None => session.talks.push(Source { spans: spans.collect(), heard: *heard, ..talk.clone() }),
+        let spans = session.stays.iter().map(|s| ((*from).max(s.from), to.min(s.to))).filter(|(a, b)| a < b);
+        let i = session.talks.iter().position(|t| t.number == talk.number).unwrap_or_else(|| {
+            session.talks.push(talk.clone());
+            session.talks.len() - 1
+        });
+        let all = &mut session.talks[i].spans;
+        for (from, to) in spans {
+            // its pane's key alone changed between: one time
+            match all.last_mut().filter(|last| last.1 == from) {
+                Some(last) => last.1 = to,
+                None => all.push((from, to)),
+            }
         }
     }
     for s in all.values_mut() {
         s.talks.retain(|t| !t.spans.is_empty());
     }
     Ok(all.into_values().collect())
+}
+
+/// When session `life` came to `project` last, where it was another's before.
+pub fn came_at(tx: &Transaction, project: &str, life: i64) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT MIN(began_at) FROM session_stays WHERE life = ?1 AND project = ?2
+        AND began_at >= (SELECT MAX(ended_at) FROM session_stays WHERE life = ?1 AND project <> ?2)", (life, project), |r| r.get(0)).map_err(sql)
 }
 
 /// The agents' folders of their own that the pool's commands name.
@@ -256,13 +270,15 @@ pub fn named(tx: &Transaction) -> Result<Vec<String>, String> {
     Ok(all)
 }
 
-/// The Boss's chapter `n` of `project`, the first being 1, and how many there are: its conversation, all of it its own.
+/// The Boss's chapter `n` of `project`, the first being 1, and how many there are: its conversation, while it was that.
 pub fn chapter(tx: &Transaction, project: &str, n: usize) -> Result<(Option<Source>, usize), String> {
-    let all: Vec<String> = rows(tx, "SELECT session FROM boss_chapters WHERE project = ?1 ORDER BY id", [project], |r| r.get(0))?;
-    let Some(session) = n.checked_sub(1).and_then(|i| all.get(i)) else { return Ok((None, all.len())) };
+    let all: Vec<(String, i64, Option<i64>)> = rows(tx, "SELECT session, began_at, ended_at FROM boss_chapters WHERE project = ?1 ORDER BY id", [project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let Some((session, began, ended)) = n.checked_sub(1).and_then(|i| all.get(i)) else { return Ok((None, all.len())) };
+    // one resumed in the seat, or taken out of it, was elsewhere before or after
+    let span = (began * 1000 - EARLY_MS, ended.map_or(i64::MAX, |at| at * 1000 + 999));
     let named = named(tx)?;
     let source = tx.query_row("SELECT id, agent, session, path FROM conversations WHERE session = ?1", [session],
-        |r| Ok(Source { number: r.get(0)?, agent: r.get(1)?, session: r.get(2)?, path: r.get(3)?, spans: vec![(0, i64::MAX)], named, ..Source::default() })).optional().map_err(sql)?;
+        |r| Ok(Source { number: r.get(0)?, agent: r.get(1)?, session: r.get(2)?, path: r.get(3)?, spans: vec![span], named, ..Source::default() })).optional().map_err(sql)?;
     Ok((source, all.len()))
 }
 

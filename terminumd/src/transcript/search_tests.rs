@@ -122,3 +122,32 @@ fn ac330_a_line_of_any_length_is_cut_around_its_match() {
     assert!(m.find("x A.B(C) y").is_some() && m.find("aXb(c)").is_none());
     assert!(m.may(b"A.B(C)") && Matcher::new("don't").unwrap().may(b"DON'T") && !Matcher::new("needle").unwrap().may(b"need"));
 }
+
+#[test]
+fn ac330_a_search_reads_no_file_that_began_after_what_is_asked_for() {
+    let lab = Lab::new("search-later");
+    let mut sources = pair(&lab);
+    // much newer, and as long as all a call may read
+    lab.add(&lab.claude(TWO), &[]);
+    std::fs::write(lab.claude(TWO), "").unwrap();
+    lab.add(&lab.claude(TWO), &(0..3000).map(|i| result(7200 + i, "q", "t", &format!("refund {}", "pad ".repeat(400)), false)).collect::<Vec<_>>());
+    sources.swap(0, 1);
+    let small = Budget::new(1 << 20, Duration::from_secs(60));
+    let f = search(&sources, &Query { before: Some((NOON + 60_000, String::new())), ..query("refund") }, &small).unwrap();
+    assert_eq!((f.count, f.unread.len()), (4, 0));
+}
+
+#[test]
+fn ac330_a_machines_clock_is_the_same_from_call_to_call() {
+    use super::ask::{Ask, Request};
+    let lab = Lab::new("clock");
+    let sources = pair(&lab);
+    let clock = |ahead: i64| {
+        let mut r = Request::new(Ask::Search(sources.clone(), query("refund")));
+        r.now -= ahead;
+        let Ask::Search(sources, _) = r.received().ask else { panic!() };
+        sources[0].clock
+    };
+    assert_eq!([clock(0), clock(40), clock(700), clock(-900)], [0; 4], "a request's way is no difference");
+    assert_eq!([clock(3_600_010), clock(3_600_300), clock(-3_599_900)], [3_600_000, 3_600_000, -3_600_000]);
+}

@@ -6,10 +6,12 @@ use std::collections::HashMap;
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
-use super::bossread::{asked, cursors, readings, turns, when, why, Asked, SEAT};
+use super::bossasked::{asked, cursors, when, why, Asked, SEAT};
+use super::bossread::{readings, turns};
 use super::{arg, Actor, DATA};
 use crate::app::Shared;
 use crate::boss::lives;
+use crate::cli::commands::plural;
 use crate::tasks::api::store;
 use crate::tasks::ops::sql;
 use crate::tasks::store::HUMAN;
@@ -37,9 +39,23 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
         Some((State::Working, _)) => "not known: its hooks have been silent since its turn began".into(),
         None => "not known: its hooks say nothing".into(),
     };
-    // the screen last, and never in the way of the rest
-    let shown = super::sessions::shown(app, key, &server, &pane, args).await.unwrap_or_else(|e| format!("Its screen: {e}"));
+    let life = asked.session.life;
+    let project = actor.project.clone();
+    let shown = match store(app, move |tx| lives::came_at(tx, &project, life)).await? {
+        Some(came) => since(app, key, came),
+        // the screen last, and never in the way of the rest
+        None => super::sessions::shown(app, key, &server, &pane, args).await.unwrap_or_else(|e| format!("Its screen: {e}")),
+    };
     Ok(format!("{DATA}\nState: {state}.\n\n{known}{shown}"))
+}
+
+/// What is shown of a session that came from another project: nothing says which of its screen's lines are of before.
+pub(super) fn since(app: &Shared, key: &str, came: i64) -> String {
+    let now = crate::auth::store::unix_now();
+    let working = app.hooks.working(key);
+    let fresh = app.plans.details(key, working, now).is_some_and(|d| d.row.updated as i64 * 1000 >= came);
+    let plan = if fresh { crate::agentapi::plan_text(&app.plans, key, working, now) } else { "None since then.".into() };
+    format!("It came to your project from another one, {}: what it did before is not shown, nor its screen, which may still hold it. get_history reads what it did here.\n\nIts plan:\n{plan}", when(came))
 }
 
 /// note {session}: the Boss's card of a session, in place of the one before.
@@ -79,20 +95,25 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
     }
     let list = readings(app, &asked, |t| Some(cursors.get(&t.number).map_or_else(Since::default, |c| c.0.clone())));
     let read = match turns(app, &asked, list.clone(), 0).await {
-        Ok(read) if read.iter().any(Result::is_ok) => read,
-        Ok(read) => {
-            let e = read.iter().find_map(|r| r.as_ref().err()).map_or_else(String::new, why);
-            out.push_str(&format!("No history for {}: {e}.\n\n", asked.name));
-            return Ok((asked, out));
-        }
+        Ok(read) => read,
         Err(e) => {
             out.push_str(&format!("No history for {}: {e}.\n\n", asked.name));
             return Ok((asked, out));
         }
     };
+    // what cannot be read is said, and what the others say is not taken for all of it
+    let failed: Vec<(i64, String)> = list.iter().zip(&read).filter_map(|(r, t)| Some((r.source.number, why(t.as_ref().err()?)))).collect();
+    match &failed[..] {
+        [(_, e)] if read.len() == 1 => out.push_str(&format!("No history for {}: {e}.\n\n", asked.name)),
+        all => all.iter().for_each(|(n, e)| out.push_str(&format!("No history for c{n} of {}: {e}.\n\n", asked.name))),
+    }
+    if failed.len() == read.len() {
+        return Ok((asked, out));
+    }
     let numbers: Vec<(i64, Vec<String>)> = list.iter().zip(&read).filter_map(|(r, t)| Some((r.source.number, t.as_ref().ok()?.turns.iter().map(|t| t.own.clone()).collect()))).collect();
     let senders = store(app, move |tx| numbers.iter().map(|(n, turns)| Ok((*n, lives::senders(tx, *n, turns)?))).collect::<Result<HashMap<_, _>, String>>()).await?;
     let (mut n, mut human, mut errors, mut after, mut partial) = (0, 0, 0, 0, false);
+    let (mut added, mut added_to) = (0, 0);
     for (r, t) in list.iter().zip(&read) {
         let Ok(t) = t else { continue };
         partial |= t.partial;
@@ -102,14 +123,28 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
             human += usize::from(senders[&r.source.number].get(&turn.own).is_some_and(|s| s == HUMAN));
             after += usize::from(card.as_ref().is_some_and(|(_, at)| turn.at > *at));
         }
+        added_to += t.again.len();
+        for turn in &t.again {
+            (added, errors) = (added + turn.added, errors + turn.errors);
+        }
     }
+    let last = read.last().is_some_and(Result::is_err);
     if let Some((words, at)) = read.iter().filter_map(|t| t.as_ref().ok()).filter(|t| !t.words.is_empty()).map(|t| (&t.words, t.words_at)).max_by_key(|(_, at)| *at) {
-        out.push_str(&format!("Its last ended turn's last words, {}:\n{words}\n\n", when(at)));
+        out.push_str(&format!("{}, {}:\n{words}\n\n", if last { "The last words of the last turn that could be read" } else { "Its last ended turn's last words" }, when(at)));
     }
     let since = if cursors.is_empty() { "In its history, none of it read by you yet" } else { "New since you read it" };
-    let card = if card.is_some() { format!("; {after} of them after the card was written") } else { String::new() };
-    let more = if partial { "at least " } else { "" };
-    let s = |n: usize| if n == 1 { "" } else { "s" };
-    out.push_str(&if n == 0 { format!("{since}: nothing.\n\n") } else { format!("{since}: {more}{n} turn{}, {human} started by the human, {errors} tool error{}{card}. get_history reads them.\n\n", s(n), s(errors as usize)) });
+    let mut what = Vec::new();
+    if n > 0 {
+        what.push(format!("{}, {human} started by the human", plural(n, "turn")));
+    }
+    if added > 0 {
+        what.push(format!("{} added to {} you read before", plural(added.into(), "item"), plural(added_to as u64, "turn")));
+    }
+    if what.is_empty() {
+        out.push_str(&format!("{since}: nothing{}.\n\n", if partial { " in what one call reads" } else { "" }));
+    } else {
+        let card = if card.is_some() && n > 0 { format!("; {after} of the turns after the card was written") } else { String::new() };
+        out.push_str(&format!("{since}: {}{}, {}{card}. get_history reads them.\n\n", if partial { "at least " } else { "" }, what.join(", "), plural(errors.into(), "tool error")));
+    }
     Ok((asked, out))
 }

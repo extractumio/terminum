@@ -53,8 +53,8 @@ pub struct Boss {
     quits: Mutex<HashMap<String, Instant>>,
     /// main agents' hooks that say where a conversation runs, in the order they came, until the store has them
     pub(crate) talks: Mutex<Vec<lives::Heard>>,
-    /// one call at a time moves its cursors, and one search at a time reads (AC-330)
-    pub(crate) reading: tokio::sync::Mutex<()>,
+    /// one search at a time reads, for all projects (AC-330, AC-331)
+    pub(crate) searching: tokio::sync::Mutex<()>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
     opening: tokio::sync::Mutex<()>,
 }

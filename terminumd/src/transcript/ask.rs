@@ -51,7 +51,19 @@ pub enum Answer {
 pub struct Request {
     /// terminumd's clock as it asks, unix ms
     pub now: i64,
+    /// how much this machine may read of what the call may, and for how long
+    pub bytes: u64,
+    pub time: Duration,
     pub ask: Ask,
+}
+
+/// Two clocks this near are one: a request's own way counts in what is seen of the other, and changes from call to call.
+const SAME_CLOCK_MS: i64 = 1500;
+
+/// How far another machine's clock is before this one's, given what one reads as the other's word comes: in whole
+/// seconds, so what one call answers is where the next looks for it.
+fn clock_of(apart: i64) -> i64 {
+    if apart.abs() < SAME_CLOCK_MS { 0 } else { (apart + 500).div_euclid(1000) * 1000 }
 }
 
 pub fn now_ms() -> i64 {
@@ -64,12 +76,12 @@ fn fresh(source: &Source) -> bool {
 
 impl Request {
     pub fn new(ask: Ask) -> Request {
-        Request { now: now_ms(), ask }
+        Request { now: now_ms(), bytes: BYTES, time: TIME, ask }
     }
 
     /// As a host's Agent reads it: its own clock beside terminumd's.
     pub fn received(mut self) -> Request {
-        let clock = now_ms() - self.now;
+        let clock = clock_of(now_ms() - self.now);
         match &mut self.ask {
             Ask::Turns(list, _) => list.iter_mut().for_each(|r| r.source.clock = clock),
             Ask::Rows(source, ..) | Ask::Item(source, ..) => source.clock = clock,
@@ -80,7 +92,7 @@ impl Request {
 
     /// Reads files: off the async workers.
     pub fn answer(self) -> Answer {
-        let budget = Budget::new(BYTES, TIME);
+        let budget = Budget::new(self.bytes, self.time);
         let unread = |e: std::io::Error| Refused::Unread(e.to_string());
         match self.ask {
             Ask::Turns(list, most) => {
@@ -90,7 +102,7 @@ impl Request {
                 let mut left = most;
                 Answer::Turns(list.iter().map(|r| {
                     let turns = Conversation::open(&r.source, &budget)?.turns(&r.since, left, r.running.as_deref()).map_err(unread)?;
-                    left = left.saturating_sub(turns.given + turns.again.len());
+                    left = left.saturating_sub(turns.given + turns.again_given);
                     Ok(turns)
                 }).collect())
             }

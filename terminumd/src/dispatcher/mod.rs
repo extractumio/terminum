@@ -34,6 +34,7 @@ pub mod usage;
 pub(crate) mod round_usage;
 pub mod usageask;
 mod usageread;
+pub(crate) use usageread::iso_seconds;
 pub mod procs;
 pub mod runs;
 pub mod screen;

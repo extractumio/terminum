@@ -41,13 +41,16 @@ fn hears(s: &Store, key: &str, session: &str, began: Began, at: i64) {
     s.with(|tx| heard(tx, &h)).unwrap();
 }
 
-/// A project's sessions: their key, whether open, and each conversation with its time.
-fn of(s: &Store, project: &str) -> Vec<(String, bool, Vec<(String, Vec<(i64, i64)>)>)> {
+/// A session: its key, whether open, and each conversation with its time.
+type Known = (String, bool, Vec<(String, Vec<(i64, i64)>)>);
+
+/// A project's sessions.
+fn of(s: &Store, project: &str) -> Vec<Known> {
     s.with(|tx| sessions(tx, project, 0)).unwrap().into_iter()
         .map(|s| (s.key, s.open, s.talks.into_iter().map(|t| (t.session, t.spans)).collect())).collect()
 }
 
-fn one(key: &str, open: bool, talks: &[(&str, &[(i64, i64)])]) -> (String, bool, Vec<(String, Vec<(i64, i64)>)>) {
+fn one(key: &str, open: bool, talks: &[(&str, &[(i64, i64)])]) -> Known {
     (key.into(), open, talks.iter().map(|(t, spans)| ((*t).into(), spans.to_vec())).collect())
 }
 
@@ -96,6 +99,12 @@ fn ac330_a_server_made_again_keeps_each_session_its_own_under_new_numbers() {
     put(&s, &third, 30_000);
     assert_eq!(of(&s, "b"), [one("tmux:local:t:%5", false, &[("one", &[(8000, 30_000)])]), one("tmux:local:t:%5", true, &[("two", &[(30_000, FOREVER)])])], "w's session is b's from the restore on");
     assert_eq!(of(&s, "w"), [one("tmux:local:t:%5", false, &[("two", &[(8000, 30_000)])])]);
+    // what was typed in a pane is kept under the key it had then
+    let stays = s.with(|tx| sessions(tx, "w", 0)).unwrap().remove(0).stays;
+    assert_eq!(stays.iter().map(|s| (s.key.as_str(), s.from, s.to)).collect::<Vec<_>>(), [("tmux:local:t:%5", 8000, 20_000), ("tmux:local:t:%7", 20_000, 30_000)]);
+    // b's own under a new number came from nowhere; w's came to b
+    let lives: Vec<i64> = s.with(|tx| sessions(tx, "b", 0)).unwrap().iter().map(|s| s.life).collect();
+    assert_eq!(lives.iter().map(|l| s.with(|tx| came_at(tx, "b", *l)).unwrap()).collect::<Vec<_>>(), [None, Some(30_000)]);
 }
 
 #[test]
@@ -114,7 +123,7 @@ fn ac330_a_conversation_is_where_it_was_heard_last() {
     let s = store_of("talks");
     put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
     hears(&s, PANE, "one", Began::Anew, 11_000);
-    hears(&s, PANE, "one", Began::Unsaid, 12_000);
+    hears(&s, PANE, "one", Began::Before, 12_000);
     // a clear: the pane's second conversation
     hears(&s, PANE, "two", Began::Anew, 13_000);
     assert_eq!(of(&s, "b")[0].2.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["one", "two"], "in the order they came");
@@ -125,10 +134,9 @@ fn ac330_a_conversation_is_where_it_was_heard_last() {
     // resumed in a pane of no project: nobody's
     hears(&s, "tmux:local:t:%8", "one", Began::Before, 30_000);
     assert_eq!(of(&s, "w"), [one(OTHER, true, &[("one", &[(18_000, 28_000)])])]);
-    // one never heard of before that ran already: from its file's age, no earlier than nobody said
-    hears(&s, OTHER, "three", Began::Unsaid, 40_000);
-    let three = s.with(|tx| sessions(tx, "w", 0)).unwrap().remove(0).talks.remove(1);
-    assert_eq!((three.session.as_str(), three.heard, three.spans), ("three", Some(40_000), vec![(8000, FOREVER)]));
+    // one that ran already when it was first heard of: nobody knows where it did what it holds from before
+    hears(&s, OTHER, "three", Began::Before, 40_000);
+    assert_eq!(of(&s, "w")[0].2[1], ("three".to_string(), vec![(38_000, FOREVER)]));
     // a pane of no project alone is not kept
     hears(&s, "tmux:local:t:%8", "stranger", Began::Anew, 41_000);
     assert_eq!(s.with(|tx| tx.query_row("SELECT count(*) FROM conversations", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 3);
@@ -152,9 +160,10 @@ fn ac330_what_is_known_of_a_session_goes_thirty_days_after_it_closed() {
     }).unwrap();
     put(&s, &saved(&[], &[], "i"), DAY + KEPT_MS + 1);
     put(&s, &saved(&["tmux:local:t:%4"], &[], "i"), DAY + 2 * KEPT_MS + 2);
-    assert_eq!((count("session_lives"), count("conversations"), count("conversation_turns")), (1, 1, 1));
+    assert_eq!((count("session_lives"), count("conversations"), count("conversation_turns")), (2, 1, 1), "its pane too, whose cursors they are");
     let (chapter, all) = s.with(|tx| chapter(tx, "b", 1)).unwrap();
-    assert_eq!((chapter.unwrap().session, all), ("two".to_string(), 1));
+    let chapter = chapter.unwrap();
+    assert_eq!((chapter.session.as_str(), all, chapter.spans), ("two", 1, vec![(-1000, FOREVER)]), "while it was the chapter");
     assert_eq!(s.with(|tx| Ok(super::chapter(tx, "b", 2)?.0)).unwrap(), None);
 }
 
@@ -171,4 +180,21 @@ fn ac330_the_projects_written_carry_their_panes_stays() {
     left.list.remove(0);
     s.with(|tx| write(tx, &left)).unwrap();
     assert_eq!(s.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM session_stays WHERE project = 'b'), (SELECT count(*) FROM session_lives)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).map_err(sql)).unwrap().0, 0);
+}
+
+#[test]
+fn ac330_a_session_older_than_what_is_kept_of_it_is_read_from_its_next_prompt_on() {
+    let s = store_of("filled");
+    put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
+    // a store as the schema before left it, filled
+    let fill = include_str!("../tasks/schema82.sql").split("-- The sessions of today.").nth(1).unwrap();
+    s.with(|tx| tx.execute_batch(&format!("DELETE FROM session_lives; INSERT INTO project_members (project, pane_key, place) VALUES ('b', '{PANE}', 0), ('w', '{OTHER}', 0); -- {fill}")).map_err(sql)).unwrap();
+    assert_eq!(of(&s, "b"), [one(PANE, true, &[])]);
+    // its conversation ran before, nobody knows in whose project's pane
+    hears(&s, PANE, "one", Began::Before, 50_000);
+    assert_eq!(of(&s, "b"), [one(PANE, true, &[("one", &[(48_000, FOREVER)])])]);
+    // one that begins there is its own from the start
+    hears(&s, PANE, "two", Began::Anew, 60_000);
+    assert_eq!(of(&s, "b")[0].2[1], ("two".to_string(), vec![(0, FOREVER)]));
+    assert!(of(&s, "w")[0].2.is_empty());
 }

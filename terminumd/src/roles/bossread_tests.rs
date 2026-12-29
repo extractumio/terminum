@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 
 use super::super::boss::run;
+use super::super::bossasked::{asked, cursors};
 use super::super::tests::app;
 use super::super::DATA;
 use crate::app::Shared;
@@ -12,7 +13,7 @@ use crate::boss::seat::{self, Change};
 use crate::page::projects::Project;
 use crate::tasks::ops::sql;
 use crate::tasks::projects::{write, Saved};
-use crate::transcript::tests::{calls, prompt, result, says, Lab, NOON, ONE, TWO};
+use crate::transcript::tests::{calls, prompt, result, says, side, Lab, NOON, ONE, TWO};
 
 pub const SEAT: &str = "tmux:local:t:%9";
 pub const SEVEN: &str = "tmux:local:t:%7";
@@ -213,8 +214,17 @@ async fn ac330_what_is_known_of_a_session_at_one_look() {
     assert_eq!(said, "Your card of %7 is kept: get_session gives it back.");
     b.app.tasks.with(|tx| tx.execute("UPDATE boss_sessions SET card_at = ?1", [NOON + 30_000]).map(drop).map_err(sql)).unwrap();
     let second = known("%7").await.unwrap();
-    assert!(second.contains("BILL-12, importer v2. Watch: the dry run.") && second.contains("1 tool error; 1 of them after the card was written."), "{second}");
+    assert!(second.contains("BILL-12, importer v2. Watch: the dry run.") && second.contains("1 tool error; 1 of the turns after the card was written."), "{second}");
+    // a subagent went on after its main agent's turn had ended, and failed at something
+    let sub = b.lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl");
     b.read("get_history", json!({"session": "%7"})).await;
+    b.lab.add(&sub, &side(vec![result(90, "p1", "s", "no such file", true)]));
+    let added = known("%7").await.unwrap();
+    assert!(added.contains("New since you read it: 1 item added to 1 turn you read before, 1 tool error. get_history reads them."), "{added}");
+    let once_more = b.read("get_history", json!({"session": "%7"})).await;
+    let t = &once_more["turns"][0];
+    assert_eq!((field(&once_more, "turns", "prompt").len(), t["prompt"].as_str(), t["tool_errors"].as_u64(), t["ran"].is_null()), (1, Some("Fix the importer. API_TOKEN=[redacted] is staging's"), Some(1), true));
+    assert!(t["added_to"].as_str().unwrap().starts_with("1 item since you read it, the last 2026-12-29 "), "{t}");
     let third = known("%7").await.unwrap();
     assert!(third.contains("New since you read it: nothing.") && third.contains("Green now: the refund is counted once."), "its last words stay known: {third}");
     // a new card in place of the old; too long, with keys in it, or of a chapter: none
@@ -232,15 +242,66 @@ async fn ac330_the_bosss_own_past_is_read_as_a_session() {
     b.two();
     for (id, turn, n) in [(TWO, "s1", 1), (THREE, "s2", 2)] {
         b.hears(SEAT, "claude", id, turn, "dispatcher");
-        b.app.tasks.with(|tx| seat::heard(tx, SEAT, id, n)).unwrap();
+        b.app.tasks.with(|tx| seat::heard(tx, SEAT, id, NOON / 1000 + n * 10)).unwrap();
         b.lab.add(&b.lab.claude(id), &[prompt(n * 10, turn, "Look."), says(n * 10 + 1, &format!("Chapter {n} saw the refund."), "end_turn")]);
     }
+    // the first chapter's conversation, taken up elsewhere once the second had begun, is no chapter's there
+    b.lab.add(&b.lab.claude(TWO), &[prompt(60, "s9", "The refund, elsewhere")]);
     let past = b.read("get_history", json!({"session": "seat", "chapter": "1"})).await;
     assert_eq!((past["session"].as_str(), field(&past, "turns", "last_words"), field(&past, "turns", "by")), (Some("chapter 1"), vec!["Chapter 1 saw the refund."], vec!["terminumd"]));
+    assert!(past["says"][0].as_str().unwrap().contains("of another time than the session's own"), "{past}");
+    assert_eq!(b.read("get_history", json!({"session": "seat", "chapter": "1"})).await["nothing_new"], json!(true), "a chapter has a cursor as any session has");
     assert_eq!(b.call("get_history", json!({"session": "seat"})).await.unwrap_err(), "chapter is required: the Boss's chapters are 1 to 2.");
     assert_eq!(b.call("get_history", json!({"session": "seat", "chapter": "3"})).await.unwrap_err(), "chapter is required: the Boss's chapters are 1 to 2.");
     let found = b.read("search_history", json!({"query": "refund", "session": "seat", "chapter": "2"})).await;
     assert_eq!((found["found"].as_u64(), found["rows"][0]["lines"].as_str()), (Some(1), Some("Chapter 2 saw the refund.")));
     let all = b.read("search_history", json!({"query": "refund"})).await;
     assert!(!all.to_string().contains("Chapter"), "a search over the project leaves the Boss's own out: {all}");
+}
+
+#[tokio::test]
+async fn ac330_a_cursor_moves_only_where_it_stood_as_the_reading_began() {
+    let b = Billing::new("read-raced");
+    b.two();
+    let args = json!({"session": "%7"});
+    let was = || b.app.tasks.with(|tx| {
+        let now = asked(tx, "api", &args)?;
+        Ok((now.session.life, now.session.stays, cursors(tx, "api", now.session.life)?))
+    }).unwrap();
+    let moved = |n: u64| vec![(1, Some((json!({"places": {"": n}}).to_string(), 5)))];
+    let first = was();
+    let go = |was: &super::Was, n| b.app.tasks.with(|tx| super::moves(tx, "api", &args, was, moved(n), None));
+    go(&first, 10).unwrap();
+    // another call read it meanwhile
+    assert_eq!(go(&first, 20).unwrap_err(), "%7 moved, or was read by another call, while it was read: ask again.");
+    let second = was();
+    // it went to another project and came back: what was read is of a time that is no more the project's
+    b.put(&[SEAT], &[SEVEN, FAR]);
+    assert!(go(&second, 30).is_err());
+    b.put(&[SEAT, SEVEN], &[FAR]);
+    assert!(go(&second, 30).is_err());
+    assert_eq!(b.app.tasks.with(|tx| tx.query_row("SELECT count(*) FROM boss_reads", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 0, "the cursor went with it");
+}
+
+#[tokio::test]
+async fn ac330_a_conversation_that_cannot_be_read_is_said_beside_those_that_can() {
+    let b = Billing::new("read-half");
+    b.two();
+    b.hears(SEVEN, "claude", TWO, "q1", "human");
+    let known = b.call("get_session", json!({"session": "%7"})).await.unwrap();
+    assert!(known.contains("No history for c2 of %7: its transcript is not there") && known.contains("The last words of the last turn that could be read, 2026-12-29 "), "{known}");
+}
+
+#[tokio::test]
+async fn ac330_a_session_that_came_from_another_project_shows_no_plan_and_no_screen_of_before() {
+    let b = Billing::new("read-came");
+    let now = crate::auth::store::unix_now();
+    let shown = |came: u64| super::super::bossknows::since(&b.app, SEVEN, came as i64 * 1000);
+    let plan = |step: &str| assert!(b.app.plans.mcp(SEVEN, "claude", Some(ONE), crate::plans::Update { items: Some(vec![(step.to_string(), "in_progress".to_string())]), ..Default::default() }, now));
+    plan("web's own step");
+    let said = shown(now + 5);
+    assert!(said.starts_with("It came to your project from another one, ") && said.ends_with("Its plan:\nNone since then."), "{said}");
+    plan("Billing's step");
+    let said = shown(now);
+    assert!(said.contains("Billing's step") && !said.contains("web's own"), "{said}");
 }

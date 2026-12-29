@@ -75,17 +75,17 @@ pub fn budget() -> Budget {
     Budget::new(200 << 20, Duration::from_secs(60))
 }
 
-fn turns(source: &Source, since: &Since, running: Option<&str>) -> Turns {
+pub fn turns(source: &Source, since: &Since, running: Option<&str>) -> Turns {
     let budget = budget();
     Conversation::open(source, &budget).unwrap().turns(since, 50, running).unwrap()
 }
 
 /// The cursor a reading left.
-fn after(t: &Turns) -> Since {
+pub fn after(t: &Turns) -> Since {
     Since { places: t.places.clone(), turn: t.turn.clone(), again: true, ..Since::default() }
 }
 
-fn rows(source: &Source, which: &Which) -> Rows {
+pub fn rows(source: &Source, which: &Which) -> Rows {
     let budget = budget();
     Conversation::open(source, &budget).unwrap().rows(which, 100).unwrap().unwrap()
 }
@@ -113,7 +113,7 @@ fn over(s: i64, ms: i64) -> Value {
 }
 
 /// The same lines as a subagent's file has them.
-fn side(mut lines: Vec<Value>) -> Vec<Value> {
+pub fn side(mut lines: Vec<Value>) -> Vec<Value> {
     for l in &mut lines {
         l["isSidechain"] = json!(true);
         l["agentId"] = json!("a1b2");
@@ -121,7 +121,7 @@ fn side(mut lines: Vec<Value>) -> Vec<Value> {
     lines
 }
 
-fn two_turns(lab: &Lab) -> Source {
+pub fn two_turns(lab: &Lab) -> Source {
     lab.add(&lab.claude(ONE), &[
         json!({"type": "queue-operation", "operation": "enqueue", "timestamp": at(0), "content": "Fix the importer"}),
         prompt(1, "p1", "Fix the importer"),
@@ -242,7 +242,8 @@ fn ac330_what_is_added_to_a_turn_already_read_gives_it_once_more() {
     let more = turns(&source, &after(&first), None);
     assert_eq!((more.turns.len(), more.again.len()), (0, 1));
     let turn = &more.again[0];
-    assert_eq!((turn.own.as_str(), turn.added, turn.errors, turn.calls, turn.words.as_str()), ("p1", 2, 2, 2, "Tests are red."));
+    assert_eq!((turn.own.as_str(), turn.added, turn.errors, turn.calls, turn.prompt.as_str()), ("p1", 2, 1, 0, "Fix the importer"), "the counts of what was added alone");
+    assert_eq!((turn.byte, turn.at, turn.last_at, turn.unplaced), (first.turns[0].byte, NOON + 1000, NOON + 71_000, false));
     let none = turns(&source, &after(&more), None);
     assert_eq!((none.turns.len(), none.again.len()), (0, 0));
 
@@ -305,18 +306,6 @@ fn ac330_a_session_that_moved_shows_its_time_in_the_project_alone() {
         let place = Place { byte: t.byte, ..Place::default() };
         assert_eq!(c.whole(&place, 0, 100).unwrap().is_some(), seen, "{}", t.own);
     }
-}
-
-#[test]
-fn ac330_a_copy_of_another_conversations_lines_is_not_this_ones() {
-    let lab = Lab::new("fork");
-    let source = Source { heard: Some(0), ..two_turns(&lab) };
-    // its file is younger than its lines: a fork nobody said was one
-    let made = fs::File::options().write(true).open(lab.claude(ONE)).unwrap().metadata().unwrap().created().is_ok();
-    let t = turns(&source, &Since::default(), None);
-    let now = super::ask::now_ms();
-    let younger = made && now > NOON + 200_000;
-    assert_eq!(t.turns.len(), if younger { 0 } else { 2 });
 }
 
 #[test]
@@ -390,11 +379,10 @@ fn ac330_an_item_is_redacted_whole_before_it_is_cut_and_its_id_goes_there_and_ba
 
 #[test]
 fn ac330_times_and_excerpts() {
-    assert_eq!(super::utc_ms("1970-01-01T00:00:00Z"), Some(0));
-    assert_eq!(super::utc_ms("2026-12-29T12:00:00.5Z"), Some(NOON + 500));
-    assert_eq!(super::utc_ms("2024-02-29T23:59:59.123456Z"), Some(1_709_251_199_123));
-    for odd in ["", "2026-12-29", "2026-12-29T12:00:00+02:00", "2026-12-29 12:00:00Z", "ééééééééééééééééééééZ"] {
-        assert_eq!(super::utc_ms(odd), None, "{odd}");
+    let ms = |s: &str| super::millis(&json!(s));
+    assert_eq!([ms("1970-01-01T00:00:01Z"), ms("2026-12-29T12:00:00.5Z"), ms("2024-02-29T23:59:59.123456Z"), ms("2026-12-29T14:00:00+02:00")], [1000, NOON + 500, 1_709_251_199_123, NOON]);
+    for odd in ["", "2026-12-29", "2026-13-29T12:00:00Z", "2026-12-29 12:00:00Z", "ééééééééééééééééééééZ"] {
+        assert_eq!(ms(odd), 0, "{odd}");
     }
     assert_eq!(super::cut("  one\n two  three ", 100), "one two three");
     assert_eq!(super::cut("one two", 5), "one t…");

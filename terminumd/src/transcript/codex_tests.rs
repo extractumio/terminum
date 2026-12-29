@@ -231,3 +231,22 @@ fn ac330_the_folders_a_pool_agents_command_names() {
     assert!(!place::homes("claude", &["CODEX_HOME=/".into(), "CLAUDE_CONFIG_DIR=relative".into()]).contains(&PathBuf::from("/")));
     assert_eq!(NOON % 1000, 0);
 }
+
+#[test]
+fn ac330_a_turn_that_only_began_is_the_next_readings() {
+    let lab = Lab::new("codex-bare");
+    let path = lab.codex(ONE);
+    let r = Rollout::new(ONE, json!({})).turn(1, "t1", "t1", "Fix it").says(9, "Fixed.").event(9, "task_complete", json!({"turn_id": "t1"})).turn(20, "t2", "t2", "And the docs").says(29, "Written.");
+    let began = r.0.iter().position(|l| l["payload"]["turn_id"] == "t2").unwrap();
+    // read between Codex's word that a turn began and its first item
+    lab.add(&path, &r.0[..=began]);
+    let source = lab.source("codex", ONE);
+    let budget = budget();
+    let read = |since: &Since| Conversation::open(&source, &budget).unwrap().turns(since, 50, None).unwrap();
+    let first = read(&Since::default());
+    assert_eq!(first.turns.iter().map(|t| t.own.as_str()).collect::<Vec<_>>(), ["t1"]);
+    lab.add(&path, &r.0[began + 1..]);
+    let next = read(&super::tests::after(&first));
+    assert_eq!(next.turns.iter().map(|t| (t.own.as_str(), t.prompt.as_str())).collect::<Vec<_>>(), [("t2", "And the docs")]);
+    assert_eq!((next.again.len(), next.words.as_str()), (0, "Written."));
+}

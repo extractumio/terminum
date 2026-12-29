@@ -211,3 +211,39 @@ async fn ac331_the_boss_lists_and_reads_its_projects_folder() {
         assert!(b.call(tool, json!({"path": "x"})).await.unwrap_err().starts_with("No tool is named"));
     }
 }
+
+#[test]
+fn ac331_a_file_written_while_it_is_read_is_not_told_under_its_old_etag() {
+    let (base, root) = repo("changed");
+    let mut o = root.open("docs/billing.md").unwrap();
+    fs::write(base.join("repo/docs/billing.md"), "# Billing, anew\n").unwrap();
+    assert_eq!(text_of(&mut o).unwrap_err(), CHANGED);
+}
+
+#[test]
+fn ac331_a_search_says_what_it_could_not_read_and_reads_no_more_than_it_may() {
+    use std::os::unix::fs::PermissionsExt;
+    let (base, root) = repo("unread");
+    fs::write(base.join("repo/src/dos.txt"), "first\r\npaid\r\n").unwrap();
+    assert_eq!(files(&all(&root, "/^paid$/", ".")), ["src/dos.txt"], "a line's end is no part of it");
+    fs::write(base.join("repo/src/shut.txt"), "paid\n").unwrap();
+    fs::set_permissions(base.join("repo/src/shut.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(base.join("repo/src/shut.txt")).is_err() {      // root reads it all the same
+        assert!(all(&root, "paid", ".")["says"].to_string().contains("1 files or folders could not be read"));
+    }
+    // a file longer than what is left is not begun
+    let v = find(&root, "AC-12", ".", Budget::new(20, Duration::from_secs(60))).unwrap();
+    assert!(v["found"] == "nothing" && v["says"][0].as_str().unwrap().starts_with("Partial: "), "{v}");
+}
+
+#[tokio::test]
+async fn ac331_a_files_lines_keep_their_numbers_past_a_hidden_value() {
+    let b = Billing::new("files-numbers");
+    let repo = b.lab.dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("a.yml"), "password:\n  hunter2\nport: 1\n").unwrap();
+    b.app.projects.lock().reload().unwrap();
+    let text = b.read("read_file", json!({"path": "a.yml"})).await["text"].as_str().unwrap().to_string();
+    assert_eq!(text.lines().map(|l| l.split('\t').next().unwrap()).collect::<Vec<_>>(), ["1", "2", "3"], "{text}");
+    assert!(!text.contains("hunter2") && text.contains("3\tport: 1"), "{text}");
+}

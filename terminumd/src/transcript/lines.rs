@@ -9,15 +9,20 @@ use std::time::{Duration, Instant};
 
 /// The longest line read; a longer one is passed over and counted.
 pub const LINE_MOST: usize = 16 << 20;
+/// How much of a file is read at a time where its lines are looked for, or read backwards.
+pub const PART: u64 = 1 << 20;
+/// How far a line's time may lie behind an earlier line's: tools that end side by side.
+pub const STEP_BACK: i64 = 5000;
 
 pub struct Lines {
     reader: BufReader<File>,
-    /// where the next line begins: the end of the last whole one
+    /// where the next line begins: the end of the last whole one, or of what the budget let read of one too long to read
     pub at: u64,
-    /// read no line that begins here or later
+    /// the file ends here for this reading
     until: u64,
-    most: usize,
     buf: Vec<u8>,
+    /// the budget ended before the lines did
+    pub cut: bool,
 }
 
 /// A line without its end; `bytes` none: longer than what is read.
@@ -29,30 +34,36 @@ pub struct Line<'a> {
 impl Lines {
     pub fn new(mut file: File, from: u64, until: Option<u64>) -> io::Result<Lines> {
         file.seek(SeekFrom::Start(from))?;
-        Ok(Lines { reader: BufReader::with_capacity(1 << 18, file), at: from, until: until.unwrap_or(u64::MAX), most: LINE_MOST, buf: Vec::new() })
+        Ok(Lines { reader: BufReader::with_capacity(1 << 18, file), at: from, until: until.unwrap_or(u64::MAX), buf: Vec::new(), cut: false })
     }
 
-    /// The next whole line; none at the end, or before a line still being written.
-    pub fn next(&mut self) -> io::Result<Option<Line<'_>>> {
-        if self.at >= self.until {
-            return Ok(None);
-        }
+    /// The next whole line; none at the end, before a line still being written, or where the budget ends.
+    pub fn next(&mut self, budget: &Budget) -> io::Result<Option<Line<'_>>> {
         self.buf.clear();
         let (mut size, mut over) = (0u64, false);
         loop {
+            if budget.spent() {
+                self.cut = true;
+                // one no one reads is gone through all the same: the next reading goes on from within it
+                self.at += if over { size } else { 0 };
+                return Ok(None);
+            }
+            let left = self.until.saturating_sub(self.at + size);
             let chunk = self.reader.fill_buf()?;
+            let chunk = &chunk[..chunk.len().min(usize::try_from(left).unwrap_or(usize::MAX))];
             if chunk.is_empty() {
                 return Ok(None);
             }
             let end = chunk.iter().position(|b| *b == b'\n');
             let part = &chunk[..end.unwrap_or(chunk.len())];
-            over |= self.buf.len() + part.len() > self.most;
+            over |= self.buf.len() + part.len() > LINE_MOST;
             if !over {
                 self.buf.extend_from_slice(part);
             }
             let used = part.len() + usize::from(end.is_some());
             size += used as u64;
             self.reader.consume(used);
+            budget.read(used as u64);
             if end.is_some() {
                 break;
             }
@@ -82,33 +93,99 @@ impl Budget {
     pub fn read(&self, bytes: u64) {
         self.left.set(self.left.get().saturating_sub(bytes));
     }
+
+    /// Whether `bytes` more may be read.
+    pub fn holds(&self, bytes: u64) -> bool {
+        self.left.get() >= bytes
+    }
+
+    /// Nothing more is read.
+    pub fn end(&self) {
+        self.left.set(0);
+    }
 }
 
-/// Where the last lines of `file` before `end` begin: at most `most` bytes of them, or one line however long.
-pub fn before(file: &File, end: u64, most: u64) -> io::Result<u64> {
-    let mut file = file.try_clone()?;
+/// Where the last lines of `file` before `end` begin: at most `most` bytes of them, or one longer line; within a line
+/// longer than what is read, a place in it.
+pub fn before(file: &File, end: u64, most: u64, budget: &Budget) -> io::Result<u64> {
     let mut from = end;
-    let mut chunk = Vec::new();
     // the line that ends at `end` closes with a newline of its own, which begins nothing
     let mut known = end.saturating_sub(1);
     loop {
-        let to = known;
         from = from.saturating_sub(most.max(1));
         if from == 0 {
             return Ok(0);
         }
-        file.seek(SeekFrom::Start(from - 1))?;
-        chunk.clear();
-        file.by_ref().take(to.saturating_sub(from - 1)).read_to_end(&mut chunk)?;
-        if let Some(i) = chunk.iter().position(|b| *b == b'\n') {
-            return Ok(from + i as u64);
+        if let Some(at) = newline(file, from - 1, known, budget)? {
+            return Ok(at + 1);
+        }
+        if end - from > LINE_MOST as u64 || budget.spent() {
+            return Ok(from);
         }
         known = from - 1;
     }
 }
 
-/// The whole line that begins at `at`, if one does.
-pub fn one_at(file: &File, at: u64) -> Option<Vec<u8>> {
+/// A line's own time, read without its other fields.
+pub fn time_of(line: &[u8]) -> Option<i64> {
+    #[derive(serde::Deserialize)]
+    struct Stamp {
+        timestamp: serde_json::Value,
+    }
+    serde_json::from_slice::<Stamp>(line).ok().map(|s| super::millis(&s.timestamp)).filter(|t| *t > 0)
+}
+
+/// Where two lines begin within `range`, found by halves until PART apart or no line says its time: the last line before
+/// the first is no newer than `at`, the line at the second is newer. Lines are written as time goes, but for STEP_BACK.
+fn split(file: &File, range: (u64, u64), at: i64, budget: &Budget) -> io::Result<(u64, u64)> {
+    let (mut low, mut high) = range;
+    while high - low > PART && !budget.spent() {
+        let from = before(file, low + (high - low) / 2, PART / 16, budget)?;
+        let (mut lines, mut time) = (Lines::new(file.try_clone()?, from, Some(high))?, None);
+        while time.is_none() && let Some(line) = lines.next(budget)? {
+            time = line.bytes.and_then(time_of);
+        }
+        match time {
+            Some(t) if t > at && from > low => high = from,
+            Some(t) if t <= at && lines.at > low && lines.at < high => low = lines.at,
+            _ => break,
+        }
+    }
+    Ok((low, high))
+}
+
+/// The byte past which every line of `file` is newer than `at` (by its own clock).
+pub fn end_at(file: &File, len: u64, at: i64, budget: &Budget) -> io::Result<u64> {
+    Ok(split(file, (0, len), at.saturating_add(STEP_BACK), budget)?.1)
+}
+
+/// The byte within `range` before which every line of `file` is no newer than `at`.
+pub fn begin_at(file: &File, range: (u64, u64), at: i64, budget: &Budget) -> io::Result<u64> {
+    Ok(split(file, range, at.saturating_sub(STEP_BACK), budget)?.0)
+}
+
+/// The first newline of `file` from byte `from` on, before `to`.
+fn newline(file: &File, from: u64, to: u64, budget: &Budget) -> io::Result<Option<u64>> {
+    let mut file = file.try_clone()?;
+    file.seek(SeekFrom::Start(from))?;
+    let (mut at, mut chunk) = (from, vec![0; 1 << 16]);
+    while at < to {
+        let most = chunk.len().min(usize::try_from(to - at).unwrap_or(usize::MAX));
+        let n = file.read(&mut chunk[..most])?;
+        if n == 0 {
+            break;
+        }
+        budget.read(n as u64);
+        if let Some(i) = chunk[..n].iter().position(|b| *b == b'\n') {
+            return Ok(Some(at + i as u64));
+        }
+        at += n as u64;
+    }
+    Ok(None)
+}
+
+/// The whole line that begins at `at`, if one does: counted in `budget`, read past its end too, as one line is little.
+pub fn one_at(file: &File, at: u64, budget: &Budget) -> Option<Vec<u8>> {
     let mut file = file.try_clone().ok()?;
     if at > 0 {
         let mut before = [0u8];
@@ -118,6 +195,9 @@ pub fn one_at(file: &File, at: u64) -> Option<Vec<u8>> {
             return None;
         }
     }
+    let own = Budget::new(LINE_MOST as u64 + (1 << 18), Duration::from_secs(5));
     let mut lines = Lines::new(file, at, None).ok()?;
-    lines.next().ok()??.bytes.map(<[u8]>::to_vec)
+    let line = lines.next(&own).ok()?.and_then(|l| l.bytes.map(<[u8]>::to_vec));
+    budget.read(line.as_ref().map_or(0, |l| l.len() as u64));
+    line
 }

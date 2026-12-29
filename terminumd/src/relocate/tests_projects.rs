@@ -74,7 +74,7 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO reports (project, number, slug, title, summary, author, role, session_key, task, created_at, updated_at, body)
                 VALUES ('web', 1, '{WEB}-r', '{WEB} report', 's', 'human', 'worker', '{K7}', '{web}', 2, 2, '{WEB} found');
             INSERT INTO session_lives (id, pane_key, project) VALUES (70, '{K3}', 'api'), (71, '{K7}', 'web');
-            INSERT INTO session_stays (life, project, began_at) VALUES (70, 'api', 1), (71, 'web', 1);
+            INSERT INTO session_stays (life, project, pane_key, began_at) VALUES (70, 'api', '{K3}', 1), (71, 'web', '{K7}', 1);
             INSERT INTO conversations (id, agent, session, path) VALUES (70, 'claude', 'talk', '/Users/alex/.claude/projects/api/talk.jsonl'), (71, 'claude', '{WEB}-talk', '/Users/alex/{WEB}.jsonl');
             INSERT INTO conversation_runs (conversation, life, began_at) VALUES (70, 70, 1), (71, 71, 1);
             INSERT INTO conversation_turns (conversation, turn, sender) VALUES (70, 'p1', 'human'), (71, '{WEB}-p1', 'human');",

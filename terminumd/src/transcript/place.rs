@@ -67,13 +67,6 @@ fn real_path(file: &File) -> std::io::Result<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)))
 }
 
-/// When a file was made, unix ms, a little early: another conversation's lines copied into it are older. None where the
-/// file system does not keep it.
-pub fn made_at(meta: &fs::Metadata) -> Option<i64> {
-    let made = meta.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some(i64::try_from(made.as_millis()).ok()? - 2000)
-}
-
 /// When a file was last written, unix ms.
 pub fn written_at(meta: &fs::Metadata) -> i64 {
     meta.mtime().saturating_mul(1000) + meta.mtime_nsec() / 1_000_000
@@ -168,9 +161,14 @@ pub fn is_word(id: &str) -> bool {
 
 /// Opens subagent `id`'s file of the Claude Code conversation at `main` (where it really lies).
 pub fn subagent(main: &Path, id: &str) -> Result<Opened, Refused> {
-    let dir = main.with_extension("").join("subagents");
     let (_, path) = subagents(main).into_iter().find(|(name, _)| name == id).ok_or(Refused::Gone)?;
-    open(&path, |real| real.starts_with(&dir))
+    subagent_at(main, &path)
+}
+
+/// Opens a subagent's file `path`, one of `subagents(main)`.
+pub fn subagent_at(main: &Path, path: &Path) -> Result<Opened, Refused> {
+    let dir = main.with_extension("").join("subagents");
+    open(path, |real| real.starts_with(&dir))
 }
 
 /// What Claude Code notes of a subagent beside its file: what it was started for, else its type.

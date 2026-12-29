@@ -3,6 +3,7 @@
 //! their agents only append to, read where they lie, on this machine or by a host's Agent, as turns and items. Nothing
 //! here writes, keeps an index or calls a model; every text leaves redacted whole, before it is cut (`excerpt`).
 
+mod added;
 pub mod ask;
 mod claude;
 mod codex;
@@ -153,23 +154,13 @@ pub fn cut(text: &str, most: usize) -> String {
     out
 }
 
-/// A transcript's time ("2026-12-29T12:08:36.441Z", always UTC) in unix ms; 0 for anything else.
+/// A transcript's time ("2026-12-29T12:08:36.441Z") in unix ms; 0 for anything else.
 fn millis(v: &Value) -> i64 {
-    v.as_str().and_then(utc_ms).unwrap_or(0)
-}
-
-fn utc_ms(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    if b.len() < 20 || !s.is_ascii() || (b[4], b[7], b[10], b[13], b[16]) != (b'-', b'-', b'T', b':', b':') || !s.ends_with('Z') {
-        return None;
-    }
-    let n = |r: std::ops::Range<usize>| s[r].parse::<i64>().ok();
-    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
-    // days since 1970 of a civil date, its year begun in March
-    let y = if m <= 2 { y - 1 } else { y };
-    let days = y.div_euclid(400) * 146_097 + y.rem_euclid(400) * 365 + y.rem_euclid(400) / 4 - y.rem_euclid(400) / 100 + (153 * ((m + 9) % 12) + 2) / 5 + d - 1 - 719_468;
-    let part = s[19..].trim_end_matches('Z').strip_prefix('.').map_or(Some(0), |f| format!("{f:0<3}")[..3].parse::<i64>().ok())?;
-    Some((days * 86_400 + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?) * 1000 + part)
+    let ms = |s: &str| {
+        let part = s.split_once('.').map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).chain([b'0'; 3]).take(3).fold(0, |n, d| n * 10 + i64::from(d - b'0')));
+        Some(crate::dispatcher::iso_seconds(s)? * 1000 + part)
+    };
+    v.as_str().and_then(ms).unwrap_or(0)
 }
 
 /// A field's text, or the texts of its blocks, one under another; a block that is no text by its name.
@@ -190,6 +181,8 @@ fn words(v: &Value) -> String {
 
 #[cfg(test)]
 mod codex_tests;
+#[cfg(test)]
+mod cursor_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

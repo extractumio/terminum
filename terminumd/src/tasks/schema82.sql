@@ -13,11 +13,12 @@ CREATE TABLE session_lives (
 );
 CREATE UNIQUE INDEX session_lives_key ON session_lives (pane_key) WHERE gone = 0;
 
--- When it was in which project; `ended_at` NULL: it is.
+-- When it was in which project, and its pane's key then, which a tmux server made again changes; `ended_at` NULL: it is.
 CREATE TABLE session_stays (
   id INTEGER PRIMARY KEY,
   life INTEGER NOT NULL REFERENCES session_lives ON DELETE CASCADE,
   project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
+  pane_key TEXT NOT NULL,
   began_at INTEGER NOT NULL,
   ended_at INTEGER
 );
@@ -34,13 +35,11 @@ CREATE TABLE conversations (
 );
 
 -- Where it ran, each from its beginning until the next: `life` NULL in a pane of no project, or one long closed.
--- `heard_at`: it ran already when it was first heard of.
 CREATE TABLE conversation_runs (
   id INTEGER PRIMARY KEY,
   conversation INTEGER NOT NULL REFERENCES conversations ON DELETE CASCADE,
   life INTEGER REFERENCES session_lives ON DELETE SET NULL,
-  began_at INTEGER NOT NULL,
-  heard_at INTEGER
+  began_at INTEGER NOT NULL
 );
 CREATE INDEX conversation_runs_conversation ON conversation_runs (conversation);
 CREATE INDEX conversation_runs_life ON conversation_runs (life);
@@ -74,7 +73,7 @@ CREATE TABLE boss_sessions (
   PRIMARY KEY (project, life)
 ) WITHOUT ROWID;
 
--- The sessions of today: in their project since the last message typed there while it was in another, or in none.
+-- The sessions of today. Which project a conversation of theirs was in before, nobody kept: each is read from its next
+-- prompt on.
 INSERT INTO session_lives (pane_key, project) SELECT pane_key, project FROM project_members;
-INSERT INTO session_stays (life, project, began_at)
-  SELECT l.id, l.project, COALESCE((SELECT MAX(m.at) + 1 FROM messages m WHERE m.pane = l.pane_key AND m.project IS NOT l.project), 0) FROM session_lives l;
+INSERT INTO session_stays (life, project, pane_key, began_at) SELECT id, project, pane_key, 0 FROM session_lives;

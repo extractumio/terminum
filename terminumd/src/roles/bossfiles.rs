@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::bossread::{data, kept};
+use super::bossasked::{data, kept};
 use super::{arg, opt, Actor};
 use crate::app::Shared;
 use crate::sent::redact_lines;
@@ -32,6 +32,7 @@ const NAMED: usize = 10;
 
 const OUTSIDE: &str = "Outside the project's folder.";
 const SECRET: &str = "Not read: a secret's file.";
+const CHANGED: &str = "The file changed: read it again.";
 const CLOSED: &str = "Not read: an agent's own folder, or terminum's.";
 
 /// What of this machine the Boss of one project reads.
@@ -154,17 +155,21 @@ pub(super) async fn list(app: &Shared, actor: &Actor, args: &Value) -> Result<St
     Ok(data(&kept(json!({"path": if name.is_empty() { ".".into() } else { name }, "entries": entries, "total": total.to_string(), "next_page": next}))))
 }
 
-/// The text of an opened file with secrets left out, each line where it was; none where it is not text, or too long.
+/// The text of an opened file with secrets left out, each line where it was, ended alike; none where it is not text,
+/// or too long. One written while it is read is another file than its etag says: refused.
 fn text_of(o: &mut Opened) -> Result<Option<(String, bool)>, String> {
     if o.meta.len() > MOST {
         return Ok(None);
     }
     let mut bytes = Vec::with_capacity(o.meta.len() as usize);
     (&mut o.file).take(MOST).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if o.file.metadata().map_err(|e| e.to_string()).map(|m| crate::files::etag(&m))? != crate::files::etag(&o.meta) {
+        return Err(CHANGED.into());
+    }
     if crate::files::is_binary(&bytes) {
         return Ok(None);
     }
-    let raw = String::from_utf8_lossy(&bytes);
+    let raw = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
     let shown = redact_lines(&raw);
     // a value that runs to the file's end, as one whose quote never closes, is said, not shown as empty lines
     let blank = |s: &str| s.len() - s.trim_end_matches('\n').len();
@@ -176,7 +181,7 @@ fn read(root: &Root, given: &str, from: usize, etag: Option<&str>) -> Result<Val
     let mut o = root.open(given)?;
     let (tag, size) = (crate::files::etag(&o.meta), o.meta.len());
     if etag.is_some_and(|e| e != tag) {
-        return Err("The file changed: read it again.".into());
+        return Err(CHANGED.into());
     }
     let head = json!({"path": root.shown(&o.real), "etag": tag});
     let Some((text, cut)) = text_of(&mut o)? else {
@@ -218,7 +223,10 @@ struct Walk<'a> {
     shown: usize,
     count: usize,
     passed: Vec<String>,
-    unread: usize,
+    /// over 5 MB
+    long: usize,
+    /// files and folders that could not be read, or changed meanwhile
+    failed: usize,
 }
 
 impl Walk<'_> {
@@ -230,13 +238,31 @@ impl Walk<'_> {
 
     fn file(&mut self, path: &Path) {
         let given = self.root.shown(path);
-        let Ok(mut o) = self.root.open(&given) else { return };
+        let mut o = match self.root.open(&given) {
+            Ok(o) => o,
+            // refused by its name or its place, which no search says; else it is there and was not read
+            Err(e) => {
+                self.failed += usize::from(![OUTSIDE, SECRET, CLOSED].contains(&e.as_str()));
+                return;
+            }
+        };
         if o.meta.len() > MOST {
-            self.unread += 1;
+            self.long += 1;
+            return;
+        }
+        if !self.budget.holds(o.meta.len()) {
+            self.budget.end();
             return;
         }
         self.budget.read(o.meta.len());
-        let Ok(Some((text, _))) = text_of(&mut o) else { return };
+        let text = match text_of(&mut o) {
+            Ok(Some((text, _))) => text,
+            Ok(None) => return,
+            Err(_) => {
+                self.failed += 1;
+                return;
+            }
+        };
         if self.matcher.find(&text).is_none() {
             return;
         }
@@ -258,11 +284,14 @@ impl Walk<'_> {
     fn all(&mut self, start: PathBuf) -> usize {
         let mut wait = VecDeque::from([start]);
         while !self.budget.spent() && let Some(dir) = wait.pop_front() {
-            let mut entries: Vec<_> = fs::read_dir(&dir).into_iter().flatten().flatten().collect();
+            let Ok(list) = fs::read_dir(&dir) else {
+                self.failed += 1;
+                continue;
+            };
+            let mut entries: Vec<_> = list.take_while(|_| !self.budget.spent()).flatten().collect();
             entries.sort_by_key(fs::DirEntry::file_name);
             for e in entries {
                 if self.budget.spent() {
-                    wait.push_front(dir.clone());
                     break;
                 }
                 let (path, Ok(kind)) = (e.path(), e.file_type()) else { continue };
@@ -272,6 +301,9 @@ impl Walk<'_> {
                     self.file(&path);
                 }
             }
+            if self.budget.spent() {
+                wait.push_front(dir);                        // read in part, or its last file was
+            }
         }
         wait.len()
     }
@@ -279,7 +311,7 @@ impl Walk<'_> {
 
 fn find(root: &Root, query: &str, given: &str, budget: Budget) -> Result<Value, String> {
     let start = root.real(given)?;
-    let mut w = Walk { root, matcher: Matcher::new(query)?, budget, rows: Vec::new(), shown: 0, count: 0, passed: Vec::new(), unread: 0 };
+    let mut w = Walk { root, matcher: Matcher::new(query)?, budget, rows: Vec::new(), shown: 0, count: 0, passed: Vec::new(), long: 0, failed: 0 };
     let left = if start.is_dir() { w.all(start) } else { w.file(&start); 0 };
     let mut says = Vec::new();
     if left > 0 {
@@ -292,8 +324,11 @@ fn find(root: &Root, query: &str, given: &str, budget: Budget) -> Result<Value, 
         let more = w.passed.len().saturating_sub(NAMED);
         says.push(format!("Passed over (other checkouts, caches, installed packages): {}{}. Name one in path to search it.", w.passed[..w.passed.len() - more].join(", "), if more > 0 { format!(" and {more} more") } else { String::new() }));
     }
-    if w.unread > 0 {
-        says.push(format!("{} files over 5 MB were not read.", w.unread));
+    if w.long > 0 {
+        says.push(format!("{} files over 5 MB were not read.", w.long));
+    }
+    if w.failed > 0 {
+        says.push(format!("{} files or folders could not be read, or changed meanwhile.", w.failed));
     }
     Ok(kept(json!({"found": if w.count == 0 { json!("nothing") } else { json!(w.count) }, "files": w.rows, "says": says})))
 }
@@ -302,7 +337,7 @@ fn find(root: &Root, query: &str, given: &str, budget: Budget) -> Result<Value, 
 pub(super) async fn search(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (query, given) = (arg(args, "query")?.to_string(), opt(args, "path").unwrap_or(".").to_string());
     let root = root(app, actor).await?;
-    let _one = app.boss.reading.lock().await;
+    let _one = super::bossfind::one_at_a_time(app).await?;
     crate::http::off(move || find(&root, &query, &given, Budget::new(BYTES, TIME))).await.map(|v| data(&v))
 }
 
