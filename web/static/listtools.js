@@ -107,12 +107,6 @@ export function listTools({ send, store, groups, projects = () => [], onResize =
   const setup = "This copies the agent to ~/.terminum/bin for Files and configures hooks and MCP for Claude Code and Codex where available.";
   const hostAction = (g, action) => send({ t: "hostaction", name: g.host, action, target: g.deployment?.target });
 
-  /** AC-84. Files needs this build's agent; coding agents' progress goes on with an older one, unless it says it waits. */
-  function outdated(g) {
-    const off = [g.files === "enabled" && "Files", (g.agents || "").startsWith("waits") && "coding agents' states, plans and order"].filter(Boolean);
-    return `Agent update available in the host menu.${off.length ? ` Off until then: ${off.join("; ")}.` : ""}`;
-  }
-
   // AC-83. A decision is optional. The terminal stays usable with the question open.
   function agentNotice(g) {
     const { status, why } = g.deployment;
@@ -129,7 +123,7 @@ export function listTools({ send, store, groups, projects = () => [], onResize =
       }
       note.append(buttons);
     } else {
-      const message = { busy: "Setting up agent…", outdated: outdated(g),
+      const message = { busy: "Setting up agent…", outdated: `Agent update available in the host menu.${why ? ` ${why}` : ""}`,
         failed: why, missing: "Agent missing. Install it from the host menu." }[status];
       if (!message) return null;
       note.textContent = message;

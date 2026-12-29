@@ -225,15 +225,15 @@ Scenario: AC-83 security — the destination approved
 Scenario: AC-84 happy path — after an upgrade
   Given automatic updates are on, devbox uses Files or coding agent progress and its installed helper is of another build
   When terminumd starts after an upgrade, or devbox attaches
-  Then within 30 s, without the user opening Files, terminumd copies the helper of its build over the host's ssh and connects to it; Files on a devbox pane says "updating the helper on devbox…", then a toast "Helper on devbox updated to <build>" and "(helper updated to <build>)" in the header for 60 s
+  Then within 30 s, without the user opening Files, terminumd copies the helper of its build over the host's ssh, an older one's agents' link up until the copy is there, and connects to it; Files on a devbox pane says "updating the helper on devbox…", then a toast "Helper on devbox updated to <build>" and "(helper updated to <build>)" in the header for 60 s
 
 Scenario: AC-84 edge — updates require an installation
   Given automatic updates are off by default
   When a connected host reports a different build
   Then the terminal works and the host menu offers Update agent and Force reinstall without copying anything
-  And until then devbox's Files are off, and that helper runs for its agents' link alone (AC-99): when it speaks of the link in the words of this terminumd's protocol ("terminumd-agent link: up" or "refused", before it is ready), the link is kept, so its rows' states, plans, tools and order by prompts (terminum.md AC-92) go on
-  And a helper that does not is not kept running: its agents' state is "waits for Update agent" in the host menu and "terminum hosts" (a missing one's: "waits for Install agent")
-  And the host's group says "Agent update available in the host menu." and what is off: "Off until then: Files; coding agents' states, plans and order.", each only while the user has it on and it is off (a missing agent: "Agent missing. Install it from the host menu."), and Files on a devbox pane "Open the host menu to update the agent on devbox."
+  And until then devbox's Files are off, and that helper runs for its agents' link alone (AC-99): while it says the link is up in the words of this terminumd's protocol ("terminumd-agent link: up", before it is ready), the link is kept, so its rows' states, plans, tools and order by prompts (terminum.md AC-92) go on
+  And a helper that does not is not kept running: a refused forward is asked again after its back-off (AC-99), and one that says neither "up" nor "refused" has its agents' state "waits for Update agent" in the host menu and "terminum hosts" (a missing one's: "waits for Install agent")
+  And the host's group says "Agent update available in the host menu." and what is off: "Off until then: Files; coding agents' states, plans and order.", Files only while the user has it on, the agents' part only while they wait for the update (a missing agent: "Agent missing. Install it from the host menu."), and Files on a devbox pane "Open the host menu to update the agent on devbox."
   When the user presses Update agent and the installed helper is of this build by then
   Then nothing is copied: "The agent state changed. Open the host menu again."
   When the user turns on Auto-update remote agents in Settings
@@ -253,7 +253,7 @@ Scenario: AC-84 edge — a helper named terminusd-agent
 
 Scenario: AC-84 failure — the update fails
   When the copy fails (ssh refused, disk full)
-  Then Files says "Could not update the helper on devbox: <reason>", the host's files stay down, an older helper keeps the agents' link as without automatic updates, and terminumd tries again after 10 minutes or at its next start
+  Then Files and the host's group say "Could not update the helper on devbox: <reason>", the host menu offers Update agent, the host's files stay down, an older helper keeps the agents' link as without automatic updates, and terminumd tries again after 10 minutes or at its next start
 ```
 
 ### AC-85 — Paste and upload to a host [SHOULD / P1]
@@ -577,8 +577,8 @@ stateDiagram-v2
 |---|---|---|
 | AC-82 | A save that fails on a host says terminumd's words, "devbox is not connected" or "devbox not reachable — try again", with no "Not saved": the page passes them on raw. | `ui/src/viewer-save.ts:58`, `terminumd/src/remote.rs:80` |
 | AC-84 | The Files header's "(helper updated to <build>)" for 60 s is absent: the page shows only the toast. | `ui/src/host-offer.ts:19` |
-| AC-84 | "updating the helper on devbox…" and "Could not update the helper on devbox: <reason>" (AC-82's no-helper case too) never reach the page or `terminum hosts`: a host's note is sent only for a failed ticked enabling. | `terminumd/src/hosts/tunnel.rs:405`, `terminumd/src/hosts/mod.rs:390` |
-| AC-84 | The 10-minute retry after a failed copy has no test. | `terminumd/src/hosts/keep.rs:14` |
+| AC-84 | "updating the helper on devbox…" and "Could not update the helper on devbox: <reason>" (AC-82's no-helper case too) never reach Files or `terminum hosts`: only the host's group says why an update failed. | `terminumd/src/hosts/tunnel.rs:411`, `terminumd/src/hosts/mod.rs:425` |
+| AC-84 | The 10-minute retry after a failed copy has no test. | `terminumd/src/hosts/tunnel.rs:31` |
 | AC-99 | Never run: a macOS host over real sshd, Dropbear, a ForceCommand account, two Macs on one host over real sshd, real Claude Code and Codex on a host. | no run on record |
 | AC-81 | Key echo over a LAN host and remote file open have targets (§9 Performance) and no measurement: `bench_echo.py` has no host mode. | `scripts/bench_echo.py:30` |
 | AC-81 | The metrics `hosts_attached` and `host_reconnects` do not exist; only the log events of §9 do. | `terminumd/src/hosts/mod.rs:251` |

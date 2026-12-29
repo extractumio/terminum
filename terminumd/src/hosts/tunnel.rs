@@ -27,6 +27,8 @@ const LEGACY: &str = "terminusd-agent";
 /// What the remote command says when the host has a legacy or missing helper (AC-84).
 const OLD: &str = "terminumd-agent legacy";
 const MISSING: &str = "terminumd-agent missing";
+/// A failed automatic update is tried again after this long (AC-84).
+const UPDATE_RETRY: Duration = Duration::from_secs(600);
 /// The page says "helper updated" this long (AC-84).
 const UPDATED_NOTE: Duration = Duration::from_secs(60);
 /// Each stage's limit (the CLI waits their sum, `host_budget`): the probe, the helper's copy, its
@@ -44,9 +46,11 @@ pub(super) struct Agent {
     state: String,
     note: String,
     updated_at: Option<Instant>,
+    /// when an automatic update last failed, and why (AC-84)
+    update_failed: Option<(Instant, String)>,
     /// when the enabling by itself last failed: tried again at an attach RETRY later
     failed_at: Option<Instant>,
-    /// agents' link: "" (off), "up", "refused: <why>" (link.rs)
+    /// agents' link: "" (none), "up", "refused: <why>" (link.rs `agents_state`)
     pub(super) agents: String,
     /// the last refused forward: -R is asked again its back-off later (link.rs `backoff`)
     pub(super) refused_at: Option<Instant>,
@@ -202,13 +206,6 @@ pub(super) struct Running {
     _sock: crate::upkeep::Sock,   // ssh's -L socket file, which ssh leaves behind (AC-316)
 }
 
-impl Running {
-    /// This build's helper.
-    pub(super) fn current(&self) -> bool {
-        current(&self.agent_id)
-    }
-}
-
 /// Whether the helper answers an HTTP request through ssh's -L (any status): a host whose sshd
 /// refuses the forward closes each connection at once, while ssh's listener on the Mac stays.
 async fn answers(mut stream: tokio::net::UnixStream) -> Result<(), String> {
@@ -228,7 +225,7 @@ async fn answers(mut stream: tokio::net::UnixStream) -> Result<(), String> {
 /// Whether the helper that said ready is this build's, the only one Files is checked against
 /// and given; none or another build is not (keep.rs, AC-84): an older helper may not answer
 /// through the forward, and must stop neither its update nor the agents' link.
-fn current(agent_id: &str) -> bool {
+pub(super) fn current(agent_id: &str) -> bool {
     agent_id == crate::agent::AGENT_ID
 }
 
@@ -314,9 +311,18 @@ pub(super) async fn connect(app: &Shared, host: &str, recipe: &[String], link: O
     Ok(Running { child, agent_id, stdin, said, registered, _sock: sock })
 }
 
-/// The helper was just updated: the page says so for a while (AC-84).
-pub(super) fn mark_updated(app: &Shared, host: &str) {
-    app.tunnels.0.lock().entry(host.to_string()).or_default().updated_at = Some(Instant::now());
+/// An automatic update ended: the page says so for a while, or why it failed (AC-84).
+pub(super) fn update_ended(app: &Shared, host: &str, failed: Option<&String>) {
+    let mut g = app.tunnels.0.lock();
+    let a = g.entry(host.to_string()).or_default();
+    a.update_failed = failed.map(|why| (Instant::now(), why.clone()));
+    a.updated_at = failed.is_none().then(Instant::now);
+}
+
+/// The automatic update that failed, until it is tried again: how long that is, and why it failed.
+pub(super) fn update_failure(app: &Shared, host: &str) -> Option<(Duration, String)> {
+    let (at, why) = app.tunnels.0.lock().get(host)?.update_failed.clone()?;
+    Some((UPDATE_RETRY.checked_sub(at.elapsed())?, why))
 }
 
 /// How long until the agents' refused forward is asked again.

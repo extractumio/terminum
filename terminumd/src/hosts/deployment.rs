@@ -93,16 +93,31 @@ pub fn shown(app: &Shared, host: &str) -> Value {
         _ if files.is_none() => "ask",
         _ => "absent",
     };
-    json!({"status": status, "target": target(app, host), "why": tunnel::failed(app, host)})
+    let why = if status == "outdated" { Some(waits(app, host, files.as_deref() == Some("enabled"))).filter(|w| !w.is_empty()) } else { tunnel::failed(app, host) };
+    json!({"status": status, "target": target(app, host), "why": why})
+}
+
+/// Why an outdated helper is still there, and what is off until its update (AC-84).
+fn waits(app: &Shared, host: &str, files: bool) -> String {
+    let failed = tunnel::update_failure(app, host).map(|(_, why)| format!("Could not update the helper on {host}: {why}."));
+    let agents = link::agents_state(app, host) == link::WAITS;
+    let off: Vec<&str> = [(files, "Files"), (agents, "coding agents' states, plans and order")].into_iter().filter_map(|(off, what)| off.then_some(what)).collect();
+    let off = (!off.is_empty()).then(|| format!("Off until then: {}.", off.join("; ")));
+    failed.into_iter().chain(off).collect::<Vec<_>>().join(" ")
 }
 
 pub(super) fn automatic(app: &Shared) -> bool {
     app.looks.settings.read().auto_update_agents
 }
 
-/// The attached host's helper of another build is to be updated by itself (AC-84).
+/// Whether the host's helper, when it is of another build, is to be updated by itself now (AC-84).
+pub(super) fn updatable(app: &Shared, host: &str) -> bool {
+    automatic(app) && attached(app, host).is_ok() && tunnel::update_failure(app, host).is_none()
+}
+
+/// Whether its connection must start anew for that.
 pub(super) fn due(app: &Shared, host: &str) -> bool {
-    automatic(app) && tunnel::state(app, host) == "outdated" && attached(app, host).is_ok()
+    tunnel::state(app, host) == "outdated" && updatable(app, host)
 }
 
 /// Called in the helper turn, after seeing another build or receiving

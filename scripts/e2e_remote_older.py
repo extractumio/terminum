@@ -16,10 +16,12 @@ import shutil
 import stat
 import subprocess
 import sys
+from urllib.parse import urlencode
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e_remote import api  # noqa: E402
 from e2e_remote_agents import STUB, host_rec, in_pane, mcp_lines, until  # noqa: E402
-from e2e_ws import Terminumd, check, summary, tmux_on, unix_request, wait_layout  # noqa: E402
+from e2e_ws import Terminumd, check, host_group, summary, tmux_on, unix_request, wait_host  # noqa: E402
 from testrun import free_port, own  # noqa: E402
 
 PORT, LOCAL_SOCKET, REMOTE_SOCKET = free_port(), own("tm-test-olocal"), own("tm-test-oremote")
@@ -59,7 +61,7 @@ class Host:
         """The host's only helper becomes `text`, or with None the real older one of TM_TEST_OLDER_HELPER."""
         kept = os.path.join(self.home, "older", "terminumd-agent")
         if not os.path.exists(kept):
-            shutil.copy2(os.path.realpath(os.path.join(self.bin, "terminumd-agent")), kept)
+            os.link(os.path.realpath(os.path.join(self.bin, "terminumd-agent")), kept)
         for n in self.helpers():
             os.remove(os.path.join(self.bin, n))
         real = os.environ.get("TM_TEST_OLDER_HELPER")
@@ -75,8 +77,8 @@ class Host:
     def order(self):
         return tmux_on(REMOTE_SOCKET, "list-windows", "-t", "terminum", "-F", "#{pane_id}").split()
 
-    def prompt_last(self, rises=True):
-        """The last session's agent takes a prompt: (its pane, the order before, the order after)."""
+    def prompt_last(self):
+        """The last session's agent takes a prompt; the order before."""
         self.asked += 1
         before = self.order()
         pane = before[-1]
@@ -85,55 +87,65 @@ class Host:
                        "hook_event_name": "UserPromptSubmit", "prompt": f"command {self.asked}"}, f)
         done = f"asked-{self.asked}"
         in_pane(REMOTE_SOCKET, pane, f"cd {self.proj}; {self.bin}/terminum-host hook claude < p.json; echo {done}-$?", f"{done}-0")
-        after = until(self.order, lambda o: o[0] == pane, 5 if rises else 3)
-        return pane, before, after
+        return before
 
     def rises(self, name):
-        pane, before, after = self.prompt_last()
-        check(f"AC-92 {name}: the host's session that took a prompt goes first, the others keep their order",
-              after == [pane, *before[:-1]], (before, after))
+        before = self.prompt_last()
+        want = [before[-1], *before[:-1]]
+        after = until(self.order, lambda o: o == want, 5)
+        check(f"AC-92 {name}: the host's session that took a prompt goes first, the others keep their order", after == want, (before, after))
 
-    def state(self, agent, agents, seconds=30):
-        return until(lambda: host_rec(self.t), lambda h: (h.get("agent"), h.get("agents")) == (agent, agents), seconds)
+    def reaches(self, name, agent, agents, also=lambda: True, seconds=60):
+        """Its helper's and its agents' link's states in `terminum hosts` become these, and then `also()` holds."""
+        r = until(lambda: host_rec(self.t), lambda r: (r.get("agent"), r.get("agents", "").split(":")[0]) == (agent, agents), seconds)
+        check(name, (r.get("agent"), r.get("agents", "").split(":")[0]) == (agent, agents) and also(), r)
+
+    def running(self):
+        """The helpers of this test's host that run."""
+        listed = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout
+        return [x for x in listed.splitlines() if self.home in x and " --agent " in x]
 
 
-def shown(ws):
-    """devbox's group once its deployment is known."""
-    groups = wait_layout(ws, lambda gs: any(g.get("host") == "devbox" and g.get("deployment") for g in gs), 10) or []
-    return next((g for g in groups if g.get("host") == "devbox" and g.get("deployment")), {})
+def deployment(ws, why=""):
+    """What the host's group tells the page of its helper, once its reason holds `why`."""
+    groups = wait_host(ws, lambda g: why in ((g.get("deployment") or {}).get("why") or ""), 10)
+    return (host_group(groups or []) or {}).get("deployment") or {}
 
 
 def main():
     t = Terminumd(PORT, LOCAL_SOCKET)
     h = Host(t)
-    pids = os.path.join(t.root, "ssh-pids")
-    t.through_fake_ssh(h.home, REMOTE_SOCKET, pids, TMPDIR=h.home)
+    t.through_fake_ssh(h.home, REMOTE_SOCKET, os.path.join(t.root, "ssh-pids"), TMPDIR=h.home)
 
     def again():
         t.start()
-        return t.page(t.signin())
+        return t.page(key)
 
-    is_ = lambda r, agent, agents: (r.get("agent"), r.get("agents")) == (agent, agents)  # noqa: E731
+    def files():
+        """Whether Files lists the host's home."""
+        st, body = api(t, key, "/fb/api/ls?" + urlencode({"path": h.home}), "devbox")
+        return st == 200 and body.get("status") == "ready"
+
     try:
-        ws = again()
+        t.start()
+        key = t.signin()
+        ws = t.page(key)
         unix_request(t.sock, "POST", "/hosts/add", {"files": True, "name": "devbox", "recipe": "alex@devbox.example"})
-        r = h.state("up", "up", 300)
-        check("setup: devbox's helper is this build's, its agents' link up", is_(r, "up", "up") and '"remote.up"' in t.log(), r)
+        h.reaches("setup: devbox's helper is this build's, its agents' link up", "up", "up", seconds=300)
+        check("setup: Files lists it", until(files, bool, 5))
         for _ in range(2):
             tmux_on(REMOTE_SOCKET, "new-window", "-d", "-t", "terminum:")
-        listed = wait_layout(ws, lambda gs: any(g.get("host") == "devbox" and len(g["items"]) == 3 for g in gs), 10)
-        check("setup: three sessions there", bool(listed))
+        check("setup: three sessions there", bool(wait_host(ws, lambda g: len(g["items"]) == 3, 10)))
         h.rises("this build's helper")
 
         # an upgrade of terminumd: the host's helper is of another build
         t.stop()
         older = h.put(None)
         ws = again()
-        r = h.state("outdated", "up")
-        check("AC-84 an older helper of this link's protocol: Update agent is offered and the agents' link is up", is_(r, "outdated", "up"), r)
-        g = shown(ws)
-        check("AC-84 nothing was copied, and the host's Files wait for the update",
-              h.helpers() == older and g["deployment"]["status"] == "outdated" and '"remote.up"' not in t.log().rsplit('event="start"', 1)[-1], (h.helpers(), older, g.get("deployment")))
+        h.reaches("AC-84 an older helper of this link's protocol: Update agent is offered and the agents' link is up", "outdated", "up")
+        said = deployment(ws, "Off until then")
+        check("AC-84 nothing was copied, and the host's Files alone wait for the update, which its group says",
+              h.helpers() == older and said.get("status") == "outdated" and said["why"] == "Off until then: Files." and not files(), (h.helpers(), older, said))
         h.rises("an older helper")
         pane = h.order()[0]
         with open(os.path.join(h.proj, "mcp.in"), "w") as f:
@@ -144,45 +156,42 @@ def main():
 
         # Auto-update turned on while that link is up
         ws.send({"t": "autoupdateagents", "on": True})
-        r = h.state("up", "up", 60)
-        check("AC-84 Auto-update turned on updates the host whose older helper is connected", is_(r, "up", "up") and h.helpers() != older, (r, h.helpers()))
+        h.reaches("AC-84 Auto-update turned on updates the host whose older helper is connected", "up", "up", lambda: h.helpers() != older)
 
         # an automatic update that fails
         t.stop()
         h.put(None)
         os.chmod(h.bin, 0o500)
         ws = again()
-        r = h.state("down", "up")
-        check("AC-84 an update that fails leaves the older helper's link up", is_(r, "down", "up") and "agent.update_failed" in t.log(), r)
+        said = deployment(ws, "Could not update the helper on devbox: ")
+        h.reaches("AC-84 an update that fails leaves the older helper's link up, and the host's group says why", "outdated", "up",
+                  lambda: said.get("why", "").endswith(". Off until then: Files."))
         h.rises("an update that failed")
         os.chmod(h.bin, 0o700)
         ws.send({"t": "autoupdateagents", "on": False})
+
+        # its sshd refuses the forward: the older helper has nothing to carry
+        t.stop()
+        t.env["FAKE_SSH_REFUSE_R"] = "1"
+        ws = again()
+        h.reaches("AC-84 an older helper whose forward is refused is not kept running", "outdated", "refused",
+                  lambda: not until(h.running, lambda x: not x, 5))
+        del t.env["FAKE_SSH_REFUSE_R"]
 
         # another protocol
         t.stop()
         h.put(MUTE)
         ws = again()
-        r = h.state("outdated", "waits for Update agent")
-        check("AC-84 a helper of another protocol: its agents wait for Update agent, and say so", is_(r, "outdated", "waits for Update agent"), r)
-        _, before, after = h.prompt_last(rises=False)
-        check("AC-84 no event comes from it", before == after, (before, after))
-        ws.send({"t": "hostaction", "name": "devbox", "action": "update", "target": shown(ws)["deployment"]["target"]})
-        r = h.state("up", "up", 60)
-        check("AC-84 Update agent brings its link back", is_(r, "up", "up"), r)
+        h.reaches("AC-84 a helper of another protocol: its agents wait for Update agent, and say so", "outdated", "waits for Update agent",
+                  lambda: not until(h.running, lambda x: not x, 5))
+        before = h.prompt_last()
+        ws.send({"t": "hostaction", "name": "devbox", "action": "update", "target": deployment(ws, "agents' states").get("target")})
+        h.reaches("AC-84 Update agent brings its link back; no event came before", "up", "up", lambda: h.order() == before)
         h.rises("after Update agent")
     finally:
         if os.path.isdir(h.bin):
             os.chmod(h.bin, 0o700)
-        t.stop()
-        os.system(f"tmux -L {REMOTE_SOCKET} kill-server 2>/dev/null")
-        if os.path.exists(pids):
-            for line in open(pids):
-                try:
-                    os.kill(int(line.split()[0]), 15)
-                except (ProcessLookupError, ValueError):
-                    pass
-        if "--keep" not in sys.argv:
-            t.cleanup()
+        t.cleanup()
     summary()
 
 
