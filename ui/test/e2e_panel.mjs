@@ -93,6 +93,20 @@ try {
   await within("AC-56 saved (marker cleared)", (ms) => page.waitForSelector(".tab.active:not(.dirty)", { timeout: ms }));
   check("AC-56 content on disk", fs.readFileSync(`${SB}/hello.py`, "utf8") === "import os\n", JSON.stringify(fs.readFileSync(`${SB}/hello.py`, "utf8")));
 
+  // AC-58 F2 before the rows are drawn anew (a busy page: a closed name's field still has its row): the clicked file's field, with the keys
+  await page.click("#new-file"); await focusInput();
+  await page.evaluate(() => { window.slowRaf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => setTimeout(() => window.slowRaf(f), 1000); });
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { window.requestAnimationFrame = window.slowRaf; });
+  await page.click(row("hello.py")); await page.focus("#tree");
+  await page.keyboard.press("F2");
+  await page.waitForSelector(".inline-edit.on input");
+  const late = await page.evaluate(() => `${document.activeElement?.tagName} ${document.querySelector(".inline-edit input").value}`);
+  check("AC-58 F2 before the rows are drawn anew names the clicked file, its field with the keys", late === "INPUT hello.py", late);
+  await page.focus(".inline-edit input");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".inline-edit.on", { state: "detached" });
+
   // AC-58 rename with F2; the open tab follows
   await page.click(row("hello.py")); await page.focus("#tree");
   await page.keyboard.press("F2"); await focusInput();
