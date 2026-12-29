@@ -72,6 +72,8 @@ pub struct Projects {
     pub untold: Arc<AtomicBool>,
     /// the session list's order, projects and tmux groups together ("p:<id>", "g:<group>"): every page's
     order: Vec<String>,
+    /// the tmux servers made again, or started anew, whose panes' new keys the store does not know yet
+    restored: Vec<crate::boss::lives::Restored>,
 }
 
 /// A project's name as typed (trimmed): a short name (settings::is_short_name), and not Default's.
@@ -132,7 +134,7 @@ impl Projects {
     }
 
     fn saved(&self) -> Saved {
-        Saved { list: self.list.clone(), servers: self.servers.clone(), order: self.order.clone() }
+        Saved { list: self.list.clone(), servers: self.servers.clone(), order: self.order.clone(), restored: self.restored.clone() }
     }
 
     /// Writes them to the store (each change does; after `seen` or `restarted`, their caller).
@@ -141,7 +143,9 @@ impl Projects {
         if !self.loaded {
             return Err("The tasks' store could not be read: try again.".into());   // never written over it
         }
-        store.with(|tx| stored::write(tx, &self.saved()))
+        store.with(|tx| stored::write(tx, &self.saved()))?;
+        self.restored.clear();
+        Ok(())
     }
 
     /// A name no other project has (AC-110).
@@ -278,6 +282,7 @@ impl Projects {
                 stored::move_tasks_to_default(tx, id, &name, crate::tasks::ops::now())?;
                 stored::write(tx, &after)
             })?;
+            self.restored.clear();
         }
         self.list = after.list;
         Ok(())
@@ -346,6 +351,9 @@ impl Projects {
         let adopted = identity.is_some() && was.is_none();
         let anew = matches!((&was, identity), (Some(old), Some(now)) if old != now);
         let fresh: HashSet<String> = self.fresh.keys().cloned().collect();
+        if anew {
+            self.restored.push((prefix.to_string(), Vec::new()));       // none of its panes was made again
+        }
         let gone = if adopted { 0 } else { self.prune(|m| !m.starts_with(prefix) || (!anew && (live.contains(m) || fresh.contains(m)))) };
         (adopted || anew || gone > 0, if adopted { Closed::None } else if anew { Closed::All } else { Closed::NotLive })
     }
@@ -380,6 +388,9 @@ impl Projects {
             }
         }
         self.prune(|m| !m.is_empty());
+        if changed {
+            self.restored.push((prefix.to_string(), panes.to_vec()));
+        }
         changed
     }
 

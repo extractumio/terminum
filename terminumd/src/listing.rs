@@ -102,28 +102,28 @@ pub struct Cache {
 
 #[derive(Serialize)]
 pub struct Row {
-    n: String,
-    k: &'static str,
+    pub(crate) n: String,
+    pub(crate) k: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    s: Option<u64>,
+    pub(crate) s: Option<u64>,
 }
 
 #[derive(Serialize)]
 pub struct Page {
     path: String,
-    status: &'static str,
-    total: usize,
+    pub(crate) status: &'static str,
+    pub(crate) total: usize,
     offset: usize,
     /// set by the handler: may the panel create or rename entries here
     pub writable: bool,
     #[serde(rename = "gen")]
     generation: u64,
-    entries: Vec<Row>,
+    pub(crate) entries: Vec<Row>,
     /// index of the `locate` name in this (filtered) view, if asked and found
     #[serde(skip_serializing_if = "Option::is_none")]
     located: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+    pub(crate) error: Option<String>,
 }
 
 pub fn mtime_ns(m: &fs::Metadata) -> i128 {

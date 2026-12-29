@@ -623,8 +623,8 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
 ### A project's Boss
 
 One standing session a project, on Claude Code, which terminum starts and keeps. It reads the project's
-tasks, runs and numbers, and makes, changes, comments on and runs its tasks by terminum's tools alone:
-it has no shell and no other tool.
+tasks, runs and numbers, its sessions and its files, and makes, changes, comments on and runs its tasks
+by terminum's tools alone: it has no shell and no other tool.
 
 - **Turn it on**: the project's window on the board, **Boss** tab: say whether a landing on the target
   reaches production (unanswered counts as yes), choose the agent whose model it runs, press **Turn on**.
@@ -632,6 +632,10 @@ it has no shell and no other tool.
   and Turn off; it has no Close. Only you type into it; no tool closes it.
 - It starts again after its agent exits, its pane closes or the machine reboots. After three failed starts
   within ten minutes it stops, its row says why, and a critical report says so once.
+- **It reads every session of the project**, also those you opened: turn by turn from where it stopped, one
+  turn's items, a search over the last 30 days, and keeps a card of each. It needs the agents' hooks
+  (`terminum hooks install`); a session on a host also needs that host's files turned on in Files. It reads the text files of the project's
+  folder, none named like a secret. Nothing it reads is written anywhere.
 - **Turn off** takes its tools away at once and ends its agent when its turn is over. Runs it started or
   queued go on: stop them on the board.
 - Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
@@ -641,7 +645,7 @@ it has no shell and no other tool.
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
   its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row. No agent changes or deletes a
   row; terminum keeps them 180 days, also when the Boss is off.
-- Not there yet: your remarks reaching it, what your answer about production holds back, your standing rules for it, looks by the clock, its reading of and typing into other
+- Not there yet: your remarks reaching it, what your answer about production holds back, your standing rules for it, looks by the clock, its typing into other
   sessions, and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project

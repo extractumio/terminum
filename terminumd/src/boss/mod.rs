@@ -7,6 +7,7 @@ mod api;
 pub(crate) mod brief;
 mod constitution;
 pub(crate) mod journal;
+pub(crate) mod lives;
 pub(crate) mod notes;
 pub(crate) mod seat;
 pub(crate) mod start;
@@ -59,6 +60,10 @@ pub struct Boss {
     /// one run of a project's Boss at a time: what a refused one left is told from what the next one did
     starting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     quits: Mutex<HashMap<String, Instant>>,
+    /// main agents' hooks that say where a conversation runs, in the order they came, until the store has them
+    pub(crate) talks: Mutex<Vec<lives::Heard>>,
+    /// one search at a time reads, for all projects (AC-330, AC-331)
+    pub(crate) searching: tokio::sync::Mutex<()>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
     opening: tokio::sync::Mutex<()>,
 }

@@ -236,6 +236,14 @@ pub fn event(agent: &str, input: &Value, tmux: &str, pane: &str) -> Option<Value
             out.insert(to.into(), json!(v));
         }
     }
+    // where its transcript lies, and how its session began: for the project's Boss, which reads it there (terminum-boss.md AC-330)
+    if matches!(name.as_str(), "SessionStart" | "UserPromptSubmit") {
+        for (from, to, n) in [("transcript_path", "transcript", 1000), ("source", "source", 40)] {
+            if let Some(v) = text(input, from, n) {
+                out.insert(to.into(), json!(v));
+            }
+        }
+    }
     if let Some(t) = text(input, "turn_id", 100).or_else(|| text(input, "prompt_id", 100)) {
         out.insert("turn".into(), json!(t));
     }
@@ -273,10 +281,6 @@ pub fn event(agent: &str, input: &Value, tmux: &str, pane: &str) -> Option<Value
     if name == "UserPromptSubmit"
         && let Some(p) = input.get("prompt").and_then(Value::as_str) {
             out.insert("prompt".into(), json!(p.chars().take(crate::sent::TEXT).collect::<String>()));
-            // who wrote it, where Claude Code says: a wakeup's or a cron's is the agent's own turn (AC-90)
-            if let Some(s) = text(input, "source", 40) {
-                out.insert("source".into(), json!(s));
-            }
         }
     // the prompt the agent schedules for itself, which a later prompt of its own repeats (AC-90, AC-122)
     if name == "PreToolUse" && tool.is_some_and(|t| matches!(t, "ScheduleWakeup" | "CronCreate"))
@@ -333,13 +337,21 @@ mod tests {
 
     #[test]
     fn only_a_few_fields_go_and_never_a_tools_output() {
-        let input = json!({"hook_event_name": "PostToolUse", "session_id": "s1", "prompt_id": "p1", "cwd": "/Users/alex/api",
+        let mut input = json!({"hook_event_name": "PostToolUse", "session_id": "s1", "prompt_id": "p1", "cwd": "/Users/alex/api",
             "tool_name": "Bash", "tool_input": {"command": "npm test --watch=false SECRET=abc"}, "tool_response": {"stdout": "all the output"},
             "transcript_path": "/Users/alex/.claude/x.jsonl", "last_assistant_message": "done"});
         let ev = event("claude", &input, TMUX, "%3").unwrap();
         assert_eq!(ev, json!({"agent": "claude", "socket": "terminum", "socket_path": "/private/tmp/tmux-501/terminum", "pane": "%3", "event": "PostToolUse", "session": "s1", "turn": "p1",
             "cwd": "/Users/alex/api", "tool": "Bash: npm test"}));
         assert!(!ev.to_string().contains("output") && !ev.to_string().contains("SECRET") && !ev.to_string().contains("transcript"));
+        // terminum-boss.md AC-330: where the transcript lies goes as a session starts and as a prompt comes, its text never
+        for name in ["SessionStart", "UserPromptSubmit"] {
+            input["hook_event_name"] = json!(name);
+            input["source"] = json!("resume");
+            let ev = event("claude", &input, TMUX, "%3").unwrap();
+            assert_eq!((ev["transcript"].as_str(), ev["source"].as_str()), (Some("/Users/alex/.claude/x.jsonl"), Some("resume")), "{name}");
+            assert!(!ev.to_string().contains("done"));
+        }
     }
 
     /// AC-90, AC-122: what tells the agent's own turn: the prompt it schedules for itself, the source Claude Code gives.

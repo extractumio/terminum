@@ -250,9 +250,14 @@ project with no press of yours. Turn off takes its role away at once, also while
 - **The seat** is closed by no tool, and no agent types into it.
 - **What reaches other agents**: its comment on a task it starts is read by an agent that may run commands without asking. It is
   said to be the Boss's, never yours, and no release, publication, production act, secret or change of rules may rest on it.
+- **Reading sessions**: prompts, answers, tool calls and results of the project's sessions, open or closed within 30 days, from the
+  transcripts their agents keep in their own folders, here or through a host's Agent, and what you sent in their panes. Nothing of a
+  transcript is copied into the store, and the agents' hooks still send no answer. A session that moved shows only its time in this project.
+- **Reading files**: text files of the project's folder and its trees, judged on resolved paths; a file named like a secret, `.git` and
+  `.ssh` are refused. It writes none.
 - **The journal**: terminumd writes a row for each of its acts, done or refused; no agent's tool changes or deletes one.
-- **Left**: what it reads (a task, a comment) is one tool call from words of its choosing before an agent with a shell.
-  What it reads may reach its model's provider; text is masked by a secret's
+- **Left**: what it reads (a task, a comment, a screen, a transcript, a file) is one tool call from words of its choosing before an agent with a shell.
+  What it reads may reach its model's provider, what a session of another provider's agent holds included; text is masked by a secret's
   shape, so one written in plain words is not. **Turn it on only where you would leave a manager unwatched, and keep the agents'
   week and month limits set.**
 
@@ -350,7 +355,7 @@ Restart. It types no prompt and no text from the page (which words: `terminum-ag
 
 | What | How it is kept, and what is left |
 |---|---|
-| Sent history | What you send to a shell or an agent is kept on the Mac (0600), for signed-in pages only. A line starting with a space is never kept; values of words named like secrets, and words of secrets' shapes, are written as `[redacted]`. **Left**: a quote that opens inside a value's word (`TOKEN=abc'd e'`) is not followed; other secrets typed on a command line are kept as typed (`terminum-terminal.md` AC-90). |
+| Sent history | What you send to a shell or an agent is kept on the Mac (0600), for signed-in pages, and for the project's Boss's search where you turned it on. A line starting with a space is never kept; values of words named like secrets, and words of secrets' shapes, are written as `[redacted]`. **Left**: a quote that opens inside a value's word (`TOKEN=abc'd e'`) is not followed; other secrets typed on a command line are kept as typed (`terminum-terminal.md` AC-90). |
 | Last lines (`lastLines`) | What a terminal printed (a token, a `.env` you displayed) is kept on disk for a shown pane's last lines, so it survives a reboot; what turns that off: `terminum-lifecycle.md` AC-96. |
 | Bookmarks | Selected terminal text and your note, which can hold what the terminal showed, are kept 0600 and sent only to signed-in pages (`terminum-terminal.md` AC-33). |
 | Reboot restore | `layout.json` (0600) holds the layout, never output, history or environment; only shells are started again (`terminum-lifecycle.md` AC-15). |

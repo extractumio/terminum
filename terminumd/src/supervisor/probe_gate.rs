@@ -97,24 +97,9 @@ pub(super) struct GateEvent {
     pub nightly_red: bool,
 }
 
+/// A time as the legacy writer left it: a day and its minute, by this machine's clock.
 fn legacy_time(text: &str) -> Option<i64> {
-    let [date, time] = text.split(' ').collect::<Vec<_>>().try_into().ok()?;
-    let [year, month, day] = date.split('-').map(str::parse::<i32>).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()?;
-    let [hours, minutes] = time.split(':').map(str::parse::<i32>).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()?;
-    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day)
-        || !(0..24).contains(&hours) || !(0..60).contains(&minutes) {
-        return None;
-    }
-    // SAFETY: initialize a civil timestamp in the local timezone used by the legacy writer.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    tm.tm_year = year - 1900;
-    tm.tm_mon = month - 1;
-    tm.tm_mday = day;
-    tm.tm_hour = hours;
-    tm.tm_min = minutes;
-    tm.tm_isdst = -1;
-    let at = unsafe { libc::mktime(&mut tm) };
-    (at > 0).then_some(at)
+    text.contains(' ').then(|| crate::tasks::cron::unix(text)).flatten()
 }
 
 pub(super) fn tracked(name: &str) -> bool {
