@@ -189,7 +189,7 @@ pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option
     }
     let asked = Held::Now("its agent asked a question after the text was sent: a text sent now would answer it");
     let Some(turn) = at.turn.as_ref().filter(|turn| Some(*turn) != facts.turn.as_ref()) else {
-        return Ok(Some(asked).filter(|_| at.asks && !facts.asks));
+        return Ok((at.asks && !facts.asks).then_some(asked));
     };
     let by: Option<String> = tx.query_row("SELECT t.sender FROM conversation_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.turn = ?2",
         (&facts.conversation, turn), |r| r.get(0)).optional().map_err(sql)?;
@@ -197,7 +197,7 @@ pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option
         None => Some(Held::Over("a prompt terminumd did not hear of went into it after the text was sent")),
         Some(HUMAN) => Some(Held::Over(PROMPTED)),
         Some(DISPATCHER) if facts.asks => Some(Held::Over("its question was answered meanwhile")),
-        Some(_) => Some(asked).filter(|_| at.asks),
+        Some(_) => at.asks.then_some(asked),
     })
 }
 

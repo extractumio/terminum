@@ -3,11 +3,12 @@
 //! the checks of a kept answer's try (`terminum-dispatcher.md` AC-285), a run's mark not needed: a session the human
 //! opened takes it as a worker's does. Who asks, what is said and what is kept are boss/typing.rs's.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{holds, human_at, open_theirs, Admitted, NotHeld, Undelivered, MAY_STAND};
 use crate::app::Shared;
 use crate::dispatcher::answer::later::{quiet, READS};
+use crate::dispatcher::{runs, Typed};
 use crate::inputs::Who;
 use crate::tmux::turnmark;
 
@@ -64,6 +65,19 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
     // the mark's turn is this conversation's alone
     let marked = mark.as_ref().filter(|m| heard.as_ref().is_none_or(|s| *s == m.session)).and_then(|m| named(m.turn.clone()));
     Ok(Front { run: run.to_string(), turn: named(turn).or(marked), asks, conversation: heard.or(mark.map(|m| m.session)) })
+}
+
+/// Whether run `id`'s session takes no words but its own prompt's: a batch's integration task's, a Supervisor round's
+/// (terminum-boss.md AC-322).
+pub(crate) fn takes_only_its_prompt(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
+    Ok(matches!(runs::started(tx, id)?.0, runs::How::Integration | runs::How::Supervisor))
+}
+
+impl<const SECS: u64> Typed<SECS> {
+    /// Whether words typed into pane `key` within `last` wait for its agent's hook to say them.
+    pub(crate) fn awaited(&self, key: &str, last: Duration) -> bool {
+        self.0.lock().iter().any(|(k, _, at)| k == key && at.elapsed() < last)
+    }
 }
 
 /// Pastes `text` into pane `key` as `who`'s and sends it, only while the pane holds `conversation`, its turn over, its

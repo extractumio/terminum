@@ -10,7 +10,7 @@ use super::{arg, bossasked, supervisor, Actor};
 use crate::app::Shared;
 use crate::boss::kept::{self, Facts, Kept};
 use crate::boss::{typing, HANDS_OFF};
-use crate::dispatcher::{front, runs, Missed};
+use crate::dispatcher::{front, runs, takes_only_its_prompt, Missed};
 use crate::tasks::api::store;
 use crate::tasks::ops;
 
@@ -49,7 +49,7 @@ fn to(tx: &Transaction, project: &str, args: &Value) -> Result<(String, Vec<Stri
         return Err(format!("Not typed: {name} is closed."));
     }
     let (tasks, run) = kept::work(tx, &key)?;
-    let its_own = match &run { Some(run) => runs::takes_only_its_prompt(tx, &run.id)?, None => false };
+    let its_own = match &run { Some(run) => takes_only_its_prompt(tx, &run.id)?, None => false };
     if its_own || supervisor::marked(tx, &key)?.is_some() {
         return Err(format!("Not typed: {name} is a Supervisor's session or an integration task's: those take no words but their own prompt's."));
     }
