@@ -47,7 +47,7 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
       last.append(go, el("span", "schedage", age(s.report.at)));
     }
     if (s.unread) last.append(el("span", "schedunread", `${s.unread} unread`));
-    if (s.skipped) last.append(el("span", "schedskips", `skipped ${s.skipped}`));
+    if (s.skipped) last.append(Object.assign(el("span", "schedskips", `skipped ${s.skipped}`), { title: `Due times that ran nothing since ${s.key} last ran: Scheduled, in the Message history, says why` }));
     if (s.failed_why) last.append(el("span", "schedfailed", s.failed_why));   // its last run did not start: the next firing tries again
     c.append(...[top, Object.assign(el("div", "ctitle", s.title), { title: s.title }), foot, last.children.length ? last : null].filter(Boolean));
     c.title = `${s.key} · set by ${s.author_name || "you"}`;
@@ -74,11 +74,14 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
     return b;
   }
 
-  /** The folded strip's line: how many, and the next run of them ("3 · next SCH-2 today 03:00"), or none. */
+  /** The folded strip's line: how many, which of them skip runs, and the next run of them ("3 · SCH-1 skipped 4 ·
+   *  next SCH-2 today 03:00", "3 · 2 skip runs · …"), or none. */
   function summary(mine) {
     if (!mine.length) return "none";
-    const soonest = mine.filter((s) => !s.paused && s.next.length).reduce((a, s) => (!a || s.next[0] < a.next[0] ? s : a), null);
-    return soonest ? `${mine.length} · next ${soonest.key} ${soonest.next_words[0]}` : String(mine.length);
+    const on = mine.filter((s) => !s.paused), behind = on.filter((s) => s.skipped);
+    const soonest = on.filter((s) => s.next.length).reduce((a, s) => (!a || s.next[0] < a.next[0] ? s : a), null);
+    return [mine.length, behind.length > 1 ? `${behind.length} skip runs` : behind.length && `${behind[0].key} skipped ${behind[0].skipped}`,
+      soonest && `next ${soonest.key} ${soonest.next_words[0]}`].filter(Boolean).join(" · ");
   }
 
   /** Anew only when what it shows changed. */

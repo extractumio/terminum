@@ -76,7 +76,9 @@ fn ac162_a_task_of_it_in_progress_skips_the_firing_and_one_waiting_for_a_human_d
         ops::move_to(tx, DISPATCHER, &id, "WAIT FOR HUMAN", NOW + 41 * 60)?;
         let (next, _) = made(decide(tx, &s, NOW + 55 * 60, false)?);
         assert_ne!(next, id, "its last one waits for a human: the schedule goes on");
-        assert_eq!(schedules::listed(tx, NOW + 55 * 60)?[0]["skipped"], 0, "skips count since the last task made");
+        assert_eq!(schedules::listed(tx, NOW + 55 * 60)?[0]["skipped"], 2, "its agent has not taken it yet");
+        schedules::taken(tx, &ops::key_of(tx, &next)?)?;
+        assert_eq!(schedules::listed(tx, NOW + 56 * 60)?[0]["skipped"], 0, "skips count since the last one that ran");
         Ok(())
     }).unwrap();
 }

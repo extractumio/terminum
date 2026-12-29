@@ -525,8 +525,10 @@ Routines, the board's word for them, are a strip over the columns; its + opens o
   to DONE and the result waits unread in your Inbox as a report (every one stays), or it asks you
   with `ask_human`. Its card says SCH-1, its last report and how many are unread.
 - **No run**: a firing while a task of it still runs is skipped (counted on the card); one while
-  a task of it waits for room replaces that wait, unless you ran that task yourself; one missed while the Mac slept is not run on wake; one that cannot start (no folder, no hooks,
-  agent gone) fails its task and says why, and the next firing tries again.
+  a task of it waits for room replaces that wait and, when that task never ran, its card (counted
+  too), unless you ran that task yourself; one missed while the Mac slept is not run on wake; one
+  that cannot start (no folder, no hooks, agent gone) fails its task and says why, and the next
+  firing tries again.
 - **Run now** starts one at once; the cadence stays.
 - A schedule in Default runs in no project: its agent reaches only its own task. An agent keeps
   one slot for every two of its schedules not paused, shared by them; with no room, a schedule's

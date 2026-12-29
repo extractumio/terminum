@@ -222,3 +222,23 @@ async fn ac162_a_walk_does_not_press_a_firing_that_run_now_presses() {
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A firing left made by a terminumd that ended, found later than its time: FAILED, but one archived meanwhile stays as it is.
+#[tokio::test]
+async fn ac162_a_task_archived_before_its_late_press_stays_as_it_is() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-late-archived");
+    let ids = store(&app, |tx| {
+        let (s, then) = (schedule(tx, 1, every_15()), ops::now() - LATE - 60);
+        schedules::pause(tx, &s.id, "for the test", then)?;
+        let made = [(); 2].map(|()| super::made(tx, &s, (then, 0), "Run now.", Some(HUMAN), then).unwrap().0);
+        ops::archive(tx, HUMAN, &made[0], true, then)?;
+        Ok(made)
+    }).await.unwrap();
+    due(&app).await;
+    let is = app.tasks.with(|tx| ids.iter().map(|id| Ok(ops::get(tx, id)?.status)).collect::<Result<Vec<_>, String>>()).unwrap();
+    let fires = app.tasks.with(|tx| crate::tasks::schedulesapi::fires_of(tx, None, None, 2)).unwrap();
+    assert_eq!((is[0].as_str(), &fires[1]["state"]), ("IN PROGRESS", &json!("called off")), "a human archived it");
+    assert_eq!((is[1].as_str(), &fires[0]["state"]), ("FAILED", &json!("failed")));
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}

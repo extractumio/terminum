@@ -10,11 +10,11 @@ fn agent_a(tx: &rusqlite::Transaction) -> crate::tasks::agents::Agent {
     agents::in_project(tx, "a", "default").unwrap().unwrap()
 }
 
-/// Task `id` waits for agent `a`, pressed with `press`; its firing started, so only the wait stands behind it.
+/// Task `id` waits for agent `a`, pressed with `press`; its firing, just made, started: only the wait stands behind it.
 fn waiting(tx: &rusqlite::Transaction, id: &str, press: serde_json::Value) -> i64 {
     let t = ops::get(tx, id).unwrap();
     waits::add(tx, &t, "a", "default", &press, NOW).unwrap();
-    tx.execute("UPDATE schedule_fires SET state = 'started' WHERE task = ?1", [&t.key]).unwrap();
+    tx.execute("UPDATE schedule_fires SET state = 'started' WHERE task = ?1 AND state = 'made'", [&t.key]).unwrap();
     waits::of_task(tx, &t.key).unwrap().unwrap().pos
 }
 
@@ -69,12 +69,104 @@ fn ac162_a_newer_firing_supersedes_a_waiting_task_and_takes_its_place() {
         assert!(waits::of_task(tx, &t.key)?.is_none());
         let words = format!("Superseded by {new}, a newer run of SCH-1, while it waited for room.");
         assert!(ops::history(tx, &old)?.as_array().unwrap().iter().any(|e| e["text"] == words), "{words}");
+        assert!(t.archived_at.is_some(), "no agent took it: the one that waits now stands in its place");
+        let fires = crate::tasks::schedulesapi::fires_of(tx, Some("SCH-1"), None, 10)?;
+        assert_eq!((fires[1]["state"].as_str(), fires[1]["why"].as_str()), (Some("called off"), Some(words.as_str())), "the Scheduled page says why");
         // a manager's run_task of a task of it: superseded the same way; one waiting in WAIT FOR HUMAN stays there
         ops::move_to(tx, DISPATCHER, &new, "WAIT FOR HUMAN", NOW + 26 * 60)?;
         waiting(tx, &new, json!({"agent": "a", "how": "run", "manager": "m"}));
         let (newer, _) = made(decide(tx, &s, NOW + 40 * 60, false)?);
-        assert_eq!(ops::get(tx, &new)?.status, "WAIT FOR HUMAN");
+        let t = ops::get(tx, &new)?;
+        assert_eq!((t.status.as_str(), t.archived_at), ("WAIT FOR HUMAN", None));
         assert!(waits::of_task(tx, &ops::key_of(tx, &new)?)?.is_none(), "{newer} took its place");
+        assert_eq!(crate::tasks::schedulesapi::fires_of(tx, Some("SCH-1"), None, 10)?[1]["state"], "called off", "it ran nothing, in whatever column");
+        Ok(())
+    }).unwrap();
+}
+
+/// An agent full for three firings, then free: one card all the while, the routine's card counting those that ran nothing.
+#[test]
+fn ac162_an_agent_that_stays_full_leaves_one_card_and_a_count() {
+    open("fire-full").with(|tx| {
+        let s = schedule(tx, 1, every_15());
+        let card = |tx: &rusqlite::Transaction, at: i64| schedules::listed(tx, NOW + at * 60).map(|l| (l[0]["skipped"].clone(), l[0]["failed_why"].clone()));
+        let on_board = |tx: &rusqlite::Transaction| ops::rows(tx, "SELECT slug FROM tasks WHERE archived_at IS NULL", [], |r| r.get::<_, String>(0));
+        let mut last = String::new();
+        for (n, at) in [10, 25, 40].into_iter().enumerate() {
+            last = made(decide(tx, &s, NOW + at * 60, false)?).0;
+            waiting(tx, &last, json!({"agent": "a", "how": "schedule"}));
+            assert_eq!(on_board(tx)?, [last.clone()], "one card, the one that waits");
+            assert_eq!(card(tx, at)?, (json!(n), serde_json::Value::Null), "those superseded before it ran nothing");
+        }
+        // the human calls off the one that waits: nothing of the four ran, and the next firing takes its card too
+        let key = ops::key_of(tx, &last)?;
+        waits::call_off(tx, &key, "The human called off its wait for Opus reviewer.")?;
+        assert_eq!((on_board(tx)?, card(tx, 41)?), (vec![last], (json!(3), json!("The human called off its wait for Opus reviewer."))));
+        let next = made(decide(tx, &s, NOW + 55 * 60, false)?).0;
+        assert_eq!((on_board(tx)?, card(tx, 55)?), (vec![next.clone()], (json!(3), serde_json::Value::Null)));
+        // four due times pass while the Mac sleeps, and the next is in time: each is counted, before and after its supersession
+        waiting(tx, &next, json!({"agent": "a", "how": "schedule"}));
+        let late = made(decide(tx, &s, NOW + 130 * 60, false)?).0;
+        waiting(tx, &late, json!({"agent": "a", "how": "schedule"}));
+        assert_eq!(card(tx, 130)?.0, 8, "one more superseded and four missed");
+        let last = made(decide(tx, &s, NOW + 145 * 60, false)?).0;
+        assert_eq!(card(tx, 145)?.0, 9);
+        // room: its agent takes it
+        schedules::taken(tx, &ops::key_of(tx, &last)?)?;
+        assert_eq!(card(tx, 146)?.0, 0, "it ran");
+        Ok(())
+    }).unwrap();
+}
+
+/// A start that failed is a try: what ran nothing before it is not counted again when a manager's press of it waits.
+#[test]
+fn ac162_a_failed_start_that_waits_again_keeps_its_reason_and_the_count() {
+    open("fire-tried").with(|tx| {
+        let s = schedule(tx, 1, every_15());
+        let skipped = |tx: &rusqlite::Transaction| schedules::listed(tx, NOW).map(|l| l[0]["skipped"].clone());
+        let (first, _) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        waiting(tx, &first, json!({"agent": "a", "how": "schedule"}));
+        let Next::Run(tried, fire, _) = decide(tx, &s, NOW + 25 * 60, false)? else { panic!("no task made") };
+        not_started(tx, &tried, fire, "Billing has no folder: set it in its window.")?;
+        assert_eq!(skipped(tx)?, 0);
+        waiting(tx, &tried, json!({"agent": "a", "how": "run", "manager": "m"}));
+        assert_eq!(skipped(tx)?, 0, "it was tried");
+        made(decide(tx, &s, NOW + 40 * 60, false)?);
+        let fires = crate::tasks::schedulesapi::fires_of(tx, Some("SCH-1"), None, 10)?;
+        assert_eq!((fires[1]["state"].as_str(), fires[1]["why"].as_str()), (Some("failed"), Some("It did not start: Billing has no folder: set it in its window.")));
+        assert!(ops::get(tx, &tried)?.archived_at.is_some(), "it never ran");
+        Ok(())
+    }).unwrap();
+}
+
+/// A session of the human's or an agent's linked to a task that waits: work began there, and its card stays.
+#[test]
+fn ac162_a_waiting_task_somebody_linked_a_session_to_keeps_its_card() {
+    open("fire-linked").with(|tx| {
+        let s = schedule(tx, 1, every_15());
+        let (old, _) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        waiting(tx, &old, json!({"agent": "a", "how": "schedule"}));
+        ops::link(tx, HUMAN, &old, Some("tmux:local:t:%7"), NOW + 11 * 60)?;
+        made(decide(tx, &s, NOW + 25 * 60, false)?);
+        assert_eq!(ops::get(tx, &old)?.archived_at, None, "a session works on it");
+        Ok(())
+    }).unwrap();
+}
+
+/// A task that ran, by its agent or by a human's RUN, and waits again by the manager's press: superseded, its card stays.
+#[test]
+fn ac162_a_superseded_task_that_ran_before_keeps_its_card() {
+    open("fire-ran").with(|tx| {
+        let s = schedule(tx, 1, every_15());
+        let (old, _) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        ops::move_to(tx, DISPATCHER, &old, "FAILED", NOW + 11 * 60)?;
+        ops::move_to(tx, HUMAN, &old, "IN PROGRESS", NOW + 12 * 60)?;
+        waiting(tx, &old, json!({"agent": "a", "how": "run", "manager": "m"}));
+        made(decide(tx, &s, NOW + 25 * 60, false)?);
+        let t = ops::get(tx, &old)?;
+        assert_eq!((t.status.as_str(), t.archived_at), ("FAILED", None), "work was done on it");
+        let fires = crate::tasks::schedulesapi::fires_of(tx, Some("SCH-1"), None, 10)?;
+        assert_eq!(fires[1]["state"], "started", "its firing ran");
         Ok(())
     }).unwrap();
 }
