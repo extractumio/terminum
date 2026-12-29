@@ -62,7 +62,8 @@ fn ac113_the_last_session_of_a_server_closed_says_who_closed_it() {
             ids.push(t.id);
         }
         for pane in ["%1", "%9"] {
-            assert_eq!(closed_in(tx, &format!("{PREFIX}{pane}"), "alex", 2)?, None, "no run of Dispatcher's");
+            let key = format!("{PREFIX}{pane}");
+            Stood::read(tx, &key)?.end(tx, &key, "alex", 2)?;
         }
         assert_eq!(crate::tasks::projects::links_dropped(tx, PREFIX, 2)?, 2);
         assert_eq!(why(tx, &ids[0])?, "Its session was closed by alex with this task open, without a result.");
@@ -88,22 +89,30 @@ fn back(tx: &Transaction, id: &str) -> Result<Vec<Act>, String> {
 }
 
 /// Closed in terminum, a window ends its run at once: its server, which ends with its last window and comes back as another,
-/// or is restored with that window made again, finds nothing there to resume.
+/// or is restored with that window made again, finds nothing there to resume. Nor does one that is back before the close is written.
 #[test]
 fn ac205_a_run_whose_window_was_closed_with_its_server_is_not_resumed() {
-    for restored in [false, true] {
+    for (restored, first) in [(false, false), (true, false), (false, true), (true, true)] {
         crate::tasks::store::Store::open(crate::testutil::fresh_store_path("closed-run-last")).with(|tx| {
             let (closed, mine) = at_work(tx, "1", &["IN PROGRESS", "DONE"])?;
             let (cut_off, other) = at_work(tx, "2", &["IN PROGRESS"])?;
-            assert_eq!(closed_in(tx, &format!("{PREFIX}%1"), "alex", 4)?.map(|r| r.id), Some(closed.clone()));
-            if restored {
-                crate::tasks::projects::links_restored(tx, PREFIX, &[("%1".into(), "%7".into()), ("%2".into(), "%8".into())], 5)?;
-                assert_eq!(runs::by_id(tx, &closed)?.pane_key, Some(format!("{PREFIX}%7")), "still a worker's pane (terminum-agents.md AC-174)");
+            let key = format!("{PREFIX}%1");
+            let stood = Stood::read(tx, &key)?;
+            let server_is_back = || if restored {
+                crate::tasks::projects::links_restored(tx, PREFIX, &[("%1".into(), "%7".into()), ("%2".into(), "%1".into())], 5)
             } else {
-                crate::tasks::projects::links_dropped(tx, PREFIX, 5)?;
+                crate::tasks::projects::links_dropped(tx, PREFIX, 5)
+            };
+            if first {
+                server_is_back()?;
+                stood.end(tx, &key, "alex", 5)?;
+            } else {
+                stood.end(tx, &key, "alex", 4)?;
+                server_is_back()?;
             }
             assert_eq!([&mine[0], &mine[1], &other[0]].map(|id| ops::get(tx, id).unwrap().status), ["FAILED", "DONE", "IN PROGRESS"], "what was done stays done");
             assert_eq!((runs::by_id(tx, &closed)?.state, why(tx, &mine[0])?.as_str()), (Phase::Closed, "Its window was closed by alex."));
+            assert_eq!(runs::by_id(tx, &closed)?.pane_key, restored.then(|| format!("{PREFIX}%7")), "made again, still a worker's pane (terminum-agents.md AC-174)");
             assert_eq!(back(tx, &closed)?, []);
             assert_eq!(back(tx, &cut_off)?, [Act::Resume { identity: "b2".into() }], "the server ended under the other, which goes on");
             Ok(())
@@ -111,20 +120,48 @@ fn ac205_a_run_whose_window_was_closed_with_its_server_is_not_resumed() {
     }
 }
 
-/// One closed while it starts is its start's to fail, and says who closed it before its server's end can drop the pane it is known by.
+/// One closed while it starts says who closed it, as a start that failed, or as a run at work when its agent took it just then.
 #[tokio::test]
 async fn ac113_a_window_closed_while_its_run_starts_says_who_closed_it() {
     let (root, app) = crate::testutil::app_with_tasks("closed-starting");
-    let id = app.tasks.with(|tx| {
-        let (r, tasks) = runs::tests::working(tx, "1", &["starting"]);
-        runs::change(tx, &r.id, |r| r.state = Phase::Starting)?;
-        Ok(tasks[0].id.clone())
+    for (pane, took, words) in [("1", false, "Session did not start: its window was closed by alex"), ("2", true, "Its window was closed by alex.")] {
+        let key = format!("{PREFIX}%{pane}");
+        let (stood, run, id) = app.tasks.with(|tx| {
+            let (r, tasks) = runs::tests::working(tx, pane, &["starting"]);
+            runs::change(tx, &r.id, |r| r.state = Phase::Typed)?;
+            let stood = Stood::read(tx, &key)?;
+            if took {
+                runs::change(tx, &r.id, |r| r.state = Phase::Working)?;
+            }
+            Ok((stood, r.id, tasks[0].id.clone()))
+        }).unwrap();
+        stood.ends(&app, &key, "alex").await;
+        app.tasks.with(|tx| {
+            assert_eq!((ops::get(tx, &id)?.status.as_str(), why(tx, &id)?.as_str(), runs::by_id(tx, &run)?.state), ("FAILED", words, Phase::Closed));
+            Ok(())
+        }).unwrap();
+    }
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A resume on its way as its run's window is closed starts nothing over that.
+#[tokio::test]
+async fn ac205_a_close_stops_the_resume_that_is_being_prepared() {
+    use crate::dispatcher::{api::Press, goes_on::resume_with_slot};
+    let (root, app) = crate::testutil::app_with_tasks("closed-resuming");
+    let folder = root.display().to_string();
+    let (run, task) = app.tasks.with(|tx| {
+        let (id, tasks) = at_work(tx, "1", &["IN PROGRESS"])?;
+        Ok((runs::change(tx, &id, |r| r.folder = folder)?, ops::get(tx, &tasks[0])?))
     }).unwrap();
     let key = format!("{PREFIX}%1");
-    app.dispatcher.closers.did(&key, "alex");
-    ended(&app, &key, "alex").await;
+    app.tasks.with(|tx| Stood::read(tx, &key)?.end(tx, &key, "alex", 5)).unwrap();
+    let press = Press::resumed(runs::How::Run, HUMAN);
+    let refused = resume_with_slot(&app, &run, std::slice::from_ref(&task), "go on".to_string().into(), press, || {}).await.unwrap_err();
+    assert_eq!(refused, "The session was closed while Run was being prepared: run it again.");
     app.tasks.with(|tx| {
-        assert_eq!((ops::get(tx, &id)?.status.as_str(), why(tx, &id)?.as_str()), ("FAILED", "Session did not start: its window was closed by alex"));
+        assert_eq!((runs::last_of(tx, &task.key)?.unwrap().id, ops::get(tx, &task.id)?.status.as_str()), (run.id.clone(), "FAILED"));
         Ok(())
     }).unwrap();
     drop(app);

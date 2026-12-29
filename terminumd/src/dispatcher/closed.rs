@@ -37,10 +37,15 @@ pub(super) fn window_closed(who: Option<&str>) -> String {
     }
 }
 
+/// Why a run did not start, its window closed by `who` meanwhile.
+fn closed_by(who: &str) -> String {
+    format!("its window was closed by {who}")
+}
+
 /// Why run `r` did not start, its window gone.
 pub(super) fn start_lost(app: &Shared, r: &Run) -> String {
     match r.pane_key.as_deref().and_then(|key| app.dispatcher.closers.who(key)) {
-        Some(who) => format!("its window was closed by {who}"),
+        Some(who) => closed_by(&who),
         None => "its window is gone".to_string(),
     }
 }
@@ -85,11 +90,17 @@ async fn close_now(app: &Shared, key: &str, who: &str) -> Result<(), String> {
     let closers = &app.dispatcher.closers;
     let before = closers.who(key);
     closers.asked(key, who);
+    // what stands in it, read first: a server that ends with it takes its links along
+    let pane = key.to_string();
+    let stood = super::store(app, move |tx| Stood::read(tx, &pane)).await;
     let done = crate::page::sessions::kill(app, key).await;
     match &done {
         Ok(()) => {
             closers.did(key, who);
-            ended(app, key, who).await;
+            match stood {
+                Ok(stood) => stood.ends(app, key, who).await,
+                Err(error) => tracing::warn!(event = "session.closed", key = %key, by = %who, error = %error),   // left to its walk or its list
+            }
         }
         Err(error) => {
             tracing::warn!(event = "session.not_closed", key = %key, by = %who, error = %error);
@@ -101,29 +112,40 @@ async fn close_now(app: &Shared, key: &str, who: &str) -> Result<(), String> {
     done
 }
 
-/// Session `key`, closed by `who`: what stood in it ends at once, not when a list or a walk misses its pane. It may have been
-/// its tmux server's last: that ends with it and comes back as another, which a run at work would resume in (AC-205).
-async fn ended(app: &Shared, key: &str, who: &str) {
-    let (closed, by) = (key.to_string(), who.to_string());
-    match super::store(app, move |tx| closed_in(tx, &closed, &by, ops::now())).await {
-        Ok(Some(run)) if run.is_starting() => super::start::did_not_start(app, &run, None, super::start::StartMiss::Gone).await,
-        Ok(_) => crate::tasks::api::told(app, ""),
-        Err(error) => tracing::warn!(event = "session.closed", key = %key, by = %who, error = %error),   // its walk or its list ends them
-    }
+/// What stands in a session as it is closed in terminum: the Dispatcher run of its window, the tasks (store keys) linked to it.
+pub(crate) struct Stood {
+    run: Option<Run>,
+    tasks: Vec<String>,
 }
 
-/// The Dispatcher run in session `key`, closed by `who`, ends by the walk's own rule for a window that is gone, and a task IN
-/// PROGRESS linked to it fails. That run as it stood: one still starting is left to its start, which says why.
-pub(crate) fn closed_in(tx: &Transaction, key: &str, who: &str, now: i64) -> Result<Option<Run>, String> {
-    let stood = runs::in_pane(tx, key)?;
-    if let Some(mut run) = stood.clone().filter(|r| !r.is_starting()) {
-        let acts = plan::step(&mut run, &plan::Facts { closed_by: Some(who.to_string()), ..Default::default() });
-        runs::save(tx, &run)?;
-        acts.into_iter().try_for_each(|act| super::walk::written(tx, &mut run, act).map(drop))?;
+impl Stood {
+    pub(crate) fn read(tx: &Transaction, key: &str) -> Result<Self, String> {
+        Ok(Self { run: runs::in_pane(tx, key)?, tasks: rows(tx, "SELECT id FROM tasks WHERE session_key = ?1", [key], |r| r.get(0))? })
     }
-    let tasks: Vec<String> = rows(tx, "SELECT id FROM tasks WHERE session_key = ?1", [key], |r| r.get(0))?;
-    tasks.iter().try_for_each(|task| gone(tx, task, (key, Some(who)), now).map(drop))?;
-    Ok(stood)
+
+    /// Session `key` was closed by `who`: this ends at once, not when a list or a walk misses its pane. It may have been its
+    /// tmux server's last: that ends with it and comes back as another, which a run at work would resume in (AC-205).
+    async fn ends(self, app: &Shared, key: &str, who: &str) {
+        if let Some(run) = self.run.as_ref().filter(|r| r.is_starting()) {
+            // nothing, when its agent took it meanwhile: it ends below then, as one at work
+            super::start::did_not_start(app, run, None, super::start::StartMiss::Other(&closed_by(who))).await;
+        }
+        let (closed, by) = (key.to_string(), who.to_string());
+        if let Err(error) = super::store(app, move |tx| self.end(tx, &closed, &by, ops::now())).await {
+            tracing::warn!(event = "session.closed", key = %key, by = %who, error = %error);
+        }
+        crate::tasks::api::told(app, "");
+    }
+
+    /// The run ends by the walk's own rule for a window that is gone, and a task IN PROGRESS that no run holds fails.
+    pub(crate) fn end(&self, tx: &Transaction, key: &str, who: &str, now: i64) -> Result<(), String> {
+        if let Some(mut run) = self.run.as_ref().map(|r| runs::by_id(tx, &r.id)).transpose()?.filter(|r| !r.is_over()) {
+            let acts = plan::step(&mut run, &plan::Facts { closed_by: Some(who.to_string()), ..Default::default() });
+            runs::save(tx, &run)?;
+            acts.into_iter().try_for_each(|act| super::walk::written(tx, &mut run, act).map(drop))?;
+        }
+        self.tasks.iter().try_for_each(|task| gone(tx, task, (key, Some(who)), now).map(drop))
+    }
 }
 
 /// A list read takes up to this long (over ssh): one read within it of a task's last move or link may predate the
