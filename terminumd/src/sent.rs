@@ -31,7 +31,7 @@ const HINTS: usize = 4;
 /// Quotes asked about kept per pane (AC-37), and the most of one's text kept.
 const ASKED: usize = 100;
 const ASKED_TEXT: usize = 4000;
-/// How long what a manager typed waits for its agent's hook to say it, in seconds: a busy agent queues a prompt to its turn's end.
+/// How long what a manager or a Boss typed waits for its agent's hook to say it, in seconds: a busy agent queues a prompt to its turn's end.
 const MANAGER_FOR: u64 = 30 * 60;
 
 pub struct Sent {
@@ -43,6 +43,8 @@ pub struct Sent {
     /// what a project's manager typed with Enter into a pane (send_to_session): its agent's hook says it as a
     /// prompt, the manager's message (AC-147)
     pub managers: crate::dispatcher::Typed<MANAGER_FOR>,
+    /// what terminumd typed there for a project's Boss, its first line with it (terminum-boss.md AC-322)
+    pub bosses: crate::dispatcher::Typed<MANAGER_FOR>,
     write: Mutex<()>,
 }
 
@@ -60,7 +62,7 @@ pub use redaction::{redact, redact_json, redact_lines};
 
 impl Sent {
     pub fn new(root: PathBuf) -> Sent {
-        Sent { root, last: Mutex::default(), hints: Mutex::default(), managers: Default::default(), write: Mutex::default() }
+        Sent { root, last: Mutex::default(), hints: Mutex::default(), managers: Default::default(), bosses: Default::default(), write: Mutex::default() }
     }
 
     /// A project's folder: its answers' ends, quotes and asked quotes.

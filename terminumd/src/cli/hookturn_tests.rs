@@ -61,6 +61,12 @@ fn ac285_a_prompt_marks_its_turn_working_and_its_own_end_marks_it_over() {
             pane.say(agent, end, "s1", turn);
             assert_eq!(pane.mark(), format!("{agent} s1 {turn} over"));
         }
+        // terminum-boss.md AC-322: an end whose last words ask the user says so
+        pane.say(agent, "UserPromptSubmit", "s1", "t4");
+        let mut asks = pane.event(agent, "Stop", "s1", "t4");
+        asks["asks"] = json!(true);
+        keep(&asks, At::Last);
+        assert_eq!(pane.mark(), format!("{agent} s1 t4 asked"));
     }
 }
 

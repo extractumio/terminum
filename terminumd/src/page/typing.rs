@@ -144,6 +144,9 @@ fn queue(app: &Shared, page: &Arc<Page>, item: Typed) {
     }
     let mut st = page.state.lock();
     let (key, server) = (item.key.clone(), item.server.clone());
+    if item.mouse.is_empty() {
+        app.inputs.human(&key);                        // before they wait behind another pane's: no act goes in first
+    }
     match st.queue.push(item) {
         None => {
             drop(st);
@@ -433,6 +436,21 @@ mod tests {
         assert_eq!(q.batch(&other).unwrap().len(), 1, "the same key on another server stays its own");
         assert!(q.batch(&local).is_none() && q.batch(&host).is_none() && q.batch(&other).is_none());
         assert!(q.lanes.is_empty(), "each lane ended with its runner");
+    }
+
+    /// terminum-boss.md AC-322: a key that waits behind another pane's paste holds back what terminumd would type there.
+    #[tokio::test]
+    async fn ac322_a_key_counts_as_the_human_s_from_the_moment_it_waits() {
+        let (root, app) = crate::testutil::app("typing-waits");
+        let (page, _rx) = crate::page::Pages::default().add(Default::default(), String::new(), super::super::trace::Recorder::new(root.join("trace"))).unwrap();
+        let before = std::time::Instant::now();
+        let of = |key: &str, data: &str, mouse: &[u8]| { let mut t = item(data, mouse); t.key = key.into(); t };
+        // one thread: no lane's runner has begun yet
+        queue(&app, &page, of("k1", "a", b""));
+        queue(&app, &page, of("k2", "", b"mouse"));
+        assert!(app.inputs.human_since("k1", before) && !app.inputs.human_since("k2", before), "a key, not a wheel");
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

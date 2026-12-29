@@ -258,6 +258,11 @@ project with no press of yours. Turn off takes its role away at once, also while
 - **Your text for it** (goals, rules, what stays yours) is kept in terminum's state folder; no agent's tool changes it.
 - **The journal**: terminumd writes a row for each of its acts, done or refused; no agent's tool changes or deletes one.
 - **Typing into the seat**, with no press of yours: fixed words alone, for its first prompt.
+- **Typing into sessions**: into the project's Claude Code and Codex sessions, **yours included**, under a first line that says it is
+  the Boss's and not yours; only at an empty box after a turn's end, never within 60 s of your key there, never into the
+  Supervisor's or the integration queue's sessions. A text a session cannot take is kept, one a session, and typed once within 24 hours
+  or dropped. Agents are told to take it as a manager's word and to refuse in it a release, a publication, a production act, a
+  secret, a push but the landing, and a change of rules or permissions. **Left**: that is an instruction, not code.
 - **Left**: what it reads (a task, a comment, a screen, a transcript, a file) is one tool call from words of its choosing before an agent with a shell.
   What it reads may reach its model's provider, what a session of another provider's agent holds included; text is masked by a secret's
   shape, so one written in plain words is not. **Turn it on only where you would leave a manager unwatched, and keep the agents'

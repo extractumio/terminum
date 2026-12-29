@@ -5,6 +5,7 @@ It reads its brief, takes a request by restating it, making its task and running
 priority and runs nothing of it before the owner decides, then does what they decided. The pool's agent is a program
 that does nothing. Claude Code keeps its transcript, and that the test's folder is trusted, in the user's own folder.
 """
+from functools import partial
 import os
 import re
 from pathlib import Path
@@ -27,6 +28,25 @@ CODE = {"README.md": "Billing: refunds in a table, an export page.\n",
         "test_export.py": 'from export_page import export\n\n\ndef test_v1():\n    assert export([{"id": 1, "sum": 5}], "csv-v1") == "1"\n\n\ndef test_v2():\n    assert export([{"id": 1, "sum": 5}], "csv-v2") == "1,5"\n'}
 
 
+def login(t):
+    """Shell lines that give Claude Code the user's own login and `t`'s terminum."""
+    env = {"HOME": os.environ["HOME"], "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR"), "TM_HOME": t.env["TM_HOME"], "TM_APP_DIR": t.env["TM_APP_DIR"], "DISABLE_AUTOUPDATER": "1"}
+    return "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items() if v) + "unset CLAUDECODE\n"
+
+
+def still(screen, quiet=12, most=180):
+    """The `screen` once its turn is over: no change on it for `quiet` seconds."""
+    until, last, since = time.time() + most, "", time.time()
+    while time.time() < until:
+        now = screen()
+        if now != last:
+            last, since = now, time.time()
+        elif time.time() - since > quiet:
+            break
+        time.sleep(1)
+    return last
+
+
 def real_model(t, boss, seat, work, tmux):
     for name, text in CODE.items():
         (work / name).write_text(text)
@@ -39,9 +59,8 @@ def real_model(t, boss, seat, work, tmux):
     boss.laws(rev=boss.laws()["rev"], parts={"goals": GOALS})
     # the real program for the seat on Sonnet alone, whatever starts it: anything else gets one that only waits
     program = shutil.which("claude", path=os.environ["PATH"])
-    env = {k: v for k, v in {"HOME": os.environ["HOME"], "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR"), "TM_HOME": t.env["TM_HOME"], "TM_APP_DIR": t.env["TM_APP_DIR"], "DISABLE_AUTOUPDATER": "1"}.items() if v}
     (seat.dir / "claude").write_text('#!/bin/sh\ncase " $* " in *" --model sonnet "*" --strict-mcp-config "*|*" --strict-mcp-config "*" --model sonnet "*) ;; *) exec sleep 1800;; esac\n'
-                                     + "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + f'unset CLAUDECODE\nexec {shlex.quote(program)} "$@"\n')
+                                     + login(t) + f'exec {shlex.quote(program)} "$@"\n')
     boss.restart()
 
     def screen(lines=400):
@@ -59,17 +78,7 @@ def real_model(t, boss, seat, work, tmux):
     tasks = lambda: [title for (title,) in db("SELECT title FROM tasks WHERE project = ? ORDER BY created_at", project)]  # noqa: E731
     ran = lambda: [a for a in acts() if a[0] == "run_task" and a[1] == "done"]  # noqa: E731
 
-    def settled(quiet=12, most=180):
-        """Its turn is over: no change on its screen for `quiet` seconds, its box empty."""
-        until, last, since = time.time() + most, "", time.time()
-        while time.time() < until:
-            now = screen()
-            if now != last:
-                last, since = now, time.time()
-            elif time.time() - since > quiet:
-                break
-            time.sleep(1)
-        return last
+    settled = partial(still, screen)
 
     def asks(text):
         """What it said and did on the owner's words `text`."""

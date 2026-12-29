@@ -212,7 +212,7 @@ exit 1
     let read = || app.tasks.with(|tx| runs::by_id(tx, id)).unwrap();
     let key = read().pane_key.unwrap();
     let pane = key.rsplit(':').next().unwrap();
-    let event = |name, prompt| hooks::heard(&app, &key, &json!({"agent": "codex", "event": name, "session": "unsaved-id", "prompt": prompt}), Whose::Main);
+    let event = |name, prompt| hooks::heard(&app, &key, &json!({"agent": "codex", "event": name, "session": "unsaved-id", "prompt": prompt}), Whose::Main, crate::tasks::store::HUMAN);
     event("SessionStart", "");
     tokio::time::timeout(Duration::from_secs(6), async {
         while read().state != Phase::Asking {

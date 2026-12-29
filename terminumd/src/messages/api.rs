@@ -37,7 +37,7 @@ pub fn filter(q: &HashMap<String, String>) -> Filter {
         from: some("from"),
         to: some("to"),
         projects: q.get("project").filter(|p| !p.is_empty()).map(|p| p.split(',').map(str::to_string).collect()).unwrap_or_default(),
-        sender: some("sender").filter(|s| [crate::tasks::store::HUMAN, crate::tasks::store::DISPATCHER, crate::inputs::MANAGER].contains(&s.as_str())),
+        sender: some("sender").filter(|s| [crate::tasks::store::HUMAN, crate::tasks::store::DISPATCHER, crate::inputs::MANAGER, crate::inputs::BOSS].contains(&s.as_str())),
         kind: some("kind"),
         pane: some("pane"),
         task: some("task").filter(|t| !t.contains(',')),

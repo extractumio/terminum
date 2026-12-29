@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The project window's Boss tab and the seat's menu (`terminum-boss.md` AC-318): only a signed-in page turns a Boss
 //! on or off, answers whether a landing reaches production, or restarts the seat. No tool does. And the Boss panel's
-//! Decisions (AC-321): the journal read, a remark kept with a row; no route changes or deletes one.
+//! Decisions (AC-321): the journal read, a remark kept with a row; no route changes or deletes one. And the texts kept
+//! for sessions (AC-322), each with its Cancel.
 
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rusqlite::Transaction;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::journal::{self, Show};
+use super::kept;
 use super::seat::{self, Change};
 use crate::app::Shared;
 use crate::tasks::agents;
@@ -21,6 +23,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/task-projects/{id}/boss", get(shown).put(set))
         .route("/api/task-projects/{id}/boss/restart", post(restart))
+        .route("/api/task-projects/{id}/boss/texts/{text}", delete(cancel))
         .route("/api/task-projects/{id}/boss/journal", get(rows))
         .route("/api/task-projects/{id}/boss/journal/{row}/remarks", post(remark))
         .merge(super::constitution::routes())
@@ -51,6 +54,7 @@ fn with_row(app: &Shared, project: &str, view: Result<Value, String>) -> Result<
 }
 
 async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(change): Json<Change>) -> Response {
+    let _still = if change.on == Some(false) { Some(super::typing::still(&app).await) } else { None };
     pressed(&app, project, move |tx, p| seat::change(tx, p, &change)).await
 }
 
@@ -77,12 +81,20 @@ struct Asked {
     before: Option<i64>,
 }
 
-/// A page of the journal, whatever the seat's state, which it says too; a project deleted since has its rows still.
+/// The owner's Cancel of a text kept for a session (AC-322).
+async fn cancel(State(app): State<Shared>, Path((project, text)): Path<(String, i64)>) -> Response {
+    let done = store(&app, move |tx| kept::cancel(tx, &project, text)).await;
+    let _ = super::read(&app).await;
+    answer(done.map(|()| json!({"cancelled": text})))
+}
+
+/// A page of the journal and the texts kept now, whatever the seat's state, which it says too; a project deleted since has
+/// its rows still.
 async fn rows(State(app): State<Shared>, Path(project): Path<String>, Query(asked): Query<Asked>) -> Response {
     let (p, up) = (project.clone(), crate::tasks::ops::now() - app.files.started.elapsed().as_secs() as i64);
     let read = snapshot(&app, move |tx| {
         let (rows, more) = journal::page(tx, &p, asked.show, asked.before, up)?;
-        Ok(json!({"name": crate::tasks::ops::project_place(tx, &p).ok().map(|(name, ..)| name), "rows": rows, "more": more}))
+        Ok(json!({"name": crate::tasks::ops::project_place(tx, &p).ok().map(|(name, ..)| name), "rows": rows, "more": more, "kept": kept::list(tx, &p)?}))
     }).await;
     answer(with_row(&app, &project, read))
 }

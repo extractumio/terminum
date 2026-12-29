@@ -219,10 +219,12 @@ impl Hooks {
         if recs.len() >= MOST && !recs.contains_key(key) {
             return None;
         }
-        // a start of the same session (a compaction, a resume) keeps where it began and how it started (AC-153)
+        // a start of the same session (a compaction, a resume) keeps where it began and how it started (AC-153), and a
+        // compaction the turn it came in, which goes on (AC-285)
+        let open = |r: &Rec| if s(ev, "source") == "compact" && r.stopped.is_none() { r.turn.clone() } else { String::new() };
         let mut began = None;
         if recs.get(key).is_some_and(fresh) || name == "SessionStart" {
-            began = recs.remove(key).filter(|r| !session.is_empty() && r.agent == agent && r.session == session).map(|r| (r.start_cwd, r.launch));
+            began = recs.remove(key).filter(|r| !session.is_empty() && r.agent == agent && r.session == session).map(|r| (open(&r), r.start_cwd, r.launch));
         }
         // a start or a prompt makes a record, and any event of a session not seen to end (its record went
         // with a host's link that dropped, or with a restart): a late event of an ended session makes none
@@ -232,8 +234,8 @@ impl Hooks {
         let r = recs.entry(key.to_string()).or_insert_with(|| Rec { agent, session: session.clone(), state: None, tool: String::new(),
             why: String::new(), subs: BTreeSet::new(), at: now, turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
             start_cwd: String::new(), launch: None, front: None });
-        if let Some((start_cwd, launch)) = began {
-            (r.start_cwd, r.launch) = (start_cwd, launch);
+        if let Some(began) = began {
+            (r.turn, r.start_cwd, r.launch) = began;
         }
         let stopped = !turn.is_empty() && r.stopped.as_deref() == Some(turn.as_str());
         if *whose == Whose::Main && of_turn(&name) && !turn.is_empty() {
@@ -285,7 +287,7 @@ impl Hooks {
                 if tool.starts_with("request_user_input_async") {   // it answers at once, the question stands
                     r.asked = true;
                     r.why = s(ev, "message");
-                } else if tool.starts_with("AskUserQuestion") || tool.starts_with("request_user_input") {
+                } else if asks_in_dialog(&tool) {
                     r.state = Some(State::Waiting);
                     r.why = s(ev, "message");
                 } else {
@@ -482,6 +484,7 @@ impl Hooks {
 
 #[path = "hookstate_front.rs"]
 mod front;
+pub(crate) use front::asks_in_dialog;
 
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]

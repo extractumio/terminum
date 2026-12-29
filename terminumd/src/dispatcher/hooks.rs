@@ -52,7 +52,7 @@ pub(crate) fn taking(tx: &rusqlite::Transaction, key: &str) -> Result<Vec<String
 pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: bool) -> Result<(bool, bool), String> {
     let event = ev["event"].as_str().unwrap_or("");
     let session = ev["session"].as_str().filter(|s| good_id(s));
-    let takes_prompt = event == "UserPromptSubmit" && ev["own"] != true
+    let takes_prompt = event == "UserPromptSubmit" && ev["own"] != true && ev["received_boss"] != true
         && (r.is_starting() || r.prompt.as_deref().zip(ev["prompt"].as_str()).is_some_and(|(a, b)| super::same_prompt(a, b)));
     // Codex can report a new session at startup before it saves a conversation (AC-122).
     let confirms_session = if r.kind == "codex" {
@@ -68,8 +68,8 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
     match event {
         "SessionStart" | "SessionEnd" => active = false,
         // the agent's own turn (a background task's end, another session's message, a wakeup it scheduled, as /hook
-        // decided): it works, no one asked for new work
-        "UserPromptSubmit" if ev["own"] == true => r.turn_starts(),
+        // decided), or one a Boss's text began (terminum-boss.md AC-322): it works, no human asked for new work
+        "UserPromptSubmit" if ev["own"] == true || ev["received_boss"] == true => r.turn_starts(),
         "UserPromptSubmit" if takes_prompt => {
             moved = accept(tx, r)?;
             r.prompt = None;
@@ -138,14 +138,16 @@ pub(crate) fn queue(app: &Shared, key: String, event: Value) {
 }
 
 /// Pane `key`'s agent spoke: its run, if Dispatcher started it. A pane with none costs a lookup. Its subagents are
-/// counted from their own events; only the main agent's events of its current turn change the run (AC-127).
-pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose) {
+/// counted from their own events; only the main agent's events of its current turn change the run (AC-127). `sender`:
+/// who typed its prompt.
+pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
     let Some(run) = app.dispatcher.panes.lock().get(key).map(|p| p.run.clone()) else { return };
     app.dispatcher.heard_facts(key, ev);
     match whose {
         Whose::Main => {
             let mut event = ev.clone();
             event["received_run"] = run.into();
+            event["received_boss"] = (sender == crate::inputs::BOSS).into();
             event["received_typed"] = (ev["event"] == "UserPromptSubmit" &&
                 ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
             queue(app, key.to_owned(), event);

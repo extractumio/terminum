@@ -19,6 +19,8 @@ mod stage;
 mod mark;
 #[path = "answer_later_tests.rs"]
 mod kept_later;
+#[path = "answer_boss_tests.rs"]
+mod boss_text;
 use stage::Theirs;
 
 /// A task linked to session `key`, its agent's questions asked there by `conversation`: the task and the question's event.

@@ -60,6 +60,7 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
         // work it started runs on in the background: the turn only pauses
         ("Stop" | "StopFailure" | "Interrupt", At::Last) if ev["background"] != true && !turn.is_empty() => {
             let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
+            let over = if ev["asks"] == true { turnmark::asked(&over) } else { over };
             when(&turnmark::is(&working), &format!("set-option -p -t {pane} {OPTION} '{over}'"), "")
         }
         _ => return None,

@@ -10,7 +10,9 @@ use super::super::tests::{app, task_in, MANAGER, WORKER};
 use super::super::{manager_in, managers, runs, Role};
 use super::*;
 use crate::boss::seat::Change;
+use crate::page::projects::Project;
 use crate::tasks::ops::{self, sql};
+use crate::tasks::projects::{write, Saved};
 
 const SEAT: &str = "tmux:local:t:%9";
 
@@ -18,8 +20,8 @@ const SEAT: &str = "tmux:local:t:%9";
 fn seated(tag: &str) -> (Shared, String) {
     let (app, task) = app(tag);
     app.tasks.with(|tx| {
-        tx.execute("UPDATE projects SET dir = '/w' WHERE id = 'api'", []).map_err(sql)?;
-        tx.execute("INSERT INTO project_members (project, pane_key, place) VALUES ('api', ?1, 9)", [SEAT]).map_err(sql)?;
+        let project = |id: &str, color, dir: &str, members: &[&str]| Project { id: id.into(), name: id.into(), color, host: None, dir: dir.into(), members: members.iter().map(|m| (*m).to_string()).collect() };
+        write(tx, &Saved { list: vec![project("api", 1, "/w", &[SEAT]), project("web", 2, "", &[])], ..Saved::default() })?;
         seat::change(tx, "api", &Change { on: Some(true), agent: Some("a1".into()), ..Change::default() })?;
         let seat = seat::of(tx, "api")?.unwrap();
         assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into(), "--tools".into()], "turned on", 5)?.is_some());

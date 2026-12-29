@@ -26,11 +26,11 @@ pub(super) const NOT_HEARD: &str = "Its session's agent has not been heard from 
 pub(super) const NO_END: &str = "Its session's agent is at work, or its last turn's end was not heard (an interrupt, work in the background): answer in its window, or here after its next turn there.";
 /// Why a kept answer has not gone, in a card's words: the pane holds another conversation.
 pub(super) const ANOTHER: &str = "its session holds another conversation than the one that asked";
-pub(super) const UNREAD: &str = "its session's server is not read now";
+pub(in crate::dispatcher) const UNREAD: &str = "its session's server is not read now";
 /// The task was linked to another session, or to none, while its answer was on its way.
 pub(super) const UNLINKED: &str = "The task is no longer linked to that session.";
 /// How long a kept answer's try waits for a tmux read before its paste: a host that hangs holds up no walk.
-pub(super) const READS: std::time::Duration = std::time::Duration::from_secs(2);
+pub(in crate::dispatcher) const READS: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A task linked to a session the human opened, the conversation that asked it there, and the mark of its + Session's
 /// run, if one.
@@ -75,13 +75,26 @@ fn undelivered(miss: &gate::Miss, lasting: bool) -> Tried {
     missed(&miss.said(), &miss.to_string(), lasting)
 }
 
-fn not_held(why: NotHeld) -> Tried {
-    match why {
-        NotHeld::Other => missed(NOT_THE_ASKER, ANOTHER, true),
-        NotHeld::NotHeard => missed(NOT_HEARD, "its agent has not been heard from since terminum restarted or its host's link dropped: it goes in after its agent's next turn in its window", false),
-        NotHeld::NoEnd => missed(NO_END, "its agent is at work, or its last turn's end was not heard", false),
-        NotHeld::NotRead => missed(NOT_READ, UNREAD, false),
+impl NotHeld {
+    /// It in a few words, `other` where the pane holds another conversation.
+    pub(in crate::dispatcher) fn why(&self, other: &'static str) -> &'static str {
+        match self {
+            NotHeld::Other => other,
+            NotHeld::NotHeard => "its agent has not been heard from since terminum restarted or its host's link dropped: it goes in after its agent's next turn in its window",
+            NotHeld::NoEnd => "its agent is at work, or its last turn's end was not heard",
+            NotHeld::NotRead => UNREAD,
+        }
     }
+}
+
+fn not_held(why: NotHeld) -> Tried {
+    let said = match why {
+        NotHeld::Other => NOT_THE_ASKER,
+        NotHeld::NotHeard => NOT_HEARD,
+        NotHeld::NoEnd => NO_END,
+        NotHeld::NotRead => NOT_READ,
+    };
+    missed(said, why.why(ANOTHER), matches!(why, NotHeld::Other))
 }
 
 /// Tries to type the fixed words of `press` into `theirs`' pane, only while it holds the conversation that asked, on
@@ -102,7 +115,7 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
         Err(why) => return Ok(not_held(why)),
     };
     let typed = if later { Choice::later(&task.id) } else { press.answered.choice.typed(&task.id) };
-    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref() };
+    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref(), asker: asker.as_deref() };
     let open = match gate::open_theirs(app, &server, &pane, by, &typed, since).await {
         Ok(open) => open,
         Err(Undelivered { miss, lasting, .. }) => return Ok(undelivered(&miss, lasting)),
@@ -127,10 +140,7 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
         Ok((new.then_some(comment), chosen))
     }).await?;
     let (id, row) = (task.id.clone(), task.key.clone());
-    let went = open.deliver(&task.id).await;
-    if !matches!(went, Err(Undelivered { pasted: false, .. })) {
-        app.dispatcher.later.typed(key);           // tmux took words there: no other answer's for a minute
-    }
+    let went = open.deliver(crate::inputs::Who::press("dispatcher.answer", &task.id), || async { Ok(()) }).await;
     match went {
         Err(Undelivered { miss, pasted: false, lasting }) => {
             let events: Vec<String> = comment.into_iter().chain(chosen).collect();

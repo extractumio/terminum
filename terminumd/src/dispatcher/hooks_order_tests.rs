@@ -45,7 +45,7 @@ impl Fixture {
     }
 
     fn queue(&self, event: &str, prompt: &str) {
-        heard(&self.app, &self.who.key, &json!({"event": event, "prompt": prompt, "session": "c0ffee"}), Whose::Main);
+        heard(&self.app, &self.who.key, &json!({"event": event, "prompt": prompt, "session": "c0ffee"}), Whose::Main, crate::tasks::store::HUMAN);
     }
 
     async fn drain(&self) {

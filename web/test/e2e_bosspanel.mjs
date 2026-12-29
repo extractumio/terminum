@@ -2,6 +2,7 @@
 // terminum-boss.md AC-321 on the page against a fake terminumd (fake.mjs), wide and on a phone: the Boss panel's
 // Decisions, reached from the Boss tab: the rows by day, newest first, with what each says; the filters; a remark kept
 // with its row, one begun never lost; the next page; the seat's state while it restarts, is off or its project is gone.
+// And AC-322's texts kept for sessions, each with its Cancel.
 import { check, runningIn, until } from "./check.mjs";
 import { contrast } from "../static/contrast.js";
 import { LIGHT, openPage, ORIGIN, shot, SIZES, THEME } from "./fake.mjs";
@@ -42,12 +43,39 @@ const faint = async (page) => (await page.evaluate(() => {
   });
 })).map(([sel, ink, on]) => [sel, ink && contrast(ink, on)]).filter(([, ratio]) => !(ratio >= 4.5));
 
+const TEXTS = [{ id: 4, session: "api · Fix the importer", text: "Apply only findings of P1 and above.\nThen land.", reason: "four rounds, only P3 left", why: "the agent is working", at: NOW - 60, until: NOW + DAY },
+  { id: 5, session: "docs", text: "<i>Stop</i> " + "b".repeat(300), reason: "", why: "its input box holds a draft", at: NOW, until: NOW + DAY }];
+
+/** AC-322: the texts kept for sessions, each with its Cancel, which a refusal keeps with terminumd's words. */
+async function theTexts(page, at, phone, state, asked, name, size) {
+  const kept = () => page.evaluate(() => ({ shown: !!document.getElementById("bosskept").offsetHeight, rows: [...document.querySelectorAll("#bosstexts .bossrow")].map((r) => r.innerText),
+    keys: Math.min(...[...document.querySelectorAll("#bosstexts button")].map((b) => b.getBoundingClientRect().height)), wide: document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("#bosstexts .bossrow")].every((r) => r.scrollWidth <= r.clientWidth + 1),
+    error: document.querySelector("#bosstexts [role=alert]:not([hidden])")?.textContent ?? "" }));
+  check(`AC-322 ${at} with no kept text the panel has no such part`, !(await kept()).shown);
+  state.kept = TEXTS;
+  await page.click("#bossagain");
+  await until(async () => (await kept()).rows.length === 2, 3000);
+  const two = await kept();
+  check(`AC-322 ${at} a kept text says for whom, until when, its words, why it is sent and why it waits`, two.shown && ["api · Fix the importer", "until ", "Apply only findings of P1 and above.\nThen land.", "four rounds, only P3 left", "It waits: the agent is working."].every((w) => two.rows[0].includes(w)) && two.rows[1].includes("<i>Stop</i>") && two.wide && (!phone || two.keys >= 44), JSON.stringify(two));
+  await shot(page, `boss-panel-kept-${name}-${size}`);
+  const cancel = page.getByRole("button", { name: "Cancel the text for api · Fix the importer" });
+  state.refuse = "It is being typed now.";
+  await cancel.click();
+  check(`AC-322 ${at} a refused Cancel says why, the text there still`, await until(async () => (await kept()).error === state.refuse, 3000) && (await kept()).rows.length === 2 && await cancel.isEnabled());
+  delete state.refuse;
+  await cancel.click();
+  check(`AC-322 ${at} Cancel asks terminumd and takes it off the panel`, await until(async () => (await kept()).rows.length === 1, 3000) && asked.some(([method, path]) => method === "DELETE" && path === "texts/4"), JSON.stringify(asked.slice(-2)));
+  state.kept = [];
+  await page.click("#bossagain");
+  await until(async () => !(await kept()).shown, 3000);
+}
+
 /** What stands on the panel. */
 const seen = (page) => page.evaluate(() => {
   const text = (box, sel) => box.querySelector(sel)?.innerText ?? null, tall = (n) => Math.round(n.getBoundingClientRect().height);
-  const rows = [...document.querySelectorAll(".bossrow")];
+  const rows = [...document.querySelectorAll("#bossrows .bossrow")];
   return { title: document.getElementById("bosstitle").textContent, state: document.getElementById("bossstate").textContent, error: text(document, "#bosserr:not([hidden])"), empty: text(document, ".mempty"),
-    days: [...document.querySelectorAll(".bossday")].map((d) => [d.querySelector("h3").textContent, d.querySelectorAll(".bossrow").length]),
+    days: [...document.querySelectorAll("#bossrows .bossday")].map((d) => [d.querySelector("h3").textContent, d.querySelectorAll(".bossrow").length]),
     rows: rows.map((r) => ({ what: text(r, ".bosswhat"), whom: text(r, ".bosswhom"), link: r.querySelector("a.bosswhom")?.getAttribute("href") ?? null, end: text(r, ".bossend"), lasts: text(r, ".bosslasts"), why: text(r, ".bosswhy"), typed: text(r, ".bosstyped"), result: text(r, ".bossresult"), remarks: [...r.querySelectorAll(".bosstext")].map((p) => p.innerText) })),
     ink: rows.every((r) => { const a = r.querySelector("a.bosswhom"); return !a || getComputedStyle(a).color === getComputedStyle(r).color; }),   // never the browser's blue
     on: document.querySelector("#bossfilters [aria-pressed=true]")?.textContent, more: !document.getElementById("bossmore").hidden,
@@ -58,7 +86,7 @@ const seen = (page) => page.evaluate(() => {
 async function thePanel(browser, name, size, device) {
   const at = `(${name} ${size})`, phone = !!device.isMobile;
   const f = await openPage(browser, { device }), { page } = f;
-  const state = { name: "Billing", row: { state: "on", key: "tmux:local:terminum:%9", says: "" }, rows: structuredClone(ROWS), fail: null, more: false, hold: null }, asked = [];
+  const state = { name: "Billing", row: { state: "on", key: "tmux:local:terminum:%9", says: "" }, rows: structuredClone(ROWS), kept: [], fail: null, more: false, hold: null }, asked = [];
   try {
     await page.route("**/api/messages/meta", (r) => json(r, { projects: [{ id: "b", name: "Billing", color: 0 }], theme: THEME }));
     await page.route("**/api/task-projects/b/boss/journal**", async (r) => {
@@ -75,7 +103,14 @@ async function thePanel(browser, name, size, device) {
       const older = url.searchParams.has("before");
       const rows = older ? [row(1, "act", "add_comment", { at: NOW - 3 * DAY - 90, task: "BILL-1", why: "Asked.", result: "Comment kept on BILL-1." })] : structuredClone(state.rows.filter(OF[url.searchParams.get("show") ?? ""]));   // as they stand at the ask
       await held;
-      return json(r, { name: state.name, rows, more: state.more && !older, row: state.row });
+      return json(r, { name: state.name, rows, more: state.more && !older, row: state.row, kept: state.kept });
+    });
+    await page.route("**/api/task-projects/b/boss/texts/*", (r) => {
+      const id = new URL(r.request().url()).pathname.split("/").at(-1);
+      asked.push([r.request().method(), `texts/${id}`, null]);
+      if (state.refuse) return json(r, { error: state.refuse }, 400);
+      state.kept = state.kept.filter((t) => String(t.id) !== id);
+      return json(r, { cancelled: Number(id) });
     });
     await page.goto(`${ORIGIN}/boss/?project=b`);
     await page.waitForSelector(".bossrow");
@@ -88,6 +123,7 @@ async function thePanel(browser, name, size, device) {
     check(`AC-321 ${at} a row's words are text, never markup, its task link in the text's ink, and nothing overflows`, cut.why.startsWith("<b>bold</b> aaa") && all.wide && all.ink && all.section === "Kanban", JSON.stringify(cut));
     check(`AC-321 ${at} the keys are a finger's on a phone`, !phone || all.keys >= 44, String(all.keys));
     await shot(page, `boss-panel-${name}-${size}`);
+    await theTexts(page, at, phone, state, asked, name, size);
     for (const [label, show, count] of [["Acts", "acts", 5], ["Looks on plan", "plan", 1], ["Wakes", "wakes", 1], ["The seat", "seat", 1], ["All", "", 8]]) {
       await page.getByRole("button", { name: label, exact: true }).click();
       const drawn = await until(async () => { const s = await seen(page); return s.on === label && s.rows.length === count; }, 3000);

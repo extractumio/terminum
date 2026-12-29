@@ -79,6 +79,15 @@ async function theRow(browser, name, size, device) {
     check(`AC-318 ${at} its row is the first of its group, above the manager's, with a gold crown in the crowns' column; no Clone, no drag`,
       on.titles.join() === "Billing · Boss,api,docs" && on.boss && on.crown === "Boss" && on.gold !== on.manager && new Set(on.crowns).size === 1 && !on.clone && on.drag === null && on.line === "" && on.wide && on.inside, JSON.stringify(on));
     await shot(page, `boss-row-${name}-${size}`);
+    // AC-322: a session a kept text waits for says so under its row, whatever its project's seat says
+    const waiting = () => page.evaluate(() => [...document.querySelectorAll('#sessions section[data-pid="b"] > ul > li')].map((li) => li.querySelector(".bossline")?.textContent ?? ""));
+    const layout = (waits) => [group("main", LAYOUT[0].items.map((it) => (it.id === ID(2) && waits ? { ...it, bossWaits: true } : it)))];
+    f.say({ t: "layout", groups: layout(true) });
+    const said = await until(async () => (await waiting()).join("|") === "||A Boss's message waits", 3000), drawnSo = await listed(page);
+    check(`AC-322 ${at} the row of a session a kept text waits for says "A Boss's message waits"`, said && drawnSo.wide && drawnSo.inside, JSON.stringify(await waiting()));
+    await shot(page, `boss-waits-${name}-${size}`);
+    f.say({ t: "layout", groups: layout(false) });
+    check(`AC-322 ${at} and no more once it was typed or dropped`, await until(async () => (await waiting()).join("|") === "||", 3000), JSON.stringify(await waiting()));
     await openMenu(page, phone);
     const menu = await menuOf(page);
     check(`AC-318 ${at} its menu holds Restart, Past chapters and Turn off, and no Close`, menu.join() === "Restart,Past chapters…,Turn off", menu.join());

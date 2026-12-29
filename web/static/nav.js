@@ -5,7 +5,7 @@
 // strip when it has bookmarks (AC-57), the window
 // number and title, then host · program · folder · titles, and a coding agent's state in a
 // column of its own.
-import { bossFirst, crownOf, dressSeat, withSeat } from "./bossrow.js";
+import { bossFirst, crownOf, dressSeat, waitsLine, withSeat } from "./bossrow.js";
 import { openReport } from "./reportlink.js";
 import { folderHues, folderKey, hostHues } from "./dircolors.js";
 import { subOf } from "./follow.js";
@@ -226,6 +226,7 @@ export function row(item, current, onPick, movable, child = false, marked = new 
   if (item.id) b.addEventListener("click", () => onPick(item.id));
   li.append(b);
   if (item.boss) dressSeat(li, item.boss, opts.project);
+  if (item.bossWaits) li.append(waitsLine());
   // a new window beside it, in its folder (AC-07)
   if (clone) li.append(iconButton("clone", "copy-plus", `Clone ${item.title}`, "Clone: a new window in its folder", () => opts.onClone(item)));
   return li;

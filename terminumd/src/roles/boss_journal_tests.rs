@@ -70,7 +70,7 @@ async fn ac321_an_act_refused_is_a_row_whoever_refuses_it() {
     for (tool, args, subject, said) in [
         ("stop_task", json!({"id": task}), Some(task.as_str()), not_his.to_string()),
         ("update_task", json!({"id": task, "archive": "yes", "reason": "old"}), Some(&task), not_his.into()),
-        ("send_to_session", json!({"session": SEAT, "text": "Go on"}), None, not_his.into()),
+        ("send_to_session", json!({"session": SEAT, "text": "Go on"}), None, crate::boss::HANDS_OFF.into()),
         ("run_task", json!({"id": far}), Some(&far), format!("{far} is outside your project.")),
         ("add_comment", json!({"id": task}), Some(&task), "text is required".into()),
         ("add_comment", json!({"id": 5, "text": "x"}), None, "id must be a string".into()),

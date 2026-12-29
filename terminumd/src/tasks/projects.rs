@@ -50,6 +50,11 @@ fn read(tx: &Transaction) -> Result<Saved, String> {
     Ok(Saved { list, servers, order, restored: Vec::new() })
 }
 
+/// Whether the session in pane `key` is `project`'s.
+pub fn has_member(tx: &Transaction, project: &str, key: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM project_members WHERE project = ?1 AND pane_key = ?2)", (project, key), |r| r.get(0)).map_err(sql)
+}
+
 /// Writes them whole. A project gone from `list` that still holds tasks is refused by the foreign
 /// key: `move_tasks_to_default` comes first.
 pub fn write(tx: &Transaction, saved: &Saved) -> Result<(), String> {

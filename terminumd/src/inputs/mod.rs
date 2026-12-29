@@ -65,6 +65,8 @@ fn some(s: &str) -> Option<String> {
 
 /// The input log's sender for what a project's manager typed; its user is made with the first manager (roles/mod.rs).
 pub const MANAGER: &str = "manager";
+/// And for a text of a project's Boss (terminum-boss.md AC-322); its user is made with the first one.
+pub const BOSS: &str = "boss";
 
 impl Who {
     /// The user, from `component` (`page`, `panel`) of a browser `c`.
@@ -76,6 +78,11 @@ impl Who {
     /// A project's manager, by its tool (terminum-agents.md AC-179): `name` is the user it writes as.
     pub fn manager(component: &'static str, name: &str) -> Who {
         Who { sender: MANAGER, component, agent: some(name), ..Default::default() }
+    }
+
+    /// A project's Boss, by its tool, on the tasks its text's session holds: `name` is the user it writes as.
+    pub fn boss(name: &str, tasks: &[String]) -> Who {
+        Who { sender: BOSS, component: "boss.send", agent: some(name), tasks: some(&tasks.join(",")), ..Default::default() }
     }
 
     /// The human's press that terminumd typed for, on `task` (terminum-dispatcher.md AC-285).
@@ -205,6 +212,12 @@ impl Inputs {
     }
 
     /// Rows lost so far.
+    /// As a minute later: no human was at any pane's keys within it.
+    #[cfg(test)]
+    pub fn a_minute_on(&self) {
+        self.human.lock().clear();
+    }
+
     #[cfg(test)]
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)

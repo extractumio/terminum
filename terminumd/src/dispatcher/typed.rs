@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! What terminum typed into panes, told apart from a human's own prompt (`terminum-dispatcher.md` §9; `terminum.md` AC-147).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
@@ -25,6 +25,11 @@ impl<const SECS: u64> Typed<SECS> {
             all.remove(at);
         }
         found.is_some()
+    }
+
+    /// Whether words typed into pane `key` within `last` wait for its agent's hook to say them.
+    pub(crate) fn awaited(&self, key: &str, last: Duration) -> bool {
+        self.0.lock().iter().any(|(k, _, at)| k == key && at.elapsed() < last)
     }
 }
 

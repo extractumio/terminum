@@ -37,6 +37,12 @@ impl Hooks {
         self.recs.lock().get(key).map(|r| (r.session.clone(), r.over()))
     }
 
+    /// Pane `key`'s conversation and the last turn its main agent began there, each "" where its hooks do not name it, and
+    /// whether that ended leaving a question to the user (terminum-boss.md AC-322).
+    pub fn last_turn(&self, key: &str) -> Option<(String, String, bool)> {
+        self.recs.lock().get(key).map(|r| (r.session.clone(), r.turn.clone(), r.waits))
+    }
+
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
     /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
     pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {
@@ -45,11 +51,18 @@ impl Hooks {
     }
 }
 
+/// Whether `tool` asks the user in a dialog that waits for the answer; Codex's asynchronous one ends as it is asked.
+pub(crate) fn asks_in_dialog(tool: &str) -> bool {
+    tool.starts_with("AskUserQuestion") || tool.starts_with("request_user_input") && !tool.starts_with("request_user_input_async")
+}
+
 impl super::Rec {
     /// Whether its agent ended its turn, on its hooks' word (AC-285): done, failed, or a turn that ended asking the
     /// user; never work, a lapsed lease, or a permission still asked or granted mid-turn. None: no state was said.
     pub(super) fn over(&self) -> Option<bool> {
         Some(match self.state? {
+            // idle by a compaction's start alone, within a turn: no end of it was heard, the pane's mark says it
+            State::Done if self.stopped.is_none() && !self.turn.is_empty() => return None,
             State::Done | State::Failed => true,
             State::Waiting => self.waits,
             State::Working => false,

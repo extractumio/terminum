@@ -21,6 +21,7 @@ mod bossfind;
 mod bossknows;
 pub(crate) mod bosspast;
 mod bossread;
+mod bosssend;
 pub mod peer;
 mod schedules;
 mod sessions;
