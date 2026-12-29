@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
 /* The limits under the session list (navlimits.js; terminum-dispatcher.md AC-304): a title, then a line of parts, one
    per subscription or agent, in two columns: a part is half the line (the left half when alone on it) where half is
-   its room (104px a window), else the whole line; parts of a machine the title does not mean: a line per machine
+   its room (104px a window), else the whole line; parts of a machine the title does not mean: each machine's
    under its name, the agents' own after them. A part is its head and its windows in one line, a window its bar over a caption, its name left and its note right. A subscription's head is its mark
    alone, in a box of one size from its bars' top (`marked`: its name in the hover); with no windows, why stands
    where the bars would. An agent's own head is a line over its windows; parts on one line stand on their captions, so

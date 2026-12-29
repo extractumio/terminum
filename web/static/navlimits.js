@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The limits under the session list (terminum-dispatcher.md AC-304): the subscription windows of the machine the
 // shown session runs on and, for the project in view, of its agents' kinds on the machines they start on (neither in
-// view: this machine's), and its agents' own token limits, side by side where the list has the width. A window is a
+// view: this machine's), and its agents' own token limits, in two columns where the list has the width. A window is a
 // bar, its fill what is used, over a caption: its name, then when it resets; its hover says the percent. A part's
 // windows stand in one line. A subscription's head is its mark beside its lines, its name in the hover; a kind with no
 // windows says why where its lines would be: its account has no limits, its usage command failed, or the shown
 // session's own kind was not read on its machine. Parts of a machine other than the shown session's (none shown: this
-// machine) stand under their machine's name, a line per machine, the agents' own limits after them. Nothing known:
-// nothing shown.
+// machine) stand under their machine's name, the agents' own limits after them. Nothing known: nothing shown.
 import { el, part as node } from "./listparts.js";
 import { agentMark, agentName } from "./nav.js";
 import { label, level, limitsOf, old } from "./limits.js";
@@ -76,7 +75,7 @@ export function navLimits({ box, inView, shown = () => null, agents, readings })
     box.hidden = !byHost.size && !mine.length;
     if (box.hidden) return box.replaceChildren();
     const head = node("div", "limtitle", el("span", null, "Limits"), el("span", "limscope", (p ? [p.name, here?.host] : [here?.host || thisMachine()]).filter(Boolean).join(" · ")));
-    // every part on the machine the title means: one line; else a machine's name over its parts tells whose they are
+    // every part on the machine the title means: one set; else a machine's name over its parts tells whose they are
     if ([...byHost.keys()].every((host) => host === (here?.host ?? ""))) return box.replaceChildren(head, node("div", "limparts", ...[...byHost.values()].flat(), ...mine));
     box.replaceChildren(head, ...[...byHost].map(([host, parts]) => node("div", "limgroup", el("div", "limhost", host || thisMachine()), node("div", "limparts", ...parts))),
       ...(mine.length ? [node("div", "limparts", ...mine)] : []));
