@@ -84,17 +84,22 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
     })
 }
 
+/// The read of the seats `which` names, as of_row takes them.
+fn select(which: &str) -> String {
+    format!("SELECT {COLUMNS}, {} FROM boss_seats {which}", brief::COLUMN)
+}
+
 pub fn all(tx: &Transaction) -> Result<Vec<Seat>, String> {
-    ops::rows(tx, &format!("SELECT {COLUMNS}, {} FROM boss_seats ORDER BY project", brief::COLUMN), [], of_row)
+    ops::rows(tx, &select("ORDER BY project"), [], of_row)
 }
 
 pub fn of(tx: &Transaction, project: &str) -> Result<Option<Seat>, String> {
-    tx.prepare_cached(&format!("SELECT {COLUMNS}, {} FROM boss_seats WHERE project = ?1", brief::COLUMN)).map_err(sql)?.query_row([project], of_row).optional().map_err(sql)
+    tx.prepare_cached(&select("WHERE project = ?1")).map_err(sql)?.query_row([project], of_row).optional().map_err(sql)
 }
 
 /// The seat whose pane `key` is, on or off.
 pub fn in_pane(tx: &Transaction, key: &str) -> Result<Option<Seat>, String> {
-    tx.prepare_cached(&format!("SELECT {COLUMNS}, {} FROM boss_seats WHERE pane_key = ?1", brief::COLUMN)).map_err(sql)?.query_row([key], of_row).optional().map_err(sql)
+    tx.prepare_cached(&select("WHERE pane_key = ?1")).map_err(sql)?.query_row([key], of_row).optional().map_err(sql)
 }
 
 /// The Boss as the store's user who writes, under its project's name.

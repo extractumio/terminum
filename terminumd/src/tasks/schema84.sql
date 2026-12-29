@@ -4,8 +4,7 @@
 CREATE TABLE boss_constitutions (
   project TEXT PRIMARY KEY REFERENCES projects ON DELETE CASCADE,
   parts TEXT NOT NULL,
-  rev INTEGER NOT NULL,
-  saved_at INTEGER NOT NULL
+  rev INTEGER NOT NULL
 ) WITHOUT ROWID;
 
 -- What the Boss notes for its later chapters. `due`: when it is to be looked at (AC-324).
@@ -23,5 +22,6 @@ CREATE INDEX boss_notes_project ON boss_notes (project, id);
 ALTER TABLE boss_chapters ADD COLUMN brief TEXT CHECK (brief IN ('owed', 'read'));
 ALTER TABLE boss_chapters ADD COLUMN brief_tries INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boss_chapters ADD COLUMN brief_typed_at INTEGER;
--- One that goes on has an agent started without get_brief: nothing is typed to it, its row asks for a Restart.
-UPDATE boss_chapters SET brief = 'owed', brief_tries = 3 WHERE ended_at IS NULL;
+-- One that goes on has an agent started without get_brief: with more tries than are ever made, nothing is typed to it and
+-- its row asks for a Restart.
+UPDATE boss_chapters SET brief = 'owed', brief_tries = 1000 WHERE ended_at IS NULL;

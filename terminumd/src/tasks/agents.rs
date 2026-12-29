@@ -225,9 +225,8 @@ pub fn of_project(tx: &Transaction, project: &str) -> Result<Vec<Agent>, String>
 }
 
 /// Their names, for the words that tell a caller which there are.
-pub fn names(tx: &Transaction, project: &str) -> Result<String, String> {
-    let all = of_project(tx, project)?;
-    Ok(if all.is_empty() { "it is empty".into() } else { all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") })
+pub fn names(all: &[Agent]) -> String {
+    if all.is_empty() { "it is empty".into() } else { all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") }
 }
 
 /// One of `project`'s pool. Another project's is none here, as one deleted is: nothing of a project starts,

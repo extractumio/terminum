@@ -192,22 +192,27 @@ class Billing:
             return store.execute(statement, bindings).fetchall()
 
 
+def offline(t, work, answers):
+    """What Claude Code needs to run in `work` with no model but `answers`: its server, and shell lines that lead to it."""
+    config = Path(t.env["HOME"], ".claude")             # where its transcripts are looked for
+    config.mkdir()
+    (config / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "officialMarketplaceAutoInstallAttempted": True, "projects": {os.path.realpath(work): {"hasTrustDialogAccepted": True}}}))
+    model = ThreadingHTTPServer(("127.0.0.1", 0), answers)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    env = {"TM_HOME": t.env["TM_HOME"], "TM_APP_DIR": t.env["TM_APP_DIR"], "HOME": t.env["HOME"], "CLAUDE_CONFIG_DIR": str(config), "ANTHROPIC_AUTH_TOKEN": "no-model-call",
+           "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{model.server_port}", "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    return model, "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + "unset ANTHROPIC_API_KEY CLAUDECODE\n"
+
+
 def claude_checks(t, boss, start, work, add, close):
     """Claude Code itself in a pane of the project, `start` the seat's own hooks for it; its pane, or None when skipped."""
     program = None if os.environ.get("TM_TEST_NO_CLAUDE") == "1" else shutil.which("claude", path=os.environ["PATH"])
     if not program:
         print("SKIP Claude Code's own session: no claude on the PATH, or TM_TEST_NO_CLAUDE=1")
         return
-    config = Path(t.env["HOME"], ".claude")
-    config.mkdir()
-    (config / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "officialMarketplaceAutoInstallAttempted": True, "projects": {os.path.realpath(work): {"hasTrustDialogAccepted": True}}}))
-    model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
-    threading.Thread(target=model.serve_forever, daemon=True).start()
-    env = {"TM_HOME": t.env["TM_HOME"], "TM_APP_DIR": t.env["TM_APP_DIR"], "HOME": t.env["HOME"], "CLAUDE_CONFIG_DIR": str(config), "ANTHROPIC_AUTH_TOKEN": "no-model-call",
-           "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{model.server_port}", "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    model, env = offline(t, work, Model)
     script = Path(t.root, "claude.sh")
-    script.write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + "unset ANTHROPIC_API_KEY CLAUDECODE\n"
-                      + shlex.join([program, "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "default", "--allowedTools", "Bash(echo:*)", "--settings", start[start.index("--settings") + 1]]) + "\n")
+    script.write_text(env + shlex.join([program, "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "default", "--allowedTools", "Bash(echo:*)", "--settings", start[start.index("--settings") + 1]]) + "\n")
     try:
         pane = add(f"sh {script}")
         screen = lambda: tmux("capture-pane", "-p", "-t", pane)  # noqa: E731

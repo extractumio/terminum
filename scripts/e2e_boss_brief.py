@@ -13,7 +13,6 @@ TM_TEST_NO_CLAUDE=1, or no claude on the PATH: Claude Code's own part is skipped
 Sonnet model in the seat instead of both (scripts/boss_real.py).
 """
 from functools import partial
-from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -21,13 +20,12 @@ import re
 import shlex
 import shutil
 import sys
-import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from boss_real import real_model  # noqa: E402
 from e2e_boss import Seat  # noqa: E402
-from e2e_boss_history import Billing, Model  # noqa: E402
+from e2e_boss_history import Billing, Model, offline  # noqa: E402
 from e2e_ws import Terminumd, check, summary, tmux_on, wait_for  # noqa: E402
 from e2e_remote import api  # noqa: E402
 from testrun import free_port, own  # noqa: E402
@@ -153,14 +151,8 @@ def claude_itself(t, boss, seat, work):
     long = "\n".join(["Bills are right."] + ["longestword"] * (room["most"] - room["words"] - 120) + [END])
     kept = boss.laws(rev=room["rev"], parts={"goals": long})
     check("AC-320 a long constitution is kept", kept.get("rev") == room["rev"] + 1 and len(long) > 50_000, [kept.get("error"), len(long)])
-    config = Path(t.env["HOME"], ".claude")                 # where its transcripts are looked for
-    config.mkdir()
-    (config / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "officialMarketplaceAutoInstallAttempted": True, "projects": {os.path.realpath(work): {"hasTrustDialogAccepted": True}}}))
-    model = ThreadingHTTPServer(("127.0.0.1", 0), Mind)
-    threading.Thread(target=model.serve_forever, daemon=True).start()
-    env = {"TM_HOME": t.env["TM_HOME"], "TM_APP_DIR": t.env["TM_APP_DIR"], "CLAUDE_CONFIG_DIR": str(config), "ANTHROPIC_AUTH_TOKEN": "no-model-call",
-           "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{model.server_port}", "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
-    (seat.dir / "claude").write_text("#!/bin/sh\n" + "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + f'unset ANTHROPIC_API_KEY CLAUDECODE\nexec {shlex.quote(program)} "$@"\n')
+    model, env = offline(t, work, Mind)
+    (seat.dir / "claude").write_text(f'#!/bin/sh\n{env}exec {shlex.quote(program)} "$@"\n')
     try:
         boss.restart()
         brief = wait_for(lambda: Mind.given, lambda g: len(g) == 1, 60)[0]

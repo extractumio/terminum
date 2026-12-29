@@ -62,11 +62,7 @@ pub fn tools() -> Vec<Value> {
 /// The arguments terminumd gets (only the known fields), or every reason they are refused.
 pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
     let mut faults = Vec::new();
-    let mut args = args.clone();
-    if let Some(n) = args["remove"].as_i64().filter(|_| tool == "note") {
-        args["remove"] = json!(n.to_string());               // a note's ID, sent as the number it looks like
-    }
-    let out = super::mcp_tasks::fields_of(&TOOLS, tool, &args, &mut faults);
+    let out = super::mcp_tasks::fields_of(&TOOLS, tool, args, &mut faults);
     if tool == "note" {
         faults.extend(note_fault(&out).map(str::to_string));
     }

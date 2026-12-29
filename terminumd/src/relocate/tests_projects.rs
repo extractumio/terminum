@@ -56,7 +56,7 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO project_supervisor (project, enabled, generation, enabled_at) VALUES ('web', 1, 1, 1);
             INSERT INTO boss_journal (project, at, kind, what, why) VALUES ('web', unixepoch(), 'act', 'run_task', '{WEB} is due'), ('api', unixepoch(), 'act', 'run_task', 'api is due'),
                 ('gone', unixepoch(), 'act', 'run_task', 'it is due in a project deleted since');
-            INSERT INTO boss_constitutions (project, parts, rev, saved_at) VALUES ('web', '{{\"rules\":\"{WEB} rules\"}}', 1, 3), ('api', '{{\"rules\":\"api rules\"}}', 1, 3);
+            INSERT INTO boss_constitutions (project, parts, rev) VALUES ('web', '{{\"rules\":\"{WEB} rules\"}}', 1), ('api', '{{\"rules\":\"api rules\"}}', 1);
             INSERT INTO boss_notes (project, text, at) VALUES ('web', '{WEB} promised', 3), ('api', 'api promised', 3);
             INSERT INTO boss_remarks (row, text, at) SELECT id, project || '{WEB} seen', 3 FROM boss_journal WHERE project = 'web' UNION ALL SELECT id, 'api seen', 3 FROM boss_journal WHERE project = 'api';")).map_err(sql)?;
         let web = ops::create(tx, HUMAN, NewTask { title: format!("{WEB} title"), text: format!("{WEB} body"), project: Some("web".into()), session: Some(K7.into()), ..Default::default() }, 2)?;

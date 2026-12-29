@@ -56,15 +56,19 @@ impl Owed {
     }
 }
 
+/// How that prompt begins, before the ID and after it.
+const OPENS: &str = "Your brief is ";
+const THEN: &str = ". Read it whole";
+
 /// The seat's prompt for the brief of `chapter`: fixed words with its ID, nothing stored (CLAUDE.md §2).
 fn prompt(chapter: i64) -> String {
-    format!("Your brief is {PREFIX}{chapter}. Read it whole with execute_tool(\"get_brief\", {{\"id\": \"{PREFIX}{chapter}\"}}) before anything else. Then say in at most three lines what is open, and wait.")
+    format!("{OPENS}{PREFIX}{chapter}{THEN} with execute_tool(\"get_brief\", {{\"id\": \"{PREFIX}{chapter}\"}}) before anything else. Then say in at most three lines what is open, and wait.")
 }
 
 /// Whether `text` begins as that prompt does, whatever its chapter: terminumd's words, not the owner's.
 pub(crate) fn asks(text: &str) -> bool {
-    let id = text.strip_prefix("Your brief is ").and_then(|t| t.strip_prefix(PREFIX));
-    id.is_some_and(|t| t.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(". Read it whole"))
+    let id = text.strip_prefix(OPENS).and_then(|t| t.strip_prefix(PREFIX));
+    id.is_some_and(|t| t.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(THEN))
 }
 
 /// Types the prompt of the brief the seat `s` owes, once its agent stands idle at an empty box: whether it did.
@@ -73,11 +77,18 @@ pub(super) async fn give(app: &Shared, s: &Seat, server: &Server, pane: &str) ->
     let (project, chapter, words) = (s.project.clone(), owed.chapter, prompt(owed.chapter));
     let (was, before) = (s.pane.clone(), owed.clone());
     let go = async move { store(app, move |tx| typed(tx, &project, was.as_deref(), &before, ops::now())).await };
-    let done = crate::dispatcher::type_into_seat(app, server, pane, s.mark.as_deref().unwrap_or(""), &words, "boss.brief", go).await;
-    if let Err(Miss { took: false, .. }) = done {
-        store(app, move |tx| not_typed(tx, &owed)).await?;
+    let done = crate::dispatcher::type_into_seat(app, server, pane, (super::start::MARK, s.mark.as_deref().unwrap_or("")), &words, "boss.brief", go).await;
+    match &done {
+        Ok(()) => tracing::info!(event = "boss.brief", project = %s.project, chapter, "typed"),
+        // looked at again in some seconds: its agent at work, a draft in its box
+        Err(Miss { why, took: None }) => tracing::debug!(event = "boss.brief", project = %s.project, chapter, why, "not yet"),
+        Err(Miss { why, took }) => {
+            tracing::warn!(event = "boss.brief", project = %s.project, chapter, why, took);
+            if *took == Some(false) {
+                store(app, move |tx| not_typed(tx, &owed)).await?;
+            }
+        }
     }
-    tracing::info!(event = "boss.brief", project = %s.project, chapter, typed = done.is_ok(), why = done.as_ref().err().map_or("", |m| m.why.as_str()));
     Ok(done.is_ok())
 }
 

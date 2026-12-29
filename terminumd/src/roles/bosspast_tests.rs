@@ -47,7 +47,7 @@ async fn ac320_the_brief_is_the_constitution_whole_then_the_records_in_their_ord
     b.chapter(TWO, 1);
     // the owner's own text, a line in it that a record would have masked
     let laws = "1. Ask me first.\n   - password: ask me, never a file\n";
-    b.app.tasks.with(|tx| tx.execute("INSERT INTO boss_constitutions (project, parts, rev, saved_at) VALUES ('api', ?1, 1, 5)", [json!({"rules": laws}).to_string()]).map_err(sql)).unwrap();
+    b.app.tasks.with(|tx| tx.execute("INSERT INTO boss_constitutions (project, parts, rev) VALUES ('api', ?1, 1)", [json!({"rules": laws}).to_string()]).map_err(sql)).unwrap();
     b.call("note", json!({"text": "Promised the owner a summary of BILL-40. API_TOKEN=hunter2", "due": "18:00"})).await.unwrap();
     b.turn(TWO, 200, "human", "What of BILL-40? API_TOKEN=hunter2", "It is green.");
     let said = b.brief(1).await;

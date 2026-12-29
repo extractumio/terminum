@@ -120,7 +120,7 @@ async fn whole(app: &Shared, key: &str, source: &Source, row: &Row) -> Result<(S
 
 /// The text of one side as a brief gives it, `size` characters in all.
 fn first(text: &str, size: usize) -> String {
-    if size > MOST { format!("{}… (its first {MOST} characters of {size})", text.chars().take(MOST).collect::<String>()) } else { text.into() }
+    if size > MOST { format!("{}… (its first {MOST} characters of {size})", crate::inputs::text::cut(text, MOST)) } else { text.into() }
 }
 
 #[cfg(test)]

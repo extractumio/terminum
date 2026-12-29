@@ -110,7 +110,7 @@ fn secret(text: &str) -> Option<String> {
 }
 
 /// The owner's save. The Boss's model reads every word as it is written: a text with a secret in it is not taken.
-fn save(tx: &Transaction, project: &str, to: Change, at: i64) -> Result<(), String> {
+fn save(tx: &Transaction, project: &str, to: Change) -> Result<(), String> {
     super::seat::refused(tx, project)?;
     let was = kept(tx, project)?;
     if was.rev != to.rev {
@@ -132,8 +132,8 @@ fn save(tx: &Transaction, project: &str, to: Change, at: i64) -> Result<(), Stri
     if count > WORDS_MOST {
         return Err(format!("The constitution holds {count} words: at most {WORDS_MOST} are kept."));
     }
-    tx.execute("INSERT INTO boss_constitutions (project, parts, rev, saved_at) VALUES (?1, ?2, 1, ?3)
-        ON CONFLICT (project) DO UPDATE SET parts = excluded.parts, rev = rev + 1, saved_at = excluded.saved_at", (project, json!(now.parts).to_string(), at)).map(drop).map_err(sql)
+    tx.execute("INSERT INTO boss_constitutions (project, parts, rev) VALUES (?1, ?2, 1)
+        ON CONFLICT (project) DO UPDATE SET parts = excluded.parts, rev = rev + 1", (project, json!(now.parts).to_string())).map(drop).map_err(sql)
 }
 
 async fn shown(State(app): State<Shared>, Path(project): Path<String>) -> Response {
@@ -141,7 +141,7 @@ async fn shown(State(app): State<Shared>, Path(project): Path<String>) -> Respon
 }
 
 async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(change): Json<Change>) -> Response {
-    answer(store(&app, move |tx| { save(tx, &project, change, ops::now())?; view(tx, &project) }).await)
+    answer(store(&app, move |tx| { save(tx, &project, change)?; view(tx, &project) }).await)
 }
 
 #[cfg(test)]

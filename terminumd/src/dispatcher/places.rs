@@ -90,9 +90,9 @@ pub(super) fn local(host: Option<&str>, why: impl FnOnce() -> String) -> Result<
 
 /// Why nothing starts where no agent is named.
 fn unnamed(tx: &rusqlite::Transaction, project: &str) -> String {
-    match agents::of_project(tx, project).and_then(|all| Ok((all.is_empty(), agents::names(tx, project)?))) {
-        Ok((false, names)) => format!("Name an agent of the project's pool: {names}."),
-        Ok(_) => "No agents yet: add one first.".into(),
+    match agents::of_project(tx, project) {
+        Ok(all) if all.is_empty() => "No agents yet: add one first.".into(),
+        Ok(all) => format!("Name an agent of the project's pool: {}.", agents::names(&all)),
         Err(e) => e,
     }
 }

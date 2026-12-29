@@ -13,6 +13,7 @@ use crate::boss::journal::{self, New, Outcome, ACT};
 use crate::boss::{brief, notes};
 use crate::boss::seat::{self, Seat, State};
 use crate::dispatcher::MAY_STAND;
+use crate::tasks::agents;
 use crate::tasks::api::store;
 use crate::tasks::groom::NO_PARENT;
 use crate::tasks::ops;
@@ -261,7 +262,7 @@ fn masked(said: &str) -> String {
 fn may_reach(tx: &Transaction, call: &Call) -> Result<(Actor, Value), String> {
     let actor = actor(tx, &call.key, &call.project)?;
     // a request is taken in any turn, and its run needs an agent's name
-    let args = may_run(call).or_else(|no| Err(if call.tool == "list_agents" { format!("{no} Your project's pool: {}.", crate::tasks::agents::names(tx, &call.project)?) } else { no }))?;
+    let args = may_run(call).or_else(|no| Err(if call.tool == "list_agents" { format!("{no} Your project's pool: {}.", agents::names(&agents::of_project(tx, &call.project)?)) } else { no }))?;
     // a brief's id is no task's
     for id in ["id", "parent"].into_iter().filter(|_| call.tool != BRIEF).filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
         super::in_project(tx, &actor, id)?;

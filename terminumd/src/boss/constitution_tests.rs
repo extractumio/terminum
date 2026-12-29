@@ -7,7 +7,7 @@ use crate::tasks::store::Store;
 
 fn put(s: &Store, rev: i64, parts: &[(&str, &str)]) -> Result<(), String> {
     let parts = parts.iter().map(|(key, text)| (key.to_string(), text.to_string())).collect();
-    s.with(|tx| save(tx, "b", Change { rev, parts }, 7))
+    s.with(|tx| save(tx, "b", Change { rev, parts }))
 }
 
 fn seen(s: &Store) -> Value {
@@ -91,7 +91,7 @@ fn ac320_a_save_over_another_window_s_a_secret_and_a_part_that_is_none_are_refus
     assert!(e.starts_with("How the owner works seems to hold a secret") && e.contains("API_TOKEN=[redacted]") && !e.contains("hunter2"), "{e}");
     assert!(put(&s, 1, &[("tools", "All of them")]).unwrap_err().contains("no part"));
     assert_eq!(part(&s, "works").0, "By night.");
-    let none = |project: &'static str| s.with(|tx| save(tx, project, Change { rev: 0, parts: BTreeMap::new() }, 7));
+    let none = |project: &'static str| s.with(|tx| save(tx, project, Change { rev: 0, parts: BTreeMap::new() }));
     assert!(none("default").is_err() && none("nowhere").is_err());
     // it goes with its project
     s.with(|tx| tx.execute_batch("DELETE FROM agents WHERE project = 'b'; DELETE FROM projects WHERE id = 'b';").map_err(sql)).unwrap();

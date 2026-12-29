@@ -37,7 +37,7 @@ pub fn agent_named(tx: &rusqlite::Transaction, project: &str, named: &str) -> Re
     let mut all = agents::of_project(tx, project)?;
     match all.iter().position(|a| a.name == named).or_else(|| all.iter().position(|a| a.id == named)) {
         Some(i) => Ok(all.swap_remove(i)),
-        None => Err(format!("Your project's pool has no agent {named:?}: {}.", agents::names(tx, project)?)),
+        None => Err(format!("Your project's pool has no agent {named:?}: {}.", agents::names(&all))),
     }
 }
 
