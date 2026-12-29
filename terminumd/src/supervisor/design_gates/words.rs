@@ -10,13 +10,17 @@ const MOST_NAME: usize = 120;
 /// The most files a review's card lists; git names the rest.
 const MOST_LISTED: usize = 200;
 
-/// `paths` for a reader: each as code, its odd characters escaped, a long one cut, the rest counted.
+/// A path, a name or a title someone gave, as code: odd characters escaped, a long one cut; none of it formats the
+/// text around it.
+fn literal(text: &str) -> String {
+    let shown: String = text.escape_debug().map(|c| if c == '`' { '\'' } else { c }).collect();
+    let cut = crate::inputs::text::cut(&shown, MOST_NAME);
+    format!("`{cut}{}`", if cut.len() < shown.len() { "…" } else { "" })
+}
+
+/// `paths` for a reader, the rest counted.
 pub(super) fn files(paths: &[String]) -> String {
-    let named = paths.iter().take(MOST_FILES).map(|p| {
-        let shown: String = p.escape_debug().map(|c| if c == '`' { '\'' } else { c }).collect();
-        let cut = crate::inputs::text::cut(&shown, MOST_NAME);
-        format!("`{cut}{}`", if cut.len() < shown.len() { "…" } else { "" })
-    }).collect::<Vec<_>>().join(", ");
+    let named = paths.iter().take(MOST_FILES).map(|p| literal(p)).collect::<Vec<_>>().join(", ");
     match paths.len().saturating_sub(MOST_FILES) {
         0 => named,
         more => format!("{named} and {more} more"),
@@ -28,12 +32,6 @@ pub(super) fn listed(start: &str, paths: &[String]) -> String {
     if paths.is_empty() { return String::new(); }
     let lines: Vec<String> = paths.iter().map(|p| format!("{p:?}")).collect();
     format!("{start}```\n{}\n```", lines.join("\n"))
-}
-
-/// A name or a title someone gave, as code: none of it formats the text around it.
-fn literal(text: &str) -> String {
-    let shown: String = text.escape_debug().map(|c| if c == '`' { '\'' } else { c }).collect();
-    format!("`{}`", crate::inputs::text::cut(&shown, MOST_NAME))
 }
 
 /// Words an agent wrote, set apart as a quote: no line of theirs reads as terminum's.
