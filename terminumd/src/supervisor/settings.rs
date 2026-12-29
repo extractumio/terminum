@@ -24,9 +24,16 @@ pub(super) struct Tiers {
     small: Option<String>,
     medium: Option<String>,
     strong: Option<String>,
+    /// The agent that reviews a design no one else reviewed in time (AC-251): no round's agent, so not among `choices`.
+    /// Left out of a pack while none is chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    design: Option<String>,
 }
 
 impl Tiers {
+    /// The Design reviewer's ID.
+    pub(super) fn design(&self) -> Option<&str> { self.design.as_deref() }
+
     pub(super) fn investigation(&self, level: u8) -> (&'static str, Option<&str>) {
         match level {
             3 => ("strong", self.strong.as_deref()),
@@ -46,12 +53,14 @@ impl Tiers {
     // A deleted agent never grants round authority to a replacement with the same name.
     fn retain_project(&mut self, tx: &Transaction, project: &str, reject: bool) -> Result<(), String> {
         let mut has = tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM agents WHERE id = ?1 AND project = ?2)").map_err(sql)?;
-        for (tier, slot) in [("Small", &mut self.small), ("Medium", &mut self.medium), ("Strong", &mut self.strong)] {
+        for (label, slot) in [("Small", &mut self.small), ("Medium", &mut self.medium), ("Strong", &mut self.strong),
+            ("Design reviewer", &mut self.design)]
+        {
             if let Some(id) = slot.as_deref()
                 && !has.query_row((id, project), |r| r.get::<_, bool>(0)).map_err(sql)?
             {
                 if reject {
-                    return Err(format!("{tier}: choose a tier agent from this project's pool."));
+                    return Err(format!("{label}: choose an agent from this project's pool."));
                 }
                 *slot = None;
             }
