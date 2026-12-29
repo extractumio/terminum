@@ -19,7 +19,7 @@ function setup() {
   const collapsed = [];
   const n = { path: "/r", loaded: true, writable: true, total: 2, gen: 1, pages: new Map(), pending: new Set(),
     children: new Map([["a", { idx: 1, node: {} }]]) };
-  const host = { epoch: 0, query: (x) => x, collapse: (p) => collapsed.push(p), touch() {} };
+  const host = { epoch: 0, query: (x) => x, collapse: (p) => collapsed.push(p), moved() {}, queue() {} };
   return { n, pager: new Pager(host), host, collapsed };
 }
 

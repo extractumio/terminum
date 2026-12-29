@@ -123,7 +123,7 @@ export function listTools({ send, store, groups, projects = () => [], onResize =
       }
       note.append(buttons);
     } else {
-      const message = { busy: "Setting up agent…", outdated: "Agent update available in the host menu.",
+      const message = { busy: "Setting up agent…", outdated: `Agent update available in the host menu.${why ? ` ${why}` : ""}`,
         failed: why, missing: "Agent missing. Install it from the host menu." }[status];
       if (!message) return null;
       note.textContent = message;

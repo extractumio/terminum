@@ -222,6 +222,8 @@ pub fn set_auto_update_agents(app: &Shared, page: &Page, msg: &Value) {
     if let Err(e) = crate::settings::save_value(&app.looks.home.join("settings.json"), "autoUpdateAgents", json!(on)) {
         crate::page::client::error(page, e, None);
         page.send_json(&app.looks.message(false));
+    } else if !on {
+        app.looks.settings.write().auto_update_agents = false;   // an update that runs copies nothing from here on
     }
 }
 

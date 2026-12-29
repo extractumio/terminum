@@ -56,6 +56,32 @@ fn link_lines_and_retry_timing() {
     assert!(refused_why("devbox.example").contains("devbox.example's sshd"));
 }
 
+/// AC-84: what the host's group says of a helper of another build, and its agents' state.
+#[tokio::test]
+async fn ac84_an_outdated_helper_says_what_waits_for_its_update() {
+    let (root, app) = crate::testutil::app("older-link");
+    let record = |files: &str| app.looks.settings.write().hosts.insert("devbox".into(), serde_json::json!({"files": files, "agents": "enabled"}));
+    let why = || crate::hosts::deployment::shown(&app, "devbox")["why"].clone();
+    record("enabled");
+    crate::hosts::tunnel::set(&app, "devbox", "missing", "");
+    assert_eq!(agents_state(&app, "devbox"), "waits for Install agent");
+    crate::hosts::tunnel::set(&app, "devbox", "outdated", "");
+    assert_eq!(agents_state(&app, "devbox"), "waits for Update agent");
+    assert_eq!(why(), "Off until then: Files; coding agents' states, plans and order.");
+    heard(&app, "devbox", said("terminumd-agent link: up 2").as_ref());
+    assert_eq!(agents_state(&app, "devbox"), "waits for Update agent", "another protocol's words are not heard");
+    heard(&app, "devbox", said("terminumd-agent link: up").as_ref());
+    assert_eq!((agents_state(&app, "devbox").as_str(), why()), ("up", "Off until then: Files.".into()));
+    crate::hosts::tunnel::update_ended(&app, "devbox", Some(&"no space left".to_string()));
+    assert_eq!(why(), "Could not update the helper on devbox: no space left. Off until then: Files.");
+    crate::hosts::tunnel::update_ended(&app, "devbox", None);
+    assert!(too_old("2999000cdbc1") && !too_old("9a30628534fa"), "v0.31.0's helper, v0.32.0's");
+    record("declined");
+    assert_eq!(why(), serde_json::Value::Null, "nothing is off");
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn the_mac_id_is_made_once_and_kept() {
     let d = crate::testutil::temp_root().join(format!("tm-macid-{}", crate::auth::crypto::random_hex::<4>()));

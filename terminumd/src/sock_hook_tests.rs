@@ -260,3 +260,31 @@ async fn ac285_a_slow_tmux_never_holds_a_start_or_a_prompt() {
     drop(tm);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// terminum-remote.md AC-84: what the helper of v0.36 to v0.39 posts, recorded from its binary. A host keeps such
+/// a helper's link, so these bodies are taken for as long as its words are (runlink.rs `UP`).
+#[tokio::test]
+async fn ac84_an_older_helpers_events_and_calls_are_taken() {
+    let (root, app) = crate::testutil::app_with_tasks("hook-older");
+    let link = crate::tmux::server::Link::Ssh { ssh: "unused".into(), args: vec!["alex@devbox.example".into()] };
+    let server = crate::tmux::Server::new("devbox", "default", link, app.changed.clone());
+    app.tmux.add_host(server.clone());
+    server.set_panes(std::collections::HashMap::from([("%1".to_string(), "main".to_string())]));
+    let key = server.key("%1");
+    let parsed = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    let post = |s: &str| hook_on(app.clone(), Some(server.clone()), parsed(s));
+    let call = |s: &str| crate::agentapi::agent_on(app.clone(), Some(server.clone()), parsed(s), None);
+    let at = r#""pane": "%1", "socket": "default", "socket_path": "/tmp/tmux-1000/default""#;
+    post(&format!(r#"{{"agent": "claude", "cwd": "/home/alex/api", "event": "UserPromptSubmit", "prompt": "go on", "round_usage": true, "session": "s1", "turn": "p1", {at}}}"#)).await;
+    assert!(app.hooks.working(&key), "a prompt begins its turn");
+    let probed = call(&format!(r#"{{"args": {{}}, "tool": "probe", {at}}}"#)).await;
+    assert_eq!(probed["error"], false, "{probed:?}");
+    let said = call(&format!(r#"{{"args": {{"items": [{{"status": "in_progress", "text": "one"}}]}}, "tool": "update_session_plan", {at}}}"#)).await;
+    assert_eq!(said["error"], false, "{said:?}");
+    assert_eq!(app.plans.details(&key, false, 2).unwrap().items[0].text, "one");
+    let stop = post(&format!(r#"{{"agent": "claude", "cwd": "/home/alex/api", "event": "Stop", "round_usage": true, "session": "s1", "turn": "p1", {at}}}"#)).await;
+    assert_eq!(stop.status(), StatusCode::NO_CONTENT, "never held back: this helper cannot carry the plan's question");
+    assert!(!app.hooks.working(&key), "its Stop ends the turn");
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
