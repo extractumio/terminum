@@ -29,15 +29,22 @@ fn due_at(due: &str, now: i64) -> Result<i64, String> {
     }.ok_or_else(refused)
 }
 
-fn all(tx: &Transaction, project: &str) -> Result<Vec<(i64, String, Option<i64>, i64)>, String> {
-    ops::rows(tx, "SELECT id, text, due, at FROM boss_notes WHERE project = ?1 ORDER BY id", [project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+struct Note {
+    id: i64,
+    text: String,
+    due: Option<i64>,
+    at: i64,
+}
+
+fn all(tx: &Transaction, project: &str) -> Result<Vec<Note>, String> {
+    ops::rows(tx, "SELECT id, text, due, at FROM boss_notes WHERE project = ?1 ORDER BY id", [project], |r| Ok(Note { id: r.get(0)?, text: r.get(1)?, due: r.get(2)?, at: r.get(3)? }))
 }
 
 /// The working state for a brief, the oldest note first.
 pub(super) fn list(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
-    Ok(all(tx, project)?.into_iter().map(|(id, text, due, at)| {
-        let mut note = json!({"id": id.to_string(), "text": text, "at": stamp(at)});
-        if let Some(due) = due { note["due"] = json!(stamp(due)); }
+    Ok(all(tx, project)?.into_iter().map(|n| {
+        let mut note = json!({"id": n.id.to_string(), "text": n.text, "at": stamp(n.at)});
+        if let Some(due) = n.due { note["due"] = json!(stamp(due)); }
         note
     }).collect())
 }
@@ -55,11 +62,11 @@ fn keep(tx: &Transaction, project: &str, text: &str, due: Option<&str>, now: i64
     tx.execute("INSERT INTO boss_notes (project, text, due, at) VALUES (?1, ?2, ?3, ?4)", (project, &text, due, now)).map_err(sql)?;
     let id = tx.last_insert_rowid();
     let (mut stands, mut gone) = (0, Vec::new());
-    for (old, text, ..) in all(tx, project)?.into_iter().rev() {
-        stands += words(&text);
+    for old in all(tx, project)?.into_iter().rev() {
+        stands += words(&old.text);
         if stands > WORDS_MOST {
-            tx.execute("DELETE FROM boss_notes WHERE id = ?1", [old]).map_err(sql)?;
-            gone.push(old.to_string());
+            tx.execute("DELETE FROM boss_notes WHERE id = ?1", [old.id]).map_err(sql)?;
+            gone.push(old.id.to_string());
         }
     }
     gone.reverse();
@@ -72,10 +79,9 @@ fn keep(tx: &Transaction, project: &str, text: &str, due: Option<&str>, now: i64
 
 /// Removes the note `id` (as `list` names it).
 fn remove(tx: &Transaction, project: &str, id: &str) -> Result<String, String> {
-    let none = || format!("No note {} stands in your working state.", crate::termtext::escaped(id));
-    let n: i64 = id.trim().parse().map_err(|_| none())?;
+    let n: i64 = id.trim().parse().map_err(|_| "remove is a note's ID, a number: your brief gives it.")?;
     match tx.execute("DELETE FROM boss_notes WHERE id = ?1 AND project = ?2", (n, project)).map_err(sql)? {
-        0 => Err(none()),
+        0 => Err(format!("No note {n} stands in your working state.")),
         _ => Ok(format!("Note {n} removed.")),
     }
 }

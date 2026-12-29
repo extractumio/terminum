@@ -28,8 +28,8 @@ fn ac320_a_note_stands_with_its_due_until_it_is_removed() {
     assert_eq!(all, [json!({"id": "1", "text": "Promised the owner a summary of BILL-40.", "due": "2026-12-29 18:00", "at": "2026-12-29 14:00"}), json!({"id": "2", "text": "The importer is tried on Friday.", "at": "2026-12-29 14:00"})]);
     let remove = |id: &'static str| s.with(|tx| remove(tx, "b", id));
     assert_eq!(remove("1").unwrap(), "Note 1 removed.");
-    for id in ["1", "9", "BILL-40", ""] {
-        assert!(remove(id).unwrap_err().ends_with("stands in your working state."), "{id}");
+    for (id, no) in [("1", "No note 1 stands in your working state."), ("9", "No note 9 stands in your working state."), ("BILL-40", "remove is a note's ID, a number: your brief gives it."), ("", "remove is a note's ID, a number: your brief gives it.")] {
+        assert_eq!(remove(id).unwrap_err(), no);
     }
     s.with(|tx| tx.execute("INSERT INTO boss_notes (project, text, at) VALUES ('h', 'There''s', 5)", []).map_err(sql)).unwrap();
     assert!(remove("3").is_err(), "another project's");

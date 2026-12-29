@@ -92,15 +92,15 @@ fn drop_removed(pack: &mut serde_json::Value) {
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(super) struct Charter {
-    pub(super) mission: String,
+pub(crate) struct Charter {
+    pub(crate) mission: String,
     users: Vec<String>,
     risk_appetite: String,
-    never: Vec<String>,
+    pub(crate) never: Vec<String>,
     /// A checkable detector's ID to the never line its firing breaks (AC-213).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     never_checks: BTreeMap<String, String>,
-    priorities: Vec<String>,
+    pub(crate) priorities: Vec<String>,
     pub(super) priority_review_at: Option<i64>,
     pub allocation: BTreeMap<String, f64>,
     pub(super) allocation_review_at: Option<i64>,
@@ -359,12 +359,12 @@ pub(crate) fn strong_agent(tx: &Transaction, project: &str) -> Result<Option<Str
     Ok(read(tx, project)?.settings.tiers.strong)
 }
 
-/// The charter's mission, priorities and nevers as the owner saved them (terminum-boss.md DEP-320); none where they say
-/// nothing, or are a manager's draft.
-pub(crate) fn owners_charter(tx: &Transaction, project: &str) -> Result<Option<(String, Vec<String>, Vec<String>)>, String> {
+/// The charter as the owner saved it (terminum-boss.md DEP-320); none where its mission, priorities and nevers say nothing,
+/// or it is a manager's draft.
+pub(crate) fn owners_charter(tx: &Transaction, project: &str) -> Result<Option<Charter>, String> {
     let c = read(tx, project)?.settings.charter;
     let empty = c.mission.trim().is_empty() && c.priorities.is_empty() && c.never.is_empty();
-    Ok((!empty && !c.drafted_by_manager).then_some((c.mission, c.priorities, c.never)))
+    Ok((!empty && !c.drafted_by_manager).then_some(c))
 }
 
 /// The most a project's saved settings hold, in bytes.

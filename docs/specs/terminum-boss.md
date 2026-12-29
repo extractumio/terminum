@@ -139,7 +139,7 @@ Scenario: AC-319 happy path — its words are the Boss's
   When the Boss calls run_task {id: "BILL-12", agent: "Opus", comment: "Keep v1 for a month.", why: "the owner asked for it today"}
   Then Dispatcher starts it as a manager's run_task does (terminum-agents.md AC-179), its prompt beginning "The project's Boss ran task BILL-12: …", nowhere "The human"
   And its comment on the task is under the name "Billing · Boss"
-  And a first run with no agent named starts nothing and answers with the names of the pool's agents: list_agents is a manager's
+  And list_agents, a manager's, is refused there with the names of the pool's agents, which run_task asks for
 
 Scenario: AC-319 failure — the client has other tools
   Then the seat's command line is terminumd's own, from fixed words and the pool agent's model alone: terminum's MCP server as its only source of tools, so no shell, file, web, browser, plugin or other MCP tool, no tool that starts a subagent, and no permission mode that skips prompts
@@ -774,16 +774,18 @@ and `POST …/boss/journal/{row}/remarks`, a signed-in page's alone; page: `/bos
 
 **The constitution and the brief.** The store keeps the parts the owner wrote, no other: a part left empty reads as
 terminum's own text (`terminumd/src/boss/texts.rs`), the goals as the charter while they are unwritten, so a charter saved
-later is read too. A save goes in only over the one it was made on. The Boss's model reads every word as it was written, so
+later is read too. A save goes in only over the one it was made on; a part another window saved while other words were typed
+in this one shows both texts before the next save. The Boss's model reads every word as it was written, so
 a save with a secret by its shape is refused, the line quoted with its value left out. Words are counted with twelve characters as
 one at least: a text with no spaces is bounded too.
 A chapter owes its brief from its beginning until get_brief read it. terminumd types the prompt once the agent stands idle
 at an empty box, again after 60 s while the brief is unread, three times at most; unread 180 s after the last, the seat's
-row says "The Boss has not read its brief: press Restart". get_brief gives the brief of the chapter that goes on alone, as often as
-asked. Its order: whose Boss it is, the time, what a landing reaches by the owner's answer; the constitution, unchanged; then,
+row says "The Boss has not read its brief: press Restart"; a prompt tmux did not take into the box costs no try. get_brief gives the brief of the chapter that goes on alone, as often as
+asked; asked from another conversation than the chapter's, it leaves the brief owed. Its order: whose Boss it is, the time, what a landing reaches by the owner's answer; the constitution, unchanged; then,
 said to be records and no requests, secrets left out by their shape: the notes, the journal's last day, the last ten
-exchanges. Those come from the seat's transcripts (AC-330), back through its chapters, terminumd's own prompts left out; what was not
-read of them, for a file gone or for want of time, is said there, never a reason to give no brief. A client that writes a long
+exchanges. Those come from the seat's transcripts (AC-330), back through its chapters, each given while its
+conversation is still the seat's, terminumd's own prompts left out: the owner alone types there besides, so a prompt whose hook was
+not heard is theirs; what was not read of them, for a file gone or for want of time, is said there, never a reason to give no brief. A client that writes a long
 answer into a file, which the seat has no tool to open, is told with the tools' list to show it whole (`_meta`
 `anthropic/maxResultSizeChars` on execute_tool, for the Boss alone).
 Store: tables `boss_constitutions` and `boss_notes`, columns `brief…` of `boss_chapters` (`tasks/schema84.sql`); route `GET`, `PUT
@@ -794,7 +796,8 @@ Store: tables `boss_constitutions` and `boss_notes`, columns `brief…` of `boss
 queue. Into the seat: the brief's prompt, "Look.", a wake's words, the note request, `/clear`: fixed
 words alone, their facts, the owner's answers and remarks among them, carried by the prompt hook's
 added context, never typed. There the gate goes by the seat's mark in place of a run's, and by the idle agents' exit's checks
-(`terminum-agents.md` AC-153): Claude Code in front, its turn over, its box empty, no key of a human's in the second before. Into another session:
+(`terminum-agents.md` AC-153): Claude Code in front, its turn over, its box empty, no key of a human's in the second before; a key at a terminal
+attached by hand between the paste and the Enter keeps the Enter from going. Into another session:
 the first line and the Boss's text (AC-322), or the first line and the report's fixed words (AC-334). `CLAUDE.md` §2 and `SECURITY.md` name both when they are
 built.
 

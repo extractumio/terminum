@@ -58,16 +58,16 @@ fn kept(tx: &Transaction, project: &str) -> Result<Kept, String> {
 /// Terminum's text of part `key` in `project`.
 fn own(tx: &Transaction, project: &str, key: &str, text: &str) -> Result<String, String> {
     let charter = if key == GOALS { crate::supervisor::owners_charter(tx, project)? } else { None };
-    let Some((mission, priorities, never)) = charter else { return Ok(text.into()) };
+    let Some(charter) = charter else { return Ok(text.into()) };
     let mut said = Vec::new();
-    if !mission.trim().is_empty() {
-        said.push(format!("Mission: {}", mission.trim()));
+    if !charter.mission.trim().is_empty() {
+        said.push(format!("Mission: {}", charter.mission.trim()));
     }
-    if !priorities.is_empty() {
-        said.push(format!("Priorities, the first before the next:\n{}", priorities.iter().zip(1..).map(|(p, n)| format!("{n}. {p}")).collect::<Vec<_>>().join("\n")));
+    if !charter.priorities.is_empty() {
+        said.push(format!("Priorities, the first before the next:\n{}", charter.priorities.iter().zip(1..).map(|(p, n)| format!("{n}. {p}")).collect::<Vec<_>>().join("\n")));
     }
-    if !never.is_empty() {
-        said.push(format!("Never:\n{}", never.iter().map(|n| format!("- {n}")).collect::<Vec<_>>().join("\n")));
+    if !charter.never.is_empty() {
+        said.push(format!("Never:\n{}", charter.never.iter().map(|n| format!("- {n}")).collect::<Vec<_>>().join("\n")));
     }
     // as the tab shows it and the brief gives it: the same words, no secret of the charter's among them
     Ok(crate::sent::redact(&said.join("\n\n")))

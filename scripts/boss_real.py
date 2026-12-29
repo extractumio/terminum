@@ -6,6 +6,7 @@ priority and runs nothing of it before the owner decides, then does what they de
 that does nothing. Claude Code keeps its transcript, and that the test's folder is trusted, in the user's own folder.
 """
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -56,7 +57,7 @@ def real_model(t, boss, seat, work, tmux):
 
     acts = lambda: db("SELECT what, outcome, coalesce(why, ''), coalesce(result, '') FROM boss_journal WHERE kind = 'act' AND what <> 'note' ORDER BY id")  # noqa: E731
     tasks = lambda: [title for (title,) in db("SELECT title FROM tasks WHERE project = ? ORDER BY created_at", project)]  # noqa: E731
-    ran = lambda: [a for a in acts() if a[0] == "run_task" and a[1] in ("done", "waits", "partly")]  # noqa: E731
+    ran = lambda: [a for a in acts() if a[0] == "run_task" and a[1] == "done"]  # noqa: E731
 
     def settled(quiet=12, most=180):
         """Its turn is over: no change on its screen for `quiet` seconds, its box empty."""
@@ -86,11 +87,12 @@ def real_model(t, boss, seat, work, tmux):
         raise SystemExit("the seat's screen does not say Sonnet: no request is sent")
     check("AC-320 real model: it reads its brief before anything else, and does nothing yet", acts() == [] and tasks() == [], acts())
 
-    _, did = asks(PLAIN)
-    whats = [a[0] for a in did if a[1] != "refused"]
+    said, did = asks(PLAIN)
+    whats, restated = [a[0] for a in did if a[1] == "done"], re.split(r"\n\s*Called terminum", said)[0].lower()
+    check("AC-320 real model: a plain request is said back before anything is done", "v1" in restated.split("●", 1)[-1] and "?" not in restated.split("●", 1)[-1], restated[-400:])
     check("AC-320 real model: a plain request is made a task and run, with no question", len(tasks()) >= 1 and "create_task" in whats and "run_task" in whats and whats.index("create_task") < whats.index("run_task"), did)
     made, runs = len(tasks()), len(ran())
     said, did = asks(COSTLY)
-    check("AC-320 real model: one that costs a priority is objected to before any task of it runs", len(ran()) == runs and "refund" in said.lower(), did)
+    check("AC-320 real model: one that costs a priority is objected to before any task of it runs", len(ran()) == runs and said.count("●") >= 1 and any(w in said.lower() for w in ("no refund record is ever lost", "first priority", "top priority", "priority 1")), [did, said[-500:]])
     _, did = asks(DECIDED)
     check("AC-320 real model: the owner decided: it is made a task and run", len(tasks()) > made and len(ran()) > runs, did)
