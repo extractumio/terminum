@@ -77,11 +77,7 @@ export class Tree {
       moved: () => { this.version++; },
       queue: () => this.queue(),
     });
-    this.edit = new InlineEdit({
-      commit: cb.commit, rerender: () => this.touch(),
-      // the user may type elsewhere by now (the editor): a name's slow end does not take the keys from there
-      done: () => { const at = document.activeElement; if (!at || at === document.body || el.contains(at)) el.focus(); },
-    });
+    this.edit = new InlineEdit({ commit: cb.commit, rerender: () => this.touch(), done: () => el.focus() });
     el.append(this.spacer, this.layer, this.edit.el);
     el.addEventListener("scroll", () => this.queue());
     new ResizeObserver(() => this.themeChanged()).observe(el);
