@@ -112,11 +112,12 @@ def main():
               and said[0].get("told") == "waiting", said)
 
         def look():
-            """One collector pass from now on: a usage report alone makes none due (AC-217), a journal row does."""
-            [[before]] = db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project])
-            db("INSERT INTO supervisor_changes (project, source, source_id) VALUES (?, 'usage', 'runaway-drill')", [project])
-            wait_for(lambda: db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project]),
-                     lambda rows: rows[0][0] and rows[0][0] > before, 30, 0.3)
+            """A collector pass that read what is stored by now: a usage report alone makes none due (AC-217), a journal
+            row does, and only a pass whose snapshot holds that row moves the cursor to it."""
+            [[seq]] = db("INSERT INTO supervisor_changes (project, source, source_id) VALUES (?, 'usage', 'runaway-drill') "
+                         "RETURNING seq", [project])
+            wait_for(lambda: db("SELECT cursor FROM project_supervisor WHERE project = ?", [project]),
+                     lambda rows: rows[0][0] >= seq, 30, 0.3)
 
         # A turn of 53 minutes: the last report goes stale, then the turn's end brings the next one.
         [[incident]] = db("SELECT id FROM supervisor_incidents")
