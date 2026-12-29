@@ -11,6 +11,12 @@ import type { Tree } from "./tree";
 export class TreeInput {
   constructor(private t: Tree) {}
 
+  /** The row's index in the tree as it is now, not as it was when the row was drawn. */
+  private indexOf(row: HTMLElement) {
+    const now = this.t.indexNow(row.dataset.p!);
+    return now < 0 ? Number(row.dataset.i) : now;
+  }
+
   rowEl(e: Event) { return (e.target as HTMLElement).closest<HTMLElement>(".row[data-p]"); }
 
   select(p: string, i: number, mode: "one" | "toggle" | "range" = "one") {
@@ -61,7 +67,7 @@ export class TreeInput {
     if ((e.target as HTMLElement).closest(".inline-edit")) return;
     const row = this.rowEl(e);
     if (!row) return;
-    const p = row.dataset.p!, i = Number(row.dataset.i), isDir = row.dataset.d === "1";
+    const p = row.dataset.p!, i = this.indexOf(row), isDir = row.dataset.d === "1";
     if (e.shiftKey) return this.select(p, i, "range");
     if (e.altKey && isDir && (e.target as HTMLElement).closest(".chev")) { // macOS: ⌥-click the disclosure arrow
       this.select(p, i);
@@ -78,7 +84,7 @@ export class TreeInput {
     const row = this.rowEl(e);
     if (!row) return this.t.cb.context(null, true, e);
     const p = row.dataset.p!;
-    if (!this.t.selected.has(p)) this.select(p, Number(row.dataset.i));
+    if (!this.t.selected.has(p)) this.select(p, this.indexOf(row));
     this.t.cb.context(p, row.dataset.d === "1", e);
   }
 

@@ -348,6 +348,13 @@ export class Tree {
     return true;
   }
 
+  /** Row `p`'s index now, -1 when no page read holds it: the rows drawn can be behind (a name's field just
+   *  closed, a folder re-read, their next draw still to come), and so the index a drawn row carries. */
+  indexNow(p: string): number {
+    const parent = this.nodes.get(dirname(p)), idx = parent ? this.pager.cached(parent, basename(p)) : null;
+    return parent && idx != null ? indexOf(parent, idx, this.rows) : -1;
+  }
+
   scrollIntoView(i: number) {
     const top = i * this.rowH, h = this.el.clientHeight;
     if (top < this.el.scrollTop) this.el.scrollTop = top;

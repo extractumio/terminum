@@ -85,7 +85,8 @@ export class Pager {
     this.host.touch();
   }
 
-  private cached(n: DirNode, name: string): number | null {
+  /** Index of `name` inside folder `n` when a page read holds it. */
+  cached(n: DirNode, name: string): number | null {
     for (const [p, rows] of n.pages) {
       const i = rows.findIndex((r) => r.n === name);
       if (i >= 0) return p * PAGE + i;

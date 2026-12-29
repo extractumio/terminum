@@ -298,6 +298,12 @@ Scenario: AC-58 happy path — rename with an open tab
 Scenario: AC-58 error — target exists, also when made meanwhile
   Then ""ideas.md" already exists" and both files stay; Esc cancels; a target created by another writer during the rename is reported, both preserved
 
+Scenario: AC-58 edge — the tree draws the row late (a busy page, a folder being read)
+  When the user presses F2, or "New File…" (AC-57), and the row shows after a while
+  Then the name's field takes the keys as soon as it shows, "ideas" of "ideas.md" selected; a later redraw changes neither
+  And where the user has gone to a dialog or the editor meanwhile, the focus stays there
+  And F2 renames the file that was clicked, also when the rows had moved since they were drawn
+
 Scenario: AC-58 edge — a symlink
   Then a symlink is renamed where it lives (never its target), judged against Roots there
 ```
@@ -890,8 +896,8 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-54 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_docs.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/markdown.test.mjs`
 - [x] AC-55 — `ui/test/e2e_panel.mjs`, `cargo test workspace`
 - [x] AC-56 — `ui/test/e2e_panel.mjs`, `ui/test/viewer-save.test.mjs`, `cargo test ops` (a stop's leftover copies swept), `cargo test refused_body` (the 413 reaches the client)
-- [x] AC-57 — `ui/test/e2e_panel.mjs`, `ui/test/tree-cancel.test.mjs`, `web/test/e2e_live.mjs`, `cargo test ops`
-- [x] AC-58 — `ui/test/e2e_panel.mjs`, `cargo test ops`
+- [x] AC-57 — `ui/test/e2e_panel.mjs`, `ui/test/tree-cancel.test.mjs`, `ui/test/tree-edit.test.mjs`, `web/test/e2e_live.mjs`, `cargo test ops`
+- [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/tree-edit.test.mjs`, `cargo test ops`
 - [x] AC-59 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`
 - [x] AC-60 — `ui/test/e2e_panel.mjs`, `cargo test termtext`
 - [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
