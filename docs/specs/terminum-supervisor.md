@@ -147,7 +147,7 @@ Scenario: AC-212 failure — data is missing
 Scenario: AC-212 edge — a task's maker changes no age rule
   Given an agent made API's P1 Bug API-8, which holds up no other task and has stood in TODO past both age limits while slots are free
   When `flow.starved` and `product.user_bug_age` run
-  Then both fire on it as on a human's, the Supervisor screen's queue names it, and the exception digest does once a signal on it reaches level 1
+  Then both fire on it as on a human's, and the Supervisor screen's queue (AC-298) and the exception digest (AC-243) take its signals by their usual rules
 
 Scenario: AC-212 edge — ordinary launches do not indicate priority churn
   Given the owner launches runs and sessions, including Supervisor investigations and incident Talks
