@@ -247,3 +247,29 @@ async fn ac331_a_files_lines_keep_their_numbers_past_a_hidden_value() {
     assert_eq!(text.lines().map(|l| l.split('\t').next().unwrap()).collect::<Vec<_>>(), ["1", "2", "3"], "{text}");
     assert!(!text.contains("hunter2") && text.contains("3\tport: 1"), "{text}");
 }
+
+#[test]
+fn ac331_terminums_own_folder_is_closed_wherever_it_lies() {
+    let (base, _) = repo("own");
+    fs::write(base.join("repo/docs/state.json"), "AC-12\n").unwrap();
+    symlink(base.join("repo/docs"), base.join("tm")).unwrap();
+    let all = closed(&["CLAUDE_CONFIG_DIR=".to_string() + &base.join("repo/agents").display().to_string()], &[base.join("tm"), base.join("none")]);
+    assert!(all.contains(&base.join("repo/docs")) && all.contains(&base.join("repo/agents")), "{all:?}");
+    let root = Root::new(&base.join("repo"), all).unwrap();
+    assert_eq!(read(&root, "docs/state.json", 1, None).unwrap_err(), CLOSED);
+    assert_eq!(files(&find(&root, "AC-12", ".", Budget::new(BYTES, TIME)).unwrap()), ["src/settings.json"]);
+}
+
+#[tokio::test]
+async fn ac331_a_token_in_a_files_own_name_is_hidden() {
+    let b = Billing::new("files-token");
+    let repo = b.lab.dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let pat = ["ghp", "0123456789abcdef0123"].join("_");
+    fs::write(repo.join(format!("{pat}.txt")), "note\n").unwrap();
+    b.app.projects.lock().reload().unwrap();
+    for said in [b.call("list_files", json!({})).await, b.call("read_file", json!({"path": format!("{pat}.txt")})).await, b.call("search_files", json!({"query": "note"})).await] {
+        let said = said.unwrap();
+        assert!(said.contains("[redacted]") && !said.contains(&pat), "{said}");
+    }
+}

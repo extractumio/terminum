@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The Boss reads its project's sessions (terminum-boss.md AC-330) through its own calls, against transcripts written here.
 
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 
 use super::super::boss::run;
-use super::super::bossasked::{asked, cursors};
+use super::super::bossasked::{asked, cursors, Asked, Cursor, Own};
 use super::super::tests::app;
 use super::super::DATA;
 use crate::app::Shared;
@@ -13,6 +15,8 @@ use crate::boss::seat::{self, Change};
 use crate::page::projects::Project;
 use crate::tasks::ops::sql;
 use crate::tasks::projects::{write, Saved};
+use crate::transcript::ask::Reading;
+use crate::transcript::turns::{Since, Source, Turn, Turns};
 use crate::transcript::tests::{calls, prompt, result, says, side, Lab, NOON, ONE, TWO};
 
 pub const SEAT: &str = "tmux:local:t:%9";
@@ -266,18 +270,22 @@ async fn ac330_a_cursor_moves_only_where_it_stood_as_the_reading_began() {
     let args = json!({"session": "%7"});
     let was = || b.app.tasks.with(|tx| {
         let now = asked(tx, "api", &args)?;
-        Ok((now.session.life, now.session.stays, cursors(tx, "api", now.session.life)?))
+        let cursors = cursors(tx, "api", now.session.life)?;
+        Ok((now, cursors))
     }).unwrap();
-    let moved = |n: u64| vec![(1, Some((json!({"places": {"": n}}).to_string(), 5)))];
+    let moved = |n: u64| vec![(1, Some(Cursor { since: Since { places: [(String::new(), n)].into(), ..Since::default() }, at: 5 }))];
     let first = was();
-    let go = |was: &super::Was, n| b.app.tasks.with(|tx| super::moves(tx, "api", &args, was, moved(n), None));
+    let go = |was: &(Asked, HashMap<i64, Cursor>), n| b.app.tasks.with(|tx| {
+        Own::now(tx, "api")?.holds(&was.0)?;
+        super::moves(tx, "api", &was.0, &was.1, moved(n), super::Page::new())
+    });
     go(&first, 10).unwrap();
     // another call read it meanwhile
-    assert_eq!(go(&first, 20).unwrap_err(), "%7 moved, or was read by another call, while it was read: ask again.");
+    assert_eq!(go(&first, 20).unwrap_err(), "%7 was read by another call while it was read: ask again.");
     let second = was();
     // it went to another project and came back: what was read is of a time that is no more the project's
     b.put(&[SEAT], &[SEVEN, FAR]);
-    assert!(go(&second, 30).is_err());
+    assert_eq!(go(&second, 30).unwrap_err(), "%7 moved, closed or went on in another pane while it was read: ask again.");
     b.put(&[SEAT, SEVEN], &[FAR]);
     assert!(go(&second, 30).is_err());
     assert_eq!(b.app.tasks.with(|tx| tx.query_row("SELECT count(*) FROM boss_reads", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 0, "the cursor went with it");
@@ -304,4 +312,45 @@ async fn ac330_a_session_that_came_from_another_project_shows_no_plan_and_no_scr
     plan("Billing's step");
     let said = shown(now);
     assert!(said.contains("Billing's step") && !said.contains("web's own"), "{said}");
+}
+
+#[tokio::test]
+async fn ac330_the_page_given_as_a_transcript_was_found_changed_is_the_same_once_more() {
+    let b = Billing::new("read-anew");
+    b.two();
+    b.read("get_history", json!({"session": "%7"})).await;
+    std::fs::remove_file(b.lab.claude(ONE)).unwrap();
+    b.lab.add(&b.lab.claude(ONE), &[prompt(300, "p8", "Anew"), says(301, "Kept.", "end_turn")]);
+    let anew = b.read("get_history", json!({"session": "%7"})).await;
+    assert_eq!(field(&anew, "turns", "prompt"), ["Anew"]);
+    assert!(anew["says"][0].as_str().unwrap().contains("no longer holds the turn you read last"), "{anew}");
+    assert_eq!(b.read("get_history", json!({"session": "%7", "from": "last"})).await["turns"], anew["turns"]);
+}
+
+#[test]
+fn ac330_a_reading_from_a_place_that_was_cut_short_says_where_it_goes_on() {
+    let turn = |byte: u64| Turn { byte, own: format!("p{byte}"), items: 1, ended: true, ..Turn::default() };
+    let read = |t: Turns| (Reading { source: Source { number: 4, ..Source::default() }, ..Reading::default() }, Ok(t));
+    let cut = Turns { turns: vec![turn(0), turn(50)], given: 2, partial: true, places: [(String::new(), 900)].into(), ..Turns::default() };
+    let said = super::Said::of(&[read(cut)], &HashMap::new());
+    assert_eq!((said.next.as_deref(), said.remain.as_str()), (Some("c4@900"), "more, not read yet: call again"));
+    // where turns are left over, at the first of them
+    let more = Turns { turns: vec![turn(0), turn(50)], given: 1, partial: true, places: [(String::new(), 900)].into(), ..Turns::default() };
+    assert_eq!(super::Said::of(&[read(more)], &HashMap::new()).next.as_deref(), Some("c4@50"));
+}
+
+#[tokio::test]
+async fn ac330_a_conversation_resumed_in_another_of_the_projects_panes_is_one_by_its_number() {
+    let b = Billing::new("read-resumed");
+    b.two();
+    let ten = "tmux:local:t:%10";
+    b.put(&[SEAT, ten], &[FAR]);
+    let now = crate::inputs::now_ms();
+    let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), at: now };
+    b.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
+    let mut later = prompt(1, "p5", "Go on here");
+    later["timestamp"] = json!("2099-12-29T12:00:00.000Z");
+    b.lab.add(&b.lab.claude(ONE), &[later]);
+    assert_eq!(field(&b.read("get_history", json!({"session": "%10", "from": "start"})).await, "turns", "prompt"), ["Go on here"]);
+    assert_eq!(field(&b.read("get_history", json!({"session": "c1", "from": "start"})).await, "turns", "prompt").len(), 3, "in both panes, the closed one's with it");
 }

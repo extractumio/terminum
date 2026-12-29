@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! What the Boss learns of a session at one look (`terminum-boss.md` AC-330): get_session's facts, and its own card of it.
 
-use std::collections::HashMap;
-
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
-use super::bossasked::{asked, cursors, when, why, Asked, SEAT};
-use super::bossread::{readings, turns};
+use super::bossasked::{asked, cursors, no_history, still, when, why, Asked, SEAT};
+use super::bossread::turns;
 use super::{arg, Actor, DATA};
 use crate::app::Shared;
 use crate::boss::lives;
@@ -16,7 +14,7 @@ use crate::tasks::api::store;
 use crate::tasks::ops::sql;
 use crate::tasks::store::HUMAN;
 use crate::tmux::agentstate::State;
-use crate::transcript::ask::now_ms;
+use crate::inputs::now_ms;
 use crate::transcript::turns::Since;
 
 /// The words a card holds.
@@ -26,26 +24,30 @@ const CARD_WORDS: usize = 100;
 pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (asked, known) = known(app, actor, args).await?;
     let key = &asked.session.key;
-    let place = app.tmux.resolve(key).filter(|_| asked.session.open);
-    let Some((server, pane)) = place else {
+    let Some((server, pane)) = app.tmux.resolve(key).filter(|_| asked.session.open) else {
         let end = if asked.session.open { "Its tmux server is not watched now.".to_string() } else { format!("Closed {}.", when(asked.session.ended_at)) };
+        still(app, actor, asked).await?;
         return Ok(format!("{DATA}\n{end}\n\n{known}"));
     };
+    let (project, life) = (actor.project.clone(), asked.session.life);
+    let came = store(app, move |tx| lives::came_at(tx, &project, life)).await?;
+    // what its agent asked, or failed at, may be of the other project's time
+    let said = |why: String| if why.is_empty() || came.is_some() { String::new() } else { format!(": {why}") };
     let state = match app.hooks.ended_as(key) {
         _ if app.hooks.working(key) => "at work".to_string(),
-        Some((State::Waiting, why)) => format!("waits for an answer{}{why}", if why.is_empty() { "" } else { ": " }),
-        Some((State::Failed, why)) => format!("its last turn failed{}{why}", if why.is_empty() { "" } else { ": " }),
+        Some((State::Waiting, why)) => format!("waits for an answer{}", said(why)),
+        Some((State::Failed, why)) => format!("its last turn failed{}", said(why)),
         Some((State::Done, _)) => "idle, its turn ended".into(),
         Some((State::Working, _)) => "not known: its hooks have been silent since its turn began".into(),
         None => "not known: its hooks say nothing".into(),
     };
-    let life = asked.session.life;
-    let project = actor.project.clone();
-    let shown = match store(app, move |tx| lives::came_at(tx, &project, life)).await? {
+    let shown = match came {
         Some(came) => since(app, key, came),
         // the screen last, and never in the way of the rest
         None => super::sessions::shown(app, key, &server, &pane, args).await.unwrap_or_else(|e| format!("Its screen: {e}")),
     };
+    // its screen is of now: a session gone to another project meanwhile shows it nothing
+    still(app, actor, asked).await?;
     Ok(format!("{DATA}\nState: {state}.\n\n{known}{shown}"))
 }
 
@@ -85,42 +87,48 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
     let given = args.clone();
     let (asked, cursors, card) = store(app, move |tx| {
         let asked = asked(tx, &project, &given)?;
-        let card: Option<(Option<String>, Option<i64>)> = tx.query_row("SELECT card, card_at FROM boss_sessions WHERE project = ?1 AND life = ?2", (&project, asked.session.life), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+        let card: Option<(String, i64)> = tx.query_row("SELECT card, card_at FROM boss_sessions WHERE project = ?1 AND life = ?2 AND card IS NOT NULL", (&project, asked.session.life), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
         let cursors = cursors(tx, &project, asked.session.life)?;
-        Ok((asked, cursors, card.and_then(|(text, at)| Some((text?, at?)))))
+        Ok((asked, cursors, card))
     }).await?;
     let mut out = String::new();
     if let Some((text, at)) = &card {
         out.push_str(&format!("Your card of it, {}:\n{text}\n\n", when(*at)));
     }
-    let list = readings(app, &asked, |t| Some(cursors.get(&t.number).map_or_else(Since::default, |c| c.0.clone())));
-    let read = match turns(app, &asked, list.clone(), 0).await {
+    let list = asked.session.talks.iter().map(|t| (t.clone(), cursors.get(&t.number).map_or_else(Since::default, |c| c.since.clone()))).collect();
+    let read = match turns(app, &asked, list, None, 0).await {
         Ok(read) => read,
         Err(e) => {
-            out.push_str(&format!("No history for {}: {e}.\n\n", asked.name));
+            out.push_str(&format!("{}\n\n", no_history(&asked.name, &e)));
             return Ok((asked, out));
         }
     };
     // what cannot be read is said, and what the others say is not taken for all of it
-    let failed: Vec<(i64, String)> = list.iter().zip(&read).filter_map(|(r, t)| Some((r.source.number, why(t.as_ref().err()?)))).collect();
-    match &failed[..] {
-        [(_, e)] if read.len() == 1 => out.push_str(&format!("No history for {}: {e}.\n\n", asked.name)),
-        all => all.iter().for_each(|(n, e)| out.push_str(&format!("No history for c{n} of {}: {e}.\n\n", asked.name))),
+    let last = read.last().is_some_and(|(_, t)| t.is_err());
+    let alone = read.len() == 1;
+    let mut good = Vec::new();
+    for (r, t) in read {
+        match t {
+            Ok(t) => good.push((r.source.number, t)),
+            Err(e) => {
+                let name = if alone { asked.name.clone() } else { format!("c{} of {}", r.source.number, asked.name) };
+                out.push_str(&format!("{}\n\n", no_history(&name, &why(&e))));
+            }
+        }
     }
-    if failed.len() == read.len() {
+    if good.is_empty() {
         return Ok((asked, out));
     }
-    let numbers: Vec<(i64, Vec<String>)> = list.iter().zip(&read).filter_map(|(r, t)| Some((r.source.number, t.as_ref().ok()?.turns.iter().map(|t| t.own.clone()).collect()))).collect();
-    let senders = store(app, move |tx| numbers.iter().map(|(n, turns)| Ok((*n, lives::senders(tx, *n, turns)?))).collect::<Result<HashMap<_, _>, String>>()).await?;
+    let numbers: Vec<(i64, Vec<String>)> = good.iter().map(|(n, t)| (*n, t.turns.iter().map(|t| t.own.clone()).collect())).collect();
+    let senders = store(app, move |tx| lives::senders(tx, &numbers)).await?;
     let (mut n, mut human, mut errors, mut after, mut partial) = (0, 0, 0, 0, false);
     let (mut added, mut added_to) = (0, 0);
-    for (r, t) in list.iter().zip(&read) {
-        let Ok(t) = t else { continue };
+    for (number, t) in &good {
         partial |= t.partial;
         for turn in &t.turns {
             n += 1;
             errors += turn.errors;
-            human += usize::from(senders[&r.source.number].get(&turn.own).is_some_and(|s| s == HUMAN));
+            human += usize::from(senders[number].get(&turn.own).is_some_and(|s| s == HUMAN));
             after += usize::from(card.as_ref().is_some_and(|(_, at)| turn.at > *at));
         }
         added_to += t.again.len();
@@ -128,8 +136,7 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
             (added, errors) = (added + turn.added, errors + turn.errors);
         }
     }
-    let last = read.last().is_some_and(Result::is_err);
-    if let Some((words, at)) = read.iter().filter_map(|t| t.as_ref().ok()).filter(|t| !t.words.is_empty()).map(|t| (&t.words, t.words_at)).max_by_key(|(_, at)| *at) {
+    if let Some((words, at)) = good.iter().filter(|(_, t)| !t.words.is_empty()).map(|(_, t)| (&t.words, t.words_at)).max_by_key(|(_, at)| *at) {
         out.push_str(&format!("{}, {}:\n{words}\n\n", if last { "The last words of the last turn that could be read" } else { "Its last ended turn's last words" }, when(at)));
     }
     let since = if cursors.is_empty() { "In its history, none of it read by you yet" } else { "New since you read it" };

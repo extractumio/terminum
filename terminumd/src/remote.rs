@@ -203,6 +203,27 @@ mod tests {
         assert_eq!(host_of(&req("/api/raw?host=devbox.example&t=x", None)), Ok(Some("devbox.example".into())));
         assert_eq!(host_of(&req("/api/ls", Some(b"caf\xe9"))), Err(()), "unreadable: refused, not local");
     }
+
+    /// terminum-boss.md AC-330: a call of the Boss's waits for a host no longer than it said, however that host spreads its answer.
+    #[tokio::test]
+    async fn an_answer_of_an_agents_is_waited_for_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = crate::testutil::fresh_dir("remote-slow");
+        let socket = dir.join("a");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let slow = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n").await;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let _ = s.write_all(b"{}").await;
+        });
+        let agent = Agent { socket, token: "t".into(), generation: 1 };
+        let ask = |wait| post(&agent, "/api/transcript", "application/json", Body::from("{}"), wait, 100);
+        assert_eq!(ask(Duration::from_secs(1)).await.unwrap_err(), "agent response timed out");
+        slow.abort();
+    }
 }
 
 /// A host's agent is reachable through `socket` with `token` (the tunnel connected), or no
@@ -256,9 +277,11 @@ async fn post(agent: &Agent, uri: &str, kind: &'static str, body: Body, wait: Du
         .header("x-tm-token", &agent.token)
         .body(body)
         .map_err(|e| e.to_string())?;
-    let (res, connection) = send_with_deadline(agent, req, wait).await?;
-    let status = res.status();
-    Ok((status, Limited::new(finite_body(res.into_body(), connection, wait), most).collect().await.map_err(|e| e.to_string())?.to_bytes()))
+    tokio::time::timeout(wait, async {
+        let (res, connection) = send_with_deadline(agent, req, wait).await?;
+        let status = res.status();
+        Ok((status, Limited::new(finite_body(res.into_body(), connection, wait), most).collect().await.map_err(|e| e.to_string())?.to_bytes()))
+    }).await.map_err(|_| "agent response timed out".to_string())?
 }
 
 /// A pasted image or uploaded file saved on `host` through its agent (AC-85): its path there.

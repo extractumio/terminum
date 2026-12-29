@@ -4,22 +4,26 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::Transaction;
 use serde_json::{json, Map, Value};
 
 use super::{arg, opt, Actor, DATA};
 use crate::app::Shared;
-use crate::boss::lives::{self, Session, Stay, KEPT_MS};
+use crate::boss::lives::{self, Session, KEPT_MS};
+use crate::files::Refused;
+use crate::inputs::now_ms;
 use crate::tasks::api::store;
-use crate::tasks::ops::{rows, sql};
-use crate::transcript::ask::{now_ms, Answer, Ask, Request};
-use crate::transcript::place::Refused;
+use crate::tasks::ops::rows;
+use crate::transcript::ask::{Answer, Ask, Request};
 use crate::transcript::rows::Place;
 use crate::transcript::turns::{Since, Source};
 use crate::transcript::Kind;
 
 /// The name the seat's own past is read by.
 pub(super) const SEAT: &str = "seat";
+pub(super) const NO_TRANSCRIPT: &str = "its agent reports no transcript";
+/// Of an Agent of another build.
+pub(super) const OTHER_ANSWER: &str = "its host answered something else";
 
 /// A session named in a call: one of the project's, or a chapter of the seat's.
 pub(super) struct Asked {
@@ -60,9 +64,19 @@ pub(super) fn why(r: &Refused) -> String {
     }
 }
 
+/// Why nothing is said of the history of `name`, a session or a conversation.
+pub(super) fn no_history(name: &str, why: &str) -> String {
+    format!("No history for {name}: {why}.")
+}
+
 /// `at` (unix ms) as this machine's clock reads it.
 pub(super) fn when(at: i64) -> String {
     crate::tasks::cron::stamp(at.div_euclid(1000))
+}
+
+/// The same with its second.
+pub(super) fn when_exact(at: i64) -> String {
+    crate::tasks::cron::stamp_seconds(at.div_euclid(1000))
 }
 
 /// The session `args` names, open or closed in the last 30 days: by its full name, its pane's number where one alone has
@@ -71,20 +85,15 @@ pub(super) fn asked(tx: &Transaction, project: &str, args: &Value) -> Result<Ask
     let name = arg(args, "session")?.to_string();
     if name == SEAT {
         let n = super::number(args, "chapter", 1..=1_000_000)?.unwrap_or(0) as usize;
-        let (talk, all) = lives::chapter(tx, project, n)?;
-        let Some(talk) = talk else {
-            return Err(if (1..=all).contains(&n) { format!("No history for chapter {n}: its agent reports no transcript.") } else { format!("chapter is required: the Boss's chapters are 1 to {all}.") });
+        let (session, all) = lives::chapter(tx, project, n)?;
+        let Some(session) = session else {
+            return Err(if (1..=all).contains(&n) { no_history(&format!("chapter {n}"), NO_TRANSCRIPT) } else { format!("chapter is required: the Boss's chapters are 1 to {all}.") });
         };
-        let (life, key) = tx.query_row("SELECT l.id, l.pane_key FROM conversation_runs r JOIN session_lives l ON l.id = r.life WHERE r.conversation = ?1 ORDER BY r.id DESC LIMIT 1", [talk.number],
-            |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?.unwrap_or((0, String::new()));
-        return Ok(Asked { name: format!("chapter {n}"), session: Session { life, key, gone: false, open: false, ended_at: 0, stays: vec![Stay { key: String::new(), from: 0, to: i64::MAX }], talks: vec![talk] }, seat: true });
+        return Ok(Asked { name: format!("chapter {n}"), session: Session { open: false, ..session }, seat: true });
     }
     let mut all = lives::sessions(tx, project, now_ms() - KEPT_MS)?;
-    let number = name.strip_prefix('c').and_then(|n| n.parse::<i64>().ok());
-    if let Some(number) = number {
-        all.iter_mut().for_each(|s| s.talks.retain(|t| t.number == number));
-        all.retain(|s| !s.talks.is_empty());
-        all.sort_by_key(|s| s.open);
+    if let Some(number) = name.strip_prefix('c').and_then(|n| n.parse::<i64>().ok()) {
+        all = lives::holding(all, |t| t.number == number).into_iter().collect();
     } else {
         all.retain(|s| !s.gone && (s.key == name || s.key.strip_suffix(name.as_str()).is_some_and(|rest| name.starts_with('%') && rest.ends_with(':'))));
         if all.len() > 1 {
@@ -92,8 +101,43 @@ pub(super) fn asked(tx: &Transaction, project: &str, args: &Value) -> Result<Ask
         }
     }
     let session = all.pop().ok_or_else(|| format!("{name} is outside your project."))?;
-    let seat = crate::boss::seat::in_pane(tx, &session.key)?.is_some();
+    let seat = is_seat(tx, &session)?;
     Ok(Asked { name, session, seat })
+}
+
+/// Whether the pane of `s` is a Boss's seat, not only one of its number.
+pub(super) fn is_seat(tx: &Transaction, s: &Session) -> Result<bool, String> {
+    Ok(!s.gone && crate::boss::seat::in_pane(tx, &s.key)?.is_some())
+}
+
+/// What of its sessions is the project's at this moment: one may move, or its conversation go on elsewhere, while its
+/// transcript is read.
+pub(super) struct Own(pub Vec<Session>);
+
+impl Own {
+    pub(super) fn now(tx: &Transaction, project: &str) -> Result<Own, String> {
+        lives::sessions(tx, project, i64::MIN).map(Own)
+    }
+
+    /// Whether what happened `at` in conversation `number` is the project's.
+    pub(super) fn sees(&self, number: i64, at: i64) -> bool {
+        self.0.iter().flat_map(|s| &s.talks).any(|t| t.number == number && t.sees(at))
+    }
+
+    /// Refuses what was read of `asked` once that is not the project's as it was.
+    pub(super) fn holds(&self, asked: &Asked) -> Result<(), String> {
+        let spans = |number: i64| self.0.iter().flat_map(|s| &s.talks).filter(move |t| t.number == number).flat_map(|t| &t.spans);
+        let same = self.0.iter().any(|s| s.life == asked.session.life && s.stays == asked.session.stays)
+            // of a conversation that ran in several panes, each time lies in one of them
+            && asked.session.talks.iter().all(|t| t.spans.iter().all(|read| {
+                let mut to = read.0;
+                let mut all: Vec<_> = spans(t.number).collect();
+                all.sort_unstable();
+                all.iter().for_each(|s| if s.0 <= to { to = to.max(s.1) });
+                to >= read.1
+            }));
+        if same { Ok(()) } else { Err(format!("{} moved, closed or went on in another pane while it was read: ask again.", asked.name)) }
+    }
 }
 
 /// Of a turn, an item or a typed message: its conversation in the session asked for.
@@ -115,10 +159,17 @@ pub(super) fn time(field: &str, s: &str) -> Result<i64, String> {
     crate::tasks::cron::unix(s).map(|t| t * 1000).ok_or_else(bad)
 }
 
-/// The Boss's cursors in a session's conversations.
-pub(super) fn cursors(tx: &Transaction, project: &str, life: i64) -> Result<HashMap<i64, (Since, i64)>, String> {
+/// How far the Boss read a conversation, and when the last ended turn it was given was over.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Cursor {
+    pub since: Since,
+    pub at: i64,
+}
+
+/// The Boss's cursors in a session's conversations, by their numbers.
+pub(super) fn cursors(tx: &Transaction, project: &str, life: i64) -> Result<HashMap<i64, Cursor>, String> {
     let all: Vec<(i64, String, i64)> = rows(tx, "SELECT conversation, place, at FROM boss_reads WHERE project = ?1 AND life = ?2", (project, life), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    Ok(all.into_iter().map(|(n, place, at)| (n, (Since { again: true, ..serde_json::from_str(&place).unwrap_or_default() }, at))).collect())
+    Ok(all.into_iter().map(|(n, place, at)| (n, Cursor { since: Since { again: true, ..serde_json::from_str(&place).unwrap_or_default() }, at })).collect())
 }
 
 /// A row without what is empty: an answer is read by a model.
@@ -141,6 +192,12 @@ pub(super) fn kinds(args: &Value) -> Result<Vec<Kind>, String> {
 pub(super) async fn one(app: &Shared, actor: &Actor, args: &Value) -> Result<Asked, String> {
     let (project, args) = (actor.project.clone(), args.clone());
     store(app, move |tx| asked(tx, &project, &args)).await
+}
+
+/// What was read of `asked` is given only while that is still the project's.
+pub(super) async fn still(app: &Shared, actor: &Actor, asked: Asked) -> Result<Asked, String> {
+    let project = actor.project.clone();
+    store(app, move |tx| Own::now(tx, &project)?.holds(&asked).map(|()| asked)).await
 }
 
 /// Of an ID whose line is not there, or not the project's to read: the two are said alike.

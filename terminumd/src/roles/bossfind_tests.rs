@@ -3,9 +3,8 @@
 
 use super::super::bossread::tests::{Billing, SEAT, SEVEN, THREE};
 use super::*;
-use crate::tasks::ops::sql;
-use crate::transcript::place::Refused;
-use crate::transcript::search::Unread;
+use crate::files::Refused;
+use crate::transcript::turns::Source;
 use crate::transcript::tests::{prompt, says, NOON, ONE, TWO};
 
 fn typed_in(b: &Billing, pane: &str, project: &str, at: i64, agent: Option<&str>, text: &str) {
@@ -51,14 +50,14 @@ async fn ac330_a_search_joins_the_sessions_and_the_prompts_typed_in_their_panes(
 #[tokio::test]
 async fn ac330_what_a_named_session_has_no_transcript_of_is_said_and_its_typed_prompts_are_found_under_its_old_number() {
     let b = Billing::new("find-none");
-    typed_in(&b, SEVEN, "api", crate::transcript::ask::now_ms(), None, "make refund");
+    typed_in(&b, SEVEN, "api", crate::inputs::now_ms(), None, "make refund");
     let one = b.read("search_history", json!({"query": "refund", "session": "%7"})).await;
     assert_eq!((lines(&one), one["says"][0].as_str()), (vec!["make refund"], Some("No history for %7: its agent reports no transcript.")));
     assert!(b.read("search_history", json!({"query": "refund"})).await["says"].is_null(), "a shell of the project's is no news");
     // its tmux server made again gives it another number
     b.app.tasks.with(|tx| {
-        tx.execute("UPDATE session_stays SET ended_at = ?1 WHERE pane_key = ?2", (crate::transcript::ask::now_ms() + 1, SEVEN)).map_err(sql)?;
-        tx.execute("INSERT INTO session_stays (life, project, pane_key, began_at) SELECT id, 'api', 'tmux:local:t:%17', ?1 FROM session_lives WHERE pane_key = ?2", (crate::transcript::ask::now_ms() + 1, SEVEN)).map_err(sql)?;
+        tx.execute("UPDATE session_stays SET ended_at = ?1 WHERE pane_key = ?2", (crate::inputs::now_ms() + 1, SEVEN)).map_err(sql)?;
+        tx.execute("INSERT INTO session_stays (life, project, pane_key, began_at) SELECT id, 'api', 'tmux:local:t:%17', ?1 FROM session_lives WHERE pane_key = ?2", (crate::inputs::now_ms() + 1, SEVEN)).map_err(sql)?;
         tx.execute("UPDATE session_lives SET pane_key = 'tmux:local:t:%17' WHERE pane_key = ?1", [SEVEN]).map(drop).map_err(sql)
     }).unwrap();
     let moved = b.read("search_history", json!({"query": "refund", "session": "%17"})).await;
@@ -104,22 +103,28 @@ fn hit(at: i64, id: &str) -> Hit {
     Hit { of: 0, id: id.into(), at, who: String::new(), kind: Kind::Answer, tool: String::new(), error: false, lines: id.into() }
 }
 
-fn named(pane: &str, talks: &[i64]) -> Named {
-    Named { pane: pane.into(), closed: None, talks: talks.to_vec() }
+fn named(pane: &str, talks: &[i64]) -> Asked {
+    let talks = talks.iter().map(|n| Source { number: *n, spans: vec![(0, i64::MAX)], ..Source::default() }).collect();
+    Asked { name: pane.into(), session: Session { open: true, talks, ..Session::default() }, seat: false }
+}
+
+/// All of theirs is still the project's.
+fn own(all: &[Asked]) -> Own {
+    Own(all.iter().map(|a| a.session.clone()).collect())
 }
 
 #[test]
 fn ac330_a_search_cut_short_says_what_it_did_not_read_and_where_to_go_on() {
     let names = [named("%7", &[1, 5]), named("%8", &[2]), named("%9", &[3]), named("%10", &[4]), named("%11", &[6])];
-    let mut all = Merged::default();
+    let (mut all, own) = (Merged::default(), own(&names));
     let unread = |back_to, read| Unread { back_to, read };
     // %7's second conversation was read whole
-    all.add(&vec![(0, 0), (0, 1), (1, 0)], Ok(Found { hits: vec![hit(900, "a"), hit(300, "old")], count: 2, unread: [(0, unread(500, Some(450))), (2, unread(400, None))].into(), ..Found::default() }));
-    all.add(&vec![(2, 0)], Ok(Found { refused: [(0, Refused::Gone)].into(), ..Found::default() }));
-    all.add(&vec![(3, 0), (4, 0)], Err("its host devbox does not answer".into()));
+    all.add(&names, &vec![(0, 0), (0, 1), (1, 0)], Ok(Found { hits: vec![hit(900, "a"), hit(300, "old")], count: 2, unread: [(0, unread(500, Some(450))), (2, unread(400, None))].into(), ..Found::default() }), &own);
+    all.add(&names, &vec![(2, 0)], Ok(Found { refused: [(0, Refused::Gone)].into(), ..Found::default() }), &own);
+    all.add(&names, &vec![(3, 0), (4, 0)], Err("its host devbox does not answer".into()), &own);
     // a host's own mistake: no such place was asked for
-    all.add(&vec![(2, 0)], Ok(Found { hits: vec![Hit { of: 7, ..hit(950, "x") }], unread: [(9, unread(999, None))].into(), ..Found::default() }));
-    let v = all.answer(&names, None, Vec::new());
+    all.add(&names, &vec![(2, 0)], Ok(Found { hits: vec![Hit { of: 7, ..hit(950, "x") }], unread: [(9, unread(999, None))].into(), ..Found::default() }), &own);
+    let v = all.answer(&names, None);
     assert_eq!((lines(&v), v["before"].as_str(), v["found"].as_u64()), (vec!["a"], Some("501"), Some(2)), "{v}");
     let says = v["says"].to_string();
     for said in ["1 older matches held back", "Read in part: %7 (c1) back to 1970-01-01", "Not read: %8.", "No history for %9: its transcript is not there: its agent has written none yet, or removed it.", "No history for %10, %11: its host devbox does not answer."] {
@@ -131,9 +136,9 @@ fn ac330_a_search_cut_short_says_what_it_did_not_read_and_where_to_go_on() {
 fn ac330_a_search_goes_on_though_one_moment_holds_more_than_a_call_reads() {
     let names = [named("%7", &[1])];
     let answer = |before: (i64, &str), back_to, read| {
-        let mut all = Merged::default();
-        all.add(&vec![(0, 0)], Ok(Found { hits: vec![hit(9000, "a")], count: 1, unread: [(0, Unread { back_to, read })].into(), ..Found::default() }));
-        let v = all.answer(&names, Some(&(before.0, before.1.to_string())), Vec::new());
+        let (mut all, own) = (Merged::default(), own(&names));
+        all.add(&names, &vec![(0, 0)], Ok(Found { hits: vec![hit(9000, "a")], count: 1, unread: [(0, Unread { back_to, read })].into(), ..Found::default() }), &own);
+        let v = all.answer(&names, Some(&(before.0, before.1.to_string())));
         (v["before"].as_str().unwrap().parse::<i64>().unwrap(), lines(&v).len(), v["says"].to_string().contains("rows may be missing there"))
     };
     // lines may be written up to 5 s late: what was read down to 8000 bounds the unread at 13000, where the call began
@@ -145,8 +150,71 @@ fn ac330_a_search_goes_on_though_one_moment_holds_more_than_a_call_reads() {
 
 #[test]
 fn ac330_a_typed_prompt_is_the_transcripts_own_only_where_that_holds_it() {
-    let mut all = Merged { prompts: vec![(0, 1000), (1, 1000)], ..Merged::default() };
+    let mut all = Merged { prompts: vec![(0, 1000, "go".into()), (1, 1000, "go".into())], ..Merged::default() };
     let typed = |of, at, id: &str| Hit { of, ..hit(at, id) };
-    all.typed(vec![(typed(0, 3000, "m1"), true), (typed(0, 3001, "m2"), true), (typed(1, 7000, "m3"), true), (typed(1, 1000, "m4"), false)]);
-    assert_eq!(all.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["m2", "m3", "m4"], "one for one, near in time, never a shell's");
+    let go = || Some("go".to_string());
+    all.typed(vec![(typed(0, 3000, "m1"), go()), (typed(0, 3001, "m2"), go()), (typed(1, 7000, "m3"), go()), (typed(1, 1000, "m4"), None), (typed(1, 1000, "m5"), Some("going".into()))]);
+    assert_eq!(all.hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["m2", "m3", "m4", "m5"], "one for one, near in time, of the same words, never a shell's");
+}
+
+#[tokio::test]
+async fn ac330_two_prompts_a_moment_apart_are_two() {
+    let b = Billing::new("find-near");
+    b.hears(SEVEN, "claude", ONE, "p1", "human");
+    b.lab.add(&b.lab.claude(ONE), &[prompt(70, "p1", "refund\n  EUR")]);
+    typed_in(&b, SEVEN, "api", NOON + 70_000, Some("claude"), "refund EUR");
+    typed_in(&b, SEVEN, "api", NOON + 71_000, Some("claude"), "refund USD");
+    let all = b.read("search_history", json!({"query": "refund"})).await;
+    assert_eq!((all["found"].as_u64(), lines(&all)), (Some(2), vec!["refund USD", "refund\n  EUR"]), "{all}");
+}
+
+#[tokio::test]
+async fn ac330_a_search_over_the_project_leaves_out_the_seats_panes_of_before() {
+    let b = Billing::new("find-seat");
+    b.two();
+    b.hears(SEAT, "claude", TWO, "s1", "dispatcher");
+    b.app.tasks.with(|tx| crate::boss::seat::heard(tx, SEAT, TWO, NOON / 1000)).unwrap();
+    b.lab.add(&b.lab.claude(TWO), &[prompt(300, "s1", "refund, said to the Boss")]);
+    typed_in(&b, SEAT, "api", NOON + 300_000, Some("claude"), "refund, said to the Boss");
+    // the seat's pane closed, and started anew under another number
+    b.put(&["tmux:local:t:%11", SEVEN], &[]);
+    b.app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET pane_key = 'tmux:local:t:%11'", []).map(drop).map_err(sql)).unwrap();
+    let rows = super::snapshot(&b.app, |tx| super::searched(tx, "api", &json!({}))).await.unwrap();
+    assert_eq!(rows.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["%7"]);
+}
+
+#[test]
+fn ac330_a_search_past_a_full_moment_passes_over_nothing_of_another_conversation() {
+    let names = [named("%7", &[1]), named("%8", &[2])];
+    let (mut all, own) = (Merged::default(), own(&names));
+    let unread = |back_to, read| Unread { back_to, read };
+    // the first holds more of one moment than a call reads; the second, on another machine, was read down to 9500
+    all.add(&names, &vec![(0, 0)], Ok(Found { hits: vec![hit(9900, "a"), hit(9400, "b")], count: 2, unread: [(0, unread(13_000, Some(2000)))].into(), ..Found::default() }), &own);
+    all.add(&names, &vec![(1, 0)], Ok(Found { unread: [(0, unread(9500, Some(9400)))].into(), ..Found::default() }), &own);
+    let v = all.answer(&names, Some(&(10_001, String::new())));
+    assert_eq!((v["before"].as_str(), lines(&v)), (Some("9501"), vec!["a"]), "{v}");
+}
+
+#[test]
+fn ac330_what_a_search_found_in_a_session_that_moved_meanwhile_is_left_out() {
+    let names = [named("%7", &[1]), named("%8", &[2])];
+    let mut after = own(&names);
+    after.0[1].talks[0].spans = vec![(0, 500)];
+    let mut all = Merged::default();
+    let of = |of, at, id: &str| Hit { of, ..hit(at, id) };
+    all.add(&names, &vec![(0, 0), (1, 0)], Ok(Found { hits: vec![of(0, 900, "a"), of(1, 800, "b"), of(1, 400, "c")], count: 3, ..Found::default() }), &after);
+    let v = all.answer(&names, None);
+    assert_eq!((v["found"].as_u64(), lines(&v)), (Some(2), vec!["a", "c"]));
+    assert!(v["says"][0].as_str().unwrap().starts_with("Rows are left out: their session moved"), "{v}");
+}
+
+#[test]
+fn ac330_a_search_goes_on_from_a_place_it_gave_or_a_time_and_nothing_else() {
+    let of = |s: &str| before(&json!({"before": s}));
+    assert_eq!(of("1798545600000 c1@5").unwrap(), Some((NOON, "c1@5".into())));
+    assert_eq!(of("1798545600000").unwrap(), Some((NOON, String::new())));
+    assert!(of("2h").unwrap().unwrap().0 > NOON - 100 * 86_400_000);
+    for bad in ["0 c1@5", "-5 c1@5", "9223372036854775807 c1@5", "-9223372036854775808", "soon", "1798545600000000"] {
+        assert!(of(bad).unwrap_err().starts_with("before: how long ago"), "{bad}");
+    }
 }

@@ -5,19 +5,23 @@
 use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
 use super::bossasked::{data, kept};
 use super::{arg, opt, Actor};
 use crate::app::Shared;
-use crate::sent::redact_lines;
-use crate::tasks::api::store;
+use crate::files::{is_binary, open_judged, Opened, Refused, SNIFF_BYTES};
+use crate::sent::{redact, redact_lines};
+use crate::supervisor::probes::local_project_dir;
+use crate::tasks::api::snapshot;
 use crate::transcript::ask::{BYTES, TIME};
 use crate::transcript::lines::Budget;
 use crate::transcript::matcher::{near, Matcher};
-use crate::transcript::place::{self, Opened, Refused};
+use crate::transcript::place;
 
 const ROWS: usize = crate::listing::PAGE_MAX;
 const LINES: usize = 400;
@@ -101,7 +105,7 @@ impl Root {
         if real.is_dir() {
             return Err(format!("{given} is a folder: list_files lists it."));
         }
-        place::open(&self.dir.join(given), |real| self.judged(given, real).is_ok()).map_err(|e| match e {
+        open_judged(&self.dir.join(given), |real| self.judged(given, real).is_ok()).map_err(|e| match e {
             Refused::Gone => format!("{given}: there is no such file"),
             Refused::Outside => self.judged(given, &fs::canonicalize(self.dir.join(given)).unwrap_or_default()).err().unwrap_or_else(|| OUTSIDE.into()),
             Refused::Unread(e) => format!("{given}: {e}"),
@@ -116,15 +120,17 @@ impl Root {
 
 /// The project's folder and what of this machine is closed to its Boss.
 async fn root(app: &Shared, actor: &Actor) -> Result<Root, String> {
-    let dir = app.projects.lock().by_id(&actor.project).filter(|p| p.host.is_none()).map(|p| p.dir.clone()).filter(|d| !d.is_empty());
-    let dir = crate::tasks::integration::local_dir(&dir.ok_or("The project has no folder on this machine.")?);
-    let named = store(app, crate::boss::lives::named).await?;
+    let project = actor.project.clone();
+    let (dir, named) = snapshot(app, move |tx| Ok((local_project_dir(tx, &project)?, crate::boss::lives::named(tx)?))).await?;
+    let dir = dir.ok_or("The project has no folder on this machine.")?;
     let own = app.cfg.dir.clone();
-    crate::http::off(move || {
-        let mut closed: Vec<PathBuf> = ["claude", "codex"].iter().flat_map(|a| place::homes(a, &named)).collect();
-        closed.extend([own, crate::config::home().join(".terminum")].iter().filter_map(|p| fs::canonicalize(p).ok()));
-        Root::new(&dir, closed)
-    }).await
+    crate::http::off(move || Root::new(&dir, closed(&named, &[own, crate::config::tm_home_dir()]))).await
+}
+
+/// The agents' own folders, those `named` by the pool's commands among them, and terminum's `own`, where they really lie.
+fn closed(named: &[String], own: &[PathBuf]) -> Vec<PathBuf> {
+    let agents = ["claude", "codex"].iter().flat_map(|a| place::homes(a, named));
+    agents.chain(own.iter().filter_map(|p| fs::canonicalize(p).ok())).collect()
 }
 
 /// list_files: a folder's entries, a page of them.
@@ -132,49 +138,62 @@ pub(super) async fn list(app: &Shared, actor: &Actor, args: &Value) -> Result<St
     let root = root(app, actor).await?;
     let given = opt(args, "path").unwrap_or(".").to_string();
     let page = super::number(args, "page", 1..=1_000_000)?.unwrap_or(1) as usize;
-    let (real, name) = crate::http::off(move || {
-        let real = root.real(&given)?;
-        if real.is_dir() { Ok((real.clone(), root.shown(&real))) } else { Err(format!("{given} is a file: read_file reads it.")) }
-    }).await?;
-    let listed = app.files.cache.page(&real, (page - 1) * ROWS, ROWS, "", true, crate::listing_sort::Sort::Name, None).await;
-    let listed = serde_json::to_value(listed).map_err(|e| e.to_string())?;
-    if listed["status"] != "ready" {
-        return Err(listed["error"].as_str().unwrap_or("The folder is still being read: ask again.").to_string());
-    }
-    let entries: Vec<String> = listed["entries"].as_array().into_iter().flatten().map(|e| {
-        let n = e["n"].as_str().unwrap_or("");
-        match (e["k"].as_str(), e["s"].as_u64()) {
-            (Some("d"), _) => format!("{n}/"),
-            (Some("l" | "L"), _) => format!("{n}@"),
-            (_, Some(size)) => format!("{n} {size}"),
-            _ => n.to_string(),
+    let root = Arc::new(root);
+    let folder = {
+        let (root, given) = (root.clone(), given.clone());
+        move || {
+            let real = root.real(&given)?;
+            let meta = fs::metadata(&real).map_err(|e| format!("{given}: {e}"))?;
+            if meta.is_dir() { Ok((real, meta.dev(), meta.ino())) } else { Err(format!("{given} is a file: read_file reads it.")) }
         }
+    };
+    let there = crate::http::off(folder.clone()).await?;
+    let listed = app.files.cache.page(&there.0, (page - 1) * ROWS, ROWS, "", true, crate::listing_sort::Sort::Name, None).await;
+    // it was listed by its name: another folder may have taken it meanwhile
+    if crate::http::off(folder).await? != there {
+        return Err(format!("{given} changed while it was listed: ask again."));
+    }
+    if listed.status != "ready" {
+        return Err(listed.error.unwrap_or_else(|| "The folder is still being read: ask again.".into()));
+    }
+    let entries: Vec<String> = listed.entries.iter().map(|e| match (e.k, e.s) {
+        ("d", _) => format!("{}/", e.n),
+        ("l" | "L", _) => format!("{}@", e.n),
+        (_, Some(size)) => format!("{} {size}", e.n),
+        _ => e.n.clone(),
     }).collect();
-    let total = listed["total"].as_u64().unwrap_or(0) as usize;
-    let next = (page * ROWS < total).then(|| page + 1);
-    Ok(data(&kept(json!({"path": if name.is_empty() { ".".into() } else { name }, "entries": entries, "total": total.to_string(), "next_page": next}))))
+    let name = root.shown(&there.0);
+    let next = (page * ROWS < listed.total).then(|| page + 1);
+    Ok(data(&kept(json!({"path": if name.is_empty() { ".".into() } else { name }, "entries": entries, "total": listed.total.to_string(), "next_page": next}))))
 }
 
-/// The text of an opened file with secrets left out, each line where it was, ended alike; none where it is not text,
-/// or too long. One written while it is read is another file than its etag says: refused.
-fn text_of(o: &mut Opened) -> Result<Option<(String, bool)>, String> {
+/// The text of an opened file, its lines ended alike; none where it is not text, or too long. One written while it is read
+/// is another file than its etag says: refused.
+fn text_of(o: &mut Opened) -> Result<Option<String>, String> {
     if o.meta.len() > MOST {
         return Ok(None);
     }
-    let mut bytes = Vec::with_capacity(o.meta.len() as usize);
-    (&mut o.file).take(MOST).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    let read = |file: &mut fs::File, most: u64, bytes: &mut Vec<u8>| file.take(most).read_to_end(bytes).map_err(|e| e.to_string());
+    read(&mut o.file, SNIFF_BYTES as u64, &mut bytes)?;
+    let text = !is_binary(&bytes);
+    if text {
+        bytes.reserve(o.meta.len() as usize);
+        read(&mut o.file, MOST, &mut bytes)?;
+    }
     if o.file.metadata().map_err(|e| e.to_string()).map(|m| crate::files::etag(&m))? != crate::files::etag(&o.meta) {
         return Err(CHANGED.into());
     }
-    if crate::files::is_binary(&bytes) {
-        return Ok(None);
-    }
-    let raw = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
-    let shown = redact_lines(&raw);
-    // a value that runs to the file's end, as one whose quote never closes, is said, not shown as empty lines
+    Ok(text.then(|| String::from_utf8_lossy(&bytes).replace("\r\n", "\n")))
+}
+
+/// A file's text with secrets left out, each line where it was; and whether a value that runs to the file's end, as one
+/// whose quote never closes, was hidden: that is said, not shown as empty lines.
+fn shown_of(raw: &str) -> (String, bool) {
+    let shown = redact_lines(raw);
     let blank = |s: &str| s.len() - s.trim_end_matches('\n').len();
-    let cut = blank(&shown) > blank(&raw);
-    Ok(Some((shown, cut)))
+    let cut = blank(&shown) > blank(raw);
+    (shown, cut)
 }
 
 fn read(root: &Root, given: &str, from: usize, etag: Option<&str>) -> Result<Value, String> {
@@ -183,11 +202,13 @@ fn read(root: &Root, given: &str, from: usize, etag: Option<&str>) -> Result<Val
     if etag.is_some_and(|e| e != tag) {
         return Err(CHANGED.into());
     }
-    let head = json!({"path": root.shown(&o.real), "etag": tag});
-    let Some((text, cut)) = text_of(&mut o)? else {
+    // nothing masks this answer after it: its lines are masked before they are numbered
+    let path = redact(&root.shown(&o.real));
+    let Some(raw) = text_of(&mut o)? else {
         let kind = mime_guess::from_path(&o.real).first().map_or_else(|| "not text".to_string(), |m| m.essence_str().to_string());
-        return Ok(json!({"path": head["path"], "etag": head["etag"], "kind": kind, "size": size, "says": if size > MOST { "Over 5 MB: its kind and size alone." } else { "Not text: its kind and size alone." }}));
+        return Ok(json!({"path": path, "etag": tag, "kind": kind, "size": size, "says": if size > MOST { "Over 5 MB: its kind and size alone." } else { "Not text: its kind and size alone." }}));
     };
+    let (text, cut) = shown_of(&raw);
     let all: Vec<&str> = text.lines().collect();
     let (mut out, mut next) = (String::new(), from);
     for line in all.iter().skip(from - 1).take(LINES) {
@@ -201,7 +222,7 @@ fn read(root: &Root, given: &str, from: usize, etag: Option<&str>) -> Result<Val
         next += 1;
     }
     let hidden = cut.then(|| text.trim_end_matches('\n').lines().count()).filter(|n| next > *n);
-    Ok(kept(json!({"path": head["path"], "etag": head["etag"], "lines": all.len().to_string(), "next": (next <= all.len()).then_some(next), "text": out,
+    Ok(kept(json!({"path": path, "etag": tag, "lines": all.len().to_string(), "next": (next <= all.len()).then_some(next), "text": out,
         "says": hidden.map(|n| format!("After line {n} the text is hidden: a secret's value runs to the file's end."))})))
 }
 
@@ -220,7 +241,7 @@ struct Walk<'a> {
     matcher: Matcher,
     budget: Budget,
     rows: Vec<Value>,
-    shown: usize,
+    /// the lines that match, of which the first are given
     count: usize,
     passed: Vec<String>,
     /// over 5 MB
@@ -238,11 +259,11 @@ impl Walk<'_> {
 
     fn file(&mut self, path: &Path) {
         let given = self.root.shown(path);
-        let mut o = match self.root.open(&given) {
+        let mut o = match open_judged(path, |real| self.root.judged(&given, real).is_ok()) {
             Ok(o) => o,
             // refused by its name or its place, which no search says; else it is there and was not read
             Err(e) => {
-                self.failed += usize::from(![OUTSIDE, SECRET, CLOSED].contains(&e.as_str()));
+                self.failed += usize::from(e != Refused::Outside);
                 return;
             }
         };
@@ -255,23 +276,23 @@ impl Walk<'_> {
             return;
         }
         self.budget.read(o.meta.len());
-        let text = match text_of(&mut o) {
-            Ok(Some((text, _))) => text,
+        let raw = match text_of(&mut o) {
+            Ok(Some(raw)) => raw,
             Ok(None) => return,
             Err(_) => {
                 self.failed += 1;
                 return;
             }
         };
-        if self.matcher.find(&text).is_none() {
+        if !self.matcher.holds(&raw) {
             return;
         }
+        let (text, _) = shown_of(&raw);
         let mut lines = Vec::new();
         for (i, line) in text.lines().enumerate() {
             if let Some(at) = self.matcher.find(line) {
                 self.count += 1;
-                if self.shown < HITS {
-                    self.shown += 1;
+                if self.count <= HITS {
                     lines.push(format!("{}\t{}", i + 1, near(line, at)));
                 }
             }
@@ -311,14 +332,14 @@ impl Walk<'_> {
 
 fn find(root: &Root, query: &str, given: &str, budget: Budget) -> Result<Value, String> {
     let start = root.real(given)?;
-    let mut w = Walk { root, matcher: Matcher::new(query)?, budget, rows: Vec::new(), shown: 0, count: 0, passed: Vec::new(), long: 0, failed: 0 };
+    let mut w = Walk { root, matcher: Matcher::new(query)?, budget, rows: Vec::new(), count: 0, passed: Vec::new(), long: 0, failed: 0 };
     let left = if start.is_dir() { w.all(start) } else { w.file(&start); 0 };
     let mut says = Vec::new();
     if left > 0 {
         says.push("Partial: a search reads at most 200 MB and 10 s. Its lines and its count are of what it read, the folders nearest first: name a folder in path.".to_string());
     }
-    if w.count > w.shown {
-        says.push(format!("The first {} lines alone: narrow query or path for the others.", w.shown));
+    if w.count > HITS {
+        says.push(format!("The first {HITS} lines alone: narrow query or path for the others."));
     }
     if !w.passed.is_empty() {
         let more = w.passed.len().saturating_sub(NAMED);
