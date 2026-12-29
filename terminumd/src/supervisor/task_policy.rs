@@ -95,6 +95,15 @@ pub(crate) fn fix_task_words(id: &str) -> String {
     format!("{id} is the Supervisor's fix task: a human or the project's manager starts it.")
 }
 
+/// Refuses the project's Boss a task that waits for a human or the project's manager to start it: a fix task (AC-238),
+/// or what an engine request asks for (AC-240).
+pub(crate) fn not_a_persons(tx: &Transaction, task: &Task) -> Result<(), String> {
+    if fix_task(tx, &task.key)? { return Err(fix_task_words(&task.id)); }
+    let asked: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_config_changes WHERE task = ?1 AND decision = 'queued')", [&task.key], |r| r.get(0)).map_err(sql)?;
+    if asked { return Err(format!("{} is the Supervisor's request: a human or the project's manager starts it.", task.id)); }
+    Ok(())
+}
+
 pub(crate) fn check_marked(tx: &Transaction, task: &Task, allow: bool) -> Result<bool, String> {
     tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM supervisor_auto_marks m WHERE m.task = ?1 AND NOT (?2 AND m.eligible))",
         (&task.key, allow), |r| r.get(0)).map_err(sql)
