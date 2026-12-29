@@ -61,7 +61,9 @@ def planned(billing, work):
     """A session with one step of its plan to do: the project is active for as long as it stands."""
     s = at_work(billing, work)
     steps = [{"content": f"Step {n}", "status": status, "activeForm": f"Step {n}"} for n, status in enumerate(("completed", "in_progress"))]
-    s.hook("PostToolUse", tool_name="TodoWrite", tool_use_id="t2", tool_input={"todos": steps}, tool_response={})
+    # with its beginning, as an agent sends it, or it would be the end of the tool under way
+    for event, more in (("PreToolUse", {}), ("PostToolUse", {"tool_response": {}})):
+        s.hook(event, tool_name="TodoWrite", tool_use_id="t2", tool_input={"todos": steps}, **more)
     return s
 
 
