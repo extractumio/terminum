@@ -29,7 +29,12 @@ impl Sh {
 impl Runner for Sh {
     fn start(&self, label: &str, folder: &Path, line: &str, vars: &[(&str, String)]) -> Result<String, String> {
         self.lines.lock().unwrap().push(format!("{label}: {line}"));
-        let o = Command::new("/bin/sh").arg("-c").arg(with_vars(line, vars)).current_dir(folder).output().map_err(|e| e.to_string())?;
+        let mut run = Command::new("/bin/sh");
+        // the tests run inside a task's Verify too: its batch's variables are never a line's here, `vars` alone are
+        for (k, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("TM_INTEGRATION_")) {
+            run.env_remove(k);
+        }
+        let o = run.arg("-c").arg(with_vars(line, vars)).current_dir(folder).output().map_err(|e| e.to_string())?;
         let status = if self.hang || self.hang_on.iter().any(|s| label.ends_with(s)) { None } else { o.status.code() };
         let handle = format!("%{}", self.ran.lock().unwrap().len() + 1);
         self.ran.lock().unwrap().insert(handle.clone(), (status, String::from_utf8_lossy(&o.stdout).to_string()));
