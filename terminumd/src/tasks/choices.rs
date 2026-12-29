@@ -243,10 +243,7 @@ pub(crate) fn record(tx: &Transaction, t: &Task, question: &str, picks: &[String
     }
     // The ordinary RUN and comment notice paths can carry these words. Only the validated IDs come from the agent.
     let (text, data) = match picks {
-        [option] => {
-            crate::supervisor::config_changes::owner_choice(tx, t, question, option, at)?;
-            (format!("Selected option: {option}."), json!({"choice": {"question": question, "option": option}}))
-        }
+        [option] => (format!("Selected option: {option}."), json!({"choice": {"question": question, "option": option}})),
         _ => {
             let followed = decisions.iter().zip(picks).all(|((_, recommended), pick)| recommended == pick);
             (format!("Selected options: {}.", listed(picks)),

@@ -12,11 +12,11 @@ const NAME: &str = "flow.failed_repeat";
 const RULE: Rule = Rule::FailedRepeat;
 const ROUND: &str = "reflection-run";
 
-fn fixture(name: &str) -> Fixture {
+pub(super) fn fixture(name: &str) -> Fixture {
     with_failures(name, 3)
 }
 
-fn with_failures(name: &str, failures: usize) -> Fixture {
+pub(super) fn with_failures(name: &str, failures: usize) -> Fixture {
     let f = Fixture::new(name);
     f.write("INSERT INTO project_supervisor (project,enabled,generation,enabled_at) VALUES (?1,1,1,?2)",
         (PROJECT, NOW - 20 * WEEK));
@@ -46,7 +46,7 @@ fn submission_in(tx: &Transaction, round: &str, change: &Value, replay: &Value, 
 }
 
 /// Previews `change` in `round`'s name and files it with that replay.
-fn filed(tx: &Transaction, round: &str, change: &Value, at: i64) -> Result<config::Submitted, String> {
+pub(super) fn filed(tx: &Transaction, round: &str, change: &Value, at: i64) -> Result<config::Submitted, String> {
     let replay = &preview_in(tx, round, change, at)?["replay"];
     submission_in(tx, round, change, replay, at)
 }
@@ -56,17 +56,18 @@ fn listed(tx: &Transaction) -> Result<Vec<Value>, String> {
     Ok(config::list(tx, PROJECT, 0)?.iter().map(|e| serde_json::to_value(e).unwrap()).collect())
 }
 
-fn tune(threshold: f64) -> Value {
+pub(super) fn tune(threshold: f64) -> Value {
     json!({"detector": NAME, "action":{"operation":"tune","threshold":{"absolute":threshold}}})
 }
 
-fn engine(requirement: &str) -> Value {
-    json!({"detector": NAME, "action":{"operation":"engine","requirement":requirement}})
+pub(super) fn engine(requirement: &str) -> Value {
+    json!({"detector": NAME, "action":{"operation":"engine","requirement":requirement,"what":"How long each review took"}})
 }
 
-fn choose(tx: &Transaction, id: i64, task: &str, choice: &str, at: i64) -> Result<(), String> {
-    let question: String = tx.query_row("SELECT question FROM supervisor_config_changes WHERE id = ?1", [id], |r| r.get(0)).map_err(sql)?;
-    config::owner_choice(tx, &ops::get(tx, task)?, &question, choice, at)
+/// The owner's key on change `id`, listed among the decisions taken.
+fn choose(tx: &Transaction, id: i64, at: i64) -> Result<(), String> {
+    let entry: i64 = tx.query_row("SELECT id FROM supervisor_taken WHERE kind = 'change' AND source = ?1", [id.to_string()], |r| r.get(0)).map_err(sql)?;
+    super::taken::tests::press(tx, PROJECT, entry, "do", at).map(drop)
 }
 
 #[test]
@@ -91,6 +92,10 @@ fn ac253_config_classes_replay_and_revert() {
         owner.settings.round_minutes = settings::RoundMinutes(45);
         settings::write_at(tx, PROJECT, owner.revision, owner.settings, NOW + 1)?;
         assert!(config::revert(tx, OTHER, applied.change, NOW + 1).is_err());
+        let entry = &listed(tx)?[0];
+        assert_eq!(entry["check"], "the check for “a task that fails again and again”");
+        assert_eq!(entry["changed"], json!(["Its limit: 2 failed runs of one task → 2.5 failed runs of one task"]));
+        assert!(entry["tried"].as_str().unwrap().contains("the check would have reported once, as often as now"), "{entry}");
         config::revert(tx, PROJECT, applied.change, NOW + 2)?;
         config::revert(tx, PROJECT, applied.change, NOW + 3)?;
         let after = settings::read(tx, PROJECT)?;
@@ -109,10 +114,9 @@ fn ac253_coverage_reduction_and_open_breaker_require_owner() {
         assert_eq!(evidence["class"], "owner");
         assert_eq!(evidence["replay"]["after"]["firings"], 0);
         let pending = submission(tx, &change, &evidence["replay"], NOW)?;
-        let card = pending.task.unwrap();
-        assert_eq!(ops::get(tx, &card)?.status, "WAIT FOR HUMAN");
+        assert!(pending.task.is_none() && listed(tx)?.is_empty(), "it is a decision taken, not a card or a change");
         assert_eq!(settings::read(tx, PROJECT)?.settings.detector(RULE).threshold, Threshold::Absolute(2.0));
-        choose(tx, pending.change, &card, "apply", NOW + 1)?;
+        choose(tx, pending.change, NOW + 1)?;
         assert_eq!(settings::read(tx, PROJECT)?.settings.detector(RULE).threshold, Threshold::Absolute(2.5));
         config::revert(tx, PROJECT, pending.change, NOW + 2)?;
         let action: i64 = tx.query_row("INSERT INTO supervisor_actions
@@ -123,19 +127,6 @@ fn ac253_coverage_reduction_and_open_breaker_require_owner() {
         let change = tune(1.8);
         let evidence = preview(tx, &change, NOW + 3)?;
         assert_eq!(evidence["class"], "owner");
-        Ok(())
-    }).unwrap();
-}
-
-#[test]
-fn ac253_an_answered_owner_request_lists_after_an_open_one() {
-    let f = with_failures("config-owner-closed", 2);
-    f.store.with(|tx| {
-        let open = filed(tx, "round-1", &tune(2.5), NOW)?;
-        let kept = filed(tx, "round-2", &tune(2.5), NOW + 1)?;
-        choose(tx, kept.change, kept.task.as_deref().unwrap(), "keep", NOW + 2)?;
-        let shown: Vec<_> = listed(tx)?.iter().map(|e| (e["id"].as_i64().unwrap(), e["decision"].clone())).collect();
-        assert_eq!(shown, [(open.change, Value::Null), (kept.change, json!("keep"))]);
         Ok(())
     }).unwrap();
 }
@@ -165,7 +156,7 @@ fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
         let evidence = preview(tx, &engine, NOW + 5)?;
         assert_eq!(evidence["class"], "engine");
         let pending = submission(tx, &engine, &evidence["replay"], NOW + 5)?;
-        assert_eq!(ops::get(tx, &pending.task.unwrap())?.project, PROJECT);
+        assert!(pending.task.is_none(), "with no project chosen for it, no task is made");
         let mut saved = settings::read(tx, PROJECT)?;
         saved.settings.engine_board = Some(OTHER.into());
         settings::write_at(tx, PROJECT, saved.revision, saved.settings, NOW + 6)?;
@@ -174,7 +165,15 @@ fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
         let task = ops::get(tx, &queued.task.unwrap())?;
         assert_eq!(task.project, OTHER);
         let body: String = tx.query_row("SELECT body FROM tasks WHERE id = ?1", [&task.key], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(body, format!("Review whether detector {NAME} needs a new named query. Specify its contract and add tests before enabling it."));
+        assert_eq!(body, format!("The Supervisor's {} (detector `{NAME}`) would need a new way to count what terminum keeps (a new named query). \
+            Review whether it does. Specify its contract and add tests before enabling it.", RULE.check()));
+        let mut unsaid = engine.clone();
+        unsaid["action"].as_object_mut().unwrap().remove("what");
+        for (what, why) in [(None, "Say in what"), (Some("The detector flow.stuck"), "A newcomer reads this once")] {
+            if let Some(what) = what { unsaid["action"]["what"] = json!(what); }
+            let evidence = preview(tx, &unsaid, NOW + 6)?;
+            assert!(submission(tx, &unsaid, &evidence["replay"], NOW + 6).err().is_some_and(|said| said.contains(why)), "{what:?}");
+        }
         assert!(serde_json::from_value::<config::Proposal>(json!({
             "detector": NAME, "action": {"operation": "engine", "requirement": "query", "samples": [ROUND]},
         })).is_err());

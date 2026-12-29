@@ -356,7 +356,6 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 let id = arg(args, "id")?;
                 let t = own(tx, who, id)?;
                 if let Some(why) = closeout::finished(id, &t.status) { return Err(why); }
-                if who.supervisor { crate::supervisor::task_policy::check(tx, &t, at)?; }
                 not_queued(tx, &t)?;
                 super::integration_queue::stays_queued(tx, &t)?;
                 let questions = rules::clean(arg(args, "questions")?);
@@ -367,8 +366,7 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 let me = me()?;
                 let recorded = super::choices::question(args)?;
                 super::choices::fits(&questions, recorded.as_ref())?;
-                let event = super::comments::record_question(tx, &me, id, &questions, recorded.as_ref(), who.conversation.as_deref(), at)?;
-                if who.supervisor { crate::supervisor::action_tasks::comment(tx, &t, &who.key, &event, true, at)?; }
+                super::comments::record_question(tx, &me, id, &questions, recorded.as_ref(), who.conversation.as_deref(), at)?;
                 ops::move_to(tx, &me, id, "WAIT FOR HUMAN", at)?;
                 let then = asked(tx, who, true)?;
                 // in a run of several its other tasks in progress wait with it: one question closes the session (AC-185)

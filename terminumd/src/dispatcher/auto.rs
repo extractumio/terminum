@@ -230,9 +230,7 @@ pub async fn due(app: &Shared) {
     let Ok(all) = store(app, auto::due_for).await else { return };
     for project in all {
         let p = project.clone();
-        let decided = store(app, move |tx| crate::supervisor::breakers::with_new_cards(tx,
-            || Ok((decide(tx, &p, ops::now())?, ops::project_place(tx, &p)?.0)))).await;
-        let decided = decided.map(|(result, cards)| { crate::supervisor::breakers::notify(app, cards); result });
+        let decided = store(app, move |tx| Ok((decide(tx, &p, ops::now())?, ops::project_place(tx, &p)?.0))).await;
         match decided {
             Ok((Due::Nothing, _)) => {}
             Ok((Due::Off(why), name)) => turned_off(app, &name, &why),
@@ -364,10 +362,7 @@ pub async fn dispatch(app: &Shared, pane: &str, args: &Value) -> Result<String, 
         if why.is_empty() { Ok(()) } else { ops::log(tx, &task, &by, "why", &format!("Why the round chose it: {why}"), None, ops::now()).map(drop) }
     }).await?;
     let started = pressed?;
-    if let Some(cards) = started["decision_cards"].as_array() {
-        let ids = cards.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
-        return Ok(format!("Owner decision cards: {ids}."));
-    }
+    if let Some(why) = started["not_done"].as_str() { return Err(why.into()); }
     if !ran {
         return Err(format!("{} has no room now: {} Nothing was queued; start no more on that agent.", c.agent.name, started["full"]["words"].as_str().unwrap_or_default()));
     }

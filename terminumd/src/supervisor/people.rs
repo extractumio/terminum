@@ -131,7 +131,8 @@ pub(super) const QUESTIONS: &str = "questions AS (
             AND json_extract(h.data, '$.choice.question') = q.id),
         (SELECT min(h.seq) FROM project_events h WHERE h.task = q.task AND h.seq > q.seq
             AND (q.next IS NULL OR h.seq < q.next) AND h.kind = 'comment' AND h.author = 'human'
-            AND h.text IS NOT NULL AND h.at >= q.at AND json_extract(h.data, '$.choice.question') IS NULL))
+            AND h.text IS NOT NULL AND h.at >= q.at AND json_extract(h.data, '$.choice.question') IS NULL
+            AND json_extract(h.data, '$.taken') IS NULL))
 )";
 
 pub(super) fn answer_latency(q: &Query<'_, '_>) -> Result<Measurements, String> {
@@ -259,6 +260,9 @@ pub(super) fn owner_actions(tx: &rusqlite::Transaction, project: &str, from: i64
             };
             Ok((kind, events(r.get(0)?), r.get(1)?))
         })?;
+    // a key on a decision taken without the owner (AC-240); one answered on its card before stands above
+    out.extend(rows(tx, "SELECT id, chosen_at FROM supervisor_taken WHERE project = ?1 AND chosen_at BETWEEN ?2 AND ?3 AND pressed",
+        (project, from, until), |r| Ok((A::StrategicAnswer, Evidence::SupervisorTaken(r.get(0)?), r.get(1)?)))?);
     out.extend(owner_starts(tx, project, from, until)?.into_iter().map(|(id, at)| (A::Run, id, at)));
     Ok(out)
 }

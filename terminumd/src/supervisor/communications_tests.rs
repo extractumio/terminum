@@ -4,14 +4,14 @@
 use rusqlite::Transaction;
 use serde_json::json;
 use crate::tasks::ops::{self, sql};
-use super::{DAY, WEEK, decisions, digest, engine_tests::{Fixture, NOW, OTHER, PROJECT}, incidents, nudges, register, signals};
+use super::{DAY, WEEK, decisions, digest, engine_tests::{Fixture, NOW, OTHER, PROJECT}, incidents, nudges, register, signals, taken};
 
 fn enabled(f: &Fixture, at: i64) {
     f.write("INSERT INTO project_supervisor (project, enabled, generation, enabled_at, last_ok)
         VALUES (?1, 1, 1, ?2, ?2)", (PROJECT, at));
 }
 
-fn seed(f: &Fixture, key: &str, task: &str, level: u8, state: &str, at: i64) {
+pub(super) fn seed(f: &Fixture, key: &str, task: &str, level: u8, state: &str, at: i64) {
     let scores = json!({"impact":level,"blast":0,"reversibility":0,"confidence":1.0});
     let measure = json!({"value":4,"threshold":2,"baseline":2,"window_start":at-WEEK,"window_end":at});
     f.write("INSERT INTO supervisor_signals (fingerprint, project, detector, subject_kind, subject_id, metric,
@@ -20,7 +20,7 @@ fn seed(f: &Fixture, key: &str, task: &str, level: u8, state: &str, at: i64) {
         (key, PROJECT, task, measure.to_string(), scores.to_string(), at, state));
 }
 
-fn confirmed(tx: &Transaction, key: &str, at: i64) -> Result<i64, String> {
+pub(super) fn confirmed(tx: &Transaction, key: &str, at: i64) -> Result<i64, String> {
     let draft = serde_json::from_value(json!({"title":"Measured change","lens":"flow","hypothesis":"The known cause.",
         "disproof":"It still repeats.","confidence":0.8,"effort":1,"signals":[key],
         "fix_options":[{"layer":"check","action":"Check the recorded failure."}]})).unwrap();
@@ -29,10 +29,10 @@ fn confirmed(tx: &Transaction, key: &str, at: i64) -> Result<i64, String> {
     Ok(problem)
 }
 
-fn choice(problem: i64, kind: &str, recurring: Option<&str>) -> decisions::Proposal {
+pub(super) fn choice(problem: i64, kind: &str, recurring: Option<&str>) -> decisions::Proposal {
     serde_json::from_value(json!({"problem":problem,"kind":kind,"why":"The choice belongs to the owner.",
-        "recommend_why":"The first fix is reversible.","waiting":"One extra week of delay.","cost":2,"recommended":"first",
-        "options":[{"id":"first","label":"First fix"},{"id":"second","label":"Second fix"}],"recurring":recurring})).unwrap()
+        "recommend_why":"The first fix is reversible.","waiting":"One extra week of delay.","recommended":"first",
+        "options":[{"id":"first","label":"First fix","work":true},{"id":"second","label":"Second fix","work":false}],"recurring":recurring})).unwrap()
 }
 
 fn propose(tx: &Transaction, key: &str, run: &str, kind: &str, at: i64) -> Result<(), String> {
@@ -44,7 +44,7 @@ fn propose(tx: &Transaction, key: &str, run: &str, kind: &str, at: i64) -> Resul
 }
 
 #[test]
-fn ac240_decision_card_routing() {
+fn ac240_a_rounds_word_makes_nothing_wait() {
     let f = Fixture::new("decision-routing");
     enabled(&f, NOW);
     f.task("work", Some("Bug"), "P2", "IN PROGRESS", NOW);
@@ -55,17 +55,19 @@ fn ac240_decision_card_routing() {
             VALUES (?1, ?2, ?3, 1, ?1, 1, '{}', ?4)", (signal, run, PROJECT, NOW + 600));
     }
     f.store.with(|tx| {
-        for (key, run, kind) in [("high","high-run","fix_options"),("routine","routine-run","routine"),("low","low-run","fix_options")] {
+        for (key, run, kind) in [("high","high-run","design_signoff"),("routine","routine-run","routine"),("low","low-run","fix_options")] {
             propose(tx, key, run, kind, NOW)?;
         }
-        assert!(decisions::advance(tx, PROJECT, NOW)?.is_empty(), "an unchecked finding opens nothing");
+        let listed = |tx| Ok::<_, String>(taken::page(tx, PROJECT, None, NOW)?.entries.len());
+        decisions::advance(tx, PROJECT, NOW)?;
+        assert_eq!(listed(tx)?, 0, "an unchecked finding lists nothing");
         tx.execute("UPDATE supervisor_rounds SET finding = '{}'", []).map_err(sql)?;
-        let cards = decisions::advance(tx, PROJECT, NOW + 1)?;
-        assert_eq!(cards.len(), 1);
-        assert_eq!(ops::get(tx, &cards[0])?.status, "WAIT FOR HUMAN");
-        assert_eq!(decisions::pending(tx, PROJECT)?.iter().filter(|d| d.task.is_none()).count(), 2);
-        assert_eq!(decisions::cards(tx, PROJECT)?.len(), 1, "deferred decisions appear only in the weekly list");
-        assert!(decisions::advance(tx, PROJECT, NOW + 2)?.is_empty());
+        for at in [NOW + 1, NOW + 2] {
+            decisions::advance(tx, PROJECT, at)?;
+            assert_eq!(listed(tx)?, 3, "each is listed once, whatever its impact or kind");
+        }
+        let tasks: i64 = tx.query_row("SELECT count(*) FROM tasks", [], |r| r.get(0)).map_err(sql)?;
+        assert_eq!(tasks, 1, "no card is made");
         Ok(())
     }).unwrap();
 }
@@ -264,7 +266,7 @@ fn ac243_digest_keeps_one_unit_names_a_session_and_skips_a_day_of_resolved_signa
 }
 
 #[test]
-fn ac240_charter_due_asks_once() {
+fn ac240_a_passed_charter_date_is_listed_once() {
     let f = Fixture::new("charter-due");
     enabled(&f, NOW);
     f.store.with(|tx| {
@@ -273,8 +275,8 @@ fn ac240_charter_due_asks_once() {
         super::settings::write(tx, PROJECT, 0, pack, false)?;
         decisions::charter_due(tx, PROJECT, NOW)?;
         decisions::charter_due(tx, PROJECT, NOW + WEEK)?;
-        let count: i64 = tx.query_row("SELECT count(*) FROM supervisor_charter_questions", [], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(count, 1, "a passed review date is asked about once");
+        let listed = taken::page(tx, PROJECT, None, NOW)?.entries;
+        assert_eq!(listed.iter().map(|e| e.card.title.as_str()).collect::<Vec<_>>(), ["The project's priorities stay as they are"]);
         Ok(())
     }).unwrap();
 }
@@ -292,50 +294,36 @@ fn figures(value: f64, threshold: f64) -> serde_json::Value {
 }
 
 #[test]
-fn ac240_two_drifting_sessions_open_a_retro_card() {
-    let f = Fixture::new("drift-card");
+fn ac240_drifting_sessions_are_listed_once_with_the_command_that_finds_the_cause() {
+    let f = Fixture::new("drift-listed");
     enabled(&f, NOW);
+    f.task("work", Some("Bug"), "P2", "IN PROGRESS", NOW);
+    f.write("UPDATE tasks SET slug = 'TERM-7'", []);
+    f.agent("agent");
+    f.run("work", "worked", "agent", NOW);
+    f.write("UPDATE runs SET agent_session = 's1' WHERE id = 'worked'", []);
     session(&f, "loop-1", "claude/s1", "drift.loop", figures(5.0, 2.0));
-    session(&f, "agents-2", "codex/s2", "drift.subagents", figures(4.0, 2.0));
     session(&f, "loop-3", "claude/s3", "drift.loop", json!({"value":null,"threshold":2}));
     session(&f, "loop-4", "claude/s4", "drift.loop", figures(1.0, 2.0));
     f.store.with(|tx| {
-        let card = decisions::retro(tx, PROJECT, NOW)?.expect("impact 0 counters above threshold open a card");
-        let task = ops::get(tx, &card)?;
-        assert_eq!(task.status, "WAIT FOR HUMAN");
-        let text: String = tx.query_row("SELECT body FROM tasks WHERE id = ?1", [&task.key], |r| r.get(0)).map_err(sql)?;
-        for named in ["`claude/s1`", "`codex/s2`", "/retro", "no transcript", "Not counted, their counters carry no figure: `claude/s3`"] {
-            assert!(text.contains(named), "{named} in {text}");
+        let listed = |tx, at| { decisions::drift(tx, PROJECT, at)?; Ok::<_, String>(taken::page(tx, PROJECT, None, at)?.entries) };
+        let one = listed(tx, NOW)?;
+        assert_eq!(one.len(), 1, "one session is enough");
+        let words = &one[0].card.happened;
+        for named in ["- `claude/s1`, working on [TERM-7](/kanban/TERM-7): 5 failed steps in a day, where the limit is 2", "Not counted, no numbers kept: `claude/s3`"] {
+            assert!(words.contains(named), "{named} in {words}");
         }
-        assert!(!text.contains("s4"), "a session under its threshold is not named");
-        let recommended: String = tx.query_row("SELECT json_extract(data, '$.question.recommended') FROM events
-            WHERE task = ?1 AND json_extract(data, '$.questions') = 1", [&task.key], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(recommended, "retro");
-        assert!(decisions::retro(tx, PROJECT, NOW + 1)?.is_none(), "the same sessions are asked about once");
-        tx.execute("UPDATE supervisor_signals SET state = 'resolved' WHERE fingerprint = 'agents-2'", []).map_err(sql)?;
-        assert!(decisions::retro(tx, PROJECT, NOW + 2)?.is_none(), "a set inside one asked about asks nothing new");
-        tx.execute("UPDATE supervisor_signals SET state = 'raised' WHERE fingerprint = 'agents-2'", []).map_err(sql)?;
+        assert!(!words.contains("s4"), "a session under its threshold is not named");
+        assert_eq!(one[0].card.keys[0].act, taken::Act::Copy("/retro claude/s1".into()));
+        assert_eq!(listed(tx, NOW + 1)?.len(), 1, "the same session is listed once");
         tx.execute("UPDATE supervisor_signals SET measure = ?1 WHERE fingerprint = 'loop-4'", [figures(3.0, 2.0).to_string()]).map_err(sql)?;
-        assert_eq!(decisions::retro(tx, PROJECT, NOW + 3)?.as_deref(), Some(card.as_str()), "a third session joins the waiting card");
-        let text: String = tx.query_row("SELECT body FROM tasks WHERE id = ?1", [&task.key], |r| r.get(0)).map_err(sql)?;
-        assert!(text.contains("3 sessions exceeded") && text.contains("`claude/s4`"), "{text}");
-        let cards: i64 = tx.query_row("SELECT count(*) FROM tasks WHERE title = 'Review repeated session drift'", [], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(cards, 1);
-        assert!(decisions::retro(tx, OTHER, NOW)?.is_none());
-        Ok(())
-    }).unwrap();
-}
-
-#[test]
-fn ac240_one_drifting_session_waits_for_the_weekly_list() {
-    let f = Fixture::new("drift-deferred");
-    enabled(&f, NOW);
-    session(&f, "loop-1", "claude/s1", "drift.loop", figures(5.0, 2.0));
-    session(&f, "loop-2", "claude/s2", "drift.loop", json!({}));
-    f.store.with(|tx| {
-        assert!(decisions::retro(tx, PROJECT, NOW)?.is_none(), "a session without figures does not make a pair");
-        let deferred: i64 = tx.query_row("SELECT count(*) FROM supervisor_drift_questions WHERE task IS NULL", [], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(deferred, 1);
+        let two = listed(tx, NOW + 2)?;
+        assert_eq!(two.len(), 1, "a set with one more replaces the entry");
+        assert!(two[0].card.title.contains("2 sessions") && two[0].card.happened.contains("`claude/s4`"), "{:?}", two[0].card);
+        tx.execute("UPDATE supervisor_signals SET state = 'resolved' WHERE fingerprint = 'loop-1'", []).map_err(sql)?;
+        assert_eq!(listed(tx, NOW + 3)?[0].id, two[0].id, "a set inside one listed adds nothing");
+        decisions::drift(tx, OTHER, NOW)?;
+        assert!(taken::page(tx, OTHER, None, NOW)?.entries.is_empty());
         Ok(())
     }).unwrap();
 }
@@ -357,7 +345,7 @@ fn ac240_standing_rule_weighed_by_its_recurring_question() {
     f.run("work", "rule-run", "agent", NOW);
     f.write("INSERT INTO supervisor_rounds (id, run, project, generation, fingerprint, signal_revision, case_file, deadline)
         VALUES ('rule', 'rule-run', ?1, 1, 'rule', 1, '{}', ?2)", (PROJECT, NOW + 600));
-    let card = f.store.with(|tx| {
+    f.store.with(|tx| {
         let problem = confirmed(tx, "rule", NOW)?;
         let refused = |kind, recurring| decisions::propose(tx, PROJECT, Some("rule-run"), choice(problem, kind, recurring), NOW).unwrap_err();
         assert!(refused("standing_rule", None).contains("names the recurring question"));
@@ -367,16 +355,9 @@ fn ac240_standing_rule_weighed_by_its_recurring_question() {
         assert!(refused("fix_options", Some(&first)).contains("Only a standing rule"));
         decisions::propose(tx, PROJECT, Some("rule-run"), choice(problem, "standing_rule", Some(&first)), NOW)?;
         tx.execute("UPDATE supervisor_rounds SET finding = '{}'", []).map_err(sql)?;
-        Ok(decisions::advance(tx, PROJECT, NOW)?.pop().expect("a confirmed high-impact standing rule opens a card"))
-    }).unwrap();
-    let key = f.store.with(|tx| ops::get(tx, &card)).unwrap().key;
-    let question: String = f.store.with(|tx| tx.query_row("SELECT id FROM events WHERE task = ?1
-        AND json_extract(data, '$.questions') = 1", [&key], |r| r.get(0)).map_err(sql)).unwrap();
-    f.event(&key, NOW + 1, "human", "comment", "First fix", Some(json!({"choice":{"question":question,"option":"first"}})));
-    asked(NOW + 2 * DAY);
-    f.store.with(|tx| {
-        let recurring: String = tx.query_row("SELECT recurring FROM supervisor_decisions", [], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(recurring, "Which port should the test use?", "code keeps the question's text, not the round's words");
+        decisions::advance(tx, PROJECT, NOW)?;
+        let entry = taken::page(tx, PROJECT, None, NOW)?.entries.remove(0);
+        assert!(entry.card.happened.contains("The question: “Which port should the test use?”"), "code keeps the question's text, not the round's words: {:?}", entry.card);
         Ok(())
     }).unwrap();
 }

@@ -3,10 +3,9 @@
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
-use crate::tasks::{comments, ops::{self, NewTask, rows, sql}};
-use super::{Detector, Mode, Rule, Signal, Threshold, flow, outcomes, replay, settings, signals};
+use crate::tasks::ops::{rows, sql};
+use super::{Detector, Mode, Rule, Signal, Threshold, flow, holds, outcomes, replay, settings, signals, taken};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct Config {
@@ -38,7 +37,7 @@ pub(super) fn wrong(tx: &Transaction, project: &str, action: &outcomes::Action, 
     if !alert && action.id <= cutoff { return Ok(()); }
     if !alert {
         let wrong: i64 = tx.query_row("SELECT count(*) FROM (
-            SELECT a.id FROM supervisor_actions a WHERE a.project = ?1 AND a.detector = ?2 AND a.response = ?3
+            SELECT a.id FROM supervisor_judged a WHERE a.project = ?1 AND a.detector = ?2 AND a.response = ?3
               AND a.id > ?4 AND EXISTS (SELECT 1 FROM supervisor_outcomes o WHERE o.action = a.id AND o.verdict = 'wrong')
             LIMIT 2)", (project, &action.detector, &action.response, cutoff), |r| r.get(0)).map_err(sql)?;
         if wrong < 2 { return Ok(()); }
@@ -52,42 +51,58 @@ pub(super) fn wrong(tx: &Transaction, project: &str, action: &outcomes::Action, 
         .map(drop).map_err(sql)
 }
 
-#[derive(Debug, Serialize)]
-pub(crate) struct Card {
-    pub id: i64,
-    pub task: String,
+/// What an agent hears that asked for an action of a rule whose breaker is open (AC-247).
+pub(crate) const NOT_DONE: &str = "Not done: this check may not act by itself now. What it would have done is on the Supervisor screen for the owner; do not try it again.";
+
+/// What a rule would do by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Wanted { Hold(holds::Kind), Run, Promote, ResumeRun, Alert }
+
+impl Wanted {
+    pub(super) const ALL: [Self; 8] = [Self::Hold(holds::Kind::StopRun), Self::Hold(holds::Kind::PauseDispatch), Self::Hold(holds::Kind::PauseIntegration),
+        Self::Hold(holds::Kind::TakeOut), Self::Run, Self::Promote, Self::ResumeRun, Self::Alert];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Hold(kind) => kind.name(), Self::Run => "run", Self::Promote => "promote", Self::ResumeRun => "resume_run", Self::Alert => "alert",
+        }
+    }
 }
 
-/// The blocked action is an owner question. The key deduplicates repeated requests
-/// without treating different targets under the same rule as the same decision.
-pub(super) fn divert(tx: &Transaction, s: &Signal, kind: &str, target: &str, description: &str, at: i64)
-    -> Result<Option<Card>, String>
-{
-    divert_rule(tx, s, s.response, kind, target, description, at)
+/// Whether `wanted` on `target`, which the rule behind `s` would do, is not done: its breaker is open. It is then a
+/// decision taken (AC-240), listed once for the breaker, the signal, the action and the target. `reason`: a round's words.
+pub(super) fn divert(tx: &Transaction, s: &Signal, wanted: Wanted, target: &str, reason: &str, at: i64) -> Result<bool, String> {
+    divert_rule(tx, s, s.response, wanted, target, reason, at)
 }
 
-pub(super) fn divert_rule(tx: &Transaction, s: &Signal, response: &str, kind: &str, target: &str, description: &str, at: i64)
-    -> Result<Option<Card>, String>
-{
-    let Some(breaker) = open_id(tx, &s.project, &s.detector, response)? else { return Ok(None) };
-    let prior = tx.query_row("SELECT c.id, t.slug FROM supervisor_breaker_cards c JOIN tasks t ON t.id = c.task
-        WHERE c.breaker = ?1 AND c.kind = ?2 AND c.fingerprint = ?3 AND c.target = ?4",
-        (breaker, kind, &s.fingerprint, target), |r| Ok(Card { id: r.get(0)?, task: r.get(1)? }))
-        .optional().map_err(sql)?;
-    if prior.is_some() { return Ok(prior); }
-    let by = crate::roles::supervisor::author(tx, &s.project)?;
-    let words = format!("Why you are needed:\nAutonomy is paused for {} / {}.\n\nRecommended:\n1. Leave this action paused until you review the evidence.\n\nDetails:\n{description}\nSignal {}. This card records the proposed action. Use the rule's replay card on the Supervisor screen to restore autonomy.", s.detector, response, s.fingerprint);
-    let task = ops::create(tx, &by, NewTask { project: Some(s.project.clone()), title: format!("Supervisor decision for {} / {}", s.detector, response),
-        severity: Some("P1".into()), text: words.clone(), ..NewTask::default() }, at)?;
-    super::task_policy::mark_card(tx, &task)?;
-    let question = comments::wait_for_owner(tx, &by, &task, &words, &json!({
-        "kind": "operational", "recommended": "leave-paused",
-        "options": [{"id": "leave-paused", "label": "Leave paused"}, {"id": "handle-manually", "label": "Handle this action manually"}],
-    }), at)?;
-    let id = tx.query_row("INSERT INTO supervisor_breaker_cards (breaker, kind, fingerprint, target, task)
-        VALUES (?1,?2,?3,?4,?5) RETURNING id", (breaker, kind, &s.fingerprint, target, &task.key), |r| r.get(0)).map_err(sql)?;
-    outcomes::record_rule(tx, (s, response), outcomes::Kind::Card, &question, &task.key, "", at)?;
-    Ok(Some(Card { id, task: task.id }))
+pub(super) fn divert_rule(tx: &Transaction, s: &Signal, response: &str, wanted: Wanted, target: &str, reason: &str, at: i64) -> Result<bool, String> {
+    let Some(breaker) = open_id(tx, &s.project, &s.detector, response)? else { return Ok(false) };
+    let source = format!("{breaker}:{}:{}:{target}", wanted.name(), s.fingerprint);
+    taken::put(tx, &s.project, taken::Kind::Paused, &source, &card(tx, s, breaker, wanted, target, reason, at)?, at)?;
+    Ok(true)
+}
+
+/// The parts of the source an entry is kept by: the breaker, the action, the signal, its target.
+pub(super) fn parts(source: &str) -> Result<(i64, Wanted, &str, &str), String> {
+    const UNREADABLE: &str = "This paused action's record is unreadable.";
+    let mut parts = source.splitn(4, ':');
+    let mut part = || parts.next().ok_or(UNREADABLE);
+    let (breaker, name) = (part()?.parse().map_err(|_| UNREADABLE)?, part()?);
+    Ok((breaker, Wanted::ALL.into_iter().find(|wanted| wanted.name() == name).ok_or(UNREADABLE)?, part()?, part()?))
+}
+
+pub(super) fn is_open(tx: &Transaction, project: &str, id: i64) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_breakers WHERE project = ?1 AND id = ?2 AND closed_at IS NULL)",
+        (project, id), |r| r.get(0)).map_err(sql)
+}
+
+pub(super) fn card(tx: &Transaction, s: &Signal, breaker: i64, wanted: Wanted, target: &str, reason: &str, at: i64) -> Result<taken::Card, String> {
+    let subject = if target.is_empty() && s.subject_kind == "task" { &s.subject_id } else { target };
+    let task = super::problem_text::board_id(tx, &s.project, subject)?;
+    let marked: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_breakers b JOIN supervisor_actions a ON a.id = b.opened_by
+        JOIN supervisor_outcomes o ON o.action = a.id AND o.days = 0 AND o.verdict = 'wrong' WHERE b.id = ?1 AND a.kind = 'alert')", [breaker], |r| r.get(0)).map_err(sql)?;
+    Ok(taken::words::not_done(&s.project, &taken::words::NotDone { wanted, task: task.as_deref(), rule: Rule::named(&s.detector).ok(), breaker, marked, reason, value: s.measure.value, limit: s.measure.threshold,
+        found: super::problem_text::signal_link(&s.project, &s.fingerprint) }, at))
 }
 
 #[derive(Debug, Serialize)]
@@ -96,19 +111,14 @@ pub(super) struct Open {
     detector: String,
     response: String,
     opened_at: i64,
-    cards: Vec<String>,
+    /// The rule by what it watches.
+    check: Option<String>,
 }
 
 pub(super) fn list(tx: &Transaction, project: &str) -> Result<Vec<Open>, String> {
-    let mut open = rows(tx, "SELECT id, detector, response, opened_at FROM supervisor_breakers
+    rows(tx, "SELECT id, detector, response, opened_at FROM supervisor_breakers
         WHERE project = ?1 AND closed_at IS NULL ORDER BY id DESC", [project], |r|
-        Ok(Open { id: r.get(0)?, detector: r.get(1)?, response: r.get(2)?, opened_at: r.get(3)?, cards: Vec::new() }))?;
-    for b in &mut open {
-        b.cards = rows(tx, "SELECT t.slug FROM supervisor_breaker_cards c JOIN tasks t ON t.id = c.task
-            WHERE c.breaker = ?1 AND t.project = ?2 AND t.archived_at IS NULL ORDER BY c.id DESC LIMIT 20",
-            (b.id, project), |r| r.get(0))?;
-    }
-    Ok(open)
+        Ok(Open { id: r.get(0)?, check: Rule::named(&r.get::<_, String>(1)?).ok().map(Rule::check), detector: r.get(1)?, response: r.get(2)?, opened_at: r.get(3)? }))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -154,9 +164,7 @@ pub(super) fn review(tx: &Transaction, project: &str, id: i64, at: i64) -> Resul
 }
 
 pub(super) fn save_review(tx: &Transaction, project: &str, id: i64, review: &Review) -> Result<String, String> {
-    let still_open: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_breakers
-        WHERE project = ?1 AND id = ?2 AND closed_at IS NULL)", (project, id), |r| r.get(0)).map_err(sql)?;
-    if !still_open || settings::revision(tx, project)? != review.revision {
+    if !is_open(tx, project, id)? || settings::revision(tx, project)? != review.revision {
         return Err("The breaker or its settings changed. Review the replay again.".into());
     }
     let text = signals::encode(review)?;
@@ -188,17 +196,4 @@ pub(super) fn restore(tx: &Transaction, project: &str, id: i64, key: &str, at: i
 fn proof(breaker: i64, review: &str) -> String {
     crate::auth::crypto::sha256_hex(format!("{breaker}
 {review}").as_bytes())
-}
-
-/// Return cards inserted by a transaction so its caller can notify the open board after commit.
-pub(crate) fn with_new_cards<T>(tx: &Transaction, act: impl FnOnce() -> Result<T, String>) -> Result<(T, Vec<String>), String> {
-    let since: i64 = tx.query_row("SELECT coalesce(max(id),0) FROM supervisor_breaker_cards", [], |r| r.get(0)).map_err(sql)?;
-    let result = act()?;
-    let cards = rows(tx, "SELECT t.slug FROM supervisor_breaker_cards c JOIN tasks t ON t.id = c.task
-        WHERE c.id > ?1 ORDER BY c.id", [since], |r| r.get(0))?;
-    Ok((result, cards))
-}
-
-pub(crate) fn notify(app: &crate::app::Shared, cards: Vec<String>) {
-    for task in cards { crate::tasks::api::told(app, &task); }
 }

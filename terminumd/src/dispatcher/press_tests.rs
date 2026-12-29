@@ -200,6 +200,27 @@ fn ac157_the_prompt_says_how_to_ask_a_human() {
     }).unwrap();
 }
 
+/// The owner's choice on the Supervisor screen, kept on its fix task: a human's RUN carries its words, never as an answer
+/// to that task's question; an agent's or Dispatcher's press says where they are, until a start carried them.
+#[test]
+fn ac240_a_choice_from_the_supervisor_screen_reaches_the_next_run() {
+    use super::super::recent;
+    store_of("api-from-screen").with(|tx| {
+        let t = made(tx, "Fix it", "the text");
+        recent::record(tx, &recent::through(tx, std::slice::from_ref(&t))?)?;
+        ops::questions(tx, crate::tasks::store::DISPATCHER, &t.id, "Which port?", 2)?;
+        assert_eq!(recent::chosen(tx, std::slice::from_ref(&t))?, "");
+        crate::tasks::comments::from_screen(tx, &t.id, "My choice: split it", 7, 3)?;
+        let told = recent::chosen(tx, std::slice::from_ref(&t))?;
+        assert!(told.contains(&format!("chose something for {} on the Supervisor screen", t.id)) && !told.contains("split it"), "fixed words with its ID: {told}");
+        let words = recent::saved(tx, std::slice::from_ref(&t), &[], true)?.words(&t.id, "alex", None)?;
+        assert!(words.contains("My choice: split it") && words.contains("with no answer"), "{words}");
+        recent::record(tx, &recent::through(tx, std::slice::from_ref(&t))?)?;
+        assert_eq!(recent::chosen(tx, std::slice::from_ref(&t))?, "", "carried once");
+        Ok(())
+    }).unwrap();
+}
+
 #[test]
 fn ac157_after_its_questions_only_the_humans_answers_go_back() {
     store_of("api-answers").with(|tx| {

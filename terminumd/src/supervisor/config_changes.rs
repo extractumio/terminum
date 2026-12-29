@@ -5,9 +5,14 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::tasks::{comments, ops::{self, NewTask, rows, sql}, store::HUMAN};
+use crate::tasks::{ops::{rows, sql}, store::HUMAN};
 
-use super::{DAY, Mode, Rule, Threshold, config_replay::{self, Receipt}, rounds, settings::{self, Mute, RuleSettings, Saved}, signals};
+use super::{DAY, Detector, Mode, Rule, Threshold, config_engine::{self, EngineRequirement}, config_replay::{self, Receipt}, rounds, settings::{self, Mute, RuleSettings, Saved, Settings}, signals,
+    taken::{self, Done, words::{self, Proposed}}};
+
+#[path = "config_listed.rs"]
+mod listed;
+pub(super) use listed::once;
 
 pub(crate) const PREVIEW: &str = "replay_config_change";
 pub(crate) const PROPOSE: &str = "propose_config_change";
@@ -30,7 +35,12 @@ enum Change {
     Mute { mode: Quiet, reason: String, until: i64 },
     Remove,
     OwnerReview { target: OwnerTarget },
-    Engine { requirement: EngineRequirement },
+    Engine {
+        requirement: EngineRequirement,
+        /// What is missing, in the round's words for the owner (AC-240); a request kept by an older terminum has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        what: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -45,11 +55,7 @@ impl From<Quiet> for Mode {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum OwnerTarget { Page, Charter, SurfaceMap }
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum EngineRequirement { Query, Tool, ProbeKind, RecordedField }
+pub(super) enum OwnerTarget { Page, Charter, SurfaceMap }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,7 +157,7 @@ fn prepare(tx: &Transaction, project: &str, author: &str, change: &Proposal, as_
             Class::Owner
         }
         Change::OwnerReview { .. } => Class::Owner,
-        Change::Engine { requirement } => Class::Engine(*requirement),
+        Change::Engine { requirement, .. } => Class::Engine(*requirement),
     };
     let next = match change.action {
         Change::OwnerReview { .. } | Change::Engine { .. } => before.clone(),
@@ -182,8 +188,8 @@ fn paces_by_samples(rule: Rule) -> bool {
 }
 
 fn normalized(mut proposal: Proposal) -> Proposal {
-    if let Change::Mute { reason, .. } = &mut proposal.action {
-        *reason = crate::plans::rules::clean_with(reason, false);
+    if let Change::Mute { reason: words, .. } | Change::Engine { what: Some(words), .. } = &mut proposal.action {
+        *words = crate::plans::rules::clean_with(words, false);
     }
     proposal
 }
@@ -206,6 +212,10 @@ pub(super) fn verify(tx: &Transaction, project: &str, author: &str, input: Submi
     }
     let change = normalized(input.change);
     let prepared = prepare(tx, project, author, &change, as_of, at)?;
+    if let Change::Engine { what, .. } = &change.action {
+        let what = what.as_deref().filter(|what| !what.is_empty()).ok_or("Say in what, in words a newcomer reads, what the check is missing.")?;
+        taken::plain::check(&[what])?;
+    }
     if prepared.receipt != input.replay {
         return Err("The proposed Supervisor replay does not reproduce. Replay the change again.".into());
     }
@@ -227,7 +237,12 @@ pub(super) struct Submitted {
     pub change: i64,
     class: String,
     pub task: Option<String>,
+    /// Not made: the owner's to make, on the Supervisor screen (AC-240).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decided: Option<&'static str>,
 }
+
+const LISTED: &str = "Not made: only the owner makes it. The Supervisor screen lists it with its replay; do not propose it again.";
 
 pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Verified, at: i64) -> Result<Submitted, String> {
     let Verified { prepared: mut p, change, generation } = verified;
@@ -247,12 +262,11 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
     {
         return Ok(open);
     }
-    if let Some(existing) = tx.query_row("SELECT c.id, c.class, t.slug FROM supervisor_config_changes c
-        LEFT JOIN tasks t ON t.id = c.task WHERE c.project = ?1 AND c.author = ?2 AND c.generation = ?3
-        AND c.proposal = ?4 AND c.revision = ?5 AND c.decision IS NULL",
-        (project, author, generation, &proposal, p.revision), submitted).optional().map_err(sql)?
-    {
-        return Ok(existing);
+    // listed once, whichever round proposes it; one the settings moved under is listed anew
+    if let Some(same) = listed::same_as(tx, project, &change, &p.next)? {
+        // with an engine project chosen since, the request goes there
+        if engine_board.is_none() && gone(tx, project, same.change, at)?.is_none() { return Ok(Submitted { decided: Some(LISTED), ..same }); }
+        taken::replaced(tx, project, taken::Kind::Change, &same.change.to_string())?;
     }
     let n: i64 = tx.query_row("SELECT count(*) FROM supervisor_config_changes WHERE project = ?1 AND author = ?2",
         (project, author), |r| r.get(0)).map_err(sql)?;
@@ -272,30 +286,34 @@ pub(super) fn submit(tx: &Transaction, project: &str, author: &str, verified: Ve
         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id",
         (project, p.rule.id(), class, author, at, generation, p.revision, proposal,
             signals::encode(&p.receipt)?, signals::encode(&p.before)?, signals::encode(&p.next)?), |r| r.get(0)).map_err(sql)?;
-    let task = match p.class {
-        Class::Tune | Class::Extend => {
+    let mut done = Submitted { change: id, class: class.into(), task: None, decided: None };
+    match (p.class, engine_board) {
+        (Class::Tune | Class::Extend, _) => {
             let revision = apply(tx, project, p.rule, p.next, p.revision, at)?;
             applied(tx, id, revision, at)?;
-            None
         }
-        Class::Engine(requirement) => Some(match engine_board {
-            Some(board) => super::config_engine::create(tx, &board, p.rule, requirement, id, at)?,
-            None => card(tx, project, id, &change, &p.receipt, at)?,
-        }),
-        Class::Owner => Some(card(tx, project, id, &change, &p.receipt, at)?),
-    };
-    Ok(Submitted { change: id, class: class.into(), task })
+        (Class::Engine(requirement), Some(board)) => {
+            let what = match &change.action { Change::Engine { what, .. } if board == project => what.as_deref(), _ => None };
+            done.task = Some(config_engine::create(tx, &board, p.rule, requirement, what, id, at)?.id);
+        }
+        (Class::Engine(_) | Class::Owner, _) => {
+            let card = card(tx, project, id)?.ok_or(MISSING)?;
+            taken::put(tx, project, taken::Kind::Change, &id.to_string(), &card, at)?;
+            done.decided = Some(LISTED);
+        }
+    }
+    Ok(done)
 }
 
 fn submitted(r: &rusqlite::Row) -> rusqlite::Result<Submitted> {
-    Ok(Submitted { change: r.get(0)?, class: r.get(1)?, task: r.get(2)? })
+    Ok(Submitted { change: r.get(0)?, class: r.get(1)?, task: r.get(2)?, decided: None })
 }
 
 /// One engine request per detector and kind while its task is open on `board`, where engine requests go now,
-/// whichever round or settings revision filed it.
+/// whichever round or settings revision filed it, in whatever words.
 fn open_engine_request(tx: &Transaction, project: &str, proposal: &str, board: &str) -> Result<Option<Submitted>, String> {
     tx.query_row("SELECT c.id, c.class, t.slug FROM supervisor_config_changes c JOIN tasks t ON t.id = c.task
-        WHERE c.project = ?1 AND c.proposal = ?2 AND t.project = ?3 AND t.archived_at IS NULL
+        WHERE c.project = ?1 AND json_remove(c.proposal, '$.action.what') = json_remove(?2, '$.action.what') AND t.project = ?3 AND t.archived_at IS NULL
         AND t.status NOT IN ('DONE', 'FAILED') ORDER BY c.id LIMIT 1", (project, proposal, board),
         submitted).optional().map_err(sql)
 }
@@ -317,52 +335,97 @@ pub(super) fn applied(tx: &Transaction, id: i64, revision: i64, at: i64) -> Resu
         (id, at, revision)).map(drop).map_err(sql)
 }
 
-fn card(tx: &Transaction, project: &str, id: i64, change: &Proposal, receipt: &Receipt, at: i64) -> Result<String, String> {
-    let by = crate::roles::supervisor::author(tx, project)?;
-    let (title, action, label) = match &change.action {
-        Change::Engine { .. } => ("Supervisor engine change", "review", "Review engine request"),
-        Change::OwnerReview { .. } => ("Supervisor configuration decision", "review", "Review owner settings"),
-        _ => ("Supervisor configuration decision", "apply", "Apply this change"),
-    };
-    let proposal = signals::encode(change)?;
-    let words = format!("Why you are needed:\nThe Supervisor needs your decision on a configuration change.\n\nRecommended:\n1. Keep the current configuration until you have reviewed the replay.\n\nDetails:\nChange {id}. {proposal}\n{}", receipt.summary());
-    let task = ops::create(tx, &by, NewTask { title: title.into(), text: words.clone(), project: Some(project.into()),
-        severity: Some("P2".into()), ..Default::default() }, at)?;
-    super::task_policy::mark_card(tx, &task)?;
-    let choices = json!({"kind":"strategic","recommended":"keep","options":[
-        {"id":"keep","label":"Keep current configuration"},{"id":action,"label":label}]});
-    let question = comments::wait_for_owner(tx, &by, &task, &words, &choices, at)?;
-    super::outcomes::unattributed(tx, project, super::outcomes::Kind::Card, &question, &task.key, at)?;
-    tx.execute("UPDATE supervisor_config_changes SET task = ?2, question = ?3 WHERE id = ?1",
-        (id, &task.key, question)).map_err(sql)?;
-    Ok(task.id)
+struct Record {
+    rule: Rule,
+    author: String,
+    at: i64,
+    generation: i64,
+    revision: i64,
+    proposal: Proposal,
+    replay: Receipt,
+    previous: Option<RuleSettings>,
+    next: Option<RuleSettings>,
 }
 
-/// Called only when a human's press records a choice (`tasks::choices::record`), in its transaction.
-pub(crate) fn owner_choice(tx: &Transaction, task: &ops::Task, question: &str, choice: &str, at: i64) -> Result<(), String> {
-    let found = tx.query_row("SELECT id, detector, generation, revision, next, decision, proposal FROM supervisor_config_changes
-        WHERE project = ?1 AND task = ?2 AND question = ?3", (&task.project, &task.key, question),
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?,
-            signals::decode::<Option<RuleSettings>>(r, 4)?, r.get::<_, Option<String>>(5)?, signals::decode::<Proposal>(r, 6)?))).optional().map_err(sql)?;
-    let Some((id, name, generation, revision, mut next, decision, proposal)) = found else { return Ok(()) };
-    if decision.is_some() { return Err("This Supervisor configuration decision was already recorded.".into()); }
-    if choice == "apply" {
-        if rounds::enabled(tx, &task.project)? != Some(generation) || settings::revision(tx, &task.project)? != revision {
-            return Err(STALE.into());
-        }
-        if matches!(proposal.action, Change::Mute { .. })
-            && let Some(mute) = next.as_mut().and_then(|config| config.mute.as_mut())
-        {
-            if mute.until <= at { return Err("This mute already expired. Propose a new end date.".into()); }
-            mute.owner = Some(HUMAN.into());
-            tx.execute("UPDATE supervisor_config_changes SET next = ?2 WHERE id = ?1", (id, signals::encode(&next)?)).map_err(sql)?;
-        }
-        let revision = apply(tx, &task.project, rule(&name)?, next, revision, at)?;
-        applied(tx, id, revision, at)?;
-    } else {
-        tx.execute("UPDATE supervisor_config_changes SET decision = ?2 WHERE id = ?1", (id, choice)).map_err(sql)?;
+impl Record {
+    /// The check as set before the change and after it.
+    fn detectors(&self) -> (Detector, Detector) {
+        (set(self.rule, &self.previous), set(self.rule, &self.next))
     }
-    Ok(())
+}
+
+/// The check as `config` sets it, what it leaves out as the catalog has it.
+fn set(rule: Rule, config: &Option<RuleSettings>) -> Detector {
+    let mut settings = Settings::default();
+    if let Some(config) = config { settings.detectors.insert(rule.id().into(), config.clone()); }
+    settings.detector(rule)
+}
+
+const MISSING: &str = "That configuration change is gone.";
+
+fn record(tx: &Transaction, project: &str, id: i64) -> Result<Option<Record>, String> {
+    let found = tx.query_row("SELECT detector, author, at, generation,
+        revision, proposal, replay, previous, next FROM supervisor_config_changes WHERE project = ?1 AND id = ?2", (project, id),
+        |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, signals::decode(r, 5)?, signals::decode(r, 6)?,
+            signals::decode(r, 7)?, signals::decode(r, 8)?))).optional().map_err(sql)?;
+    let Some((name, author, at, generation, revision, proposal, replay, previous, next)) = found else { return Ok(None) };
+    Ok(Some(Record { rule: rule(&name)?, author, at, generation, revision, proposal, replay, previous, next }))
+}
+
+/// The words of change `id`, which only the owner makes, for the Supervisor screen (AC-240); none: it is gone.
+pub(super) fn card(tx: &Transaction, project: &str, id: i64) -> Result<Option<taken::Card>, String> {
+    let Some(c) = record(tx, project, id)? else { return Ok(None) };
+    let link = tx.query_row("SELECT fingerprint FROM supervisor_rounds WHERE run = ?1 AND project = ?2", (&c.author, project),
+        |r| r.get::<_, String>(0)).optional().map_err(sql)?.map(|found| super::problem_text::signal_link(project, &found));
+    let (before, after) = c.detectors();
+    let proposed = match &c.proposal.action {
+        Change::OwnerReview { target } => return Ok(Some(words::owned(c.rule, project, target, &c.replay, link, c.at))),
+        Change::Engine { requirement, what } => {
+            let to = config_engine::chosen(tx, project)?;
+            return Ok(Some(words::engine(c.rule, project, to.as_ref().map(|(_, name)| name.as_str()), &requirement.missing(what.as_deref()), link, c.at)));
+        }
+        Change::Tune { .. } => Proposed::Limits { before: &before, after: &after },
+        Change::Enable | Change::Promote => Proposed::On,
+        Change::Remove => Proposed::Off,
+        Change::Mute { mode, reason, until } => Proposed::Quiet { mode: (*mode).into(), reason, until: *until },
+    };
+    Ok(Some(words::change(c.rule, &proposed, &c.replay, link, c.at)))
+}
+
+/// Why the owner's key no longer makes change `id`, not made so far, if it does not (AC-240).
+pub(super) fn gone(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<Option<String>, String> {
+    let Some(c) = record(tx, project, id)? else { return Ok(None) };
+    if rounds::enabled(tx, project)? != Some(c.generation) {
+        return Ok(Some("The Supervisor was switched off since, so this can no longer be made from here.".into()));
+    }
+    if let Change::Engine { .. } = c.proposal.action {
+        let board = config_engine::chosen(tx, project)?.map_or_else(|| project.to_string(), |(board, _)| board);
+        let open = open_engine_request(tx, project, &signals::encode(&c.proposal)?, &board)?;
+        return Ok(open.and_then(|open| open.task).map(|task| format!("{task} asks for this already.")));
+    }
+    if settings::revision(tx, project)? != c.revision {
+        return Ok(Some("The Supervisor's settings changed since, so what this was tried on no longer holds.".into()));
+    }
+    Ok(matches!(c.proposal.action, Change::Mute { until, .. } if until <= at).then(|| "The time it was to be quiet has passed.".into()))
+}
+
+/// The owner's key on change `id`, which is not `gone`: it is made, or its engine request becomes a task, here or in the
+/// project chosen for them since, whose board reads none of the round's words.
+pub(super) fn choose(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<Done, String> {
+    let c = record(tx, project, id)?.ok_or(MISSING)?;
+    if let Change::Engine { requirement, what } = &c.proposal.action {
+        let board = config_engine::chosen(tx, project)?.map_or_else(|| project.to_string(), |(board, _)| board);
+        let task = config_engine::create(tx, &board, c.rule, *requirement, what.as_deref().filter(|_| board == project), id, at)?;
+        return Ok(Done { came: format!("{} is in TODO. {}", super::problem_text::task_link(&task.id), words::STARTS), task: Some(task), comment: None });
+    }
+    let mut next = c.next;
+    if matches!(c.proposal.action, Change::Mute { .. }) && let Some(mute) = next.as_mut().and_then(|config| config.mute.as_mut()) {
+        mute.owner = Some(HUMAN.into());
+        tx.execute("UPDATE supervisor_config_changes SET next = ?2 WHERE id = ?1", (id, signals::encode(&next)?)).map_err(sql)?;
+    }
+    let revision = apply(tx, project, c.rule, next, c.revision, at)?;
+    applied(tx, id, revision, at)?;
+    Ok(Done { came: "The change is made. Revert change, under Configuration changes on this screen, takes it back.".into(), ..Done::default() })
 }
 
 pub(super) fn revert(tx: &Transaction, project: &str, id: i64, at: i64) -> Result<(), String> {
@@ -392,33 +455,39 @@ pub(super) fn promotion(detector: &str) -> Proposal {
 #[derive(Serialize)]
 pub(super) struct Entry {
     id: i64,
-    detector: String,
-    class: String,
-    author: String,
+    /// The check it is about, by what it watches.
+    check: String,
     at: i64,
-    previous: Value,
-    next: Value,
-    replay: String,
+    /// What it changed, a line each, or what an engine request asks for.
+    changed: Vec<String>,
+    tried: String,
+    /// Made by the owner's key; else by an investigation, within its limits.
+    by_owner: bool,
     applied: bool,
     reverted: bool,
     task: Option<String>,
     decision: Option<String>,
 }
 
-/// The newest 50 changes, open requests and applied changes before closed requests (AC-253): a request whose
-/// task is archived, DONE or FAILED with no owner's choice reads as `closed`, as AC-253 already treats it.
+/// The newest 50 made changes and engine requests, open requests and applied changes before closed requests
+/// (AC-253): a request whose task is archived, DONE or FAILED reads as `closed`. What nobody made stands among the
+/// decisions taken (`taken`).
 pub(super) fn list(tx: &Transaction, project: &str, after: i64) -> Result<Vec<Entry>, String> {
-    rows(tx, "SELECT * FROM (SELECT c.id, c.detector, c.class, c.author, c.at, c.previous, c.next, c.replay,
-        c.applied_at IS NOT NULL, c.reverted_at IS NOT NULL, t.slug,
-        CASE WHEN c.applied_at IS NULL AND (c.decision IS NULL OR c.decision = 'queued')
-            AND (t.archived_at IS NOT NULL OR t.status IN ('DONE', 'FAILED')) THEN 'closed' ELSE c.decision END AS decision
+    let found = rows(tx, "SELECT * FROM (SELECT c.id, c.at, c.class = 'owner', c.applied_at IS NOT NULL, c.reverted_at IS NOT NULL, t.slug,
+        CASE WHEN c.applied_at IS NULL AND (t.archived_at IS NOT NULL OR t.status IN ('DONE', 'FAILED')) THEN 'closed' ELSE c.decision END AS decision
         FROM supervisor_config_changes c LEFT JOIN tasks t ON t.id = c.task
-        WHERE c.project = ?1 AND (c.at >= ?2 OR c.reverted_at >= ?2 OR c.applied_at >= ?2))
-        ORDER BY coalesce(decision, 'queued') NOT IN ('queued', 'applied'), id DESC LIMIT 50",
-        (project, after), |r| Ok(Entry {
-        id: r.get(0)?, detector: r.get(1)?, class: r.get(2)?, author: r.get(3)?, at: r.get(4)?,
-        previous: signals::decode(r, 5)?, next: signals::decode(r, 6)?, replay: signals::decode::<Receipt>(r, 7)?.summary(),
-        applied: r.get(8)?, reverted: r.get(9)?, task: r.get(10)?, decision: r.get(11)?,
-    }))
+        WHERE c.project = ?1 AND (c.applied_at IS NOT NULL OR c.decision = 'queued')
+            AND (c.at >= ?2 OR c.reverted_at >= ?2 OR c.applied_at >= ?2))
+        ORDER BY decision NOT IN ('queued', 'applied'), id DESC LIMIT 50",
+        (project, after), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?;
+    found.into_iter().map(|(id, at, by_owner, applied, reverted, task, decision)| {
+        let c = record(tx, project, id)?.ok_or(MISSING)?;
+        let (before, after) = c.detectors();
+        let changed = match &c.proposal.action {
+            Change::Engine { requirement, what } => vec![format!("It would need {}.", requirement.missing(what.as_deref()))],
+            Change::Mute { reason, until, .. } => words::made(c.rule, &before, &after, Some((reason, *until))),
+            _ => words::made(c.rule, &before, &after, None),
+        };
+        Ok(Entry { id, check: c.rule.check(), at, changed, tried: words::tried(&c.replay), by_owner, applied, reverted, task, decision })
+    }).collect()
 }
-

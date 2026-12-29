@@ -54,11 +54,13 @@ fn read(tx: &Transaction, ask: &Ask, now: i64) -> Result<Read, String> {
         .into_iter().map(|r| Run { end: if r.open { now } else { r.end.max(r.start) }, ..r }).collect();
     let at = local("e.at * 1000");
     let mine = "(?2 IS NULL OR t.project = ?2)";
-    // a task's move by Dispatcher or an agent, with Dispatcher's reason said beside it
+    // a task's move by Dispatcher or an agent, with Dispatcher's reason said beside it; a card that was only a question
+    // finished nothing (terminum-supervisor.md AC-240)
     let ended: Vec<(i64, String, Option<String>)> = rows(tx, &format!("SELECT {at}, json_extract(e.data, '$.to'),
         (SELECT w.text FROM events w WHERE w.task = e.task AND w.kind = 'why' AND w.at BETWEEN e.at AND e.at + 2 ORDER BY w.at LIMIT 1)
         FROM events e JOIN tasks t ON t.id = e.task WHERE e.kind = 'move' AND e.author != 'human' AND e.at >= ?1 / 1000
-        AND json_extract(e.data, '$.to') IN ('DONE', 'FAILED', 'WAIT FOR HUMAN') AND {mine}"), args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        AND json_extract(e.data, '$.to') IN ('DONE', 'FAILED', 'WAIT FOR HUMAN') AND {mine}
+        AND NOT (json_extract(e.data, '$.to') = 'DONE' AND e.task IN (SELECT task FROM supervisor_question_cards))"), args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut failures: Vec<(i64, &'static str, String)> = ended.iter().filter(|m| m.1 == "FAILED").map(|(t, _, why)| (*t, "task", class(why.as_deref().unwrap_or("")))).collect();
     let fires: Vec<(i64, String, Option<String>)> = rows(tx, &format!("SELECT {}, f.state, f.why FROM schedule_fires f JOIN schedules t ON t.id = f.schedule
         WHERE f.at >= ?1 / 1000 AND {mine}", local("f.at * 1000")), args, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;

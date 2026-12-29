@@ -138,6 +138,7 @@ async fn hand_to_human(app: &Shared, key: String, project: String, value: Value)
         if let Some(why) = crate::tasks::closeout::unshaped(&task.id, &questions) { return Err(why); }
         // keys for each numbered question, as ask_human's (terminum-supervisor.md AC-230)
         crate::tasks::choices::fit(&questions, &value)?;
+        plain_choices(&questions, &value)?;
         let asked_in = live.hooks.session(&session).map(|(_, s)| s).filter(|_| agent);
         let author = supervisor::author(tx, &project)?;
         let event = crate::tasks::comments::wait_in(tx, &author, &task, &questions, &value, asked_in.as_deref(), at)?;
@@ -147,6 +148,14 @@ async fn hand_to_human(app: &Shared, key: String, project: String, value: Value)
     crate::tasks::api::told(app, &task);
     app.supervisor.wake();
     Ok(format!("{task} waits for the human, with your questions."))
+}
+
+/// The question's words and each of its options' labels hold nothing only terminum reads (AC-240).
+fn plain_choices(questions: &str, value: &Value) -> Result<(), String> {
+    let several = value["decisions"].as_array().into_iter().flatten().map(|decision| &decision["options"]);
+    let labels = std::iter::once(&value["options"]).chain(several).filter_map(Value::as_array).flatten().filter_map(|option| option["label"].as_str());
+    super::taken::plain::check_markdown(questions)?;
+    super::taken::plain::check(&labels.collect::<Vec<_>>())
 }
 
 fn run_of(tx: &Transaction, key: &str, project: &str, tool: &str) -> Result<String, String> {

@@ -172,6 +172,10 @@ fn ac171_dispatcher_s_sessions_failures_and_load() {
         let (_, by_hand) = run(tx, "gone", "default", noon - HOUR, None);
         let at = noon / 1000;
         ops::move_to(tx, DISPATCHER, &done, "DONE", at - 7000)?;
+        // a card that was only a question is no work done (AC-240)
+        let card = ops::create(tx, DISPATCHER, NewTask { title: "Review".into(), ..Default::default() }, at - 7000)?;
+        ops::move_to(tx, DISPATCHER, &card.key, "DONE", at - 6990)?;
+        tx.execute("INSERT INTO supervisor_question_cards VALUES (?1, 1)", [&card.key]).map_err(sql)?;
         for (i, why) in ["The agent's process ended: exit 2.", "The agent's process ended: exit 137."].iter().enumerate() {
             ops::move_to(tx, DISPATCHER, &failed, "FAILED", at - 5000 + i as i64 * 10)?;
             ops::log(tx, &failed, DISPATCHER, "why", why, None, at - 5000 + i as i64 * 10)?;
