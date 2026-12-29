@@ -121,16 +121,30 @@ fn gone(tx: &Transaction, task: &str, (key, who): (&str, Option<&str>), now: i64
     Ok(moved)
 }
 
-/// The tasks IN PROGRESS whose sessions were closed in terminum (`by`: pane key, who) on a server that ended with its
-/// last one and started anew: said before their links drop (`tasks::projects::links_dropped`).
-pub fn closed_with_server(tx: &Transaction, by: &HashMap<String, String>, now: i64) -> Result<(), String> {
+/// The sessions closed in terminum (`by`: pane key, who) on a server that ended with its last one and is back, before its
+/// links drop or follow (`tasks::projects`): a Dispatcher run ends as its walk ends one whose window was closed, so nothing
+/// resumes it (terminum-dispatcher.md AC-205), and a task IN PROGRESS linked to one fails. How many ended.
+pub fn closed_with_server(tx: &Transaction, by: &HashMap<String, String>, now: i64) -> Result<usize, String> {
+    let mut ended = 0;
     for (key, who) in by {
+        // one still starting is failed by its start (start_miss.rs); + Session's holds no task
+        if let Some(run) = super::runs::in_pane(tx, key)?.filter(|r| !r.is_starting() && !r.ad_hoc()) {
+            run_closed(tx, run, who)?;
+            ended += 1;
+        }
         let tasks: Vec<String> = rows(tx, "SELECT id FROM tasks WHERE session_key = ?1", [key], |r| r.get(0))?;
         for task in tasks {
-            gone(tx, &task, (key, Some(who)), now)?;
+            ended += usize::from(gone(tx, &task, (key, Some(who)), now)?);
         }
     }
-    Ok(())
+    Ok(ended)
+}
+
+/// Run `run`, its window closed by `who`, ends by the walk's own rule for a pane that is gone.
+fn run_closed(tx: &Transaction, mut run: super::runs::Run, who: &str) -> Result<(), String> {
+    let acts = super::plan::step(&mut run, &super::plan::Facts { closed_by: Some(who.to_string()), ..Default::default() });
+    super::runs::save(tx, &run)?;
+    acts.into_iter().try_for_each(|act| super::walk::written(tx, &mut run, act).map(drop))
 }
 
 /// Task `task` (its store key), its session gone, FAILED with `why` when it is IN PROGRESS. One a Dispatcher run still holds is

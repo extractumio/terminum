@@ -79,8 +79,8 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
             let (a, prefix) = (app.clone(), prefix.clone());
             move |tx, now| {
                 // taken in the store's turn: an earlier list's word on the old server, still waiting for it, reads them first
-                crate::dispatcher::closed::closed_with_server(tx, &a.dispatcher.closers.take(&prefix), now)?;
-                stored::links_dropped(tx, &prefix, now)
+                let ended = crate::dispatcher::closed::closed_with_server(tx, &a.dispatcher.closers.take(&prefix), now)?;
+                Ok(ended + stored::links_dropped(tx, &prefix, now)?)
             }
         }).await;
     }
@@ -101,15 +101,20 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
 /// The server of `prefix` was restored (AC-15; `panes`: old id, new id, its kept panes paired
 /// with themselves): its sessions keep their projects and bookmarks, before its lists are read.
 pub async fn restarted(app: &Shared, prefix: &str, panes: &[(String, String)]) {
-    app.dispatcher.closers.take(prefix);
     ready(app).await;
     if app.projects.lock().restarted(prefix, panes) {
         save(app).await;
         tell(app);
     }
     links_changed(app, {
-        let (prefix, panes) = (prefix.to_string(), panes.to_vec());
-        move |tx, now| stored::links_restored(tx, &prefix, &panes, now)
+        let (a, prefix, mut panes) = (app.clone(), prefix.to_string(), panes.to_vec());
+        move |tx, now| {
+            // a session closed in terminum before its server ended stays closed for its tasks, though its pane is made again
+            let closed = a.dispatcher.closers.take(&prefix);
+            let ended = crate::dispatcher::closed::closed_with_server(tx, &closed, now)?;
+            panes.retain(|(old, _)| !closed.contains_key(&format!("{prefix}{old}")));
+            Ok(ended + stored::links_restored(tx, &prefix, &panes, now)?)
+        }
     }).await;
     let (a, prefix, panes) = (app.clone(), prefix.to_string(), panes.to_vec());
     lost_marks::told(app, tokio::task::spawn_blocking(move || a.bookmarks.lock().restarted(&prefix, &panes)).await);

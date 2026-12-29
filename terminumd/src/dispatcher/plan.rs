@@ -146,9 +146,10 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         run.server_id.clone_from(&f.identity);
     }
     if !f.pane || !f.marked {
-        // its server ended under it, not a human's close: under another identity, or its link dropped when terminumd
-        // saw the server started anew (tasks::projects); a run at work on a task in progress goes on by itself
-        let anew = f.identity.as_ref().filter(|now| run.pane_key.is_none() || run.server_id.as_ref().is_some_and(|was| was != *now));
+        // its server ended under it: under another identity, or its link dropped when terminumd saw the server started
+        // anew (tasks::projects); a run at work on a task in progress goes on by itself. Closed in terminum, it was
+        // stopped, also where its server ended with it, its last window
+        let anew = f.identity.as_ref().filter(|now| f.closed_by.is_none() && (run.pane_key.is_none() || run.server_id.as_ref().is_some_and(|was| was != *now)));
         if let Some(identity) = anew && resumable(run) {
             // it stays as it is until the resume is tried: a terminumd stopped meanwhile tries it again (resume.rs)
             return vec![Act::Resume { identity: identity.clone() }];
@@ -159,7 +160,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         }
         let words = if anew.is_some() {
             "Its tmux server started anew.".to_string()
-        } else if f.pane {
+        } else if f.pane && f.closed_by.is_none() {
             "Its pane is no longer this run's: the link is dropped.".to_string()
         } else {
             super::closed::window_closed(f.closed_by.as_deref())
