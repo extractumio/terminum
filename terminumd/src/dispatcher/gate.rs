@@ -15,7 +15,7 @@ use crate::tmux::control::Control;
 use crate::tmux::{turnmark, Server};
 
 /// What a press types may hold line ends, nothing else unseen: tmux would refuse it after the run was written.
-pub(super) fn has_stray(text: &str) -> bool {
+pub(crate) fn has_stray(text: &str) -> bool {
     text.split(['\n', '\t']).any(crate::termtext::has_control)
 }
 
@@ -370,6 +370,9 @@ impl Open<'_> {
             this.busy()?;
             also().await.map_err(other)
         }).await;
+        if pasted {
+            self.app.dispatcher.later.typed(&self.key);      // tmux took words there: no others for a minute
+        }
         entered.map_err(|miss| Undelivered { miss, pasted, lasting: false })
     }
 }

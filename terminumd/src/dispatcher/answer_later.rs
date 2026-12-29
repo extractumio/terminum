@@ -15,8 +15,8 @@ use rusqlite::Transaction;
 use serde_json::{json, Value};
 
 use super::kept::{self, Kept};
-pub(in crate::dispatcher) use super::typing::READS;
-use super::typing::{self, Theirs, Tried, ANOTHER, UNLINKED, UNREAD};
+pub(in crate::dispatcher) use super::typing::{READS, UNREAD};
+use super::typing::{self, Theirs, Tried, ANOTHER, UNLINKED};
 use super::{hold, turn, Choice};
 use crate::app::Shared;
 use crate::dispatcher::places::linked_panes;

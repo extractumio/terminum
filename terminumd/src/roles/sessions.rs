@@ -108,7 +108,7 @@ pub async fn send(app: &Shared, actor: &Actor, args: &Value) -> Result<String, S
         return Err("text is required".into());
     }
     // what a pane shows of it is what runs: as a RUN's message (dispatcher/api.rs)
-    if text.split(['\n', '\t']).any(crate::termtext::has_control) {
+    if crate::dispatcher::has_stray(text) {
         return Err("Not typed: the text has control or invisible characters.".into());
     }
     let enter = args["enter"] != "no";

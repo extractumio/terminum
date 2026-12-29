@@ -10,7 +10,7 @@ use super::{arg, bossasked, supervisor, Actor};
 use crate::app::Shared;
 use crate::boss::kept::{self, Facts, Kept};
 use crate::boss::{typing, HANDS_OFF};
-use crate::dispatcher::{front, runs, takes_only_its_prompt, Missed};
+use crate::dispatcher::{front, has_stray, runs, takes_only_its_prompt, Missed};
 use crate::tasks::api::store;
 use crate::tasks::ops;
 
@@ -31,7 +31,7 @@ fn words(args: &Value) -> Result<String, String> {
     if long > MOST {
         return Err(format!("Not typed: the text is {long} characters: at most {MOST}."));
     }
-    if text.split(['\n', '\t']).any(crate::termtext::has_control) {
+    if has_stray(text) {
         return Err("Not typed: the text has control or invisible characters.".into());
     }
     Ok(text.to_string())
@@ -64,10 +64,9 @@ pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, r
     let (text, name) = (words(args)?, arg(args, "session")?.to_string());
     let (project, given) = (actor.project.clone(), args.clone());
     let (key, tasks, run) = store(app, move |tx| to(tx, &project, &given)).await?;
-    let no_agent = format!("Not typed: no coding agent is in front in {name}; in a shell the text would be a command.");
     let at = match front(app, &key).await {
         Ok(at) => at,
-        Err(Missed::NoAgent) => return Err(no_agent),
+        Err(Missed::NoAgent) => return Err(format!("Not typed: no coding agent is in front in {name}; in a shell the text would be a command.")),
         Err(Missed::NotNow(why) | Missed::CalledOff(why) | Missed::NoEnter(why)) => return Err(format!("Not typed: {why}.")),
     };
     // a kept text is typed into the conversation it was sent to, and into no other
@@ -78,7 +77,6 @@ pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, r
     let (tried, replaced) = typing::send(app, text, row, at).await?;
     let instead = if replaced { " It takes the place of the text kept there before, which is not typed." } else { "" };
     match tried {
-        typing::Tried::NoAgent => Err(no_agent),
         typing::Tried::Ended(why) => Err(format!("Not typed: {why}.")),
         typing::Tried::NoEnter(why) => Err(format!("Not sent: {why}.")),
         typing::Tried::Went => Ok(format!("Typed into {name}.{instead} get_history shows what it does with it.")),

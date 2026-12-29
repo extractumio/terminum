@@ -31,8 +31,6 @@ pub(crate) enum Tried {
     Waits(String),
     /// nothing typed, and it is kept no more: why
     Ended(String),
-    /// no known coding agent is in front, which a text just sent is refused for
-    NoAgent,
     /// tmux took it, and its Enter is not known to have gone: why
     NoEnter(String),
 }
@@ -65,7 +63,6 @@ pub(crate) async fn try_one(app: &Shared, id: i64, sent: Option<i64>, at: Option
         },
     };
     match missed {
-        Missed::NoAgent if sent.is_some() => { store(app, move |tx| kept::remove(tx, id)).await?; Ok(Tried::NoAgent) }
         Missed::NoAgent => waits(app, &text, "no coding agent is in front in it".into()).await,
         // another conversation at two tries in a row: a program started in the pane may speak for it a moment
         Missed::NotNow(why) if why == ANOTHER && text.why == ANOTHER => ended(app, text, why).await,
@@ -78,13 +75,14 @@ pub(crate) async fn try_one(app: &Shared, id: i64, sent: Option<i64>, at: Option
 /// Types `text` where its session still stands as it was sent to; the end of its row of the journal where tmux took it.
 async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Result<Result<Tried, Missed>, String> {
     let (was, now) = (text.clone(), at.clone());
-    match store(app, move |tx| kept::turned(tx, &was, &now)).await? {
-        Some(kept::Held::Over(why)) => return ended(app, text.clone(), why.into()).await.map(Ok),
-        Some(kept::Held::Now(why)) => return Ok(Err(Missed::NotNow(why.into()))),
-        None => {}
-    }
-    let project = text.project.clone();
-    let (_, name) = store(app, move |tx| { ops::agent_named(tx, BOSS.into(), "Boss")?; seat::user(tx, &project) }).await?;
+    let judged = store(app, move |tx| {
+        if let Some(missed) = kept::turned(tx, &was, &now)? {
+            return Ok(Err(missed));
+        }
+        ops::agent_named(tx, BOSS.into(), "Boss")?;
+        seat::user(tx, &was.project).map(|(_, name)| Ok(name))
+    }).await?;
+    let name = match judged { Ok(name) => name, Err(missed) => return Ok(Err(missed)) };
     let (id, row) = (text.id, Arc::new(OnceLock::new()));
     let go = {
         let (a, row) = (app.clone(), row.clone());
@@ -140,19 +138,21 @@ pub(crate) async fn send(app: &Shared, text: Kept, sent: i64, at: Front) -> Resu
     Ok((tried?, replaced))
 }
 
-/// Each kept text in turn, the oldest first (dispatcher/walk.rs); none while one is being sent.
+/// Each kept text in turn, the oldest first (dispatcher/walk.rs), a call's text between two of them; none while one is
+/// being sent.
 pub(crate) async fn due(app: &Shared) {
-    let Ok(_held) = app.boss.sending.try_lock() else { return };
+    if app.boss.waits.lock().is_empty() {
+        return;
+    }
     let texts = match store(app, kept::all).await {
         Ok(texts) => texts,
         Err(error) => return tracing::warn!(event = "boss.kept", %error),
     };
     for (id, key) in &texts {
+        let Ok(_held) = app.boss.sending.try_lock() else { break };
         if let Err(error) = try_one(app, *id, None, None).await {
             tracing::warn!(event = "boss.kept", session = %key, %error);
         }
     }
-    if !texts.is_empty() {
-        let _ = read(app).await;
-    }
+    let _ = read(app).await;
 }

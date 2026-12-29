@@ -5,15 +5,14 @@
 
 use std::time::{Duration, Instant};
 
-use super::{holds, human_at, open_theirs, Admitted, NotHeld, Undelivered, MAY_STAND};
+use super::{holds, human_at, open_theirs, Admitted, Undelivered, MAY_STAND};
 use crate::app::Shared;
-use crate::dispatcher::answer::later::{quiet, READS};
+use crate::dispatcher::answer::later::{quiet, READS, UNREAD};
 use crate::dispatcher::{runs, Typed};
 use crate::inputs::Who;
 use crate::tmux::turnmark;
 
 pub(crate) const ANOTHER: &str = "it holds another conversation than the one the text was sent to";
-const UNREAD: &str = "its tmux server does not answer";
 const HUMAN_THERE: &str = "a human was at its keys within the last minute";
 
 /// Why the words did not go.
@@ -59,9 +58,9 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
         return Err(not_now("its pane carries a mark that is not terminum's"));
     }
     let mark = turnmark::parse(mark);
-    let heard = app.hooks.heard(key).map(|(session, _)| session).filter(|s| !s.is_empty());
-    let (turn, asks) = app.hooks.last_turn(key).unwrap_or_default();
-    let named = |turn: String| Some(turn).filter(|t| !t.is_empty());
+    let named = |said: String| Some(said).filter(|s| !s.is_empty());
+    let (heard, turn, asks) = app.hooks.last_turn(key).unwrap_or_default();
+    let heard = named(heard);
     // the mark's turn is this conversation's alone
     let marked = mark.as_ref().filter(|m| heard.as_ref().is_none_or(|s| *s == m.session)).and_then(|m| named(m.turn.clone()));
     Ok(Front { run: run.to_string(), turn: named(turn).or(marked), asks, conversation: heard.or(mark.map(|m| m.session)) })
@@ -102,12 +101,9 @@ pub(crate) async fn type_into(app: &Shared, key: &str, at: &Front, conversation:
         }
     };
     nobody().await.map_err(Missed::NotNow)?;
-    let turn = match tokio::time::timeout(READS, holds(app, server, pane, Some(conversation))).await.unwrap_or(Err(NotHeld::NotRead)) {
+    let turn = match tokio::time::timeout(READS, holds(app, server, pane, Some(conversation))).await.unwrap_or(Err(super::NotHeld::NotRead)) {
         Ok(turn) => turn,
-        Err(NotHeld::Other) => return Err(not_now(ANOTHER)),
-        Err(NotHeld::NotHeard) => return Err(not_now("its agent has not been heard from: it takes words after its next turn")),
-        Err(NotHeld::NoEnd) => return Err(not_now("its agent is at work, or its last turn's end was not heard")),
-        Err(NotHeld::NotRead) => return Err(not_now(UNREAD)),
+        Err(why) => return Err(not_now(why.why(ANOTHER))),
     };
     let since = Instant::now().checked_sub(quiet()).unwrap_or_else(Instant::now);
     let by = Admitted { mark: Some(at.run.as_str()).filter(|run| !run.is_empty()), turn: turn.as_deref() };
@@ -118,9 +114,5 @@ pub(crate) async fn type_into(app: &Shared, key: &str, at: &Front, conversation:
         Err(Undelivered { miss, .. }) => return Err(not_now(miss.to_string())),
     };
     go.await.map_err(Missed::CalledOff)?;
-    let went = open.deliver(who, nobody).await;
-    if !matches!(went, Err(Undelivered { pasted: false, .. })) {
-        later.typed(key);                          // tmux took words there: no other's for a minute
-    }
-    went.map_err(|Undelivered { miss, pasted, .. }| if pasted { Missed::NoEnter(format!("{miss}{MAY_STAND}")) } else { not_now(miss.to_string()) })
+    open.deliver(who, nobody).await.map_err(|Undelivered { miss, pasted, .. }| if pasted { Missed::NoEnter(format!("{miss}{MAY_STAND}")) } else { not_now(miss.to_string()) })
 }

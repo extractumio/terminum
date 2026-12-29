@@ -9,10 +9,12 @@ use serde_json::{json, Value};
 use super::journal::{self, New, Outcome, ACT};
 use super::seat::{self, State};
 use crate::app::Shared;
-use crate::dispatcher::{asks_the_owner, runs, Front};
+use crate::dispatcher::{asks_the_owner, runs, Front, Missed};
 use crate::tasks::api::store;
 use crate::tasks::ops::{self, sql};
+use crate::tasks::projects::has_member;
 use crate::tasks::store::{DISPATCHER, HUMAN};
+use crate::tmux::hookstate::asks_in_dialog;
 use crate::tmux::PaneState;
 
 /// How long a text is kept.
@@ -153,8 +155,7 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
     if app.tmux.pane_state(&text.key) == PaneState::Closed {
         return Ok(Some("the session closed".into()));
     }
-    let member: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM project_members WHERE project = ?1 AND pane_key = ?2)", (&text.project, &text.key), |r| r.get(0)).map_err(sql)?;
-    if !member {
+    if !has_member(tx, &text.project, &text.key)? {
         return Ok(Some("the session left the project".into()));
     }
     if now - text.at >= DAY {
@@ -168,35 +169,28 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
     Ok(Some(why.into()))
 }
 
-/// Why a text does not go to its session as `front` found it.
-pub(super) enum Held {
-    /// it is to be typed no more
-    Over(&'static str),
-    /// it passes by itself
-    Now(&'static str),
-}
-
 /// Whether the turn that is the session's last now holds `text` back: one a human began since, one whose beginning
 /// terminumd did not hear, a human's answer, typed by Dispatcher, to the question that stood there; or a question its
 /// agent asked since, which a text sent before it does not answer, and would take from its owner.
-pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option<Held>, String> {
+pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option<Missed>, String> {
     let facts = &text.facts;
     if work(tx, &text.key)?.1.is_some_and(|run| run.is_starting()) {
-        return Ok(Some(Held::Now("its run is starting")));
+        return Ok(Some(Missed::NotNow("its run is starting".into())));
     }
     if at.conversation.as_ref() != Some(&facts.conversation) {
         return Ok(None);                           // another conversation is the gate's to say
     }
-    let asked = Held::Now("its agent asked a question after the text was sent: a text sent now would answer it");
+    let asked = Missed::NotNow("its agent asked a question after the text was sent: a text sent now would answer it".into());
     let Some(turn) = at.turn.as_ref().filter(|turn| Some(*turn) != facts.turn.as_ref()) else {
         return Ok((at.asks && !facts.asks).then_some(asked));
     };
     let by: Option<String> = tx.query_row("SELECT t.sender FROM conversation_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.turn = ?2",
         (&facts.conversation, turn), |r| r.get(0)).optional().map_err(sql)?;
+    let over = |why: &str| Missed::CalledOff(why.into());
     Ok(match by.as_deref() {
-        None => Some(Held::Over("a prompt terminumd did not hear of went into it after the text was sent")),
-        Some(HUMAN) => Some(Held::Over(PROMPTED)),
-        Some(DISPATCHER) if facts.asks => Some(Held::Over("its question was answered meanwhile")),
+        None => Some(over("a prompt terminumd did not hear of went into it after the text was sent")),
+        Some(HUMAN) => Some(over(PROMPTED)),
+        Some(DISPATCHER) if facts.asks => Some(over("its question was answered meanwhile")),
         Some(_) => at.asks.then_some(asked),
     })
 }
@@ -204,12 +198,9 @@ pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option
 /// A main agent's hook that says a human's word went into pane `key`, a prompt or the answer to a question its agent
 /// asked in a dialog: a text kept from before it is dropped. `sender`: whose the prompt is. A lookup where none is kept.
 pub(crate) fn heard(app: &Shared, key: &str, ev: &Value, sender: &str) {
-    let tool = ev["tool"].as_str().unwrap_or("");
-    // an asynchronous question's tool ends as it is asked
-    let dialog = tool.starts_with("AskUserQuestion") || tool.starts_with("request_user_input") && !tool.starts_with("request_user_input_async");
     let why = match ev["event"].as_str() {
         Some("UserPromptSubmit") if sender == HUMAN && ev["own"] != true => PROMPTED,
-        Some("PostToolUse") if dialog => "a human answered its question meanwhile",
+        Some("PostToolUse") if ev["tool"].as_str().is_some_and(asks_in_dialog) => "a human answered its question meanwhile",
         _ => return,
     };
     if !app.boss.text_waits(key) {

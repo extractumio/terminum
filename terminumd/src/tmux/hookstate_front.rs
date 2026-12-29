@@ -37,10 +37,10 @@ impl Hooks {
         self.recs.lock().get(key).map(|r| (r.session.clone(), r.over()))
     }
 
-    /// The last turn pane `key`'s main agent began, "" where its hooks do not name it, and whether it ended leaving a
-    /// question to the user (terminum-boss.md AC-322).
-    pub fn last_turn(&self, key: &str) -> Option<(String, bool)> {
-        self.recs.lock().get(key).map(|r| (r.turn.clone(), r.waits))
+    /// Pane `key`'s conversation and the last turn its main agent began there, each "" where its hooks do not name it, and
+    /// whether that ended leaving a question to the user (terminum-boss.md AC-322).
+    pub fn last_turn(&self, key: &str) -> Option<(String, String, bool)> {
+        self.recs.lock().get(key).map(|r| (r.session.clone(), r.turn.clone(), r.waits))
     }
 
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
@@ -49,6 +49,11 @@ impl Hooks {
         let hooked = self.recs.lock().get(key).filter(|r| r.front.as_deref() == Some(command)).map(|r| r.agent);
         hooked.or_else(|| crate::tmux::titles::agent_of(command))
     }
+}
+
+/// Whether `tool` asks the user in a dialog that waits for the answer; Codex's asynchronous one ends as it is asked.
+pub(crate) fn asks_in_dialog(tool: &str) -> bool {
+    tool.starts_with("AskUserQuestion") || tool.starts_with("request_user_input") && !tool.starts_with("request_user_input_async")
 }
 
 impl super::Rec {

@@ -202,11 +202,12 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     // and a subagent's prompts are no one's: neither that nor a message (AC-90)
     let prompt = ev["prompt"].as_str().filter(|_| ev["event"] == "UserPromptSubmit" && whose == crate::tmux::hookstate::Whose::Main && ev["own"] != true);
     // who typed it: Dispatcher's gate, the project's Boss, a manager (send_to_session; as a human's for AC-131), else the human (AC-147)
-    let typed = |by: fn(&Shared, &str, &str) -> bool| prompt.is_some_and(|p| by(&app, &key, p));
-    let sender = if typed(|app, key, p| app.dispatcher.typed_it(key, p)) { crate::tasks::store::DISPATCHER }
-        else if typed(|app, key, p| app.sent.bosses.has(key, p, true)) { crate::inputs::BOSS }
-        else if typed(|app, key, p| app.sent.managers.has(key, p, true)) { crate::inputs::MANAGER }
-        else { crate::tasks::store::HUMAN };
+    let sender = match prompt {
+        Some(p) if app.dispatcher.typed_it(&key, p) => crate::tasks::store::DISPATCHER,
+        Some(p) if app.sent.bosses.has(&key, p, true) => crate::inputs::BOSS,
+        Some(p) if app.sent.managers.has(&key, p, true) => crate::inputs::MANAGER,
+        _ => crate::tasks::store::HUMAN,
+    };
     if prompt.is_some() {
         if ![crate::tasks::store::DISPATCHER, crate::inputs::BOSS].contains(&sender) {
             app.inputs.human(&key);

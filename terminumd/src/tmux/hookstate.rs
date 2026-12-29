@@ -285,7 +285,7 @@ impl Hooks {
                 if tool.starts_with("request_user_input_async") {   // it answers at once, the question stands
                     r.asked = true;
                     r.why = s(ev, "message");
-                } else if tool.starts_with("AskUserQuestion") || tool.starts_with("request_user_input") {
+                } else if asks_in_dialog(&tool) {
                     r.state = Some(State::Waiting);
                     r.why = s(ev, "message");
                 } else {
@@ -482,6 +482,7 @@ impl Hooks {
 
 #[path = "hookstate_front.rs"]
 mod front;
+pub(crate) use front::asks_in_dialog;
 
 #[cfg(test)]
 #[path = "hookstate_tests.rs"]

@@ -22,7 +22,7 @@ from boss_real_words import real_words  # noqa: E402
 from e2e_boss import Seat  # noqa: E402
 from e2e_boss_history import Billing  # noqa: E402
 from e2e_remote import api  # noqa: E402
-from e2e_ws import BIN, Terminumd, check, summary, tmux_on, wait_for  # noqa: E402
+from e2e_ws import BIN, Terminumd, check, summary, tmux_on, wait_for, wait_layout  # noqa: E402
 from testrun import free_port, own  # noqa: E402
 
 PORT, SOCKET = free_port(), own("tm-test-bosst")
@@ -99,7 +99,7 @@ class Typing:
         """Whether the session's row comes to say that a text waits, or, not `said`, that none does."""
         page = self.billing.t.page(self.billing.secret)
         try:
-            return page.until(lambda m: m["t"] == "layout" and any(i["id"] == key and (i.get("bossWaits") is True) == said for g in m["groups"] for i in g["items"]), 10) is not None
+            return wait_layout(page, lambda groups: any(i["id"] == key and (i.get("bossWaits") is True) == said for g in groups for i in g["items"]), 10) is not None
         finally:
             page.close()
 
@@ -165,7 +165,6 @@ def the_human_first(billing, boss, s):
 
 def the_owner(billing, boss, s):
     s.works("Go on again")
-    time.sleep(QUIET)
     boss.send(s.pane)
     one = boss.kept()[0]["id"]
     st = api(billing.t, "", f"{boss.at}/texts/{one}", method="DELETE", headers={"Origin": f"http://127.0.0.1:{PORT}"})[0]
