@@ -7,9 +7,11 @@ use serde_json::Value;
 use super::bossasked::{asked, cursors, no_history, still, when, why, Asked, SEAT};
 use super::bossread::turns;
 use super::{arg, Actor, DATA};
+use crate::agentapi::plan_lines;
 use crate::app::Shared;
 use crate::boss::lives;
 use crate::cli::commands::plural;
+use crate::plans::{Details, Row};
 use crate::tasks::api::store;
 use crate::tasks::ops::sql;
 use crate::tasks::store::HUMAN;
@@ -26,7 +28,7 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
     let key = &asked.session.key;
     let Some((server, pane)) = app.tmux.resolve(key).filter(|_| asked.session.open) else {
         let end = if asked.session.open { "Its tmux server is not watched now.".to_string() } else { format!("Closed {}.", when(asked.session.ended_at)) };
-        still(app, actor, asked).await?;
+        still(app, actor, args, asked).await?;
         return Ok(format!("{DATA}\n{end}\n\n{known}"));
     };
     let (project, life) = (actor.project.clone(), asked.session.life);
@@ -38,7 +40,7 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
         None => super::sessions::shown(app, key, &server, &pane, args).await.unwrap_or_else(|e| format!("Its screen: {e}")),
     };
     // its screen is of now: a session gone to another project meanwhile shows it nothing
-    still(app, actor, asked).await?;
+    still(app, actor, args, asked).await?;
     Ok(format!("{DATA}\nState: {state}.\n\n{known}{shown}"))
 }
 
@@ -56,12 +58,12 @@ pub(super) fn state(working: bool, ended: Option<(State, String)>, moved: bool) 
     }
 }
 
-/// What is shown of a session that came from another project: nothing says which of its screen's lines are of before.
+/// What is shown of a session that came from another project: nothing says which of its screen's lines are of before. Its
+/// plan's items where all were given since, and of the rest, which may be older, nothing.
 pub(super) fn since(app: &Shared, key: &str, came: i64) -> String {
     let now = crate::auth::store::unix_now();
-    let working = app.hooks.working(key);
-    let fresh = app.plans.details(key, working, now).is_some_and(|d| d.row.updated as i64 * 1000 >= came);
-    let plan = if fresh { crate::agentapi::plan_text(&app.plans, key, working, now) } else { "None since then.".into() };
+    let given = app.plans.details(key, app.hooks.working(key), now).filter(|d| !d.items.is_empty() && d.begun as i64 * 1000 >= came);
+    let plan = given.map_or_else(|| "None since then.".into(), |d| plan_lines(&Details { title: None, row: Row { doing: None, ..d.row }, ..d }, now));
     format!("It came to your project from another one, {}: what it did before is not shown, nor its screen, which may still hold it. get_history reads what it did here.\n\nIts plan:\n{plan}", when(came))
 }
 
@@ -93,7 +95,7 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
     let (asked, cursors, card) = store(app, move |tx| {
         let asked = asked(tx, &project, &given)?;
         let card: Option<(String, i64)> = tx.query_row("SELECT card, card_at FROM boss_sessions WHERE project = ?1 AND life = ?2 AND card IS NOT NULL", (&project, asked.session.life), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
-        let cursors = cursors(tx, &project, asked.session.life)?;
+        let cursors = cursors(tx, &project, &asked)?;
         Ok((asked, cursors, card))
     }).await?;
     let mut out = String::new();

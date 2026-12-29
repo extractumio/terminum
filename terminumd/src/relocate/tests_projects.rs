@@ -76,7 +76,7 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO session_lives (id, pane_key, project) VALUES (70, '{K3}', 'api'), (71, '{K7}', 'web');
             INSERT INTO session_stays (life, project, pane_key, began_at) VALUES (70, 'api', '{K3}', 1), (71, 'web', '{K7}', 1);
             INSERT INTO session_lives (id, pane_key, project, gone) VALUES (72, '{K7}', 'api', 1);
-            INSERT INTO session_stays (life, project, pane_key, began_at, ended_at) VALUES (72, 'api', '{K7}', 1, 2);
+            INSERT INTO session_stays (life, project, pane_key, began_at, ended_at) VALUES (72, 'api', '{K7}', 1, 2), (70, 'web', '{K3}', 0, 1);
             INSERT INTO conversations (id, agent, session, path) VALUES (70, 'claude', 'talk', '/Users/alex/.claude/projects/api/talk.jsonl'), (71, 'claude', '{WEB}-talk', '/Users/alex/{WEB}.jsonl');
             INSERT INTO conversation_runs (conversation, life, began_at) VALUES (70, 70, 1), (71, 71, 1);
             INSERT INTO conversation_turns (conversation, turn, sender) VALUES (70, 'p1', 'human'), (71, '{WEB}-p1', 'human');",
@@ -216,6 +216,8 @@ fn ac297_drop_projects_on_the_same_machine() {
     assert!(layout["servers"].get("lab:default").is_none(), "--drop lab");
     assert!(report.contains("project WEB: ") && !report.contains("rows of no project"), "{report}");
     assert_eq!(rows(&db, "SELECT id FROM files WHERE task IS NULL"), [LOOSE_FILE], "an upload of no project stays");
+    // terminum-boss.md AC-330: api's Boss is not to be shown what its session did before it came
+    assert_eq!(rows(&db, "SELECT CAST(life AS TEXT) FROM session_stays WHERE project IS NULL"), ["70"], "a kept session's time in a removed project stays, nameless");
     let kept_lab = run(&Args { to: f.root.join("p2"), ..with(args(&f, &[], &[]), &[], &["WEB"], true) }).unwrap().text();
     assert!(kept_lab.contains("hosts only the removed projects used are kept: lab; drop each the other installation now owns (--drop)"), "{kept_lab}");
 }

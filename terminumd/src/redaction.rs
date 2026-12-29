@@ -94,11 +94,12 @@ fn redacted(text: &str, lines: bool) -> String {
     let text = pem_out(text, lines);
     let mut out = String::with_capacity(text.len());
     let (mut hide_next, mut named) = (false, false);
-    let (mut at, mut piece_end) = (0, 0);
+    let (mut at, mut piece_end, mut sign) = (0, 0, Equals::default());
     while at < text.len() {
         // looked for once a word, however many values are hidden in it
         if at >= piece_end {
             piece_end = at + text[at..].split_inclusive(char::is_whitespace).next().expect("remaining text").len();
+            sign = Equals::default();
         }
         let piece = &text[at..piece_end];
         let word = piece.trim_end_matches(char::is_whitespace);
@@ -122,9 +123,7 @@ fn redacted(text: &str, lines: bool) -> String {
             (hide_next, at) = (false, end);
             continue;
         }
-        // a key before a ':' in the same word (`{"token":"ab=="}`) is `keyed`'s: its value may hold '='
-        let assigned = word.split_once('=').filter(|(k, v)| !v.is_empty() && !k.contains(':') && (secretish(k) || shaped(v))).map(|(k, _)| k);
-        if let Some(k) = assigned.filter(|_| !value) {
+        if let Some(k) = sign.assigned(&text, at, at + word.len()).filter(|_| !value) {
             let opened = k.chars().next().filter(|q| matches!(q, '\'' | '"') && !k[1..].contains(*q));
             let end = value_end(&text, at + k.len() + 1, opened);
             out.push_str(k);
@@ -139,8 +138,8 @@ fn redacted(text: &str, lines: bool) -> String {
             (hide_next, at) = (false, end);
             continue;
         }
-        if let Some((from, to)) = valued(word) {
-            let end = to.map_or_else(|| json_value_end(&text, at + from), |to| at + to);
+        if let Some(from) = valued(word) {
+            let end = json_value_end(&text, at + from);
             out.push_str(&word[..from]);
             mask(&mut out, &text[at..end], lines);
             (hide_next, at) = (false, end);
@@ -153,7 +152,49 @@ fn redacted(text: &str, lines: bool) -> String {
         out.push_str(piece);
         at += piece.len();
     }
-    out
+    tokens_out(&out)
+}
+
+/// `text` with every text in quotes of a known secret's shape left out, whatever stands around it (`{"note":"ghp_…"}`).
+fn tokens_out(text: &str) -> String {
+    let (mut out, mut kept) = (String::with_capacity(text.len()), 0);
+    for (i, _) in text.match_indices(['"', '\'']) {
+        if let Some(len) = quoted_token(&text[i + 1..]) {
+            out.push_str(&text[kept..=i]);
+            mask(&mut out, "", false);
+            kept = i + 1 + len;
+        }
+    }
+    out + &text[kept..]
+}
+
+/// The first `=` of what is left of a word, looked for and judged once, however many values are hidden before it.
+#[derive(Default)]
+struct Equals {
+    /// none known yet, or none in the word
+    at: Option<Option<usize>>,
+    /// after the last `:` before it
+    colon: usize,
+    /// what stands before it names no secret, nor does a part of it
+    plain: bool,
+}
+
+impl Equals {
+    /// What stands from `from` to the first `=` of the word that ends at `end`, where that names a secret, or the value is
+    /// of a secret's shape. A key before a ':' in the same word (`{"token":"ab=="}`) is `valued`'s: its value may hold '='.
+    fn assigned<'a>(&mut self, text: &'a str, from: usize, end: usize) -> Option<&'a str> {
+        if self.at.is_none_or(|at| at.is_some_and(|at| at < from)) {
+            let at = text[from..end].find('=').map(|i| from + i);
+            let colon = at.and_then(|at| text[from..at].rfind(':')).map_or(0, |i| from + i + 1);
+            *self = Equals { at: Some(at), colon, plain: false };
+        }
+        let at = self.at??;
+        if self.plain || self.colon > from || at + 1 >= end {
+            return None;
+        }
+        self.plain = !(secretish(&text[from..at]) || shaped(&text[at + 1..end]));
+        (!self.plain).then(|| &text[from..at])
+    }
 }
 
 /// End of one secret value starting at `start`, including quoted/escaped whitespace; `inside`:
@@ -181,27 +222,37 @@ fn value_end(text: &str, start: usize, inside: Option<char>) -> usize {
     text.len()
 }
 
-/// Where the first secret's value inside `word` begins, and ends where that is known: after the `:` of a key named like a
-/// secret's, in the same word (`{"user":"alex","password":"a b"}`, `token:abc`); or a text in quotes of a known secret's
-/// shape, whatever its key says (`{"note":"ghp_…"}`).
-fn valued(word: &str) -> Option<(usize, Option<usize>)> {
-    word.match_indices([':', '"', '\'']).find_map(|(i, sign)| {
-        if sign == ":" { keyed(word, i).then_some((i + 1, None)) } else { quoted_token(&word[i + 1..]).map(|len| (i + 1, Some(i + 1 + len))) }
-    })
+/// Where the first secret's value inside `word` begins: after the `:` of a key named like a secret's, in the same word
+/// (`{"user":"alex","password":"a b"}`, `token:abc`).
+fn valued(word: &str) -> Option<usize> {
+    // a name is judged at each `:` after it: from where it begins, but for what an earlier `:` had looked through
+    let (mut name, mut seen) = (0, 0);
+    for (i, sign) in word.match_indices(['{', ',', '[', '(', ':']) {
+        if sign != ":" {
+            name = i + 1;
+        } else if follows(word, i) {
+            if names(&word[name..i], seen.max(name) - name) {
+                return Some(i + 1);
+            }
+            seen = i;
+        }
+    }
+    None
 }
 
-/// Whether the `:` at `i` of `word` has a value, and a name like a secret's before it.
-fn keyed(word: &str, i: usize) -> bool {
-    /// Of a longer name its end.
-    const NAME: usize = 64;
+/// Whether a value follows the `:` at `i` of `word`: never a path's "::" (`std::token::parse`).
+fn follows(word: &str, i: usize) -> bool {
     let b = word.as_bytes();
-    // never a path's "::" (`std::token::parse`)
-    if i + 1 >= b.len() || b[i + 1] == b':' || (i > 0 && b[i - 1] == b':') {
-        return false;
-    }
-    let key = word[word.floor_char_boundary(i.saturating_sub(NAME))..i].rsplit(['{', ',', '[', '(']).next().unwrap_or("");
-    let bare = key.trim_matches(|c: char| "'\"` ".contains(c));
-    if key.starts_with(['"', '\'']) { secretish(bare) } else { secret_at_end(bare) }
+    i + 1 < b.len() && b[i + 1] != b':' && (i == 0 || b[i - 1] != b':')
+}
+
+/// Whether `name`, before a `:`, is one like a secret's; its first `seen` bytes hold none.
+fn names(name: &str, seen: usize) -> bool {
+    /// A secret word begun before a place ends within this much after it.
+    const WORD: usize = 64;
+    let from = |at: usize| &name[name.floor_char_boundary(at.saturating_sub(WORD))..];
+    let bare = |s: &str| secret_at_end(s.trim_matches(|c: char| "'\"` ".contains(c)));
+    if name.starts_with(['"', '\'']) { secretish(from(seen)) } else { bare(from(name.len())) }
 }
 
 /// How long the token is that `rest` begins with, where it has a known secret's shape.
@@ -306,6 +357,12 @@ mod tests {
             (format!(r#"{{"note":"{pat}","password":"x y"}} tail"#), r#"{"note":"[redacted]","password":[redacted]} tail"#),
             (format!(r#"{{"password":"x y","note":"{pat}"}} tail"#), r#"{"password":[redacted],"note":"[redacted]"} tail"#),
             (format!(r#"{{\"note\":\"{pat}\"}}"#), r#"{\"note\":\"[redacted]\"}"#),
+            // a name of any length, one that is a token itself, and one after others in the same word
+            (format!(r#"{{"password_{0}":"x y","n":1}}"#, "a".repeat(99)), &format!(r#"{{"password_{0}":[redacted],"n":1}}"#, "a".repeat(99))),
+            (format!(r#"{{"{pat}password":"x y","n":1}}"#), r#"{"[redacted]":[redacted],"n":1}"#),
+            (format!(r#"{{\"{pat}password\":\"x\",\"n\":1}}"#), r#"{\"[redacted]\":[redacted],\"n\":1}"#),
+            (r#"{"at":"10:20:30","https://x/{0}/token":"y"}"#.replace("{0}", &"b".repeat(99)), &format!(r#"{{"at":"10:20:30","https://x/{0}/token":[redacted]}}"#, "b".repeat(99))),
+            (r#"{"n":{"token":"x"}},password=y"#.to_string(), r#"{"n":{"token":[redacted]}},password=[redacted]"#),
         ] {
             assert_eq!(redact(&source), kept, "{source}");
         }
@@ -322,7 +379,7 @@ mod tests {
             redact(&text);
             from.elapsed()
         };
-        for word in ["token-", "a-", "a:", "\"n\":1,", "\"input_tokens\":1,", "\"a", "to-ken_"] {
+        for word in ["token-", "a-", "a:", "\"n\":1,", "\"input_tokens\":1,", "\"a", "to-ken_", "\"a:", "-:", "{\"token\":1},", "\"ghp_0123456789abcdef\","] {
             // 16 times as long: 16 times the time, where each piece read the whole word anew 256 times
             let of = |n: usize| (0..3).map(|_| took(word.repeat(n / word.len()))).min().unwrap();
             let (short, long) = (of(8 << 10), of(128 << 10));

@@ -75,6 +75,14 @@ pub fn session(lab: &Lab) -> Source {
     lab.source("codex", ONE)
 }
 
+/// `more` as CHILD's own lines, none of them copied of its parent's.
+fn childs(more: Rollout) -> Vec<Value> {
+    more.0.into_iter().map(|mut line| {
+        line["ordinal"] = json!(100 + line["ordinal"].as_i64().unwrap());
+        line
+    }).collect()
+}
+
 fn turns(source: &Source) -> Turns {
     let budget = budget();
     Conversation::open(source, &budget).unwrap().turns(&Since::default(), 50, None).unwrap()
@@ -256,10 +264,7 @@ fn ac330_a_turn_that_only_began_is_the_next_readings() {
 fn ac330_what_a_codex_subagent_says_late_is_of_its_turn_however_long_that_was() {
     let lab = Lab::new("codex-late");
     let source = session(&lab);
-    let of_child = |s: i64, text: &str| Rollout(Vec::new()).says(s, text).0.into_iter().map(|mut line| {
-        line["ordinal"] = json!(100 + s);                 // its own, not one copied of its parent's
-        line
-    }).collect::<Vec<_>>();
+    let of_child = |s: i64, text: &str| childs(Rollout(Vec::new()).says(s, text));
     // more in the one turn than a look back would find its beginning in
     for i in 0..6 {
         lab.add(&lab.codex(CHILD), &of_child(8, &format!("{i} {}", "word ".repeat(200 << 10))));
@@ -269,4 +274,45 @@ fn ac330_what_a_codex_subagent_says_late_is_of_its_turn_however_long_that_was() 
     let budget = budget();
     let t = Conversation::open(&source, &budget).unwrap().turns(&since, 50, None).unwrap();
     assert_eq!(t.again.iter().map(|t| (t.own.as_str(), t.added, t.prompt.as_str(), t.unplaced)).collect::<Vec<_>>(), [("t1", 1, "Fix the importer", false)]);
+}
+
+#[test]
+fn ac330_a_codex_subagent_is_known_whatever_is_read_of_the_lines_that_name_it() {
+    let lab = Lab::new("codex-named");
+    let source = session(&lab);
+    lab.add(&lab.codex(ONE), &Rollout(Vec::new()).turn(60, "t4", "t4", "Look again").says(61, "I ask.").says(70, "It still reads twice.").event(70, "task_complete", json!({"turn_id": "t4"})).0);
+    lab.add(&lab.codex(CHILD), &childs(Rollout(Vec::new()).event(62, "task_started", json!({"turn_id": "c2", "root_turn_id": "t4"})).says(65, "Twice, still.")));
+    let budget = budget();
+    let c = Conversation::open(&source, &budget).unwrap();
+    let all = c.turns(&Since::default(), 50, None).unwrap();
+    let last = all.turns.last().unwrap();
+    // from a time on, and from a turn on: the line that names it lies before both
+    let time = Since { from: super::tests::NOON + 55_000, ..Since::default() };
+    let turn = Since { places: [(String::new(), last.byte)].into(), ..Since::default() };
+    for since in [time, turn] {
+        let t = c.turns(&since, 50, None).unwrap();
+        assert_eq!(t.turns.iter().map(|t| (t.own.as_str(), t.subagents.values().map(String::as_str).collect())).collect::<Vec<_>>(), [("t4", vec!["/root/looker"])], "{since:?}");
+    }
+    let texts = |which: Which| c.rows(&which, 100).unwrap().unwrap().rows.into_iter().map(|r| (r.who, r.text)).collect::<Vec<_>>();
+    let rows = c.rows(&Which { turn: last.byte, ..Which::default() }, 100).unwrap().unwrap().rows;
+    let of: Vec<_> = rows.iter().map(|r| (r.who.clone(), r.text.clone())).collect();
+    assert_eq!(of.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["Look again", "I ask.", "Twice, still.", "It still reads twice."]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(texts(Which { turn: last.byte, after: Some(row.place.clone()), ..Which::default() }), of[i + 1..], "after row {i}");
+    }
+    assert_eq!(texts(Which { turn: last.byte, agent: Some("/root/looker".into()), ..Which::default() }), [("/root/looker".to_string(), "Twice, still.".to_string())]);
+}
+
+#[test]
+fn ac330_a_subagent_begun_in_another_projects_time_goes_by_its_id() {
+    let lab = Lab::new("codex-foreign");
+    let source = session(&lab);
+    lab.add(&lab.codex(CHILD), &childs(Rollout(Vec::new()).event(62, "task_started", json!({"turn_id": "c2", "root_turn_id": "t4"})).says(65, "Twice, still.")));
+    lab.add(&lab.codex(ONE), &Rollout(Vec::new()).turn(60, "t4", "t4", "Look again").says(70, "Done.").0);
+    let begun = super::place::made_at(CHILD).unwrap();
+    let names = |from: i64| {
+        let t = turns(&Source { spans: vec![(from, i64::MAX)], ..source.clone() });
+        t.turns.last().unwrap().subagents.values().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!((names(begun), names(begun + 1)), (vec!["/root/looker".to_string()], vec![CHILD.to_string()]));
 }

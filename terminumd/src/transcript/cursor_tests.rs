@@ -225,6 +225,51 @@ fn ac330_a_subagents_file_shorter_than_it_was_read_is_read_from_its_start() {
     let t = turns(&source, &since, None);
     assert_eq!(t.again.iter().map(|t| (t.own.as_str(), t.added, t.errors)).collect::<Vec<_>>(), [("p1", 1, 1)]);
     assert_eq!(t.places["a1b2"], std::fs::metadata(&sub).unwrap().len());
+    // emptied, and written again to the length it had
+    let was = std::fs::read(&sub).unwrap();
+    std::fs::write(&sub, "").unwrap();
+    let t = turns(&source, &after(&t), None);
+    assert_eq!((t.again.len(), t.places.get("a1b2").copied().unwrap_or(0)), (0, 0));
+    std::fs::write(&sub, was).unwrap();
+    assert_eq!(turns(&source, &after(&t), None).again.len(), 1);
+}
+
+#[test]
+fn ac330_a_subagent_begun_before_the_session_was_the_projects_shows_no_name_of_then() {
+    let lab = Lab::new("sub-foreign");
+    let all = two_turns(&lab);
+    let sub = lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl");
+    lab.raw(&sub.with_extension("meta.json"), r#"{"agentType": "Explore", "description": "Web's payroll"}"#);
+    lab.add(&sub, &side(vec![prompt(3, "p1", "Look"), prompt(62, "p2", "Once more"), result(63, "p2", "s", "anew", false)]));
+    let names = |source: &Source| turns(source, &Since::default(), None).turns.last().unwrap().subagents.values().cloned().collect::<Vec<_>>();
+    assert_eq!(names(&all), ["Web's payroll"]);
+    let ours = Source { spans: vec![(NOON + 30_000, i64::MAX)], ..all };
+    assert_eq!(names(&ours), ["a1b2"]);
+    let second = turns(&ours, &Since::default(), None).turns[0].byte;
+    assert!(rows(&ours, &Which { turn: second, ..Which::default() }).rows.iter().all(|r| ["", "a1b2"].contains(&r.who.as_str())));
+}
+
+#[test]
+fn ac330_last_words_are_said_only_where_all_after_them_was_read() {
+    let lab = Lab::new("words-cut");
+    lab.add(&lab.claude(ONE), &[prompt(1, "p1", "Go"), says(2, "Not the last.", "tool_use")]);
+    lab.add(&lab.claude(ONE), &(3..200).map(|i| result(i, "p1", "t", &"word ".repeat(2000), false)).collect::<Vec<_>>());
+    lab.add(&lab.claude(ONE), &[says(300, "The last.", "end_turn")]);
+    let source = lab.source("claude", ONE);
+    let since = after(&turns(&source, &Since::default(), None));
+    assert_eq!(last_words(&source, &since).0, "The last.");
+    assert_eq!(within(&source, 1 << 20, &since, 0, None).words, "");
+}
+
+#[test]
+fn ac330_rows_go_on_after_an_item_of_their_own_turn_alone() {
+    let lab = Lab::new("rows-other");
+    let source = two_turns(&lab);
+    let all = turns(&source, &Since::default(), None);
+    let first = rows(&source, &Which { turn: all.turns[0].byte, ..Which::default() }).rows;
+    let budget = super::tests::budget();
+    let of = Which { turn: all.turns[1].byte, after: Some(first[0].place.clone()), ..Which::default() };
+    assert!(Conversation::open(&source, &budget).unwrap().rows(&of, 100).unwrap().is_none());
 }
 
 #[test]

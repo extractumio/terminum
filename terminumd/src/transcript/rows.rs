@@ -3,7 +3,7 @@
 //! its line begins at and its place among that line's items; what a name points at is judged anew by the item's own time.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::time::Duration;
@@ -102,29 +102,31 @@ impl Conversation<'_> {
     pub fn rows(&self, which: &Which, most: usize) -> io::Result<Option<Rows>> {
         let Some((own, began)) = self.turn_at(which.turn) else { return Ok(None) };
         let after = match &which.after {
+            // of an earlier turn
+            Some(place) if place.sub.is_empty() && place.byte < which.turn => return Ok(None),
             Some(place) => match self.at(place, self.budget) {
                 Ok(Some(item)) => Some((item.at, place)),
                 _ => return Ok(None),
             },
             None => None,
         };
-        // what is given already is not read again, however long the turn. A subagent's item may be newer than the turn's own
-        // lines, and Codex's lines name its subagents: those from the beginning
+        // what is given already is not read again, however long the turn; but a subagent's item may be newer than the turn's
+        // own lines
         let from = match &after {
-            Some((at, place)) if !self.codex() && place.sub.is_empty() => lines::begin_at(&self.main.file, (which.turn, place.byte), at.saturating_add(self.source.clock), self.budget)?,
+            Some((at, place)) if place.sub.is_empty() => lines::begin_at(&self.main.file, (which.turn, place.byte), at.saturating_add(self.source.clock), self.budget)?,
             _ => which.turn,
         };
         let mut rows: Vec<Row> = Vec::new();
-        let mut children = BTreeMap::new();
         let push = |rows: &mut Vec<Row>, sub: &str, byte: u64, who: &str, item: Item| {
             if self.source.sees(item.at) {
                 rows.push(Row { place: Place { sub: sub.to_string(), byte, n: item.n }, at: item.at, who: who.to_string(), kind: item.kind, tool: item.tool, error: item.error, text: String::new(), size: 0 });
             }
         };
         let main_only = which.agent.as_deref() == Some("main");
-        // one subagent's rows alone need none of the main agent's lines, but Codex's to know it by
-        let sub_only = which.agent.is_some() && !main_only && !self.codex();
-        let main_whole = sub_only || self.each(&self.main.file, false, if self.codex() { "" } else { &own }, from, None, |byte, said| {
+        // one subagent's rows alone need none of the main agent's lines but those that name it
+        let sub_only = which.agent.is_some() && !main_only;
+        let (mut children, known) = if main_only { Default::default() } else { self.named(if sub_only { self.main.meta.len() } else { from })? };
+        let main_whole = sub_only || self.each(&self.main.file, false, &own, from, None, |byte, said| {
             for one in said {
                 match one {
                     Said::Turn(_) if byte != which.turn => return false,
@@ -137,6 +139,7 @@ impl Conversation<'_> {
         })?.whole;
         let (mut whole, mut failed) = (main_whole, Ok(()));
         if !main_only {
+            whole &= known;
             whole &= self.each_sub(&Places::new(), &mut children, |id, children| {
                 let Ok(opened) = self.sub(id) else { return };
                 if !self.codex() && self.written_at(&opened) < began {

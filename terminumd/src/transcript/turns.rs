@@ -4,14 +4,15 @@
 //! the project. What is kept of a turn is what a list says of it; a turn is named by the byte its first line begins at.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use super::lines::{self, Budget, Lines};
+use super::subs::{Part, Sub};
 use super::{excerpt, place, Item, Kind, Parser, Said};
 use crate::files::{self, Opened, Refused};
 
@@ -95,7 +96,7 @@ pub struct Turn {
 
 impl Turn {
     /// `item` is one of its own, whatever it says.
-    fn count(&mut self, item: &Item) {
+    pub(super) fn count(&mut self, item: &Item) {
         if self.items == 0 {
             self.at = item.at;
         }
@@ -163,7 +164,7 @@ pub struct Conversation<'a> {
     pub main: Opened,
     pub budget: &'a Budget,
     /// Claude Code's subagents' files, once looked for
-    subs: OnceCell<BTreeMap<String, PathBuf>>,
+    pub(super) subs: OnceCell<BTreeMap<String, PathBuf>>,
 }
 
 /// What `each` read of a file.
@@ -173,13 +174,6 @@ pub struct Read {
     pub unread: u32,
     /// false: the budget ended first
     pub whole: bool,
-}
-
-/// A part of a subagent's file that worked for one turn of the main agent.
-#[derive(Default)]
-pub(super) struct Part {
-    byte: u64,
-    pub turn: Turn,
 }
 
 #[derive(Default)]
@@ -194,14 +188,6 @@ pub(super) struct Main {
     pub children: BTreeMap<String, String>,
 }
 
-pub(super) struct Sub {
-    pub id: String,
-    end: u64,
-    /// the turn its lines before those are of
-    within: String,
-    pub parts: Vec<Part>,
-}
-
 /// How much is read back at a time for a turn's beginning.
 pub(super) const BACK: u64 = 4 << 20;
 
@@ -211,15 +197,6 @@ impl<'a> Conversation<'a> {
         Ok(Conversation { source: source.clone(), main, budget, subs: OnceCell::new() })
     }
 
-    /// Claude Code's subagents' files by their IDs.
-    fn files(&self) -> &BTreeMap<String, PathBuf> {
-        self.subs.get_or_init(|| place::subagents(&self.main.real).into_iter().collect())
-    }
-
-    fn path(&self, id: &str) -> Option<&Path> {
-        self.files().get(id).map(PathBuf::as_path)
-    }
-
     /// When a file of its was last written, by terminumd's clock.
     pub(super) fn written_at(&self, file: &Opened) -> i64 {
         files::written_at(&file.meta) - self.source.clock
@@ -227,24 +204,6 @@ impl<'a> Conversation<'a> {
 
     pub fn codex(&self) -> bool {
         self.source.agent == "codex"
-    }
-
-    /// Subagent `id`'s file; Codex's only when its first line says it is this conversation's.
-    pub fn sub(&self, id: &str) -> Result<Opened, Refused> {
-        if !self.codex() {
-            return place::subagent_at(&self.main.real, self.path(id).ok_or(Refused::Gone)?);
-        }
-        let opened = place::thread(&self.main.real, id, &self.source.named)?;
-        let head = lines::one_at(&opened.file, 0, self.budget).and_then(|l| serde_json::from_slice::<serde_json::Value>(&l).ok()).unwrap_or_default();
-        let p = &head["payload"];
-        let of = [&p["session_id"], &p["parent_thread_id"], &p["source"]["subagent"]["thread_spawn"]["parent_thread_id"]];
-        if of.iter().any(|v| **v == self.source.session) { Ok(opened) } else { Err(Refused::Outside) }
-    }
-
-    /// What subagent `id` is called; `known`: as the main agent's lines called it.
-    pub fn name(&self, id: &str, known: Option<&String>) -> String {
-        let noted = if self.codex() { known.map(|n| excerpt(n, 60)) } else { self.path(id).and_then(|path| place::subagent_name(&self.main.real, path)) };
-        noted.unwrap_or_else(|| id.to_string())
     }
 
     /// What reads `file`'s lines from byte `at` on (`turn`: the turn the lines before belong to).
@@ -313,81 +272,6 @@ impl<'a> Conversation<'a> {
         Ok(m)
     }
 
-    /// Subagent `id`'s file from byte `read` on, `within`: the turn its lines before are of; and whether all was read.
-    fn of_sub(&self, id: &str, opened: &Opened, read: u64, within: String, until: Option<u64>, children: &mut BTreeMap<String, String>) -> io::Result<(Sub, bool)> {
-        let of = |byte, own: &str| Part { byte, turn: Turn { own: own.to_string(), ..Turn::default() } };
-        let mut parts: Vec<Part> = Vec::new();
-        let done = self.each(&opened.file, true, &within, read, until, |byte, said| {
-            for one in said {
-                match one {
-                    Said::Turn(own) => if parts.last().is_none_or(|p| p.turn.own != own) {
-                        parts.push(of(byte, &own));
-                    },
-                    Said::Item(item) if self.source.sees(item.at) => {
-                        if parts.is_empty() {
-                            parts.push(of(byte, &within));
-                        }
-                        if let Some(p) = parts.last_mut() {
-                            p.turn.count(&item);
-                        }
-                    }
-                    Said::Child { id, name } => { children.insert(id, name); }
-                    _ => {}
-                }
-            }
-            true
-        })?;
-        Ok((Sub { id: id.to_string(), end: done.end, within, parts }, done.whole))
-    }
-
-    /// Every subagent's name: those the main agent's lines named, those of its folder, those already read, and those
-    /// they started, each given to `take` once, which may name more; false where the budget ended first.
-    pub fn each_sub(&self, read: &Places, children: &mut BTreeMap<String, String>, mut take: impl FnMut(&str, &mut BTreeMap<String, String>)) -> bool {
-        let mut wait: BTreeSet<String> = read.keys().filter(|id| !id.is_empty()).cloned().chain(children.keys().cloned()).collect();
-        if !self.codex() {
-            wait.extend(self.files().keys().cloned());
-        }
-        let mut seen = wait.clone();
-        while !self.budget.spent() && let Some(id) = wait.pop_first() {
-            take(&id, children);
-            wait.extend(children.keys().filter(|c| seen.insert((*c).clone())).cloned());
-        }
-        wait.is_empty()
-    }
-
-    /// The subagents' files that grew past what was read of them, and whether all of that was read.
-    fn subs(&self, since: &Since, children: &mut BTreeMap<String, String>) -> (Vec<Sub>, bool) {
-        let (mut subs, mut whole) = (Vec::new(), true);
-        let all = self.each_sub(&since.places, children, |id, children| {
-            let until = (!since.until.is_empty()).then(|| since.until.get(id).copied().unwrap_or(0));
-            let Ok(opened) = self.sub(id) else { return };              // not there yet, or no more
-            let len = opened.meta.len();
-            // one shorter than what was read of it is another: from its start
-            let at = since.places.get(id).copied().filter(|at| *at <= len).unwrap_or(0);
-            if len.min(until.unwrap_or(u64::MAX)) <= at || (since.from > 0 && self.written_at(&opened) < since.from) {
-                return;
-            }
-            let within = since.within.get(id).filter(|_| at > 0).cloned().unwrap_or_default();
-            if let Ok((sub, done)) = self.of_sub(id, &opened, at, within, until, children) {
-                subs.push(sub);
-                whole &= done;
-            }
-        });
-        (subs, whole && all)
-    }
-
-    /// What the subagents did for each new turn counts as the turn's.
-    fn join(&self, main: &mut Main, subs: &[Sub]) {
-        for s in subs {
-            let mut name = None;
-            for p in s.parts.iter().filter(|p| p.turn.items > 0) {
-                if let Some(t) = main.turns.iter_mut().find(|t| t.own == p.turn.own) {
-                    t.join(&p.turn, &s.id, name.get_or_insert_with(|| self.name(&s.id, main.children.get(&s.id))));
-                }
-            }
-        }
-    }
-
     /// Whether the turn a cursor stands at is still where it was.
     fn stands(&self, (byte, own): &(u64, String)) -> bool {
         self.says_at(&self.main.file, false, *byte, self.budget).is_some_and(|said| own.is_empty() || said.contains(&Said::Turn(own.clone())))
@@ -402,11 +286,11 @@ impl<'a> Conversation<'a> {
         let read = |s: &Since| s.places.get("").copied().unwrap_or(0);
         if since.turn.as_ref().is_some_and(|t| !self.stands(t)) || self.main.meta.len() < read(&since) {
             out.lost = true;
-            since = Since { from: since.from, again: since.again, ..Since::default() };
+            // what its subagents did for turns it no longer holds is lost with those
+            since = Since { from: since.from, ..Since::default() };
         }
         let last_read = since.turn.as_ref().map_or("", |t| t.1.as_str()).to_string();
-        // turns from a time on: none of the lines before it is read, but Codex's, which name its subagents
-        let start = if since.from > 0 && !self.codex() {
+        let start = if since.from > 0 {
             lines::begin_at(&self.main.file, (0, self.main.meta.len()), since.from.saturating_add(self.source.clock), self.budget)?
         } else {
             read(&since)
@@ -429,6 +313,12 @@ impl<'a> Conversation<'a> {
                 Some(turn) => turn != last.own,
                 None => true,
             };
+        }
+        // turns from a place or a time on, not a cursor's, which knows them
+        if since.turn.is_none() && since.places.len() < 2 {
+            let (earlier, all) = self.named(start)?;
+            main.children.extend(earlier);
+            main.whole &= all;
         }
         let (subs, whole) = self.subs(&since, &mut main.children);
         self.join(&mut main, &subs);

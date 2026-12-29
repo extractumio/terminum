@@ -151,14 +151,15 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     let turn = of("turn").filter(|_| event == "UserPromptSubmit").map(|turn| (turn, whose.to_string()));
     app.boss.talks.lock().push(Heard { key: key.into(), agent, session, path, began, turn, at: now_ms() });
     let app = app.clone();
-    tokio::spawn(async move {
-        let a = app.clone();
-        // taken in the store's turn: two of these may come to it in any order
-        let kept = store(&app, move |tx| std::mem::take(&mut *a.boss.talks.lock()).iter().try_for_each(|h| heard(tx, h))).await;
-        if let Err(error) = kept {
-            tracing::warn!(event = "boss.talks", %error);
-        }
-    });
+    tokio::spawn(async move { caught_up(&app).await });
+}
+
+/// The store has what the hooks said until now: taken in its turn, as two of these may come to it in any order.
+pub async fn caught_up(app: &Shared) {
+    let a = app.clone();
+    if let Err(error) = store(app, move |tx| std::mem::take(&mut *a.boss.talks.lock()).iter().try_for_each(|h| heard(tx, h))).await {
+        tracing::warn!(event = "boss.talks", %error);
+    }
 }
 
 /// Keeps where conversation `h` runs, and who began its turn.
@@ -220,6 +221,31 @@ impl Stay {
     /// Whether pane `key` was, at `at`, this one.
     pub fn holds(&self, key: &str, at: i64) -> bool {
         self.key == key && (self.from..self.to).contains(&at)
+    }
+}
+
+impl Session {
+    /// Whether what was read of it as it was then is still the project's, and its own: `now` is the same a moment later.
+    pub fn stands(&self, now: &Session) -> bool {
+        self.life == now.life && self.stays == now.stays
+            && self.talks.iter().all(|t| now.talks.iter().any(|n| n.number == t.number && n.spans == t.spans))
+    }
+
+    /// What it did from `at` on.
+    pub fn after(mut self, at: i64) -> Session {
+        self.stays.iter_mut().for_each(|s| s.from = s.from.max(at));
+        self.stays.retain(|s| s.from < s.to);
+        for t in &mut self.talks {
+            t.spans.iter_mut().for_each(|s| s.0 = s.0.max(at));
+            t.spans.retain(|s| s.0 < s.1);
+        }
+        self.talks.retain(|t| !t.spans.is_empty());
+        self
+    }
+
+    /// Whether conversation `id` was in it at `at`.
+    pub fn held(&self, id: &str, at: i64) -> bool {
+        self.talks.iter().any(|t| t.session == id && t.spans.iter().any(|(from, to)| (*from..*to).contains(&at)))
     }
 }
 
@@ -292,14 +318,20 @@ pub fn named(tx: &Transaction) -> Result<Vec<String>, String> {
     Ok(all)
 }
 
+/// The Boss's chapters of `project`, the first first: each its conversation, and from when to when it was the chapter.
+pub fn chapters(tx: &Transaction, project: &str) -> Result<Vec<(String, i64, i64)>, String> {
+    rows(tx, "SELECT session, began_at, ended_at FROM boss_chapters WHERE project = ?1 ORDER BY id", [project],
+        |r| Ok((r.get(0)?, r.get::<_, i64>(1)? * 1000, r.get::<_, Option<i64>>(2)?.map_or(i64::MAX, |at| at * 1000 + 999))))
+}
+
 /// The Boss's chapter `n` of `project`, the first being 1, and how many there are: its conversation, while it was that and
 /// ran in the project.
 pub fn chapter(tx: &Transaction, project: &str, n: usize) -> Result<(Option<Session>, usize), String> {
-    let all: Vec<(String, i64, Option<i64>)> = rows(tx, "SELECT session, began_at, ended_at FROM boss_chapters WHERE project = ?1 ORDER BY id", [project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    let Some((session, began, ended)) = n.checked_sub(1).and_then(|i| all.get(i)) else { return Ok((None, all.len())) };
+    let all = chapters(tx, project)?;
+    let Some((session, from, to)) = n.checked_sub(1).and_then(|i| all.get(i)).cloned() else { return Ok((None, all.len())) };
+    let from = from - EARLY_MS;
     // one resumed in the seat, or taken out of it, was elsewhere before or after
-    let (from, to) = (began * 1000 - EARLY_MS, ended.map_or(i64::MAX, |at| at * 1000 + 999));
-    let held = holding(sessions(tx, project, i64::MIN)?, |t| t.session == *session).map(|mut held| {
+    let held = holding(sessions(tx, project, i64::MIN)?, |t| t.session == session).map(|mut held| {
         let spans = &mut held.talks[0].spans;
         spans.iter_mut().for_each(|s| *s = (s.0.max(from), s.1.min(to)));
         spans.retain(|s| s.0 < s.1);

@@ -266,10 +266,23 @@ async fn ac331_a_token_in_a_files_own_name_is_hidden() {
     let repo = b.lab.dir.join("repo");
     fs::create_dir_all(&repo).unwrap();
     let pat = ["ghp", "0123456789abcdef0123"].join("_");
+    fs::create_dir(repo.join("docs")).unwrap();
     fs::write(repo.join(format!("{pat}.txt")), "note\n").unwrap();
+    fs::write(repo.join(format!("docs/{pat}.txt")), "note\n").unwrap();
     b.app.projects.lock().reload().unwrap();
-    for said in [b.call("list_files", json!({})).await, b.call("read_file", json!({"path": format!("{pat}.txt")})).await, b.call("search_files", json!({"query": "note"})).await] {
+    for said in [b.call("list_files", json!({})).await, b.call("read_file", json!({"path": format!("{pat}.txt")})).await, b.call("read_file", json!({"path": format!("docs/{pat}.txt")})).await, b.call("list_files", json!({"path": "docs"})).await, b.call("search_files", json!({"query": "note"})).await] {
         let said = said.unwrap();
         assert!(said.contains("[redacted]") && !said.contains(&pat), "{said}");
+    }
+}
+
+#[test]
+fn ac331_a_project_in_a_repositorys_own_folder_is_not_read() {
+    let (base, _) = repo("in-git");
+    for inside in ["repo/.git/hooks", ".ssh/work"] {
+        let dir = base.join(inside);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.txt"), "x\n").unwrap();
+        assert!(Root::new(&dir, Vec::new()).err().unwrap().contains("lies in a .git or an .ssh"), "{inside}");
     }
 }

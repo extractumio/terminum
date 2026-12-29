@@ -258,6 +258,10 @@ pub fn remove(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<()
         tx.execute(&format!("INSERT OR IGNORE INTO temp.relocate_orphans SELECT '{}', \"{}\" FROM \"{}\" WHERE {}", fk.label(), fk.from, fk.child, fk.dangling()), []).map_err(sql)?;
     }
     let ids = scope.ids();
+    // a kept session's time in a removed project stays, nameless: its Boss is not to be shown what it did there
+    // (terminum-boss.md AC-330)
+    tx.execute("UPDATE session_stays SET project = NULL WHERE project IN (SELECT value FROM json_each(?1))
+        AND life IN (SELECT id FROM session_lives WHERE project IS NOT NULL AND project NOT IN (SELECT value FROM json_each(?1)))", [&ids]).map_err(sql)?;
     for table in project_tables(tx)? {
         let n = tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IN (SELECT value FROM json_each(?1))"), [&ids]).map_err(sql)?;
         report.add(&table, "dropped with their project", n);

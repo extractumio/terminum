@@ -290,11 +290,14 @@ fn ac330_a_page_takes_the_cursor_past_its_own_turns_alone_their_subagents_lines_
 fn ac330_a_transcript_written_anew_is_read_from_its_oldest_turn_and_says_so() {
     let lab = Lab::new("lost");
     let source = two_turns(&lab);
+    let sub = lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl");
+    lab.add(&sub, &side(vec![prompt(3, "p1", "Look")]));
     let read = after(&turns(&source, &Since::default(), None));
     fs::write(lab.claude(ONE), "").unwrap();
     lab.add(&lab.claude(ONE), &[prompt(500, "p9", "Anew"), says(501, "Yes.", "end_turn")]);
+    lab.add(&sub, &side(vec![result(4, "p1", "s1", "late", false)]));
     let t = turns(&source, &read, None);
-    assert_eq!((t.lost, t.turns.len(), t.turns[0].own.as_str()), (true, 1, "p9"));
+    assert_eq!((t.lost, t.turns.len(), t.turns[0].own.as_str(), t.again.len()), (true, 1, "p9", 0), "nothing is said of turns it holds no more");
     fs::remove_file(lab.claude(ONE)).unwrap();
     assert_eq!(Conversation::open(&source, &budget()).err(), Some(Refused::Gone));
 }

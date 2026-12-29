@@ -170,3 +170,10 @@ fn ac330_a_codex_subagent_that_outlived_its_parents_last_line_is_searched_too() 
     let f = found(&[source], &Query { since: NOON + 600_000, ..query("refund") });
     assert_eq!(f.hits.iter().map(|h| (h.who.as_str(), h.lines.as_str())).collect::<Vec<_>>(), [("/root/looker", "The refund, an hour later")]);
 }
+
+#[test]
+fn ac330_what_a_codex_subagent_copied_of_its_parents_lines_is_found_once() {
+    let lab = Lab::new("search-copied");
+    let f = found(&[super::codex_tests::session(&lab)], &query("Fix the importer"));
+    assert_eq!((f.count, f.hits.iter().map(|h| h.who.as_str()).collect::<Vec<_>>()), (1, vec![""]));
+}

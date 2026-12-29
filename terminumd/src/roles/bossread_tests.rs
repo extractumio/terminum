@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use super::super::boss::run;
-use super::super::bossasked::{asked, cursors, Asked, Cursor, Own};
+use super::super::bossasked::{asked, cursors, stands, Asked, Cursor};
 use super::super::tests::app;
 use super::super::DATA;
 use crate::app::Shared;
@@ -270,13 +270,13 @@ async fn ac330_a_cursor_moves_only_where_it_stood_as_the_reading_began() {
     let args = json!({"session": "%7"});
     let was = || b.app.tasks.with(|tx| {
         let now = asked(tx, "api", &args)?;
-        let cursors = cursors(tx, "api", now.session.life)?;
+        let cursors = cursors(tx, "api", &now)?;
         Ok((now, cursors))
     }).unwrap();
     let moved = |n: u64| vec![(1, Some(Cursor { since: Since { places: [(String::new(), n)].into(), ..Since::default() }, at: 5 }))];
     let first = was();
     let go = |was: &(Asked, HashMap<i64, Cursor>), n| b.app.tasks.with(|tx| {
-        Own::now(tx, "api")?.holds(&was.0)?;
+        stands(tx, "api", &args, &was.0)?;
         super::moves(tx, "api", &was.0, &was.1, moved(n), super::Page::new())
     });
     go(&first, 10).unwrap();
@@ -305,13 +305,25 @@ async fn ac330_a_session_that_came_from_another_project_shows_no_plan_and_no_scr
     let b = Billing::new("read-came");
     let now = crate::auth::store::unix_now();
     let shown = |came: u64| super::super::bossknows::since(&b.app, SEVEN, came as i64 * 1000);
-    let plan = |step: &str| assert!(b.app.plans.mcp(SEVEN, "claude", Some(ONE), crate::plans::Update { items: Some(vec![(step.to_string(), "in_progress".to_string())]), ..Default::default() }, now));
-    plan("web's own step");
-    let said = shown(now + 5);
+    let plan = |step: &str, at: u64| {
+        let update = crate::plans::Update { items: Some(vec![(step.to_string(), "in_progress".to_string())]), doing: Some("web's own doing".into()).filter(|_| at < now), ..Default::default() };
+        assert!(b.app.plans.mcp(SEVEN, "claude", Some(ONE), update, at));
+    };
+    plan("web's own step", now - 9);
+    let said = shown(now - 5);
     assert!(said.starts_with("It came to your project from another one, ") && said.ends_with("Its plan:\nNone since then."), "{said}");
-    plan("Billing's step");
-    let said = shown(now);
+    plan("Billing's step", now);
+    let said = shown(now - 5);
     assert!(said.contains("Billing's step") && !said.contains("web's own"), "{said}");
+    // a plan of its agent's tool, whose items come one by one: a change of one leaves the others as old as they were
+    let op = |op: Value, at: u64| b.app.plans.hook(SEVEN, "claude", Some(ONE), &op, at);
+    op(json!({"op": "add", "id": "1", "text": "web's own step"}), now - 9);
+    for change in [json!({"op": "set", "id": "1", "status": "completed"}), json!({"op": "set", "id": "9", "status": "completed"}), json!({"op": "add", "id": "2", "text": "one more"})] {
+        op(change, now);
+        assert!(shown(now - 5).ends_with("Its plan:\nNone since then."));
+    }
+    op(json!({"op": "all", "items": [{"text": "All anew", "status": "pending"}]}), now);
+    assert!(shown(now - 5).contains("All anew"));
 }
 
 #[tokio::test]
@@ -353,6 +365,42 @@ async fn ac330_a_conversation_resumed_in_another_of_the_projects_panes_is_one_by
     b.lab.add(&b.lab.claude(ONE), &[later]);
     assert_eq!(field(&b.read("get_history", json!({"session": "%10", "from": "start"})).await, "turns", "prompt"), ["Go on here"]);
     assert_eq!(field(&b.read("get_history", json!({"session": "c1", "from": "start"})).await, "turns", "prompt").len(), 3, "in both panes, the closed one's with it");
+}
+
+#[tokio::test]
+async fn ac330_the_cursor_of_a_conversation_named_alone_is_of_all_its_panes() {
+    let ten = "tmux:local:t:%10";
+    for first in ["c1", "%10"] {
+        let b = Billing::new(&format!("read-panes-{}", first.trim_start_matches('%')));
+        b.two();
+        let reads = |session: &str| { let args = json!({"session": session}); async { b.read("get_history", args).await } };
+        let prompts = |v: Value| field(&v, "turns", "prompt").into_iter().map(str::to_string).collect::<Vec<_>>();
+        if first == "c1" {
+            assert_eq!(prompts(reads("c1").await).len(), 2);
+        }
+        b.put(&[SEAT, SEVEN, ten], &[FAR]);
+        let now = crate::inputs::now_ms();
+        let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), at: now };
+        b.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
+        let mut later = prompt(1, "p5", "Go on here");
+        later["timestamp"] = json!("2099-12-29T12:00:00.000Z");
+        b.lab.add(&b.lab.claude(ONE), &[later]);
+        assert_eq!(prompts(reads(first).await), ["Go on here"], "read before: only what came since, whatever pane it came in");
+        // what was read under its number was read as either pane's; what was read as one pane's leaves the other's unread
+        assert_eq!(prompts(reads("%7").await).len(), if first == "c1" { 0 } else { 2 });
+        assert_eq!(prompts(reads("%10").await).len(), 0);
+    }
+}
+
+#[tokio::test]
+async fn ac330_a_panes_number_names_the_open_one_of_those_that_had_it() {
+    let b = Billing::new("read-number");
+    b.two();
+    let other = "tmux:local:u:%7";
+    b.put(&[SEAT, SEVEN, other], &[FAR]);
+    assert_eq!(b.call("get_history", json!({"session": "%7"})).await.unwrap_err(), "%7 is a pane of 2 servers: name it in full, as list_sessions does.");
+    b.put(&[SEAT, SEVEN], &[FAR]);
+    assert_eq!(b.read("get_history", json!({"session": "%7"})).await["turns"].as_array().unwrap().len(), 2);
 }
 
 #[test]

@@ -109,15 +109,20 @@ pub fn subagent_name(main: &Path, path: &Path) -> Option<String> {
     ["description", "agentType"].iter().find_map(|k| v[*k].as_str()).filter(|s| !s.is_empty()).map(|s| super::excerpt(s, 60))
 }
 
+/// When Codex thread `id` was made, by its machine's clock: its ID begins with that time, unix ms.
+pub fn made_at(id: &str) -> Option<i64> {
+    i64::from_str_radix(id.replace('-', "").get(..12)?, 16).ok()
+}
+
 /// Opens the rollout of Codex thread `id`, a subagent's of the conversation at `main`: beside it, else in the day the
-/// thread was made (its ID begins with that time) or a day beside it.
+/// thread was made or a day beside it.
 pub fn thread(main: &Path, id: &str, named: &[String]) -> Result<Opened, Refused> {
     if !is_id(id) {
         return Err(Refused::Outside);
     }
     let roots = roots("codex", named);
     let mut dirs: Vec<PathBuf> = main.parent().map(Path::to_path_buf).into_iter().collect();
-    let made = i64::from_str_radix(&id.replace('-', "")[..12], 16).unwrap_or(0).div_euclid(86_400_000);
+    let made = made_at(id).unwrap_or(0).div_euclid(86_400_000);
     for day in [made, made - 1, made + 1] {
         let (y, m, d) = crate::dashboard::civil_of(day);
         dirs.extend(roots.iter().map(|r| r.join(format!("{y:04}/{m:02}/{d:02}"))));

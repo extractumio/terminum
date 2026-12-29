@@ -108,22 +108,17 @@ fn named(pane: &str, talks: &[i64]) -> Asked {
     Asked { name: pane.into(), session: Session { open: true, talks, ..Session::default() }, seat: false }
 }
 
-/// All of theirs is still the project's.
-fn own(all: &[Asked]) -> Own {
-    Own(all.iter().map(|a| a.session.clone()).collect())
-}
-
 #[test]
 fn ac330_a_search_cut_short_says_what_it_did_not_read_and_where_to_go_on() {
     let names = [named("%7", &[1, 5]), named("%8", &[2]), named("%9", &[3]), named("%10", &[4]), named("%11", &[6])];
-    let (mut all, own) = (Merged::default(), own(&names));
+    let mut all = Merged::default();
     let unread = |back_to, read| Unread { back_to, read };
     // %7's second conversation was read whole
-    all.add(&names, &vec![(0, 0), (0, 1), (1, 0)], Ok(Found { hits: vec![hit(900, "a"), hit(300, "old")], count: 2, unread: [(0, unread(500, Some(450))), (2, unread(400, None))].into(), ..Found::default() }), &own);
-    all.add(&names, &vec![(2, 0)], Ok(Found { refused: [(0, Refused::Gone)].into(), ..Found::default() }), &own);
-    all.add(&names, &vec![(3, 0), (4, 0)], Err("its host devbox does not answer".into()), &own);
+    all.add(&vec![(0, 0), (0, 1), (1, 0)], Ok(Found { hits: vec![hit(900, "a"), hit(300, "old")], count: 2, unread: [(0, unread(500, Some(450))), (2, unread(400, None))].into(), ..Found::default() }));
+    all.add(&vec![(2, 0)], Ok(Found { refused: [(0, Refused::Gone)].into(), ..Found::default() }));
+    all.add(&vec![(3, 0), (4, 0)], Err("its host devbox does not answer".into()));
     // a host's own mistake: no such place was asked for
-    all.add(&names, &vec![(2, 0)], Ok(Found { hits: vec![Hit { of: 7, ..hit(950, "x") }], unread: [(9, unread(999, None))].into(), ..Found::default() }), &own);
+    all.add(&vec![(2, 0)], Ok(Found { hits: vec![Hit { of: 7, ..hit(950, "x") }], unread: [(9, unread(999, None))].into(), ..Found::default() }));
     let v = all.answer(&names, None);
     assert_eq!((lines(&v), v["before"].as_str(), v["found"].as_u64()), (vec!["a"], Some("501"), Some(2)), "{v}");
     let says = v["says"].to_string();
@@ -136,8 +131,8 @@ fn ac330_a_search_cut_short_says_what_it_did_not_read_and_where_to_go_on() {
 fn ac330_a_search_goes_on_though_one_moment_holds_more_than_a_call_reads() {
     let names = [named("%7", &[1])];
     let answer = |before: (i64, &str), back_to, read| {
-        let (mut all, own) = (Merged::default(), own(&names));
-        all.add(&names, &vec![(0, 0)], Ok(Found { hits: vec![hit(9000, "a")], count: 1, unread: [(0, Unread { back_to, read })].into(), ..Found::default() }), &own);
+        let mut all = Merged::default();
+        all.add(&vec![(0, 0)], Ok(Found { hits: vec![hit(9000, "a")], count: 1, unread: [(0, Unread { back_to, read })].into(), ..Found::default() }));
         let v = all.answer(&names, Some(&(before.0, before.1.to_string())));
         (v["before"].as_str().unwrap().parse::<i64>().unwrap(), lines(&v).len(), v["says"].to_string().contains("rows may be missing there"))
     };
@@ -164,8 +159,9 @@ async fn ac330_two_prompts_a_moment_apart_are_two() {
     b.lab.add(&b.lab.claude(ONE), &[prompt(70, "p1", "refund\n  EUR")]);
     typed_in(&b, SEVEN, "api", NOON + 70_000, Some("claude"), "refund EUR");
     typed_in(&b, SEVEN, "api", NOON + 71_000, Some("claude"), "refund USD");
+    typed_in(&b, SEVEN, "api", NOON + 70_500, Some("claude"), "refundEUR");
     let all = b.read("search_history", json!({"query": "refund"})).await;
-    assert_eq!((all["found"].as_u64(), lines(&all)), (Some(2), vec!["refund USD", "refund\n  EUR"]), "{all}");
+    assert_eq!((all["found"].as_u64(), lines(&all)), (Some(3), vec!["refund USD", "refundEUR", "refund\n  EUR"]), "{all}");
 }
 
 #[tokio::test]
@@ -181,31 +177,40 @@ async fn ac330_a_search_over_the_project_leaves_out_the_seats_panes_of_before() 
     b.app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET pane_key = 'tmux:local:t:%11'", []).map(drop).map_err(sql)).unwrap();
     let rows = super::snapshot(&b.app, |tx| super::searched(tx, "api", &json!({}))).await.unwrap();
     assert_eq!(rows.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["%7"]);
+    // the chapter over, its conversation goes on in a session of the project's, and that pane has a shell
+    b.put(&["tmux:local:t:%11", SEVEN, SEAT], &[]);
+    b.app.tasks.with(|tx| tx.execute("UPDATE boss_chapters SET ended_at = ?1", [NOON / 1000 + 400]).map(drop).map_err(sql)).unwrap();
+    let rows = super::snapshot(&b.app, |tx| super::searched(tx, "api", &json!({}))).await.unwrap();
+    let from: Vec<_> = rows.iter().map(|a| (a.name.as_str(), a.session.stays[0].from, a.session.talks[0].spans[0].0)).collect();
+    assert_eq!(from, [("%9", NOON + 400_999, NOON + 400_999), ("%7", 0, 0)], "what it did there from the chapter's end on");
 }
 
 #[test]
 fn ac330_a_search_past_a_full_moment_passes_over_nothing_of_another_conversation() {
     let names = [named("%7", &[1]), named("%8", &[2])];
-    let (mut all, own) = (Merged::default(), own(&names));
+    let mut all = Merged::default();
     let unread = |back_to, read| Unread { back_to, read };
     // the first holds more of one moment than a call reads; the second, on another machine, was read down to 9500
-    all.add(&names, &vec![(0, 0)], Ok(Found { hits: vec![hit(9900, "a"), hit(9400, "b")], count: 2, unread: [(0, unread(13_000, Some(2000)))].into(), ..Found::default() }), &own);
-    all.add(&names, &vec![(1, 0)], Ok(Found { unread: [(0, unread(9500, Some(9400)))].into(), ..Found::default() }), &own);
+    all.add(&vec![(0, 0)], Ok(Found { hits: vec![hit(9900, "a"), hit(9400, "b")], count: 2, unread: [(0, unread(13_000, Some(2000)))].into(), ..Found::default() }));
+    all.add(&vec![(1, 0)], Ok(Found { unread: [(0, unread(9500, Some(9400)))].into(), ..Found::default() }));
     let v = all.answer(&names, Some(&(10_001, String::new())));
     assert_eq!((v["before"].as_str(), lines(&v)), (Some("9501"), vec!["a"]), "{v}");
 }
 
-#[test]
-fn ac330_what_a_search_found_in_a_session_that_moved_meanwhile_is_left_out() {
-    let names = [named("%7", &[1]), named("%8", &[2])];
-    let mut after = own(&names);
-    after.0[1].talks[0].spans = vec![(0, 500)];
-    let mut all = Merged::default();
-    let of = |of, at, id: &str| Hit { of, ..hit(at, id) };
-    all.add(&names, &vec![(0, 0), (1, 0)], Ok(Found { hits: vec![of(0, 900, "a"), of(1, 800, "b"), of(1, 400, "c")], count: 3, ..Found::default() }), &after);
-    let v = all.answer(&names, None);
-    assert_eq!((v["found"].as_u64(), lines(&v)), (Some(2), vec!["a", "c"]));
-    assert!(v["says"][0].as_str().unwrap().starts_with("Rows are left out: their session moved"), "{v}");
+/// Neither a row nor the count of rows of a session that is another project's by the time a search ends.
+#[tokio::test]
+async fn ac330_a_search_of_a_session_that_moved_meanwhile_is_refused_whole() {
+    let b = Billing::new("find-moved");
+    b.two();
+    let was = || super::snapshot(&b.app, |tx| super::searched(tx, "api", &json!({})));
+    let before = was().await.unwrap();
+    assert!(super::unmoved(&b.app, "api", &json!({}), before.clone()).await.is_ok());
+    // its conversation goes on in web's pane, by a hook the store has not taken yet
+    b.app.boss.talks.lock().push(lives::Heard { key: "tmux:local:t:%8".into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, at: now_ms() });
+    assert_eq!(super::unmoved(&b.app, "api", &json!({}), before).await.err().unwrap(), "%7 moved, closed or went on in another pane while it was read: ask again.");
+    let before = was().await.unwrap();
+    b.put(&[SEAT], &["tmux:local:t:%8", SEVEN]);
+    assert!(super::unmoved(&b.app, "api", &json!({}), before).await.err().unwrap().starts_with("%7 moved"));
 }
 
 #[test]

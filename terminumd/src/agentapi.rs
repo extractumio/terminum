@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 
 use crate::app::Shared;
-use crate::plans::{Plans, Update};
+use crate::plans::{Details, Plans, Update};
 
 use crate::plans::rules::{self, NOT_IN_PANE, STATUSES};
 use crate::roles::{self, peer::Peer};
@@ -299,7 +299,10 @@ fn clock(at: u64) -> String {
 
 /// The stored plan as lines: "[x] / [>] / [ ] / [!]" items, then doing, ETA and updated.
 pub fn plan_text(plans: &Plans, key: &str, working: bool, now: u64) -> String {
-    let Some(d) = plans.details(key, working, now).filter(|d| !d.items.is_empty() || d.row.doing.is_some()) else { return "No plan yet.".into() };
+    plans.details(key, working, now).filter(|d| !d.items.is_empty() || d.row.doing.is_some()).map_or_else(|| "No plan yet.".into(), |d| plan_lines(&d, now))
+}
+
+pub fn plan_lines(d: &Details, now: u64) -> String {
     let mut out: Vec<String> = d.title.iter().cloned().collect();
     for it in &d.items {
         let mark = match it.status.as_str() { "completed" => "[x]", "in_progress" => "[>]", "blocked" => "[!]", _ => "[ ]" };

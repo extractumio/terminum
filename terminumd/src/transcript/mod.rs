@@ -12,6 +12,7 @@ pub mod matcher;
 pub mod place;
 pub mod rows;
 pub mod search;
+mod subs;
 pub mod turns;
 
 use std::borrow::Cow;

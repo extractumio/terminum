@@ -50,6 +50,9 @@ pub struct Plan {
     pub eta_at: Option<u64>,
     pub eta_given: Option<u64>,
     pub updated: u64,
+    /// When its items were last given as a whole, or the first of them was: none is older.
+    #[serde(default)]
+    pub begun: u64,
     pub turn_started: Option<u64>,
     pub reminded_at: Option<u64>,
     /// The items in progress its turn's end was last asked about (plans_stop.rs).
@@ -60,7 +63,7 @@ pub struct Plan {
 impl Plan {
     fn new(agent: &str, session: &str, now: u64) -> Self {
         Plan { agent: agent.into(), session: session.into(), items: Vec::new(), source: Source::Tool, incomplete: false, title: None,
-               doing: None, eta_at: None, eta_given: None, updated: now, turn_started: None, reminded_at: None, stop_asked: Vec::new() }
+               doing: None, eta_at: None, eta_given: None, updated: now, begun: now, turn_started: None, reminded_at: None, stop_asked: Vec::new() }
     }
 
     fn done(&self) -> usize {
@@ -105,6 +108,8 @@ pub struct Details {
     pub items: Vec<Item>,
     pub row: Row,
     pub eta_given: Option<u64>,
+    #[serde(skip)]
+    pub begun: u64,
 }
 
 /// pending | in_progress | completed | blocked; another word is pending.
@@ -230,6 +235,9 @@ impl Plans {
             p.source = Source::Tool;
         }
         let before = p.items.clone();
+        if before.is_empty() || op["op"] == "all" {
+            p.begun = now;
+        }
         match op.get("op").and_then(Value::as_str) {
             Some("all") => {
                 let list = op.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -285,6 +293,7 @@ impl Plans {
                 p.items = list.into_iter().enumerate()
                     .map(|(n, (text, st))| Item { id: (n + 1).to_string(), text, status: status(&st).into() }).collect();
                 p.source = Source::Mcp;
+                p.begun = now;
                 p.incomplete = false;
                 p.eta_at = None;
                 true
@@ -338,7 +347,7 @@ impl Plans {
         let cur = self.cur.lock();
         let p = cur.get(key)?;
         Some(Details { agent: p.agent.clone(), source: p.source, title: p.title.clone(),
-                       items: p.items.clone(), row: row_or_empty(p, working, now), eta_given: p.eta_given })
+                       items: p.items.clone(), row: row_or_empty(p, working, now), eta_given: p.eta_given, begun: p.begun })
     }
 
     /// The pane's newest archived plan (its agent exited), when the pane has no plan of its
@@ -350,7 +359,7 @@ impl Plans {
         let a = self.archived.lock();
         let (_, p) = a.iter().rev().find(|(k, _)| k == key)?;
         Some(Details { agent: p.agent.clone(), source: p.source, title: p.title.clone(),
-                       items: p.items.clone(), row: Row { eta: None, ..row_or_empty(p, false, now) }, eta_given: None })
+                       items: p.items.clone(), row: Row { eta: None, ..row_or_empty(p, false, now) }, eta_given: None, begun: p.begun })
     }
 
     #[cfg(test)]

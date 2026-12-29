@@ -6,7 +6,8 @@
 use std::io;
 
 use super::lines;
-use super::turns::{Conversation, Main, Sub, Turn, BACK};
+use super::subs::Sub;
+use super::turns::{Conversation, Main, Turn, BACK};
 use super::{excerpt, Kind, Said};
 
 /// The characters of the last words of all.
@@ -97,13 +98,16 @@ impl Conversation<'_> {
         while end > from && !self.budget.spent() {
             let at = lines::before(&self.main.file, end, BACK, self.budget)?.max(from);
             let mut last = None;
-            self.each(&self.main.file, false, "", at, Some(end), |_, said| {
+            let read = self.each(&self.main.file, false, "", at, Some(end), |_, said| {
                 last = said.into_iter().rev().find_map(|s| match s {
                     Said::Item(i) if i.kind == Kind::Answer && self.source.sees(i.at) => Some((i.text, i.at)),
                     _ => None,
                 }).or(last.take());
                 true
             })?;
+            if !read.whole {
+                break;                                       // what was said after it was not read
+            }
             if let Some((text, at)) = last {
                 return Ok((excerpt(&text, LAST_WORDS), at));
             }

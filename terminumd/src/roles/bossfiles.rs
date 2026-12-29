@@ -8,6 +8,7 @@ use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde_json::{json, Value};
 
@@ -71,16 +72,19 @@ impl Root {
         if home.starts_with(&dir) {
             return Err("Not read: the project's folder is your home folder, or holds it.".into());
         }
+        if under_secret(&dir) {
+            return Err("Not read: the project's folder lies in a .git or an .ssh.".into());
+        }
         Ok(Root { dir, closed })
     }
 
-    /// Whether what `given` names, really `real`, is the Boss's to read: both names are judged.
-    fn judged(&self, given: &str, real: &Path) -> Result<(), String> {
+    /// Whether what `given` names, really `real`, `folder` or file, is the Boss's to read: both names are judged.
+    fn judged(&self, given: &str, real: &Path, folder: bool) -> Result<(), String> {
         let Ok(inside) = real.strip_prefix(&self.dir) else { return Err(OUTSIDE.into()) };
         let given = Path::new(given);
         // an absolute path's folders above the project's are not the Boss's words
         let given = given.strip_prefix(&self.dir).unwrap_or(given);
-        if [given, inside].into_iter().any(|p| under_secret(p) || (secret_name(p) && !real.is_dir())) {
+        if [given, inside].into_iter().any(|p| under_secret(p) || (secret_name(p) && !folder)) {
             return Err(SECRET.into());
         }
         if self.closed.iter().any(|c| real.starts_with(c)) { Err(CLOSED.into()) } else { Ok(()) }
@@ -89,11 +93,11 @@ impl Root {
     /// The file or folder `given` names, from the project's folder: where it really is.
     fn real(&self, given: &str) -> Result<PathBuf, String> {
         match fs::canonicalize(self.dir.join(given)) {
-            Ok(real) => self.judged(given, &real).map(|()| real),
+            Ok(real) => self.judged(given, &real, real.is_dir()).map(|()| real),
             // said alike whatever is there: nothing outside is told to be, or not to be
             Err(e) => {
                 let near = crate::files::resolved(&self.dir.join(given)).unwrap_or_default();
-                self.judged(given, &near)?;
+                self.judged(given, &near, false)?;
                 Err(format!("{given}: {}", if e.kind() == std::io::ErrorKind::NotFound { "there is no such file".into() } else { e.to_string() }))
             }
         }
@@ -105,16 +109,21 @@ impl Root {
         if real.is_dir() {
             return Err(format!("{given} is a folder: list_files lists it."));
         }
-        open_judged(&self.dir.join(given), |real| self.judged(given, real).is_ok()).map_err(|e| match e {
+        open_judged(&self.dir.join(given), |real| self.judged(given, real, false).is_ok()).map_err(|e| match e {
             Refused::Gone => format!("{given}: there is no such file"),
-            Refused::Outside => self.judged(given, &fs::canonicalize(self.dir.join(given)).unwrap_or_default()).err().unwrap_or_else(|| OUTSIDE.into()),
+            Refused::Outside => self.judged(given, &fs::canonicalize(self.dir.join(given)).unwrap_or_default(), false).err().unwrap_or_else(|| OUTSIDE.into()),
             Refused::Unread(e) => format!("{given}: {e}"),
         })
     }
 
-    /// `real` as an answer names it: from the project's folder on.
-    fn shown(&self, real: &Path) -> String {
+    /// `real` from the project's folder on.
+    fn inside(&self, real: &Path) -> String {
         real.strip_prefix(&self.dir).unwrap_or(real).to_string_lossy().into_owned()
+    }
+
+    /// The same as an answer names it: a folder's or a file's name may be a token itself.
+    fn shown(&self, real: &Path) -> String {
+        self.inside(real).split('/').map(redact).collect::<Vec<_>>().join("/")
     }
 }
 
@@ -203,7 +212,7 @@ fn read(root: &Root, given: &str, from: usize, etag: Option<&str>) -> Result<Val
         return Err(CHANGED.into());
     }
     // nothing masks this answer after it: its lines are masked before they are numbered
-    let path = redact(&root.shown(&o.real));
+    let path = root.shown(&o.real);
     let Some(raw) = text_of(&mut o)? else {
         let kind = mime_guess::from_path(&o.real).first().map_or_else(|| "not text".to_string(), |m| m.essence_str().to_string());
         return Ok(json!({"path": path, "etag": tag, "kind": kind, "size": size, "says": if size > MOST { "Over 5 MB: its kind and size alone." } else { "Not text: its kind and size alone." }}));
@@ -258,8 +267,8 @@ impl Walk<'_> {
     }
 
     fn file(&mut self, path: &Path) {
-        let given = self.root.shown(path);
-        let mut o = match open_judged(path, |real| self.root.judged(&given, real).is_ok()) {
+        let given = self.root.inside(path);
+        let mut o = match open_judged(path, |real| self.root.judged(&given, real, false).is_ok()) {
             Ok(o) => o,
             // refused by its name or its place, which no search says; else it is there and was not read
             Err(e) => {
@@ -298,7 +307,7 @@ impl Walk<'_> {
             }
         }
         if !lines.is_empty() {
-            self.rows.push(json!({"file": given, "etag": crate::files::etag(&o.meta), "lines": lines}));
+            self.rows.push(json!({"file": self.root.shown(path), "etag": crate::files::etag(&o.meta), "lines": lines}));
         }
     }
 
@@ -357,9 +366,10 @@ fn find(root: &Root, query: &str, given: &str, budget: Budget) -> Result<Value, 
 /// search_files: the matching lines of the text files under a folder.
 pub(super) async fn search(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (query, given) = (arg(args, "query")?.to_string(), opt(args, "path").unwrap_or(".").to_string());
+    let until = Instant::now() + TIME;
     let root = root(app, actor).await?;
     let _one = super::bossfind::one_at_a_time(app).await?;
-    crate::http::off(move || find(&root, &query, &given, Budget::new(BYTES, TIME))).await.map(|v| data(&v))
+    crate::http::off(move || find(&root, &query, &given, Budget::new(BYTES, until.saturating_duration_since(Instant::now())))).await.map(|v| data(&v))
 }
 
 #[cfg(test)]

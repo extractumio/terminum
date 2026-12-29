@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::codex::names_sub;
 use super::lines::{self, time_of, Budget, Lines, PART, STEP_BACK};
 use super::matcher::Matcher;
 use super::place;
@@ -18,9 +19,6 @@ use super::turns::{Conversation, Source};
 use super::{Kind, Said};
 use crate::files::{open_judged, written_at, Opened, Refused};
 
-/// What a Codex line that names a subagent says, and how near its beginning.
-const CHILD: &[u8] = b"SubAgentActivity";
-const HEAD: usize = 600;
 /// How long a subagent of Codex's, which its parent's lines alone name, may go on after they did.
 const OUTLIVES: i64 = 86_400_000;
 /// Within how much of a file's beginning a line says when it began.
@@ -119,14 +117,9 @@ pub fn search(sources: &[Source], query: &Query, budget: &Budget) -> Result<Foun
 
 /// The beginning of a prompt, redacted already, that says whether two are one: its words, whatever is between them.
 pub fn head(text: &str) -> String {
-    let mut out = String::new();
-    for word in text.split_whitespace() {
-        out.push_str(word);
-        if out.len() > 100 {
-            break;
-        }
-    }
-    super::cut(&out, 100)
+    // no more of a long one is gone through than is kept
+    let near = &text[..text.ceil_char_boundary(4000)];
+    super::cut(near, 100)
 }
 
 pub fn newest_first(a: &Hit, b: &Hit) -> std::cmp::Ordering {
@@ -227,9 +220,9 @@ impl Search<'_> {
             if oldest.is_none() {
                 oldest = time_of(raw).map(|t| t - c.source.clock);   // the first line's: lines are written as time goes
             }
-            // a subagent of Codex's is named by its parent's lines alone, whatever they match
-            let names = c.codex() && raw[..raw.len().min(HEAD)].windows(CHILD.len()).any(|w| w == CHILD);
-            if !names && !self.matcher.may(raw) {
+            // read whatever they match: a line that names a subagent, and a subagent's first, which says what it copied
+            let needed = c.codex() && (names_sub(raw) || (byte == 0 && !b.sub.is_empty()));
+            if !needed && !self.matcher.may(raw) {
                 continue;
             }
             for said in parser.line(raw).unwrap_or_default() {

@@ -8,14 +8,14 @@ use std::time::{Duration, Instant};
 use rusqlite::{OptionalExtension, Row, Transaction};
 use serde_json::{json, Value};
 
-use super::bossasked::{asked, asks, data, host_of, is_seat, kept, kinds, no_history, time, when, when_exact, why, Asked, Own, NO_TRANSCRIPT, OTHER_ANSWER};
+use super::bossasked::{asked, asks, data, host_of, is_seat, kept, kinds, moved, no_history, time, when, when_exact, why, Asked, NO_TRANSCRIPT, OTHER_ANSWER};
 use super::bossread::paged;
 use super::{arg, opt, Actor};
 use crate::app::Shared;
 use crate::boss::lives::{self, Session, KEPT_MS};
 use crate::inputs::now_ms;
-use crate::tasks::api::snapshot;
-use crate::tasks::ops::{pane_of, rows, sql};
+use crate::tasks::api::{snapshot, store};
+use crate::tasks::ops::{pane_of, sql};
 use crate::transcript::ask::{Answer, Ask, Request, BYTES, TIME};
 use crate::transcript::matcher::Matcher;
 use crate::transcript::rows::Place;
@@ -97,13 +97,13 @@ fn searched(tx: &Transaction, project: &str, args: &Value) -> Result<Vec<Asked>,
     if opt(args, "session").is_some() {
         return Ok(vec![asked(tx, project, args)?]);
     }
-    let chapters: HashSet<String> = rows(tx, "SELECT session FROM boss_chapters WHERE project = ?1", [project], |r| r.get(0))?.into_iter().collect();
+    let chapters = lives::chapters(tx, project)?;
     let mut all = Vec::new();
-    for mut session in lives::sessions(tx, project, now_ms() - KEPT_MS)? {
-        // the seat's pane, and one that was its pane before
-        let talks = session.talks.len();
-        session.talks.retain(|t| !chapters.contains(&t.session));
-        if !is_seat(tx, &session)? && (talks == 0 || !session.talks.is_empty()) {
+    for session in lives::sessions(tx, project, now_ms() - KEPT_MS)? {
+        // a pane that was the seat's is a session of the project's from its last chapter's end on
+        let seat_until = chapters.iter().filter(|(id, from, _)| session.held(id, *from)).map(|(.., to)| *to).max();
+        let session = session.after(seat_until.unwrap_or(i64::MIN));
+        if !is_seat(tx, &session)? && !session.stays.is_empty() {
             all.push(session);
         }
     }
@@ -142,13 +142,12 @@ pub(super) async fn search(app: &Shared, actor: &Actor, args: &Value) -> Result<
         Ok((all, typed))
     }).await?;
     let found = transcripts(app, &all, &query, until).await;
-    let project = actor.project.clone();
-    let own = snapshot(app, move |tx| Own::now(tx, &project)).await?;
+    let all = unmoved(app, &actor.project, args, all).await?;
     let named = opt(args, "session").is_some();
     crate::http::off(move || {
         let mut merged = Merged { bound, ..Merged::default() };
         for (part, found) in found {
-            merged.add(&all, &part, found, &own);
+            merged.add(&part, found);
         }
         let by_hand = typed.iter().filter_map(|t| {
             let id = format!("m{}", t.id);
@@ -161,6 +160,20 @@ pub(super) async fn search(app: &Shared, actor: &Actor, args: &Value) -> Result<
             merged.says.push(no_history(&all[0].name, NO_TRANSCRIPT));
         }
         Ok(data(&merged.answer(&all, query.before.as_ref())))
+    }).await
+}
+
+/// `all`, once read, where all of them are still the project's: one that moved meanwhile was read for another project, and
+/// neither its rows nor their count is told.
+async fn unmoved(app: &Shared, project: &str, args: &Value, all: Vec<Asked>) -> Result<Vec<Asked>, String> {
+    let (project, args) = (project.to_string(), args.clone());
+    lives::caught_up(app).await;
+    store(app, move |tx| {
+        let now = searched(tx, &project, &args).map_err(|_| moved(&all[0].name))?;
+        match all.iter().find(|was| !now.iter().any(|now| was.session.stands(&now.session))) {
+            Some(was) => Err(moved(&was.name)),
+            None => Ok(all),
+        }
     }).await
 }
 
@@ -211,22 +224,14 @@ struct Merged {
 }
 
 impl Merged {
-    fn add(&mut self, all: &[Asked], part: &Part, found: Result<Found, String>, own: &Own) {
+    fn add(&mut self, part: &Part, found: Result<Found, String>) {
         let found = match found {
             Ok(found) => found,
             Err(e) => return part.iter().for_each(|at| { self.refused.insert(*at, e.clone()); }),
         };
-        // a number no one was asked for is a host's own mistake, and nobody's; a session may have moved meanwhile
-        let hits = found.hits.len();
-        let given: Vec<Hit> = found.hits.into_iter().filter_map(|h| {
-            let (s, t) = *part.get(h.of)?;
-            own.sees(all[s].session.talks[t].number, h.at).then_some(Hit { of: s, ..h })
-        }).collect();
-        if given.len() < hits {
-            self.says.push("Rows are left out: their session moved to another project while it was read.".into());
-        }
-        self.count += found.count.saturating_sub(hits - given.len());
-        self.hits.extend(given);
+        // a number no one was asked for is a host's own mistake, and nobody's
+        self.count += found.count;
+        self.hits.extend(found.hits.into_iter().filter_map(|h| Some(Hit { of: part.get(h.of)?.0, ..h })));
         self.prompts.extend(found.prompts.into_iter().filter_map(|(of, at, head)| Some((part.get(of)?.0, at, head))));
         self.unread.extend(found.unread.into_iter().filter_map(|(i, u)| Some((*part.get(i)?, u))));
         self.refused.extend(found.refused.iter().filter_map(|(i, r)| Some((*part.get(*i)?, why(r)))));

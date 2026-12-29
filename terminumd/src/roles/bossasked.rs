@@ -26,12 +26,20 @@ pub(super) const NO_TRANSCRIPT: &str = "its agent reports no transcript";
 pub(super) const OTHER_ANSWER: &str = "its host answered something else";
 
 /// A session named in a call: one of the project's, or a chapter of the seat's.
+#[derive(Clone)]
 pub(super) struct Asked {
     /// as the caller named it
     pub name: String,
     pub session: Session,
     /// the seat's own, whose Dispatcher is terminumd itself
     pub seat: bool,
+}
+
+impl Asked {
+    /// The conversation it was asked for by.
+    pub fn number(&self) -> Option<i64> {
+        self.name.strip_prefix('c').and_then(|n| n.parse().ok())
+    }
 }
 
 /// The machine pane `key` runs on: this one for a chapter whose pane is no more, as a seat is always here.
@@ -79,8 +87,8 @@ pub(super) fn when_exact(at: i64) -> String {
     crate::tasks::cron::stamp_seconds(at.div_euclid(1000))
 }
 
-/// The session `args` names, open or closed in the last 30 days: by its full name, its pane's number where one alone has
-/// it, or a conversation's (c41) of it; "seat" with a chapter's number: the Boss's own past.
+/// The session `args` names, open or closed in the last 30 days: by its full name, its pane's number where one alone, or one
+/// open one, has it, or a conversation's (c41) of it; "seat" with a chapter's number: the Boss's own past.
 pub(super) fn asked(tx: &Transaction, project: &str, args: &Value) -> Result<Asked, String> {
     let name = arg(args, "session")?.to_string();
     if name == SEAT {
@@ -96,6 +104,9 @@ pub(super) fn asked(tx: &Transaction, project: &str, args: &Value) -> Result<Ask
         all = lives::holding(all, |t| t.number == number).into_iter().collect();
     } else {
         all.retain(|s| !s.gone && (s.key == name || s.key.strip_suffix(name.as_str()).is_some_and(|rest| name.starts_with('%') && rest.ends_with(':'))));
+        if all.iter().filter(|s| s.open).count() == 1 {
+            all.retain(|s| s.open);                          // closed ones of that number are named by their conversation
+        }
         if all.len() > 1 {
             return Err(format!("{name} is a pane of {} servers: name it in full, as list_sessions does.", all.len()));
         }
@@ -110,33 +121,17 @@ pub(super) fn is_seat(tx: &Transaction, s: &Session) -> Result<bool, String> {
     Ok(!s.gone && crate::boss::seat::in_pane(tx, &s.key)?.is_some())
 }
 
-/// What of its sessions is the project's at this moment: one may move, or its conversation go on elsewhere, while its
-/// transcript is read.
-pub(super) struct Own(pub Vec<Session>);
+/// Says that what was read of `name` is not what it is now: one may move, close, or its conversation go on elsewhere, while
+/// its transcript is read.
+pub(super) fn moved(name: &str) -> String {
+    format!("{name} moved, closed or went on in another pane while it was read: ask again.")
+}
 
-impl Own {
-    pub(super) fn now(tx: &Transaction, project: &str) -> Result<Own, String> {
-        lives::sessions(tx, project, i64::MIN).map(Own)
-    }
-
-    /// Whether what happened `at` in conversation `number` is the project's.
-    pub(super) fn sees(&self, number: i64, at: i64) -> bool {
-        self.0.iter().flat_map(|s| &s.talks).any(|t| t.number == number && t.sees(at))
-    }
-
-    /// Refuses what was read of `asked` once that is not the project's as it was.
-    pub(super) fn holds(&self, asked: &Asked) -> Result<(), String> {
-        let spans = |number: i64| self.0.iter().flat_map(|s| &s.talks).filter(move |t| t.number == number).flat_map(|t| &t.spans);
-        let same = self.0.iter().any(|s| s.life == asked.session.life && s.stays == asked.session.stays)
-            // of a conversation that ran in several panes, each time lies in one of them
-            && asked.session.talks.iter().all(|t| t.spans.iter().all(|read| {
-                let mut to = read.0;
-                let mut all: Vec<_> = spans(t.number).collect();
-                all.sort_unstable();
-                all.iter().for_each(|s| if s.0 <= to { to = to.max(s.1) });
-                to >= read.1
-            }));
-        if same { Ok(()) } else { Err(format!("{} moved, closed or went on in another pane while it was read: ask again.", asked.name)) }
+/// Refuses what was read of `was`, that `args` named, once that is not the project's as it was.
+pub(super) fn stands(tx: &Transaction, project: &str, args: &Value, was: &Asked) -> Result<(), String> {
+    match asked(tx, project, args) {
+        Ok(now) if was.session.stands(&now.session) => Ok(()),
+        _ => Err(moved(&was.name)),
     }
 }
 
@@ -166,10 +161,35 @@ pub(super) struct Cursor {
     pub at: i64,
 }
 
-/// The Boss's cursors in a session's conversations, by their numbers.
-pub(super) fn cursors(tx: &Transaction, project: &str, life: i64) -> Result<HashMap<i64, Cursor>, String> {
-    let all: Vec<(i64, String, i64)> = rows(tx, "SELECT conversation, place, at FROM boss_reads WHERE project = ?1 AND life = ?2", (project, life), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    Ok(all.into_iter().map(|(n, place, at)| (n, Cursor { since: Since { again: true, ..serde_json::from_str(&place).unwrap_or_default() }, at })).collect())
+impl Cursor {
+    /// How far the main agent's transcript was read.
+    pub fn main(&self) -> u64 {
+        self.since.places.get("").copied().unwrap_or(0)
+    }
+}
+
+/// The Boss's cursors in a session's conversations, by their numbers. One asked for by its number ran in these `panes`, each
+/// with its own: the least far of theirs, so that nothing is passed over that was read in none.
+pub(super) fn cursors(tx: &Transaction, project: &str, asked: &Asked) -> Result<HashMap<i64, Cursor>, String> {
+    let of = |life: i64| -> Result<HashMap<i64, Cursor>, String> {
+        let all: Vec<(i64, String, i64)> = rows(tx, "SELECT conversation, place, at FROM boss_reads WHERE project = ?1 AND life = ?2", (project, life), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(all.into_iter().map(|(n, place, at)| (n, Cursor { since: Since { again: true, ..serde_json::from_str(&place).unwrap_or_default() }, at })).collect())
+    };
+    let Some(number) = asked.number() else { return of(asked.session.life) };
+    let (mut least, mut unread): (Option<Cursor>, Option<i64>) = (None, None);
+    for (life, began) in panes(tx, project, number)? {
+        match of(life)?.remove(&number) {
+            Some(c) => if least.as_ref().is_none_or(|l| c.main() < l.main()) { least = Some(c) },
+            None => unread = Some(unread.map_or(began, |at| at.min(began))),
+        }
+    }
+    // a pane it came to later holds nothing of what was read
+    Ok(least.filter(|c| unread.is_none_or(|began| began >= c.at)).map(|c| (number, c)).into_iter().collect())
+}
+
+/// The panes of `project` conversation `number` ran in, and since when.
+pub(super) fn panes(tx: &Transaction, project: &str, number: i64) -> Result<Vec<(i64, i64)>, String> {
+    rows(tx, "SELECT r.life, MIN(r.began_at) FROM conversation_runs r WHERE r.conversation = ?2 AND EXISTS (SELECT 1 FROM session_stays s WHERE s.life = r.life AND s.project = ?1) GROUP BY r.life", (project, number), |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
 /// A row without what is empty: an answer is read by a model.
@@ -194,10 +214,11 @@ pub(super) async fn one(app: &Shared, actor: &Actor, args: &Value) -> Result<Ask
     store(app, move |tx| asked(tx, &project, &args)).await
 }
 
-/// What was read of `asked` is given only while that is still the project's.
-pub(super) async fn still(app: &Shared, actor: &Actor, asked: Asked) -> Result<Asked, String> {
-    let project = actor.project.clone();
-    store(app, move |tx| Own::now(tx, &project)?.holds(&asked).map(|()| asked)).await
+/// What was read of `asked`, that `args` named, is given only while that is still the project's.
+pub(super) async fn still(app: &Shared, actor: &Actor, args: &Value, asked: Asked) -> Result<Asked, String> {
+    let (project, args) = (actor.project.clone(), args.clone());
+    lives::caught_up(app).await;
+    store(app, move |tx| stands(tx, &project, &args, &asked).map(|()| asked)).await
 }
 
 /// Of an ID whose line is not there, or not the project's to read: the two are said alike.

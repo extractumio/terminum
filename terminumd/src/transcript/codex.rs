@@ -24,6 +24,14 @@ pub struct Codex {
     tools: HashMap<String, String>,
 }
 
+/// Whether a line names a subagent: its parent's lines alone do.
+pub fn names_sub(line: &[u8]) -> bool {
+    /// What such a line says near its beginning, and how near.
+    const SAYS: &[u8] = b"SubAgentActivity";
+    const NEAR: usize = 600;
+    line[..line.len().min(NEAR)].windows(SAYS.len()).any(|w| w == SAYS)
+}
+
 pub fn no_item(line: &[u8]) -> bool {
     let head = &line[..line.len().min(HEAD)];
     // the type alone, never a word of the payload after it

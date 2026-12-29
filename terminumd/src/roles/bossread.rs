@@ -4,11 +4,12 @@
 //! (transcript/ask.rs) and answered as data.
 
 use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
-use super::bossasked::{asked, cursors, data, gone, kept, kinds, no_history, one, read, still, talk, time, when, when_exact, why, Asked, Cursor, Own, NO_TRANSCRIPT, OTHER_ANSWER};
+use super::bossasked::{asked, cursors, data, gone, kept, kinds, no_history, one, panes, read, stands, still, talk, time, when, when_exact, why, Asked, Cursor, NO_TRANSCRIPT, OTHER_ANSWER};
 use super::{arg, opt, Actor};
 use crate::app::Shared;
 use crate::boss::lives::{self, ITS_OWN};
@@ -17,7 +18,7 @@ use crate::inputs::MANAGER;
 use crate::tasks::api::store;
 use crate::tasks::ops::sql;
 use crate::tasks::store::{DISPATCHER, HUMAN};
-use crate::transcript::ask::{Answer, Ask, Reading};
+use crate::transcript::ask::{Answer, Ask, Reading, TIME};
 use crate::transcript::rows::{Place, Row, Which};
 use crate::transcript::turns::{Since, Source, Turn, Turns};
 
@@ -42,15 +43,15 @@ fn at_work(app: &Shared, asked: &Asked) -> Option<(String, String)> {
 }
 
 /// The turns of each conversation of `list` since its place, at most `most` of all. `was`: what was at work in each as they
-/// were read before, where the same are read again.
+/// were read before, where the same are read again. Refused where that changes as fast as they are read.
 pub(super) async fn turns(app: &Shared, asked: &Asked, list: Vec<(Source, Since)>, was: Option<&Page>, most: usize) -> Result<Vec<(Reading, Result<Turns, Refused>)>, String> {
     if list.is_empty() {
         return Err(NO_TRANSCRIPT.into());
     }
     let mut list: Vec<Reading> = list.into_iter().map(|(source, since)| Reading { source, since, running: None }).collect();
     let mut work = at_work(app, asked);
-    let mut again = true;
-    loop {
+    let began = Instant::now();
+    for again in [true, false] {
         for r in &mut list {
             r.running = match was {
                 Some(page) => page.get(&r.source.number).and_then(|p| p.1.clone()),
@@ -60,11 +61,15 @@ pub(super) async fn turns(app: &Shared, asked: &Asked, list: Vec<(Source, Since)
         let Answer::Turns(read) = read(app, &asked.session.key, Ask::Turns(list.clone(), most)).await? else { return Err(OTHER_ANSWER.into()) };
         // a turn that began, or ended, while they were read: whether the last one read is over was not known
         let now = at_work(app, asked);
-        if was.is_some() || now == work || !std::mem::take(&mut again) {
+        if was.is_some() || now == work {
             return Ok(list.into_iter().zip(read).collect());
+        }
+        if !again || began.elapsed() > TIME / 2 {
+            break;
         }
         work = now;
     }
+    Err("its agent began or ended a turn while it was read: ask again".into())
 }
 
 /// Who began a turn, in the words of an answer.
@@ -102,7 +107,7 @@ pub(super) async fn history(app: &Shared, actor: &Actor, args: &Value) -> Result
     let (asked, cursors, page) = store(app, move |tx| {
         let asked = asked(tx, &project, &given)?;
         let page: Option<String> = tx.query_row("SELECT page FROM boss_sessions WHERE project = ?1 AND life = ?2", (&project, asked.session.life), |r| r.get(0)).optional().map_err(sql)?.flatten();
-        let cursors = cursors(tx, &project, asked.session.life)?;
+        let cursors = cursors(tx, &project, &asked)?;
         Ok((asked, cursors, page))
     }).await?;
     let from = opt(args, "from");
@@ -134,9 +139,10 @@ pub(super) async fn history(app: &Shared, actor: &Actor, args: &Value) -> Result
     }
     let said = Said::of(&read, &cursors);
     let numbers: Vec<(i64, Vec<String>)> = said.given.iter().map(|(n, turns)| (*n, turns.iter().map(|t| t.own.clone()).collect())).collect();
-    let (project, moved, page, keeps) = (actor.project.clone(), said.moved, said.page, from.is_none());
+    let (project, given, moved, page, keeps) = (actor.project.clone(), args.clone(), said.moved, said.page, from.is_none());
+    lives::caught_up(app).await;
     let (asked, senders) = store(app, move |tx| {
-        Own::now(tx, &project)?.holds(&asked)?;
+        stands(tx, &project, &given, &asked)?;
         if keeps {
             moves(tx, &project, &asked, &cursors, moved, page)?;
         }
@@ -157,14 +163,19 @@ type Page = BTreeMap<i64, (Since, Option<String>)>;
 /// moved them, from what they `were`, while its transcripts were read.
 fn moves(tx: &Transaction, project: &str, asked: &Asked, were: &HashMap<i64, Cursor>, moved: Moved, page: Page) -> Result<(), String> {
     let life = asked.session.life;
-    if cursors(tx, project, life)? != *were {
+    if cursors(tx, project, asked)? != *were {
         return Err(format!("{} was read by another call while it was read: ask again.", asked.name));
     }
     for (number, place) in moved {
-        match place {
-            Some(Cursor { since, at }) => tx.execute("INSERT INTO boss_reads (project, life, conversation, place, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET place = ?4, at = ?5", (project, life, number, json!(since).to_string(), at)),
-            None => tx.execute("DELETE FROM boss_reads WHERE project = ?1 AND life = ?2 AND conversation = ?3", (project, life, number)),
-        }.map_err(sql)?;
+        // one read by its number was read as it ran in each of its panes; where one was read further, it stays so
+        let lives = if asked.number() == Some(number) { panes(tx, project, number)?.into_iter().map(|(life, _)| life).collect() } else { vec![life] };
+        let alone = lives.len() < 2;
+        for life in lives {
+            match &place {
+                Some(c) => tx.execute("INSERT INTO boss_reads (project, life, conversation, place, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET place = ?4, at = ?5 WHERE ?6 OR at < ?5", (project, life, number, json!(c.since).to_string(), c.at, alone)),
+                None => tx.execute("DELETE FROM boss_reads WHERE project = ?1 AND life = ?2 AND conversation = ?3", (project, life, number)),
+            }.map_err(sql)?;
+        }
     }
     if !page.is_empty() {
         tx.execute("INSERT INTO boss_sessions (project, life, page) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET page = ?3", (project, life, json!(page).to_string())).map_err(sql)?;
@@ -254,7 +265,7 @@ async fn turn_rows(app: &Shared, actor: &Actor, args: &Value) -> Result<String, 
     let Answer::Rows(read) = read(app, &asked.session.key, Ask::Rows(source.clone(), which, ROWS)).await.map_err(no)? else { return Err(no(OTHER_ANSWER.into())) };
     let Some(read) = read.map_err(|e| no(why(&e)))? else { return Err(gone(turn)) };
     let number = source.number;
-    still(app, actor, asked).await?;
+    still(app, actor, args, asked).await?;
     let rows: Vec<Value> = read.rows.iter().map(|r| row_json(number, r)).collect();
     let after = read.next.as_ref().map(|p| p.id(number));
     Ok(data(&kept(json!({"turn": turn, "rows": rows, "remain": read.more, "after": after, "says": read.partial.then_some("The turn is longer than one call reads: these are its main agent's rows as far as that went, and not all of its subagents'. agent reads one alone.")}))))
@@ -277,7 +288,7 @@ pub(super) async fn item(app: &Shared, actor: &Actor, args: &Value) -> Result<St
     let Answer::Item(read) = read(app, &asked.session.key, Ask::Item(source.clone(), place, page * PAGE, PAGE)).await.map_err(no)? else { return Err(no(OTHER_ANSWER.into())) };
     let row = read.map_err(|e| no(why(&e)))?.ok_or_else(|| gone(id))?;
     let number = source.number;
-    still(app, actor, asked).await?;
+    still(app, actor, args, asked).await?;
     Ok(data(&paged(row_json(number, &row), page)))
 }
 
