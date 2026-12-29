@@ -13,7 +13,7 @@ const FITS = "Claude Code alone can hold the seat: terminum starts it with termi
 
 /** `box`: the project's window. Its panel and its key are made here, before the window counts its panels. */
 export function bossWindow(box) {
-  const text = el("p", "colempty", "A session of the project that acts for you by terminum's tools alone: it reads its tasks, runs and numbers, writes tasks and starts them on your agents. It has no shell and opens no file.");
+  const text = el("p", "colempty", "A session of the project that acts for you by terminum's tools alone: it reads its tasks, runs, numbers, sessions and text files, writes tasks and starts them on your agents. It has no shell and changes no file.");
   const state = el("p", "bosssays"), error = alertLine();
   state.setAttribute("role", "status");
   const radios = ANSWERS.map(([value, title, means]) => {

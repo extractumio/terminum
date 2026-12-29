@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The constitution in the Boss tab (terminum-boss.md AC-320): five parts of the owner's text, each terminum's own until
 // the owner writes it. terminumd counts the words, keeps what was changed and says what it refuses. What was typed and
-// not saved stays with its project while the page is open: a window closed, a tab left or a refusal loses none of it.
+// not saved stays with its project while the page is open: a window closed, a tab left or a refusal loses none of it. A
+// part another window saved meanwhile shows both texts: neither goes unseen.
 import { bossUrl } from "./bossmenu.js";
 import { oneAtATime } from "./dialogs.js";
 import { expandable } from "./expand.js";
@@ -12,7 +13,7 @@ const HINT = "What the Boss goes by. It is kept on this machine, outside the pro
 
 /** `box`: the project's window. */
 export function constitution(box) {
-  const typed = new Map();                             // a project's parts typed and not saved: key → text
+  const typed = new Map();                             // a project's parts typed and not saved: key → its text, and the one it was typed `over`
   const list = el("fieldset", "integrationgroup"), count = el("span", "colempty"), error = alertLine();
   count.setAttribute("role", "status");
   list.setAttribute("aria-label", "The constitution's parts");
@@ -31,10 +32,11 @@ export function constitution(box) {
 
   function row(p) {
     const own = el("span", null, p.written ? "" : "· terminum's text");
-    const field = Object.assign(el("textarea", "field"), { id: `boss-${p.key}`, rows: 8, value: typed.get(project)?.get(p.key) ?? p.text });
+    const field = Object.assign(el("textarea", "field"), { id: `boss-${p.key}`, rows: 8 }), mine = typed.get(project)?.get(p.key);
+    field.value = mine?.text ?? p.text;
     field.addEventListener("input", () => {
       const now = typed.get(project) ?? new Map();
-      if (field.value === p.text) now.delete(p.key); else now.set(p.key, field.value);
+      if (field.value === p.text) now.delete(p.key); else now.set(p.key, { text: field.value, over: now.get(p.key)?.over ?? p.text });
       typed.set(project, now);
       foot();
     });
@@ -42,7 +44,15 @@ export function constitution(box) {
     label.htmlFor = field.id;
     const line = part("div", "fieldrow", label, field);
     expandable(field);
+    if (mine && mine.over !== p.text) line.append(...theirs(p));
     return line;
+  }
+
+  /** What another window saved of part `p` while another text was typed here. */
+  function theirs(p) {
+    const text = Object.assign(el("textarea", "field"), { readOnly: true, rows: 4, value: p.text, ariaLabel: `${p.title}, as another window saved it` });
+    const take = button("textkey", "Use this one", () => { typed.get(project).delete(p.key); draw(); });
+    return [el("p", "colempty", "Another window saved this part meanwhile, as it stands below. Save text puts yours in its place."), text, take];
   }
 
   function draw() {
@@ -58,7 +68,7 @@ export function constitution(box) {
   }
 
   async function keep() {
-    const id = project, parts = Object.fromEntries(typed.get(id));
+    const id = project, parts = Object.fromEntries([...typed.get(id)].map(([key, mine]) => [key, mine.text]));
     showError(error, "");
     try {
       const v = await api(`${bossUrl(id)}/constitution`, { method: "PUT", body: { rev: held.rev, parts } });

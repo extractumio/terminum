@@ -12,9 +12,9 @@ const ELSEWHERE = "The constitution was saved in another window meanwhile. What 
 
 const read = (page) => page.evaluate(() => {
   const box = document.querySelector("#bosspanel details.more"), shown = (e) => !!e?.offsetWidth, key = (name) => [...box.querySelectorAll(".actions button")].find((b) => b.textContent === name);
-  const fields = [...box.querySelectorAll("textarea")], win = document.getElementById("projectbox");
+  const fields = [...box.querySelectorAll("textarea:not([readonly])")], theirs = box.querySelector("textarea[readonly]"), win = document.getElementById("projectbox");
   return { summary: box.querySelector("summary").textContent, open: box.open, titles: [...box.querySelectorAll(".fieldrow label")].map((l) => l.firstChild.textContent.trim()).join(),
-    own: [...box.querySelectorAll(".fieldrow label span")].map((s) => s.textContent), texts: fields.map((f) => f.value), wide: win.scrollWidth <= win.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth,
+    own: [...box.querySelectorAll(".fieldrow label span")].map((s) => s.textContent), texts: fields.map((f) => f.value), theirs: theirs?.value ?? "", theirsNamed: theirs?.getAttribute("aria-label") ?? "", wide: win.scrollWidth <= win.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth,
     labelled: fields.every((f) => f.labels.length === 1), ink: fields.every((f) => getComputedStyle(f).color !== getComputedStyle(f.labels[0]).color), says: box.querySelector(".actions [role=status]").textContent, error: shown(box.querySelector("[role=alert]")) ? box.querySelector("[role=alert]").textContent : "",
     save: !key("Save text").disabled, drop: shown(key("Discard changes")), least: key("Save text").getBoundingClientRect().height };
 });
@@ -75,6 +75,23 @@ async function theText(browser, name, size, device) {
     if (!again.open) await page.click("#bosspanel summary:has-text('Constitution')");
     await save(4);
     check(`AC-320 ${at} saved then, over what the other window saved`, JSON.stringify(saves().at(-1)) === JSON.stringify({ rev: 5, parts: { works: "By night." } }) && (await read(page)).own[4] === "", JSON.stringify(saves().at(-1)));
+
+    // the same part, saved by the other window while this one was closed on its own text
+    await field("works").fill("By day.");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#projectbox:not([open])", { state: "attached" });
+    kept = constitutionOf({ persona: "Another window's.", works: "At noon." }, 9);
+    await page.click("#projectcog");
+    await page.click("#projectboss");
+    await until(async () => (await read(page)).theirs !== "", 3000);
+    const clash = await read(page);
+    if (!clash.open) await page.click("#bosspanel summary:has-text('Constitution')");
+    check(`AC-320 ${at} a part another window saved while other words were typed here shows both, before any Save`, clash.texts[4] === "By day." && clash.theirs === "At noon." && clash.theirsNamed === "How the owner works, as another window saved it" && clash.save && clash.wide, JSON.stringify(clash));
+    await page.locator("#bosspanel button:has-text('Use this one')").scrollIntoViewIfNeeded();
+    await shot(page, `boss-constitution-both-${name}-${size}`);
+    await page.click("#bosspanel button:has-text('Use this one')");
+    const took = await read(page);
+    check(`AC-320 ${at} the other window's text can be taken; nothing is left to save`, took.texts[4] === "At noon." && took.theirs === "" && !took.save && saves().length === 4, JSON.stringify(took));
 
     await field("persona").fill("");
     await save(5);
