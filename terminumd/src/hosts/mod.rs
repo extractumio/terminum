@@ -12,6 +12,7 @@ pub mod bounded;
 pub mod consent;
 pub mod deployment;
 mod hold;
+mod keep;
 pub mod link;
 pub mod place;
 pub mod recipe;
@@ -156,7 +157,7 @@ pub fn sync(app: &Shared) {
             *s.held.lock() = None;
         }
         if let Some(s) = same.as_ref().filter(|_| runs.contains_key(name) && !off) {
-            if s.attached() && deployment::automatic(app) && tunnel::state(app, name) == "outdated" {
+            if deployment::due(app, name) {
                 tunnel::reconcile(app, name);
             }
             // only its attached sessions changed: those let go get their windows' size back

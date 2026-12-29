@@ -24,6 +24,7 @@ import { panelSaves } from "./e2e_panel_saves.mjs";
 import { panelBrowse } from "./e2e_panel_browse.mjs";
 import { panelCd } from "./e2e_panel_cd.mjs";
 import { panelForeign } from "./e2e_panel_foreign.mjs";
+import { panelRaces } from "./e2e_panel_races.mjs";
 import { NO_SIGNALS } from "./process-stop.mjs";
 import { watchDiagnostics } from "./e2e_watch.mjs";
 
@@ -463,6 +464,7 @@ try {
   await panelBrowse(bp);
   await bp.close();
   await panelCd(context);                               // AC-51 a cd re-roots the loaded panel
+  await panelRaces(context, SECRET);                    // late answers, files that change meanwhile
 
   // AC-71, AC-52 the Panel's own writes refused or their answer lost: last, as it leaves the tree changed
   const sp = await context.newPage();                  // its own tab: the sign-in kept, the tree as the sandbox has it

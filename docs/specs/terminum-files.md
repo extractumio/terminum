@@ -411,7 +411,7 @@ Scenario Outline: AC-62 happy path — shortcuts in the tree
     | ⌥→ / ⌥←   | expand all / collapse all below (AC-68)         |
 
 Scenario: AC-62 edge — shortcuts stay in the panel
-  Then keys pressed in the panel never reach the terminal, and ⌘N, ⌘W, ⌘T are left to the browser; End or PageDown on an unloaded page selects the loaded target row and Delete cannot delete the previous one; ← on a file selects its folder only if the tree still shows that folder's root and no other selection came meanwhile; likewise Reveal in tree, a new or renamed item's selection and a re-root's restored cursor never replace a selection or cursor the user picked after they started, while folders opening or refreshing meanwhile do not stop them
+  Then keys pressed in the panel never reach the terminal, and ⌘N, ⌘W, ⌘T are left to the browser; End or PageDown on an unloaded page selects the loaded target row, also when a file of the folder is made, written or deleted while that page is read, and Delete cannot delete the previous one; ← on a file selects its folder only if the tree still shows that folder's root and no other selection came meanwhile; likewise Reveal in tree, a new or renamed item's selection and a re-root's restored cursor never replace a selection or cursor the user picked after they started, while folders opening or refreshing meanwhile do not stop them
 ```
 
 ### AC-63 — Filter [SHOULD / P1]
@@ -476,7 +476,7 @@ Scenario: AC-66 happy path — two files, a range
   Then both are in the Trash; a ⇧-click from "a.log" to "e.log" selects 5 rows and "Copy Path" copies 5 lines
 
 Scenario: AC-66 edge — remembered, across unloaded pages
-  Then a selection of 3 items comes back after a pane switch (AC-55); a range across unloaded pages loads them in bounded batches and selects all; a pane or root switch cancels it without a partial destructive target
+  Then a selection of 3 items comes back after a pane switch (AC-55); a range across unloaded pages loads them in bounded batches and selects all; a pane or root switch cancels it without a partial destructive target, and so does a folder that cannot be read, an end of the range deleted or moved past the other meanwhile, or a folder that never stands still, which a toast says; any other file made, written or deleted there meanwhile does not: the range is what stands between the two rows the user named
 ```
 
 ### AC-67 — Links and HTML documents [SHOULD / P1]
@@ -677,6 +677,7 @@ Scenario: AC-71 happy path — terminumd restarts
   Given in %3 "src" and "src/db" are expanded and the tree is scrolled to row 412
   When terminumd restarts (`terminum-lifecycle.md` AC-14)
   Then the panel reconnects and shows the same, scrolled to row 412 (workspaces.json, debounced 500 ms, atomic, written complete at shutdown)
+  And what the user picks, opens or scrolls while the reconnected panel reads that state stays, unless another page changed the state meanwhile
 
 Scenario: AC-71 failure — a save of the panel's state fails
   When terminumd refuses or does not answer a write of the workspace or the preferences
@@ -901,16 +902,16 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-59 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`
 - [x] AC-60 — `ui/test/e2e_panel.mjs`, `cargo test termtext`
 - [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
-- [x] AC-62 — `ui/test/e2e_panel.mjs`, `ui/test/tree-input.test.mjs`, `ui/test/tree-reveal.test.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/e2e_review.mjs`
+- [x] AC-62 — `ui/test/e2e_panel.mjs`, `ui/test/tree-input.test.mjs`, `ui/test/tree-reveal.test.mjs`, `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/e2e_panel_races.mjs`
 - [x] AC-63 — `ui/test/e2e_panel.mjs`, `cargo test listing`
 - [x] AC-64 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_media.mjs`, `ui/test/pcm.test.mjs`, `web/test/e2e_liveview.mjs`, `cargo test midi`, `cargo test raw_body`
 - [x] AC-65 — `ui/test/e2e_panel.mjs`
-- [x] AC-66 — `ui/test/e2e_panel.mjs`, `ui/test/tree-select.test.mjs`
+- [x] AC-66 — `ui/test/e2e_panel.mjs`, `ui/test/tree-select.test.mjs`, `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel_races.mjs`
 - [x] AC-67 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_docs.mjs`, `web/test/e2e_liveview.mjs`
 - [x] AC-68 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/tree-expand.test.mjs`
 - [x] AC-69 — `ui/test/e2e_panel.mjs`, `ui/test/icons.test.mjs`
 - [x] AC-70 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_more.mjs`, `web/test/e2e_dock.mjs`, `web/test/e2e_switch.mjs`, `web/test/e2e_app.mjs`, `web/test/e2e_viewpark.mjs`, `web/test/e2e_liveview.mjs`, `web/test/e2e_live.mjs`
-- [x] AC-71 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_saves.mjs` (a write failed on disk: the banner, the retry), `cargo test workspace` (the retry, a PUT's shape)
+- [x] AC-71 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_saves.mjs` (a write failed on disk: the banner, the retry), `ui/test/e2e_panel_races.mjs` (a pick while the reconnect reads), `cargo test workspace` (the retry, a PUT's shape)
 - [ ] AC-72 — no automated check: not built; a test that modifies a file in a git repository and reads its row's "M"
 - [ ] AC-73 — no automated check: not built; a test that drags a row onto a folder and finds the file moved
 - [x] AC-94 — `ui/test/dataparse.test.mjs`, `ui/test/e2e_panel_media.mjs`, `ui/test/e2e_panel.mjs`

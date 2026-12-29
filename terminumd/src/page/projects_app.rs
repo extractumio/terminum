@@ -78,8 +78,8 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
         links_changed(app, {
             let (a, prefix) = (app.clone(), prefix.clone());
             move |tx, now| {
-                // taken in the store's turn: an earlier list's word on the old server, still waiting for it, reads them first
-                crate::dispatcher::closed::closed_with_server(tx, &a.dispatcher.closers.take(&prefix), now)?;
+                // forgotten in the store's turn: an earlier list's word on the old server, still waiting for it, reads them first
+                a.dispatcher.closers.forget(&prefix);
                 stored::links_dropped(tx, &prefix, now)
             }
         }).await;
@@ -101,7 +101,7 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
 /// The server of `prefix` was restored (AC-15; `panes`: old id, new id, its kept panes paired
 /// with themselves): its sessions keep their projects and bookmarks, before its lists are read.
 pub async fn restarted(app: &Shared, prefix: &str, panes: &[(String, String)]) {
-    app.dispatcher.closers.take(prefix);
+    app.dispatcher.closers.forget(prefix);
     ready(app).await;
     if app.projects.lock().restarted(prefix, panes) {
         save(app).await;

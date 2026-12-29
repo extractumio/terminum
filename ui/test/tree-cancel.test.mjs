@@ -11,7 +11,7 @@ function deferredExpansion(parentPath = "/sandbox") {
   const root = node("/sandbox"), parent = parentPath === root.path ? root : node(parentPath);
   const tree = Object.assign(Object.create(Tree.prototype), {
     root, nodes: new Map([[root.path, root], [parent.path, parent]]), expanded: new Set(parent === root ? [] : [parent.path]),
-    epoch: 0, expandRun: 0, selectionRun: 0, edit: {}, cb: { changed() {} }, touch() {}, load: async () => {},
+    epoch: 0, expandRun: 0, edit: {}, cb: { changed() {} }, touch() {}, load: async () => {},
   });
   let resolve;
   tree.locate = () => new Promise((r) => { resolve = r; });
@@ -47,7 +47,7 @@ test("New File with a selection whose folder cannot open here starts in the root
     const root = node("/sandbox"), started = [];
     const tree = Object.assign(Object.create(Tree.prototype), {
       root, nodes: new Map([[root.path, root]]), expanded: new Set(), selected: new Set([kept]), cursor: -1, rows: new Map(),
-      epoch: 0, expandRun: 0, selectionRun: 0, edit: { start: (e) => started.push(e) }, cb: { changed() {} }, touch() {}, load: async () => {},
+      epoch: 0, expandRun: 0, edit: { start: (e) => started.push(e) }, cb: { changed() {} }, touch() {}, load: async () => {},
       locate: async () => null,
     });
     await tree.startCreate(tree.targetDir(), "file");

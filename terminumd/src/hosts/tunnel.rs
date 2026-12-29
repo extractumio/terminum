@@ -27,11 +27,10 @@ const LEGACY: &str = "terminusd-agent";
 /// What the remote command says when the host has a legacy or missing helper (AC-84).
 const OLD: &str = "terminumd-agent legacy";
 const MISSING: &str = "terminumd-agent missing";
-const BACKOFF_MAX: u64 = 30;
+/// A failed automatic update is tried again after this long (AC-84).
+const UPDATE_RETRY: Duration = Duration::from_secs(600);
 /// The page says "helper updated" this long (AC-84).
 const UPDATED_NOTE: Duration = Duration::from_secs(60);
-/// A failed update is tried again after this long (AC-84 failure).
-const UPDATE_RETRY: Duration = Duration::from_secs(600);
 /// Each stage's limit (the CLI waits their sum, `host_budget`): the probe, the helper's copy, its
 /// "ready" line, its answer through the forward, its removal.
 pub(crate) const PROBE_LIMIT: Duration = Duration::from_secs(30);
@@ -47,9 +46,11 @@ pub(super) struct Agent {
     state: String,
     note: String,
     updated_at: Option<Instant>,
+    /// when an automatic update last failed, and why (AC-84)
+    update_failed: Option<(Instant, String)>,
     /// when the enabling by itself last failed: tried again at an attach RETRY later
     failed_at: Option<Instant>,
-    /// agents' link: "" (off), "up", "refused: <why>" (link.rs)
+    /// agents' link: "" (none), "up", "refused: <why>" (link.rs `agents_state`)
     pub(super) agents: String,
     /// the last refused forward: -R is asked again its back-off later (link.rs `backoff`)
     pub(super) refused_at: Option<Instant>,
@@ -193,15 +194,15 @@ fn answer(out: &str) -> &str {
 }
 
 /// One running tunnel: the ssh child and the agent's id.
-struct Running {
-    child: Child,
-    agent_id: String,
+pub(super) struct Running {
+    pub(super) child: Child,
+    pub(super) agent_id: String,
     /// the agent lives as long as its stdin is open, and hears from us on it
-    stdin: tokio::process::ChildStdin,
+    pub(super) stdin: tokio::process::ChildStdin,
     /// what the helper said about the agents' link
-    said: Option<super::link::Said>,
+    pub(super) said: Option<super::link::Said>,
     /// its registration as the host's files agent, if it made one (`remote::unregister`)
-    registered: Option<u64>,
+    pub(super) registered: Option<u64>,
     _sock: crate::upkeep::Sock,   // ssh's -L socket file, which ssh leaves behind (AC-316)
 }
 
@@ -222,15 +223,15 @@ async fn answers(mut stream: tokio::net::UnixStream) -> Result<(), String> {
 }
 
 /// Whether the helper that said ready is this build's, the only one Files is checked against
-/// and given; none (the caller installs it) or another build (the caller replaces it, AC-84) is
-/// not: an older helper may not answer through the forward, and must not stop its update.
-fn current(agent_id: &str) -> bool {
+/// and given; none or another build is not (keep.rs, AC-84): an older helper may not answer
+/// through the forward, and must stop neither its update nor the agents' link.
+pub(super) fn current(agent_id: &str) -> bool {
     agent_id == crate::agent::AGENT_ID
 }
 
 /// Starts the agent through ssh and waits for its "ready" line (20 s); with `files`, also that
 /// the helper answers through the forward.
-async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&super::link::LinkTo>, files: bool) -> Result<Running, String> {
+pub(super) async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&super::link::LinkTo>, files: bool) -> Result<Running, String> {
     let dir = app.cfg.dir.join("agents");
     crate::config::private_dir(&dir);
     let local = dir.join(format!("{}.sock", &crate::auth::crypto::sha256_hex(format!("{host} {}", crate::auth::crypto::random_hex::<6>()).as_bytes())[..12]));
@@ -283,6 +284,7 @@ async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&supe
         return Err(err.trim().lines().last().map_or_else(|| "the helper did not start".to_string(), str::to_string));
     };
     if !current(&agent_id) {
+        let said = said.filter(|_| !super::link::too_old(&agent_id));
         return Ok(Running { child, agent_id, stdin, said, registered: None, _sock: sock });
     }
     // the socket appears once ssh listens; only a request answered shows the host forwards it
@@ -310,90 +312,26 @@ async fn connect(app: &Shared, host: &str, recipe: &[String], link: Option<&supe
     Ok(Running { child, agent_id, stdin, said, registered, _sock: sock })
 }
 
-/// Keeps a host's helper connected while its files or its agents are enabled and its control
-/// client is up.
-async fn keep(app: Shared, host: String) {
-    let mut backoff = 1u64;
-    loop {
-        let enabled = crate::hosts::files_state(&app, &host).as_deref() == Some("enabled") || super::link::wanted(&app, &host);
-        let Some(recipe) = crate::hosts::recipe_of(&app, &host).filter(|_| enabled) else { break };
-        set(&app, &host, "connecting", &format!("connecting to {host}…"));
-        let link = super::link::link_for(&app, &host, &recipe).await;
-        let files = crate::hosts::files_state(&app, &host).as_deref() == Some("enabled");
-        let got = connect(&app, &host, &recipe, link.as_ref(), files).await;
-        if let Ok(run) = &got {
-            super::link::heard(&app, &host, run.said.as_ref());
-        }
-        let wait = match got {
-            Ok(mut run) if !current(&run.agent_id) => {
-                let _ = run.child.kill().await;
-                crate::remote::unregister(&app, &host, run.registered);
-                if link.is_some() {
-                    app.links.stop(&app, &host);
-                    super::link::set_agents(&app, &host, "", false);
-                }
-                if run.agent_id.is_empty() {
-                    set(&app, &host, "missing", "Agent missing");
-                    return;
-                }
-                if !super::deployment::automatic(&app) || super::deployment::attached(&app, &host).is_err() {
-                    set(&app, &host, "outdated", "Agent update available");
-                    return;
-                }
-                set(&app, &host, "updating", &format!("updating the helper on {host}…"));
-                // in the host's turn: no removal of the helper runs beside its copy
-                match app.helper_turns.hold(&host, super::deployment::replace(&app, &host, &recipe, true)).await {
-                    Ok(()) => {
-                        tracing::info!(event = "agent.updated", host, to = crate::agent::AGENT_ID);
-                        app.tunnels.0.lock().entry(host.clone()).or_default().updated_at = Some(Instant::now());
-                        Duration::ZERO
-                    }
-                    Err(e) => {
-                        set(&app, &host, "down", &format!("Could not update the helper on {host}: {e}"));
-                        UPDATE_RETRY
-                    }
-                }
-            }
-            Ok(mut run) => {
-                set(&app, &host, "up", "");
-                super::agents::link_up(&app, &host);
-                backoff = 1;
-                let retry = {
-                    let g = app.tunnels.0.lock();
-                    let a = g.get(&host);
-                    super::link::retry_in(super::link::wanted(&app, &host), a.map_or("", |a| a.agents.as_str()), a.and_then(|a| a.refused_at), a.map_or(0, |a| a.refusals), Instant::now())
-                };
-                // -R refused: this connection (only this ssh) ends at the retry time, so a fixed
-                // sshd brings agents back without waiting for Files' connection to break
-                let again = super::link::closed_or_retry(run.child.wait(), retry, &mut run.stdin).await;
-                if again {
-                    tracing::info!(event = "agent.link_retry", host);
-                    let _ = run.child.kill().await;
-                }
-                crate::remote::unregister(&app, &host, run.registered);
-                if link.is_some() && app.links.path(&host).is_some() {
-                    app.links.stop(&app, &host);
-                    super::link::set_agents(&app, &host, "", false);
-                }
-                if again {
-                    Duration::ZERO
-                } else {
-                    set(&app, &host, "down", &format!("{host}: connection closed"));
-                    Duration::from_secs(backoff)
-                }
-            }
-            Err(e) => {
-                tracing::warn!(event = "agent.failed", host, why = e);
-                set(&app, &host, "down", &e);
-                Duration::from_secs(backoff)
-            }
-        };
-        tokio::time::sleep(wait).await;
-        backoff = (backoff * 2).min(BACKOFF_MAX);
-    }
-    app.tunnels.0.lock().remove(&host);
-    crate::remote::register(&app, &host, None);
-    app.links.stop(&app, &host);
+/// An automatic update ended: the page says so for a while, or why it failed (AC-84).
+pub(super) fn update_ended(app: &Shared, host: &str, failed: Option<&String>) {
+    let mut g = app.tunnels.0.lock();
+    let a = g.entry(host.to_string()).or_default();
+    a.update_failed = failed.map(|why| (Instant::now(), why.clone()));
+    a.updated_at = failed.is_none().then(Instant::now);
+}
+
+/// The automatic update that failed, until it is tried again: how long that is, and why it failed.
+pub(super) fn update_failure(app: &Shared, host: &str) -> Option<(Duration, String)> {
+    let (at, why) = app.tunnels.0.lock().get(host)?.update_failed.clone()?;
+    Some((UPDATE_RETRY.checked_sub(at.elapsed())?, why))
+}
+
+/// How long until the agents' refused forward is asked again.
+pub(super) fn refused_retry(app: &Shared, host: &str) -> Option<Duration> {
+    let wanted = super::link::wanted(app, host);
+    let g = app.tunnels.0.lock();
+    let a = g.get(host)?;
+    super::link::retry_in(wanted, &a.agents, a.refused_at, a.refusals, Instant::now())
 }
 
 /// This build's helper for `platform` copied to the host.
@@ -427,8 +365,8 @@ pub fn reconcile(app: &Shared, host: &str) {
     // the task is held under the lock, so `stop` (the host removed) aborts it
     let task = match state.as_deref() {
         // not while its helper is being removed (consent.rs `remove`)
-        Some("enabled") if !app.hosts.decisions.is(host, Decision::Remove) => tokio::spawn(keep(shared, name)),
-        _ if super::link::wanted(app, host) => tokio::spawn(keep(shared, name)),
+        Some("enabled") if !app.hosts.decisions.is(host, Decision::Remove) => tokio::spawn(super::keep::keep(shared, name)),
+        _ if super::link::wanted(app, host) => tokio::spawn(super::keep::keep(shared, name)),
         _ => return,
     };
     g.entry(host.to_string()).or_default().task = Some(task);

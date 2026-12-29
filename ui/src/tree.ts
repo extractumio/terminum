@@ -28,7 +28,7 @@ export interface TreeCallbacks {
 }
 
 /** The members without `private` that are not the Panel's API (cursor, anchor, epoch,
- *  selectionRun, pick, rows, pager, el, cb, load, expand, collapse, descAt, scrollIntoView,
+ *  picks, pick, rows, pager, el, cb, load, expand, collapse, descAt, scrollIntoView,
  *  expandAllFrom) are @internal: shared with TreeInput (tree-input.ts) and Pager (tree-load.ts)
  *  only. Moving the selection state into TreeInput would close them again (Noticed, not fixed). */
 export class Tree {
@@ -42,14 +42,13 @@ export class Tree {
   anchor = -1;               // row index where a ⇧-range starts
   private filter = "";
   rowH = 22;
-  private version = 0;               // bumps on every structural change; invalidates memos
+  private version = 0;               // bumps whenever rows moved; invalidates memos, and a paged range finds its rows again
   private renderQueued = false;
   epoch = 0;                 // bumps on re-root; stale async results are dropped
   private expandRun = 0;             // bumps on expand all and any collapse; cancels a running one
-  selectionRun = 0;          // cancels a paged range on another interaction
   private rooting: Promise<void> | null = null;   // the newest setRoot still restoring
   private rooted: (() => void)[] = [];           // reveals waiting for it
-  private picks = 0;                 // bumps on each newer selection (pick); an older reveal yields to it
+  picks = 0;                 // bumps on each newer selection (pick); an older reveal or paged range yields to it
   private held = 0;                  // a timer while the last tree's rows stay drawn for the one being read (hold)
   private spacer = document.createElement("div");
   private layer = document.createElement("div");
@@ -73,7 +72,8 @@ export class Tree {
       get epoch() { return t.epoch; },
       query: (extra) => this.query(extra),
       collapse: (p) => this.collapse(p, false, false),
-      touch: () => this.touch(),
+      moved: () => { this.version++; },
+      queue: () => this.queue(),
     });
     this.edit = new InlineEdit({ commit: cb.commit, rerender: () => this.touch(), done: () => el.focus() });
     el.append(this.spacer, this.layer, this.edit.el);
@@ -164,7 +164,6 @@ export class Tree {
   /** Folders changed on disk or through a panel: re-read the ones we show. The next
    *  response replaces their pages (gen -1) and re-locates expanded children. */
   async refreshDirs(dirs: string[]) {
-    this.selectionRun++;
     await Promise.all(dirs.map((d) => this.nodes.get(d)).filter((n) => n?.loaded).map((n) => {
       n!.gen = -1;
       return this.load(n!, 0, true);
@@ -173,7 +172,6 @@ export class Tree {
 
   /** After a rename, carry expanded folders, selection and cached nodes to the new path. */
   renamed(from: string, to: string) {
-    this.selectionRun++;
     this.expanded = new Set([...this.expanded].map((p) => rebase(p, from, to)));
     this.selected = new Set([...this.selected].map((p) => rebase(p, from, to)));
     const parent = this.nodes.get(dirname(from));
@@ -212,7 +210,6 @@ export class Tree {
   expandAllFrom(p: string) { void this.expandAll(p).then((m) => { if (m) this.cb.notify(m); }); }
 
   collapseAll() {
-    this.selectionRun++;
     this.expandRun++;
     this.expanded.clear();
     // every cached folder forgets its open children, or re-opening one shows them again
@@ -282,7 +279,6 @@ export class Tree {
   private locate(n: DirNode, name: string) { return this.pager.locate(n, name); }
 
   async expand(path: string, persist = true) {
-    this.selectionRun++;
     if (!this.root || !path.startsWith(this.root.path)) return;
     const parent = this.nodes.get(dirname(path));
     if (!parent || (!this.expanded.has(parent.path) && parent !== this.root)) return;
@@ -299,7 +295,6 @@ export class Tree {
   }
 
   collapse(path: string, persist = true, cancelExpand = true) {
-    this.selectionRun++;
     if (cancelExpand) this.expandRun++;
     for (const p of [...this.expanded]) {
       if (!isUnder(p, path)) continue;
@@ -318,7 +313,7 @@ export class Tree {
 
   /** A newer selection (a click or key, Reveal in tree, a new or renamed item, a pane's selection):
    *  a paged range and an older reveal yield to it. Returns its token for reveal. */
-  pick() { this.selectionRun++; return ++this.picks; }
+  pick() { return ++this.picks; }
 
   /** The cursor onto `path`, scrolled into sight; `open`: its folders expand first, and it when a folder (Reveal in tree).
    *  False when it is not under the root or not found; null, the cursor untouched, when the tree was
@@ -336,16 +331,22 @@ export class Tree {
       for (let d = dirname(path); d !== root && isUnder(d, root); d = dirname(d)) chain.unshift(d);
       for (const d of chain) if (!this.expanded.has(d) && alive()) await this.expand(d);
     }
-    const parent = this.nodes.get(dirname(path));
-    const idx = parent && alive() ? await this.locate(parent, basename(path)) : null;
+    const at = alive() ? await this.rowOf(path) : -1;
     if (!alive()) return null;
-    const at = parent && idx != null ? indexOf(parent, idx, this.rows) : -1;
     if (at < 0) return false;
     this.cursor = this.anchor = at;
     if (open && this.descAt(at)?.isDir && !this.expanded.has(path)) void this.expand(path);   // a folder: what is in it shows
     this.scrollIntoView(at);
     this.queue();
     return true;
+  }
+
+  /** Row `p`'s index once the reads under way are in (its page read when none holds it); -1 when it is not shown,
+   *  also when a folder it is in, at any depth, cannot be read. */
+  async rowOf(p: string): Promise<number> {
+    const parent = this.nodes.get(dirname(p)), idx = parent ? await this.locate(parent, basename(p)) : null;
+    const at = parent && idx != null ? indexOf(parent, idx, this.rows) : -1;
+    return this.descAt(at)?.p === p ? at : -1;
   }
 
   /** Row `p`'s index now, -1 when no page read holds it: the rows drawn can be behind (a name's field just
@@ -401,9 +402,9 @@ export class Tree {
     return this.root ? p.slice(this.root.path.length).split("/").some((s) => s.startsWith(".")) : false;
   }
 
-  descAt(i: number) {
+  descAt(i: number, rows = this.rows) {
     if (!this.root || i < 0) return null;
-    const d = rowAt(this.root, i, 0, this.rows);
+    const d = rowAt(this.root, i, 0, rows);
     return d.kind === "entry" && d.row ? { d, p: join(d.dir.path, d.row.n), isDir: isDirKind(d.row.k) } : null;
   }
 
