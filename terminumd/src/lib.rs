@@ -146,7 +146,7 @@ fn build_app(cfg: Config, env: &Env, looks: looks::Looks, link: Link, socket: &s
         projects_untold: projects.untold.clone(),
         projects: Mutex::new(projects),
         tasks,
-        task_lines: Default::default(),
+        task_lines: if cfg.agent { Default::default() } else { tasks::tell::Lines::load(dir.join("waiting-notices.json")) },
         dispatcher: Default::default(),
         boss: Default::default(),
         supervisor: Default::default(),
@@ -357,6 +357,7 @@ async fn serve() {
         }
         page::unread::flush(&stopping);                // a mark shown is kept (AC-93)
         plans::flush(&stopping);                       // a plan is kept (AC-97)
+        stopping.task_lines.save();                    // a notice that waits is kept (AC-209)
         let _ = stopping.store.flush();
         exit_with("signal");
     });

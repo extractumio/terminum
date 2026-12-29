@@ -278,9 +278,9 @@ pub async fn make(exec: &Exec<'_>, sessions: &[Value], existing: &[String], into
 /// (AC-93) and the last lines (AC-96), by the identity the checkpoint `saved` names.
 pub async fn hand_on(app: &Shared, exec: &Exec<'_>, server: &Server, saved: &Value, kept: Vec<(String, String)>, m: &mut Made) {
     let prefix = server.key("");
-    crate::page::projects::restarted(app, &prefix, &[m.panes.clone(), kept].concat()).await;
-    crate::boss::restored(app, exec, &prefix, &m.panes).await;
     let (old, now) = (saved["identity"].as_str(), exec.identity().await);
+    crate::page::projects::restarted(app, &prefix, now.as_deref(), &[m.panes.clone(), kept].concat()).await;
+    crate::boss::restored(app, exec, &prefix, &m.panes).await;
     crate::page::unread::restarted(app, &prefix, old, now.as_deref(), &m.panes);
     m.lines = crate::lastlines::restarted(app, &server.id(), old, now, &m.panes).await;
 }
