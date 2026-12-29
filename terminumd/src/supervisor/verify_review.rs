@@ -62,8 +62,7 @@ fn check(app: &Shared, request: &Request, verify: Verify) -> Result<Option<Strin
     let target = git::local_output(&verify.repo, &["rev-parse", "--verify", &verify.reference])?;
     let base = surfaces::fork(&verify.repo, target.trim(), &verify.sha)?;
     let diff = surfaces::changes(&verify.repo, &base, &verify.sha)?;
-    let hit = verify.map.classify(&diff).filter(|hit| hit.tier >= Tier::T2)
-        .map(|hit| surfaces::Match { evidence: gates::submitted(&verify.sha), ..hit });
+    let hit = verify.map.classify(&diff).filter(|hit| hit.tier >= Tier::T2);
     app.tasks.with(|tx| {
         let current = read(tx, request)?.ok_or(NO_VERIFY)?;
         if current.attempt != verify.attempt || current.revision != verify.revision || current.repo != verify.repo
@@ -71,7 +70,9 @@ fn check(app: &Shared, request: &Request, verify: Verify) -> Result<Option<Strin
         {
             return Err("The project or surface map changed during Verify. Run Verify again.".into());
         }
-        check_evidence(tx, &current.task, hit, &verify.attempt, ops::now())
+        let refused = check_evidence(tx, &current.task, hit, &verify.attempt, ops::now())?;
+        if refused.is_some() { gates::keep_submitted(tx, &current.task.key, &verify.sha)?; }
+        Ok(refused)
     })
 }
 

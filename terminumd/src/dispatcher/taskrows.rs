@@ -2,7 +2,7 @@
 //! Which rows of the session list are sessions of tasks' runs (AC-305): a page lists them only when Settings'
 //! "Show task sessions" is on, or while it shows one of them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -50,8 +50,10 @@ fn window_of(it: &Value) -> Option<(&str, &str)> {
 /// of one that reviews a design: no human is asked for it (terminum-supervisor.md AC-251).
 pub fn mark(app: &Shared, groups: &mut [Value]) {
     let mut of: HashMap<String, String> = HashMap::new();
+    let reviews: HashSet<String>;
     {
         let panes = app.dispatcher.panes.lock();
+        reviews = panes.iter().filter(|(_, p)| p.review).map(|(key, _)| key.clone()).collect();
         let items: Vec<&Value> = groups.iter().flat_map(|g| g["items"].as_array().into_iter().flatten()).collect();
         let windows: HashMap<(&str, &str), &str> = items.iter().filter_map(|it| {
             let key = it["id"].as_str().filter(|key| panes.get(*key).is_some_and(|p| p.tasked))?;
@@ -70,7 +72,7 @@ pub fn mark(app: &Shared, groups: &mut [Value]) {
     }
     for it in groups.iter_mut().flat_map(|g| g["items"].as_array_mut().into_iter().flatten()) {
         let run = it["id"].as_str().and_then(|key| of.get(key)).cloned();
-        let review = run.as_ref().is_some_and(|key| app.dispatcher.panes.lock().get(key).is_some_and(|p| p.review));
+        let review = run.as_ref().is_some_and(|key| reviews.contains(key));
         let Some(o) = it.as_object_mut() else { continue };
         if review { o.insert("review".into(), true.into()); } else { o.remove("review"); }
         match run {

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::tasks::{ops::{self, NewTask, Task, sql}, tools::Who};
-use crate::supervisor::{register, settings, surfaces::Change};
+use crate::supervisor::{register, surfaces::Change};
 use super::{BRIEF, Gate, author, get, reviews, words};
 
 /// The most of one field, in bytes.
@@ -231,9 +231,4 @@ pub(crate) fn task_tool(tx: &Transaction, task: &Task, who: &Who, tool: &str, va
     }
     let draft = serde_json::from_value(value.clone()).map_err(|_| "Give verdict, compatibility, items, rejected_advice and reviewer as text.")?;
     record(tx, task, &by, &who.key, &draft, at)
-}
-
-/// The project's Design reviewer's ID, as its settings keep it.
-pub(super) fn chosen(tx: &Transaction, project: &str) -> Result<Option<String>, String> {
-    Ok(settings::read(tx, project)?.settings.tiers.design().map(str::to_string))
 }

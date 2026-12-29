@@ -12,7 +12,7 @@ const MOST_NAME: usize = 120;
 pub(super) fn files(paths: &[String]) -> String {
     let named = paths.iter().take(MOST_FILES).map(|p| {
         let shown: String = p.escape_debug().map(|c| if c == '`' { '\'' } else { c }).collect();
-        let cut: String = shown.chars().take(MOST_NAME).collect();
+        let cut = crate::inputs::text::cut(&shown, MOST_NAME);
         format!("`{cut}{}`", if cut.len() < shown.len() { "…" } else { "" })
     }).collect::<Vec<_>>().join(", ");
     match paths.len().saturating_sub(MOST_FILES) {
@@ -89,9 +89,11 @@ pub(super) fn approved(id: &str, tier: u8, reviewer: &str, more: &[String]) -> S
     format!("The design review of {id} by {reviewer} approved it. {next}")
 }
 
-/// No review starts, and why; said once for each kind of reason.
-pub(super) fn unavailable(id: &str, tier: u8, why: &str) -> String {
-    format!("No design review of {id} starts now: {why} {}", arrange(id, tier))
+/// No review starts, and why; said once for each kind of reason. `passes`: it starts once that is over.
+pub(super) fn unavailable(id: &str, tier: u8, passes: bool, why: &str) -> String {
+    let start = if passes { format!("The design review of {id} waits: {why} It starts by itself once it can; you need not wait for it.") }
+        else { format!("No design review of {id} starts: {why}") };
+    format!("{start} {}", arrange(id, tier))
 }
 
 pub(super) fn signed(id: &str) -> String {

@@ -131,7 +131,7 @@ fn ac251_a_design_is_reviewed_once_its_files_are_committed() {
 }
 
 fn hit(tier: Tier, existing_review: bool) -> Match {
-    Match { tier, existing_review, evidence: "Diff: changed api/revisions.sql.".into(), paths: vec!["api/revisions.sql".into()] }
+    Match { tier, existing_review, paths: vec!["api/revisions.sql".into()] }
 }
 
 fn review() -> gates::Record {

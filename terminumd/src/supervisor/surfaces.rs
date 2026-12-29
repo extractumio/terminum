@@ -29,7 +29,6 @@ impl Tier {
 pub(super) struct Match {
     pub tier: Tier,
     pub existing_review: bool,
-    pub evidence: String,
     pub paths: Vec<String>,
 }
 
@@ -49,18 +48,16 @@ impl Surfaces {
     pub fn text_match(&self, title: &str, text: &str) -> Option<Match> {
         if self.t3.is_empty() || self.t3_terms.is_empty() { return None; }
         let words = format!("{title}\n{text}").to_lowercase();
-        self.t3_terms.iter().find(|term| {
+        self.t3_terms.iter().any(|term| {
             words.match_indices(&term.to_lowercase()).any(|(start, found)| {
                 !words[..start].ends_with(char::is_alphanumeric)
                     && !words[start + found.len()..].starts_with(char::is_alphanumeric)
             })
-        }).map(|term| Match { tier: Tier::T3, existing_review: false,
-            evidence: format!("Task text matched the rule {term:?}."), paths: Vec::new() })
+        }).then(|| Match { tier: Tier::T3, existing_review: false, paths: Vec::new() })
     }
 
     pub fn classify(&self, changes: &[Change]) -> Option<Match> {
         let mut tier = Tier::T0;
-        let mut names = Vec::new();
         let mut paths = Vec::new();
         let mut existing_review = true;
         for change in changes {
@@ -79,13 +76,10 @@ impl Surfaces {
                 existing_review &= matches(&self.existing_review);
                 paths.push(change.path.clone());
             }
-            if names.len() < 5 {
-                names.push(format!("{} {}", if change.added { "added" } else { "changed" }, change.path.escape_debug()));
-            }
         }
         paths.sort_unstable();
         paths.dedup();
-        (tier != Tier::T0).then(|| Match { tier, existing_review, paths, evidence: format!("Diff: {}.", names.join(", ")) })
+        (tier != Tier::T0).then(|| Match { tier, existing_review, paths })
     }
 }
 
@@ -303,7 +297,7 @@ pub(crate) fn observe_trees(store: &crate::tasks::store::Store, trees: &[crate::
             let Ok(diff) = changes_worktree(root, &base) else { continue };
             let Some(hit) = map.classify(&diff).filter(|hit| hit.tier >= Tier::T2) else { continue };
             // a task taken up again after its gate closed is looked at anew
-            let seen = serde_json::json!([project, tree.task, tree.session, revision, open.contains(&tree.task), hit.tier.number(), hit.evidence, hit.existing_review, hit.paths]);
+            let seen = serde_json::json!([project, tree.task, tree.session, revision, open.contains(&tree.task), hit.tier.number(), hit.existing_review, hit.paths]);
             crate::integrate::notices::remember(&scope, seen, || store.with(|tx| {
                 let task = ops::get(tx, &tree.id)?;
                 let current = task.key == tree.task && task.project == project && task.status == "IN PROGRESS"

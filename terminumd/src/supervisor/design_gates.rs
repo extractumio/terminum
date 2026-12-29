@@ -11,6 +11,7 @@ pub(crate) mod words;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{Value, json};
 
+use crate::integrate::store::slug;
 use crate::tasks::{comments, failure::Cause, ops::{self, NewTask, Task, rows, sql}, store::HUMAN};
 pub(super) use records::Brief;
 use records::{Verdict, standing};
@@ -46,17 +47,17 @@ pub(super) struct Gate {
     pub submitted: Option<String>,
 }
 
-const SUBMITTED: &str = "Verify: ";
-
-/// The evidence of a change submitted as `commit`.
-pub(super) fn submitted(commit: &str) -> String { format!("{SUBMITTED}{commit}") }
+/// Keeps the `commit` Verify refused as the gate's evidence.
+pub(super) fn keep_submitted(tx: &Transaction, key: &str, commit: &str) -> Result<(), String> {
+    tx.execute("UPDATE supervisor_design_gates SET evidence = ?2 WHERE task = ?1", (key, commit)).map(drop).map_err(sql)
+}
 
 pub(super) fn get(tx: &Transaction, key: &str) -> Result<Option<Gate>, String> {
     let row = tx.query_row("SELECT task, project, tier, brief, blocker, owner_question, status, opened, deadline, scope, evidence
         FROM supervisor_design_gates WHERE task = ?1", [key], |r| Ok((Gate {
         key: r.get(0)?, project: r.get(1)?, tier: r.get(2)?, brief: None, blocker: r.get(4)?, question: r.get(5)?,
         status: r.get(6)?, opened: r.get(7)?, deadline: r.get(8)?, scope: Vec::new(),
-        submitted: r.get::<_, String>(10)?.strip_prefix(SUBMITTED).map(str::to_string),
+        submitted: Some(r.get::<_, String>(10)?).filter(|commit| crate::integrate::git::is_commit(commit)),
     }, r.get::<_, Option<String>>(3)?, r.get::<_, String>(9)?))).optional().map_err(sql)?;
     row.map(|(gate, brief, scope)| Ok(Gate {
         brief: brief.map(|b| serde_json::from_str(&b)).transpose().map_err(|e| e.to_string())?,
@@ -91,7 +92,7 @@ pub(super) fn observe(tx: &Transaction, task: &Task, hit: Match, from_diff: bool
     match &old {
         None => {
             tx.execute("INSERT INTO supervisor_design_gates (task, project, tier, evidence, existing_review, opened, deadline, scope)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", rusqlite::params![task.key, task.project, tier, hit.evidence, hit.existing_review, at, deadline, scope]).map_err(sql)?;
+                VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, ?7)", rusqlite::params![task.key, task.project, tier, hit.existing_review, at, deadline, scope]).map_err(sql)?;
         }
         Some(old) => {
             let guessed = from_diff && old.scope.is_empty() && old.brief.is_none();
@@ -99,12 +100,12 @@ pub(super) fn observe(tx: &Transaction, task: &Task, hit: Match, from_diff: bool
             if tier != old.tier {
                 // another kind of design: a review of the old one no longer answers for it
                 reviews::end(tx, old, "The task's change needs another review by now.", at)?;
-                tx.execute("UPDATE supervisor_design_gates SET tier = ?2, evidence = ?3, existing_review = ?4, opened = ?5, deadline = ?6, scope = ?7,
+                tx.execute("UPDATE supervisor_design_gates SET tier = ?2, existing_review = ?3, opened = ?4, deadline = ?5, scope = ?6,
                     brief = NULL, owner_question = NULL, blocker = NULL, status = 'waiting' WHERE task = ?1",
-                    rusqlite::params![task.key, tier, hit.evidence, hit.existing_review, at, deadline, scope]).map_err(sql)?;
+                    rusqlite::params![task.key, tier, hit.existing_review, at, deadline, scope]).map_err(sql)?;
             } else {
-                tx.execute("UPDATE supervisor_design_gates SET evidence = ?2, existing_review = ?3, scope = ?4 WHERE task = ?1",
-                    rusqlite::params![task.key, hit.evidence, hit.existing_review, scope]).map_err(sql)?;
+                tx.execute("UPDATE supervisor_design_gates SET existing_review = ?2, scope = ?3 WHERE task = ?1",
+                    rusqlite::params![task.key, hit.existing_review, scope]).map_err(sql)?;
                 let now = get(tx, &task.key)?.ok_or("Missing design gate.")?;
                 // a signed design keeps its evidence until its agent gives the new one
                 if tier == 2 && now.status == "closed" && !standing(tx, &now)?.is_some_and(|v| v.approved) {
@@ -233,7 +234,7 @@ enum Step {
     /// an approved design the owner signs off
     Ask(Verdict),
     Signed,
-    SentBack(String),
+    SentBack,
 }
 
 fn step(tx: &Transaction, gate: &Gate, task: &Task) -> Result<Option<Step>, String> {
@@ -256,15 +257,17 @@ fn step(tx: &Transaction, gate: &Gate, task: &Task) -> Result<Option<Step>, Stri
             _ => live.is_none().then_some(Step::Close),
         });
     }
+    let approved = standing(tx, gate)?.filter(|v| v.approved);
+    if live.is_none() && !signing && approved.is_none() { return Ok(None); }
     if !on(tx, &gate.project)? { return Ok(live.map(|_| Step::Off)); }
     if signing {
         return Ok(match choice(tx, gate)?.as_deref() {
             Some(APPROVES) => Some(Step::Signed),
-            Some(_) => Some(Step::SentBack(gate.blocker.clone().unwrap_or_default())),
-            None => (!open).then(|| Step::SentBack(gate.blocker.clone().unwrap_or_default())),
+            Some(_) => Some(Step::SentBack),
+            None => (!open).then_some(Step::SentBack),
         });
     }
-    Ok(standing(tx, gate)?.filter(|v| v.approved).and_then(|v| match gate.tier {
+    Ok(approved.and_then(|v| match gate.tier {
         2 => Some(Step::Close),
         _ => gate.brief.is_some().then_some(Step::Ask(v)),
     }))
@@ -275,10 +278,10 @@ fn on(tx: &Transaction, project: &str) -> Result<bool, String> {
     Ok(super::register::advisor_enabled(tx, project)? && settings::read(tx, project)?.settings.charter.surfaces.enabled())
 }
 
-/// The open gates and their tasks, those of what cannot be undone first.
-fn open(tx: &Transaction) -> Result<Vec<(Gate, Task)>, String> {
+/// The open gates and their tasks, of one project or of all, those of what cannot be undone first.
+fn open(tx: &Transaction, project: Option<&str>) -> Result<Vec<(Gate, Task)>, String> {
     rows(tx, "SELECT g.task, t.slug FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task
-        WHERE g.status <> 'closed' ORDER BY g.tier DESC, g.opened LIMIT 128", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        WHERE g.status <> 'closed' AND (?1 IS NULL OR g.project = ?1) ORDER BY g.tier DESC, g.opened LIMIT 128", [project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .into_iter().map(|(key, id)| Ok((get(tx, &key)?.ok_or("Missing design gate.")?, ops::get(tx, &id)?))).collect()
 }
 
@@ -289,7 +292,7 @@ pub(super) fn open_in(tx: &Transaction, project: &str) -> Result<std::collection
 
 pub(crate) fn due(tx: &Transaction) -> Result<bool, String> {
     if reviews::to_end(tx)? { return Ok(true); }
-    for (gate, task) in open(tx)? {
+    for (gate, task) in open(tx, None)? {
         if step(tx, &gate, &task)?.is_some() { return Ok(true); }
     }
     Ok(false)
@@ -298,7 +301,7 @@ pub(crate) fn due(tx: &Transaction) -> Result<bool, String> {
 /// Moves each open gate on; answers the tasks it changed.
 pub(crate) fn advance(tx: &Transaction, at: i64) -> Result<Vec<String>, String> {
     let mut changed = reviews::ending(tx)?;
-    for (gate, task) in open(tx)? {
+    for (gate, task) in open(tx, None)? {
         let Some(step) = step(tx, &gate, &task)? else { continue };
         let by = author(tx, &gate.project)?;
         let tell = |kind: &str, text: String| ops::notice(tx, &by, &task.id, &text, json!({"design_gate": kind}), at).map(drop);
@@ -327,8 +330,8 @@ pub(crate) fn advance(tx: &Transaction, at: i64) -> Result<Vec<String>, String> 
                 close(tx, &gate, "", at)?;
                 tell("signed", words::signed(&task.id))?;
             }
-            Step::SentBack(card) => {
-                let card: String = tx.query_row("SELECT slug FROM tasks WHERE id = ?1", [&card], |r| r.get(0)).map_err(sql)?;
+            Step::SentBack => {
+                let card = slug(tx, gate.blocker.as_deref().unwrap_or_default())?;
                 close(tx, &gate, "", at)?;
                 // a new design is reviewed from its start
                 tx.execute("DELETE FROM supervisor_design_records WHERE task = ?1", [&gate.key]).map_err(sql)?;

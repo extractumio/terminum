@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 
 use crate::dispatcher::runs;
 use crate::tasks::{agents::{self, Agent}, failure::{self, Cause}, ops::{self, INTEGRATION, NewTask, Task, rows, sql}};
+use crate::integrate::store::slug;
+use crate::supervisor::{settings, talk::LIVE};
 use super::{Gate, author, get, records::{self, standing}, words};
 
 /// The tools of a review's session: it reads and records its verdict; a tool added later is not its until named here.
@@ -64,9 +66,9 @@ pub(super) fn look(tx: &Transaction, gate: &Gate, card: &Task) -> Result<Option<
     Ok(Some(Look { card, tier, paths: serde_json::from_str(&paths).map_err(|e| e.to_string())? }))
 }
 
-/// The cards of this design's looks, newest first: when each left the board.
+/// The cards of this design's looks by ID, newest first, and when each left the board.
 fn looks(tx: &Transaction, gate: &Gate) -> Result<Vec<(String, Option<i64>)>, String> {
-    rows(tx, "SELECT t.id, t.archived_at FROM events e JOIN tasks t ON t.id = json_extract(e.data, '$.card')
+    rows(tx, "SELECT t.slug, t.archived_at FROM events e JOIN tasks t ON t.id = json_extract(e.data, '$.card')
         WHERE e.task = ?1 AND e.kind = 'told' AND e.at >= ?2 AND json_extract(e.data, '$.design_gate') = 'review' ORDER BY e.rowid DESC",
         (&gate.key, gate.opened), |r| Ok((r.get(0)?, r.get(1)?)))
 }
@@ -90,60 +92,87 @@ pub(super) fn end(tx: &Transaction, gate: &Gate, why: &str, at: i64) -> Result<(
 
 /// The reviews whose card is over while their agent goes on, but for one that gave its verdict: over `runs r`.
 const TO_END: &str = "FROM runs r JOIN run_tasks m ON m.run = r.id JOIN tasks t ON t.id = m.task
-    WHERE r.state IN ('starting', 'asking', 'typed', 'working') AND r.started_how = 'review' AND t.status = 'FAILED'";
+    WHERE r.started_how = 'review' AND t.status = 'FAILED' AND";
 
 pub(super) fn to_end(tx: &Transaction) -> Result<bool, String> {
-    tx.query_row(&format!("SELECT EXISTS (SELECT 1 {TO_END})"), [], |r| r.get(0)).map_err(sql)
+    tx.query_row(&format!("SELECT EXISTS (SELECT 1 {TO_END} {LIVE})"), [], |r| r.get(0)).map_err(sql)
 }
 
 /// Has Dispatcher end them: here, never where their card fails, whose caller may still save the run as it read it.
 pub(super) fn ending(tx: &Transaction) -> Result<Vec<String>, String> {
-    rows(tx, &format!("SELECT r.id, t.slug {TO_END}"), [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+    rows(tx, &format!("SELECT r.id, t.slug {TO_END} {LIVE}"), [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .into_iter().map(|(run, card)| runs::change(tx, &run, |r| r.state = runs::Phase::Ending).map(|_| card)).collect()
 }
 
 /// The project's Design reviewer; none: not chosen.
 pub(crate) fn reviewer(tx: &Transaction, project: &str) -> Result<Option<Agent>, String> {
-    records::chosen(tx, project)?.map(|id| agents::in_project(tx, &id, project)).transpose().map(Option::flatten)
+    settings::read(tx, project)?.settings.tiers.design().map(|id| agents::in_project(tx, id, project)).transpose().map(Option::flatten)
 }
 
-/// A gate whose review may start now, but for what git and Dispatcher say.
-pub(crate) struct Due { pub task: Task, pub tier: u8, gate: Gate }
+/// A gate whose review may start now, but for what git and the reviewer's place say.
+pub(crate) struct Due { pub task: Task, gate: Gate }
 
 impl Due {
+    /// Whether its design is given before a line of it is written.
+    pub fn design_first(&self) -> bool { self.gate.tier == 3 }
+
     /// The commit Verify refused last.
     pub fn submitted(&self) -> Option<&str> { self.gate.submitted.as_deref() }
 }
 
-pub(crate) fn due(tx: &Transaction, at: i64) -> Result<Vec<Due>, String> {
+/// The due gates, by their tasks' IDs, but those whose agent heard already why no review starts.
+pub(crate) fn due(tx: &Transaction, at: i64) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for (gate, task) in super::open(tx)? {
-        if wants(tx, &gate, &task, at)? { out.push(Due { tier: gate.tier, task, gate }); }
+    for (gate, task) in super::open(tx, None)? {
+        if !wants(tx, &gate, &task, at)? { continue; }
+        let quiet = match free(tx, &gate, &task, at)? {
+            Ok(_) => false,
+            Err((kind, _)) => ops::noticed(tx, &author(tx, &gate.project)?, &task.key, "unavailable", &once(kind, &gate))?,
+        };
+        if !quiet { out.push(task.id); }
     }
     Ok(out)
+}
+
+/// The project's reviewer when it can look at `gate`'s design now; else the kind of what keeps it, and its words.
+fn free(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Result<Result<Agent, (&'static str, String)>, String> {
+    let Some(agent) = reviewer(tx, &gate.project)? else { return Ok(Err(("none", NONE.into()))) };
+    if !left(tx, gate)? { return Ok(Err(("used", used(tx, gate)?))); }
+    Ok(match crate::dispatcher::no_review_room(tx, &agent, task, at)? {
+        Some(full) => Err(full),
+        None => Ok(agent),
+    })
 }
 
 fn wants(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Result<bool, String> {
     let at_work = matches!(task.status.as_str(), "IN PROGRESS" | INTEGRATION) && task.archived_at.is_none() && task.project == gate.project;
     // a design that is about to land is final; one still written has its time first
     let ready = if gate.tier == 3 { gate.brief.is_some() && gate.uncovered().is_empty() } else { task.status == INTEGRATION || at >= gate.deadline };
-    Ok(at_work && ready && gate.status == "waiting" && live(tx, gate)?.is_none() && standing(tx, gate)?.is_none() && super::on(tx, &gate.project)?)
+    Ok(at_work && ready && gate.status == "waiting" && live(tx, gate)?.is_none() && standing(tx, gate)?.is_none() && !rests(tx, gate, at)?
+        && super::on(tx, &gate.project)?)
 }
 
 /// The commits a review reads: the one its change left the target at, and its newest.
 pub(crate) type Commits = Option<(String, String)>;
 
-/// The gate of task `key`, still due, with a look left; one with none left says so.
-pub(crate) fn still_due(tx: &Transaction, id: &str, at: i64) -> Result<Option<Due>, String> {
+/// What a look at task `id` comes to.
+pub(crate) enum Found {
+    /// no review is due by now
+    Nothing,
+    /// none starts, which its agent just heard
+    Told,
+    Ready(Box<Due>, Agent),
+}
+
+/// The gate of task `id` when its review may still start; what keeps it is said once.
+pub(crate) fn still_due(tx: &Transaction, id: &str, at: i64) -> Result<Found, String> {
     let task = ops::get(tx, id)?;
-    let Some(gate) = get(tx, &task.key)? else { return Ok(None) };
-    if !wants(tx, &gate, &task, at)? { return Ok(None); }
-    let due = Due { tier: gate.tier, task, gate };
-    if !left(tx, &due.gate)? {
-        unavailable(tx, &due, "used", &used(tx, &due.gate)?, at)?;
-        return Ok(None);
+    let Some(gate) = get(tx, &task.key)? else { return Ok(Found::Nothing) };
+    if !wants(tx, &gate, &task, at)? { return Ok(Found::Nothing); }
+    match free(tx, &gate, &task, at)? {
+        Ok(agent) => Ok(Found::Ready(Box::new(Due { task, gate }), agent)),
+        Err((kind, why)) => unavailable(tx, &Due { task, gate }, kind, &why, at),
     }
-    Ok((!rests(tx, &due.gate, at)?).then_some(due))
 }
 
 /// Whether the last look ended without a verdict a moment ago.
@@ -160,23 +189,25 @@ fn used(tx: &Transaction, gate: &Gate) -> Result<String, String> {
 /// Why the last look ended without a verdict, if it did.
 fn last_why(tx: &Transaction, gate: &Gate) -> Result<Option<String>, String> {
     let Some((card, Some(_))) = looks(tx, gate)?.into_iter().next() else { return Ok(None) };
-    let id: String = tx.query_row("SELECT slug FROM tasks WHERE id = ?1", [card], |r| r.get(0)).map_err(sql)?;
-    let failure = failure::of(tx, &ops::get(tx, &id)?)?;
+    let failure = failure::of(tx, &ops::get(tx, &card)?)?;
     Ok(failure.and_then(|f| Some(f["why"].as_str()?.lines().next().unwrap_or_default().to_string())))
 }
+
+/// Whether what keeps a review passes by itself.
+fn passes(kind: &str) -> bool { matches!(kind, "slot" | "limit") }
 
 /// The mark of a reason said once for one design.
 pub(super) fn once(kind: &str, gate: &Gate) -> String { format!("{kind}@{}", gate.opened) }
 
-/// No review starts for `due`, for `why`: its agent hears each kind of reason once. Whether it was said now.
-pub(crate) fn unavailable(tx: &Transaction, due: &Due, kind: &str, why: &str, at: i64) -> Result<bool, String> {
+/// No review starts for `due`, for `why`: its agent hears each kind of reason once.
+pub(crate) fn unavailable(tx: &Transaction, due: &Due, kind: &str, why: &str, at: i64) -> Result<Found, String> {
     let (by, mark) = (author(tx, &due.gate.project)?, once(kind, &due.gate));
-    if ops::noticed(tx, &by, &due.task.key, "unavailable", &mark)? { return Ok(false); }
-    let text = words::unavailable(&due.task.id, due.tier, why);
-    ops::notice(tx, &by, &due.task.id, &text, json!({"design_gate": "unavailable", "unavailable": mark, "why": why}), at).map(|_| true)
+    if ops::noticed(tx, &by, &due.task.key, "unavailable", &mark)? { return Ok(Found::Nothing); }
+    let text = words::unavailable(&due.task.id, due.gate.tier, passes(kind), why);
+    ops::notice(tx, &by, &due.task.id, &text, json!({"design_gate": "unavailable", "unavailable": mark, "why": why}), at).map(|_| Found::Told)
 }
 
-pub(crate) const NONE: &str = "no Design reviewer is chosen for this project, in its window's Supervisor tab.";
+const NONE: &str = "no Design reviewer is chosen for this project, in its window's Supervisor tab.";
 
 /// The card of a review of `due` by agent `agent`, its run `like` with its first words: the run and the card's ID.
 /// Card and run are one write, so no card stands without a run and no slot is counted free twice.
@@ -195,7 +226,7 @@ pub(crate) fn start(tx: &Transaction, due: &Due, agent: &Agent, mut like: runs::
     like.prompt = Some(words::first_words(&card.id, &task.id));
     let run = runs::add(tx, &like, std::slice::from_ref(&card.key), runs::Started::of(runs::How::Review), at)?;
     ops::log(tx, &task.key, &by, "told", &format!("{} reviews its design in {}.", agent.name, card.id), Some(&json!({"design_gate": "review",
-        "card": card.key, "tier": gate.tier, "paths": json!(paths).to_string(), "commits": commits})), at)?;
+        "card": card.key, "tier": gate.tier, "paths": paths})), at)?;
     tx.execute("UPDATE supervisor_design_gates SET blocker = ?2, owner_question = NULL WHERE task = ?1", (&gate.key, &card.key)).map_err(sql)?;
     Ok((card.id, run))
 }
@@ -208,16 +239,11 @@ pub(super) fn landed_said(tx: &Transaction, key: &str) -> Result<bool, String> {
 
 /// What the task's agent hears once its design is given: who looks and when, or why none does.
 pub(super) fn next(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Result<String, String> {
-    let why = match reviewer(tx, &gate.project)? {
-        None => NONE.to_string(),
-        Some(_) if !left(tx, gate)? => used(tx, gate)?,
-        Some(agent) => return Ok(match crate::dispatcher::no_review_room(tx, &agent, task, at)? {
-            Some((_, why)) => format!("{} reviews it once it can: now {why} {}", agent.name, words::arrange(&task.id, gate.tier)),
-            None => format!("{} reviews it {}; the verdict comes as a comment on {}.", agent.name,
-                if gate.tier == 3 { "within a minute" } else { "within a minute of its commit" }, task.id),
-        }),
-    };
-    Ok(words::unavailable(&task.id, gate.tier, &why))
+    Ok(match free(tx, gate, task, at)? {
+        Ok(agent) => format!("{} reviews it {}; the verdict comes as a comment on {}.", agent.name,
+            if gate.tier == 3 { "within a minute" } else { "within a minute of its commit" }, task.id),
+        Err((kind, why)) => words::unavailable(&task.id, gate.tier, passes(kind), &why),
+    })
 }
 
 /// Where a design's review stands, for the owner's eyes; of one that does not start, why.
@@ -228,8 +254,7 @@ pub(super) fn state(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Resu
         return Ok(format!("{name} reviews it in {}.{then}", card.id));
     }
     if gate.status == "escalated" {
-        let id: Option<String> = tx.query_row("SELECT slug FROM tasks WHERE id = ?1", [&gate.blocker], |r| r.get(0)).optional().map_err(sql)?;
-        return Ok(format!("It was reviewed and approved; its sign-off is yours, in {}.", id.unwrap_or_default()));
+        return Ok(format!("It was reviewed and approved; its sign-off is yours, in {}.", slug(tx, gate.blocker.as_deref().unwrap_or_default())?));
     }
     if let Some(v) = standing(tx, gate)?.filter(|v| !v.approved) {
         return Ok(format!("{} asked for changes; its agent has not had them looked at again.", v.reviewer));
@@ -237,10 +262,11 @@ pub(super) fn state(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Resu
     if gate.tier == 3 && (gate.brief.is_none() || !gate.uncovered().is_empty()) {
         return Ok("Its agent has not given the design yet.".into());
     }
-    let Some(agent) = reviewer(tx, &gate.project)? else { return Ok(format!("No review starts: {NONE}")) };
-    if !left(tx, gate)? { return Ok(format!("No review starts: {}", used(tx, gate)?)); }
-    if let Some(why) = last_why(tx, gate)? { return Ok(format!("The last review ended without a verdict: {why} {} looks once more.", agent.name)); }
-    if let Some((_, why)) = crate::dispatcher::no_review_room(tx, &agent, task, at)? { return Ok(format!("No review starts: {why}")); }
+    let agent = match (free(tx, gate, task, at)?, last_why(tx, gate)?) {
+        (Err((_, why)), None) | (Err(("none" | "used", why)), _) => return Ok(format!("No review starts: {why}")),
+        (_, Some(why)) => return Ok(format!("The last review ended without a verdict: {why} The reviewer looks once more.")),
+        (Ok(agent), None) => agent,
+    };
     // what only the start itself found: its folder, its hooks
     let place: Option<String> = tx.query_row("SELECT json_extract(data, '$.why') FROM events WHERE task = ?1 AND kind = 'comment' AND json_extract(data, '$.unavailable') = ?2",
         (&gate.key, once("place", gate)), |r| r.get(0)).optional().map_err(sql)?;
@@ -254,7 +280,7 @@ pub(super) fn state(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Resu
 /// The project's designs under review, and the tasks lately DONE without one, for the Supervisor screen.
 pub(in crate::supervisor) fn shown(tx: &Transaction, project: &str, at: i64) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
-    for (gate, task) in super::open(tx)?.into_iter().filter(|(gate, _)| gate.project == project) {
+    for (gate, task) in super::open(tx, Some(project))? {
         out.push(json!({"task": task.id, "title": task.title, "state": state(tx, &gate, &task, at)?}));
     }
     out.extend(rows(tx, "SELECT t.slug, t.shown, e.text FROM events e JOIN tasks t ON t.id = e.task

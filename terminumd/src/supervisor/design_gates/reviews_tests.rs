@@ -15,6 +15,7 @@ fn project(name: &str, chosen: bool) -> Fixture {
     let f = Fixture::new(name);
     f.agent("reviewer");
     f.agent("author");
+    f.write("UPDATE agents SET at_once = 4", []);
     f.write("INSERT INTO project_supervisor (project,enabled,generation,enabled_at) VALUES (?1,1,1,?2)", (PROJECT, NOW - DAY));
     let tiers = if chosen { json!({"design": "reviewer"}) } else { json!({}) };
     f.store.with(|tx| settings::write(tx, PROJECT, 0, serde_json::from_value(json!({"tiers": tiers,
@@ -23,7 +24,7 @@ fn project(name: &str, chosen: bool) -> Fixture {
 }
 
 fn hit(tier: Tier, paths: &[&str]) -> Match {
-    Match { tier, existing_review: false, evidence: "Diff".into(), paths: paths.iter().map(|p| p.to_string()).collect() }
+    Match { tier, existing_review: false, paths: paths.iter().map(|p| p.to_string()).collect() }
 }
 
 /// A task at work in `author`'s session, its diff at `tier`.
@@ -35,11 +36,16 @@ fn gated(tx: &Transaction, title: &str, tier: Tier, paths: &[&str]) -> Task {
     t
 }
 
-fn due_ids(tx: &Transaction, at: i64) -> Vec<String> { due(tx, at).unwrap().into_iter().map(|d| d.task.id).collect() }
+fn due_ids(tx: &Transaction, at: i64) -> Vec<String> { due(tx, at).unwrap() }
+
+/// `t`'s gate when its review may start, said to its agent when none does.
+fn ready(tx: &Transaction, t: &Task, at: i64) -> Option<Box<Due>> {
+    match still_due(tx, &t.id, at).unwrap() { Found::Ready(due, _) => Some(due), _ => None }
+}
 
 /// The review of `t` started at `at`, its session in pane `review:<card>`.
 fn begin(tx: &Transaction, t: &Task, at: i64) -> (Task, String) {
-    let due = still_due(tx, &t.id, at).unwrap().expect("its review is due");
+    let due = ready(tx, t, at).expect("its review is due");
     let agent = reviewer(tx, PROJECT).unwrap().unwrap();
     let like = runs::Run::of(&agent, None, "/srv".into(), PROJECT.into(), None);
     let (card, run) = start(tx, &due, &agent, like, &Some((SHA.into(), SHA.into())), at).unwrap();
@@ -141,7 +147,7 @@ fn ac251_a_verdict_reaches_the_task_s_agent_and_the_reviewer_looks_twice_at_most
         assert!(told(tx, &t, "changes")[1].contains("two looks"));
         assert!(ask(tx, &t, LATE + 200)?.contains("two looks"));
         assert_eq!(due_ids(tx, LATE + 200).len(), 1);
-        assert!(still_due(tx, &t.id, LATE + 200)?.is_none() && still_due(tx, &t.id, LATE + 230)?.is_none(), "never a third run");
+        assert!(ready(tx, &t, LATE + 200).is_none() && due_ids(tx, LATE + 230).is_empty(), "never a third run");
         assert_eq!(told(tx, &t, "unavailable").len(), 1, "said once");
         // the author has another agent review it and records that
         assert!(verdict(tx, &t, t.session.as_deref().unwrap(), "approved", json!({}), LATE + 300).unwrap_err().contains("reviewer"));
@@ -171,13 +177,13 @@ fn ac251_a_review_that_stops_or_fails_leaves_the_board_and_is_tried_once_more() 
             assert!(gates::due(tx)?);
             gates::advance(tx, LATE + 6)?;
             assert_eq!(phase(tx, &run), runs::Phase::Ending, "Dispatcher ends its agent");
-            assert!(still_due(tx, &t.id, LATE + 7)?.is_none(), "a rest first: what failed it may pass");
+            assert!(ready(tx, &t, LATE + 7).is_none(), "a rest first: what failed it may pass");
             let state = shown(tx, PROJECT, LATE + 7)?[0]["state"].as_str().unwrap().to_string();
             assert!(state.contains("ended without a verdict") && state.contains("looks once more"), "{state}");
             let (_, second) = begin(tx, &t, LATE + 5 + RETRY);
             runs::change(tx, &second, |r| r.state = runs::Phase::Closed)?;             // its window went, nothing said why
             gates::advance(tx, LATE + 2 * RETRY)?;
-            assert!(still_due(tx, &t.id, LATE + 4 * RETRY)?.is_none());
+            assert!(ready(tx, &t, LATE + 4 * RETRY).is_none());
             let said = told(tx, &t, "unavailable");
             assert!(said.len() == 1 && said[0].contains("two looks") && said[0].contains("without a verdict"), "{said:?}");
             asks_no_human(tx);
@@ -278,8 +284,8 @@ fn ac251_no_reviewer_no_room_and_no_limit_left_are_said_once_and_ask_no_human() 
     project("design-none", false).store.with(|tx| {
         let t = gated(tx, "Change the route", Tier::T2, &[FILE]);
         assert!(told(tx, &t, "wanted")[0].contains("No Design reviewer is chosen for this project"));
-        let due = still_due(tx, &t.id, LATE)?.unwrap();
-        assert!(!unavailable(tx, &due, "none", NONE, LATE)?, "its first notice said it");
+        assert!(ready(tx, &t, LATE).is_none() && due_ids(tx, LATE).is_empty(), "nothing to start");
+        assert!(told(tx, &t, "unavailable").is_empty(), "its first notice said it");
         assert!(shown(tx, PROJECT, LATE)?[0]["state"].as_str().unwrap().contains("no Design reviewer is chosen"));
         ops::move_to(tx, HUMAN, &t.id, "DONE", LATE + 1)?;
         gates::advance(tx, LATE + 2)?;
@@ -297,9 +303,10 @@ fn ac251_no_reviewer_no_room_and_no_limit_left_are_said_once_and_ask_no_human() 
         let agent = reviewer(tx, PROJECT)?.unwrap();
         let (kind, why) = no_review_room(tx, &agent, &two, LATE)?.unwrap();
         assert!(kind == "slot" && why.contains(&card.id), "{why}");
-        let due = still_due(tx, &two.id, LATE)?.unwrap();
-        assert!(unavailable(tx, &due, kind, &why, LATE)? && !unavailable(tx, &due, kind, &why, LATE + 15)?);
-        assert!(told(tx, &two, "unavailable")[0].contains("Have another agent review it"));
+        assert!(ready(tx, &two, LATE).is_none() && ready(tx, &two, LATE + 15).is_none() && due_ids(tx, LATE + 30).is_empty(), "said once, then quiet");
+        assert_eq!(told(tx, &two, "unavailable").len(), 1);
+        let said = &told(tx, &two, "unavailable")[0];
+        assert!(said.contains("starts by itself once it can") && said.contains("Have another agent review it"), "{said}");
         verdict(tx, &one, &format!("review:{}", card.id), "approved", json!({}), LATE + 60)?;
         let run = runs::last_of(tx, &card.key)?.unwrap();
         runs::change(tx, &run.id, |r| r.state = runs::Phase::Closed)?;

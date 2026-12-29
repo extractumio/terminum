@@ -10,12 +10,12 @@ use rusqlite::Transaction;
 use super::{api, auto, places, pool, runs::Run, store, usage, Held};
 use crate::app::Shared;
 use crate::http::off;
-use crate::supervisor::design_gates::reviews::{self, Commits, Due};
+use crate::supervisor::design_gates::reviews::{self, Commits, Due, Found};
 use crate::supervisor::surfaces;
-use crate::tasks::{agents::Agent, api::told, failure::{self, Cause}, integration_queue, ops::{now, Task}, store::DISPATCHER};
+use crate::tasks::{agents::Agent, api::told, failure::Cause, integration_queue, ops::{now, Task}};
 
-/// How often a due gate's tree and room are looked at.
-pub(super) const LOOK: Duration = Duration::from_secs(15);
+/// How often the due gates are looked at: each look reads its task's tree with git.
+pub(super) const LOOK: Duration = Duration::from_secs(30);
 
 /// What keeps `agent` from starting a review of `task` now: its kind and its words.
 pub(crate) fn no_review_room(tx: &Transaction, agent: &Agent, task: &Task, at: i64) -> Result<Option<(&'static str, String)>, String> {
@@ -33,9 +33,8 @@ pub(super) fn look(app: &Shared) {
     tokio::spawn(async move {
         let a = app.clone();
         let due = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| reviews::due(tx, now()))).await;
-        for gate in due.unwrap_or_else(|error| { tracing::warn!(event = "dispatcher.design_review", %error); Vec::new() }) {
-            let id = gate.task.id.clone();
-            if let Err(error) = review(&app, gate).await {
+        for id in due.unwrap_or_else(|error| { tracing::warn!(event = "dispatcher.design_review", %error); Vec::new() }) {
+            if let Err(error) = review(&app, &id).await {
                 tracing::warn!(event = "dispatcher.design_review", task = %id, %error);
             }
         }
@@ -43,50 +42,46 @@ pub(super) fn look(app: &Shared) {
     });
 }
 
-/// Starts the review of `gate`, or says why it does not.
-async fn review(app: &Shared, gate: Due) -> Result<(), String> {
-    let id = gate.task.id.clone();
-    let wanted = id.clone();
-    let Some((gate, agent)) = store(app, move |tx| {
-        let Some(gate) = reviews::still_due(tx, &wanted, now())? else { return Ok(None) };
-        let agent = reviews::reviewer(tx, &gate.task.project)?;
-        if agent.is_none() { reviews::unavailable(tx, &gate, "none", reviews::NONE, now())?; }
-        Ok(agent.map(|agent| (gate, agent)))
-    }).await? else {
-        told(app, &id);
-        return Ok(());
+/// Starts the review of `id`'s design, or says why none starts.
+async fn review(app: &Shared, id: &str) -> Result<(), String> {
+    let wanted = id.to_string();
+    let (gate, agent) = match store(app, move |tx| reviews::still_due(tx, &wanted, now())).await? {
+        Found::Ready(gate, agent) => (gate, agent),
+        Found::Told => { told(app, id); return Ok(()); }
+        Found::Nothing => return Ok(()),
     };
     let Some(commits) = committed(app, &gate).await? else { return Ok(()) };
-    let (project, chosen) = (gate.task.project.clone(), agent.id.clone());
+    let project = gate.task.project.clone();
     let place = async {
-        let place = places::place(app, &project, Some(chosen)).await?;
+        let place = places::place(app, &project, Some(agent.id)).await?;
         places::local(place.1.as_deref(), || format!("{} runs on another host, and a review reads this Mac's checkout.", place.0.name))?;
         Ok::<_, String>(place)
     }.await;
-    let (wanted, folder) = (id.clone(), place.as_ref().map(|p| p.2.clone()).unwrap_or_default());
+    let (wanted, folder) = (id.to_string(), place.as_ref().map(|p| p.2.clone()).unwrap_or_default());
     let here = place.as_ref().map(|p| p.0.clone()).map_err(Clone::clone);
-    // the place, the limits, the slot and the gate are judged anew with the write that takes them
-    let started = store(app, move |tx| {
-        let Some(gate) = reviews::still_due(tx, &wanted, now())? else { return Ok(None) };
-        let agent = match here {
-            Ok(agent) => agent,
-            Err(why) => return reviews::unavailable(tx, &gate, "place", &why, now()).map(|_| None),
+    // the gate, the choice, the limits and the slot are judged anew with the write that takes them
+    let (found, started) = store(app, move |tx| {
+        let (gate, agent) = match reviews::still_due(tx, &wanted, now())? {
+            Found::Ready(gate, agent) => (gate, agent),
+            other => return Ok((other, None)),
         };
-        let current = reviews::reviewer(tx, &gate.task.project)?.is_some_and(|a| a.id == agent.id && a.line == agent.line);
-        if !current { return Ok(None); }                 // chosen anew meanwhile: the next look starts on that one
-        if let Some((kind, why)) = no_review_room(tx, &agent, &gate.task, now())? {
-            return reviews::unavailable(tx, &gate, kind, &why, now()).map(|_| None);
+        match here {
+            Err(why) => Ok((reviews::unavailable(tx, &gate, "place", &why, now())?, None)),
+            // chosen anew meanwhile: the next look starts on that one
+            Ok(here) if here.id != agent.id || here.line != agent.line => Ok((Found::Nothing, None)),
+            Ok(agent) => {
+                let like = Run::of(&agent, None, folder, gate.task.project.clone(), None);
+                Ok((Found::Told, Some(reviews::start(tx, &gate, &agent, like, &commits, now())?)))
+            }
         }
-        let like = Run::of(&agent, None, folder, gate.task.project.clone(), None);
-        reviews::start(tx, &gate, &agent, like, &commits, now()).map(Some)
     }).await?;
-    told(app, &id);
+    if matches!(found, Found::Told) { told(app, id); }
     let (Some((card, run)), Ok((agent, _, dir, server))) = (started, place) else { return Ok(()) };
     told(app, &card);
-    let start = places::Start { run, server, project: gate.task.project.clone(), dir, agent, grid: None };
+    let start = places::Start { run, server, project, dir, agent, grid: None };
     if let Err(why) = start.launch(app, std::slice::from_ref(&card)).await {
         let id = card.clone();
-        store(app, move |tx| failure::fail(tx, DISPATCHER, &id, Cause::NotStarted, &format!("It did not start: {why}"), now())).await?;
+        store(app, move |tx| super::fail_one(tx, &id, Cause::NotStarted, &format!("It did not start: {why}"))).await?;
     }
     told(app, &card);
     Ok(())
@@ -101,7 +96,7 @@ async fn committed(app: &Shared, gate: &Due) -> Result<Option<Commits>, String> 
         let layout = app.layout.read();
         crate::integrate::notices::tree_dir(crate::page::marks::find_item(&layout, &key)?)
     });
-    let (a, first, submitted) = (app.clone(), gate.tier == 3, gate.submitted().map(str::to_string));
+    let (a, first, submitted) = (app.clone(), gate.design_first(), gate.submitted().map(str::to_string));
     let found = off(move || surfaces::design_of(&a.tasks, &project, queued.as_deref(), tree.as_deref(), submitted.as_deref())).await?;
     Ok((found.is_some() || first).then_some(found))
 }
