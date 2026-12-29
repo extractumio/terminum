@@ -89,8 +89,8 @@ product behavior needs its spec first (§7) and is out of a retro's scope unless
 ## 6. Review
 
 By CLAUDE.md §7's reviewer, within its limit: the diff, the patterns and their evidence; it
-must not edit, run anything but read-only `git` and `grep`, or use the network. Apply what
-holds; record rejected advice with reasons in the ledger (CLAUDE.md §7).
+must not edit, run anything but read-only `git` and `grep`, or use the network. Settle
+each finding by §7; the ledger gets the rejected advice with reasons and the IDs of the tasks made.
 
 ## 7. Verify, log, report
 
