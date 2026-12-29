@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use super::journal::{self, Outcome};
 use super::seat::{self, Seat};
 use crate::app::Shared;
 use crate::cli::{agentsetup, Ctx};
@@ -93,14 +94,16 @@ pub async fn start(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> 
         Ok(()) => store(app, move |tx| seat::starting(tx, &p, &k, &m, &w, &y, ops::now())).await,
         Err(why) => Err(why),
     };
-    if !matches!(on, Ok(true)) {
+    let Ok(Some(row)) = on else {
         if fresh {
             let _ = while_marked(&server, &pane, (MARK, &mark), &format!("kill-pane -t {pane}")).await;
         }
         return on.map(drop);                            // turned off, or heard of, meanwhile: nothing starts
-    }
+    };
     let started = while_marked(&server, &pane, (MARK, &mark), &format!("set-option -p -u -t {pane} @terminum-exit ; respawn-pane -k -t {pane} {run}")).await;
     crate::inputs::wrote(app, Who { sender: DISPATCHER, component: "boss.start", ..Default::default() }, "launch", &server, &pane, &line, started.clone().err(), Some((&project, &name)));
+    let (outcome, said) = match &started { Ok(()) => (Outcome::Done, String::new()), Err(why) => (Outcome::Refused, format!("tmux did not start it: {why}")) };
+    store(app, move |tx| journal::end(tx, row, outcome, &said, None, ops::now())).await?;
     started
 }
 

@@ -1,80 +1,59 @@
 -- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
--- What a project's Boss may read of its sessions (terminum-boss.md AC-330); times in unix ms. Of a transcript's text
--- nothing is here.
-
--- A pane of a project from its start to its close: what is known of its session hangs on this row, never on the
--- pane's key, which a tmux server started anew gives to another pane. `project`: the one it is in, or was last.
--- `gone`: its server is no more, its key another's.
-CREATE TABLE session_lives (
-  id INTEGER PRIMARY KEY,
-  pane_key TEXT NOT NULL,
-  project TEXT REFERENCES projects ON DELETE SET NULL,
-  gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0, 1))
-);
-CREATE UNIQUE INDEX session_lives_key ON session_lives (pane_key) WHERE gone = 0;
-
--- When it was in which project, none once that was deleted, and its pane's key then, which a tmux server made again
--- changes; `ended_at` NULL: it is.
-CREATE TABLE session_stays (
-  id INTEGER PRIMARY KEY,
-  life INTEGER NOT NULL REFERENCES session_lives ON DELETE CASCADE,
-  project TEXT REFERENCES projects ON DELETE SET NULL,
-  pane_key TEXT NOT NULL,
-  began_at INTEGER NOT NULL,
+-- The Boss's journal (terminum-boss.md AC-321): a row for each act, look, wake and event of its seat (`kind`), whose
+-- project may be deleted before it (no reference). `what`: the tool or the event; `task`, `session`: on whom, a task's ID
+-- or a session's title; `typed`: the words typed into a session, no other argument's text. `outcome`: done, refused, or
+-- partly (refused, and what it had written stays); NULL: opened before the call ran, no end recorded. `lasting`: it cannot
+-- be undone. A row takes its end once; then nothing changes it, and nothing deletes it for 180 days. An upgrade that
+-- loses or changes a row fails (tasks/store.rs); one that makes these tables anew makes their triggers anew too.
+CREATE TABLE boss_journal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  what TEXT NOT NULL,
+  task TEXT,
+  session TEXT,
+  why TEXT,
+  typed TEXT,
+  outcome TEXT,
+  result TEXT,
+  lasting INTEGER NOT NULL DEFAULT 0 CHECK (lasting IN (0, 1)),
   ended_at INTEGER
 );
-CREATE INDEX session_stays_life ON session_stays (life);
-CREATE INDEX session_stays_project ON session_stays (project);
+CREATE INDEX boss_journal_project ON boss_journal (project, id);
+CREATE INDEX boss_journal_kind ON boss_journal (project, kind, id);
 
--- An agent's conversation, as its hooks named it: its ID and its transcript's path.
-CREATE TABLE conversations (
-  id INTEGER PRIMARY KEY,
-  agent TEXT NOT NULL,
-  session TEXT NOT NULL,
-  path TEXT NOT NULL,
-  UNIQUE (agent, session)
+-- The owner's remarks on a row, for the Boss's next wake. Their reference has no action: a table dropped to be made
+-- anew then fails, where a cascade would take every remark in silence.
+CREATE TABLE boss_remarks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  row INTEGER NOT NULL REFERENCES boss_journal,
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL
 );
+CREATE INDEX boss_remarks_row ON boss_remarks (row);
 
--- Where it ran, each from its beginning until the next: `life` NULL in a pane of no project, or one long closed.
-CREATE TABLE conversation_runs (
-  id INTEGER PRIMARY KEY,
-  conversation INTEGER NOT NULL REFERENCES conversations ON DELETE CASCADE,
-  life INTEGER REFERENCES session_lives ON DELETE SET NULL,
-  began_at INTEGER NOT NULL
-);
-CREATE INDEX conversation_runs_conversation ON conversation_runs (conversation);
-CREATE INDEX conversation_runs_life ON conversation_runs (life);
+-- INSERT OR REPLACE takes the old row away and fires no trigger of a deletion.
+CREATE TRIGGER boss_journal_once BEFORE INSERT ON boss_journal
+WHEN EXISTS (SELECT 1 FROM boss_journal WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, 'A row of the Boss''s journal is not changed.'); END;
 
--- Who began a turn, by the ID its agent gives it.
-CREATE TABLE conversation_turns (
-  conversation INTEGER NOT NULL REFERENCES conversations ON DELETE CASCADE,
-  turn TEXT NOT NULL,
-  sender TEXT NOT NULL,
-  PRIMARY KEY (conversation, turn)
-) WITHOUT ROWID;
+CREATE TRIGGER boss_remarks_once BEFORE INSERT ON boss_remarks
+WHEN EXISTS (SELECT 1 FROM boss_remarks WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, 'A remark on the Boss''s journal is not changed.'); END;
 
--- The Boss's cursor in a session's conversation: `place` how far each of its files was read and the last ended turn
--- given (JSON), `at` that turn's time.
-CREATE TABLE boss_reads (
-  project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
-  life INTEGER NOT NULL REFERENCES session_lives ON DELETE CASCADE,
-  conversation INTEGER NOT NULL REFERENCES conversations ON DELETE CASCADE,
-  place TEXT NOT NULL,
-  at INTEGER NOT NULL,
-  PRIMARY KEY (project, life, conversation)
-) WITHOUT ROWID;
+CREATE TRIGGER boss_journal_sealed BEFORE UPDATE ON boss_journal
+WHEN OLD.outcome IS NOT NULL OR NEW.outcome IS NULL OR (OLD.task IS NOT NULL AND NEW.task IS NOT OLD.task)
+  OR (NEW.id, NEW.project, NEW.at, NEW.kind, NEW.what, NEW.session, NEW.why, NEW.typed) IS NOT (OLD.id, OLD.project, OLD.at, OLD.kind, OLD.what, OLD.session, OLD.why, OLD.typed)
+BEGIN SELECT RAISE(ABORT, 'A row of the Boss''s journal is not changed.'); END;
 
--- The Boss's card of a session, and the page of its history it was given last (JSON).
-CREATE TABLE boss_sessions (
-  project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
-  life INTEGER NOT NULL REFERENCES session_lives ON DELETE CASCADE,
-  card TEXT,
-  card_at INTEGER,
-  page TEXT,
-  PRIMARY KEY (project, life)
-) WITHOUT ROWID;
+CREATE TRIGGER boss_journal_kept BEFORE DELETE ON boss_journal
+WHEN OLD.at > unixepoch() - 180 * 86400
+BEGIN SELECT RAISE(ABORT, 'A row of the Boss''s journal is kept 180 days.'); END;
 
--- The sessions of today. Which project a conversation of theirs was in before, nobody kept: each is read from its next
--- prompt on.
-INSERT INTO session_lives (pane_key, project) SELECT pane_key, project FROM project_members;
-INSERT INTO session_stays (life, project, pane_key, began_at) SELECT id, project, pane_key, 0 FROM session_lives;
+CREATE TRIGGER boss_remarks_sealed BEFORE UPDATE ON boss_remarks
+BEGIN SELECT RAISE(ABORT, 'A remark on the Boss''s journal is not changed.'); END;
+
+CREATE TRIGGER boss_remarks_kept BEFORE DELETE ON boss_remarks
+WHEN (SELECT at FROM boss_journal WHERE id = OLD.row) > unixepoch() - 180 * 86400
+BEGIN SELECT RAISE(ABORT, 'A remark is kept as long as its row.'); END;

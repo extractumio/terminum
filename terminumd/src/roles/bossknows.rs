@@ -9,11 +9,11 @@ use super::bossread::turns;
 use super::{arg, Actor, DATA};
 use crate::agentapi::plan_lines;
 use crate::app::Shared;
-use crate::boss::lives;
+use crate::boss::{journal, lives};
 use crate::cli::commands::plural;
 use crate::plans::{Details, Row};
 use crate::tasks::api::store;
-use crate::tasks::ops::sql;
+use crate::tasks::ops::{now, sql};
 use crate::tasks::store::HUMAN;
 use crate::tmux::agentstate::State;
 use crate::inputs::now_ms;
@@ -67,8 +67,8 @@ pub(super) fn since(app: &Shared, key: &str, came: i64) -> String {
     format!("It came to your project from another one, {}: what it did before is not shown, nor its screen, which may still hold it. get_history reads what it did here.\n\nIts plan:\n{plan}", when(came))
 }
 
-/// note {session}: the Boss's card of a session, in place of the one before.
-pub(super) async fn note(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
+/// note {session}: the Boss's card of a session, in place of the one before. `row`: the journal's, ended with it (AC-321).
+pub(super) async fn note(app: &Shared, actor: &Actor, args: &Value, row: Option<i64>) -> Result<String, String> {
     let text = crate::sent::redact(arg(args, "text")?);
     if text.split_whitespace().count() > CARD_WORDS {
         return Err(format!("A card is at most {CARD_WORDS} words: what you would want to know of the session a month from now."));
@@ -83,6 +83,9 @@ pub(super) async fn note(app: &Shared, actor: &Actor, args: &Value) -> Result<St
             return Err("A card is of another session: a chapter has its own note.".into());
         }
         tx.execute("INSERT INTO boss_sessions (project, life, card, card_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET card = ?3, card_at = ?4", (&project, asked.session.life, text, now_ms())).map_err(sql)?;
+        if let Some(row) = row {
+            journal::done(tx, row, "The Boss's card of it is kept.", None, now())?;
+        }
         Ok(asked.name)
     }).await?;
     Ok(format!("Your card of {name} is kept: get_session gives it back."))

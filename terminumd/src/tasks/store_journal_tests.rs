@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+//! No migration after the journal's edits or erases a row of it, or leaves it unguarded (terminum-boss.md AC-321).
+
+use super::*;
+
+const ROWS: &str = "SELECT json_array(id, project, at, kind, what, task, session, why, typed, outcome, result, lasting, ended_at) FROM boss_journal ORDER BY id";
+const REMARKS: &str = "SELECT json_array(id, row, text, at) FROM boss_remarks ORDER BY id";
+/// What the guards refuse, each on a row under 180 days old.
+const CHANGES: [&str; 7] = ["UPDATE boss_journal SET why = 'x'", "UPDATE boss_journal SET result = 'x' WHERE outcome IS NOT NULL", "DELETE FROM boss_journal",
+    "INSERT OR REPLACE INTO boss_journal (id, project, at, kind, what) VALUES (1, 'api', 1, 'act', 'x')", "INSERT OR REPLACE INTO boss_remarks (id, row, text, at) VALUES (1, 1, 'x', 1)",
+    "UPDATE boss_remarks SET text = 'x'", "DELETE FROM boss_remarks"];
+
+fn read(conn: &Connection, query: &str) -> Vec<String> {
+    conn.prepare(query).unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+/// A store as the journal's own migration left it, with rows and a remark; and that migration's version.
+fn journaled(tag: &str) -> (Connection, PathBuf, usize) {
+    // from an empty file: the tests' own store has run every migration already
+    let path = crate::testutil::fresh_dir(tag).join("kanban.sqlite");
+    let mut conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let version = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE boss_journal")).expect("the journal's migration") + 1;
+    upgrade(&mut conn, &path, &MIGRATIONS[..version]).unwrap();
+    conn.execute_batch("INSERT INTO boss_journal (project, at, kind, what, task, why, outcome, result, ended_at) VALUES
+            ('api', unixepoch(), 'act', 'add_comment', 'API-1', 'it is due', 'done', 'Comment kept on API-1.', unixepoch()), ('gone', unixepoch(), 'act', 'run_task', NULL, 'it is due', NULL, NULL, NULL);
+        INSERT INTO boss_remarks (row, text, at) VALUES (1, 'Not again.', 5);").unwrap();
+    (conn, path, version)
+}
+
+#[test]
+fn ac321_every_later_migration_leaves_the_journal_as_it_was() {
+    let (mut conn, path, _) = journaled("journal-later");
+    let was = (read(&conn, ROWS), read(&conn, REMARKS));
+    upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
+    assert_eq!((read(&conn, ROWS), read(&conn, REMARKS)), was);
+    for change in CHANGES {
+        assert!(conn.execute(change, []).is_err(), "unguarded: {change}");
+    }
+    assert_eq!((read(&conn, ROWS), read(&conn, REMARKS)), was);
+}
+
+#[test]
+fn ac321_an_upgrade_that_loses_or_changes_a_row_fails_whole() {
+    let (mut conn, path, version) = journaled("journal-rebuilt");
+    let was = (read(&conn, ROWS), read(&conn, REMARKS));
+    let after = |step: &'static str| MIGRATIONS[..version].iter().copied().chain([step]).collect::<Vec<_>>();
+    let anew = |rows: &str| format!("CREATE TABLE kept AS SELECT * FROM boss_remarks; DROP TABLE boss_remarks; CREATE TABLE anew AS {rows}; DROP TABLE boss_journal;
+        ALTER TABLE anew RENAME TO boss_journal; ALTER TABLE kept RENAME TO boss_remarks;").leak() as &'static str;
+    for (what, step) in [("both tables", "DROP TABLE boss_remarks; DROP TABLE boss_journal;"), ("the remarks", "DROP TABLE boss_remarks; CREATE TABLE boss_remarks (id, row, text, at);"),
+        ("a row with no remark", anew("SELECT * FROM boss_journal WHERE outcome IS NOT NULL")), ("a row's words", anew("SELECT id, project, at, kind, what, task, session, 'x' AS why, typed, outcome, result, lasting, ended_at FROM boss_journal"))] {
+        assert!(upgrade(&mut conn, &path, &after(step)).is_err(), "{what}");
+        assert_eq!((read(&conn, ROWS), read(&conn, REMARKS)), was, "{what}");
+        assert!(conn.execute("DELETE FROM boss_journal", []).is_err(), "{what}: its guards stand");
+    }
+    upgrade(&mut conn, &path, &after(anew("SELECT * FROM boss_journal"))).unwrap();     // the same rows in a table made anew
+    assert_eq!((read(&conn, ROWS), read(&conn, REMARKS)), was);
+}

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
-use super::super::boss::run;
+use super::super::boss::{run, Call};
 use super::super::bossasked::{asked, cursors, stands, Asked, Cursor};
 use super::super::tests::app;
 use super::super::DATA;
@@ -41,7 +41,7 @@ impl Billing {
         b.app.tasks.with(|tx| {
             seat::change(tx, "api", &Change { on: Some(true), agent: Some("a1".into()), ..Change::default() })?;
             let seat = seat::of(tx, "api")?.unwrap();
-            assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into()], "turned on", 5)?);
+            assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into()], "turned on", 5)?.is_some());
             Ok(())
         }).unwrap();
         b
@@ -63,7 +63,7 @@ impl Billing {
     }
 
     pub async fn call(&self, tool: &str, args: Value) -> Result<String, String> {
-        run(&self.app, SEAT, "api", false, tool, args, None).await
+        run(&self.app, Call { key: SEAT.into(), project: "api".into(), other: false, tool: tool.into(), args, why: None }).await
     }
 
     /// An answer's data.
@@ -237,7 +237,7 @@ async fn ac330_what_is_known_of_a_session_at_one_look() {
     assert!(card.contains("Done. TOKEN=[redacted]") && !card.contains("BILL-12"), "{card}");
     assert!(b.call("note", json!({"session": "%7", "text": "word ".repeat(101)})).await.unwrap_err().starts_with("A card is at most 100 words"));
     assert!(b.call("note", json!({"session": "%7", "text": "a\u{1b}[31mb"})).await.is_err());
-    assert_eq!(run(&b.app, SEAT, "api", true, "note", json!({"session": "%7", "text": "x"}), None).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
+    assert_eq!(run(&b.app, Call { key: SEAT.into(), project: "api".into(), other: true, tool: "note".into(), args: json!({"session": "%7", "text": "x"}), why: None }).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
 }
 
 #[tokio::test]
@@ -412,4 +412,24 @@ fn ac330_a_moved_sessions_state_is_told_without_its_agents_words() {
     assert_eq!(state(false, asks(), true), "waits for an answer");
     assert_eq!(state(false, Some((State::Failed, "the payroll file".into())), true), "its last turn failed");
     assert_eq!(state(true, asks(), false), "at work");
+}
+
+#[tokio::test]
+async fn ac321_a_card_is_a_row_of_the_journal_without_its_words_and_reading_is_none() {
+    let b = Billing::new("read-journal");
+    b.two();
+    *b.app.layout.write() = json!([{"items": [{"id": SEVEN, "title": "importer"}]}]);
+    let card = |other: bool, text: &str| Call { key: SEAT.into(), project: "api".into(), other, tool: "note".into(), args: json!({"session": "%7", "text": text}), why: None };
+    run(&b.app, card(false, "Skipped the dry run.")).await.unwrap();
+    run(&b.app, card(true, "Of a subagent.")).await.unwrap_err();
+    run(&b.app, card(false, &"word ".repeat(101))).await.unwrap_err();
+    for (tool, args) in [("get_history", json!({"session": "%7"})), ("search_history", json!({"query": "refund"})), ("get_session", json!({"session": "%7"})), ("list_files", json!({"path": "none"}))] {
+        let _ = b.call(tool, args).await;
+    }
+    let rows = b.app.tasks.with(|tx| crate::tasks::ops::rows(tx, "SELECT what, session, outcome, result, lasting FROM boss_journal WHERE kind = 'act' ORDER BY id", [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?)))).unwrap();
+    let of = |outcome: &str| ("note".to_string(), Some("importer".to_string()), outcome.to_string());
+    assert_eq!(rows.iter().map(|r| (r.0.clone(), r.1.clone(), r.2.clone())).collect::<Vec<_>>(), [of("done"), of("refused"), of("refused")], "{rows:?}");
+    assert_eq!((rows[0].3.as_str(), rows[0].4), ("The Boss's card of it is kept.", false));
+    assert!(!format!("{rows:?}").contains("dry run") && !format!("{rows:?}").contains("Of a subagent"), "{rows:?}");
 }

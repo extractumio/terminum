@@ -6,6 +6,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::journal;
 use crate::tasks::agents::{self, Agent};
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::DEFAULT_PROJECT;
@@ -21,6 +22,8 @@ pub const NO_SEAT_HERE: &str = "A Boss runs for a project on this machine: this 
 pub const STAYS: &str = "That is the project's Boss: it stays in its project.";
 pub const NO_AGENT: &str = "The seat's agent: choose one that runs Claude Code. An agent of another program cannot be started with terminum's tools alone.";
 const NOT_ON: &str = "The Boss is off: turn it on.";
+/// Why the first start after a Turn on is made.
+const TURNED_ON: &str = "turned on";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -163,12 +166,13 @@ pub fn change(tx: &Transaction, project: &str, to: &Change) -> Result<(), String
                 return Err(NO_AGENT.into());
             }
             // its agent still ending keeps the seat: nothing starts anew
-            let again = (was == State::Off).then_some("turned on");
-            begin(tx, project, again)
+            begin(tx, project, (was == State::Off).then_some(TURNED_ON))?;
+            journal::seat(tx, project, "Turned on", "by the owner", ops::now())
         }
         (Some(false), State::On) => {
             tx.execute("UPDATE boss_seats SET state = ?2, again = NULL, cause = NULL, fails = '[]' WHERE project = ?1",
-                (project, State::Ending.word())).map(drop).map_err(sql)
+                (project, State::Ending.word())).map_err(sql)?;
+            journal::seat(tx, project, "Turned off", "by the owner", ops::now())
         }
     }
 }
@@ -178,7 +182,8 @@ pub fn restart(tx: &Transaction, project: &str) -> Result<(), String> {
     if of(tx, project)?.is_none_or(|s| s.state != State::On) {
         return Err(NOT_ON.into());
     }
-    begin(tx, project, Some("restarted by the owner"))
+    begin(tx, project, Some("restarted by the owner"))?;
+    journal::seat(tx, project, "Restart pressed", "by the owner", ops::now())
 }
 
 fn begin(tx: &Transaction, project: &str, again: Option<&str>) -> Result<(), String> {
@@ -193,15 +198,15 @@ fn still(tx: &Transaction, was: &Seat) -> Result<Option<Seat>, String> {
 }
 
 /// A start of the seat `was` under way in pane `key`, which carries `mark`, on the command line `words`: whether it may
-/// go on.
-pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[String], why: &str, at: i64) -> Result<bool, String> {
+/// go on: then its row of the journal, which ends once tmux has answered (start.rs).
+pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[String], why: &str, at: i64) -> Result<Option<i64>, String> {
     if still(tx, was)?.is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL WHERE project = ?1",
         (&was.project, key, mark, json!(words).to_string(), why, at)).map_err(sql)?;
     ended(tx, &was.project, at)?;
-    Ok(true)
+    journal::coming(tx, &was.project, if why == TURNED_ON { "Seat started" } else { "Seat restarted" }, why, at).map(Some)
 }
 
 /// The last start of the seat `was` failed: whether it is the third within ten minutes, which stops the restarts. None:
@@ -212,6 +217,7 @@ pub fn failed(tx: &Transaction, was: &Seat, cause: &str, at: i64) -> Result<Opti
     seat.fails.push(at);
     let stops = seat.fails.len() >= MOST_FAILS;
     tx.execute("UPDATE boss_seats SET fails = ?2, cause = ?3 WHERE project = ?1", (&seat.project, json!(seat.fails).to_string(), stops.then_some(cause))).map_err(sql)?;
+    journal::seat(tx, &seat.project, if stops { "Third start failed, no other follows" } else { "Start failed" }, cause, at)?;
     Ok(Some(stops))
 }
 
@@ -244,8 +250,11 @@ fn ended(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
 
 /// The agent of a seat turned off has ended (`gone`: its pane too).
 pub fn off(tx: &Transaction, project: &str, gone: bool, at: i64) -> Result<(), String> {
-    tx.execute("UPDATE boss_seats SET state = 'off', pane_key = CASE WHEN ?2 THEN NULL ELSE pane_key END WHERE project = ?1 AND state = 'ending'",
+    let off = tx.execute("UPDATE boss_seats SET state = 'off', pane_key = CASE WHEN ?2 THEN NULL ELSE pane_key END WHERE project = ?1 AND state = 'ending'",
         (project, gone)).map_err(sql)?;
+    if off == 1 {
+        journal::seat(tx, project, "Seat ended", if gone { "its pane is closed" } else { "its agent ended" }, at)?;
+    }
     ended(tx, project, at)
 }
 

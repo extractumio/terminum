@@ -39,6 +39,11 @@ pub fn agent_named(tx: &rusqlite::Transaction, project: &str, named: &str) -> Re
         .ok_or_else(|| format!("Your project's pool has no agent {named:?}: {}.", if all.is_empty() { "it is empty".to_string() } else { all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ") }))
 }
 
+/// How run_task's answer begins where nothing was started.
+pub(super) const NOT_STARTED: &str = "Not started:";
+/// What run_task's answer says after the task's ID where the start waits for a slot.
+pub(super) const WAITS: &str = " waits for a slot: ";
+
 pub async fn run_task(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let id = arg(args, "id")?.to_string();
     let (b, wanted, named) = (actor.clone(), id.clone(), opt(args, "agent").map(str::to_string));
@@ -51,9 +56,9 @@ pub async fn run_task(app: &Shared, actor: &Actor, args: &Value) -> Result<Strin
     let done = crate::dispatcher::api::press_by_manager(app, &id, &actor.user, agent.map(|a| a.id), comment, (yes(args, "fresh"), yes(args, "queue"), yes(args, "reopen"))).await?;
     let on = name.map(|n| format!(" on {n}")).unwrap_or_default();
     Ok(if let Some(words) = done["waits"].as_str() {
-        format!("{id} waits for a slot: {words}")
+        format!("{id}{WAITS}{words}")
     } else if let Some(words) = done["full"]["words"].as_str() {
-        format!("Not started: {words} Nothing waits: call run_task again with queue \"yes\" to wait for a slot, or choose another agent.")
+        format!("{NOT_STARTED} {words} Nothing waits: call run_task again with queue \"yes\" to wait for a slot, or choose another agent.")
     } else {
         format!("{id} runs{on}: a worker's session has it. list_runs shows its state; get_task its result or its questions, which run_task answers with comment.")
     })

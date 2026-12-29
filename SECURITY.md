@@ -255,6 +255,7 @@ project with no press of yours. Turn off takes its role away at once, also while
   transcript is copied into the store, and the agents' hooks still send no answer. A session that moved shows only its time in this project.
 - **Reading files**: text files of the project's folder and its trees, judged on resolved paths; a file named like a secret, `.git` and
   `.ssh` are refused. It writes none.
+- **The journal**: terminumd writes a row for each of its acts, done or refused; no agent's tool changes or deletes one.
 - **Left**: what it reads (a task, a comment, a screen, a transcript, a file) is one tool call from words of its choosing before an agent with a shell.
   What it reads may reach its model's provider, what a session of another provider's agent holds included; text is masked by a secret's
   shape, so one written in plain words is not. **Turn it on only where you would leave a manager unwatched, and keep the agents'

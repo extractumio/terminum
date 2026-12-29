@@ -175,7 +175,7 @@ pub(crate) async fn run(app: &Shared, key: &str, other: bool, mark: Mark, tool: 
     if task_tool(&tool) {
         let who = Who { conversation: None, key: key.into(), project: Some(mark.project), title: "Supervisor".into(),
             agent: "supervisor".into(), dir: None, supervisor: true };
-        return crate::agentapi::task_tool_of(app, who, None, other, tool, args).await;
+        return crate::agentapi::task_tool_of(app, who, None, other, tool, args, None).await;
     }
     let actor = super::Actor { key: key.into(), user: user(&mark.project),
         project: mark.project, name: "Supervisor".into() };

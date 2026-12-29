@@ -141,6 +141,7 @@ pub fn relocate(path: &Path, map: &Map, scope: Option<&super::projects::Scope>, 
     // the Supervisor reads its changes' log as activity: the rewrite is none
     let changes: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM supervisor_changes", [], |r| r.get(0)).map_err(sql)?;
     tx.execute_batch(FATES).map_err(sql)?;
+    let guards = lifted(&tx)?;
     if let Some(scope) = scope {
         super::projects::remove(&tx, scope, report)?;
     }
@@ -155,8 +156,18 @@ pub fn relocate(path: &Path, map: &Map, scope: Option<&super::projects::Scope>, 
     }
     tx.execute("INSERT INTO messages_fts (messages_fts) VALUES ('optimize')", []).map_err(sql)?;
     tx.execute("DELETE FROM supervisor_changes WHERE rowid > ?1", [changes]).map_err(sql)?;
+    tx.execute_batch(&guards).map_err(sql)?;
     tx.commit().map_err(sql)?;
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").map_err(sql)
+}
+
+/// Takes away the triggers that refuse a row's change or deletion (the Boss's journal's): this is a copy, and its source
+/// keeps every row. Their making, to put them back.
+fn lifted(tx: &Transaction) -> Result<String, String> {
+    let guards = crate::tasks::ops::rows(tx, "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%RAISE(ABORT%'", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let (names, made): (Vec<_>, Vec<_>) = guards.into_iter().unzip();
+    tx.execute_batch(&names.iter().map(|name| format!("DROP TRIGGER \"{name}\";")).collect::<String>()).map_err(sql)?;
+    Ok(made.iter().map(|sql| format!("{sql};\n")).collect())
 }
 
 fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &str, Kind, OnDrop), report: &mut Report) -> Result<(), String> {

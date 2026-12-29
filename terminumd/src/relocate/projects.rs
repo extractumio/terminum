@@ -55,8 +55,18 @@ pub fn scope(conn: &Connection, keep: &[String], drop: &[String]) -> Result<Opti
     if keep.is_empty() && ids.contains(DEFAULT_PROJECT) {
         return Err("the Default project is every installation's own: it cannot be dropped".into());
     }
-    let removed = if keep.is_empty() { ids } else { all.into_iter().map(|(id, _)| id).filter(|id| !ids.contains(id)).collect() };
+    let removed = if keep.is_empty() { ids } else { &named_anywhere(conn, all)? - &ids };
     Ok(Some(Scope { keep: !keep.is_empty(), removed, before: Counts::new() }))
+}
+
+/// Every project the store names: `all` of them, and those deleted whose rows it still holds (a log's, the Boss's journal's).
+fn named_anywhere(conn: &Connection, all: Vec<(String, String)>) -> Result<BTreeSet<String>, String> {
+    let mut ids: BTreeSet<String> = all.into_iter().map(|(id, _)| id).collect();
+    for table in project_tables(conn)? {
+        ids.extend(distinct(conn, &table, "project")?);
+    }
+    ids.remove("");                                     // a row of no project
+    Ok(ids)
 }
 
 /// Every table with a `project` column but the projects themselves.
@@ -128,7 +138,7 @@ pub fn unused_hosts(conn: &Connection, scope: &Scope, panes: &Panes, mut candida
 
 /// What the report counts of each project, kept, lost or removed: (words, the rows, their project, whether a row
 /// the copy lacks is lost; a membership is a session's, which does not travel: it is closed).
-const COUNTED: [(&str, &str, &str, bool); 11] = [
+const COUNTED: [(&str, &str, &str, bool); 12] = [
     ("tasks", "tasks", "project", true),
     ("schedules", "schedules", "project", true),
     ("runs", "runs", "project", true),
@@ -140,6 +150,7 @@ const COUNTED: [(&str, &str, &str, bool); 11] = [
     ("inputs", "inputs", "project", true),
     ("sessions' panes", "project_members", "project", false),
     ("pool agents", "agents", "project", true),
+    ("rows of the Boss's journal", "boss_journal", "project", true),
 ];
 
 /// Each project's rows by what COUNTED counts: (project id, words) → rows.

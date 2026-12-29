@@ -224,7 +224,7 @@ fn ac155_execute_tool_runs_a_catalog_tool_only() {
     let (own, itself) = (json!({"name": "get_task", "arguments": {"id": "T-1"}}), json!({"name": "execute_tool"}));
     assert_eq!((unwrapped("execute_tool", &own), unwrapped("execute_tool", &itself)), (("execute_tool", &own), ("execute_tool", &itself)));
     assert!(target(&json!({"name": "drop_table"}), Role::Worker).unwrap_err().starts_with("No tool is named \"drop_table\""));
-    assert!(target(&json!({"name": "add_comment", "arguments": "x"}), Role::Worker).unwrap_err().starts_with("arguments must be an object"));
+    assert_eq!(target(&json!({"name": "add_comment", "arguments": "x"}), Role::Worker).unwrap(), ("add_comment", json!("x")), "`checked` refuses it");
     assert!(target(&json!({}), Role::Worker).unwrap_err().starts_with("name is required"));
 }
 

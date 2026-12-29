@@ -142,14 +142,14 @@ pub fn mark(app: &Shared, groups: &mut [Value]) {
 
 /// Whether a tool only reads.
 pub(super) fn reads(tool: &str) -> bool {
-    tool.starts_with("list_") || tool.starts_with("get_") || tool == crate::supervisor::config_changes::PREVIEW
+    ["list_", "get_", "read_", "search_"].iter().any(|of| tool.starts_with(of)) || tool == crate::supervisor::config_changes::PREVIEW
 }
 
 /// What terminumd's records say a pane is, beyond a worker's or a manager's session.
 pub(crate) enum Held {
     Nothing,
     Supervisor(supervisor::Mark),
-    /// a project's seat, its Boss on and this call its own agent's: the project
+    /// a project's seat, this call its own agent's: the project
     Seat(String),
 }
 
@@ -171,7 +171,8 @@ pub(crate) async fn pane_caller(
         Ok((Role::from(manager), None, marks, None))
     }).await?;
     if let Some(seat) = seat {
-        boss::on(&seat)?;
+        // turned off, its agent stays the seat's: each call of it is refused as such, one that acts with its row of the
+        // journal (terminum-boss.md AC-321)
         boss::from_seat(&seat, server, pane, peer).await?;
         return Ok((role, Held::Seat(seat.project)));
     }
@@ -255,7 +256,7 @@ pub async fn by_token(app: &Shared, body: &Value) -> Result<String, String> {
     let dir = app.projects.lock().by_id(&t.project).filter(|p| p.host.is_none()).map(|p| p.dir.clone());
     let project = Some(t.project.clone()).filter(|p| p != crate::tasks::store::DEFAULT_PROJECT);
     let who = crate::tasks::tools::Who { conversation: None, key: t.key(), agent: "token".into(), title: t.name.clone(), project, dir, supervisor: false };
-    crate::agentapi::task_tool_of(app, who, None, false, tool, args).await
+    crate::agentapi::task_tool_of(app, who, None, false, tool, args, None).await
 }
 
 /// A task of the manager's project, or why not.

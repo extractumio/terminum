@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The Boss's role at a call (terminum-boss.md AC-319), its seat written as terminumd's own start writes it.
 
+#[path = "boss_journal_tests.rs"]
+mod journal;
+
 use serde_json::json;
 
 use super::super::tests::{app, task_in, MANAGER, WORKER};
@@ -19,14 +22,18 @@ fn seated(tag: &str) -> (Shared, String) {
         tx.execute("INSERT INTO project_members (project, pane_key, place) VALUES ('api', ?1, 9)", [SEAT]).map_err(sql)?;
         seat::change(tx, "api", &Change { on: Some(true), agent: Some("a1".into()), ..Change::default() })?;
         let seat = seat::of(tx, "api")?.unwrap();
-        assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into(), "--tools".into()], "turned on", 5)?);
+        assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into(), "--tools".into()], "turned on", 5)?.is_some());
         Ok(())
     }).unwrap();
     (app, task)
 }
 
+async fn called(app: &Shared, other: bool, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
+    run(app, Call { key: SEAT.into(), project: "api".into(), other, tool: tool.into(), args, why: why.map(str::to_string) }).await
+}
+
 async fn call(app: &Shared, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
-    run(app, SEAT, "api", false, tool, args, why).await
+    called(app, false, tool, args, why).await
 }
 
 const FOR: Option<&str> = Some("the owner asked for it today");
@@ -100,7 +107,7 @@ async fn ac319_outside_its_reach() {
         assert_eq!(call(&app, tool, args, FOR).await.unwrap_err(), format!("{far} is outside your project."), "{tool}");
     }
     // a subagent of the seat reads and writes nothing
-    let sub = |tool: &'static str, args: Value| { let app = app.clone(); async move { run(&app, SEAT, "api", true, tool, args, FOR).await } };
+    let sub = |tool: &'static str, args: Value| { let app = app.clone(); async move { called(&app, true, tool, args, FOR).await } };
     assert_eq!(sub("add_comment", json!({"id": task, "text": "x"})).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
     sub("get_task", json!({"id": task})).await.unwrap();
 }
@@ -121,8 +128,6 @@ async fn ac318_turned_off_it_has_no_tool_and_is_never_a_manager() {
     for (tool, args) in [("get_task", json!({"id": task})), ("run_task", json!({"id": task})), ("list_agents", json!({}))] {
         assert_eq!(call(&app, tool, args, FOR).await.unwrap_err(), "The Boss is off.", "{tool}");
     }
-    let seat = app.tasks.with(|tx| seat::in_pane(tx, SEAT)).unwrap().unwrap();
-    assert_eq!(on(&seat).unwrap_err(), "The Boss is off.");
     assert_eq!(standing(&app), (false, false));
     app.tasks.with(|tx| seat::off(tx, "api", false, 9)).unwrap();
     assert_eq!(standing(&app), (false, false), "nor once it has ended");

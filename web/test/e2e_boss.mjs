@@ -185,6 +185,7 @@ async function theTab(browser, name, size, device) {
     await page.click("#bossok");
     await until(async () => (await tab()).key === "Turn on", 3000);
     check(`AC-318 ${at} Turn off`, JSON.stringify(asked.at(-1)[2]) === JSON.stringify({ on: false }) && (await tab()).says === ENDING.says, JSON.stringify(await tab()));
+    check(`AC-321 ${at} the tab links the Boss panel`, await page.getByRole("link", { name: "Decisions" }).getAttribute("href") === "/boss/?project=b");
     // a project on another server has no Boss: its tab says so, with nothing to press
     state.refused = "The Boss runs for projects on the machine terminum runs on.";
     await page.click("#projecttabgeneral");

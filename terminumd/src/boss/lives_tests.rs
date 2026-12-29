@@ -193,7 +193,7 @@ fn ac330_a_session_older_than_what_is_kept_of_it_is_read_from_its_next_prompt_on
     let s = store_of("filled");
     put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
     // a store as the schema before left it, filled
-    let fill = include_str!("../tasks/schema82.sql").split("-- The sessions of today.").nth(1).unwrap();
+    let fill = include_str!("../tasks/schema83.sql").split("-- The sessions of today.").nth(1).unwrap();
     s.with(|tx| tx.execute_batch(&format!("DELETE FROM session_lives; INSERT INTO project_members (project, pane_key, place) VALUES ('b', '{PANE}', 0), ('w', '{OTHER}', 0); -- {fill}")).map_err(sql)).unwrap();
     assert_eq!(of(&s, "b"), [one(PANE, true, &[])]);
     // its conversation ran before, nobody knows in whose project's pane

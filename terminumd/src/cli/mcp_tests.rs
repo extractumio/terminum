@@ -4,6 +4,9 @@ use std::cell::RefCell;
 use super::*;
 use crate::cli::mcp_meta;
 
+#[path = "mcp_boss_tests.rs"]
+mod boss;
+
 const TMUX: &str = "/private/tmp/tmux-501/terminum,123,0";
 
 fn in_pane() -> Env {
