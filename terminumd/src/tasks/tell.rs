@@ -4,9 +4,11 @@
 //! queue's notices' first lines (`terminum-integration.md` AC-192), terminumd's words with IDs, commits and file names.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use parking_lot::Mutex;
 use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ops;
@@ -16,7 +18,7 @@ use crate::tmux::agentstate::State;
 
 /// A line for a pane's next context: its task, its words, and the comments it tells of (AC-209), none for
 /// Dispatcher's and the integration queue's words.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub task: String,
     pub text: String,
@@ -40,6 +42,11 @@ struct Waiting {
 }
 
 impl Waiting {
+    /// Its lines, sent or not.
+    fn all(&self) -> impl Iterator<Item = &Line> {
+        self.sent.iter().map(|(_, line)| line).chain(&self.lines)
+    }
+
     fn take_comments(&mut self) -> Vec<Line> {
         self.lines.extract_if(.., |line| line.is_notice())
             .chain(self.sent.extract_if(.., |(_, line)| line.is_notice()).map(|(_, line)| line)).collect()
@@ -51,21 +58,56 @@ impl Waiting {
 }
 
 /// Lines for panes' next contexts: each goes until the hook says it was heard (D15), so an
-/// answer lost on its way, or a hook that printed nothing, sends it again.
+/// answer lost on its way, or a hook that printed nothing, sends it again. The comments' notices among
+/// them outlive a restart of terminumd (each landing installs one), in a file of the state folder.
 #[derive(Default)]
-pub struct Lines(Mutex<HashMap<String, Waiting>>);
+pub struct Lines {
+    all: Mutex<HashMap<String, Waiting>>,
+    /// none: in memory only
+    path: Option<PathBuf>,
+    write: Mutex<()>,
+}
+
+/// A waiting notice in its file.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    pane: String,
+    #[serde(flatten)]
+    line: Line,
+}
 
 /// The most lines a pane keeps: a session with no next hook never holds many.
 const KEPT: usize = 20;
 
 impl Lines {
+    /// The notices kept in `path`, each waiting again; a missing file is none, an unreadable one is set aside as the other state files are.
+    pub fn load(path: PathBuf) -> Lines {
+        let kept: Vec<Kept> = crate::auth::store::read_or_set_aside(&path, |v| serde_json::from_value(v).map_err(|e| e.to_string())).unwrap_or_default();
+        let mut all: HashMap<String, Waiting> = HashMap::new();
+        for k in kept {
+            all.entry(k.pane).or_default().lines.push(k.line);
+        }
+        Lines { all: Mutex::new(all), path: Some(path), write: Mutex::default() }
+    }
+
+    /// Writes the notices not heard yet to their file, atomically. Blocking: off the async workers.
+    pub(crate) fn save(&self) {
+        let Some(path) = &self.path else { return };
+        let _one = self.write.lock();
+        let kept: Vec<Kept> = self.all.lock().iter()
+            .flat_map(|(pane, w)| w.all().filter(|line| line.is_notice()).map(|line| Kept { pane: pane.clone(), line: line.clone() })).collect();
+        if let Err(e) = crate::config::write_private(path, &serde_json::to_vec(&kept).unwrap_or_default()) {
+            tracing::warn!(event = "notices.save", path = %path.display(), error = %e);
+        }
+    }
+
     /// A line waits for the pane's next context; the older one that went to make room, if any.
     pub(crate) fn push(&self, key: &str, task: &str, line: String) -> Option<Line> {
         self.add(key, Line { task: task.to_string(), text: line, comments: Vec::new() })
     }
 
     fn add(&self, key: &str, line: Line) -> Option<Line> {
-        let mut all = self.0.lock();
+        let mut all = self.all.lock();
         let w = all.entry(key.to_string()).or_default();
         w.lines.push(line);
         (w.lines.len() > KEPT).then(|| w.lines.remove(0))
@@ -76,7 +118,7 @@ impl Lines {
     /// already is not counted twice. The line that went to make room, if any.
     pub(crate) fn push_comment(&self, key: &str, task: &str, event: &str, by: String) -> Option<Line> {
         {
-            let mut all = self.0.lock();
+            let mut all = self.all.lock();
             if let Some(line) = all.get_mut(key).and_then(|w| w.lines.iter_mut().find(|l| l.task == task && l.is_notice())) {
                 if !line.comments.iter().any(|(e, _)| e == event) {
                     line.comments.push((event.to_string(), by));
@@ -93,7 +135,7 @@ impl Lines {
     /// number the hook says it heard them by.
     pub(crate) fn offer(&self, key: &str, comments_only: bool) -> Option<(u64, Vec<String>)> {
         static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let mut all = self.0.lock();
+        let mut all = self.all.lock();
         let w = all.get_mut(key)?;
         let eligible = |line: &Line| !comments_only || line.is_notice();
         if w.is_empty() {
@@ -114,7 +156,7 @@ impl Lines {
 
     /// The hook printed the lines sent as `n`: they go, said.
     pub(crate) fn heard(&self, key: &str, n: u64) -> Vec<Line> {
-        let mut all = self.0.lock();
+        let mut all = self.all.lock();
         let Some(w) = all.get_mut(key) else { return Vec::new() };
         let lines = w.sent.extract_if(.., |(batch, _)| *batch == n).map(|(_, line)| line).collect();
         if w.is_empty() {
@@ -125,13 +167,13 @@ impl Lines {
 
     /// Every line of the pane, sent or not, which never reached it (its run ends).
     pub(crate) fn take(&self, key: &str) -> Vec<Line> {
-        self.0.lock().remove(key).map(|w| w.sent.into_iter().map(|(_, line)| line).chain(w.lines).collect()).unwrap_or_default()
+        self.all.lock().remove(key).map(|w| w.sent.into_iter().map(|(_, line)| line).chain(w.lines).collect()).unwrap_or_default()
     }
 
     /// The pane's comment notices, sent or not, which never reached it (its agent's session ended, AC-209):
     /// Dispatcher's lines stay for the next agent of its run.
     pub(crate) fn take_comments(&self, key: &str) -> Vec<Line> {
-        let mut all = self.0.lock();
+        let mut all = self.all.lock();
         let Some(w) = all.get_mut(key) else { return Vec::new() };
         let gone = w.take_comments();
         if w.is_empty() {
@@ -142,7 +184,7 @@ impl Lines {
 
     /// Comment notices of panes that a server's full inventory says have closed (AC-209).
     pub(crate) fn take_closed_comments(&self, prefix: &str, live: &[String]) -> Vec<Line> {
-        let mut all = self.0.lock();
+        let mut all = self.all.lock();
         if all.is_empty() {
             return Vec::new();
         }
@@ -160,7 +202,7 @@ impl Lines {
 
     /// Every comment of `task` whose notice waits for its session (AC-209).
     pub(crate) fn waiting_comments(&self, task: &str) -> std::collections::HashSet<String> {
-        self.0.lock().values().flat_map(|w| w.lines.iter().chain(w.sent.iter().map(|(_, line)| line)))
+        self.all.lock().values().flat_map(Waiting::all)
             .filter(|l| l.task == task).flat_map(|l| l.comments.iter().map(|(e, _)| e.clone())).collect()
     }
 }
@@ -261,9 +303,12 @@ pub fn heard(app: &Shared, key: &str, n: u64) {
         return;
     }
     let a = app.clone();
-    tokio::task::spawn_blocking(move || match a.tasks.with(|tx| say_told(tx, &lines, ops::now())) {
-        Ok(said) => said.iter().for_each(|id| super::api::history_heard(&a, id)),   // an open window shows it
-        Err(e) => tracing::warn!(event = "tasks.told", error = %e),
+    tokio::task::spawn_blocking(move || {
+        a.task_lines.save();
+        match a.tasks.with(|tx| say_told(tx, &lines, ops::now())) {
+            Ok(said) => said.iter().for_each(|id| super::api::history_heard(&a, id)),   // an open window shows it
+            Err(e) => tracing::warn!(event = "tasks.told", error = %e),
+        }
     });
 }
 

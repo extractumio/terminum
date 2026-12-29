@@ -75,6 +75,7 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
         save(app).await;
     }
     if closed == Closed::All {
+        crate::tasks::notify::panes_seen(app, &prefix, &[]);         // its pane IDs name other panes now (AC-209)
         links_changed(app, {
             let (a, prefix) = (app.clone(), prefix.clone());
             move |tx, now| {
@@ -99,10 +100,14 @@ pub async fn seen(app: &Shared, server: &crate::tmux::Server, keys: &[String], e
 }
 
 /// The server of `prefix` was restored (AC-15; `panes`: old id, new id, its kept panes paired
-/// with themselves): its sessions keep their projects and bookmarks, before its lists are read.
-pub async fn restarted(app: &Shared, prefix: &str, panes: &[(String, String)]) {
+/// with themselves): its sessions keep their projects and bookmarks, before its lists are read. Unless `identity`
+/// says it is the server last seen, the comments' notices waiting there are settled: their agents ended (AC-209).
+pub async fn restarted(app: &Shared, prefix: &str, identity: Option<&str>, panes: &[(String, String)]) {
     app.dispatcher.closers.forget(prefix);
     ready(app).await;
+    if !app.projects.lock().last_seen(prefix, identity) {
+        crate::tasks::notify::panes_seen(app, prefix, &[]);
+    }
     if app.projects.lock().restarted(prefix, panes) {
         save(app).await;
         tell(app);
