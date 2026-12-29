@@ -70,8 +70,17 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
         Some(m) if rule.authored() && value <= m.value => is_open(tx, m.incident)?,
         _ => false,
     };
-    let (incident, opened) = match &prior {
-        Some(m) if level < 3 || stale => (m.incident, false),
+    // A run the owner was alerted of joins that incident without another alert until its spend grew by half (AC-224).
+    let covered = match rule {
+        Rule::CostOutlier => super::runaway::covered(tx, project, fingerprint, finding)?,
+        _ => None,
+    };
+    let (incident, opened) = match (&prior, covered) {
+        (Some(m), _) if level < 3 || stale => (m.incident, false),
+        (_, Some(id)) => {
+            tx.execute("UPDATE supervisor_incidents SET closed_at = NULL WHERE id = ?1", [id]).map_err(sql)?;
+            (id, false)
+        }
         _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), at)?,
     };
     if opened {
@@ -98,9 +107,14 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
         super::report_rules::alerted(tx, incident, &finding.evidence)?;
     }
     let kind = if level < 3 || stale { "updated" } else { "signal" };
-    record_signal(tx, project, fingerprint, (rule.id(), finding.metric, kind),
+    let event = record_signal(tx, project, fingerprint, (rule.id(), finding.metric, kind),
         Member { incident, level, value, threshold, urgent, evidence_hash: evidence_hash.to_vec() }, at)?;
-    line_queue::enqueue(tx, incident, if opened { Kind::Opened } else { Kind::Updated }, false)?;
+    if covered.is_some() {
+        line_queue::refresh(tx, incident, false)?;
+    } else {
+        record_alert(tx, project, fingerprint, event, incident, at)?;
+        line_queue::enqueue(tx, incident, if opened { Kind::Opened } else { Kind::Updated }, false)?;
+    }
     if let Some(old) = prior.filter(|m| m.incident != incident)
         && !close_if_clear(tx, old.incident, at, Some(incident), old.urgent)?
     {
@@ -112,8 +126,9 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
     Ok(())
 }
 
+/// Adds the reading to its incident's timeline and answers its event.
 fn record_signal(tx: &Transaction, project: &str, fingerprint: &str, words: (&str, &str, &str),
-    member: Member, at: i64) -> Result<(), String>
+    member: Member, at: i64) -> Result<i64, String>
 {
     super::thread::anchor_live(tx, project, fingerprint, member.incident, at)?;
     let event: i64 = tx.query_row("INSERT INTO supervisor_incident_events
@@ -121,14 +136,20 @@ fn record_signal(tx: &Transaction, project: &str, fingerprint: &str, words: (&st
         VALUES (?1, ?2, ?3, 'system', ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id",
         params![member.incident, at, words.2, fingerprint, words.0, words.1, member.level, member.value, member.threshold],
         |r| r.get(0)).map_err(sql)?;
-    let signal = super::signals::get(tx, project, fingerprint)?;
-    super::outcomes::record(tx, &signal, super::outcomes::Kind::Alert, &event.to_string(), &member.incident.to_string(), "", at)?;
     tx.execute("INSERT INTO supervisor_incident_signals VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
         ON CONFLICT (fingerprint) DO UPDATE SET incident = excluded.incident, level = excluded.level,
           evidence_hash = excluded.evidence_hash, value = excluded.value, threshold = excluded.threshold,
           event = excluded.event, urgent = excluded.urgent",
         (fingerprint, member.incident, member.level, &member.evidence_hash, member.value,
-            member.threshold, event, member.urgent)).map(drop).map_err(sql)
+            member.threshold, event, member.urgent)).map_err(sql)?;
+    Ok(event)
+}
+
+/// The decision to alert on `event`, judged later (AC-246), with the runaway raise it stood on (`runaway::covered`).
+fn record_alert(tx: &Transaction, project: &str, fingerprint: &str, event: i64, incident: i64, at: i64) -> Result<(), String> {
+    let signal = super::signals::get(tx, project, fingerprint)?;
+    let raised = signal.raised.as_ref().map(super::signals::encode).transpose()?.unwrap_or_default();
+    super::outcomes::record(tx, &signal, super::outcomes::Kind::Alert, &event.to_string(), &incident.to_string(), &raised, at)
 }
 
 fn find_or_open(tx: &Transaction, project: &str, subject: (&str, &str), at: i64) -> Result<(i64, bool), String> {
@@ -165,7 +186,8 @@ fn join(tx: &Transaction, signal: &super::Signal, incident: i64, kind: &str, at:
     let member = Member { incident, level: signal.level, value: signal.measure.value,
         threshold: signal.measure.threshold, urgent: signal.charter_breach || signal.scores.reversibility == 3,
         evidence_hash: Sha256::digest(evidence).to_vec() };
-    record_signal(tx, &signal.project, &signal.fingerprint, (&signal.detector, &signal.metric, kind), member, at)
+    let event = record_signal(tx, &signal.project, &signal.fingerprint, (&signal.detector, &signal.metric, kind), member, at)?;
+    record_alert(tx, &signal.project, &signal.fingerprint, event, incident, at)
 }
 
 /// Open, or find within the grouping window, the incident of a signal's subject.

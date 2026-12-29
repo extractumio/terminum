@@ -181,3 +181,115 @@ fn ac241_an_incident_on_a_task_no_session_is_linked_to_comments_nothing() {
     assert!(pass(&f, at).is_empty() && comments(&f).is_empty());
     assert_eq!(f.store.snapshot(SCHEMA, incidents_api::pending).unwrap().len(), 1, "its incident is open all the same");
 }
+
+fn incident(f: &Fixture) -> incidents_api::Incident {
+    f.store.snapshot(SCHEMA, incidents_api::pending).unwrap().remove(0)
+}
+
+fn acknowledge(f: &Fixture, id: i64, at: i64) {
+    f.store.with(|tx| incidents::act(tx, id, incidents::Action::Acknowledge, at)).unwrap();
+}
+
+/// A run's turn ends at `at` with `dollars` more, and the detector looks: how many incidents, incident reports,
+/// judged alerts and waiting notices there are now.
+fn turn(f: &Fixture, at: i64, dollars: i64) -> [i64; 4] {
+    if dollars > 0 { f.cost("original", at, dollars * DOLLAR); }
+    pass(f, at);
+    f.store.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM supervisor_incidents), (SELECT count(*) FROM reports WHERE incident IS NOT NULL),
+        (SELECT count(*) FROM supervisor_actions WHERE kind = 'alert'), (SELECT count(*) FROM supervisor_line_pending)", [],
+        |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])).map_err(sql)).unwrap()
+}
+
+/// `project` with a line to the owner whose first notice, the incident's own, has gone out.
+fn alerted(name: &str, dollars: i64, at: i64) -> (Fixture, i64) {
+    let f = project(name, dollars, at);
+    f.write("INSERT INTO supervisor_line VALUES (1, 1, '{\"channels\":[\"/test/first\"]}', ?1)", [at]);
+    assert_eq!(turn(&f, at, 0), [1, 1, 1, 1], "the run's first alert");
+    f.write("DELETE FROM supervisor_line_pending", []);
+    let id = incident(&f).id;
+    (f, id)
+}
+
+fn levels(f: &Fixture, id: i64) -> Vec<(String, Option<u8>)> {
+    let mut events = f.store.snapshot(SCHEMA, |tx| incidents_api::events(tx, id, None)).unwrap();
+    events.reverse();
+    events.into_iter().map(|e| (e.kind, e.level)).collect()
+}
+
+#[test]
+fn ac224_a_long_turn_of_an_alerted_run_joins_its_incident_and_alerts_no_more() {
+    let at = ops::now();
+    let (f, id) = alerted("runaway-again", 96, at);
+    acknowledge(&f, id, at + 60);
+    assert_eq!(turn(&f, at + 11 * 60, 2), [1, 1, 1, 0], "a second turn within the grouping window");
+    assert_eq!(turn(&f, at + 27 * 60, 0), [1, 1, 1, 0], "the reading goes stale inside a long turn");
+    assert_eq!(turn(&f, at + 64 * 60, 2), [1, 1, 1, 0], "that turn's end, past the window");
+    let shown = incident(&f);
+    assert_eq!((shown.id, shown.acknowledged_at, shown.closed_at), (id, Some(at + 60), None));
+    let level = |kind: &str, level| (kind.to_string(), level);
+    let seen = levels(&f, id);
+    assert_eq!((&seen[0], &seen[1], &seen[2], seen[3].0.as_str(), &seen[4]), (&level("signal", Some(3)), &level("acknowledged", None),
+        &level("signal", Some(3)), "updated", &level("signal", Some(3))), "each reading is on the timeline");
+    assert!(seen[3].1 < Some(3) && seen.len() == 5);
+}
+
+#[test]
+fn ac224_a_run_alerts_again_once_its_spend_grew_by_half_since_the_last_alert() {
+    let at = ops::now();
+    let (f, id) = alerted("runaway-half", 40, at);
+    acknowledge(&f, id, at + 60);
+    // Small steps never move the bar: $40 alerted, so $60 alerts, whatever was read between.
+    assert_eq!(turn(&f, at + 20 * 60, 10), [1, 1, 1, 0]);
+    assert_eq!(turn(&f, at + 40 * 60, 9), [1, 1, 1, 0], "$59 is under half again");
+    assert_eq!(turn(&f, at + 60 * 60, 1), [2, 2, 2, 2], "$60 opens a new incident; the old one says it goes on there");
+    let second = incident(&f);
+    assert!(second.id != id && second.acknowledged_at.is_none());
+    f.write("DELETE FROM supervisor_line_pending", []);
+    assert_eq!(turn(&f, at + 80 * 60, 29), [2, 2, 2, 0], "$89 of the $90 that alerts next; unacknowledged, its own ladder repeats");
+}
+
+#[test]
+fn ac224_an_acknowledged_incident_that_closed_takes_the_same_runs_next_reading() {
+    let at = ops::now();
+    let reclosed = |f: &Fixture, id, at| {
+        f.store.with(|tx| signals::resolve_rule(tx, PROJECT, Rule::CostOutlier, at)).unwrap();
+        f.write("DELETE FROM supervisor_line_pending", []);
+        assert!(f.store.with(|tx| tx.query_row("SELECT closed_at IS NOT NULL FROM supervisor_incidents WHERE id = ?1", [id],
+            |r| r.get::<_, bool>(0)).map_err(sql)).unwrap());
+    };
+    let (f, id) = alerted("runaway-closed", 40, at);
+    acknowledge(&f, id, at + 60);
+    reclosed(&f, id, at + 120);
+    assert_eq!(turn(&f, at + 30 * 60, 1), [1, 1, 1, 0]);
+    assert_eq!((incident(&f).id, incident(&f).closed_at), (id, None), "its cause is active again");
+
+    let (f, id) = alerted("runaway-closed-unread", 40, at);
+    reclosed(&f, id, at + 120);
+    assert_eq!(turn(&f, at + 30 * 60, 1), [2, 2, 2, 1], "nobody acknowledged it: the owner is alerted");
+}
+
+#[test]
+fn ac224_another_run_or_another_signal_of_the_task_opens_its_own_incident() {
+    let at = ops::now();
+    let (f, id) = alerted("runaway-other", 40, at);
+    acknowledge(&f, id, at + 60);
+    f.write("UPDATE runs SET state = 'closed' WHERE id = 'original'", []);
+    assert_eq!(turn(&f, at + 16 * 60, 0), [1, 1, 2, 1], "the run ended: an update says its level fell");
+    f.write("DELETE FROM supervisor_line_pending", []);
+    f.run("lead", "second", "agent", at + 17 * 60);
+    f.write("UPDATE runs SET state = 'working', pane_key = 'fixture-pane-2' WHERE id = 'second'", []);
+    f.cost("second", at + 30 * 60, 41 * DOLLAR);
+    assert_eq!(turn(&f, at + 30 * 60, 0)[..3], [2, 2, 3], "a second run's own $41");
+
+    let (f, id) = alerted("runaway-other-signal", 40, at);
+    acknowledge(&f, id, at + 60);
+    assert_eq!(turn(&f, at + 20 * 60, 1)[0], 1);
+    let mut other = super::Reading::new("task", "lead", "failed_deliveries", 3.0, vec![super::Evidence::Inputs(3)], super::impact::Source::Present)
+        .finding(super::Threshold::Absolute(0.0), Window { before: at, start: at, end: at + 1 }).unwrap();
+    other.scores = super::Scores { impact: 3, ..super::Scores::default() };
+    Evaluation { project: PROJECT.into(), at: at + 21 * 60, detectors: vec![super::Checked { rule: Rule::FailedWithoutReason,
+        mode: super::Mode::Live, findings: vec![other], unavailable: vec![], thresholds: Default::default(), complete_metrics: vec![],
+        measured: None, observations: Default::default(), due: None }] }.record(&f.store).unwrap();
+    let opened = incident(&f);
+    assert!(opened.id != id && opened.acknowledged_at.is_none(), "a quiet reading holds no window open for another signal");
+}

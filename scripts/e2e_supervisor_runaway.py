@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-"""AC-213, AC-241, AC-245: the cost outlier's runaway raise through the real collector, Dispatcher and owner keys in a
+"""AC-213, AC-224, AC-241, AC-245: the cost outlier's runaway raise through the real collector, Dispatcher and owner keys in a
 private terminumd and tmux. A Bug task's marked run of the fake agent (scripts/fake_agent.py) spends far past
 twenty earlier Bug tasks: Auto-Dispatcher started it, and the detector raises it to level 3; while replay has not qualified holds the stop is a
-shadow, the run works on and the incident's comment tells its session; once holds are eligible code stops the run without a round; the owner's RUN of the
+shadow, the run works on and the incident's comment tells its session; its next long turn joins that incident without another alert (AC-224); once holds are eligible code stops the run without a round; the owner's RUN of the
 unchanged work starts again and code does not stop it again.
 
     python3 scripts/e2e_supervisor_runaway.py      (needs terminumd built: cd terminumd && cargo build)
@@ -111,6 +111,31 @@ def main():
               len(said) == 1 and said[0]["text"].startswith("Supervisor opened critical incident ")
               and said[0].get("told") == "waiting", said)
 
+        def look():
+            """One collector pass from now on: a usage report alone makes none due (AC-217), a journal row does."""
+            [[before]] = db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project])
+            db("INSERT INTO supervisor_changes (project, source, source_id) VALUES (?, 'usage', 'runaway-drill')", [project])
+            wait_for(lambda: db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project]),
+                     lambda rows: rows[0][0] and rows[0][0] > before, 30, 0.3)
+
+        # A turn of 53 minutes: the last report goes stale, then the turn's end brings the next one.
+        [[incident]] = db("SELECT id FROM supervisor_incidents")
+        call(f"/api/supervisor/incidents/{incident}", "POST", {"action": "acknowledge"})
+        db("UPDATE usage SET at = at - 3180 WHERE run = ?", [original])
+        db("UPDATE supervisor_incidents SET opened_at = opened_at - 3180, last_firing_at = last_firing_at - 3180")
+        look()
+        stale = signal(task)
+        spend(original, int(time.time()), 1)
+        look()
+        said = db("SELECT kind, level, value FROM supervisor_incident_events WHERE incident = ? ORDER BY id", [incident])
+        check("AC-224 the acknowledged run's next long turn joins its incident: no second incident, Inbox report or judged alert",
+              stale and stale[0] < 3 and signal(task) == (3, original)
+              and [e[0] for e in said] == ["signal", "acknowledged", "updated", "signal"] and said[-1][1:] == (3, 41)
+              and db("SELECT count(*), max(acknowledged_at IS NOT NULL) FROM supervisor_incidents") == [(1, 1)]
+              and db("SELECT count(*) FROM reports WHERE incident IS NOT NULL") == [(1,)]
+              and db("SELECT count(*) FROM supervisor_actions WHERE kind = 'alert'") == [(1,)],
+              (stale, signal(task), said, db("SELECT * FROM supervisor_incidents")))
+
         # The detector's holds become eligible as after a week attached; a fresh report makes the collector look again.
         # A pass that read the attachment before this write saves its own copy back over it, so the wait writes it
         # again until it holds; a usage report alone makes no pass due (AC-217), so each write adds a journal row.
@@ -142,14 +167,10 @@ def main():
         resumed = wait_for(lambda: run_of(task), lambda rows: rows and rows[0][0] != original
                            and rows[0][1] not in ("starting", "asking", "typed"), 60, 0.3, last=True)
         released = wait_for(lambda: stops(task), lambda rows: all(r[2] for r in rows if r[1] == 0), 20, 0.3, last=True)
-        # Two more collector passes over the unchanged work, each with a fresh report of the resumed run; a usage
-        # report is no journal change and a quiet beat evaluates nothing (AC-217), so a journal row makes each due.
+        # Two more collector passes over the unchanged work, each with a fresh report of the resumed run.
         for _ in range(2):
-            [[before]] = db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project])
             spend(resumed[0][0], int(time.time()), 0.5)
-            db("INSERT INTO supervisor_changes (project, source, source_id) VALUES (?, 'usage', 'runaway-drill')", [project])
-            wait_for(lambda: db("SELECT last_evaluation FROM project_supervisor WHERE project = ?", [project]),
-                     lambda rows: rows[0][0] and rows[0][0] > before, 30, 0.3)
+            look()
         check("AC-245 the owner's RUN releases the stop and the unchanged work is not stopped again",
               resumed and resumed[0][0] != original and released
               and len([h for h in stops(task) if h[1] == 0]) == 1
