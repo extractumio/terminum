@@ -5,8 +5,9 @@
 // input box (terminum-dispatcher.md AS-125), clears its box on Ctrl+C, begins a new conversation on /clear and ends on
 // /exit; asked to read its brief (terminum-boss.md AC-320) it reads it. In its folder: `mode` how it starts (ok, fail:
 // ends at once with 1, mute: reports no session, draft: with words in its box), `deaf`: it reads no brief, `env.json` its
-// test's variables, `starts` a line a start, `prompts` a line a prompt it took, with the brief it read, `ask-<n>.json`
-// what the test asks of it, answered in `said-<n>.json`.
+// test's variables, `starts` a line a start, `prompts` a line a prompt it took, with the brief it read and the context its
+// prompt hook gave, `ask-<n>.json` what the test asks of it (a turn begun that only another ask ends among it), answered in
+// `said-<n>.json`.
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -25,7 +26,7 @@ const settings = JSON.parse(opt("--settings")), server = JSON.parse(opt("--mcp-c
 let clears = 0, turns = 0;
 function hook(event, fields) {
   const input = JSON.stringify({ session_id: `seat-${process.pid}${clears ? `-${clears}` : ""}`, cwd: process.cwd(), hook_event_name: event, ...fields });
-  spawnSync("sh", ["-c", settings.hooks[event][0].hooks[0].command], { env, input, timeout: 8000 });
+  return spawnSync("sh", ["-c", settings.hooks[event][0].hooks[0].command], { env, input, encoding: "utf8", timeout: 8000 }).stdout;
 }
 /** Requests to terminum's MCP server, each run from its first line on: their answers in order. */
 function mcp(requests) {
@@ -37,7 +38,8 @@ function mcp(requests) {
 
 const RULE = `\x1b[37m${"─".repeat(60)}\x1b[0m`;
 let typed = mode === "draft" ? "hold on" : "";
-const draw = () => process.stdout.write(`\x1b[2J\x1b[H${["  Claude Code", "", RULE, `\x1b[39m❯ ${typed}\x1b[7m \x1b[0m`, RULE, "  ? for shortcuts"].join("\r\n")}\r\n`);
+// its title at rest, by which terminumd knows it once it started anew and has heard none of its hooks
+const draw = () => process.stdout.write(`\x1b]0;✳ Claude Code\x07\x1b[2J\x1b[H${["  Claude Code", "", RULE, `\x1b[39m❯ ${typed}\x1b[7m \x1b[0m`, RULE, "  ? for shortcuts"].join("\r\n")}\r\n`);
 function entered(text) {
   if (text === "/exit") process.exit(0);
   if (text === "/clear") {
@@ -45,10 +47,10 @@ function entered(text) {
     return hook("SessionStart", { source: "clear" });
   }
   const id = /^Your brief is (brief_\d+)\./.exec(text)?.[1], turn = { prompt_id: `p${++turns}` };
-  hook("UserPromptSubmit", { ...turn, prompt: text });
+  const said = hook("UserPromptSubmit", { ...turn, prompt: text }), context = said ? JSON.parse(said).hookSpecificOutput?.additionalContext ?? null : null;
   const read = id && !fs.existsSync(path.join(dir, "deaf")) ? mcp([{ method: "tools/call", params: { name: "execute_tool", arguments: { name: "get_brief", arguments: { id } } } }])[1].content[0].text : null;
   hook("Stop", { ...turn, last_assistant_message: "Nothing is open." });
-  fs.appendFileSync(path.join(dir, "prompts"), JSON.stringify({ text, read }) + "\n");
+  fs.appendFileSync(path.join(dir, "prompts"), JSON.stringify({ text, read, context }) + "\n");
 }
 
 process.stdin.setRawMode(true);
@@ -71,6 +73,8 @@ setInterval(() => {
     fs.rmSync(path.join(dir, name));
     let said = {};
     if (ask.mcp) said = mcp(ask.mcp);
+    if (ask.turn === "begin") hook("UserPromptSubmit", { prompt_id: `p${++turns}`, prompt: "Think it over" });
+    if (ask.turn === "end") hook("Stop", { prompt_id: `p${turns}`, last_assistant_message: "Nothing is open." });
     const out = path.join(dir, `said-${n}.json`);
     fs.writeFileSync(`${out}.part`, JSON.stringify(said));
     fs.renameSync(`${out}.part`, out);

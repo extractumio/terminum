@@ -13,7 +13,8 @@ none`: never a box; `--start fast`: exits at once with 7; `--start slow`: its fi
 machine's does, and a prompt pasted twice is not worked on. `--verdict <word>`: a design's review it is given
 (terminum-supervisor.md AC-251) ends with that verdict, once the file of `--verdict-after`, if any, exists; REDESIGNS: it gives its task's design. `--title`: an idle OSC title after Stop to
 identify the stand-in after terminumd restarts; `--prompts <file>`: each prompt it takes, a line; `--stop-after <file>`: hold Stop until the file exists and write
-<file>.sent after attempting the hook, so the test can place it during downtime."""
+<file>.sent after attempting the hook, so the test can place it during downtime; `--turns`: its hooks name
+each turn, p1, p2…, and a transcript, as Claude Code's do."""
 import json
 import os
 import re
@@ -39,8 +40,13 @@ def main():
     if kind == "codex" and args[-2:-1] == ["resume"]:
         session = args[-1]
     typed, pasting, pastes, late, held = "", False, 0, start == "slow", ""
+    turns = 0
 
     def hook(event, **more):
+        nonlocal turns
+        if "--turns" in args:
+            turns += event == "UserPromptSubmit"
+            more = {"prompt_id": f"p{turns}", "transcript_path": f"{os.getcwd()}/{session}.jsonl", **more}
         # AC-131: hold Stop until the live test has stopped terminumd, then acknowledge the attempt.
         barrier = opt("--stop-after", "") if event == "Stop" else ""
         if barrier:

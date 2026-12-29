@@ -42,8 +42,8 @@ END = "The last word is heliotrope."
 class Seated:
     """Billing's Boss: its routes, its prompts, its pane."""
 
-    def __init__(self, t, billing, seat):
-        self.t, self.billing, self.seat, self.at = t, billing, seat, f"/api/task-projects/{billing.id}/boss"
+    def __init__(self, t, billing, seat, tmux=tmux):
+        self.t, self.billing, self.seat, self.at, self.tmux = t, billing, seat, f"/api/task-projects/{billing.id}/boss", tmux
 
     def row(self):
         return self.billing.call(self.at)["row"] or {}
@@ -58,7 +58,7 @@ class Seated:
         self.billing.call(f"{self.at}/restart", "POST", {})
 
     def keys(self, *keys):
-        tmux("send-keys", "-t", self.pane(), *keys)
+        self.tmux("send-keys", "-t", self.pane(), *keys)
 
     def types(self, text):
         self.keys("-l", text)
