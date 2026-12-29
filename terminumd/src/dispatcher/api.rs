@@ -342,7 +342,7 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
                 }
                 return Err(miss.said());
             }
-            went_on(app, &r, &tasks, Voice::of(kept.by()), again.through).await
+            went_on(app, &r, &tasks, Voice::of(kept.by()), again.through).await.map_err(|e| format!("{e}{}", gate::MAY_STAND))
         }
         Way::Shell(r) | Way::Anew(r) => {
             let (server, pane) = pane_of(app, &r)?;

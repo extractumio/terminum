@@ -2,7 +2,7 @@
 // The Boss tab of a project's window (terminum-boss.md AC-318, AC-319): whether a landing on the target reaches
 // production, the agent that holds the seat (only those that can), Turn on and Turn off in the window's foot, its past
 // chapters. Each answer is kept as it is given; terminumd says what stands and what is refused.
-import { NO_CHAPTERS, bossUrl, chapterLine } from "./bossmenu.js";
+import { NO_CHAPTERS, bossUrl, chapterLine, panelUrl } from "./bossmenu.js";
 import { oneAtATime } from "./dialogs.js";
 import { el, part } from "./listparts.js";
 import { $, alertLine, api, button, fillSelect, showError, say as toast } from "./kanbanutil.js";
@@ -24,9 +24,10 @@ export function bossWindow(box) {
   const question = part("fieldset", "choicebox", el("legend", null, "Does a landing on the target reach production?"), part("div", "choices", ...radios.map((r) => r.choice)), open_, kept);
   const agent = Object.assign(el("select", "field"), { id: "bossagent" });
   const agentRow = part("label", "fieldrow", "Agent in the seat ", agent, el("span", "colempty", FITS));
+  const journal = el("a", "textkey", "Decisions");       // what it did, in the Boss panel
   const list = el("ul"), chapters = part("details", "more", el("summary", null, "Past chapters"), list);
   const fields = part("div", "integrationgroup", question, agentRow, chapters);
-  const panel = Object.assign(part("section", "projpanel", text, state, fields, error), { id: "bosspanel", hidden: true });
+  const panel = Object.assign(part("section", "projpanel", text, state, part("p", null, journal), fields, error), { id: "bosspanel", hidden: true });
   panel.dataset.tab = "boss";
   panel.setAttribute("role", "tabpanel");
   panel.setAttribute("aria-labelledby", "projectboss");
@@ -54,6 +55,7 @@ export function bossWindow(box) {
 
   async function open(id) {
     project = id;
+    journal.href = panelUrl(id);
     const first = shown === null;
     if (first) fields.hidden = key.hidden = true;      // until terminumd's answer stands in them
     try {

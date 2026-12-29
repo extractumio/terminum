@@ -10,6 +10,8 @@ import { when } from "./listparts.js";
 export const chapterLine = (c) => `${when(c.began_at)} – ${c.ended_at ? when(c.ended_at) : "now"} · ${c.cause}`;
 export const NO_CHAPTERS = "No chapter yet: the first begins when its agent starts.";
 
+/** The Boss panel of a project (bosspanel.js). */
+export const panelUrl = (project) => `/boss/?project=${encodeURIComponent(project)}`;
 /** The path of a project's Boss at terminumd. */
 export const bossUrl = (project) => `/api/task-projects/${encodeURIComponent(project)}/boss`;
 

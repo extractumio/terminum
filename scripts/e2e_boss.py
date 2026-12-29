@@ -4,7 +4,8 @@
 standing in for Claude Code: turned on it runs as the project's session on terminumd's own command line, is told it is
 the Boss and gets its tools alone; a second seat is refused; it starts again after its agent's exit, a closed
 pane and a tmux started anew, and goes on over terminumd's restart; three failed starts stop it with one critical report; another process
-in its pane gets no tool; turned off it has none at once and its agent is asked to exit.
+in its pane gets no tool; turned off it has none at once and its agent, idle, is asked to exit; its journal then
+(scripts/e2e_boss_journal.py).
 
     python3 scripts/e2e_boss.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -22,6 +23,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, wait_for  # noqa: E402
+from e2e_boss_journal import journal  # noqa: E402
 from e2e_remote import api  # noqa: E402
 from testrun import free_port, own  # noqa: E402
 
@@ -81,8 +83,8 @@ def main():
     (bin_ / "terminum").symlink_to(BIN)
     secret = ""
 
-    def call(path, method="GET", body=None):
-        return api(t, secret, path, method=method, body=json.dumps(body).encode() if body is not None else None,
+    def call(path, method="GET", body=None, who=None):
+        return api(t, secret if who is None else who, path, method=method, body=json.dumps(body).encode() if body is not None else None,
                    headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{PORT}"})
 
     def db(statement, *bindings):
@@ -250,14 +252,14 @@ def main():
         again = runs_again(tried + 2, "its last start was silent")
         check("AC-318 a start that reports no session within its minute is made again in the same pane", again["pane"] == pane and row()["state"] == "on", [again["pane"], row()])
 
-        # turned off
+        # turned off: a draft stands in its box, so it is not asked to exit yet, and it goes on
+        tmux("send-keys", "-t", pane, "-l", "hold on")
         st, said = call(boss, "PUT", {"on": False})
         check("AC-318 Turn off is answered at once, its agent said to be ending", st == 200 and said["on"] is False and said["row"]["says"] in ("Boss is off · its agent is ending", "Boss is off"), said["row"])
-        gone = seat.dir / "ask-0.json"      # the agent may have ended before it reads it: either way no tool answers
-        gone.write_text(json.dumps({"mcp": [{"method": "tools/call", "params": {"name": "execute_tool", "arguments": {"name": "list_tasks", "arguments": {}}}}]}))
+        late = seat.run(("list_tasks", {}), ("add_comment", {"id": task, "text": "Keep v1 for a month.", "why": "it went on"}), ("stop_task", {"id": task, "why": "it went on"}))
+        check("AC-318 the press takes the role away: every later call of its agent answers The Boss is off.", late == [("The Boss is off.", True)] * 3 and row()["state"] == "ending", [late, row()])
+        tmux("send-keys", "-t", pane, "C-c")
         off = wait_for(row, lambda r: r.get("state") == "off", 30)
-        late = seat.dir / "said-0.json"
-        check("AC-318 the press takes the role away: a later call of its agent answers The Boss is off.", not late.exists() or "The Boss is off." in late.read_text(), late.exists() and late.read_text()[-600:])
         time.sleep(6)
         check("AC-318 its agent was asked to exit and ended; the row stays with Turn on, its chapters readable, nothing starts",
               off["says"] == "Boss is off" and off["state"] == "off" and len(seat.starts()) == tried + 2 and causes()[0] == "its last start was silent" and call(boss)[1]["production"] is False, [off, causes()])
@@ -266,6 +268,7 @@ def main():
         st, _ = call(boss, "PUT", {"on": True})
         runs_again(tried + 3, "turned on")
         check("AC-318 turned on again it takes its own pane and row", st == 200 and row()["key"].endswith(pane), row())
+        journal(call, partial(call, who=""), seat, os.path.join(t.app, "kanban.sqlite"), boss, task)
         log = Path(t.log_path).read_text()
         lines = [x for x in log.splitlines() if "boss.tool" in x]
         check("AC-319 each call is a line of the log: the tool, the project, whether it ran; no word of its arguments",
