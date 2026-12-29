@@ -272,7 +272,7 @@ pub async fn due(app: &Shared) {
         match found {
             Ok((_, _, true, _)) => {}
             // out of its time, as a firing missed (AC-162)
-            Ok((t, Some(_), false, _)) if t.status == "IN PROGRESS" && now - made_at > LATE => {
+            Ok((t, Some(_), false, _)) if t.status == "IN PROGRESS" && t.archived_at.is_none() && now - made_at > LATE => {
                 let _ = store(app, move |tx| not_started(tx, &t.id, fire, "terminumd stopped before its run began.")).await;
             }
             Ok((t, Some(owner), false, by)) if t.status == "IN PROGRESS" && t.archived_at.is_none() => start(app, &owner, &t.id, fire, (by.as_deref(), None)).await,
@@ -312,15 +312,17 @@ pub fn called_off(tx: &rusqlite::Transaction, id: &str, words: &str) -> Result<(
     super::waits::of_schedule(tx, id)?.iter().try_for_each(|w| super::waits::call_off(tx, &w.task, words))
 }
 
-/// A schedule's task whose wait for room was called off with no run of it live is FAILED with `words`: nothing
-/// works on it, and one no agent took leaves the board with the next firing (AC-162).
+/// A schedule's task whose wait for room was called off with no run of it live is FAILED with `words` when it was IN PROGRESS:
+/// nothing works on it, and one no agent took leaves the board with the next firing (AC-162).
 pub fn wait_ended(tx: &rusqlite::Transaction, task: &str, words: &str) -> Result<(), String> {
     let t = ops::get(tx, task)?;
-    if t.status == "IN PROGRESS" && schedules::of_task(tx, &t.key)?.is_some() && runs::last_of(tx, &t.key)?.is_none_or(|r| r.is_over()) {
-        super::fail_one(tx, &t.id, Cause::NotStarted, words)?;
-        schedules::wait_called_off(tx, &t.key, words)?;
+    if schedules::of_task(tx, &t.key)?.is_none() || runs::last_of(tx, &t.key)?.is_some_and(|r| !r.is_over()) {
+        return Ok(());
     }
-    Ok(())
+    if t.status == "IN PROGRESS" {
+        super::fail_one(tx, &t.id, Cause::NotStarted, words)?;
+    }
+    schedules::wait_called_off(tx, &t.key, words)
 }
 
 #[cfg(test)]

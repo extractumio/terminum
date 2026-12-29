@@ -44,9 +44,9 @@ pub fn start_failed(tx: &Transaction, task: &str, words: &str) -> Result<bool, S
 }
 
 /// The wait of `task` (its key) was called off, `words` saying why: the firing that made it ran nothing, unless its agent took
-/// it before or its start failed (AC-162).
+/// it before or its start failed (AC-162). One still 'made' was called off between its wait and `fire_started`.
 pub fn wait_called_off(tx: &Transaction, task: &str, words: &str) -> Result<(), String> {
-    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state = 'started' AND NOT taken", (task, words)).map(drop).map_err(sql)
+    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state IN ('made', 'started') AND NOT taken", (task, words)).map(drop).map_err(sql)
 }
 
 pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: Option<&str>) -> Result<(), String> {

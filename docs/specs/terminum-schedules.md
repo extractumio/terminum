@@ -289,7 +289,7 @@ Scenario: AC-162 edge — a wait called off by a decision
 Scenario: AC-162 edge — an agent that stays full
   Given SCH-1's firings superseded one after another, due times missed and firings skipped among them
   Then SCH-1's card counts each as "skipped N" (AC-163), and the folded section's strip says it: a routine that never runs is seen
-  And the count goes on while the last one waits or starts, and begins anew once an agent takes a task of SCH-1 or a start of one fails, which has its own words
+  And the count goes on while the last one waits or starts, and begins anew after the last firing whose task an agent took or whose start failed, which has its own words
   And S_TERM-45 starts at once when there is room, else takes S_TERM-44's place in the queue
   And S_TERM-44 never starts once superseded: a press from a wait goes only while that wait stands, read in the transaction that takes the slot (terminum-dispatcher.md AC-158)
 

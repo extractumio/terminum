@@ -79,6 +79,7 @@ fn ac162_a_newer_firing_supersedes_a_waiting_task_and_takes_its_place() {
         let t = ops::get(tx, &new)?;
         assert_eq!((t.status.as_str(), t.archived_at), ("WAIT FOR HUMAN", None));
         assert!(waits::of_task(tx, &ops::key_of(tx, &new)?)?.is_none(), "{newer} took its place");
+        assert_eq!(crate::tasks::schedulesapi::fires_of(tx, Some("SCH-1"), None, 10)?[1]["state"], "called off", "it ran nothing, in whatever column");
         Ok(())
     }).unwrap();
 }

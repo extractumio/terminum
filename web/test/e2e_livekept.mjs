@@ -66,7 +66,7 @@ export async function liveKept(page, live) {
     check("AC-169 the card shows both queued, the count of what holds its slots", await until(async () => await page.locator(`${owl} .agqueue .agwait`).count() === 2 && /2\/2/.test(await page.textContent(`${owl} .agcount`))), await page.textContent(owl));
     runs.push(newer, ordinary);
     await j(`/api/tasks/${runs[0]}/give-up`, "POST");
-    check("AC-162 AC-163 a slot free, its agent takes it and the count begins anew", await until(async () => !(await queue()).includes(newer)
+    check("AC-162 AC-163 a slot free, its agent takes it and the count begins anew", await until(async () => !(await queue()).includes(newer) && await (async (t) => t.status === "IN PROGRESS" && t.session?.key)(await j(`/api/tasks/${newer}`))
       && !(await page.textContent(routine)).includes("skipped") && !(await strip()).includes("skip"), 30000), JSON.stringify({ queue: await queue(), card: await page.textContent(routine), strip: await strip() }));
   } finally {
     for (const id of runs) await j(`/api/tasks/${id}/give-up`, "POST");
