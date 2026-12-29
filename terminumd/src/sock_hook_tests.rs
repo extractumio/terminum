@@ -263,8 +263,17 @@ async fn ac285_a_slow_tmux_never_holds_a_start_or_a_prompt() {
 
 /// terminum-remote.md AC-84: what the helper of v0.36 to v0.39 posts, recorded from its binary. A host keeps such
 /// a helper's link, so these bodies are taken for as long as its words are (runlink.rs `UP`).
-#[tokio::test]
-async fn ac84_an_older_helpers_events_and_calls_are_taken() {
+#[test]
+fn ac84_an_older_helpers_events_and_calls_are_taken() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let root = rt.block_on(older_helper());
+    // a call that changes the plan leaves its write to a blocking thread (plans::save): the runtime's end waits for it
+    drop(rt);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The older helper's posts and calls; the test's folder, to remove once nothing of its runtime runs.
+async fn older_helper() -> std::path::PathBuf {
     let (root, app) = crate::testutil::app_with_tasks("hook-older");
     let link = crate::tmux::server::Link::Ssh { ssh: "unused".into(), args: vec!["alex@devbox.example".into()] };
     let server = crate::tmux::Server::new("devbox", "default", link, app.changed.clone());
@@ -286,5 +295,5 @@ async fn ac84_an_older_helpers_events_and_calls_are_taken() {
     assert_eq!(stop.status(), StatusCode::NO_CONTENT, "never held back: this helper cannot carry the plan's question");
     assert!(!app.hooks.working(&key), "its Stop ends the turn");
     drop(app);
-    std::fs::remove_dir_all(root).unwrap();
+    root
 }
