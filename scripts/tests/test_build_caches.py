@@ -103,9 +103,9 @@ class Caches(Repo):
         real = build_caches.turn
 
         @contextlib.contextmanager
-        def late(caches):   # the other session had the turn first, and a build began
+        def late(primary):   # the other session had the turn first, and a build began
             (self.cache("billing") / "debug").mkdir(parents=True)
-            with real(caches):
+            with real(primary):
                 yield
         with mock.patch.object(build_caches, "turn", late):
             self.assertIsNone(build_caches.place(path, self.primary))
@@ -117,9 +117,9 @@ class Caches(Repo):
         real = build_caches.turn
 
         @contextlib.contextmanager
-        def late(caches):   # the tree is back by the time the sweep has its turn
+        def late(primary):   # the tree is back by the time the sweep has its turn
             aside.rename(path)
-            with real(caches):
+            with real(primary):
                 yield
         with mock.patch.object(build_caches, "turn", late):
             self.assertEqual(build_caches.sweep(self.primary), [])
@@ -129,7 +129,7 @@ class Caches(Repo):
         path, _ = worktree.add("billing", cwd=self.primary)
         (path / "terminumd/target").unlink()
         said = []
-        with build_caches.turn(build_caches.caches_of(self.primary)):
+        with build_caches.turn(self.primary):
             other = threading.Thread(target=lambda: said.append(build_caches.place(path, self.primary)))
             other.start()
             other.join(0.3)
@@ -146,6 +146,16 @@ class Caches(Repo):
         finally:
             shell.kill()
             shell.wait()
+
+    def test_the_folder_judged_is_the_folder_used(self):  # AC-206
+        other = Path(self.tmp.name).resolve() / "other"
+        (other / ".worktrees/billing/terminumd/target").mkdir(parents=True)
+        (other / build_caches.OWNER).write_text("/Users/alex/another\n")
+        path, _ = worktree.add("billing", cwd=self.primary)
+        (path / "terminumd/target").unlink()
+        with mock.patch.object(build_caches, "named", side_effect=[other, self.caches, None]):   # the setting changes meanwhile
+            self.assertRegex(build_caches.place(path, self.primary), "holds /Users/alex/another's caches")
+        self.assertTrue((other / ".worktrees/billing/terminumd/target").is_dir())
 
     def test_links_and_files_of_others_are_left_alone(self):  # AC-206
         worktree.add("billing", cwd=self.primary)

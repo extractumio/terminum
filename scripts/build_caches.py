@@ -4,7 +4,6 @@ rebuilt: a terminumd/target the primary checkout or a tree in its .worktrees doe
 <folder>/<its own path in the primary>, while the trees, with their work, stay where they are. None named: nothing here
 does anything. A repository's setting, not a variable: every script reads the same one, from a hook, make or a shell."""
 from contextlib import contextmanager
-import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -24,11 +23,14 @@ def named(primary):
 
 
 def caches_of(primary):
-    """The folder the repository names for its caches, or None; refused (an OSError) unless it is `primary`'s alone: one
-    this module claimed while it was empty, with no link out of it, so nothing else is ever removed."""
+    """The folder the repository names for its caches, claim()ed, or None."""
+    return claim(folder, primary) if (folder := named(primary)) else None
+
+
+def claim(folder, primary):
+    """`folder`, refused (an OSError) unless it is `primary`'s alone: one this module claimed while it was empty, with no
+    link out of it, so nothing else is ever removed."""
     primary = Path(primary).resolve()
-    if not (folder := named(primary)):
-        return None
     if not folder.is_absolute() or os.path.realpath(folder) != str(folder):
         raise OSError(f"git config {KEY}: {str(folder)!r} is no absolute path free of links")
     if folder.is_relative_to(primary) or primary.is_relative_to(folder):
@@ -48,10 +50,12 @@ def caches_of(primary):
 
 
 @contextmanager
-def turn(caches):
-    """One session at a time makes or removes caches; what is there is judged again once it is held."""
-    with (caches / OWNER).open() as file:   # the kernel frees it with its holder
-        fcntl.flock(file, fcntl.LOCK_EX)
+def turn(primary):
+    """One session at a time claims the folder, makes or removes caches and links; each judges what is there once it holds
+    this. Its file is in git's folder, which is there when the caches' disk is not."""
+    import worktree   # it imports this module
+    with worktree.Turn(primary, "terminum-caches.turn") as held:
+        held.take(wait=True)
         yield
 
 
@@ -63,27 +67,19 @@ def place(tree, primary):
     if not tree.is_relative_to(primary) or (here.is_symlink() and here.exists()) or not (folder := named(primary)):
         return None
     there = folder / tree.relative_to(primary) / "terminumd" / "target"
-
-    def drop_ours():
-        """A link of this module whose cache is gone: cargo makes nothing under one. Another's link stays."""
-        if here.is_symlink() and not here.exists():
-            if os.readlink(here) != str(there):
-                raise OSError(f"{here} is a link to {os.readlink(here)}, which is gone")
-            here.unlink()
     try:
-        try:
-            caches = caches_of(primary)
-        except OSError:
-            drop_ours()
-            raise
-        with turn(caches):
-            drop_ours()
-            if here.is_symlink():   # another session's, meanwhile
-                return None
+        with turn(primary):
+            if here.is_symlink():
+                if here.exists():   # another session's, meanwhile
+                    return None
+                if os.readlink(here) != str(there):
+                    raise OSError(f"{here} is a link to {os.readlink(here)}, which is gone")
+                here.unlink()   # this module's, its cache gone: cargo makes nothing under one
+            claim(folder, primary)
             if here.exists():
-                return f"stays on this disk; delete it while nothing builds or runs there, and the next is made in {caches}"
+                return f"stays on this disk; delete it while nothing builds or runs there, and the next is made in {folder}"
             if os.path.realpath(there) != str(there):
-                raise OSError(f"{there} leads out of {caches}")
+                raise OSError(f"{there} leads out of {folder}")
             shutil.rmtree(there, ignore_errors=True)   # an earlier tree's of this name
             there.mkdir(parents=True)
             cargo_profile.mark_cache(there)   # not marked: the next bound says why
@@ -97,15 +93,16 @@ def sweep(primary):
     """Removes each tree's cache whose tree is gone, whoever removed the tree, and makes again each cache that is gone
     under its link; a line each. What a stopped sweep left goes at the next."""
     primary, lines = Path(primary), []
+    for tree in (primary, *(primary / TREES).glob("*")):
+        here = tree / "terminumd" / "target"
+        if here.is_symlink() and not here.exists() and (placed := place(tree, primary)):
+            lines.append(f"{here}: {placed}")
+    if not named(primary):
+        return lines
     try:
-        for tree in (primary, *(primary / TREES).glob("*")):
-            here = tree / "terminumd" / "target"
-            if here.is_symlink() and not here.exists() and (placed := place(tree, primary)):
-                lines.append(f"{here}: {placed}")
-        if not (caches := caches_of(primary)):
-            return lines
-        with turn(caches):
-            for cache in sorted((caches / TREES).glob("*")):
+        with turn(primary):
+            caches = caches_of(primary)
+            for cache in sorted((caches / TREES).glob("*")) if caches else []:
                 if cache.is_dir() and not cache.is_symlink() and not (primary / TREES / cache.name).exists():
                     shutil.rmtree(cache)
                     lines.append(f"removed the build cache {cache}: its tree is gone")
