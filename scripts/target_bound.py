@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """Every checkout's build cache under a bound and out of backups (spec AC-206, which says where it is kept). A target
-without cargo's cache tag (a clone made it) is marked as cargo marks its own. Under the bound nothing is removed. Over it,
-each executable's object files that its debug map no longer names go first: on macOS every incremental build of a
-crate leaves its previous objects in `deps` beside the new ones, and nothing else removes them. The executables,
-libraries, fingerprints and the incremental cache stay, so the next build stays incremental. Still over, build
-folders are emptied one at a time, under the locks still held, until it is under: the `debug` ones (they grow) first,
-`release` and the cross-compiled ones (`make install` packages them) last, only where that gets it under. In a
-worktree, each emptied folder gets the primary's dependencies' builds cloned back. If Cargo holds a profile lock, that
-profile is left in place and nothing is emptied. The sweep also empties the debug builds of trees idle a day
-(free_idle).
+without cargo's cache tag (a clone made it) is marked as cargo marks its own. Incremental caches no build wrote for days
+go first (prune_incremental); under the bound nothing else is removed. Over it, each executable's object files that its
+debug map no longer names go first: on macOS every incremental build of a crate leaves its previous objects in `deps`
+beside the new ones, and nothing else removes them. The executables, libraries, fingerprints and the incremental caches
+in use stay, so the next build stays incremental. Still over, build folders are emptied one at a time, under the locks
+still held, until it is under: the `debug` ones (they grow) first, `release` and the cross-compiled ones (`make install`
+packages them) last, only where that gets it under. In a worktree, each emptied folder gets the primary's dependencies'
+builds cloned back. If Cargo holds a profile lock, that profile is left in place and nothing is emptied. The sweep also
+empties the debug builds of trees idle a day, sooner while the build caches' own disk (build_caches.py) is short of
+space (free_idle).
 
   target_bound.py [<tree>]   keeps the bound of <tree>'s terminumd/target (default: this checkout)"""
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_caches  # noqa: E402
 import cargo_profile  # noqa: E402
 import tree_builds  # noqa: E402
 import worktree  # noqa: E402
@@ -33,20 +36,25 @@ def gib(size):
 
 
 def disk_use(path):
-    """Bytes on disk under `path`, as du counts them: each file once however many links it has. An APFS clone counts
-    whole though it shares its blocks with the primary checkout's: the bound errs toward pruning early."""
+    """Bytes on disk under `path` (itself a link: under what it names), as du counts them: each file once however many
+    links it has. A clone counts whole though it shares its blocks with the primary checkout's: the bound errs toward
+    pruning early."""
     return disk_uses([path])[Path(path)]
 
 
 def disk_uses(paths):
     """{path: bytes} of each of `paths` as disk_use counts them, in one du run."""
-    listed = subprocess.run(["du", "-sk", *map(str, paths)], capture_output=True, text=True, check=True).stdout
+    listed = subprocess.run(["du", "-skH", *map(str, paths)], capture_output=True, text=True, check=True).stdout
     return {Path(path): int(size) * 1024 for size, path in (line.split("\t", 1) for line in listed.splitlines())}
 
 
 def build_folders(target):
     """cargo's build folders: target/<profile> and target/<triple>/<profile>, each with its lock."""
     return sorted(lock.parent for pattern in ("*/", "*/*/") for lock in target.glob(pattern + cargo_profile.LEGACY_LOCK))
+
+
+def debug_folders(target):
+    return [folder for folder in build_folders(target) if folder.name == "debug"]
 
 
 def debug_map(executable, run=subprocess.run):
@@ -75,6 +83,20 @@ def stale_objects(deps, names_of=debug_map):
             continue
         if used := names_of(executable):
             yield from (deps / name for name in objects if name not in used)
+
+
+def prune_incremental(target):
+    """Removes each incremental/<unit>-<hash> no build wrote for UNUSED_S, under its profile's locks, and answers its
+    bytes: a changed feature, flag or compiler gives a unit another hash, and cargo never removes the old one's."""
+    freed = 0
+    for folder in build_folders(target):
+        with cargo_profile.try_lock(folder) as got:
+            units = (folder / "incremental").glob("*") if got else ()
+            if unused := [unit for unit in units if unit.is_dir() and time.time() - unit.stat().st_mtime > UNUSED_S]:
+                freed += sum(disk_uses(unused).values())
+                for unit in unused:
+                    shutil.rmtree(unit)
+    return freed
 
 
 def empty(folder):
@@ -131,6 +153,8 @@ def bound(tree, limit=BOUND_GIB * GIB, say=print, clean=empty, names_of=debug_ma
         return say("target: no build yet")
     if not (target / "CACHEDIR.TAG").exists() and (failed := cargo_profile.mark_cache(target)):   # cargo did not make it
         say(f"target: not excluded from Time Machine: {failed}")
+    if unused := prune_incremental(target):
+        say(f"target: {gib(unused)} of incremental caches no build used for {UNUSED_S // 86_400} days removed")
     size = disk_use(target)
     if size <= limit:
         return say(f"target: {gib(size)}, under its bound of {gib(limit)}: nothing removed")
@@ -157,47 +181,98 @@ def bound(tree, limit=BOUND_GIB * GIB, say=print, clean=empty, names_of=debug_ma
     return say(words)
 
 
-IDLE_S = 86_400   # a tree with no commit, checkout or staging for a day: whoever worked there has moved on
-IDLE_REHEARSE_S = 3 * IDLE_S   # the nightly rehearsal's tree stays warm (AC-202's budgets); freed once it stops
+IDLE_S = 86_400   # a tree with no commit, checkout, staging or build for a day: whoever worked there has moved on
+REHEARSE_DAYS = 3   # the nightly rehearsal's tree stays warm (AC-202's budgets); freed once it stops
+UNUSED_S = 3 * IDLE_S   # an incremental cache no build wrote for this long: its unit has another hash now
+ROOM_GIB = 20   # kept free on the build caches' disk: a tree's own build is about 10 GiB, and another builds beside it
+ROOM_IDLE_S = 3600   # what a tree must be unused for to give its debug builds to that
 
 
-def free_idle(primary):
+def caches_disk(primary):
+    """The device of the folder the repository names for its build caches and the bytes it is short of ROOM_GIB free;
+    (None, 0) with none named, or none that can be used."""
+    with suppress(OSError):
+        if caches := build_caches.caches_of(primary):
+            return caches.stat().st_dev, ROOM_GIB * GIB - shutil.disk_usage(caches).free
+    return None, 0
+
+
+def unused_for(tree, branch, target):
+    """Seconds since the tree's last commit, checkout or staging, or the last build in one of its debug folders."""
+    built = [folder.stat().st_mtime for debug in debug_folders(target) for folder in (debug / "deps", debug / "incremental") if folder.is_dir()]
+    return min(worktree.idle_for(tree, branch), time.time() - max(built, default=0))
+
+
+def free_idle(primary, building=None):
     """The debug build folders (the ones that grow) of each tree in <primary>/.worktrees idle for IDLE_S, emptied under
-    their locks (.worktrees/rehearse idle for IDLE_REHEARSE_S); release and cross-compiled builds stay, a folder cargo
-    holds and a tree a process works in stay (AC-206). A line a tree freed."""
-    lines = []
+    their locks (.worktrees/rehearse idle for REHEARSE_DAYS). While the build caches' disk (build_caches.py) has under
+    ROOM_GIB free, those on it idle for ROOM_IDLE_S too, the longest idle first, .worktrees/rehearse last, until their
+    sizes make up what is short. Release and cross-compiled builds stay, as do a folder cargo holds, a tree a process
+    works in and the tree `building` (AC-206). A line a tree freed."""
+    primary, idle, lines = Path(primary).resolve(), {}, []
+    disk, short = caches_disk(primary)
+    gone = (OSError, ValueError, subprocess.CalledProcessError, worktree.Refused)   # a tree gone or unreadable: next sweep
     for tree, branch in worktree.trees(primary).items():
-        try:
-            lines += free_tree(tree, branch, Path(primary).resolve())
-        except (OSError, ValueError, subprocess.CalledProcessError, worktree.Refused, worktree.InspectionError):   # gone, unreadable: next sweep
-            continue
+        with suppress(*gone):
+            target = tree / "terminumd" / "target"
+            if tree.parent == primary / build_caches.TREES and target.is_dir() and tree != building:
+                idle[tree] = unused_for(tree, branch, target)
+    for tree in sorted(idle, key=lambda tree: (tree.name == "rehearse", -idle[tree])):
+        with suppress(*gone):
+            target = tree / "terminumd" / "target"
+            days = REHEARSE_DAYS if tree.name == "rehearse" else 1
+            there = target.stat().st_dev == disk
+            if idle[tree] >= days * IDLE_S:
+                why = "idle a day" if days == 1 else f"idle {days} days"
+            elif there and short > 0 and idle[tree] >= ROOM_IDLE_S:
+                why = "its disk is short of space"
+            else:
+                continue
+            emptied, freed = empty_debug(tree, target)
+            short -= freed if there else 0
+            if emptied:
+                lines.append(f"{worktree.said_name(tree)}: {why}, {', '.join(emptied)} emptied, {gib(freed)} freed")
     return lines
 
 
-def free_tree(tree, branch, primary):
-    """free_idle's work in one tree: the lines it says."""
-    target = tree / "terminumd" / "target"
-    idle = IDLE_REHEARSE_S if tree.name == "rehearse" else IDLE_S
-    if tree.parent != primary / ".worktrees" or not target.is_dir() or worktree.idle_for(tree, branch) < idle:
-        return []
-    full = [f for f in build_folders(target) if f.name == "debug" and any(e.name not in cargo_profile.LOCKS for e in f.iterdir())]
-    if not full or worktree.working_in(tree):   # a process there may run what debug holds (tests, a server)
-        return []
+def empty_debug(tree, target):
+    """`tree`'s debug build folders emptied under their locks: their names and the bytes freed; none while a process
+    works in the tree (it may run what debug holds: tests, a server)."""
+    full = [f for f in debug_folders(target) if any(e.name not in cargo_profile.LOCKS for e in f.iterdir())]
+    if not full or worktree.working_in(tree):
+        return [], 0
     size, emptied = disk_use(target), []
     for folder in full:
         with cargo_profile.try_lock(folder) as got:
             if got:
                 empty(folder)
                 emptied.append(folder.relative_to(target).as_posix())
-    days = "a day" if idle == IDLE_S else f"{idle // IDLE_S} days"
-    return [f"{worktree.said_name(tree)}: idle {days}, {', '.join(emptied)} emptied, {gib(size - disk_use(target))} freed"] if emptied else []
+    return emptied, size - disk_use(target)
+
+
+def make_room(tree, primary, say=print):
+    """Before `tree` builds: on the build caches' disk, what free_idle() can empty while it is short of ROOM_GIB free; says
+    a disk that has less, whichever `tree` builds on."""
+    if caches_disk(primary)[1] > 0:
+        for line in free_idle(primary, Path(tree).resolve()):
+            say(f"target: {line}")
+    target = Path(tree) / "terminumd" / "target"
+    free = shutil.disk_usage(target if target.is_dir() else tree).free
+    if free < ROOM_GIB * GIB:
+        say(f"target: {gib(free)} free on its disk, under the {ROOM_GIB} GiB builds may need: free some, or name a folder "
+            f"on another disk (git config {build_caches.KEY} <folder>)")
 
 
 def keep(tree, say=print):
-    """bound() for a stage: a failure is said and stops nothing (the stage's own work goes on)."""
+    """The target on its disk (build_caches.py), room there, and its bound(), before a stage builds: a failure is said and
+    stops nothing (the stage's own work goes on)."""
     try:
+        primary = worktree.primary_of(tree)
+        if placed := build_caches.place(tree, primary):
+            say(f"target: {placed}")
+        make_room(tree, primary, say)
         bound(tree, say=say)
-    except (OSError, ValueError, subprocess.CalledProcessError) as failed:
+    except (OSError, ValueError, subprocess.CalledProcessError, worktree.Refused) as failed:
         say(f"target: its bound was not kept: {failed}")
 
 
