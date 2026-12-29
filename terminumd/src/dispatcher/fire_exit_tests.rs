@@ -158,7 +158,7 @@ fn ac162_a_firing_already_failed_is_not_written_started_after_it() {
     open("fire-exits-first").with(|tx| {
         let s = schedule(tx, 1, every_15());
         let (_, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
-        schedules::fire_is(tx, fire, "failed", Some("Session did not start: the program ended with exit 2"))?;
+        schedules::fire_is(tx, fire, "failed", "Session did not start: the program ended with exit 2")?;
         schedules::fire_started(tx, fire, Some("its prompt"))?;
         let fires = crate::tasks::schedulesapi::fires_of(tx, None, None, 10)?;
         assert_eq!((fires[0]["state"].as_str(), fires[0]["prompt"].as_str()), (Some("failed"), Some("its prompt")));
@@ -248,6 +248,152 @@ async fn ac162_a_task_archived_before_its_late_press_stays_as_it_is() {
     let fires = app.tasks.with(|tx| crate::tasks::schedulesapi::fires_of(tx, None, None, 2)).unwrap();
     assert_eq!((is[0].as_str(), &fires[1]["state"]), ("IN PROGRESS", &json!("called off")), "a human archived it");
     assert_eq!((is[1].as_str(), &fires[0]["state"]), ("FAILED", &json!("failed")));
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A task schedule `s` made now, its press still on its way: its ID, its firing.
+fn unpressed(tx: &rusqlite::Transaction, s: &Schedule) -> Result<(String, i64), String> {
+    super::made(tx, s, (ops::now(), 0), "Alex ran schedule SCH-1 now.", Some(HUMAN), ops::now()).map(|(id, fire, _)| (id, fire))
+}
+
+/// How task `id` and the firing that made it stand: its status, how many runs it had, the firing's state and why.
+fn stands(app: &crate::app::Shared, id: &str) -> (String, i64, String, String) {
+    app.tasks.with(|tx| {
+        let t = ops::get(tx, id)?;
+        let runs = tx.query_row("SELECT count(*) FROM run_tasks WHERE task = ?1", [&t.key], |r| r.get(0)).map_err(ops::sql)?;
+        tx.query_row("SELECT state, coalesce(why, '') FROM schedule_fires WHERE task = ?1", [&t.key], |r| Ok((t.status.clone(), runs, r.get(0)?, r.get(1)?))).map_err(ops::sql)
+    }).unwrap()
+}
+
+/// A routine paused or deleted once its task is made and before its press goes through: called off as a waiting one is,
+/// and that press starts nothing, however late it comes, also once a human ran the task.
+#[tokio::test]
+async fn ac160_a_routine_paused_or_deleted_before_its_press_does_not_run() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-called-off");
+    let s = store(&app, |tx| Ok(schedule(tx, 2, every_15()))).await.unwrap();
+    for words in ["Its schedule was paused.", "Its schedule was deleted."] {
+        let (id, fire) = app.tasks.with(|tx| {
+            let made = unpressed(tx, &s)?;
+            called_off(tx, &s.id, words).map(|()| made)
+        }).unwrap();
+        let off = ("FAILED".to_string(), 0, "called off".to_string(), words.to_string());
+        assert_eq!(stands(&app, &id), off);
+        start(&app, &s, &id, fire, (None, None)).await;
+        due(&app).await;
+        assert_eq!(stands(&app, &id), off, "its press starts nothing");
+        // the human runs it all the same, and that program ends at once: the firing says that start's reason (AC-162)
+        let run = app.tasks.with(|tx| pressed(tx, &id, None)).unwrap();
+        exits(&app, &run).await;
+        let failed = ("FAILED".to_string(), 1, "failed".to_string(), "Session did not start: the program ended with exit 2".to_string());
+        assert_eq!(stands(&app, &id), failed);
+        start(&app, &s, &id, fire, (None, None)).await;
+        assert_eq!(stands(&app, &id), failed, "still nothing");
+    }
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// What a pause or a delete leaves as it is: a task whose run began, one a human took on or archived. The press on its way
+/// to the last two starts nothing all the same.
+#[tokio::test]
+async fn ac160_a_pause_leaves_what_runs_and_what_a_human_took() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-paused-leaves");
+    let (s, began, [linked, archived]) = store(&app, |tx| {
+        let s = schedule(tx, 2, every_15());
+        let [began, linked, archived] = [unpressed(tx, &s)?, unpressed(tx, &s)?, unpressed(tx, &s)?];
+        let key = ops::key_of(tx, &began.0)?;
+        assert!(schedules::pressed(tx, &key)? && !schedules::pressed(tx, &key)?, "one press takes it");
+        pressed(tx, &began.0, None)?;                  // its window opens, the firing's prompt not written yet
+        for session in [Some("tmux:local:t:%5"), None] {
+            ops::link(tx, HUMAN, &linked.0, session, ops::now())?;
+        }
+        ops::archive(tx, HUMAN, &archived.0, true, ops::now())?;
+        called_off(tx, &s.id, "Its schedule was paused.")?;
+        Ok((s, began.0, [linked, archived]))
+    }).await.unwrap();
+    assert_eq!(stands(&app, &began), ("IN PROGRESS".into(), 1, "started".into(), String::new()));
+    for (id, fire) in [linked, archived] {
+        start(&app, &s, &id, fire, (None, None)).await;
+        assert_eq!(stands(&app, &id), ("IN PROGRESS".into(), 0, "called off".into(), "Its schedule was paused.".into()));
+    }
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A press that came to no slot and no place in the line leaves the firing to its own: one offered the queue and not
+/// agreed, and one still being prepared, which a walk waits out. A window that did not open is said by its firing, wherever
+/// a human moved its task.
+#[tokio::test]
+async fn ac160_a_press_that_took_nothing_leaves_the_firing_to_its_own() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-left-to-its-own");
+    let (s, (id, fire)) = store(&app, |tx| {
+        let s = schedule(tx, 1, every_15());
+        schedules::pause(tx, &s.id, "by a human", ops::now())?;
+        let other = ops::create(tx, HUMAN, NewTask { title: "holds the agent's one slot".into(), ..Default::default() }, NOW)?;
+        let run = pressed(tx, &other.id, None)?;
+        taken(tx, run)?;
+        let made = unpressed(tx, &s)?;
+        Ok((s, made))
+    }).await.unwrap();
+    let still = ("IN PROGRESS".to_string(), 0, "made".to_string(), String::new());
+    let offered = super::super::api::pressed(&app, &id, serde_json::from_value(json!({"agent": "a"})).unwrap()).await.unwrap();
+    assert!(offered["full"].is_object(), "{offered}");
+    assert_eq!(stands(&app, &id), still);
+    let key = app.tasks.with(|tx| ops::key_of(tx, &id)).unwrap();
+    let preparing = super::super::Held::take(&app, |d| &d.pressing, &format!("task:{key}")).unwrap();
+    start(&app, &s, &id, fire, (None, None)).await;
+    assert_eq!(stands(&app, &id), still);
+    drop(preparing);
+    due(&app).await;
+    assert_eq!((stands(&app, &id).2.as_str(), app.tasks.with(|tx| Ok(super::super::waits::of_task(tx, &key)?.is_some())).unwrap()), ("started", true), "the walk presses it: it waits");
+    app.tasks.with(|tx| {
+        ops::move_to(tx, HUMAN, &id, "WAIT FOR HUMAN", ops::now())?;
+        not_opened(tx, &id, "No new window")
+    }).unwrap();
+    assert_eq!(stands(&app, &id), ("WAIT FOR HUMAN".into(), 0, "failed".into(), "It did not start: No new window".into()));
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A human's RUN that comes before the firing's own press takes its place: that press neither starts a second run nor fails
+/// the task. Run now of a routine paused before is no less a firing: it runs.
+#[tokio::test]
+async fn ac160_a_human_s_run_takes_the_firing_and_a_paused_routine_still_runs_now() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-human-first");
+    let (s, (id, fire)) = store(&app, |tx| {
+        let s = schedule(tx, 1, every_15());
+        schedules::pause(tx, &s.id, "by a human", ops::now())?;
+        let other = ops::create(tx, HUMAN, NewTask { title: "holds the agent's one slot".into(), ..Default::default() }, NOW)?;
+        let run = pressed(tx, &other.id, None)?;
+        taken(tx, run)?;
+        let made = unpressed(tx, &s)?;
+        Ok((s, made))
+    }).await.unwrap();
+    // one of several waits as its first task's, which alone a pause or the human calls off: this one is its firing's still
+    let first = app.tasks.with(|tx| ops::create(tx, HUMAN, NewTask { title: "run with it".into(), ..Default::default() }, NOW)).unwrap().id;
+    let press = async |id: &str, also: &[&str]| super::super::api::pressed(&app, id, serde_json::from_value(json!({"agent": "a", "queue": true, "also": also})).unwrap()).await;
+    press(&first, &[&id]).await.unwrap();
+    assert_eq!(stands(&app, &id).2, "made");
+    press(&id, &[]).await.unwrap();
+    let waits = || app.tasks.with(|tx| Ok(super::super::waits::of_task(tx, &ops::key_of(tx, &id)?)?.map(|w| w.body["how"].clone()))).unwrap();
+    assert_eq!((stands(&app, &id), waits()), (("IN PROGRESS".into(), 0, "started".into(), String::new()), Some(json!("run"))));
+    start(&app, &s, &id, fire, (None, None)).await;
+    assert_eq!((stands(&app, &id), waits()), (("IN PROGRESS".into(), 0, "started".into(), String::new()), Some(json!("run"))), "the human's wait stands");
+    let sid = s.id.clone();
+    let (both, _) = store(&app, move |tx| {
+        for id in [&first, &id] {
+            super::super::waits::remove(tx, &ops::key_of(tx, id)?)?;
+        }
+        tx.execute("UPDATE agents SET at_once = 9", []).map_err(ops::sql)?;
+        unpressed(tx, &s)
+    }).await.unwrap();
+    // with room, the run is each task's, and so is the firing
+    let other = app.tasks.with(|tx| ops::create(tx, HUMAN, NewTask { title: "starts with it".into(), ..Default::default() }, NOW)).unwrap().id;
+    let _ = press(&other, &[&both]).await;
+    assert_ne!(stands(&app, &both).2, "made");
+    let ran = now(&app, &sid, HUMAN, None).await.unwrap();
+    assert_eq!(stands(&app, &ran).1, 1, "its press went through");
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -47,7 +47,7 @@ fn ac162_a_due_schedule_makes_its_task_as_it_is_then() {
         assert!(history.iter().any(|e| e["text"].as_str().is_some_and(|w| w.starts_with("Dispatcher made it from schedule SCH-1, due "))), "{history:?}");
         assert!(!history.iter().any(|e| e["text"].as_str().is_some_and(|w| w.contains("TODO"))), "{history:?}");
         assert_eq!(schedules::of_task(tx, &t.key)?.map(|o| o.key), Some("SCH-1".into()), "its task carries it");
-        assert_eq!(schedules::unstarted(tx)?, vec![(fire, id.clone(), NOW + 10 * 60 + 14)], "made, its run not yet asked for: a restart's walk asks once");
+        assert_eq!(schedules::unstarted(tx, None)?, vec![(fire, id.clone(), NOW + 10 * 60 + 14)], "made, its run not yet asked for: a restart's walk asks once");
         // AC-166: its own ID in its result is a task the board holds, and what its session made counts from its making
         assert!(crate::tasks::closeout::unknown_ids(tx, &format!("See {id}, and {}.", human.id))?.is_empty());
         ops::link(tx, DISPATCHER, &id, Some("tmux:local:t:%7"), NOW + 11 * 60)?;
