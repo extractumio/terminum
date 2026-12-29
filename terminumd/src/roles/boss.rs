@@ -44,6 +44,8 @@ const NOT_THE_SEATS: &str = "This session is not the project's Boss: its agent w
 const NOT_FROM_PANE: &str = "Not done: this call does not come from the Boss's own pane.";
 const NEEDS_WHY: &str = "why is required: one line the owner will read.";
 const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's.";
+/// What list_agents's refusal adds: a request is taken in any turn, and its run needs an agent's name.
+const NAMES_THEM: &str = " For their names call run_task with no agent: nothing starts, and the answer names the pool's.";
 
 /// Whether the Boss finds `tool`: its own, and a manager's.
 pub(crate) fn finds(tool: &str) -> bool {
@@ -283,7 +285,7 @@ fn may_run(call: &Call) -> Result<Value, String> {
     // a manager's other tools, and an archive, wait for the owner's turn or his Confirm (AC-333)
     let archives = tool == "update_task" && !args["archive"].is_null();
     if !(OWN.contains(&tool) || READING.contains(&tool)) || archives {
-        return Err(NOT_HIS_TURN.into());
+        return Err(format!("{NOT_HIS_TURN}{}", if tool == "list_agents" { NAMES_THEM } else { "" }));
     }
     crate::cli::checked(tool, args)
 }
