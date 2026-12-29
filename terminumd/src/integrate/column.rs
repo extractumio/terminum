@@ -35,6 +35,20 @@ pub fn routes() -> Router<Shared> {
         .route("/api/integration/task/{id}/out", post(take_out))
 }
 
+/// Whether the integration task of the batch `b` is being worked on.
+fn at_work(tx: &Transaction, b: &Batch) -> Result<bool, String> {
+    let i = bs::task_of(tx, b)?.unwrap_or_default();
+    Ok(ops::get(tx, &i).is_ok_and(|t| t.status == "IN PROGRESS"))
+}
+
+/// Whether the batch `b` goes on only by a human: red with nobody at work on it, not published, or its After failed.
+pub fn needs_human(tx: &Transaction, b: &Batch) -> Result<bool, String> {
+    Ok(match b.state.as_str() {
+        "red" => !at_work(tx, b)?,
+        state => ["not published", bs::AFTER_FAILED].contains(&state),
+    })
+}
+
 /// A batch's state in words, as its integration task's card says it (AC-193).
 pub fn state_words(tx: &Transaction, b: &Batch) -> Result<String, String> {
     let round = if b.round > 1 { format!(", round {}", b.round) } else { String::new() };
@@ -47,8 +61,7 @@ pub fn state_words(tx: &Transaction, b: &Batch) -> Result<String, String> {
         "after" => "After runs".into(),
         "cleanup" => "Cleanup runs".into(),
         "red" => {
-            let i = bs::task_of(tx, b)?.unwrap_or_default();
-            if ops::get(tx, &i).map(|t| t.status).unwrap_or_default() == "IN PROGRESS" {
+            if at_work(tx, b)? {
                 let name = integration::read(tx, &b.project)?.agent.map(|a| crate::tasks::agents::name_of(tx, &a)).transpose()?.unwrap_or_else(|| "its agent".into());
                 format!("red{round}: {name} analyses it")
             } else {
@@ -75,7 +88,7 @@ pub fn marks(tx: &Transaction, tasks: &[Task], now: i64) -> Result<HashMap<Strin
         .filter(|t| t.status == INTEGRATION || (is_integration(&t.id) && t.status != "DONE"))
         .map(|t| t.project.as_str()).collect();
     for project in projects {
-        for b in bs::of_project(tx, project, i64::MAX, 5)?.iter().filter(|b| !["ended", "given up"].contains(&b.state.as_str())) {
+        for b in bs::of_project(tx, project, i64::MAX, 5)?.iter().filter(|b| !b.over()) {
             let keys = keys_of(b);
             if let Some(task) = &b.task {
                 let minutes = minutes_since(b.step_started.unwrap_or(b.created_at), now);
@@ -224,10 +237,9 @@ fn batches_of(tx: &Transaction, project: &str, before: Option<i64>) -> Result<Va
             "given up" => format!("nothing published: {}", b.why.as_deref().unwrap_or_default()),
             other => other.to_string(),
         };
-        let ended = ["ended", "given up"].contains(&b.state.as_str());
         out.push(json!({"number": b.number, "tasks": b.tasks.iter().filter_map(|k| bs::slug(tx, k).ok()).collect::<Vec<_>>(), "base": short(&b.base),
                         "candidate": b.candidate.as_deref().map(short), "task": bs::task_of(tx, b)?, "rounds": b.round, "result": result,
-                        "ended": ended, "checked_seconds": checked, "log": format!("batch-{}.{}.check.log", b.number, b.round)}));
+                        "ended": b.over(), "checked_seconds": checked, "log": format!("batch-{}.{}.check.log", b.number, b.round)}));
     }
     let last = bs::of_project(tx, project, i64::MAX, 20)?;
     let green = last.iter().filter(|b| b.state == "ended").count();

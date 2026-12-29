@@ -833,7 +833,7 @@ Store: tables `boss_wakes`, `last_turns`, `quiet_subs` (`tasks/schema87.sql`). C
 (a new kind of wake joins at `Kind`, a new fact in `facts.rs`), `terminumd/src/tmux/hookstate_subs.rs`.
 
 **The look (AC-324).** The interval counts from the last digest the seat took, by a look or with a wake, or from Turn on; a wake that is
-due goes first and stands for the look, its facts then the digest. It is 15 minutes while a listed agent of the project's other sessions
+due goes first and stands for the look, its facts then the digest, with a brief too. It is 15 minutes while a listed agent of the project's other sessions
 works or asks in its turn, has a plan under 100%, or left work running in the background. Its facts go the wake's way: gathered at
 an idle, empty box, handed once to the prompt hook of `Look.` in that conversation, owed until the hook says it printed them, typed
 for again as a wake's are. A session off its plan is one line with every reason: its turn ended asking, failed, or ended before its plan did, and nobody
@@ -846,7 +846,7 @@ nothing. A seat that took no digest for one interval more, held back at no time,
 and after one more interval the owner has one critical report; its row says since when until it takes a digest or the owner presses Restart.
 The look's row of the journal opens as the hook printed its digest and ends with the turn: the answer and the tokens are read from the
 transcript, awaited for 60 s, "on plan" only where no tool was called. Its model calls are counted once each, a subagent's none. Store: `boss_looks`,
-three columns of `boss_seats` (`tasks/schema88.sql`). Code: `terminumd/src/boss/looks/` (a new kind of line joins in `kept` of `digest.rs`, a
+two columns of `boss_seats` (`tasks/schema88.sql`). Code: `terminumd/src/boss/looks/` (a new kind of line joins in `kept` of `digest.rs`, a
 session's in `judged` of `sessions.rs`).
 
 **The Boss's text (AC-322).** The gate is AC-285's (`terminum-dispatcher.md` §9 "The typing gate", "Kept answers"), with any run's

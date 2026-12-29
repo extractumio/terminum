@@ -62,6 +62,13 @@ fn of_row(r: &rusqlite::Row) -> rusqlite::Result<Batch> {
         fixes: list(12)?, agent_tree: r.get(13)?, unchanged_rechecks: r.get(14)?, why: r.get(15)?, created_at: r.get(16)?, waits_since: r.get(17)? })
 }
 
+impl Batch {
+    /// Whether nothing more comes of it.
+    pub fn over(&self) -> bool {
+        matches!(self.state.as_str(), "ended" | "given up")
+    }
+}
+
 /// A project's batches, newest first, `most` of those numbered under `before`.
 pub fn of_project(tx: &Transaction, project: &str, before: i64, most: i64) -> Result<Vec<Batch>, String> {
     ops::rows(tx, &format!("{SELECT} WHERE project = ?1 AND number < ?2 ORDER BY number DESC LIMIT ?3"), rusqlite::params![project, before, most], of_row)

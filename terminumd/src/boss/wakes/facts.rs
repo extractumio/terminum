@@ -138,7 +138,7 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
 }
 
 /// The first of `all`, and how many more there are.
-fn named(mut all: Vec<String>) -> String {
+pub(in crate::boss) fn named(mut all: Vec<String>) -> String {
     let more = all.len().saturating_sub(NAMED);
     all.truncate(NAMED);
     format!("{}{}", all.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })

@@ -19,9 +19,10 @@ use crate::idle_exit::DRAFT;
 use crate::tasks::api::store;
 use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
+use crate::tasks::schedules;
 use crate::tmux::Server;
 
-pub(super) use answer::{cut, read};
+pub(super) use answer::{cut, read, OPEN};
 pub(super) use digest::{digest, size};
 
 /// The look's words: what it is about comes by the prompt hook alone (CLAUDE.md §2).
@@ -115,19 +116,13 @@ pub(super) async fn due(app: &Shared, s: &Seat) -> Result<Option<i64>, String> {
 /// owner's draft and a turn that goes on hold the look back; held back by neither for too long, it is missed. Whether the
 /// seat's row changed.
 pub(super) async fn stands(app: &Shared, s: &Seat, (server, pane): (&Server, &str), every: i64, why: Option<&str>) -> Result<bool, String> {
-    let (key, now, draft) = (server.key(pane), ops::now(), why == Some(DRAFT));
-    // a turn that said nothing for a whole interval holds nothing back: its agent hangs
-    let quiet = match app.hooks.silent(&key, Instant::now()) {
-        Some((_, true)) => Duration::ZERO,
-        Some((quiet, false)) => quiet,
-        None => app.files.started.elapsed(),
-    };
-    let turn = why.is_some() && crate::idle_exit::busy(app, &key) && quiet < Duration::from_secs(every as u64);
+    let draft = why == Some(DRAFT);
+    let held = draft || why.is_some() && goes_on(app, &server.key(pane), Duration::from_secs(every as u64));
     let (changed, missed) = {
         let mut clocks = app.boss.clocks.lock();
         let clock = clocks.entry(s.project.clone()).or_default();
         let changed = std::mem::replace(&mut clock.draft, draft) != draft;
-        (changed, clock.missed(draft || turn, every, now))
+        (changed, clock.missed(held, every, ops::now()))
     };
     if !missed || s.missed == Some(Missed::Reported) || human_at(app, server, pane, HANDS_OFF).await.unwrap_or(true) {
         return Ok(changed);
@@ -143,17 +138,27 @@ pub(super) async fn stands(app: &Shared, s: &Seat, (server, pane): (&Server, &st
     Ok(changed || done.is_some())
 }
 
+/// Whether the agent in pane `key` is in the middle of a turn, one that said something within `every`: another hangs.
+fn goes_on(app: &Shared, key: &str, every: Duration) -> bool {
+    let quiet = match app.hooks.silent(key, Instant::now()) {
+        Some((_, true)) => Duration::ZERO,
+        Some((quiet, false)) => quiet,
+        None => app.files.started.elapsed(),
+    };
+    crate::idle_exit::busy(app, key) && quiet < every
+}
+
 /// The seat `was` took no digest for two intervals: it is restarted, once, and after that the owner hears of it, once.
 /// None: it is no more as it was.
 fn missed_by(tx: &Transaction, was: &Seat, at: i64) -> Result<Option<Missed>, String> {
-    let as_was = |s: &Seat| s.state == State::On && s.again.is_none() && (s.digest, s.missed, s.started) == (was.digest, was.missed, was.started);
-    if !seat::of(tx, &was.project)?.is_some_and(|s| as_was(&s)) {
+    if !seat::still(tx, was)?.is_some_and(|s| s.again.is_none() && (s.digest, s.missed) == (was.digest, was.missed)) {
         return Ok(None);
     }
     let next = if was.missed.is_none() { Missed::Restarted } else { Missed::Reported };
-    let again = (next == Missed::Restarted).then(|| none_since(was.digest, at).to_lowercase());
-    tx.execute("UPDATE boss_seats SET missed = ?2, again = ?3 WHERE project = ?1", (&was.project, next.word(), again)).map_err(sql)?;
-    if next == Missed::Reported {
+    tx.execute("UPDATE boss_seats SET missed = ?2 WHERE project = ?1", (&was.project, next.word())).map_err(sql)?;
+    if next == Missed::Restarted {
+        seat::anew(tx, &was.project, &none_since(was.digest, at).to_lowercase())?;
+    } else {
         let name = ops::project_place(tx, &was.project)?.0;
         super::report(tx, &was.project, format!("The Boss of {name} takes no look"), &format!("{}: it was restarted once, and takes none still.", none_since(was.digest, at)),
             "terminum looks at the project with it every 15 minutes, or 50 while nothing is active, and it answered none of them.\n\nOpen its terminal to see what holds it, then press Restart in its row's menu.".into())?;
@@ -183,34 +188,31 @@ pub(super) fn waited(app: &Shared, project: &str) -> bool {
     app.boss.clocks.lock().get(project).is_some_and(|c| super::wakes::waited(c.tries, c.typed, ops::now()))
 }
 
-/// `Look.` is about to be typed for `project`, or (`undone`) nothing of it reached the pane.
-pub(super) fn typed(app: &Shared, project: &str, undone: bool) {
+/// `Look.` was typed for `project`, or may have been.
+pub(super) fn typed(app: &Shared, project: &str) {
     if let Some(clock) = app.boss.clocks.lock().get_mut(project) {
-        clock.tries = if undone { (clock.tries - 1).max(0) } else { clock.tries + 1 };
-        clock.typed = ops::now();
+        (clock.tries, clock.typed) = (clock.tries + 1, ops::now());
     }
 }
 
-/// `project`'s Boss took the digest `shown` in turn `turn` of its conversation: the next is due an interval from now, and a
-/// look has its row of the journal, open until its answer is read.
-pub(super) fn taken(tx: &Transaction, project: &str, shown: &Shown, (conversation, turn): (&str, &str), at: i64) -> Result<(), String> {
+/// `project`'s Boss took the digest `shown`: the next is due an interval from now.
+pub(super) fn taken(tx: &Transaction, project: &str, shown: &Shown, at: i64) -> Result<(), String> {
     tx.execute("UPDATE boss_seats SET digest_at = ?2, missed = NULL WHERE project = ?1", (project, at)).map_err(sql)?;
-    for fire in &shown.fires {
-        tx.execute("UPDATE schedule_fires SET boss_told = 1 WHERE id = ?1", [fire]).map_err(sql)?;
-    }
-    if shown.look {
-        cut(tx, project, at)?;
-        let row = journal::open(tx, project, &New { kind: journal::LOOK, what: "Look", ..New::default() }, at)?;
-        tx.execute("INSERT INTO boss_looks (row, project, conversation, turn) VALUES (?1, ?2, ?3, ?4)", (row, project, conversation, turn)).map_err(sql)?;
-        tx.execute("UPDATE boss_seats SET look = ?2 WHERE project = ?1", (project, row)).map_err(sql)?;
-    }
-    Ok(())
+    schedules::told(tx, &shown.fires)
+}
+
+/// The look `project`'s Boss took is turn `turn` of its conversation: its row of the journal, open until its answer is read.
+pub(super) fn begun(tx: &Transaction, project: &str, (conversation, turn): (&str, &str), at: i64) -> Result<(), String> {
+    cut(tx, project, at)?;
+    let row = journal::open(tx, project, &New { kind: journal::LOOK, what: "Look", ..New::default() }, at)?;
+    tx.execute("INSERT INTO boss_looks (row, conversation, turn) VALUES (?1, ?2, ?3)", (row, conversation, turn)).map(drop).map_err(sql)
 }
 
 /// `project`'s Boss is turned on at `at`: its first look comes an interval later, and tells of no older failure.
 pub(super) fn turned_on(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
     tx.execute("UPDATE boss_seats SET digest_at = ?2 WHERE project = ?1", (project, at)).map_err(sql)?;
-    tx.execute(&format!("UPDATE schedule_fires SET boss_told = 1 WHERE id IN (SELECT f.id {})", digest::FAILED), [project]).map(drop).map_err(sql)
+    let failed: Vec<i64> = schedules::failed_untold(tx, project)?.into_iter().map(|f| f.fire).collect();
+    schedules::told(tx, &failed)
 }
 
 #[cfg(test)]

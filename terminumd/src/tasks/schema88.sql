@@ -2,18 +2,15 @@
 -- The Boss's looks (terminum-boss.md AC-324); times in unix seconds.
 
 -- When the seat last took a digest, by a look or with a wake, or was turned on; `missed`: what terminumd did as none was
--- taken for two intervals (it restarted the seat, then reported it), NULL again with the next digest or the owner's press;
--- `look`: the row of the look whose answer is not read yet.
+-- taken for two intervals (it restarted the seat, then reported it), NULL again with the next digest or the owner's press.
 ALTER TABLE boss_seats ADD COLUMN digest_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boss_seats ADD COLUMN missed TEXT CHECK (missed IN ('restarted', 'reported'));
-ALTER TABLE boss_seats ADD COLUMN look INTEGER;
 UPDATE boss_seats SET digest_at = unixepoch();
 
 -- A look by its row of the journal, kept as long: the conversation and the turn it was asked in, and the tokens that turn's
--- model calls took, NULL until its transcript is read. Its project may be deleted before it, as its row's.
+-- model calls took, NULL until its transcript is read.
 CREATE TABLE boss_looks (
-  row INTEGER PRIMARY KEY,
-  project TEXT NOT NULL,
+  row INTEGER PRIMARY KEY REFERENCES boss_journal,
   conversation TEXT NOT NULL,
   turn TEXT NOT NULL,
   input INTEGER,

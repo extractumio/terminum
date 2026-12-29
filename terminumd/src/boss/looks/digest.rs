@@ -8,28 +8,21 @@ use super::sessions::{self, Off};
 use super::Shown;
 use crate::app::Shared;
 use crate::boss::seat::Seat;
-use crate::boss::{journal, notes};
+use crate::boss::{journal, notes, wakes::named};
 use crate::cli::commands::plural;
+use crate::dispatcher::usage;
 use crate::integrate::{column, red_target, store as batches};
 use crate::tasks::api::snapshot;
 use crate::tasks::cron::stamp;
-use crate::tasks::{agents, integration, integration_queue, ops};
+use crate::tasks::{agents, integration, integration_queue, ops, schedules};
 
 /// The most lines of a digest, its head and its count among them.
 const LINES: usize = 60;
-/// Of the notes past their time, the routines that failed, and the agents that spent, as many are told of.
+/// Of the notes past their time and the routines that failed, as many are told of.
 const NOTES: usize = 10;
 const ROUTINES: usize = 10;
-const AGENTS: usize = 5;
-/// Of the queue's tasks, as many are named.
-const NAMED: usize = 5;
 /// The most characters of a note, of a routine's title, and of a reason.
 const SHORT: usize = 120;
-
-/// A project's routines' runs that failed and no digest told of: `f`, of schedule `s`, its task `t`. A run called off, or
-/// whose session did not start, stands FAILED too.
-pub(super) const FAILED: &str = "FROM schedule_fires f JOIN schedules s ON s.id = f.schedule LEFT JOIN tasks t ON t.id = f.task
-    WHERE s.project = ?1 AND s.deleted_at IS NULL AND f.boss_told = 0 AND (f.state = 'failed' OR (f.state <> 'made' AND t.status = 'FAILED'))";
 
 /// A line that is never cut, and what it tells of.
 #[derive(Debug, Default, PartialEq)]
@@ -92,36 +85,34 @@ fn queue(tx: &Transaction, project: &str) -> Result<Vec<Line>, String> {
     let queued = integration_queue::queue_of(tx, project)?;
     let mut said = vec![match queued.len() {
         0 => "empty".to_string(),
-        n => format!("{} ({}{})", plural(n as u64, "task"), queued.iter().take(NAMED).map(|e| e.id.as_str()).collect::<Vec<_>>().join(", "), if n > NAMED { ", …" } else { "" }),
+        n => format!("{} ({})", plural(n as u64, "task"), named(queued.into_iter().map(|e| e.id).collect())),
     }];
-    let mut off = 0;
-    if let Some(batch) = batches::of_project(tx, project, i64::MAX, NAMED as i64)?.into_iter().find(|b| !["ended", "given up"].contains(&b.state.as_str())) {
-        let state = column::state_words(tx, &batch)?;
-        off += usize::from(["not published", batches::AFTER_FAILED].contains(&batch.state.as_str()) || state.ends_with("waits for you"));
-        said.push(format!("batch {}: {}", batch.number, journal::line(&state, SHORT)));
+    let mut off = false;
+    // as many as the board's cards look at: one may build while the After of another waits for its turn
+    for batch in batches::of_project(tx, project, i64::MAX, 5)?.into_iter().filter(|b| !b.over()) {
+        off |= column::needs_human(tx, &batch)?;
+        said.push(format!("batch {}: {}", batch.number, journal::line(&column::state_words(tx, &batch)?, SHORT)));
     }
     if let Some(note) = column::notes(tx)?.remove(project) {
-        off += usize::from(note["paused"] == true);
+        off |= note["paused"] == true;
         said.extend(note["note"].as_str().map(|n| journal::line(n, SHORT)));
     }
     let bug = red_target::open_bug(tx, project)?;
     let target = bug.as_ref().map_or("not known to be red".into(), |bug| format!("red, {bug} is open"));
-    Ok(vec![Line::new(format!("Integration queue: {}.", said.join("; ")), off.min(1)), Line::new(format!("Integration target {}: {target}.", set.target), usize::from(bug.is_some()))])
+    Ok(vec![Line::new(format!("Integration queue: {}.", said.join("; ")), off.into()), Line::new(format!("Integration target {}: {target}.", set.target), bug.is_some().into())])
 }
 
 /// The routines that failed since a digest last told of it, each once with its last failure; those with no room come with
 /// the next digest.
 fn routines(tx: &Transaction, project: &str) -> Result<Vec<Line>, String> {
-    let failed: Vec<(i64, i64, String, i64, Option<String>, Option<String>)> = ops::rows(tx, &format!("SELECT f.id, s.number, s.title, f.at, nullif(f.why, ''), t.slug {FAILED} ORDER BY f.id DESC"), [project],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
     let mut lines: Vec<(i64, Line)> = Vec::new();
-    for (fire, number, title, at, why, task) in failed {
-        if let Some((_, line)) = lines.iter_mut().find(|(of, _)| *of == number) {
-            line.fires.push(fire);
+    for f in schedules::failed_untold(tx, project)? {
+        if let Some((_, line)) = lines.iter_mut().find(|(of, _)| *of == f.number) {
+            line.fires.push(f.fire);
             continue;
         }
-        let why = why.map(|w| format!(": {}", journal::line(&w, SHORT))).or_else(|| task.map(|t| format!(": {t} is FAILED"))).unwrap_or_default();
-        lines.push((number, Line { text: format!("Routine SCH-{number} “{}” failed, its run of {}{why}", journal::line(&title, SHORT), stamp(at)), off: 1, fires: vec![fire] }));
+        let text = format!("Routine SCH-{} “{}” failed, its run of {}: {}", f.number, journal::line(&f.title, SHORT), stamp(f.at), journal::line(&f.why, SHORT));
+        lines.push((f.number, Line { text, off: 1, fires: vec![f.fire] }));
     }
     let more = lines.split_off(lines.len().min(ROUTINES)).len();
     let mut lines: Vec<Line> = lines.into_iter().map(|(_, mut line)| {
@@ -136,18 +127,17 @@ fn routines(tx: &Transaction, project: &str) -> Result<Vec<Line>, String> {
 
 /// What the project's agents spent in the last 7 days against their limits, those over them first.
 fn spend(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String> {
-    let spent = crate::dispatcher::usage::of_agents(tx, now)?;
+    let spent = usage::of_agents(tx, now)?;
     let mut all: Vec<(bool, i64, String)> = agents::of_project(tx, project)?.into_iter().filter_map(|a| {
         let week = spent.get(&a.id).map_or(0, |s| s.0);
-        let millions = week as f64 / 1e6;
         let limit = a.week_limit.map_or("no limit".into(), |l| format!("limit {l}"));
-        (week > 0 || a.week_limit.is_some()).then(|| (a.week_limit.is_some_and(|l| millions >= l), week, format!("{} {millions:.1} ({limit})", journal::line(&a.name, SHORT / 2))))
+        (week > 0 || a.week_limit.is_some()).then(|| (usage::over(week, a.week_limit), week, format!("{} {:.1} ({limit})", journal::line(&a.name, SHORT / 2), week as f64 / 1e6)))
     }).collect();
     all.sort_by_key(|(over, week, _)| std::cmp::Reverse((*over, *week)));
-    let (off, more) = (all.iter().filter(|a| a.0).count(), all.split_off(all.len().min(AGENTS)).len());
-    let said = if all.is_empty() { "none".into() } else { all.into_iter().map(|a| a.2).collect::<Vec<_>>().join(", ") };
-    let (over, more) = (if off > 0 { format!("; over their limit: {off}") } else { String::new() }, if more > 0 { format!(", and {} more", plural(more as u64, "agent")) } else { String::new() });
-    Ok(vec![Line::new(format!("Tokens spent in the last 7 days, in millions: {said}{more}{over}."), off)])
+    let off = all.iter().filter(|a| a.0).count();
+    let said = if all.is_empty() { "none".into() } else { named(all.into_iter().map(|a| a.2).collect()) };
+    let over = if off > 0 { format!("; over their limit: {off}") } else { String::new() };
+    Ok(vec![Line::new(format!("Tokens spent in the last 7 days, in millions: {said}{over}."), off)])
 }
 
 impl Digest {

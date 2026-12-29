@@ -22,6 +22,9 @@ const LATE: i64 = 60;
 /// The most a reading takes: bytes, and time.
 const MOST: (u64, Duration) = (64 << 20, Duration::from_secs(5));
 
+/// The look of a seat whose answer is not read yet, a column in a read of the seats: its row of the journal.
+pub(in crate::boss) const OPEN: &str = "(SELECT CASE WHEN j.ended_at IS NULL THEN j.id END FROM boss_journal j WHERE j.project = boss_seats.project AND j.kind = 'look' ORDER BY j.id DESC LIMIT 1)";
+
 /// A look whose turn is over.
 struct Over {
     row: i64,
@@ -46,29 +49,25 @@ struct Said {
 pub(in crate::boss) async fn read(app: &Shared, s: &Seat) -> Result<bool, String> {
     let Some(row) = s.look else { return Ok(false) };
     lives::caught_up(app).await?;
-    let project = s.project.clone();
-    let Some(mut over) = snapshot(app, move |tx| over(tx, &project, row)).await? else { return Ok(false) };
-    let (from, turn, source) = (over.from, over.turn.clone(), over.source.take());
-    let said = match source {
-        Some(source) => tokio::task::spawn_blocking(move || said(&source, &turn, from)).await.map_err(|e| e.to_string())?,
-        None => None,
-    };
+    let Some(over) = snapshot(app, move |tx| over(tx, row)).await? else { return Ok(false) };
+    let (over, said) = tokio::task::spawn_blocking(move || {
+        let said = over.source.as_ref().and_then(|source| said(source, &over.turn, over.from));
+        (over, said)
+    }).await.map_err(|e| e.to_string())?;
     if said.is_none() && ops::now() - over.at < LATE {
         return Ok(false);
     }
-    let project = s.project.clone();
-    store(app, move |tx| kept(tx, &project, &over, said.as_ref())).await.map(|()| true)
+    store(app, move |tx| kept(tx, &over, said.as_ref())).await.map(|()| true)
 }
 
 /// The look of `row`, once its turn is over: its hooks said so, or a later one began.
-fn over(tx: &Transaction, project: &str, row: i64) -> Result<Option<Over>, String> {
+fn over(tx: &Transaction, row: i64) -> Result<Option<Over>, String> {
     let (conversation, turn, from): (String, String, i64) = tx.query_row("SELECT l.conversation, l.turn, j.at FROM boss_looks l JOIN boss_journal j ON j.id = l.row WHERE l.row = ?1", [row],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(sql)?;
     let last: Option<(String, Option<String>, i64)> = tx.query_row("SELECT t.turn, t.how, t.at / 1000 FROM last_turns t JOIN conversations c ON c.id = t.conversation WHERE c.agent = 'claude' AND c.session = ?1", [&conversation],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(sql)?;
     let Some((now, how, at)) = last.filter(|(now, how, at)| if *now == turn { how.is_some() } else { *at >= from }) else { return Ok(None) };
-    let number = lives::chapters(tx, project)?.len();
-    let source = lives::chapter(tx, project, number)?.0.and_then(|s| s.talks.into_iter().find(|t| t.session == conversation));
+    let source = lives::talk(tx, &conversation)?;
     Ok(Some(Over { row, failed: now == turn && how.as_deref() == Some("failed"), turn, from, at, source }))
 }
 
@@ -90,7 +89,7 @@ fn answer(said: &Said) -> &str {
 }
 
 /// The end of the look's row, and its tokens.
-fn kept(tx: &Transaction, project: &str, over: &Over, said: Option<&Said>) -> Result<(), String> {
+fn kept(tx: &Transaction, over: &Over, said: Option<&Said>) -> Result<(), String> {
     if let Some(Said { tokens: t, .. }) = said {
         tx.execute("UPDATE boss_looks SET input = ?2, cache_read = ?3, cache_write = ?4, output = ?5 WHERE row = ?1", (over.row, t.input, t.cache_read, t.cache_write, t.output)).map_err(sql)?;
     }
@@ -99,18 +98,13 @@ fn kept(tx: &Transaction, project: &str, over: &Over, said: Option<&Said>) -> Re
         Some(said) => (Outcome::Done, answer(said)),
         None => (Outcome::Done, "Its answer and its tokens could not be read from the agent's transcript."),
     };
-    end(tx, project, over.row, outcome, words, over.at)
-}
-
-fn end(tx: &Transaction, project: &str, row: i64, outcome: Outcome, words: &str, at: i64) -> Result<(), String> {
-    journal::end(tx, row, outcome, words, None, at)?;
-    tx.execute("UPDATE boss_seats SET look = NULL WHERE project = ?1", [project]).map(drop).map_err(sql)
+    journal::end(tx, over.row, outcome, words, None, over.at).map(drop)
 }
 
 /// The look of `project` whose answer is not read yet has no other end: its conversation ended, or another look came.
 pub(in crate::boss) fn cut(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
-    let row: Option<i64> = tx.query_row("SELECT look FROM boss_seats WHERE project = ?1", [project], |r| r.get(0)).optional().map_err(sql)?.flatten();
-    row.map_or(Ok(()), |row| end(tx, project, row, Outcome::Refused, "Over before terminum read its answer.", at))
+    let row: Option<i64> = tx.query_row(&format!("SELECT {OPEN} FROM boss_seats WHERE project = ?1"), [project], |r| r.get(0)).optional().map_err(sql)?.flatten();
+    row.map_or(Ok(()), |row| journal::end(tx, row, Outcome::Refused, "Over before terminum read its answer.", None, at).map(drop))
 }
 
 #[cfg(test)]

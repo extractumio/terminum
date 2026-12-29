@@ -58,7 +58,7 @@ async fn ac324_a_note_past_its_time_the_queue_the_target_and_the_spend_are_told(
         run(tx, "UPDATE project_integration SET paused = 1")?;
         let ids = (0..7).map(|n| ops::create(tx, HUMAN, NewTask { title: format!("Task {n}"), text: "body".into(), project: Some("b".into()), ..Default::default() }, now).map(|t| t.id)).collect::<Result<Vec<_>, _>>()?;
         run(tx, "INSERT INTO integration_entries (task, project, commit_sha, result, author, queued_at) SELECT id, project, 'c' || number, '', 'human', number FROM tasks WHERE project = 'b'")?;
-        assert!(has(tx, &format!("Integration queue: 7 tasks ({}, …); Paused by ", ids[..5].join(", ")), 1)?);
+        assert!(has(tx, &format!("Integration queue: 7 tasks ({} and 2 more); Paused by ", ids[..5].join(", ")), 1)?);
         run(tx, "UPDATE project_integration SET paused = 0, waits_why = 'waits for a release'")?;
         assert!(has(tx, "; waits for a release.", 0)?, "a queue that goes on by itself is no exception");
         run(tx, "INSERT INTO runs (id, agent_id, kind, command, folder, state) VALUES ('r', 'a', 'claude', 'claude', '/w', 'closed')")?;
@@ -100,7 +100,7 @@ async fn ac324_a_routine_s_failure_is_due_until_a_digest_has_shown_it() {
         assert!(text.contains("SCH-13 ") && !text.contains("SCH-3 "), "the last to fail first: {text}");
         for left in [2, 0] {
             let (_, shown) = Digest { name: "Billing".into(), at: now, sessions: Vec::new(), kept: kept(tx, "b", now)? }.text(false, 3_000);
-            taken(tx, "b", &shown, ("boss", "p1"), now)?;
+            taken(tx, "b", &shown, now)?;
             assert_eq!(lines(tx, now)?.iter().filter(|(l, _)| l.starts_with("Routine")).count(), left, "a wake's digest shows them too");
         }
         Ok(())

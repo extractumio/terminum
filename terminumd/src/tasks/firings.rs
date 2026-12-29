@@ -77,6 +77,31 @@ pub fn never_ran(tx: &Transaction, s: &Schedule) -> Result<Vec<String>, String> 
     rows(tx, &format!("SELECT t.slug FROM schedule_fires f JOIN tasks t ON t.id = f.task WHERE f.schedule = ?1 AND {NEVER_RAN}"), [&s.id], |r| r.get(0))
 }
 
+/// A routine's run that failed.
+pub struct Failed {
+    pub fire: i64,
+    /// its schedule's number and title
+    pub number: i64,
+    pub title: String,
+    pub at: i64,
+    pub why: String,
+}
+
+/// The runs of `project`'s schedules that failed, the last first, no digest of its Boss having told of them (`told`;
+/// terminum-boss.md AC-324): those that did not start, and those whose task stands FAILED.
+pub fn failed_untold(tx: &Transaction, project: &str) -> Result<Vec<Failed>, String> {
+    // each schedule's own firings, by their index: never every project's
+    rows(tx, "SELECT f.id, s.number, s.title, f.at, coalesce(nullif(f.why, ''), t.slug || ' is FAILED', 'no reason given')
+        FROM schedules s CROSS JOIN schedule_fires f ON f.schedule = s.id LEFT JOIN tasks t ON t.id = f.task
+        WHERE s.project = ?1 AND s.deleted_at IS NULL AND f.boss_told = 0 AND (f.state = 'failed' OR (f.state <> 'made' AND t.status = 'FAILED')) ORDER BY f.id DESC",
+        [project], |r| Ok(Failed { fire: r.get(0)?, number: r.get(1)?, title: r.get(2)?, at: r.get(3)?, why: r.get(4)? }))
+}
+
+/// A digest has told of these firings.
+pub fn told(tx: &Transaction, fires: &[i64]) -> Result<(), String> {
+    fires.iter().try_for_each(|fire| tx.execute("UPDATE schedule_fires SET boss_told = 1 WHERE id = ?1", [fire]).map(drop).map_err(sql))
+}
+
 /// How many due times of `s` ran nothing since the last firing its agent took or that failed to start, for its card (AC-163):
 /// skipped, missed, or called off while its task waited. One that waits or starts now is neither yet.
 pub(super) fn ran_nothing(tx: &Transaction, s: &Schedule) -> Result<i64, String> {

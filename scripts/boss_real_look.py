@@ -15,7 +15,7 @@ ASKED = "Keep a note for yourself, due {0}: tell me which refunds of the EU wait
 def real_looks(t, boss, billing, work):
     settled = seated(t, boss, boss.seat, work, boss.tmux)
     acts = lambda look: billing.db("SELECT what, outcome, coalesce(why, ''), coalesce(result, '') FROM boss_journal WHERE kind = 'act' AND at >= ? ORDER BY id", look["at"])  # noqa: E731
-    looks = lambda: [r for r in reversed(boss.call("/journal")["rows"]) if r["kind"] == "look" and r["outcome"] != "running"]  # noqa: E731
+    looks = lambda: [r for r in boss.looks() if r["outcome"] != "running"]  # noqa: E731
 
     one = wait_for(looks, bool, 180)[0]
     print(f"LOOK: {one}\n")

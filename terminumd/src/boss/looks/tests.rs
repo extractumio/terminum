@@ -13,7 +13,7 @@ use crate::plans::Update;
 const MIN: i64 = 60;
 
 fn seat_of(app: &Shared) -> Seat {
-    app.tasks.with(|tx| seat::of(tx, "b")).unwrap().unwrap()
+    crate::boss::tests::now(&app.tasks)
 }
 
 /// The last digest was taken `minutes` ago.
@@ -111,7 +111,7 @@ async fn ac324_a_seat_that_takes_none_is_restarted_once_then_reported_once() {
     assert_eq!((was.missed, was.again.clone(), said(&was, true, String::new())), (Some(Missed::Reported), None, since.clone()), "its row says it on");
     assert_eq!(reports(), [("The Boss of Billing takes no look".to_string(), format!("{since}: it was restarted once, and takes none still."), true)]);
     // the next digest it takes, or the owner's press, ends it
-    app.tasks.with(|tx| taken(tx, "b", &Shown { look: false, fires: Vec::new() }, ("boss", "p1"), ops::now())).unwrap();
+    app.tasks.with(|tx| taken(tx, "b", &Shown { look: false, fires: Vec::new() }, ops::now())).unwrap();
     assert_eq!(said(&seat_of(&app), false, String::new()), "");
     app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET missed = 'reported'", []).map_err(sql)).unwrap();
     app.tasks.with(|tx| seat::restart(tx, "b")).unwrap();
@@ -137,19 +137,22 @@ async fn ac324_a_digest_that_was_shown_restarts_the_clock_and_a_look_has_its_row
     let app = billing("look-taken");
     let now = ops::now();
     let rows = || app.tasks.with(|tx| ops::rows(tx, "SELECT j.what || ' ' || coalesce(j.outcome, 'open') || ' ' || coalesce(j.result, '') || ' ' || l.turn FROM boss_journal j JOIN boss_looks l ON l.row = j.id ORDER BY j.id", [], |r| r.get::<_, String>(0))).unwrap();
-    let take = |look, turn| app.tasks.with(|tx| taken(tx, "b", &Shown { look, fires: Vec::new() }, ("boss", turn), now)).unwrap();
-    taken_ago(&app, 40);
-    take(false, "p1");
-    assert_eq!((seat_of(&app).digest, seat_of(&app).look, rows().len()), (now, None, 0), "a wake's has none, and restarts the clock");
-    take(true, "p2");
+    let take = |turn| app.tasks.with(|tx| begun(tx, "b", ("boss", turn), now)).unwrap();
+    // whatever it came with: a prompt, or the brief
+    for by in ["Given to the Boss with a prompt.", "Given to the Boss with its brief."] {
+        taken_ago(&app, 40);
+        app.tasks.with(|tx| given(tx, "b", &Told { digest: Some(Shown { look: false, fires: Vec::new() }), ..Told::default() }, by, now)).unwrap();
+        assert_eq!((seat_of(&app).digest, seat_of(&app).look, rows().len()), (now, None, 0), "a wake's has none, and restarts the clock");
+    }
+    take("p2");
     let look = seat_of(&app).look;
     assert_eq!((look.is_some(), rows()), (true, vec!["Look open  p2".to_string()]));
-    take(true, "p3");
+    take("p3");
     assert_eq!(rows(), ["Look refused Over before terminum read its answer. p2", "Look open  p3"], "one is open at a time");
     // the conversation ends: a restart, a new one, the end of the seat's agent
     assert!(app.tasks.with(|tx| seat::heard(tx, SEAT, "boss2", now)).unwrap());
     assert_eq!((seat_of(&app).look, rows()[1].clone()), (None, "Look refused Over before terminum read its answer. p3".to_string()));
-    // a brief shows no digest: the look comes in its time
+    // a brief that brings no wake shows no digest: the look comes in its time
     taken_ago(&app, 40);
     app.tasks.with(|tx| given(tx, "b", &Told::default(), "Given to the Boss with its brief.", now)).unwrap();
     assert_eq!(seat_of(&app).digest, now - 40 * MIN);

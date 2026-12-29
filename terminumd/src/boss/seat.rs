@@ -75,7 +75,7 @@ pub struct Seat {
     pub owed: Option<brief::Owed>,
 }
 
-const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed, look";
+const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed";
 
 fn of_row(r: &Row) -> rusqlite::Result<Seat> {
     let list = |i: usize| r.get::<_, String>(i);
@@ -86,13 +86,13 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
         words: serde_json::from_str(&list(6)?).unwrap_or_default(),
         started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get(8)?, again: r.get(9)?,
         fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?,
-        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), look: r.get(14)?, owed: brief::Owed::of(r.get(15)?),
+        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), owed: brief::Owed::of(r.get(14)?), look: r.get(15)?,
     })
 }
 
 /// The read of the seats `which` names, as of_row takes them.
 fn select(which: &str) -> String {
-    format!("SELECT {COLUMNS}, {} FROM boss_seats {which}", brief::COLUMN)
+    format!("SELECT {COLUMNS}, {}, {} FROM boss_seats {which}", brief::COLUMN, looks::OPEN)
 }
 
 pub fn all(tx: &Transaction) -> Result<Vec<Seat>, String> {
@@ -203,6 +203,11 @@ pub fn restart(tx: &Transaction, project: &str) -> Result<(), String> {
     journal::seat(tx, project, "Restart pressed", "by the owner", ops::now())
 }
 
+/// The agent of `project`'s seat, which is on, is ended and started anew, `why`.
+pub(super) fn anew(tx: &Transaction, project: &str, why: &str) -> Result<(), String> {
+    tx.execute("UPDATE boss_seats SET again = ?2 WHERE project = ?1", (project, why)).map(drop).map_err(sql)
+}
+
 fn begin(tx: &Transaction, project: &str, again: Option<&str>) -> Result<(), String> {
     tx.execute("UPDATE boss_seats SET state = 'on', again = ?2, cause = NULL, fails = '[]', missed = NULL WHERE project = ?1", (project, again))
         .map(drop).map_err(sql)
@@ -210,7 +215,7 @@ fn begin(tx: &Transaction, project: &str, again: Option<&str>) -> Result<(), Str
 
 /// The seat `was` as it stands, while it is on, its starts not given up, and it is where the look found it: neither
 /// started since, nor heard of. A start or a failure judged on another is no more true.
-fn still(tx: &Transaction, was: &Seat) -> Result<Option<Seat>, String> {
+pub(super) fn still(tx: &Transaction, was: &Seat) -> Result<Option<Seat>, String> {
     Ok(of(tx, &was.project)?.filter(|s| s.state == State::On && s.cause.is_none() && (s.started, s.heard) == (was.started, was.heard)))
 }
 

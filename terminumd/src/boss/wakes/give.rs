@@ -23,7 +23,7 @@ pub(super) const WORDS: &str = "terminum: something in your project waits for yo
 /// with a newer wake.
 const AGAIN_AFTER: i64 = 60;
 const AGAIN_MOST: i64 = 15 * 60;
-/// The most of a prompt that the digest beside a wake's facts takes, but for its lines that are never cut.
+/// The most of a text that the digest beside its wakes' facts takes, but for its lines that are never cut.
 const BESIDE: usize = 3_000;
 
 /// Facts on their way to the prompt hook of a seat's pane.
@@ -76,17 +76,28 @@ pub(in crate::boss) async fn give(app: &Shared, s: &Seat, server: &Server, pane:
     if !woken && !look {
         return Ok(false);
     }
-    let digest = looks::digest(app, s).await?;
-    let with = |alone, most| { let (text, shown) = digest.text(alone, most); Facts { text, told: Told { digest: Some(shown), ..Told::default() } } };
-    let mut facts = None;
-    if woken {
-        let beside = with(false, BESIDE);
-        facts = facts::compose(app, &s.project, wakes, facts::OF_A_PROMPT.saturating_sub(facts::size(&beside.text) + 2)).await?.map(|f| f.with(beside));
+    let facts = match if woken { gathered(app, s, wakes, facts::OF_A_PROMPT).await? } else { None } {
+        None if look => digest(app, s, true, facts::OF_A_PROMPT).await?,
+        Some(facts) => facts,
+        None => return Ok(false),
+    };
+    deliver(app, s, server, pane, facts).await
+}
+
+/// The facts of `wakes` and the digest beside them, in at most `most` characters, for the Boss of the seat `s`: none where
+/// no wake has any.
+pub(super) async fn gathered(app: &Shared, s: &Seat, wakes: Vec<Wake>, most: usize) -> Result<Option<Facts>, String> {
+    if wakes.is_empty() {
+        return Ok(None);
     }
-    match facts.or_else(|| look.then(|| with(true, facts::OF_A_PROMPT))) {
-        Some(facts) => deliver(app, s, server, pane, facts).await,
-        None => Ok(false),
-    }
+    let beside = digest(app, s, false, BESIDE).await?;
+    Ok(facts::compose(app, &s.project, wakes, most.saturating_sub(facts::size(&beside.text) + 2)).await?.map(|f| f.with(beside)))
+}
+
+/// The digest as it stands, a `look`'s or beside wakes.
+async fn digest(app: &Shared, s: &Seat, look: bool, most: usize) -> Result<Facts, String> {
+    let (text, shown) = looks::digest(app, s).await?.text(look, most);
+    Ok(Facts { text, told: Told { digest: Some(shown), ..Told::default() } })
 }
 
 /// Types the words of a wake or a look into the seat `s`, `facts` waiting for the prompt hook they start: whether it did.
@@ -103,12 +114,12 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
         // another number for each, over a restart too
         let offer = Offer { number: crate::inputs::now_ms() as u64, project: s.project.clone(), conversation, words, facts, handed: None };
         app.boss.offers.lock().insert(key.clone(), offer);
-        if look {
-            looks::typed(app, &s.project, false);
-        }
         Ok(())
     };
     let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), words, component, go).await;
+    if look && !matches!(done, Err(Miss { took: None | Some(false), .. })) {
+        looks::typed(app, &s.project);
+    }
     match &done {
         Ok(()) => tracing::info!(event = component, project = %s.project, wakes = told.wakes.len(), "typed"),
         Err(Miss { why, took: None }) => tracing::debug!(event = component, project = %s.project, why, "not yet"),
@@ -117,9 +128,6 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
             // the words may stand in the box: whoever sends them there sends them with their facts
             if *took == Some(false) {
                 app.boss.offers.lock().remove(&key);
-                if look {
-                    looks::typed(app, &s.project, true);
-                }
                 store(app, move |tx| not_typed(tx, &told.wakes)).await?;
             }
         }
@@ -177,7 +185,7 @@ pub(crate) fn heard(app: &Shared, key: &str, number: u64) -> bool {
         let told: Told = facts.told;
         let kept = store(&app, move |tx| {
             given(tx, &project, &told, "Given to the Boss with a prompt.", ops::now())?;
-            told.digest.as_ref().map_or(Ok(()), |shown| looks::taken(tx, &project, shown, (&conversation, &turn), ops::now()))
+            if told.digest.is_some_and(|d| d.look) { looks::begun(tx, &project, (&conversation, &turn), ops::now()) } else { Ok(()) }
         }).await;
         match kept {
             Ok(()) => app.boss.soon(),                 // the row says no more that none was taken

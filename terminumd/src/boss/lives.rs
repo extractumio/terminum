@@ -418,6 +418,13 @@ pub fn holding(all: Vec<Session>, is: impl Fn(&Source) -> bool) -> Option<Sessio
     Some(session)
 }
 
+/// Claude Code's conversation `session`, all of it.
+pub fn talk(tx: &Transaction, session: &str) -> Result<Option<Source>, String> {
+    let named = named(tx)?;
+    tx.query_row("SELECT id, agent, session, path FROM conversations WHERE agent = 'claude' AND session = ?1", [session],
+        |r| Ok(Source { number: r.get(0)?, agent: r.get(1)?, session: r.get(2)?, path: r.get(3)?, named, spans: vec![(0, i64::MAX)], ..Source::default() })).optional().map_err(sql)
+}
+
 /// When session `life` came to `project` last, where it was another's before, one deleted since too.
 pub fn came_at(tx: &Transaction, project: &str, life: i64) -> Result<Option<i64>, String> {
     tx.query_row("SELECT MIN(began_at) FROM session_stays WHERE life = ?1 AND project = ?2

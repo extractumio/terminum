@@ -74,9 +74,8 @@ impl Hooks {
     /// (terminum-boss.md AC-324); none where its hooks have said nothing since terminumd's start.
     pub fn silent(&self, key: &str, now: Instant) -> Option<(Duration, bool)> {
         self.recs.lock().get(key).map(|r| {
-            let all = || r.subs.values().chain([&r.main]);
-            let last = all().map(|s| s.last).max().unwrap_or(r.at);
-            (now.saturating_duration_since(last), all().any(|s| s.tools > 0))
+            let last = r.subs.values().map(|s| s.last).fold(r.main.last, Instant::max);
+            (now.saturating_duration_since(last), r.main.tools > 0 || r.subs.values().any(|s| s.tools > 0))
         })
     }
 }

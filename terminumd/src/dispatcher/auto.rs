@@ -81,10 +81,9 @@ pub(super) fn started_prompt(tasks: &[Task], language: &str, supervisor: bool) -
 /// human pressed; a human's RUN is never refused by them). `spent`: each agent's week and month (usage::of_agents).
 pub(super) fn over_limit(spent: &HashMap<String, (i64, i64)>, agent: &Agent) -> Option<String> {
     let (week, month) = spent.get(&agent.id).copied().unwrap_or_default();
-    let over = |used: i64, limit: Option<f64>| limit.is_some_and(|m| used as f64 >= m * 1e6);
-    if over(week, agent.week_limit) {
+    if super::usage::over(week, agent.week_limit) {
         Some(format!("{} is past its week's limit.", agent.name))
-    } else if over(month, agent.month_limit) {
+    } else if super::usage::over(month, agent.month_limit) {
         Some(format!("{} is past its month's limit.", agent.name))
     } else {
         None

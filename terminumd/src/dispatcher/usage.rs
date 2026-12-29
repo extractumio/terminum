@@ -86,6 +86,17 @@ impl Totals {
     }
 }
 
+/// Whether `used` tokens reach a `limit`, which is in millions of them.
+pub(crate) fn over(used: i64, limit: Option<f64>) -> bool {
+    limit.is_some_and(|most| used as f64 >= most * 1e6)
+}
+
+impl std::iter::Sum for Totals {
+    fn sum<I: Iterator<Item = Totals>>(all: I) -> Totals {
+        all.fold(Totals::default(), |a, t| a + t)
+    }
+}
+
 impl std::ops::Add for Totals {
     type Output = Totals;
     fn add(self, o: Totals) -> Totals {
@@ -128,7 +139,7 @@ fn seen_models(tx: &Transaction, run: &str) -> Result<Models, String> {
         |r| Ok((r.get(0)?, totals_at(r, 1)?)))?.into_iter().collect())
 }
 
-fn sum(of: &Models) -> Totals { of.values().fold(Totals::default(), |a, t| a + *t) }
+fn sum(of: &Models) -> Totals { of.values().copied().sum() }
 
 /// A round has one confirmed conversation. Return whether the reading grew; an older one is ignored.
 /// Codex names the current model beside a conversation-wide total, so a model change can attribute

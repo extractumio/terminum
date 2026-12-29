@@ -4,9 +4,9 @@
 use serde_json::{json, Value};
 
 use super::super::super::wakes::tests::{billing, over as ended, prompts, SEAT};
-use super::super::{taken, Shown};
+use super::super::begun;
 use super::*;
-use crate::boss::lives::End;
+use crate::boss::{lives::End, seat};
 use crate::transcript::tests::{at, calls, prompt, result, says, Lab, NOON, ONE};
 
 fn spent(mut line: Value, id: &str, [input, read, write, output]: [i64; 4]) -> Value {
@@ -64,17 +64,17 @@ async fn ac324_the_row_ends_with_its_turn_and_holds_its_tokens() {
     let row = || app.tasks.with(|tx| journal::page(tx, "b", journal::Show::All, None, 0)).unwrap().0.remove(0);
     let (look, over_at) = app.tasks.with(|tx| {
         prompts(tx, SEAT, "boss", "p7", now - 20)?;
-        taken(tx, "b", &Shown { look: true, fires: Vec::new() }, ("boss", "p7"), now - 20)?;
-        let look = tx.query_row("SELECT look FROM boss_seats", [], |r| r.get::<_, i64>(0)).map_err(sql)?;
-        assert!(over(tx, "b", look)?.is_none(), "its turn runs");
+        begun(tx, "b", ("boss", "p7"), now - 20)?;
+        let look = seat_look(tx)?.unwrap();
+        assert!(over(tx, look)?.is_none(), "its turn runs");
         // what it did in that turn, then its end
         journal::seat(tx, "b", "x", "y", now - 15)?;
         let act = journal::open(tx, "b", &journal::New { kind: journal::ACT, what: "note", ..journal::New::default() }, now - 14)?;
         journal::done(tx, act, "Kept.", None, now - 14)?;
         ended(tx, "boss", End::Turn("p7".into(), "ended"), now - 10)?;
-        let o = over(tx, "b", look)?.expect("its turn is over");
+        let o = over(tx, look)?.expect("its turn is over");
         assert!(!o.failed && o.at == now - 10 && o.source.is_some());
-        kept(tx, "b", &o, Some(&Said { words: "On plan.".into(), calls: 0, tokens: Totals { input: 3, output: 6, cache_write: 120, cache_read: 9000, ..Totals::default() } }))?;
+        kept(tx, &o, Some(&Said { words: "On plan.".into(), calls: 0, tokens: Totals { input: 3, output: 6, cache_write: 120, cache_read: 9000, ..Totals::default() } }))?;
         let later = journal::open(tx, "b", &journal::New { kind: journal::ACT, what: "add_comment", ..journal::New::default() }, now - 5)?;
         journal::done(tx, later, "", None, now - 5)?;
         Ok((look, o.at))
@@ -86,20 +86,20 @@ async fn ac324_the_row_ends_with_its_turn_and_holds_its_tokens() {
     assert_eq!(one["tokens"], json!({"input": 3, "cache_read": 9000, "cache_write": 120, "output": 6}));
     assert_eq!((of("note")["look"].clone(), of("add_comment")["look"].clone(), of("x")["look"].clone()), (json!(now - 20), Value::Null, Value::Null), "an act of its turn is under it");
     assert_eq!(app.tasks.with(|tx| journal::page(tx, "b", journal::Show::Plan, None, 0)).unwrap().0.len(), 1);
-    assert_eq!((over_at, app.tasks.with(|tx| seat_look(tx))), (now - 10, Ok(None)));
+    assert_eq!((over_at, app.tasks.with(seat_look)), (now - 10, Ok(None)));
     // a turn that failed, and one whose transcript nobody can read
     for (how, words) in [("failed", "Its turn failed."), ("ended", "Its answer and its tokens could not be read from the agent's transcript.")] {
         app.tasks.with(|tx| {
             prompts(tx, SEAT, "boss", how, now)?;
-            taken(tx, "b", &Shown { look: true, fires: Vec::new() }, ("boss", how), now)?;
+            begun(tx, "b", ("boss", how), now)?;
             ended(tx, "boss", End::Turn(how.into(), if how == "failed" { "failed" } else { "ended" }), now)?;
             let look = seat_look(tx)?.unwrap();
-            kept(tx, "b", &over(tx, "b", look)?.unwrap(), None)
+            kept(tx, &over(tx, look)?.unwrap(), None)
         }).unwrap();
         assert_eq!((row()["result"].clone(), row()["tokens"].clone()), (json!(words), Value::Null));
     }
 }
 
 fn seat_look(tx: &Transaction) -> Result<Option<i64>, String> {
-    tx.query_row("SELECT look FROM boss_seats", [], |r| r.get(0)).map_err(sql)
+    Ok(seat::of(tx, "b")?.unwrap().look)
 }
