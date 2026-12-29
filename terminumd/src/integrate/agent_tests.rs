@@ -234,6 +234,21 @@ fn ac194_each_integration_agent_keeps_a_slot_of_its_own() {
     assert_eq!(status(&w, &i), "IN PROGRESS");
 }
 
+/// Its agent ended with nothing decided, or its window was closed: Dispatcher fails the integration task and ends its run, the
+/// batch and its tasks stay for the human's keys, and no one else moves it.
+#[test]
+fn ac194_a_dead_agent_s_integration_task_fails_and_its_batch_stands() {
+    let (w, a, b, _) = red_with_agent("ia-dead", "exit 3", 3);
+    let i = pressed(&w);
+    let moved = |author: &str| w.s.with(|tx| ops::move_to(tx, author, &i, "FAILED", 300));
+    assert!(moved(HUMAN).unwrap_err().contains("it ends with its batch"));
+    w.s.with(|tx| crate::dispatcher::closed::closed_in(tx, PANE, "alex", 300)).unwrap();
+    assert_eq!((status(&w, &i).as_str(), batch(&w).state.as_str()), ("FAILED", "red"));
+    assert_eq!([&a, &b].map(|id| status(&w, id)), ["INTEGRATION", "INTEGRATION"]);
+    let run = w.s.with(|tx| crate::dispatcher::runs::last_of(tx, &ops::key_of(tx, &i)?)).unwrap().unwrap();
+    assert!(run.is_over(), "its slot is free");
+}
+
 /// TERM-500: an ended integration task's session, its agent idle until its close (terminum-dispatcher.md AC-125),
 /// keeps no slot: the next red batch's agent starts at once beside a driver task's run, then stands in the kept slot.
 #[test]

@@ -79,15 +79,22 @@ class World:
             out += [tid, key]
         return out
 
-    def close_last(self, ws, pane):
-        """Closes `pane` on a page once it is its server's only one: tmux ends with it."""
-        key = f"tmux:local:{SOCKET}:{pane}"
-        for other in tmux_on(SOCKET, "list-panes", "-a", "-F", "#{pane_id}").split():
+    @staticmethod
+    def panes():
+        return tmux_on(SOCKET, "list-panes", "-a", "-F", "#{pane_id}").split()
+
+    def close_last(self, ws, key):
+        """Closes session `key` on a page as its server's only one: tmux ends with it and is back as another server."""
+        pane, server = key.rsplit(":", 1)[1], lambda: tmux_on(SOCKET, "show", "-sqv", "@terminum-id").strip()
+        for other in self.panes():
             if other != pane:
                 tmux_on(SOCKET, "kill-pane", "-t", other)
         wait_layout(ws, lambda gs: [it["id"] for g in gs for it in g["items"]] == [key])
         self.walked()
+        was, only = server(), self.panes() == [pane]
         ws.send({"t": "kill", "id": key})
+        now = wait_for(server, lambda i: i not in ("", was), 30, 0.3, last=True)
+        check(f"setup: {pane} was its server's only pane, and another server is back", only and was and now not in ("", was), f"{only} {was} {now}")
 
     @staticmethod
     def walked():
@@ -110,12 +117,14 @@ def main():
         ws = w.t.page()
         # 5. a run's window closed on a page as its server's last, before any end of the server a resume would count from
         e, e_key = w.running("closed as the last window")
-        w.close_last(ws, e_key.rsplit(":", 1)[1])
+        check("setup: its conversation is known, so it could be resumed", bool((w.get(e).get("agent") or {}).get("conversation")), w.get(e).get("agent"))
+        w.close_last(ws, e_key)
         wait_for(lambda: w.get(e).get("status") == "FAILED" or "resumes it" in w.history(e), bool, 60, 0.5, last=True)
+        w.walked()   # the walks that find the new server
         name = w.history(e).split(" made it")[0]
         check("AC-205 a run's window closed on a page as its server's last: FAILED saying who closed it, nothing resumed",
-              w.get(e).get("status") == "FAILED" and f"Its window was closed by {name}." in w.history(e) and "resumes it" not in w.history(e), w.history(e))
-        wait_for(lambda: tmux_on(SOCKET, "list-panes", "-a", "-F", "#{pane_id}").split(), bool, 30, 0.5, last=True)
+              w.get(e).get("status") == "FAILED" and f"Its window was closed by {name}." in w.history(e) and "resumes it" not in w.history(e)
+              and w.history(e).count("Session started") == 1, w.history(e))
         a, _, b, b_key, c, _ = w.running("resumed", "closed by hand", "no room")
         w.walked()
         # 2. a window closed by hand, its server running on
@@ -152,10 +161,10 @@ def main():
               and "Its tmux server ended again within an hour of resuming it: run it once the cause is found." in w.history(a), w.history(a))
         # 4. a server ends with its last session, closed on a page
         w.walked()
-        left = wait_for(lambda: tmux_on(SOCKET, "list-panes", "-a", "-F", "#{pane_id}").split(), bool, 30, 0.5, last=True)
-        d = w.call("/api/tasks", "POST", {"title": "in the last session", "project": w.project, "session": f"tmux:local:{SOCKET}:{left[0]}"})[1]
+        left = f"tmux:local:{SOCKET}:{wait_for(w.panes, bool, 30, 0.5, last=True)[0]}"
+        d = w.call("/api/tasks", "POST", {"title": "in the last session", "project": w.project, "session": left})[1]
         w.call(f"/api/tasks/{d['id']}", "PATCH", {"status": "IN PROGRESS"})
-        w.close_last(ws, left[0])
+        w.close_last(ws, left)
         gone = wait_for(lambda: w.get(d["id"]).get("status") == "FAILED", bool, 60, 0.5, last=True)
         check("AC-113 the last session of a server closed on a page says who closed it, though its server ended with it",
               gone and f"Its session was closed by {name} with this task open, without a result." in w.history(d["id"]), w.history(d["id"]) or d)

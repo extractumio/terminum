@@ -15,11 +15,6 @@ fn known(who: &[(&str, &str)]) -> Closers {
     all
 }
 
-/// A run of a task in progress in `pane`, its server last seen as "a1".
-fn run_in(pane: &str) -> Run {
-    Run { task: "T".into(), status: "IN PROGRESS".into(), kind: "claude".into(), project: "default".into(), server_id: Some("a1".into()), pane_key: Some(format!("{PREFIX}{pane}")), ..Default::default() }
-}
-
 /// Why task `id` failed, as its history says it.
 fn why(tx: &Transaction, id: &str) -> Result<String, String> {
     tx.query_row("SELECT e.text FROM events e JOIN tasks t ON t.id = e.task WHERE t.slug = ?1 AND e.kind = 'why' ORDER BY e.rowid DESC LIMIT 1", [id], |r| r.get(0)).map_err(sql)
@@ -55,7 +50,7 @@ fn ac113_of_two_who_close_at_once_the_one_tmux_answered_is_named() {
     assert_eq!(all.who("k").as_deref(), Some("Reviewer · manager"));
 }
 
-/// tmux ends with its last pane, and terminumd starts it anew: the close is still who's it was.
+/// tmux ends with its last pane, and terminumd starts it anew: the close is still who's it was, as it was written at once.
 #[test]
 fn ac113_the_last_session_of_a_server_closed_says_who_closed_it() {
     crate::tasks::store::Store::open(crate::testutil::fresh_store_path("closed-last")).with(|tx| {
@@ -66,7 +61,9 @@ fn ac113_the_last_session_of_a_server_closed_says_who_closed_it() {
             ops::move_to(tx, HUMAN, &t.id, "IN PROGRESS", 1)?;
             ids.push(t.id);
         }
-        closed_with_server(tx, &known(&[("%1", "alex"), ("%9", "alex")]).take(PREFIX), 2)?;
+        for pane in ["%1", "%9"] {
+            assert_eq!(closed_in(tx, &format!("{PREFIX}{pane}"), "alex", 2)?, None, "no run of Dispatcher's");
+        }
         assert_eq!(crate::tasks::projects::links_dropped(tx, PREFIX, 2)?, 2);
         assert_eq!(why(tx, &ids[0])?, "Its session was closed by alex with this task open, without a result.");
         assert_eq!(why(tx, &ids[1])?, SERVER_ANEW);
@@ -74,72 +71,74 @@ fn ac113_the_last_session_of_a_server_closed_says_who_closed_it() {
     }).unwrap();
 }
 
+/// A run at work in `pane`, its conversation known, its server last seen as "a1", of a task in each of `statuses`: its ID, theirs.
+fn at_work(tx: &Transaction, pane: &str, statuses: &[&str]) -> Result<(String, Vec<String>), String> {
+    let (r, tasks) = runs::tests::working(tx, pane, &vec!["at work"; statuses.len()]);
+    runs::change(tx, &r.id, |r| (r.server_id, r.agent_session) = (Some("a1".into()), Some("c1".into())))?;
+    for (t, status) in tasks.iter().zip(statuses) {
+        ops::move_to(tx, DISPATCHER, &t.id, status, 3)?;
+    }
+    Ok((r.id, tasks.into_iter().map(|t| t.id).collect()))
+}
+
+/// What the walk does with run `id` once its server ended and is back as another, which has no pane of it.
+fn back(tx: &Transaction, id: &str) -> Result<Vec<Act>, String> {
+    let live = runs::live(tx)?.into_iter().find(|r| r.id == id);
+    Ok(live.map(|mut r| step(&mut r, &Facts { identity: Some("b2".into()), ..Default::default() })).unwrap_or_default())
+}
+
+/// Closed in terminum, a window ends its run at once: its server, which ends with its last window and comes back as another,
+/// or is restored with that window made again, finds nothing there to resume.
+#[test]
+fn ac205_a_run_whose_window_was_closed_with_its_server_is_not_resumed() {
+    for restored in [false, true] {
+        crate::tasks::store::Store::open(crate::testutil::fresh_store_path("closed-run-last")).with(|tx| {
+            let (closed, mine) = at_work(tx, "1", &["IN PROGRESS", "DONE"])?;
+            let (cut_off, other) = at_work(tx, "2", &["IN PROGRESS"])?;
+            assert_eq!(closed_in(tx, &format!("{PREFIX}%1"), "alex", 4)?.map(|r| r.id), Some(closed.clone()));
+            if restored {
+                crate::tasks::projects::links_restored(tx, PREFIX, &[("%1".into(), "%7".into()), ("%2".into(), "%8".into())], 5)?;
+                assert_eq!(runs::by_id(tx, &closed)?.pane_key, Some(format!("{PREFIX}%7")), "still a worker's pane (terminum-agents.md AC-174)");
+            } else {
+                crate::tasks::projects::links_dropped(tx, PREFIX, 5)?;
+            }
+            assert_eq!([&mine[0], &mine[1], &other[0]].map(|id| ops::get(tx, id).unwrap().status), ["FAILED", "DONE", "IN PROGRESS"], "what was done stays done");
+            assert_eq!((runs::by_id(tx, &closed)?.state, why(tx, &mine[0])?.as_str()), (Phase::Closed, "Its window was closed by alex."));
+            assert_eq!(back(tx, &closed)?, []);
+            assert_eq!(back(tx, &cut_off)?, [Act::Resume { identity: "b2".into() }], "the server ended under the other, which goes on");
+            Ok(())
+        }).unwrap();
+    }
+}
+
+/// One closed while it starts is its start's to fail, and says who closed it before its server's end can drop the pane it is known by.
+#[tokio::test]
+async fn ac113_a_window_closed_while_its_run_starts_says_who_closed_it() {
+    let (root, app) = crate::testutil::app_with_tasks("closed-starting");
+    let id = app.tasks.with(|tx| {
+        let (r, tasks) = runs::tests::working(tx, "1", &["starting"]);
+        runs::change(tx, &r.id, |r| r.state = Phase::Starting)?;
+        Ok(tasks[0].id.clone())
+    }).unwrap();
+    let key = format!("{PREFIX}%1");
+    app.dispatcher.closers.did(&key, "alex");
+    ended(&app, &key, "alex").await;
+    app.tasks.with(|tx| {
+        assert_eq!((ops::get(tx, &id)?.status.as_str(), why(tx, &id)?.as_str()), ("FAILED", "Session did not start: its window was closed by alex"));
+        Ok(())
+    }).unwrap();
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn ac205_a_run_whose_window_closed_says_who_closed_it() {
     let gone = |who: Option<&str>| Facts { pane: false, closed_by: who.map(str::to_string), identity: Some("a1".into()), ..Default::default() };
-    let run = |status: &str| Run { status: status.into(), ..run_in("%1") };
+    let run = |status: &str| Run { task: "T".into(), status: status.into(), server_id: Some("a1".into()), pane_key: Some(format!("{PREFIX}%1")), ..Default::default() };
     let failed = |who| match step(&mut run("IN PROGRESS"), &gone(who)).pop() { Some(Act::Fail { words, .. }) => words, other => panic!("{other:?}") };
     assert_eq!(failed(Some("alex")), "Its window was closed by alex.");
     assert_eq!(failed(None), "Its window was closed; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it.");
     assert_eq!(step(&mut run("DONE"), &gone(Some("Alex"))), [Act::Say("Session ended: its window was closed by Alex.".into())], "a name keeps its letters");
-}
-
-/// Closed in terminum, a window that was its server's last ends its run: neither the walk that finds the server back
-/// first, nor the links dropped before a walk, takes that for a server that ended under it.
-#[test]
-fn ac205_a_run_whose_window_was_closed_with_its_server_is_not_resumed() {
-    let at_work = Run { state: Phase::Working, agent_session: Some("c1".into()), ..run_in("%1") };
-    let back = |pane: bool, who: Option<&str>| Facts { pane, closed_by: who.map(str::to_string), identity: Some("b2".into()), ..Default::default() };
-    for pane in [false, true] {
-        assert!(matches!(step(&mut at_work.clone(), &back(pane, None))[..], [Act::Resume { .. }]), "nobody closed it: its server ended under it");
-        assert_eq!(step(&mut at_work.clone(), &back(pane, Some("alex"))), [Act::Fail { cause: crate::dispatcher::Cause::Interrupted, words: "Its window was closed by alex.".into() }], "the new server may have a pane of its number");
-    }
-    crate::tasks::store::Store::open(crate::testutil::fresh_store_path("closed-run-last")).with(|tx| {
-        let started = |tx: &Transaction, pane: &str, statuses: &[&str]| -> Result<(String, Vec<String>), String> {
-            let tasks = statuses.iter().map(|_| ops::create(tx, HUMAN, NewTask { title: format!("in {pane}"), ..Default::default() }, 1)).collect::<Result<Vec<_>, _>>()?;
-            let id = runs::add(tx, &at_work, &tasks.iter().map(|t| t.key.clone()).collect::<Vec<_>>(), Default::default(), 1)?;
-            runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(format!("{PREFIX}{pane}")); r.server_id = Some("a1".into()); })?;
-            for (t, status) in tasks.iter().zip(statuses) {
-                ops::link(tx, DISPATCHER, &t.id, Some(&format!("{PREFIX}{pane}")), 1)?;
-                ops::move_to(tx, DISPATCHER, &t.id, status, 1)?;
-            }
-            Ok((id, tasks.into_iter().map(|t| t.id).collect()))
-        };
-        let (closed, mine) = started(tx, "%1", &["IN PROGRESS", "DONE"])?;
-        let (cut_off, other) = started(tx, "%2", &["IN PROGRESS"])?;
-        assert_eq!(closed_with_server(tx, &known(&[("%1", "alex")]).take(PREFIX), 2)?, 1);
-        crate::tasks::projects::links_dropped(tx, PREFIX, 2)?;
-        assert_eq!((runs::by_id(tx, &closed)?.state, why(tx, &mine[0])?.as_str()), (Phase::Closed, "Its window was closed by alex."));
-        assert_eq!([&mine[0], &mine[1], &other[0]].map(|id| ops::get(tx, id).unwrap().status), ["FAILED", "DONE", "IN PROGRESS"], "what was done stays done");
-        assert!(matches!(step(&mut runs::by_id(tx, &cut_off)?, &back(false, None))[..], [Act::Resume { .. }]), "the server ended under the other, which goes on");
-        Ok(())
-    }).unwrap();
-}
-
-/// A window closed just before its server ended is made again with it: its run and its task do not follow it there.
-#[tokio::test]
-async fn ac205_a_closed_window_made_again_with_its_server_takes_up_no_run() {
-    let (root, app) = crate::testutil::app_with_tasks("closed-restored");
-    let ids = app.tasks.with(|tx| ["%1", "%2"].iter().map(|pane| {
-        let t = ops::create(tx, HUMAN, NewTask { title: format!("in {pane}"), ..Default::default() }, 1)?;
-        let id = runs::add(tx, &run_in(pane), std::slice::from_ref(&t.key), Default::default(), 1)?;
-        runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(format!("{PREFIX}{pane}")); })?;
-        ops::link(tx, DISPATCHER, &t.id, Some(&format!("{PREFIX}{pane}")), 1)?;
-        ops::move_to(tx, DISPATCHER, &t.id, "IN PROGRESS", 1)?;
-        Ok((id, t.id))
-    }).collect::<Result<Vec<_>, String>>()).unwrap();
-    app.dispatcher.closers.did(&format!("{PREFIX}%1"), "alex");
-    crate::page::projects::restarted(&app, PREFIX, &[("%1".into(), "%7".into()), ("%2".into(), "%8".into())]).await;
-    app.tasks.with(|tx| {
-        let is = |(run, task): &(String, String)| -> Result<_, String> { let t = ops::get(tx, task)?; Ok((t.status, t.session, runs::by_id(tx, run)?.pane_key)) };
-        assert_eq!(is(&ids[0])?, ("FAILED".into(), None, None), "closed: it is not the pane made in its place");
-        let new = Some(format!("{PREFIX}%8"));
-        assert_eq!(is(&ids[1])?, ("IN PROGRESS".into(), new.clone(), new), "the other follows its pane");
-        Ok(())
-    }).unwrap();
-    assert_eq!(app.dispatcher.closers.who(&format!("{PREFIX}%1")), None);
-    drop(app);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
@@ -154,6 +153,6 @@ async fn ac113_a_close_that_failed_is_nobody_s_and_a_server_started_anew_forgets
     let run = |pane: Option<&str>| Run { pane_key: pane.map(key), ..Default::default() };
     assert_eq!([Some("%1"), Some("%2"), None].map(|pane| start_lost(&app, &run(pane))), ["its window was closed by alex", "its window is gone", "its window is gone"], "a start says it too");
     app.dispatcher.closers.did("tmux:devbox:default:%1", "alex");
-    assert_eq!(app.dispatcher.closers.take(PREFIX), HashMap::from([(key("%1"), "alex".to_string())]));
+    app.dispatcher.closers.forget(PREFIX);
     assert_eq!((app.dispatcher.closers.who(&key("%1")), app.dispatcher.closers.who("tmux:devbox:default:%1").as_deref()), (None, Some("alex")), "its numbers name other panes; another server's stay");
 }

@@ -531,7 +531,7 @@ Scenario: AC-113 happy path — a session closes
   When API-12's session closes
   Then its card says "session closed", and Link a session and RUN (terminum-dispatcher.md AC-122) stand in its window
   And when API-12 was IN PROGRESS it is FAILED, its history saying who closed the session (below) and its window that Run takes it up again (AC-296): nobody works on it any more, so it never stays in progress
-  And its session is closed once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
+  And its session is closed as soon as terminum closed it, else once its server's full list of panes, read fresh, lacks it, or the server started anew; a server out of reach closes none, and a list is not trusted for a task moved or linked in the minute before it
   And a task a Dispatcher run still holds is that run's: its walk fails it or resumes it (terminum-dispatcher.md AC-123, AC-205); a live batch's integration task ends with its batch (terminum-integration.md AC-194)
   And WAIT FOR HUMAN, TODO, DONE and FAILED keep theirs: a human's step, work not begun, or work over
   And its history says one of, <who> the human's name on a page's Close Session or the manager's on its close_session:
