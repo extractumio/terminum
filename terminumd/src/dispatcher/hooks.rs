@@ -20,7 +20,7 @@ pub use crate::termtext::good_id;
 
 /// Taking a first prompt and using a task tool prove the same start (AC-157), exactly once.
 pub(super) fn accept(tx: &rusqlite::Transaction, r: &mut Run) -> Result<bool, String> {
-    if !r.is_starting() {
+    if !r.is_starting() || super::design_reviews::called_off(r) {
         return Ok(false);
     }
     r.state = Phase::Working;

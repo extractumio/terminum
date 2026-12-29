@@ -27,7 +27,7 @@ In scope:
 - Time budgets, warnings and ending; subagents; CPU, memory and tokens; local and remote hosts.
 
 Out of scope (explicit):
-- Automatic restarts but one: a run whose tmux server ended under it resumes by itself (AC-205), as the press that started it still stands and the server's end was no one's decision; starting a task with no human's press, but by Auto-Dispatcher where a human turned it on for the project (AC-170). A human's RUN at a slot's limit joins its agent's queue once the human agrees (AC-169) and waits for its room (AC-158): the press is the human's. A human's schedule is a standing press: its tasks start on their cadence (`terminum-schedules.md`).
+- Automatic restarts but one: a run whose tmux server ended under it resumes by itself (AC-205), as the press that started it still stands and the server's end was no one's decision; starting a task with no human's press, but by Auto-Dispatcher where a human turned it on for the project (AC-170), and but a design's review on the Design reviewer a human chose for the project (`terminum-supervisor.md` AC-251). A human's RUN at a slot's limit joins its agent's queue once the human agrees (AC-169) and waits for its room (AC-158): the press is the human's. A human's schedule is a standing press: its tasks start on their cadence (`terminum-schedules.md`).
 - Choosing an agent's permissions: its command, as the operator writes it, carries them (AC-156).
 - Tasks, the board and the agent's tools: `terminum-kanban.md`.
 - Any act on a session Dispatcher did not start, other than writing its start and end on the task.

@@ -80,9 +80,11 @@ pub enum How {
     Integration,
     /// An investigation of a Supervisor signal (terminum-supervisor.md AC-233).
     Supervisor,
+    /// a design's review, on its project's Design reviewer (terminum-supervisor.md AC-251)
+    Review,
 }
 
-const HOWS: [(How, &str); 8] = [(How::Run, "run"), (How::Drop, "drop"), (How::New, "new"), (How::Session, "session"), (How::Schedule, "schedule"), (How::Auto, "auto"), (How::Integration, "integration"), (How::Supervisor, "supervisor")];
+const HOWS: [(How, &str); 9] = [(How::Run, "run"), (How::Drop, "drop"), (How::New, "new"), (How::Session, "session"), (How::Schedule, "schedule"), (How::Auto, "auto"), (How::Integration, "integration"), (How::Supervisor, "supervisor"), (How::Review, "review")];
 
 impl How {
     pub fn word(self) -> &'static str {
@@ -96,7 +98,7 @@ impl How {
 
     /// Dispatcher's own start, no user's.
     pub fn automatic(self) -> bool {
-        matches!(self, How::Schedule | How::Auto | How::Integration)
+        matches!(self, How::Schedule | How::Auto | How::Integration | How::Review)
     }
 
     /// The way a page's press may name, else the Run key's: only terminumd says another.
@@ -192,6 +194,8 @@ pub struct Run {
     pub last_walk: i64,
     /// the identity of the tmux server a walk last saw its pane in, marked (AC-205)
     pub server_id: Option<String>,
+    /// it reviews a design (`How::Review`): no human answers it
+    pub review: bool,
 }
 
 impl Run {
@@ -289,7 +293,7 @@ const SELECT: &str = "SELECT r.id, COALESCE(r.task, ''),
     (SELECT sum(x.budget_seconds) FROM run_tasks m JOIN tasks x ON x.id = m.task WHERE m.run = r.id),
     r.agent_id, r.agent_name, r.agent_color, r.kind, r.command, r.host, r.folder, r.pane_key, r.agent_session, r.state, r.prompt,
     r.turn_ended, r.open_tools, r.idle_for, r.waited_for, r.closing_for, r.budget_used, r.nudged, r.nudge_turn, r.warned, r.wait_moved,
-    NOT EXISTS (SELECT 1 FROM run_tasks m WHERE m.run = r.id AND m.result = 0), r.again_said, r.close_tried, r.last_walk, r.memory_warned, r.asked, r.server_id
+    NOT EXISTS (SELECT 1 FROM run_tasks m WHERE m.run = r.id AND m.result = 0), r.again_said, r.close_tried, r.last_walk, r.memory_warned, r.asked, r.server_id, coalesce(r.started_how, '') = 'review'
     FROM runs r";
 /// A run Dispatcher still holds, over `runs r`.
 pub(crate) const STILL: &str = "r.state NOT IN ('closed', 'left')";
@@ -304,7 +308,7 @@ fn of_row(r: &Row) -> rusqlite::Result<Run> {
     Ok(Run {
         id: r.get(0)?, task: r.get(1)?, ids: listed(r.get(2)?), open: listed(r.get(3)?), status: r.get(4)?, project: r.get(5)?, budget: r.get(6)?, agent_id: r.get(7)?, agent_name: r.get(8)?, agent_color: r.get(9)?, kind: r.get(10)?, command: r.get(11)?, host: r.get(12)?, folder: r.get(13)?,
         pane_key: r.get(14)?, agent_session: r.get(15)?, state: r.get(16)?, prompt: r.get(17)?, turn_ended: r.get(18)?, open_tools: r.get(19)?, idle_for: r.get(20)?, waited_for: r.get(21)?,
-        closing_for: r.get(22)?, budget_used: r.get(23)?, nudged: r.get(24)?, nudge_turn: r.get(25)?, warned: r.get(26)?, wait_moved: r.get(27)?, result: r.get(28)?, again_said: r.get(29)?, close_tried: r.get(30)?, last_walk: r.get(31)?, memory_warned: r.get(32)?, asked: r.get(33)?, server_id: r.get(34)?,
+        closing_for: r.get(22)?, budget_used: r.get(23)?, nudged: r.get(24)?, nudge_turn: r.get(25)?, warned: r.get(26)?, wait_moved: r.get(27)?, result: r.get(28)?, again_said: r.get(29)?, close_tried: r.get(30)?, last_walk: r.get(31)?, memory_warned: r.get(32)?, asked: r.get(33)?, server_id: r.get(34)?, review: r.get(35)?,
     })
 }
 

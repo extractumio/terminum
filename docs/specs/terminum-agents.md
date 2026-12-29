@@ -628,7 +628,7 @@ Scenario: AC-295 failure — a worker
 Scenario: AC-283 happy path — the setup read
   Given project api, its pool empty, its Supervisor off with an empty charter, Auto-Dispatcher off, integration off
   When api's manager calls get_project_setup
-  Then it answers api's name, folder, ID letters, language, task template, agents at once, memory limits, Auto-Dispatcher's and integration's switches, the pool's and schedules' counts, the Supervisor's switch, level, tiers, settings revision, charter and project-type templates
+  Then it answers api's name, folder, ID letters, language, task template, agents at once, memory limits, Auto-Dispatcher's and integration's switches, the pool's and schedules' counts, the Supervisor's switch, level, tiers, Design reviewer, settings revision, charter and project-type templates
   And a readiness list names each gap and who closes it: "pool is empty" (you: create_agent), "charter is empty" (you: set_supervisor_charter), "tiers are unset", "Supervisor is off" (the human, in the project window's Supervisor tab)
 
 Scenario: AC-283 edge — a linked worktree as the folder

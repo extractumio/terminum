@@ -132,7 +132,7 @@ mod task_policy_tests;
 
 pub(crate) use catalog::Rule;
 pub(crate) use signals::Signal;
-pub(crate) use settings::{Level, level, owners_charter, strong_agent, MOST as SETTINGS_MOST};
+pub(crate) use settings::{Level, forget_reviewer, level, owners_charter, strong_agent, MOST as SETTINGS_MOST};
 pub(crate) use replay::replay;
 #[cfg(test)]
 pub(crate) use evaluation::evaluate;
