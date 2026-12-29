@@ -114,7 +114,7 @@ Scenario: AC-160 edge — paused or deleted as it fires
   But a S_TERM-41 whose run began goes on, one waiting for room is called off as above, and Run now on a schedule already paused still runs (AC-182)
 
 Scenario: AC-160 edge — a human's RUN before the firing's own press
-  When a human's RUN of S_TERM-41, alone or with other tasks, takes its slot or its place in the queue first
+  When a human's RUN of S_TERM-41 takes its slot, alone or with other tasks, or its own place in the queue first
   Then that RUN stands for the firing: the firing's own press starts nothing and fails nothing
   But a RUN that took neither, as one offered the queue and not agreed (terminum-dispatcher.md AC-169), leaves S_TERM-41 to the firing's own press
 

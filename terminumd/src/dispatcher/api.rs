@@ -442,8 +442,10 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
             return Err(full.words);
         }
         let full = wait_if_full(tx, &ag, &project, (&now[0], now.len() == 1), None, (&kept, said.as_deref(), &attached))?;
-        if !matches!(full, Some(Kept::Offered(_))) {
-            super::fire::taken_by_press(tx, &now, kept.firing)?;
+        match &full {
+            Some(Kept::Offered(_)) => {}
+            Some(_) => super::fire::taken_by_press(tx, &now[..1], kept.firing)?,        // the wait is its first task's
+            None => super::fire::taken_by_press(tx, &now, kept.firing)?,
         }
         if let Some(kept) = full {
             return Ok(Some(Next::Kept(kept)));

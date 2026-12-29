@@ -370,18 +370,28 @@ async fn ac160_a_human_s_run_takes_the_firing_and_a_paused_routine_still_runs_no
         let made = unpressed(tx, &s)?;
         Ok((s, made))
     }).await.unwrap();
-    // with another task of theirs, ahead of it: each task of the press is taken (terminum-dispatcher.md AC-138)
+    // one of several waits as its first task's, which alone a pause or the human calls off: this one is its firing's still
     let first = app.tasks.with(|tx| ops::create(tx, HUMAN, NewTask { title: "run with it".into(), ..Default::default() }, NOW)).unwrap().id;
-    super::super::api::pressed(&app, &first, serde_json::from_value(json!({"agent": "a", "queue": true, "also": [id]})).unwrap()).await.unwrap();
-    let waits = || app.tasks.with(|tx| Ok(super::super::waits::of_task(tx, &ops::key_of(tx, &first)?)?.map(|w| w.body["how"].clone()))).unwrap();
+    let press = async |id: &str, also: &[&str]| super::super::api::pressed(&app, id, serde_json::from_value(json!({"agent": "a", "queue": true, "also": also})).unwrap()).await;
+    press(&first, &[&id]).await.unwrap();
+    assert_eq!(stands(&app, &id).2, "made");
+    press(&id, &[]).await.unwrap();
+    let waits = || app.tasks.with(|tx| Ok(super::super::waits::of_task(tx, &ops::key_of(tx, &id)?)?.map(|w| w.body["how"].clone()))).unwrap();
     assert_eq!((stands(&app, &id), waits()), (("IN PROGRESS".into(), 0, "started".into(), String::new()), Some(json!("run"))));
     start(&app, &s, &id, fire, (None, None)).await;
     assert_eq!((stands(&app, &id), waits()), (("IN PROGRESS".into(), 0, "started".into(), String::new()), Some(json!("run"))), "the human's wait stands");
     let sid = s.id.clone();
-    store(&app, move |tx| {
-        super::super::waits::remove(tx, &ops::key_of(tx, &first)?)?;
-        tx.execute("UPDATE agents SET at_once = 3", []).map(drop).map_err(ops::sql)
+    let (both, _) = store(&app, move |tx| {
+        for id in [&first, &id] {
+            super::super::waits::remove(tx, &ops::key_of(tx, id)?)?;
+        }
+        tx.execute("UPDATE agents SET at_once = 9", []).map_err(ops::sql)?;
+        unpressed(tx, &s)
     }).await.unwrap();
+    // with room, the run is each task's, and so is the firing
+    let other = app.tasks.with(|tx| ops::create(tx, HUMAN, NewTask { title: "starts with it".into(), ..Default::default() }, NOW)).unwrap().id;
+    let _ = press(&other, &[&both]).await;
+    assert_ne!(stands(&app, &both).2, "made");
     let ran = now(&app, &sid, HUMAN, None).await.unwrap();
     assert_eq!(stands(&app, &ran).1, 1, "its press went through");
     drop(app);
