@@ -54,6 +54,8 @@ class Seat:
         for name in (".bash_profile", ".profile"):
             (home / name).write_text(line)
         t.env.update(HOME=str(home), SHELL="/bin/bash")
+        for own_folder in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+            t.env.pop(own_folder, None)
         bin_.mkdir(parents=True)
         (bin_ / "terminum").symlink_to(BIN)
         return seat

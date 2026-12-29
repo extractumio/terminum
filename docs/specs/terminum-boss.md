@@ -487,7 +487,8 @@ Scenario: AC-330 failure — what cannot be read
   Then it answers as a manager's call does ("… is outside your project.")
   When the session moved to Billing from another project, or left Billing for one (terminum-kanban.md AC-113)
   Then Billing's Boss reads its turns of the time it was Billing's alone; at a move the cursor, the card, the report and the wakes owed about it are dropped for the project it left
-  And get_session of one that came from another project gives no screen, which may still hold what it did there, and its plan only when the agent changed it since
+  And get_session of one that came from another project gives no screen, which may still hold what it did there, its state without its agent's words, and its plan only when the agent changed it since
+  And one that moves, closes or goes on in another pane while it is read is not told: the call says so, "ask again"
   When a conversation is resumed, forked or already running when terminumd first hears of it
   Then it is read from that prompt on: nobody kept where it did what it holds from before
 
@@ -760,31 +761,34 @@ it. What is spared is the Boss's tokens, not terminumd's time: a session of days
 prompts and a thousand tool calls and is parsed in a fraction of a second. No model is called to
 read: a reader on a small model is a later stage (§10).
 
-**Reading a transcript.** The hooks name it, terminumd decides: it is read when the opened file, its links followed,
-is a regular one named by the conversation's own ID in that agent's transcripts folder: the usual one, the one the
-environment of terminumd (or of the host's Agent) names, or one a pool agent's command names (`CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`). It is opened first and judged by where the opened file lies, so nothing put in its place between is read;
-a subagent's file likewise, in its conversation's own folder, or as a thread that names it. A conversation belongs to the
-pane that spoke of it last; what each item's own time says was not the pane's in this project is left out, one by one,
-whatever names it: a turn, a row, an ID, a search. A chapter of the seat's is its conversation while it was the chapter. The store keeps no word of it: when each pane was in which project, each conversation's ID and
-path, who began a turn by the turn's ID, the cursors and the cards (tables `session_lives`, `session_stays`, `conversations`,
-`conversation_runs`, `conversation_turns`, `boss_reads`, `boss_sessions` of `tasks/schema82.sql`), and forgets a session 30
-days after it closed. A session is named `%7`, by its full key, or `c41`, a conversation's number, which a closed one keeps;
-an item's ID (`c41@18220`) is its conversation, its subagent and its line's place in the file. Each text is redacted whole,
-then cut. A call that ends at its limit moves each cursor past what it gave and no further; what a turn already read
-got since is looked up from the file's end, not by reading it anew. A search reads all files backwards, always the one whose
-unread end is the newest, so one cut short is whole down to the time it names; where one moment holds more than a call reads,
-the next goes on past it and the answer says so. Machines share a call's limits. A typed prompt is added, as `m12`, unless the
-transcript holds one that matches within 5 s of it. One search at a time runs, for all projects; a cursor moves only from where
-it stood as the reading began. A host's clock counts as terminumd's within 1.5 s. Code: `terminumd/src/transcript/`, `terminumd/src/boss/lives.rs`,
-`terminumd/src/roles/bossasked.rs`, `bossread.rs`, `bossknows.rs`, `bossfind.rs`; a host's Agent answers `POST /api/transcript`.
+**Reading a transcript.** The hooks name it, terminumd decides: it is read when the opened file, its links followed, is a
+regular one named by the conversation's own ID in that agent's transcripts folder: the usual one, the one the environment of
+terminumd (or of the host's Agent) names, or one a pool agent's command names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). It is
+opened first and judged by where the opened file lies, so nothing put in its place between is read; a subagent's file
+likewise, in its conversation's own folder, or as a thread that names it. A conversation belongs to the pane that spoke of
+it last; what each item's own time says was not the pane's in this project is left out, one by one, whatever names it: a
+turn, a row, an ID, a search; and what an answer was read of is looked at once more before it is given. A chapter of the
+seat's is its conversation while it was the chapter and ran in the project. The store keeps no word of it: when each pane
+was in which project, each conversation's ID and path, who began a turn by the turn's ID, the cursors and the cards (tables
+`session_lives`, `session_stays`, `conversations`, `conversation_runs`, `conversation_turns`, `boss_reads`, `boss_sessions`
+of `tasks/schema82.sql`), and forgets a session 30 days after it closed. A session is named `%7`, by its full key, or `c41`,
+a conversation's number, which a closed one keeps: its time in any of the project's panes; an item's ID (`c41@18220`) is its
+conversation, its subagent and its line's place in the file. Each text is redacted whole, then cut. A call that ends at its
+limit moves each cursor past what it gave and no further; what a turn already read got since is looked up from the file's
+end, not by reading it anew. A search reads all files backwards, always the one whose unread end is the newest, so one cut
+short is whole down to the time it names; where a conversation has more of one moment than a call reads, the next goes on
+past it, in that conversation alone, and the answer says so. Machines share a call's limits. A typed prompt is added, as
+`m12`, unless the transcript holds one that begins with the same words within 5 s of it. One search at a time runs, for all
+projects; a cursor moves only from where it stood as the reading began. A host's clock counts as terminumd's within 1.5 s.
+Code: `terminumd/src/transcript/`, `terminumd/src/boss/lives.rs`, `terminumd/src/roles/bossasked.rs`, `bossread.rs`,
+`bossknows.rs`, `bossfind.rs`, `terminumd/src/files.rs` (`open_judged`); a host's Agent answers `POST /api/transcript`.
 
-**Reading files.** `terminumd/src/roles/bossfiles.rs`: opened and judged as a transcript is, by the name given and the
-one it resolves to. Refused besides AC-331's: the agents' own folders and terminum's, which hold every project's sessions, and
-all of a project whose folder is the home folder or holds it. A search walks the folder, the nearest first, follows no
-link, and names what it passed over: installed packages (`node_modules`), caches (`CACHEDIR.TAG`) and linked trees,
-each searched when `path` names it; it says how many it could not read. A hidden value's lines stay, empty, so a line keeps
-its number. A file written while it is read is not told under the etag it had.
+**Reading files.** `terminumd/src/roles/bossfiles.rs`: opened and judged as a transcript is, by the name given and the one
+it resolves to. Refused besides AC-331's: the agents' own folders and terminum's, which hold every project's sessions, and
+all of a project whose folder is the home folder or holds it. A search walks the folder, the nearest first, follows no link,
+and names what it passed over: installed packages (`node_modules`), caches (`CACHEDIR.TAG`) and linked trees, each searched
+when `path` names it; it says how many it could not read. A hidden value's lines stay, empty, so a line keeps its number. A
+file written while it is read is not told under the etag it had, nor a folder's entries once another stands under its name.
 
 **Limits.**
 

@@ -32,8 +32,6 @@ def main():
     stub.write_text(STUB)
     stub.chmod(0o700)
     seat = Seat.private(t)
-    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
-        t.env.pop(name, None)
     t.through_fake_ssh(str(far), REMOTE, os.path.join(t.root, "ssh-pids"), TMPDIR=str(far))
     end_tmux(REMOTE)
     host = lambda ask: unix_request(t.sock, "POST", f"/hosts/{ask}", {"name": "devbox"})  # noqa: E731

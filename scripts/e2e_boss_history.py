@@ -245,9 +245,6 @@ def main():
     work = Path(t.root, "billing")
     work.mkdir()
     seat = Seat.private(t)
-    # the agents' own folders are the private home's
-    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
-        t.env.pop(name, None)
     try:
         t.start()
         billing = Billing(t, seat, work)
