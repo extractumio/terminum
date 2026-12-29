@@ -83,8 +83,8 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
                 let gap = super::incidents_api::monitoring_gap(value);
                 ("Monitoring delay".to_string(), format!("{gap} Project status may have been out of date. Check the timeline for recovery."))
             } else {
-                (format!("{} {}", finding.subject_kind, finding.subject_id),
-                    format!("{} on {}: {} against a threshold of {}", rule.id(), finding.metric, value, threshold))
+                (super::problem_text::incident_subject(tx, project, finding.subject_kind, &finding.subject_id)?,
+                    super::problem_text::found(rule.id(), finding.metric, value, threshold))
             };
             // What held a waiting P0 task (AC-213), so the owner knows what to fix.
             for reason in finding.score_raises.iter().filter_map(|r| r.reason.as_deref()) {
@@ -152,7 +152,7 @@ fn is_open(tx: &Transaction, id: i64) -> Result<bool, String> {
 }
 
 /// The open incident a signal belongs to.
-fn open_incident_of(tx: &Transaction, fingerprint: &str) -> Result<Option<i64>, String> {
+pub(super) fn open_incident_of(tx: &Transaction, fingerprint: &str) -> Result<Option<i64>, String> {
     tx.query_row("SELECT m.incident FROM supervisor_incident_signals m
         JOIN supervisor_incidents i ON i.id = m.incident WHERE m.fingerprint = ?1 AND i.closed_at IS NULL",
         [fingerprint], |r| r.get(0)).optional().map_err(sql)

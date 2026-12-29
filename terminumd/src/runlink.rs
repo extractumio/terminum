@@ -8,6 +8,13 @@
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+/// What a host's helper says of its Mac's link before it is ready. The words name the link's protocol:
+/// the helper's flags, this folder's layout, and what `hook` and `mcp` post over it. terminumd keeps
+/// the link of a helper of another build that says them (terminum-remote.md AC-84), so events only
+/// gain fields it can do without; a change an older helper cannot follow changes the words.
+pub const UP: &str = "terminumd-agent link: up";
+pub const REFUSED: &str = "terminumd-agent link: refused";
+
 fn uid() -> u32 {
     // SAFETY: geteuid has no preconditions
     unsafe { libc::geteuid() }

@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use tokio::net::UnixListener;
 
 /// Which terminumd sources this binary is (a hash of terminumd/src and its manifests, set by
-/// the build): the Mac's terminumd and an agent work together when their ids are equal.
+/// the build): Files needs equal ids; the agents' link only one protocol (runlink.rs `UP`).
 pub const AGENT_ID: &str = match option_env!("TM_AGENT_ID") {
     Some(a) => a,
     None => "dev",
@@ -77,11 +77,11 @@ pub fn start(socket: &Path) -> Setup {
         match crate::runlink::setup(&crate::runlink::dir(), &mac, &sock) {
             Ok(()) => {
                 LINK.set((sock, mac)).ok();
-                println!("terminumd-agent link: up");
+                println!("{}", crate::runlink::UP);
             }
             Err(e) => {
                 eprintln!("terminumd-agent: link: {e}");
-                println!("terminumd-agent link: refused");
+                println!("{}", crate::runlink::REFUSED);
             }
         }
     }

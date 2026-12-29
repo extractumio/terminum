@@ -70,9 +70,9 @@ pub fn state_words(tx: &Transaction, b: &Batch) -> Result<String, String> {
 /// a queued one, a deciding batch's own.
 pub fn marks(tx: &Transaction, tasks: &[Task], now: i64) -> Result<HashMap<String, Value>, String> {
     let mut out: HashMap<String, Value> = HashMap::new();
-    // a batch's integration task keeps its head's line where it waits for its agent or the human
+    // a batch's integration task keeps its head's line where it waits for its agent or the human, FAILED too
     let projects: HashSet<&str> = tasks.iter()
-        .filter(|t| t.status == INTEGRATION || (is_integration(&t.id) && ["IN PROGRESS", "WAIT FOR HUMAN"].contains(&t.status.as_str())))
+        .filter(|t| t.status == INTEGRATION || (is_integration(&t.id) && t.status != "DONE"))
         .map(|t| t.project.as_str()).collect();
     for project in projects {
         for b in bs::of_project(tx, project, i64::MAX, 5)?.iter().filter(|b| !["ended", "given up"].contains(&b.state.as_str())) {

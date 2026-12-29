@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::app::Shared;
+use crate::runlink;
 
 /// A refused forward is tried again after this long.
 pub const RETRY: Duration = Duration::from_secs(600);
@@ -95,10 +96,23 @@ pub enum Said {
 
 pub fn said(line: &str) -> Option<Said> {
     match line.trim() {
-        "terminumd-agent link: up" => Some(Said::Up),
-        "terminumd-agent link: refused" => Some(Said::Refused),
+        runlink::UP => Some(Said::Up),
+        runlink::REFUSED => Some(Said::Refused),
         _ => None,
     }
+}
+
+/// The helpers of v0.23.0 to v0.31.0, the releases that say `UP` and cannot carry the link alone: they
+/// end after 90 s without Files and have no task tools. Those before them say nothing of the link.
+const TOO_OLD: [&str; 18] = [
+    "75d71af0daee", "7b59190682c2", "9b5bfa6443e8", "56ecd587c596", "27987ecd57dc", "1f7716ef1293",
+    "61de1d7ea850", "527bc93d38a2", "8d1bfc25a56f", "e879dd766304", "026c24566016", "5cb4ec25ca44",
+    "946325180d36", "a6196108b5e5", "dc85f496a70d", "2441666189d7", "03ff123cefc1", "2999000cdbc1",
+];
+
+/// Whether what the helper of build `id` says of the link is not to be relied on (AC-84).
+pub(super) fn too_old(id: &str) -> bool {
+    TOO_OLD.contains(&id)
 }
 
 /// The agents state the host listing shows when its sshd refused the forward.
@@ -138,14 +152,22 @@ async fn keep_alive(stdin: &mut (impl tokio::io::AsyncWrite + Unpin)) {
     }
 }
 
-/// Keeps the helper told while it waits for `closed` (the ssh child's end) or, with `retry`, that
-/// long; true when the retry time came first.
-pub async fn closed_or_retry(closed: impl std::future::Future, retry: Option<Duration>, stdin: &mut (impl tokio::io::AsyncWrite + Unpin)) -> bool {
+/// `work`'s answer, the helper kept told until then.
+pub(super) async fn telling<T>(work: impl Future<Output = T>, stdin: &mut (impl tokio::io::AsyncWrite + Unpin)) -> T {
     tokio::select! {
-        _ = closed => false,
-        () = tokio::time::sleep(retry.unwrap_or_default()), if retry.is_some() => true,
-        () = keep_alive(stdin) => false,
+        done = work => done,
+        () = keep_alive(stdin) => unreachable!("never ends"),
     }
+}
+
+/// Waits for `closed` (the ssh child's end) or, with `retry`, that long; true when the retry time came first.
+pub async fn closed_or_retry(closed: impl Future, retry: Option<Duration>, stdin: &mut (impl tokio::io::AsyncWrite + Unpin)) -> bool {
+    telling(async {
+        tokio::select! {
+            _ = closed => false,
+            () = tokio::time::sleep(retry.unwrap_or_default()), if retry.is_some() => true,
+        }
+    }, stdin).await
 }
 
 /// The probe's command: a marker line, then `uname -sm` and $HOME, so rc noise before it
@@ -170,14 +192,24 @@ pub struct LinkTo {
     pub mac: String,
 }
 
-/// The host's agents' link state: "off", "up", "connecting", "refused: <why>", or "failed: <why>"
-/// when turning them on by itself failed (AC-99).
+/// The agents' link of a helper of another protocol (AC-84).
+pub(super) const WAITS: &str = "waits for Update agent";
+
+/// The host's agents' link state: "off", "up", "connecting", "refused: <why>", "failed: <why>" when
+/// turning them on by itself failed (AC-99), or what a helper that cannot carry it waits for.
 pub fn agents_state(app: &Shared, host: &str) -> String {
     if !wanted(app, host) {
         return super::agents::auto_failed(app, host).map_or_else(|| "off".into(), |why| format!("failed: {why}"));
     }
-    let g = app.tunnels.0.lock();
-    g.get(host).map(|a| a.agents.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "connecting".into())
+    let said = app.tunnels.0.lock().get(host).map(|a| a.agents.clone()).unwrap_or_default();
+    if !said.is_empty() {
+        return said;
+    }
+    match super::tunnel::state(app, host).as_str() {
+        "outdated" => WAITS,
+        "missing" => "waits for Install agent",
+        _ => "connecting",
+    }.into()
 }
 
 /// Sets the link state shown; `refused` starts the -R back-off.

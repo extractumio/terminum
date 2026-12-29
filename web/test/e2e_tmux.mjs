@@ -184,8 +184,8 @@ export async function webTmux(browser, name) {
     // AC-99: an attached host's menu offers coding agents' progress; a dialog says what goes on the host,
     // Enable sends it, terminumd's result lines show in the dialog as text; once on, the item turns it off with its state
     const G = '#sessions .grp[data-wid="devbox/terminum"]';
-    const deployment = async (status) => {
-      f.say({ t: "layout", groups: [...LAYOUT, host("attached", { deployment: { status, target: "recipe" } })] });
+    const deployment = async (status, why = null) => {
+      f.say({ t: "layout", groups: [...LAYOUT, host("attached", { deployment: { status, target: "recipe", why } })] });
       await pause(page);
     };
     await deployment("ask");
@@ -206,6 +206,11 @@ export async function webTmux(browser, name) {
       await page.click("#confirmok");
       await pause(page);
       check(`AC-83/84 confirm ${action} for this SSH destination`, last("hostaction").action === action && last("hostaction").target === "recipe");
+    }
+    for (const why of ["Off until then: Files.", null]) {
+      await deployment("outdated", why);
+      const note = await page.textContent(".agentnotice");
+      check(`AC-84 an older agent: the note says what terminumd says is off (${why})`, note === `Agent update available in the host menu.${why ? ` ${why}` : ""}`, note);
     }
     f.say({ t: "layout", groups: [...LAYOUT, host("attached", { agents: "off" })] });
     await pause(page);

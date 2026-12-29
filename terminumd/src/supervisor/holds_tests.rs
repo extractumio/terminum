@@ -3,6 +3,7 @@
 
 use serde_json::json;
 
+use crate::app::Shared;
 use crate::dispatcher::runs;
 use crate::tasks::{auto, ops::{self, sql}, store::HUMAN};
 use super::{Rule, WEEK, engine_tests::{Fixture, PROJECT}, holds::{self, Applied, Disposition, Kind, Request}, incidents, incidents_api, SCHEMA};
@@ -213,7 +214,7 @@ fn ac247_two_unchanged_owner_releases_divert_only_that_rules_hold() {
     }).unwrap();
 }
 
-const PANE: &str = "tmux:local:t:%41";
+pub(super) const PANE: &str = "tmux:local:t:%41";
 
 /// A level 2 failed-repeat signal on a working task, which no other nudge trigger covers, stopped by a hold.
 fn stop_run(f: &Fixture, at: i64) -> (String, Result<Disposition, String>) {
@@ -232,7 +233,7 @@ fn stop_run(f: &Fixture, at: i64) -> (String, Result<Disposition, String>) {
     }).unwrap()
 }
 
-fn comments(f: &Fixture) -> Vec<String> {
+pub(super) fn comments(f: &Fixture) -> Vec<String> {
     f.store.with(|tx| ops::rows(tx, "SELECT text FROM events WHERE task = 'lead' AND kind = 'comment'", [],
         |r| r.get::<_, String>(0))).unwrap()
 }
@@ -259,6 +260,26 @@ fn ac241_a_hold_comments_once_with_its_undo_and_a_retry_or_repeat_adds_none() {
     assert_eq!(comments(&f), said);
 }
 
+/// The incident is about the project, the held task only its evidence: its comment claims no incident of its own.
+#[test]
+fn ac241_a_held_task_that_is_not_the_incident_s_subject_names_no_incident() {
+    let f = Fixture::new("hold-nudge-evidence");
+    let at = ops::now();
+    arm(&f, Rule::FailedRepeat, at);
+    working_lead(&f, at);
+    f.write("UPDATE tasks SET session_key = ?1 WHERE id = 'lead'", [PANE]);
+    signal(&f, Rule::FailedRepeat, None, 2, at);
+    f.write("UPDATE supervisor_signals SET evidence = '[{\"table\":\"tasks\",\"id\":\"lead\"}]'", []);
+    f.store.with(|tx| {
+        incidents::escalate(tx, &super::signals::get(tx, PROJECT, "hold-signal")?, at)?;
+        let slug: String = tx.query_row("SELECT slug FROM tasks WHERE id = 'lead'", [], |r| r.get(0)).map_err(sql)?;
+        holds::apply(tx, PROJECT, Request { signal: "hold-signal".into(), kind: Kind::StopRun, task: Some(slug),
+            reason: "Fixture measured risk.".into() }, "system", at)
+    }).map(applied).unwrap();
+    let said = comments(&f);
+    assert!(said.len() == 1 && said[0].starts_with("Supervisor held this work: ") && !said[0].contains("incident"), "{said:?}");
+}
+
 #[test]
 fn ac241_a_shadow_hold_comments_nothing() {
     let f = Fixture::new("hold-nudge-shadow");
@@ -277,22 +298,30 @@ fn ac241_a_shadow_hold_comments_nothing() {
     assert!(comments(&f).is_empty());
 }
 
-/// The comment reaches the held task's linked agent as any comment does, at its next hook (terminum-dispatcher.md AC-209).
-#[tokio::test]
-async fn ac241_a_hold_s_comment_waits_for_its_linked_agent() {
-    let (root, app) = crate::testutil::app_with_tasks("hold-nudge-agent");
-    let f = Fixture::in_path(root.join("state").join("kanban.sqlite"));
-    let at = ops::now();
+/// A terminumd whose session list shows an agent with working hooks in `PANE`, and its store.
+pub(super) fn with_agent(name: &str) -> (Shared, Fixture) {
+    let (root, app) = crate::testutil::app_with_tasks(name);
     *app.layout.write() = json!([{"items": [{"id": PANE, "agent": "codex"}]}]);
     app.hooks.apply(PANE, &json!({"agent": "codex", "event": "SessionStart", "session": "s1"}), std::time::Instant::now());
-    let (slug, done) = stop_run(&f, at);
-    let hold = applied(done.unwrap());
-    super::holds_api::nudged(&app, &hold.nudges);
+    (app, Fixture::in_path(root.join("state").join("kanban.sqlite")))
+}
+
+/// The one comment of `nudges` waits for `PANE`'s agent, whose next hook gives its notice (terminum-dispatcher.md AC-209).
+pub(super) async fn waits_for_its_agent(app: &Shared, nudges: &super::nudges::Nudges) {
+    let [(slug, Some(event))] = nudges.as_slice() else { panic!("one comment with its notice: {nudges:?}") };
+    super::holds_api::nudged(app, nudges);
     for _ in 0..200 {
-        if !app.task_lines.waiting_comments(&slug).is_empty() { break }
+        if !app.task_lines.waiting_comments(slug).is_empty() { break }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    assert_eq!(app.task_lines.waiting_comments(&slug), std::collections::HashSet::from([hold.nudges[0].1.clone().unwrap()]));
+    assert_eq!(app.task_lines.waiting_comments(slug), std::collections::HashSet::from([event.clone()]));
     let (_, said) = app.task_lines.offer(PANE, false).unwrap();
     assert!(said.iter().any(|l| l.starts_with(&format!("[terminum] {slug} has a new comment by"))), "{said:?}");
+}
+
+#[tokio::test]
+async fn ac241_a_hold_s_comment_waits_for_its_linked_agent() {
+    let (app, f) = with_agent("hold-nudge-agent");
+    let (_, done) = stop_run(&f, ops::now());
+    waits_for_its_agent(&app, &applied(done.unwrap()).nudges).await;
 }

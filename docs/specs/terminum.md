@@ -1683,7 +1683,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 - [x] AC-19 — terminumd/src/settings_tests.rs, web/test/e2e_signin.mjs, web/test/e2e_live.mjs, web/test/e2e_tmux.mjs
 - [x] AC-20 — scripts/bench_load.py, scripts/bench_echo.py, terminumd/benches/frame.rs (`cargo bench frame`)
 - [x] AC-88 — web/test/e2e_split.mjs, web/test/e2e_livequick.mjs
-- [x] AC-92 — web/test/e2e_projects.mjs, web/test/listorder.test.mjs, web/test/e2e_listorder.mjs, web/test/e2e_listdrag.mjs, web/test/e2e_livelistplace.mjs, web/test/e2e_motion.mjs, terminumd/src/page/projects_tests.rs, terminumd/src/page/raise_tests.rs, terminumd/src/sock_hook_tests.rs
+- [x] AC-92 — web/test/e2e_projects.mjs, web/test/listorder.test.mjs, web/test/e2e_listorder.mjs, web/test/e2e_listdrag.mjs, web/test/e2e_livelistplace.mjs, web/test/e2e_motion.mjs, scripts/e2e_remote_older.py, terminumd/src/page/projects_tests.rs, terminumd/src/page/raise_tests.rs, terminumd/src/sock_hook_tests.rs
 - [x] AC-100 — web/test/diag.test.mjs, web/test/e2e_liveprogs.mjs
 - [x] AC-101 — web/test/e2e_tips.mjs
 - [x] AC-147 — `cargo test inputs::`, `cargo test messages::`, `cargo test dispatcher::typed_tests`, `scripts/e2e_inputs.py`, `scripts/e2e_hooks.py`
