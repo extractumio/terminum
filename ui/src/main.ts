@@ -146,7 +146,10 @@ async function loadWorkspace(k: string) {
     if (!(e instanceof ApiError) || !["unproven", "signed_out", "network"].includes(e.code)) failed("workspace", `Panel state not read: ${(e as Error).message}`);
     return tree.noRoot();
   }
-  if (key === k && run === workspaceRun) await applyWorkspace(pane);
+  if (key !== k || run !== workspaceRun) return;
+  // a reconnect, and nobody changed it: what the user picked while it was read stands, and is saved
+  if (ws && tree.root?.path === shownOf(pane) && content(pane) === content(ws)) { ws.rev = pane.rev; return scheduleSave(); }
+  await applyWorkspace(pane);
 }
 
 const folder = new PaneFolder(PIN_CWD, () => (key ? loadWorkspace(key) : null));
