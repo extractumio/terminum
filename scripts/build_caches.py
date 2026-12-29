@@ -93,17 +93,18 @@ def sweep(primary):
     """Removes each tree's cache whose tree is gone, whoever removed the tree, and makes again each cache that is gone
     under its link; a line each. What a stopped sweep left goes at the next."""
     primary, lines = Path(primary), []
-    for tree in (primary, *(primary / TREES).glob("*")):
-        here = tree / "terminumd" / "target"
-        if here.is_symlink() and not here.exists() and (placed := place(tree, primary)):
-            lines.append(f"{here}: {placed}")
-    if not named(primary):
-        return lines
     try:
+        for tree in (primary, *(primary / TREES).glob("*")):
+            here = tree / "terminumd" / "target"
+            if here.is_symlink() and not here.exists() and (placed := place(tree, primary)):
+                lines.append(f"{here}: {placed}")
+        if not named(primary):
+            return lines
         with turn(primary):
             caches = caches_of(primary)
             for cache in sorted((caches / TREES).glob("*")) if caches else []:
-                if cache.is_dir() and not cache.is_symlink() and not (primary / TREES / cache.name).exists():
+                gone = cache.name not in os.listdir(primary / TREES)   # a folder that cannot be read: an error, not "gone"
+                if gone and cache.is_dir() and not cache.is_symlink():
                     shutil.rmtree(cache)
                     lines.append(f"removed the build cache {cache}: its tree is gone")
     except OSError as failed:

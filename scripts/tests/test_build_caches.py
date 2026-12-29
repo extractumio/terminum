@@ -125,6 +125,14 @@ class Caches(Repo):
             self.assertEqual(build_caches.sweep(self.primary), [])
         self.assertTrue(self.cache("billing").is_dir())
 
+    def test_trees_that_cannot_be_read_are_not_gone(self):  # AC-206
+        worktree.add("billing", cwd=self.primary)
+        with mock.patch.object(build_caches.os, "listdir", side_effect=OSError("Input/output error")):
+            self.assertEqual(build_caches.sweep(self.primary), ["build caches not swept: Input/output error"])
+        with mock.patch.object(build_caches.Path, "exists", side_effect=PermissionError("denied")):   # Python before 3.14
+            self.assertEqual(build_caches.sweep(self.primary), ["build caches not swept: denied"])
+        self.assertTrue(self.cache("billing").is_dir())
+
     def test_one_session_at_a_time(self):  # AC-206
         path, _ = worktree.add("billing", cwd=self.primary)
         (path / "terminumd/target").unlink()
