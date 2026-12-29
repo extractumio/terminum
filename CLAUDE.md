@@ -123,7 +123,7 @@ requirement: a BDD scenario under an `AC-nn` in the owning spec; a spec may hold
 shape: `scripts/check_docs.py` reports; `/docs-review` keeps the rest (AC-103)
 independent review before merging: changes to architecture, dependencies, security, this file; one reviewer: a maintainer in the PR, or for AI agents the one `CLAUDE.local.md` names, else the `pragmatic` agent when available
 **≤ 2 review iterations a task**, design and code together, one of them over the code, `/simplify` not counted, !a third: a finding is fixed, rejected with its reason, or, still open after the second, a task on the board (a defect `Bug:` by §3, else `Debt:`); one that breaks the task's own cases, loses data or opens a security hole is fixed > landing; the report names those tasks and the fixes no review saw
-**technical decisions argued, not asked:** options discussed with relevant specialist critic subagents, discussion capped; each may veto. Agreement: go ahead, !question to the user. Blocking veto: return to the user with full context and the options' pros, cons, risks; the user chooses or proposes another
+**technical decisions argued, not asked:** options discussed with the one reviewer above, within the same 2 iterations, !other critics; it may veto. Agreement: go ahead, !question to the user. Blocking veto: return to the user with full context and the options' pros, cons, risks; the user chooses or proposes another
 **subagents sometimes fall asleep:** each gets a reminder task when started; work done: remove the check and end the subagent; none hangs on without end
 plans: order, dependencies, exit criteria; !effort estimates
 
