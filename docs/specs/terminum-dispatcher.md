@@ -961,7 +961,7 @@ Scenario: AC-128 failure — refused or not read
 Scenario: AC-129 happy path
   Given a turn ends in API-12's session
   Then `terminum hook`, beside the transcript on that machine, sums its input, output, cache-write (of them, those kept for an hour) and cache-read tokens, in all and for each model the session's answers named, and sends those integers and the models' names, shape-checked, with the event (an older terminum's hook: the whole and its last model); the card shows the whole
-  And no path and no text of the transcript reaches terminumd
+  And no text of the transcript reaches terminumd by the hook
   And what grew since the last report is written to the store: it is there after any restart
 
 Scenario: AC-129 happy path — on a finished task

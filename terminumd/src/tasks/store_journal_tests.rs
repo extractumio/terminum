@@ -16,7 +16,8 @@ fn read(conn: &Connection, query: &str) -> Vec<String> {
 
 /// A store as the journal's own migration left it, with rows and a remark; and that migration's version.
 fn journaled(tag: &str) -> (Connection, PathBuf, usize) {
-    let path = crate::testutil::fresh_store_path(tag);
+    // from an empty file: the tests' own store has run every migration already
+    let path = crate::testutil::fresh_dir(tag).join("kanban.sqlite");
     let mut conn = Connection::open(&path).unwrap();
     conn.pragma_update(None, "foreign_keys", "ON").unwrap();
     let version = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE boss_journal")).expect("the journal's migration") + 1;

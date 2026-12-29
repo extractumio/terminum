@@ -7,7 +7,7 @@ use rusqlite::Transaction;
 use serde_json::Value;
 
 use super::peer::{self, Peer};
-use super::{reads, Actor, MANAGER_TOOLS, SUBAGENT};
+use super::{bossasked, bossfiles, bossfind, bossknows, bossread, reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::journal::{self, New, Outcome, ACT};
 use crate::boss::seat::{self, Seat, State};
@@ -20,11 +20,15 @@ use crate::tasks::tools::Who;
 use crate::tasks::voice::BOSS;
 use crate::tmux::Server;
 
-/// The tools a turn terminumd started runs, of those terminum has; reading and typing into sessions come with their own
-/// cases (AC-330, AC-322).
-const OWN: [&str; 8] = ["list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard"];
-/// Of the tools that act, those whose act a person can take back; every other act's row says it cannot be undone.
-const UNDONE: [&str; 3] = ["create_task", "update_task", "add_comment"];
+/// The tools a turn terminumd started runs, of those terminum has, beside its own (`READING`); typing into sessions comes
+/// with its own case (AC-322).
+const OWN: [&str; 10] = ["list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard", "list_sessions", "get_session"];
+/// What reads its project's sessions and files, and its card of a session: the Boss's alone (AC-330, AC-331).
+pub(crate) const READING: [&str; 7] = ["get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files"];
+const NOTE: &str = "note";
+/// Of the tools that act, those whose act a person can take back, and the card, which the next one replaces; every other
+/// act's row says it cannot be undone.
+const UNDONE: [&str; 4] = ["create_task", "update_task", "add_comment", NOTE];
 /// The one tool whose act is no single transaction.
 const RUN: &str = "run_task";
 /// The most a `why` holds, in characters.
@@ -40,7 +44,7 @@ const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's.";
 
 /// Whether the Boss finds `tool`: its own, and a manager's.
 pub(crate) fn finds(tool: &str) -> bool {
-    OWN.contains(&tool) || MANAGER_TOOLS.contains(&tool)
+    OWN.contains(&tool) || READING.contains(&tool) || MANAGER_TOOLS.contains(&tool)
 }
 
 /// Whether a call of `tool` acts: it is a row of the journal, done or refused (AC-321).
@@ -50,7 +54,7 @@ fn acts(tool: &str) -> bool {
 
 /// Whether a call of `tool` says why, for the owner to read.
 pub(crate) fn says_why(tool: &str) -> bool {
-    acts(tool)
+    acts(tool) && tool != NOTE
 }
 
 /// Whether the call comes from the seat's own agent: a process under its pane whose program terminumd started, by
@@ -81,7 +85,8 @@ pub(crate) async fn run(app: &Shared, mut call: Call) -> Result<String, String> 
     // in a task of its own: a caller that goes away cuts no act off from its row of the journal and its line of the log
     tokio::spawn(async move {
         let (tool, project) = (call.tool.clone(), call.project.clone());
-        let done = answered(&app, call).await.map(|said| masked(&said)).map_err(|said| masked(&said));
+        // a file's lines are masked before they are numbered: a number after "password:" is no value
+        let done = answered(&app, call).await.map(|said| if tool == "read_file" { said } else { masked(&said) }).map_err(|said| masked(&said));
         tracing::info!(event = "boss.tool", tool, project, ok = done.is_ok());
         done
     }).await.unwrap_or_else(|_| Err("terminum could not answer the call.".into()))
@@ -92,18 +97,27 @@ pub(crate) async fn run(app: &Shared, mut call: Call) -> Result<String, String> 
 /// is one, else here once it is answered: a terminumd that ends between leaves a row that says no end was recorded.
 async fn answered(app: &Shared, call: Call) -> Result<String, String> {
     let _turn = if call.tool == RUN { Some(app.boss.turn(&call.project).await) } else { None };
-    let (c, session) = (call.clone(), session_named(app, &call));
+    let (c, session) = (call.clone(), session_named(app, &call).await);
     let (judged, row, before) = store(app, move |tx| {
         let judged = may_reach(tx, &c);
         let row = if acts(&c.tool) { Some(opened(tx, &c, session, judged.as_ref().err())?) } else { None };
         Ok((judged, row, (super::last_event(tx)?, last_run(tx)?)))
     }).await?;
     let (actor, args) = judged?;
-    let done = if MANAGER_TOOLS.contains(&call.tool.as_str()) {
-        super::run(app, &actor, &call.tool, &args).await
-    } else {
-        let who = Who { conversation: None, key: call.key.clone(), agent: "claude".into(), title: actor.name, project: Some(call.project.clone()), dir: None, supervisor: false };
-        crate::agentapi::task_tool_of(app, who, None, call.other, call.tool.clone(), args, row).await
+    let done = match call.tool.as_str() {
+        "get_session" => bossknows::session(app, &actor, &args).await,
+        "get_history" => bossread::history(app, &actor, &args).await,
+        "get_item" => bossread::item(app, &actor, &args).await,
+        "search_history" => bossfind::search(app, &actor, &args).await,
+        NOTE => bossknows::note(app, &actor, &args, row).await,
+        "list_files" => bossfiles::list(app, &actor, &args).await,
+        "read_file" => bossfiles::file(app, &actor, &args).await,
+        "search_files" => bossfiles::search(app, &actor, &args).await,
+        tool if MANAGER_TOOLS.contains(&tool) => super::run(app, &actor, tool, &args).await,
+        tool => {
+            let who = Who { conversation: None, key: call.key.clone(), agent: "claude".into(), title: actor.name, project: Some(call.project.clone()), dir: None, supervisor: false };
+            crate::agentapi::task_tool_of(app, who, None, call.other, tool.to_string(), args, row).await
+        }
     };
     if let Some(row) = row {
         let said = done.clone();
@@ -213,10 +227,15 @@ fn cut(words: &str, text: &str) -> String {
 }
 
 /// The session a call names, where its tool takes one: its key, and its title: a key names another pane once its
-/// server restarts.
-fn session_named(app: &Shared, call: &Call) -> Option<(String, String)> {
-    let key = super::opt(&call.args, "session").filter(|_| takes(&call.tool)["session"].is_object())?;
-    Some((key.to_string(), crate::page::sent::title_of(app, key))).filter(|(_, title)| !title.is_empty())
+/// server restarts. A card's is named as the Boss reads one: by its pane's number too, or a conversation's.
+async fn session_named(app: &Shared, call: &Call) -> Option<(String, String)> {
+    let mut key = super::opt(&call.args, "session").filter(|_| takes(&call.tool)["session"].is_object())?.to_string();
+    if call.tool == NOTE {
+        let (project, args) = (call.project.clone(), call.args.clone());
+        key = store(app, move |tx| bossasked::asked(tx, &project, &args)).await.ok().filter(|a| a.session.open)?.session.key;
+    }
+    let title = crate::page::sent::title_of(app, &key);
+    Some((key, title)).filter(|(_, title)| !title.is_empty())
 }
 
 /// An answer with secrets left out by their shape, as the message history keeps a prompt: text by text where it is
@@ -248,15 +267,15 @@ fn may_run(call: &Call) -> Result<Value, String> {
     if !finds(tool) {
         return Err(no_tool(tool));
     }
+    if call.other && acts(tool) {
+        return Err(SUBAGENT.replace("manager's", "Boss's"));
+    }
     if says_why(tool) {
-        if call.other {
-            return Err(SUBAGENT.replace("manager's", "Boss's"));
-        }
         check_why(call.why.as_deref())?;
     }
     // a manager's other tools, and an archive, wait for the owner's turn or his Confirm (AC-333)
     let archives = tool == "update_task" && !args["archive"].is_null();
-    if !OWN.contains(&tool) || archives {
+    if !(OWN.contains(&tool) || READING.contains(&tool)) || archives {
         return Err(NOT_HIS_TURN.into());
     }
     crate::cli::checked(tool, args)

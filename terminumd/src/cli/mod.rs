@@ -24,6 +24,7 @@ mod integration;
 mod launch;
 mod mcp;
 mod hub;
+mod mcp_boss;
 mod mcp_catalog;
 mod mcp_manager;
 mod mcp_supervisor;

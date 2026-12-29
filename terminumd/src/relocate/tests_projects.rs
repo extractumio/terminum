@@ -75,7 +75,14 @@ fn split(tag: &str) -> Fixture {
             INSERT INTO schedules (id, cron, number, project, title, body, severity, agent_id, budget_seconds, last_due, author, created_at, updated_at)
                 VALUES ('sc-web', '0 3 * * *', 900, 'web', '{WEB} nightly', '{WEB} sweep', 'P2', 'ag-web', 60, 0, 'human', 2, 2);
             INSERT INTO reports (project, number, slug, title, summary, author, role, session_key, task, created_at, updated_at, body)
-                VALUES ('web', 1, '{WEB}-r', '{WEB} report', 's', 'human', 'worker', '{K7}', '{web}', 2, 2, '{WEB} found');",
+                VALUES ('web', 1, '{WEB}-r', '{WEB} report', 's', 'human', 'worker', '{K7}', '{web}', 2, 2, '{WEB} found');
+            INSERT INTO session_lives (id, pane_key, project) VALUES (70, '{K3}', 'api'), (71, '{K7}', 'web');
+            INSERT INTO session_stays (life, project, pane_key, began_at) VALUES (70, 'api', '{K3}', 1), (71, 'web', '{K7}', 1);
+            INSERT INTO session_lives (id, pane_key, project, gone) VALUES (72, '{K7}', 'api', 1);
+            INSERT INTO session_stays (life, project, pane_key, began_at, ended_at) VALUES (72, 'api', '{K7}', 1, 2), (70, 'web', '{K3}', 0, 1);
+            INSERT INTO conversations (id, agent, session, path) VALUES (70, 'claude', 'talk', '/Users/alex/.claude/projects/api/talk.jsonl'), (71, 'claude', '{WEB}-talk', '/Users/alex/{WEB}.jsonl');
+            INSERT INTO conversation_runs (conversation, life, began_at, heard_at) VALUES (70, 70, 1, 1), (71, 71, 1, 1);
+            INSERT INTO conversation_turns (conversation, turn, sender) VALUES (70, 'p1', 'human'), (71, '{WEB}-p1', 'human');",
             web = web.key, api = api.key, under = under.key)).map_err(sql)?;
         Ok(())
     }).unwrap();
@@ -176,6 +183,10 @@ fn ac297_keep_only_the_named_projects() {
         "a kept task made in a removed project's pane loses the link, and the pane is not kept for it");
     assert_eq!(rows(&db, "SELECT part FROM list_order"), ["p:api"], "the tmux groups' places are no kept project's");
     assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_line_failures"), ["0"]);
+    assert_eq!(rows(&db, "SELECT l.pane_key || ' ' || c.session || ' ' || t.turn FROM conversations c JOIN conversation_turns t ON t.conversation = c.id JOIN conversation_runs r ON r.conversation = c.id JOIN session_lives l ON l.id = r.life"),
+        ["tmux:mac:default:%3 talk p1"], "a kept session's conversation goes with it, a removed one's is gone");
+    assert_eq!(rows(&db, "SELECT l.pane_key || ' ' || s.pane_key FROM session_lives l JOIN session_stays s ON s.life = l.id WHERE l.gone = 1"), ["tmux:mac:default:%7 tmux:mac:default:%7"],
+        "a kept project's session of before stays, though its number is a removed project's pane today");
     assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
     journal_of(&db, &["api, api seen"]);           // a deleted project is none of those kept
     let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1", "tmux:mac:default:%11"].into();
@@ -216,6 +227,8 @@ fn ac297_drop_projects_on_the_same_machine() {
     assert!(layout["servers"].get("lab:default").is_none(), "--drop lab");
     assert!(report.contains("project WEB: ") && !report.contains("rows of no project"), "{report}");
     assert_eq!(rows(&db, "SELECT id FROM files WHERE task IS NULL"), [LOOSE_FILE], "an upload of no project stays");
+    // terminum-boss.md AC-330: api's Boss is not to be shown what its session did before it came
+    assert_eq!(rows(&db, "SELECT CAST(life AS TEXT) FROM session_stays WHERE project IS NULL"), ["70"], "a kept session's time in a removed project stays, nameless");
     let kept_lab = run(&Args { to: f.root.join("p2"), ..with(args(&f, &[], &[]), &[], &["WEB"], true) }).unwrap().text();
     assert!(kept_lab.contains("hosts only the removed projects used are kept: lab; drop each the other installation now owns (--drop)"), "{kept_lab}");
 }

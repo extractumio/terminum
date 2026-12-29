@@ -67,3 +67,24 @@ fn ac285_a_program_found_after_the_event_binds_only_its_own_session() {
     h.found_front("tmux:local:terminum:%5", "claude", "s1", "claude-next");
     assert_eq!(h.agent_in_front("tmux:local:terminum:%5", "claude-next"), None, "no record: nothing made");
 }
+
+#[test]
+fn ac330_a_turn_is_at_work_from_its_prompt_to_its_stop() {
+    let h = Hooks::default();
+    let heard = |event: &str, extra: Value| h.apply(K, &ev("claude", event, extra), Instant::now());
+    assert_eq!(h.turn_at_work(K), None);
+    heard("SessionStart", json!({"turn": ""}));
+    assert_eq!(h.turn_at_work(K), None, "started, asked nothing");
+    heard("UserPromptSubmit", json!({}));
+    assert_eq!(h.turn_at_work(K).as_deref(), Some("t1"));
+    heard("PermissionRequest", json!({}));
+    assert_eq!(h.turn_at_work(K).as_deref(), Some("t1"), "it asks: its turn has not ended");
+    heard("PostToolUse", json!({}));
+    heard("Stop", json!({}));
+    assert_eq!(h.turn_at_work(K), None);
+    heard("UserPromptSubmit", json!({"turn": "t2"}));
+    assert_eq!(h.turn_at_work(K).as_deref(), Some("t2"));
+    // hooks of an agent that names no turn
+    h.apply("tmux:local:terminum:%4", &ev("codex", "UserPromptSubmit", json!({"turn": ""})), Instant::now());
+    assert_eq!(h.turn_at_work("tmux:local:terminum:%4").as_deref(), Some(""));
+}

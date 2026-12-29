@@ -144,7 +144,8 @@ struct Scope {
     sources: Vec<Source>,
 }
 
-fn local_project_dir(tx: &Transaction, project: &str) -> Result<Option<PathBuf>, String> {
+/// A project's folder on this machine; none for one on a host, or with no folder.
+pub(crate) fn local_project_dir(tx: &Transaction, project: &str) -> Result<Option<PathBuf>, String> {
     let (_, host, dir) = project_place(tx, project)?;
     Ok((host.is_none() && !dir.is_empty()).then(|| local_dir(&dir)))
 }

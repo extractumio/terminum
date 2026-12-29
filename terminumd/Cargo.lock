@@ -1119,6 +1119,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "rand",
+ "regex-automata",
  "rusqlite",
  "rust-embed",
  "rustysynth",

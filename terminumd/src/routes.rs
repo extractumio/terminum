@@ -107,6 +107,8 @@ pub fn agent(files: Files, token: String) -> Router {
         // would outlive the sign-in it was opened with (AC-09)
         .route("/api/events", get(crate::panel_api::events))
         .route("/api/paste", bounded(post(crate::remote::agent_paste), crate::page::upload::MAX_BYTES))
+        // the project's sessions there, for its Boss (terminum-boss.md AC-330): never on the page's listener
+        .route("/api/transcript", post(crate::remote::agent_transcript))
         .layer(middleware::from_fn_with_state(Arc::<str>::from(token), agent_guard))
         .with_state(files)
 }
@@ -279,6 +281,30 @@ mod tests {
             let req = Request::builder().uri(path).header(header::HOST, host).header("x-tm-token", key)
                 .body(axum::body::Body::empty()).unwrap();
             assert_eq!(routes.clone().oneshot(req).await.unwrap().status(), status, "{path}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// terminum-boss.md AC-330: a host's Agent reads its transcripts for terminumd; the page's listener has no such route.
+    #[tokio::test]
+    async fn ac330_only_a_hosts_agent_answers_what_its_transcripts_say() {
+        use crate::transcript::{ask::{Ask, Request as Asked}, turns::Source};
+        let (root, app) = crate::testutil::app("agent-transcript");
+        let gone = Source { agent: "claude".into(), session: "11111111-1111-4111-8111-111111111111".into(), path: root.join("none.jsonl").display().to_string(), ..Source::default() };
+        let asked = |key: &str| Request::builder().method("POST").uri("/api/transcript").header(header::HOST, crate::agent::HOST).header("x-tm-token", key)
+            .header(header::CONTENT_TYPE, "application/json").body(axum::body::Body::from(serde_json::to_vec(&Asked::new(Ask::Rows(gone.clone(), Default::default(), 1))).unwrap())).unwrap();
+        let there = agent(app.files.clone(), "test".into());
+        assert_eq!(there.clone().oneshot(asked("wrong")).await.unwrap().status(), 401);
+        let answer = there.oneshot(asked("test")).await.unwrap();
+        assert_eq!(answer.status(), 200);
+        let said = axum::body::to_bytes(answer.into_body(), 1 << 16).await.unwrap();
+        assert_eq!(&said[..], br#"{"Rows":{"Err":"Gone"}}"#);
+        // the page's, for a file here or by a host's name
+        let page = files_api(&app).with_state(app.clone());
+        for host in ["", "devbox"] {
+            let mut asked = asked("test");
+            asked.headers_mut().insert("x-tm-host", host.parse().unwrap());
+            assert_eq!(page.clone().oneshot(asked).await.unwrap().status(), 404, "{host}");
         }
         std::fs::remove_dir_all(root).unwrap();
     }

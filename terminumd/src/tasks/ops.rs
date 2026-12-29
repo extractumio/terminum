@@ -287,9 +287,10 @@ pub fn create(tx: &Transaction, author: &str, new: NewTask, at: i64) -> Result<T
     Ok(task)
 }
 
-pub(super) fn pane_of(key: &str) -> &str {
+pub(crate) fn pane_of(key: &str) -> &str {
     key.rsplit(':').next().unwrap_or(key)
 }
+
 /// A card dragged within its column: above `before`, last with none. A card dropped among another
 /// severity's stays its severity, on top of its own (AC-105).
 pub fn reorder(tx: &Transaction, id: &str, before: Option<&str>, at: i64) -> Result<(), String> {

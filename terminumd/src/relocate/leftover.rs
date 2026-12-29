@@ -112,15 +112,17 @@ pub fn check(store: &Path, paths: &[&Path], gone: &BTreeSet<String>, dropped: &B
     let needles = |ids: &BTreeSet<String>| ids.iter().map(|id| format!("tmux:{id}:")).collect::<Vec<_>>();
     let (old, lost) = (needles(gone), needles(dropped));
     let mentions = |s: &str, of: &[String]| of.iter().any(|n| s.contains(n.as_str()));
-    let left = |s: &str| id_of(s).is_some_and(|id| gone.contains(&id)) || map.pane_left(s);
+    let old_server = |s: &str| id_of(s).is_some_and(|id| gone.contains(&id));
+    let left = |s: &str| old_server(s) || map.pane_left(s);
     let conn = Connection::open(store).map_err(sql)?;
     for (table, column) in text_columns(&conn)? {
         let task = task_of(&conn, &table)?;
         let mut st = conn.prepare(&format!("SELECT \"{column}\", {task} FROM \"{table}\" WHERE typeof(\"{column}\") = 'text' AND instr(\"{column}\", ':') > 0")).map_err(sql)?;
         let values = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))).map_err(sql)?;
+        let past = super::store::of_past(&table, &column);
         for v in values {
             let (v, number) = v.map_err(sql)?;
-            if left(&v) {
+            if if past { old_server(&v) } else { left(&v) } {
                 found.push(format!("{table}.{column}: {v}"));
             } else if mentions(&v, &old) {
                 report.add(&format!("{table}.{column}"), "free text naming an old server", 1);

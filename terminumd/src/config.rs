@@ -54,9 +54,14 @@ pub fn home() -> PathBuf {
 /// `TM_HOME`, default `~/.terminum`: settings.json, themes/, custom.css, hotkeys.json,
 /// tmux.conf, logs/. Made private (0700) when terminumd creates it.
 pub fn tm_home() -> PathBuf {
-    let dir = std::env::var_os("TM_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".terminum"));
+    let dir = tm_home_dir();
     private_dir(&dir);
     dir
+}
+
+/// The same, only named.
+pub fn tm_home_dir() -> PathBuf {
+    std::env::var_os("TM_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".terminum"))
 }
 
 /// `TM_APP_DIR`, default `~/.terminum/state` (tests use their own): private (0700) and

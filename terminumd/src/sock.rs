@@ -221,6 +221,7 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     crate::dispatcher::heard(&app, &key, &ev, whose);
     if whose == crate::tmux::hookstate::Whose::Main {
         crate::boss::heard(&app, &key, &ev);
+        crate::boss::lives::hook(&app, &key, &ev, sender);
     }
     let remind = crate::plans::hook_event(&app, &key, &ev, whose);
     let prompt_notice = prompt.is_some() && crate::tmux::hookstate::prompt_context(&ev);

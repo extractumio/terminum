@@ -81,6 +81,7 @@ mod termtext;
 mod testutil;
 mod theme;
 mod tmux;
+mod transcript;
 mod umask;
 mod update;
 mod upkeep;

@@ -89,11 +89,16 @@ pub async fn list(app: &Shared, actor: &Actor) -> Result<String, String> {
 
 pub async fn get(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (key, (server, pane)) = of_project(app, actor, args)?;
+    Ok(format!("{DATA}\n{}", shown(app, &key, &server, &pane, args).await?))
+}
+
+/// Pane `key`'s plan and the last lines of its screen.
+pub(super) async fn shown(app: &Shared, key: &str, server: &Server, pane: &str, args: &Value) -> Result<String, String> {
     let lines = number(args, "lines", 1..=LINES_MOST)?.unwrap_or(LINES) as usize;
     let screen = server.run(format!("capture-pane -p -J -t {pane} -S -{lines}")).await.map_err(|e| format!("tmux does not answer: {e}"))?;
     let shown = crate::lastlines::tail(&[screen.iter().map(|l| crate::termtext::clean(l, false)).collect()], lines);
-    let plan = crate::agentapi::plan_text(&app.plans, &key, app.hooks.working(&key), crate::auth::store::unix_now());
-    Ok(format!("{DATA}\nIts plan:\n{plan}\n\nIts screen's last lines:\n{shown}"))
+    let plan = crate::agentapi::plan_text(&app.plans, key, app.hooks.working(key), crate::auth::store::unix_now());
+    Ok(format!("Its plan:\n{plan}\n\nIts screen's last lines:\n{shown}"))
 }
 
 pub async fn send(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {

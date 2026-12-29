@@ -33,7 +33,7 @@ pub mod pool;
 pub mod usage;
 pub(crate) mod round_usage;
 pub mod usageask;
-mod usageread;
+pub(crate) mod usageread;
 pub mod procs;
 pub mod runs;
 pub mod screen;
@@ -75,8 +75,7 @@ pub(crate) async fn tell_task_run(app: &crate::app::Shared, task: &str, text: St
     true
 }
 pub use start::resume_words;
-pub use gate::read as read_screen;
-pub(crate) use gate::MAY_STAND;
+pub(crate) use gate::{read as read_screen, MAY_STAND};
 pub use walk::run as walking;
 
 /// The walk's beat; a gap over GAP adds nothing to a clock (AC-131).

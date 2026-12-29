@@ -22,6 +22,8 @@ mime_guess = "2.0.5"
 notify = "8"
 parking_lot = "0.12.5"
 rand = "0.9"
+# the Boss's searches (AC-330, AC-331): time linear in the text, whatever the expression; already in the tree through tracing-subscriber
+regex-automata = "0.4.18"
 rust-embed = "8"
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.11"  # sign-ins, the hello proof, PBKDF2 of the web password; already in the tree through rust-embed
