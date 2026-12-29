@@ -16,6 +16,12 @@ fn secretish(w: &str) -> bool {
     }))
 }
 
+/// A value of a known secret's shape, whatever its name.
+fn shaped(v: &str) -> bool {
+    let v = v.trim_matches(|c: char| "$'\"`(),;".contains(c));
+    SECRET_SHAPE.iter().any(|s| v.starts_with(s) && v.len() >= s.len() + 12)
+}
+
 /// A key without quotes before a ':' in a word (`token:abc`) is a secret's only when it ends in
 /// a secret word: an image's `secrets-manager:latest` is not one.
 fn secret_at_end(w: &str) -> bool {
@@ -57,14 +63,14 @@ pub fn redact(text: &str) -> String {
             continue;
         }
         // a key before a ':' in the same word (`{"token":"ab=="}`) is `keyed`'s: its value may hold '='
-        let assigned = word.split_once('=').filter(|(k, v)| !v.is_empty() && !k.contains(':') && secretish(k)).map(|(k, _)| k);
+        let assigned = word.split_once('=').filter(|(k, v)| !v.is_empty() && !k.contains(':') && (secretish(k) || shaped(v))).map(|(k, _)| k);
         if let Some(k) = assigned.filter(|_| !value) {
             let opened = k.chars().next().filter(|q| matches!(q, '\'' | '"') && !k[1..].contains(*q));
             (hide_next, at) = (false, value_end(&text, at + k.len() + 1, opened));
             out.push_str(&format!("{k}=[redacted]"));
             continue;
         }
-        if value || SECRET_SHAPE.iter().any(|s| bare.starts_with(s) && bare.len() >= s.len() + 12) {
+        if value || shaped(bare) {
             (hide_next, at) = (false, value_end(&text, at, None));
             out.push_str("[redacted]");
             continue;
@@ -180,6 +186,11 @@ mod tests {
         assert_eq!(redact("curl -H 'Authorization: Bearer alpha' tail"), "curl -H 'Authorization: Bearer [redacted] tail");
         assert_eq!(redact("tool 'ordinary quoted words' tail"), "tool 'ordinary quoted words' tail");
         assert_eq!(redact("tool --password --user alex"), "tool --password --user alex");
+        // a known secret's shape under a name that says nothing (terminum-kanban.md AC-296's command line)
+        let pat = ["ghp", "0123456789abcdef0123"].join("_");
+        assert_eq!(redact(&format!("env GH_PAT='{pat}' codex --yolo")), "env GH_PAT=[redacted] codex --yolo");
+        assert_eq!(redact(&format!("GH_PAT=$'{pat}' codex")), "GH_PAT=[redacted] codex");
+        assert_eq!(redact("env PROFILE=sk-short codex"), "env PROFILE=sk-short codex");
     }
 
     #[test]

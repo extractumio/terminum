@@ -411,11 +411,11 @@ pub(super) fn moved_to(tx: &rusqlite::Transaction, tasks: &[Task], last: Option<
 }
 
 /// The run a press goes on from, its agent as the pool has it now: the operator's change of its command holds for
-/// what goes on (AC-122, AC-156); an agent deleted since, or its project's no more: the run's own.
+/// what goes on (AC-122, AC-156); one deleted since, its project's no more, or of another kind now: the run's own.
 fn as_pool_has(tx: &rusqlite::Transaction, r: Run) -> Result<Run, String> {
     Ok(match crate::tasks::agents::in_project(tx, &r.agent_id, &r.project)? {
-        Some(a) => on_agent(r, a),
-        None => r,
+        Some(a) if a.kind == r.kind => on_agent(r, a),
+        _ => r,
     })
 }
 
@@ -435,7 +435,7 @@ pub(super) fn ways(tx: &rusqlite::Transaction, id: &str, also: &[String], agent:
     let last = lasts[0].clone();
     let its_run = last.as_ref().is_some_and(|r| lasts.iter().all(|l| l.as_ref().is_some_and(|l| l.id == r.id)));
     let moved = moved_to(tx, &tasks, last.as_ref(), agent, fresh)?;
-    let anew = moved.is_none() && starts_anew(&tasks, last.as_ref(), its_run, agent, fresh);
+    let anew = moved.is_none() && (starts_anew(&tasks, last.as_ref(), its_run, agent, fresh) || crate::tasks::agents::another_kind(tx, last.as_ref())?);
     let moved_from = moved.as_ref().and(last.as_ref()).map(|r| r.agent_name.clone());
     let last = match moved {
         m @ Some(_) => m,

@@ -17,7 +17,7 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
   const add = iconButton("addtile", "plus", "Add routine", "Add a routine: a task that runs on a cadence on one agent", () => win.open(), 16);
   add.id = "newschedule";
   box.append(list);
-  let schedules = [], drawn = "", loading = 0;
+  let schedules = [], drawn = "", loading = 0, newest = null;
   const win = scheduleWindow({ getMeta, chosen, changed: () => load() });
   const railed = rail($("schedbar"), box, { key: "tm.board.schedules", open: false, add: () => win.open() });
 
@@ -94,17 +94,26 @@ export function scheduledSection({ getMeta, chosen, openTask }) {
   }
 
   /** Reads them anew; the newest read stands, whichever answers last (AC-133). */
-  async function load() {
+  const load = () => (newest = read());
+  async function read() {
     const mine = ++loading;
     try {
       const got = (await api("/api/schedules")).schedules;
       if (mine !== loading) return;
       schedules = got;
       draw();
+      return true;
     } catch (e) { say(`The routines could not be read: ${e.message}`); }
   }
-  /** The window of the schedule `key` names ("SCH-1"), from a task's window. */
-  const openKey = (key) => { const s = schedules.find((x) => x.key === key); if (s) win.open(s); };
+  /** The window of the schedule `key` names ("SCH-1"), from a task's window or the address: one not read yet, once the
+   *  newest read came. */
+  async function openKey(key) {
+    const known = () => schedules.find((x) => x.key === key);
+    let last = null, came = false;
+    while (!known() && last !== newest) { last = newest; came = await last; }
+    if (known()) win.open(known());
+    else if (came) say("That routine is gone.");
+  }
   /** A task changed: a card says its schedule's last one, its status and why it did not start. */
   const changed = ({ id, history }) => { if (!history && schedules.some((s) => s.last && (!id || s.last.task === id))) load(); };
   return { box, draw, load, openKey, changed };

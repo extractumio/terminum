@@ -7,7 +7,7 @@
 import { askConfirm, choose, oneAtATime } from "./dialogs.js";
 import { batchPart } from "./kanbanbatch.js";
 import { el, iconButton, read, write } from "./listparts.js";
-import { $, SEVERITIES, agentChip, agentsOf, api, button, download, fillSelect, guardQueuedRun, knownAgent, onFiles, onSend, madeChanged, renderInto, row, say, selectField, sessionOptions, statusTag, upload, withFileLink, withoutFileLinks, goneFiles, goneSaid, sayRefused, writePreview } from "./kanbanutil.js";
+import { $, SEVERITIES, agentChip, agentsOf, api, button, download, fillSelect, guardQueuedRun, onFiles, onSend, madeChanged, renderInto, row, say, selectField, sessionOptions, statusTag, upload, withFileLink, withoutFileLinks, goneFiles, goneSaid, sayRefused, writePreview } from "./kanbanutil.js";
 import { taskBoxes } from "./taskboxes.js";
 import { activity, editor } from "./kanbanactivity.js";
 import { answerKeys, closeKey } from "./kanbananswer.js";
@@ -22,7 +22,7 @@ const EDITS = ".tasktext textarea:not(:disabled), .markdown textarea:not(:disabl
 // or a box over the window (AC-184), or a Details field being typed in (AC-199): nothing redraws under it
 const HELD = `${EDITS}, .xbox.full, .taskattrs input:focus`;
 
-export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }) {
+export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule, openAgent }) {
   taskBoxes();
   const box = $("taskbox"), body = $("taskbody");
   let shown = null, drawn = "", opening = 0, reading = 0;
@@ -57,9 +57,15 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     return done;
   };
 
-  /** The agent Auto-Dispatcher starts it on, by its own route, in the same turns: whether terminumd took it. */
-  const setAgent = (id, agent) => inTurn(() => api(`/api/tasks/${id}/agent`, { method: "PUT", body: { agent: agent || null } })
-    .then(() => true, (e) => { say(e.message); return false; }));
+  /** The agent Auto-Dispatcher starts it on, by its own route, in the same turns: whether terminumd took it. Run goes by
+   *  the one chosen here until the window shows what stands. */
+  let choice = null;
+  const setAgent = (id, agent) => {
+    const kept = inTurn(() => api(`/api/tasks/${id}/agent`, { method: "PUT", body: { agent: agent || null } })
+      .then(() => true, (e) => { say(e.message); return false; }));
+    choice = { id, agent, kept };
+    return kept;
+  };
 
   /** A change of a field, in its turn: whether terminumd took it. The board hears of it from terminumd. */
   const patch = (id, change) => inTurn(() => changeField(id, change));
@@ -306,19 +312,13 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     const n = noteFor(t.id);
     return commentAction(n, async (current) => {
       try {
-        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: t.runs_on, atOnce: !scratch }) !== true) return;
+        const chosen = choice?.id === t.id ? choice : null;
+        if (chosen && !await chosen.kept) return;   // refused, and said: nothing starts on the one before
+        if (await runs.open([t], { words: n.area.value, files: n.dropped(), current, scratch, prefer: chosen ? chosen.agent : t.starts_on?.id ?? t.runs_on, atOnce: !scratch }) !== true) return;
       } catch (e) { await sayRefused(e, n.prune); return; }
       n.sent();
       if (current()) await tryClose();
     });
-  }
-
-  /** The agent a first Run of `t` starts on at once, by name: its own, its project's last, the pool's only one;
-   *  null for a later run, or with none known: RUN's window asks (kanbanrun.js). */
-  function firstOn(t) {
-    if (t.session || t.agent?.conversation) return null;
-    const meta = getMeta();
-    return knownAgent(agentsOf(meta, t.project), [t.runs_on, meta.last_agents?.[t.project]])?.name ?? null;
   }
 
   /** The window's keys at its foot, for `t` as it stands: what is seldom pressed at the left (Close, Stop waiting,
@@ -333,7 +333,7 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
       commentId = t.id;
     }
     const save = commentSave, run = commentRun;
-    const busy = t.waits || (t.run_holds && t.status === "IN PROGRESS"), on = firstOn(t);
+    const busy = t.waits || (t.run_holds && t.status === "IN PROGRESS"), on = t.starts_on?.name;   // terminumd's word
     save.classList.toggle("primary", Boolean(busy));
     save.onclick = () => commentAction(n, () => keepComment(n, t));
     // its label written only when it changes: a redraw under a held key would lose WebKit's click (AC-122)
@@ -410,13 +410,14 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
     if (shown?.id === t.id) attrsOpen = body.querySelector(".taskown .taskattrs")?.open ?? attrsOpen;
     shown = t;
     drawn = JSON.stringify(t);
+    if (!changesLeft) choice = null;
     $("tasktitle").textContent = `${t.id} ${t.title}`;
     const pressed = body.contains(document.activeElement) && document.activeElement.dataset.fold;
     const scroll = body.scrollTop, n = noteFor(t.id), kin = family(t, { openTask, newSubtask, patch, send });
     // its agent's question waits: Answer stands for Run, Continue with Recommended beside Close (Accept and close in
     // its place on a result to check), its options go on as they are pressed (terminum-dispatcher.md AC-285)
     const asked = t.asked ? answerKeys(t, n, { act: commentAction, runs, tryClose, refresh }) : null;
-    const { lead, rest } = activity(t, { refresh, confirmed, asked, unfolded, leads });
+    const { lead, rest } = activity(t, { refresh, confirmed, asked, unfolded, openAgent, leads });
     leads = Boolean(lead);
     n.area.placeholder = `${lead && t.status === "WAIT FOR HUMAN" ? "Your answer" : "Comment"}, Markdown. Drop or paste files here.`;
     // the comment being written stays where it is, never taken out: its focus, cursor and files on their way stay too
@@ -457,9 +458,12 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
   /** A text being edited, changed from what shows. */
   const edited = () => [...body.querySelectorAll(EDITS)].some((a) => a.value !== a.defaultValue);
 
-  /** Closes it; an edit not saved is asked about first. Whether it closed. */
+  /** Whether the page may leave it: an edit not saved is asked about first. */
+  const mayLeave = async () => !box.open || !edited() || askConfirm("Discard your edit? It is not saved.", "Discard");
+
+  /** Closes it, if it may be left. Whether it closed. */
   async function tryClose() {
-    if (box.open && edited() && !await askConfirm("Discard your edit? It is not saved.", "Discard")) return false;
+    if (!await mayLeave()) return false;
     opening++;                                  // a read still waiting cannot reopen what the user closed
     pendingKeys = null;
     box.close();
@@ -487,5 +491,5 @@ export function taskWindow({ getMeta, runs, openTask, newSubtask, openSchedule }
   $("taskclose").addEventListener("click", tryClose);
   box.addEventListener("cancel", (e) => { if (e.defaultPrevented) return; e.preventDefault(); tryClose(); });   // held while a comment is kept (AC-165)
   box.addEventListener("close", () => { if (!box.open) pendingKeys = null; });
-  return { open, refresh, tryClose, shows: (id) => box.open && shown?.id === id, shownId: () => shown?.id };
+  return { open, refresh, tryClose, mayLeave, shows: (id) => box.open && shown?.id === id, shownId: () => shown?.id };
 }

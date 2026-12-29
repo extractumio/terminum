@@ -83,6 +83,20 @@ export async function webBoardRail(browser, name) {
   check(`no page error ${at}`, f.errors.length === 0, f.errors.join("; "));
   await f.close();
 
+  // an agent kept before terminumd judged its command, its window asked for by another page
+  const wrong = "This command starts Codex, and Kind is Claude Code: change one of them.";
+  f = await board(browser, BIG, SCHED, { ...META, agents: [{ ...META.agents[0], command: "codex", line: "codex", wrong }, META.agents[1]].map((a) => ({ ...a, spent: { week: 0, month: 0 } })) });
+  ({ page } = f);
+  await page.goto(`${ORIGIN}/kanban/?project=pa&agent=a1`);
+  check(`AC-137 AC-150 ${at} its window opens by its address, saying at once that its command is the other kind's`,
+    await until(() => page.isVisible("#agentbox[open] #agenterror")) && await page.textContent("#agenterror") === wrong && page.url().endsWith("/kanban/?project=pa"), `${page.url()} ${await page.textContent("#agenterror")}`);
+  await page.keyboard.press("Escape");
+  check(`AC-137 ${at} it closes with nothing asked: nothing was typed`, await until(async () => !(await page.isVisible("#agentbox"))) && !(await page.isVisible("#confirmbox")));
+  await page.click('#agentbar .agentcard[data-agent="a2"] .agedit');
+  check(`AC-137 ${at} another's window says nothing`, await until(() => page.isVisible("#agentbox[open]")) && !(await page.isVisible("#agenterror")));
+  check(`no page error ${at}, a wrong command`, f.errors.length === 0, f.errors.join("; "));
+  await f.close();
+
   // no routine: the strip says none, its + opens New routine
   f = await board(browser, BIG, [], { ...META, agents: [] });
   ({ page } = f);

@@ -265,3 +265,56 @@ fn ac291_an_agents_host_is_one_its_project_maps() {
     assert_eq!(given("devbox").host_fits("web", &mapped), Err("devbox is not this project's host: set its project in the host's menu first.".into()));
     assert_eq!(given("other").host_fits("api", &mapped), Err("other is not this project's host: set its project in the host's menu first.".into()));
 }
+
+#[test]
+fn ac137_a_command_that_starts_the_other_kinds_program_is_not_kept_and_a_kept_one_is_said() {
+    let with = |kind: &str, command: &str| Given { kind: kind.into(), command: command.into(), ..opus() }.check();
+    let codex = "This command starts Codex, and Kind is Claude Code: change one of them.";
+    for command in ["codex", "codex --search", "/opt/homebrew/bin/codex", "env CODEX_HOME=/srv/x codex", "RUST_LOG=a/b exec codex", r#""$HOME"/bin/codex"#] {
+        assert_eq!(with("claude", command).unwrap_err(), codex, "{command}");
+    }
+    assert_eq!(with("codex", "claude --model opus").unwrap_err(), "This command starts Claude Code, and Kind is Codex: change one of them.");
+    // its own program, or one terminum cannot judge: a function's or a script's name, another program first, quotes
+    for command in ["claude", "/usr/local/bin/claude --model opus", "codex-as-claude", "work", "nice codex", "claude --append-system-prompt codex", r#"env PROFILE="my codex profile" claude"#, r#"env PROFILE="/opt/codex settings" claude"#] {
+        with("claude", command).unwrap_or_else(|e| panic!("{command}: {e}"));
+    }
+    open("agents-wrong-kind").with(|tx| {
+        add(tx, &opus())?;
+        tx.execute("INSERT INTO agents (id, project, name, kind, command, color, at_once) VALUES ('w', 'default', 'Kept before', 'claude', 'codex', 1, 1)", []).map_err(sql)?;
+        let pool = listed(tx, 0, None)?;
+        assert_eq!((&pool[0]["wrong"], &pool[1]["wrong"]), (&Value::Null, &json!(codex)));
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn ac122_the_agent_a_run_starts_on_is_known_before_the_press() {
+    use crate::dispatcher::runs::{self, Phase, Run, Started};
+    use crate::tasks::ops::{self, NewTask};
+    open("agents-starts-on").with(|tx| {
+        let on = |id: &str| Ok::<_, String>(starts_on(tx, &ops::get(tx, id)?)?.map(|a| a.name));
+        let new = |title: &str| ops::create(tx, HUMAN, NewTask { title: title.into(), ..Default::default() }, 1);
+        let t = new("one")?;
+        assert_eq!(on(&t.id)?, None, "an empty pool");
+        let a = add(tx, &opus())?;
+        assert_eq!(on(&t.id)?.as_deref(), Some("Opus reviewer"), "the pool's only one");
+        let b = add(tx, &Given { name: "Fixer".into(), ..opus() })?;
+        assert_eq!(on(&t.id)?, None, "two, none used: RUN's window asks");
+        let run = runs::add(tx, &Run { agent_id: b.clone(), project: DEFAULT_PROJECT.into(), ..Default::default() }, std::slice::from_ref(&t.key), Started::of(runs::How::Run), 2)?;
+        assert_eq!(on(&t.id)?, None, "its session starts");
+        let other = new("two")?;
+        assert_eq!(on(&other.id)?.as_deref(), Some("Fixer"), "the project's last");
+        super::super::auto::set_agent(tx, &other.id, Some(&a), 3)?;
+        assert_eq!(on(&other.id)?.as_deref(), Some("Opus reviewer"), "its own first");
+        // its program ended at its start: its window stands or not, Run is a first one again
+        for state in [Phase::Gone, Phase::Closed] {
+            runs::change(tx, &run, |r| r.state = state)?;
+            assert_eq!(on(&t.id)?.as_deref(), Some("Fixer"), "{state:?}");
+        }
+        runs::change(tx, &run, |r| r.agent_session = Some("s1".into()))?;
+        assert_eq!(on(&t.id)?, None, "it goes on in its conversation");
+        tx.execute("UPDATE tasks SET session_key = 'tmux:local:x:%1' WHERE id = ?1", [&other.key]).map_err(sql)?;
+        assert_eq!(on(&other.id)?, None, "a session a human linked");
+        Ok(())
+    }).unwrap();
+}
