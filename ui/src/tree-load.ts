@@ -43,12 +43,15 @@ export class Pager {
     try {
       let r: Page;
       for (;;) {
+        const had = n.gen;
         r = await api<Page>("GET", "/api/ls", { query: this.host.query({ path: n.path, offset: page * PAGE }), is: isPage });
-        if (r.status !== "loading") break;           // backend still reading a huge folder
-        await new Promise((res) => setTimeout(res, 300));
+        const loading = r.status === "loading";       // backend still reading a huge folder
+        if (loading) await new Promise((res) => setTimeout(res, 300));
         if (epoch !== this.host.epoch || read !== n.read) return;
+        // Another page brought another listing while this one was asked for: which is the older
+        // cannot be told (a restarted terminumd or Agent counts from 1 again), so it is asked anew.
+        if (!loading && (r.gen === n.gen || had === n.gen)) break;
       }
-      if (epoch !== this.host.epoch || read !== n.read) return;
       const replaced = r.gen !== n.gen, reread = n.loaded && replaced;
       const error = r.status === "error" ? r.error : undefined, moved = !n.loaded || replaced || n.error !== error;
       if (replaced) n.pages.clear();                 // folder was re-read: old pages are stale

@@ -190,3 +190,54 @@ test("AC-35 a forced refresh supersedes a shared pending page and keeps its pend
   assert.equal(n.pending.has(0), false);
   assert.equal(n.pages.get(0)[0].n, "new");
 });
+
+/** Two pages of a folder asked for together, `n` holding listing `gen`. */
+function two(gen = 1) {
+  const { n, pager } = setup();
+  n.children.clear();
+  Object.assign(n, { gen, total: 1205 });
+  const reads = [pager.load(n, 1), pager.load(n, 2)];
+  /** Answers the last request for `offset`: listing `gen` of `total` rows, its first row named by both; 0: the folder is gone. */
+  const answer = async (offset, gen, total) => {
+    const call = globalThis.__calls.findLast((c) => c.args[2].query.offset === offset && !c.answered);
+    call.answered = true;
+    call.resolve(gen ? { ...listing(gen, [`${gen}@${offset}`]), total } : { ...listing(0, []), total: 0, status: "error", error: "gone" });
+    await tick();
+  };
+  const first = (page) => n.pages.get(page)?.[0]?.n;
+  return { n, reads, answer, first, asked: (offset) => globalThis.__calls.filter((c) => c.args[2].query.offset === offset).length };
+}
+
+test("AC-61 of two pages asked together, the older listing's never replaces the newer's, whichever comes first", async () => {
+  for (const newerFirst of [true, false]) {
+    const { n, reads, answer, first, asked } = two();
+    await (newerFirst ? answer(500, 2, 1100) : answer(1000, 1, 1205));
+    await (newerFirst ? answer(1000, 1, 1205) : answer(500, 2, 1100));
+    assert.deepEqual([n.gen, n.total, first(1)], [2, 1100, "2@500"], `newer first: ${newerFirst}`);
+    assert.equal(asked(1000), newerFirst ? 2 : 1, "the page it came for is asked anew");
+    if (newerFirst) await answer(1000, 2, 1100);
+    await Promise.all(reads);
+    assert.equal(first(2), newerFirst ? "2@1000" : undefined);
+  }
+});
+
+test("AC-61 a restarted terminumd's listing, counted from 1 again, is taken", async () => {
+  const { n, reads, answer, first } = two(90);
+  await answer(500, 3, 700);
+  assert.deepEqual([n.gen, n.total, first(1)], [3, 700, "3@500"]);
+  await answer(1000, 90, 1205);                     // the old process's: larger, and older
+  assert.equal(n.gen, 3);
+  await answer(1000, 3, 700);
+  await Promise.all(reads);
+  assert.deepEqual([n.gen, n.total, first(1), first(2)], [3, 700, "3@500", "3@1000"]);
+});
+
+test("AC-61 a folder found gone is not brought back by the older page beside it", async () => {
+  const { n, reads, answer } = two();
+  await answer(500, 0);
+  await answer(1000, 2, 1205);
+  assert.deepEqual([n.error, n.total], ["gone", 0]);
+  await answer(1000, 0);
+  await Promise.all(reads);
+  assert.deepEqual([n.error, n.total, n.pages.size], ["gone", 0, 0]);
+});
