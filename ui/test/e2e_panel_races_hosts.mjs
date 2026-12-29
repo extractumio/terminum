@@ -4,24 +4,24 @@
 // loading the panel at its URL (`host=`), as the page does.
 import assert from "node:assert/strict";
 
-export async function hostRaces({ page, test, focus, text, edit, saved, hear, dir }) {
+export async function hostRaces({ page, test, focus, text, edit, saved, toasted, hear, dir }) {
   const A = "dev-a.example", B = "dev-b.example", path = `${dir}/shared.txt`, readme = `${dir}/remote.md`;
   const body = (host, p) => ({ path: p, size: 20, etag: `${host}-etag`, binary: false, mime: "text/plain", truncated: false, utf8: true, writable: true, text: p === readme ? "# Remote\n\n[shared](shared.txt)" : `${host} original` });
   const answer = (route, more) => route.fulfill({ json: { ...body(A, path), ...more } });
   const conflict = (route, message) => route.fulfill({ status: 409, json: { error: "conflict", message } });
   /** Case `name` on host `host`, `open` shown: `on(method, answer)` answers its file requests from then on. */
-  const onHost = (name, host, open, fn) => test(name, async (t) => {
+  const onHost = (name, host, open, fn) => test(name, async (hold) => {
     const answers = {};
-    await t.route("**/fb/api/ls?*", (r) => r.request().headers()["x-tm-host"]
+    await page.route("**/fb/api/ls?*", (r) => r.request().headers()["x-tm-host"]
       ? r.fulfill({ json: { status: "ready", gen: 1, total: 2, writable: true, entries: [{ n: "remote.md", k: "f", s: 20 }, { n: "shared.txt", k: "f", s: 20 }] } }) : r.continue());
-    await t.route("**/fb/api/file?*", async (r) => {
+    await page.route("**/fb/api/file?*", async (r) => {
       const on = r.request().headers()["x-tm-host"], method = r.request().method(), p = new URL(r.request().url()).searchParams.get("path");
       if (!on) return r.continue();
       if (on === host && answers[method]) return answers[method](r, p);
       await r.fulfill({ json: method === "PUT" ? { etag: `${on}-saved` } : body(on, p) });
     });
     await focus(`race-${host}`, dir, [open], host);
-    await fn({ gate: t.gate, on: (method, answer) => { answers[method] = answer; } });
+    await fn({ hold, on: (method, answer) => { answers[method] = answer; } });
   });
   /** Another program renames the open file to `name`; its tab says so. */
   const renamed = async (name) => {
@@ -32,9 +32,9 @@ export async function hostRaces({ page, test, focus, text, edit, saved, hear, di
   const shown = () => page.textContent(".cm-content");
   const dirty = () => page.locator(".tab.active.dirty").count();
 
-  await onHost("AC-56 Overwrite goes to the name a file got while its first save was under way", A, path, async ({ gate, on }) => {
+  await onHost("AC-56 Overwrite goes to the name a file got while its first save was under way", A, path, async ({ hold, on }) => {
     await text(A); await edit(" pending rename save");
-    const put = gate(), targets = [];
+    const put = hold(), targets = [];
     on("PUT", async (r, p) => {
       targets.push(p);
       if (targets.length > 1) return r.fulfill({ json: { etag: "renamed-saved" } });
@@ -45,27 +45,27 @@ export async function hostRaces({ page, test, focus, text, edit, saved, hear, di
     assert.deepEqual(targets, [path, `${dir}/renamed-during-save.txt`]);
     assert.ok((await shown()).includes("pending rename save"));
   });
-  await onHost("AC-56 a save answered for the old name does not mark the renamed file saved", A, path, async ({ gate, on }) => {
+  await onHost("AC-56 a save answered for the old name does not mark the renamed file saved", A, path, async ({ hold, on }) => {
     await text(A); await edit(" unconfirmed renamed save");
-    const put = gate();
+    const put = hold();
     on("PUT", async (r) => { await put.hold(); await r.fulfill({ json: { etag: "old-path-saved" } }); });
     await save(); await put.reached(); await renamed("success-renamed.txt"); put.release();
-    await page.locator("#toast", { hasText: "file was renamed" }).waitFor();
+    await toasted("file was renamed");
     assert.equal(await dirty(), 1);
     assert.ok((await shown()).includes("unconfirmed renamed save"));
   });
-  await onHost("AC-56 Reload on a conflict shows the renamed file anew", A, path, async ({ gate, on }) => {
+  await onHost("AC-56 Reload on a conflict shows the renamed file anew", A, path, async ({ hold, on }) => {
     await text(A); await edit(" discard renamed edits");
-    const put = gate();
+    const put = hold();
     on("PUT", async (r) => { await put.hold(); await conflict(r, "File moved before save"); });
     await save(); await put.reached(); await renamed("reload-renamed.txt"); put.release();
     await page.click('.modal button[data-id="reload"]');
     await page.waitForFunction(() => document.querySelector(".cm-content") && !document.querySelector(".cm-content").textContent.includes("discard renamed edits"));
     assert.equal(await dirty(), 0);
   });
-  await onHost("AC-61 a read of the old name does not replace the renamed file", A, path, async ({ gate, on }) => {
+  await onHost("AC-61 a read of the old name does not replace the renamed file", A, path, async ({ hold, on }) => {
     await text(A);
-    const get = gate(), targets = [];
+    const get = hold(), targets = [];
     on("GET", async (r, p) => {
       if (p !== path) return r.fulfill({ json: body(A, p) });
       await get.hold(); await answer(r, { etag: "stale-old-name", text: "Stale old pathname" });

@@ -3,10 +3,11 @@
 // toggle, paged ⇧-range) and the cursor keys. It acts on the Tree's state through the
 // members the Tree marks as shared with it.
 
-import { join } from "./api";
 import { PAGE, rowAt, rowsOf, type RowsHost } from "./tree-rows";
 import { selectRange } from "./tree-select";
 import type { Tree } from "./tree";
+
+const STUCK = 5;    // times in a row a paged range starts again without having read a row more
 
 export class TreeInput {
   constructor(private t: Tree) {}
@@ -37,41 +38,47 @@ export class TreeInput {
     this.t.queue();
   }
 
+  /** Selects row `i`, or with `range` the rows from the anchor to it, reading the pages it lacks. Rows that move
+   *  meanwhile (a file made or gone, a folder opened) are found again by name. An end that is gone, a page that
+   *  cannot be read, a folder that never stands still: nothing selected, never a part. */
   async rangeTo(i: number, range = true) {
     if (!this.t.root) return;
-    this.t.pick();
-    const root = this.t.root, epoch = this.t.epoch, run = this.t.selectionRun;
-    const newest = () => epoch === this.t.epoch && run === this.t.selectionRun;
+    const picks = this.t.pick(), root = this.t.root, epoch = this.t.epoch;
+    const newest = () => epoch === this.t.epoch && picks === this.t.picks;
     const rows = Object.create(this.t.rows) as RowsHost;
     rows.load = () => {}; // selection controls page concurrency; rendering still loads its viewport
-    const pathAt = (index: number) => { const d = rowAt(root, index, 0, rows); return d.kind === "entry" && d.row ? join(d.dir.path, d.row.n) : null; };
-    let [a, b] = range ? (this.t.anchor < i ? [this.t.anchor, i] : [i, this.t.anchor]) : [i, i];
-    // its ends by name: a folder read anew meanwhile (a file made, renamed, gone) moves the rows. An end on
-    // a page not read yet has no name: the last row stays the last one, another keeps its number
-    let from = pathAt(a);
-    const to = pathAt(b), last = () => rowsOf(root, rows) - 1, toLast = b === last();
-    const now = async (p: string | null, index: number) => (p ? this.t.rowOf(p) : toLast ? last() : Math.min(index, last()));
+    const pathAt = (index: number) => this.t.descAt(index, rows)?.p ?? null, last = () => rowsOf(root, rows) - 1;
+    // finds row `index` again once the rows moved: by its name; on a page not read yet it has none: the last
+    // row stays the last one, another keeps its number. -1: it is gone
+    const follow = (index: number) => {
+      const p = pathAt(index), tail = index === last();
+      return async () => (p ? this.t.rowOf(p) : tail ? last() : Math.min(index, last()));
+    };
+    let [a, b] = !range ? [i, i] : this.t.anchor < i ? [this.t.anchor, i] : [i, this.t.anchor];
+    const start = follow(a), end = follow(b);
+    let from = start;                           // the last row read: a range whose rows moved goes on from it
     if (!range) this.t.anchor = i;
     this.t.cursor = i;
     this.t.selected.clear();
     const selected = new Set<string>();
-    for (let moves = this.t.moves; ; ) {
-      const alive = () => newest() && moves === this.t.moves;
+    for (let version = rows.version, stuck = 0; ; ) {
+      const read = selected.size, alive = () => newest() && version === rows.version;
       const done = await selectRange(a, b, async (index) => {
         const d = rowAt(root, index, 0, rows);
         if (d.kind !== "entry") return null;
         const page = Math.floor(d.idx / PAGE);
-        while (d.dir.pending.has(page) && alive()) await new Promise((r) => setTimeout(r, 16));
-        if (!alive()) return null;
-        if (!d.row) await this.t.load(d.dir, page);
+        while (alive() && !d.dir.pages.has(page)) await this.t.load(d.dir, page);  // again when a newer read of the folder dropped its answer
         return alive() ? pathAt(index) : null;
-      }, alive, (path) => { selected.add(path); from = path; });
+      }, alive, (p) => { selected.add(p); from = () => this.t.rowOf(p); });
       if (done) break;
       if (!newest()) return;
-      // the rows moved: on from the last one read to the same end; an end that is gone selects nothing
-      moves = this.t.moves;
-      a = await now(from, a); b = await now(to, b);
-      if (a < 0 || b < 0) return;
+      version = rows.version;
+      stuck = selected.size > read ? 0 : stuck + 1;
+      a = await from(); b = await end();
+      if (a < 0 && from !== start) { selected.clear(); from = start; a = await start(); }
+      if (!newest()) return;
+      const gone = version === rows.version && (a < 0 || b < a);    // moved again meanwhile: looked up anew
+      if (gone || stuck > STUCK) return this.t.cb.notify("Nothing selected: the folder changed meanwhile");
     }
     this.t.selected = selected; this.t.cb.changed(); this.t.queue();
   }

@@ -25,7 +25,7 @@ function fixture() {
   const gate = new Promise((r) => { release = r; });
   const t = Object.assign(Object.create(Tree.prototype), {
     root, nodes, expanded: new Set(), selected: new Set(), cursor: -1, anchor: -1, rowH: 20, version: 0,
-    el: { clientHeight: 200, scrollTop: 0 }, layer: { style: {} }, epoch: 0, expandRun: 0, selectionRun: 0, picks: 0, rooting: null, rooted: [],
+    el: { clientHeight: 200, scrollTop: 0 }, layer: { style: {} }, epoch: 0, expandRun: 0, picks: 0, rooting: null, rooted: [],
     edit: { cancel() {} }, cb: { changed() {} }, queue() {}, touch() { t.version++; },
     load: async (n) => fill(n),
     locate: async (n, name) => { await gate; return n.pages.get(0).findIndex((r) => r.n === name); },
@@ -63,7 +63,7 @@ test("a click or a key while the folders open or the lookup runs wins over an ol
 test("a folder read or refreshed meanwhile does not stop Reveal in tree", async () => {
   const { t, release } = fixture();
   const pending = t.reveal("/r/a/y.rs", true, t.pick());
-  const refresh = t.refreshDirs(["/r"]);                 // disk activity bumps selectionRun, not picks
+  const refresh = t.refreshDirs(["/r"]);                 // disk activity is no newer selection
   await release();
   await refresh;
   assert.equal(await pending, true);

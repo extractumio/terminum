@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// Races of the Files panel against its private terminumd, answers held back where a case needs one late:
-// a part of e2e_panel.mjs, in a tab and a folder of its own. A pane is shown by loading the panel at its
+// Races of the Files panel and regressions beside them, against its private terminumd, answers held back where a
+// case needs one late: a part of e2e_panel.mjs, in a tab and a folder of its own. A pane is shown by loading the panel at its
 // URL, as the page does. A case that fails leaves nothing to the next: its routes go, what it held is let go.
 //
 //   node test/e2e_panel_races.mjs      (alone; from ui/, as e2e_panel.mjs)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { thrown } from "../../web/test/check.mjs";
-import { base, check, cleanup, panelUrl, results, SB, signIn, wsKey } from "./e2e_harness.mjs";
+import { thrown, until } from "../../web/test/check.mjs";
+import { base, check, cleanup, panelUrl, results, SB, signIn, waitFor, wsKey } from "./e2e_harness.mjs";
 import { hostRaces } from "./e2e_panel_races_hosts.mjs";
 import { NO_SIGNALS } from "./process-stop.mjs";
 
@@ -16,16 +16,9 @@ const LIMIT = 10_000;    // ms a case waits for anything: none waits for ever
 
 /** A request a case holds back: `hold()` in its route, `reached()` in the case, then `release()`. */
 function gate() {
-  let began, release;
-  const started = new Promise((r) => { began = r; }), released = new Promise((r) => { release = r; });
-  return {
-    release, hold: () => { began(); return released; },
-    reached: async () => {
-      let timer;
-      const late = new Promise((_, reject) => { timer = setTimeout(reject, LIMIT, new Error(`the request to hold did not come in ${LIMIT / 1000} s`)); });
-      try { await Promise.race([started, late]); } finally { clearTimeout(timer); }
-    },
-  };
+  const free = Promise.withResolvers();
+  let held = false;
+  return { release: free.resolve, hold: () => { held = true; return free.promise; }, reached: () => waitFor(() => held, LIMIT) };
 }
 
 /** The checks, in a tab of `context`, signed in with `secret`. */
@@ -38,13 +31,12 @@ export async function panelRaces(context, secret) {
     const Native = window.WebSocket;
     window.WebSocket = class extends Native { constructor(...args) { super(...args); if (new URL(this.url).pathname === "/fb/api/ws") window.eventSocket = this; } };
   });
-  /** Case `name`: `fn` gets a `route` and a `gate` that end with it. */
+  /** Case `name`: `fn` makes its gates by `hold`; they and the page's routes end with it. */
   const test = async (name, fn) => {
-    const undo = [];
-    const route = async (url, handler) => { await page.route(url, handler); undo.push(() => page.unroute(url, handler)); };
-    try { await fn({ route, gate: () => { const g = gate(); undo.push(g.release); return g; } }); check(name, true); }
-    catch (e) { check(name, false, thrown(e)); }
-    finally { for (const end of undo.reverse()) await end(); }
+    const gates = [], hold = () => { gates.push(gate()); return gates.at(-1); };
+    try { await fn(hold); check(name, true); } catch (e) { check(name, false, thrown(e)); }
+    for (const g of gates) g.release();
+    await page.unrouteAll({ behavior: "wait" });
   };
   /** terminumd's event `event`, as the panel hears it. */
   const hear = (event, data) => page.evaluate((frame) => window.eventSocket.dispatchEvent(new MessageEvent("message", { data: frame })), JSON.stringify({ event, data }));
@@ -89,10 +81,10 @@ export async function panelRaces(context, secret) {
       await edit("after rename"); await page.keyboard.press("ControlOrMeta+s"); await saved();
       assert.equal(fs.readFileSync(`${dir}/renamed.py`, "utf8"), "rename\nafter rename");
     });
-    await test("AC-56 Save on closing a tab keeps what was typed while it was sent", async ({ route, gate }) => {
+    await test("AC-56 Save on closing a tab keeps what was typed while it was sent", async (hold) => {
       await focus("race-close", dir, [`${dir}/close.py`]); await text("close"); await edit("first edit");
-      const put = gate();
-      await route("**/fb/api/file?*", async (r) => { if (r.request().method() === "PUT") await put.hold(); await r.continue(); });
+      const put = hold();
+      await page.route("**/fb/api/file?*", async (r) => { if (r.request().method() === "PUT") await put.hold(); await r.continue(); });
       await page.click(".tab.active .close"); await page.click('.modal button[data-id="save"]');
       await put.reached(); await edit(" later edit"); put.release();
       await toasted("Saved close.py");
@@ -100,9 +92,9 @@ export async function panelRaces(context, secret) {
       assert.ok((await page.textContent(".cm-content")).includes("later edit"));
       assert.equal(fs.readFileSync(`${dir}/close.py`, "utf8"), "close\nfirst edit");
     });
-    await test("AC-59 a Trash request that fails keeps the unsaved edits", async ({ route }) => {
+    await test("AC-59 a Trash request that fails keeps the unsaved edits", async () => {
       await focus("race-trash", dir, [`${dir}/trash.py`]); await text("trash"); await edit(" unsaved");
-      await route("**/fb/api/fs/trash", (r) => r.abort());
+      await page.route("**/fb/api/fs/trash", (r) => r.abort());
       await row(`${dir}/trash.py`).click(); await page.focus("#tree"); await page.keyboard.press("Meta+Backspace");
       await page.click('.modal button[data-id="trash"]');
       await toasted("terminumd not reachable");
@@ -125,10 +117,10 @@ export async function panelRaces(context, secret) {
       assert.ok((await page.textContent(".modal .mtitle")).includes("f1204.txt"));
       await page.click('.modal button[data-id="cancel"]');
     });
-    await test("AC-62 End selects the last row though a file is made while its page is read", async ({ route, gate }) => {
+    await test("AC-62 End selects the last row though a file is made while its page is read", async (hold) => {
       await focus("race-end-made", many, []); await row(file(0)).click();
-      const tail = gate(), made = `${many}/a-new.txt`;
-      await route("**/fb/api/ls?*", async (r) => { if (r.request().url().includes("offset=1000")) await tail.hold(); await r.continue(); });
+      const tail = hold(), made = `${many}/a-new.txt`;
+      await page.route("**/fb/api/ls?*", async (r) => { if (r.request().url().includes("offset=1000")) await tail.hold(); await r.continue(); });
       await page.focus("#tree"); await page.keyboard.press("End"); await tail.reached();
       const reread = page.waitForResponse(async (r) => r.url().includes("/fb/api/ls?") && (await r.text()).includes("a-new.txt"));
       fs.writeFileSync(made, "x");
@@ -137,14 +129,13 @@ export async function panelRaces(context, secret) {
     await test("AC-66 ⇧End reads the pages between and selects all 1205 rows", async () => {
       await focus("race-range", many, []); await row(file(0)).click();
       await page.focus("#tree"); await page.keyboard.press("Shift+End"); await picked(last);
-      let selected = 0;   // as the panel saves it: only the rows in sight are drawn
-      for (const end = Date.now() + LIMIT; selected !== 1205 && Date.now() < end; await page.waitForTimeout(100)) selected = (await workspace(wsKey("race-range"))).selected.length;
-      assert.equal(selected, 1205);
+      // as the panel saves it: only the rows in sight are drawn
+      assert.ok(await until(async () => (await workspace(wsKey("race-range"))).selected.length === 1205, LIMIT));
     });
-    await test("AC-61 a late page of an older listing does not bring its rows back", async ({ route, gate }) => {
-      const host = "paged.example", late = gate();
+    await test("AC-61 a late page of an older listing does not bring its rows back", async (hold) => {
+      const host = "paged.example", late = hold();
       let gen = 1;
-      await route("**/fb/api/ls?*", async (r) => {
+      await page.route("**/fb/api/ls?*", async (r) => {
         if (r.request().headers()["x-tm-host"] !== host) return r.continue();
         const offset = Number(new URL(r.request().url()).searchParams.get("offset") ?? 0), read = gen, total = read === 1 ? 1205 : 700;
         if (read === 1 && offset === 1000) await late.hold();
@@ -160,12 +151,9 @@ export async function panelRaces(context, secret) {
       await page.keyboard.press("End"); await picked(file(699));
       assert.equal(await row(last).count(), 0);
     });
-    await hostRaces({ page, test, focus, text, edit, saved, hear, dir });
+    await hostRaces({ page, test, focus, text, edit, saved, toasted, hear, dir });
     check("races: no uncaught page errors", errors.length === 0, errors.join("; "));
-  } finally {
-    await page.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  } finally { await page.close(); }   // its folder goes with the sandbox: removed here, the next part's tree would move under it
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -11,8 +11,8 @@ export interface PagerHost {
   readonly epoch: number;                               // bumps on re-root
   query(extra: Record<string, string | number | boolean | undefined>): Record<string, string | number | boolean | undefined>;
   collapse(path: string): void;                         // a folder is gone (not the user: expand all goes on)
-  touch(): void;                                        // structure changed: render again
-  moved(): void;                                        // a folder's listing was replaced, or failed: rows stand elsewhere
+  moved(): void;                                        // rows stand elsewhere, or are others: a listing replaced or failed
+  queue(): void;                                        // render again
 }
 
 export class Pager {
@@ -50,10 +50,11 @@ export class Pager {
       }
       if (epoch !== this.host.epoch || read !== n.read) return;
       const replaced = r.gen !== n.gen, reread = n.loaded && replaced;
+      const error = r.status === "error" ? r.error : undefined, moved = !n.loaded || replaced || n.error !== error;
       if (replaced) n.pages.clear();                 // folder was re-read: old pages are stale
-      Object.assign(n, { loaded: true, error: r.status === "error" ? r.error : undefined, total: r.total, gen: r.gen, writable: r.writable });
+      Object.assign(n, { loaded: true, error, total: r.total, gen: r.gen, writable: r.writable });
       if (r.status !== "error") n.pages.set(page, r.entries);
-      if (replaced || n.error) this.host.moved();
+      if (moved) this.host.moved();
       // Relocation can discover another generation on this same page. Its read must not
       // join the promise that is waiting for that relocation, or the two wait forever.
       release();
@@ -68,7 +69,7 @@ export class Pager {
       if (epoch === this.host.epoch && read === n.read) { n.error = e.message; n.loaded = true; this.host.moved(); }
     } finally {
       release();
-      this.host.touch();
+      this.host.queue();
     }
   }
 
@@ -84,7 +85,7 @@ export class Pager {
       else c.idx = idx;
     }
     n.sorted = undefined;
-    this.host.touch();
+    this.host.moved();
   }
 
   /** Index of `name` inside folder `n` when a page read holds it. */
@@ -96,7 +97,8 @@ export class Pager {
     return null;
   }
 
-  private async settled(n: DirNode) {
+  /** The open folders in `n` stand where its last listing has them. */
+  async settled(n: DirNode) {
     while (this.relocating.has(n)) await this.relocating.get(n);
   }
 
