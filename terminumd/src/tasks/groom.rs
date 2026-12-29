@@ -28,6 +28,9 @@ fn agents(tx: &Transaction, who: &Who, t: &Task) -> Result<(), String> {
 pub(super) fn update(tx: &Transaction, who: &Who, args: &Value, at: i64) -> Result<(String, Vec<String>), String> {
     let id = arg(args, "id")?;
     let t = visible(tx, who, id)?;
+    if crate::supervisor::design_gates::reviews::is_card(tx, &t.key)? {
+        return Err(format!("{id} is a design's review, terminum's own: it ends with its verdict."));
+    }
     let field = |k: &str| args[k].as_str().filter(|s| !s.is_empty());
     let (title, text, severity, parent) = (field("title"), field("text"), field("severity"), field("parent"));
     // type, external_link and target: given empty, taken off (AC-199)

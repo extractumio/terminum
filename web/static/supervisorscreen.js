@@ -287,6 +287,12 @@ function drawIssues({ value, attention = [] }) {
   if (!rows.length && !blocked.length) $("sv-attention").append(note("No open issues."));
 }
 
+// AC-251: where each design's review stands in terminumd's words, and why none ran; the tasks lately DONE without one.
+function drawDesigns(designs) {
+  $("sv-designs").replaceChildren(...(designs.length ? designs.map(({ task, title, state }) =>
+    part("article", "sv-stack", actions(reference(task), el("strong", null, title)), note(state))) : [note("No design waits for a review.")]));
+}
+
 function nextStep(entry) {
   const { review, verdict, commit } = entry;
   if (review === "reject") return "Critic rejected this proposal. See the review for risks.";
@@ -344,6 +350,7 @@ async function readScreen() {
     if (target || data.breakers?.length) $("sv-history").open = true;
     drawWork(data);
     drawHolds(data.holds ?? []);
+    drawDesigns(data.design_reviews ?? []);
     drawScorecard(data.scorecard);
     drawRuleOutcomes(data, path, readScreen);
     drawAgentRates(data.agent_rates ?? []);

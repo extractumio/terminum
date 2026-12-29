@@ -43,11 +43,16 @@ pub(crate) fn setup(tx: &Transaction, project: &str, human: &str) -> Result<(Val
     if !unset.is_empty() {
         gaps.push((format!("Supervisor tiers unset: {}", unset.join(", ")), format!("{human} Supervisor tab, from the pool's agents")));
     }
+    let reviewer = s.tiers.design().map(|id| crate::tasks::agents::name_of(tx, id)).transpose()?;
+    if reviewer.is_none() && s.charter.surfaces.enabled() {
+        gaps.push(("no Design reviewer is chosen: a design review nobody made in time does not start".into(),
+            format!("{human} Supervisor tab, from the pool's agents")));
+    }
     if !on {
         gaps.push(("the Supervisor is off".into(), format!("{human} Supervisor tab: Level, then Enabled")));
     }
     let shown = json!({
-        "enabled": on, "level": s.level, "tiers": tiers, "revision": saved.revision, "charter": s.charter,
+        "enabled": on, "level": s.level, "tiers": tiers, "design_reviewer": reviewer, "revision": saved.revision, "charter": s.charter,
         "templates": super::templates::choices(), "never_checks": super::breach::checks(),
     });
     Ok((shown, gaps))

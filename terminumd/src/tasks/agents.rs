@@ -347,6 +347,7 @@ pub(crate) fn remove(tx: &Transaction, id: &str) -> Result<(), String> {
     if let Some(run) = crate::dispatcher::runs::holding_agent(tx, id)? {
         return Err(format!("{} has a session open: {}. Close it, or Give up, first.", run.agent_name, run.names()));
     }
+    crate::supervisor::forget_reviewer(tx, id)?;
     match tx.execute("DELETE FROM agents WHERE id = ?1", [id]).map_err(sql)? {
         0 => Err("That agent is gone.".into()),
         _ => Ok(()),

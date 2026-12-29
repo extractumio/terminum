@@ -2,7 +2,7 @@
 //! Which rows of the session list are sessions of tasks' runs (AC-305): a page lists them only when Settings'
 //! "Show task sessions" is on, or while it shows one of them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -46,11 +46,14 @@ fn window_of(it: &Value) -> Option<(&str, &str)> {
 }
 
 /// The list's rows of the sessions Dispatcher runs tasks in say so (AC-305): `taskRun`, the key of the run's pane,
-/// on that pane, on its window's other panes (its agent's subagents) and on their quick shells.
+/// on that pane, on its window's other panes (its agent's subagents) and on their quick shells; and `review`, on the pane
+/// of one that reviews a design: no human is asked for it (terminum-supervisor.md AC-251).
 pub fn mark(app: &Shared, groups: &mut [Value]) {
     let mut of: HashMap<String, String> = HashMap::new();
+    let reviews: HashSet<String>;
     {
         let panes = app.dispatcher.panes.lock();
+        reviews = panes.iter().filter(|(_, p)| p.review).map(|(key, _)| key.clone()).collect();
         let items: Vec<&Value> = groups.iter().flat_map(|g| g["items"].as_array().into_iter().flatten()).collect();
         let windows: HashMap<(&str, &str), &str> = items.iter().filter_map(|it| {
             let key = it["id"].as_str().filter(|key| panes.get(*key).is_some_and(|p| p.tasked))?;
@@ -69,7 +72,9 @@ pub fn mark(app: &Shared, groups: &mut [Value]) {
     }
     for it in groups.iter_mut().flat_map(|g| g["items"].as_array_mut().into_iter().flatten()) {
         let run = it["id"].as_str().and_then(|key| of.get(key)).cloned();
+        let review = run.as_ref().is_some_and(|key| reviews.contains(key));
         let Some(o) = it.as_object_mut() else { continue };
+        if review { o.insert("review".into(), true.into()); } else { o.remove("review"); }
         match run {
             Some(run) => { o.insert("taskRun".into(), run.into()); }
             None => { o.remove("taskRun"); }
@@ -107,10 +112,21 @@ mod tests {
         assert_eq!(marks, vec![json!(RUN), json!(RUN), json!(RUN), Value::Null, Value::Null, Value::Null]);
     }
 
+    #[tokio::test]
+    async fn ac251_a_design_review_s_panes_say_that_no_human_is_asked() {
+        let (_root, app) = crate::testutil::app("reviewrows");
+        let pane = |review| LivePane { round_receipt: None, run: "r1".into(), project: "api".into(), tasked: true, review };
+        app.dispatcher.hold_panes(HashMap::from([(RUN.to_string(), pane(true)), ("tmux:local:t:%9".to_string(), pane(false))]));
+        let got = rows(&app, json!([{"id": RUN, "window": "@3"}, {"id": "tmux:local:t:%8", "window": "@3"}, {"id": "tmux:local:t:%9", "window": "@4"},
+            {"id": "tmux:local:t:%10", "window": "@5", "review": true}]));
+        let marks: Vec<Value> = got.as_array().unwrap().iter().map(|it| it["review"].clone()).collect();
+        assert_eq!(marks, vec![json!(true), json!(true), Value::Null, Value::Null], "its subagents' panes too; one let go of no more");
+    }
+
     #[test]
     fn ac305_the_list_is_read_again_when_the_task_runs_panes_change() {
         let d = Dispatcher::default();
-        let pane = |tasked| LivePane { round_receipt: None, run: "r1".into(), project: "api".into(), tasked };
+        let pane = |tasked| LivePane { round_receipt: None, run: "r1".into(), project: "api".into(), tasked, review: false };
         d.hold_panes(HashMap::from([("a".to_string(), pane(false))]));
         assert!(!d.rows_changed(), "a session with no task changes no row");
         d.hold_panes(HashMap::from([("a".to_string(), pane(false)), ("b".to_string(), pane(true))]));

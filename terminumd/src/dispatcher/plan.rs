@@ -130,9 +130,10 @@ pub(super) fn end_failed(run: &mut Run, acts: &mut Vec<Act>, cause: Cause, words
 }
 
 /// A run its tmux server's end cut off goes on by itself (AC-205): Dispatcher's, its agent at work on a task in
-/// progress, its conversation known; never + Session's, one ending at a limit, given up, or whose agent had ended.
+/// progress, its conversation known; never + Session's, one ending at a limit, given up, or whose agent had ended, nor a
+/// design's review, whose second look is all it has (terminum-supervisor.md AC-251).
 fn resumable(run: &Run) -> bool {
-    run.state == Phase::Working && !run.ad_hoc() && run.status == "IN PROGRESS" && run.agent_session.is_some()
+    run.state == Phase::Working && !run.ad_hoc() && !run.review && run.status == "IN PROGRESS" && run.agent_session.is_some()
 }
 
 /// The walk's step for `run`: its clocks change here, what is to be done comes back.

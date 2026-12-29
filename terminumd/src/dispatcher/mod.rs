@@ -18,6 +18,7 @@ mod press;
 mod prerequisite;
 mod recent;
 mod carry;
+mod design_reviews;
 pub mod closed;
 pub mod closing;
 pub mod taskrows;
@@ -39,6 +40,7 @@ pub mod runs;
 pub mod screen;
 pub mod subscriptions;
 pub(crate) mod start;
+mod typed;
 mod walk;
 pub(crate) mod unanswered;
 pub(crate) mod supervisor_rounds;
@@ -63,6 +65,8 @@ pub use hooks::{good_id, heard, hearing};
 pub(crate) use hooks::{queue, taking};
 /// A red batch's integration task pressed on its agent (terminum-integration.md AC-194).
 pub(crate) use api::press_integration;
+pub(crate) use design_reviews::no_review_room;
+pub(crate) use typed::{same_prompt, Typed};
 
 /// The integration queue's words for the agent of the live run of Dispatcher's that holds task `id`
 /// (terminum-integration.md AC-192): through the gate while it idles, else with its next hook. False when no such run
@@ -136,6 +140,8 @@ struct LivePane {
     project: String,
     /// its run has tasks: neither + Session's nor a Supervisor round's (AC-305)
     tasked: bool,
+    /// its run reviews a design: no human answers it (terminum-supervisor.md AC-251)
+    review: bool,
 }
 
 /// What is known of a watched pane beyond the store; a restart learns it anew.
@@ -218,7 +224,7 @@ impl Dispatcher {
     }
 
     fn track_pane(&self, key: &str, run: &str, project: &str, tasked: bool) {
-        let was = self.panes.lock().insert(key.to_owned(), LivePane { run: run.to_owned(), project: project.to_owned(), round_receipt: None, tasked });
+        let was = self.panes.lock().insert(key.to_owned(), LivePane { run: run.to_owned(), project: project.to_owned(), round_receipt: None, tasked, review: false });
         if was.is_some_and(|p| p.tasked) != tasked {
             self.rows_differ();   // its row is a task's from now on, or no more (AC-305)
         }
@@ -251,6 +257,7 @@ impl Dispatcher {
         let r = runs::change(tx, run, |r| r.pane_key = Some(key.to_string()))?;
         let released = crate::supervisor::holds::run_launched(tx, run, ops::now())?;
         self.track_pane(key, &r.id, &r.project, !r.ad_hoc());
+        if let Some(pane) = self.panes.lock().get_mut(key) { pane.review = r.review; }
         if r.manages() && self.managers.lock().insert(key.to_string()) {
             self.rows_differ();
         }
@@ -262,7 +269,7 @@ impl Dispatcher {
         let all = runs::live(tx)?;
         let mut receipts = round_usage::live_receipts(tx)?;
         let panes = all.iter().filter_map(|r| {
-            r.pane_key.clone().map(|key| (key, LivePane { run: r.id.clone(), project: r.project.clone(), round_receipt: receipts.remove(&r.id), tasked: !r.ad_hoc() }))
+            r.pane_key.clone().map(|key| (key, LivePane { run: r.id.clone(), project: r.project.clone(), round_receipt: receipts.remove(&r.id), tasked: !r.ad_hoc(), review: r.review }))
         }).collect();
         self.hold_panes(panes);
         self.hold_managers(crate::roles::managers(tx, &all)?);
@@ -343,35 +350,6 @@ pub(crate) fn heard_tokens(app: &crate::app::Shared, key: &str, ev: &serde_json:
         }
         queue(app, key.to_owned(), event);
     }
-}
-
-
-/// What terminum typed into panes and no hook has said yet as a prompt, each known for SECS seconds: (pane, text, when).
-#[derive(Default)]
-pub(crate) struct Typed<const SECS: u64>(Mutex<Vec<(String, String, Instant)>>);
-
-impl<const SECS: u64> Typed<SECS> {
-    pub(crate) fn remember(&self, key: &str, text: &str) {
-        let mut all = self.0.lock();
-        all.retain(|(_, _, at)| at.elapsed().as_secs() < SECS);
-        all.push((key.to_string(), text.to_string(), Instant::now()));
-    }
-
-    /// Whether a hook's `prompt` in pane `key` is what was typed there (`same_prompt`, §9); `take`: once.
-    pub(crate) fn has(&self, key: &str, prompt: &str, take: bool) -> bool {
-        let mut all = self.0.lock();
-        all.retain(|(_, _, at)| at.elapsed().as_secs() < SECS);
-        let found = all.iter().position(|(k, text, _)| k == key && same_prompt(text, prompt));
-        if let (Some(at), true) = (found, take) {
-            all.remove(at);
-        }
-        found.is_some()
-    }
-}
-
-/// Whether a hook's prompt `b` is the text `a` typed into its pane: their first 20,000 characters, blanks aside.
-pub(crate) fn same_prompt(a: &str, b: &str) -> bool {
-    a.chars().filter(|c| !c.is_whitespace()).take(20_000).eq(b.chars().filter(|c| !c.is_whitespace()).take(20_000))
 }
 
 /// A test's own time (§9 Times): only with a test's own app folder.
@@ -472,7 +450,7 @@ fn told_all(app: &crate::app::Shared, run: &runs::Run) {
 }
 
 #[cfg(test)]
-mod typed_tests {
+mod tests {
     #[test]
     fn ac218_hook_scope_drops_a_released_run_without_erasing_its_replacement() {
         let dispatcher = super::Dispatcher::default();
@@ -482,19 +460,5 @@ mod typed_tests {
         dispatcher.track_pane("pane", "new", "web", true);
         dispatcher.release_pane("pane", "old");
         assert_eq!(dispatcher.pane_project("pane").as_deref(), Some("web"));
-    }
-
-    /// A prompt Dispatcher typed is its message (AC-147) and still its own for the gate (§9), once.
-    #[tokio::test]
-    async fn ac147_a_prompt_dispatcher_typed_is_told_apart_and_left_for_its_gate() {
-        let (root, app) = crate::testutil::app("dispatcher-typed");
-        let d = &app.dispatcher;
-        d.remember_typed("k1", "T-0412: do it");
-        assert!(d.typed_it("k1", "T-0412:  do it") && !d.typed_it("k2", "T-0412: do it") && !d.typed_it("k1", "my own words"));
-        assert!(d.typed_it("k1", "T-0412: do it"), "asking takes nothing");
-        assert!(d.was_typed("k1", "T-0412: do it"));
-        assert!(!d.was_typed("k1", "T-0412: do it") && !d.typed_it("k1", "T-0412: do it"), "the gate's once");
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

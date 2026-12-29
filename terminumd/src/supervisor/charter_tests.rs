@@ -108,3 +108,37 @@ fn ac284_setup_names_the_tiers_and_offers_the_templates() {
     assert_eq!(shown["templates"].as_array().unwrap().len(), 4);
     assert!(shown["never_checks"].as_array().unwrap().iter().any(|c| c["detector"] == "arch.migration_edited"));
 }
+
+/// AC-251: the Design reviewer is kept as the tier agents are: a pool agent of this project alone, dropped with it,
+/// left as it stands by an import, named by the setup read.
+#[test]
+fn ac251_the_design_reviewer_is_the_projects_own_choice() {
+    let f = owned("design-reviewer");
+    f.agent("reviewer");
+    let gap = || {
+        let (shown, gaps) = f.store.with(|tx| setup(tx, PROJECT, "the human, in the")).unwrap();
+        (shown["design_reviewer"].clone(), gaps.into_iter().find(|(gap, _)| gap.contains("Design reviewer")).map(|(_, who)| who))
+    };
+    assert_eq!(gap(), (Value::Null, None), "no file of the project calls for a review");
+    let mut mapped = pack(&f);
+    mapped["charter"]["surfaces"] = json!({"t2": ["api/**"]});
+    f.store.with(|tx| settings::write(tx, PROJECT, 1, serde_json::from_value(mapped).unwrap(), false).map(drop)).unwrap();
+    assert_eq!(gap(), (Value::Null, Some("the human, in the Supervisor tab, from the pool's agents".into())));
+    let saved = pack(&f);
+    assert!(saved["tiers"].get("design").is_none(), "none writes no field, which an older terminum would refuse: {saved}");
+    let save = |revision, import, design: Value| {
+        let mut wanted = pack(&f);
+        wanted["tiers"]["design"] = design;
+        f.store.with(|tx| settings::write(tx, PROJECT, revision, serde_json::from_value(wanted).unwrap(), import).map(drop))
+    };
+    assert_eq!(save(2, false, json!("another project's")).unwrap_err(), "Design reviewer: choose an agent from this project's pool.");
+    save(2, false, json!("reviewer")).unwrap();
+    assert_eq!(gap(), (json!("reviewer"), None));
+    save(3, true, json!("sonnet")).unwrap();
+    assert_eq!(pack(&f)["tiers"]["design"], "reviewer", "an import keeps the project's own");
+    let stored = || f.store.with(|tx| tx.query_row("SELECT pack FROM supervisor_settings WHERE project = ?1", [PROJECT], |r| r.get::<_, String>(0)).map_err(crate::tasks::ops::sql)).unwrap();
+    assert!(stored().contains("\"design\""));
+    f.store.with(|tx| crate::tasks::agents::remove(tx, "reviewer")).unwrap();
+    assert!(pack(&f)["tiers"].get("design").is_none(), "a deleted agent is no reviewer");
+    assert!(!stored().contains("\"design\""), "nor in the saved settings, which an older terminum reads: {}", stored());
+}
