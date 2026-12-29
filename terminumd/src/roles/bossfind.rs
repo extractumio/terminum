@@ -100,8 +100,9 @@ fn searched(tx: &Transaction, project: &str, args: &Value) -> Result<Vec<Asked>,
     let chapters = lives::chapters(tx, project)?;
     let mut all = Vec::new();
     for session in lives::sessions(tx, project, now_ms() - KEPT_MS)? {
+        // a chapter's beginning is kept to its second: at that second's end it was in its seat, wherever it came from
         // a pane that was the seat's is a session of the project's from its last chapter's end on
-        let seat_until = chapters.iter().filter(|(id, from, _)| session.held(id, *from)).map(|(.., to)| *to).max();
+        let seat_until = chapters.iter().filter(|(id, from, _)| session.held(id, *from + 999)).map(|(.., to)| *to).max();
         let session = session.after(seat_until.unwrap_or(i64::MIN));
         if !is_seat(tx, &session)? && !session.stays.is_empty() {
             all.push(session);
@@ -167,9 +168,9 @@ pub(super) async fn search(app: &Shared, actor: &Actor, args: &Value) -> Result<
 /// neither its rows nor their count is told.
 async fn unmoved(app: &Shared, project: &str, args: &Value, all: Vec<Asked>) -> Result<Vec<Asked>, String> {
     let (project, args) = (project.to_string(), args.clone());
-    lives::caught_up(app).await;
+    lives::caught_up(app).await?;
     store(app, move |tx| {
-        let now = searched(tx, &project, &args).map_err(|_| moved(&all[0].name))?;
+        let now = searched(tx, &project, &args).map_err(|_| moved(all.first().map_or("A session", |a| &a.name)))?;
         match all.iter().find(|was| !now.iter().any(|now| was.session.stands(&now.session))) {
             Some(was) => Err(moved(&was.name)),
             None => Ok(all),

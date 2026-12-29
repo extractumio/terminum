@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
 use crate::app::Shared;
-use crate::tasks::api::store;
+use crate::http::off;
 use crate::tasks::ops::{rows, sql};
 use crate::tasks::projects::Saved;
 use crate::inputs::now_ms;
@@ -154,12 +154,20 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     tokio::spawn(async move { caught_up(&app).await });
 }
 
-/// The store has what the hooks said until now: taken in its turn, as two of these may come to it in any order.
-pub async fn caught_up(app: &Shared) {
-    let a = app.clone();
-    if let Err(error) = store(app, move |tx| std::mem::take(&mut *a.boss.talks.lock()).iter().try_for_each(|h| heard(tx, h))).await {
-        tracing::warn!(event = "boss.talks", %error);
-    }
+/// The store has what the hooks said until now, in their order: one at a time writes them, and they wait in the queue
+/// until it has. Nothing is told of a session before that.
+pub async fn caught_up(app: &Shared) -> Result<(), String> {
+    let app = app.clone();
+    // to its end, whoever asked and went away
+    off(move || {
+        let _turn = app.boss.hearing.lock();
+        let heard_now = app.boss.talks.lock().clone();
+        if !heard_now.is_empty() {
+            app.tasks.with(|tx| heard_now.iter().try_for_each(|h| heard(tx, h))).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
+            app.boss.talks.lock().drain(..heard_now.len());
+        }
+        Ok(())
+    }).await
 }
 
 /// Keeps where conversation `h` runs, and who began its turn.
@@ -186,7 +194,7 @@ pub fn heard(tx: &Transaction, h: &Heard) -> Result<(), String> {
             Some(Some(_)) if h.turn.is_none() => h.at,
             _ => h.at - EARLY_MS,
         };
-        tx.execute("INSERT INTO conversation_runs (conversation, life, began_at) VALUES (?1, ?2, ?3)", (number, life, from)).map_err(sql)?;
+        tx.execute("INSERT INTO conversation_runs (conversation, life, began_at, heard_at) VALUES (?1, ?2, ?3, ?4)", (number, life, from, h.at)).map_err(sql)?;
     }
     if let (Some((turn, sender)), Some(_)) = (&h.turn, life) {
         tx.execute("INSERT INTO conversation_turns (conversation, turn, sender) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING", (number, turn, sender)).map_err(sql)?;

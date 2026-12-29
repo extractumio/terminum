@@ -117,9 +117,15 @@ pub fn search(sources: &[Source], query: &Query, budget: &Budget) -> Result<Foun
 
 /// The beginning of a prompt, redacted already, that says whether two are one: its words, whatever is between them.
 pub fn head(text: &str) -> String {
-    // no more of a long one is gone through than is kept
-    let near = &text[..text.ceil_char_boundary(4000)];
-    super::cut(near, 100)
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        out.push_str(word);
+        if out.len() > 400 {
+            break;                                           // a hundred characters, whatever they are
+        }
+        out.push(' ');
+    }
+    super::cut(&out, 100)
 }
 
 pub fn newest_first(a: &Hit, b: &Hit) -> std::cmp::Ordering {

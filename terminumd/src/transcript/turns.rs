@@ -291,7 +291,9 @@ impl<'a> Conversation<'a> {
         }
         let last_read = since.turn.as_ref().map_or("", |t| t.1.as_str()).to_string();
         let start = if since.from > 0 {
-            lines::begin_at(&self.main.file, (0, self.main.meta.len()), since.from.saturating_add(self.source.clock), self.budget)?
+            // Codex says that a turn began before its first item: hooks may run between the two
+            let from = since.from - if self.codex() { 60_000 } else { 0 };
+            lines::begin_at(&self.main.file, (0, self.main.meta.len()), from.saturating_add(self.source.clock), self.budget)?
         } else {
             read(&since)
         };

@@ -831,7 +831,7 @@ once another stands under its name.
 | Chapter | soft: start + 40,000 tokens; hard: start + 100,000; a note of 300 words |
 | Seat | three failed starts in 10 minutes stop the restarts; a start failed when its agent reported no session, or ended, within 60 s of it; one whose screen asks a question of its own, or holds the owner's draft, is waited for |
 | Typed text | 2,000 characters; one kept a session; 24 hours; 60 s after a human's key |
-| History | 50 turns a call; 100 rows of a turn, 200 characters a row; an item 8,000 characters a page; a search 50 rows over sessions of 30 days, a line cut at 300 characters; each call 200 MB, 10 s |
+| History | 50 turns a call; 100 rows of a turn, 200 characters a row; an item 8,000 characters a page; a search 50 rows over sessions of 30 days, a line cut at 300 characters; each call 200 MB, 10 s, and 2 s more to look a Codex rollout through for its subagents' names |
 | Kept of a session | the cursor and the page given last, as places in its files; the last report's turn ID; the Boss's card, 100 words, 30 days after the session closed |
 | Asking | one report asked a session at a time, closed after 30 minutes; cold after 50 minutes without a turn; 3 reply wakes a session before the 5 minutes return |
 | Files | a listing 500 rows; a file 400 lines a call, 5 MB, a line 2,000 characters, an answer 60,000; a search 50 lines, 200 MB, 10 s |

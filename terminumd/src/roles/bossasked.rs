@@ -159,6 +159,8 @@ pub(super) fn time(field: &str, s: &str) -> Result<i64, String> {
 pub(super) struct Cursor {
     pub since: Since,
     pub at: i64,
+    /// when the Boss was there
+    pub read_at: i64,
 }
 
 impl Cursor {
@@ -166,30 +168,50 @@ impl Cursor {
     pub fn main(&self) -> u64 {
         self.since.places.get("").copied().unwrap_or(0)
     }
+
+    /// The least far of two panes' cursors, in each file: what one passed over as not its own, the other may have to give.
+    fn least(self, other: Cursor) -> Cursor {
+        let (mut on, mut far) = if other.main() < self.main() { (other, self) } else { (self, other) };
+        on.read_at = on.read_at.min(far.read_at);
+        on.since.places.retain(|sub, at| {
+            let Some(its) = far.since.places.get(sub) else { return false };
+            if its < at {
+                *at = *its;
+                match far.since.within.remove(sub) {
+                    Some(turn) => on.since.within.insert(sub.clone(), turn),
+                    None => on.since.within.remove(sub),
+                };
+            }
+            true
+        });
+        on
+    }
 }
 
-/// The Boss's cursors in a session's conversations, by their numbers. One asked for by its number ran in these `panes`, each
-/// with its own: the least far of theirs, so that nothing is passed over that was read in none.
+/// The Boss's cursors in the conversations of pane `life`, by their numbers.
+pub(super) fn cursors_in(tx: &Transaction, project: &str, life: i64) -> Result<HashMap<i64, Cursor>, String> {
+    let all: Vec<(i64, String, i64, i64)> = rows(tx, "SELECT conversation, place, at, read_at FROM boss_reads WHERE project = ?1 AND life = ?2", (project, life), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    Ok(all.into_iter().map(|(n, place, at, read_at)| (n, Cursor { since: Since { again: true, ..serde_json::from_str(&place).unwrap_or_default() }, at, read_at })).collect())
+}
+
+/// The cursors a reading of `asked` begins at. One asked for by its number ran in several `panes`, each with its own: the
+/// least far of theirs in each file, so that nothing is passed over that was read in none.
 pub(super) fn cursors(tx: &Transaction, project: &str, asked: &Asked) -> Result<HashMap<i64, Cursor>, String> {
-    let of = |life: i64| -> Result<HashMap<i64, Cursor>, String> {
-        let all: Vec<(i64, String, i64)> = rows(tx, "SELECT conversation, place, at FROM boss_reads WHERE project = ?1 AND life = ?2", (project, life), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        Ok(all.into_iter().map(|(n, place, at)| (n, Cursor { since: Since { again: true, ..serde_json::from_str(&place).unwrap_or_default() }, at })).collect())
-    };
-    let Some(number) = asked.number() else { return of(asked.session.life) };
+    let Some(number) = asked.number() else { return cursors_in(tx, project, asked.session.life) };
     let (mut least, mut unread): (Option<Cursor>, Option<i64>) = (None, None);
-    for (life, began) in panes(tx, project, number)? {
-        match of(life)?.remove(&number) {
-            Some(c) => if least.as_ref().is_none_or(|l| c.main() < l.main()) { least = Some(c) },
-            None => unread = Some(unread.map_or(began, |at| at.min(began))),
+    for (life, heard) in panes(tx, project, number)? {
+        match cursors_in(tx, project, life)?.remove(&number) {
+            Some(c) => least = Some(match least { Some(l) => l.least(c), None => c }),
+            None => unread = Some(unread.map_or(heard, |at| at.min(heard))),
         }
     }
-    // a pane it came to later holds nothing of what was read
-    Ok(least.filter(|c| unread.is_none_or(|began| began >= c.at)).map(|c| (number, c)).into_iter().collect())
+    // what was read of one pane was read past the lines of another it had come to by then
+    Ok(least.filter(|c| unread.is_none_or(|heard| heard >= c.read_at)).map(|c| (number, c)).into_iter().collect())
 }
 
-/// The panes of `project` conversation `number` ran in, and since when.
+/// The panes of `project` conversation `number` ran in, and when that was first heard.
 pub(super) fn panes(tx: &Transaction, project: &str, number: i64) -> Result<Vec<(i64, i64)>, String> {
-    rows(tx, "SELECT r.life, MIN(r.began_at) FROM conversation_runs r WHERE r.conversation = ?2 AND EXISTS (SELECT 1 FROM session_stays s WHERE s.life = r.life AND s.project = ?1) GROUP BY r.life", (project, number), |r| Ok((r.get(0)?, r.get(1)?)))
+    rows(tx, "SELECT r.life, MIN(r.heard_at) FROM conversation_runs r WHERE r.conversation = ?2 AND EXISTS (SELECT 1 FROM session_stays s WHERE s.life = r.life AND s.project = ?1) GROUP BY r.life", (project, number), |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
 /// A row without what is empty: an answer is read by a model.
@@ -217,7 +239,7 @@ pub(super) async fn one(app: &Shared, actor: &Actor, args: &Value) -> Result<Ask
 /// What was read of `asked`, that `args` named, is given only while that is still the project's.
 pub(super) async fn still(app: &Shared, actor: &Actor, args: &Value, asked: Asked) -> Result<Asked, String> {
     let (project, args) = (actor.project.clone(), args.clone());
-    lives::caught_up(app).await;
+    lives::caught_up(app).await?;
     store(app, move |tx| stands(tx, &project, &args, &asked).map(|()| asked)).await
 }
 

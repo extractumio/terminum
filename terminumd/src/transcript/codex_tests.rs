@@ -316,3 +316,59 @@ fn ac330_a_subagent_begun_in_another_projects_time_goes_by_its_id() {
     };
     assert_eq!((names(begun), names(begun + 1)), (vec!["/root/looker".to_string()], vec![CHILD.to_string()]));
 }
+
+#[test]
+fn ac330_a_subagent_asked_for_by_name_is_read_whatever_the_others_hold() {
+    let lab = Lab::new("codex-one");
+    let source = session(&lab);
+    let other = CHILD.replace("0001", "0000");
+    lab.add(&lab.codex(ONE), &Rollout(Vec::new()).turn(60, "t4", "t4", "Look again").done(61, json!({"type": "SubAgentActivity", "kind": "started", "agent_thread_id": other, "agent_path": "/root/first"})).says(70, "Done.").0);
+    lab.add(&lab.codex(&other), &Rollout::new(&other, json!({"session_id": ONE})).event(62, "task_started", json!({"turn_id": "c2", "root_turn_id": "t4"})).says(65, &"word ".repeat(600 << 10)).0);
+    let first = turns(&source).turns[0].byte;
+    for agent in ["/root/looker", CHILD] {
+        let budget = super::lines::Budget::new(1 << 20, std::time::Duration::from_secs(60));
+        let r = Conversation::open(&source, &budget).unwrap().rows(&Which { turn: first, agent: Some(agent.into()), ..Which::default() }, 100).unwrap().unwrap();
+        assert_eq!((r.rows.len(), r.partial), (2, false), "{agent}");
+    }
+}
+
+/// A line that tells nothing, over half a megabyte long.
+fn pad(s: i64) -> Value {
+    json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": format!("{s}").repeat(200 << 10)}]})
+}
+
+#[test]
+fn ac330_a_turn_whose_first_item_came_late_is_found_from_a_time_between() {
+    let lab = Lab::new("codex-slow");
+    let source = session(&lab);
+    let mut slow = Rollout(Vec::new()).event(100, "task_started", json!({"turn_id": "t5", "root_turn_id": "t5"}));
+    for s in 101..111 {
+        slow = slow.line(s, "response_item", pad(s));
+    }
+    let slow = slow.done(130, json!({"type": "UserMessage", "content": [{"type": "text", "text": "After the hooks"}]}));
+    lab.add(&lab.codex(ONE), &slow.0);
+    let budget = budget();
+    let t = Conversation::open(&source, &budget).unwrap().turns(&Since { from: super::tests::NOON + 128_000, ..Since::default() }, 50, None).unwrap();
+    assert_eq!(t.turns.iter().map(|t| t.prompt.as_str()).collect::<Vec<_>>(), ["After the hooks"]);
+}
+
+#[test]
+fn ac330_a_codex_page_of_rows_knows_its_turn_and_tools_however_far_in_it_begins() {
+    let lab = Lab::new("codex-far");
+    let source = session(&lab);
+    let mut far = Rollout(Vec::new()).turn(100, "t4", "t4", "Run it").line(101, "response_item", json!({"type": "function_call", "name": "exec", "call_id": "k1", "arguments": "make"}));
+    for s in 102..112 {
+        far = far.line(s, "response_item", pad(s));
+    }
+    far = far.says(120, "It runs.").line(121, "response_item", json!({"type": "function_call_output", "call_id": "k1", "output": "green"})).event(122, "task_complete", json!({"turn_id": "t4"}));
+    lab.add(&lab.codex(ONE), &far.0);
+    let all = turns(&source).turns;
+    let (before, last) = (&all[all.len() - 2], &all[all.len() - 1]);
+    let budget = budget();
+    let c = Conversation::open(&source, &budget).unwrap();
+    let rows = c.rows(&Which { turn: last.byte, ..Which::default() }, 100).unwrap().unwrap().rows;
+    let says = rows.iter().find(|r| r.text == "It runs.").unwrap().place.clone();
+    let after = |turn: u64| c.rows(&Which { turn, after: Some(says.clone()), ..Which::default() }, 100).unwrap().unwrap().rows.into_iter().map(|r| (r.tool, r.text)).collect::<Vec<_>>();
+    assert_eq!(after(last.byte), [("exec".to_string(), "green".to_string())]);
+    assert_eq!(after(before.byte), [], "a later turn's rows are not this one's");
+}
