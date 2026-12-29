@@ -630,6 +630,13 @@ by terminum's tools alone: it has no shell and no other tool.
   reaches production (unanswered counts as yes), choose the agent whose model it runs, press **Turn on**.
 - **Its row** is the first of the project's group, with a gold crown. Its menu has Restart, Past chapters…
   and Turn off; it has no Close. Only you type into it; no tool closes it.
+- **Your text for it**: the same tab holds its constitution in five parts: Persona and tone; Goals and nevers; What stays the
+  owner's; Standing rules; How the owner works. Each starts from terminum's own text, the goals from the project's charter where you
+  saved one; change a part and press **Save text**, empty it to go back. At most 6,000 words, kept on this machine, never in the project's
+  repository; a line that looks like a secret is refused. No agent can change it. The Boss reads it first in each of its
+  conversations, with its notes, its last day and your last ten exchanges: press Restart to have a change read now.
+- **Ask it in its terminal**: it says your request back in one line, makes the tasks and runs them on the pool's agents; it objects once
+  where the work is costly to undo or against a priority, and then you decide.
 - It starts again after its agent exits, its pane closes or the machine reboots. After three failed starts
   within ten minutes it stops, its row says why, and a critical report says so once.
 - **It reads every session of the project**, also those you opened: turn by turn from where it stopped, one
@@ -645,7 +652,7 @@ by terminum's tools alone: it has no shell and no other tool.
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
   its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row. No agent changes or deletes a
   row; terminum keeps them 180 days, also when the Boss is off.
-- Not there yet: your remarks reaching it, what your answer about production holds back, your standing rules for it, looks by the clock, its typing into other
+- Not there yet: your remarks reaching it, what your answer about production holds back, looks by the clock, its typing into other
   sessions, and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project
