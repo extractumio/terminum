@@ -88,6 +88,15 @@ pub(super) fn local(host: Option<&str>, why: impl FnOnce() -> String) -> Result<
     if host.is_some() { Err(why()) } else { Ok(()) }
 }
 
+/// Why nothing starts where no agent is named: a caller with no tool that lists the pool (a Boss's own turn) learns it here.
+fn unnamed(tx: &rusqlite::Transaction, project: &str) -> String {
+    match agents::of_project(tx, project) {
+        Ok(all) if !all.is_empty() => format!("Name an agent of the project's pool: {}.", all.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
+        Ok(_) => "No agents yet: add one first.".into(),
+        Err(e) => e,
+    }
+}
+
 /// Where `agent` would start in `project`, and what refuses it before any slot is asked (AC-140): no folder, no such
 /// agent, a host's link down, a folder or hooks not there.
 pub(super) async fn place(app: &Shared, project: &str, agent: Option<String>) -> Result<(Agent, Option<String>, String, Arc<Server>), String> {
@@ -95,7 +104,7 @@ pub(super) async fn place(app: &Shared, project: &str, agent: Option<String>) ->
     let (a, host, dir) = store(app, move |tx| {
         let (name, host, dir) = ops::project_place(tx, &pid)?;
         no_folder(&name, &dir)?;
-        let a = agent.as_deref().map(|id| agents::chosen(tx, id, &pid)).transpose()?.ok_or("No agents yet: add one first.")?;
+        let a = agents::chosen(tx, agent.as_deref().ok_or_else(|| unnamed(tx, &pid))?, &pid)?;
         // its own host's folder, else the project's place (AC-291)
         let (host, dir) = crate::hosts::place::agent_place(&places, &a, &pid, (host, dir))?;
         Ok((a, host, dir))

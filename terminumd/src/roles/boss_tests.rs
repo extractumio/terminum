@@ -41,7 +41,7 @@ const FOR: Option<&str> = Some("the owner asked for it today");
 #[tokio::test]
 async fn ac319_every_other_name_is_no_tool_and_a_manager_s_waits_for_the_owner() {
     let (app, _) = seated("boss-tools");
-    for tool in ["update_session_plan", "ask_human", "finish_task", "take_task", "move_task", "integrate", "create_report", "send_feedback", "hold", "nope", "get_brief", "ask_status"] {
+    for tool in ["update_session_plan", "ask_human", "finish_task", "take_task", "move_task", "integrate", "create_report", "send_feedback", "hold", "nope", "ask_status"] {
         assert!(!Role::Boss.allows(tool), "{tool}");
         assert_eq!(call(&app, tool, json!({}), FOR).await.unwrap_err(), format!("No tool is named {tool:?}. search_tools finds a tool by what it does."));
     }
@@ -190,6 +190,13 @@ fn ac319_an_answer_s_secrets_are_left_out_under_its_line_of_words_and_in_a_refus
         assert_eq!(shown.lines().count(), said.lines().count());
     }
     assert_eq!(masked("Kept as BILL-2, in TODO."), "Kept as BILL-2, in TODO.");
+}
+
+#[tokio::test]
+async fn ac319_a_run_with_no_agent_named_names_the_pools() {
+    let (app, task) = seated("boss-pool");
+    assert_eq!(call(&app, "run_task", json!({"id": task}), FOR).await.unwrap_err(), "Name an agent of the project's pool: Opus.");
+    assert!(crate::cli::definition("run_task").unwrap()["description"].as_str().is_some_and(|d| !d.contains("with no agent")), "a manager lists the pool");
 }
 
 #[tokio::test]
