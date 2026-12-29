@@ -23,6 +23,11 @@ export const shortTmp = () => {
   return folder.length <= 40 ? folder : "/tmp";
 };
 
+/** Removes `file` as the run exits: one that would not go is said and fails the run, and the run's other
+ *  exit listeners still run (Playwright's, which ends its browsers, among them). */
+const removeAtExit = (file) => {
+  try { fs.rmSync(file, { recursive: true, force: true, maxRetries: 5 }); } catch (e) { console.error(`${file} stays: ${e.message}`); process.exitCode ||= 1; }
+};
 const sockets = new Set();
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /** The socket file of each `own` name whose tmux server has gone (a killed one may take a moment
@@ -31,7 +36,7 @@ const removeDeadSockets = () => {
   for (const name of sockets) {
     for (let i = 0; i < 20; i++) {
       if (spawnSync("tmux", ["-L", name, "list-sessions"], { stdio: "ignore" }).status !== 0) {
-        fs.rmSync(path.join(process.env.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid()}`, name), { force: true });
+        removeAtExit(path.join(process.env.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid()}`, name));
         break;
       }
       nap(50);
@@ -39,10 +44,10 @@ const removeDeadSockets = () => {
   }
 };
 
-/** A short temporary folder removed when this run exits, a signal's exit (endOnSignal) included. */
+/** A short temporary folder removed when this run exits, a signal's exit (endOnAbort) included. */
 export const ownTmp = (prefix) => {
   const dir = fs.realpathSync(fs.mkdtempSync(`${shortTmp()}/${prefix}`));
-  process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  process.once("exit", () => removeAtExit(dir));
   return dir;
 };
 

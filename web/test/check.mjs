@@ -34,7 +34,7 @@ export function liveResult() {
   return failed.length || !results.length ? 1 : 0;
 }
 /** A page's or run's error with its stack, so a failure says where it was thrown. */
-export const thrown = (e) => String(e.stack ?? e);
+export const thrown = (e) => String(e?.stack ?? e);
 /** A run that threw, said whole: Playwright's call log says why an action waited, the first frame where. */
 export const ranToItsEnd = (e, name = "ran to its end") => {
   const lines = thrown(e).split("\n"), at = lines.findIndex((l) => /^\s+at /.test(l));

@@ -34,7 +34,7 @@ const browser = await chromium.launch(NO_SIGNALS);   // signals end the run thro
 const context = await browser.newContext({ viewport: { width: 520, height: 900 } });
 const page = await context.newPage();
 const watchWithin = watchDiagnostics(page);
-const SECRET = await signIn(page).catch(async (e) => { await cleanup(); throw e; });
+const SECRET = await signIn(page);
 const H = (extra = {}) => ({ "X-TM-Session": SECRET, ...extra });
 const errors = [];
 page.on("pageerror", (e) => errors.push(thrown(e)));

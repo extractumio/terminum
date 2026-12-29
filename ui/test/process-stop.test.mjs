@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
 import { stopChild } from "./process-stop.mjs";
 
@@ -33,35 +31,38 @@ test("shutdown bounds a child ignoring SIGTERM and accepts an already signaled e
   } finally { await stopChild(process, 10); }
 });
 
-/** A run that took endOnSignal's teardown: it writes "ended" to `out` after 100 ms, once. */
-async function run(out, ...args) {
+/** How a run doing `body` ended, its teardown (`teardown()` in it) saying "ended" after 100 ms. */
+function run(body) {
   const helper = new URL("./process-stop.mjs", import.meta.url).href;
-  const code = `import fs from "node:fs"; import { endOnSignal } from ${JSON.stringify(helper)};
-    const teardown = endOnSignal(() => new Promise((r) => setTimeout(() => { fs.appendFileSync(${JSON.stringify(out)}, "ended\\n"); r(); }, 100)));
-    if (process.argv[1] === "finally") { try {} finally { await teardown(); await teardown(); } }
-    else { console.log("ready"); setInterval(() => {}, 1000); }`;
-  return spawn(globalThis.process.execPath, ["--input-type=module", "-e", code, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  const { status, stdout } = spawnSync(process.execPath, ["--input-type=module", "-e", `import { endOnAbort } from ${JSON.stringify(helper)};
+    const teardown = endOnAbort(() => new Promise((r) => setTimeout(() => { console.log("ended"); r(); }, 100)));
+    ${body}`], { encoding: "utf8" });
+  return { status, stdout, ended: stdout.split("\n").filter((l) => l === "ended").length };
 }
 
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  test(`${sig} runs the teardown to its end, then exits as the signal would`, async () => {
-    const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tmps-")), "out");
-    const child = await run(out);
-    try {
-      await once(child.stdout, "data");
-      child.kill(sig);
-      const [code] = await once(child, "exit");
-      assert.equal(code, 128 + os.constants.signals[sig]);
-      assert.equal(fs.readFileSync(out, "utf8"), "ended\n");
-    } finally { await stopChild(child, 10); fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
+  test(`${sig} runs the teardown to its end, then exits as the signal would`, () => {
+    const { status, ended } = run(`process.kill(process.pid, "${sig}"); setInterval(() => {}, 1000);`);
+    assert.deepEqual([status, ended], [128 + os.constants.signals[sig], 1]);
   });
 }
 
-test("a teardown called again from finally runs once", async () => {
-  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "tmps-")), "out");
-  try {
-    const [code] = await once(await run(out, "finally"), "exit");
-    assert.equal(code, 0);
-    assert.equal(fs.readFileSync(out, "utf8"), "ended\n");
-  } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
+test("a teardown called again from finally runs once", () => {
+  const { status, ended } = run("try {} finally { await teardown(); await teardown(); }");
+  assert.deepEqual([status, ended], [0, 1]);
+});
+
+test("AC-102 an error nothing caught is said as a FAIL and runs the teardown to its end", () => {
+  const { status, stdout, ended } = run(`throw new Error("no browser");`);
+  assert.deepEqual([status, ended], [1, 1]);
+  assert.match(stdout, /^FAIL .*no browser/m);
+  assert.equal(run("throw null;").ended, 1);
+});
+
+test("AC-102 errors while the teardown runs neither cut it short nor let the run end as passed", () => {
+  const { status, stdout, ended } = run(`Promise.reject(new Error("first")); setTimeout(() => { throw new Error("second"); }, 50);
+    await teardown(); process.exit(0);`);
+  assert.deepEqual([status, ended], [1, 1]);
+  assert.match(stdout, /^FAIL .*first/m);
+  assert.match(stdout, /^FAIL .*second/m);
 });
