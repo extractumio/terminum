@@ -354,3 +354,14 @@ async fn ac330_a_conversation_resumed_in_another_of_the_projects_panes_is_one_by
     assert_eq!(field(&b.read("get_history", json!({"session": "%10", "from": "start"})).await, "turns", "prompt"), ["Go on here"]);
     assert_eq!(field(&b.read("get_history", json!({"session": "c1", "from": "start"})).await, "turns", "prompt").len(), 3, "in both panes, the closed one's with it");
 }
+
+#[test]
+fn ac330_a_moved_sessions_state_is_told_without_its_agents_words() {
+    use super::super::bossknows::state;
+    use crate::tmux::agentstate::State;
+    let asks = || Some((State::Waiting, "Pay the salaries now?".to_string()));
+    assert_eq!(state(false, asks(), false), "waits for an answer: Pay the salaries now?");
+    assert_eq!(state(false, asks(), true), "waits for an answer");
+    assert_eq!(state(false, Some((State::Failed, "the payroll file".into())), true), "its last turn failed");
+    assert_eq!(state(true, asks(), false), "at work");
+}

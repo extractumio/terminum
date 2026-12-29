@@ -31,16 +31,7 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
     };
     let (project, life) = (actor.project.clone(), asked.session.life);
     let came = store(app, move |tx| lives::came_at(tx, &project, life)).await?;
-    // what its agent asked, or failed at, may be of the other project's time
-    let said = |why: String| if why.is_empty() || came.is_some() { String::new() } else { format!(": {why}") };
-    let state = match app.hooks.ended_as(key) {
-        _ if app.hooks.working(key) => "at work".to_string(),
-        Some((State::Waiting, why)) => format!("waits for an answer{}", said(why)),
-        Some((State::Failed, why)) => format!("its last turn failed{}", said(why)),
-        Some((State::Done, _)) => "idle, its turn ended".into(),
-        Some((State::Working, _)) => "not known: its hooks have been silent since its turn began".into(),
-        None => "not known: its hooks say nothing".into(),
-    };
+    let state = state(app.hooks.working(key), app.hooks.ended_as(key), came.is_some());
     let shown = match came {
         Some(came) => since(app, key, came),
         // the screen last, and never in the way of the rest
@@ -49,6 +40,20 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
     // its screen is of now: a session gone to another project meanwhile shows it nothing
     still(app, actor, asked).await?;
     Ok(format!("{DATA}\nState: {state}.\n\n{known}{shown}"))
+}
+
+/// Where a session stands, by its agent's hooks. `moved`: it came from another project, of whose time what its agent
+/// asked, or failed at, may be.
+pub(super) fn state(working: bool, ended: Option<(State, String)>, moved: bool) -> String {
+    let with = |words: &str, why: String| if why.is_empty() || moved { words.to_string() } else { format!("{words}: {why}") };
+    match ended {
+        _ if working => "at work".into(),
+        Some((State::Waiting, why)) => with("waits for an answer", why),
+        Some((State::Failed, why)) => with("its last turn failed", why),
+        Some((State::Done, _)) => "idle, its turn ended".into(),
+        Some((State::Working, _)) => "not known: its hooks have been silent since its turn began".into(),
+        None => "not known: its hooks say nothing".into(),
+    }
 }
 
 /// What is shown of a session that came from another project: nothing says which of its screen's lines are of before.
