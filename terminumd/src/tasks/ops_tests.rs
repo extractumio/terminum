@@ -2,6 +2,7 @@
 //! Tasks' rules (AC-105, AC-106, AC-107, AC-108, AC-112, AC-113).
 
 use super::*;
+use crate::tasks::moves::set_project;
 use crate::tasks::query::{counts, list, Query};
 use crate::tasks::store::{Store, DISPATCHER};
 
