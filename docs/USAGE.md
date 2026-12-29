@@ -643,6 +643,10 @@ by terminum's tools alone: it has no shell and no other tool.
   turn's items, a search over the last 30 days, and keeps a card of each. It needs the agents' hooks
   (`terminum hooks install`); a session on a host also needs that host's files turned on in Files. It reads the text files of the project's
   folder, none named like a secret. Nothing it reads is written anywhere.
+- **It types into the project's sessions**, yours included, under a first line that says "From the project's Boss, not the
+  human.": only when a coding agent stands there with its turn over and its box empty, and nobody typed there for a minute. Else
+  the text is kept, one a session, and typed once within 24 hours; the session's row says "A Boss's message waits", and the
+  Boss panel lists each with **Cancel**. Prompt that session yourself and the kept text is dropped.
 - **Turn off** takes its tools away at once and ends its agent when its turn is over. Runs it started or
   queued go on: stop them on the board.
 - Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
@@ -652,8 +656,8 @@ by terminum's tools alone: it has no shell and no other tool.
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
   its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row. No agent changes or deletes a
   row; terminum keeps them 180 days, also when the Boss is off.
-- Not there yet: your remarks reaching it, what your answer about production holds back, looks by the clock, its typing into other
-  sessions, and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
+- Not there yet: your remarks reaching it, what your answer about production holds back, looks by the clock,
+  and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project
 

@@ -391,7 +391,7 @@ Scenario: AC-155 happy path — the index
 Scenario: AC-155 edge — growing the catalog
   Given a new tool
   Then it gets its card (area, keywords, an example that its own check accepts) beside its definition, and phrasings in GOLDEN; tools/list does not grow
-  And the tools/list a session pays for stays within 3,200 bytes of JSON, the instructions within 512 characters
+  And the tools/list a session pays for stays within 3,200 bytes of JSON, the instructions within 512 characters, and after them, for every caller but a project's Boss, the paragraph on the Boss's words (terminum-boss.md AC-322)
 
 Scenario: AC-155 failure — wrong calls
   When search_tools has no query, a blank one, one over 500 characters, or a limit not 1–10
