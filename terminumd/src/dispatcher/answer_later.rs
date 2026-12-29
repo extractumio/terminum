@@ -46,7 +46,7 @@ pub struct Tries {
 
 impl Tries {
     /// Whether terminumd's first minute is over: what was typed before it is not known.
-    pub(in crate::dispatcher) fn settled(&self) -> bool {
+    pub(crate) fn settled(&self) -> bool {
         self.first.lock().get_or_insert_with(Instant::now).elapsed() >= quiet()
     }
 
@@ -60,6 +60,12 @@ impl Tries {
     /// Whether pane `key` took such words a moment ago: its hooks may still say the turn before is over.
     pub(in crate::dispatcher) fn just_typed(&self, key: &str) -> bool {
         self.typed.lock().get(key).is_some_and(|at| at.elapsed() < quiet())
+    }
+
+    /// As terminumd started this moment.
+    #[cfg(test)]
+    pub(crate) fn just_started(&self) {
+        *self.first.lock() = Some(Instant::now());
     }
 
     /// As a minute later: terminumd's first minute is over, and no pane took an answer a moment ago.

@@ -35,12 +35,14 @@ fn not_now(why: impl Into<String>) -> Missed {
 /// A coding agent in front of a pane, as tmux, its hooks and its own mark say.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Front {
-    /// the mark of the run that holds the pane, "" where none does
-    run: String,
+    /// the mark of the run that holds the pane, or held it last, "" where none did
+    pub run: String,
     pub conversation: Option<String>,
     /// its last turn, where it is named; whether its hooks say it ended leaving a question to the user
     pub turn: Option<String>,
     pub asks: bool,
+    /// what its hooks' record said of all three
+    heard: Option<(String, String, bool)>,
 }
 
 /// The coding agent in front of pane `key`; none in front is `NoAgent`.
@@ -58,25 +60,28 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
         return Err(not_now("its pane carries a mark that is not terminum's"));
     }
     let mark = turnmark::parse(mark);
-    let named = |said: String| Some(said).filter(|s| !s.is_empty());
-    let (heard, turn, asks) = app.hooks.last_turn(key).unwrap_or_default();
-    let heard = named(heard);
-    // the mark's turn is this conversation's alone
-    let marked = mark.as_ref().filter(|m| heard.as_ref().is_none_or(|s| *s == m.session)).and_then(|m| named(m.turn.clone()));
-    Ok(Front { run: run.to_string(), turn: named(turn).or(marked), asks, conversation: heard.or(mark.map(|m| m.session)) })
+    let named = |said: &str| Some(said.to_string()).filter(|s| !s.is_empty());
+    let heard = app.hooks.last_turn(key);
+    let (session, turn, asks) = heard.as_ref().map_or((None, None, false), |(session, turn, asks)| (named(session), named(turn), *asks));
+    // the mark's turn is this conversation's alone, and its question that turn's
+    let marked = mark.as_ref().filter(|m| session.as_ref().is_none_or(|s| *s == m.session));
+    let asks = asks || marked.is_some_and(|m| m.asks && turn.as_ref().is_none_or(|t| *t == m.turn));
+    let turn = turn.or_else(|| marked.and_then(|m| named(&m.turn)));
+    Ok(Front { run: run.to_string(), turn, asks, heard, conversation: session.or(mark.map(|m| m.session)) })
 }
 
-/// Whether run `id`'s session takes no words but its own prompt's: a batch's integration task's, a Supervisor round's
-/// (terminum-boss.md AC-322).
+/// Whether run `id`'s session takes no words but its own prompt's: a Supervisor round's, a batch's integration task's,
+/// whoever ran it (terminum-boss.md AC-322).
 pub(crate) fn takes_only_its_prompt(tx: &rusqlite::Transaction, id: &str) -> Result<bool, String> {
-    Ok(matches!(runs::started(tx, id)?.0, runs::How::Integration | runs::How::Supervisor))
+    Ok(matches!(runs::started(tx, id)?.0, runs::How::Integration | runs::How::Supervisor) || crate::integrate::store::decided_in(tx, id)?)
 }
 
 /// Pastes `text` into pane `key` as `who`'s and sends it, only while the pane holds `conversation`, its turn over, its
 /// box empty, in no mode, and nobody was at its keys for a minute, by a page or a terminal attached by hand; read once
-/// more before the paste and before the Enter. `go` is asked last before the paste, the pane's typing queue held: a
-/// human's keys wait behind it no longer than the words take.
-pub(crate) async fn type_into(app: &Shared, key: &str, at: &Front, conversation: &str, text: &str, who: Who, go: impl Future<Output = Result<(), String>> + Send) -> Result<(), Missed> {
+/// more before the paste and before the Enter, its last turn still the one `at` found. `stands` is the caller's own word
+/// each of these two times, the pane's typing queue held: its first no types nothing.
+pub(crate) async fn type_into<F, Fut>(app: &Shared, key: &str, at: &Front, conversation: &str, text: &str, who: Who, stands: F) -> Result<(), Missed>
+where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), String>> + Send {
     let (server, pane) = app.tmux.resolve(key).ok_or_else(|| not_now(UNREAD))?;
     let (server, pane) = (&*server, pane.as_str());
     let later = &app.dispatcher.later;
@@ -99,13 +104,25 @@ pub(crate) async fn type_into(app: &Shared, key: &str, at: &Front, conversation:
         Err(why) => return Err(not_now(why.why(ANOTHER))),
     };
     let since = Instant::now().checked_sub(quiet()).unwrap_or_else(Instant::now);
-    let by = Admitted { mark: Some(at.run.as_str()).filter(|run| !run.is_empty()), turn: turn.as_deref() };
+    let by = Admitted { mark: Some(at.run.as_str()).filter(|run| !run.is_empty()), turn: turn.as_deref(), asker: Some(conversation) };
     let open = match open_theirs(app, server, pane, by, text, since).await {
         Ok(open) => open,
         // its program or its run changed since `front` looked
         Err(Undelivered { lasting: true, .. }) => return Err(not_now("its program changed meanwhile")),
         Err(Undelivered { miss, .. }) => return Err(not_now(miss.to_string())),
     };
-    go.await.map_err(Missed::CalledOff)?;
-    open.deliver(who, nobody).await.map_err(|Undelivered { miss, pasted, .. }| if pasted { Missed::NoEnter(format!("{miss}{MAY_STAND}")) } else { not_now(miss.to_string()) })
+    let no = std::sync::OnceLock::new();
+    let (no, stands) = (&no, &stands);
+    let went = open.deliver(who, || async move {
+        nobody().await?;
+        if app.hooks.last_turn(key) != at.heard {
+            return Err("its agent's turn changed meanwhile".to_string());
+        }
+        stands().await.inspect_err(|why| drop(no.set(why.clone())))
+    }).await;
+    went.map_err(|Undelivered { miss, pasted, .. }| match no.get() {
+        _ if pasted => Missed::NoEnter(format!("{miss}{MAY_STAND}")),
+        Some(why) => Missed::CalledOff(why.clone()),
+        None => not_now(miss.to_string()),
+    })
 }

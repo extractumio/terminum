@@ -131,7 +131,7 @@ pub struct Dispatcher {
     pub subscriptions: subscriptions::Readings,
     /// asking each kind's usage command (AC-168)
     asking: usageask::Asking,
-    later: answer::later::Tries,
+    pub(crate) later: answer::later::Tries,
 }
 
 struct LivePane {

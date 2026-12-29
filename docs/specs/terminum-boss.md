@@ -709,6 +709,7 @@ sequenceDiagram
 | AC-318 | Server | Only a project of the server's own machine has a Boss: a host's project is refused at Turn on. | `refused` in `terminumd/src/boss/seat.rs` |
 | AC-319 | Server | Of the tools of a turn terminumd started, those of the cases not built are no tools yet: ask_status, expect, ask_owner. Every turn counts as terminumd's until AC-333 is built, so a manager's tools are found and never run. No question is answered by a rule yet (AC-326): run_task is refused on every task whose question no human answered, on its main task, and on another task its live session holds. | `terminumd/src/roles/boss.rs` |
 | AC-322 | Server | A session started before terminum's update has the older instructions, without the paragraph on the Boss's words, until its agent starts anew; a client that cuts a server's instructions short may cut the paragraph. The first line stands in every text. | `OF_THE_BOSS` in `terminumd/src/cli/mcp.rs` |
+| AC-322 | Server | Who typed a text is known in terminumd's memory: when it restarts between the Enter and the prompt's hook, under a second later, the Boss's prompt counts as a human's, as a manager's does. A question Codex asked by its tool that does not wait is known to terminumd's record alone: after a restart a text kept from before it may answer it. | `Typed` in `terminumd/src/dispatcher/typed.rs`; `terminumd/src/cli/hookturn.rs` |
 | AC-323 | Server | The silent-subagent clock runs for Dispatcher's runs alone. | `terminumd/src/dispatcher/walk.rs` |
 | AC-325, AC-334 | Server | Tokens are read as a session's totals on request, not as the last main-agent message's size: a chapter's size and a cold session's context have no source yet. | `terminumd/src/cli/hooktokens.rs` |
 | AC-330 | Server | get_session gives no last report and no wake carries a session's card: both come with their own cases (AC-334, AC-323). | `terminumd/src/roles/bossknows.rs` |
@@ -801,14 +802,18 @@ the first line and the Boss's text (AC-322), or the first line and the report's 
 `SECURITY.md` name once it is built.
 
 **The Boss's text (AC-322).** The gate is AC-285's (`terminum-dispatcher.md` §9 "The typing gate", "Kept answers"), with any run's
-mark let stand but a Supervisor's or an integration task's. A call keeps the text first, then tries it as the walk does later: one
-path, so a text a session cannot take was kept by every check it is typed by. At a try terminumd reads anew the Boss, the project,
-the session's tasks and run, its conversation, whose the turns since are, and the pane. Besides what drops a text by the scenario:
+mark let stand but a Supervisor's or an integration task's, whoever ran that task. A call keeps the text first, then tries it as the
+walk does later: one path, so a text a session cannot take was kept by every check it is typed by. At a try terminumd reads anew the
+Boss, the project and the session's stay in it, its tasks and run, its conversation, whose the turns since are, and the pane; right
+before the paste and before the Enter, the pane's typing queue held, again all that may have changed while it waited: the text
+itself, the store's part, the conversation and its turn, a human's key, which counts from the moment a page sent it. Turn off waits
+for a text under way, so nothing is typed after that press. Besides what drops a text by the scenario:
 another conversation is believed at the second try in a row, for a program may speak for the pane a moment; a pane with no agent in
 front keeps it, for the agent may start again; a question the agent asked in its own window after the text was sent keeps it, for
 the text would answer what the Boss has not read; so does a run of the session that is only starting; a prompt terminumd did not hear
-of, during its own restart, counts as a human's. A text terminumd was typing as it stopped is never typed again: its row says that its
-words may be in the session. A task's question that no human answered refuses the call and drops the kept text (AC-326). To
+of, during its own restart, counts as a human's, and so does any prompt in its first minute, which may hide one. A text terminumd was typing as it stopped is never typed again: its row says that its
+words may be in the session. A question that no human answered, of the session's task or asked in its conversation by a task it let
+go since, refuses the call and drops the kept text (AC-326). To
 Dispatcher a Boss's prompt starts a turn and is no new work: it reopens no task and answers no question.
 Store: table `boss_texts` (`tasks/schema85.sql`), one row a pane. Routes: the journal's answer carries `kept`; `DELETE
 /api/task-projects/{id}/boss/texts/{text}`, a signed-in page's alone, is Cancel. Code: `terminumd/src/roles/bosssend.rs`,

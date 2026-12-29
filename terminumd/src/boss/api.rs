@@ -54,6 +54,7 @@ fn with_row(app: &Shared, project: &str, view: Result<Value, String>) -> Result<
 }
 
 async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(change): Json<Change>) -> Response {
+    let _still = if change.on == Some(false) { Some(super::typing::still(&app).await) } else { None };
     pressed(&app, project, move |tx, p| seat::change(tx, p, &change)).await
 }
 

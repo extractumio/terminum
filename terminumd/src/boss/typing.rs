@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use super::journal::{self, Outcome};
+use super::journal::Outcome;
 use super::kept::{self, Kept};
 use super::{lives, read, seat};
 use crate::app::Shared;
@@ -36,26 +36,21 @@ pub(crate) enum Tried {
 }
 
 /// One try of the kept text `id`, by the call whose row of the journal is `sent`, or by the walk. `app.boss.sending` is
-/// held. `at`: what `front` said a moment ago, where the caller asked.
-pub(crate) async fn try_one(app: &Shared, id: i64, sent: Option<i64>, at: Option<Front>) -> Result<Tried, String> {
+/// held.
+pub(crate) async fn try_one(app: &Shared, id: i64, sent: Option<i64>) -> Result<Tried, String> {
     lives::caught_up(app).await?;
     let a = app.clone();
     let stands = store(app, move |tx| {
         let Some(text) = kept::get(tx, id)? else { return Ok(Err(Tried::Ended("it was cancelled".into()))) };
-        if let Some(row) = text.typing {
-            // terminumd ended while it typed it: it may have gone, and is never typed twice
-            let why = format!("terminumd stopped while typing it{}", crate::dispatcher::MAY_STAND);
-            kept::went(tx, id, row, Outcome::Partly, &format!("Not known to be sent: {why}."))?;
-            return Ok(Err(Tried::Ended(why)));
-        }
-        Ok(match kept::ends(&a, tx, &text, ops::now())? {
+        // one a try was typing may have gone, and is never typed twice
+        let over = if text.typing.is_some() { Some(kept::STOPPED.to_string()) } else { kept::ends(&a, tx, &text, ops::now())? };
+        Ok(match over {
             Some(why) => { kept::drop_it(tx, &text, &why)?; Err(Tried::Ended(why)) }
             None => Ok(text),
         })
     }).await?;
     let text = match stands { Ok(text) => text, Err(over) => return Ok(over) };
-    let at = match at { Some(at) => Ok(at), None => front(app, &text.key).await };
-    let missed = match at {
+    let missed = match front(app, &text.key).await {
         Err(missed) => missed,
         Ok(at) => match typed(app, &text, &at, sent).await? {
             Ok(tried) => return Ok(tried),
@@ -63,10 +58,10 @@ pub(crate) async fn try_one(app: &Shared, id: i64, sent: Option<i64>, at: Option
         },
     };
     match missed {
-        Missed::NoAgent => waits(app, &text, "no coding agent is in front in it".into()).await,
+        Missed::NoAgent => waits(app, &text, "no coding agent is in front in it".into(), None).await,
         // another conversation at two tries in a row: a program started in the pane may speak for it a moment
         Missed::NotNow(why) if why == ANOTHER && text.why == ANOTHER => ended(app, text, why).await,
-        Missed::NotNow(why) => waits(app, &text, why).await,
+        Missed::NotNow(why) => waits(app, &text, why, None).await,
         Missed::CalledOff(why) => ended(app, text, why).await,
         Missed::NoEnter(why) => Ok(Tried::NoEnter(why)),
     }
@@ -84,41 +79,42 @@ async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Resu
     }).await?;
     let name = match judged { Ok(name) => name, Err(missed) => return Ok(Err(missed)) };
     let (id, row) = (text.id, Arc::new(OnceLock::new()));
-    let go = {
+    let stands = || {
         let (a, row) = (app.clone(), row.clone());
         async move {
-            let at = store(&a.clone(), move |tx| kept::claim(&a, tx, id, sent)).await?;
-            let _ = row.set(at);
+            let typing = store(&a.clone(), move |tx| kept::claim(&a, tx, id, sent)).await?;
+            let _ = row.set(typing);
             Ok(())
         }
     };
-    let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text), Who::boss(&name, &text.facts.tasks), go).await;
+    let went = type_into_session(app, &text.key, at, &text.facts.conversation, &worded(&text.text), Who::boss(&name, &text.facts.tasks), stands).await;
     let Some(row) = row.get().copied() else { return Ok(went.map(|()| Tried::Went)) };
-    let end = |outcome, words: String| store(app, move |tx| kept::went(tx, id, row, outcome, &words));
+    // tmux has the words, whatever the store does: a row it could not end is ended by the next beat, as not known to be sent
+    let end = async |outcome, words: String| {
+        if let Err(error) = store(app, move |tx| kept::went(tx, id, row, outcome, &words)).await {
+            tracing::error!(event = "boss.typed", row, %error);
+        }
+    };
     match went {
         Ok(()) => {
-            end(Outcome::Done, "Typed into the session, with Enter.".into()).await?;
+            end(Outcome::Done, "Typed into the session, with Enter.".into()).await;
             tracing::info!(event = "boss.typed", project = %text.project, session = %text.key);
             Ok(Ok(Tried::Went))
         }
         Err(Missed::NoEnter(why)) => {
-            end(Outcome::Partly, format!("Not sent: {why}.")).await?;
+            end(Outcome::Partly, format!("Not sent: {why}.")).await;
             Ok(Ok(Tried::NoEnter(why)))
         }
-        Err(missed) => {
-            if let (Missed::NotNow(why), None) = (&missed, sent) {
-                let words = format!("Not typed: {why}. It stays kept.");
-                store(app, move |tx| journal::end(tx, row, Outcome::Refused, &words, None, ops::now())).await?;
-            }
-            Ok(Err(missed))
-        }
+        // the call's own row says that it waits: its answer ends it
+        Err(Missed::NotNow(why)) => waits(app, text, why, sent.is_none().then_some(row)).await.map(Ok),
+        Err(missed) => Ok(Err(missed)),
     }
 }
 
-async fn waits(app: &Shared, text: &Kept, why: String) -> Result<Tried, String> {
+async fn waits(app: &Shared, text: &Kept, why: String, row: Option<i64>) -> Result<Tried, String> {
     let (id, words) = (text.id, why.clone());
-    store(app, move |tx| kept::waits(tx, id, &words)).await?;
-    Ok(Tried::Waits(why))
+    let stays = store(app, move |tx| kept::waits(tx, id, &words, row)).await?;
+    Ok(if stays { Tried::Waits(why) } else { Tried::Ended(format!("{why}, and it was called off meanwhile")) })
 }
 
 async fn ended(app: &Shared, text: Kept, why: String) -> Result<Tried, String> {
@@ -129,13 +125,24 @@ async fn ended(app: &Shared, text: Kept, why: String) -> Result<Tried, String> {
 
 /// Keeps `text` and tries it at once, as the call whose row of the journal is `sent`: what came of it, and whether it took
 /// the place of one kept before.
-pub(crate) async fn send(app: &Shared, text: Kept, sent: i64, at: Front) -> Result<(Tried, bool), String> {
+pub(crate) async fn send(app: &Shared, text: Kept, sent: i64) -> Result<(Tried, bool), String> {
     let _held = app.boss.sending.lock().await;
-    app.boss.waits.lock().insert(text.key.clone());
+    let key = text.key.clone();
     let (id, replaced) = store(app, move |tx| kept::keep(tx, &text)).await?;
-    let tried = try_one(app, id, Some(sent), Some(at)).await;
+    app.boss.waits.lock().insert(key, id);
+    // from here on it is kept, and the walk tries it whatever fails
+    let tried = try_one(app, id, Some(sent)).await.unwrap_or_else(|error| {
+        tracing::error!(event = "boss.kept", id, %error);
+        Tried::Waits(format!("terminum's store failed: {error}"))
+    });
     let _ = read(app).await;
-    Ok((tried?, replaced))
+    Ok((tried, replaced))
+}
+
+/// No text is being typed while what this answers is held, and none is begun: a press that turns a Boss off waits for the
+/// one under way, so nothing is typed after it.
+pub(super) async fn still(app: &Shared) -> tokio::sync::MutexGuard<'_, ()> {
+    app.boss.sending.lock().await
 }
 
 /// Each kept text in turn, the oldest first (dispatcher/walk.rs), a call's text between two of them; none while one is
@@ -150,7 +157,7 @@ pub(crate) async fn due(app: &Shared) {
     };
     for (id, key) in &texts {
         let Ok(_held) = app.boss.sending.try_lock() else { break };
-        if let Err(error) = try_one(app, *id, None, None).await {
+        if let Err(error) = try_one(app, *id, None).await {
             tracing::warn!(event = "boss.kept", session = %key, %error);
         }
     }

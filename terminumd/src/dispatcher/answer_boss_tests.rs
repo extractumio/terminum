@@ -14,6 +14,9 @@ use crate::roles::boss::{run, Call};
 use crate::tasks::ops::sql;
 use crate::tasks::projects::{write, Saved};
 
+#[path = "answer_boss_race_tests.rs"]
+mod race;
+
 const SEAT: &str = "tmux:local:elsewhere:%9";
 const TEXT: &str = "Apply only findings of P1 and above, then land.";
 const WHY: &str = "four review rounds, only P3 left";
@@ -199,6 +202,7 @@ async fn ac322_what_is_never_typed_is_refused_and_nothing_is_kept() {
         (json!({"session": pane, "text": "a\rb"}), "Not typed: the text has control or invisible characters.".into()),
         (json!({"session": pane, "text": "\u{200b}land"}), "Not typed: the text has control or invisible characters.".into()),
         (json!({"session": pane, "text": "x".repeat(2001)}), "Not typed: the text is 2001 characters: at most 2000.".into()),
+        (json!({"session": pane, "text": format!("{} ", "x".repeat(2000))}), "Not typed: the text is 2001 characters: at most 2000.".into()),
         (json!({"session": pane, "text": TEXT, "enter": "no"}), "enter is no argument of yours: a text goes with Enter, once.".into()),
     ] {
         assert_eq!(b.call(args.clone()).await.unwrap_err(), said, "{args}");
@@ -216,6 +220,20 @@ async fn ac322_what_is_never_typed_is_refused_and_nothing_is_kept() {
         assert_eq!(b.send(TEXT).await.unwrap_err(), format!("Not typed: {pane} is a Supervisor's session or an integration task's: those take no words but their own prompt's."));
         b.stage.app.tasks.with(|tx| runs::change(tx, &id, |r| r.state = Phase::Closed)).unwrap();
     }
+    // the batch's own task, whoever ran it; and the window of a run that let it go
+    let id = b.stage.app.tasks.with(|tx| {
+        let task = ops::create(tx, HUMAN, crate::tasks::ops::NewTask { title: "Integrate batch 7".into(), project: Some("billing".into()), ..Default::default() }, 1)?;
+        tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, state, created_at) VALUES ('billing', 7, ?1, '[]', 'c0', 'red', 1)", [&task.key]).map_err(sql)?;
+        let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "billing".into(), ..Default::default() };
+        let id = runs::add(tx, &like, std::slice::from_ref(&task.key), runs::Started { by: HUMAN, how: How::default() }, 2)?;
+        runs::change(tx, &id, |r| { r.state = Phase::Working; r.pane_key = Some(b.stage.key()); })?;
+        Ok(id)
+    }).unwrap();
+    let never = format!("Not typed: {pane} is a Supervisor's session or an integration task's: those take no words but their own prompt's.");
+    assert_eq!(b.send(TEXT).await.unwrap_err(), never);
+    b.stage.app.tasks.with(|tx| runs::change(tx, &id, |r| r.state = Phase::Closed)).unwrap();
+    b.stage.tm.read(&["set-option", "-p", "-t", pane, "@terminum-run", &id]);
+    assert_eq!(b.send(TEXT).await.unwrap_err(), never, "its window's mark");
     assert!(b.kept().is_empty() && b.stage.typed_nothing());
 }
 
@@ -235,7 +253,13 @@ async fn ac322_a_session_whose_task_asks_its_owner_takes_none() {
     b.hook("Stop", json!({"turn": "t2"})).await;
     b.beat().await;
     assert_eq!(b.last(), dropped("its task asks its owner a question, which is theirs to answer"));
-    assert_eq!(b.send(TEXT).await.unwrap_err(), "This question is the owner's: prepare it with add_comment.");
+    let owners = "This question is the owner's: prepare it with add_comment.";
+    assert_eq!(b.send(TEXT).await.unwrap_err(), owners);
+    // the session that asked it lets the task go: the question still waits, and was asked in this conversation
+    b.stage.app.tasks.with(|tx| ops::link(tx, HUMAN, &task.id, None, 6)).unwrap();
+    b.later();
+    b.stage.app.tasks.with(|tx| tx.execute("UPDATE events SET data = '{\"questions\": 1, \"asked_in\": \"conv-1\"}' WHERE id = 'q1'", []).map(drop).map_err(sql)).unwrap();
+    assert_eq!(b.send(TEXT).await.unwrap_err(), owners, "asked in its conversation");
     assert!(b.kept().is_empty() && b.stage.typed_nothing());
 }
 
@@ -282,6 +306,12 @@ async fn ac322_a_kept_text_is_dropped_with_a_row_once_its_session_is_not_the_one
     // its session left the project
     busy().await;
     b.sessions(&[SEAT]);
+    b.beat().await;
+    gone("the session left the project");
+    // it left and came back between two tries
+    busy().await;
+    b.sessions(&[SEAT]);
+    b.sessions(&[SEAT, &key]);
     b.beat().await;
     gone("the session left the project");
     // the Boss turned off, in that press itself

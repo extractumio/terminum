@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::journal::{self, New, Outcome, ACT};
+use super::lives;
 use super::seat::{self, State};
 use crate::app::Shared;
-use crate::dispatcher::{asks_the_owner, runs, Front, Missed};
+use crate::dispatcher::{asks_the_owner, runs, takes_only_its_prompt, Front, Missed, MAY_STAND};
 use crate::tasks::api::store;
 use crate::tasks::ops::{self, sql};
 use crate::tasks::projects::has_member;
@@ -21,6 +22,8 @@ use crate::tmux::PaneState;
 const DAY: i64 = 24 * 3600;
 const DROPPED: &str = "Kept text dropped";
 const PROMPTED: &str = "a human's prompt went into it after the text was sent";
+/// Why a text a try was typing when terminumd ended is typed no more.
+pub(super) const STOPPED: &str = "terminumd stopped while typing it";
 
 /// What a session was when a text was sent to it: a text is typed into the same alone.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -32,6 +35,8 @@ pub(crate) struct Facts {
     /// its open tasks, and the run that holds it
     pub tasks: Vec<String>,
     pub run: Option<String>,
+    /// its stay in the project (boss/lives.rs): one that left and came back has another
+    pub stay: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -72,20 +77,31 @@ pub(super) fn all(tx: &Transaction) -> Result<Vec<(i64, String)>, String> {
 /// `project`'s for its Boss panel.
 pub(crate) fn list(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
     let all = ops::rows(tx, &format!("{COLUMNS} WHERE project = ?1 ORDER BY id"), [project], of_row)?;
-    Ok(all.into_iter().map(|k| json!({"id": k.id, "session": k.title, "text": crate::sent::redact(&k.text), "reason": k.reason, "why": k.why, "at": k.at, "until": k.at + DAY})).collect())
+    Ok(all.into_iter().map(|k| json!({"id": k.id, "session": k.title, "text": crate::sent::redact(&k.text), "reason": journal::line(&k.reason, crate::roles::boss::WHY_MOST), "why": k.why, "at": k.at, "until": k.at + DAY})).collect())
 }
 
 /// Keeps `text`, in the place of the one its session had: its ID, and whether it took another's place.
 pub(crate) fn keep(tx: &Transaction, text: &Kept) -> Result<(i64, bool), String> {
-    let replaced = tx.execute("DELETE FROM boss_texts WHERE pane_key = ?1", [&text.key]).map_err(sql)? > 0;
+    let there = tx.query_row(&format!("{COLUMNS} WHERE pane_key = ?1"), [&text.key], of_row).optional().map_err(sql)?;
+    let replaced = there.is_some();
+    match there {
+        Some(before) if before.typing.is_some() => drop_it(tx, &before, STOPPED)?,
+        Some(before) => { remove(tx, before.id)?; }
+        None => {}
+    }
     tx.execute("INSERT INTO boss_texts (pane_key, project, title, text, reason, facts, why, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         (&text.key, &text.project, &text.title, &text.text, &text.reason, json!(text.facts).to_string(), &text.why, text.at)).map_err(sql)?;
     Ok((tx.last_insert_rowid(), replaced))
 }
 
-/// It waits on, `why` said; no try is typing it.
-pub(super) fn waits(tx: &Transaction, id: i64, why: &str) -> Result<(), String> {
-    tx.execute("UPDATE boss_texts SET why = ?2, typing = NULL WHERE id = ?1", (id, why)).map(drop).map_err(sql)
+/// Whether it waits on, `why` said, no try typing it: one dropped or cancelled meanwhile does not. `row`: the try's own row
+/// of the journal, which ends with it.
+pub(super) fn waits(tx: &Transaction, id: i64, why: &str, row: Option<i64>) -> Result<bool, String> {
+    let stays = tx.execute("UPDATE boss_texts SET why = ?2, typing = NULL WHERE id = ?1", (id, why)).map_err(sql)? == 1;
+    if let Some(row) = row {
+        journal::end(tx, row, Outcome::Refused, &format!("Not typed: {why}.{}", if stays { " It stays kept." } else { "" }), None, ops::now())?;
+    }
+    Ok(stays)
 }
 
 pub(super) fn remove(tx: &Transaction, id: i64) -> Result<bool, String> {
@@ -105,22 +121,17 @@ fn gone(tx: &Transaction, text: &Kept, what: &str, words: &str) -> Result<(), St
     journal::done(tx, row, words, None, ops::now())
 }
 
-/// `text` is typed no more, a journal row saying why. One a try was typing has that try's row, which says itself how it ended.
+/// `text` is typed no more, a journal row saying why. One a try was typing may have gone: that try's row says so, or a new
+/// one where that has its end.
 pub(super) fn drop_it(tx: &Transaction, text: &Kept, why: &str) -> Result<(), String> {
-    match text.typing {
-        Some(_) => remove(tx, text.id).map(drop),
-        None => gone(tx, text, DROPPED, &format!("Not typed: {why}.")),
-    }
+    let Some(row) = text.typing else { return gone(tx, text, DROPPED, &format!("Not typed: {why}.")) };
+    let words = format!("Not known to be sent: {why}{MAY_STAND}.");
+    if journal::end(tx, row, Outcome::Partly, &words, None, ops::now())? { remove(tx, text.id).map(drop) } else { gone(tx, text, DROPPED, &words) }
 }
 
-/// The texts kept for pane `key`, or of `project`, are dropped, `why` their rows' word.
-fn drop_all(tx: &Transaction, column: &str, of: &str, why: &str) -> Result<(), String> {
-    ops::rows(tx, &format!("{COLUMNS} WHERE {column} = ?1"), [of], of_row)?.iter().try_for_each(|text| drop_it(tx, text, why))
-}
-
-/// The owner turned `project`'s Boss off.
+/// The owner turned `project`'s Boss off: its texts are dropped.
 pub(super) fn turned_off(tx: &Transaction, project: &str) -> Result<(), String> {
-    drop_all(tx, "project", project, "the Boss was turned off")
+    ops::rows(tx, &format!("{COLUMNS} WHERE project = ?1"), [project], of_row)?.iter().try_for_each(|text| drop_it(tx, text, "the Boss was turned off"))
 }
 
 /// The owner's Cancel of text `id`.
@@ -137,9 +148,11 @@ pub(crate) fn work(tx: &Transaction, key: &str) -> Result<(Vec<String>, Option<r
     Ok((crate::tasks::marks::of_session(tx, key)?, runs::in_pane(tx, key)?))
 }
 
-/// Whether a question of one of `tasks` waits for its owner alone (AC-326).
-pub(crate) fn owners(tx: &Transaction, tasks: &[String]) -> Result<bool, String> {
-    for id in tasks {
+/// Whether a question of one of `tasks`, or one asked in `conversation` by a task it is linked to no more, waits for its
+/// owner alone (AC-326).
+pub(crate) fn owners(tx: &Transaction, tasks: &[String], conversation: &str) -> Result<bool, String> {
+    let there = ops::rows(tx, "SELECT DISTINCT t.slug FROM tasks t JOIN events e ON e.task = t.id WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND json_extract(e.data, '$.asked_in') = ?1", [conversation], |r| r.get::<_, String>(0))?;
+    for id in tasks.iter().chain(&there) {
         if asks_the_owner(tx, id)? {
             return Ok(true);
         }
@@ -155,7 +168,7 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
     if app.tmux.pane_state(&text.key) == PaneState::Closed {
         return Ok(Some("the session closed".into()));
     }
-    if !has_member(tx, &text.project, &text.key)? {
+    if !has_member(tx, &text.project, &text.key)? || lives::stay(tx, &text.key)? != text.facts.stay {
         return Ok(Some("the session left the project".into()));
     }
     if now - text.at >= DAY {
@@ -164,7 +177,7 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
     let (tasks, run) = work(tx, &text.key)?;
     let why = if run.map(|r| r.id) != text.facts.run { "the session's run changed" }
         else if tasks != text.facts.tasks { "the session's task changed" }
-        else if owners(tx, &tasks)? { "its task asks its owner a question, which is theirs to answer" }
+        else if owners(tx, &tasks, &text.facts.conversation)? { "its task asks its owner a question, which is theirs to answer" }
         else { return Ok(None) };
     Ok(Some(why.into()))
 }
@@ -174,6 +187,9 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
 /// agent asked since, which a text sent before it does not answer, and would take from its owner.
 pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option<Missed>, String> {
     let facts = &text.facts;
+    if !at.run.is_empty() && takes_only_its_prompt(tx, &at.run)? {
+        return Ok(Some(Missed::CalledOff("the session takes no words but its own prompt's".into())));
+    }
     if work(tx, &text.key)?.1.is_some_and(|run| run.is_starting()) {
         return Ok(Some(Missed::NotNow("its run is starting".into())));
     }
@@ -200,15 +216,16 @@ pub(super) fn turned(tx: &Transaction, text: &Kept, at: &Front) -> Result<Option
 pub(crate) fn heard(app: &Shared, key: &str, ev: &Value, sender: &str) {
     let why = match ev["event"].as_str() {
         Some("UserPromptSubmit") if sender == HUMAN && ev["own"] != true => PROMPTED,
+        // a human's prompt it missed as it restarted would stand behind this one, seen by nobody
+        Some("UserPromptSubmit") if !app.dispatcher.later.settled() => "a prompt went into it while terminumd was starting, and one before it may not have been heard",
         Some("PostToolUse") if ev["tool"].as_str().is_some_and(asks_in_dialog) => "a human answered its question meanwhile",
         _ => return,
     };
-    if !app.boss.text_waits(key) {
-        return;
-    }
-    let (app, key) = (app.clone(), key.to_string());
+    // the text that waits as the hook comes, not one sent after it
+    let Some(id) = app.boss.waits.lock().get(key).copied() else { return };
+    let app = app.clone();
     tokio::spawn(async move {
-        if let Err(error) = store(&app, move |tx| drop_all(tx, "pane_key", &key, why)).await {
+        if let Err(error) = store(&app, move |tx| get(tx, id)?.map_or(Ok(()), |text| drop_it(tx, &text, why))).await {
             tracing::warn!(event = "boss.kept", %error);
         }
         let _ = super::read(&app).await;
@@ -233,14 +250,14 @@ pub(super) fn went(tx: &Transaction, id: i64, row: i64, outcome: Outcome, words:
     journal::end(tx, row, outcome, words, None, ops::now()).map(drop)
 }
 
-/// A try is about to type `id`: the row of the journal that will say how it ended is `sent`'s own call's, else a new one.
-/// Refused, with why, where the text no longer stands.
+/// A try is about to type `id`, or to send what it pasted: the row of the journal that will say how it ended is `sent`'s own
+/// call's, else a new one. Refused, with why, where the text no longer stands.
 pub(crate) fn claim(app: &Shared, tx: &Transaction, id: i64, sent: Option<i64>) -> Result<i64, String> {
     let text = get(tx, id)?.ok_or("it was cancelled, or another took its place")?;
     if let Some(why) = ends(app, tx, &text, ops::now())? {
         return Err(why);
     }
-    let row = match sent {
+    let row = match text.typing.or(sent) {
         Some(row) => row,
         None => journal::open(tx, &text.project, &New { typed: Some(&text.text), lasting: true, ..told(&text, "Kept text typed") }, ops::now())?,
     };

@@ -94,7 +94,7 @@ async fn ac285_a_record_that_came_back_since_the_press_decides_at_the_gate() {
     let (server, pane, key) = (&stage.app.tmux.local, stage.pane.as_str(), stage.key());
     let over = "claude conv-1 t1 over";
     stage.marked(over);
-    let typed = || gate::deliver_theirs(&stage.app, server, pane, gate::Admitted { mark: None, turn: Some(over) }, "API-1", "API-1: words", std::time::Instant::now());
+    let typed = || gate::deliver_theirs(&stage.app, server, pane, gate::Admitted { turn: Some(over), ..gate::Admitted::default() }, "API-1", "API-1: words", std::time::Instant::now());
     let why = |r: Result<(), gate::Undelivered>| r.err().map(|u| (u.miss.to_string(), u.pasted));
     // the mark admitted the press; its hooks say a prompt before the gate types
     stage.app.hooks.apply(&key, &json!({"agent": "claude", "event": "UserPromptSubmit", "session": "conv-1", "turn": "t2"}), std::time::Instant::now());
@@ -114,7 +114,7 @@ async fn ac285_tmux_judges_the_mark_again_as_it_types() {
     let stage = Theirs::new("answer-mark-moved", "claude", "").await;
     let (server, pane) = (&stage.app.tmux.local, stage.pane.as_str());
     let (over, next) = ("claude conv-1 t1 over", "claude conv-1 t2 working");
-    let typed = || gate::deliver_theirs(&stage.app, server, pane, gate::Admitted { mark: None, turn: Some(over) }, "API-1", "API-1: words", std::time::Instant::now());
+    let typed = || gate::deliver_theirs(&stage.app, server, pane, gate::Admitted { turn: Some(over), ..gate::Admitted::default() }, "API-1", "API-1: words", std::time::Instant::now());
     // admitted by a mark that a prompt has replaced since: tmux refuses the paste
     stage.marked(next);
     let missed = typed().await.expect_err("refused");

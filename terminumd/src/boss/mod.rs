@@ -70,8 +70,8 @@ pub struct Boss {
     pub(crate) searching: tokio::sync::Mutex<()>,
     /// one text is sent or tried at a time, for all projects (AC-322)
     pub(crate) sending: tokio::sync::Mutex<()>,
-    /// the panes a kept text waits for
-    waits: Mutex<HashSet<String>>,
+    /// the panes a kept text waits for, each with its text
+    waits: Mutex<HashMap<String, i64>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
     opening: tokio::sync::Mutex<()>,
 }
@@ -104,7 +104,7 @@ impl Boss {
 
     /// Whether a text of a Boss's is kept for pane `key` (AC-322).
     pub fn text_waits(&self, key: &str) -> bool {
-        self.waits.lock().contains(key)
+        self.waits.lock().contains_key(key)
     }
 
     /// The row of `project`'s seat; none where it never had a Boss.
@@ -232,7 +232,7 @@ async fn beat(app: &Shared) -> Result<bool, String> {
 
 /// The seats as they stand and the panes kept texts wait for, kept in memory; the pages hear of a row that changed.
 async fn read(app: &Shared) -> Result<Vec<Seat>, String> {
-    let (seats, waits) = store(app, |tx| Ok((seat::all(tx)?, kept::all(tx)?.into_iter().map(|(_, key)| key).collect::<HashSet<_>>()))).await?;
+    let (seats, waits) = store(app, |tx| Ok((seat::all(tx)?, kept::all(tx)?.into_iter().map(|(id, key)| (key, id)).collect::<HashMap<_, _>>()))).await?;
     if std::mem::replace(&mut *app.boss.waits.lock(), waits.clone()) != waits {
         app.dirty.notify_one();                    // the list's rows say it
     }

@@ -50,6 +50,11 @@ fn living(tx: &Transaction) -> Result<Vec<(i64, String)>, String> {
     rows(tx, "SELECT id, pane_key FROM session_lives WHERE gone = 0", [], |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
+/// The stay of the session in pane `key` in the project it is in now.
+pub fn stay(tx: &Transaction, key: &str) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT s.id FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE l.pane_key = ?1 AND l.gone = 0 AND s.ended_at IS NULL", [key], |r| r.get(0)).optional().map_err(sql)
+}
+
 /// Ends the stays that are over and begins the new ones: nothing is written when nothing moved.
 pub fn settled(tx: &Transaction, saved: &Saved, now: i64) -> Result<(), String> {
     let members = || saved.list.iter().flat_map(|p| p.members.iter().map(|key| (key.as_str(), p.id.as_str())));

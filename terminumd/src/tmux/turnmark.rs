@@ -10,6 +10,8 @@ use crate::termtext::good_id;
 pub const OPTION: &str = "@terminum-turn";
 const WORKING: &str = "working";
 const OVER: &str = "over";
+/// Over, its last message a question to the user (terminum-boss.md AC-322).
+const ASKED: &str = "asked";
 /// In a turn's place when the agent named none: such a turn is never over.
 const NO_TURN: &str = "-";
 
@@ -21,6 +23,8 @@ pub struct Mark {
     /// "" when the agent named none
     pub turn: String,
     pub over: bool,
+    /// it ended leaving a question to the user
+    pub asks: bool,
 }
 
 /// Whether a mark may hold these words: IDs of an ID's shape, as the mark stands in tmux formats and commands, where
@@ -35,6 +39,11 @@ pub fn value(agent: &str, session: &str, turn: &str, over: bool) -> Option<Strin
     let agent = hookstate::agent(agent)?;
     let turn = if turn.is_empty() { NO_TURN } else { turn };
     fits(session, turn, over).then(|| format!("{agent} {session} {turn} {}", if over { OVER } else { WORKING }))
+}
+
+/// The mark `over`, made by `value`, of a turn that ended leaving a question to the user.
+pub fn asked(over: &str) -> String {
+    format!("{}{ASKED}", over.strip_suffix(OVER).unwrap_or(over))
 }
 
 /// The tmux format that is true while the pane's mark names `agent`'s conversation `session`, whatever its turn.
@@ -54,11 +63,11 @@ pub fn parse(value: &str) -> Option<Mark> {
     let [agent, session, turn, state] = words[..] else { return None };
     let agent = hookstate::agent(agent)?;
     let over = match state {
-        OVER => true,
+        OVER | ASKED => true,
         WORKING => false,
         _ => return None,
     };
-    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over })
+    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over, asks: state == ASKED })
 }
 
 /// The mark `pane` carries, as tmux gives it ("": none); `parse` reads it.
@@ -97,8 +106,10 @@ mod tests {
 
     #[test]
     fn ac285_a_mark_is_read_back_only_as_it_was_written() {
-        assert_eq!(parse("claude 0a1b-22 t-1 over"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true }));
-        assert_eq!(parse("codex s1 - working"), Some(Mark { agent: "codex", session: "s1".into(), turn: String::new(), over: false }));
+        assert_eq!(parse("claude 0a1b-22 t-1 over"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true, asks: false }));
+        assert_eq!(asked("claude 0a1b-22 t-1 over"), "claude 0a1b-22 t-1 asked");
+        assert_eq!(parse("claude 0a1b-22 t-1 asked"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true, asks: true }));
+        assert_eq!(parse("codex s1 - working"), Some(Mark { agent: "codex", session: "s1".into(), turn: String::new(), over: false, asks: false }));
         for other in ["", "claude s1 t1", "claude s1 t1 done", "vim s1 t1 over", "claude s1 t1 over more", "claude  s1 t1 over", "claude #(x) t1 over", "claude s1 - over"] {
             assert_eq!(parse(other), None, "{other:?}");
         }
