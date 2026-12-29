@@ -35,7 +35,7 @@ pub struct Saved {
     pub list: Vec<Project>,
     pub servers: BTreeMap<String, String>,
     pub order: Vec<String>,
-    /// the tmux servers made again since the last write: their panes' new keys are in `list` already
+    /// the tmux servers made again, or started anew, since the last write: their panes' new keys are in `list` already
     #[serde(skip)]
     pub restored: Vec<crate::boss::lives::Restored>,
 }
@@ -68,7 +68,7 @@ pub fn write(tx: &Transaction, saved: &Saved) -> Result<(), String> {
             tx.execute("INSERT INTO project_members (project, pane_key, place) VALUES (?1, ?2, ?3)", (&p.id, key, at as i64)).map_err(sql)?;
         }
     }
-    crate::boss::lives::settled(tx, saved, crate::transcript::ask::now_ms())?;
+    crate::boss::lives::settled(tx, saved, crate::inputs::now_ms())?;
     tx.execute("DELETE FROM servers", []).map_err(sql)?;
     for (start, id) in &saved.servers {
         tx.execute("INSERT INTO servers (start, terminum_id) VALUES (?1, ?2)", (start, id)).map_err(sql)?;

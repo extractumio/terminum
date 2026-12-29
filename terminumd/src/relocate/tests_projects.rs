@@ -75,6 +75,8 @@ fn split(tag: &str) -> Fixture {
                 VALUES ('web', 1, '{WEB}-r', '{WEB} report', 's', 'human', 'worker', '{K7}', '{web}', 2, 2, '{WEB} found');
             INSERT INTO session_lives (id, pane_key, project) VALUES (70, '{K3}', 'api'), (71, '{K7}', 'web');
             INSERT INTO session_stays (life, project, pane_key, began_at) VALUES (70, 'api', '{K3}', 1), (71, 'web', '{K7}', 1);
+            INSERT INTO session_lives (id, pane_key, project, gone) VALUES (72, '{K7}', 'api', 1);
+            INSERT INTO session_stays (life, project, pane_key, began_at, ended_at) VALUES (72, 'api', '{K7}', 1, 2);
             INSERT INTO conversations (id, agent, session, path) VALUES (70, 'claude', 'talk', '/Users/alex/.claude/projects/api/talk.jsonl'), (71, 'claude', '{WEB}-talk', '/Users/alex/{WEB}.jsonl');
             INSERT INTO conversation_runs (conversation, life, began_at) VALUES (70, 70, 1), (71, 71, 1);
             INSERT INTO conversation_turns (conversation, turn, sender) VALUES (70, 'p1', 'human'), (71, '{WEB}-p1', 'human');",
@@ -174,6 +176,8 @@ fn ac297_keep_only_the_named_projects() {
     assert_eq!(rows(&db, "SELECT CAST(COUNT(*) AS TEXT) FROM supervisor_line_failures"), ["0"]);
     assert_eq!(rows(&db, "SELECT l.pane_key || ' ' || c.session || ' ' || t.turn FROM conversations c JOIN conversation_turns t ON t.conversation = c.id JOIN conversation_runs r ON r.conversation = c.id JOIN session_lives l ON l.id = r.life"),
         ["tmux:mac:default:%3 talk p1"], "a kept session's conversation goes with it, a removed one's is gone");
+    assert_eq!(rows(&db, "SELECT l.pane_key || ' ' || s.pane_key FROM session_lives l JOIN session_stays s ON s.life = l.id WHERE l.gone = 1"), ["tmux:mac:default:%7 tmux:mac:default:%7"],
+        "a kept project's session of before stays, though its number is a removed project's pane today");
     assert!(rows(&db, "SELECT id FROM users").iter().all(|u| u != "agent:pool:ag-web"), "a removed project's agent's user goes");
     let kept: BTreeSet<&str> = ["tmux:mac:default:%3", "tmux:local:main:%1", "tmux:mac:default:%11"].into();
     assert_eq!(rows(&db, "SELECT pane FROM messages WHERE text = 'api note'"), ["tmux:mac:default:%11"], "a pane of no member project that only api names is api's");

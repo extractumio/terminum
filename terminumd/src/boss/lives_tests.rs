@@ -37,7 +37,11 @@ fn put(s: &Store, saved: &Saved, now: i64) {
 }
 
 fn hears(s: &Store, key: &str, session: &str, began: Began, at: i64) {
-    let h = Heard { key: key.into(), agent: "claude".into(), session: session.into(), path: format!("/t/{session}.jsonl"), began, turn: Some((format!("p{at}"), "human".into())), at };
+    heard_as(s, key, session, began, Some((format!("p{at}"), "human".into())), at);
+}
+
+fn heard_as(s: &Store, key: &str, session: &str, began: Began, turn: Option<(String, String)>, at: i64) {
+    let h = Heard { key: key.into(), agent: "claude".into(), session: session.into(), path: format!("/t/{session}.jsonl"), began, turn, at };
     s.with(|tx| heard(tx, &h)).unwrap();
 }
 
@@ -113,7 +117,9 @@ fn ac330_a_server_started_anew_gives_its_numbers_to_other_sessions() {
     put(&s, &saved(&[PANE], &[], "i"), 10_000);
     hears(&s, PANE, "one", Began::Anew, 11_000);
     // the same number in the same project, on a server of another identity
-    put(&s, &saved(&[PANE], &[], "i2"), 20_000);
+    let mut anew = saved(&[PANE], &[], "i2");
+    anew.restored = vec![(SERVER.into(), Vec::new())];
+    put(&s, &anew, 20_000);
     hears(&s, PANE, "two", Began::Anew, 21_000);
     assert_eq!(of(&s, "b"), [one(PANE, false, &[("one", &[(8000, 20_000)])]), one(PANE, true, &[("two", &[(18_000, FOREVER)])])]);
 }
@@ -140,7 +146,7 @@ fn ac330_a_conversation_is_where_it_was_heard_last() {
     // a pane of no project alone is not kept
     hears(&s, "tmux:local:t:%8", "stranger", Began::Anew, 41_000);
     assert_eq!(s.with(|tx| tx.query_row("SELECT count(*) FROM conversations", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 3);
-    assert_eq!(s.with(|tx| senders(tx, 1, &["p11000".into(), "p99".into()])).unwrap(), [("p11000".to_string(), "human".to_string())].into());
+    assert_eq!(s.with(|tx| senders(tx, &[(1, vec!["p11000".into(), "p99".into()])])).unwrap()[&1], [("p11000".to_string(), "human".to_string())].into());
 }
 
 #[test]
@@ -162,8 +168,8 @@ fn ac330_what_is_known_of_a_session_goes_thirty_days_after_it_closed() {
     put(&s, &saved(&["tmux:local:t:%4"], &[], "i"), DAY + 2 * KEPT_MS + 2);
     assert_eq!((count("session_lives"), count("conversations"), count("conversation_turns")), (2, 1, 1), "its pane too, whose cursors they are");
     let (chapter, all) = s.with(|tx| chapter(tx, "b", 1)).unwrap();
-    let chapter = chapter.unwrap();
-    assert_eq!((chapter.session.as_str(), all, chapter.spans), ("two", 1, vec![(-1000, FOREVER)]), "while it was the chapter");
+    let chapter = chapter.unwrap().talks.remove(0);
+    assert_eq!((chapter.session.as_str(), all, chapter.spans), ("two", 1, vec![(8000, DAY + KEPT_MS + 1)]), "while it was the chapter, and ran in the project's pane");
     assert_eq!(s.with(|tx| Ok(super::chapter(tx, "b", 2)?.0)).unwrap(), None);
 }
 
@@ -197,4 +203,57 @@ fn ac330_a_session_older_than_what_is_kept_of_it_is_read_from_its_next_prompt_on
     hears(&s, PANE, "two", Began::Anew, 60_000);
     assert_eq!(of(&s, "b")[0].2[1], ("two".to_string(), vec![(0, FOREVER)]));
     assert!(of(&s, "w")[0].2.is_empty());
+}
+
+#[test]
+fn ac330_a_conversation_resumed_in_another_pane_is_there_from_the_moment_its_agent_says_so() {
+    let s = store_of("resumed");
+    put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
+    hears(&s, PANE, "one", Began::Anew, 11_000);
+    // its start is heard before its first prompt: nothing of the second before it is the other project's
+    heard_as(&s, OTHER, "one", Began::Before, None, 20_000);
+    assert_eq!(of(&s, "b"), [one(PANE, true, &[("one", &[(8000, 20_000)])])]);
+    assert_eq!(of(&s, "w"), [one(OTHER, true, &[("one", &[(20_000, FOREVER)])])]);
+}
+
+#[test]
+fn ac330_a_session_came_from_another_project_though_that_one_is_deleted() {
+    let s = store_of("deleted");
+    s.with(|tx| write(tx, &saved(&[OTHER], &[PANE], "i"))).unwrap();
+    s.with(|tx| write(tx, &saved(&[OTHER, PANE], &[], "i"))).unwrap();
+    let came = |key: &str| s.with(|tx| {
+        let life = sessions(tx, "b", 0)?.into_iter().find(|s| s.key == key).unwrap().life;
+        came_at(tx, "b", life)
+    }).unwrap();
+    assert!(came(PANE).is_some() && came(OTHER).is_none());
+    let mut left = saved(&[OTHER, PANE], &[], "i");
+    left.list.remove(1);
+    s.with(|tx| write(tx, &left)).unwrap();
+    assert!(came(PANE).is_some() && came(OTHER).is_none(), "its screen may still hold what it did there");
+}
+
+#[test]
+fn ac330_a_conversation_named_alone_is_all_its_time_in_the_projects_panes() {
+    let s = store_of("alone");
+    put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
+    hears(&s, PANE, "one", Began::Anew, 11_000);
+    hears(&s, OTHER, "one", Began::Before, 20_000);
+    put(&s, &saved(&["tmux:local:t:%9"], &[OTHER], "i"), 30_000);
+    hears(&s, "tmux:local:t:%9", "one", Began::Before, 40_000);
+    let held = holding(s.with(|tx| sessions(tx, "b", 0)).unwrap(), |t| t.session == "one").unwrap();
+    assert_eq!((held.key.as_str(), held.talks.len(), &held.talks[0].spans), ("tmux:local:t:%9", 1, &vec![(8000, 18_000), (38_000, FOREVER)]), "never the other project's between");
+    assert!(holding(s.with(|tx| sessions(tx, "b", 0)).unwrap(), |t| t.session == "none").is_none());
+}
+
+#[test]
+fn ac330_a_chapters_conversation_taken_up_in_another_pane_is_no_chapters_there() {
+    let s = store_of("chapter-gone");
+    put(&s, &saved(&[PANE], &[OTHER], "i"), 10_000);
+    hears(&s, PANE, "seat", Began::Anew, 11_000);
+    s.with(|tx| tx.execute("INSERT INTO boss_chapters (project, session, cause, began_at) VALUES ('b', 'seat', 'turned on', 11)", []).map(drop).map_err(sql)).unwrap();
+    let spans = || s.with(|tx| Ok(chapter(tx, "b", 1)?.0)).unwrap().map(|c| c.talks[0].spans.clone());
+    assert_eq!(spans(), Some(vec![(9000, FOREVER)]));
+    // the chapter is still open as another project's pane resumes its conversation
+    hears(&s, OTHER, "seat", Began::Before, 20_000);
+    assert_eq!(spans(), Some(vec![(9000, 18_000)]));
 }

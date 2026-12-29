@@ -13,11 +13,12 @@ CREATE TABLE session_lives (
 );
 CREATE UNIQUE INDEX session_lives_key ON session_lives (pane_key) WHERE gone = 0;
 
--- When it was in which project, and its pane's key then, which a tmux server made again changes; `ended_at` NULL: it is.
+-- When it was in which project, none once that was deleted, and its pane's key then, which a tmux server made again
+-- changes; `ended_at` NULL: it is.
 CREATE TABLE session_stays (
   id INTEGER PRIMARY KEY,
   life INTEGER NOT NULL REFERENCES session_lives ON DELETE CASCADE,
-  project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
+  project TEXT REFERENCES projects ON DELETE SET NULL,
   pane_key TEXT NOT NULL,
   began_at INTEGER NOT NULL,
   ended_at INTEGER

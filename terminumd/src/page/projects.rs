@@ -72,7 +72,7 @@ pub struct Projects {
     pub untold: Arc<AtomicBool>,
     /// the session list's order, projects and tmux groups together ("p:<id>", "g:<group>"): every page's
     order: Vec<String>,
-    /// the tmux servers made again whose panes' new keys the store does not know yet
+    /// the tmux servers made again, or started anew, whose panes' new keys the store does not know yet
     restored: Vec<crate::boss::lives::Restored>,
 }
 
@@ -351,6 +351,9 @@ impl Projects {
         let adopted = identity.is_some() && was.is_none();
         let anew = matches!((&was, identity), (Some(old), Some(now)) if old != now);
         let fresh: HashSet<String> = self.fresh.keys().cloned().collect();
+        if anew {
+            self.restored.push((prefix.to_string(), Vec::new()));       // none of its panes was made again
+        }
         let gone = if adopted { 0 } else { self.prune(|m| !m.starts_with(prefix) || (!anew && (live.contains(m) || fresh.contains(m)))) };
         (adopted || anew || gone > 0, if adopted { Closed::None } else if anew { Closed::All } else { Closed::NotLive })
     }

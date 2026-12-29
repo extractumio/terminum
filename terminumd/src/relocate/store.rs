@@ -16,6 +16,8 @@ use super::Report;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Key,
+    /// a pane's key as it was: which project's row it is says the row, never the pane of that number today
+    Past,
     Prefix,
     /// a host's name, `local` the server's own machine
     Host,
@@ -37,8 +39,8 @@ const COLUMNS: [(&str, &str, Kind, OnDrop); 21] = [
     ("runs", "host", Kind::HostOrNull, OnDrop::Row),
     ("project_members", "pane_key", Kind::Key, OnDrop::Row),
     ("supervisor_panes", "pane_key", Kind::Key, OnDrop::Row),
-    ("session_lives", "pane_key", Kind::Key, OnDrop::Row),
-    ("session_stays", "pane_key", Kind::Key, OnDrop::Row),
+    ("session_lives", "pane_key", Kind::Past, OnDrop::Row),
+    ("session_stays", "pane_key", Kind::Past, OnDrop::Row),
     ("messages", "pane", Kind::Key, OnDrop::Row),
     ("messages", "host", Kind::Host, OnDrop::Row),
     ("inputs", "pane", Kind::Key, OnDrop::Row),
@@ -100,6 +102,11 @@ pub fn host_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
     COLUMNS.into_iter().filter(|c| matches!(c.2, Kind::Host | Kind::HostOrNull)).map(|c| (c.0, c.1))
 }
 
+/// Whether `table`'s `column` holds panes as they were (`Kind::Past`).
+pub(super) fn of_past(table: &str, column: &str) -> bool {
+    COLUMNS.iter().any(|c| (c.0, c.1) == (table, column) && c.2 == Kind::Past)
+}
+
 /// Every host name the store holds in a host column.
 pub fn hosts(conn: &Connection) -> Result<BTreeSet<String>, String> {
     let mut out = BTreeSet::new();
@@ -112,7 +119,7 @@ pub fn hosts(conn: &Connection) -> Result<BTreeSet<String>, String> {
 /// Every server id the store names in a structured column.
 pub fn seen(conn: &Connection) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
-    for (table, column, _, _) in COLUMNS.iter().filter(|c| matches!(c.2, Kind::Key | Kind::Prefix)) {
+    for (table, column, _, _) in COLUMNS.iter().filter(|c| matches!(c.2, Kind::Key | Kind::Past | Kind::Prefix)) {
         ids.extend(distinct(conn, table, column)?.iter().filter_map(|v| super::leftover::id_of_key(v)));
     }
     Ok(ids)
@@ -167,6 +174,7 @@ fn column(tx: &Transaction, map: &Map, (table, column, kind, on_drop): (&str, &s
                 (Some(new), Some(keeps)) => Fate::To(if keeps { new } else { String::new() }),
                 _ => map.key(v),
             },
+            (Kind::Past, Some(v)) => map.server_key(v),
             (Kind::Prefix, Some(v)) => map.prefix(v),
             (Kind::Host, Some(v)) => map.host(v),
             (Kind::HostOrNull, v) => map.host_or_local(v),
