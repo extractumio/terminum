@@ -122,7 +122,7 @@ def main():
             tmux("kill-pane", "-t", key.rsplit(":", 1)[1])
 
         key, _, closed_id = link_task("claude", "s-closed")
-        live_key, _, live_id = link_task("claude", "s-live")
+        live_key, live_hook, live_id = link_task("claude", "s-live")
         closed_event = waiting_comment(closed_id, "close this pane")
         live_event = waiting_comment(live_id, "this pane stays open")
         tmux("kill-window", "-t", key.rsplit(":", 1)[1])
@@ -144,7 +144,19 @@ def main():
         check("AC-209 recorded notice outcomes survive a terminumd restart", mark(closed_id, closed_event) == "not")
 
         ws = t.page()
-        wait_layout(ws, lambda gs: bool(gs), 5)
+        wait_layout(ws, lambda gs: any(i["id"] == live_key and i.get("agent") == "claude" for g in gs for i in g["items"]), 8)
+        event = waiting_comment(live_id, "before the first hook after the restart")
+        check("AC-209 a comment before the agent's first hook after a restart waits: its hook marked the pane",
+              mark(live_id, event) == "waiting" and not told_of(live_id), told_of(live_id))
+        out = live_hook({"hook_event_name": "PostToolBatch", "prompt_id": "p1", "tool_name": "Bash"})
+        heard = wait_for(lambda: mark(live_id, event), lambda m: m == "told", 5, 0.1, last=True)
+        check("AC-209 the agent's next tool call after the restart hears it",
+              f"[terminum] {live_id} has a new comment by a human" in out.stdout and heard == "told", (out, heard))
+        live_hook({"hook_event_name": "SessionEnd", "reason": "other"})
+        st, kept = call(f"/api/tasks/{live_id}/comments", "POST", {"text": "no hooks speak here now"})
+        refused = wait_for(lambda: mark(live_id, kept["event"]), lambda m: m == "not", 5, 0.1, last=True)
+        check("AC-209 an agent whose hooks do not speak, in a pane whose last agent's did, is said at once as not told",
+              refused == "not" and any("its agent's hooks do not reach terminum" in e["text"] for e in told_of(live_id)), told_of(live_id))
         tmux("kill-window", "-t", live_key.rsplit(":", 1)[1])
         last_pane = tmux("display", "-p", "-t", "main:", "#{pane_id}").strip()
         _, _, last_id = link_task("claude", "s-last", last_pane)
