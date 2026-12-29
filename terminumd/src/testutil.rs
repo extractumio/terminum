@@ -167,6 +167,10 @@ impl std::io::Write for Logs {
 }
 
 pub fn logs() -> (Logs, tracing::subscriber::DefaultGuard) {
+    // nobody's: while one subscriber alone lives, tracing asks only the thread that meets a log line first, and a test
+    // without one there would silence that line here
+    static ANOTHER: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    ANOTHER.get_or_init(|| tracing::Dispatch::new(tracing_subscriber::fmt().with_writer(std::io::sink).finish()));
     let logs = Logs::default();
     let to = logs.clone();
     let sub = tracing_subscriber::fmt().with_ansi(false).with_writer(move || to.clone()).finish();
