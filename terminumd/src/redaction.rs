@@ -9,10 +9,14 @@ const SECRET_SHAPE: [&str; 9] = ["sk-", "ghp_", "gho_", "github_pat_", "glpat-",
 /// `secretKey`), or parts side by side spell one whole (`X-API-Key`, `api_key`); never parts
 /// that only run into one (`go_to_kennel`).
 fn secretish(w: &str) -> bool {
+    let whole = letters(w);
+    if !SECRET_WORD.iter().any(|s| whole.contains(s)) {
+        return false;
+    }
     let parts = parts(w);
     SECRET_WORD.iter().any(|s| parts.iter().any(|p| p.contains(s)) || (0..parts.len()).any(|i| {
-        let mut joined = String::new();
-        parts[i..].iter().any(|p| { joined.push_str(p); joined == *s })
+        let mut rest = *s;
+        parts[i..].iter().map_while(|p| { rest = rest.strip_prefix(p.as_str())?; Some(rest) }).any(str::is_empty)
     }))
 }
 
@@ -25,8 +29,13 @@ fn shaped(v: &str) -> bool {
 /// A key without quotes before a ':' in a word (`token:abc`) is a secret's only when it ends in
 /// a secret word: an image's `secrets-manager:latest` is not one.
 fn secret_at_end(w: &str) -> bool {
-    let whole: String = parts(w).concat();
+    let whole = letters(w);
     SECRET_WORD.iter().any(|s| whole.ends_with(s))
+}
+
+/// A name without the signs in it, in small letters.
+fn letters(w: &str) -> String {
+    w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 fn parts(w: &str) -> Vec<String> {
@@ -65,22 +74,33 @@ fn hide(value: &mut serde_json::Value) {
 /// `"name":"value"` inside a word (compact JSON), `--name value` for a name like a secret's,
 /// `Bearer value`, words of a known secret's shape and private key blocks.
 pub fn redact(text: &str) -> String {
-    redacted(text, |_| String::new())
+    redacted(text, false)
 }
 
 /// `redact` with every line where it was: a value hidden over several leaves as many lines (terminum-boss.md AC-331).
 pub fn redact_lines(text: &str) -> String {
-    redacted(text, |hidden| hidden.chars().filter(|c| *c == '\n').collect())
+    redacted(text, true)
 }
 
-/// `after`: what follows a hidden part in its place.
-fn redacted(text: &str, after: impl Fn(&str) -> String) -> String {
-    let text = pem_out(text, &after);
+/// Says that `hidden` stood here; with `lines`, in as many lines.
+fn mask(out: &mut String, hidden: &str, lines: bool) {
+    out.push_str("[redacted]");
+    if lines {
+        out.extend(hidden.chars().filter(|c| *c == '\n'));
+    }
+}
+
+fn redacted(text: &str, lines: bool) -> String {
+    let text = pem_out(text, lines);
     let mut out = String::with_capacity(text.len());
     let (mut hide_next, mut named) = (false, false);
-    let mut at = 0;
+    let (mut at, mut piece_end) = (0, 0);
     while at < text.len() {
-        let piece = text[at..].split_inclusive(char::is_whitespace).next().expect("remaining text");
+        // looked for once a word, however many values are hidden in it
+        if at >= piece_end {
+            piece_end = at + text[at..].split_inclusive(char::is_whitespace).next().expect("remaining text").len();
+        }
+        let piece = &text[at..piece_end];
         let word = piece.trim_end_matches(char::is_whitespace);
         let bare = word.trim_matches(|c: char| "'\"`(),;".contains(c));
         if word.is_empty() {
@@ -97,8 +117,8 @@ fn redacted(text: &str, after: impl Fn(&str) -> String) -> String {
             || (word.starts_with('=') && !word.starts_with("==") && !word.starts_with("=>")));
         if spaced && word.starts_with('=') && word.len() > 1 {
             let end = value_end(&text, at + 1, None);
-            out.push_str("=[redacted]");
-            out.push_str(&after(&text[at..end]));
+            out.push('=');
+            mask(&mut out, &text[at..end], lines);
             (hide_next, at) = (false, end);
             continue;
         }
@@ -107,22 +127,22 @@ fn redacted(text: &str, after: impl Fn(&str) -> String) -> String {
         if let Some(k) = assigned.filter(|_| !value) {
             let opened = k.chars().next().filter(|q| matches!(q, '\'' | '"') && !k[1..].contains(*q));
             let end = value_end(&text, at + k.len() + 1, opened);
-            out.push_str(&format!("{k}=[redacted]{}", after(&text[at..end])));
+            out.push_str(k);
+            out.push('=');
+            mask(&mut out, &text[at..end], lines);
             (hide_next, at) = (false, end);
             continue;
         }
         if value || shaped(bare) {
             let end = value_end(&text, at, None);
-            out.push_str("[redacted]");
-            out.push_str(&after(&text[at..end]));
+            mask(&mut out, &text[at..end], lines);
             (hide_next, at) = (false, end);
             continue;
         }
-        if let Some(colon) = keyed(word) {
-            let end = json_value_end(&text, at + colon + 1);
-            out.push_str(&word[..=colon]);
-            out.push_str("[redacted]");
-            out.push_str(&after(&text[at..end]));
+        if let Some((from, to)) = valued(word) {
+            let end = to.map_or_else(|| json_value_end(&text, at + from), |to| at + to);
+            out.push_str(&word[..from]);
+            mask(&mut out, &text[at..end], lines);
             (hide_next, at) = (false, end);
             continue;
         }
@@ -161,16 +181,34 @@ fn value_end(text: &str, start: usize, inside: Option<char>) -> usize {
     text.len()
 }
 
-/// The `:` inside `word` after a key named like a secret's, with its value in the same word:
-/// `{"user":"alex","password":"a b"}`, `token:abc`.
-fn keyed(word: &str) -> Option<usize> {
+/// Where the first secret's value inside `word` begins, and ends where that is known: after the `:` of a key named like a
+/// secret's, in the same word (`{"user":"alex","password":"a b"}`, `token:abc`); or a text in quotes of a known secret's
+/// shape, whatever its key says (`{"note":"ghp_…"}`).
+fn valued(word: &str) -> Option<(usize, Option<usize>)> {
+    word.match_indices([':', '"', '\'']).find_map(|(i, sign)| {
+        if sign == ":" { keyed(word, i).then_some((i + 1, None)) } else { quoted_token(&word[i + 1..]).map(|len| (i + 1, Some(i + 1 + len))) }
+    })
+}
+
+/// Whether the `:` at `i` of `word` has a value, and a name like a secret's before it.
+fn keyed(word: &str, i: usize) -> bool {
+    /// Of a longer name its end.
+    const NAME: usize = 64;
     let b = word.as_bytes();
     // never a path's "::" (`std::token::parse`)
-    word.char_indices().filter(|&(i, c)| c == ':' && i + 1 < b.len() && b[i + 1] != b':' && (i == 0 || b[i - 1] != b':')).map(|(i, _)| i).find(|&i| {
-        let key = word[..i].rsplit(['{', ',', '[', '(']).next().unwrap_or("");
-        let bare = key.trim_matches(|c: char| "'\"` ".contains(c));
-        if key.starts_with(['"', '\'']) { secretish(bare) } else { secret_at_end(bare) }
-    })
+    if i + 1 >= b.len() || b[i + 1] == b':' || (i > 0 && b[i - 1] == b':') {
+        return false;
+    }
+    let key = word[word.floor_char_boundary(i.saturating_sub(NAME))..i].rsplit(['{', ',', '[', '(']).next().unwrap_or("");
+    let bare = key.trim_matches(|c: char| "'\"` ".contains(c));
+    if key.starts_with(['"', '\'']) { secretish(bare) } else { secret_at_end(bare) }
+}
+
+/// How long the token is that `rest` begins with, where it has a known secret's shape.
+fn quoted_token(rest: &str) -> Option<usize> {
+    let long = SECRET_SHAPE.iter().find(|s| rest.starts_with(**s))?.len() + 12;
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c))).unwrap_or(rest.len());
+    (end >= long).then_some(end)
 }
 
 /// End of a value after a key inside a word: a quoted value through its closing quote (to the
@@ -193,15 +231,14 @@ fn json_value_end(text: &str, start: usize) -> usize {
 }
 
 /// `text` with every "-----BEGIN … PRIVATE KEY-----" block replaced by "[redacted]".
-fn pem_out(text: &str, after: &impl Fn(&str) -> String) -> String {
+fn pem_out(text: &str, lines: bool) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(i) = rest.find("-----BEGIN ") {
         let Some(end) = rest[i..].find("PRIVATE KEY-----").map(|e| i + e) else { break };
         let close = rest[end + 16..].find("PRIVATE KEY-----").map_or(rest.len(), |e| end + 16 + e + 16);
         out.push_str(&rest[..i]);
-        out.push_str("[redacted]");
-        out.push_str(&after(&rest[i..close]));
+        mask(&mut out, &rest[i..close], lines);
         rest = &rest[close..];
     }
     out.push_str(rest);
@@ -257,6 +294,40 @@ mod tests {
             assert_eq!(shown.replace('\n', ""), redact(&text).replace('\n', ""));
         }
         assert_eq!(redact_lines("PASSWORD=\"a\nb\" kept\nnext"), "PASSWORD=[redacted]\n kept\nnext");
+    }
+
+    /// terminum-boss.md AC-330: a tool's input and its output are often JSON without a space.
+    #[test]
+    fn a_token_inside_compact_json_is_hidden_whatever_its_key() {
+        let pat = ["ghp", "0123456789abcdef0123"].join("_");
+        for (source, kept) in [
+            (format!(r#"{{"note":"{pat}","n":1}}"#), r#"{"note":"[redacted]","n":1}"#),
+            (format!(r#"["a","{pat}"]"#), r#"["a","[redacted]"]"#),
+            (format!(r#"{{"note":"{pat}","password":"x y"}} tail"#), r#"{"note":"[redacted]","password":[redacted]} tail"#),
+            (format!(r#"{{"password":"x y","note":"{pat}"}} tail"#), r#"{"password":[redacted],"note":"[redacted]"} tail"#),
+            (format!(r#"{{\"note\":\"{pat}\"}}"#), r#"{\"note\":\"[redacted]\"}"#),
+        ] {
+            assert_eq!(redact(&source), kept, "{source}");
+        }
+        for plain in [r#"{"file":"sk-short","n":1}"#, "docs/sk-learn-integration-guide.md", r#"{"a":"b","c":"eyJ"}"#] {
+            assert_eq!(redact(plain), plain, "{plain}");
+        }
+    }
+
+    /// terminum-boss.md AC-330: a search redacts what it finds within its ten seconds, whatever a tool printed.
+    #[test]
+    fn a_long_word_takes_time_by_its_length_alone() {
+        let took = |text: String| {
+            let from = std::time::Instant::now();
+            redact(&text);
+            from.elapsed()
+        };
+        for word in ["token-", "a-", "a:", "\"n\":1,", "\"input_tokens\":1,", "\"a", "to-ken_"] {
+            // 16 times as long: 16 times the time, where each piece read the whole word anew 256 times
+            let of = |n: usize| (0..3).map(|_| took(word.repeat(n / word.len()))).min().unwrap();
+            let (short, long) = (of(8 << 10), of(128 << 10));
+            assert!(long < short * 100, "of {word:?} 8 KB took {short:?}, 128 KB {long:?}");
+        }
     }
 
     #[test]
