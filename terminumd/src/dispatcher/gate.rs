@@ -246,13 +246,12 @@ pub(super) async fn holds(app: &Shared, server: &Server, pane: &str, asker: Opti
         Some((_, Some(_))) => return Ok(None),
         _ => {}
     }
-    let said = server.run(format!("display -p -t {pane} '#{{{}}}'", turnmark::OPTION)).await.map_err(|_| NotHeld::NotRead)?;
-    let value = said.first().map_or("", |line| line.trim());
-    match turnmark::parse(value) {
+    let value = turnmark::read(server, pane).await.map_err(|_| NotHeld::NotRead)?;
+    match turnmark::parse(&value) {
         None => Err(NotHeld::NotHeard),
         Some(mark) if mark.session != asker => Err(NotHeld::Other),
         Some(mark) if !mark.over => Err(NotHeld::NoEnd),
-        Some(_) => Ok(Some(value.to_string())),
+        Some(_) => Ok(Some(value)),
     }
 }
 

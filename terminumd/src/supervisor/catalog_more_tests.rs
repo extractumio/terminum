@@ -44,10 +44,14 @@ fn ac212_surface_touches_fire_on_tasks_matching_t2_or_t3_in_the_window() {
 }
 
 #[test]
-fn ac212_review_missing_fires_on_verify_notices_only() {
+fn ac212_review_missing_fires_on_verify_and_on_a_task_done_without_its_review() {
     let f = Fixture::new("review-missing-off");
     configured(&f, false);
-    assert_eq!(run(&f, "arch.review_missing").1, ["Project integration is off."]);
+    f.task("landed", Some("Feature"), "P2", "DONE", NOW - 3 * DAY);
+    let supervisor = f.store.with(|tx| crate::roles::supervisor::author(tx, PROJECT)).unwrap();
+    f.event("landed", NOW - DAY, &supervisor, "comment", "It is DONE without an approved design review",
+        Some(json!({"design_gate": "review_missing", "landed": true})));
+    assert_eq!(run(&f, "arch.review_missing").0, [("landed".into(), 1.0)], "with integration off too");
 
     let f = Fixture::new("review-missing");
     configured(&f, true);

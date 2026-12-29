@@ -63,6 +63,7 @@ struct Screen {
     value: serde_json::Value,
     experiments: Vec<serde_json::Value>,
     holds: Vec<super::holds::Hold>,
+    design_reviews: Vec<serde_json::Value>,
     breakers: Vec<super::breakers::Open>,
     outcomes: Vec<super::outcomes::Score>,
     scorecard: serde_json::Value,
@@ -130,7 +131,7 @@ async fn screen(State(app): State<Shared>, Path(id): Path<String>, Query(query):
         let saved = settings::read(tx, &id)?.settings;
         let probes = if page.investigations_enabled { super::probes::statuses(tx, &id, at)? } else { Vec::new() };
         Ok(Screen { project_name, value: super::experiment_value::read(tx,&id,at)?, attention: attention(tx,&id,at)?, experiments: super::experiments::report(tx, &id)?, scorecard: super::measures::read(tx, &id, at, &spending)?,
-            holds: super::holds::list(tx, &id)?,
+            holds: super::holds::list(tx, &id)?, design_reviews: super::design_gates::reviews::shown(tx, &id, at)?,
             indicators: indicators(tx, &id, at, &saved)?,
             outside_indicators: outside_indicators::read(tx, &id, at, &saved.charter.outside_indicators)?,
             signals: page,

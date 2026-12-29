@@ -17,6 +17,7 @@ use super::gate;
 use super::places::linked_panes;
 use super::{runs, store, waits};
 use crate::app::Shared;
+use crate::supervisor::design_gates;
 use crate::tasks::api::{answer, told};
 use crate::tasks::ops;
 use crate::tasks::store::HUMAN;
@@ -212,12 +213,17 @@ async fn pressed(app: &Shared, id: &str, body: Press) -> Result<Value, String> {
         Choice::Accept => return store(app, move |tx| accept(tx, &wanted, &a, &text, &files)).await,
         _ => {}
     }
-    let pressed = a.clone();
+    let (mut pressed, said, attached) = (a.clone(), text.clone(), files.clone());
     let found = store(app, move |tx| {
         let t = ops::get(tx, &wanted)?;
         choices::still_waits(tx, &t, &q)?;
         if kept::has(tx, &t.key)? {
             return Err(kept::ALREADY.to_string());
+        }
+        // words on a design's sign-off ask for changes: silence and doubt approve nothing (terminum-supervisor.md AC-251)
+        if pressed.choice == Choice::Answer && design_gates::asks_sign_off(tx, &t.key, &q)? {
+            comments::keep_human_comment(tx, &t.id, &said, &attached, ops::now())?;
+            (pressed.choice, pressed.option) = (Choice::Option, Some(design_gates::ASKS_CHANGES.to_string()));
         }
         // the Supervisor's own card: asked by it on a task no agent ever ran or held, so no agent goes on with it; the
         // owner's option is recorded for the Supervisor to act on (terminum-supervisor.md AC-230)

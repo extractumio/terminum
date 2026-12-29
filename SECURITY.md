@@ -291,7 +291,9 @@ named project agent. Dispatcher supplies the start prompt from the task IDs and 
 words. Give up frees the slot and leaves the window. Every level refuses terminal
 input, session closure, transcript and attachment access, pool and schedule management,
 token operations and protected settings. The critical line delivers incidents at every
-level. The Supervisor starts no agent run by itself: a round is the owner's Investigate press, ended at the
+level. The Supervisor starts one kind of agent run by itself: where the owner chose a design reviewer for the
+project, Dispatcher starts a design review on that pool agent, with fixed words and task IDs, at most two per
+design. A round is the owner's Investigate press, ended at the
 project's round time limit, and Talk the owner's press. Round and Talk registration and the evidence and hold tools follow their
 own acceptance cases (`terminum-supervisor.md` AC-231, AC-232, AC-234, AC-235, AC-237–239,
 AC-244, AC-245, AC-258). Its report tools follow the level too: an Observer reads reports, an Advisor also
@@ -330,7 +332,8 @@ makes them and adds to them, an Operator also changes and deletes them (`terminu
   (`terminum-supervisor.md` AC-262).
 - **Left**: a round's agent keeps its pool command's permissions, with AC-156's risk of a
   bypassing command (`terminum-dispatcher.md` §9), so choose agents without bypass for the
-  Supervisor's tiers. An Operator can start a task whose text or comments it wrote, so the
+  Supervisor's tiers. A design reviewer reads changes another agent wrote, with its own pool command's
+  permissions: choose an agent without bypass. An Operator can start a task whose text or comments it wrote, so the
   worker it starts reads the Supervisor's words with its own pool command's permissions:
   set Advisor to keep every start a human's. A process running as the same user can change the local store, tmux
   or the commands the owner configured. The scoped tools bound model actions through terminumd.

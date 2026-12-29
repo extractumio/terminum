@@ -70,7 +70,13 @@ pub(crate) fn place(tx: &Transaction, author: &str, task: &Task, status: &str, a
 }
 
 /// `place`, its move keeping `kept` too. A task placed where it stands failed anew (failure.rs).
-pub(super) fn place_marked(tx: &Transaction, author: &str, task: &Task, status: &str, mark: Mark, kept: serde_json::Value, at: i64) -> Result<(), String> {
+/// A design's review waits for no human (terminum-supervisor.md AC-251): what would stop it for one fails it, and a
+/// failed one leaves the board, its reason on the task it was for; a human's own move stands.
+pub(super) fn place_marked(tx: &Transaction, author: &str, task: &Task, status: &str, mark: Mark, mut kept: serde_json::Value, at: i64) -> Result<(), String> {
+    let review = author != super::store::HUMAN && matches!(status, "WAIT FOR HUMAN" | "TODO" | "FAILED") && crate::supervisor::design_gates::reviews::is_card(tx, &task.key)?;
+    let stopped = review && status != "FAILED";
+    let status = if stopped { "FAILED" } else { status };
+    if stopped { kept["cause"] = json!(super::failure::Cause::Interrupted.code()); }
     if task.status == INTEGRATION {
         super::integration_queue::leave(tx, task, status, at)?;
         // A return is activity (AC-123, AC-198), even if no walk saw the wait; keep the budget already used.
@@ -98,6 +104,9 @@ pub(super) fn place_marked(tx: &Transaction, author: &str, task: &Task, status: 
         words = format!("{words}: {why}");
     }
     log(tx, &task.key, author, "move", &words, Some(&data), at)?;
+    if stopped {
+        log(tx, &task.key, author, "why", "It stopped for a human, and none answers a design's review.", None, at)?;
+    }
     if status == "IN PROGRESS" {
         super::schedules::taken(tx, &task.key)?;       // worked on again, by a RUN, in its window or by a human's own session
     }
@@ -105,5 +114,6 @@ pub(super) fn place_marked(tx: &Transaction, author: &str, task: &Task, status: 
     if matches!(status, "DONE" | "FAILED") && !anew && let Some(line) = super::closeout::made_line(tx, task)? {
         log(tx, &task.key, super::store::DISPATCHER, "told", &line, None, at)?;
     }
+    if review && task.archived_at.is_none() { super::ops::archive(tx, author, &task.id, true, at)?; }
     Ok(())
 }
