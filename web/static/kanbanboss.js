@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // The Boss tab of a project's window (terminum-boss.md AC-318, AC-319): whether a landing on the target reaches
-// production, the agent that holds the seat (only those that can), Turn on and Turn off in the window's foot, its past
-// chapters. Each answer is kept as it is given; terminumd says what stands and what is refused.
+// production, the agent that holds the seat (only those that can), Turn on and Turn off in the window's foot, its
+// constitution (bossconstitution.js), its past chapters. Each answer is kept as it is given; terminumd says what stands and what is refused.
+import { constitution } from "./bossconstitution.js";
 import { NO_CHAPTERS, bossUrl, chapterLine, panelUrl } from "./bossmenu.js";
 import { oneAtATime } from "./dialogs.js";
 import { el, part } from "./listparts.js";
@@ -26,7 +27,8 @@ export function bossWindow(box) {
   const agentRow = part("label", "fieldrow", "Agent in the seat ", agent, el("span", "colempty", FITS));
   const journal = el("a", "textkey", "Decisions");       // what it did, in the Boss panel
   const list = el("ul"), chapters = part("details", "more", el("summary", null, "Past chapters"), list);
-  const fields = part("div", "integrationgroup", question, agentRow, chapters);
+  const laws = constitution(box);
+  const fields = part("div", "integrationgroup", question, agentRow, laws.node, chapters);
   const panel = Object.assign(part("section", "projpanel", text, state, part("p", null, journal), fields, error), { id: "bosspanel", hidden: true });
   panel.dataset.tab = "boss";
   panel.setAttribute("role", "tabpanel");
@@ -36,7 +38,7 @@ export function bossWindow(box) {
   $("integrationok").after(key);
   let project = null, shown = null;
 
-  /** What terminumd answered, drawn; nothing in the tab waits unsaved, so it may be drawn at any time. */
+  /** What terminumd answered, drawn; the constitution alone waits unsaved, and draws itself. */
   function draw(v) {
     shown = v;
     const row = v.row, says = v.on ? row?.says || "The Boss is on." : v.refused ?? (row?.says || "The Boss is off.");
@@ -84,7 +86,7 @@ export function bossWindow(box) {
   document.addEventListener("projectsheard", () => { if (box.open && !panel.hidden) open(project); });
 
   return {
-    open(id) { shown = null; showError(error, ""); state.textContent = ""; return open(id); },
+    open(id) { shown = null; showError(error, ""); state.textContent = ""; laws.open(id); return open(id); },
     hide() { key.hidden = true; project = null; },
   };
 }
