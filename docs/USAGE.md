@@ -1418,7 +1418,8 @@ terminum hosts off|on|retry|remove|files-remove devbox
   per agent: installed, not found, needs Codex trust (/hooks), uses devbox's own terminum, refused
   (a terminum entry of another command), or failed and why. A host with no coding agent
   is looked at again when terminum next starts; an agent installed later gets the hooks when
-  terminum next starts or upgrades, or at once with this command.
+  terminum next starts or upgrades (on a host whose agent is older, once that is updated), or at once
+  with this command.
 - Only agents in the host's default tmux server are seen.
 - **Folder and project…** in the host's menu: the host's [+] opens a window in that folder, and,
   with a project, that window joins it (its manager), while every other session on the host

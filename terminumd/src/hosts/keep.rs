@@ -19,18 +19,14 @@ fn unlink(app: &Shared, host: &str) {
     }
 }
 
-/// This build's helper copied to the host, the agents' link of the older one up meanwhile; whether it was.
-async fn update(app: &Shared, host: &str, recipe: &[String], older: &mut Running) -> bool {
-    set(app, host, "updating", &format!("updating the helper on {host}…"));
-    // in the host's turn: no removal of the helper runs beside its copy
-    let copied = app.helper_turns.hold(host, deployment::replace(app, host, recipe, true));
-    let copied = link::telling(copied, &mut older.stdin).await;
-    match &copied {
-        Ok(()) => tracing::info!(event = "agent.updated", host, to = crate::agent::AGENT_ID),
-        Err(e) => tracing::warn!(event = "agent.update_failed", host, why = e),
-    }
-    tunnel::update_ended(app, host, copied.as_ref().err());
-    copied.is_ok()
+/// What follows a connection that was served or ended.
+enum Next {
+    /// asked anew at once
+    Again,
+    /// its ssh ended by itself
+    Closed,
+    /// nothing to wait for: an attach, the settings (`deployment::due`) or the user starts it anew
+    End,
 }
 
 pub(super) async fn keep(app: Shared, host: String) {
@@ -40,63 +36,122 @@ pub(super) async fn keep(app: Shared, host: String) {
         let Some(recipe) = super::recipe_of(&app, &host).filter(|_| files() || link::wanted(&app, &host)) else { break };
         set(&app, &host, "connecting", &format!("connecting to {host}…"));
         let to = link::link_for(&app, &host, &recipe).await;
-        let closed = match tunnel::connect(&app, &host, &recipe, to.as_ref(), files()).await {
+        let run = match tunnel::connect(&app, &host, &recipe, to.as_ref(), files()).await {
+            Ok(run) => run,
             Err(e) => {
                 tracing::warn!(event = "agent.failed", host, why = e);
-                e
-            }
-            Ok(mut run) => {
-                link::heard(&app, &host, run.said.as_ref());
-                if run.agent_id.is_empty() {
-                    unlink(&app, &host);
-                    set(&app, &host, "missing", "Agent missing");
-                    return;
-                }
-                let current = tunnel::current(&run.agent_id);
-                let mut retry = None;
-                if current {
-                    set(&app, &host, "up", "");
-                    agents::link_up(&app, &host);
-                } else {
-                    if deployment::updatable(&app, &host) && update(&app, &host, &recipe, &mut run).await {
-                        let _ = run.child.kill().await;
-                        unlink(&app, &host);
-                        continue;
-                    }
-                    set(&app, &host, "outdated", "Agent update available");
-                    retry = tunnel::update_failure(&app, &host).map(|(left, _)| left);
-                }
-                let retry = retry.into_iter().chain(tunnel::refused_retry(&app, &host)).min();
-                if !current && run.said != Some(link::Said::Up) {
-                    // nothing uses it: refused, or its link is of another protocol (runlink.rs `UP`)
-                    let _ = run.child.kill().await;
-                    drop(run);
-                    unlink(&app, &host);
-                    let Some(retry) = retry else { return };
-                    tokio::time::sleep(retry).await;
-                    continue;
-                }
-                backoff = 1;
-                // -R refused, or an update that failed: this connection (only this ssh) ends when that is tried
-                // again, so a fixed sshd brings agents back without waiting for Files' connection to break
-                let again = link::closed_or_retry(run.child.wait(), retry, &mut run.stdin).await;
-                if again {
-                    tracing::info!(event = "agent.link_retry", host);
-                    let _ = run.child.kill().await;
-                }
-                crate::remote::unregister(&app, &host, run.registered);
-                unlink(&app, &host);
-                if again {
-                    continue;
-                }
-                format!("{host}: connection closed")
+                set(&app, &host, "down", &e);
+                tokio::time::sleep(Duration::from_secs(backoff)).await;
+                backoff = (backoff * 2).min(BACKOFF_MAX);
+                continue;
             }
         };
-        set(&app, &host, "down", &closed);
-        tokio::time::sleep(Duration::from_secs(backoff)).await;
-        backoff = (backoff * 2).min(BACKOFF_MAX);
+        backoff = 1;
+        link::heard(&app, &host, run.said.as_ref());
+        let next = if run.agent_id.is_empty() {
+            unlink(&app, &host);
+            set(&app, &host, "missing", "Agent missing");
+            Next::End
+        } else if tunnel::current(&run.agent_id) {
+            serve(&app, &host, run).await
+        } else {
+            older(&app, &host, &recipe, run).await
+        };
+        match next {
+            Next::Again => {}
+            Next::Closed => {
+                set(&app, &host, "down", &format!("{host}: connection closed"));
+                tokio::time::sleep(Duration::from_secs(backoff)).await;
+            }
+            Next::End => return,
+        }
     }
     app.tunnels.0.lock().remove(&host);
     crate::remote::register(&app, &host, None);
     app.links.stop(&app, &host);
+}
+
+/// This build's helper, until its ssh ends.
+async fn serve(app: &Shared, host: &str, mut run: Running) -> Next {
+    set(app, host, "up", "");
+    agents::link_up(app, host);
+    // -R refused: this connection (only this ssh) ends at the retry time, so a fixed
+    // sshd brings agents back without waiting for Files' connection to break
+    let again = link::closed_or_retry(run.child.wait(), tunnel::refused_retry(app, host), &mut run.stdin).await;
+    if again {
+        tracing::info!(event = "agent.link_retry", host);
+        let _ = run.child.kill().await;
+    }
+    crate::remote::unregister(app, host, run.registered);
+    unlink(app, host);
+    if again { Next::Again } else { Next::Closed }
+}
+
+/// A helper of another build (AC-84): its agents' link stays while it is up, also beside an update;
+/// one with no link up carries nothing and ends before the update.
+async fn older(app: &Shared, host: &str, recipe: &[String], mut run: Running) -> Next {
+    while run.said == Some(link::Said::Up) {
+        if deployment::updatable(app, host) && update(app, host, recipe, Some(&mut run)).await {
+            let _ = run.child.kill().await;
+            unlink(app, host);
+            return Next::Again;
+        }
+        tracing::info!(event = "agent.older_kept", host, helper = run.agent_id);
+        set(app, host, "outdated", "Agent update available");
+        let closed = async {
+            tokio::select! {
+                _ = run.child.wait() => true,
+                () = deployment::until_updatable(app, host) => false,
+            }
+        };
+        if link::telling(closed, &mut run.stdin).await {
+            unlink(app, host);
+            return Next::Closed;
+        }
+    }
+    let _ = run.child.kill().await;
+    drop(run);
+    unlink(app, host);
+    if deployment::updatable(app, host) && update(app, host, recipe, None).await {
+        return Next::Again;
+    }
+    set(app, host, "outdated", "Agent update available");
+    let failed = tunnel::update_failure(app, host).map(|(left, _)| left);
+    let Some(retry) = failed.into_iter().chain(tunnel::refused_retry(app, host)).min() else { return Next::End };
+    tokio::select! {
+        () = tokio::time::sleep(retry) => {}
+        () = deployment::until_updatable(app, host) => {}
+    }
+    Next::Again
+}
+
+/// This build's helper copied to the host, beside the `older` one's agents' link; whether it was.
+async fn update(app: &Shared, host: &str, recipe: &[String], older: Option<&mut Running>) -> bool {
+    set(app, host, "updating", &format!("updating the helper on {host}…"));
+    // in the host's turn: no removal of the helper runs beside its copy
+    let copy = app.helper_turns.hold(host, deployment::replace(app, host, recipe, true));
+    tokio::pin!(copy);
+    let mut copied = None;
+    if let Some(run) = older {
+        let first = async {
+            tokio::select! {
+                done = &mut copy => Some(done),
+                _ = run.child.wait() => None,
+            }
+        };
+        copied = link::telling(first, &mut run.stdin).await;
+        if copied.is_none() {
+            unlink(app, host);   // its ssh ended: nobody is told that link is up
+        }
+    }
+    let copied = match copied {
+        Some(done) => done,
+        None => copy.await,
+    };
+    match &copied {
+        Ok(()) => tracing::info!(event = "agent.updated", host, to = crate::agent::AGENT_ID),
+        Err(e) => tracing::warn!(event = "agent.update_failed", host, why = e),
+    }
+    tunnel::update_ended(app, host, copied.as_ref().err());
+    copied.is_ok()
 }

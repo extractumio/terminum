@@ -2,6 +2,8 @@
 //! AC-83, AC-84. Permission belongs to the SSH recipe. An installed agent may
 //! change build independently of the user's Files and coding progress choices.
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 use super::{agents, link, tunnel};
@@ -99,7 +101,7 @@ pub fn shown(app: &Shared, host: &str) -> Value {
 
 /// Why an outdated helper is still there, and what is off until its update (AC-84).
 fn waits(app: &Shared, host: &str, files: bool) -> String {
-    let failed = tunnel::update_failure(app, host).map(|(_, why)| format!("Could not update the helper on {host}: {why}."));
+    let failed = tunnel::update_failure(app, host).map(|(_, why)| format!("Could not update the helper on {host}: {}.", why.trim_end_matches('.')));
     let agents = link::agents_state(app, host) == link::WAITS;
     let off: Vec<&str> = [(files, "Files"), (agents, "coding agents' states, plans and order")].into_iter().filter_map(|(off, what)| off.then_some(what)).collect();
     let off = (!off.is_empty()).then(|| format!("Off until then: {}.", off.join("; ")));
@@ -115,7 +117,14 @@ pub(super) fn updatable(app: &Shared, host: &str) -> bool {
     automatic(app) && attached(app, host).is_ok() && tunnel::update_failure(app, host).is_none()
 }
 
-/// Whether its connection must start anew for that.
+/// Until then: the setting turned on, the host attached, a failed update's wait over.
+pub(super) async fn until_updatable(app: &Shared, host: &str) {
+    while !updatable(app, host) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Whether a host whose connection ended for want of that is to be connected again.
 pub(super) fn due(app: &Shared, host: &str) -> bool {
     tunnel::state(app, host) == "outdated" && updatable(app, host)
 }

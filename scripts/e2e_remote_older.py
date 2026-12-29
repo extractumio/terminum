@@ -13,6 +13,7 @@ The older helper is this build's under another id. TM_TEST_OLDER_HELPER=<a real 
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from e2e_ws import Terminumd, check, host_group, summary, tmux_on, unix_request,
 from testrun import free_port, own  # noqa: E402
 
 PORT, LOCAL_SOCKET, REMOTE_SOCKET = free_port(), own("tm-test-olocal"), own("tm-test-oremote")
-OLD = "0123456789ab"
+OLD, V031 = "0123456789ab", "2999000cdbc1"
 # this build's helper, ready under another id; its hook and mcp are its own
 RENAMED = f"""#!/bin/sh
 real="$HOME/older/terminumd-agent"
@@ -43,6 +44,7 @@ class Host:
 
     def __init__(self, t):
         self.t, self.home, self.asked = t, os.path.join(t.root, "rh"), 0
+        self.ssh_pids, self.held = os.path.join(t.root, "ssh-pids"), os.path.join(t.root, "held")
         self.bin, self.proj = os.path.join(self.home, ".terminum", "bin"), os.path.join(self.home, "proj")
         for d in (".local/bin", ".codex", "proj", "older"):
             os.makedirs(os.path.join(self.home, d))
@@ -100,6 +102,11 @@ class Host:
         r = until(lambda: host_rec(self.t), lambda r: (r.get("agent"), r.get("agents", "").split(":")[0]) == (agent, agents), seconds)
         check(name, (r.get("agent"), r.get("agents", "").split(":")[0]) == (agent, agents) and also(), r)
 
+    def connection(self):
+        """The pid of the newest ssh that runs its helper."""
+        with open(self.ssh_pids) as f:
+            return [int(x.split()[0]) for x in f if 'f="$HOME/.terminum/bin/terminumd-agent' in x][-1]
+
     def running(self):
         """The helpers of this test's host that run."""
         listed = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout
@@ -115,7 +122,7 @@ def deployment(ws, why=""):
 def main():
     t = Terminumd(PORT, LOCAL_SOCKET)
     h = Host(t)
-    t.through_fake_ssh(h.home, REMOTE_SOCKET, os.path.join(t.root, "ssh-pids"), TMPDIR=h.home)
+    t.through_fake_ssh(h.home, REMOTE_SOCKET, h.ssh_pids, TMPDIR=h.home, FAKE_SSH_HOLD=h.held)
 
     def again():
         t.start()
@@ -154,9 +161,17 @@ def main():
         said = [json.loads(x) for x in open(os.path.join(h.proj, "mcp.out")) if x.startswith("{")]
         check("AC-99 an older helper: its agents' tools answer", any(a.get("id") == 2 and a["result"].get("isError") is False for a in said), said[-1:])
 
-        # Auto-update turned on while that link is up
+        # Auto-update turned on while that link is up, its copy held at the host
+        link = h.connection()
+        with open(h.held, "w") as f:
+            f.write("--agent-id\n")
         ws.send({"t": "autoupdateagents", "on": True})
-        h.reaches("AC-84 Auto-update turned on updates the host whose older helper is connected", "up", "up", lambda: h.helpers() != older)
+        h.reaches("AC-84 Auto-update turned on: the copy runs beside the older helper's link, not cut for it", "updating", "up", lambda: h.connection() == link)
+        h.rises("an update that runs")
+        os.kill(link, signal.SIGTERM)
+        h.reaches("AC-84 its ssh ends meanwhile: its link is not said to be up", "updating", "connecting", seconds=5)
+        os.remove(h.held)
+        h.reaches("AC-84 the update ends and its link comes back", "up", "up", lambda: h.helpers() != older)
 
         # an automatic update that fails
         t.stop()
@@ -177,6 +192,12 @@ def main():
         h.reaches("AC-84 an older helper whose forward is refused is not kept running", "outdated", "refused",
                   lambda: not until(h.running, lambda x: not x, 5))
         del t.env["FAKE_SSH_REFUSE_R"]
+
+        # v0.31.0: it says the link's words and cannot carry the link
+        t.stop()
+        h.put(RENAMED.replace(OLD, V031))
+        ws = again()
+        h.reaches("AC-84 a helper of v0.31.0 waits for Update agent", "outdated", "waits for Update agent", lambda: not until(h.running, lambda x: not x, 5))
 
         # another protocol
         t.stop()

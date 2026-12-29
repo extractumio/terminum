@@ -102,6 +102,19 @@ pub fn said(line: &str) -> Option<Said> {
     }
 }
 
+/// The helpers of v0.23.0 to v0.31.0, the releases that say `UP` and cannot carry the link alone: they
+/// end after 90 s without Files and have no task tools. Those before them say nothing of the link.
+const TOO_OLD: [&str; 18] = [
+    "75d71af0daee", "7b59190682c2", "9b5bfa6443e8", "56ecd587c596", "27987ecd57dc", "1f7716ef1293",
+    "61de1d7ea850", "527bc93d38a2", "8d1bfc25a56f", "e879dd766304", "026c24566016", "5cb4ec25ca44",
+    "946325180d36", "a6196108b5e5", "dc85f496a70d", "2441666189d7", "03ff123cefc1", "2999000cdbc1",
+];
+
+/// Whether what the helper of build `id` says of the link is not to be relied on (AC-84).
+pub(super) fn too_old(id: &str) -> bool {
+    TOO_OLD.contains(&id)
+}
+
 /// The agents state the host listing shows when its sshd refused the forward.
 pub fn refused_why(host: &str) -> String {
     format!("forwarding refused by {host}'s sshd (AllowTcpForwarding/AllowStreamLocalForwarding/DisableForwarding, or Dropbear)")

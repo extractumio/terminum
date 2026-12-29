@@ -75,6 +75,7 @@ async fn ac84_an_outdated_helper_says_what_waits_for_its_update() {
     crate::hosts::tunnel::update_ended(&app, "devbox", Some(&"no space left".to_string()));
     assert_eq!(why(), "Could not update the helper on devbox: no space left. Off until then: Files.");
     crate::hosts::tunnel::update_ended(&app, "devbox", None);
+    assert!(too_old("2999000cdbc1") && !too_old("9a30628534fa"), "v0.31.0's helper, v0.32.0's");
     record("declined");
     assert_eq!(why(), serde_json::Value::Null, "nothing is off");
     drop(app);

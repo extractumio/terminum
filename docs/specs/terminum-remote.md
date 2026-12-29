@@ -232,12 +232,12 @@ Scenario: AC-84 edge — updates require an installation
   When a connected host reports a different build
   Then the terminal works and the host menu offers Update agent and Force reinstall without copying anything
   And until then devbox's Files are off, and that helper runs for its agents' link alone (AC-99): while it says the link is up in the words of this terminumd's protocol ("terminumd-agent link: up", before it is ready), the link is kept, so its rows' states, plans, tools and order by prompts (terminum.md AC-92) go on
-  And a helper that does not is not kept running: a refused forward is asked again after its back-off (AC-99), and one that says neither "up" nor "refused" has its agents' state "waits for Update agent" in the host menu and "terminum hosts" (a missing one's: "waits for Install agent")
+  And a helper that does not is not kept running: a refused forward is asked again after its back-off (AC-99), and one that says neither "up" nor "refused", or is of v0.31.0 or older (it ends after 90 s without Files and lacks the tasks' tools), has its agents' state "waits for Update agent" in the host menu and "terminum hosts" (a missing one's: "waits for Install agent")
   And the host's group says "Agent update available in the host menu." and what is off: "Off until then: Files; coding agents' states, plans and order.", Files only while the user has it on, the agents' part only while they wait for the update (a missing agent: "Agent missing. Install it from the host menu."), and Files on a devbox pane "Open the host menu to update the agent on devbox."
   When the user presses Update agent and the installed helper is of this build by then
   Then nothing is copied: "The agent state changed. Open the host menu again."
   When the user turns on Auto-update remote agents in Settings
-  Then every attached host with a different installed build updates, including hosts already connected and those whose older helper keeps the agents' link
+  Then every attached host with a different installed build updates, including hosts already connected; an older helper's agents' link stays up until the copy is there, and shows as down at once when its ssh ends meanwhile
   And a missing helper can only be installed manually, even on a previously enabled host
   And Force reinstall replaces even the current build without changing which integrations are enabled
   When Auto-update remote agents is turned off while an automatic update runs, before it copies

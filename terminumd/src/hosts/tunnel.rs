@@ -284,6 +284,7 @@ pub(super) async fn connect(app: &Shared, host: &str, recipe: &[String], link: O
         return Err(err.trim().lines().last().map_or_else(|| "the helper did not start".to_string(), str::to_string));
     };
     if !current(&agent_id) {
+        let said = said.filter(|_| !super::link::too_old(&agent_id));
         return Ok(Running { child, agent_id, stdin, said, registered: None, _sock: sock });
     }
     // the socket appears once ssh listens; only a request answered shows the host forwards it
@@ -354,10 +355,6 @@ pub fn reconcile(app: &Shared, host: &str) {
     if app.tmux.host(host).is_none_or(|s| matches!(*s.status.lock(), crate::tmux::server::Status::Off)) {
         stop(app, host);
         return;
-    }
-    // its connection, kept for the agents' link alone, starts anew, which updates it
-    if super::deployment::due(app, host) {
-        stop(app, host);
     }
     let state = crate::hosts::files_state(app, host);
     let mut g = app.tunnels.0.lock();
