@@ -7,11 +7,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::time::{timeout_at, Instant};
 
-use super::bossasked::{kept, no_history, read, when, Asked, NO_TRANSCRIPT};
+use super::bossasked::{asked, kept, read, stands, when, why, SEAT};
 use super::bossread::turns;
 use crate::app::Shared;
-use crate::boss::lives::{self, Session};
-use crate::boss::brief::ASKS;
+use crate::boss::lives;
+use crate::boss::brief::asks;
 use crate::tasks::api::store;
 use crate::tasks::store::HUMAN;
 use crate::transcript::ask::{Answer, Ask};
@@ -26,8 +26,8 @@ const MOST: usize = 2000;
 pub(crate) const LONGEST: Duration = Duration::from_secs(8);
 
 /// The last exchanges, the oldest first, as far as they are read `within` this time; and what of the seat's past was not
-/// read for them, in words.
-pub(crate) async fn exchanges(app: &Shared, project: &str, within: Duration) -> Result<(Vec<Value>, String), String> {
+/// read for them, in words. `again`: the chapter that goes on read them before, so it has a past of its own.
+pub(crate) async fn exchanges(app: &Shared, project: &str, again: bool, within: Duration) -> Result<(Vec<Value>, String), String> {
     let p = project.to_string();
     let all = store(app, move |tx| Ok(lives::chapters(tx, &p)?.len())).await?;
     let (mut found, mut unread, until) = (Vec::new(), Vec::new(), Instant::now() + within);
@@ -38,8 +38,8 @@ pub(crate) async fn exchanges(app: &Shared, project: &str, within: Duration) -> 
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 tracing::info!(event = "boss.past", project, chapter = left, error);
-                // its own conversation the Boss has before it, and as it begins its agent has written none of it yet
-                if left < all {
+                // as a conversation begins, its agent has written none of it yet
+                if left < all || again {
                     unread.push(left.to_string());
                 }
             }
@@ -55,48 +55,72 @@ pub(crate) async fn exchanges(app: &Shared, project: &str, within: Duration) -> 
 }
 
 /// The last exchanges of chapter `n` added to `found`, the newest first, as far as they fill it: one by one, so that
-/// what was read stands where the time ends.
+/// what was read stands where the time ends, and each only while its conversation is still the seat's as it was.
 async fn of_chapter(app: &Shared, project: &str, n: usize, found: &mut Vec<Value>) -> Result<(), String> {
-    let (p, name) = (project.to_string(), format!("chapter {n}"));
-    let session = store(app, move |tx| lives::chapter(tx, &p, n)).await?.0.ok_or_else(|| no_history(&name, NO_TRANSCRIPT))?;
-    let asked = Asked { name, session: Session { open: false, ..session }, seat: true };
+    let (p, args) = (project.to_string(), json!({"session": SEAT, "chapter": n.to_string()}));
+    let (project, named) = (p.clone(), args.clone());
+    lives::caught_up(app).await?;
+    let mut asked = store(app, move |tx| asked(tx, &project, &named)).await?;
     let list = asked.session.talks.iter().map(|t| (t.clone(), Since::default())).collect();
     let mut all: Vec<(Source, Turn)> = Vec::new();
     for (reading, turns) in turns(app, &asked, list, None, usize::MAX).await? {
-        let turns = turns.map_err(|e| super::bossasked::why(&e))?;
+        let turns = turns.map_err(|e| why(&e))?;
         if turns.partial {
             return Err("it is too long to be read at once".into());
         }
         all.extend(turns.turns.into_iter().map(|t| (reading.source.clone(), t)));
     }
     let numbers: Vec<(i64, Vec<String>)> = asked.session.talks.iter().map(|t| (t.number, all.iter().filter(|(s, _)| s.number == t.number).map(|(_, turn)| turn.own.clone()).collect())).collect();
+    lives::caught_up(app).await?;
     let senders = store(app, move |tx| lives::senders(tx, &numbers)).await?;
-    // a prompt of terminumd's typed just before it ended may be heard as a human's
-    all.retain(|(s, t)| senders.get(&s.number).and_then(|of| of.get(&t.own)).is_some_and(|by| by == HUMAN) && !t.prompt.starts_with(ASKS));
+    // terminumd and the owner alone type into the seat: a prompt whose hook was not heard, on a busy machine, is the
+    // owner's unless its words are terminumd's; one of terminumd's typed as it ended may be heard as a human's
+    all.retain(|(s, t)| senders.get(&s.number).and_then(|of| of.get(&t.own)).map_or(!t.by_itself, |by| by == HUMAN) && !asks(&t.prompt));
     for (source, turn) in all.iter().rev().take(EXCHANGES - found.len()) {
-        found.push(exchange(app, &asked.session.key, n, source, turn).await?);
+        let one = exchange(app, &asked.session.key, n, source, turn).await?;
+        lives::caught_up(app).await?;
+        let (project, named) = (p.clone(), args.clone());
+        asked = store(app, move |tx| stands(tx, &project, &named, &asked).map(|()| asked)).await?;
+        found.push(one);
     }
     Ok(())
 }
 
 /// One exchange: what the owner wrote in that turn, and the Boss's last words in it.
 async fn exchange(app: &Shared, key: &str, chapter: usize, source: &Source, turn: &Turn) -> Result<Value, String> {
-    let which = Which { turn: turn.byte, kinds: vec![Kind::Prompt, Kind::Answer], agent: Some("main".into()), after: None };
-    let rows = match read(app, key, Ask::Rows(source.clone(), which, usize::MAX)).await? { Answer::Rows(Ok(Some(rows))) => rows.rows, _ => Vec::new() };
-    let mut owner = Vec::new();
-    for row in rows.iter().filter(|r| r.kind == Kind::Prompt) {
-        owner.push(whole(app, key, source, row).await?);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut after = None;
+    loop {
+        let which = Which { turn: turn.byte, kinds: vec![Kind::Prompt, Kind::Answer], agent: Some("main".into()), after: after.take() };
+        let Answer::Rows(Ok(Some(page))) = read(app, key, Ask::Rows(source.clone(), which, usize::MAX)).await? else { return Err("a turn of it could not be read".into()) };
+        rows.extend(page.rows);
+        after = page.next.filter(|_| page.partial || page.more > 0);
+        if after.is_none() {
+            break;
+        }
     }
-    let you = match rows.iter().rfind(|r| r.kind == Kind::Answer) { Some(row) => whole(app, key, source, row).await?, None => turn.words.clone() };
-    let owner = if owner.is_empty() { turn.prompt.clone() } else { owner.join("\n") };
+    let (mut owner, mut size) = (Vec::new(), 0);
+    for row in rows.iter().filter(|r| r.kind == Kind::Prompt) {
+        let (text, all) = whole(app, key, source, row).await?;
+        owner.push(text);
+        size += all;
+    }
+    let you = match rows.iter().rfind(|r| r.kind == Kind::Answer) { Some(row) => whole(app, key, source, row).await?, None => (turn.words.clone(), 0) };
     let id = Place { byte: turn.byte, ..Place::default() }.id(source.number);
-    Ok(kept(json!({"when": when(turn.at), "chapter": chapter, "turn": id, "owner": owner, "you": you})))
+    Ok(kept(json!({"when": when(turn.at), "chapter": chapter, "turn": id, "owner": first(&owner.join("\n"), size), "you": first(&you.0, you.1)})))
 }
 
-/// A row's text as far as a brief gives one, and how much it leaves out.
-async fn whole(app: &Shared, key: &str, source: &Source, row: &Row) -> Result<String, String> {
-    let Answer::Item(Ok(Some(item))) = read(app, key, Ask::Item(source.clone(), row.place.clone(), 0, MOST)).await? else { return Ok(row.text.clone()) };
-    Ok(if item.size > MOST { format!("{}… (its first {MOST} characters of {})", item.text, item.size) } else { item.text })
+/// A row's text as far as a brief gives one, and how many characters it has in all.
+async fn whole(app: &Shared, key: &str, source: &Source, row: &Row) -> Result<(String, usize), String> {
+    match read(app, key, Ask::Item(source.clone(), row.place.clone(), 0, MOST)).await? {
+        Answer::Item(Ok(Some(item))) => Ok((item.text, item.size)),
+        _ => Err("an item of it could not be read".into()),
+    }
+}
+
+/// The text of one side as a brief gives it, `size` characters in all.
+fn first(text: &str, size: usize) -> String {
+    if size > MOST { format!("{}… (its first {MOST} characters of {size})", text.chars().take(MOST).collect::<String>()) } else { text.into() }
 }
 
 #[cfg(test)]

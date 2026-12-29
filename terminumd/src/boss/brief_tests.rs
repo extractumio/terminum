@@ -42,6 +42,19 @@ fn ac320_a_chapter_owes_its_brief_from_its_beginning() {
 }
 
 #[test]
+fn ac320_a_prompt_that_never_reached_the_pane_costs_no_try() {
+    let s = running("untyped");
+    let owed = now(&s).owed.unwrap();
+    s.with(|tx| not_typed(tx, &owed)).unwrap();
+    assert_eq!(now(&s).owed, Some(owed.clone()), "refused before its try was taken");
+    types(&s, &owed, 2000).unwrap();
+    s.with(|tx| not_typed(tx, &owed)).unwrap();
+    let after = now(&s).owed.unwrap();
+    assert_eq!(after, Owed { chapter: 1, tries: 0, typed: 2000 });
+    assert!(!after.waited(2059, AGAIN_AFTER), "a tmux that refuses is asked once a minute");
+}
+
+#[test]
 fn ac320_no_prompt_is_typed_for_a_seat_that_is_off_or_elsewhere() {
     let s = running("elsewhere");
     let owed = now(&s).owed.unwrap();

@@ -108,14 +108,51 @@ async fn ac320_a_past_that_cannot_be_read_is_said_and_the_rest_is_given() {
 }
 
 #[tokio::test]
+async fn ac320_an_exchange_is_the_owners_whatever_was_not_heard_of_it() {
+    let b = Billing::new("brief-unheard");
+    b.chapter(ONE, 1);
+    // a busy machine loses an agent's hook: nobody told whose this prompt is
+    let long = "o".repeat(1500);
+    b.lab.add(&b.lab.claude(ONE), &[prompt(100, "t100", "Keep v1"), says(101, "Kept.", "end_turn"), prompt(105, "t105", "Your brief is too long."), says(106, "Shorter now.", "end_turn"),
+        prompt(110, "t110", &long), prompt(111, "t110", &long), says(112, "Both read.", "end_turn")]);
+    b.chapter(TWO, 3);
+    let past = record(&b.brief(2).await, PAST);
+    let asked: Vec<&str> = past.as_array().unwrap().iter().map(|e| e["owner"].as_str().unwrap()).collect();
+    assert_eq!(asked[..2], ["Keep v1", "Your brief is too long."], "and none of terminumd's prompts, whose words they begin like");
+    // two messages in one turn are one side of it, cut as one
+    assert!(asked.len() == 3 && asked[2].chars().count() < 2100 && asked[2].ends_with("… (its first 2000 characters of 3000)"), "{asked:?}");
+}
+
+#[tokio::test]
+async fn ac320_read_again_the_brief_says_what_it_lost_of_the_conversation_that_goes_on() {
+    let b = Billing::new("brief-again");
+    b.chapter(ONE, 1);
+    b.turn(ONE, 100, "human", "Keep v1", "Kept.");
+    assert_eq!(record(&b.brief(1).await, PAST)[0]["owner"], "Keep v1");
+    std::fs::remove_file(b.lab.claude(ONE)).unwrap();
+    assert!(b.brief(1).await.contains(&format!("{PAST}, the oldest first; chapters 1 could not be read, or not to the end: get_history says why:\nnone")));
+}
+
+#[tokio::test]
+async fn ac320_read_from_another_conversation_the_brief_is_owed_still() {
+    let b = Billing::new("brief-other");
+    b.chapter(ONE, 1);
+    let owed = || b.app.tasks.with(|tx| seat::of(tx, "api")).unwrap().unwrap().owed.is_some();
+    let other = Call { key: SEAT.into(), project: "api".into(), other: true, tool: "get_brief".into(), args: json!({"id": "brief_1"}), why: None };
+    assert!(run(&b.app, other).await.unwrap().contains("# Standing rules") && owed());
+    b.brief(1).await;
+    assert!(!owed());
+}
+
+#[tokio::test]
 async fn ac320_a_past_that_takes_too_long_is_cut_and_said() {
     let b = Billing::new("brief-slow");
     b.chapter(ONE, 1);
     b.turn(ONE, 100, "human", "Keep v1", "Kept.");
     b.chapter(TWO, 3);
-    let (past, not) = super::exchanges(&b.app, "api", std::time::Duration::ZERO).await.unwrap();
+    let (past, not) = super::exchanges(&b.app, "api", false, std::time::Duration::ZERO).await.unwrap();
     assert_eq!((past.len(), not.as_str()), (0, "; chapters 1 to 2 were not read to the end, for want of time"));
-    assert_eq!(super::exchanges(&b.app, "api", super::LONGEST).await.unwrap().0.len(), 1);
+    assert_eq!(super::exchanges(&b.app, "api", false, super::LONGEST).await.unwrap().0.len(), 1);
     assert!(super::LONGEST.as_secs() < 15, "its client gives the call 30 s, then says that terminum is not running");
 }
 
@@ -133,6 +170,7 @@ async fn ac320_a_note_is_a_row_of_the_journal_without_its_words() {
         (json!({"session": SEAT, "text": "x", "due": "18:00"}), "due is a note's: a card of a session has none"),
         (json!({"session": SEAT}), "text is required"),
         (json!({"text": "x", "due": "soon"}), "due is a time to come"),
+        (json!({"remove": "BILL-999"}), "remove is a note's ID, a number"),
     ] {
         let e = b.call("note", args.clone()).await.unwrap_err();
         assert!(e.starts_with(no), "{args}: {e}");
@@ -140,9 +178,9 @@ async fn ac320_a_note_is_a_row_of_the_journal_without_its_words() {
     let sub = Call { key: SEAT.into(), project: "api".into(), other: true, tool: "note".into(), args: json!({"text": "x"}), why: None };
     assert!(run(&b.app, sub).await.unwrap_err().starts_with("Not done: only the Boss's main agent acts"));
     let rows: Vec<(String, String, Option<String>)> = b.app.tasks.with(|tx| crate::tasks::ops::rows(tx, "SELECT outcome, result, why FROM boss_journal WHERE what = 'note' ORDER BY id", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))).unwrap();
-    assert_eq!(rows.len(), 10, "each that acts, done or refused: {rows:?}");
+    assert_eq!(rows.len(), 11, "each that acts, done or refused: {rows:?}");
     assert!(rows[0].0 == "done" && rows[0].1.starts_with("Kept as note 1, due") && rows[1].1 == "Note 1 removed." && rows[2..].iter().all(|r| r.0 == "refused"), "{rows:?}");
-    assert!(!format!("{rows:?}").contains("holiday"), "{rows:?}");
+    assert!(!format!("{rows:?}").contains("holiday") && !format!("{rows:?}").contains("BILL-999"), "{rows:?}");
 }
 
 /// The catalog itself holds none: cli/mcp_boss.rs.
