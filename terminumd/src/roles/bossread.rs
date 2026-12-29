@@ -14,8 +14,7 @@ use super::{arg, opt, Actor};
 use crate::app::Shared;
 use crate::boss::lives::{self, ITS_OWN};
 use crate::files::Refused;
-use crate::inputs::MANAGER;
-use crate::inputs::now_ms;
+use crate::inputs::{now_ms, BOSS, MANAGER};
 use crate::tasks::api::store;
 use crate::tasks::ops::sql;
 use crate::tasks::store::{DISPATCHER, HUMAN};
@@ -80,6 +79,7 @@ fn began(sender: Option<&String>, by_itself: bool, seat: bool) -> &'static str {
         Some(ITS_OWN) => "the agent itself",
         Some(HUMAN) => "the human",
         Some(MANAGER) => "a manager",
+        Some(BOSS) => "you, the Boss",
         Some(DISPATCHER) if seat => "terminumd",
         Some(DISPATCHER) => "Dispatcher",
         _ if by_itself => "the agent itself",

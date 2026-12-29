@@ -18,6 +18,8 @@ const NO_TURN: &str = "-";
 pub struct Mark {
     pub agent: &'static str,
     pub session: String,
+    /// "" when the agent named none
+    pub turn: String,
     pub over: bool,
 }
 
@@ -56,7 +58,7 @@ pub fn parse(value: &str) -> Option<Mark> {
         WORKING => false,
         _ => return None,
     };
-    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), over })
+    fits(session, turn, over).then(|| Mark { agent, session: session.to_string(), turn: if turn == NO_TURN { String::new() } else { turn.to_string() }, over })
 }
 
 /// The tmux command that takes the mark off `pane`.
@@ -89,8 +91,8 @@ mod tests {
 
     #[test]
     fn ac285_a_mark_is_read_back_only_as_it_was_written() {
-        assert_eq!(parse("claude 0a1b-22 t-1 over"), Some(Mark { agent: "claude", session: "0a1b-22".into(), over: true }));
-        assert_eq!(parse("codex s1 - working"), Some(Mark { agent: "codex", session: "s1".into(), over: false }));
+        assert_eq!(parse("claude 0a1b-22 t-1 over"), Some(Mark { agent: "claude", session: "0a1b-22".into(), turn: "t-1".into(), over: true }));
+        assert_eq!(parse("codex s1 - working"), Some(Mark { agent: "codex", session: "s1".into(), turn: String::new(), over: false }));
         for other in ["", "claude s1 t1", "claude s1 t1 done", "vim s1 t1 over", "claude s1 t1 over more", "claude  s1 t1 over", "claude #(x) t1 over", "claude s1 - over"] {
             assert_eq!(parse(other), None, "{other:?}");
         }

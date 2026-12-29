@@ -25,7 +25,7 @@ impl Press {
 
 /// Whether task `id`, or one its run would bring (a subtask, another task its live session holds), waits or failed on a
 /// question no human answered: until the Boss answers by a rule, none of its runs goes on over one.
-fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
+pub(crate) fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
     let main = ops::get(tx, id)?;
     let session = runs::last_of(tx, &main.key)?.filter(|r| !r.is_over()).map(|r| r.open).unwrap_or_default();
     let beside = session.iter().map(|id| ops::get(tx, id)).collect::<Result<Vec<_>, _>>()?;

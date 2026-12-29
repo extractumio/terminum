@@ -62,7 +62,7 @@ use crate::tasks::store::DISPATCHER;
 pub use hooks::{good_id, heard, hearing};
 pub(crate) use hooks::{queue, taking};
 /// A red batch's integration task pressed on its agent (terminum-integration.md AC-194).
-pub(crate) use api::press_integration;
+pub(crate) use api::{manager::asks_the_owner, press_integration};
 
 /// The integration queue's words for the agent of the live run of Dispatcher's that holds task `id`
 /// (terminum-integration.md AC-192): through the gate while it idles, else with its next hook. False when no such run
@@ -75,7 +75,7 @@ pub(crate) async fn tell_task_run(app: &crate::app::Shared, task: &str, text: St
     true
 }
 pub use start::resume_words;
-pub(crate) use gate::{read as read_screen, seat::{type_into as type_into_seat, Miss as SeatMiss}, MAY_STAND};
+pub(crate) use gate::{read as read_screen, seat::{type_into as type_into_seat, Miss as SeatMiss}, session::{front, type_into as type_into_session, Front, Missed, ANOTHER}, MAY_STAND};
 pub use walk::run as walking;
 
 /// The walk's beat; a gap over GAP adds nothing to a clock (AC-131).
@@ -355,6 +355,11 @@ impl<const SECS: u64> Typed<SECS> {
         let mut all = self.0.lock();
         all.retain(|(_, _, at)| at.elapsed().as_secs() < SECS);
         all.push((key.to_string(), text.to_string(), Instant::now()));
+    }
+
+    /// Whether words typed into pane `key` within `last` wait for its agent's hook to say them.
+    pub(crate) fn awaited(&self, key: &str, last: Duration) -> bool {
+        self.0.lock().iter().any(|(k, _, at)| k == key && at.elapsed() < last)
     }
 
     /// Whether a hook's `prompt` in pane `key` is what was typed there (`same_prompt`, §9); `take`: once.

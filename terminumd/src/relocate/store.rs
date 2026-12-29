@@ -34,7 +34,7 @@ enum OnDrop {
     Refuse,
 }
 
-const COLUMNS: [(&str, &str, Kind, OnDrop); 21] = [
+const COLUMNS: [(&str, &str, Kind, OnDrop); 22] = [
     ("runs", "pane_key", Kind::Key, OnDrop::Row),
     ("runs", "host", Kind::HostOrNull, OnDrop::Row),
     ("project_members", "pane_key", Kind::Key, OnDrop::Row),
@@ -51,6 +51,7 @@ const COLUMNS: [(&str, &str, Kind, OnDrop); 21] = [
     ("agent_feedback", "session_key", Kind::Key, OnDrop::Null),
     ("tool_intents", "session_key", Kind::Key, OnDrop::Null),
     ("boss_seats", "pane_key", Kind::Key, OnDrop::Null),
+    ("boss_texts", "pane_key", Kind::Key, OnDrop::Row),
     ("integration_batches", "pane", Kind::Key, OnDrop::Null),
     ("integration_verifies", "pane", Kind::Key, OnDrop::Null),
     ("servers", "start", Kind::Prefix, OnDrop::Row),

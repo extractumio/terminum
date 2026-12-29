@@ -53,13 +53,18 @@ fn initialize_answers_the_clients_version_when_known() {
     assert_eq!(r["result"]["protocolVersion"], "2025-11-25");
     assert_eq!(r["result"]["capabilities"], json!({"tools": {}}));
     assert_eq!(r["result"]["serverInfo"], json!({"name": "terminum", "version": crate::config::build_id()}));
-    assert_eq!(r["result"]["instructions"], INSTRUCTIONS);
+    assert_eq!(r["result"]["instructions"], worker());
     assert_eq!(ask(r#"{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)["result"]["protocolVersion"], "2025-03-26");
     for other in [r#""2026-07-28""#, r#""""#, "3"] {
         let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":{other}}}}}"#);
         assert_eq!(ask(&line)["result"]["protocolVersion"], "2025-06-18", "{other}");
     }
     assert_eq!(ask(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#)["result"]["protocolVersion"], "2025-06-18");
+}
+
+/// A worker's instructions: its own, whole in the first 512 characters, then what it takes from the project's Boss.
+fn worker() -> String {
+    format!("{INSTRUCTIONS}{OF_THE_BOSS}")
 }
 
 #[test]
@@ -285,7 +290,7 @@ fn outside_tmux_initialize_has_no_instructions_and_no_tools() {
         assert!(init["result"].get("instructions").is_none(), "{init}");
         assert_eq!(say(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)["result"], json!({"tools": []}));
     }
-    assert_eq!(ask(r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#)["result"]["instructions"], INSTRUCTIONS, "in a pane: kept");
+    assert_eq!(ask(r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#)["result"]["instructions"], worker(), "in a pane: kept");
     assert_eq!(ask(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)["result"]["tools"].as_array().unwrap().len(), mcp_meta::listed(Role::Worker).len());
 }
 
@@ -331,7 +336,7 @@ fn nothing_up_at_the_start_still_offers_the_tools_and_asks_again() {
     };
     let say = |line: &str| -> Value { serde_json::from_str(&answer(line, &e, &f).unwrap()).unwrap() };
     let init = say(r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#);
-    assert_eq!(init["result"]["instructions"], INSTRUCTIONS, "nothing up: offered");
+    assert_eq!(init["result"]["instructions"], worker(), "nothing up: offered");
     let list = say(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
     assert_eq!(list["result"]["tools"].as_array().unwrap().len(), mcp_meta::listed(Role::Worker).len());
     assert_eq!(probes.get(), 2, "a probe that reached nobody is not kept");
@@ -356,7 +361,7 @@ fn a_link_that_knows_the_pane_gives_the_tools() {
         json!({"text": "ok"})
     }))));
     let init: Value = serde_json::from_str(&answer(r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#, &e, &f).unwrap()).unwrap();
-    assert_eq!(init["result"]["instructions"], INSTRUCTIONS);
+    assert_eq!(init["result"]["instructions"], worker());
     let list: Value = serde_json::from_str(&answer(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#, &e, &f).unwrap()).unwrap();
     assert_eq!(list["result"]["tools"].as_array().unwrap().len(), mcp_meta::listed(Role::Worker).len());
 }
@@ -391,7 +396,7 @@ fn tool_text(e: &Env, forward: Forward, name: &str, args: Value) -> (String, boo
 fn ac174_a_worker_s_session_neither_finds_nor_runs_a_manager_s_tool() {
     let (e, forward) = (env(Some(TMUX), Some("%3"), None), as_role("worker"));
     let init = asked(&e, &forward, "initialize", json!({}));
-    assert_eq!(init["result"]["instructions"], INSTRUCTIONS, "a worker is told nothing of a manager");
+    assert_eq!(init["result"]["instructions"], worker(), "a worker is told nothing of a manager");
     let listed = asked(&e, &forward, "tools/list", json!({}))["result"]["tools"].to_string();
     assert!(!listed.contains("run_task") && !listed.contains("sessions (") && !listed.contains("agents ("), "its search names no manager's area");
     let (found, _) = tool_text(&e, &forward, "search_tools", json!({"query": "run a task on an agent", "limit": 10}));
@@ -411,7 +416,7 @@ fn ac174_a_worker_s_session_neither_finds_nor_runs_a_manager_s_tool() {
 fn ac174_a_manager_s_session_finds_and_runs_its_tools() {
     let (e, forward) = (env(Some(TMUX), Some("%3"), None), as_role("manager"));
     let init = asked(&e, &forward, "initialize", json!({}));
-    assert_eq!(init["result"]["instructions"], format!("{INSTRUCTIONS}{MANAGER_INSTRUCTIONS}"));
+    assert_eq!(init["result"]["instructions"], format!("{INSTRUCTIONS}{MANAGER_INSTRUCTIONS}{OF_THE_BOSS}"));
     assert!(asked(&e, &forward, "tools/list", json!({}))["result"]["tools"].to_string().contains("sessions (the project's sessions"));
     for (query, tool) in [("start a task on an agent", "run_task"), ("add a new agent to the pool", "create_agent"), ("run a schedule now", "run_schedule"), ("promote queued task to front", "promote_queued_task"),
                           ("type text into a session", "send_to_session"), ("close a session", "close_session"), ("what is running", "list_runs"), ("costs statistics", "get_dashboard"),

@@ -244,6 +244,7 @@ pub async fn publish(app: &Shared, server: &Arc<Server>, fresh: bool, replaced: 
     crate::page::unread::mark(app, &mut groups, complete);
     crate::page::plans::mark(app, &mut groups);                      // plans on the rows (AC-97)
     crate::roles::mark(app, &mut groups);                            // which sessions are managers (AC-174)
+    crate::boss::kept::mark(app, &mut groups);                       // which a Boss's text waits for (AC-322)
     crate::dispatcher::closing::mark(app, &mut groups);              // which Dispatcher closes soon (AC-299)
     crate::dispatcher::taskrows::mark(app, &mut groups);             // which hold a task's run (AC-305)
     let ended = {

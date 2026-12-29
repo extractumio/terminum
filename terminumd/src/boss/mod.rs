@@ -7,11 +7,13 @@ mod api;
 pub(crate) mod brief;
 mod constitution;
 pub(crate) mod journal;
+pub(crate) mod kept;
 pub(crate) mod lives;
 pub(crate) mod notes;
 pub(crate) mod seat;
 pub(crate) mod start;
 mod texts;
+pub(crate) mod typing;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -66,6 +68,10 @@ pub struct Boss {
     hearing: Mutex<()>,
     /// one search at a time reads, for all projects (AC-330, AC-331)
     pub(crate) searching: tokio::sync::Mutex<()>,
+    /// one text is sent or tried at a time, for all projects (AC-322)
+    pub(crate) sending: tokio::sync::Mutex<()>,
+    /// the panes a kept text waits for
+    waits: Mutex<HashSet<String>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
     opening: tokio::sync::Mutex<()>,
 }
@@ -94,6 +100,11 @@ impl Boss {
     /// Whether pane `key` may leave its project, for another or none.
     pub fn may_leave(&self, key: &str) -> Result<(), String> {
         if self.holds(key) { Err(seat::STAYS.into()) } else { Ok(()) }
+    }
+
+    /// Whether a text of a Boss's is kept for pane `key` (AC-322).
+    pub fn text_waits(&self, key: &str) -> bool {
+        self.waits.lock().contains(key)
     }
 
     /// The row of `project`'s seat; none where it never had a Boss.
@@ -219,9 +230,12 @@ async fn beat(app: &Shared) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The seats as they stand, kept in memory; the pages hear of a row that changed.
+/// The seats as they stand and the panes kept texts wait for, kept in memory; the pages hear of a row that changed.
 async fn read(app: &Shared) -> Result<Vec<Seat>, String> {
-    let seats = store(app, seat::all).await?;
+    let (seats, waits) = store(app, |tx| Ok((seat::all(tx)?, kept::all(tx)?.into_iter().map(|(_, key)| key).collect::<HashSet<_>>()))).await?;
+    if std::mem::replace(&mut *app.boss.waits.lock(), waits.clone()) != waits {
+        app.dirty.notify_one();                    // the list's rows say it
+    }
     if app.boss.took(&seats) {
         crate::page::projects::tell(app);
     }

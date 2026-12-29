@@ -201,11 +201,14 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
     // the agent's own turns (a background task's end, another session's message, a wakeup it scheduled)
     // and a subagent's prompts are no one's: neither that nor a message (AC-90)
     let prompt = ev["prompt"].as_str().filter(|_| ev["event"] == "UserPromptSubmit" && whose == crate::tmux::hookstate::Whose::Main && ev["own"] != true);
-    // who typed it: Dispatcher's gate, a project's manager (send_to_session; as a human's for AC-131), else the human (AC-147)
-    let typed = prompt.is_some_and(|p| app.dispatcher.typed_it(&key, p));
-    let sender = if typed { crate::tasks::store::DISPATCHER } else if prompt.is_some_and(|p| app.sent.managers.has(&key, p, true)) { crate::inputs::MANAGER } else { crate::tasks::store::HUMAN };
+    // who typed it: Dispatcher's gate, the project's Boss, a manager (send_to_session; as a human's for AC-131), else the human (AC-147)
+    let typed = |by: fn(&Shared, &str, &str) -> bool| prompt.is_some_and(|p| by(&app, &key, p));
+    let sender = if typed(|app, key, p| app.dispatcher.typed_it(key, p)) { crate::tasks::store::DISPATCHER }
+        else if typed(|app, key, p| app.sent.bosses.has(key, p, true)) { crate::inputs::BOSS }
+        else if typed(|app, key, p| app.sent.managers.has(key, p, true)) { crate::inputs::MANAGER }
+        else { crate::tasks::store::HUMAN };
     if prompt.is_some() {
-        if !typed {
+        if ![crate::tasks::store::DISPATCHER, crate::inputs::BOSS].contains(&sender) {
             app.inputs.human(&key);
         }
         // the session that took a message goes to its project's or its tmux group's top (AC-92)
@@ -218,10 +221,11 @@ pub async fn hook_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::ser
         tokio::spawn(async move { crate::page::sent::keep(&app, &host, &cwd, &key, &prompt, info).await });
     }
     crate::tasks::tell::session_ended(&app, &key, &ev);
-    crate::dispatcher::heard(&app, &key, &ev, whose);
+    crate::dispatcher::heard(&app, &key, &ev, whose, sender);
     if whose == crate::tmux::hookstate::Whose::Main {
         crate::boss::heard(&app, &key, &ev);
         crate::boss::lives::hook(&app, &key, &ev, sender);
+        crate::boss::kept::heard(&app, &key, &ev, sender);
     }
     let remind = crate::plans::hook_event(&app, &key, &ev, whose);
     let prompt_notice = prompt.is_some() && crate::tmux::hookstate::prompt_context(&ev);

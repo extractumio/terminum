@@ -7,7 +7,7 @@ use rusqlite::Transaction;
 use serde_json::Value;
 
 use super::peer::{self, Peer};
-use super::{bossasked, bossfiles, bossfind, bossknows, bossread, reads, Actor, MANAGER_TOOLS, SUBAGENT};
+use super::{bossasked, bossfiles, bossfind, bossknows, bossread, bosssend, reads, Actor, MANAGER_TOOLS, SUBAGENT};
 use crate::app::Shared;
 use crate::boss::journal::{self, New, Outcome, ACT};
 use crate::boss::{brief, notes};
@@ -22,9 +22,8 @@ use crate::tasks::tools::Who;
 use crate::tasks::voice::BOSS;
 use crate::tmux::Server;
 
-/// The tools a turn terminumd started runs, of those terminum has, beside its own (`READING`); typing into sessions comes
-/// with its own case (AC-322).
-const OWN: [&str; 10] = ["list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard", "list_sessions", "get_session"];
+/// The tools a turn terminumd started runs, of those terminum has, beside its own (`READING`).
+const OWN: [&str; 11] = [SEND, "list_tasks", "get_task", "create_task", "update_task", "add_comment", "run_task", "list_runs", "get_dashboard", "list_sessions", "get_session"];
 /// The Boss's alone: its brief and its notes (AC-320), what reads its project's sessions and files, and its card of a
 /// session (AC-330, AC-331).
 pub(crate) const READING: [&str; 8] = [BRIEF, "get_history", "get_item", "search_history", NOTE, "list_files", "read_file", "search_files"];
@@ -33,8 +32,9 @@ const BRIEF: &str = "get_brief";
 /// Of the tools that act, those whose act a person can take back, and the Boss's own memory; every other act's row
 /// says it cannot be undone.
 const UNDONE: [&str; 4] = ["create_task", "update_task", "add_comment", NOTE];
-/// The one tool whose act is no single transaction.
+/// The two tools whose act is no single transaction.
 const RUN: &str = "run_task";
+const SEND: &str = "send_to_session";
 /// The most a `why` holds, in characters.
 pub(crate) const WHY_MOST: usize = 300;
 pub(crate) const WHY: &str = "why";
@@ -117,6 +117,7 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
         BRIEF => brief::read(app, &call.project, super::arg(&args, "id")?, !call.other).await,
         NOTE if args["session"].is_string() => bossknows::note(app, &actor, &args, row).await,
         NOTE => notes::note(app, &call.project, &args, row).await,
+        SEND => bosssend::send(app, &actor, &args, call.why.as_deref().unwrap_or_default(), row.ok_or("Not typed: its row of the journal was not opened.")?).await,
         "list_files" => bossfiles::list(app, &actor, &args).await,
         "read_file" => bossfiles::file(app, &actor, &args).await,
         "search_files" => bossfiles::search(app, &actor, &args).await,
@@ -141,7 +142,8 @@ fn opened(tx: &Transaction, call: &Call, session: Option<(String, String)>, refu
     let task = super::opt(&call.args, "id").filter(|_| takes(&call.tool)["id"].is_object()).and_then(|id| ops::get(tx, id).ok());
     let member = |key: &str| tx.query_row("SELECT EXISTS (SELECT 1 FROM project_members WHERE project = ?1 AND pane_key = ?2)", (&call.project, key), |r| r.get(0)).map_err(ops::sql);
     let session = match session { Some((key, title)) if member(&key)? => Some(title), _ => None };
-    let new = New { kind: ACT, what: &call.tool, task: task.as_ref().map(|t| t.id.as_str()), session: session.as_deref(), why: call.why.as_deref(), typed: None, lasting: !UNDONE.contains(&call.tool.as_str()) };
+    let typed = super::opt(&call.args, "text").filter(|_| call.tool == SEND && refused.is_none());
+    let new = New { kind: ACT, what: &call.tool, task: task.as_ref().map(|t| t.id.as_str()), session: session.as_deref(), why: call.why.as_deref(), typed, lasting: !UNDONE.contains(&call.tool.as_str()) };
     let row = journal::open(tx, &call.project, &new, ops::now())?;
     if let Some(why) = refused {
         journal::end(tx, row, Outcome::Refused, &without_text(tx, call, why)?, None, ops::now())?;
@@ -153,7 +155,7 @@ fn opened(tx: &Transaction, call: &Call, session: Option<(String, String)>, refu
 fn ended(tx: &Transaction, row: i64, call: &Call, done: Result<String, String>, before: (i64, i64)) -> Result<bool, String> {
     let (refused, said) = match done { Ok(said) => (said.starts_with(super::tasks::NOT_STARTED), said), Err(said) => (true, said) };
     let left = if refused { left(tx, call, &said, before)? } else { String::new() };
-    let waits = call.tool == RUN && said.contains(super::tasks::WAITS);
+    let waits = match call.tool.as_str() { RUN => said.contains(super::tasks::WAITS), SEND => said.starts_with(bosssend::KEPT), _ => false };
     let outcome = match refused { false if waits => Outcome::Waits, false => Outcome::Done, true if left.is_empty() => Outcome::Refused, true => Outcome::Partly };
     journal::end(tx, row, outcome, &format!("{left}{}", without_text(tx, call, &said)?), None, ops::now())
 }
@@ -183,7 +185,7 @@ fn takes(tool: &str) -> &'static Value {
 }
 
 /// A result's words without those the call was given: a row holds no argument's text beyond `why` (AC-321). A task's
-/// ID, a pool agent's name and a value its tool lists are terminum's own words, and stay.
+/// ID, a pool agent's name and a value its tool lists are terminum's own words, and stay; the session it named is "it".
 fn without_text(tx: &Transaction, call: &Call, words: &str) -> Result<String, String> {
     let (takes, mut given) = (takes(&call.tool), Vec::new());
     for (name, value) in call.args.as_object().into_iter().flatten().filter(|(name, _)| *name != WHY) {
@@ -196,10 +198,12 @@ fn without_text(tx: &Transaction, call: &Call, words: &str) -> Result<String, St
     let agents: Vec<String> = ops::rows(tx, "SELECT name FROM agents WHERE project = ?1", [&call.project], |r| r.get(0))?;
     given.retain(|text| !text.is_empty() && !is_id(text) && !agents.contains(text));
     given.sort_unstable_by_key(|text| std::cmp::Reverse(text.len()));
+    let session = super::opt(&call.args, "session").filter(|_| takes["session"].is_object());
+    let words = session.map_or_else(|| words.to_string(), |name| cut(words, name, "it"));
     // a refusal quotes an argument as it is, or as Rust shows a text
-    Ok(given.iter().fold(words.to_string(), |said, text| {
+    Ok(given.iter().fold(words, |said, text| {
         let shown = format!("{text:?}");
-        cut(&cut(&said, &shown[1..shown.len() - 1]), text)
+        cut(&cut(&said, &shown[1..shown.len() - 1], "…"), text, "…")
     }))
 }
 
@@ -219,25 +223,25 @@ fn is_id(text: &str) -> bool {
         && (1..=9).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// `words` with "…" for each `text` in it that is no part of a longer word.
-fn cut(words: &str, text: &str) -> String {
+/// `words` with `to` for each `text` in it that is no part of a longer word.
+fn cut(words: &str, text: &str, to: &str) -> String {
     let (mut out, mut from) = (String::new(), 0);
     for (at, found) in words.match_indices(text) {
         let end = at + found.len();
         let joined = |a: Option<char>, b: Option<char>| a.is_some_and(char::is_alphanumeric) && b.is_some_and(char::is_alphanumeric);
         let part = joined(words[..at].chars().next_back(), text.chars().next()) || joined(text.chars().next_back(), words[end..].chars().next());
         out.push_str(&words[from..at]);
-        out.push_str(if part { found } else { "…" });
+        out.push_str(if part { found } else { to });
         from = end;
     }
     out + &words[from..]
 }
 
 /// The session a call names, where its tool takes one: its key, and its title: a key names another pane once its
-/// server restarts. A card's is named as the Boss reads one: by its pane's number too, or a conversation's.
+/// server restarts. A card's, or a text's, is named as the Boss reads one: by its pane's number too, or a conversation's.
 async fn session_named(app: &Shared, call: &Call) -> Option<(String, String)> {
     let mut key = super::opt(&call.args, "session").filter(|_| takes(&call.tool)["session"].is_object())?.to_string();
-    if call.tool == NOTE {
+    if [NOTE, SEND].contains(&call.tool.as_str()) {
         let (project, args) = (call.project.clone(), call.args.clone());
         key = store(app, move |tx| bossasked::asked(tx, &project, &args)).await.ok().filter(|a| a.session.open)?.session.key;
     }

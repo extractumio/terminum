@@ -30,7 +30,7 @@ pub(super) const UNREAD: &str = "its session's server is not read now";
 /// The task was linked to another session, or to none, while its answer was on its way.
 pub(super) const UNLINKED: &str = "The task is no longer linked to that session.";
 /// How long a kept answer's try waits for a tmux read before its paste: a host that hangs holds up no walk.
-pub(super) const READS: std::time::Duration = std::time::Duration::from_secs(2);
+pub(in crate::dispatcher) const READS: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A task linked to a session the human opened, the conversation that asked it there, and the mark of its + Session's
 /// run, if one.
@@ -127,7 +127,7 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
         Ok((new.then_some(comment), chosen))
     }).await?;
     let (id, row) = (task.id.clone(), task.key.clone());
-    let went = open.deliver(&task.id).await;
+    let went = open.deliver(crate::inputs::Who::press("dispatcher.answer", &task.id), || async { Ok(()) }).await;
     if !matches!(went, Err(Undelivered { pasted: false, .. })) {
         app.dispatcher.later.typed(key);           // tmux took words there: no other answer's for a minute
     }

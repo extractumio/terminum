@@ -29,7 +29,7 @@ pub(super) use offer::{close_idle, no_room, wait_if_full};
 #[path = "api_supervisor.rs"]
 mod supervisor;
 #[path = "api_manager.rs"]
-mod manager;
+pub(super) mod manager;
 #[path = "api_hold.rs"]
 pub(super) mod hold;
 pub(crate) use hold::resume as resume_hold;

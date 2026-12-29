@@ -23,15 +23,22 @@ static char typed[8192];
 static int length, active, stubborn;
 static const char *kind;
 static FILE *events;
+static void box(void) {
+    for (int i = 0; i < length; i++) {
+        if (typed[i] == '\r' || typed[i] == '\n') printf("\r\n  "); else putchar(typed[i]);
+    }
+}
 static void draw(void) {
     printf("\033[2J\033[H");
     if (!strcmp(kind, "codex")) {
         printf("OpenAI Codex\r\n\r\n\033[1m›\033[0m ");
-        if (length) printf("%s", typed);
+        if (length) box();
         else printf("\033[2mAsk Codex to do anything\033[0m");
         printf("\r\n\r\n");
     } else {
-        printf("Claude Code\r\n\r\n────────────\r\n❯ %s\r\n────────────\r\n", typed);
+        printf("Claude Code\r\n\r\n────────────\r\n❯ ");
+        box();
+        printf("\r\n────────────\r\n");
     }
     printf("%s\r\n", active ? "Working (esc to interrupt)" : "? for shortcuts");
     fflush(stdout);

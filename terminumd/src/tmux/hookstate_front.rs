@@ -37,6 +37,12 @@ impl Hooks {
         self.recs.lock().get(key).map(|r| (r.session.clone(), r.over()))
     }
 
+    /// The last turn pane `key`'s main agent began, "" where its hooks do not name it, and whether it ended leaving a
+    /// question to the user (terminum-boss.md AC-322).
+    pub fn last_turn(&self, key: &str) -> Option<(String, bool)> {
+        self.recs.lock().get(key).map(|r| (r.turn.clone(), r.waits))
+    }
+
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
     /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
     pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {

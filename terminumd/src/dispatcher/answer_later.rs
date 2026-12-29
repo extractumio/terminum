@@ -15,7 +15,8 @@ use rusqlite::Transaction;
 use serde_json::{json, Value};
 
 use super::kept::{self, Kept};
-use super::typing::{self, Theirs, Tried, ANOTHER, READS, UNLINKED, UNREAD};
+pub(in crate::dispatcher) use super::typing::READS;
+use super::typing::{self, Theirs, Tried, ANOTHER, UNLINKED, UNREAD};
 use super::{hold, turn, Choice};
 use crate::app::Shared;
 use crate::dispatcher::places::linked_panes;
@@ -31,11 +32,12 @@ const DAY: i64 = 24 * 3600;
 /// or of terminum's last typing there.
 const QUIET: Duration = Duration::from_secs(60);
 
-pub(super) fn quiet() -> Duration {
+pub(in crate::dispatcher) fn quiet() -> Duration {
     QUIET / crate::dispatcher::scale() as u32
 }
 
-/// What the tries remember between beats, in memory: the first beat, and when each pane last took an answer.
+/// What the tries, a kept answer's and a Boss's text's (terminum-boss.md AC-322), remember between beats, in memory: the
+/// first beat, and when each pane last took one.
 #[derive(Default)]
 pub struct Tries {
     first: Mutex<Option<Instant>>,
@@ -43,21 +45,26 @@ pub struct Tries {
 }
 
 impl Tries {
-    /// An answer's words went into pane `key` now.
-    pub(super) fn typed(&self, key: &str) {
+    /// Whether terminumd's first minute is over: what was typed before it is not known.
+    pub(in crate::dispatcher) fn settled(&self) -> bool {
+        self.first.lock().get_or_insert_with(Instant::now).elapsed() >= quiet()
+    }
+
+    /// An answer's words, or a Boss's, went into pane `key` now.
+    pub(in crate::dispatcher) fn typed(&self, key: &str) {
         let mut all = self.typed.lock();
         all.retain(|_, at| at.elapsed() < QUIET);
         all.insert(key.to_string(), Instant::now());
     }
 
-    /// Whether pane `key` took an answer's words a moment ago: its hooks may still say the turn before is over.
-    fn just_typed(&self, key: &str) -> bool {
+    /// Whether pane `key` took such words a moment ago: its hooks may still say the turn before is over.
+    pub(in crate::dispatcher) fn just_typed(&self, key: &str) -> bool {
         self.typed.lock().get(key).is_some_and(|at| at.elapsed() < quiet())
     }
 
     /// As a minute later: terminumd's first minute is over, and no pane took an answer a moment ago.
     #[cfg(test)]
-    pub(super) fn a_minute_on(&self) {
+    pub(crate) fn a_minute_on(&self) {
         *self.first.lock() = Instant::now().checked_sub(2 * QUIET);
         self.typed.lock().clear();
     }
@@ -181,8 +188,7 @@ pub(super) async fn try_one(app: &Shared, task: &str) -> Result<bool, String> {
 
 /// Each kept answer in turn, oldest first (walk.rs); none in terminumd's first minute.
 pub(in crate::dispatcher) async fn due(app: &Shared) {
-    let first = *app.dispatcher.later.first.lock().get_or_insert_with(Instant::now);
-    if first.elapsed() < quiet() {
+    if !app.dispatcher.later.settled() {
         return;
     }
     let tasks = match store(app, kept::tasks).await {
