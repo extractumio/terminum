@@ -276,12 +276,7 @@ export class Tree {
   }
 
   load(n: DirNode, page: number, force = false) { return this.pager.load(n, page, force); }
-  private async locate(n: DirNode, name: string) {
-    const idx = await this.pager.locate(n, name);
-    // a folder above it, read anew too, may still be finding where its open folders stand now
-    for (let d: DirNode | undefined = n; d && d !== this.root;) if ((d = this.nodes.get(dirname(d.path)))) await this.pager.settled(d);
-    return idx;
-  }
+  private locate(n: DirNode, name: string) { return this.pager.locate(n, name); }
 
   async expand(path: string, persist = true) {
     if (!this.root || !path.startsWith(this.root.path)) return;

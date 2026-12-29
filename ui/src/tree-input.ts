@@ -7,7 +7,7 @@ import { PAGE, rowAt, rowsOf, type RowsHost } from "./tree-rows";
 import { selectRange } from "./tree-select";
 import type { Tree } from "./tree";
 
-const STUCK = 5;    // times in a row a paged range starts again without having read a row more
+const TRIES = 10;    // times a paged range is read while its rows move under it
 
 export class TreeInput {
   constructor(private t: Tree) {}
@@ -38,9 +38,9 @@ export class TreeInput {
     this.t.queue();
   }
 
-  /** Selects row `i`, or with `range` the rows from the anchor to it, reading the pages it lacks. Rows that move
-   *  meanwhile (a file made or gone, a folder opened) are found again by name. An end that is gone, a page that
-   *  cannot be read, a folder that never stands still: nothing selected, never a part. */
+  /** Selects row `i`, or with `range` the rows from the anchor to it, reading the pages it lacks. When rows move
+   *  meanwhile (a file made or gone, a folder opened) both ends are found again by name and the range is read
+   *  anew. An end that is gone, a page that cannot be read, rows that never stand still: nothing, never a part. */
   async rangeTo(i: number, range = true) {
     if (!this.t.root) return;
     const picks = this.t.pick(), root = this.t.root, epoch = this.t.epoch;
@@ -48,39 +48,41 @@ export class TreeInput {
     const rows = Object.create(this.t.rows) as RowsHost;
     rows.load = () => {}; // selection controls page concurrency; rendering still loads its viewport
     const pathAt = (index: number) => this.t.descAt(index, rows)?.p ?? null, last = () => rowsOf(root, rows) - 1;
-    // finds row `index` again once the rows moved: by its name; on a page not read yet it has none: the last
-    // row stays the last one, another keeps its number. -1: it is gone
+    // where row `index` stands now: by its name; on a page not read yet it has none: the last row stays the
+    // last one, another keeps its number. -1: it is gone
     const follow = (index: number) => {
       const p = pathAt(index), tail = index === last();
       return async () => (p ? this.t.rowOf(p) : tail ? last() : Math.min(index, last()));
     };
     let [a, b] = !range ? [i, i] : this.t.anchor < i ? [this.t.anchor, i] : [i, this.t.anchor];
     const start = follow(a), end = follow(b);
-    let from = start;                           // the last row read: a range whose rows moved goes on from it
     if (!range) this.t.anchor = i;
     this.t.cursor = i;
     this.t.selected.clear();
-    const selected = new Set<string>();
-    for (let version = rows.version, stuck = 0; ; ) {
-      const read = selected.size, alive = () => newest() && version === rows.version;
-      const done = await selectRange(a, b, async (index) => {
+    let version = rows.version, done = false;
+    for (let left = TRIES, failed = false; left && !done && !failed; left--) {
+      if (range) await this.t.pager.still();
+      if (version !== rows.version) {
+        version = rows.version;
+        a = await start(); b = await end();
+        if (version === rows.version && (a < 0 || b < a)) break;
+      }
+      const selected = new Set<string>();
+      done = await selectRange(a, b, async (index) => {
         const d = rowAt(root, index, 0, rows);
         if (d.kind !== "entry") return null;
-        const page = Math.floor(d.idx / PAGE);
-        while (alive() && !d.dir.pages.has(page)) await this.t.load(d.dir, page);  // again when a newer read of the folder dropped its answer
-        return alive() ? pathAt(index) : null;
-      }, alive, (p) => { selected.add(p); from = () => this.t.rowOf(p); });
-      if (done) break;
+        if (!d.row) await this.t.load(d.dir, Math.floor(d.idx / PAGE));
+        failed = !!d.dir.error;
+        const p = pathAt(index);
+        if (!p) version = -1;       // a newer read of the folder dropped the page's answer: read anew
+        return p;
+      }, () => newest() && version === rows.version, (p) => selected.add(p));
       if (!newest()) return;
-      version = rows.version;
-      stuck = selected.size > read ? 0 : stuck + 1;
-      a = await from(); b = await end();
-      if (a < 0 && from !== start) { selected.clear(); from = start; a = await start(); }
-      if (!newest()) return;
-      const gone = version === rows.version && (a < 0 || b < a);    // moved again meanwhile: looked up anew
-      if (gone || stuck > STUCK) return this.t.cb.notify("Nothing selected: the folder changed meanwhile");
+      if (done) this.t.selected = selected;
     }
-    this.t.selected = selected; this.t.cb.changed(); this.t.queue();
+    if (!newest()) return;
+    if (!done) this.t.cb.notify("Nothing selected: the folder changed or could not be read");
+    this.t.cb.changed(); this.t.queue();
   }
 
   onClick(e: MouseEvent) {

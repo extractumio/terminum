@@ -17,7 +17,7 @@ export interface PagerHost {
 
 export class Pager {
   private reads = new WeakMap<DirNode, Map<number, { promise: Promise<void> }>>();
-  private relocating = new WeakMap<DirNode, Promise<void>>();
+  private relocating = new Map<DirNode, Promise<void>>();
 
   constructor(private host: PagerHost) {}
 
@@ -97,10 +97,12 @@ export class Pager {
     return null;
   }
 
-  /** The open folders in `n` stand where its last listing has them. */
-  async settled(n: DirNode) {
+  private async settled(n: DirNode) {
     while (this.relocating.has(n)) await this.relocating.get(n);
   }
+
+  /** Every open folder stands where its parent's last listing has it: row numbers mean what they say. */
+  async still() { while (this.relocating.size) await Promise.all(this.relocating.values()); }
 
   /** Index of `name` inside folder `n`, with its rows and expanded children consistent. */
   async locate(n: DirNode, name: string): Promise<number | null> {

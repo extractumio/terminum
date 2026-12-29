@@ -57,10 +57,12 @@ export async function hostRaces({ page, test, focus, text, edit, saved, toasted,
   await onHost("AC-56 Reload on a conflict shows the renamed file anew", A, path, async ({ hold, on }) => {
     await text(A); await edit(" discard renamed edits");
     const put = hold();
+    on("GET", (r, p) => r.fulfill({ json: { ...body(A, p), etag: "on-disk", text: p === `${dir}/reload-renamed.txt` ? "The renamed file on disk" : "The old name's text" } }));
     on("PUT", async (r) => { await put.hold(); await conflict(r, "File moved before save"); });
     await save(); await put.reached(); await renamed("reload-renamed.txt"); put.release();
     await page.click('.modal button[data-id="reload"]');
-    await page.waitForFunction(() => document.querySelector(".cm-content") && !document.querySelector(".cm-content").textContent.includes("discard renamed edits"));
+    await text("The renamed file on disk");
+    assert.ok(!(await shown()).includes("discard renamed edits"));
     assert.equal(await dirty(), 0);
   });
   await onHost("AC-61 a read of the old name does not replace the renamed file", A, path, async ({ hold, on }) => {

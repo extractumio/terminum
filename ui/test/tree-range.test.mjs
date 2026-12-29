@@ -78,7 +78,7 @@ test("AC-66 a ⇧-range up to a row whose page is read ends on that file, not on
   assert.deepEqual([...t.selected], paths(FILES.slice(3, 1101)));
 });
 
-test("AC-66 the last row read deleted meanwhile: the range starts over and holds what is there", async () => {
+test("AC-66 a row already read deleted meanwhile: the range holds what is there", async () => {
   const left = FILES.filter((n) => n !== "f0499");
   const { t, input } = await fixture(3, once(500, (f) => f.change(left)));
   await input.rangeTo(1204);
@@ -100,25 +100,57 @@ test("AC-66 a page that cannot be read leaves no part of the range selected", as
   assert.equal(t.root.error, "no answer");
 });
 
+test("AC-66 sorted by time, a row already read written meanwhile moves to the top: the range keeps to its two ends", async () => {
+  const { t, input } = await fixture(400, once(500, (f) => f.change(["f0499", ...FILES.filter((n) => n !== "f0499")])));
+  await input.rangeTo(1204);
+  assert.deepEqual([...t.selected].sort(), paths(FILES.slice(400).filter((n) => n !== "f0499")));
+});
+
+/** /r holds `names`, those in `open` folders of 700 files, shown open. */
+async function opened(names, open, asked) {
+  const f = await fixture(0, asked);
+  for (const d of open) f.disk[`/r/${d}`] = FILES.slice(0, 700);
+  f.change(names); await tick();
+  for (const d of open) { f.t.nodes.set(`/r/${d}`, node(`/r/${d}`)); await f.t.expand(`/r/${d}`); }
+  return f;
+}
+
+test("AC-66 a page of an open folder inside the range cannot be read: nothing selected, not the folder alone", async () => {
+  const { t, input, said } = await opened(["a", "b", "z"], ["b"], (q) => { if (q.path === "/r/b" && q.offset === 500) throw new Error("no answer"); });
+  await input.rangeTo(702);
+  assert.deepEqual([...t.selected], []);
+  assert.equal(said.length, 1);
+});
+
+test("AC-66 a ⇧-range into an open folder that is still being found again holds the folder's own row too", async () => {
+  let moved = false, found;
+  const { t, input, change } = await opened(FILES, ["f0600"], (q) => moved && q.locate === "f0600" ? new Promise((r) => { found = r; }) : undefined);
+  moved = true;
+  change(["a-new", ...FILES]);
+  for (let n = 0; n < 50 && !found; n++) await tick();
+  t.anchor = t.cursor = 500;                                             // f0499; the folder's files show one row too high
+  const range = input.rangeTo(t.indexNow("/r/f0600/f0002"));
+  for (let n = 0; n < 50; n++) await tick();
+  found();
+  await range;
+  assert.deepEqual([...t.selected], [...paths(FILES.slice(499, 601)), "/r/f0600/f0000", "/r/f0600/f0001", "/r/f0600/f0002"]);
+});
+
 test("AC-66 a folder that never stands still: the range ends, selects nothing and says so", async () => {
   let n = 0;
   const { t, input, said } = await fixture(0, (q, f) => { if (q.offset === 1000) f.change([`a${n++}`, ...FILES]); });
   await input.rangeTo(1204, false);
   assert.deepEqual([...t.selected], []);
-  assert.deepEqual(said, ["Nothing selected: the folder changed meanwhile"]);
+  assert.deepEqual(said, ["Nothing selected: the folder changed or could not be read"]);
 });
 
 test("AC-66 a ⇧-range in an open folder whose own place moved ends on that folder's files", async () => {
   const names = [...FILES, "sub"];                                       // "sub" is on the third page: re-finding it takes a request
   let moved = false;
-  const { t, disk, input, change } = await fixture(0, async (q, f) => {
+  const { t, input } = await opened(names, ["sub"], async (q, f) => {
     if (q.locate === "sub" && moved) await tick();
     if (q.path === "/r/sub" && q.offset === 500 && !moved) { moved = true; f.change(["a-new", ...names]); await tick(); }
   });
-  disk["/r/sub"] = FILES.slice(0, 700);
-  change(names); await tick();
-  t.nodes.set("/r/sub", node("/r/sub"));
-  await t.expand("/r/sub");
   const at = names.indexOf("sub") + 1;                                   // sub's first file
   t.anchor = t.cursor = at + 2;
   await input.rangeTo(at + 699);
