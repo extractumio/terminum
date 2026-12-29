@@ -45,6 +45,15 @@ export async function liveKept(page, live) {
     check("AC-162 a newer Run now supersedes the waiting task and takes its place", await until(async () => (await queue()).join() === [newer, ordinary].join() && (await j(`/api/tasks/${first}`)).status === "FAILED", 15000),
       JSON.stringify({ queue: await queue(), first: (await j(`/api/tasks/${first}`)).history?.map((e) => e.text).slice(-2) }));
     check("AC-162 it says why", (await j(`/api/tasks/${first}`)).history.some((e) => e.text === `Superseded by ${newer}, a newer run of ${schedules[2].key}, while it waited for room.`));
+    const cards = async () => (await j(`/api/tasks?project=${project}&limit=100`)).tasks.map((t) => t.id);
+    const fired = (await j(`/api/schedule-fires?schedule=${schedules[2].key}`)).fires.map((f) => [f.task, f.state]);
+    check("AC-162 and no agent took it: its card went, its firing called off", !(await cards()).includes(first) && (await cards()).includes(newer)
+      && JSON.stringify(fired) === JSON.stringify([[newer, "started"], [first, "called off"]]), JSON.stringify({ cards: await cards(), fired }));
+    const routine = `.schedcard[data-id="${schedules[2].id}"]`;
+    check("AC-163 the routine's card counts it while the newer waits, its last task the newer", await until(async () => {
+      const text = await page.textContent(routine).catch(() => "");
+      return text.includes(newer) && text.includes("skipped 1");
+    }), await page.textContent(routine).catch((e) => e.message));
     // AC-169 regression: cross the accelerated budget's old expiry before reading the card.
     await nap(2500);
     const holders = await Promise.all(runs.map(async (id) => {

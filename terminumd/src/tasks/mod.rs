@@ -17,6 +17,7 @@ pub mod failure;
 pub mod family;
 mod fileapi;
 pub(crate) mod finish;
+pub(crate) mod firings;
 pub mod files;
 pub mod folder;
 mod folds;

@@ -151,7 +151,11 @@ fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why
     let fire = schedules::fired(tx, s, (due, missed), Some(&t.key), "made", None, now)?;
     let mut place = None;
     for w in super::waits::of_schedule(tx, &s.id)? {
-        super::waits::call_off(tx, &w.task, &format!("Superseded by {}, a newer run of {}, while it waited for room.", t.id, s.key))?;
+        let words = format!("Superseded by {}, a newer run of {}, while it waited for room.", t.id, s.key);
+        super::waits::call_off(tx, &w.task, &words)?;
+        if schedules::superseded(tx, &w.task, &words)? {
+            ops::archive(tx, DISPATCHER, &ops::get(tx, &w.task)?.id, true, now)?;
+        }
         place.get_or_insert(w.pos);
     }
     Ok((t.id, fire, place))
