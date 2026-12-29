@@ -49,8 +49,20 @@ pub fn wait_called_off(tx: &Transaction, task: &str, words: &str) -> Result<(), 
     tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state IN ('made', 'started') AND NOT taken", (task, words)).map(drop).map_err(sql)
 }
 
-pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: Option<&str>) -> Result<(), String> {
-    tx.execute("UPDATE schedule_fires SET state = ?2, why = coalesce(?3, why) WHERE id = ?1", rusqlite::params![fire, state, why]).map(drop).map_err(sql)
+/// Whether the firing that made `task` (its key) was called off: nothing presses it any more (AC-160).
+pub fn was_called_off(tx: &Transaction, task: &str) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM schedule_fires WHERE task = ?1 AND state = 'called off')", [task], |r| r.get(0)).map_err(sql)
+}
+
+/// Firing `fire` is `state` now, `why` saying it; one called off meanwhile keeps its reason (AC-160). Whether it was written.
+pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: Option<&str>) -> Result<bool, String> {
+    tx.execute("UPDATE schedule_fires SET state = ?2, why = coalesce(?3, why) WHERE id = ?1 AND state <> 'called off'", rusqlite::params![fire, state, why]).map(|n| n > 0).map_err(sql)
+}
+
+/// The tasks (keys) schedule `schedule` made whose press has not gone through and nobody works on: no run, no wait (AC-160).
+pub fn unpressed(tx: &Transaction, schedule: &str) -> Result<Vec<String>, String> {
+    rows(tx, "SELECT f.task FROM schedule_fires f WHERE f.schedule = ?1 AND f.state = 'made' AND NOT f.taken
+              AND NOT EXISTS (SELECT 1 FROM run_tasks m WHERE m.task = f.task) AND NOT EXISTS (SELECT 1 FROM run_waits w WHERE w.task = f.task)", [schedule], |r| r.get(0))
 }
 
 /// Firings whose task was made and whose run was never asked for: terminumd ended between the two (AC-162). Its

@@ -135,7 +135,7 @@ async fn next_run(app: &Shared, r: &Run, tasks: &[Task], again: Again, kept: Pre
             return Ok(Next::Kept(card));
         }
         let release_actor = kept.hold_release.as_ref().map(|r| r.check(tx, &all)).transpose()?;
-        kept.still_waits(tx, &all[0].key)?;
+        kept.still_stands(tx, &all[0].key)?;
         for t in &all {
             if runs::last_of(tx, &t.key)?.is_none_or(|latest| latest.id != old.id) {
                 return Err(format!("{} already has a newer run.", t.id));

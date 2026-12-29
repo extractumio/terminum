@@ -13,11 +13,11 @@ fn ac162_a_press_from_a_wait_called_off_meanwhile_is_refused() {
         assert!(!press.waited, "never read from a request or a kept wait");
         press.waited = true;
         super::super::waits::add(tx, &t, "a", "default", &json!({"agent": "a"}), 1)?;
-        press.still_waits(tx, &t.key)?;
+        press.still_stands(tx, &t.key)?;
         super::super::waits::call_off(tx, &t.key, "Superseded by S_TERM-42, a newer run of SCH-1, while it waited for room.")?;
-        assert_eq!(press.still_waits(tx, &t.key).unwrap_err(), WAIT_GONE);
+        assert_eq!(press.still_stands(tx, &t.key).unwrap_err(), WAIT_GONE);
         press.waited = false;
-        press.still_waits(tx, &t.key)?;   // a schedule's own new press has no wait to stand on
+        press.still_stands(tx, &t.key)?;   // a schedule's own new press has no wait to stand on
         Ok(())
     }).unwrap();
 }

@@ -201,13 +201,14 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<&str>) -> Re
     Ok(task)
 }
 
-/// A firing's task did not start, `why`: FAILED unless it ended meanwhile, the firing saying the same words.
+/// A firing's task did not start, `why`: FAILED unless it ended meanwhile, the firing saying the same words. One called
+/// off meanwhile has its reason, and what its task does since is a human's (AC-160).
 fn not_started(tx: &rusqlite::Transaction, task: &str, fire: i64, why: &str) -> Result<(), String> {
     let words = format!("It did not start: {why}");
-    if !super::plan::finished(&ops::get(tx, task)?.status) {
+    if schedules::fire_is(tx, fire, "failed", Some(&words))? && !super::plan::finished(&ops::get(tx, task)?.status) {
         super::fail_one(tx, task, Cause::NotStarted, &words)?;
     }
-    schedules::fire_is(tx, fire, "failed", Some(&words))
+    Ok(())
 }
 
 /// Firing `fire` is pressed once, by Run now, off the walk, or by a walk that finds its task made and not run: held
@@ -306,13 +307,15 @@ pub async fn due(app: &Shared) {
     }
 }
 
-/// A task of schedule `id` waiting for room is called off, `words` saying why (AC-160).
+/// What schedule `id` made and nobody works on is called off, `words` saying why (AC-160): a task waiting for room, and one
+/// made whose press has not gone through, which then starts nothing (`Press::still_stands`).
 pub fn called_off(tx: &rusqlite::Transaction, id: &str, words: &str) -> Result<(), String> {
-    super::waits::of_schedule(tx, id)?.iter().try_for_each(|w| super::waits::call_off(tx, &w.task, words))
+    super::waits::of_schedule(tx, id)?.iter().try_for_each(|w| super::waits::call_off(tx, &w.task, words))?;
+    schedules::unpressed(tx, id)?.iter().try_for_each(|task| wait_ended(tx, task, words))
 }
 
-/// A schedule's task whose wait for room was called off with no run of it live is FAILED with `words` when it was IN PROGRESS:
-/// nothing works on it, and one no agent took leaves the board with the next firing (AC-162).
+/// A schedule's task whose wait for room or press was called off with no run of it live is FAILED with `words` when it was
+/// IN PROGRESS: nothing works on it, and one no agent took leaves the board with the next firing (AC-162).
 pub fn wait_ended(tx: &rusqlite::Transaction, task: &str, words: &str) -> Result<(), String> {
     let t = ops::get(tx, task)?;
     if schedules::of_task(tx, &t.key)?.is_none() || runs::last_of(tx, &t.key)?.is_some_and(|r| !r.is_over()) {

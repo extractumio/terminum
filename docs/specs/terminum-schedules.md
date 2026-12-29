@@ -106,6 +106,12 @@ Scenario: AC-160 happy path — paused and deleted
   Then it is gone from the board, its tasks and its firings in the Scheduled page stay under its name
   And a task of it waiting for room (AC-158) is called off and FAILED, saying "Its schedule was paused." or "was deleted."
 
+Scenario: AC-160 edge — paused or deleted as it fires
+  Given S_TERM-41 made by a firing or by Run now (AC-162, AC-182), its press not gone through yet: no run of it, no wait
+  When SCH-1 is paused or deleted
+  Then S_TERM-41 is called off and FAILED with the same words, its firing "called off" with them, and no agent starts on it, however late that press comes
+  But a S_TERM-41 whose run began goes on, and Run now on a schedule already paused still runs (AC-182)
+
 Scenario: AC-160 failure — deleting a project with schedules
   Given Billing has SCH-1 and SCH-2, neither deleted, even if paused or already run once
   When the user deletes Billing
@@ -533,7 +539,7 @@ Single stage.
 
 ## 11. Checklist with Definition of Done
 
-- [x] AC-160 — `cargo test tasks::cron`, `cargo test tasks::schedules`, `cargo test page::projects` (project deletion refuses existing schedules, keeps deleted schedules' history, rolls back on refusal), `web/test/e2e_liveschedules.mjs` (a choice in the page's own list clears the words it answered; project deletion before and after schedule deletion)
+- [x] AC-160 — `cargo test tasks::cron`, `cargo test tasks::schedules`, `cargo test dispatcher::fire` (paused or deleted between a task's making and its press), `cargo test page::projects` (project deletion refuses existing schedules, keeps deleted schedules' history, rolls back on refusal), `web/test/e2e_liveschedules.mjs` (a choice in the page's own list clears the words it answered; project deletion before and after schedule deletion)
 - [x] AC-161 — `cargo test dispatcher::pool` (`ac161_…`: K by count, kept slot, ordinary slot, overflow, integration's beside), `cargo test dispatcher::fire` (its task takes a kept slot, an ordinary one, its own idle session closed, never another schedule's, a wait), `cargo test dispatcher::waits` (ahead of ordinary waits by agent and project, a refused reorder, a promotion behind it), `cargo test tasks::schedules`, `cargo test tasks::agents` (the refusals with integration's slot), `web/test/e2e_livequeue.mjs` (the card's rings, the queue's order), `web/test/e2e_all.mjs` (`kanbankept`), `web/test/e2e_liveschedules.mjs`
 - [x] AC-162 — `cargo test dispatcher::fire` (made IN PROGRESS as S_<ID>, refused in TODO, a manager's schedule and runs said to be the manager's, missed, a start that fails, at its press, at its program's end and after its wait, each leaving one card and none taken for it that a human ran since, an older task's idle session closed, a waiting task superseded by a firing and by Run now, archived unless it ran or a session was linked to it, an agent full for five firings with a wait called off and due times missed among them, a failed start that waits again, a human's RUN wait kept), `web/test/e2e_livekept.mjs` (superseded in a live pool), `web/test/e2e_liveschedules.mjs` (a firing on a fake agent), `web/test/e2e_livenostart.mjs` (a program that ends at once, twice)
 - [x] AC-163 — `web/test/e2e_liveschedules.mjs` (Chromium and WebKit, wide and phone; an isolated pool and no waiting lines, a held close acknowledged before reload and held column reads awaited before judging geometry, whole cards over empty columns and over 40 tasks that overflow their column; both card links on the first and following firing, with the preceding task kept)

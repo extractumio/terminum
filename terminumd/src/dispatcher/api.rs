@@ -136,11 +136,15 @@ impl Press {
         Press { after: ids.to_vec(), queue: true, ..Press::resumed(how, by) }
     }
 
-    /// A press from a wait goes only while the wait stands, read in the transaction that takes the slot: a newer run of
-    /// its schedule may have called it off meanwhile (terminum-schedules.md AC-162).
-    pub(super) fn still_waits(&self, tx: &rusqlite::Transaction, key: &str) -> Result<(), String> {
+    /// A press from a wait goes only while the wait stands, a schedule's own only while its firing is not called off, read
+    /// in the transaction that takes the slot: a newer run of its schedule, a pause or a delete may have come meanwhile
+    /// (terminum-schedules.md AC-160, AC-162).
+    pub(super) fn still_stands(&self, tx: &rusqlite::Transaction, key: &str) -> Result<(), String> {
         if self.waited && super::waits::of_task(tx, key)?.is_none() {
             return Err(WAIT_GONE.to_string());
+        }
+        if self.how == How::Schedule && crate::tasks::schedules::was_called_off(tx, key)? {
+            return Err(FIRING_OFF.to_string());
         }
         Ok(())
     }
@@ -206,6 +210,8 @@ pub(super) enum Kept {
 
 /// What a press from a wait is refused with when its wait went meanwhile.
 pub(super) const WAIT_GONE: &str = "its wait was called off meanwhile.";
+/// What a firing's press is refused with when the firing was called off meanwhile.
+pub(super) const FIRING_OFF: &str = "its schedule was paused or deleted meanwhile.";
 
 /// A kept press, as its route took it, pressed now: a schedule's standing press, or a wait's (AC-158), `waited`, which
 /// goes only while the wait stands.
@@ -412,7 +418,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         if !kept.order_allows(tx, &now[0].project)? {
             return Ok(None);
         }
-        kept.still_waits(tx, &now[0].key)?;
+        kept.still_stands(tx, &now[0].key)?;
         for t in &now {
             way(t, runs::last_of(tx, &t.key)?, true, &|k| at.tmux.pane_state(k))?;
         }

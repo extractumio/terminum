@@ -251,3 +251,57 @@ async fn ac162_a_task_archived_before_its_late_press_stays_as_it_is() {
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A routine paused or deleted once its task is made and before its press goes through: called off as a waiting one is,
+/// and that press starts nothing, however late it comes.
+#[tokio::test]
+async fn ac160_a_routine_paused_or_deleted_before_its_press_does_not_run() {
+    for (name, words) in [("paused", "Its schedule was paused."), ("deleted", "Its schedule was deleted.")] {
+        let (root, app) = crate::testutil::app_with_tasks(&format!("fire-{name}-unpressed"));
+        let (s, id, fire) = store(&app, |tx| {
+            let s = schedule(tx, 1, every_15());
+            let (id, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+            Ok((s, id, fire))
+        }).await.unwrap();
+        let sid = s.id.clone();
+        store(&app, move |tx| {
+            if name == "deleted" { schedules::remove(tx, &sid, NOW + 10 * 60)? } else { schedules::pause(tx, &sid, "by a human", NOW + 10 * 60)? }
+            called_off(tx, &sid, words)
+        }).await.unwrap();
+        start(&app, &s, &id, fire, (None, None)).await;
+        due(&app).await;
+        app.tasks.with(|tx| {
+            let t = ops::get(tx, &id)?;
+            assert_eq!((t.status.as_str(), runs::last_of(tx, &t.key)?.is_none(), super::super::waits::of_task(tx, &t.key)?), ("FAILED", true, None), "{name}");
+            let fires = crate::tasks::schedulesapi::fires_of(tx, None, None, 10)?;
+            assert_eq!((fires.len(), fires[0]["state"].as_str(), fires[0]["why"].as_str(), fires[0]["result"].as_str()), (1, Some("called off"), Some(words), Some(words)), "{name}");
+            // the human runs it all the same: that press, still on its way, takes nothing from it
+            ops::move_to(tx, HUMAN, &id, "IN PROGRESS", NOW + 11 * 60)?;
+            not_started(tx, &id, fire, "its schedule was paused or deleted meanwhile.")?;
+            assert_eq!(ops::get(tx, &id)?.status, "IN PROGRESS", "{name}");
+            Ok(())
+        }).unwrap();
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// What a pause or a delete leaves alone: a task whose run began, and one that Run now makes of a routine paused before.
+#[test]
+fn ac160_a_run_that_began_and_run_now_on_a_paused_routine_go_on() {
+    open("fire-paused-goes-on").with(|tx| {
+        let s = schedule(tx, 2, every_15());
+        let (id, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        pressed(tx, &id, None)?;                       // its window opens: the firing is not written started yet
+        called_off(tx, &s.id, "Its schedule was paused.")?;
+        assert_eq!((ops::get(tx, &id)?.status.as_str(), schedules::unstarted(tx)?.len()), ("IN PROGRESS", 1), "it runs on");
+        schedules::fire_started(tx, fire, None)?;
+        schedules::pause(tx, &s.id, "by a human", NOW + 11 * 60)?;
+        let (now, _, _) = super::made(tx, &s, (NOW + 12 * 60, 0), "Alex ran schedule SCH-1 now.", Some(HUMAN), NOW + 12 * 60)?;
+        let press: super::super::api::Press = serde_json::from_value(json!({"agent": "a", "how": "schedule"})).unwrap();
+        press.still_stands(tx, &ops::key_of(tx, &now)?)?;
+        called_off(tx, &s.id, "Its schedule was deleted.")?;
+        assert_eq!(press.still_stands(tx, &ops::key_of(tx, &now)?).unwrap_err(), super::super::api::FIRING_OFF);
+        Ok(())
+    }).unwrap();
+}
