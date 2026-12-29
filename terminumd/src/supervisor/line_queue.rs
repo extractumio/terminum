@@ -100,26 +100,26 @@ fn snapshot(filter: &str) -> String {
 /// waited through quiet hours carries only the incident's latest state.
 pub(super) fn enqueue(tx: &Transaction, incident: i64, kind: Kind, ended_urgent: bool) -> Result<(), String> {
     debug_assert_ne!(kind, Kind::Repeat);
+    let fresh = snapshot("i.id = ?1");
+    let waiting = "SELECT id FROM supervisor_line_pending WHERE incident = ?1 AND kind IN ('opened', 'updated')";
     match kind {
-        Kind::Opened | Kind::Updated => if refresh(tx, incident, ended_urgent)? { return Ok(()); },
+        Kind::Opened | Kind::Updated => {
+            let row = tx.query_row(&format!("{waiting} ORDER BY id LIMIT 1"), [incident], |r| r.get::<_, i64>(0))
+                .optional().map_err(sql)?;
+            if let Some(row) = row {
+                return tx.execute(&format!("UPDATE supervisor_line_pending AS q
+                    SET level = f.level, signals = f.signals, urgent = (f.urgent OR ?2), alerts = f.alerts
+                    FROM ({fresh}) f WHERE q.id = ?3"), (incident, ended_urgent, row)).map(drop).map_err(sql);
+            }
+        }
         Kind::AllClear => {
-            tx.execute(&format!("DELETE FROM supervisor_line_pending WHERE id IN ({WAITING})"), [incident]).map_err(sql)?;
+            tx.execute(&format!("DELETE FROM supervisor_line_pending WHERE id IN ({waiting})"), [incident]).map_err(sql)?;
         }
         Kind::Answer | Kind::Repeat => {}
     }
     tx.execute(&format!("INSERT INTO supervisor_line_pending (incident, kind, level, signals, urgent, alerts)
-        SELECT incident, ?2, level, signals, (urgent OR ?3), alerts FROM ({})", snapshot("i.id = ?1")),
-        (incident, kind.name(), ended_urgent)).map(drop).map_err(sql)
-}
-
-const WAITING: &str = "SELECT id FROM supervisor_line_pending WHERE incident = ?1 AND kind IN ('opened', 'updated')";
-
-/// Gives the incident's waiting notice its current numbers, if one waits, and queues none.
-pub(super) fn refresh(tx: &Transaction, incident: i64, ended_urgent: bool) -> Result<bool, String> {
-    tx.execute(&format!("UPDATE supervisor_line_pending AS q
-        SET level = f.level, signals = f.signals, urgent = (f.urgent OR ?2), alerts = f.alerts
-        FROM ({}) f WHERE q.id = ({WAITING} ORDER BY id LIMIT 1)", snapshot("i.id = ?1")), (incident, ended_urgent))
-        .map(|changed| changed != 0).map_err(sql)
+        SELECT incident, ?2, level, signals, (urgent OR ?3), alerts FROM ({fresh})"), (incident, kind.name(), ended_urgent))
+        .map(drop).map_err(sql)
 }
 
 /// Queues the current unacknowledged incidents, of one project or all: when the first channel
@@ -149,6 +149,10 @@ pub(super) fn restart(tx: &Transaction, project: &str, on: bool) -> Result<(), S
 
 pub(super) fn stop_repeats(tx: &Transaction, id: i64) -> Result<(), String> {
     tx.execute("DELETE FROM supervisor_line_repeats WHERE incident = ?1", [id]).map(drop).map_err(sql)
+}
+
+pub(super) fn withdraw_all_clear(tx: &Transaction, id: i64) -> Result<(), String> {
+    tx.execute("DELETE FROM supervisor_line_pending WHERE incident = ?1 AND kind = 'all_clear'", [id]).map(drop).map_err(sql)
 }
 
 pub(super) enum Claim {

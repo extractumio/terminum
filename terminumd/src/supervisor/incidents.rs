@@ -78,7 +78,7 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
     let (incident, opened) = match (&prior, covered) {
         (Some(m), _) if level < 3 || stale => (m.incident, false),
         (_, Some(id)) => {
-            tx.execute("UPDATE supervisor_incidents SET closed_at = NULL WHERE id = ?1", [id]).map_err(sql)?;
+            reopen(tx, id, at)?;
             (id, false)
         }
         _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), at)?,
@@ -109,10 +109,8 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
     let kind = if level < 3 || stale { "updated" } else { "signal" };
     let event = record_signal(tx, project, fingerprint, (rule.id(), finding.metric, kind),
         Member { incident, level, value, threshold, urgent, evidence_hash: evidence_hash.to_vec() }, at)?;
-    if covered.is_some() {
-        line_queue::refresh(tx, incident, false)?;
-    } else {
-        record_alert(tx, project, fingerprint, event, incident, at)?;
+    if covered.is_none() {
+        record_alert(tx, &super::signals::get(tx, project, fingerprint)?, event, incident, at)?;
         line_queue::enqueue(tx, incident, if opened { Kind::Opened } else { Kind::Updated }, false)?;
     }
     if let Some(old) = prior.filter(|m| m.incident != incident)
@@ -146,10 +144,9 @@ fn record_signal(tx: &Transaction, project: &str, fingerprint: &str, words: (&st
 }
 
 /// The decision to alert on `event`, judged later (AC-246), with the runaway raise it stood on (`runaway::covered`).
-fn record_alert(tx: &Transaction, project: &str, fingerprint: &str, event: i64, incident: i64, at: i64) -> Result<(), String> {
-    let signal = super::signals::get(tx, project, fingerprint)?;
+fn record_alert(tx: &Transaction, signal: &super::Signal, event: i64, incident: i64, at: i64) -> Result<(), String> {
     let raised = signal.raised.as_ref().map(super::signals::encode).transpose()?.unwrap_or_default();
-    super::outcomes::record(tx, &signal, super::outcomes::Kind::Alert, &event.to_string(), &incident.to_string(), &raised, at)
+    super::outcomes::record(tx, signal, super::outcomes::Kind::Alert, &event.to_string(), &incident.to_string(), &raised, at)
 }
 
 fn find_or_open(tx: &Transaction, project: &str, subject: (&str, &str), at: i64) -> Result<(i64, bool), String> {
@@ -187,7 +184,7 @@ fn join(tx: &Transaction, signal: &super::Signal, incident: i64, kind: &str, at:
         threshold: signal.measure.threshold, urgent: signal.charter_breach || signal.scores.reversibility == 3,
         evidence_hash: Sha256::digest(evidence).to_vec() };
     let event = record_signal(tx, &signal.project, &signal.fingerprint, (&signal.detector, &signal.metric, kind), member, at)?;
-    record_alert(tx, &signal.project, &signal.fingerprint, event, incident, at)
+    record_alert(tx, signal, event, incident, at)
 }
 
 /// Open, or find within the grouping window, the incident of a signal's subject.
@@ -272,6 +269,16 @@ fn close_if_clear(tx: &Transaction, id: i64, at: i64, continued: Option<i64>, ur
         line_queue::enqueue(tx, id, notice, urgent)?;
     }
     Ok(changed != 0)
+}
+
+/// The cause of an acknowledged incident is active again (AC-224): its card is back, and no all-clear goes out.
+fn reopen(tx: &Transaction, id: i64, at: i64) -> Result<(), String> {
+    let closed = tx.execute("UPDATE supervisor_incidents SET closed_at = NULL WHERE id = ?1 AND closed_at IS NOT NULL", [id]).map_err(sql)?;
+    if closed != 0 {
+        super::thread::reopen(tx, id, at)?;
+        line_queue::withdraw_all_clear(tx, id)?;
+    }
+    Ok(())
 }
 
 pub(super) fn revision(tx: &Transaction) -> Result<i64, String> {

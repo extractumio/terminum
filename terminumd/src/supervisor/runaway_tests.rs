@@ -3,8 +3,9 @@
 
 use crate::dispatcher::runs;
 use crate::tasks::ops::{self, sql};
-use super::{DAY, Evaluation, Finding, Rule, SCHEMA, Window, engine_tests::{Fixture, PROJECT}, evaluate, holds::{self, Disposition},
-    holds_tests::{PANE, arm, comments, waits_for_its_agent, with_agent, working_lead}, incidents, incidents_api, measure_detector, nudges, runaway, signals};
+use super::{DAY, Evaluation, Finding, Mode, Rule, SCHEMA, Window, engine_tests::{Fixture, PROJECT}, evaluate, holds::{self, Disposition},
+    holds_tests::{PANE, arm, comments, waits_for_its_agent, with_agent, working_lead}, incidents_api, incidents_tests::{events, finding, record},
+    measure_detector, nudges, report_rules_tests::acknowledge, runaway, signals};
 
 /// gpt-6-sol's output price is $10 a million tokens.
 const DOLLAR: i64 = 100_000;
@@ -143,7 +144,7 @@ async fn ac241_a_critical_incident_tells_the_session_whose_work_raised_it_once()
     f.write("UPDATE tasks SET session_key = ?1 WHERE id = 'lead'", [PANE]);
 
     let told = pass(&f, at);
-    let incident = f.store.snapshot(SCHEMA, incidents_api::pending).unwrap()[0].id;
+    let incident = incident(&f).id;
     waits_for_its_agent(&app, &told).await;
     let (title, summary): (String, String) = f.store.with(|tx| tx.query_row("SELECT title, summary FROM reports WHERE incident = ?1", [incident],
         |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)).unwrap();
@@ -169,8 +170,7 @@ fn ac241_an_incident_the_owner_acknowledged_first_still_tells_its_session() {
     let f = project("incident-nudge-acknowledged", 30, at);
     f.write("UPDATE tasks SET session_key = ?1 WHERE id = 'lead'", [PANE]);
     evaluate(&f.store, PROJECT, at, &[Fixture::detector(Rule::CostOutlier.id())]).unwrap().record(&f.store).unwrap();
-    let incident = f.store.snapshot(SCHEMA, incidents_api::pending).unwrap()[0].id;
-    f.store.with(|tx| incidents::act(tx, incident, incidents::Action::Acknowledge, at)).unwrap();
+    acknowledge(&f, incident(&f).id, at);
     assert!(matches!(f.store.with(|tx| nudges::collected(tx, PROJECT, at, at)).unwrap().as_slice(), [(_, Some(_))]));
 }
 
@@ -186,34 +186,25 @@ fn incident(f: &Fixture) -> incidents_api::Incident {
     f.store.snapshot(SCHEMA, incidents_api::pending).unwrap().remove(0)
 }
 
-fn acknowledge(f: &Fixture, id: i64, at: i64) {
-    f.store.with(|tx| incidents::act(tx, id, incidents::Action::Acknowledge, at)).unwrap();
-}
-
-/// A run's turn ends at `at` with `dollars` more, and the detector looks: how many incidents, incident reports,
-/// judged alerts and waiting notices there are now.
+/// A run's turn ends at `at` with `dollars` more, and the detector looks: how many incidents, incident reports and
+/// judged alerts there are now, and how many notices wait, which then go out.
 fn turn(f: &Fixture, at: i64, dollars: i64) -> [i64; 4] {
     if dollars > 0 { f.cost("original", at, dollars * DOLLAR); }
     pass(f, at);
-    f.store.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM supervisor_incidents), (SELECT count(*) FROM reports WHERE incident IS NOT NULL),
+    let seen = f.store.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM supervisor_incidents), (SELECT count(*) FROM reports WHERE incident IS NOT NULL),
         (SELECT count(*) FROM supervisor_actions WHERE kind = 'alert'), (SELECT count(*) FROM supervisor_line_pending)", [],
-        |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])).map_err(sql)).unwrap()
+        |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])).map_err(sql)).unwrap();
+    f.write("DELETE FROM supervisor_line_pending", []);
+    seen
 }
 
-/// `project` with a line to the owner whose first notice, the incident's own, has gone out.
+/// `project` with a line to the owner, its run's first alert sent, and that alert's incident.
 fn alerted(name: &str, dollars: i64, at: i64) -> (Fixture, i64) {
     let f = project(name, dollars, at);
     f.write("INSERT INTO supervisor_line VALUES (1, 1, '{\"channels\":[\"/test/first\"]}', ?1)", [at]);
     assert_eq!(turn(&f, at, 0), [1, 1, 1, 1], "the run's first alert");
-    f.write("DELETE FROM supervisor_line_pending", []);
     let id = incident(&f).id;
     (f, id)
-}
-
-fn levels(f: &Fixture, id: i64) -> Vec<(String, Option<u8>)> {
-    let mut events = f.store.snapshot(SCHEMA, |tx| incidents_api::events(tx, id, None)).unwrap();
-    events.reverse();
-    events.into_iter().map(|e| (e.kind, e.level)).collect()
 }
 
 #[test]
@@ -226,11 +217,8 @@ fn ac224_a_long_turn_of_an_alerted_run_joins_its_incident_and_alerts_no_more() {
     assert_eq!(turn(&f, at + 64 * 60, 2), [1, 1, 1, 0], "that turn's end, past the window");
     let shown = incident(&f);
     assert_eq!((shown.id, shown.acknowledged_at, shown.closed_at), (id, Some(at + 60), None));
-    let level = |kind: &str, level| (kind.to_string(), level);
-    let seen = levels(&f, id);
-    assert_eq!((&seen[0], &seen[1], &seen[2], seen[3].0.as_str(), &seen[4]), (&level("signal", Some(3)), &level("acknowledged", None),
-        &level("signal", Some(3)), "updated", &level("signal", Some(3))), "each reading is on the timeline");
-    assert!(seen[3].1 < Some(3) && seen.len() == 5);
+    assert_eq!(events(&f.store, id).iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+        ["signal", "updated", "signal", "acknowledged", "signal"], "each reading is on the timeline, newest first");
 }
 
 #[test]
@@ -244,28 +232,26 @@ fn ac224_a_run_alerts_again_once_its_spend_grew_by_half_since_the_last_alert() {
     assert_eq!(turn(&f, at + 60 * 60, 1), [2, 2, 2, 2], "$60 opens a new incident; the old one says it goes on there");
     let second = incident(&f);
     assert!(second.id != id && second.acknowledged_at.is_none());
-    f.write("DELETE FROM supervisor_line_pending", []);
     assert_eq!(turn(&f, at + 80 * 60, 29), [2, 2, 2, 0], "$89 of the $90 that alerts next; unacknowledged, its own ladder repeats");
 }
 
 #[test]
 fn ac224_an_acknowledged_incident_that_closed_takes_the_same_runs_next_reading() {
     let at = ops::now();
-    let reclosed = |f: &Fixture, id, at| {
-        f.store.with(|tx| signals::resolve_rule(tx, PROJECT, Rule::CostOutlier, at)).unwrap();
-        f.write("DELETE FROM supervisor_line_pending", []);
-        assert!(f.store.with(|tx| tx.query_row("SELECT closed_at IS NOT NULL FROM supervisor_incidents WHERE id = ?1", [id],
-            |r| r.get::<_, bool>(0)).map_err(sql)).unwrap());
-    };
+    let clears = |f: &Fixture, at| f.store.with(|tx| signals::resolve_rule(tx, PROJECT, Rule::CostOutlier, at)).unwrap();
+    let state = |f: &Fixture, id| f.store.with(|tx| tx.query_row("SELECT i.closed_at IS NULL, t.status FROM supervisor_incidents i
+        JOIN tasks t ON t.id = i.task WHERE i.id = ?1", [id], |r| Ok((r.get::<_, bool>(0)?, r.get::<_, String>(1)?))).map_err(sql)).unwrap();
     let (f, id) = alerted("runaway-closed", 40, at);
     acknowledge(&f, id, at + 60);
-    reclosed(&f, id, at + 120);
-    assert_eq!(turn(&f, at + 30 * 60, 1), [1, 1, 1, 0]);
-    assert_eq!((incident(&f).id, incident(&f).closed_at), (id, None), "its cause is active again");
+    clears(&f, at + 120);
+    assert_eq!(state(&f, id), (false, "DONE".into()));
+    assert_eq!(turn(&f, at + 30 * 60, 1), [1, 1, 1, 0], "nor does its waiting all-clear go out");
+    assert_eq!(state(&f, id), (true, "TODO".into()), "its cause is active again, and its card with it");
 
     let (f, id) = alerted("runaway-closed-unread", 40, at);
-    reclosed(&f, id, at + 120);
-    assert_eq!(turn(&f, at + 30 * 60, 1), [2, 2, 2, 1], "nobody acknowledged it: the owner is alerted");
+    clears(&f, at + 120);
+    assert_eq!(turn(&f, at + 30 * 60, 1), [2, 2, 2, 2], "nobody acknowledged it: after its all-clear the owner is alerted");
+    assert_eq!(state(&f, id), (false, "DONE".into()));
 }
 
 #[test]
@@ -275,7 +261,6 @@ fn ac224_another_run_or_another_signal_of_the_task_opens_its_own_incident() {
     acknowledge(&f, id, at + 60);
     f.write("UPDATE runs SET state = 'closed' WHERE id = 'original'", []);
     assert_eq!(turn(&f, at + 16 * 60, 0), [1, 1, 2, 1], "the run ended: an update says its level fell");
-    f.write("DELETE FROM supervisor_line_pending", []);
     f.run("lead", "second", "agent", at + 17 * 60);
     f.write("UPDATE runs SET state = 'working', pane_key = 'fixture-pane-2' WHERE id = 'second'", []);
     f.cost("second", at + 30 * 60, 41 * DOLLAR);
@@ -284,12 +269,9 @@ fn ac224_another_run_or_another_signal_of_the_task_opens_its_own_incident() {
     let (f, id) = alerted("runaway-other-signal", 40, at);
     acknowledge(&f, id, at + 60);
     assert_eq!(turn(&f, at + 20 * 60, 1)[0], 1);
-    let mut other = super::Reading::new("task", "lead", "failed_deliveries", 3.0, vec![super::Evidence::Inputs(3)], super::impact::Source::Present)
-        .finding(super::Threshold::Absolute(0.0), Window { before: at, start: at, end: at + 1 }).unwrap();
-    other.scores = super::Scores { impact: 3, ..super::Scores::default() };
-    Evaluation { project: PROJECT.into(), at: at + 21 * 60, detectors: vec![super::Checked { rule: Rule::FailedWithoutReason,
-        mode: super::Mode::Live, findings: vec![other], unavailable: vec![], thresholds: Default::default(), complete_metrics: vec![],
-        measured: None, observations: Default::default(), due: None }] }.record(&f.store).unwrap();
+    let mut other = finding("lead", 3, 3);
+    other.subject_kind = "task";
+    record(&f.store, PROJECT, at + 21 * 60, Mode::Live, vec![other], false);
     let opened = incident(&f);
     assert!(opened.id != id && opened.acknowledged_at.is_none(), "a quiet reading holds no window open for another signal");
 }

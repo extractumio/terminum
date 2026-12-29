@@ -122,19 +122,13 @@ def main():
         [[incident]] = db("SELECT id FROM supervisor_incidents")
         call(f"/api/supervisor/incidents/{incident}", "POST", {"action": "acknowledge"})
         db("UPDATE usage SET at = at - 3180 WHERE run = ?", [original])
-        db("UPDATE supervisor_incidents SET opened_at = opened_at - 3180, last_firing_at = last_firing_at - 3180")
+        db("UPDATE supervisor_incidents SET last_firing_at = last_firing_at - 3180")
         look()
-        stale = signal(task)
         spend(original, int(time.time()), 1)
         look()
-        said = db("SELECT kind, level, value FROM supervisor_incident_events WHERE incident = ? ORDER BY id", [incident])
-        check("AC-224 the acknowledged run's next long turn joins its incident: no second incident, Inbox report or judged alert",
-              stale and stale[0] < 3 and signal(task) == (3, original)
-              and [e[0] for e in said] == ["signal", "acknowledged", "updated", "signal"] and said[-1][1:] == (3, 41)
-              and db("SELECT count(*), max(acknowledged_at IS NOT NULL) FROM supervisor_incidents") == [(1, 1)]
-              and db("SELECT count(*) FROM reports WHERE incident IS NOT NULL") == [(1,)]
-              and db("SELECT count(*) FROM supervisor_actions WHERE kind = 'alert'") == [(1,)],
-              (stale, signal(task), said, db("SELECT * FROM supervisor_incidents")))
+        said = db("SELECT incident, kind, level FROM supervisor_incident_events ORDER BY id")
+        check("AC-224 the acknowledged run's next long turn joins its incident and opens no other",
+              said == [(incident, "signal", 3), (incident, "acknowledged", None), (incident, "updated", 1), (incident, "signal", 3)], said)
 
         # The detector's holds become eligible as after a week attached; a fresh report makes the collector look again.
         # A pass that read the attachment before this write saves its own copy back over it, so the wait writes it

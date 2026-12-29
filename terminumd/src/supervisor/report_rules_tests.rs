@@ -69,7 +69,7 @@ fn ac276_a_critical_report_opens_its_task_s_incident_and_alerts_once() {
 }
 
 /// The owner's Acknowledge press: the incident acknowledged, its reports read (incidents_api.rs).
-fn acknowledge(f: &Fixture, id: i64, at: i64) {
+pub(super) fn acknowledge(f: &Fixture, id: i64, at: i64) {
     f.store.with(|tx| { assert!(incidents::act(tx, id, Action::Acknowledge, at)?); record::read_of_incident(tx, id, at) }).unwrap();
 }
 
