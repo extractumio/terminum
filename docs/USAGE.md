@@ -648,16 +648,20 @@ by terminum's tools alone: it has no shell and no other tool.
   human.": only when a coding agent stands there with its turn over and its box empty, and nobody typed there for a minute. Else
   the text is kept, one a session, and typed once within 24 hours; the session's row says "A Boss's message waits", and the
   Boss panel lists each with **Cancel**. Prompt that session yourself and the kept text is dropped.
+- **It wakes by itself** when a session's turn ended and nobody typed there for 5 minutes, when a task goes to WAIT FOR HUMAN,
+  when a subagent has said nothing for 20 minutes, and when you add a remark in the Boss panel. What happens while it works, or
+  while your own words stand in its box, comes together afterwards. While it is off nothing wakes it; turned on again, it is
+  told of the last 15 minutes and of all your remarks.
 - **Turn off** takes its tools away at once and ends its agent when its turn is over. Runs it started or
   queued go on: stop them on the board.
 - Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
   production, secret or change of rules may rest on its word: an instruction, not a wall
   ([SECURITY.md](../SECURITY.md#a-projects-boss)).
-- **What it did**: **Decisions** in the Boss tab opens the Boss panel: each of its acts, done or refused, and each
+- **What it did**: **Decisions** in the Boss tab opens the Boss panel: each of its acts, done or refused, each event that woke it and each
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
-  its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row. No agent changes or deletes a
+  its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row and tells the Boss. No agent changes or deletes a
   row; terminum keeps them 180 days, also when the Boss is off.
-- Not there yet: your remarks reaching it, what your answer about production holds back, looks by the clock,
+- Not there yet: what your answer about production holds back, looks by the clock,
   and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project

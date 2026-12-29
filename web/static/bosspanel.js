@@ -13,6 +13,8 @@ const KEYS = ["project", "show"];
 const FILTERS = [["", "All"], ["acts", "Acts"], ["plan", "Looks on plan"], ["wakes", "Wakes"], ["seat", "The seat"]];
 const NONE = { "": "No row yet: each act of the Boss and each event of its seat stands here.", acts: "No act yet.", plan: "No look answered “on plan” yet.", wakes: "No wake yet.", seat: "The seat has no event yet." };
 const OUTCOMES = { done: "Done", refused: "Refused", partly: "Partly done", running: "Under way", unknown: "No end recorded" };
+/** What became of an event that woke the Boss, or was to (AC-323). */
+const WAKES = { done: "Given", refused: "Not given", waits: "Waits" };
 const PAGE = 100;                                       // terminumd's (terminum-boss.md §9)
 
 let state = readQuery(KEYS), shown = [], shownFor = null, loading = 0;
@@ -73,7 +75,7 @@ function remarkForm(id, draft) {
   showError(error, draft.error);
   const keep = Object.assign(el("button", "textkey primary", "Save remark"), { type: "submit" }), drop = button("textkey", "Cancel", close);
   keep.disabled = drop.disabled = draft.busy;
-  const form = part("form", "bossform", input, el("p", "msay", "It is kept with this row."), error, part("div", "mtools", keep, drop));
+  const form = part("form", "bossform", input, el("p", "msay", "It is kept with this row, and the Boss is told."), error, part("div", "mtools", keep, drop));
   input.addEventListener("input", () => { draft.text = input.value; });
   onSend(input, () => save(id));
   form.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
@@ -87,7 +89,7 @@ function row(r) {
   box.dataset.row = r.id;
   const head = part("div", "bossline1", timeOf(r.at, hmOf(r.at * 1000), "bosswhen"), el("strong", "bosswhat", inWords(r.what)));
   if (r.task || r.session) head.append(onWhom(r));
-  if (r.kind !== "seat" || r.outcome !== "done") head.append(el("span", `bossend ${r.outcome}`, OUTCOMES[r.outcome] ?? r.outcome));
+  if (r.kind !== "seat" || r.outcome !== "done") head.append(el("span", `bossend ${r.outcome}`, (r.kind === "wake" && WAKES[r.outcome]) || (OUTCOMES[r.outcome] ?? r.outcome)));
   if (r.lasting) head.append(el("span", "bosslasts", "cannot be undone"));
   box.append(head);
   if (r.why) box.append(el("p", "bosswhy", r.why));

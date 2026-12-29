@@ -15,7 +15,9 @@ const ROWS = [
   row(7, "act", "run_task", { task: "BILL-3", why: "It is due.", outcome: "partly", result: "Its comment stays on the task. Not started: its agent is at its limit." }),
   row(6, "act", "run_task", { task: "BILL-2", why: "<b>bold</b> " + "a".repeat(280), outcome: "unknown" }),
   row(5, "look", "Look", { result: "on plan" }),
-  row(4, "wake", "Prompt", { result: "1 message" }),
+  row(42, "wake", "Task waits for a human", { at: NOW - 96, task: "BILL-2", outcome: "waits" }),
+  row(41, "wake", "Turn ended", { at: NOW - 96, session: "api", outcome: "refused", result: "Not given: the session went on." }),
+  row(4, "wake", "Turn ended", { session: "api", result: "Given to the Boss with a prompt." }),
   row(3, "seat", "Seat restarted", { at: NOW - 3 * DAY, why: "its agent exited", remarks: [{ id: 1, text: "Seen.", at: NOW - 2 * DAY }] }),
   row(2, "act", "create_task", { at: NOW - 3 * DAY - 60, task: "BILL-9", why: "The route is gone.", result: "Kept as BILL-9, TODO." }),
 ];
@@ -116,15 +118,16 @@ async function thePanel(browser, name, size, device) {
     await page.waitForSelector(".bossrow");
     const all = await seen(page), [sent, stopped, partly, cut] = all.rows;
     check(`AC-321 ${at} the panel names its project, says the seat is on and lists the rows by day, newest first`,
-      all.title === "Billing · Boss" && all.state === "The Boss is on." && all.days.length === 2 && all.days[0].join() === "Today,6" && all.days[1][1] === 2 && all.rows.map((r) => r.what).join() === "Send to session,Stop task,Run task,Run task,Look,Prompt,Seat restarted,Create task", JSON.stringify(all.days));
+      all.title === "Billing · Boss" && all.state === "The Boss is on." && all.days.length === 2 && all.days[0].join() === "Today,8" && all.days[1][1] === 2 && all.rows.map((r) => r.what).join() === "Send to session,Stop task,Run task,Run task,Look,Task waits for a human,Turn ended,Turn ended,Seat restarted,Create task", JSON.stringify(all.days));
     check(`AC-321 ${at} a row says on whom, why, the words typed, the result and "cannot be undone" where so`,
       sent.whom === "api" && sent.link === null && sent.why === "The build is red." && sent.typed === "Run the tests again.\nThen stop." && sent.result === "Sent." && sent.lasts === "cannot be undone" && all.rows.filter((r) => r.lasts).length === 1 && stopped.link === "/kanban/BILL-4", JSON.stringify(sent));
-    check(`AC-321 ${at} what was refused, done in part or left without an end says so`, [sent.end, stopped.end, partly.end, cut.end].join() === "Done,Refused,Partly done,No end recorded" && all.rows[6].end === null && all.rows[6].why === "its agent exited", JSON.stringify(all.rows.map((r) => r.end)));
+    check(`AC-321 ${at} what was refused, done in part or left without an end says so`, [sent.end, stopped.end, partly.end, cut.end].join() === "Done,Refused,Partly done,No end recorded" && all.rows[8].end === null && all.rows[8].why === "its agent exited", JSON.stringify(all.rows.map((r) => r.end)));
+    check(`AC-323 ${at} an event that was to wake the Boss waits, was given, or was not and says why`, all.rows.slice(5, 8).map((r) => r.end).join() === "Waits,Not given,Given" && all.rows[6].result === "Not given: the session went on.", JSON.stringify(all.rows.slice(5, 8)));
     check(`AC-321 ${at} a row's words are text, never markup, its task link in the text's ink, and nothing overflows`, cut.why.startsWith("<b>bold</b> aaa") && all.wide && all.ink && all.section === "Kanban", JSON.stringify(cut));
     check(`AC-321 ${at} the keys are a finger's on a phone`, !phone || all.keys >= 44, String(all.keys));
     await shot(page, `boss-panel-${name}-${size}`);
     await theTexts(page, at, phone, state, asked, name, size);
-    for (const [label, show, count] of [["Acts", "acts", 5], ["Looks on plan", "plan", 1], ["Wakes", "wakes", 1], ["The seat", "seat", 1], ["All", "", 8]]) {
+    for (const [label, show, count] of [["Acts", "acts", 5], ["Looks on plan", "plan", 1], ["Wakes", "wakes", 3], ["The seat", "seat", 1], ["All", "", 10]]) {
       await page.getByRole("button", { name: label, exact: true }).click();
       const drawn = await until(async () => { const s = await seen(page); return s.on === label && s.rows.length === count; }, 3000);
       check(`AC-321 ${at} the filter ${label}`, drawn && (asked.at(-1)[1] === `journal${show && `?show=${show}`}`) && new URL(page.url()).searchParams.get("show") === (show || null), JSON.stringify(asked.at(-1)));
@@ -186,7 +189,7 @@ async function thePanel(browser, name, size, device) {
     await until(async () => (await seen(page)).rows.length === 1, 3000);
     const hidden = await back();
     await page.getByRole("button", { name: "All", exact: true }).click();
-    await until(async () => (await seen(page)).rows.length === 8, 3000);
+    await until(async () => (await seen(page)).rows.length === 10, 3000);
     check(`AC-321 ${at} a look back reads the rows anew, but not over a remark being written`, !over && hidden && await field.inputValue() === "Later.", JSON.stringify([over, hidden]));
     await first.getByRole("button", { name: "Cancel" }).click();
     // the next page, after the last row shown
@@ -194,9 +197,9 @@ async function thePanel(browser, name, size, device) {
     await page.click("#bossagain");
     await page.waitForSelector("#bossmore:not([hidden])");
     await page.click("#bossmore");
-    await until(async () => (await seen(page)).rows.length === 9, 3000);
+    await until(async () => (await seen(page)).rows.length === 11, 3000);
     const more = await seen(page);
-    check(`AC-321 ${at} Show more reads on after the last row`, asked.at(-1)[1] === "journal?before=2" && more.rows.length === 9 && !more.more && more.days[1][1] === 3, JSON.stringify(asked.at(-1)));
+    check(`AC-321 ${at} Show more reads on after the last row`, asked.at(-1)[1] === "journal?before=2" && more.rows.length === 11 && !more.more && more.days[1][1] === 3, JSON.stringify(asked.at(-1)));
     // while another filter's rows are on their way, Show more adds none of this one's to them
     await page.click("#bossagain");
     await page.waitForSelector("#bossmore:not([hidden])");
@@ -207,17 +210,17 @@ async function thePanel(browser, name, size, device) {
     const before = asked.length;
     await page.click("#bossmore");
     wakes.open();
-    check(`AC-321 ${at} Show more during a filter's change mixes no rows`, await until(async () => (await seen(page)).rows.map((r) => r.what).join() === "Prompt", 3000) && asked.length === before, JSON.stringify(asked.at(-1)));
+    check(`AC-321 ${at} Show more during a filter's change mixes no rows`, await until(async () => (await seen(page)).rows.map((r) => r.what).join() === "Task waits for a human,Turn ended,Turn ended", 3000) && asked.length === before, JSON.stringify(asked.at(-1)));
     state.hold = null;
     await page.getByRole("button", { name: "All", exact: true }).click();
-    await until(async () => (await seen(page)).rows.length === 8, 3000);
+    await until(async () => (await seen(page)).rows.length === 10, 3000);
     state.more = false;
     // the seat restarts, stopped, is off, its project is gone: the rows stand, the state is said
     for (const [seat, project, said] of [[{ state: "stopped", says: "The Boss does not start: its agent ended with exit 1" }, "Billing", "The Boss does not start: its agent ended with exit 1"], [{ state: "off", says: "Boss is off" }, "Billing", "Boss is off"],
       [null, "Billing", "This project has no Boss."], [null, null, "This project is gone; its rows are kept 180 days."]]) {
       Object.assign(state, { row: seat, name: project });
       await page.click("#bossagain");
-      check(`AC-321 ${at} the rows are read whatever the seat's state: ${said}`, await until(async () => { const s = await seen(page); return s.state === said && s.rows.length === 8; }, 3000), JSON.stringify((await seen(page)).state));
+      check(`AC-321 ${at} the rows are read whatever the seat's state: ${said}`, await until(async () => { const s = await seen(page); return s.state === said && s.rows.length === 10; }, 3000), JSON.stringify((await seen(page)).state));
     }
     // a failed read says so and keeps the rows of the filter shown, no other's
     state.fail = "The tasks' store is busy.";
@@ -225,7 +228,7 @@ async function thePanel(browser, name, size, device) {
     await until(async () => (await seen(page)).error, 3000);
     const failed = await seen(page);
     await page.getByRole("button", { name: "Wakes", exact: true }).click();
-    check(`AC-321 ${at} a failed read says so; another filter's rows are not shown for this one's`, failed.error.includes(state.fail) && failed.rows.length === 8 && await until(async () => (await seen(page)).rows.length === 0, 3000), JSON.stringify(failed.error));
+    check(`AC-321 ${at} a failed read says so; another filter's rows are not shown for this one's`, failed.error.includes(state.fail) && failed.rows.length === 10 && await until(async () => (await seen(page)).rows.length === 0, 3000), JSON.stringify(failed.error));
     Object.assign(state, { fail: null, rows: [] });
     await page.click("#bossagain");
     check(`AC-321 ${at} no row says so`, await until(async () => (await seen(page)).empty === "No wake yet.", 3000), (await seen(page)).empty);
