@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::{raise, Event, Kind};
 use crate::app::Shared;
 use crate::boss::seat::Seat;
-use crate::dispatcher::{procs, scale, worked, BEAT, GAP};
+use crate::dispatcher::{procs, scale, BEAT, GAP};
 use crate::tasks::api::{snapshot, store};
 use crate::tasks::ops::{self, sql};
 use crate::tmux::hookstate::subs::SubsSeen;
@@ -63,7 +63,7 @@ pub(super) async fn look(app: &Shared, seat: &Seat) -> Result<(), String> {
     for s in &mut sessions {
         // no agent in front (it was killed, or a page has not said yet): nothing is known of its subagents
         let there = crate::page::marks::find_item(&app.layout.read(), &s.key).is_some_and(|it| it["agent"].is_string());
-        s.busy = cpu.get(&s.key).zip(before.get(&s.key)).filter(|_| there).map(|(now, was)| worked(*was, *now));
+        s.busy = cpu.get(&s.key).zip(before.get(&s.key)).filter(|_| there).map(|(now, was)| procs::worked(*was, *now));
     }
     if let Some(looked) = app.boss.looks.lock().get_mut(&seat.project) {
         looked.cpu = cpu;

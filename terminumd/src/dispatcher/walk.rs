@@ -18,13 +18,6 @@ use crate::tmux::hookstate::Hooks;
 use crate::tmux::agentstate::{background_tasks, Background};
 use crate::tmux::Server;
 
-/// CPU seconds in a beat over which an agent's tree counts as active (§9 Activity, AS-127).
-const CPU_ACTIVE: f64 = 3.0;
-
-/// Whether processes that had used `was` seconds of processor a beat ago, and `now` since, worked meanwhile.
-pub(crate) fn worked(was: f64, now: f64) -> bool {
-    now - was >= CPU_ACTIVE / scale() as f64
-}
 /// How long this walk waits for a tmux read or deferred work on one run.
 const LIST_WAIT: Duration = Duration::from_secs(2);
 
@@ -332,7 +325,7 @@ impl<'a> RunPane<'a> {
                 app.dispatcher.soon.notify_one();
             }
             let under = under || unsure;
-            let busy = measured.as_ref().is_some_and(|u| w.cpu.is_some_and(|(was, _)| worked(was, u.cpu)));
+            let busy = measured.as_ref().is_some_and(|u| w.cpu.is_some_and(|(was, _)| procs::worked(was, u.cpu)));
             let memory = measured.as_ref().map(|u| {
                 let (warn, end) = limits;
                 plan::Memory::read(u.gib(), warn, end, &mut w.over)

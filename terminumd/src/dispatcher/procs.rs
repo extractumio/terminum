@@ -11,6 +11,14 @@ use crate::app::Shared;
 use crate::process::seconds;
 use crate::tmux::Server;
 
+/// CPU seconds in a beat over which an agent's tree counts as active (§9 Activity, AS-127).
+const CPU_ACTIVE: f64 = 3.0;
+
+/// Whether processes that had used `was` seconds of processor a beat ago, and `now` since, worked meanwhile.
+pub(crate) fn worked(was: f64, now: f64) -> bool {
+    now - was >= CPU_ACTIVE / super::scale() as f64
+}
+
 /// How long a `ps` or `kill` is waited for: past it, nothing is known of that machine this walk.
 const WAIT: Duration = Duration::from_secs(12);
 const PS: [&str; 3] = ["ps", "-Ao", "pid=,ppid=,time=,rss=,etime=,lstart="];

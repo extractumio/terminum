@@ -42,7 +42,6 @@ pub mod subscriptions;
 pub(crate) mod start;
 mod typed;
 mod walk;
-pub(crate) use walk::worked;
 pub(crate) mod unanswered;
 pub(crate) mod supervisor_rounds;
 pub(crate) mod supervisor_talk;
