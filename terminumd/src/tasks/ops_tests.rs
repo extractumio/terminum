@@ -2,6 +2,7 @@
 //! Tasks' rules (AC-105, AC-106, AC-107, AC-108, AC-112, AC-113).
 
 use super::*;
+use crate::tasks::moves::set_project;
 use crate::tasks::query::{counts, list, Query};
 use crate::tasks::store::{Store, DISPATCHER};
 
@@ -329,7 +330,7 @@ fn ac174_a_run_s_pane_follows_a_restore_and_is_forgotten_when_the_server_starts_
 
 #[test]
 fn ac113_a_task_in_progress_fails_when_its_session_closes() {
-    use crate::dispatcher::closed::{sessions_closed, SESSION_CLOSED};
+    use crate::dispatcher::closed::{session_closed, sessions_closed, Closers, SERVER_ANEW};
     use crate::tasks::projects::{links_dropped, links_restored};
     use std::collections::HashSet;
     let s = store("t-closed");
@@ -355,17 +356,18 @@ fn ac113_a_task_in_progress_fails_when_its_session_closes() {
         // a live batch's integration task ends with its batch (terminum-integration.md AC-194)
         tx.execute("INSERT INTO integration_batches (project, number, task, tasks, base_sha, state, created_at) VALUES ('default', 1, ?1, '[]', 'x', 'checks', 5)", [&batch_key]).map(drop).map_err(sql)
     }).unwrap();
-    let every: HashSet<String> = [format!("{prefix}%2")].into();
-    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 230)).unwrap(), 0, "moved within the minute: a list then may predate its pane");
-    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 300)).unwrap(), 1);
+    let (every, nobody): (HashSet<String>, _) = ([format!("{prefix}%2")].into(), Closers::default());
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, &nobody, 230)).unwrap(), 0, "moved within the minute: a list then may predate its pane");
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, &nobody, 300)).unwrap(), 1);
     let status = |id: &str| s.with(|tx| get(tx, id)).unwrap().status;
     assert_eq!(status(&gone), "FAILED", "nobody works on it any more");
-    assert!(s.with(|tx| history(tx, &gone)).unwrap().as_array().unwrap().iter().any(|e| e["text"] == SESSION_CLOSED), "its history says why");
+    let says = |id: &str, why: &str| s.with(|tx| history(tx, id)).unwrap().as_array().unwrap().iter().any(|e| e["text"] == why);
+    assert!(says(&gone, &session_closed(None)), "its history says why");
     assert_eq!(s.with(|tx| get(tx, &gone)).unwrap().session.as_deref(), Some("tmux:local:terminum:%1"), "its link stays: the card says session closed");
     assert_eq!([&live, &waits, &todo, &held, &far, &batch, &archived].map(|id| status(id)),
                ["IN PROGRESS", "WAIT FOR HUMAN", "TODO", "IN PROGRESS", "IN PROGRESS", "IN PROGRESS", "IN PROGRESS"],
                "a live session's, a wait for a human, a task not begun, a Dispatcher run's, another server's, a batch's and an archived one stay");
-    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, 400)).unwrap(), 0, "once");
+    assert_eq!(s.with(|tx| sessions_closed(tx, prefix, &every, &nobody, 400)).unwrap(), 0, "once");
     // restored: a pane not made again is gone; a live batch's task never stops the others
     s.with(|tx| links_restored(tx, prefix, &[("%2".into(), "%12".into())], 500)).unwrap();
     assert_eq!((status(&live), status(&held)), ("IN PROGRESS".into(), "IN PROGRESS".into()), "the restored pane's stays, the run's is its walk's");
@@ -373,4 +375,5 @@ fn ac113_a_task_in_progress_fails_when_its_session_closes() {
     s.with(|tx| tx.execute("UPDATE runs SET state = 'closed'", []).map(drop).map_err(sql)).unwrap();
     s.with(|tx| links_dropped(tx, prefix, 600)).unwrap();
     assert_eq!([&live, &waits, &batch].map(|id| status(id)), ["FAILED", "WAIT FOR HUMAN", "IN PROGRESS"]);
+    assert!(says(&live, SERVER_ANEW), "and why");
 }

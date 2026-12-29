@@ -8,13 +8,14 @@
 use rusqlite::OptionalExtension;
 use serde_json::json;
 
-use super::press::{boss, budget_words, the_boss, ASK, FINISH};
+use super::press::{budget_words, ASK, FINISH};
 use super::{pool, runs, store, Cause, DISPATCHER};
 use crate::app::Shared;
 use crate::tasks::{agents, cron};
 use crate::tasks::ops::{self, NewTask};
 use crate::tasks::schedules::{self, Schedule};
 use crate::tasks::store::HUMAN;
+use crate::tasks::voice::Voice;
 
 /// A firing runs within this of its due time, in seconds; later it is missed: the Mac slept or terminumd was not running.
 const LATE: i64 = 120;
@@ -23,16 +24,14 @@ const LATE: i64 = 120;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Initiator {
     Due,
-    Human,
-    Manager,
+    By(Voice),
 }
 
 impl Initiator {
     pub(super) fn of(run_now_by: Option<&str>) -> Self {
         match run_now_by {
             None => Self::Due,
-            Some(HUMAN) => Self::Human,
-            Some(_) => Self::Manager,
+            Some(user) => Self::By(Voice::of(user)),
         }
     }
 }
@@ -42,12 +41,12 @@ impl Initiator {
 pub fn prompt(s: &Schedule, task: &str, title: &str, body: &str, again: bool, by: Initiator) -> String {
     let words = s.words();
     let cadence = words.chars().next().map_or(String::new(), |c| c.to_lowercase().chain(words.chars().skip(1)).collect());
-    let set_by = if s.by_manager { boss(true) } else { "a human" };
+    let set_by = if s.by_manager { Voice::Manager.words() } else { "a human" };
     let schedule = format!("terminum's schedule {} \"{}\" ({cadence}), set by {set_by}", s.key, s.title);
     let mut parts = vec![match (again, by) {
-        (true, _) => format!("{} ran task {task} again: {title}. A task of {schedule}.", the_boss(by == Initiator::Manager)),
-        (false, Initiator::Manager) => format!("Task {task}: {title}. A run of {schedule}, started now by {}; no human watches it.", boss(true)),
-        (false, Initiator::Human) => format!("Task {task}: {title}. A run of {schedule}, started now by a human."),
+        (true, by) => format!("{} ran task {task} again: {title}. A task of {schedule}.", if let Initiator::By(by) = by { by } else { Voice::Human }.starts()),
+        (false, Initiator::By(by)) if by != Voice::Human => format!("Task {task}: {title}. A run of {schedule}, started now by {}; no human watches it.", by.words()),
+        (false, Initiator::By(_)) => format!("Task {task}: {title}. A run of {schedule}, started now by a human."),
         (false, Initiator::Due) => format!("Task {task}: {title}. A scheduled run of {schedule}; no human started this run or watches it now."),
     }];
     if body.chars().count() > super::press::MOST_PROMPT {
@@ -140,10 +139,6 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
 /// `stays` has found none a human pressed.
 fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, run_now_by: Option<&str>, now: i64) -> Result<(String, i64, Option<i64>), String> {
-    // a start that fails each time leaves one card, the last: those before it never ran
-    for old in schedules::never_ran(tx, s)? {
-        ops::archive(tx, DISPATCHER, &old, true, now)?;
-    }
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
     ops::set_budget(tx, DISPATCHER, &t.id, Some(s.budget_seconds / 60), now)?;
     let data = run_now_by.map(|by| json!({"run_now_by": by}));
@@ -153,6 +148,10 @@ fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why
     for w in super::waits::of_schedule(tx, &s.id)? {
         super::waits::call_off(tx, &w.task, &format!("Superseded by {}, a newer run of {}, while it waited for room.", t.id, s.key))?;
         place.get_or_insert(w.pos);
+    }
+    // starts that fail and waits called off, firing after firing, leave one card, the last: those before it never ran
+    for old in schedules::never_ran(tx, s)? {
+        ops::archive(tx, DISPATCHER, &old, true, now)?;
     }
     Ok((t.id, fire, place))
 }
@@ -272,7 +271,7 @@ pub async fn due(app: &Shared) {
         match found {
             Ok((_, _, true, _)) => {}
             // out of its time, as a firing missed (AC-162)
-            Ok((t, Some(_), false, _)) if t.status == "IN PROGRESS" && now - made_at > LATE => {
+            Ok((t, Some(_), false, _)) if t.status == "IN PROGRESS" && t.archived_at.is_none() && now - made_at > LATE => {
                 let _ = store(app, move |tx| not_started(tx, &t.id, fire, "terminumd stopped before its run began.")).await;
             }
             Ok((t, Some(owner), false, by)) if t.status == "IN PROGRESS" && t.archived_at.is_none() => start(app, &owner, &t.id, fire, (by.as_deref(), None)).await,
@@ -312,14 +311,17 @@ pub fn called_off(tx: &rusqlite::Transaction, id: &str, words: &str) -> Result<(
     super::waits::of_schedule(tx, id)?.iter().try_for_each(|w| super::waits::call_off(tx, &w.task, words))
 }
 
-/// A schedule's task whose wait for room was called off with no run of it live is FAILED with `words`: nothing
-/// works on it (AC-162).
+/// A schedule's task whose wait for room was called off with no run of it live is FAILED with `words` when it was IN PROGRESS:
+/// nothing works on it, and one no agent took leaves the board with the next firing (AC-162).
 pub fn wait_ended(tx: &rusqlite::Transaction, task: &str, words: &str) -> Result<(), String> {
     let t = ops::get(tx, task)?;
-    if t.status == "IN PROGRESS" && schedules::of_task(tx, &t.key)?.is_some() && runs::last_of(tx, &t.key)?.is_none_or(|r| r.is_over()) {
+    if schedules::of_task(tx, &t.key)?.is_none() || runs::last_of(tx, &t.key)?.is_some_and(|r| !r.is_over()) {
+        return Ok(());
+    }
+    if t.status == "IN PROGRESS" {
         super::fail_one(tx, &t.id, Cause::NotStarted, words)?;
     }
-    Ok(())
+    schedules::wait_called_off(tx, &t.key, words)
 }
 
 #[cfg(test)]

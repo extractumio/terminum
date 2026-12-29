@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
+/* The Boss panel (terminum-boss.md AC-321): the seat's state and the journal's rows by day, in a reading column. The
+   bar, the tools' line and the messages are msgpage.css's; keys and fields the page's kinds (controls.css). */
+.bosspanel { width: 100%; max-width: calc(900px + 2 * var(--gutter)); padding: var(--sp-4) var(--gutter) var(--sp-6); display: grid; gap: var(--sp-3); box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+.bosspanel :is(h1, h2, h3, p) { margin: 0; }
+.bosspanel h1 { font-size: var(--fs-display); font-weight: var(--fw-head); min-width: 0; }
+.bosspanel h2 { font-size: var(--fs-title); font-weight: var(--fw-head); }
+.bosspanel h3 { font-size: var(--fs-label); font-weight: var(--fw-head); color: var(--muted-text); }
+.bosspanel .mtools { padding: 0; }
+.bosshead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+#bossstate.bad { color: var(--danger-text); }
+#bossrows { display: grid; gap: var(--sp-4); min-width: 0; }
+.bossday { display: grid; gap: var(--sp-2); min-width: 0; }
+.bossrow { display: grid; gap: var(--sp-1); justify-items: start; min-width: 0; padding: var(--sp-3); border-radius: var(--r-sm); background: var(--surface-1); }
+.bossline1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-row); }
+.bosswhen { color: var(--muted-text); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.bosswhom { color: inherit; text-underline-offset: 2px; }
+.bosswhat { font-weight: var(--fw-head); }
+.bossend, .bosslasts { color: var(--muted-text); font-size: var(--fs-meta); }
+.bossend:is(.refused, .partly, .unknown) { color: var(--danger-text); }
+.bosswhy { font-size: var(--fs-body); }
+.bosstyped, .bosstext { white-space: pre-wrap; font-size: var(--fs-small); }
+.bossremark { --lbar: var(--said-human); padding-block: var(--sp-2); padding-right: var(--sp-3); border-radius: var(--r-sm); background: var(--surface-2); max-width: 100%; box-sizing: border-box; }
+.bossform { display: grid; gap: var(--sp-2); width: 100%; }
+.bossform .field { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--sp-2); font: var(--size)/var(--lh-prose) var(--term-font); }
+@media (min-width: 861px) {   /* a row's key at its right, so a day reads as lines */
+  .bossrow { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-3); }
+  .bossrow > :not(.textkey) { grid-column: 1; }
+  .bossrow > .textkey { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+  .bossrow > .bossform { grid-column: 1 / -1; }
+}

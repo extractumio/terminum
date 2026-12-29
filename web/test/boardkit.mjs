@@ -10,6 +10,17 @@ import { ownTmp } from "./testrun.mjs";
 
 export const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** A task as terminumd has it now, read by `j`: its status, its history's words, its session's pane. */
+export const taskKit = (j) => {
+  const status = async (id) => (await j(`/api/tasks/${id}`)).status;
+  return {
+    status,
+    history: async (id) => (await j(`/api/tasks/${id}`)).history.map((e) => e.text ?? "").join(" | "),
+    paneOf: async (id) => (await j(`/api/tasks/${id}`)).session?.key?.split(":").pop(),
+    hasStatus: (id, s, ms = 8000) => until(async () => await status(id) === s, ms),
+  };
+};
+
 /** AC-305. Show the private server's task sessions for a check of the session list. */
 export async function withTaskSessions(home, run) {
   const settings = path.join(home, "settings.json"), was = fs.existsSync(settings) ? fs.readFileSync(settings, "utf8") : null;

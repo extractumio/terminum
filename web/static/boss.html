@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<meta name="build" content="__BUILD__">
+<base href="/">
+<title>Boss · terminum</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="controls.css">
+<link rel="stylesheet" href="shapes.css">
+<link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="grain.css">
+<link rel="stylesheet" href="msgpage.css">
+<link rel="stylesheet" href="boss.css">
+<style id="customcss"></style>
+</head>
+<body class="msg-page">
+<main id="mpage">
+  <header id="bar" class="wavebar">
+    <nav class="sections seg" aria-label="Sections"></nav>
+  </header>
+  <div class="bosspanel">
+    <header class="bosshead"><h1 id="bosstitle">Boss</h1>
+      <div class="mtools"><a id="bossboard" class="textkey" href="/kanban/">Project board</a><button id="bossagain" class="textkey" type="button">Refresh</button></div></header>
+    <p id="bossstate" class="msum" role="status"></p>
+    <h2 id="decisions">Decisions</h2>
+    <div id="bossfilters" class="mtools" role="group" aria-label="Which rows"></div>
+    <p id="bossthemeerr" class="merr" role="alert" hidden></p>
+    <p id="bosserr" class="merr" role="alert" hidden></p>
+    <div id="bossrows" aria-labelledby="decisions"></div>
+    <div class="mtools"><button id="bossmore" class="textkey" type="button" hidden>Show more</button></div>
+  </div>
+</main>
+<script type="module" src="grain.js"></script>
+<script type="module" src="interact.js"></script>
+<script type="module" src="bosspanel.js"></script>
+</body>
+</html>

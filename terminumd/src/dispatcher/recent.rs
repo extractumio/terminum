@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, Transaction};
 
 use crate::tasks::comments::last_question;
 use crate::tasks::ops::{self, Task};
+use crate::tasks::voice::Voice;
 
 use super::gate::has_stray;
 use crate::page::typing::PASTE_MAX;
@@ -127,7 +128,7 @@ impl Saved {
         let carries_saved = !self.comments.is_empty();
         let words = if self.asked && (self.answered || draft.is_some()) {
             self.comments.extend(draft.map(str::to_string));
-            let answers = again_words(id, who, None, Some(&self.comments), false);
+            let answers = again_words(id, who, None, Some(&self.comments), Voice::Human);
             if self.earlier {
                 format!("{id}: The comments below also include saved comments from before your questions.\n\n{answers}")
             } else {
@@ -135,7 +136,7 @@ impl Saved {
             }
         } else {
             let answers = self.asked.then_some([].as_slice());
-            let again = again_words(id, who, draft, answers, false);
+            let again = again_words(id, who, draft, answers, Voice::Human);
             if carries_saved {
                 format!("{id}: saved human comments, oldest first. Take them into account.\n\n{}\n\n{again}", self.comments.join(COMMENT_SEPARATOR))
             } else {

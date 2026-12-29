@@ -31,6 +31,7 @@ pub fn routes() -> Router<Shared> {
         .merge(super::agents::routes())
         .merge(super::limits::routes())
         .merge(super::integration::routes())
+        .merge(crate::boss::routes())
         .merge(crate::supervisor::runtime::routes())
         .merge(crate::integrate::keys::routes())
         .merge(crate::integrate::column::routes())
@@ -58,6 +59,11 @@ pub(crate) fn store<T: Send + 'static, F: FnOnce(&Transaction) -> Result<T, Stri
 pub(crate) async fn snapshot<T: Send + 'static>(app: &Shared, read: impl FnOnce(&Transaction) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let store = app.tasks.clone();
     off(move || store.snapshot(super::store::SCHEMA_VERSION, read)).await
+}
+
+/// The human's name, as it stands in a task's history and the log.
+pub(crate) async fn human_name(app: &Shared) -> String {
+    snapshot(app, |tx| super::ops::user_name(tx, super::store::HUMAN)).await.unwrap_or_else(|_| "A human".into())
 }
 
 pub(crate) fn answer<T: Serialize>(done: Result<T, String>) -> Response {

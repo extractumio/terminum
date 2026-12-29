@@ -148,6 +148,9 @@ pub(crate) fn author(tx: &Transaction, who: &Who) -> Result<String, String> {
     if who.supervisor {
         return crate::roles::supervisor::author(tx, who.project.as_deref().ok_or("The Supervisor has no project.")?);
     }
+    if let Some(seat) = crate::boss::seat::in_pane(tx, &who.key)? {
+        return crate::boss::seat::user(tx, &seat.project).map(|(user, _)| user);
+    }
     match crate::dispatcher::runs::in_pane(tx, &who.key)? {
         Some(r) => ops::pool_user(tx, &r.agent_id, &r.agent_name),
         None => ops::agent_user(tx, &who.agent, &who.title),
@@ -196,7 +199,7 @@ pub(super) fn text_of(tx: &Transaction, project: &str, raw: &str) -> Result<Stri
 /// `run_with` at the default limit: tests' calls.
 #[cfg(test)]
 pub fn run(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value) -> Result<(String, Vec<String>), String> {
-    run_with(store, state_dir, who, tool, args, crate::settings::DEFAULT_AGENT_OPEN_TASKS).map(|(text, changed, _)| (text, changed))
+    run_with(store, state_dir, who, tool, args, crate::settings::DEFAULT_AGENT_OPEN_TASKS, None).map(|(text, changed, _)| (text, changed))
 }
 
 /// What a tool call came to: its answer, the tasks it changed, and the comment add_comment kept (its task and event,
@@ -204,16 +207,23 @@ pub fn run(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value)
 pub type Ran = (String, Vec<String>, Option<(String, String)>);
 
 /// Runs one tool in one transaction; create_task is refused at `open_most` open tasks by agents in the project
-/// (settings.json's agentOpenTasks, AC-115).
-pub fn run_with(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, open_most: i64) -> Result<Ran, String> {
-    let mut noted = None;
+/// (settings.json's agentOpenTasks, AC-115). `row`: the Boss's journal's for this call, ended in that transaction
+/// (terminum-boss.md AC-321).
+pub fn run_with(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, open_most: i64, row: Option<i64>) -> Result<Ran, String> {
+    let mut beside = Beside { noted: None, row };
     if who.supervisor && !crate::roles::supervisor::task_tool(tool) {
         return Err("This is not a Supervisor task tool.".into());
     }
-    run_in(store, state_dir, who, tool, args, open_most, &mut noted).map(|(text, changed)| (text, changed, noted))
+    run_in(store, state_dir, who, tool, args, open_most, &mut beside).map(|(text, changed)| (text, changed, beside.noted))
 }
 
-fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, open_most: i64, noted: &mut Option<(String, String)>) -> Result<(String, Vec<String>), String> {
+/// What goes with a call beside its answer: the comment it kept, and the journal's row it ends.
+struct Beside {
+    noted: Option<(String, String)>,
+    row: Option<i64>,
+}
+
+fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, open_most: i64, beside: &mut Beside) -> Result<(String, Vec<String>), String> {
     let auto_round = store.with(|tx| super::auto::round_in_pane(tx, &who.key))?;
     if let Some((_, own)) = &auto_round && (!A_ROUNDS.contains(&tool) || (tool == "finish_task" && args["id"].as_str() != Some(&own.id))) {
         return Err(format!("Auto-Dispatcher's round reads tasks, starts them with dispatch_task and finishes its own, {}: {tool} is not its.", own.id));
@@ -375,9 +385,9 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
                 if who.supervisor { crate::supervisor::task_policy::check(tx, &task, at)?; }
                 // a project's manager's comment is marked so: a fresh start says whose it is (terminum-dispatcher.md AC-209)
                 let text = rules::clean(arg(args, "text")?);
-                let event = ops::comment_as(tx, &me()?, manager.is_some(), id, &text, at)?;
+                let event = ops::comment_as(tx, &me()?, manager.map(|(by, _)| by), id, &text, at)?;
                 if who.supervisor { crate::supervisor::action_tasks::comment(tx, &task, &who.key, &event, false, at)?; }
-                *noted = Some((id.to_string(), event));
+                beside.noted = Some((id.to_string(), event));
                 Ok((format!("Comment kept on {id}."), vec![id.to_string()]))
             }
             "finish_task" => super::finish::finish(tx, who, args, &me()?, at, auto_round.is_some()),
@@ -390,6 +400,9 @@ fn run_in(store: &Store, state_dir: &Path, who: &Who, tool: &str, args: &Value, 
             other => Err(format!("unknown tool {other}")),
         }?;
         crate::roles::task_write_end(tx, manager)?;
+        if let Some(row) = beside.row {
+            crate::boss::journal::done(tx, row, &text, changed.first().map(String::as_str), at)?;
+        }
         for id in started {
             if !changed.contains(&id) {
                 changed.push(id);

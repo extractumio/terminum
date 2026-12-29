@@ -13,7 +13,7 @@
 
 use std::path::PathBuf;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::agentsetup::{self, codex_home, codex_mcp_block, codex_remove, command, found, installed, plugin_dir, program, AGENTS};
 use super::Ctx;
@@ -135,7 +135,7 @@ pub fn link(ctx: &Ctx) -> Result<(), String> {
 /// The plugin's hooks and MCP files as they would be written now (the build's version left out).
 fn plugin_current(ctx: &Ctx) -> bool {
     read_json(&plugin_dir(ctx).join("hooks/hooks.json")) == Some(agentsetup::claude_hooks(&command(ctx, "claude")))
-        && read_json(&plugin_dir(ctx).join(".mcp.json")) == Some(json!({"mcpServers": {"terminum": {"command": program(ctx), "args": ["mcp"]}}}))
+        && read_json(&plugin_dir(ctx).join(".mcp.json")) == Some(agentsetup::mcp_servers(&program(ctx)))
 }
 
 /// Actual user registration, including a disabled plugin: a cancelled mutation can leave

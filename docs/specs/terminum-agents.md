@@ -68,7 +68,7 @@ Open questions: none.
 | AC-97 | [SHOULD / P1] | A coding agent's plan (its own plan tool through the hooks, or terminum's MCP tools) shows as a percent and a track on its session's row and in the header, and in a Plan pane with the items, the current step and the agent's ETA; a plan not updated for a while is asked for through the hooks, and so is one with an item in progress as its turn ends; a finished plan keeps its 100% until the next request. |
 | AC-98 | [SHOULD / P1] | Agents make no bookmarks or reminders; the records they kept stay for the user to read, close, delete or make into tasks. |
 | AC-155 | [SHOULD / P1] | `terminum mcp` lists search_tools, get_tool_info, execute_tool and update_session_plan; an agent finds any other tool of the catalog by the action it needs, synonyms counted, and runs it through execute_tool, as terminum's own words write each call. |
-| AC-174 | [MUST / P0] | A tool's caller is a worker, manager or Supervisor, decided by terminumd from its own records at each call: the session a human's + Session started, and a session the human opened in a project, are its project's managers; a Supervisor round's or Talk's session is its project's Supervisor caller (terminum-supervisor.md AC-231); every other session is a worker, with every tool but a manager's and the Supervisor's. A worker neither finds nor runs a manager's tool. |
+| AC-174 | [MUST / P0] | A tool's caller is a worker, manager, Supervisor or a project's Boss (terminum-boss.md AC-319), decided by terminumd from its own records at each call: the session a human's + Session started, and a session the human opened in a project, are its project's managers; a Supervisor round's or Talk's session is its project's Supervisor caller (terminum-supervisor.md AC-231); every other session is a worker, with every tool but a manager's and the Supervisor's. A worker neither finds nor runs a manager's tool. |
 | AC-178 | [SHOULD / P1] | A manager's call is run only when it comes from under the pane it names, and what writes only from that pane's main agent. |
 | AC-179 | [MUST / P0] | A manager starts its project's tasks on the pool's agents through Dispatcher, answers and goes on with them, stops them, reads what runs and the project's numbers, and lists, reads, types into and closes its project's other sessions, never another manager's; its words reach an agent as the manager's, never as a human's. |
 | AC-180 | [MUST / P0] | A manager adds, changes and removes its project's pool's agents and its project's schedules by the board's own rules, in force at once, each under its name. |
@@ -450,6 +450,10 @@ Scenario: AC-174 edge — a Supervisor round or Talk
   Given Dispatcher started a session for Billing's Supervisor round, or for a human's Talk press on Billing's incident
   Then that session is neither worker nor manager: it is Billing's Supervisor caller, with its level's tools alone (terminum-supervisor.md AC-231)
 
+Scenario: AC-174 edge — a project's Boss
+  Given the session terminumd keeps as Billing's Boss
+  Then it is neither worker nor manager, though its pane stands in the project: its tools and refusals are terminum-boss.md AC-319's
+
 Scenario: AC-174 failure — a worker calls a manager's tool
   When a worker calls search_tools for "start a task on an agent", get_tool_info or execute_tool with run_task, or a tools/call of run_task
   Then search finds none, and each of the others answers as for a name that is no tool ("No tool is named "run_task" …", "Unknown tool …")
@@ -538,7 +542,7 @@ Scenario: AC-179 happy path — the project's sessions
   When it calls send_to_session {session, text: "Go on with the second step."}
   Then the text is pasted into that pane from a tmux buffer, behind the pane's own typing, then Enter (enter "no": none); the input log holds it, sender `manager`, component `manager.send`
   When it calls close_session {session}
-  Then that pane and its program end
+  Then that pane and its program end, and a task left open there says it was closed by the manager, by its name (terminum-kanban.md AC-113)
 
 Scenario: AC-179 failure — outside its reach
   When the task, schedule or session named is another project's
@@ -1157,7 +1161,7 @@ Codex's hooks.json is kept byte for byte on install and upgrade (AC-97): a missi
 
 ### Logging and observability
 
-`hook.turn_end {key, by}`, `manager.tool {tool, by, project, ok}`, `manager.not_from_pane {tool, key}`, `manager.closed {key, by}`, `tokens.from_pane {action}`, `idleexit.ended {key, kind, days, session, folder, argv, title}`, `idleexit.unsaid {pane, error}`, `idleexit.stayed {key, kind, why}`, `plans.unsaved`, `unread.unsaved`, `bookmark.deleted_by_agent`, `bookmark.changed_by_agent`, `record.closed_by_other_session {id, pane, of}`, `notes.import`, `notice.shown {key, kind, pid}`, `notice.restarted {key, line}` (AC-306; a refused press logs nothing, the page says why), `intents.unsaved {error}`.
+`hook.turn_end {key, by}`, `manager.tool {tool, by, project, ok}`, `manager.not_from_pane {tool, key}`, `manager.closed {key, by, from}`, `session.closed {key, by, page, web}` (Close Session on a page), `session.not_closed {key, by, error}` (either's, tmux refused it or did not answer), `task.session_gone {task, key, by}` (a task FAILED as its session closed; "no record" for nobody known), `tokens.from_pane {action}`, `idleexit.ended {key, kind, days, session, folder, argv, title}`, `idleexit.unsaid {pane, error}`, `idleexit.stayed {key, kind, why}`, `plans.unsaved`, `unread.unsaved`, `bookmark.deleted_by_agent`, `bookmark.changed_by_agent`, `record.closed_by_other_session {id, pane, of}`, `notes.import`, `notice.shown {key, kind, pid}`, `notice.restarted {key, line}` (AC-306; a refused press logs nothing, the page says why), `intents.unsaved {error}`.
 
 ## 10. Delivery stages
 

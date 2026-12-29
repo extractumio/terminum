@@ -24,6 +24,8 @@ pub(crate) enum Role {
     Manager,
     Token { manager: bool },
     Supervisor(Option<Level>),
+    /// a project's Boss, at its seat (boss.rs)
+    Boss,
 }
 
 impl From<bool> for Role {
@@ -38,6 +40,7 @@ impl Role {
             Self::Worker | Self::Token { manager: false } => "worker",
             Self::Manager | Self::Token { manager: true } => "manager",
             Self::Supervisor(_) => "supervisor",
+            Self::Boss => "boss",
         }
     }
 
@@ -67,6 +70,7 @@ impl Role {
             Self::Manager | Self::Token { manager: true } => true,
             Self::Worker | Self::Token { manager: false } => !super::MANAGER_TOOLS.contains(&tool) && !crate::reports::tools::MANAGERS.contains(&tool)
                 && !crate::feedback::tools::READS.contains(&tool),
+            Self::Boss => super::boss::finds(tool),
             Self::Supervisor(None) => false,
             Self::Supervisor(Some(level)) => {
                 // reports by level (terminum-reports.md AC-280): an Observer reads them, an Advisor also writes them, an
@@ -168,9 +172,9 @@ pub(crate) async fn run(app: &Shared, key: &str, other: bool, mark: Mark, tool: 
     if task_tool(&tool) {
         let who = Who { conversation: None, key: key.into(), project: Some(mark.project), title: "Supervisor".into(),
             agent: "supervisor".into(), dir: None, supervisor: true };
-        return crate::agentapi::task_tool_of(app, who, None, other, tool, args).await;
+        return crate::agentapi::task_tool_of(app, who, None, other, tool, args, None).await;
     }
-    let actor = super::Boss { key: key.into(), user: user(&mark.project),
+    let actor = super::Actor { key: key.into(), user: user(&mark.project),
         project: mark.project, name: "Supervisor".into() };
     match tool.as_str() {
         "run_task" => start(app, actor, &args).await,
@@ -190,7 +194,7 @@ pub(crate) fn user(project: &str) -> String {
     format!("supervisor:{project}")
 }
 
-async fn start(app: &Shared, actor: super::Boss, args: &Value) -> Result<String, String> {
+async fn start(app: &Shared, actor: super::Actor, args: &Value) -> Result<String, String> {
     run_args(args)?;
     let id = super::arg(args, "id")?.to_string();
     let name = super::arg(args, "agent")?.to_string();

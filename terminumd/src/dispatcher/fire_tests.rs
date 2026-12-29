@@ -76,7 +76,9 @@ fn ac162_a_task_of_it_in_progress_skips_the_firing_and_one_waiting_for_a_human_d
         ops::move_to(tx, DISPATCHER, &id, "WAIT FOR HUMAN", NOW + 41 * 60)?;
         let (next, _) = made(decide(tx, &s, NOW + 55 * 60, false)?);
         assert_ne!(next, id, "its last one waits for a human: the schedule goes on");
-        assert_eq!(schedules::listed(tx, NOW + 55 * 60)?[0]["skipped"], 0, "skips count since the last task made");
+        assert_eq!(schedules::listed(tx, NOW + 55 * 60)?[0]["skipped"], 2, "its agent has not taken it yet");
+        schedules::taken(tx, &ops::key_of(tx, &next)?)?;
+        assert_eq!(schedules::listed(tx, NOW + 56 * 60)?[0]["skipped"], 0, "skips count since the last one that ran");
         Ok(())
     }).unwrap();
 }
@@ -221,7 +223,7 @@ fn ac162_the_prompt_says_a_scheduled_run_and_the_result_s_form() {
         // AC-158: what the human saw holds the schedule's cadence as kept, not terminum's words for it
         let own = json!([[[t.id, t.title, "Check them.", t.by_agent, t.parent, t.budget_seconds]], [], ["SCH-1", "Nightly deps check", "0 3 * * *", null, 1800, false], "English"]).to_string();
         assert_eq!(super::super::press::facts(tx, std::slice::from_ref(&t), None)?.rev(), crate::auth::crypto::sha256_hex(own.as_bytes()));
-        assert!(prompt(&s, &id, &t.title, "Check them.", true, Initiator::Human).starts_with(&format!("The human ran task {id} again: Nightly deps check. A task of terminum's schedule SCH-1")), "a human's RUN after says so");
+        assert!(prompt(&s, &id, &t.title, "Check them.", true, Initiator::By(Voice::Human)).starts_with(&format!("The human ran task {id} again: Nightly deps check. A task of terminum's schedule SCH-1")), "a human's RUN after says so");
         assert!(prompt(&s, &id, &t.title, &"x".repeat(20_001), false, Initiator::Due).contains(&format!("Its text, by execute_tool(\"get_task\", {{id}}) for {id}, is your assignment")), "a long text by get_task");
         Ok(())
     }).unwrap();
@@ -243,16 +245,16 @@ fn ac162_a_manager_s_schedule_and_runs_are_said_to_be_the_manager_s() {
         let fired = prompt(&s, "TERM-41", "Nightly deps check", "Check them.", false, Initiator::Due);
         assert!(fired.starts_with(&format!("Task TERM-41: Nightly deps check. A scheduled run of {schedule}; no human started this run or watches it now.\n\nCheck them.")), "{fired}");
         // the manager's run_schedule
-        let now = prompt(&s, "TERM-42", "Nightly deps check", "Check them.", false, Initiator::Manager);
+        let now = prompt(&s, "TERM-42", "Nightly deps check", "Check them.", false, Initiator::By(Voice::Manager));
         assert!(now.starts_with(&format!("Task TERM-42: Nightly deps check. A run of {schedule}, started now by the project's manager; no human watches it.\n\nCheck them.")), "{now}");
         // the manager's run_task of a task the schedule made
-        let again = prompt(&s, "TERM-41", "Nightly deps check", "Check them.", true, Initiator::Manager);
+        let again = prompt(&s, "TERM-41", "Nightly deps check", "Check them.", true, Initiator::By(Voice::Manager));
         assert!(again.starts_with(&format!("The project's manager ran task TERM-41 again: Nightly deps check. A task of {schedule}.")), "{again}");
         for p in [&fired, &now, &again] {
             assert!(!p.contains("set by a human") && !p.contains("The human ran"), "a manager's words never stand as a human's: {p}");
         }
         // a human's RUN of a manager's schedule's task: the human ran it, the manager set it
-        assert!(prompt(&s, "TERM-41", "Nightly deps check", "Check them.", true, Initiator::Human).starts_with(&format!("The human ran task TERM-41 again: Nightly deps check. A task of {schedule}.")));
+        assert!(prompt(&s, "TERM-41", "Nightly deps check", "Check them.", true, Initiator::By(Voice::Human)).starts_with(&format!("The human ran task TERM-41 again: Nightly deps check. A task of {schedule}.")));
         // a human who saves it again becomes its author
         schedules::change(tx, HUMAN, &s.id, &given, NOW)?;
         let s = schedules::by_id(tx, &s.id)?;

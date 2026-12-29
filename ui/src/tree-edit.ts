@@ -18,6 +18,7 @@ export class InlineEdit {
   readonly el: HTMLDivElement;
   private input: HTMLInputElement;
   private err: HTMLDivElement;
+  private undrawn: { from: Element | null; here: boolean } | null = null;   // `edit` started, its field not drawn yet; `from` had the focus then, `here`: in this frame
 
   constructor(private hooks: EditHooks) {
     this.el = document.createElement("div");
@@ -33,7 +34,7 @@ export class InlineEdit {
     this.input.addEventListener("input", () => { if (this.edit) { this.edit.error = undefined; this.showError(); } });
     this.input.addEventListener("blur", () => {
       // like an IDE: leaving the field commits a typed name, an empty field cancels; only the
-      // edit that was left: a new one started meanwhile (its focus waits a frame) is not touched
+      // edit that was left: a new one started meanwhile (its focus waits to be drawn) is not touched
       const left = this.edit;
       setTimeout(() => {
         if (!this.edit || this.edit !== left || this.edit.busy || document.activeElement === this.input) return;
@@ -51,14 +52,9 @@ export class InlineEdit {
 
   start(edit: Edit) {
     this.edit = edit;
-    const name = edit.path ? basename(edit.path) : "";
-    this.input.value = name;
+    this.input.value = edit.path ? basename(edit.path) : "";
+    this.undrawn = { from: document.activeElement, here: document.hasFocus() };
     this.hooks.rerender();
-    requestAnimationFrame(() => {
-      this.input.focus();
-      const dot = name.lastIndexOf(".");
-      if (name) this.input.setSelectionRange(0, dot > 0 ? dot : name.length); // the name without its extension
-    });
   }
 
   cancel() {
@@ -77,6 +73,20 @@ export class InlineEdit {
     this.el.style.left = `${6 + depth * 14 + 12 + 5 + 15 + 4}px`;
     this.el.style.height = `${rowH}px`;
     this.showError();
+    if (this.undrawn) this.focus(this.undrawn);
+  }
+
+  /** Only a drawn field takes the focus: the browser ignores focus() on a hidden one, and its row can be drawn
+   *  later than the next frame (a busy page, a folder still being read, a row scrolled away). It leaves the
+   *  focus where the user took it meanwhile: a dialog, the editor (docked, it is in another frame). */
+  private focus({ from, here }: { from: Element | null; here: boolean }) {
+    this.undrawn = null;
+    const at = document.activeElement;
+    if (here && !document.hasFocus()) return;
+    if (at !== from && at !== document.body && !this.el.parentElement?.contains(at)) return;
+    this.input.focus();
+    const name = this.input.value, dot = name.lastIndexOf(".");
+    if (name) this.input.setSelectionRange(0, dot > 0 ? dot : name.length); // the name without its extension
   }
 
   private showError() {

@@ -5,10 +5,10 @@ use rusqlite::Transaction;
 use serde_json::Value;
 
 use super::{How, Kept, Press, Shared, Task, pressed};
-use crate::roles::{Boss, supervisor};
+use crate::roles::{Actor, supervisor};
 use crate::tasks::{agents, api::store, ops};
 
-pub(crate) async fn press_by_supervisor(app: &Shared, id: &str, agent: &str, caller: Boss) -> Result<Value, String> {
+pub(crate) async fn press_by_supervisor(app: &Shared, id: &str, agent: &str, caller: Actor) -> Result<Value, String> {
     let (wanted, scope) = (id.to_owned(), caller.clone());
     let (refusal, cards) = store(app, move |tx| {
         supervisor::require(tx, &scope.key, &scope.project, "run_task")?;

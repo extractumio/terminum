@@ -116,6 +116,8 @@ pub struct App {
     /// Dispatcher's words waiting for a pane's next hook
     pub task_lines: crate::tasks::tell::Lines,
     pub dispatcher: crate::dispatcher::Dispatcher,
+    /// the projects' Bosses' seats (terminum-boss.md AC-318)
+    pub boss: crate::boss::Boss,
     pub supervisor: crate::supervisor::runtime::Runtime,
     pub task_marks: crate::tasks::marks::Marks,
     /// panes whose agent ended a turn nobody has looked at since (AC-93)

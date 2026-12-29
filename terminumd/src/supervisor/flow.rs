@@ -249,7 +249,6 @@ pub(super) fn starved(q: &Query<'_, '_>) -> Result<Measurements, String> {
         ON m.seq = (SELECT max(e.seq) FROM project_events e WHERE e.task = t.id AND e.kind = 'move'
             AND json_extract(e.data, '$.to') = 'TODO')
         WHERE t.project = ?1 AND t.status = 'TODO' AND t.severity IN ('P0','P1') AND t.archived_at IS NULL
-        AND (NOT t.by_agent OR t.severity='P0' OR EXISTS (SELECT 1 FROM supervisor_blocked_work w WHERE w.project=t.project AND w.blocker=t.id))
         AND NOT EXISTS (SELECT 1 FROM {} AND l.task = t.id)", waiting::OPEN_BLOCKERS),
         (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?,
             r.get::<_, Option<String>>(3)?, r.get::<_, bool>(4)?)))?;
@@ -277,7 +276,7 @@ fn moved_project(q: &Query<'_, '_>, id: &str) -> Result<bool, String> {
 
 pub(super) fn bugs(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let bugs = rows(q.tx, "SELECT id, created_at, severity = 'P0' AND status = 'TODO', agent FROM tasks WHERE project = ?1
-        AND archived_at IS NULL AND type = 'Bug' AND (NOT by_agent OR severity='P0') AND severity IN ('P0','P1') AND status NOT IN ('DONE','FAILED') AND created_at BETWEEN 1 AND ?2",
+        AND archived_at IS NULL AND type = 'Bug' AND severity IN ('P0','P1') AND status NOT IN ('DONE','FAILED') AND created_at BETWEEN 1 AND ?2",
         (q.project, q.window.end), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?)))?;
     let mut out = Measurements::default();
     for (id, at, waiting_p0, named) in bugs {

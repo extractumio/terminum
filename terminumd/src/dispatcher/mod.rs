@@ -76,6 +76,7 @@ pub(crate) async fn tell_task_run(app: &crate::app::Shared, task: &str, text: St
 }
 pub use start::resume_words;
 pub use gate::read as read_screen;
+pub(crate) use gate::MAY_STAND;
 pub use walk::run as walking;
 
 /// The walk's beat; a gap over GAP adds nothing to a clock (AC-131).
@@ -97,6 +98,8 @@ pub struct Dispatcher {
     managers: Mutex<HashSet<String>>,
     rows_changed: std::sync::atomic::AtomicBool,
     closing: closing::Held,
+    /// who closed which session in terminum (terminum-kanban.md AC-113)
+    pub closers: closed::Closers,
     /// hooks' events, in the order they came (AC-131)
     events: hooks::Events,
     /// what terminum typed, by pane

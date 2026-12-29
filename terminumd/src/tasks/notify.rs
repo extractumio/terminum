@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use super::ops;
 use super::store::DISPATCHER;
 use super::tell::Line;
+use super::voice::Voice;
 use crate::app::Shared;
 
 /// Why a notice did not reach its session.
@@ -24,14 +25,18 @@ pub const NO_HOOKS: &str = "its agent's hooks do not reach terminum: run terminu
 /// The most of a name a notice says, and the characters it may hold: else it names the author's kind alone.
 const NAME_MOST: usize = 32;
 
-/// Who wrote a comment, by its author's kind: as a notice and a fresh start say it.
-pub fn kind_words(kind: &str, manager: bool) -> &'static str {
-    if manager { "the project's manager" } else if kind == "human" { "a human" } else { "an agent" }
+/// Who wrote a comment, by whose it is marked as, else its author's kind: as a notice and a fresh start say it.
+pub fn kind_words(kind: &str, by: Voice) -> &'static str {
+    match by {
+        Voice::Human if kind == "human" => "a human",
+        Voice::Human => "an agent",
+        by => by.words(),
+    }
 }
 
 /// Who wrote a comment, in a notice's words: the author's kind, and its name when it is a plain one.
-pub fn by_words(kind: &str, manager: bool, name: &str) -> String {
-    let who = kind_words(kind, manager);
+pub fn by_words(kind: &str, by: Voice, name: &str) -> String {
+    let who = kind_words(kind, by);
     let plain = !name.is_empty() && name.chars().count() <= NAME_MOST
         && name.chars().all(|c| c.is_alphanumeric() || " ._-·".contains(c)) && name.trim() == name;
     if plain { format!("{who} \"{name}\"") } else { who.to_string() }
@@ -102,14 +107,15 @@ pub fn panes_seen(app: &Shared, prefix: &str, every: &[String]) {
 /// go: a comment by no system user (AC-209).
 fn of_comment(tx: &Transaction, task: &str, event: &str) -> Result<Option<(String, String, String)>, String> {
     let key = ops::key_of(tx, task)?;
-    let found: Option<(String, Option<String>, String, String, bool)> = tx.query_row(
+    let found = tx.query_row(
         &format!("SELECT t.slug, t.session_key, u.kind, u.name, {} FROM events e
-                  JOIN users u ON u.id = e.author JOIN tasks t ON t.id = e.task WHERE e.id = ?1 AND e.task = ?2 AND e.kind = 'comment'", super::comments::BY_MANAGER),
-        (event, &key), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional().map_err(ops::sql)?;
-    let Some((id, session, kind, name, manager)) = found else { return Ok(None) };
+                  JOIN users u ON u.id = e.author JOIN tasks t ON t.id = e.task WHERE e.id = ?1 AND e.task = ?2 AND e.kind = 'comment'", super::comments::BY),
+        (event, &key), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?)))
+        .optional().map_err(ops::sql)?;
+    let Some((id, session, kind, name, by)) = found else { return Ok(None) };
     if kind == "system" { return Ok(None); }
     let session = if kind == "human" { crate::supervisor::thread::live_pane(tx, &key)?.unwrap_or(session) } else { session };
-    Ok(session.map(|s| (id, s, by_words(&kind, manager, &name))))
+    Ok(session.map(|s| (id, s, by_words(&kind, Voice::marked(by.as_deref()), &name))))
 }
 
 /// What a new comment's notice comes to (AC-209), its session read from the list as it stands.

@@ -5,6 +5,7 @@
 // strip when it has bookmarks (AC-57), the window
 // number and title, then host · program · folder · titles, and a coding agent's state in a
 // column of its own.
+import { bossFirst, crownOf, dressSeat, withSeat } from "./bossrow.js";
 import { openReport } from "./reportlink.js";
 import { folderHues, folderKey, hostHues } from "./dircolors.js";
 import { subOf } from "./follow.js";
@@ -165,7 +166,7 @@ export const tasksOfProject = (id) => projectTasks[id] ?? 0;
 /** One session's row: the list's, and a card's on the board (terminum-kanban.md AC-134). */
 export function row(item, current, onPick, movable, child = false, marked = new Map(), opts = {}) {
   const li = document.createElement("li");
-  if (movable) li.dataset.drag = "row";           // dragged by its body (reorder.js); not while a filter shows a subset
+  if (movable && !item.boss) li.dataset.drag = "row";           // dragged by its body (reorder.js); not while a filter shows a subset
   const b = el("button", "item" + (child ? " child" : "") + (item.id === current ? " on" : "") + (item.offline ? " offline" : ""));
   b.type = "button";
   b.dataset.id = item.id;
@@ -190,7 +191,7 @@ export function row(item, current, onPick, movable, child = false, marked = new 
   if (item.plan) txt.append(planTrack(item.plan));
   if (item.host || item.sub?.length) txt.append(rowLine(item));
   const st = el("span", "st");
-  const clone = opts.onClone && !child;
+  const clone = opts.onClone && !child && !item.boss;
   if (item.unread) {                               // its agent finished a turn nobody has looked at (AC-93): the row hatched (projects.css)
     b.classList.add("unread");
     b.title = "Unread: its agent finished";
@@ -200,14 +201,8 @@ export function row(item, current, onPick, movable, child = false, marked = new 
   const said = item.why || item.tool;              // what its agent's hooks say it waits for or runs (AC-39)
   if (mark && said) { mark.title = `${mark.title}: ${said}`; mark.setAttribute("aria-label", mark.title); }
   if (mark) st.append(mark);
-  if (item.manager) {                              // its project's manager, terminumd's word (terminum-agents.md AC-174)
-    const crown = el("span", "mgr");
-    crown.append(icon("crown", 12));
-    crown.title = "Manager: it runs its project by terminum's tools";
-    crown.setAttribute("role", "img");
-    crown.setAttribute("aria-label", "Manager");
-    st.append(crown);
-  }
+  const crown = crownOf(item);
+  if (crown) st.append(crown);
   if (item.subagents) {
     const n = el("span", "subs");
     n.append(icon("bot", 11), String(item.subagents));
@@ -228,8 +223,9 @@ export function row(item, current, onPick, movable, child = false, marked = new 
     }
     b.append(waves);
   }
-  b.addEventListener("click", () => onPick(item.id));
+  if (item.id) b.addEventListener("click", () => onPick(item.id));
   li.append(b);
+  if (item.boss) dressSeat(li, item.boss, opts.project);
   // a new window beside it, in its folder (AC-07)
   if (clone) li.append(iconButton("clone", "copy-plus", `Clone ${item.title}`, "Clone: a new window in its folder", () => opts.onClone(item)));
   return li;
@@ -256,7 +252,7 @@ function membership(groups, projects) {
   }
   const kids = (top) => under.get(top.id) ?? [];
   const taken = new Set(projects.flatMap((p) => p.members).flatMap((k) => [k, ...(byId.has(k) ? kids(byId.get(k)).map((it) => it.id) : [])]));
-  return { kids, topsOf: (p) => p.members.map((k) => byId.get(k)).filter(Boolean), leftOf: (g) => g.items.filter((it) => !taken.has(it.id)) };
+  return { kids, topsOf: (p) => bossFirst(p, p.members.map((k) => byId.get(k)).filter(Boolean)), leftOf: (g) => g.items.filter((it) => !taken.has(it.id)) };
 }
 
 /** The project that holds session `id` as the list places it (a window's other panes and quick shells go with their
@@ -313,8 +309,8 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
   // what it is, left of its name: a dot in a project's color (a tag on what the user gathered), a thin >_ for a tmux session
   const kindMark = (cls, title, inner = []) => { const k = el("span", `gkind ${cls}`); k.title = title; k.append(...inner); return k; };
   const drawProject = (p, id) => {
-    const tops = topsOf(p);
-    const rows = tops.filter((t) => [t, ...kids(t)].some((it) => matches(it, q)));
+    const tops = topsOf(p), own = tops.filter((t) => t.id !== p.boss?.key);   // its sessions but the Boss's
+    const rows = withSeat(p, tops).filter((t) => [t, ...kids(t)].some((it) => matches(it, q)));
     if (q && !rows.length) return;                 // a project with no session stands unless a filter is on
     shown += rows.length;
     const key = projectKey(p), closed = !q && collapsed.has(key);
@@ -339,7 +335,7 @@ export function renderNav(list, groups, current, query, onPick, collapsed, onTog
     t.append(icon("chevron-down", 14), kindMark("isproject", "Project: sessions you gathered"), name, count);
     const acts = el("span", "acts");               // a fixed column: the counts line up whatever buttons follow
     h.append(t, acts);
-    if (onProjectNew) acts.append(newButton(p.name, p.dir || "its folder", () => onProjectNew(p, tops.at(-1))));
+    if (onProjectNew) acts.append(newButton(p.name, p.dir || "its folder", () => onProjectNew(p, own.at(-1))));
     if (p.id !== boardShown) {                     // its tasks on the board: a link, so ⌘-click opens a tab (AC-92)
       const a = pointerKey(el("a", "boardkey"));
       Object.assign(a, { href: boardUrl(p.id), title: `${p.name}'s tasks on the board`, draggable: false });

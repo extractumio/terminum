@@ -195,6 +195,15 @@ async fn ac162_a_window_closed_at_the_program_s_question_is_a_start_that_failed(
         }
     }).await.expect("the closed window is seen");
     assert_eq!(state().1, "Session did not start: its window is gone");
+    // closed once its prompt was typed: whatever the start waited for went with its window
+    let typed = store(&app, move |tx| {
+        let s = schedule(tx, 2, every_15());
+        let (task, fire) = made(decide(tx, &s, NOW + 10 * 60, false)?);
+        let run = pressed(tx, &task, Some(fire))?;
+        runs::change(tx, &run.id, |r| r.state = runs::Phase::Typed)
+    }).await.unwrap();
+    super::super::start::did_not_start(&app, &typed, Some((&app.tmux.local, &pane)), super::super::start::StartMiss::Other("the prompt was not taken in 30 s")).await;
+    assert_eq!(app.tasks.with(|tx| schedules::listed(tx, NOW + 11 * 60)).unwrap()[1]["failed_why"], "Session did not start: its window is gone");
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -219,6 +228,26 @@ async fn ac162_a_walk_does_not_press_a_firing_that_run_now_presses() {
     due(&app).await;
     assert_eq!(is(), ("FAILED".to_string(), "failed".into()), "left made by a terminumd that ended, the walk presses it");
     assert!(pressing(&app, fire).await.is_none(), "pressed, it is no one's to press again");
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A firing left made by a terminumd that ended, found later than its time: FAILED, but one archived meanwhile stays as it is.
+#[tokio::test]
+async fn ac162_a_task_archived_before_its_late_press_stays_as_it_is() {
+    let (root, app) = crate::testutil::app_with_tasks("fire-late-archived");
+    let ids = store(&app, |tx| {
+        let (s, then) = (schedule(tx, 1, every_15()), ops::now() - LATE - 60);
+        schedules::pause(tx, &s.id, "for the test", then)?;
+        let made = [(); 2].map(|()| super::made(tx, &s, (then, 0), "Run now.", Some(HUMAN), then).unwrap().0);
+        ops::archive(tx, HUMAN, &made[0], true, then)?;
+        Ok(made)
+    }).await.unwrap();
+    due(&app).await;
+    let is = app.tasks.with(|tx| ids.iter().map(|id| Ok(ops::get(tx, id)?.status)).collect::<Result<Vec<_>, String>>()).unwrap();
+    let fires = app.tasks.with(|tx| crate::tasks::schedulesapi::fires_of(tx, None, None, 2)).unwrap();
+    assert_eq!((is[0].as_str(), &fires[1]["state"]), ("IN PROGRESS", &json!("called off")), "a human archived it");
+    assert_eq!((is[1].as_str(), &fires[0]["state"]), ("FAILED", &json!("failed")));
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -74,12 +74,12 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
     let Some(server) = server.filter(|s| s.session_of(pane).is_some()) else { return answer(NOT_IN_PANE, true) };
     let key = server.key(pane);
     let probe = body["tool"] == "probe";
-    let (role, mark) = match roles::pane_caller(&app, &server, pane, local, probe).await {
+    let (role, held) = match roles::pane_caller(&app, &server, pane, local, probe).await {
         Ok(caller) => caller,
         Err(why) => return answer(&why, true),
     };
     if probe {
-        return Json(json!({"text": "terminum knows this pane.", "error": false, "role": role.name(), "level": role.level()}));
+        return Json(json!({"text": "terminum knows this pane.", "error": false, "role": role.name(), "level": role.level(), "project": roles::seat_project(&app, &held)}));
     }
     let hooked = app.hooks.session(&key);
     let asked: Option<String> = body["session"].as_str().map(|s| crate::termtext::clean(s, false).chars().take(100).collect());
@@ -88,7 +88,13 @@ async fn answer_on(app: Shared, server: Option<std::sync::Arc<crate::tmux::serve
     let (hooks, session) = (hooked.is_some(), main.or(asked));
     let caller = Caller { agent: hooked.map_or(crate::plans::UNKNOWN, |(a, _)| a).to_string(), session, key, hooks, other };
     let (tool, args) = (body["tool"].as_str().unwrap_or("").to_string(), body["args"].clone());
-    if let Some(mark) = mark {
+    if let roles::Held::Seat(project) = &held {
+        let why = body[roles::boss::WHY].as_str().map(str::to_string);
+        let mut reply = said(roles::boss::run(&app, roles::boss::Call { key: caller.key, project: project.clone(), other: caller.other, tool, args, why }).await);
+        reply.0["role"] = json!(role.name());
+        return reply;
+    }
+    if let roles::Held::Supervisor(mark) = held {
         let role = mark.role.name();
         let mut reply = said(roles::supervisor::run(&app, &caller.key, caller.other, mark, tool, args).await);
         reply.0["role"] = json!(role);
@@ -145,11 +151,12 @@ async fn task_tool(app: &Shared, caller: &Caller, tool: String, args: Value) -> 
         // the pane's own conversation, never a subagent's (terminum-dispatcher.md AC-285)
         conversation: caller.session.clone().filter(|_| !caller.other),
     };
-    said(task_tool_of(app, who, host, caller.other, tool, args).await)
+    said(task_tool_of(app, who, host, caller.other, tool, args, None).await)
 }
 
-/// A task tool for `who`: a pane's session, or a token's caller (`host`: the pane's, when it is on one).
-pub async fn task_tool_of(app: &Shared, who: crate::tasks::tools::Who, host: Option<String>, other: bool, tool: String, args: Value) -> Result<String, String> {
+/// A task tool for `who`: a pane's session, or a token's caller (`host`: the pane's, when it is on one). `row`: the
+/// Boss's journal's, which the act ends.
+pub async fn task_tool_of(app: &Shared, who: crate::tasks::tools::Who, host: Option<String>, other: bool, tool: String, args: Value, row: Option<i64>) -> Result<String, String> {
     if let Some(id) = args["id"].as_str().or(args["task"].as_str()) {
         let (pane, id) = (who.key.clone(), id.to_string());
         crate::tasks::api::store(app, move |tx| crate::dispatcher::giveup::check_tool(tx, &pane, &id)).await?;
@@ -170,7 +177,7 @@ pub async fn task_tool_of(app: &Shared, who: crate::tasks::tools::Who, host: Opt
     // a report made or changed, a routine's result among them: every Inbox reads again (terminum-reports.md AC-267)
     let reports = crate::reports::tools::NAMES.contains(&tool.as_str()) && !crate::reports::tools::READS.contains(&tool.as_str());
     let reported = reports || tool == "finish_task";
-    let (text, changed, noted) = crate::http::off(move || crate::tasks::tools::run_with(&a.tasks, &a.cfg.dir, &who, &tool, &args, open_most)).await?;
+    let (text, changed, noted) = crate::http::off(move || crate::tasks::tools::run_with(&a.tasks, &a.cfg.dir, &who, &tool, &args, open_most, row)).await?;
     for task in &changed {
         crate::tasks::api::told(app, task);
     }

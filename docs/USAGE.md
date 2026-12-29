@@ -374,7 +374,7 @@ choose from the remaining tasks. A narrow sidebar leaves more IDs in this menu.
 - **Limits** under the session list, on both pages, on a computer's window: for the machine the shown session runs on and
   its project, redrawn for each session you show (no session: this machine),
   a bar for each subscription window (5h, week, a month when the account has one): the fill is
-  what is used, under it the window's name and when it resets; then the agents' own token limits, side by side where the list is wide enough. A subscription is told by its agent's mark, its name and machine in the hover; limits of a machine other than the shown session's stand under that machine's name. A kind whose account has no subscription limits
+  what is used, under it the window's name and when it resets; then the agents' own token limits, in two columns where the list is wide enough. A subscription is told by its agent's mark, its name and machine in the hover; limits of a machine other than the shown session's stand under that machine's name. A kind whose account has no subscription limits
   says "no limits", one whose usage command failed "not read", as does the shown session's agent when
   nothing read it on that machine. Hover a bar for its percent and the details. Machines signed in
   to one account show the same numbers, the newest reading, and the hover says which machine read
@@ -525,8 +525,10 @@ Routines, the board's word for them, are a strip over the columns; its + opens o
   to DONE and the result waits unread in your Inbox as a report (every one stays), or it asks you
   with `ask_human`. Its card says SCH-1, its last report and how many are unread.
 - **No run**: a firing while a task of it still runs is skipped (counted on the card); one while
-  a task of it waits for room replaces that wait, unless you ran that task yourself; one missed while the Mac slept is not run on wake; one that cannot start (no folder, no hooks,
-  agent gone) fails its task and says why, and the next firing tries again.
+  a task of it waits for room replaces that wait and, when that task never ran, its card (counted
+  too), unless you ran that task yourself; one missed while the Mac slept is not run on wake; one
+  that cannot start (no folder, no hooks, agent gone) fails its task and says why, and the next
+  firing tries again.
 - **Run now** starts one at once; the cadence stays.
 - A schedule in Default runs in no project: its agent reaches only its own task. An agent keeps
   one slot for every two of its schedules not paused, shared by them; with no room, a schedule's
@@ -600,7 +602,8 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
 ### Managers and workers
 
 - **Manager**: the session + Session starts for a project, or one you open in a project from the
-  session list (a crown on its row). **Worker**: every other session.
+  session list (a crown on its row). **Worker**: every other session but the
+  Supervisor's and the project's Boss's.
 - **A manager's tools**: run the project's tasks on its pool (`run_task`), follow them
   (`list_runs`, `get_task`), answer and run again (`run_task` with a comment), stop them; move one
   filed in the wrong project to another (`move_task_to_project`, by its ID letters: it takes that
@@ -616,6 +619,30 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
   --role manager|worker --project <project> [--days N]` (in a terminal outside terminum) prints it
   once; `terminum tokens` lists them; `terminum tokens remove <name>` ends one.
 - Roles guide agents; they are no wall against a program of yours ([SECURITY.md](../SECURITY.md)).
+
+### A project's Boss
+
+One standing session a project, on Claude Code, which terminum starts and keeps. It reads the project's
+tasks, runs and numbers, and makes, changes, comments on and runs its tasks by terminum's tools alone:
+it has no shell and no other tool.
+
+- **Turn it on**: the project's window on the board, **Boss** tab: say whether a landing on the target
+  reaches production (unanswered counts as yes), choose the agent whose model it runs, press **Turn on**.
+- **Its row** is the first of the project's group, with a gold crown. Its menu has Restart, Past chapters…
+  and Turn off; it has no Close. Only you type into it; no tool closes it.
+- It starts again after its agent exits, its pane closes or the machine reboots. After three failed starts
+  within ten minutes it stops, its row says why, and a critical report says so once.
+- **Turn off** takes its tools away at once and ends its agent when its turn is over. Runs it started or
+  queued go on: stop them on the board.
+- Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
+  production, secret or change of rules may rest on its word: an instruction, not a wall
+  ([SECURITY.md](../SECURITY.md#a-projects-boss)).
+- **What it did**: **Decisions** in the Boss tab opens the Boss panel: each of its acts, done or refused, and each
+  start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
+  its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row. No agent changes or deletes a
+  row; terminum keeps them 180 days, also when the Boss is off.
+- Not there yet: your remarks reaching it, what your answer about production holds back, your standing rules for it, looks by the clock, its reading of and typing into other
+  sessions, and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project
 

@@ -32,6 +32,7 @@ pub(crate) fn rows<T>(tx: &Transaction, query: &str, params: impl Params, f: imp
 
 pub use super::users::{agent_named, agent_user, pool_user, pool_user_id};
 pub use super::columns::{move_marked, move_to};
+pub use super::moves::{change_project, ProjectMove};
 pub(crate) use super::columns::{check_free, place};
 pub use super::comments::{answers, carried, change_comment, comment, comment_as, history, how_left, keep_human_comment, left_queue, newest_by, notice, noticed, questions, Carried};
 pub(crate) use super::users::user_name;
@@ -412,18 +413,9 @@ pub fn link(tx: &Transaction, author: &str, id: &str, session: Option<&str>, at:
     }
     tx.execute("UPDATE tasks SET session_key = ?1, updated_at = ?2 WHERE id = ?3", (session, at, key)).map_err(sql)?;
     let who = user_name(tx, author)?;
+    if session.is_some() && author != super::store::DISPATCHER { super::schedules::taken(tx, key)?; }   // work began there (AC-162)
     let said = if session.is_some() { format!("{who} linked a session") } else { format!("{who} unlinked its session") };
     log(tx, key, author, "session", &said, None, at).map(|_| ())
-}
-
-/// What became of a move to another project.
-#[derive(Debug, PartialEq)]
-pub enum ProjectMove {
-    Done,
-    /// the task moved, and this session goes where it went
-    SessionFollows(String),
-    /// it has a session: nothing moved until the human says what becomes of that
-    Ask,
 }
 
 /// Takes a task off the board, or brings it back to where it stood (AC-118).
@@ -432,58 +424,6 @@ pub fn archive(tx: &Transaction, author: &str, id: &str, on: bool, at: i64) -> R
     tx.execute("UPDATE tasks SET archived_at = CASE WHEN ?1 THEN ?2 END, updated_at = ?2 WHERE id = ?3", (on, at, &key)).map_err(sql)?;
     let who = user_name(tx, author)?;
     log(tx, &key, author, "archive", &if on { format!("Archived by {who}") } else { format!("{who} brought it back") }, None, at).map(|_| ())
-}
-
-/// A human moves a task to `project` (AC-113): a session goes with it (`choice` "move") unless it
-/// holds another open task, or is unlinked (any other choice); with no choice, that is asked first.
-pub fn change_project(tx: &Transaction, author: &str, id: &str, project: &str, choice: Option<&str>, at: i64) -> Result<ProjectMove, String> {
-    let task = get(tx, id)?;
-    if task.project == project {
-        return Ok(ProjectMove::Done);
-    }
-    let Some(session) = task.session else {
-        set_project(tx, author, id, project, at)?;
-        return Ok(ProjectMove::Done);
-    };
-    match choice {
-        None => Ok(ProjectMove::Ask),
-        Some("move") => {
-            let other: Option<String> = tx.query_row("SELECT slug FROM tasks WHERE session_key = ?1 AND id <> ?2 AND status <> 'DONE' AND archived_at IS NULL", (&session, &task.key), |r| r.get(0))
-                .optional().map_err(sql)?;
-            if let Some(other) = other {
-                return Err(format!("This session also holds {other}: unlink it, or move {other} first."));
-            }
-            set_project(tx, author, id, project, at)?;
-            Ok(ProjectMove::SessionFollows(session))
-        }
-        Some(_) => {
-            link(tx, author, id, None, at)?;
-            set_project(tx, author, id, project, at)?;
-            Ok(ProjectMove::Done)
-        }
-    }
-}
-
-/// Another project, its subtasks with it, in one transaction (AC-112).
-fn set_project(tx: &Transaction, author: &str, id: &str, project: &str, at: i64) -> Result<(), String> {
-    check_project(tx, project)?;
-    let key = key_of(tx, id)?;
-    let who = user_name(tx, author)?;
-    let (name, _, _) = project_place(tx, project)?;
-    let kids: Vec<String> = rows(tx, "SELECT id FROM tasks WHERE parent = ?1", [&key], |r| r.get(0))?;
-    let held: Option<String> = tx.query_row("SELECT slug FROM tasks WHERE parent = ?1 AND session_key IS NOT NULL", [&key], |r| r.get(0)).optional().map_err(sql)?;
-    if let Some(kid) = held {
-        return Err(format!("{kid} has a session of its own: unlink it first."));
-    }
-    for k in std::iter::once(&key).chain(kids.iter()) {
-        // the agent a human chose for it is its old project's (terminum-dispatcher.md AC-137): none is named now
-        tx.execute("UPDATE tasks SET project = ?1, agent = NULL, updated_at = ?2 WHERE id = ?3", (project, at, k)).map_err(sql)?;
-        // it takes the project's next ID; the one it had still finds it (AC-148)
-        let slug = super::slugs::assign(tx, k, project, "")?;
-        log(tx, k, author, "project", &format!("{who} moved it to {name}, as {slug}"), None, at)?;
-        super::attrs::moved(tx, author, k, at)?;
-    }
-    Ok(())
 }
 
 /// A human wipes the task's text for good, a secret pasted by mistake (AC-109).
