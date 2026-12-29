@@ -34,13 +34,18 @@ pub fn clear_sockets(dir: &Path) -> usize {
         .count()
 }
 
-/// At a start and each day: the store's old copies, the temporary files a killed write left beside the state files,
-/// and the project folders nothing wrote for long.
+/// At a start and each day: the store's old copies, the Boss's journal past its 180 days (terminum-boss.md AC-321), the
+/// temporary files a killed write left beside the state files, and the project folders nothing wrote for long.
 pub async fn daily(app: Shared) {
     loop {
         let a = app.clone();
         let _ = tokio::task::spawn_blocking(move || {
             a.tasks.prune_backups();
+            match a.tasks.with(crate::boss::journal::prune) {
+                Ok(0) => {}
+                Ok(rows) => tracing::info!(event = "upkeep.journal", rows, "rows of the Boss's journal older than 180 days removed"),
+                Err(error) => tracing::warn!(event = "upkeep.journal", %error),
+            }
             let (folders, in_folders) = a.sent.sweep();
             let leftovers = in_folders + [&a.cfg.dir, &a.cfg.home].iter().map(|dir| crate::config::sweep_leftovers(dir)).sum::<usize>();
             if leftovers > 0 {
