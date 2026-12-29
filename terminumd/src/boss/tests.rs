@@ -9,7 +9,7 @@ use crate::tasks::store::Store;
 const PANE: &str = "tmux:local:t:%9";
 
 /// Billing with a Claude Code agent `a` and a Codex agent `c`, and two projects that can have no Boss.
-fn billing(tag: &str) -> Store {
+pub(super) fn billing(tag: &str) -> Store {
     let s = Store::open(crate::testutil::fresh_store_path(&format!("boss-{tag}")));
     s.with(|tx| {
         tx.execute("INSERT INTO projects (id, name, color, dir, host, place) VALUES ('b', 'Billing', 1, '/w', NULL, 0), ('h', 'There', 2, '/w', 'devbox.example', 1), ('n', 'Nowhere', 3, '', NULL, 2)", []).map_err(sql)?;
@@ -20,15 +20,15 @@ fn billing(tag: &str) -> Store {
     s
 }
 
-fn press(s: &Store, on: bool) -> Result<(), String> {
+pub(super) fn press(s: &Store, on: bool) -> Result<(), String> {
     s.with(|tx| seat::change(tx, "b", &Change { on: Some(on), agent: Some("a".into()), ..Change::default() }))
 }
 
-fn now(s: &Store) -> Seat {
+pub(super) fn now(s: &Store) -> Seat {
     s.with(|tx| seat::of(tx, "b")).unwrap().unwrap()
 }
 
-fn started(s: &Store, at: i64) -> bool {
+pub(super) fn started(s: &Store, at: i64) -> bool {
     let why = now(s).again.unwrap_or_else(|| "its agent exited".into());
     let was = now(s);
     s.with(|tx| seat::starting(tx, &was, PANE, "m1", &["claude".into()], &why, at)).unwrap()

@@ -344,8 +344,11 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
         return refusal(tool, &why, env, Outcome::Arguments);
     }
     let scoped_stop = tool == "stop_task" && (role.is_supervisor() || args.get("signal").is_some());
+    let mut faulty = false;
     let mut passed = match if scoped_stop { Ok(args.clone()) } else { checked(tool, args) } {
         Ok(a) => a,
+        // terminumd refuses the Boss's by the same words: a refused act is a row of its journal (terminum-boss.md AC-321)
+        Err(_) if role == Role::Boss => { faulty = true; args.clone() }
         Err(why) => return refusal(tool, &why, env, Outcome::Arguments),
     };
     // Preserve field presence for the server's narrower run_task check, including a stale role probe.
@@ -369,7 +372,8 @@ pub fn call(tool: &str, args: &Value, session: Option<&str>, env: &Env, forward:
         Ok((200, Some(a))) if a.get("text").is_some_and(Value::is_string) => {
             let text = a["text"].as_str().unwrap_or("");
             let outcome = Outcome::server(tool, text, a["error"] == true);
-            if outcome == Outcome::Refused && !matches!(a["role"].as_str(), Some("supervisor" | "boss")) {
+            let outcome = if faulty && outcome == Outcome::Refused { Outcome::Arguments } else { outcome };
+            if faulty || (outcome == Outcome::Refused && !matches!(a["role"].as_str(), Some("supervisor" | "boss"))) {
                 refusal(tool, text, env, outcome)
             } else {
                 text_result(text, outcome)

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The Boss's role at a call (terminum-boss.md AC-319), its seat written as terminumd's own start writes it.
 
+#[path = "boss_journal_tests.rs"]
+mod journal;
+
 use serde_json::json;
 
 use super::super::tests::{app, task_in, MANAGER, WORKER};
@@ -25,8 +28,12 @@ fn seated(tag: &str) -> (Shared, String) {
     (app, task)
 }
 
+async fn called(app: &Shared, other: bool, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
+    run(app, Call { key: SEAT.into(), project: "api".into(), other, tool: tool.into(), args, why: why.map(str::to_string) }).await
+}
+
 async fn call(app: &Shared, tool: &str, args: Value, why: Option<&str>) -> Result<String, String> {
-    run(app, SEAT, "api", false, tool, args, why).await
+    called(app, false, tool, args, why).await
 }
 
 const FOR: Option<&str> = Some("the owner asked for it today");
@@ -100,7 +107,7 @@ async fn ac319_outside_its_reach() {
         assert_eq!(call(&app, tool, args, FOR).await.unwrap_err(), format!("{far} is outside your project."), "{tool}");
     }
     // a subagent of the seat reads and writes nothing
-    let sub = |tool: &'static str, args: Value| { let app = app.clone(); async move { run(&app, SEAT, "api", true, tool, args, FOR).await } };
+    let sub = |tool: &'static str, args: Value| { let app = app.clone(); async move { called(&app, true, tool, args, FOR).await } };
     assert_eq!(sub("add_comment", json!({"id": task, "text": "x"})).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
     sub("get_task", json!({"id": task})).await.unwrap();
 }

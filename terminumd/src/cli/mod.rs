@@ -43,6 +43,7 @@ mod upgrade;
 mod tests;
 
 pub use ctx::Ctx;
+pub(crate) use mcp::checked;
 
 /// Whether `name` is a tool `terminum mcp` offers some caller: the catalog's, or one of the three that find and run them.
 pub(crate) fn known_tool(name: &str) -> bool {

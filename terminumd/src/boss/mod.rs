@@ -4,6 +4,7 @@
 //! roles/boss.rs's.
 
 mod api;
+pub(crate) mod journal;
 pub(crate) mod seat;
 pub(crate) mod start;
 

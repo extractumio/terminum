@@ -128,7 +128,7 @@ pub fn unused_hosts(conn: &Connection, scope: &Scope, panes: &Panes, mut candida
 
 /// What the report counts of each project, kept, lost or removed: (words, the rows, their project, whether a row
 /// the copy lacks is lost; a membership is a session's, which does not travel: it is closed).
-const COUNTED: [(&str, &str, &str, bool); 11] = [
+const COUNTED: [(&str, &str, &str, bool); 12] = [
     ("tasks", "tasks", "project", true),
     ("schedules", "schedules", "project", true),
     ("runs", "runs", "project", true),
@@ -140,6 +140,7 @@ const COUNTED: [(&str, &str, &str, bool); 11] = [
     ("inputs", "inputs", "project", true),
     ("sessions' panes", "project_members", "project", false),
     ("pool agents", "agents", "project", true),
+    ("rows of the Boss's journal", "boss_journal", "project", true),
 ];
 
 /// Each project's rows by what COUNTED counts: (project id, words) → rows.
@@ -257,7 +258,9 @@ pub fn remove(tx: &Transaction, scope: &Scope, report: &mut Report) -> Result<()
     }
     let ids = scope.ids();
     for table in project_tables(tx)? {
-        let n = tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IN (SELECT value FROM json_each(?1))"), [&ids]).map_err(sql)?;
+        let gone = || tx.execute(&format!("DELETE FROM \"{table}\" WHERE project IN (SELECT value FROM json_each(?1))"), [&ids]).map_err(sql);
+        // the store keeps the Boss's journal from any deletion: this is its copy, and the source has every row still
+        let n = if table == "boss_journal" { crate::boss::journal::leaving(tx, gone)? } else { gone()? };
         report.add(&table, "dropped with their project", n);
     }
     let n = tx.execute("DELETE FROM projects WHERE id IN (SELECT value FROM json_each(?1)) AND id <> ?2", [&ids, DEFAULT_PROJECT]).map_err(sql)?;

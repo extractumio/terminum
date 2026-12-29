@@ -144,7 +144,7 @@ pub(super) fn reads(tool: &str) -> bool {
 pub(crate) enum Held {
     Nothing,
     Supervisor(supervisor::Mark),
-    /// a project's seat, its Boss on and this call its own agent's: the project
+    /// a project's seat, this call its own agent's: the project
     Seat(String),
 }
 
@@ -166,9 +166,13 @@ pub(crate) async fn pane_caller(
         Ok((Role::from(manager), None, marks, None))
     }).await?;
     if let Some(seat) = seat {
-        boss::on(&seat)?;
-        boss::from_seat(&seat, server, pane, peer).await?;
-        return Ok((role, Held::Seat(seat.project)));
+        // turned off, every process there is told so; its own agent's calls are told in their turn, each that acts with
+        // its row of the journal (terminum-boss.md AC-321)
+        let its = boss::from_seat(&seat, server, pane, peer).await;
+        if probe || its.is_err() {
+            boss::on(&seat)?;
+        }
+        return its.map(|()| (role, Held::Seat(seat.project)));
     }
     if supervisor::unjudged(peer, &marks) {
         // a process under a Supervisor's pane could name a worker's pane: unknown, it is refused (AC-231)
@@ -250,7 +254,7 @@ pub async fn by_token(app: &Shared, body: &Value) -> Result<String, String> {
     let dir = app.projects.lock().by_id(&t.project).filter(|p| p.host.is_none()).map(|p| p.dir.clone());
     let project = Some(t.project.clone()).filter(|p| p != crate::tasks::store::DEFAULT_PROJECT);
     let who = crate::tasks::tools::Who { conversation: None, key: t.key(), agent: "token".into(), title: t.name.clone(), project, dir, supervisor: false };
-    crate::agentapi::task_tool_of(app, who, None, false, tool, args).await
+    crate::agentapi::task_tool_of(app, who, None, false, tool, args, None).await
 }
 
 /// A task of the manager's project, or why not.
