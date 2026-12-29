@@ -103,10 +103,11 @@ pub(crate) struct Breach {
 }
 
 impl Problem {
-    pub(crate) fn active(&self) -> bool {
-        self.state != "resolved" && self.state != "accepted"
-    }
+    pub(crate) fn active(&self) -> bool { is_active(&self.state) }
 }
+
+/// Whether a problem in `state` is still open.
+pub(super) fn is_active(state: &str) -> bool { !matches!(state, "resolved" | "accepted") }
 
 fn check_words(s: &str) -> Result<String, String> {
     let clean = crate::plans::rules::clean(s);
@@ -138,7 +139,7 @@ fn link_signal(tx: &Transaction, problem: i64, signal: &Signal) -> Result<(), St
     Ok(())
 }
 
-fn event(tx: &Transaction, problem: i64, at: i64, state: &str, detail: &str) -> Result<(), String> {
+pub(super) fn event(tx: &Transaction, problem: i64, at: i64, state: &str, detail: &str) -> Result<(), String> {
     tx.execute("INSERT INTO supervisor_problem_events (problem, at, state, detail) VALUES (?1, ?2, ?3, ?4)",
         (problem, at, state, detail)).map_err(sql)?;
     Ok(())

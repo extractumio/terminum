@@ -205,7 +205,7 @@ pub(super) enum Next {
 pub(super) enum Kept {
     Waits(String),
     Offered(pool::Full),
-    DecisionCards(Vec<String>),
+    NotDone,   // the Supervisor's, its rule's breaker open: listed on its screen (terminum-supervisor.md AC-247)
 }
 
 /// What a press from a wait is refused with when its wait went meanwhile.
@@ -368,7 +368,7 @@ fn continuation(tx: &rusqlite::Transaction, way: &Way, tasks: &[Task], press: &P
     let id = &tasks[0].id;
     // Dispatcher goes on after a prerequisite wait in fixed words with the task IDs alone (AC-210).
     if !press.after.is_empty() {
-        return Ok(with_open(super::after::go_on(id, &press.after), tasks).into());
+        return Ok((with_open(super::after::go_on(id, &press.after), tasks) + &recent::chosen(tx, tasks)?).into());
     }
     if !press.how.automatic() && press.manager.is_none() {
         let saved = recent::saved(tx, tasks, &press.kept_comments, asked)?;
@@ -384,7 +384,7 @@ fn continuation(tx: &rusqlite::Transaction, way: &Way, tasks: &[Task], press: &P
         return Ok(words.into());
     }
     let words = with_open(again_words(id, &ops::user_name(tx, press.by())?, draft, answers.as_deref(), Voice::of(press.by())), tasks);
-    Ok(words.into())
+    Ok((words + &recent::chosen(tx, tasks)?).into())
 }
 
 async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<String>) -> Result<Value, String> {
@@ -410,7 +410,7 @@ async fn first_run(app: &Shared, tasks: &[Task], kept: Press, comment: Option<St
         kept.manager_allows(tx, &now[0].id)?;
         if let Some(pick) = &kept.prerequisite && !pick.admits(tx, &now, ops::now())? { return Ok(None); }
         supervisor::check_family(tx, &kept, &now)?;
-        if let Some(card) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(card))); }
+        if let Some(not_done) = supervisor::divert(tx, &kept, &now)? { return Ok(Some(Next::Kept(not_done))); }
         let release_actor = kept.hold_release.as_ref().map(|r| r.check(tx, &now)).transpose()?;
         supervisor::check(tx, &kept, &now)?;
         if !kept.order_allows(tx, &now[0].project)? {

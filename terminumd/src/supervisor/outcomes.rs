@@ -150,7 +150,7 @@ pub(super) fn scores(tx: &Transaction, project: &str) -> Result<Vec<Score>, Stri
     rows(tx, &format!("SELECT a.detector, a.response, count(*) FILTER (WHERE o.verdict = 'right'),
         count(*) FILTER (WHERE o.verdict = 'wrong'), count(*) FILTER (WHERE o.verdict = 'undecided'),
         count(*) FILTER (WHERE o.verdict IS NULL)
-        FROM supervisor_actions a {LATEST} WHERE a.project = ?1
+        FROM supervisor_judged a {LATEST} WHERE a.project = ?1
         GROUP BY a.detector, a.response ORDER BY a.detector, a.response"), [project], |r|
         Ok(Score { detector: r.get(0)?, response: r.get(1)?, right: r.get(2)?, wrong: r.get(3)?,
             undecided: r.get(4)?, pending: r.get(5)? }))
@@ -158,13 +158,13 @@ pub(super) fn scores(tx: &Transaction, project: &str) -> Result<Vec<Score>, Stri
 
 fn report_unjudged(tx: &Transaction, project: &str, detector: &str, response: &str, at: i64) -> Result<(), String> {
     let (undecided, judged): (i64, i64) = tx.query_row(&format!("SELECT count(*) FILTER (WHERE o.verdict = 'undecided'),
-        count(*) FILTER (WHERE o.verdict IN ('right','wrong')) FROM supervisor_actions a {LATEST}
+        count(*) FILTER (WHERE o.verdict IN ('right','wrong')) FROM supervisor_judged a {LATEST}
         WHERE a.project = ?1 AND a.detector = ?2 AND a.response = ?3"), (project, detector, response),
         |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     let rule = format!("{detector} / {response}");
     let subject = ("rule", rule.as_str(), "undecided_outcomes");
     if undecided > judged {
-        let evidence = rows(tx, &format!("SELECT a.id FROM supervisor_actions a {LATEST}
+        let evidence = rows(tx, &format!("SELECT a.id FROM supervisor_judged a {LATEST}
             WHERE a.project = ?1 AND a.detector = ?2 AND a.response = ?3 AND o.verdict = 'undecided'
             ORDER BY a.id DESC LIMIT 16"), (project, detector, response), |r| Ok(Evidence::SupervisorActions(r.get(0)?)))?;
         signals::diagnostic(tx, project, "self.unjudged", subject, &evidence, (undecided as f64, judged as f64), at)?;

@@ -5,13 +5,15 @@
 import { $, say } from "./kanbanutil.js";
 import { takeSelection } from "./tasklink.js";
 
-/** The window another page asked for: a new task's (AC-106), an agent's or a routine's (AC-150). */
-export function openAsked({ form, agents, scheduled }) {
+/** The window another page asked for: a new task's (AC-106), an agent's or a routine's (AC-150), a project's on one of
+ *  its tabs (terminum-supervisor.md AC-240). */
+export function openAsked({ form, agents, scheduled, project }) {
   const asked = new URLSearchParams(location.search), took = (k) => { const v = asked.get(k); asked.delete(k); return v; };
-  const fresh = took("new") === "1", agent = took("agent"), routine = took("routine");
+  const fresh = took("new") === "1", agent = took("agent"), routine = took("routine"), settings = took("settings"), tab = took("tab");
   if (fresh) form.open({ session: took("session"), project: took("for"), parent: took("parent") ?? undefined, text: takeSelection() });
   else if (agent) agents.openId(agent);
   else if (routine) scheduled.openKey(routine);
+  else if (settings) project.openId(settings, tab ?? undefined);
   else return;
   history.replaceState(null, "", `/kanban/${asked.size ? `?${asked}` : ""}`);
 }

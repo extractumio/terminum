@@ -73,6 +73,28 @@ fn ac319_the_boss_goes_on_only_once_the_owner_answered() {
     }).unwrap();
 }
 
+/// A fix task and an engine request's task wait for a human or the project's manager, the Boss being neither.
+#[test]
+fn ac238_the_boss_starts_no_task_the_supervisor_leaves_to_people() {
+    Store::open(crate::testutil::fresh_dir("boss-fix-press").join("kanban.sqlite")).with(|tx| {
+        let made = |title: &str| ops::create(tx, HUMAN, ops::NewTask { title: title.into(), ..Default::default() }, 1);
+        let (fix, asked, other) = (made("A fix")?, made("A request")?, made("Another")?);
+        tx.execute_batch(&format!("INSERT INTO supervisor_problems (id, project, title, lens, hypothesis, disproof, options, confidence, effort, state, opened_at)
+                VALUES (1, 'default', 'Slow', 'flow', 'h', 'd', '[]', 1, 1, 'confirmed', 1);
+            INSERT INTO supervisor_problem_tasks (problem, task) VALUES (1, '{}');
+            INSERT INTO supervisor_config_changes (project, detector, class, author, at, generation, revision, proposal, replay, previous, next, task, decision)
+                VALUES ('default', 'flow.failed_repeat', 'engine', 'r', 1, 1, 0, '{{}}', '{{}}', 'null', 'null', '{}', 'queued');", fix.key, asked.key)).map_err(ops::sql)?;
+        let press = |by: &str| Press { manager: Some(by.into()), ..Default::default() };
+        for (task, why) in [(&fix, "is the Supervisor's fix task"), (&asked, "is the Supervisor's request")] {
+            let refused = press("boss:api").manager_allows(tx, &task.id).unwrap_err();
+            assert!(refused.contains(why) && refused.ends_with("a human or the project's manager starts it."), "{refused}");
+            press("manager:api").manager_allows(tx, &task.id)?;
+            Press::default().manager_allows(tx, &task.id)?;
+        }
+        press("boss:api").manager_allows(tx, &other.id)
+    }).unwrap();
+}
+
 #[tokio::test]
 async fn ac179_done_requires_explicit_reopen_then_runs_in_private_tmux() {
     let tm = crate::testutil::Tmux::start("mgr-reopen", (120, 24), "/bin/sh").expect("private tmux");

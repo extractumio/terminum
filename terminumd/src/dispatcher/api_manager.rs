@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! What an agent's press may not do, a manager's or the Boss's: start a DONE task again but by an explicit reopen
-//! (AC-179); the Boss's: go on over a question of the owner's (terminum-boss.md AC-326).
+//! (AC-179); the Boss's: go on over a question of the owner's (terminum-boss.md AC-326), or start what the Supervisor
+//! made for a human or the project's manager to start (terminum-supervisor.md AC-238).
 
 use rusqlite::Transaction;
 
 use super::Press;
 use crate::dispatcher::runs;
+use crate::supervisor::task_policy;
 use crate::tasks::voice::Voice;
-use crate::tasks::{closeout, ops};
+use crate::tasks::{closeout, ops, ops::Task};
 
 impl Press {
     /// Read the current status in the transaction preparing or admitting the press, before any change.
     pub(in crate::dispatcher) fn manager_allows(&self, tx: &Transaction, id: &str) -> Result<(), String> {
-        if Voice::of(self.by()) == Voice::Boss && asks_the_owner(tx, id)? {
-            return Err("This question is the owner's: prepare it with add_comment.".into());
-        }
+        if Voice::of(self.by()) == Voice::Boss { boss_allows(tx, id)?; }
         if self.manager.is_none() || self.manager_reopen { return Ok(()) }
         let task = ops::get(tx, id)?;
         if task.status != "DONE" { return Ok(()) }
@@ -23,19 +23,33 @@ impl Press {
     }
 }
 
-/// Whether task `id`, or one its run would bring (a subtask, another task its live session holds), waits or failed on a
-/// question no human answered: until the Boss answers by a rule, none of its runs goes on over one.
-pub(crate) fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
+/// Task `id` and those its run would bring: a subtask, another task its live session holds.
+fn with_it(tx: &Transaction, id: &str) -> Result<Vec<Task>, String> {
     let main = ops::get(tx, id)?;
     let session = runs::last_of(tx, &main.key)?.filter(|r| !r.is_over()).map(|r| r.open).unwrap_or_default();
     let beside = session.iter().map(|id| ops::get(tx, id)).collect::<Result<Vec<_>, _>>()?;
     let brought = crate::tasks::family::to_do(tx, &main.key)?;
-    for t in [main].into_iter().chain(brought).chain(beside) {
+    Ok([main].into_iter().chain(brought).chain(beside).collect())
+}
+
+/// Whether task `id`, or one its run would bring, waits or failed on a question no human answered: until the Boss answers
+/// by a rule, none of its runs goes on over one.
+pub(crate) fn asks_the_owner(tx: &Transaction, id: &str) -> Result<bool, String> {
+    for t in with_it(tx, id)? {
         if matches!(t.status.as_str(), "WAIT FOR HUMAN" | "FAILED") && ops::answers(tx, &t.id)?.is_some_and(|said| said.is_empty()) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Of task `id` and those its run would bring, none waits for its owner's answer, and none is the Supervisor's to have
+/// started by a human or the project's manager.
+fn boss_allows(tx: &Transaction, id: &str) -> Result<(), String> {
+    if asks_the_owner(tx, id)? {
+        return Err("This question is the owner's: prepare it with add_comment.".into());
+    }
+    with_it(tx, id)?.iter().try_for_each(|t| task_policy::not_a_persons(tx, t))
 }
 
 /// The newest landing or result line, skipping later unrelated comments; return only that line.

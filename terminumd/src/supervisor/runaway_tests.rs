@@ -3,7 +3,7 @@
 
 use crate::dispatcher::runs;
 use crate::tasks::ops::{self, sql};
-use super::{DAY, Evaluation, Finding, Mode, Rule, SCHEMA, Window, engine_tests::{Fixture, PROJECT}, evaluate, holds::{self, Disposition},
+use super::{DAY, Evaluation, Finding, Mode, Rule, SCHEMA, Window, engine_tests::{Fixture, PROJECT}, evaluate, holds,
     holds_tests::{PANE, arm, comments, waits_for_its_agent, with_agent, working_lead}, incidents, incidents_api, incidents_tests::{events, finding, record},
     measure_detector, nudges, report_rules_tests::acknowledge, runaway, signals};
 
@@ -53,7 +53,7 @@ fn ac213_ac245_a_fresh_runaway_marked_run_is_level_three_and_code_stops_only_it(
         let [signal] = signals::list(tx, PROJECT)?.into_iter().filter(|s| s.subject_id == "lead").collect::<Vec<_>>()
             .try_into().map_err(|_| "one lead signal")?;
         assert_eq!((signal.level, signal.response, signal.raised.as_ref().map(|r| r.run.as_str())), (3, "R5", Some("original")));
-        let Some(Disposition::Applied(stopped)) = holds::automatic(tx, PROJECT, &signal.fingerprint, at)? else {
+        let Some(stopped) = holds::automatic(tx, PROJECT, &signal.fingerprint, at)? else {
             panic!("code stops the named run without a round")
         };
         assert!(!stopped.shadow);

@@ -77,7 +77,7 @@ impl Kept {
                 json!({"waits": words})
             }
             Kept::Offered(full) => json!({"full": queue_offer(&full)}),
-            Kept::DecisionCards(cards) => super::supervisor::card_answer(app, cards),
+            Kept::NotDone => json!({"not_done": crate::supervisor::breakers::NOT_DONE}),
         }
     }
 }

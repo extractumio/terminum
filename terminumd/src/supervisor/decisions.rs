@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-240: owner choices grounded in a register problem and its recorded evidence.
+//! AC-240: a round's choice grounded in a register problem and its recorded evidence, a passed charter date and
+//! drifting sessions. Each is decided by changing nothing and listed for the owner (`taken`).
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::roles::supervisor::author;
-use crate::tasks::{comments, ops::{self, NewTask, rows, sql}};
+use crate::{dispatcher::plan, tasks::{comments, ops::{self, rows, sql}}};
 
-use super::{flow, register, signals};
+use super::{flow, problem_text::{signal_link, task_link}, register, signals, taken::{self, Done, words::{self, Choosing, Drifting}}};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,7 +22,6 @@ pub(super) struct Proposal {
     why: String,
     recommend_why: String,
     waiting: String,
-    cost: f64,
     recommended: String,
     options: Vec<OptionLabel>,
     /// A standing rule's: the event ID of one asking of the recurring question it ends.
@@ -30,37 +29,27 @@ pub(super) struct Proposal {
     recurring: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+/// `work`: whether choosing it leaves work to do.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct OptionLabel { id: String, label: String }
+struct OptionLabel { id: String, label: String, work: bool }
 
-#[derive(Serialize)]
-pub(super) struct Decision {
-    id: i64,
-    pub(super) problem: i64,
-    pub(super) question: String,
-    pub(super) task: Option<String>,
-    cost: f64,
+/// A proposal's words and options as kept in `choices`; those of an older terminum hold no `work` and no words apart.
+#[derive(Deserialize, Serialize)]
+pub(super) struct Kept {
+    pub recommended: String,
+    pub options: Vec<KeptOption>,
+    /// Why that one.
+    #[serde(default)]
+    pub because: String,
+    /// The cost of waiting, in words.
+    #[serde(default)]
+    pub waiting: String,
 }
 
-pub(super) fn pending(tx: &Transaction, project: &str) -> Result<Vec<Decision>, String> {
-    rows(tx, "SELECT d.id, d.problem, d.question, t.slug, d.cost
-        FROM supervisor_decisions d JOIN supervisor_problems p ON p.id = d.problem
-        LEFT JOIN tasks t ON t.id = d.task AND t.project = d.project
-        WHERE d.project = ?1 AND d.published AND p.state NOT IN ('resolved', 'accepted')
-          AND d.id = (SELECT max(latest.id) FROM supervisor_decisions latest WHERE latest.problem = d.problem AND latest.kind = d.kind
-            AND latest.published)
-          AND (d.task IS NULL OR (t.status = 'WAIT FOR HUMAN' AND t.archived_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.author = 'human' AND e.kind = 'comment'
-              AND e.rowid > (SELECT max(q.rowid) FROM events q WHERE q.task = t.id AND json_extract(q.data, '$.questions') = 1))))
-        ORDER BY d.cost DESC, d.id LIMIT 100", [project],
-        |r| Ok(Decision { id: r.get(0)?, problem: r.get(1)?, question: r.get(2)?, task: r.get(3)?, cost: r.get(4)? }))
-}
-
-/// The decision cards waiting for the owner, listed together on the Supervisor screen (AC-240).
-pub(super) fn cards(tx: &Transaction, project: &str) -> Result<Vec<Decision>, String> {
-    Ok(pending(tx, project)?.into_iter().filter(|decision| decision.task.is_some()).collect())
-}
+/// `work`: whether it leaves work to do, unknown for one an older terminum kept.
+#[derive(Deserialize, Serialize)]
+pub(super) struct KeptOption { pub id: String, pub label: String, #[serde(default)] pub work: Option<bool> }
 
 fn prose(text: &str) -> Result<String, String> {
     let clean = crate::plans::rules::clean_with(text, false);
@@ -78,12 +67,17 @@ pub(super) fn propose(tx: &Transaction, project: &str, run: Option<&str>, draft:
     if !p.active() || !p.yardstick.iter().any(|y| Some(&y.fingerprint) == scope.as_ref()) {
         return Err("A decision requires this round's signal on an open register problem.".into());
     }
-    if draft.options.len() < 2 || !draft.cost.is_finite() || draft.cost < 0. {
-        return Err("Give at least two options and a nonnegative cost of waiting.".into());
-    }
-    let choice = json!({"kind": "strategic", "recommended": draft.recommended, "options": draft.options});
-    let choice = comments::normalized_question(&choice)?;
-    let recommended = draft.options.iter().find(|o| o.id == draft.recommended).ok_or("Choose a recommended option.")?;
+    if draft.options.len() < 2 { return Err("Give at least two options.".into()); }
+    // a question's rules for IDs and labels hold here too (AC-230)
+    let labels = draft.options.iter().map(|o| json!({"id": o.id, "label": o.label})).collect::<Vec<_>>();
+    comments::normalized_question(&json!({"kind": "strategic", "recommended": draft.recommended, "options": labels}))?;
+    let (why, because, waiting) = (prose(&draft.why)?, prose(&draft.recommend_why)?, prose(&draft.waiting)?);
+    let options = draft.options.into_iter().map(|o| Ok(KeptOption { label: prose(&o.label)?, id: o.id, work: Some(o.work) }))
+        .collect::<Result<Vec<_>, String>>()?;
+    let mut words = vec![why.as_str(), &because, &waiting];
+    words.extend(options.iter().map(|o| o.label.as_str()));
+    taken::plain::check(&words)?;
+    let choices = Kept { recommended: draft.recommended, options, because, waiting };
     let kind = serde_json::to_value(draft.kind).map_err(|e| e.to_string())?;
     let kind = kind.as_str().ok_or("Unknown decision kind.")?;
     let mut evidence = Vec::new();
@@ -110,28 +104,18 @@ pub(super) fn propose(tx: &Transaction, project: &str, run: Option<&str>, draft:
         None => serde_json::to_vec(&evidence),
     }.map_err(|e| e.to_string())?;
     let hash = crate::auth::crypto::sha256_hex(&encoded);
-    let previous: Option<(i64, Option<String>)> = tx.query_row("SELECT id,
-        (SELECT slug FROM tasks WHERE id = d.task AND project = d.project)
-        FROM supervisor_decisions d WHERE problem = ?1 AND kind = ?2 AND evidence = ?3
+    let previous: Option<i64> = tx.query_row("SELECT id FROM supervisor_decisions d WHERE problem = ?1 AND kind = ?2 AND evidence = ?3
         AND (d.published OR d.source_run = ?4 OR EXISTS (
             SELECT 1 FROM supervisor_rounds q WHERE q.run = d.source_run AND q.failure IS NULL AND q.finding IS NOT NULL))",
-        (p.id, kind, &hash, run), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
-    if let Some((id, task)) = previous {
-        return Ok(json!({"decision": id, "task": task, "already_recorded": true}));
+        (p.id, kind, &hash, run), |r| r.get(0)).optional().map_err(sql)?;
+    if let Some(id) = previous {
+        return Ok(json!({"decision": id, "already_recorded": true}));
     }
-    let newer: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_decisions WHERE problem = ?1 AND kind = ?2)",
-        (p.id, kind), |r| r.get(0)).map_err(sql)?;
-    let others = draft.options.iter().filter(|o| o.id != recommended.id)
-        .map(|o| prose(&o.label)).collect::<Result<Vec<_>, _>>()?.join("; ");
-    let evidence_ids = evidence.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(", ");
-    let question = format!("Why you are needed:\n{}\n\nRecommended:\n1. {}. {} Other options: {others}.\n\nDetails:\nRegister problem {}. {}Evidence: {evidence_ids}. Cost of waiting: {}.",
-        prose(&draft.why)?, prose(&recommended.label)?, prose(&draft.recommend_why)?, p.id,
-        if newer { "New evidence is recorded for this decision. " } else { "" }, prose(&draft.waiting)?);
-    let id: i64 = tx.query_row("INSERT INTO supervisor_decisions (project, problem, kind, evidence, question, cost, source_run, choices, recurring)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+    let id: i64 = tx.query_row("INSERT INTO supervisor_decisions (project, problem, kind, evidence, question, source_run, choices, recurring)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
         ON CONFLICT (problem, kind, evidence) DO UPDATE SET question = excluded.question,
-            cost = excluded.cost, source_run = excluded.source_run, choices = excluded.choices RETURNING id",
-        (project, p.id, kind, &hash, &question, draft.cost, run, choice.to_string(), recurring), |r| r.get(0)).map_err(sql)?;
+            source_run = excluded.source_run, choices = excluded.choices RETURNING id",
+        (project, p.id, kind, &hash, &why, run, signals::encode(&choices)?, recurring), |r| r.get(0)).map_err(sql)?;
     Ok(json!({"decision": id, "recorded": true, "awaiting_finding": true}))
 }
 
@@ -147,140 +131,131 @@ fn recurring_question(tx: &Transaction, project: &str, event: &str, at: i64) -> 
     Ok(text)
 }
 
-pub(super) fn advance(tx: &Transaction, project: &str, at: i64) -> Result<Vec<String>, String> {
-    if !register::advisor_enabled(tx, project)? { return Ok(Vec::new()); }
-    let ready = rows(tx, "SELECT d.id, d.problem, d.kind, d.question, d.choices
-        FROM supervisor_decisions d JOIN supervisor_rounds q ON q.run = d.source_run
+/// Lists each choice whose finding was accepted.
+pub(super) fn advance(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
+    if !register::advisor_enabled(tx, project)? { return Ok(()); }
+    let ready = rows(tx, "SELECT d.id, d.source_run FROM supervisor_decisions d JOIN supervisor_rounds q ON q.run = d.source_run
         WHERE d.project = ?1 AND q.project = d.project AND NOT d.published
             AND q.finding IS NOT NULL AND q.failure IS NULL ORDER BY d.id LIMIT 20",
-        [project], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?, super::signals::decode::<Value>(r, 4)?)))?;
-    let mut changed = Vec::new();
-    for (id, problem, kind, words, choices) in ready {
-        let p = register::get(tx, project, problem, at)?;
-        let card = if kind != "routine" && p.impact >= 2 && p.action_ready && p.state != "suspected" && p.active() {
-            Some(open(tx, project, problem, &kind, &words, &choices, at)?)
-        } else { None };
-        tx.execute("UPDATE supervisor_decisions SET task = ?2, published = 1 WHERE id = ?1",
-            (id, card.as_ref().map(|t| t.key.as_str()))).map_err(sql)?;
-        changed.extend(card.map(|t| t.id));
+        [project], |r| Ok((r.get::<_, i64>(0)?, format!("{}:{}", r.get::<_, i64>(0)?, r.get::<_, String>(1)?))))?;
+    for (id, source) in ready {
+        tx.execute("UPDATE supervisor_decisions SET published = 1 WHERE id = ?1", [id]).map_err(sql)?;
+        // one whose problem closed meanwhile too, its entry saying so: what was found is not lost
+        let card = card(tx, project, &source, at)?.ok_or("The choice just read is gone.")?;
+        taken::put(tx, project, taken::Kind::Choice, &source, &card, at)?;
     }
-    Ok(changed)
+    Ok(())
 }
 
-fn open(tx: &Transaction, project: &str, problem: i64, kind: &str, words: &str, choices: &Value, at: i64) -> Result<ops::Task, String> {
-    let by = author(tx, project)?;
-    let prior: Option<String> = tx.query_row(&format!("SELECT t.slug FROM supervisor_decisions d JOIN tasks t ON t.id = d.task AND t.project = d.project
-        WHERE d.problem = ?1 AND d.kind = ?2 AND {UNANSWERED} ORDER BY d.id DESC LIMIT 1"), (problem, kind), |r| r.get(0)).optional().map_err(sql)?;
-    let task = if let Some(id) = prior {
-        ops::edit(tx, &by, &id, ops::Edit { text: Some(words.into()), ..Default::default() }, at)?;
-        ops::get(tx, &id)?
-    } else {
-        ops::create(tx, &by, NewTask { title: format!("Supervisor decision for problem {problem}"),
-            text: words.into(), project: Some(project.into()), severity: Some("P1".into()), ..NewTask::default() }, at)?
-    };
-    super::task_policy::mark_card(tx, &task)?;
-    let question = comments::wait_for_owner(tx, &by, &task, words, choices, at)?;
-    if let Some(s) = super::action_tasks::problem_signal(tx, project, problem)? {
-        super::outcomes::record(tx, &s, super::outcomes::Kind::Card, &question, &task.key, "problem", at)?;
+/// The choice an entry's `source` names, `<id>:<run>`: a number alone is given again once its round is dropped with its
+/// host's runs.
+const CHOICE: &str = "d.project = ?1 AND d.id = CAST(?2 AS INTEGER) AND d.id || ':' || d.source_run = ?2";
+
+/// The words of the choice `source` names, for the Supervisor screen; none: it was dropped.
+pub(super) fn card(tx: &Transaction, project: &str, source: &str, at: i64) -> Result<Option<taken::Card>, String> {
+    let found = tx.query_row(&format!("SELECT d.problem, d.kind, d.question, d.choices, d.recurring,
+            (SELECT fingerprint FROM supervisor_rounds WHERE run = d.source_run)
+        FROM supervisor_decisions d WHERE {CHOICE}"), (project, source), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?, signals::decode::<Kept>(r, 3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?))).optional().map_err(sql)?;
+    let Some((problem, kind, why, kept, question, link)) = found else { return Ok(None) };
+    let p = register::get(tx, project, problem, at)?;
+    // an older terminum kept the whole question here
+    let why = why.strip_prefix("Why you are needed:\n").and_then(|text| text.split_once("\n\n")).map_or(why.as_str(), |(why, _)| why);
+    let fix = open_fix(tx, &p)?.map(|task| task.id);
+    let choosing = Choosing { kind: &kind, problem: &p.title, why, kept: &kept, fix, question: question.as_deref(), link: link.map(|found| signal_link(project, &found)) };
+    Ok(Some(words::choice(&choosing, at)))
+}
+
+/// The problem's newest fix task still to be done on the board.
+fn open_fix(tx: &Transaction, p: &register::Problem) -> Result<Option<ops::Task>, String> {
+    for id in p.tasks.iter().rev() {
+        let task = ops::get(tx, id)?;
+        if task.archived_at.is_none() && !plan::finished(&task.status) { return Ok(Some(task)); }
     }
-    Ok(task)
+    Ok(None)
+}
+
+/// Why the choice `source` names has nothing left to choose, if it has not.
+pub(super) fn gone(tx: &Transaction, project: &str, source: &str) -> Result<Option<String>, String> {
+    let found = tx.query_row(&format!("SELECT p.state, EXISTS (SELECT 1 FROM supervisor_decisions n WHERE n.problem = d.problem AND n.kind = d.kind
+            AND n.published AND n.id > d.id)
+        FROM supervisor_decisions d JOIN supervisor_problems p ON p.id = d.problem WHERE {CHOICE}"), (project, source),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).optional().map_err(sql)?;
+    Ok(found.and_then(|(state, newer)| if register::is_active(&state) { newer.then(|| "A newer choice on the same problem replaced it.".into()) }
+        else { Some("The problem it was about is closed.".into()) }))
+}
+
+/// The owner's choice of `option`: kept with the problem, where the next investigation reads it. One that leaves work
+/// goes, as the owner's word, to the problem's open fix task, or to a new one, which nothing starts by itself (AC-238).
+pub(super) fn choose(tx: &Transaction, project: &str, source: &str, option: &str, at: i64) -> Result<Done, String> {
+    let (id, problem, kept) = tx.query_row(&format!("SELECT d.id, d.problem, d.choices FROM supervisor_decisions d WHERE {CHOICE}"), (project, source),
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, signals::decode::<Kept>(r, 2)?))).map_err(sql)?;
+    let option = kept.options.iter().find(|o| o.id == option).ok_or("That choice has no such option.")?;
+    let p = register::get(tx, project, problem, at)?;
+    register::event(tx, problem, at, &p.state, &format!("The owner chose: {}", option.label))?;
+    if option.work != Some(true) {
+        let left = if option.work.is_some() { "Nothing else was left to do." } else { "No task was made for it." };
+        return Ok(Done { came: format!("Kept with the problem. {left}"), ..Done::default() });
+    }
+    let (task, made) = match open_fix(tx, &p)? {
+        Some(task) => (task, false),
+        None => (ops::get(tx, &super::fix_tasks::make(tx, project, &p, at)?)?, true),
+    };
+    let comment = comments::from_screen(tx, &task.id, &format!("My choice, made on the Supervisor screen: {}", option.label), id, at)?;
+    let went = if made { format!("{} was made for it, in TODO.", task_link(&task.id)) } else { format!("Your choice is on {}, the task for the fix.", task_link(&task.id)) };
+    Ok(Done { came: format!("{went} {}", words::STARTS), task: Some(task), comment: Some(comment) })
 }
 
 pub(super) fn charter_due(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
     let charter = super::settings::read(tx, project)?.settings.charter;
     for (field, due) in [("priorities", charter.priority_review_at), ("allocation", charter.allocation_review_at)] {
         let Some(due) = due.filter(|due| *due <= at) else { continue };
-        let asked: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_charter_questions WHERE project = ?1 AND field = ?2 AND due = ?3)",
-            (project, field, due), |r| r.get(0)).map_err(sql)?;
-        if asked { continue; }
-        let by = author(tx, project)?;
-        let words = format!("Why you are needed:\nThe charter's review date for {field} has passed. The owner sets it.\n\nRecommended:\n1. Keep the current {field} if they still fit. Otherwise update them in Supervisor settings.\n\nDetails:\nIf this waits, the current {field} continue to guide the project.");
-        let task = ops::create(tx, &by, NewTask { title: format!("Review the charter's {field}"), text: words.clone(),
-            project: Some(project.into()), severity: Some("P1".into()), ..NewTask::default() }, at)?;
-        super::task_policy::mark_card(tx, &task)?;
-        let question = comments::wait_for_owner(tx, &by, &task, &words, &Value::Null, at)?;
-        super::outcomes::unattributed(tx, project, super::outcomes::Kind::Card, &question, &task.key, at)?;
-        tx.execute("INSERT INTO supervisor_charter_questions VALUES (?1, ?2, ?3, ?4)",
-            (project, field, due, task.key)).map_err(sql)?;
+        taken::put(tx, project, taken::Kind::Charter, &format!("{field}:{due}"), &words::charter(project, field, due), at)?;
     }
     Ok(())
 }
 
-/// A waiting card whose latest question has no human comment after it; `t` is the card's task.
-const UNANSWERED: &str = "t.status = 'WAIT FOR HUMAN' AND t.archived_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND e.author = 'human' AND e.kind = 'comment'
-        AND e.rowid > (SELECT max(q.rowid) FROM events q WHERE q.task = t.id AND json_extract(q.data, '$.questions') = 1))";
-
-/// Transcript mining requires an owner's action. Use the counter subjects and their figures only.
-/// Two or more sessions above their drift threshold make a card whatever their impact (hook counters size none):
-/// a waiting one takes the new set, else one opens; one session is a lesser decision for the weekly list.
-/// A session whose counters carry no figure is named, never counted; a set inside one asked before asks nothing.
-pub(super) fn retro(tx: &Transaction, project: &str, at: i64) -> Result<Option<String>, String> {
-    if !register::advisor_enabled(tx, project)? { return Ok(None); }
+/// The sessions above their drift threshold whatever their impact (hook counters size none), listed once: a set inside
+/// one listed before adds nothing, one with a session more replaces it. Reading their conversations is the owner's to
+/// start: only the counters' subjects and figures are used. A session whose counters carry no figure is named, never counted.
+pub(super) fn drift(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
+    if !register::advisor_enabled(tx, project)? { return Ok(()); }
     let figure = |path: &str| format!("CASE WHEN json_type(measure, '{path}') IN ('integer', 'real') THEN json_extract(measure, '{path}') END");
     let (value, threshold) = (figure("$.value"), figure("$.threshold"));
     // max() picks each session's row with the largest excess; one without figures has none.
-    let readings = rows(tx, &format!("SELECT subject_id, {value}, {threshold}, max({value} - {threshold}) AS excess
+    let readings = rows(tx, &format!("SELECT subject_id, metric, {value}, {threshold}, max({value} - {threshold}) AS excess
         FROM supervisor_signals WHERE project = ?1 AND detector IN ('drift.loop', 'drift.subagents') AND subject_kind = 'session'
         AND state IN ('new','raised','recurred') AND last_seen >= ?2
         GROUP BY subject_id ORDER BY excess IS NULL, excess DESC, subject_id LIMIT 12"), (project, at - super::WEEK),
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<f64>>(1)?, r.get::<_, Option<f64>>(2)?)))?;
-    let (mut drifting, mut unknown) = (Vec::new(), Vec::new());
-    for (session, value, threshold) in readings {
-        match (value, threshold) {
-            (Some(value), Some(threshold)) if value > threshold => drifting.push((session, value, threshold)),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?)))?;
+    let name = |session: &str| crate::plans::rules::clean_with(session, false);
+    let (mut sessions, mut drifting, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    for (session, metric, value, limit) in readings {
+        match (value, limit) {
+            (Some(value), Some(limit)) if value > limit => {
+                sessions.push(session.clone());
+                drifting.push(Drifting { session, task: None, metric, value, limit });
+            }
             (Some(_), Some(_)) => {}
-            _ => unknown.push(session),
+            _ => unknown.push(name(&session)),
         }
     }
-    if drifting.is_empty() { return Ok(None); }
-    drifting.sort_by(|a, b| a.0.cmp(&b.0));
-    let sessions = drifting.iter().map(|(session, ..)| session.as_str()).collect::<Vec<_>>();
-    let asked = rows(tx, "SELECT subjects FROM supervisor_drift_questions WHERE project = ?1", [project], |r| r.get::<_, String>(0))?;
-    if asked.iter().any(|set| serde_json::from_str::<Vec<String>>(set)
-        .is_ok_and(|set| sessions.iter().all(|session| set.iter().any(|s| s == session)))) {
-        return Ok(None);
+    if sessions.is_empty() { return Ok(()); }
+    sessions.sort();
+    let mut inside = Vec::new();
+    for source in taken::sources(tx, project, taken::Kind::Drift)? {
+        let Ok(listed) = serde_json::from_str::<Vec<String>>(&source) else { continue };
+        if sessions.iter().all(|session| listed.contains(session)) { return Ok(()); }
+        if listed.iter().all(|session| sessions.contains(session)) { inside.push(source); }
     }
-    let name = |session: &str| format!("`{}`", crate::plans::rules::clean_with(session, false));
-    let mut evidence = drifting.iter().map(|(session, value, threshold)| {
-        format!("- {} measured {value} against a drift threshold of {threshold}.", name(session))
-    }).collect::<Vec<_>>();
-    if !unknown.is_empty() {
-        evidence.push(format!("- Not counted, their counters carry no figure: {}.",
-            unknown.iter().map(|session| name(session)).collect::<Vec<_>>().join(", ")));
+    for source in inside { taken::replaced(tx, project, taken::Kind::Drift, &source)?; }
+    // the task each worked on, read only now, for a set not listed yet
+    for one in &mut drifting {
+        // `<agent>/<conversation>` (samples.rs)
+        one.task = tx.query_row("SELECT t.slug FROM runs r JOIN run_tasks m ON m.run = r.id JOIN tasks t ON t.id = m.task
+            WHERE r.agent_session = ?1 AND t.project = ?2 ORDER BY r.rowid DESC LIMIT 1",
+            (one.session.split_once('/').map_or("", |(_, id)| id), project), |r| r.get(0)).optional().map_err(sql)?;
+        one.session = name(&one.session);
     }
-    let card = sessions.len() >= 2;
-    let why = if card {
-        format!("{} sessions exceeded their drift threshold. Only you can choose to review their conversations.", sessions.len())
-    } else {
-        "One session exceeded its drift threshold. Only you can choose to review its conversation.".into()
-    };
-    let names = sessions.iter().map(|session| name(session)).collect::<Vec<_>>().join(", ");
-    let words = format!("Why you are needed:\n{why}\n\nRecommended:\n1. Run `/retro` on {names} to find the cause. Otherwise keep monitoring.\n\nDetails:\nIf this waits, the cause remains unexamined. The Supervisor read counters, no transcript.\n{}",
-        evidence.join("\n"));
-    let task = if card {
-        let by = author(tx, project)?;
-        let waiting: Option<String> = tx.query_row(&format!("SELECT t.slug FROM supervisor_drift_questions d
-            JOIN tasks t ON t.id = d.task AND t.project = d.project WHERE d.project = ?1 AND {UNANSWERED}
-            ORDER BY d.at DESC LIMIT 1"), [project], |r| r.get(0)).optional().map_err(sql)?;
-        let task = if let Some(id) = waiting {
-            ops::edit(tx, &by, &id, ops::Edit { text: Some(words.clone()), ..Default::default() }, at)?;
-            ops::get(tx, &id)?
-        } else {
-            let task = ops::create(tx, &by, NewTask { title: "Review repeated session drift".into(),
-                text: words.clone(), project: Some(project.into()), severity: Some("P1".into()), ..NewTask::default() }, at)?;
-            super::task_policy::mark_card(tx, &task)?;
-            task
-        };
-        let choices = json!({"kind": "operational", "recommended": "retro", "options": [
-            {"id": "retro", "label": "Run /retro on the named sessions"}, {"id": "monitor", "label": "Keep monitoring"}]});
-        let question = comments::wait_for_owner(tx, &by, &task, &words, &choices, at)?;
-        super::outcomes::unattributed(tx, project, super::outcomes::Kind::Card, &question, &task.key, at)?;
-        Some(task)
-    } else { None };
-    let subjects = serde_json::to_string(&sessions).map_err(|e| e.to_string())?;
-    tx.execute("INSERT INTO supervisor_drift_questions VALUES (?1, ?2, ?3, ?4, ?5)",
-        (project, subjects, words, task.as_ref().map(|t| &t.key), at)).map_err(sql)?;
-    Ok(task.map(|t| t.id))
+    taken::put(tx, project, taken::Kind::Drift, &signals::encode(&sessions)?, &words::drift(&drifting, &unknown), at)
 }

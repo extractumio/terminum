@@ -60,6 +60,8 @@ pub(super) fn resolve(tx: &Transaction, project: &str, id: &Evidence) -> Result<
             'deleted', deleted_at IS NOT NULL) FROM reports WHERE project = ?1 AND id = ?2", (project, id)),
         Evidence::SupervisorActions(id) => select(tx, "SELECT json_object('kind', kind, 'detector', detector, 'response', response, 'at', at)
             FROM supervisor_actions WHERE project = ?1 AND id = ?2", (project, id)),
+        Evidence::SupervisorTaken(id) => select(tx, "SELECT json_object('kind', kind, 'chosen_at', chosen_at)
+            FROM supervisor_taken WHERE project = ?1 AND id = ?2", (project, id)),
         Evidence::SupervisorRounds(id) => select(tx, "SELECT json_object('refused', refused, 'ended_at', ended_at)
             FROM supervisor_rounds WHERE project = ?1 AND id = ?2", (project, id)),
     }

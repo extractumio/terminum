@@ -3,7 +3,7 @@
 
 use rusqlite::{OptionalExtension, Transaction};
 
-use crate::tasks::comments::last_question;
+use crate::tasks::comments::{FROM_SCREEN, last_question};
 use crate::tasks::ops::{self, Task};
 use crate::tasks::voice::Voice;
 
@@ -91,11 +91,11 @@ pub(super) fn saved(tx: &Transaction, tasks: &[Task], drafts: &[String], asked: 
     let mut saved = Vec::new();
     let mut size = 0;
     let drafts = serde_json::to_string(drafts).map_err(|e| e.to_string())?;
-    let mut stmt = tx.prepare_cached(
-        "SELECT e.at, e.rowid, e.text FROM tasks t JOIN events e ON e.task = t.id JOIN users u ON u.id = e.author
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT e.at, e.rowid, e.text, {FROM_SCREEN} FROM tasks t JOIN events e ON e.task = t.id JOIN users u ON u.id = e.author
          WHERE t.id = ?1 AND e.kind = 'comment' AND u.kind = 'human' AND e.text IS NOT NULL
            AND e.id NOT IN (SELECT value FROM json_each(?2))
-           AND e.rowid > coalesce((SELECT rowid FROM events WHERE id = t.run_comments), 0)").map_err(ops::sql)?;
+           AND e.rowid > coalesce((SELECT rowid FROM events WHERE id = t.run_comments), 0)")).map_err(ops::sql)?;
     for task in tasks {
         let question = if asked { last_question(tx, &task.key)? } else { None };
         out.asked |= question.is_some();
@@ -107,7 +107,7 @@ pub(super) fn saved(tx: &Transaction, tasks: &[Task], drafts: &[String], asked: 
             if has_stray(&text) {
                 return Err(BAD_COMMENT.to_string());
             }
-            let answer = question.is_some_and(|q| rank > q);
+            let answer = question.is_some_and(|q| rank > q) && !row.get::<_, bool>(3).map_err(ops::sql)?;
             out.answered |= answer;
             out.earlier |= !answer;
             let text = if tasks.len() > 1 { format!("{}: {text}", task.id) } else { text };
@@ -120,6 +120,20 @@ pub(super) fn saved(tx: &Transaction, tasks: &[Task], drafts: &[String], asked: 
     }
     saved.sort_unstable_by_key(|(at, row, _)| (*at, *row));
     out.comments = saved.into_iter().map(|(_, _, text)| text).collect();
+    Ok(out)
+}
+
+/// What a press adds whose words carry no human's comments, an agent's or Dispatcher's own: that the owner chose
+/// something on the Supervisor screen no start carried yet (terminum-supervisor.md AC-240). Fixed words with the tasks' IDs.
+pub(super) fn chosen(tx: &Transaction, tasks: &[Task]) -> Result<String, String> {
+    let mut stmt = tx.prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.task = t.id WHERE t.id = ?1 AND e.kind = 'comment'
+        AND {FROM_SCREEN} AND e.text IS NOT NULL AND e.rowid > coalesce((SELECT rowid FROM events WHERE id = t.run_comments), 0))")).map_err(ops::sql)?;
+    let mut out = String::new();
+    for task in tasks {
+        if stmt.query_row([&task.key], |r| r.get(0)).map_err(ops::sql)? {
+            out += &format!("\n\nThe human chose something for {0} on the Supervisor screen: read it among its comments with execute_tool(\"get_task\", {{\"id\": \"{0}\"}}).", task.id);
+        }
+    }
     Ok(out)
 }
 

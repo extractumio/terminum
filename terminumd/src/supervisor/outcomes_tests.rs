@@ -232,7 +232,9 @@ fn ac247_ac263_alert_verdict_scopes_a_grouped_notice_and_orders_the_shared_line(
         tx.execute("INSERT INTO supervisor_line_repeats VALUES (11,0,?1,?2)", (NOW, NOW+60)).map_err(sql)?;
         assert!(matches!(line_queue::claim(tx, &policy, NOW + 2000, false)?, line_queue::Claim::Discarded),
             "a broken member cannot send a repeat");
-        assert_eq!(tx.query_row("SELECT count(*) FROM supervisor_breaker_cards", [], |r| r.get::<_, i64>(0)).map_err(sql)?, 1);
+        let listed = crate::supervisor::taken::page(tx, PROJECT, None, NOW)?.entries;
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].card.title.starts_with("No alert sent: ") && listed[0].card.happened.contains("you marked one of its alerts as wrong"), "{:?}", listed[0].card);
         assert_eq!(tx.query_row("SELECT count(*) FROM supervisor_line_repeats", [], |r| r.get::<_, i64>(0)).map_err(sql)?, 0);
         Ok(())
     }).unwrap();

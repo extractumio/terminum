@@ -140,6 +140,7 @@ Scenario: AC-319 happy path — its words are the Boss's
   Then Dispatcher starts it as a manager's run_task does (terminum-agents.md AC-179), its prompt beginning "The project's Boss ran task BILL-12: …", nowhere "The human"
   And its comment on the task is under the name "Billing · Boss"
   And list_agents, a manager's, is refused there with the names of the pool's agents, which run_task asks for
+  And run_task on a Supervisor's fix task or an engine request's task is refused: a human or the project's manager starts it (terminum-supervisor.md AC-238)
 
 Scenario: AC-319 failure — the client has other tools
   Then the seat's command line is terminumd's own, from fixed words and the pool agent's model alone: terminum's MCP server as its only source of tools, so no shell, file, web, browser, plugin or other MCP tool, no tool that starts a subagent, and no permission mode that skips prompts
@@ -845,7 +846,7 @@ of, during its own restart, counts as a human's, and so does any prompt in its f
 words may be in the session; one the store failed on before the paste stays kept. A question that no human answered, of the session's task or asked in its conversation by a task it let
 go since, refuses the call and drops the kept text (AC-326). To
 Dispatcher a Boss's prompt starts a turn and is no new work: it reopens no task and answers no question.
-Store: table `boss_texts` (`tasks/schema85.sql`), one row a pane. Routes: the journal's answer carries `kept`; `DELETE
+Store: table `boss_texts` (`tasks/schema86.sql`), one row a pane. Routes: the journal's answer carries `kept`; `DELETE
 /api/task-projects/{id}/boss/texts/{text}`, a signed-in page's alone, is Cancel. Code: `terminumd/src/roles/bosssend.rs`,
 `typing.rs` and `kept.rs` in `terminumd/src/boss/`, `terminumd/src/dispatcher/gate/session.rs`, `web/static/bosspanel.js`.
 
