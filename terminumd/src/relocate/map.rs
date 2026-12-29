@@ -253,7 +253,7 @@ impl Map {
     }
 
     /// The same by its server alone.
-    fn server_key(&self, key: &str) -> Fate {
+    pub fn server_key(&self, key: &str) -> Fate {
         let Some((host, socket, pane)) = crate::tmux::parse_key(key) else { return Fate::Same };
         self.under(&format!("{host}:{socket}"), |id| format!("tmux:{id}:{pane}"))
     }

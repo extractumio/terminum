@@ -6,7 +6,7 @@ use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::listing::mtime_ns;
 use crate::ops::{io, OpError};
@@ -29,7 +29,7 @@ pub fn resolved(path: &Path) -> Option<PathBuf> {
 }
 
 pub const TRUNCATED_BYTES: usize = 1 << 20;
-const SNIFF_BYTES: usize = 8192;
+pub const SNIFF_BYTES: usize = 8192;
 
 #[derive(Serialize, Debug)]
 pub struct FileView {
@@ -109,6 +109,74 @@ pub fn open_regular(path: &Path) -> Result<(fs::File, fs::Metadata), OpError> {
     Ok((f, meta))
 }
 
+/// A file open for reading and where it really lies.
+#[derive(Debug)]
+pub struct Opened {
+    pub file: fs::File,
+    pub meta: fs::Metadata,
+    pub real: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Refused {
+    Gone,
+    Outside,
+    Unread(String),
+}
+
+/// Times a file replaced while it was being opened is opened again.
+const AGAIN: usize = 3;
+
+/// Opens the regular file at `path` if `fits` takes where it really lies: opened first, then judged by where the opened
+/// file is, so nothing put in a path's place between a look and a read is ever read (`terminum-boss.md` AC-330, AC-331).
+pub fn open_judged(path: &Path, fits: impl Fn(&Path) -> bool) -> Result<Opened, Refused> {
+    for _ in 0..AGAIN {
+        let (file, _) = open_regular(path).map_err(|e| match e {
+            OpError::Missing(_) => Refused::Gone,
+            e => Refused::Unread(e.message().to_string()),
+        })?;
+        let meta = file.metadata().map_err(|e| Refused::Unread(e.to_string()))?;
+        // replaced meanwhile: its name is no more its own, and a system says so in that name
+        if meta.nlink() == 0 {
+            continue;
+        }
+        let real = real_path(&file).map_err(|e| Refused::Unread(e.to_string()))?;
+        if fs::metadata(&real).is_ok_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino())) {
+            return if fits(&real) { Ok(Opened { file, meta, real }) } else { Err(Refused::Outside) };
+        }
+    }
+    Err(Refused::Gone)
+}
+
+#[cfg(target_os = "linux")]
+fn real_path(file: &fs::File) -> std::io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn real_path(file: &fs::File) -> std::io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: F_GETPATH writes a path of at most PATH_MAX bytes, its end included, into the buffer given
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    buf.truncate(buf.iter().position(|b| *b == 0).unwrap_or(0));
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+/// When a file was last written, unix ms.
+pub fn written_at(meta: &fs::Metadata) -> i64 {
+    i64::try_from(mtime_ns(meta) / 1_000_000).unwrap_or(0)
+}
+
+/// Whether a file that begins so is not text.
+pub fn is_binary(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0)
+}
+
 pub fn read_view(path: &Path, text_max: u64, roots: &Roots) -> Result<FileView, OpError> {
     let (f, meta) = open_regular(path)?;
     let size = meta.len();
@@ -116,7 +184,7 @@ pub fn read_view(path: &Path, text_max: u64, roots: &Roots) -> Result<FileView, 
     let want = if truncated { TRUNCATED_BYTES } else { size as usize };
     let mut buf = Vec::with_capacity(want.min(64 << 20));
     f.take(want as u64).read_to_end(&mut buf).map_err(|e| io(e, path))?;
-    let binary = buf[..buf.len().min(SNIFF_BYTES)].contains(&0);
+    let binary = is_binary(&buf);
     let mime = mime_guess::from_path(path).first().map(|m| m.essence_str().to_string());
     let (text, utf8) = if binary {
         (None, true)

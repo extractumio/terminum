@@ -84,9 +84,9 @@ pub fn main() -> i32 {
         // listed at each call: a Mac's link may come up after the agent started
         let sinks = super::sinks::all();
         // a probe is cheap: 2 s for all the sinks; a call: 2 s for each
-        // a manager's tool may open a window or type into one: it gets the command's own time (tool.rs)
-        let managers = body["tool"].as_str().is_some_and(super::mcp_catalog::manager_only);
-        let each = if body["tool"] == "probe" { BUDGET / sinks.len().max(1) as u32 } else if managers { super::tool::BUDGET } else { BUDGET };
+        // a manager's tool may open a window or type into one, the Boss's reads long files: the command's own time (tool.rs)
+        let long = body["tool"].as_str().is_some_and(super::mcp_catalog::asks_role);
+        let each = if body["tool"] == "probe" { BUDGET / sinks.len().max(1) as u32 } else if long { super::tool::BUDGET } else { BUDGET };
         super::sinks::first_knowing(&sinks, |p| super::sockhttp::call(p, "POST", "/agent", Some(body), each))
     };
     let mut stdin = std::io::stdin().lock();
@@ -188,7 +188,7 @@ fn respond(line: &str, env: &Env, forward: Forward, metrics: &mut Metrics) -> Op
             } else if super::mcp_meta::META.contains(&name) {
                 Some(meta(name, &args, session, env, forward))
             } else if PLAN_TOOLS.contains(&name) || TASK_TOOLS.contains(&name)
-                || (super::mcp_catalog::manager_only(name) && role(env, forward) != Role::Worker) {
+                || (super::mcp_catalog::asks_role(name) && role(env, forward) != Role::Worker) {
                 Some(call(name, &args, session, env, forward))
             } else {
                 None
@@ -313,7 +313,7 @@ fn meta(name: &str, args: &Value, session: Option<&str>, env: &Env, forward: For
     // search_tools or get_tool_info asked through execute_tool is answered as itself
     let (name, args) = m::unwrapped(name, args);
     // the role chooses what search and describe show; running a tool every session has asks nothing, once the pane is known
-    let asks = name != "execute_tool" || args.get("name").and_then(Value::as_str).is_some_and(super::mcp_catalog::manager_only);
+    let asks = name != "execute_tool" || args.get("name").and_then(Value::as_str).is_some_and(super::mcp_catalog::asks_role);
     let role = if asks || env.known.get() != Some(true) || env.role.get().is_supervisor() { role(env, forward) } else { env.role.get() };
     let answer = match name {
         "execute_tool" => match m::target(args, role) {
@@ -418,6 +418,8 @@ pub fn checked(tool: &str, args: &Value) -> Result<Value, String> {
         super::mcp_tasks::checked(tool, args)
     } else if super::mcp_catalog::manager_only(tool) {
         super::mcp_manager::checked(tool, args)
+    } else if crate::roles::boss::READING.contains(&tool) {
+        super::mcp_boss::checked(tool, args)
     } else {
         super::mcp_plan::checked(tool, args)
     };

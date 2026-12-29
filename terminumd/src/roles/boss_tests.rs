@@ -41,11 +41,11 @@ const FOR: Option<&str> = Some("the owner asked for it today");
 #[tokio::test]
 async fn ac319_every_other_name_is_no_tool_and_a_manager_s_waits_for_the_owner() {
     let (app, _) = seated("boss-tools");
-    for tool in ["update_session_plan", "ask_human", "finish_task", "take_task", "move_task", "integrate", "create_report", "send_feedback", "hold", "nope", "get_brief", "note"] {
+    for tool in ["update_session_plan", "ask_human", "finish_task", "take_task", "move_task", "integrate", "create_report", "send_feedback", "hold", "nope", "get_brief", "ask_status"] {
         assert!(!Role::Boss.allows(tool), "{tool}");
         assert_eq!(call(&app, tool, json!({}), FOR).await.unwrap_err(), format!("No tool is named {tool:?}. search_tools finds a tool by what it does."));
     }
-    for tool in OWN.into_iter().chain(MANAGER_TOOLS) {
+    for tool in OWN.into_iter().chain(READING).chain(MANAGER_TOOLS) {
         assert!(Role::Boss.allows(tool), "search_tools finds {tool}");
     }
     for tool in MANAGER_TOOLS.into_iter().filter(|t| !OWN.contains(t)).collect::<Vec<_>>() {

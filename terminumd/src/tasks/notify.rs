@@ -14,6 +14,7 @@ use super::store::DISPATCHER;
 use super::tell::Line;
 use super::voice::Voice;
 use crate::app::Shared;
+use crate::tmux::turnmark;
 
 /// Why a notice did not reach its session.
 pub const ENDED: &str = "its agent's session ended before it heard the notice";
@@ -143,16 +144,30 @@ pub fn goes(key: &str, runs: bool, hooks: bool, from: Option<&str>) -> Goes {
     }
 }
 
+/// The agent whose own hook marked pane `key` (tmux/turnmark.rs), where terminum hears its hooks: the mark stands
+/// when terminumd's record of them went with a restart or a host's link, until the agent's next event.
+async fn marked(app: &Shared, key: &str) -> Option<&'static str> {
+    let (server, pane) = app.tmux.resolve(key)?;
+    if !server.is_local() && !crate::hosts::link::wanted(app, &server.name) {
+        return None;
+    }
+    turnmark::parse(&turnmark::read(&server, &pane).await.ok()?).map(|mark| mark.agent)
+}
+
 /// A comment was added to `task`, or a human's changed its text: its session hears of it at its agent's next tool
 /// call (AC-209). `from`: the pane whose agent wrote it, never told of its own.
 pub fn comment_added(app: &Shared, task: &str, event: &str, from: Option<&str>) {
     let (a, task, event, from) = (app.clone(), task.to_string(), event.to_string(), from.map(str::to_string));
-    tokio::task::spawn_blocking(move || {
-        let Ok(Some((task, key, by))) = a.tasks.with(|tx| of_comment(tx, &task, &event)) else { return };
+    tokio::spawn(async move {
+        let (b, of) = (a.clone(), event.clone());
+        let found = crate::http::off(move || b.tasks.with(|tx| of_comment(tx, &task, &of))).await;
+        let Ok(Some((task, key, by))) = found else { return };
+        let marked = if a.hooks.has(&key) { None } else { marked(&a, &key).await };
         // Hold the layout through enqueue: the inventory sweep and replacement use its write lock.
         let layout = a.layout.read();
-        let runs = agent_runs(crate::page::marks::find_item(&layout, &key));
-        match goes(&key, runs, a.hooks.has(&key), from.as_deref()) {
+        let row = crate::page::marks::find_item(&layout, &key);
+        let hooks = a.hooks.has(&key) || row.zip(marked).is_some_and(|(r, agent)| r["agent"] == agent);
+        match goes(&key, agent_runs(row), hooks, from.as_deref()) {
             Goes::Nowhere => {}
             Goes::NoHooks => lost(&a, vec![Line { task, text: String::new(), comments: vec![(event, by)] }], NO_HOOKS),
             Goes::Waits => {

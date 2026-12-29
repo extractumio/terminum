@@ -15,6 +15,11 @@ use crate::tasks::voice::Voice;
 
 mod agents;
 pub(crate) mod boss;
+mod bossasked;
+mod bossfiles;
+mod bossfind;
+mod bossknows;
+mod bossread;
 pub mod peer;
 mod schedules;
 mod sessions;
@@ -137,7 +142,7 @@ pub fn mark(app: &Shared, groups: &mut [Value]) {
 
 /// Whether a tool only reads.
 pub(super) fn reads(tool: &str) -> bool {
-    tool.starts_with("list_") || tool.starts_with("get_") || tool == crate::supervisor::config_changes::PREVIEW
+    ["list_", "get_", "read_", "search_"].iter().any(|of| tool.starts_with(of)) || tool == crate::supervisor::config_changes::PREVIEW
 }
 
 /// What terminumd's records say a pane is, beyond a worker's or a manager's session.

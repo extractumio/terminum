@@ -114,7 +114,7 @@ pub fn cards(role: Role) -> impl Iterator<Item = &'static Card> {
 /// The areas a role is told of.
 pub fn areas(role: Role) -> impl Iterator<Item = (&'static str, &'static str)> {
     let supervisor = role.is_supervisor();
-    AREAS.iter().chain(&super::mcp_manager::AREAS).filter_map(move |&(area, what)| {
+    AREAS.iter().chain(&super::mcp_manager::AREAS).chain(&super::mcp_boss::AREAS).filter_map(move |&(area, what)| {
         cards(role).any(|c| c.area == area).then_some((area, if supervisor {
             match area {
                 "tasks" => "this project's tasks",
@@ -126,7 +126,7 @@ pub fn areas(role: Role) -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 fn all_cards() -> impl Iterator<Item = &'static Card> {
-    CARDS.iter().chain(&super::mcp_manager::CARDS).chain(super::mcp_supervisor::CARDS)
+    CARDS.iter().chain(&super::mcp_manager::CARDS).chain(super::mcp_supervisor::CARDS).chain(&super::mcp_boss::CARDS)
 }
 
 pub fn card(name: &str) -> Option<&'static Card> {
@@ -138,6 +138,11 @@ pub fn manager_only(name: &str) -> bool {
     super::mcp_manager::CARDS.iter().any(|c| c.name == name)
 }
 
+/// Whether whose tool `name` is must be asked first: a manager's, or the Boss's alone. Each gets the command's own time.
+pub fn asks_role(name: &str) -> bool {
+    manager_only(name) || boss::READING.contains(&name)
+}
+
 /// Every tool's definition, a manager's too, built once.
 pub fn definitions() -> &'static [Value] {
     static DEFS: OnceLock<Vec<Value>> = OnceLock::new();
@@ -145,6 +150,7 @@ pub fn definitions() -> &'static [Value] {
         let mut all = super::mcp::catalog();
         all.extend(super::mcp_manager::tools());
         all.extend(super::mcp_supervisor::tools());
+        all.extend(super::mcp_boss::tools());
         // AC-301: the tools that take an intent say so, each in its own schema
         for d in all.iter_mut().filter(|d| d["name"].as_str().is_some_and(|n| intents::TOOLS.contains(&n))) {
             d["inputSchema"]["properties"][intents::FIELD] = serde_json::json!({"type": "string", "maxLength": intents::MOST, "description": intents::ASKS});
@@ -188,7 +194,7 @@ pub fn definition_for(role: Role, name: &str) -> Option<&'static Value> {
 fn bosses() -> &'static [Value] {
     static DEFS: OnceLock<Vec<Value>> = OnceLock::new();
     DEFS.get_or_init(|| definitions().iter().filter(|d| d["name"].as_str().is_some_and(boss::finds)).map(|d| {
-        let mut d = d.clone();
+        let mut d = super::mcp_boss::told(d.clone());
         if d["name"].as_str().is_some_and(boss::says_why) {
             let schema = &mut d["inputSchema"];
             schema["properties"][boss::WHY] = serde_json::json!({"type": "string", "maxLength": boss::WHY_MOST, "description": boss::WHY_ASKS});

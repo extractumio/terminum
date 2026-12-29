@@ -46,6 +46,22 @@ class Seat:
         self.mode("ok")
         self.asked = itertools.count(1)
 
+    @classmethod
+    def private(cls, t):
+        """The stand-in for `t`, before it starts: first on the PATH of its terminals, by start files of their own
+        home; the user's own are never read."""
+        seat, home, bin_ = cls(t.root, t.env), Path(t.root, "u"), Path(t.home, "bin")
+        home.mkdir()
+        line = f"export PATH={shlex.quote(str(seat.dir) + ':' + t.env['PATH'])}\n"
+        for name in (".bash_profile", ".profile"):
+            (home / name).write_text(line)
+        t.env.update(HOME=str(home), SHELL="/bin/bash")
+        for own_folder in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+            t.env.pop(own_folder, None)
+        bin_.mkdir(parents=True)
+        (bin_ / "terminum").symlink_to(BIN)
+        return seat
+
     def mode(self, how):
         (self.dir / "mode").write_text(how)
 
@@ -70,17 +86,7 @@ def main():
     t = Terminumd(PORT, SOCKET, env={"TM_TEST_HOOKS": "1", "TM_TEST_CLOCK_SCALE": str(SCALE), "TM_TEST_CLOSE_AFTER": "7200"})
     work = Path(t.root, "billing")
     work.mkdir()
-    seat = Seat(t.root, t.env)
-    # its shell's start files put the stand-in first on the PATH; the user's own are never read
-    home = Path(t.root, "u")
-    home.mkdir()
-    line = f"export PATH={shlex.quote(str(seat.dir) + ':' + t.env['PATH'])}\n"
-    for name in (".bash_profile", ".profile"):
-        (home / name).write_text(line)
-    t.env.update(HOME=str(home), SHELL="/bin/bash")
-    bin_ = Path(t.home, "bin")
-    bin_.mkdir(parents=True)
-    (bin_ / "terminum").symlink_to(BIN)
+    seat = Seat.private(t)
     secret = ""
 
     def call(path, method="GET", body=None, who=None):
@@ -97,7 +103,7 @@ def main():
     def runs_again(count, cause, seconds=30):
         """The seat's `count`th start, its session reported and its chapter begun."""
         wait_for(lambda: len(seat.starts()), lambda n: n >= count, seconds)
-        wait_for(lambda: (causes()[0], row().get("says")), lambda got: got == (cause, ""), 20)
+        wait_for(lambda: (causes()[:1], row().get("says")), lambda got: got == ([cause], ""), 20)
         return seat.starts()[-1]
 
     def past_its_start():
