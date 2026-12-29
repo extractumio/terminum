@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // Fixture data of the Supervisor tab and screen checks in e2e_supervisor.mjs.
+import { NEVER } from "./e2e_supervisor_never.mjs";
 export const ROOT = "/api/task-projects/api/supervisor";
 export const RULE = "flow.failed_no_reason";
 export const DATE = 1_790_000_000;
@@ -7,13 +8,16 @@ export const COMMAND = "printf '%s\\n' 'test fixture only'\ntrue";
 export const LITERAL = "<img src=x onerror='window.fixtureRan=1'>" + "long-".repeat(25);
 export const SETTINGS = {
   level: "operator", tiers: { small: null, medium: null, strong: null }, round_minutes: 30,
-  charter: { drafted_by_manager: true, mission: "", users: [], risk_appetite: "", never: [], priorities: [], allocation: {}, surfaces: { t2: [], t3: [] },
+  charter: { drafted_by_manager: true, mission: "", users: [], risk_appetite: "", ...NEVER, priorities: [], allocation: {}, surfaces: { t2: [], t3: [] },
     indicators: { involvement: true, stability: true, lead_time: true, releases: true, backlog: true, cognitive_load: true, operations: true },
     outside_indicators: {} },
-  detectors: { [RULE]: { mute: null } }, probes: { git: true, gate_record: true, code_host: true },
-  guardrails: { threshold_percent: 54 }, language: "English", p0_waiting: { level2_hours: 24, level3_hours: 24 },
+  detectors: { [RULE]: { mute: null } }, probes: { git: true, gate_record: true },
+  guardrails: { threshold_percent: 54 }, p0_waiting: { level2_hours: 24, level3_hours: 24 },
 };
-export const DEFAULTS = { [RULE]: { mode: "live", window_days: 7, threshold: { baseline: { percentile: 90, floor: 1 } } } };
+export const STUCK = "flow.stuck";
+export const DEFAULTS = { [RULE]: { mode: "live", window_days: 7, threshold: { baseline: { percentile: 90, floor: 1 } } },
+  [STUCK]: { mode: "live", window_days: null, threshold: { absolute: 1440 } },
+  "drift.subagents": { mode: "off", window_days: 28, threshold: { baseline: { percentile: 90, floor: 2 } } } };
 export const SIGNAL = { fingerprint: "one", project: "api", detector: RULE, subject_id: LITERAL, subject_kind: "project",
   metric: "Unexplained failures", level: 1, level_word: "Digest", state: "raised", count: 2, response: "digest", last_seen: DATE,
   measure: { value: 12, baseline: 4, threshold: 8, window_start: DATE - 1000, window_end: DATE },

@@ -815,8 +815,7 @@ item older than its threshold, three days (4320 minutes) by default, at the prob
 sample. A probe that omits the list leaves the detector unavailable and says so.
 
 In **Surface map**, enter repository-relative patterns, one per line. Use `*` and `?`
-within a path segment and `**` as a whole segment for any depth. T1 identifies internal
-boundaries. T2 paths are contracts other parts rely on: a change to one needs a design review by another
+within a path segment and `**` as a whole segment for any depth. T2 paths are contracts other parts rely on: a change to one needs a design review by another
 agent. A change or deletion on a T3 path cannot be undone: it needs its design reviewed first and your
 sign-off. A new file on a T3 path is reviewed as T2. Add a small set
 of T3 phrases to flag likely designs when their tasks are created. **Preview last month**

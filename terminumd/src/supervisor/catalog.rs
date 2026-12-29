@@ -65,7 +65,6 @@ catalog! {
     SurfaceTouched, "arch.surface_touched", "surface_touches", Absolute(1.0), review_rules::surface_touched;
     ReviewMissing, "arch.review_missing", "verify_without_review", Absolute(0.0), review_rules::review_missing;
     RubberStamp, "owner.rubber_stamp", "recommended_streak", Absolute(5.0), people::rubber_stamp;
-    Misrouted, "drift.misrouted", "misrouted_tasks", Absolute(0.0), integration;
     Flaky, "flow.flaky", "gate_failures", Absolute(0.0), probe_rules::flaky;
     Hotspot, "arch.hotspot", "git_hotspots", baseline(95, 1000000.0), probe_rules::hotspots;
     Dependency, "arch.dependency", "git_dependencies", Absolute(0.0), probe_rules::dependencies;
@@ -135,13 +134,17 @@ impl Rule {
         }
     }
 
+    /// Whether its window decides what it reads: a rule of the present state reads up to the window's end alone.
+    pub(super) fn windowed(self) -> bool {
+        self.present_only().is_none() && !matches!(self, Self::QueueGrowth | Self::LimitNear | Self::StalePlan | Self::External | Self::FeedbackAge)
+    }
+
     pub(super) fn needs_weekly_samples(self) -> bool {
         self.present_only().is_none() && !matches!(self, Self::WaitHuman | Self::CostOutlier | Self::QueueGrowth | Self::LimitNear | Self::StalePlan | Self::Loop | Self::Subagents | Self::CollectorDead | Self::LineDead | Self::ProbeFailed)
     }
 
     pub(super) fn has_historical_query(self) -> bool {
-        self.present_only().is_none() && !matches!(self, Self::Misrouted
-            | Self::CollectorDead | Self::LineDead)
+        self.present_only().is_none() && !matches!(self, Self::CollectorDead | Self::LineDead)
     }
 
     pub(super) fn supports(self, threshold: Threshold) -> bool {
@@ -162,10 +165,6 @@ pub(super) fn integration_on(tx: &rusqlite::Transaction, project: &str) -> Resul
         .optional().map_err(sql)?.unwrap_or(false))
 }
 
-fn integration(q: &Query<'_, '_>) -> Result<Measurements, String> {
-    Ok(Measurements::missing(if integration_on(q.tx, q.project)? { "Integration detector is unavailable in the store catalog." } else { "Project integration is off." }))
-}
-
 fn heartbeat(_: &Query<'_, '_>) -> Result<Measurements, String> {
     Ok(Measurements::missing("The independent watchdog owns collector heartbeat findings."))
 }
@@ -177,6 +176,7 @@ fn line_health(_: &Query<'_, '_>) -> Result<Measurements, String> {
 }
 
 pub(super) const UNAVAILABLE: &[(&str, &str)] = &[
+    ("drift.misrouted", "Whether a model's tier fitted its work is not recorded."),
     ("drift.rule_break", "Lint probe history is unavailable."),
     ("drift.scope", "Scope judgments require a recorded case."),
     ("arch.spec_drift", "Git probe history is unavailable."),

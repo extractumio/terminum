@@ -12,7 +12,7 @@ use crate::app::Shared;
 use crate::integrate::git;
 use crate::roles::peer::{self, Peer};
 use crate::tasks::{api, integration, ops::{self, sql}};
-use super::{design_gates as gates, settings, surfaces::{self, Tier}};
+use super::{design_gates as gates, settings, surfaces};
 
 pub(crate) const MISSING_EXIT: i32 = 73;
 const NO_VERIFY: &str = "This command runs inside its project's active integration Verify.";
@@ -62,7 +62,7 @@ fn check(app: &Shared, request: &Request, verify: Verify) -> Result<Option<Strin
     let target = git::local_output(&verify.repo, &["rev-parse", "--verify", &verify.reference])?;
     let base = surfaces::fork(&verify.repo, target.trim(), &verify.sha)?;
     let diff = surfaces::changes(&verify.repo, &base, &verify.sha)?;
-    let hit = verify.map.classify(&diff).filter(|hit| hit.tier >= Tier::T2);
+    let hit = verify.map.classify(&diff);
     app.tasks.with(|tx| {
         let current = read(tx, request)?.ok_or(NO_VERIFY)?;
         if current.attempt != verify.attempt || current.revision != verify.revision || current.repo != verify.repo

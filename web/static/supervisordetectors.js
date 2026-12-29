@@ -47,13 +47,10 @@ function thresholdText(threshold) {
 }
 
 export function detectors(edit, draft, defaults) {
-  const rows = Object.entries(defaults).filter(([name, rule]) =>
-    draft.detectors[name] || (rule.mode !== "off" && !["owner.priority_churn", "owner.rubber_stamp", "drift.subagents",
-      "drift.stale_plan", "self.fights", "self.unjudged"].includes(name))).map(([name, d]) => {
+  const rows = Object.entries(defaults).filter(([name, rule]) => draft.detectors[name] || rule.mode !== "off").map(([name, d]) => {
     const saved = draft.detectors[name] ?? {};
     const set = (out, key, value) => { (out.detectors[name] ??= {})[key] = value; };
     const mode = select(MODES, saved.mode ?? "");
-    const days = number(saved.window_days, { min: 1, max: 365, step: 1, placeholder: d.window_days });
     const reason = text(saved.mute?.reason);
     const until = text(dateValue(saved.mute?.until, "datetime-local"), "datetime-local");
     until.step = "1";
@@ -70,12 +67,13 @@ export function detectors(edit, draft, defaults) {
     status.dataset.detectorStatus = name;
     return section(name, hint(`Default mode ${d.mode}, threshold ${thresholdText(d.threshold)}.`), status,
       grid(edit.field("Mode", mode, (v, out) => set(out, "mode", v || null)),
-        edit.field("Window, days", days, (v, out) => set(out, "window_days", v ? Number(v) : null))),
+        ...(d.window_days ? [edit.field("Window, days", number(saved.window_days, { min: 1, max: 365, step: 1, placeholder: d.window_days }),
+          (v, out) => set(out, "window_days", v ? Number(v) : null))] : [])),
       ...thresholdFields(edit, name, d.threshold, saved.threshold, (out, v) => set(out, "threshold", v)),
       grid(row("Mute reason", reason), row("Muted until", until)));
   });
-  const unavailable = el("div", "sv-stack");
-  unavailable.id = "supervisorunavailable";
+  const watchdogs = el("div", "sv-stack");
+  watchdogs.id = "supervisorwatchdogs";
   const hours = [["level2_hours", "P0 waiting to Card level, hours"], ["level3_hours", "Then to Incident level, further hours"]]
     .map(([key, label]) => {
       const input = number(draft.p0_waiting[key], { min: 1, max: 720, step: 1 });
@@ -84,7 +82,7 @@ export function detectors(edit, draft, defaults) {
     });
   return section("Detectors and mutes", hint("Shadow records findings for review. Live applies the detector’s response rules."),
     hint("A P0 task waiting in TODO is raised to Card level after these hours, and to Incident level after the further hours."),
-    grid(...hours), ...rows, unavailable);
+    grid(...hours), ...rows, watchdogs);
 }
 
 export function detectorStatus(root, scan) {
@@ -100,8 +98,8 @@ export function detectorStatus(root, scan) {
     ].filter(Boolean).join(" ") : "";
     node.hidden = !rule;
   }
-  const additional = root.querySelector("#supervisorunavailable");
   const configured = new Set([...root.querySelectorAll("[data-detector-status]")].map((n) => n.dataset.detectorStatus));
-  additional?.replaceChildren(...Object.entries(rules).filter(([name]) => !configured.has(name) && name.startsWith("self.") && rule.can_run).map(([name, rule]) =>
-    hint(`${name} — ${rule.can_run ? "Built-in watchdog." : rule.unavailable.join(" ")}`)));
+  root.querySelector("#supervisorwatchdogs")?.replaceChildren(...Object.entries(rules)
+    .filter(([name, rule]) => !configured.has(name) && name.startsWith("self.") && rule.can_run)
+    .map(([name]) => hint(`${name} — Built-in watchdog.`)));
 }

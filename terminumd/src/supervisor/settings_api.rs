@@ -50,7 +50,8 @@ struct EngineBoard { id: String, name: String }
 #[derive(Serialize)]
 struct DetectorDefaults {
     mode: Mode,
-    window_days: u16,
+    /// None: the detector reads the present state alone, whatever its window.
+    window_days: Option<u16>,
     threshold: Threshold,
 }
 
@@ -62,7 +63,7 @@ fn view(tx: &Transaction, id: &str, saved: settings::Saved) -> Result<View, Stri
     let defaults = Settings::default();
     let detector_defaults = Rule::ALL.iter().copied().filter(|rule| rule.configurable()).map(|rule| {
         let d = defaults.detector(rule);
-        (rule.id(), DetectorDefaults { mode: d.mode, window_days: d.window_days, threshold: d.threshold })
+        (rule.id(), DetectorDefaults { mode: d.mode, window_days: rule.windowed().then_some(d.window_days), threshold: d.threshold })
     }).collect();
     let engine_boards = rows(tx, "SELECT id, name FROM projects ORDER BY name, id", [],
         |r| Ok(EngineBoard { id: r.get(0)?, name: r.get(1)? }))?;
