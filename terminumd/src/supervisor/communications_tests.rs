@@ -144,6 +144,12 @@ fn ac241_an_escalation_from_level_0_tells_the_session_and_a_problem_found_later_
     assert_eq!(collected(), told, "a judged reason is told to the agent, on the same comment");
     assert_eq!(judged(), 1);
     assert!(collected().is_empty());
+    f.write("UPDATE supervisor_problems SET state = 'suspected'", []);
+    assert_eq!(collected(), [("WORK-1".to_string(), None)], "a withdrawn problem leaves the comment, with no notice");
+    f.write("UPDATE supervisor_signals SET measure = json_set(measure, '$.value', 10)", []);
+    assert!(collected().is_empty(), "then the incident alone keeps it as it is");
+    let said: String = f.store.with(|tx| tx.query_row("SELECT text FROM events WHERE id = ?1", [&told[0].1], |r| r.get(0)).map_err(sql)).unwrap();
+    assert!(!said.contains("hypothesis") && said.contains("measured 4 against"), "{said}");
 }
 
 #[test]

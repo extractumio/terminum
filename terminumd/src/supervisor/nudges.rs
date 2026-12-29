@@ -44,6 +44,9 @@ fn drifts(s: &Signal) -> bool {
     matches!(s.detector.as_str(), "drift.loop" | "drift.diff_outlier" | "drift.stale_plan")
 }
 
+/// Starts the comment's paragraph of a known problem, which leaves it with the problem.
+const PROBLEM: &str = "\n\nRegister problem ";
+
 /// The comment's words for one task, by its reasons.
 fn words(s: &Signal, problem: Option<&(i64, String)>, held: &[&Hold], incident: Option<&str>) -> String {
     let mut lead = Vec::new();
@@ -59,7 +62,7 @@ fn words(s: &Signal, problem: Option<&(i64, String)>, held: &[&Hold], incident: 
     let mut words = format!("{}\n\n{} measured {} against a baseline of {} (threshold {}). Signal `{}`.",
         lead.join("\n\n"), plain(&s.metric), number(s.measure.value), number(s.measure.baseline), number(s.measure.threshold), s.fingerprint);
     if let Some((id, cause)) = problem {
-        words.push_str(&format!("\n\nRegister problem {id}. Recorded hypothesis: {cause}"));
+        words.push_str(&format!("{PROBLEM}{id}. Recorded hypothesis: {cause}"));
     }
     if drifts(s) || incident.is_some() { words.push_str("\n\nReassess the work and ask the owner if a decision is needed."); }
     for h in held {
@@ -94,7 +97,8 @@ fn comment(tx: &Transaction, s: &Signal, updates: bool, at: i64) -> Result<Nudge
             JOIN events e ON e.id = n.event WHERE n.fingerprint = ?1 AND n.task = ?2",
             (&s.fingerprint, &key), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
         let (event, news) = if let Some((event, said)) = current {
-            if said == words || (!decision && incident.as_ref().is_some_and(|i| said.starts_with(i))) { continue; }
+            let alone = |i: &String| said.starts_with(i) && !said.contains(PROBLEM);
+            if said == words || (!decision && incident.as_ref().is_some_and(alone)) { continue; }
             tx.execute("UPDATE events SET text = ?2, edited_at = ?3 WHERE id = ?1", (&event, &words, at)).map_err(sql)?;
             let news = updates || incident.is_some_and(|i| !said.contains(&i))
                 || (decision && outcomes::find(tx, &s.project, outcomes::Kind::Nudge, &event)?.is_none());
