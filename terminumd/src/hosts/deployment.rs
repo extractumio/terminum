@@ -173,7 +173,11 @@ pub(super) async fn manual(app: &Shared, host: &str, force: bool, target: Option
             if result.is_ok() {
                 link::changed(&app, &host);
             } else {
-                tunnel::set(&app, &host, &state, "");
+                // what its connection said meanwhile stays; one that ended is looked at again, by the settings of now
+                if tunnel::state(&app, &host) == "updating" {
+                    tunnel::set(&app, &host, &state, "");
+                }
+                tunnel::reconcile(&app, &host);
             }
             result
         }).await

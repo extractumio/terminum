@@ -17,6 +17,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from urllib.parse import urlencode
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -102,6 +103,14 @@ class Host:
         r = until(lambda: host_rec(self.t), lambda r: (r.get("agent"), r.get("agents", "").split(":")[0]) == (agent, agents), seconds)
         check(name, (r.get("agent"), r.get("agents", "").split(":")[0]) == (agent, agents) and also(), r)
 
+    def hold(self, command):
+        """The next ssh of the host whose command holds this waits until go()."""
+        with open(self.held, "w") as f:
+            f.write(command + "\n")
+
+    def go(self):
+        os.remove(self.held)
+
     def connection(self):
         """The pid of the newest ssh that runs its helper."""
         with open(self.ssh_pids) as f:
@@ -161,16 +170,24 @@ def main():
         said = [json.loads(x) for x in open(os.path.join(h.proj, "mcp.out")) if x.startswith("{")]
         check("AC-99 an older helper: its agents' tools answer", any(a.get("id") == 2 and a["result"].get("isError") is False for a in said), said[-1:])
 
-        # Auto-update turned on while that link is up, its copy held at the host
+        # Auto-update turned on while that link is up, and off again before it copies
         link = h.connection()
-        with open(h.held, "w") as f:
-            f.write("--agent-id\n")
+        h.hold("uname -sm")
+        ws.send({"t": "autoupdateagents", "on": True})
+        h.reaches("AC-84 Auto-update turned on: the host is asked for its platform", "updating", "up", seconds=10)
+        ws.send({"t": "autoupdateagents", "on": False})
+        time.sleep(0.5)
+        h.go()
+        h.reaches("AC-84 turned off before the copy: nothing is copied", "outdated", "up", lambda: h.helpers() == older and h.connection() == link, 10)
+
+        # on again: at once, not after a failure's 10 minutes; its copy is held at the host
+        h.hold("--agent-id")
         ws.send({"t": "autoupdateagents", "on": True})
         h.reaches("AC-84 Auto-update turned on: the copy runs beside the older helper's link, not cut for it", "updating", "up", lambda: h.connection() == link)
         h.rises("an update that runs")
         os.kill(link, signal.SIGTERM)
         h.reaches("AC-84 its ssh ends meanwhile: its link is not said to be up", "updating", "connecting", seconds=5)
-        os.remove(h.held)
+        h.go()
         h.reaches("AC-84 the update ends and its link comes back", "up", "up", lambda: h.helpers() != older)
 
         # an automatic update that fails
@@ -206,7 +223,20 @@ def main():
         h.reaches("AC-84 a helper of another protocol: its agents wait for Update agent, and say so", "outdated", "waits for Update agent",
                   lambda: not until(h.running, lambda x: not x, 5))
         before = h.prompt_last()
-        ws.send({"t": "hostaction", "name": "devbox", "action": "update", "target": deployment(ws, "agents' states").get("target")})
+        press = {"t": "hostaction", "name": "devbox", "action": "update", "target": deployment(ws, "agents' states").get("target")}
+        os.chmod(h.bin, 0o500)
+        h.hold("--agent-id")
+        ws.send(press)
+        h.reaches("AC-84 Update agent pressed: it copies", "updating", "connecting", seconds=10)
+        ws.send({"t": "autoupdateagents", "on": True})
+        time.sleep(2.5)   # the settings are read each second
+        h.go()
+        check("AC-84 Update agent fails with Auto-update turned on meanwhile: the host is updated by itself, which says why it fails",
+              bool(deployment(ws, "Could not update the helper on devbox: ")))
+        h.reaches("AC-84 and it is outdated again", "outdated", "waits for Update agent")
+        os.chmod(h.bin, 0o700)
+        ws.send({"t": "autoupdateagents", "on": False})
+        ws.send(press)
         h.reaches("AC-84 Update agent brings its link back; no event came before", "up", "up", lambda: h.order() == before)
         h.rises("after Update agent")
     finally:

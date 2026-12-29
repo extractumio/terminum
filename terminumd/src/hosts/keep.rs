@@ -152,6 +152,8 @@ async fn update(app: &Shared, host: &str, recipe: &[String], older: Option<&mut 
         Ok(()) => tracing::info!(event = "agent.updated", host, to = crate::agent::AGENT_ID),
         Err(e) => tracing::warn!(event = "agent.update_failed", host, why = e),
     }
-    tunnel::update_ended(app, host, copied.as_ref().err());
+    if copied.is_ok() || deployment::automatic(app) {
+        tunnel::update_ended(app, host, copied.as_ref().err());   // turned off meanwhile: not a failure to wait after
+    }
     copied.is_ok()
 }
