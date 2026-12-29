@@ -1117,7 +1117,7 @@ Scenario: AC-240 edge — every question in plain words
   Given any entry of Decided without you or question of the Supervisor's to the owner
   When its text is made
   Then it holds no JSON, detector or response name, fingerprint, hash or Unix time: a check is named by what it watches, a limit by its unit, a time by its date
-  And a round's words with one of these are refused at propose_decision or hand_to_human, naming what to say in words, and nothing is recorded
+  And a round's words with one of these are refused at propose_decision, hand_to_human or an engine request, naming what to say in words, and nothing is recorded
 
 Scenario: AC-240 edge — a charter review date passes
   Given API's charter has a priority review date that has passed
@@ -1134,7 +1134,7 @@ Scenario: AC-240 edge — a decision card of an older terminumd
   Given a Supervisor's configuration, paused-action, charter, drift or round card that waits for the owner, one the owner answered, and a lesser decision that no list showed
   When terminumd starts
   Then each is in Decided without you, an answered one with its answer; a card that waits, was never run and has no session is DONE, its history saying where it went; no other task moves
-  And these closings count in no measure of finished work, and the cards' ledger entries are judged no more
+  And these cards count in no measure of tasks made or finished, and the cards' ledger entries are judged no more
 
 Scenario: AC-240 failure — a round says its choice is the owner's alone
   Given a round proposes a choice as a design sign-off, or as urgent
@@ -1484,6 +1484,7 @@ Scenario: AC-253 edge — extend, owner and engine classes
   Given a proposal enables a library rule, changes the T3 map or needs a new query
   When code classifies the proposals
   Then the added rule runs in shadow until an owner key makes it live, the map stays as it is until the owner changes it (AC-240), and the new query becomes an engine task in the project chosen for them; with none chosen it is listed in Decided without you, with a key that makes the task
+  And an engine request says in what which count, tool, reading or fact is missing, in words a newcomer reads, or is refused; those words stand on its entry and its task here, never on another project's board
 
 Scenario: AC-253 edge — the owner's key makes a shadow detector live
   Given API's flow.main_red is on, neither muted nor quiet, and delivers in shadow because the catalog gained it after API attached, with 3 findings in shadow
@@ -2163,7 +2164,7 @@ Each question the Supervisor has for the owner is one of two kinds, by code and 
 | A stuck task handed over (AC-213) | Its work stands still, and nobody else can do its next step | WAIT FOR HUMAN |
 | A design's sign-off (AC-251) | A change that cannot be undone does not land | WAIT FOR HUMAN |
 
-A decision taken is a row of `supervisor_taken`: its project, kind and source (one row for a source), its words and keys as shown, and, once the owner pressed a key, which, when, what came of it and the task it went to. Its words are written by code when it is taken, from the source's own fields; a round's words in it passed AC-240's check. Each key is a press terminumd carries out, a link to the place where the owner does it, or words to copy; whether a press still fits is asked at each reading of the screen and again in the press's transaction. A project's window opens on a tab by `/kanban/?settings=<project>&tab=<tab>`. `propose_decision` takes for each option its `id`, `label` and `work`, whether choosing it leaves work to do. A standing rule names, from its problem's signal evidence, one asking of a question asked more than once, and code keeps that question's text.
+A decision taken is a row of `supervisor_taken`: its project, kind and source (one row for a source), its words and keys as shown, and, once the owner pressed a key, which, when and what came of it. Its words are written by code when it is taken, from the source's own fields, those of a round's choice at each reading until a key is pressed, as its fix task moves; a round's words in it passed AC-240's check. Each key is a press terminumd carries out, a link to the place where the owner does it, or words to copy; whether a press still fits is asked at each reading of the screen and again in the press's transaction. A project's window opens on a tab by `/kanban/?settings=<project>&tab=<tab>`. `propose_decision` takes for each option its `id`, `label` and `work`, whether choosing it leaves work to do. A standing rule names, from its problem's signal evidence, one asking of a question asked more than once, and code keeps that question's text.
 
 Questions on the board use terminum-dispatcher.md AC-157. For AC-230, `ask_human` keeps the original question and optional `kind` in its comment event. With `options`, also give `kind` and `recommended`. For example, `{"kind":"operational","options":[{"id":"retry","label":"Retry"},{"id":"wait","label":"Wait"}],"recommended":"wait"}`. Give up to 12 distinct IDs and labels. IDs start with a lowercase letter or digit and contain at most 32 lowercase letters, digits, hyphens or underscores. Labels contain at most 240 characters on one line. With several numbered questions, give `decisions` instead: one `{"options": [...], "recommended": "..."}` per question, in order, at most 9; one decision given so is kept as `options` and `recommended`. The task window submits the selected ID, or with several questions every question's ID in order, and the current question's event ID. The human's comment records them, with a unique live answer per question; with several, it also records whether each was the recommended one. The label is plain text in the window and RUN carries the ID through AC-157. A free-text answer has no option ID. Old questions keep their text and an unknown kind.
 

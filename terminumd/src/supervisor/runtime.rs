@@ -308,10 +308,8 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
     let sunset_due = batch.baseline;
     let (committed, incidents_changed, holds) = commit(&app.tasks, project, batch, &pending, &clock)?;
     for hold in holds {
-        if let super::holds::Disposition::Applied(hold) = hold {
-            super::holds_api::nudged(app, &hold.nudges);
-            if let Some(run) = hold.run { crate::dispatcher::letgo::let_go_of(app, *run); }
-        }
+        super::holds_api::nudged(app, &hold.nudges);
+        if let Some(run) = hold.run { crate::dispatcher::letgo::let_go_of(app, *run); }
     }
     if incidents_changed {
         app.supervisor.incident_changed();
@@ -347,7 +345,7 @@ fn chores_after(app: &Shared, project: &Project, evaluated: Option<i64>, sunset_
     Ok(())
 }
 
-type CommitResult = (bool, bool, Vec<super::holds::Disposition>);
+type CommitResult = (bool, bool, Vec<super::holds::Applied>);
 
 fn commit(store: &Store, project: &Project, batch: Batch, pending: &Pending<'_>, clock: impl FnOnce() -> i64) -> Result<CommitResult, String> {
     let signals = batch.evaluation.as_ref().map(signals::prepare).transpose()?;

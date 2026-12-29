@@ -1,13 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! AC-253: a typed engine request carries no source project history.
+//! AC-253: a typed engine request; on another project's board it carries nothing of the project that asked.
 
 use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
 
 use crate::tasks::ops::{self, NewTask, Task, sql};
 
-use super::{Rule, config_changes::EngineRequirement};
+use super::Rule;
 
-pub(super) fn create(tx: &Transaction, board: &str, detector: Rule, requirement: EngineRequirement, change: i64, at: i64) -> Result<Task, String> {
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EngineRequirement { Query, Tool, ProbeKind, RecordedField }
+
+impl EngineRequirement {
+    /// What terminum would have to gain, in words; `what`: which one, in the round's.
+    pub(super) fn missing(self, what: Option<&str>) -> String {
+        let kind = match self {
+            Self::Query => "a new way to count what terminum keeps",
+            Self::Tool => "a new tool for the investigating agent",
+            Self::ProbeKind => "a new kind of reading from outside terminum",
+            Self::RecordedField => "a fact terminum does not record",
+        };
+        what.map_or_else(|| kind.into(), |what| format!("{kind}: “{}”", what.trim_end_matches('.')))
+    }
+}
+
+pub(super) fn create(tx: &Transaction, board: &str, detector: Rule, requirement: EngineRequirement, what: Option<&str>, change: i64, at: i64) -> Result<Task, String> {
     let kind = match requirement {
         EngineRequirement::Query => "named query",
         EngineRequirement::Tool => "tool",
@@ -15,8 +33,8 @@ pub(super) fn create(tx: &Transaction, board: &str, detector: Rule, requirement:
         EngineRequirement::RecordedField => "recorded field",
     };
     let author = crate::roles::supervisor::author(tx, board)?;
-    let text = format!("The Supervisor's {} (detector `{}`) would need {}: a new {kind}. Review whether it does. \
-        Specify its contract and add tests before enabling it.", detector.check(), detector.id(), requirement.needs());
+    let text = format!("The Supervisor's {} (detector `{}`) would need {} (a new {kind}). Review whether it does. \
+        Specify its contract and add tests before enabling it.", detector.check(), detector.id(), requirement.missing(what));
     let task = ops::create(tx, &author, NewTask { title: format!("Feat: Review a Supervisor {kind}"),
         text, project: Some(board.into()), ..Default::default() }, at)?;
     super::task_policy::mark_outside(tx, &task)?;

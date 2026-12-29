@@ -3,7 +3,7 @@
 
 use rusqlite::{OptionalExtension, Transaction};
 use crate::tasks::ops::{Task, sql};
-use super::{Signal, breakers, outcomes::{self, Kind}, signals};
+use super::{Signal, breakers::{self, Wanted}, outcomes::{self, Kind}, signals};
 
 pub(super) fn problem_signal(tx: &Transaction, project: &str, problem: i64) -> Result<Option<Signal>, String> {
     let key = tx.query_row("SELECT y.fingerprint FROM supervisor_problem_signals y
@@ -43,11 +43,11 @@ fn origin(tx: &Transaction, project: &str, key: &str, pane: Option<&str>) -> Res
 
 /// Whether the start or promotion of task `key` is not done, its rule's breaker open (AC-247).
 pub(crate) fn divert(tx: &Transaction, project: &str, key: &str, pane: Option<&str>,
-    kind: &str, at: i64) -> Result<bool, String>
+    wanted: Wanted, at: i64) -> Result<bool, String>
 {
     if pane.is_none() && super::rounds::enabled(tx, project)?.is_none() { return Ok(false); }
     let Some((s, response)) = origin(tx, project, key, pane)? else { return Ok(false) };
-    breakers::divert_rule(tx, &s, &response, kind, key, "", at)
+    breakers::divert_rule(tx, &s, &response, wanted, key, "", at)
 }
 
 pub(crate) fn record_run(tx: &Transaction, task: &Task, pane: Option<&str>, source: &str, run: &str, at: i64)
@@ -73,7 +73,7 @@ pub(crate) fn divert_group(tx: &Transaction, tasks: &[Task], pane: Option<&str>,
     if let [lead, ..] = tasks && !has_breaker(tx, &lead.project)? { return Ok(false); }
     let mut diverted = false;
     for task in tasks {
-        diverted |= divert(tx, &task.project, &task.key, pane, "run", at)?;
+        diverted |= divert(tx, &task.project, &task.key, pane, Wanted::Run, at)?;
     }
     Ok(diverted)
 }
@@ -86,7 +86,7 @@ pub(crate) fn diverted_hold_run(tx: &Transaction, project: &str, id: i64, at: i6
         .optional().map_err(sql)?;
     let Some((fingerprint, response, target)) = held else { return Ok(false) };
     let signal = signals::get(tx, project, &fingerprint)?;
-    breakers::divert_rule(tx, &signal, &response, "resume_run", &target, "", at)
+    breakers::divert_rule(tx, &signal, &response, Wanted::ResumeRun, &target, "", at)
 }
 
 pub(crate) fn has_breaker(tx: &Transaction, project: &str) -> Result<bool, String> {

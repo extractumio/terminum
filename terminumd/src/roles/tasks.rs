@@ -96,7 +96,7 @@ pub(super) async fn promote_queued(app: &Shared, actor: &Actor, args: &Value, su
         let mut order: Vec<String> = line.into_iter().map(|x| x.task).collect();
         let moved = order.get(front) != Some(&t.key);
         if moved && supervised
-            && crate::supervisor::action_tasks::divert(tx, &t.project, &t.key, Some(&b.key), "promote", ops::now())?
+            && crate::supervisor::action_tasks::divert(tx, &t.project, &t.key, Some(&b.key), crate::supervisor::breakers::Wanted::Promote, ops::now())?
         {
             return Ok(None);
         }

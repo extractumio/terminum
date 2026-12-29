@@ -19,8 +19,8 @@ CREATE TABLE supervisor_taken (
 CREATE INDEX supervisor_taken_by_project ON supervisor_taken (project, id);
 
 -- The questions kept so far, each with its card on the board where it had one, oldest first. Of a problem's choices
--- on one card the newest alone: it had replaced the others there. supervisor_breaker_cards,
--- supervisor_charter_questions and supervisor_drift_questions serve only this move.
+-- on one card the newest alone: it had replaced the others there. The start that follows drops
+-- supervisor_breaker_cards, supervisor_charter_questions and supervisor_drift_questions, once each has its words.
 INSERT INTO supervisor_taken (project, kind, source, at, task)
 SELECT project, kind, source, at, task FROM (
   SELECT c.project AS project, 'change' AS kind, CAST(c.id AS TEXT) AS source, c.at AS at, c.task AS task
@@ -40,3 +40,10 @@ SELECT project, kind, source, at, task FROM (
 ALTER TABLE supervisor_actions ADD COLUMN retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1));
 UPDATE supervisor_actions SET retired = 1, next_days = NULL
   WHERE kind = 'card' AND target IN (SELECT task FROM supervisor_taken WHERE task IS NOT NULL);
+-- What every rate reads; a verdict given before stays evidence that the rule was looked at or useful.
+CREATE VIEW supervisor_judged AS SELECT * FROM supervisor_actions WHERE NOT retired;
+
+-- A choice's cost of waiting is said in words; its number ordered a list that is gone.
+DROP INDEX supervisor_decisions_project;
+ALTER TABLE supervisor_decisions DROP COLUMN cost;
+CREATE INDEX supervisor_decisions_project ON supervisor_decisions (project, published, id);

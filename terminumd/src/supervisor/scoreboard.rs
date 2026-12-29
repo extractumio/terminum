@@ -7,7 +7,7 @@ use rusqlite::Transaction;
 
 use crate::tasks::ops::{rows, sql};
 
-use super::flow::{FIRST_DONE, project_events};
+use super::flow::{FIRST_DONE, MADE, project_events};
 use super::impact::absolute_noise;
 use super::people::{Load, OwnerAction, owner_actions, owner_load};
 use super::{WEEK, Window, catalog, percentile, probes,
@@ -102,7 +102,7 @@ fn collect(tx: &Transaction, project: &str, window: Window, covered: bool, integ
     let count = |statement: &str| tx.query_row(statement, params, |r| r.get(0)).map_err(sql);
     let changes = rows(tx, &format!("{events}, {FIRST_DONE}
         SELECT 1, t.type, t.severity, NULL FROM project_events e JOIN tasks t ON t.id = e.task
-            WHERE e.at >= ?3 AND e.kind = 'made'
+            WHERE e.at >= ?3 AND {MADE}
         UNION ALL SELECT 2, t.type, t.severity, CASE WHEN t.created_at > 0 AND t.created_at <= e.at
             AND NOT EXISTS (SELECT 1 FROM events p WHERE p.task = t.id AND p.kind = 'project')
             THEN (e.at - t.created_at) / 86400.0 END

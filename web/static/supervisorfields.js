@@ -1,13 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 import { asTyped } from "./astyped.js";
+import { oneAtATime } from "./dialogs.js";
 import { el, part } from "./listparts.js";
 export { part } from "./listparts.js";
-import { fillSelect } from "./kanbanutil.js";
+import { alertLine, api, fillSelect, showError } from "./kanbanutil.js";
+import { taskUrl } from "./tasklink.js";
 
 export const hint = (text) => el("p", "colempty", text);
 export const grid = (...nodes) => part("div", "fieldgrid", ...nodes);
 export const stack = (...nodes) => part("div", "sv-stack", ...nodes);
 export const actions = (...nodes) => part("div", "sv-actions", ...nodes);
+
+/** A task on the board, by `words`. */
+export function taskLink(task, words) {
+  const link = el("a", "textkey", words);
+  link.href = taskUrl(task);
+  return link;
+}
+
+/** An owner key's row: its keys, its error line and `press(url, body)`, which posts, then refreshes or shows the
+ *  error; one press at a time in `keys`, a box that several rows may share. */
+export function ownerKeys(refresh, keys = actions()) {
+  const error = alertLine();
+  const press = oneAtATime(keys, async (url, body = {}) => {
+    showError(error, "");
+    try {
+      await api(url, { method: "POST", body });
+      await refresh();
+    } catch (e) { showError(error, e.message); }
+  });
+  return { error, keys, press };
+}
+
+/** `panel` with its id, open as the one it replaces was; the first one as `open` says. */
+export function keptOpen(panel, id, open = false) {
+  panel.id = id;
+  panel.open = document.getElementById(id)?.open ?? open;
+  return panel;
+}
+
 /** One `dt`/`dd` pair of an `sv-readings` list. */
 export const reading = (label, value) => part("div", "sv-reading", el("dt", null, label), el("dd", null, value));
 // A response level as terminumd's word; its number only in a tooltip, since bare numbers read as P0–P3

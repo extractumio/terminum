@@ -55,6 +55,10 @@ pub(super) const FIRST_DONE: &str = "first_done AS NOT MATERIALIZED (
         AND json_extract(x.data, '$.to') = 'DONE')
 )";
 
+/// The event `e` made a task that counts as work, on `FIRST_DONE`'s terms: a card closed so was none.
+pub(super) const MADE: &str = "e.kind = 'made' AND NOT EXISTS (SELECT 1 FROM events x WHERE x.task = e.task AND x.kind = 'move'
+    AND json_extract(x.data, '$.listed') IS NOT NULL)";
+
 pub(super) const LAUNCH: &str = "i.component = 'dispatcher.start' AND i.kind = 'launch' AND i.error IS NULL";
 
 /// The task `t` was taken off the board before Dispatcher launched it, and not done by hand (§9's "Archived unrun").
@@ -382,7 +386,7 @@ pub(super) fn lead_time(q: &Query<'_, '_>) -> Result<Measurements, String> {
 pub(super) fn backlog(q: &Query<'_, '_>) -> Result<Measurements, String> {
     let events_sql = project_events();
     let events_in_window = rows(q.tx, &format!("{events_sql}, {FIRST_DONE}
-        SELECT id, at, 1 FROM project_events WHERE at >= ?3 AND kind = 'made'
+        SELECT e.id, e.at, 1 FROM project_events e WHERE e.at >= ?3 AND {MADE}
         UNION ALL SELECT id, at, 0 FROM first_done WHERE at >= ?3"),
         (q.project, q.window.end, q.window.start), |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)))?;
     let mut weeks = BTreeMap::<i64, (i64, Vec<Evidence>)>::new();

@@ -130,6 +130,20 @@ fn ac212_lead_time_and_consecutive_backlog_growth() {
 }
 
 #[test]
+fn ac240_a_card_moved_to_the_screen_was_neither_made_nor_finished() {
+    let growing = |listed: bool| {
+        let f = Fixture::new("listed-cards");
+        for week in 0..3 {
+            let card = format!("card-{week}");
+            f.task(&card, None, "P2", "DONE", NOW - DAY - week * WEEK);
+            if listed { f.event(&card, NOW - 60, "dispatcher", "move", "", Some(serde_json::json!({"from":"WAIT FOR HUMAN","to":"DONE","listed":true}))); }
+        }
+        observed(&f, "flow.backlog_growth").len()
+    };
+    assert_eq!((growing(false), growing(true)), (1, 0));
+}
+
+#[test]
 fn ac212_schedule_health_counts_skips_failures_and_failing_tasks() {
     let f = Fixture::new("routine");
     f.task("failed-a", None, "P2", "IN PROGRESS", NOW - 100);

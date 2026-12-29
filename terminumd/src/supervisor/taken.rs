@@ -14,10 +14,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::tasks::{choices, ops::{self, rows, sql}};
 
-use super::{config_changes, decisions, signals};
+use super::{breakers, config_changes, decisions, signals};
 
 /// How many entries one reading of the screen lists.
 const PAGE: usize = 50;
+const UNREADABLE: &str = "This decision's record is unreadable.";
 
 /// What a decision taken is about: each has its writer in `words`, and its presses, if any, in `press`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,15 +87,9 @@ pub(super) fn put(tx: &Transaction, project: &str, kind: Kind, source: &str, car
         ON CONFLICT (project, kind, source) DO NOTHING", (project, kind.name(), source, at, signals::encode(card)?)).map(drop).map_err(sql)
 }
 
-pub(super) fn has(tx: &Transaction, project: &str, kind: Kind, source: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_taken WHERE project = ?1 AND kind = ?2 AND source = ?3)",
-        (project, kind.name(), source), |r| r.get(0)).map_err(sql)
-}
-
-/// The sources of a kind's entries: every one, or only those the owner chose nothing on.
-pub(super) fn sources(tx: &Transaction, project: &str, kind: Kind, open: bool) -> Result<Vec<String>, String> {
-    rows(tx, "SELECT source FROM supervisor_taken WHERE project = ?1 AND kind = ?2 AND (chosen_at IS NULL OR NOT ?3) ORDER BY id",
-        (project, kind.name(), open), |r| r.get(0))
+/// The sources of a kind's entries.
+pub(super) fn sources(tx: &Transaction, project: &str, kind: Kind) -> Result<Vec<String>, String> {
+    rows(tx, "SELECT source FROM supervisor_taken WHERE project = ?1 AND kind = ?2 ORDER BY id", (project, kind.name()), |r| r.get(0))
 }
 
 /// Takes an entry nobody chose on off the list: a newer one says the same and more.
@@ -136,7 +131,10 @@ pub(super) fn page(tx: &Transaction, project: &str, before: Option<i64>, at: i64
         if entry.chosen_at.is_some() {
             entry.card.keys.clear();
         } else {
-            entry.gone = still(tx, project, Kind::named(&kind)?, &source, at)?.err();
+            let kind = Kind::named(&kind)?;
+            // where its keys lead changes with the problem's tasks
+            if kind == Kind::Choice { entry.card = decisions::card(tx, project, source.parse().map_err(|_| UNREADABLE)?, entry.at)?; }
+            entry.gone = gone(tx, project, kind, &source, at)?;
             if entry.gone.is_some() { entry.card.keys.retain(|key| key.act != Act::Press && key.id != words::BREAKER); }
         }
         Ok(entry)
@@ -144,18 +142,14 @@ pub(super) fn page(tx: &Transaction, project: &str, before: Option<i64>, at: i64
     Ok(Page { next: entries.last().filter(|_| more).map(|entry| entry.id), entries })
 }
 
-/// Whether a press on this entry still fits; else why not, in the owner's words.
-fn still(tx: &Transaction, project: &str, kind: Kind, source: &str, at: i64) -> Result<Result<(), String>, String> {
-    let id = || source.parse().map_err(|_| "This decision's record is unreadable.".to_string());
+/// Why a press on this entry no longer fits, in the owner's words, if it does not.
+fn gone(tx: &Transaction, project: &str, kind: Kind, source: &str, at: i64) -> Result<Option<String>, String> {
+    let id = || source.parse().map_err(|_| UNREADABLE.to_string());
     match kind {
-        Kind::Change => config_changes::still(tx, project, id()?, at),
-        Kind::Choice => decisions::still(tx, project, id()?, at),
-        Kind::Paused => {
-            let breaker = source.split(':').next().unwrap_or_default();
-            let open: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_breakers WHERE id = ?1 AND closed_at IS NULL)", [breaker], |r| r.get(0)).map_err(sql)?;
-            Ok(if open { Ok(()) } else { Err("The check acts by itself again.".into()) })
-        }
-        Kind::Charter | Kind::Drift => Ok(Ok(())),
+        Kind::Change => config_changes::gone(tx, project, id()?, at),
+        Kind::Choice => decisions::gone(tx, project, id()?),
+        Kind::Paused => Ok((!breakers::is_open(tx, project, breakers::parts(source)?.0)?).then(|| "The check acts by itself again.".into())),
+        Kind::Charter | Kind::Drift => Ok(None),
     }
 }
 
@@ -177,15 +171,15 @@ pub(super) fn press(tx: &Transaction, project: &str, id: i64, key: &str, at: i64
         return if chosen == key.label { Ok(None) } else { Err(format!("You already chose “{chosen}” here.")) };
     }
     let kind = Kind::named(&kind)?;
-    still(tx, project, kind, &source, at)??;
-    let source: i64 = source.parse().map_err(|_| "This decision's record is unreadable.")?;
+    if let Some(why) = gone(tx, project, kind, &source, at)? { return Err(why); }
+    let source: i64 = source.parse().map_err(|_| UNREADABLE)?;
     let done = match kind {
         Kind::Change => config_changes::choose(tx, project, source, at)?,
         Kind::Choice => decisions::choose(tx, project, source, &key.id, at)?,
         Kind::Paused | Kind::Charter | Kind::Drift => return Err("That decision has no such key.".into()),
     };
-    tx.execute("UPDATE supervisor_taken SET chosen = ?2, chosen_at = ?3, pressed = 1, came = ?4, task = ?5 WHERE id = ?1",
-        (id, &key.label, at, &done.came, done.task.as_ref().map(|task| &task.key))).map_err(sql)?;
+    tx.execute("UPDATE supervisor_taken SET chosen = ?2, chosen_at = ?3, pressed = 1, came = ?4 WHERE id = ?1",
+        (id, &key.label, at, &done.came)).map_err(sql)?;
     Ok(Some(done))
 }
 
@@ -194,14 +188,14 @@ pub(super) struct Waiting { pub task: String, pub title: String }
 
 /// The project's tasks that wait on a question the Supervisor asked: a stuck one handed over, a design's sign-off.
 pub(super) fn waiting(tx: &Transaction, project: &str) -> Result<Vec<Waiting>, String> {
-    let asked = rows(tx, "SELECT t.slug FROM tasks t WHERE t.project = ?1 AND t.status = 'WAIT FOR HUMAN' AND t.archived_at IS NULL
-        AND (SELECT q.author FROM events q WHERE q.task = t.id AND q.kind = 'comment' AND json_extract(q.data, '$.questions') IS NOT NULL
-            ORDER BY q.rowid DESC LIMIT 1) = ?2 ORDER BY t.number",
-        (project, crate::roles::supervisor::user(project)), |r| r.get::<_, String>(0))?;
+    let wait = rows(tx, "SELECT slug FROM tasks WHERE project = ?1 AND status = 'WAIT FOR HUMAN' AND archived_at IS NULL ORDER BY number",
+        [project], |r| r.get::<_, String>(0))?;
+    let supervisor = crate::roles::supervisor::user(project);
     let mut out = Vec::new();
-    for id in asked {
+    for id in wait {
         let task = ops::get(tx, &id)?;
-        if choices::waiting(tx, &task)?.is_some() { out.push(Waiting { task: task.id, title: task.title }); }
+        let Some(question) = choices::waiting(tx, &task)? else { continue };
+        if choices::asker(tx, &question)?.as_ref() == Some(&supervisor) { out.push(Waiting { task: task.id, title: task.title }); }
     }
     Ok(out)
 }

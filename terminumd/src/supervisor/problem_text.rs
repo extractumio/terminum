@@ -36,13 +36,22 @@ fn what(detector: &str) -> String {
     capitalized(&words(detector.split_once('.').map_or(detector, |(_, name)| name)))
 }
 
+/// The ID on the board of the task `id` names, if it is still there.
+pub(super) fn board_id(tx: &Transaction, project: &str, id: &str) -> Result<Option<String>, String> {
+    tx.query_row("SELECT coalesce(slug, id) FROM tasks WHERE project = ?1 AND (id = ?2 OR slug = ?2) LIMIT 1", (project, id), |r| r.get(0))
+        .optional().map_err(sql)
+}
+
 fn task_name(tx: &Transaction, project: &str, id: &str) -> Result<String, String> {
-    Ok(tx.query_row("SELECT coalesce(slug, id) FROM tasks WHERE project = ?1 AND (id = ?2 OR slug = ?2) LIMIT 1", (project, id), |r| r.get(0))
-        .optional().map_err(sql)?.unwrap_or_else(|| id.to_string()))
+    Ok(board_id(tx, project, id)?.unwrap_or_else(|| id.to_string()))
+}
+
+pub(super) fn task_url(name: &str) -> String {
+    format!("/kanban/{}", utf8_percent_encode(name, ENCODED))
 }
 
 pub(super) fn task_link(name: &str) -> String {
-    format!("[{name}](/kanban/{})", utf8_percent_encode(name, ENCODED))
+    format!("[{name}]({})", task_url(name))
 }
 
 /// A digest line's subject: a task's linked ID, a session's or another kind's name, or "Project" (AC-243).

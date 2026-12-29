@@ -103,10 +103,11 @@ pub(crate) struct Breach {
 }
 
 impl Problem {
-    pub(crate) fn active(&self) -> bool {
-        self.state != "resolved" && self.state != "accepted"
-    }
+    pub(crate) fn active(&self) -> bool { is_active(&self.state) }
 }
+
+/// Whether a problem in `state` is still open.
+pub(super) fn is_active(state: &str) -> bool { !matches!(state, "resolved" | "accepted") }
 
 fn check_words(s: &str) -> Result<String, String> {
     let clean = crate::plans::rules::clean(s);

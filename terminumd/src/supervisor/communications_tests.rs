@@ -31,7 +31,7 @@ pub(super) fn confirmed(tx: &Transaction, key: &str, at: i64) -> Result<i64, Str
 
 pub(super) fn choice(problem: i64, kind: &str, recurring: Option<&str>) -> decisions::Proposal {
     serde_json::from_value(json!({"problem":problem,"kind":kind,"why":"The choice belongs to the owner.",
-        "recommend_why":"The first fix is reversible.","waiting":"One extra week of delay.","cost":2,"recommended":"first",
+        "recommend_why":"The first fix is reversible.","waiting":"One extra week of delay.","recommended":"first",
         "options":[{"id":"first","label":"First fix","work":true},{"id":"second","label":"Second fix","work":false}],"recurring":recurring})).unwrap()
 }
 
@@ -310,7 +310,7 @@ fn ac240_drifting_sessions_are_listed_once_with_the_command_that_finds_the_cause
         let one = listed(tx, NOW)?;
         assert_eq!(one.len(), 1, "one session is enough");
         let words = &one[0].card.happened;
-        for named in ["- `claude/s1`, working on [TERM-7](/kanban/TERM-7): 5 failed steps in a day; more than 2 is unusual here", "Not counted, no numbers kept: `claude/s3`"] {
+        for named in ["- `claude/s1`, working on [TERM-7](/kanban/TERM-7): 5 failed steps in a day, where the limit is 2", "Not counted, no numbers kept: `claude/s3`"] {
             assert!(words.contains(named), "{named} in {words}");
         }
         assert!(!words.contains("s4"), "a session under its threshold is not named");

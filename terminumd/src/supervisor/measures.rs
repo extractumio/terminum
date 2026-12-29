@@ -26,7 +26,7 @@ pub(super) fn stayed_resolved(at: &str) -> String {
 fn decisions(tx: &Transaction, project: &str) -> Result<(Value, Vec<Value>), String> {
     let groups = rows(tx, &format!("SELECT a.kind, a.detector, a.response,
         count(*) FILTER (WHERE o.verdict = 'right'), count(*) FILTER (WHERE o.verdict = 'wrong'), count(*)
-        FROM supervisor_actions a {LATEST} WHERE a.project = ?1 AND NOT a.retired
+        FROM supervisor_judged a {LATEST} WHERE a.project = ?1
         GROUP BY a.kind, a.detector, a.response ORDER BY a.kind, a.detector, a.response"), [project], |r|
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?,
             r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?)))?;
@@ -86,7 +86,7 @@ fn overrides(tx: &Transaction, project: &str) -> Result<(i64, i64), String> {
             WHERE h.id = a.source AND h.released_by = 'human' AND h.released_at BETWEEN a.at AND a.at + ?2))
         OR EXISTS (SELECT 1 FROM supervisor_task_overrides v
             WHERE v.project = ?1 AND v.action = a.id AND v.at BETWEEN a.at AND a.at + ?2)), count(*)
-        FROM supervisor_actions a WHERE a.project = ?1",
+        FROM supervisor_judged a WHERE a.project = ?1",
         (project, DAY), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
 }
 

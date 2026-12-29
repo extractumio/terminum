@@ -61,7 +61,7 @@ pub(super) fn tune(threshold: f64) -> Value {
 }
 
 pub(super) fn engine(requirement: &str) -> Value {
-    json!({"detector": NAME, "action":{"operation":"engine","requirement":requirement}})
+    json!({"detector": NAME, "action":{"operation":"engine","requirement":requirement,"what":"How long each review took"}})
 }
 
 /// The owner's key on change `id`, listed among the decisions taken.
@@ -94,7 +94,7 @@ fn ac253_config_classes_replay_and_revert() {
         assert!(config::revert(tx, OTHER, applied.change, NOW + 1).is_err());
         let entry = &listed(tx)?[0];
         assert_eq!(entry["check"], "the check for “a task that fails again and again”");
-        assert_eq!(entry["changed"], json!(["Its limit: over 2 failed runs of one task → over 2.5 failed runs of one task"]));
+        assert_eq!(entry["changed"], json!(["Its limit: 2 failed runs of one task → 2.5 failed runs of one task"]));
         assert!(entry["tried"].as_str().unwrap().contains("the check would have reported once, as often as now"), "{entry}");
         config::revert(tx, PROJECT, applied.change, NOW + 2)?;
         config::revert(tx, PROJECT, applied.change, NOW + 3)?;
@@ -165,8 +165,15 @@ fn ac253_ac263_enable_runs_in_shadow_and_engine_requests_keep_their_class() {
         let task = ops::get(tx, &queued.task.unwrap())?;
         assert_eq!(task.project, OTHER);
         let body: String = tx.query_row("SELECT body FROM tasks WHERE id = ?1", [&task.key], |r| r.get(0)).map_err(sql)?;
-        assert_eq!(body, format!("The Supervisor's {} (detector `{NAME}`) would need a new way to count what it keeps: a new named query. \
+        assert_eq!(body, format!("The Supervisor's {} (detector `{NAME}`) would need a new way to count what terminum keeps (a new named query). \
             Review whether it does. Specify its contract and add tests before enabling it.", RULE.check()));
+        let mut unsaid = engine.clone();
+        unsaid["action"].as_object_mut().unwrap().remove("what");
+        for (what, why) in [(None, "Say in what"), (Some("The detector flow.stuck"), "A newcomer reads this once")] {
+            if let Some(what) = what { unsaid["action"]["what"] = json!(what); }
+            let evidence = preview(tx, &unsaid, NOW + 6)?;
+            assert!(submission(tx, &unsaid, &evidence["replay"], NOW + 6).err().is_some_and(|said| said.contains(why)), "{what:?}");
+        }
         assert!(serde_json::from_value::<config::Proposal>(json!({
             "detector": NAME, "action": {"operation": "engine", "requirement": "query", "samples": [ROUND]},
         })).is_err());

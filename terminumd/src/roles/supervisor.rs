@@ -90,6 +90,7 @@ impl Role {
 
     pub fn refusal(self, tool: &str) -> String {
         match self {
+            Self::Supervisor(Some(_)) if tool == "ask_human" => ASKS.into(),
             Self::Supervisor(Some(level)) => format!("The {level:?} Supervisor cannot call {tool:?}."),
             Self::Supervisor(None) => "This Supervisor session is inactive.".into(),
             _ => super::not_yours(tool),
@@ -149,7 +150,6 @@ pub(crate) fn run_args(args: &Value) -> Result<(), String> {
 
 /// This entry receives only a server-resolved mark and a call from its own pane.
 pub(crate) async fn run(app: &Shared, key: &str, other: bool, mark: Mark, tool: String, args: Value) -> Result<String, String> {
-    if tool == "ask_human" { return Err(ASKS.into()); }
     if !mark.role.allows(&tool) {
         return Err(mark.role.refusal(&tool));
     }

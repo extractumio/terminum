@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use super::{Act, Entry, Kind, page, plain::unplain, press};
-use crate::supervisor::{DAY, Rule, WEEK, breakers, communications_tests::{choice, confirmed, seed}, config_tests::{engine, filed, fixture, tune, with_failures},
+use crate::supervisor::{DAY, Rule, WEEK, breakers::{self, Wanted}, communications_tests::{choice, confirmed, seed}, config_tests::{engine, filed, fixture, tune, with_failures},
     decisions, engine_tests::{Fixture, NOW, OTHER, PROJECT}, holds, register, settings, signals};
 use crate::tasks::ops::{self, sql};
 
@@ -81,15 +81,14 @@ fn make(f: &Fixture, kind: Kind) {
                 VALUES (?1, 'drift.diff_outlier', 'R4', ?2, 900, 'null')", (PROJECT, NOW));
             f.store.with(|tx| {
                 let s = signals::get(tx, PROJECT, "high")?;
-                let holds = [holds::Kind::StopRun, holds::Kind::PauseDispatch, holds::Kind::PauseIntegration, holds::Kind::TakeOut].map(holds::Kind::name);
-                for (n, kind) in holds.into_iter().chain(["run", "promote", "resume_run", "alert"]).enumerate() {
+                for (n, wanted) in Wanted::ALL.into_iter().enumerate() {
                     let reason = if n == 0 { "It repeats the same failing step" } else { "Signal 0123456789abcdef0123" };
-                    let target = if matches!(kind, "pause_dispatch" | "pause_integration" | "alert") { "" } else { "work" };
-                    for _ in 0..2 { assert!(breakers::divert_rule(tx, &s, "R4", kind, target, reason, NOW)?, "{kind}"); }
+                    let target = if matches!(wanted, Wanted::Hold(holds::Kind::PauseDispatch | holds::Kind::PauseIntegration) | Wanted::Alert) { "" } else { "work" };
+                    for _ in 0..2 { assert!(breakers::divert_rule(tx, &s, "R4", wanted, target, reason, NOW)?, "{wanted:?}"); }
                 }
-                assert!(!breakers::divert_rule(tx, &s, "R5", "alert", "", "", NOW)?, "another rule keeps its authority");
+                assert!(!breakers::divert_rule(tx, &s, "R5", Wanted::Alert, "", "", NOW)?, "another rule keeps its authority");
                 tx.execute("INSERT INTO supervisor_outcomes VALUES (900, 0, ?1, 'wrong', 'The owner marked this alert wrong.')", [NOW]).map_err(sql)?;
-                breakers::divert_rule(tx, &s, "R4", "run", "gone", "", NOW)
+                breakers::divert_rule(tx, &s, "R4", Wanted::Run, "gone", "", NOW)
             }).unwrap();
         }
         Kind::Charter => f.store.with(|tx| {
@@ -231,7 +230,12 @@ fn ac240_ac253_an_engine_request_becomes_a_task_by_its_key_or_goes_to_the_projec
     f.store.with(|tx| {
         filed(tx, "round-1", &engine("query"), NOW)?;
         filed(tx, "round-2", &engine("tool"), NOW)?;
+        let mut reworded = engine("tool");
+        reworded["action"]["what"] = json!("The same in other words");
+        filed(tx, "round-2", &reworded, NOW)?;
         let listed = page(tx, PROJECT, None, NOW)?.entries;
+        assert_eq!(listed.len(), 2, "one request per check and kind, in whatever words");
+        assert!(listed[1].card.happened.contains("“How long each review took”"), "{}", listed[1].card.happened);
         let done = press(tx, PROJECT, listed[1].id, "do", NOW + 1)?.unwrap();
         let task = done.task.unwrap();
         assert_eq!((task.project.as_str(), task.status.as_str()), (PROJECT, "TODO"));
@@ -288,6 +292,12 @@ fn ac240_a_choice_that_leaves_work_goes_to_the_fix_task_as_the_owners_word() {
         let listed = page(tx, PROJECT, None, NOW + 3)?.entries;
         assert_eq!(listed.len(), 2, "one the owner chose on stays");
         assert!(listed[0].card.keys[0].next.contains(&fix.id) && listed[0].card.decided.contains(&fix.id), "{:?}", listed[0].card);
+        // its words follow the task: once that is DONE, the key makes another
+        tx.execute("UPDATE tasks SET status = 'DONE' WHERE id = ?1", [&fix.key]).map_err(sql)?;
+        let next = |tx: &rusqlite::Transaction| Ok::<_, String>(page(tx, PROJECT, None, NOW + 3)?.entries.remove(0).card.keys.remove(0).next);
+        assert!(next(tx)?.starts_with("A task to do it goes to TODO."));
+        tx.execute("UPDATE tasks SET status = 'IN PROGRESS' WHERE id = ?1", [&fix.key]).map_err(sql)?;
+        assert!(next(tx)?.contains(&fix.id));
         let done = press(tx, PROJECT, listed[0].id, "first", NOW + 4)?.unwrap();
         assert_eq!(done.task.unwrap().id, fix.id);
         Ok(())
@@ -338,8 +348,7 @@ fn ac240_a_rounds_words_only_terminum_reads_are_refused_and_nothing_is_recorded(
         for (field, words, named) in [("why", "Detector flow.failed_repeat fires", "flow.failed_repeat"), ("waiting", "{\"cost\":2}", "JSON"),
             ("recommend_why", "Since 1793269275", "the Unix time 1793269275"), ("label", "Act on 0123456789abcdef0123", "the hash 01234567")]
         {
-            let mut asked: Value = json!({"problem":problem,"kind":"budget","why":"It is yours.","recommend_why":"It is safe.","waiting":"A week.","cost":1,
-                "recommended":"a","options":[{"id":"a","label":"Wait","work":false},{"id":"b","label":"Act","work":true}]});
+            let mut asked: Value = json!({"problem":problem,"kind":"budget","why":"It is yours.","recommend_why":"It is safe.","waiting":"A week.","recommended":"a","options":[{"id":"a","label":"Wait","work":false},{"id":"b","label":"Act","work":true}]});
             if field == "label" { asked["options"][1]["label"] = json!(words); } else { asked[field] = json!(words); }
             let refused = decisions::propose(tx, PROJECT, Some("round-high"), serde_json::from_value(asked).unwrap(), NOW).unwrap_err();
             assert!(refused.contains("A newcomer reads this once") && refused.contains(named), "{refused}");

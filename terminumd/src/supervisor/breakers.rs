@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 use crate::tasks::ops::{rows, sql};
-use super::{Detector, Mode, Rule, Signal, Threshold, flow, outcomes, replay, settings, signals, taken};
+use super::{Detector, Mode, Rule, Signal, Threshold, flow, holds, outcomes, replay, settings, signals, taken};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct Config {
@@ -54,33 +54,54 @@ pub(super) fn wrong(tx: &Transaction, project: &str, action: &outcomes::Action, 
 /// What an agent hears that asked for an action of a rule whose breaker is open (AC-247).
 pub(crate) const NOT_DONE: &str = "Not done: this check may not act by itself now. What it would have done is on the Supervisor screen for the owner; do not try it again.";
 
-/// Whether `kind` on `target`, which the rule behind `s` would do, is not done: its breaker is open. It is then a
-/// decision taken (AC-240), listed once for the breaker, the signal, the kind and the target. `reason`: a round's words.
-pub(super) fn divert(tx: &Transaction, s: &Signal, kind: &str, target: &str, reason: &str, at: i64) -> Result<bool, String> {
-    divert_rule(tx, s, s.response, kind, target, reason, at)
+/// What a rule would do by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Wanted { Hold(holds::Kind), Run, Promote, ResumeRun, Alert }
+
+impl Wanted {
+    pub(super) const ALL: [Self; 8] = [Self::Hold(holds::Kind::StopRun), Self::Hold(holds::Kind::PauseDispatch), Self::Hold(holds::Kind::PauseIntegration),
+        Self::Hold(holds::Kind::TakeOut), Self::Run, Self::Promote, Self::ResumeRun, Self::Alert];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Hold(kind) => kind.name(), Self::Run => "run", Self::Promote => "promote", Self::ResumeRun => "resume_run", Self::Alert => "alert",
+        }
+    }
 }
 
-pub(super) fn divert_rule(tx: &Transaction, s: &Signal, response: &str, kind: &str, target: &str, reason: &str, at: i64) -> Result<bool, String> {
+/// Whether `wanted` on `target`, which the rule behind `s` would do, is not done: its breaker is open. It is then a
+/// decision taken (AC-240), listed once for the breaker, the signal, the action and the target. `reason`: a round's words.
+pub(super) fn divert(tx: &Transaction, s: &Signal, wanted: Wanted, target: &str, reason: &str, at: i64) -> Result<bool, String> {
+    divert_rule(tx, s, s.response, wanted, target, reason, at)
+}
+
+pub(super) fn divert_rule(tx: &Transaction, s: &Signal, response: &str, wanted: Wanted, target: &str, reason: &str, at: i64) -> Result<bool, String> {
     let Some(breaker) = open_id(tx, &s.project, &s.detector, response)? else { return Ok(false) };
-    let source = source(breaker, kind, &s.fingerprint, target);
-    if !taken::has(tx, &s.project, taken::Kind::Paused, &source)? {
-        taken::put(tx, &s.project, taken::Kind::Paused, &source, &card(tx, s, breaker, kind, target, reason, at)?, at)?;
-    }
+    let source = format!("{breaker}:{}:{}:{target}", wanted.name(), s.fingerprint);
+    taken::put(tx, &s.project, taken::Kind::Paused, &source, &card(tx, s, breaker, wanted, target, reason, at)?, at)?;
     Ok(true)
 }
 
-/// A paused action's identity, one entry however often it is asked for.
-pub(super) fn source(breaker: i64, kind: &str, fingerprint: &str, target: &str) -> String {
-    format!("{breaker}:{kind}:{fingerprint}:{target}")
+/// The parts of the source an entry is kept by: the breaker, the action, the signal, its target.
+pub(super) fn parts(source: &str) -> Result<(i64, Wanted, &str, &str), String> {
+    const UNREADABLE: &str = "This paused action's record is unreadable.";
+    let mut parts = source.splitn(4, ':');
+    let mut part = || parts.next().ok_or(UNREADABLE);
+    let (breaker, name) = (part()?.parse().map_err(|_| UNREADABLE)?, part()?);
+    Ok((breaker, Wanted::ALL.into_iter().find(|wanted| wanted.name() == name).ok_or(UNREADABLE)?, part()?, part()?))
 }
 
-pub(super) fn card(tx: &Transaction, s: &Signal, breaker: i64, kind: &str, target: &str, reason: &str, at: i64) -> Result<taken::Card, String> {
+pub(super) fn is_open(tx: &Transaction, project: &str, id: i64) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_breakers WHERE project = ?1 AND id = ?2 AND closed_at IS NULL)",
+        (project, id), |r| r.get(0)).map_err(sql)
+}
+
+pub(super) fn card(tx: &Transaction, s: &Signal, breaker: i64, wanted: Wanted, target: &str, reason: &str, at: i64) -> Result<taken::Card, String> {
     let subject = if target.is_empty() && s.subject_kind == "task" { &s.subject_id } else { target };
-    let task: Option<String> = tx.query_row("SELECT slug FROM tasks WHERE project = ?1 AND (id = ?2 OR slug = ?2)", (&s.project, subject), |r| r.get(0))
-        .optional().map_err(sql)?.flatten();
+    let task = super::problem_text::board_id(tx, &s.project, subject)?;
     let marked: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_breakers b JOIN supervisor_actions a ON a.id = b.opened_by
         JOIN supervisor_outcomes o ON o.action = a.id AND o.days = 0 AND o.verdict = 'wrong' WHERE b.id = ?1 AND a.kind = 'alert')", [breaker], |r| r.get(0)).map_err(sql)?;
-    Ok(taken::words::not_done(&s.project, &taken::words::NotDone { kind, task: task.as_deref(), rule: Rule::named(&s.detector).ok(), breaker, marked, reason,
+    Ok(taken::words::not_done(&s.project, &taken::words::NotDone { wanted, task: task.as_deref(), rule: Rule::named(&s.detector).ok(), breaker, marked, reason, value: s.measure.value, limit: s.measure.threshold,
         found: super::problem_text::signal_link(&s.project, &s.fingerprint) }, at))
 }
 
@@ -143,9 +164,7 @@ pub(super) fn review(tx: &Transaction, project: &str, id: i64, at: i64) -> Resul
 }
 
 pub(super) fn save_review(tx: &Transaction, project: &str, id: i64, review: &Review) -> Result<String, String> {
-    let still_open: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_breakers
-        WHERE project = ?1 AND id = ?2 AND closed_at IS NULL)", (project, id), |r| r.get(0)).map_err(sql)?;
-    if !still_open || settings::revision(tx, project)? != review.revision {
+    if !is_open(tx, project, id)? || settings::revision(tx, project)? != review.revision {
         return Err("The breaker or its settings changed. Review the replay again.".into());
     }
     let text = signals::encode(review)?;

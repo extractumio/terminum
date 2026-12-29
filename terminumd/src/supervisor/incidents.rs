@@ -47,7 +47,7 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
     }
     if level >= 3 && super::breakers::open_id(tx, project, rule.id(), finding.scores.response(false))?.is_some() {
         let signal = super::signals::get(tx, project, fingerprint)?;
-        if super::breakers::divert(tx, &signal, "alert", "", "", at)? {
+        if super::breakers::divert(tx, &signal, super::breakers::Wanted::Alert, "", "", at)? {
             return Ok(());
         }
     }
@@ -219,7 +219,7 @@ pub(super) fn attach_hold(tx: &Transaction, signal: &super::Signal, hold: i64, p
 
 /// A checked round's critical escalation (AC-213) opens or raises its signal's incident at once.
 pub(super) fn escalate(tx: &Transaction, signal: &super::Signal, at: i64) -> Result<(), String> {
-    if super::breakers::divert(tx, signal, "alert", "", "", at)? {
+    if super::breakers::divert(tx, signal, super::breakers::Wanted::Alert, "", "", at)? {
         return Ok(());
     }
     let (incident, opened) = match open_incident_of(tx, &signal.fingerprint)? {

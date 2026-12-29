@@ -196,7 +196,7 @@ fn ac240_the_upgrade_lists_the_questions_kept_so_far_and_closes_the_cards_nobody
             "choice No way to fix it chosen yet: The slow check",
             "choice Nothing chosen yet: The slow check",
             "choice Nothing chosen yet: The slow check",
-            "drift Kept under watch: a session that may be going in circles",
+            "drift Kept under watch: a session that works unlike the others",
             "paused Not stopped: the run of TASK-9",
         ]);
         assert_eq!(read("SELECT t.slug || ' ' || t.status FROM tasks t WHERE t.id <> 'k9' ORDER BY t.number"), [

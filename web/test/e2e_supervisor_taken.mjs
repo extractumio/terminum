@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-240: what the Supervisor decided without the owner, and what waits on the board, checked from e2e_supervisor.mjs.
 import { check, until } from "./check.mjs";
-import { ORIGIN, shot } from "./fake.mjs";
+import { ORIGIN, shot, spyCopies } from "./fake.mjs";
 
 const IDLE = "Nothing changes if you do nothing.";
 const LIMIT = "A check keeps its settings: tasks that wait for you longer than usual";
 const PAUSED = "Not stopped: the run of API-2";
-const DRIFT = "Kept under watch: 2 sessions that may be going in circles";
+const DRIFT = "Kept under watch: 2 sessions that work unlike the others";
 export const COPIED = "/retro claude/s1 codex/s2";
 
 /** Terminumd's list: 52 entries, the newest three with every kind of key, 50 at a time. */
@@ -88,15 +88,15 @@ export async function checkTaken(page, suffix) {
 
   const drift = entry(DRIFT);
   await drift.locator("summary").click();
-  await page.evaluate(() => { window.copiedText = null; navigator.clipboard.writeText = async (text) => { window.copiedText = text; }; });
+  await spyCopies(page);
   await drift.getByRole("button", { name: "Copy the command that finds the cause (recommended)", exact: true }).click();
   check("AC-240 a key that copies says what it copied",
     await until(() => drift.getByRole("status").getByText("Copied", { exact: false }).isVisible())
-    && await page.evaluate(() => window.copiedText) === COPIED);
+    && await page.evaluate(() => window.copied.at(-1)) === COPIED);
   const older = entry(/^Older entry 1 ·/);
   await older.locator("summary").click();
   check("AC-240 an entry whose ground moved says so and offers no key that would press",
-    await older.getByText("The check has other settings since.", { exact: true }).isVisible() && await older.locator(".sv-choices").count() === 0);
+    await until(() => older.getByText("The check has other settings since.", { exact: true }).isVisible()) && await older.locator(".sv-choices").count() === 0);
   for (const panel of [limit, drift, older]) await panel.locator("summary").click();
 }
 

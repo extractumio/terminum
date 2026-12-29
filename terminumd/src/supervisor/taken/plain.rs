@@ -19,7 +19,7 @@ impl Rule {
             Self::CostOutlier => ("runs that cost far more than others of their kind", "dollars"),
             Self::ScheduleHealth => ("scheduled work that is skipped or fails", "missed or failed starts"),
             Self::AskRate => ("agents that ask you more questions than usual", "questions a task"),
-            Self::AgentScorecard => ("agents that fail, ask or cost more than the others", "of its share of failed runs, questions a task or dollars a run"),
+            Self::AgentScorecard => ("agents that fail, ask or cost more than the others", "as its rate of failed runs, questions a task or dollars a run"),
             Self::Involvement => ("how much gets finished for an hour of your time", "features an hour"),
             Self::Operations => ("how many actions of yours one finished task needs", "actions a task"),
             Self::GuardBroken => ("a number that improves while a more important one gets worse", "points between the weeks"),
@@ -32,7 +32,7 @@ impl Rule {
             Self::VerifyRed => ("work whose own checks fail before it lands", "failed checks, or their share for one agent"),
             Self::DiffOutlier => ("changes far larger than others of their kind", "changed lines"),
             Self::MainRed => ("a main branch whose checks fail", "failing branches"),
-            Self::SurfaceTouched => ("tasks that change files other parts rely on", "level of the change"),
+            Self::SurfaceTouched => ("tasks that change files other parts rely on", "as the level of the change"),
             Self::ReviewMissing => ("changes that landed without the review they needed", "changes"),
             Self::RubberStamp => ("questions where you always take the recommended answer", "answers in a row"),
             Self::Misrouted => ("work given to an agent too weak or too strong for it", "tasks"),
@@ -66,18 +66,22 @@ impl Rule {
 
     pub(in crate::supervisor) fn watches(self) -> &'static str { self.plainly().0 }
 
-    /// When the check reports something, by `threshold`: "over 4 hours of waiting".
-    pub(super) fn limit(self, threshold: Threshold) -> String {
+    /// `n` as the check counts it, with its unit: "4 hours of waiting".
+    pub(super) fn counted(self, n: f64) -> String {
         let unit = self.plainly().1;
-        let amount = |n: f64| match unit.strip_prefix("minutes") {
+        match unit.strip_prefix("minutes") {
             Some(rest) if n >= 120.0 => format!("{} hours{rest}", number(n / 60.0)),
             _ => format!("{} {unit}", number(n)),
-        };
+        }
+    }
+
+    /// Its limit in words. Some checks report at it, others only past it: these words hold for both.
+    pub(super) fn limit(self, threshold: Threshold) -> String {
         match threshold {
-            Threshold::Absolute(n) => format!("over {}", amount(n)),
+            Threshold::Absolute(n) => self.counted(n),
             Threshold::Baseline { percentile, floor } =>
-                format!("over {}, and over what {percentile} of 100 earlier cases stayed under", amount(floor)),
-            Threshold::Change { by } => format!("a change of over {} from the weeks before", amount(by)),
+                format!("{}, and what {percentile} of 100 earlier cases stayed under", self.counted(floor)),
+            Threshold::Change { by } => format!("a change of {} from the weeks before", self.counted(by)),
         }
     }
 }
@@ -129,7 +133,7 @@ mod tests {
             assert_eq!(unplain(&words), None, "{}: {words}", rule.id());
             assert!(!words.contains('_') && !words.contains(rule.id()), "{words}");
         }
-        assert_eq!(Rule::WaitHuman.limit(Threshold::Absolute(240.0)), "over 4 hours of waiting");
+        assert_eq!(Rule::WaitHuman.limit(Threshold::Absolute(240.0)), "4 hours of waiting");
     }
 
     #[test]

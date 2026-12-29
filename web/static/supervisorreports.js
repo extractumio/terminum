@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-243, AC-253, AC-257: the project's decisions (supervisortaken.js), detectors in shadow, configuration changes and code digest.
-import { oneAtATime } from "./dialogs.js";
-import { alertLine, api, button, showError, stamp } from "./kanbanutil.js";
+import { button, stamp } from "./kanbanutil.js";
 import { el, plural } from "./listparts.js";
-import { taskUrl } from "./tasklink.js";
-import { actions, part, stack } from "./supervisorfields.js";
+import { keptOpen, ownerKeys, part, stack, taskLink } from "./supervisorfields.js";
 import { decisionCards } from "./supervisortaken.js";
 
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
-
-function taskLink(task, words) {
-  const link = el("a", "textkey", words);
-  link.href = taskUrl(task);
-  return link;
-}
 
 function exceptionDigest(digest) {
   if (!digest) return null;
@@ -27,26 +19,6 @@ function exceptionDigest(digest) {
   return part("details", "sv-panel", el("summary", "sv-touch", `Exception digest · ${stamp(digest.at)}`),
     stack(part("ul", "sv-evidence", ...items),
       el("p", "msay", digest.last_ok == null ? "Collector has no successful run recorded." : `Collector last ran ${stamp(digest.last_ok)}.`)));
-}
-
-/** An owner key's row: its keys, its error line and `press(url)`, which posts, then refreshes or shows the error. */
-function ownerKeys(refresh) {
-  const error = alertLine(), keys = actions();
-  const press = oneAtATime(keys, async (url) => {
-    showError(error, "");
-    try {
-      await api(url, { method: "POST", body: {} });
-      await refresh();
-    } catch (e) { showError(error, e.message); }
-  });
-  return { error, keys, press };
-}
-
-/** `panel` with its id, open as the one it replaces was. */
-function keptOpen(panel, id) {
-  panel.id = id;
-  panel.open = document.getElementById(id)?.open ?? false;
-  return panel;
 }
 
 function configuration(data, path, refresh) {

@@ -118,10 +118,11 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
             ("tools/call", {"name": "get_tool_info", "arguments": {"names": ["get_session"]}}),
             ("tools/call", {"name": "execute_tool", "arguments": {"name": "list_tasks"}}),
             ("tools/call", {"name": "execute_tool", "arguments": {"name": "update_task", "arguments": {"id": local}}}),
+            ("tools/call", {"name": "execute_tool", "arguments": {"name": "ask_human", "arguments": {"id": local, "questions": "Which?"}}}),
         ]
         if level == "Operator":
             requests.append(("tools/call", {"name": "get_tool_info", "arguments": {"names": ["run_task"]}}))
-        init, listing, refused, reading, writing, *start = mcp(*requests)
+        init, listing, refused, reading, writing, asking, *start = mcp(*requests)
         check(f"AC-231 MCP advertises only discovery and execution wrappers for {level}",
               "Supervisor" in init["result"]["instructions"] and
               {d["name"] for d in listing["result"]["tools"]} == {"search_tools", "get_tool_info", "execute_tool"} and
@@ -129,6 +130,8 @@ def ac231_supervisor_tools_pane_and_token(t, call, typed, tool, tmux, page, proj
         check(f"AC-231 execute_tool calls allowed tools and refuses other tools at {level}",
               not reading["result"]["isError"] and writing["result"]["isError"]
               and writing["result"]["content"][0]["text"] == f'The {level} Supervisor cannot call "update_task".')
+        check(f"AC-240 execute_tool tells {level} what to call instead of ask_human",
+              asking["result"]["isError"] and asking["result"]["content"][0]["text"] == asks_nothing, asking)
         if start:
             card = json.loads(start[0]["result"]["content"][0]["text"])[0]
             check("AC-231 the Operator's run_task schema and example use only task ID and agent",

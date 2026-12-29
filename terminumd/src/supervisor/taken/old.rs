@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! AC-240: the questions an older terminum kept, most as cards that waited for the owner. The store's change lists
 //! each without words (schema85.sql); this, in the opening transaction, writes them, keeps what the owner answered,
-//! and closes a card nobody worked on. Done once: a listed question has its words afterwards.
+//! closes a card nobody worked on, and drops the tables they came from. Done once: a listed question has its words
+//! afterwards.
 
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -28,7 +29,9 @@ pub(crate) fn cards(tx: &Transaction) -> Result<(), String> {
         }
         close(tx, &project, &task)?;
     }
-    Ok(())
+    // each of their rows is listed by now
+    tx.execute_batch("DROP TABLE IF EXISTS supervisor_breaker_cards; DROP TABLE IF EXISTS supervisor_charter_questions;
+        DROP TABLE IF EXISTS supervisor_drift_questions;").map_err(sql)
 }
 
 fn words(tx: &Transaction, project: &str, kind: Kind, source: &str, at: i64) -> Result<Card, String> {
@@ -42,10 +45,8 @@ fn words(tx: &Transaction, project: &str, kind: Kind, source: &str, at: i64) -> 
             Ok(words::charter(project, field, due.parse().map_err(|_| UNREADABLE)?))
         }
         Kind::Paused => {
-            let mut parts = source.splitn(4, ':');
-            let mut part = || parts.next().ok_or(UNREADABLE);
-            let (breaker, kind, fingerprint, target) = (part()?, part()?, part()?, part()?);
-            breakers::card(tx, &signals::get(tx, project, fingerprint)?, breaker.parse().map_err(|_| UNREADABLE)?, kind, target, "", at)
+            let (breaker, wanted, fingerprint, target) = breakers::parts(source)?;
+            breakers::card(tx, &signals::get(tx, project, fingerprint)?, breaker, wanted, target, "", at)
         }
         Kind::Drift => {
             let said: String = tx.query_row("SELECT question FROM supervisor_drift_questions WHERE project = ?1 AND subjects = ?2",

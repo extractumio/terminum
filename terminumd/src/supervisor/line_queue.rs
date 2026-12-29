@@ -256,7 +256,7 @@ fn alert_allowed(tx: &Transaction, notice: &mut Notice, alerts: Option<&str>, at
     for (key, response, blocked, level) in members {
         if blocked {
             let signal = super::signals::get(tx, &notice.project, &key)?;
-            super::breakers::divert_rule(tx, &signal, &response, "alert", "", "", at)?;
+            super::breakers::divert_rule(tx, &signal, &response, super::breakers::Wanted::Alert, "", "", at)?;
         } else if level.is_some() {
             notice.signals += 1;
         }

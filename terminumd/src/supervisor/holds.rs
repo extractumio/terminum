@@ -145,12 +145,6 @@ fn state(tx: &Transaction, signal: &Signal, at: i64) -> Result<HoldState, String
     Ok(state)
 }
 
-pub(super) enum Disposition {
-    Applied(Applied),
-    /// Its rule's breaker is open: a decision taken, for the owner to change (AC-247).
-    NotDone,
-}
-
 pub(super) struct Applied {
     pub id: i64,
     pub shadow: bool,
@@ -159,7 +153,8 @@ pub(super) struct Applied {
     pub nudges: super::nudges::Nudges,
 }
 
-pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &str, at: i64) -> Result<Disposition, String> {
+/// The hold, or none while its rule's breaker is open: a decision taken, for the owner to change (AC-247).
+pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &str, at: i64) -> Result<Option<Applied>, String> {
     let signal = signals::get(tx, project, &request.signal)?;
     let shadow = state(tx, &signal, at)? == HoldState::Shadow;
     let reason = request.reason.trim();
@@ -193,13 +188,13 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
     if shadow {
         let id = insert(tx, &signal, kind, target, (reason, actor, at), true, None)?;
         super::outcomes::record(tx, &signal, super::outcomes::Kind::Hold, &id.to_string(), target, "", at)?;
-        return Ok(Disposition::Applied(Applied { id, shadow, run: None, task: None, nudges: Vec::new() }));
+        return Ok(Some(Applied { id, shadow, run: None, task: None, nudges: Vec::new() }));
     }
     let blocked: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM supervisor_holds
         WHERE fingerprint = ?1 AND kind = ?2 AND target = ?3 AND released_by = ?4 AND released_at > ?5)",
         (&signal.fingerprint, kind.name(), target, HUMAN, at - super::DAY), |r| r.get(0)).map_err(sql)?;
     if blocked { return Err("The owner released this hold. The Supervisor waits 24 hours.".into()); }
-    if super::breakers::divert(tx, &signal, kind.name(), target, reason, at)? { return Ok(Disposition::NotDone); }
+    if super::breakers::divert(tx, &signal, super::breakers::Wanted::Hold(kind), target, reason, at)? { return Ok(None); }
     let baseline = super::outcome_evidence::hold_target(tx, project, kind.name(), target)?;
     let mut run = None;
     let undo = match (kind, task.as_ref()) {
@@ -240,7 +235,7 @@ pub(super) fn apply(tx: &Transaction, project: &str, request: Request, actor: &s
         incidents::attach_hold(tx, &signal, id, kind.project_wide(), actor, at)?;
     }
     let nudges = super::nudges::held(tx, &signal, at)?;
-    Ok(Disposition::Applied(Applied { id, shadow, run, task: task.map(|t| t.id), nudges }))
+    Ok(Some(Applied { id, shadow, run, task: task.map(|t| t.id), nudges }))
 }
 
 /// The task's marked run while it works: what a run hold stops and what a runaway raise names (AC-245, AC-213).
@@ -283,7 +278,7 @@ pub(super) fn marked_run_of(tx: &Transaction, project: &str, key: &str) -> Resul
 }
 
 /// Code stops only the marked run a cost outlier's runaway raise names (AC-213), with its retained usage evidence.
-pub(super) fn automatic(tx: &Transaction, project: &str, fingerprint: &str, at: i64) -> Result<Option<Disposition>, String> {
+pub(super) fn automatic(tx: &Transaction, project: &str, fingerprint: &str, at: i64) -> Result<Option<Applied>, String> {
     let signal = signals::get(tx, project, fingerprint)?;
     let Some(raised) = &signal.raised else { return Ok(None) };
     if signal.detector != Rule::CostOutlier.id() || signal.level != 3 || signal.scores.confidence < super::STRONG
@@ -303,7 +298,7 @@ pub(super) fn automatic(tx: &Transaction, project: &str, fingerprint: &str, at: 
         (project, &task.key, fingerprint, eligibility == HoldState::Shadow), |r| r.get(0)).map_err(sql)?;
     if seen { return Ok(None); }
     apply(tx, project, Request { signal: fingerprint.into(), kind: Kind::StopRun, task: Some(task.id),
-        reason: "The current run is a critical cost outlier.".into() }, "system", at).map(Some)
+        reason: "The current run is a critical cost outlier.".into() }, "system", at)
 }
 
 pub(super) fn release(tx: &Transaction, project: &str, hold: &Hold, actor: &str, at: i64) -> Result<(), String> {

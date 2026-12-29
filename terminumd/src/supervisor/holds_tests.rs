@@ -6,7 +6,7 @@ use serde_json::json;
 use crate::app::Shared;
 use crate::dispatcher::runs;
 use crate::tasks::{auto, ops::{self, sql}, store::HUMAN};
-use super::{Rule, WEEK, engine_tests::{Fixture, PROJECT}, holds::{self, Applied, Disposition, Kind, Request}, incidents, incidents_api, SCHEMA};
+use super::{Rule, WEEK, engine_tests::{Fixture, PROJECT}, holds::{self, Applied, Kind, Request}, incidents, incidents_api, SCHEMA};
 
 pub(super) fn arm(f: &Fixture, rule: Rule, at: i64) {
     let report = json!({
@@ -45,8 +45,8 @@ pub(super) fn working_lead(f: &Fixture, at: i64) {
     f.write("UPDATE runs SET state = 'working', pane_key = 'fixture-pane' WHERE id = 'original'", []);
 }
 
-fn applied(result: Disposition) -> Applied {
-    match result { Disposition::Applied(hold) => hold, Disposition::NotDone => panic!("expected a hold") }
+fn applied(result: Option<Applied>) -> Applied {
+    result.expect("a hold")
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn ac245_code_can_hold_a_level_three_run_without_a_round() {
     working_lead(&f, at);
     signal(&f, Rule::CostOutlier, Some("lead"), 3, at);
     f.store.with(|tx| {
-        let stopped = applied(holds::automatic(tx, PROJECT, "hold-signal", at)?.expect("L3 evidence names the current run"));
+        let stopped = applied(holds::automatic(tx, PROJECT, "hold-signal", at)?);
         assert!(!stopped.shadow);
         assert_eq!(stopped.run.unwrap().state, runs::Phase::Left);
         assert!(holds::automatic(tx, PROJECT, "hold-signal", at + 1)?.is_none());
@@ -88,7 +88,7 @@ fn ac245_code_holds_a_level_three_run() {
     f.cost("round-run", at - 30, 100);
     signal(&f, Rule::CostOutlier, Some("lead"), 3, at);
     f.store.with(|tx| {
-        let stopped = applied(holds::automatic(tx, PROJECT, "hold-signal", at)?.expect("a code hold"));
+        let stopped = applied(holds::automatic(tx, PROJECT, "hold-signal", at)?);
         assert!(!stopped.shadow);
         assert_eq!(stopped.run.unwrap().state, runs::Phase::Left);
         Ok(())
@@ -197,9 +197,9 @@ fn ac247_two_unchanged_owner_releases_divert_only_that_rules_hold() {
             assert_eq!(super::breakers::open_id(tx, PROJECT, Rule::FailedRepeat.id(), "R4")?.is_some(), step == 1);
         }
         let now = at + 2 * (super::DAY + 10);
-        assert!(matches!(pause("hold-signal", now)?, Disposition::NotDone));
+        assert!(pause("hold-signal", now)?.is_none());
         assert!(auto::setting(tx, PROJECT)?.on, "the breaker did not pause the queue");
-        assert!(matches!(pause("hold-signal", now + 1)?, Disposition::NotDone));
+        assert!(pause("hold-signal", now + 1)?.is_none());
         let listed = super::taken::page(tx, PROJECT, None, now)?.entries;
         assert_eq!(listed.iter().map(|e| e.card.title.as_str()).collect::<Vec<_>>(), ["Not paused: Auto-Dispatcher"], "listed once for the owner");
         assert!(listed[0].card.happened.contains("two of its earlier actions proved wrong"), "{:?}", listed[0].card);
@@ -218,7 +218,7 @@ fn ac247_two_unchanged_owner_releases_divert_only_that_rules_hold() {
 pub(super) const PANE: &str = "tmux:local:t:%41";
 
 /// A level 2 failed-repeat signal on a working task, which no other nudge trigger covers, stopped by a hold.
-fn stop_run(f: &Fixture, at: i64) -> (String, Result<Disposition, String>) {
+fn stop_run(f: &Fixture, at: i64) -> (String, Result<Option<Applied>, String>) {
     arm(f, Rule::FailedRepeat, at);
     f.task("lead", Some("Bug"), "P2", "IN PROGRESS", at - 120);
     f.write("UPDATE tasks SET slug = 'FIX-' || number, session_key = ?1 WHERE id = 'lead'", [PANE]);

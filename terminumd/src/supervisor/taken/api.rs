@@ -5,7 +5,7 @@ use axum::{Json, Router, extract::{Path, Query, State}, response::Response, rout
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{app::Shared, http::off, supervisor::SCHEMA, tasks::{api::{answer, store, told}, notify, ops::{check_project, now}}};
+use crate::{app::Shared, http::off, supervisor::SCHEMA, tasks::{api::{answer, store, told}, choices, ops::{check_project, now}}};
 
 pub(in crate::supervisor) fn routes() -> Router<Shared> {
     Router::new()
@@ -33,11 +33,11 @@ pub(super) async fn press(State(app): State<Shared>, Path((project, id)): Path<(
         super::press(tx, &project, id, &input.key, now())
     }).await;
     answer(done.map(|done| {
-        if let Some(task) = done.as_ref().and_then(|done| done.task.as_ref()) {
-            if let Some(event) = done.as_ref().and_then(|done| done.comment.as_deref()) { notify::comment_added(&app, &task.id, event, None); }
-            told(&app, &task.id);
+        match done.map(|done| (done.task, done.comment)) {
+            Some((Some(task), Some(event))) => choices::announce(&app, &task.id, &event),
+            Some((Some(task), None)) => { told(&app, &task.id); app.supervisor.wake(); }
+            _ => app.supervisor.wake(),
         }
-        app.supervisor.wake();
         json!({"ok": true})
     }))
 }

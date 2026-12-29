@@ -33,8 +33,8 @@ pub(super) fn append(
     tx: &Transaction, project: &str, (first, at): (i64, i64), firings: &replay::Firings, output: &mut String,
 ) -> Result<(), String> {
     let mut labels = rows(tx, &format!("
-        SELECT {DECISIONS}, o.at, o.verdict = 'right' FROM supervisor_actions a {}
-            WHERE a.project = ?1 AND NOT a.retired AND o.verdict IN ('right','wrong') AND o.at BETWEEN ?2 AND ?3
+        SELECT {DECISIONS}, o.at, o.verdict = 'right' FROM supervisor_judged a {}
+            WHERE a.project = ?1 AND o.verdict IN ('right','wrong') AND o.at BETWEEN ?2 AND ?3
         UNION ALL SELECT {MISSES}, observed_at, raised_at IS NOT NULL FROM supervisor_miss_checks
             WHERE project = ?1 AND observed_at BETWEEN ?2 AND ?3 AND signal_state IS NOT 'unverified'
         UNION ALL SELECT {FIXES}, f.confirmed_at, {} FROM supervisor_problems p

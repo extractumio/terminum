@@ -10,7 +10,7 @@ use crate::dispatcher::{api::resume_hold, letgo};
 use crate::roles::supervisor as authority;
 use crate::tasks::{api::{answer, store, told}, ops::now, store::HUMAN};
 use super::breakers::NOT_DONE;
-use super::holds::{self, Applied, Disposition, Hold, Kind, Request};
+use super::holds::{self, Applied, Hold, Kind, Request};
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -114,12 +114,8 @@ pub(crate) async fn tool(app: &Shared, key: String, project: String, tool: Strin
         let actor = authority::author(tx, &project)?;
         holds::apply(tx, &project, request, &actor, now())
     }).await?;
-    match done {
-        Disposition::Applied(done) => {
-            let result = json!({"id": done.id, "shadow": done.shadow});
-            if !done.shadow { heard(app, done); }
-            Ok(result.to_string())
-        }
-        Disposition::NotDone => Err(NOT_DONE.into()),
-    }
+    let done = done.ok_or(NOT_DONE)?;
+    let result = json!({"id": done.id, "shadow": done.shadow});
+    if !done.shadow { heard(app, done); }
+    Ok(result.to_string())
 }
