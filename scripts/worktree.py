@@ -31,6 +31,7 @@ import subprocess
 import sys
 import time
 
+import build_caches
 from tree_builds import link_modules, link_target
 from process_cwd import directories, InspectionError, within
 
@@ -39,9 +40,9 @@ SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 # the primary checkout's local files every tree uses as they are: linked, never copied
 SHARED = (".toolchain", "local.mk", "CLAUDE.local.md", "project-memory", ".claude/settings.local.json")
 # repository-wide and append-only; no trailing slash: a symlink to a folder is no folder to git
-EXCLUDES = ("/.worktrees", *(f"/{name}" for name in SHARED))
+EXCLUDES = ("/.worktrees", *(f"/{name}" for name in SHARED), "/terminumd/target")
 # ignored but rebuilt by make or cargo: removing a tree may drop them
-REBUILT = ("ui/node_modules/", "ui/dist/", "ui/.build-id", "terminumd/target/", "dist/", ".checks/",
+REBUILT = ("ui/node_modules/", "ui/dist/", "ui/.build-id", "terminumd/target", "dist/", ".checks/",
            ".playwright-cli/", ".ruff_cache/")
 REBUILT_NAMES = ("__pycache__", ".DS_Store")
 IDLE = 600             # seconds with no commit, no index write: an agent between commands is no process to see
@@ -342,7 +343,7 @@ def sweep(cwd="."):
             if path.exists():  # else a parallel sweep took it
                 lines.append(f"kept {said_name(path)}: in use or holding changes (worktree.py list)")
     import target_bound   # it imports this module: here, not at the top
-    return lines + target_bound.free_idle(primary)
+    return lines + build_caches.sweep(primary) + target_bound.free_idle(primary)
 
 
 def kept_files(path):
@@ -394,7 +395,7 @@ def remove(target, discard=False, cwd="."):
         else:
             ahead = count(f"origin/main..{branch}", primary)
             lines.append(f"kept branch {branch}: {'?' if ahead is None else ahead} commits not in origin/main or main")
-    return lines
+    return lines + build_caches.sweep(primary)
 
 
 def listing(cwd="."):

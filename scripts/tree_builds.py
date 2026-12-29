@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 
+import build_caches
 import cargo_profile
 
 
@@ -64,6 +65,8 @@ def link_target(tree, primary):
     if target.exists():
         return "kept own terminumd/target"
     cloned, notes = [], []
+    if placed := build_caches.place(tree, primary):
+        notes.append(f"terminumd/target: {placed}")
     for profile in ("release", "debug"):
         folder = source / profile
         if not folder.is_dir():
@@ -73,7 +76,9 @@ def link_target(tree, primary):
             notes.append(f"cargo builds {profile} in this tree (the primary's {profile} profile is busy)")
             continue
         if copied == "no clone":
-            shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(target / profile, ignore_errors=True)
+            if not cloned and not target.is_symlink():
+                target.rmdir()
             notes.append("terminumd/target: no clone on this disk; cargo builds it")
             return "; ".join(notes)
         cloned.append(profile)
