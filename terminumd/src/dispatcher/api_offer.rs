@@ -5,7 +5,7 @@ use axum::{extract::{Path, Query, State}, response::Response};
 use serde_json::{Value, json};
 
 use super::{Kept, Press, Shared, Task, Way, answer, facts, linked_panes, pool, runs, store, told, ways};
-use super::super::{acts, gate, places::{no_folder, pane_of}, press::{also_of, Asked}, screen::Screen, waits};
+use super::super::{acts, gate, places::{no_folder, pane_of}, press::{also_of, bring_back, Asked}, screen::Screen, waits};
 use crate::tasks::{agents::{self, Agent}, ops};
 
 /// What RUN's dialog shows (AC-121, AC-138): the tasks' project's pool, each saying what keeps it busy; an agent named that cannot
@@ -95,6 +95,7 @@ pub(in crate::dispatcher) fn wait_if_full(tx: &rusqlite::Transaction, agent: &Ag
         body.kept_comments.push(body.keep(tx, &task.id, c, files)?.0);
     }
     waits::add(tx, task, &agent.id, project, &serde_json::to_value(body).map_err(|e| e.to_string())?, ops::now())?;
+    bring_back(tx, &task.id)?;                         // as one that starts (AC-122): an archived task's wait would be called off
     Ok(Some(Kept::Waits(waits::words(&agent.name, &why))))
 }
 

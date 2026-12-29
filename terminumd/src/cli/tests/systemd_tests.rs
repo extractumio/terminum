@@ -38,7 +38,7 @@ fn the_unit_stops_terminumd_alone_starts_at_login_and_restarts_for_ever() {
     let home = Home::new();
     let (ctx, _) = ctx(&home);
     let unit = systemd::unit(&ctx);
-    for line in ["KillMode=process", "OOMPolicy=continue", "Restart=always", "RestartSec=1", "StartLimitIntervalSec=0", "WantedBy=default.target"] {
+    for line in ["KillMode=process", "OOMPolicy=continue", "TasksMax=infinity", "Restart=always", "RestartSec=1", "StartLimitIntervalSec=0", "WantedBy=default.target"] {
         assert!(unit.lines().any(|l| l == line), "{line} in:\n{unit}");
     }
     let program = ctx.program().display().to_string();
@@ -75,6 +75,18 @@ fn start_writes_the_unit_reloads_lets_a_failed_one_start_enables_and_restarts() 
     systemd::stop(&ctx).unwrap();
     assert_eq!(calls(&bin), [s(&format!("disable --now {svc}")), s("daemon-reload")]);
     assert!(!systemd::unit_path(&ctx).exists(), "uninstall removes the unit");
+}
+
+#[test]
+fn ac08_an_installed_service_gets_the_new_unit_at_its_next_start() {
+    let home = Home::new();
+    let (ctx, bin) = ctx(&home);
+    std::fs::create_dir_all(&ctx.units).unwrap();
+    std::fs::write(systemd::unit_path(&ctx), systemd::unit(&ctx).replace("TasksMax=infinity\n", "")).unwrap();
+    systemd::start(&ctx).unwrap();
+    assert_eq!(std::fs::read_to_string(systemd::unit_path(&ctx)).unwrap(), systemd::unit(&ctx));
+    let calls = calls(&bin);
+    assert!(calls[0].ends_with("daemon-reload") && calls.last().unwrap().contains(" restart "), "read again before the restart: {calls:?}");
 }
 
 #[test]

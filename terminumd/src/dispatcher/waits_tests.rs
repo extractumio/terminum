@@ -45,6 +45,24 @@ fn ac158_a_wait_keeps_its_place_and_its_newest_press() {
     }).unwrap();
 }
 
+/// An archived task's RUN that agreed to the queue: back on the board as its wait is kept, so no walk calls that wait off.
+#[test]
+fn ac122_an_archived_task_whose_run_waits_returns_to_the_board() {
+    store("waits-archived").with(|tx| {
+        holding(tx, "a", "api");
+        let (t, smith) = (task(tx, "api"), agents::in_project(tx, "a", "api")?.unwrap());
+        ops::archive(tx, HUMAN, &t.id, true, 2)?;
+        let t = ops::get(tx, &t.id)?;
+        let press = |queue: bool| serde_json::from_value::<crate::dispatcher::api::Press>(json!({"agent": "a", "queue": queue})).unwrap();
+        crate::dispatcher::api::wait_if_full(tx, &smith, "api", (&t, true), None, (&press(false), None, &[]))?;
+        assert!(ops::get(tx, &t.id)?.archived_at.is_some(), "only offered: nothing changes");
+        crate::dispatcher::api::wait_if_full(tx, &smith, "api", (&t, true), None, (&press(true), None, &[]))?;
+        assert_eq!(ops::get(tx, &t.id)?.archived_at, None);
+        assert!(matches!(due(tx, &of_task(tx, &t.key)?.unwrap())?, Due::Stays), "the next walk keeps it");
+        Ok(())
+    }).unwrap();
+}
+
 #[test]
 fn ac169_cards_share_the_press_and_full_agent_queue_position() {
     store("waits-cards").with(|tx| {

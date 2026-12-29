@@ -412,6 +412,7 @@ pub fn link(tx: &Transaction, author: &str, id: &str, session: Option<&str>, at:
     }
     tx.execute("UPDATE tasks SET session_key = ?1, updated_at = ?2 WHERE id = ?3", (session, at, key)).map_err(sql)?;
     let who = user_name(tx, author)?;
+    if session.is_some() && author != super::store::DISPATCHER { super::schedules::taken(tx, key)?; }   // work began there (AC-162)
     let said = if session.is_some() { format!("{who} linked a session") } else { format!("{who} unlinked its session") };
     log(tx, key, author, "session", &said, None, at).map(|_| ())
 }

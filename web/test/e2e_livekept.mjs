@@ -45,6 +45,17 @@ export async function liveKept(page, live) {
     check("AC-162 a newer Run now supersedes the waiting task and takes its place", await until(async () => (await queue()).join() === [newer, ordinary].join() && (await j(`/api/tasks/${first}`)).status === "FAILED", 15000),
       JSON.stringify({ queue: await queue(), first: (await j(`/api/tasks/${first}`)).history?.map((e) => e.text).slice(-2) }));
     check("AC-162 it says why", (await j(`/api/tasks/${first}`)).history.some((e) => e.text === `Superseded by ${newer}, a newer run of ${schedules[2].key}, while it waited for room.`));
+    const cards = (await j(`/api/tasks?project=${project}&limit=100`)).tasks.map((t) => t.id);
+    const fired = (await j(`/api/schedule-fires?schedule=${schedules[2].key}`)).fires.map((f) => [f.task, f.state]);
+    check("AC-162 and no agent took it: its card went, its firing called off", !cards.includes(first) && cards.includes(newer)
+      && JSON.stringify(fired) === JSON.stringify([[newer, "started"], [first, "called off"]]), JSON.stringify({ cards, fired }));
+    const routine = `.schedcard[data-id="${schedules[2].id}"]`;
+    check("AC-163 the routine's card counts it while the newer waits, its last task the newer", await until(async () => {
+      const text = await page.textContent(routine).catch(() => "");
+      return text.includes(newer) && text.includes("skipped 1");
+    }), await page.textContent(routine).catch((e) => e.message));
+    const strip = () => page.textContent("#schedbar .railsum");
+    check("AC-163 and so does the folded section's strip", (await strip()).includes(`${schedules[2].key} skipped 1`), await strip());
     // AC-169 regression: cross the accelerated budget's old expiry before reading the card.
     await nap(2500);
     const holders = await Promise.all(runs.map(async (id) => {
@@ -54,6 +65,9 @@ export async function liveKept(page, live) {
     check("AC-169 both slot holders stay at work across accelerated ticks", holders.every((t) => t.status === "IN PROGRESS" && t.budget === null), JSON.stringify(holders));
     check("AC-169 the card shows both queued, the count of what holds its slots", await until(async () => await page.locator(`${owl} .agqueue .agwait`).count() === 2 && /2\/2/.test(await page.textContent(`${owl} .agcount`))), await page.textContent(owl));
     runs.push(newer, ordinary);
+    await j(`/api/tasks/${runs[0]}/give-up`, "POST");
+    check("AC-162 AC-163 a slot free, its agent takes it and the count begins anew", await until(async () => !(await queue()).includes(newer) && await (async (t) => t.status === "IN PROGRESS" && t.session?.key)(await j(`/api/tasks/${newer}`))
+      && !(await page.textContent(routine)).includes("skipped") && !(await strip()).includes("skip"), 30000), JSON.stringify({ queue: await queue(), card: await page.textContent(routine), strip: await strip() }));
   } finally {
     for (const id of runs) await j(`/api/tasks/${id}/give-up`, "POST");
     for (const s of schedules) await j(`/api/schedules/${s.id}`, "DELETE");
