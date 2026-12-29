@@ -183,10 +183,10 @@ dialog.dlg > form { display: flex; flex-direction: column; gap: var(--sp-2); }
   .item .plpct::after { content: ""; position: absolute; inset: -12px -6px; }
 }
 
-/* a box's left bar: a box set apart by what it holds (a comment, an agent's questions, the plan's Now) carries
+/* a box's left bar: a box set apart by what it holds (a comment, a remark, an agent's questions, the plan's Now) carries
    a straight bar inside it at its left, as a session row's folder bar (style.css .pbar), in --lbar; never a
    line along the box's edge (docs/UI-GUIDELINES.md "No edge stripes") */
-:is(.plnow, .ev-comment) { position: relative; padding-left: calc(var(--sp-3) + 10px);
+:is(.plnow, .ev-comment, .bossremark) { position: relative; padding-left: calc(var(--sp-3) + 10px);
   &::before { content: ""; position: absolute; left: 7px; top: 7px; bottom: 7px; width: 4px; border-radius: 2px; background: var(--lbar, var(--muted)); } }
 
 /* a switch: turns a feature on or off (a tick says what is included): a track, its knob; on, the track in the
