@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import build_caches  # noqa: E402
 import cargo_profile  # noqa: E402
 import target_bound  # noqa: E402
 from testrun import backup_exclusion as excluded, short_tmp  # noqa: E402
@@ -188,7 +189,7 @@ class Bound(Target, unittest.TestCase):
         self.assertEqual(self.said, ["target: 20.0 GiB, under its bound of 20.0 GiB: nothing removed"])
 
     def test_a_failure_is_said_and_stops_nothing(self):  # AC-206
-        with mock.patch.object(target_bound, "bound", side_effect=PermissionError("denied")):
+        with mock.patch.object(target_bound.worktree, "primary_of", side_effect=PermissionError("denied")):
             target_bound.keep(self.tree, self.said.append)
         self.assertEqual(self.said, ["target: its bound was not kept: denied"])
 
@@ -217,6 +218,32 @@ class Bound(Target, unittest.TestCase):
     def test_make_build_keeps_the_bound_before_cargo_builds(self):  # AC-206
         make = (Path(__file__).resolve().parents[2] / "Makefile").read_text()
         self.assertLess(make.index("\tpython3 scripts/target_bound.py\n"), make.index("\tcd terminumd && cargo build --locked --release"))
+
+    def age(self, path, seconds):
+        at = time.time() - seconds
+        os.utime(path, (at, at))
+
+    def test_an_incremental_cache_no_build_wrote_for_three_days_goes_under_the_bound_too(self):  # AC-206
+        old = self.write(self.deps.parent / "incremental" / "terminumd-old" / "s-1" / "query-cache.bin", 64).parents[1]
+        self.age(old, target_bound.UNUSED_S + 60)
+        self.age(self.write(old.parent / ".DS_Store", 4), target_bound.UNUSED_S + 60)   # no cache of cargo's
+        fd = self.hold()
+        self.bound(1 << 40)
+        self.assertTrue(old.exists(), "a build runs there")
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        self.bound(1 << 40)
+        self.assertFalse(old.exists())
+        self.assertTrue(all(p.exists() for p in self.old + self.current + self.kept), "the newer cache and the rest stay")
+        self.assertRegex(self.said[-2], r"^target: \d+\.\d GiB of incremental caches no build used for 3 days removed$")
+
+    def test_a_target_on_another_disk_is_measured_and_kept_under_the_bound_through_its_link(self):  # AC-206
+        elsewhere = self.tree / "elsewhere"
+        self.target.rename(elsewhere)
+        self.target.symlink_to(elsewhere)
+        self.assertGreater(self.size(), 1024 * KIB, "du counts what the link names")
+        self.bound(1)
+        self.assertEqual(self.cleaned, ["debug"])
+        self.assertTrue(self.target.is_symlink())
 
     def test_disk_use_counts_a_linked_file_once(self):  # AC-206
         before = self.size()
@@ -283,10 +310,62 @@ class IdleTrees(unittest.TestCase):
             (folder / ".cargo-lock").touch()
             (folder / "deps" / "libx.rlib").write_bytes(os.urandom(64 * KIB))
 
-    def free(self, idle_s):
-        with mock.patch.object(target_bound.worktree, "trees", return_value={self.primary.resolve(): "main", self.tree.resolve(): "fix/idle"}), \
-             mock.patch.object(target_bound.worktree, "idle_for", return_value=idle_s):
-            return target_bound.free_idle(self.primary)
+    def free(self, idle_s, short=0, disk=None, building=None, **others):
+        """free_idle with the tree unused for `idle_s` (and `others`, by slug), the caches' disk (the trees' own, or
+        `disk`) `short` bytes of room."""
+        disk = self.primary.stat().st_dev if disk is None else disk
+        unused = {self.tree.name: idle_s, **others}
+        trees = {self.primary.resolve(): "main", **{self.primary.resolve() / ".worktrees" / name: name for name in unused}}
+        with mock.patch.object(target_bound.worktree, "trees", return_value=trees), \
+             mock.patch.object(target_bound, "caches_disk", return_value=(disk, short)), \
+             mock.patch.object(target_bound, "unused_for", side_effect=lambda tree, *_: unused[tree.name]):
+            return target_bound.free_idle(self.primary, building)
+
+    def test_the_caches_disk_short_of_space_takes_the_longest_unused_first_until_it_is_made_up(self):
+        hour = target_bound.ROOM_IDLE_S
+        for name in ("older", "newest", "rehearse"):
+            self.make_build(self.primary / ".worktrees" / name / "terminumd" / "target" / "debug")
+        self.assertEqual(self.free(hour, target_bound.GIB, disk=-1, older=2 * hour), [], "builds on another disk give it nothing")
+        said = self.free(hour, 1, older=2 * hour, newest=hour - 1, rehearse=3 * hour)
+        self.assertEqual(len(said), 1, "one was enough")
+        self.assertRegex(said[0], r"^older: its disk is short of space, debug emptied, \d+\.\d GiB freed$", "rehearse goes last")
+        self.assertTrue((self.debug / "deps" / "libx.rlib").is_file())
+        said = self.free(hour, target_bound.GIB, building=self.primary.resolve() / ".worktrees" / "idle", newest=hour - 1, rehearse=hour)
+        self.assertEqual([line.split(":")[0] for line in said], ["rehearse"], "neither the tree that builds nor one used within the hour")
+        self.assertEqual([line.split(":")[0] for line in self.free(hour, target_bound.GIB)], ["idle"])
+        self.assertTrue((self.release / "deps" / "libx.rlib").is_file(), "release builds stay")
+
+    def test_a_build_counts_as_use(self):
+        """An agent that builds and tests for an hour touches neither the index nor the branch's log."""
+        with mock.patch.object(target_bound.worktree, "idle_for", return_value=1e9):
+            target = self.debug.parent
+            self.assertLess(target_bound.unused_for(self.tree, "fix/idle", target), 60)
+            os.utime(self.debug / "deps", (1, 1))
+            self.assertGreater(target_bound.unused_for(self.tree, "fix/idle", target), target_bound.IDLE_S)
+
+    def test_the_caches_disk_is_the_named_folders(self):
+        room, usage = target_bound.ROOM_GIB * target_bound.GIB, shutil.disk_usage(self.primary)
+        with mock.patch.object(build_caches, "caches_of", return_value=self.primary), \
+             mock.patch.object(target_bound.shutil, "disk_usage", return_value=usage._replace(free=room - 5)):
+            self.assertEqual(target_bound.caches_disk(self.primary), (self.primary.stat().st_dev, 5))
+        for unusable in ({"return_value": None}, {"side_effect": OSError("another's")}):
+            with mock.patch.object(build_caches, "caches_of", **unusable):
+                self.assertEqual(target_bound.caches_disk(self.primary), (None, 0))
+
+    def test_a_build_makes_room_on_the_caches_disk_and_says_a_disk_that_has_none(self):
+        said, usage = [], shutil.disk_usage(self.primary)
+        few, many = usage._replace(free=3 * target_bound.GIB), usage._replace(free=target_bound.ROOM_GIB * target_bound.GIB)
+        with mock.patch.object(target_bound, "free_idle", return_value=["idle: freed"]) as freed:
+            with mock.patch.object(target_bound, "caches_disk", return_value=(1, 1)), \
+                 mock.patch.object(target_bound.shutil, "disk_usage", return_value=few):
+                target_bound.make_room(self.tree, self.primary, said.append)
+            freed.assert_called_once_with(self.primary, self.tree.resolve())
+            self.assertEqual(said[0], "target: idle: freed")
+            self.assertRegex(said[1], r"^target: 3\.0 GiB free on its disk, under the 20 GiB .*git config terminum.caches <folder>")
+            with mock.patch.object(target_bound, "caches_disk", return_value=(None, 0)), \
+                 mock.patch.object(target_bound.shutil, "disk_usage", return_value=many):
+                target_bound.make_room(self.tree, self.primary, said.append)
+            self.assertEqual((freed.call_count, len(said)), (1, 2), "no folder named: nothing emptied")
 
     def test_a_tree_idle_a_day_loses_its_debug_builds(self):
         said = self.free(target_bound.IDLE_S + 1)
@@ -313,7 +392,7 @@ class IdleTrees(unittest.TestCase):
         self.tree.rename(rehearse)
         self.tree, self.debug = rehearse, rehearse / "terminumd" / "target" / "debug"
         self.assertEqual(self.free(target_bound.IDLE_S + 1), [], "the nightly keeps it warm")
-        self.assertEqual(len(self.free(target_bound.IDLE_REHEARSE_S + 1)), 1)
+        self.assertRegex(self.free(target_bound.REHEARSE_DAYS * target_bound.IDLE_S + 1)[0], "^rehearse: idle 3 days, ")
 
     def test_a_real_detached_tree_idle_by_its_index(self):
         """The release tree's shape: detached, no branch log, idle by its index alone; the primary is never touched."""
@@ -329,6 +408,7 @@ class IdleTrees(unittest.TestCase):
                                capture_output=True, text=True, check=True).stdout.strip()
         old = time.time() - target_bound.IDLE_S - 60
         os.utime(index, (old, old))
+        os.utime(self.debug / "deps", (old, old))
         self.assertEqual(len(target_bound.free_idle(self.primary)), 1)
         self.assertFalse((self.debug / "deps").exists())
         self.assertTrue((self.primary / "terminumd" / "target" / "debug" / "deps" / "libx.rlib").is_file(), "the primary's stays")
