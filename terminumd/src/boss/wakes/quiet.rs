@@ -9,7 +9,7 @@ use std::time::Instant;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
-use super::{raise, Event, Kind};
+use super::{raise, tasks_of, Event, Kind};
 use crate::app::Shared;
 use crate::boss::seat::Seat;
 use crate::dispatcher::{procs, scale, BEAT, GAP};
@@ -131,8 +131,8 @@ pub(super) fn counted(tx: &Transaction, project: &str, session: &Session, title:
     }
     let Some(first) = due.first() else { return Ok(()) };
     let of = format!("{conversation}:{}:{}", first["sub"].as_str().unwrap_or_default(), first["began"]);
-    let task = crate::tasks::marks::of_session(tx, &session.key)?.into_iter().next();
-    raise(tx, project, &Event { kind: Kind::Silent, of, stay: Some(session.stay), session: Some(title.into()), task, data: json!({"conversation": conversation, "subs": due}) }, now).map(drop)
+    let task = tasks_of(tx, project, &session.key)?.into_iter().next().map(|t| t.id);
+    raise(tx, project, &Event { kind: Kind::Silent, of, stay: Some(session.stay), session: Some(title.into()), task, data: json!({"conversation": conversation, "subs": due}), at: now }, now).map(drop)
 }
 
 impl Clock {
@@ -150,13 +150,30 @@ impl Clock {
     }
 }
 
-/// Of the subagents a wake's `data` names, those still in that silence: each one's type, and its seconds of it.
-pub(super) fn still(tx: &Transaction, data: &Value) -> Result<Vec<(String, i64)>, String> {
+/// A subagent in the silence a wake tells of.
+pub(super) struct Silence {
+    sub: String,
+    pub kind: String,
+    /// in seconds, as it was at the last look, `looked`
+    pub idle: i64,
+    looked: i64,
+}
+
+/// Of the subagents a wake's `data` names, those still in that silence at the last look.
+pub(super) fn still(tx: &Transaction, data: &Value) -> Result<Vec<Silence>, String> {
     let mut all = Vec::new();
     for sub in data["subs"].as_array().into_iter().flatten() {
-        let found = tx.query_row("SELECT kind, idle FROM quiet_subs WHERE conversation = ?1 AND sub = ?2 AND began = ?3", (data["conversation"].as_i64(), sub["sub"].as_str(), sub["began"].as_i64()),
-            |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
+        let found = tx.query_row("SELECT sub, kind, idle, looked FROM quiet_subs WHERE conversation = ?1 AND sub = ?2 AND began = ?3", (data["conversation"].as_i64(), sub["sub"].as_str(), sub["began"].as_i64()),
+            |r| Ok(Silence { sub: r.get(0)?, kind: r.get(1)?, idle: r.get(2)?, looked: r.get(3)? })).optional().map_err(sql)?;
         all.extend(found);
     }
     Ok(all)
+}
+
+impl Silence {
+    /// Whether it lasts at `now`, as the hooks of its session say: a look may be half a minute old.
+    pub fn lasts(&self, seen: Option<&SubsSeen>, now: i64) -> bool {
+        let Some(seen) = seen else { return true };        // nothing was heard since terminumd's start
+        seen.all.iter().any(|s| s.id == self.sub && !s.tool && s.silent.as_secs() as i64 >= now - self.looked)
+    }
 }

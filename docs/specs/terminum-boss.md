@@ -301,7 +301,7 @@ Scenario: AC-323 edge — joined and ordered
 
 Scenario: AC-323 edge — its cause has passed
   Given a wake that waits
-  When its session goes on, closes or leaves Billing, its subagent speaks again or ends, or its task leaves WAIT FOR HUMAN, before the wake is typed
+  When its session goes on, begins another conversation, closes or leaves Billing, its subagent speaks again or ends, or its task leaves WAIT FOR HUMAN, before the wake is typed
   Then it is not typed, and its journal row says why
 
 Scenario: AC-323 edge — more facts than a prompt holds
@@ -815,14 +815,17 @@ the first line and the Boss's text (AC-322), or the first line and the report's 
 
 **The wakes (AC-323).** Each beat of the seat looks for what happened; an event is one row of the store and one of the journal, which
 waits, is given, or ends with its reason: its cause passed, older than 15 minutes when a chapter began, left out behind the owner's
-draft. A turn's wake belongs to its session's stay in the project; a session that came from another project gives no screen, and its
-plan only when it was begun here. A turn's end is kept by the turn's ID, as its hooks say it or, once terminumd starts anew, by the
+draft. The oldest goes first by when it happened, not by when terminumd found it. A turn's wake belongs to its session's stay in the
+project and to the conversation in front; a session that came from another project gives no screen, its
+plan only when it was begun here, and a task of another project on its row is not named. A turn's end is kept by the turn's ID, as its hooks say it or, once terminumd starts anew, by the
 mark its pane holds, and never over a later turn. A status block is three lines or more of the last 40 that begin with a label of
 their own ("Tests: …"). Once the seat's agent is idle at an empty box terminumd gathers the facts of all that wait, types one fixed
-sentence that names nothing of them, and offers them to the hook of that very prompt, in that conversation, once: another prompt gets
+sentence that names nothing of them, once every one still has its cause, and offers them to the hook of that very prompt, in that conversation, once: another prompt gets
 none and ends the offer. The hook says what it printed; until then the facts are owed, and the words are typed again after 1 minute,
 then 2, 15 at most, or with the next wake. A prompt carries 9,000 characters of facts: Claude Code puts a hook's context over 10,000 into
-a file, which the Boss cannot open. A brief takes 30,000. The clock of a silence is the store's, so a restart stops it and does not set it back.
+a file, which the Boss cannot open. A brief takes 30,000. Of a session's tasks five are named and the others counted, so one fact fits any prompt; a
+question or a screen is cut to its room, and says so and where the whole is. The owner's remark is kept with its wake, whole, though its
+row goes with its 180 days. Turn off and Restart wait for what is being typed into the seat, and nothing is typed after them. The clock of a silence is the store's, so a restart stops it and does not set it back.
 Store: tables `boss_wakes`, `last_turns`, `quiet_subs` (`tasks/schema86.sql`). Code: `terminumd/src/boss/wakes/`
 (a new kind of wake joins at `Kind`, a new fact in `facts.rs`), `terminumd/src/tmux/hookstate_subs.rs`.
 

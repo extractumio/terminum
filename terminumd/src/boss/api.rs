@@ -54,11 +54,13 @@ fn with_row(app: &Shared, project: &str, view: Result<Value, String>) -> Result<
 }
 
 async fn set(State(app): State<Shared>, Path(project): Path<String>, Json(change): Json<Change>) -> Response {
+    // nothing terminumd is typing goes on past the press
     let _still = if change.on == Some(false) { Some(super::typing::still(&app).await) } else { None };
     pressed(&app, project, move |tx, p| seat::change(tx, p, &change)).await
 }
 
-async fn restart(State(app): State<Shared>, Path(project): Path<String>) -> Response {
+pub(super) async fn restart(State(app): State<Shared>, Path(project): Path<String>) -> Response {
+    let _still = super::typing::still(&app).await;
     pressed(&app, project, seat::restart).await
 }
 

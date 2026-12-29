@@ -205,7 +205,7 @@ pub(super) fn remark(tx: &Transaction, project: &str, row: i64, text: &str, at: 
         return Err("That row is gone: rows are kept 180 days.".into());
     }
     let id = tx.last_insert_rowid();
-    super::wakes::remarked(tx, project, row, id, at)?;
+    super::wakes::remarked(tx, project, row, id, &text, at)?;
     Ok(json!({"id": id, "text": text, "at": at}))
 }
 

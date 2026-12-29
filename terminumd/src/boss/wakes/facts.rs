@@ -6,10 +6,12 @@
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
-use super::{find, left_out, quiet, Kind, Told, Wake};
+use super::quiet::Silence;
+use super::{find, left_out, quiet, tasks_of, Kind, Told, Wake};
 use crate::app::Shared;
-use crate::boss::{journal, kept, lives};
+use crate::boss::{journal, lives};
 use crate::cli::commands::plural;
+use crate::dispatcher::runs;
 use crate::plans::Details;
 use crate::tasks::api::snapshot;
 use crate::tasks::choices;
@@ -25,8 +27,11 @@ pub(super) const OF_A_BRIEF: usize = 30_000;
 /// A session's screen, in lines, and the most characters of one.
 const SCREEN: usize = 40;
 const WIDE: usize = 240;
-/// The most characters of a title, a plan's step, or a reason.
+/// The most characters of a title, a plan's step, or a reason, and of a card.
 const SHORT: usize = 160;
+const CARD: usize = 1000;
+/// Of a session's tasks, or its subagents, as many are named.
+const NAMED: usize = 5;
 /// A status block: as many lines that begin with a label of their own ("Tests: …").
 const LABELS: usize = 3;
 
@@ -49,6 +54,8 @@ struct Fact {
 struct Body {
     title: String,
     lines: Vec<String>,
+    /// one of them is not whole
+    cut: bool,
     /// its last lines stay, not its first
     end: bool,
     /// where the whole of it is
@@ -60,6 +67,7 @@ struct Kept {
     wake: Wake,
     least: Vec<String>,
     body: Option<Body>,
+    subs: Vec<Silence>,
     session: Option<Session>,
 }
 
@@ -93,22 +101,25 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
     let data = &wake.data;
     let (least, body) = match wake.kind {
         Kind::Turn => (vec![turn(tx, data)?], None),
-        Kind::Asks => asks(tx, project, data["task"].as_str().unwrap_or_default())?,
-        Kind::Silent => (vec![silent(&quiet::still(tx, data)?)], None),
-        Kind::Remark => (vec![remark(tx, data)?], None),
+        Kind::Asks => asks(tx, project, data)?,
+        Kind::Silent => (Vec::new(), None),
+        Kind::Remark => (vec![remark(data, wake.at)], None),
     };
-    let mut kept = Kept { wake, least, body, session: None };
+    let subs = if wake.kind == Kind::Silent { quiet::still(tx, data)? } else { Vec::new() };
+    let mut kept = Kept { wake, least, body, subs, session: None };
     if let Some(stay) = kept.wake.stay {
         let there: Option<(String, i64)> = tx.query_row("SELECT l.pane_key, l.id FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1", [stay], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
         if let Some((key, life)) = there {
-            let (tasks, run) = kept::work(tx, &key)?;
+            let tasks = tasks_of(tx, project, &key)?;
+            let run = runs::in_pane(tx, &key)?.is_some_and(|r| r.project == project);
+            let named = named(tasks.iter().map(|t| format!("{} “{}” ({})", t.id, short(&t.title), t.status)).collect());
             kept.least.push(match tasks.is_empty() {
                 true => "It has no open task.".into(),
-                false => format!("Its {}: {}.{}", if tasks.len() == 1 { "task" } else { "tasks" }, named(tx, &tasks)?, if run.is_some() { " Its run is Dispatcher's." } else { "" }),
+                false => format!("Its {}: {named}.{}", if tasks.len() == 1 { "task" } else { "tasks" }, if run { " Its run is Dispatcher's." } else { "" }),
             });
             let card: Option<(String, i64)> = tx.query_row("SELECT card, card_at FROM boss_sessions WHERE project = ?1 AND life = ?2 AND card IS NOT NULL", (project, life), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
             if let Some((card, at)) = card {
-                kept.least.push(format!("Your card of it, {}: {}", stamp(at / 1000), card.split_whitespace().collect::<Vec<_>>().join(" ")));
+                kept.least.push(format!("Your card of it, {}: {}", stamp(at / 1000), journal::line(&card, CARD)));
             }
             kept.session = Some(Session { came: lives::came_at(tx, project, life)?, key });
         }
@@ -116,10 +127,11 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
     Ok(kept)
 }
 
-/// Tasks by name, title and status.
-fn named(tx: &Transaction, tasks: &[String]) -> Result<String, String> {
-    let all = tasks.iter().map(|id| ops::get(tx, id).map(|t| format!("{id} “{}” ({})", short(&t.title), t.status))).collect::<Result<Vec<_>, _>>()?;
-    Ok(all.join(", "))
+/// The first of `all`, and how many more there are.
+fn named(mut all: Vec<String>) -> String {
+    let more = all.len().saturating_sub(NAMED);
+    all.truncate(NAMED);
+    format!("{}{}", all.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
 fn turn(tx: &Transaction, data: &Value) -> Result<String, String> {
@@ -129,26 +141,25 @@ fn turn(tx: &Transaction, data: &Value) -> Result<String, String> {
         Some("failed") => ", failed",
         _ => "",
     };
-    Ok(format!("Its turn ended {}{how}, and no human has typed there since.", stamp(at)))
+    Ok(format!("Its turn ended {}{how}, and no human has typed there since.", stamp(at / 1000)))
 }
 
-fn silent(subs: &[(String, i64)]) -> String {
-    let each: Vec<String> = subs.iter().map(|(kind, idle)| format!("“{}” for {} minutes", short(kind), idle / 60)).collect();
-    format!("Its main agent waits for {}, silent and idle: {}. terminum ends nothing of it by itself, but a run of Dispatcher's.", plural(subs.len() as u64, "subagent"), each.join(", "))
+fn silent(subs: &[&Silence]) -> String {
+    let each = subs.iter().map(|s| format!("“{}” for {} minutes", short(&s.kind), s.idle / 60)).collect();
+    format!("Its main agent waits for {}, silent and idle: {}. terminum ends nothing of it by itself, but a run of Dispatcher's.", plural(subs.len() as u64, "subagent"), named(each))
 }
 
-fn remark(tx: &Transaction, data: &Value) -> Result<String, String> {
-    let (row, on) = (data["row"].as_i64(), "SELECT r.at, r.text, j.what, coalesce(j.task, j.session, '') FROM boss_remarks r JOIN boss_journal j ON j.id = r.row WHERE r.id = ?1");
-    let (at, text, what, whom): (i64, String, String, String) = tx.query_row(on, [data["remark"].as_i64()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(sql)?;
-    let whom = if whom.is_empty() { String::new() } else { format!(", {whom}") };
-    Ok(format!("The owner's own words, a remark of {} on row {} of your journal ({what}{whom}):\n{}", stamp(at), row.unwrap_or_default(), text.trim()))
+fn remark(data: &Value, at: i64) -> String {
+    let of = |name: &str| data[name].as_str().unwrap_or_default();
+    format!("The owner's own words, a remark of {} on row {} of your journal ({}):\n{}", stamp(at), data["row"], short(of("of")), of("text").trim())
 }
 
-/// Task `key`'s wait and its question.
-fn asks(tx: &Transaction, project: &str, key: &str) -> Result<(Vec<String>, Option<Body>), String> {
+/// The wait of a task that a wake's `data` names, and its question; one that waits anew has a wake of its own.
+fn asks(tx: &Transaction, project: &str, data: &Value) -> Result<(Vec<String>, Option<Body>), String> {
+    let key = data["task"].as_str().unwrap_or_default();
+    let entry = find::entered(tx, project, key)?.filter(|e| data["event"] == e.event.as_str()).ok_or("The task waits no more, or anew.")?;
     let name: String = tx.query_row("SELECT slug FROM tasks WHERE id = ?1", [key], |r| r.get(0)).map_err(sql)?;
     let t = ops::get(tx, &name)?;
-    let entry = find::entered(tx, project, key)?.ok_or("The task waits no more.")?;
     let mut least = vec![format!("{} “{}” waits for a human since {}.", t.id, short(&t.title), stamp(entry.at))];
     let Some(question) = choices::waiting(tx, &t)? else {
         least.push(format!("It has no question of an agent's: {}.", short(&entry.words)));
@@ -157,29 +168,37 @@ fn asks(tx: &Transaction, project: &str, key: &str) -> Result<(Vec<String>, Opti
     let (text, data): (String, String) = tx.query_row("SELECT coalesce(text, ''), coalesce(data, '{}') FROM events WHERE id = ?1", [&question], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     let recorded = serde_json::from_str::<Value>(&data).unwrap_or_default()["question"].take();
     if let Some(kind) = recorded["kind"].as_str() {
-        least.push(format!("Its question is {kind}."));
+        least.push(format!("Its question is {}.", short(kind)));
     }
     let mut lines = Vec::new();
     let decisions = choices::each(&recorded);
     for (n, one) in decisions.iter().enumerate() {
         let of = if decisions.len() > 1 { format!(" of question {}", n + 1) } else { String::new() };
         if let Some(best) = one["recommended"].as_str() {
-            least.push(format!("Recommended{of}: {best}."));
+            least.push(format!("Recommended{of}: {}.", short(best)));
         }
         lines.push(format!("Options{of}:"));
         lines.extend(one["options"].as_array().into_iter().flatten().map(|o| format!("{}: {}", o["id"].as_str().unwrap_or_default(), o["label"].as_str().unwrap_or_default())));
     }
     lines.extend(text.lines().map(str::to_string));
-    Ok((least, Some(Body { title: "The question".into(), lines, end: false, whole: format!("get_task {} gives it whole", t.id) })))
+    Ok((least, Some(Body { title: "The question".into(), lines, cut: false, end: false, whole: format!("get_task {} gives it whole", t.id) })))
 }
 
 /// The fact `kept`, with its session's plan and screen as they are now; none for a session that is at work again, or that a
 /// human types in: its wake waits, and passes or comes with a later text.
 async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
-    let Kept { wake, mut least, mut body, session } = kept;
+    let Kept { wake, mut least, mut body, subs, session } = kept;
     if let Some(Session { key, came }) = &session {
         if wake.kind == Kind::Turn && !find::unanswered(app, key).await {
             return None;
+        }
+        if wake.kind == Kind::Silent {
+            let (seen, now) = (app.hooks.subs(key, std::time::Instant::now()), ops::now());
+            let subs: Vec<&Silence> = subs.iter().filter(|s| s.lasts(seen.as_ref(), now)).collect();
+            if subs.is_empty() {
+                return None;
+            }
+            least.insert(0, silent(&subs));
         }
         least.insert(0, format!("Session {key} “{}”.", short(&crate::page::sent::title_of(app, key))));
         least.push(plan(app, key, *came));
@@ -190,22 +209,16 @@ async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
             match screen(app, key, *came).await {
                 Ok(lines) => {
                     least.push(if labelled(&lines) { "It ended with a status block.".into() } else { "It ended with no status block.".to_string() });
-                    body = Some(Body { title: "Its screen's last lines".into(), lines, end: true, whole: "get_session gives more".into() });
+                    let shown: Vec<String> = lines.iter().map(|l| crate::inputs::text::cut(l, WIDE).to_string()).collect();
+                    body = Some(Body { title: "Its screen's last lines".into(), cut: shown != lines, lines: shown, end: true, whole: "get_session gives more".into() });
                 }
                 Err(why) => least.push(why),
             }
         }
     }
     let clean = |text: String| crate::sent::redact(&text);
-    body = body.map(|b| Body { lines: b.lines.iter().map(|l| body_line(l)).collect(), ..b });
+    body = body.map(|b| Body { lines: b.lines.iter().map(|l| crate::sent::redact(&crate::termtext::clean(l, false))).collect(), ..b });
     Some(Fact { wake: wake.id, least: clean(least.join("\n")), body })
-}
-
-/// A line of a body: no control character, no secret, not too long.
-fn body_line(line: &str) -> String {
-    let line = crate::sent::redact(&crate::termtext::clean(line, false));
-    let shown = crate::inputs::text::cut(&line, WIDE);
-    if shown.len() < line.len() { format!("{shown}…") } else { line }
 }
 
 /// The last lines of `key`'s screen, or why there are none.
@@ -267,6 +280,7 @@ fn joined(project: &str, mut facts: Vec<Fact>, (left, last_left): (i64, i64), ag
         if fits { room -= needs }
         fits
     }).count();
+    // the least of one is bounded, and never fills a prompt by itself
     facts.truncate(fits.max(1));
     let mut bodies: Vec<(usize, usize)> = facts.iter().enumerate().filter_map(|(i, f)| f.body.as_ref().map(|b| (b.lines.iter().map(|l| size(l) + 3).sum(), i))).collect();
     bodies.sort_unstable();
@@ -284,17 +298,23 @@ fn joined(project: &str, mut facts: Vec<Fact>, (left, last_left): (i64, i64), ag
     Facts { text, told: Told { wakes: facts.iter().map(|f| f.wake).collect(), left: last_left } }
 }
 
-/// `body` in `room` characters, and those its lines take. Each line is marked, so that none passes for terminum's own.
+/// `body` in `room` characters, and those its lines take: whole lines, and what fits of the one after them. Each is marked,
+/// so that none passes for terminum's own.
 fn cut(body: &Body, room: usize) -> (String, usize) {
     let (mut taken, mut lines) = (0, Vec::new());
     let mut take = |line: &String| {
-        let line = format!("| {line}");
-        let fits = taken + size(&line) < room;
-        if fits { taken += size(&line) + 1; lines.push(line) }
+        let left = room.saturating_sub(taken + 4);
+        let fits = size(line) <= left;
+        // half the units a character may take
+        let line = if fits { line.as_str() } else { crate::inputs::text::cut(line, left / 2) };
+        if fits || !line.is_empty() {
+            taken += size(line) + 3;
+            lines.push(format!("| {line}"));
+        }
         fits
     };
-    let whole = if body.end { body.lines.iter().rev().all(&mut take) } else { body.lines.iter().all(&mut take) };
+    let all = if body.end { body.lines.iter().rev().all(&mut take) } else { body.lines.iter().all(&mut take) };
     if body.end { lines.reverse() }
-    let title = if whole { format!("{}:", body.title) } else { format!("{}, cut ({}):", body.title, body.whole) };
+    let title = if all && !body.cut { format!("{}:", body.title) } else { format!("{}, cut ({}):", body.title, body.whole) };
     (format!("{title}\n{}", lines.join("\n")), taken)
 }

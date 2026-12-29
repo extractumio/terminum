@@ -7,13 +7,12 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 
-use super::{known, quiet, raise, sorted, standing, Event, Kind, Wake, LATEST};
+use super::{known, quiet, raise, sorted, standing, tasks_of, there, Event, Kind, Wake, LATEST};
 use crate::app::Shared;
 use crate::boss::lives;
 use crate::boss::seat::Seat;
 use crate::dispatcher::scale;
 use crate::tasks::api::{snapshot, store};
-use crate::tasks::marks;
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::HUMAN;
 
@@ -31,6 +30,8 @@ pub(super) struct Ended {
     pub turn: String,
     key: String,
     stay: i64,
+    /// when it was nobody's for long enough
+    due: i64,
 }
 
 /// The project's wakes that wait, the new ones among them, the oldest first.
@@ -58,7 +59,7 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
             raise(tx, &project, &event, now)?;
         }
         for (turn, title) in nobodys {
-            let task = marks::of_session(tx, &turn.key)?.into_iter().next();
+            let task = tasks_of(tx, &project, &turn.key)?.into_iter().next().map(|t| t.id);
             raise(tx, &project, &turn.event(title, task), now)?;
         }
         standing(tx, &project, now)
@@ -73,7 +74,7 @@ impl Ended {
 
     /// Its event, in the session called `title`.
     pub fn event(&self, title: String, task: Option<String>) -> Event {
-        Event { kind: Kind::Turn, of: self.of(), stay: Some(self.stay), session: Some(title), task, data: json!({"conversation": self.conversation, "turn": self.turn}) }
+        Event { kind: Kind::Turn, of: self.of(), stay: Some(self.stay), session: Some(title), task, data: json!({"conversation": self.conversation, "turn": self.turn}), at: self.due }
     }
 }
 
@@ -81,10 +82,10 @@ impl Ended {
 /// none of the seat's own, `pane`. Its wake would have come 5 minutes after the end: none before `from`.
 pub(super) fn ended(tx: &Transaction, project: &str, pane: &str, from: i64, now: i64) -> Result<Vec<Ended>, String> {
     let wait = UNANSWERED / scale();
-    let mut all = ops::rows(tx, &format!("SELECT f.conversation, t.turn, f.key, f.stay FROM (SELECT c.id AS conversation, l.pane_key AS key, s.id AS stay, s.began_at AS came {IN_FRONT}) f
-        JOIN last_turns t ON t.conversation = f.conversation AND t.how IS NOT NULL AND t.at BETWEEN ?3 AND ?4 AND t.at * 1000 + 999 >= f.came
+    let mut all = ops::rows(tx, &format!("SELECT f.conversation, t.turn, f.key, f.stay, t.at / 1000 FROM (SELECT c.id AS conversation, l.pane_key AS key, s.id AS stay, s.began_at AS came {IN_FRONT}) f
+        JOIN last_turns t ON t.conversation = f.conversation AND t.how IS NOT NULL AND t.at BETWEEN ?3 AND ?4 AND t.at >= f.came
         WHERE f.key <> ?2"),
-        (project, pane, from - wait, now - wait), |r| Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)? }))?;
+        (project, pane, (from - wait) * 1000, (now - wait) * 1000), |r| Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)?, due: r.get::<_, i64>(4)? + wait }))?;
     let told = all.iter().map(|e: &Ended| known(tx, project, Kind::Turn, &e.of())).collect::<Result<Vec<_>, _>>()?;
     let mut told = told.into_iter();
     all.retain(|_| !told.next().unwrap_or(false));
@@ -106,8 +107,13 @@ async fn at_hand(app: &Shared, key: &str) -> bool {
     if app.files.started.elapsed() > quiet {
         return false;
     }
-    let (key, since) = (key.to_string(), ops::now() - quiet.as_secs() as i64);
-    store(app, move |tx| tx.query_row("SELECT EXISTS (SELECT 1 FROM inputs WHERE at > ?2 - 3600 AND ended > ?2 AND pane = ?1 AND sender = ?3)", (key, since, HUMAN), |r| r.get(0)).map_err(sql)).await.unwrap_or(true)
+    let (key, since) = (key.to_string(), crate::inputs::now_ms() - quiet.as_millis() as i64);
+    store(app, move |tx| typed(tx, &key, since)).await.unwrap_or(true)
+}
+
+/// Whether a human typed in pane `key` after `since` (unix ms): what is kept of it began at most an hour before it ended.
+pub(super) fn typed(tx: &Transaction, key: &str, since: i64) -> Result<bool, String> {
+    there(tx, "SELECT EXISTS (SELECT 1 FROM inputs WHERE at > ?2 - 3600000 AND ended > ?2 AND pane = ?1 AND sender = ?3)", (key, since, HUMAN))
 }
 
 /// How a task that waits for a human came to: its last move.
@@ -132,7 +138,7 @@ pub(super) fn asked(tx: &Transaction, project: &str, from: i64) -> Result<Vec<Ev
     for (key, slug) in there {
         let Some(entry) = entered(tx, project, &key)?.filter(|e| e.at >= from) else { continue };
         if !known(tx, project, Kind::Asks, &entry.event)? {
-            all.push(Event { kind: Kind::Asks, of: entry.event.clone(), stay: None, session: None, task: Some(slug), data: json!({"task": key, "event": entry.event}) });
+            all.push(Event { kind: Kind::Asks, of: entry.event.clone(), stay: None, session: None, task: Some(slug), data: json!({"task": key, "event": entry.event}), at: entry.at });
         }
     }
     Ok(all)

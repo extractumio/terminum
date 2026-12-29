@@ -158,12 +158,15 @@ def drafted(boss, billing):
     made = [task(billing, f"Behind {n}") for n in range(12)]
     boss.remark(row, "Mind the draft")
     left = wait_for(lambda: [r for r in boss.rows() if (r[2] or "").startswith("Left out")], lambda r: len(r) >= 2, 20)
-    check("AC-323 nothing is typed over the owner's draft; the ten oldest wait, the rest is left out", len(left) in (2, 3) and not boss.times("Behind") and "❯ and what" in tmux("capture-pane", "-p", "-t", boss.pane()), boss.rows()[-14:])
+    wait = [r for r in boss.rows() if r[1] == "waits"]
+    check("AC-323 nothing is typed over the owner's draft; the ten oldest wait, his remark beside them, the rest is left out",
+          len(wait) == 11 and [r[0] for r in wait].count("The owner's remark") == 1 and not boss.times("Behind") and "❯ and what" in tmux("capture-pane", "-p", "-t", boss.pane()), boss.rows()[-14:])
     boss.types(" of Billing?")
     mine = wait_for(lambda: [p for p in boss.prompts() if p["text"] == "and what of Billing?"], bool, 10)[0]
     check("AC-323 the owner's prompt carries no wake's facts", HEAD not in (mine["context"] or ""), mine)
     facts = boss.wake("Mind the draft")
-    check("AC-323 then all come, his remark among them, the left out counted in the first line", all(m in facts for m in made[:9]) and not boss.times(made[11]) and f" {len(left)} more events were left out while the owner's draft stood in your box" in facts.splitlines()[0], facts)
+    told = [m for m in made if f"{m} “" in facts]
+    check("AC-323 then all come, his remark among them, the left out counted in the first line", told == made[:len(told)] and len(told) in (9, 10) and not any(boss.times(f"{m} “") for m in made[len(told):]) and f" {len(left)} more events were left out while the owner's draft stood in your box" in facts.splitlines()[0], facts)
     counts = ("Wakes left out", "done", f"{len(left)} left out behind the owner's draft: the Boss was told how many.")
     check("AC-323 one row counts them", wait_for(boss.rows, lambda r: counts in r, 5).count(counts) == 1, boss.rows()[-3:])
 

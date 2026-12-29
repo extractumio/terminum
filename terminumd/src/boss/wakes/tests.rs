@@ -73,7 +73,7 @@ fn asks(tx: &Transaction, from: i64, now: i64) -> Result<(), String> {
 }
 
 fn other(tx: &Transaction, n: i64, at: i64) -> Result<bool, String> {
-    raise(tx, "b", &Event { kind: Kind::Remark, of: format!("x{n}"), stay: None, session: None, task: None, data: json!({}) }, at)?;
+    raise(tx, "b", &Event { kind: Kind::Remark, of: format!("x{n}"), stay: None, session: None, task: None, data: json!({}), at }, at)?;
     tx.execute("UPDATE boss_wakes SET kind = 'turn', data = '{}' WHERE about = ?1", [format!("remark:x{n}")]).map(|n| n == 1).map_err(sql)
 }
 
@@ -117,12 +117,12 @@ async fn ac323_an_end_heard_late_or_never_begun_is_put_in_its_place() {
         let last = |tx: &Transaction| tx.query_row("SELECT turn, how, at FROM last_turns", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?))).map_err(sql);
         prompts(tx, SEVEN, "one", "p2", NOW - 600)?;
         ends(tx, "one", "p1", "ended", NOW - 599)?;
-        assert_eq!(last(tx)?, ("p2".into(), None, NOW - 600), "a later turn has begun");
+        assert_eq!(last(tx)?, ("p2".into(), None, (NOW - 600) * 1000), "a later turn has begun");
         ends(tx, "one", "p2", "ended", NOW - 500)?;
         ends(tx, "one", "p2", "asks", NOW - 100)?;
-        assert_eq!(last(tx)?, ("p2".into(), Some("ended".into()), NOW - 500), "the pane's mark says again what the hooks said");
+        assert_eq!(last(tx)?, ("p2".into(), Some("ended".into()), (NOW - 500) * 1000), "the pane's mark says again what the hooks said");
         ends(tx, "one", "p3", "asks", NOW - 50)?;
-        assert_eq!(last(tx)?, ("p3".into(), Some("asks".into()), NOW - 50), "it began while terminumd was down");
+        assert_eq!(last(tx)?, ("p3".into(), Some("asks".into()), (NOW - 50) * 1000), "it began while terminumd was down");
         over(tx, "one", End::Agent, NOW)?;
         assert!(last(tx).is_err(), "its agent ended: no turn waits for anybody");
         Ok(())
@@ -144,7 +144,7 @@ async fn ac323_a_session_that_left_takes_its_wakes_and_turns_with_it() {
         assert_eq!(raised(tx, NOW + 400)?, 1);
         assert_eq!(standing(tx, "b", NOW + 400)?.len(), 1);
         members(tx, &[SEAT], &[SEVEN], NOW + 500)?;
-        assert_eq!((standing(tx, "b", NOW + 500)?.len(), journal_rows(tx)?[0].1.clone()), (0, "refused Not given: the session closed, or left the project.".into()));
+        assert_eq!((standing(tx, "b", NOW + 500)?.len(), journal_rows(tx)?[0].1.clone()), (0, "refused Not given: the session closed, left the project, or began another conversation.".into()));
         Ok(())
     }).unwrap();
 }
@@ -266,7 +266,8 @@ async fn ac323_silent_subagents_wake_once_in_any_session() {
         };
         for n in 0..=40 { look(NOW + n * 30, Some(seen.clone()))?; }
         let wakes = standing(tx, "b", NOW + 1200)?;
-        assert_eq!((wakes.len(), quiet::still(tx, &wakes[0].data)?), (1, vec![("Explore".into(), 1200)]), "the one with a tool under way is at work");
+        let silent: Vec<(String, i64)> = quiet::still(tx, &wakes[0].data)?.into_iter().map(|s| (s.kind, s.idle)).collect();
+        assert_eq!((wakes.len(), silent), (1, vec![("Explore".into(), 1200)]), "the one with a tool under way is at work");
         // terminumd starts again: the wake that waits stands, and comes once
         for n in 41..=60 { look(NOW + n * 30, None)?; }
         assert_eq!(standing(tx, "b", NOW + 1800)?.len(), 1);
@@ -334,3 +335,6 @@ async fn ac323_a_question_is_told_with_its_kind_options_and_the_recommended() {
     assert!(at("“Pay twice” waits for a human since") < at("Its question is strategic.") && at("Recommended: b.") < at("| b: Pay once") && at("| It matters.") < at("The owner's own words"));
     assert!(at("(add_comment, W-1)") < at("\nNever pay twice"));
 }
+
+#[path = "changed_tests.rs"]
+mod changed;

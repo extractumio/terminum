@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
--- What wakes a project's Boss (terminum-boss.md AC-323); times in unix seconds.
+-- What wakes a project's Boss (terminum-boss.md AC-323); times in unix seconds, but `last_turns.at` in milliseconds, as
+-- the stays it is compared with (schema83.sql).
 
 -- The last turn of each conversation of a project's session: `how` it ended, NULL while it runs, and since when it is so.
 CREATE TABLE last_turns (
@@ -27,7 +28,7 @@ CREATE TABLE quiet_subs (
 
 -- An event that wakes the Boss. `about` names the event itself, so that one makes one wake; `stay`: the time its session
 -- is in the project, whose end ends the wake; `data`: what its kind needs to tell of it (JSON); `row`: its row of the
--- journal, kept as long. It waits until the seat's prompt hook printed its facts or a brief gave them ('given'), its cause
+-- journal, kept as long; `at`: when it came, not when terminumd found it: the oldest goes first. It waits until the seat's prompt hook printed its facts or a brief gave them ('given'), its cause
 -- passed ('gone'), or too many waited behind the owner's draft ('left', and 'counted' once a later wake said so).
 -- `tries`, `typed_at`: how often terminumd typed a prompt with its facts, and when last.
 CREATE TABLE boss_wakes (
@@ -44,7 +45,7 @@ CREATE TABLE boss_wakes (
   at INTEGER NOT NULL,
   UNIQUE (project, about)
 );
-CREATE INDEX boss_wakes_state ON boss_wakes (project, state, id);
+CREATE INDEX boss_wakes_state ON boss_wakes (project, state, at, id);
 
 -- What came before this is no wake of the seat's: 15 minutes before it was turned on.
 ALTER TABLE boss_seats ADD COLUMN wakes_from INTEGER NOT NULL DEFAULT 0;

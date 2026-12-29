@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 use super::facts::{self, Facts};
-use super::{behind_a_draft, given, Told, Wake, BEHIND_A_DRAFT};
+use super::{behind_a_draft, given, stand, Told, Wake, BEHIND_A_DRAFT};
 use crate::app::Shared;
 use crate::boss::seat::{self, Seat, State};
 use crate::boss::{start, typing};
@@ -72,8 +72,9 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
     let _still = typing::still(app).await;
     let (key, told) = (server.key(pane), facts.told.clone());
     let go = async {
-        let (was, wakes) = (s.clone(), told.wakes.clone());
-        let conversation = store(app, move |tx| typed(tx, &was, &wakes, ops::now())).await?;
+        let (was, told) = (s.clone(), told.clone());
+        crate::boss::lives::caught_up(app).await?;
+        let conversation = store(app, move |tx| typed(tx, &was, &told, ops::now())).await?;
         // another number for each, over a restart too
         let offer = Offer { number: crate::inputs::now_ms() as u64, project: s.project.clone(), conversation, facts, handed: false };
         app.boss.offers.lock().insert(key.clone(), offer);
@@ -95,17 +96,18 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
     Ok(done.is_ok())
 }
 
-/// The words are about to be typed: one try more for each of `wakes`, while the seat stands as it `was` and they all wait.
-/// The conversation they go to.
-fn typed(tx: &rusqlite::Transaction, was: &Seat, wakes: &[i64], at: i64) -> Result<String, String> {
+/// The words are about to be typed: one try more for each wake of `told`, while the seat stands as it `was` and each has
+/// its cause still, or what was gathered may be of another project by now. The conversation they go to.
+fn typed(tx: &rusqlite::Transaction, was: &Seat, told: &Told, at: i64) -> Result<String, String> {
     let stands = seat::of(tx, &was.project)?.is_some_and(|s| s.state == State::On && s.heard && s.again.is_none() && s.owed.is_none() && s.pane == was.pane && s.started == was.started);
     if !stands {
         return Err("the seat changed meanwhile".into());
     }
-    for id in wakes {
-        if tx.execute("UPDATE boss_wakes SET tries = tries + 1, typed_at = ?2 WHERE id = ?1 AND state = 'waiting'", (id, at)).map_err(sql)? == 0 {
-            return Err("one of the wakes waits no more".into());
-        }
+    if !stand(tx, &was.project, told)? {
+        return Err("what one of the wakes tells has changed".into());
+    }
+    for id in &told.wakes {
+        tx.execute("UPDATE boss_wakes SET tries = tries + 1, typed_at = ?2 WHERE id = ?1", (id, at)).map_err(sql)?;
     }
     tx.query_row("SELECT session FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [&was.project], |r| r.get(0)).map_err(sql)
 }

@@ -16,7 +16,8 @@ use self::facts::Facts;
 use super::journal::{self, New, Outcome};
 use crate::app::Shared;
 use crate::tasks::api::store;
-use crate::tasks::ops::{self, sql};
+use crate::tasks::marks;
+use crate::tasks::ops::{self, sql, Task};
 
 pub(super) use find::{find, turned_on};
 pub(super) use give::give;
@@ -76,6 +77,8 @@ struct Event {
     session: Option<String>,
     task: Option<String>,
     data: Value,
+    /// when it came, however late it is found
+    at: i64,
 }
 
 /// A wake that waits.
@@ -106,29 +109,31 @@ fn there(tx: &Transaction, query: &str, of: impl rusqlite::Params) -> Result<boo
     tx.query_row(query, of, |r| r.get(0)).map_err(sql)
 }
 
-/// Keeps `event` for `project`'s Boss, with its row of the journal: whether it is a new one.
-fn raise(tx: &Transaction, project: &str, event: &Event, at: i64) -> Result<bool, String> {
+/// Keeps `event`, found at `now`, for `project`'s Boss, with its row of the journal: whether it is a new one.
+fn raise(tx: &Transaction, project: &str, event: &Event, now: i64) -> Result<bool, String> {
     if known(tx, project, event.kind, &event.of)? {
         return Ok(false);
     }
-    let row = journal::open(tx, project, &New { kind: journal::WAKE, what: event.kind.what(), task: event.task.as_deref(), session: event.session.as_deref(), ..New::default() }, at)?;
+    let row = journal::open(tx, project, &New { kind: journal::WAKE, what: event.kind.what(), task: event.task.as_deref(), session: event.session.as_deref(), ..New::default() }, now)?;
     tx.execute("INSERT INTO boss_wakes (project, kind, about, stay, data, row, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        (project, event.kind.word(), about(event.kind, &event.of), event.stay, event.data.to_string(), row, at)).map_err(sql)?;
+        (project, event.kind.word(), about(event.kind, &event.of), event.stay, event.data.to_string(), row, event.at)).map_err(sql)?;
     Ok(true)
 }
 
-/// The owner's remark `remark` on row `on` of `project`'s journal wakes its Boss, on or not, in the remark's transaction;
-/// a project deleted since has its rows still, and no Boss.
-pub(super) fn remarked(tx: &Transaction, project: &str, on: i64, remark: i64, at: i64) -> Result<(), String> {
+/// The owner's remark `remark`, `text`, on row `on` of `project`'s journal wakes its Boss, on or not, in the remark's
+/// transaction; a project deleted since has its rows still, and no Boss. The wake holds the words: the row may go with its
+/// 180 days before the Boss is on.
+pub(super) fn remarked(tx: &Transaction, project: &str, on: i64, remark: i64, text: &str, at: i64) -> Result<(), String> {
     if !there(tx, "SELECT EXISTS (SELECT 1 FROM projects WHERE id = ?1)", [project])? {
         return Ok(());
     }
-    raise(tx, project, &Event { kind: Kind::Remark, of: remark.to_string(), stay: None, session: None, task: None, data: json!({"row": on, "remark": remark}) }, at).map(drop)
+    let row: String = tx.query_row("SELECT what || coalesce(', ' || coalesce(task, session), '') FROM boss_journal WHERE id = ?1", [on], |r| r.get(0)).map_err(sql)?;
+    raise(tx, project, &Event { kind: Kind::Remark, of: remark.to_string(), stay: None, session: None, task: None, data: json!({"row": on, "of": row, "text": text}), at }, at).map(drop)
 }
 
 /// `project`'s wakes that wait, the oldest first.
 fn waiting(tx: &Transaction, project: &str) -> Result<Vec<Wake>, String> {
-    let all = ops::rows(tx, "SELECT id, kind, stay, data, tries, typed_at, at FROM boss_wakes WHERE project = ?1 AND state = 'waiting' ORDER BY id", [project], |r| {
+    let all = ops::rows(tx, "SELECT id, kind, stay, data, tries, typed_at, at FROM boss_wakes WHERE project = ?1 AND state = 'waiting' ORDER BY at, id", [project], |r| {
         let kind = r.get::<_, String>(1)?;
         let Some(kind) = Kind::ALL.into_iter().find(|k| k.word() == kind) else { return Ok(None) };
         let data = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
@@ -161,6 +166,12 @@ fn sorted(tx: &Transaction, project: &str) -> Result<(Vec<Wake>, Vec<Gone>), Str
     Ok((standing, gone))
 }
 
+/// The open tasks of the session in pane `key`, those of `project` alone: one it holds of another is not this Boss's to hear.
+fn tasks_of(tx: &Transaction, project: &str, key: &str) -> Result<Vec<Task>, String> {
+    let all = marks::of_session(tx, key)?.iter().map(|id| ops::get(tx, id)).collect::<Result<Vec<_>, _>>()?;
+    Ok(all.into_iter().filter(|t| t.project == project).collect())
+}
+
 /// The wakes that wait and still have their cause; the others end, their rows say why.
 fn standing(tx: &Transaction, project: &str, at: i64) -> Result<Vec<Wake>, String> {
     let (standing, gone) = sorted(tx, project)?;
@@ -168,12 +179,18 @@ fn standing(tx: &Transaction, project: &str, at: i64) -> Result<Vec<Wake>, Strin
     Ok(standing)
 }
 
+/// Whether each wake of `told` waits and has its cause still: what was gathered for them may be told.
+pub(super) fn stand(tx: &Transaction, project: &str, told: &Told) -> Result<bool, String> {
+    let (standing, _) = sorted(tx, project)?;
+    Ok(told.wakes.iter().all(|id| standing.iter().any(|w| w.id == *id)))
+}
+
 /// Why `wake` has nothing to tell any more.
 fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'static str>, String> {
-    if wake.stay.is_some() && !there(tx, "SELECT EXISTS (SELECT 1 FROM session_stays WHERE id = ?1 AND ended_at IS NULL)", [wake.stay])? {
-        return Ok(Some("the session closed, or left the project"));
-    }
     let data = &wake.data;
+    if wake.stay.is_some() && !there(tx, &format!("SELECT EXISTS (SELECT 1 {} AND s.id = ?2 AND c.id = ?3)", find::IN_FRONT), (project, wake.stay, data["conversation"].as_i64()))? {
+        return Ok(Some("the session closed, left the project, or began another conversation"));
+    }
     Ok(match wake.kind {
         Kind::Turn => {
             let over = "SELECT EXISTS (SELECT 1 FROM last_turns WHERE conversation = ?1 AND turn = ?2 AND how IS NOT NULL)";
@@ -184,7 +201,7 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             (entered.map(|e| e.event).as_deref() != data["event"].as_str()).then_some("the task waits no more, or anew")
         }
         Kind::Silent => quiet::still(tx, data)?.is_empty().then_some("the subagent went on, or ended"),
-        Kind::Remark => (!there(tx, "SELECT EXISTS (SELECT 1 FROM boss_remarks WHERE id = ?1)", [data["remark"].as_i64()])?).then_some("its row went with its 180 days"),
+        Kind::Remark => None,
     })
 }
 
