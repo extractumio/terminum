@@ -25,7 +25,7 @@ use crate::tmux::{PaneState, Server};
 
 /// Whether terminum's hooks are in place for `kind` on this Mac (AC-121).
 pub(super) fn hooks_there(kind: &str) -> bool {
-    if crate::config::test_store() {
+    if cfg!(test) || crate::config::test_store() {   // a test never asks the machine it runs on
         return true;
     }
     crate::cli::Ctx::from_env("terminumd").is_ok_and(|ctx| crate::cli::agentsetup::installed(&ctx, kind))

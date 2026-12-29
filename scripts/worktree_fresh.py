@@ -45,7 +45,7 @@ PIPELINE = {"CLAUDE.md", "Makefile", ".claude/settings.json", "scripts/check_all
             "scripts/worktree.py", "scripts/worktree_fresh.py", "scripts/cargo_profile.py", "scripts/tree_builds.py",
             "scripts/process_cwd.py", "scripts/test_scripts.py",
             "scripts/check_logs.py", "scripts/log_sink.rs", "terminumd/src/logs/rotation.rs", "terminumd/src/fslock.rs",
-            "scripts/check_slots.py", "scripts/live_slots.py"}
+            "scripts/check_slots.py", "scripts/live_slots.py", "scripts/rustc_slots.py", ".cargo/config.toml"}
 
 
 def behind_words(cwd):

@@ -8,9 +8,9 @@ import "./pop.js";
 import { pageColors } from "./contrast.js";
 import { withScheme } from "./schemes.js";
 import { askConfirm } from "./dialogs.js";
-import { sessionUrl, takeSelection } from "./tasklink.js";
+import { sessionUrl } from "./tasklink.js";
 import { taskWindow } from "./kanbanwin.js";
-import { taskAddress } from "./kanbanroute.js";
+import { openAsked, taskAddress } from "./kanbanroute.js";
 import { taskForm } from "./kanbanform.js";
 import { archivedWindow } from "./kanbanarchive.js";
 import { spentLine, usageWords } from "./kanbanspend.js";
@@ -270,14 +270,15 @@ function send(m) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(m));
   else say("Not connected");
 }
-const openSession = (key) => { location.href = sessionUrl(key); };
+const leaving = (go) => async (to) => { if (await windowed.mayLeave()) go(to); };   // from an agent's window, over a task's
+const openSession = leaving((key) => { location.href = sessionUrl(key); });
 const folds = foldedCards((id) => openTask(id));
 const side = boardSessions({ chosen: () => filters().project, openTask, send, narrow, newSession: (p) => p && newSession(projectOf(p.id) ?? p), project: projectOf, agents: () => meta.agents ?? [], readings: () => readings });
 const runs = runWindow({ addAgent: (project) => agents.add(project), noFolder: askFolder, done: (waits) => { if (waits) say(waits); readSoon(); } });
 const composer = sessionComposer({ getMeta: () => meta, dragging: () => dragging, started: readSoon });
 const agents = agentsSection({ getMeta: () => meta, chosen: () => filters().project, reload: loadMeta, slots: () => slots, liveRow: (key) => liveRows.get(key), composer,
   refreshQueue: async (id) => { const got = await load(); return got ? (got.queue?.[id] ?? []) : undefined; },
-  dragging: () => dragging, given: () => dragging ?? (picked.size ? pickedTasks() : null), run: runThem, openSession, readings: () => readings, openTask });
+  dragging: () => dragging, given: () => dragging ?? (picked.size ? pickedTasks() : null), run: runThem, openSession, readings: () => readings, openTask: leaving((id) => openTask(id)) });
 $("sesscompose").before(agents.box);            // the pool's cards, then + Session's dock under them (AC-204)
 const scheduled = scheduledSection({ getMeta: () => meta, chosen: () => filters().project, openTask });
 $("schedbar").append(scheduled.box);
@@ -387,7 +388,7 @@ const project = projectWindow({ getMeta: () => meta, reload: loadMeta, agents, a
 /** What goes by the pool and the projects shown. */
 const drawPool = () => { agents.draw(); side.limits.draw(); scheduled.draw(); project.refresh(); auto.draw(); };
 const needs = taskLines($("asks"), (id) => openTask(id), say, projectOf);
-const windowed = taskWindow({ getMeta: () => meta, runs, openTask, newSubtask: (t) => form.open({ parent: t.id, project: t.project }), openSchedule: (key) => scheduled.openKey(key) });
+const windowed = taskWindow({ getMeta: () => meta, runs, openTask, newSubtask: (t) => form.open({ parent: t.id, project: t.project }), openSchedule: (key) => scheduled.openKey(key), openAgent: (id) => agents.openId(id) });
 const address = taskAddress({ windowed, needs });
 const form = taskForm({ getMeta: () => meta, getFilter: filters, onMade: madeHidden, onRun: runMade, slots: () => slots });
 
@@ -492,9 +493,4 @@ columnsRead = true;
 await Promise.all([load(), scheduled.load()]);
 address.route();
 onIncidents((items) => { incidents = items; draw(); });
-const asked = new URLSearchParams(location.search);
-if (asked.get("new") === "1") {
-  form.open({ session: asked.get("session"), project: asked.get("for"), parent: asked.get("parent") ?? undefined, text: takeSelection() });
-  for (const k of ["new", "session", "for", "parent"]) asked.delete(k);
-  history.replaceState(null, "", `/kanban/${asked.size ? `?${asked}` : ""}`);
-}
+openAsked({ form, agents, scheduled });

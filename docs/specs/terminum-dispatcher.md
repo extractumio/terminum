@@ -125,6 +125,7 @@ Scenario: AC-121 happy path — Run in the task's window
   And its agent is known and has room: the task's Agent, else the last one chosen for its project, else the pool's only one
   When the user presses Run in its window
   Then the run starts at once on that agent, named in Run's title, the comment being written as the human's message; no dialog opens and the task's window closes
+  And an Agent chosen in that window just before the press is the one it starts on; the agent Run's title names gone from the pool since, RUN's window asks, never another agent silently
   When an agent wrote part of its text, or it brings subtasks, or no agent is known, or the agent is at its limit (AC-169)
   Then the dialog above opens, nothing sent: an agent's words are read before they go
   When terminumd refuses the start, or finds no room after all
@@ -288,9 +289,16 @@ Scenario Outline: AC-137 failure — refused where it was typed
     | no project, by a request | An agent needs a project. |
     | no command | An agent needs a command. |
     | a command of 1,001 characters | An agent's command is 1000 characters at most. |
+    | "codex", "/opt/homebrew/bin/codex" or "env X=1 codex" under Claude Code | This command starts Codex, and Kind is Claude Code: change one of them. |
+    | "claude --model opus" under Codex | This command starts Claude Code, and Kind is Codex: change one of them. |
     | a command holding a line break, another control character, or a character that hides what it reads | An agent's command is one line, with no control or invisible characters. |
     | 0 or 101 at once | At once is 1 to 100. |
     | a limit that is no positive number | A limit is a positive number of million tokens, or empty. |
+
+Scenario: AC-137 edge — a command terminum cannot judge
+  When the user keeps, under Claude Code, a function's or a script's name (claude-work, codex-as-claude) or a command that begins with another program (nice codex)
+  Then it is kept as typed: only a command whose first word, after env, exec or a variable's assignment, is the other kind's program is refused
+  And an agent kept so before terminum judged it stays, its window saying those words as it opens
 
 Scenario: AC-137 failure — not an agent's to change
   When an agent calls any tool of `terminum mcp`
@@ -1701,8 +1709,9 @@ Scenario: AC-156 happy path — the operator changes it
   Given API-12's session started with "claude" and is closed, its conversation known
   When the operator changes Opus reviewer's command to "myclaude" and the human presses RUN
   Then the conversation resumes with "myclaude --resume <id>": the pool's command as it is now
-  When the agent was deleted since
+  When the agent was deleted since, or its Kind is another now
   Then the run's own command resumes it (AC-141)
+  But with its Kind another and no conversation known (its session did not start), RUN starts a new session on the agent as it is now
 
 Scenario: AC-156 edge — what its window says
   When the operator opens an agent's window
@@ -2996,7 +3005,7 @@ Depends on `terminum-kanban.md`'s Stage 1. All three stages belong to terminum's
 
 - [x] AC-121 — `web/test/e2e_taskrun.mjs` (Run in the task's window: at once, or the dialog for an agent's words, subtasks, no agent, no room, a refusal), `cargo test dispatcher::press` (a linked session holds RUN only while open; its server not read now is said), `cargo test lists::` (a pane open, then closed, on a real tmux), `cargo test dispatcher::screen`, `cargo test tmux::control` (the gate's guarded paste and Enter get their own answers), `web/test/e2e_livedispatcher.mjs` on `scripts/fake_agent.py`; on the real programs, outside every gate as it spends model calls: `TM_TEST_REAL_AGENTS=1 TM_TEST_CLOCK_SCALE=1 node web/test/e2e_live.mjs board` (`TM_TEST_REAL_CODEX=1` too); `SECURITY.md` carries Dispatcher's typing
 - [x] AC-138 — `cargo test dispatcher::giveup` (guarded Esc and fixed stop prompt, native Claude/Codex stand-ins, refusal paths and durable tool notice), `cargo test dispatcher::runs`, `cargo test dispatcher::press`, `cargo test tasks::agents`, `web/test/e2e_liveboardagents.mjs`, `web/test/e2e_liveschedules.mjs` (`node web/test/e2e_live.mjs folded`: wide then phone, RUN's close controls and keyboard Run through a held board refresh), `web/test/cardstate.test.mjs` (a dot at work)
-- [x] AC-137 — `cargo test tasks::agents`, `cargo test tasks::store` (`ac137_one_pool_s_agents_each_go_to_a_project`), `cargo test tasks::auto` (`ac137_a_task_names_an_agent_of_its_own_project_alone`), `cargo test roles`, `cargo test cli::mcp`, `cargo test auth::checks`, `web/test/e2e_liveboardagents.mjs`, `web/test/astyped.test.mjs`, `SECURITY.md` carries a project agent's command
+- [x] AC-137 — `cargo test tasks::agents` (the other kind's program refused, each form of its command, one kept before said), `web/test/e2e_boardrail.mjs` (that one's window), `cargo test tasks::store` (`ac137_one_pool_s_agents_each_go_to_a_project`), `cargo test tasks::auto` (`ac137_a_task_names_an_agent_of_its_own_project_alone`), `cargo test roles`, `cargo test cli::mcp`, `cargo test auth::checks`, `web/test/e2e_liveboardagents.mjs`, `web/test/astyped.test.mjs`, `SECURITY.md` carries a project agent's command
 - [x] AC-122 — `cargo test dispatcher::hooks`, `cargo test dispatcher::acts` (RUN cancels a waiting close already decided), `cargo test ac122_save_twice` (Save, Save, Run through the real task routes and private tmux, then no replay), `cargo test codex_run_` (RUN after hook review and the missing-session diagnostic, through the task routes and private tmux), `web/test/e2e_taskrun.mjs` (all columns, held sessions, queue and refusals; one press in the task's window, Run from scratch), `web/test/e2e_livewaiting.mjs` (answer before closing and Save, Save, Run, `e2e_live.mjs waiting`), `web/test/e2e_livedispatcher.mjs` (answer after closing), `web/test/e2e_livearchived.mjs` (a human's prompt restores archived DONE and IN PROGRESS cards), `cargo test messages::own` (a turn it scheduled itself), `cargo test cli::hook` (its scheduled prompt and source), its real run as AC-121's
 - [x] AC-209 — `cargo test tasks::notify` (the words, plain names, who hears, several and edited comments, an ended session, the marks, a comment's way end to end), `cargo test tasks::tell` (lines not heard go again), `cargo test dispatcher::carry`, `cargo test dispatcher::press` (`ac209_a_fresh_start_carries_the_humans_and_the_manager_s_comments_and_counts_the_agents`, the press's message once, an answer once), `web/test/e2e_taskwin.mjs` (`node web/test/e2e_all.mjs webTaskWin`: each comment's mark), `scripts/e2e_comment_notice.py` (real terminum hook commands with synthetic events for both agents: tool context, idle prompt context, older hooks' fallback and Heard on the task, a pane closed without SessionEnd, and a restart with a notice waiting)
 - [x] AC-123 — `cargo test dispatcher::plan` (idle time stopped in INTEGRATION), `cargo test dispatcher::hooks` (a request's turn and its Stop), `cargo test dispatcher::walk` (every footer kind; a red Verify after two hours, its return and fresh request and hour after a store reload), `cargo test dispatcher::start`, `cargo test tasks::tools`, `web/test/e2e_livedispatcher.mjs` with the test clock (receipt after Enter, checked in landing smoke too, then FAILED an hour later), `web/test/e2e_livebackground.mjs` (a monitor-only run past the idle hour; `node web/test/e2e_live.mjs background`), `scripts/e2e_remote_tasks.py`

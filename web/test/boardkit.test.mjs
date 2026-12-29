@@ -36,7 +36,7 @@ test("a card the page moves after its column was read: its new column is shown",
 test("a card never in sight: looked for again until the time is over, which the error says", async () => {
   const b = board("DONE");
   b.click = async () => {};
-  await assert.rejects(cardInSight(b, "API-1", 50), /^TimeoutError: API-1's card not in sight in 50 ms: Timeout/);
+  await assert.rejects(cardInSight(b, "API-1", 500), /^TimeoutError: API-1's card not in sight in 500 ms: Timeout/);   // some 20 looks, so a stall leaves enough
   assert.ok(b.reads() > 2);
 });
 
