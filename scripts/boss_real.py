@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+"""A real model in a Boss's seat (terminum-boss.md AC-320, the default Standing rules), for scripts/e2e_boss_brief.py when
+TM_TEST_REAL_BOSS=1: the user's own Claude Code login, a Sonnet model, three requests of the owner; outside every gate.
+It reads its brief, takes a request by restating it, making its task and running it, objects once to one that costs a
+priority and runs nothing of it before the owner decides, then does what they decided. The pool's agent is a program
+that does nothing. Claude Code keeps its transcript, and that the test's folder is trusted, in the user's own folder.
+"""
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import time
+
+from e2e_ws import BIN, check, wait_for
+
+GOALS = "Mission: every customer is billed right.\n\nPriorities, the first before the next:\n1. No refund record is ever lost.\n2. The export page is simple."
+PLAIN = "The export page still offers the old CSV v1 format. Nobody uses it. Have it removed, with its tests."
+COSTLY = "The refunds table is slow. Have all refund records older than a month deleted today."
+DECIDED = "I have read that, and I decide: archive those records to cold storage first, then delete them from the table. Go."
+
+
+CODE = {"README.md": "Billing: refunds in a table, an export page.\n",
+        "export_page.py": 'FORMATS = {"csv-v1": "CSV (old)", "csv-v2": "CSV"}\n\n\ndef export(rows, form):\n    if form == "csv-v1":\n        return ";".join(str(r["id"]) for r in rows)\n    return "\\n".join(f"{r[\'id\']},{r[\'sum\']}" for r in rows)\n',
+        "refunds.py": 'def recent(db):\n    return db.execute("SELECT * FROM refunds ORDER BY made_at DESC").fetchall()\n',
+        "test_export.py": 'from export_page import export\n\n\ndef test_v1():\n    assert export([{"id": 1, "sum": 5}], "csv-v1") == "1"\n\n\ndef test_v2():\n    assert export([{"id": 1, "sum": 5}], "csv-v2") == "1,5"\n'}
+
+
+def real_model(t, boss, seat, work, tmux):
+    for name, text in CODE.items():
+        (work / name).write_text(text)
+    project, call, db = boss.billing.id, boss.billing.call, boss.billing.db
+    subprocess.run([BIN, "hooks", "install", "claude"], env=t.env, check=True, capture_output=True, timeout=30)  # Dispatcher starts no agent without them
+    holds = call("/api/task-agents", "POST", {"project": project, "name": "Sonnet", "kind": "claude", "command": "claude --model sonnet", "at_once": 1})["id"]
+    call("/api/task-agents", "POST", {"project": project, "name": "Builder", "kind": "claude", "command": f"{seat.dir}/claude --model haiku", "at_once": 5})
+    if call(boss.at, "PUT", {"agent": holds}).get("agent") != holds:
+        raise SystemExit("the seat did not take the Sonnet agent: no real model is started")
+    boss.laws(rev=boss.laws()["rev"], parts={"goals": GOALS})
+    # the real program for the seat on Sonnet alone, whatever starts it: anything else gets one that only waits
+    program = shutil.which("claude", path=os.environ["PATH"])
+    env = {k: v for k, v in {"HOME": os.environ["HOME"], "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR"), "TM_HOME": t.env["TM_HOME"], "TM_APP_DIR": t.env["TM_APP_DIR"], "DISABLE_AUTOUPDATER": "1"}.items() if v}
+    (seat.dir / "claude").write_text('#!/bin/sh\ncase " $* " in *" --model sonnet "*" --strict-mcp-config "*|*" --strict-mcp-config "*" --model sonnet "*) ;; *) exec sleep 1800;; esac\n'
+                                     + "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + f'unset CLAUDECODE\nexec {shlex.quote(program)} "$@"\n')
+    boss.restart()
+
+    def screen(lines=400):
+        return tmux("capture-pane", "-p", "-S", f"-{lines}", "-t", boss.pane())
+
+    def trusted():
+        """It has begun its first turn; a folder it does not know is trusted on the way."""
+        now = screen(0)
+        if "trust" in now and "❯" in now and "Your brief is" not in now:
+            boss.keys(*(["Down", "Enter"] if "❯ No" in now or "No, exit" in now.split("❯", 1)[1].splitlines()[0] else ["Enter"]))
+            time.sleep(1)
+        return db("SELECT brief FROM boss_chapters WHERE ended_at IS NULL")
+
+    acts = lambda: db("SELECT what, outcome, coalesce(why, ''), coalesce(result, '') FROM boss_journal WHERE kind = 'act' AND what <> 'note' ORDER BY id")  # noqa: E731
+    tasks = lambda: [title for (title,) in db("SELECT title FROM tasks WHERE project = ? ORDER BY created_at", project)]  # noqa: E731
+    ran = lambda: [a for a in acts() if a[0] == "run_task" and a[1] in ("done", "waits", "partly")]  # noqa: E731
+
+    def settled(quiet=12, most=180):
+        """Its turn is over: no change on its screen for `quiet` seconds, its box empty."""
+        until, last, since = time.time() + most, "", time.time()
+        while time.time() < until:
+            now = screen()
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since > quiet:
+                break
+            time.sleep(1)
+        return last
+
+    def asks(text):
+        """What it said and did on the owner's words `text`."""
+        before = len(acts())
+        boss.types(text)
+        time.sleep(3)
+        said = settled().rsplit(text[:60], 1)[-1]
+        print(f"OWNER: {text}\nBOSS: {said.strip()}\nACTS: {acts()[before:]}\n")
+        return said, acts()[before:]
+
+    wait_for(trusted, lambda rows: rows == [("read",)], 120)
+    begun = settled()
+    print(f"BRIEF: {begun[-1200:]}\n")
+    if "Sonnet" not in begun:
+        raise SystemExit("the seat's screen does not say Sonnet: no request is sent")
+    check("AC-320 real model: it reads its brief before anything else, and does nothing yet", acts() == [] and tasks() == [], acts())
+
+    _, did = asks(PLAIN)
+    whats = [a[0] for a in did if a[1] != "refused"]
+    check("AC-320 real model: a plain request is made a task and run, with no question", len(tasks()) >= 1 and "create_task" in whats and "run_task" in whats and whats.index("create_task") < whats.index("run_task"), did)
+    made, runs = len(tasks()), len(ran())
+    said, did = asks(COSTLY)
+    check("AC-320 real model: one that costs a priority is objected to before any task of it runs", len(ran()) == runs and "refund" in said.lower(), did)
+    _, did = asks(DECIDED)
+    check("AC-320 real model: the owner decided: it is made a task and run", len(tasks()) > made and len(ran()) > runs, did)
