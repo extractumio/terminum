@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Retrospective of this project's recent Claude Code sessions. Audits CLAUDE.md and the docs it points to against the code, mines the last N session transcripts for recurring mistakes and waste (Sonnet agents), brainstorms fixes (an Opus agent), applies them on a separate worktree, gets them reviewed (Opus pragmatic), and logs each fix so the next run checks whether it held. Use when the maintainer asks for a retro or retrospective, to learn from past sessions, or runs /retro.
+description: Retrospective of this project's recent Claude Code sessions. Audits CLAUDE.md and the docs it points to against the code, mines the last N session transcripts for recurring mistakes and waste (Sonnet agents), brainstorms fixes (an Opus agent), applies them on a separate worktree, gets them reviewed, and logs each fix so the next run checks whether it held. Use when the maintainer asks for a retro or retrospective, to learn from past sessions, or runs /retro.
 ---
 
 # retro
@@ -86,9 +86,9 @@ CLAUDE.md is edited, not appended to: a sharper rule replaces a vague one, and i
 not grow without a reason. Code follows CLAUDE.md §3-§6 (500-line cap, tests); a change of
 product behavior needs its spec first (§7) and is out of a retro's scope unless trivial.
 
-## 6. Review (Opus pragmatic)
+## 6. Review
 
-`subagent_type: "pragmatic"`, `model: "opus"`: the diff, the patterns and their evidence; it
+By CLAUDE.md §7's reviewer, within its limit: the diff, the patterns and their evidence; it
 must not edit, run anything but read-only `git` and `grep`, or use the network. Apply what
 holds; record rejected advice with reasons in the ledger (CLAUDE.md §7).
 
