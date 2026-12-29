@@ -539,6 +539,7 @@ Scenario: AC-113 happy path — a session closes
     | "Its session closed with this task open, without a result; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it." |
     | "Its session closed with this task open, without a result: its tmux server started anew." |
   And a run's task says so of its window: "Its window was closed by <who>.", "Its window was closed; terminum has no record of who closed it: its shell may have ended (exit, Ctrl+D), or tmux closed it.", or while it starts "Session did not start: its window was closed by <who>", "… its window is gone"
+  And a task linked to another session while the close was on its way goes on there; a close whose tmux server was started anew meanwhile closes nothing: "Not closed: its tmux server was reconnected meanwhile, and another window may have its place. Look and close it again."
   And the first who closed it is named, also when its tmux server ended with it, its last session; a close that failed or that tmux did not answer names nobody, the log says who asked; who closed a session is held in memory, so a terminumd restarted before the reason is written has no record either
   And closing a pane holding an open task names it in the ask: "Close the session api? API-12 is open in it."
 ```

@@ -84,6 +84,8 @@ pub async fn close(app: &Shared, key: &str, who: &str) -> Result<(), String> {
     tokio::spawn(async move { close_now(&app, &key, &who).await }).await.map_err(|e| format!("Not closed: {e}"))?
 }
 
+const RECONNECTED: &str = "Not closed: its tmux server was reconnected meanwhile, and another window may have its place. Look and close it again.";
+
 /// `who` is known before tmux is asked, as its list may lack the pane before its answer is here. A close that failed names
 /// nobody; the log keeps who asked and why it failed.
 async fn close_now(app: &Shared, key: &str, who: &str) -> Result<(), String> {
@@ -91,9 +93,11 @@ async fn close_now(app: &Shared, key: &str, who: &str) -> Result<(), String> {
     let before = closers.who(key);
     closers.asked(key, who);
     // what stands in it, read first: a server that ends with it takes its links along
-    let pane = key.to_string();
+    let connection = || app.tmux.resolve(key).map(|(server, _)| server.epoch());
+    let (seen, pane) = (connection(), key.to_string());
     let stood = super::store(app, move |tx| Stood::read(tx, &pane)).await;
-    let done = crate::page::sessions::kill(app, key).await;
+    // a server started anew while the store was read gives the same key to another window
+    let done = if connection() == seen { crate::page::sessions::kill(app, key).await } else { Err(RECONNECTED.to_string()) };
     match &done {
         Ok(()) => {
             closers.did(key, who);
@@ -144,7 +148,14 @@ impl Stood {
             runs::save(tx, &run)?;
             acts.into_iter().try_for_each(|act| super::walk::written(tx, &mut run, act).map(drop))?;
         }
-        self.tasks.iter().try_for_each(|task| gone(tx, task, (key, Some(who)), now).map(drop))
+        for task in &self.tasks {
+            // one linked to another session meanwhile, by a human or as its server was restored, is that one's
+            let elsewhere = ops::get(tx, task)?.session.is_some_and(|other| other != key);
+            if !elsewhere {
+                gone(tx, task, (key, Some(who)), now)?;
+            }
+        }
+        Ok(())
     }
 }
 

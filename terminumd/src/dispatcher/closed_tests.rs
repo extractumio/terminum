@@ -168,6 +168,50 @@ async fn ac205_a_close_stops_the_resume_that_is_being_prepared() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A task linked elsewhere while its session's close was on its way belongs there: it goes on; one not linked at all fails.
+#[test]
+fn ac113_a_task_linked_elsewhere_meanwhile_does_not_fail_with_the_closed_session() {
+    crate::tasks::store::Store::open(crate::testutil::fresh_store_path("closed-relinked")).with(|tx| {
+        let other = format!("{PREFIX}%9");
+        for (pane, then, status) in [("%1", None, "FAILED"), ("%2", Some(Some(other.as_str())), "IN PROGRESS"), ("%3", Some(None), "FAILED")] {
+            let key = format!("{PREFIX}{pane}");
+            let t = ops::create(tx, HUMAN, NewTask { title: format!("in {pane}"), ..Default::default() }, 1)?;
+            ops::link(tx, HUMAN, &t.id, Some(&key), 1)?;
+            ops::move_to(tx, HUMAN, &t.id, "IN PROGRESS", 1)?;
+            let stood = Stood::read(tx, &key)?;
+            if let Some(link) = then {
+                ops::link(tx, HUMAN, &t.id, link, 2)?;
+            }
+            stood.end(tx, &key, "alex", 3)?;
+            assert_eq!(ops::get(tx, &t.id)?.status, status, "{pane}");
+        }
+        Ok(())
+    }).unwrap();
+}
+
+/// A server that ended while the close waited for the store comes back with other windows under the same keys: none is closed.
+#[tokio::test]
+async fn ac113_a_close_does_not_reach_a_window_of_a_server_started_meanwhile() {
+    let (root, app) = crate::testutil::app_with_tasks("closed-reconnected");
+    let key = format!("tmux:local:{}:%1", app.tmux.local.socket);
+    let (busy, wait) = (app.clone(), std::sync::mpsc::channel::<()>());
+    let (held, holds) = std::sync::mpsc::channel();
+    let store = std::thread::spawn(move || busy.tasks.with(|_| { held.send(()).unwrap(); wait.1.recv().unwrap(); Ok(()) }));
+    holds.recv().unwrap();
+    let (at, closed) = (app.clone(), key.clone());
+    let close = tokio::spawn(async move { close(&at, &closed, "alex").await });
+    while app.dispatcher.closers.who(&key).is_none() {
+        tokio::task::yield_now().await;
+    }
+    app.tmux.local.generation.fetch_add(1 << 32, std::sync::atomic::Ordering::Relaxed);
+    wait.0.send(()).unwrap();
+    assert_eq!(close.await.unwrap().unwrap_err(), RECONNECTED);
+    assert_eq!(app.dispatcher.closers.who(&key), None, "nobody closed it");
+    store.join().unwrap().unwrap();
+    drop(app);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn ac205_a_run_whose_window_closed_says_who_closed_it() {
     let gone = |who: Option<&str>| Facts { pane: false, closed_by: who.map(str::to_string), identity: Some("a1".into()), ..Default::default() };
