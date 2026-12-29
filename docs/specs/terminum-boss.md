@@ -97,8 +97,10 @@ Scenario: AC-318 happy path — turned on
 
 Scenario: AC-318 happy path — it lives with the project
   Given Billing's Boss is on
-  When terminumd restarts, the machine reboots or the seat's agent exits
+  When the machine reboots, the seat's terminal is closed or its agent exits
   Then within a minute the seat runs again in the same row, a new chapter (AC-325), and the journal says "Seat restarted: <cause>"
+  When terminumd restarts while the seat's agent runs
+  Then the agent goes on with its conversation: the same row, the same chapter
   When three starts fail within 10 minutes (no session start reported, as with a spent subscription)
   Then terminumd stops trying; the row says "The Boss does not start: <cause> · Restart" and a critical report says so once (DEP-321)
 
@@ -692,7 +694,6 @@ sequenceDiagram
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
 | AC-320…334 | Server, page | Not built: the seat starts with no brief and no constitution, gets no look and no wake, and its presses and acts are lines of the log (`boss.tool`, `boss.seat`), not rows of a journal; a call's `why` is asked for and kept nowhere. | `terminumd/src/boss/` |
-| AC-318 | Server | The seat's agent that outlives terminumd's own restart in tmux goes on with its conversation: only an agent that ended, or a pane that closed, is started anew with a new chapter. | `due` in `terminumd/src/boss/mod.rs` |
 | AC-318 | Server, page | The answer about production is kept and shown, and nothing is held by it: its lines and its hold are AC-327's. The tab says so. | `production` in `terminumd/src/boss/seat.rs` |
 | AC-318 | Server | Only a project of the server's own machine has a Boss: a host's project is refused at Turn on. | `refused` in `terminumd/src/boss/seat.rs` |
 | AC-319 | Server | Of the tools of a turn terminumd started, those of the cases not built are no tools yet: get_brief, note, list_sessions, get_session, get_history, get_item, search_history, ask_status, list_files, read_file, search_files, expect, ask_owner; send_to_session answers as a manager's other tools do. Every turn counts as terminumd's until AC-333 is built, so a manager's tools are found and never run. No question is answered by a rule yet (AC-326): run_task is refused on every task whose question no human answered, on its main task, and on another task its live session holds. | `terminumd/src/roles/boss.rs` |
@@ -799,7 +800,7 @@ it read, with the owner there to see it.
 
 ## 11. Checklist with Definition of Done
 
-- [x] AC-318 — the seat's start, its restart after the agent's exit, a closed pane and terminumd's restart, three failed starts with one critical report, a second seat and off on a private tmux in `scripts/e2e_boss.py`; what each look decides, a restored tmux and the store in `boss::tests`; no hand of a manager's send_to_session and close_session, a page, Restore again or the idle exit on it in `scripts/e2e_boss.py` and `roles::boss::tests`; the row, its menu and the tab in `webBoss` of `web/test/e2e_all.mjs`, wide and phone.
+- [x] AC-318 — the seat's start, its restart after the agent's exit and a closed pane, its agent going on over terminumd's restart, three failed starts with one critical report, a second seat and off on a private tmux in `scripts/e2e_boss.py`; what each look decides, a restored tmux and the store in `boss::tests`; no hand of a manager's send_to_session and close_session, a page, Restore again or the idle exit on it in `scripts/e2e_boss.py` and `roles::boss::tests`; the row, its menu and the tab in `webBoss` of `web/test/e2e_all.mjs`, wide and phone.
 - [x] AC-319 — the role's tools, `why`, its reach, its words, the owner's questions, archives and secrets left out in `roles::boss::tests` and `dispatcher::press::boss_tests`; the command line and the process it started in `boss::start::tests`; a seat's own agent, one started with a shell in its pane, a call from outside it and the log's line in `scripts/e2e_boss.py`, a stand-in for the agent. Which kinds can hold the seat: AS-321.
 - [ ] AC-320 — the tab's save and limits in `web/test/e2e_all.mjs`; the brief's order in `terminumd` tests.
 - [ ] AC-321 — a row per act in the call's transaction, no tool that edits, in `terminumd` tests; the panel in `web/test/e2e_all.mjs`.

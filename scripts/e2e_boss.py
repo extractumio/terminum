@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """A project's Boss (terminum-boss.md AC-318, AC-319) against a private terminumd and tmux, scripts/fake_seat.cjs
 standing in for Claude Code: turned on it runs as the project's session on terminumd's own command line, is told it is
-the Boss and gets its tools alone; a second seat is refused; it starts again after its agent's exit, terminumd's
-restart, a closed pane and a tmux started anew; three failed starts stop it with one critical report; another process
+the Boss and gets its tools alone; a second seat is refused; it starts again after its agent's exit, a closed
+pane and a tmux started anew, and goes on over terminumd's restart; three failed starts stop it with one critical report; another process
 in its pane gets no tool; turned off it has none at once and its agent is asked to exit.
 
     python3 scripts/e2e_boss.py      (needs terminumd built: cd terminumd && cargo build)

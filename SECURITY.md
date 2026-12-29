@@ -238,7 +238,7 @@ Supervisor's switch, level and tiers stay yours. It also writes, changes and del
 ### A project's Boss
 
 Off until you turn it on in a project's window (`terminum-boss.md` and its §9). terminumd then keeps one session for the project,
-starts it again after an exit, its own restart or a reboot (three failed starts in 10 minutes stop that), and its agent acts on the
+starts it again after an exit, a closed terminal or a reboot (three failed starts in 10 minutes stop that), and its agent acts on the
 project with no press of yours. Turn off takes its role away at once, also while its agent works its turn out.
 
 - **By itself** it reads the project's tasks, runs and numbers, makes and changes tasks, comments, and starts tasks on the pool's
