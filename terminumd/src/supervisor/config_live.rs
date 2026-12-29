@@ -14,6 +14,8 @@ use super::{Mode, Rule, attach::{self, Report}, config_changes, config_lifecycle
 #[derive(Debug, PartialEq, Serialize)]
 pub(super) struct Shadowed {
     pub detector: String,
+    /// What it watches, in words.
+    pub watches: &'static str,
     /// Its findings now in shadow: once live, those it finds again are raised.
     pub open: i64,
 }
@@ -34,7 +36,7 @@ pub(super) fn shadowed(tx: &Transaction, project: &str, settings: &Settings, at:
         WHERE project = ?1 AND state = 'shadow' GROUP BY detector", [project], |r| Ok((r.get(0)?, r.get(1)?)))?
         .into_iter().collect();
     Ok(Rule::ALL.iter().filter(|&&rule| eligible(settings, report.as_ref(), &weekly, rule, at))
-        .map(|rule| Shadowed { detector: rule.id().into(), open: open.get(rule.id()).copied().unwrap_or(0) }).collect())
+        .map(|rule| Shadowed { detector: rule.id().into(), watches: rule.watches(), open: open.get(rule.id()).copied().unwrap_or(0) }).collect())
 }
 
 /// The owner's Make live key: records the change, with its replay, and applies it.

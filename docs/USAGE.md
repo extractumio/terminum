@@ -966,10 +966,14 @@ work of that type. Running sessions remain available.
 
 #### Decisions and incident conversations
 
-**Decisions and reports** on the Supervisor screen links the decision cards.
-A checked, high-impact choice that belongs to you opens a **WAIT FOR HUMAN** card
-with options, evidence and the cost of waiting. Lesser decisions appear together
-in **Decisions waiting** on the Supervisor screen. A drift notice, known problem, hold or critical incident adds
+The Supervisor asks you nothing it can settle by leaving things as they are. Under **Decisions and
+reports** on its screen, **Decided without you** lists what it settled so: what happened, what stays as it
+is, and keys to choose otherwise, each with what it does. A key you press stays there with what came of it;
+work it leaves goes to a task that you or the project's manager starts. Only two things wait for you in
+**WAIT FOR HUMAN**, without end: a stuck task whose next step is yours, and the sign-off of a change that
+cannot be undone. **Decisions waiting** links them.
+
+A drift notice, known problem, hold or critical incident adds
 one comment per signal and task. The linked agent hears about the comment at its next usual hook, so the session
 whose work raised a critical incident knows of it too; an incident on a task no session is linked to adds none.
 
@@ -1103,18 +1107,19 @@ Open **Decisions and reports → Configuration changes** for the diff, replay an
 task is done, failed or archived reads as closed and comes after them. A tune
 within its band applies automatically unless the replay shows a drop over 30%
 since the detector's prior or pre-tuning configuration.
-Changes to protected detectors, open breakers and larger coverage reductions wait
-for an owner decision. Use **Apply this change** on a detector decision card.
-Paging, charter and surface-map requests direct you to the owner controls.
+Changes to protected detectors, open breakers and larger coverage reductions are not
+made: **Decided without you** lists each with what the replay found, and **Make this change**
+makes it. Paging, charter and surface-map requests there open the place where you set them.
 
 A newly enabled detector, and one terminum gains after the project attached,
 records its findings in shadow: they open no incident. **Decisions and reports →
 Detectors in shadow** lists them with their findings in shadow. **Make live** beside
 one makes it live with no rating asked; its change, with its replay and **Revert
 change**, joins Configuration changes. Only Incident level opens an incident: lower
-levels are listed or carded. An engine
+levels are listed. An engine
 request goes to the **Engine project** selected in Supervisor settings. With no
-destination selected, the request waits for the owner in the source project.
+destination selected, **Decided without you** lists it, with a key that makes the task
+in this project.
 
 A mute records its owner, reason and expiration. Temporary shadow and digest-only
 delivery use the same mute rules. A full pause, protected detector, mute over

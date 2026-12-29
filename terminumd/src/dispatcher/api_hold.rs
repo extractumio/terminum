@@ -28,8 +28,7 @@ impl Release {
     pub(in crate::dispatcher) fn divert(&self, tx: &Transaction) -> Result<Option<Kept>, String> {
         let Some(pane) = &self.pane else { return Ok(None) };
         authority::require(tx, pane, &self.project, "release_hold")?;
-        Ok(crate::supervisor::action_tasks::diverted_hold_run(tx, &self.project, self.hold, ops::now())?
-            .map(|card| Kept::DecisionCards(vec![card.task])))
+        Ok(crate::supervisor::action_tasks::diverted_hold_run(tx, &self.project, self.hold, ops::now())?.then_some(Kept::NotDone))
     }
 
     pub(in crate::dispatcher) fn check(&self, tx: &Transaction, tasks: &[Task]) -> Result<String, String> {

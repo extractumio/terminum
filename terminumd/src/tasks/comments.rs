@@ -39,6 +39,15 @@ pub(crate) fn last_question(tx: &Transaction, key: &str) -> Result<Option<i64>, 
 /// Whose comment event `e` is marked as by `comment_as` (`Voice::marked`), as SQL; NULL: its author's own.
 pub(crate) const BY: &str = "json_extract(e.data, '$.by')";
 
+/// Comment `e` is the owner's choice on the Supervisor screen (terminum-supervisor.md AC-240), as SQL: no answer to a
+/// question asked on the task itself.
+pub(crate) const FROM_SCREEN: &str = "json_extract(e.data, '$.taken') IS NOT NULL";
+
+/// The owner's choice on the Supervisor screen, kept on the task it leaves work on; `decision`: whose option it is.
+pub(crate) fn from_screen(tx: &Transaction, id: &str, text: &str, decision: i64, at: i64) -> Result<String, String> {
+    comment_with(tx, super::store::HUMAN, id, text, Some(&json!({"taken": decision})), at)
+}
+
 /// What a fresh start carries of a task's comments (terminum-dispatcher.md AC-209): the humans' and the project's
 /// manager's, oldest first, each with its author's name and whose word it is; and how many agents wrote,
 /// whose words it never carries. Dispatcher's lines are neither.
@@ -55,13 +64,13 @@ pub fn carried(tx: &Transaction, id: &str, message: Option<&str>, answered: bool
     let key = key_of(tx, id)?;
     let asked: Option<i64> = if answered { last_question(tx, &key)? } else { None };
     // an agent's words are only counted: they are not read
-    let all = rows(tx, &format!("SELECT e.rowid, u.name, u.kind, {BY}, CASE WHEN u.kind = 'human' OR {BY} IN ('manager', 'boss') THEN coalesce(e.text, '') END
+    let all = rows(tx, &format!("SELECT e.rowid, u.name, u.kind, {BY}, CASE WHEN u.kind = 'human' OR {BY} IN ('manager', 'boss') THEN coalesce(e.text, '') END, {FROM_SCREEN}
                                  FROM events e JOIN users u ON u.id = e.author WHERE e.task = ?1 AND e.kind = 'comment' AND u.kind <> 'system' ORDER BY e.at, e.rowid"),
-                   [&key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))?;
+                   [&key], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, bool>(5)?)))?;
     let mut out = Carried::default();
-    for (row, name, kind, by, text) in all {
+    for (row, name, kind, by, text, from_screen) in all {
         match text {
-            Some(_) if kind == "human" && asked.is_some_and(|q| row > q) => {}
+            Some(_) if kind == "human" && !from_screen && asked.is_some_and(|q| row > q) => {}
             Some(text) => out.theirs.push((name, Voice::marked(by.as_deref()), text)),
             None => out.agents += 1,
         }
@@ -179,8 +188,8 @@ pub fn answers(tx: &Transaction, id: &str) -> Result<Option<Vec<String>>, String
     let key = key_of(tx, id)?;
     let asked: Option<i64> = last_question(tx, &key)?;
     let Some(at) = asked else { return Ok(None) };
-    rows(tx, "SELECT e.text FROM events e JOIN users u ON u.id = e.author WHERE e.task = ?1 AND e.kind = 'comment' AND u.kind = 'human' AND e.text IS NOT NULL
-              AND e.rowid > ?2 ORDER BY e.at, e.rowid", (&key, at), |r| r.get(0)).map(Some)
+    rows(tx, &format!("SELECT e.text FROM events e JOIN users u ON u.id = e.author WHERE e.task = ?1 AND e.kind = 'comment' AND u.kind = 'human' AND e.text IS NOT NULL
+              AND e.rowid > ?2 AND NOT ({FROM_SCREEN}) ORDER BY e.at, e.rowid"), (&key, at), |r| r.get(0)).map(Some)
 }
 
 /// A human's own comment changed or deleted: a new event holds it, and the old text leaves the

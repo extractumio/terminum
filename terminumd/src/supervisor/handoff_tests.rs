@@ -118,3 +118,18 @@ async fn ac213_ac230_a_hand_off_keys_each_of_its_numbered_questions() {
     let data: Value = serde_json::from_str(&data).unwrap();
     assert_eq!(data["question"], json!({"kind": "operational", "decisions": decisions}), "each question has its keys");
 }
+
+#[tokio::test]
+async fn ac240_a_hand_off_is_asked_in_words_a_newcomer_reads() {
+    let s = setup("handoff-plain", "flow.stuck");
+    let coded = QUESTIONS.replace("the agent stopped", "flow.stuck fired: the agent stopped");
+    let refused = hand(&s, json!({"questions": coded})).await.unwrap_err();
+    assert!(refused.contains("leave out the detector name flow.stuck"), "{refused}");
+    let keys = |label: &str| json!({"questions": QUESTIONS, "kind": "operational", "recommended": "ok",
+        "options": [{"id": "ok", "label": "The page is right"}, {"id": "no", "label": label}]});
+    let refused = hand(&s, keys("Signal 0123456789abcdef0123 is wrong")).await.unwrap_err();
+    assert!(refused.contains("leave out the hash 01234567"), "{refused}");
+    assert_eq!(status(&s), "IN PROGRESS", "nothing is asked");
+    hand(&s, keys("The page is wrong")).await.unwrap();
+    assert_eq!(status(&s), "WAIT FOR HUMAN");
+}

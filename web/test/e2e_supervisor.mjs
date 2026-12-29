@@ -6,13 +6,14 @@ import { surfacePreview } from "./e2e_surface_preview.mjs";
 import { scorecardFixture, checkScorecard, outsideSettings, checkOutsideSave, SMALL_RATE, MISSING_RATE } from "./e2e_supervisor_scorecard.mjs";
 import { configFixture, checkConfiguration } from "./e2e_supervisor_config.mjs";
 import { SCORE, TEMPLATES, templateDraft } from "./e2e_supervisor_templates.mjs";
+import { takenFixture, checkTaken, checkBreakerKey, checkSettingsLink } from "./e2e_supervisor_taken.mjs";
 import { criticalLine } from "./e2e_supervisor_line.mjs";
 import { checkDesignReviews, checkReviewerSave, chooseReviewer, designReviews } from "./e2e_supervisor_reviewer.mjs";
 import { waitingHours, checkWaitingSave } from "./e2e_supervisor_waiting.mjs";
 import { ROOT, RULE, DATE, COMMAND, LITERAL, SETTINGS, DEFAULTS, SIGNAL, INCIDENT, HOLD, PROBLEM, SPENDING } from "./e2e_supervisor_fixtures.mjs";
 const json = (route, obj, status = 200) => route.fulfill({ status, json: obj });
 async function fixture(page, theme) {
-  const configuration = configFixture(RULE, DATE);
+  const configuration = configFixture(DATE), taken = takenFixture(DATE);
   const projects = [{ id: "api", name: "API service", color: 0 }, { id: "web", name: "Web service", color: 1 }];
   const agents = [{ project: "api", id: "mine", name: "API agent" }, { project: "web", id: "foreign", name: "Web agent" }];
   await serveRenderers(page);
@@ -85,6 +86,8 @@ async function fixture(page, theme) {
     if (suffix === "/rounds/case_fixture") return json(route, { case: {
       timeline: [{ number: 1, at: DATE, kind: "breaker", ref: "42", data: { detector: RULE } }],
     } });
+    const decided = taken.answer(suffix, method, searchParams, body);
+    if (decided) return json(route, ...decided);
     if (configuration.reverts(suffix, method)) return json(route, { change: 7 });
     if (configuration.makesLive(suffix, method)) return json(route, { change: 8 });
     if (suffix === "/screen") return json(route, { project_name: "API service",
@@ -98,11 +101,10 @@ async function fixture(page, theme) {
       experiments: [{ task: "API-42", metric: "echo_ms", status: "FAILED", archived: true, baseline: 70, goal: 50, observed: 43, samples: 2, verdict: "improved", via: "API-45", critic: "API-46", review: "approve", effort: 60, commit: "a".repeat(40) }],
       agent_rates: [{ task_type: "Debt", agent: "mine", agent_name: "API agent",
         failure: SMALL_RATE, return: MISSING_RATE, questions: SMALL_RATE, cost: SMALL_RATE }],
-      ...configuration.screen(), design_reviews: designReviews,
+      ...configuration.screen(), ...taken.screen(), design_reviews: designReviews,
       outcomes: [{ detector: RULE, response: "R5", right: 0, wrong: Number(wrong), undecided: 2, pending: 0 }],
-      breakers: breaker ? [{ id: 5, detector: RULE, response: "R5", opened_at: DATE, cards: ["API-41"] }] : [], indicators: [SCORE], holds: activeHolds(),
+      breakers: breaker ? [{ id: 5, detector: RULE, response: "R5", opened_at: DATE, check: "the check for “runs that fail without a reason”" }] : [], indicators: [SCORE], holds: activeHolds(),
       investigations_enabled: true, spending: SPENDING, marked_tasks_eligible: false, probes: [{ source: "gate_record", state: "source unavailable" }],
-      decisions: [{ id: 1, task: "API-41", problem: 42, question: "Choose a fix based on the recorded evidence." }],
       digest: { at: DATE, last_ok: DATE - 10, entries: [{ ...SIGNAL, fingerprint: "0", action: "Raised for review" }] },
       problems: [{ ...PROBLEM, ...(ruling ? { state: "accepted", ruling } : {}) }],
       signals: Array.from({ length: 50 }, (_, i) => ({ ...SIGNAL, fingerprint: String(i), metric: i ? `Signal ${i}` : SIGNAL.metric })), next: "49" });
@@ -333,9 +335,9 @@ async function screen(page, suffix, phone) {
   check("AC-247 an open rule breaker reveals the controls for owner review",
     await until(() => page.locator("#sv-history[open]").isVisible()));
   const openedBreaker = page.locator("#sv-breakers details");
-  await openedBreaker.getByText(/Breaker open/).click();
+  await checkBreakerKey(page);
   check("AC-247 the screen shows open breakers and distinct outcomes by rule",
-    await openedBreaker.getByRole("link", { name: "API-41" }).isVisible()
+    await openedBreaker.getByText("This is the check for “runs that fail without a reason”. It may not act by itself", { exact: false }).isVisible()
     && await page.locator("#sv-outcomes").getByText(/1 wrong · 2 undecided/).isVisible());
   await openedBreaker.getByRole("button", { name: "Review rule change" }).click();
   const restore = openedBreaker.getByRole("button", { name: "Restore autonomy" });
@@ -364,13 +366,12 @@ async function screen(page, suffix, phone) {
     && await page.locator("#sv-reflections").count() === 0);
   await shot(page, `supervisor-rates-${suffix}`);
   const reports = page.locator("#sv-reports");
-  await reports.getByText("Decisions waiting (1)", { exact: true }).click();
+  await checkTaken(page, suffix);
   await reports.getByText("Exception digest ·", { exact: false }).click();
   await reports.getByText("Collector last ran", { exact: false }).waitFor();
   await checkConfiguration(page, suffix);
-  check("AC-240 AC-243 the Supervisor screen links decisions and the digest, and shows no weekly review",
-    await reports.getByRole("link", { name: "API-41" }).getAttribute("href") === "/kanban/API-41"
-    && await reports.getByText("Collector last ran", { exact: false }).isVisible()
+  check("AC-243 the Supervisor screen links the digest, and shows no weekly review",
+    await reports.getByText("Collector last ran", { exact: false }).isVisible()
     && await reports.getByRole("link", { name: "Findings" }).getAttribute("href") === "/supervisor/?project=api&signal=0#signal-0"
     && await reports.getByText("Weekly review", { exact: false }).count() === 0);
   await checkScorecard(page, reports, suffix);
@@ -468,6 +469,7 @@ export async function webSupervisor(browser, engine) {
       await f.page.waitForFunction(() => document.body.dataset.socket === "open");
       await settingsTab(f.page, settings, suffix, device.hasTouch);
       await screen(f.page, suffix, device.hasTouch);
+      await checkSettingsLink(f.page);
       check("AC-222 AC-223 no page error", f.errors.length === 0, f.errors.join("\n"));
     } catch (e) {
       await shot(f.page, `supervisor-failure-${suffix}`);

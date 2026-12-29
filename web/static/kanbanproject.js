@@ -172,5 +172,11 @@ export function projectWindow({ getMeta, reload, agents, archived, auto, deleteP
   $("projectdelete").addEventListener("click", () => { box.close(); deleteProject(shown.id); });
   /** What terminumd now says of the pool. */
   const refresh = () => { if (box.open && shown) drawAgents(); };
-  return { open, refresh };
+  /** The window of project `id` on its `tab`, as an address asks (kanbanroute.js). */
+  const openId = (id, tab) => {
+    const p = getMeta().projects.find((x) => x.id === id);
+    if (p) open(p, tabs.some((t) => t.dataset.tab === tab) ? tab : undefined);
+    else toast("That project is not on the board any more.");
+  };
+  return { open, openId, refresh };
 }

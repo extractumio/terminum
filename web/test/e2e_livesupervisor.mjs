@@ -91,9 +91,45 @@ export async function liveSupervisor(page, opts) {
     await until(() => page.getByText("Target · Publish a safe update each week.", { exact: true }).isVisible()));
   check("AC-223 the live scoreboard says which data is missing",
     await until(() => page.getByText("Not measured yet (Git release tags are unavailable.)", { exact: true }).isVisible()));
+  await liveDecided(page, opts, j, web);
   await j(api.path, "PUT", { enabled: false });
   await j(web.path, "PUT", { enabled: false });
   await liveBreaker(page, opts, j, web);
+}
+
+/** AC-240: a date of the charter that passed asks nobody: it is listed, and its key opens the settings on the board. A
+ *  request the store holds as a round left it becomes a task by its key, and nothing waits on the board. */
+async function liveDecided(page, opts, j, { id, path }) {
+  const { revision, settings } = await j(path + "/settings"), at = Math.floor(Date.now() / 1000);
+  const saved = await j(path + "/settings", "PUT", { revision, settings: { ...settings, charter: { ...settings.charter, priority_review_at: at - 86400 } } });
+  if (saved.code !== 200) throw new Error(saved.error);
+  const count = '{"firings":0,"disabled":false,"measured_cutoffs":0,"unavailable_cutoffs":0,"exact_right":0,"exact_wrong":0}';
+  const card = JSON.stringify({ title: "A check lacks something it needs", happened: "An investigation found it.", decided: "No task was made.",
+    keys: [{ id: "do", label: "Make it a task", next: "A task goes to TODO.", act: "press" }] });
+  intoStore(opts.app, `
+    BEGIN;
+    INSERT INTO supervisor_config_changes (id,project,detector,class,author,at,generation,revision,proposal,replay,previous,next)
+      SELECT 900,project,'${RULE}','engine','live-round',${at},generation,0,'{"detector":"${RULE}","action":{"operation":"engine","requirement":"query"}}',
+        '{"at":${at},"first":null,"source":"live fixture","before":${count},"after":${count},"labeled_weeks":[],"proof":"live"}','null','null'
+      FROM project_supervisor WHERE project = '${id}';
+    INSERT INTO supervisor_taken (project,kind,source,at,card) VALUES ('${id}','change','900',${at},'${card}');
+    COMMIT;`);
+  const titles = async () => (await j(path + "/screen")).taken.entries.map((e) => e.title);
+  check("AC-240 a charter date that passed is listed as decided, and no card waits for it",
+    await until(async () => (await titles()).includes("The project's priorities stay as they are"), 30000)
+    && (await j(`/api/tasks?project=${id}&status=WAIT%20FOR%20HUMAN`)).tasks.length === 0);
+  await page.goto(`${opts.base}/supervisor/?project=${id}`);
+  const entry = (title) => page.locator("#sv-decided details").filter({ has: page.locator("summary", { hasText: title }) });
+  const lacking = entry("A check lacks something it needs");
+  await lacking.locator("summary").click();
+  await lacking.getByRole("button", { name: "Make it a task" }).click();
+  check("AC-240 the live press makes the task, and its entry says which, without keys",
+    await until(() => lacking.getByText("is in TODO", { exact: false }).isVisible()) && await lacking.getByRole("button").count() === 0);
+  const charter = entry("The project's priorities stay as they are");
+  await charter.locator("summary").click();
+  await charter.getByRole("link", { name: "Open the charter" }).click();
+  check("AC-240 the live link opens the project's settings on the Supervisor tab",
+    await until(async () => new URL(page.url()).pathname === "/kanban/" && await page.locator("#supervisorpanel").getByLabel("Level", { exact: true }).isVisible()));
 }
 
 async function liveBreaker(page, opts, j, { id, path }) {

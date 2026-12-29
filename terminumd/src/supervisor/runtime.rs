@@ -77,6 +77,7 @@ pub(crate) fn routes() -> Router<Shared> {
         .route("/api/task-projects/{id}/supervisor", get(shown).put(set))
         .merge(settings_api::routes())
         .merge(super::screen::routes())
+        .merge(super::taken::api::routes())
         .merge(super::config_api::routes())
         .merge(super::holds_api::routes())
         .merge(super::incidents_api::routes())
@@ -305,16 +306,10 @@ fn collect_project(app: &Shared, project: &Project, clock: impl Fn() -> i64) -> 
         return Ok(());
     }
     let sunset_due = batch.baseline;
-    let ((committed, incidents_changed, holds), cards) = commit(&app.tasks, project, batch, &pending, &clock)?;
-    super::breakers::notify(app, cards);
+    let (committed, incidents_changed, holds) = commit(&app.tasks, project, batch, &pending, &clock)?;
     for hold in holds {
-        match hold {
-            super::holds::Disposition::Applied(hold) => {
-                super::holds_api::nudged(app, &hold.nudges);
-                if let Some(run) = hold.run { crate::dispatcher::letgo::let_go_of(app, *run); }
-            }
-            super::holds::Disposition::Card(_) => (),
-        }
+        super::holds_api::nudged(app, &hold.nudges);
+        if let Some(run) = hold.run { crate::dispatcher::letgo::let_go_of(app, *run); }
     }
     if incidents_changed {
         app.supervisor.incident_changed();
@@ -337,9 +332,9 @@ fn chores_after(app: &Shared, project: &Project, evaluated: Option<i64>, sunset_
         if sunset_due { super::config_lifecycle::advance(tx, &project.id, project.enabled_at, at)?; }
         let mut changed = super::fix_tasks::advance(tx, &project.id, at)?;
         if evaluated.is_some() { super::measures::observe_resolutions(tx, &project.id, at)?; }
-        changed.extend(super::decisions::advance(tx, &project.id, at)?);
+        super::decisions::advance(tx, &project.id, at)?;
         super::decisions::charter_due(tx, &project.id, at)?;
-        if evaluated.is_some() { changed.extend(super::decisions::retro(tx, &project.id, at)?); }
+        if evaluated.is_some() { super::decisions::drift(tx, &project.id, at)?; }
         changed.extend(super::thread::backfill(tx, &project.id, at)?);
         let nudges = evaluated.map(|tick| super::nudges::collected(tx, &project.id, tick, at)).transpose()?.unwrap_or_default();
         super::digest::publish(tx, &project.id, at)?;
@@ -350,12 +345,12 @@ fn chores_after(app: &Shared, project: &Project, evaluated: Option<i64>, sunset_
     Ok(())
 }
 
-type CommitResult = (bool, bool, Vec<super::holds::Disposition>);
+type CommitResult = (bool, bool, Vec<super::holds::Applied>);
 
-fn commit(store: &Store, project: &Project, batch: Batch, pending: &Pending<'_>, clock: impl FnOnce() -> i64) -> Result<(CommitResult, Vec<String>), String> {
+fn commit(store: &Store, project: &Project, batch: Batch, pending: &Pending<'_>, clock: impl FnOnce() -> i64) -> Result<CommitResult, String> {
     let signals = batch.evaluation.as_ref().map(signals::prepare).transpose()?;
     let counts = pending.encode()?;
-    store.with(|tx| super::breakers::with_new_cards(tx, || {
+    store.with(|tx| {
         let at = batch.at;
         let heartbeat = clock().max(at);
         let enabled = tx.execute("UPDATE project_supervisor SET cursor = ?3, last_ok = ?4, reported_dead = 0,
@@ -390,7 +385,7 @@ fn commit(store: &Store, project: &Project, batch: Batch, pending: &Pending<'_>,
             (&project.id, batch.cursor)).map_err(sql)?;
         signals::resolve_rule(tx, &project.id, Rule::CollectorDead, heartbeat)?;
         Ok((true, before != incidents::revision(tx)?, holds))
-    }))
+    })
 }
 
 pub(crate) async fn watch(app: Shared) {

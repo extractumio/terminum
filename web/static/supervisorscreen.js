@@ -7,7 +7,7 @@ import { $, alertLine, button, showError, stamp } from "./kanbanutil.js";
 import { el, plural } from "./listparts.js";
 import { boardUrl, taskUrl } from "./tasklink.js";
 import { drawScorecard } from "./supervisorscorecard.js";
-import { drawRuleOutcomes } from "./supervisoroutcomes.js";
+import { drawRuleOutcomes, showBreaker } from "./supervisoroutcomes.js";
 import { drawAgentRates } from "./supervisorrates.js";
 import { reportCards } from "./supervisorreports.js";
 import { incidentHistory } from "./supervisorincidents.js";
@@ -369,7 +369,9 @@ async function readScreen() {
     $("sv-investigate-note").hidden = !data.signals.length || data.investigations_enabled;
     if (!data.signals.length) $("sv-signals").append(note("No signals recorded for this project."));
     addSignals(data);
+    const first = $("sv-content").hidden;
     $("sv-content").hidden = false;
+    if (first) showBreaker();
   } catch (e) { showError(error, e.message); }
   finally { refresh.disabled = more.disabled = false; }
 }

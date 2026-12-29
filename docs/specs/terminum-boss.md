@@ -140,6 +140,7 @@ Scenario: AC-319 happy path — its words are the Boss's
   Then Dispatcher starts it as a manager's run_task does (terminum-agents.md AC-179), its prompt beginning "The project's Boss ran task BILL-12: …", nowhere "The human"
   And its comment on the task is under the name "Billing · Boss"
   And list_agents, a manager's, is refused there with the names of the pool's agents, which run_task asks for
+  And run_task on a Supervisor's fix task or an engine request's task is refused: a human or the project's manager starts it (terminum-supervisor.md AC-238)
 
 Scenario: AC-319 failure — the client has other tools
   Then the seat's command line is terminumd's own, from fixed words and the pool agent's model alone: terminum's MCP server as its only source of tools, so no shell, file, web, browser, plugin or other MCP tool, no tool that starts a subagent, and no permission mode that skips prompts

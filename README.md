@@ -32,8 +32,8 @@ terminum is built this way: every `Integrate TERM-nnn` commit here went through 
 - **Managers:** a project's own session runs, answers and stops its tasks: one agent leads the
   others.
 - **[Project Supervisor](docs/USAGE.md#project-supervisor)** (opt-in) measures project health,
-  raises incidents through one critical line and lists the decisions waiting for you; it starts
-  an agent only when you press Investigate or Talk.
+  raises incidents through one critical line and lists what it decided without you, with keys to
+  choose otherwise; it starts an agent only when you press Investigate or Talk.
 
 ### Asked for decisions, shown everything
 
