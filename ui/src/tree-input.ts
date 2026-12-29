@@ -41,26 +41,39 @@ export class TreeInput {
     if (!this.t.root) return;
     this.t.pick();
     const root = this.t.root, epoch = this.t.epoch, run = this.t.selectionRun;
-    const alive = () => epoch === this.t.epoch && run === this.t.selectionRun;
+    const newest = () => epoch === this.t.epoch && run === this.t.selectionRun;
     const rows = Object.create(this.t.rows) as RowsHost;
     rows.load = () => {}; // selection controls page concurrency; rendering still loads its viewport
-    const [a, b] = range ? (this.t.anchor < i ? [this.t.anchor, i] : [i, this.t.anchor]) : [i, i];
+    const pathAt = (index: number) => { const d = rowAt(root, index, 0, rows); return d.kind === "entry" && d.row ? join(d.dir.path, d.row.n) : null; };
+    let [a, b] = range ? (this.t.anchor < i ? [this.t.anchor, i] : [i, this.t.anchor]) : [i, i];
+    // its ends by name: a folder read anew meanwhile (a file made, renamed, gone) moves the rows. An end on
+    // a page not read yet has no name: the last row stays the last one, another keeps its number
+    let from = pathAt(a);
+    const to = pathAt(b), last = () => rowsOf(root, rows) - 1, toLast = b === last();
+    const now = async (p: string | null, index: number) => (p ? this.t.rowOf(p) : toLast ? last() : Math.min(index, last()));
     if (!range) this.t.anchor = i;
     this.t.cursor = i;
     this.t.selected.clear();
     const selected = new Set<string>();
-    const done = await selectRange(a, b, async (index) => {
-      let d = rowAt(root, index, 0, rows);
-      if (d.kind !== "entry") return null;
-      const page = Math.floor(d.idx / PAGE);
-      while (d.dir.pending.has(page) && alive()) await new Promise((r) => setTimeout(r, 16));
-      if (!alive()) return null;
-      if (!d.row) await this.t.load(d.dir, page);
-      if (!alive()) return null;
-      d = rowAt(root, index, 0, rows);
-      return d.kind === "entry" && d.row ? join(d.dir.path, d.row.n) : null;
-    }, alive, (path) => selected.add(path));
-    if (done) { this.t.selected = selected; this.t.cb.changed(); this.t.queue(); }
+    for (let moves = this.t.moves; ; ) {
+      const alive = () => newest() && moves === this.t.moves;
+      const done = await selectRange(a, b, async (index) => {
+        const d = rowAt(root, index, 0, rows);
+        if (d.kind !== "entry") return null;
+        const page = Math.floor(d.idx / PAGE);
+        while (d.dir.pending.has(page) && alive()) await new Promise((r) => setTimeout(r, 16));
+        if (!alive()) return null;
+        if (!d.row) await this.t.load(d.dir, page);
+        return alive() ? pathAt(index) : null;
+      }, alive, (path) => { selected.add(path); from = path; });
+      if (done) break;
+      if (!newest()) return;
+      // the rows moved: on from the last one read to the same end; an end that is gone selects nothing
+      moves = this.t.moves;
+      a = await now(from, a); b = await now(to, b);
+      if (a < 0 || b < 0) return;
+    }
+    this.t.selected = selected; this.t.cb.changed(); this.t.queue();
   }
 
   onClick(e: MouseEvent) {

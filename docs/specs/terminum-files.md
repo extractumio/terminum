@@ -411,7 +411,7 @@ Scenario Outline: AC-62 happy path — shortcuts in the tree
     | ⌥→ / ⌥←   | expand all / collapse all below (AC-68)         |
 
 Scenario: AC-62 edge — shortcuts stay in the panel
-  Then keys pressed in the panel never reach the terminal, and ⌘N, ⌘W, ⌘T are left to the browser; End or PageDown on an unloaded page selects the loaded target row and Delete cannot delete the previous one; ← on a file selects its folder only if the tree still shows that folder's root and no other selection came meanwhile; likewise Reveal in tree, a new or renamed item's selection and a re-root's restored cursor never replace a selection or cursor the user picked after they started, while folders opening or refreshing meanwhile do not stop them
+  Then keys pressed in the panel never reach the terminal, and ⌘N, ⌘W, ⌘T are left to the browser; End or PageDown on an unloaded page selects the loaded target row, also when a file of the folder is made, written or deleted while that page is read, and Delete cannot delete the previous one; ← on a file selects its folder only if the tree still shows that folder's root and no other selection came meanwhile; likewise Reveal in tree, a new or renamed item's selection and a re-root's restored cursor never replace a selection or cursor the user picked after they started, while folders opening or refreshing meanwhile do not stop them
 ```
 
 ### AC-63 — Filter [SHOULD / P1]
@@ -476,7 +476,7 @@ Scenario: AC-66 happy path — two files, a range
   Then both are in the Trash; a ⇧-click from "a.log" to "e.log" selects 5 rows and "Copy Path" copies 5 lines
 
 Scenario: AC-66 edge — remembered, across unloaded pages
-  Then a selection of 3 items comes back after a pane switch (AC-55); a range across unloaded pages loads them in bounded batches and selects all; a pane or root switch cancels it without a partial destructive target
+  Then a selection of 3 items comes back after a pane switch (AC-55); a range across unloaded pages loads them in bounded batches and selects all; a pane or root switch cancels it without a partial destructive target, and so does a page that cannot be read or an end of the range deleted meanwhile; any other file made, written or deleted there meanwhile does not: the range still ends on the rows the user named
 ```
 
 ### AC-67 — Links and HTML documents [SHOULD / P1]
@@ -901,11 +901,11 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-59 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`
 - [x] AC-60 — `ui/test/e2e_panel.mjs`, `cargo test termtext`
 - [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
-- [x] AC-62 — `ui/test/e2e_panel.mjs`, `ui/test/tree-input.test.mjs`, `ui/test/tree-reveal.test.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/e2e_review.mjs`
+- [x] AC-62 — `ui/test/e2e_panel.mjs`, `ui/test/tree-input.test.mjs`, `ui/test/tree-reveal.test.mjs`, `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/e2e_panel_races.mjs`
 - [x] AC-63 — `ui/test/e2e_panel.mjs`, `cargo test listing`
 - [x] AC-64 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_media.mjs`, `ui/test/pcm.test.mjs`, `web/test/e2e_liveview.mjs`, `cargo test midi`, `cargo test raw_body`
 - [x] AC-65 — `ui/test/e2e_panel.mjs`
-- [x] AC-66 — `ui/test/e2e_panel.mjs`, `ui/test/tree-select.test.mjs`
+- [x] AC-66 — `ui/test/e2e_panel.mjs`, `ui/test/tree-select.test.mjs`, `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel_races.mjs`
 - [x] AC-67 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_docs.mjs`, `web/test/e2e_liveview.mjs`
 - [x] AC-68 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/tree-expand.test.mjs`
 - [x] AC-69 — `ui/test/e2e_panel.mjs`, `ui/test/icons.test.mjs`

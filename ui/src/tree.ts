@@ -47,6 +47,7 @@ export class Tree {
   epoch = 0;                 // bumps on re-root; stale async results are dropped
   private expandRun = 0;             // bumps on expand all and any collapse; cancels a running one
   selectionRun = 0;          // cancels a paged range on another interaction
+  moves = 0;                 // bumps when rows moved without the user (a folder read anew): a paged range finds its rows again
   private rooting: Promise<void> | null = null;   // the newest setRoot still restoring
   private rooted: (() => void)[] = [];           // reveals waiting for it
   private picks = 0;                 // bumps on each newer selection (pick); an older reveal yields to it
@@ -74,6 +75,7 @@ export class Tree {
       query: (extra) => this.query(extra),
       collapse: (p) => this.collapse(p, false, false),
       touch: () => this.touch(),
+      moved: () => { this.moves++; },
     });
     this.edit = new InlineEdit({ commit: cb.commit, rerender: () => this.touch(), done: () => el.focus() });
     el.append(this.spacer, this.layer, this.edit.el);
@@ -164,7 +166,6 @@ export class Tree {
   /** Folders changed on disk or through a panel: re-read the ones we show. The next
    *  response replaces their pages (gen -1) and re-locates expanded children. */
   async refreshDirs(dirs: string[]) {
-    this.selectionRun++;
     await Promise.all(dirs.map((d) => this.nodes.get(d)).filter((n) => n?.loaded).map((n) => {
       n!.gen = -1;
       return this.load(n!, 0, true);
@@ -173,7 +174,7 @@ export class Tree {
 
   /** After a rename, carry expanded folders, selection and cached nodes to the new path. */
   renamed(from: string, to: string) {
-    this.selectionRun++;
+    this.moves++;
     this.expanded = new Set([...this.expanded].map((p) => rebase(p, from, to)));
     this.selected = new Set([...this.selected].map((p) => rebase(p, from, to)));
     const parent = this.nodes.get(dirname(from));
@@ -299,8 +300,7 @@ export class Tree {
   }
 
   collapse(path: string, persist = true, cancelExpand = true) {
-    this.selectionRun++;
-    if (cancelExpand) this.expandRun++;
+    if (cancelExpand) { this.selectionRun++; this.expandRun++; } else this.moves++;
     for (const p of [...this.expanded]) {
       if (!isUnder(p, path)) continue;
       this.expanded.delete(p);
@@ -336,16 +336,20 @@ export class Tree {
       for (let d = dirname(path); d !== root && isUnder(d, root); d = dirname(d)) chain.unshift(d);
       for (const d of chain) if (!this.expanded.has(d) && alive()) await this.expand(d);
     }
-    const parent = this.nodes.get(dirname(path));
-    const idx = parent && alive() ? await this.locate(parent, basename(path)) : null;
+    const at = alive() ? await this.rowOf(path) : -1;
     if (!alive()) return null;
-    const at = parent && idx != null ? indexOf(parent, idx, this.rows) : -1;
     if (at < 0) return false;
     this.cursor = this.anchor = at;
     if (open && this.descAt(at)?.isDir && !this.expanded.has(path)) void this.expand(path);   // a folder: what is in it shows
     this.scrollIntoView(at);
     this.queue();
     return true;
+  }
+
+  /** Row `p`'s index once the reads under way are in (its page read when none holds it); -1 when it is not shown. */
+  async rowOf(p: string): Promise<number> {
+    const parent = this.nodes.get(dirname(p)), idx = parent ? await this.locate(parent, basename(p)) : null;
+    return parent && idx != null && !parent.error ? indexOf(parent, idx, this.rows) : -1;
   }
 
   /** Row `p`'s index now, -1 when no page read holds it: the rows drawn can be behind (a name's field just

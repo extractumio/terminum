@@ -12,6 +12,7 @@ export interface PagerHost {
   query(extra: Record<string, string | number | boolean | undefined>): Record<string, string | number | boolean | undefined>;
   collapse(path: string): void;                         // a folder is gone (not the user: expand all goes on)
   touch(): void;                                        // structure changed: render again
+  moved(): void;                                        // a folder's listing was replaced, or failed: rows stand elsewhere
 }
 
 export class Pager {
@@ -48,10 +49,11 @@ export class Pager {
         if (epoch !== this.host.epoch || read !== n.read) return;
       }
       if (epoch !== this.host.epoch || read !== n.read) return;
-      const reread = n.loaded && r.gen !== n.gen;
-      if (r.gen !== n.gen) n.pages.clear();          // folder was re-read: old pages are stale
+      const replaced = r.gen !== n.gen, reread = n.loaded && replaced;
+      if (replaced) n.pages.clear();                 // folder was re-read: old pages are stale
       Object.assign(n, { loaded: true, error: r.status === "error" ? r.error : undefined, total: r.total, gen: r.gen, writable: r.writable });
       if (r.status !== "error") n.pages.set(page, r.entries);
+      if (replaced || n.error) this.host.moved();
       // Relocation can discover another generation on this same page. Its read must not
       // join the promise that is waiting for that relocation, or the two wait forever.
       release();
@@ -63,7 +65,7 @@ export class Pager {
         }
       }
     } catch (e: any) {
-      if (epoch === this.host.epoch && read === n.read) { n.error = e.message; n.loaded = true; }
+      if (epoch === this.host.epoch && read === n.read) { n.error = e.message; n.loaded = true; this.host.moved(); }
     } finally {
       release();
       this.host.touch();

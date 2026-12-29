@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
+// Races of the Files panel against its private terminumd, answers held back where a case needs one late:
+// a part of e2e_panel.mjs, in a tab and a folder of its own. A pane is shown by loading the panel at its
+// URL, as the page does. A case that fails leaves nothing to the next: its routes go, what it held is let go.
+//
+//   node test/e2e_panel_races.mjs      (alone; from ui/, as e2e_panel.mjs)
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { thrown } from "../../web/test/check.mjs";
+import { base, check, cleanup, panelUrl, results, SB, signIn, wsKey } from "./e2e_harness.mjs";
+import { hostRaces } from "./e2e_panel_races_hosts.mjs";
+import { NO_SIGNALS } from "./process-stop.mjs";
+
+const LIMIT = 10_000;    // ms a case waits for anything: none waits for ever
+
+/** A request a case holds back: `hold()` in its route, `reached()` in the case, then `release()`. */
+function gate() {
+  let began, release;
+  const started = new Promise((r) => { began = r; }), released = new Promise((r) => { release = r; });
+  return {
+    release, hold: () => { began(); return released; },
+    reached: async () => {
+      let timer;
+      const late = new Promise((_, reject) => { timer = setTimeout(reject, LIMIT, new Error(`the request to hold did not come in ${LIMIT / 1000} s`)); });
+      try { await Promise.race([started, late]); } finally { clearTimeout(timer); }
+    },
+  };
+}
+
+/** The checks, in a tab of `context`, signed in with `secret`. */
+export async function panelRaces(context, secret) {
+  const page = await context.newPage(), errors = [], dir = `${SB}/races`;
+  page.setDefaultTimeout(LIMIT);
+  page.on("pageerror", (e) => errors.push(thrown(e)));
+  page.on("dialog", (d) => void d.accept());   // leaving a panel with unsaved edits for the next case
+  await page.addInitScript(() => {              // the panel's own event socket: the incident bar has another
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native { constructor(...args) { super(...args); if (new URL(this.url).pathname === "/fb/api/ws") window.eventSocket = this; } };
+  });
+  /** Case `name`: `fn` gets a `route` and a `gate` that end with it. */
+  const test = async (name, fn) => {
+    const undo = [];
+    const route = async (url, handler) => { await page.route(url, handler); undo.push(() => page.unroute(url, handler)); };
+    try { await fn({ route, gate: () => { const g = gate(); undo.push(g.release); return g; } }); check(name, true); }
+    catch (e) { check(name, false, thrown(e)); }
+    finally { for (const end of undo.reverse()) await end(); }
+  };
+  /** terminumd's event `event`, as the panel hears it. */
+  const hear = (event, data) => page.evaluate((frame) => window.eventSocket.dispatchEvent(new MessageEvent("message", { data: frame })), JSON.stringify({ event, data }));
+  const row = (p) => page.locator(`#tree .row[data-p="${p}"]`);
+  const picked = (p) => page.locator(`#tree .row.sel[data-p="${p}"]`).waitFor();
+  const text = (s) => page.locator(".cm-content", { hasText: s }).waitFor();
+  const edit = async (s) => { await page.click(".cm-content"); await page.keyboard.press("ControlOrMeta+End"); await page.keyboard.type(s); };
+  const saved = () => page.locator(".tab.active:not(.dirty)").waitFor();
+  const toasted = (s) => page.locator("#toast", { hasText: s }).waitFor();
+  const headers = { "X-TM-Session": secret, "Content-Type": "application/json", Origin: base };
+  const workspaceUrl = (key) => `${base}/fb/api/workspace?key=${encodeURIComponent(key)}`;
+  const workspace = async (key) => (await fetch(workspaceUrl(key), { headers })).json();
+  /** Shows pane `key` (on `host`) in `root` with `tabs` open: its workspace, then the panel at its URL. */
+  const focus = async (key, root, tabs, host = "") => {
+    for (let left = 3; ; left--) {
+      const body = { ...await workspace(wsKey(key, host)), root, tabs: tabs.map((path) => ({ path, view: "auto" })), active_tab: tabs.length ? 0 : null, expanded: [], selected: [], scroll: 0 };
+      const r = await fetch(workspaceUrl(wsKey(key, host)), { method: "PUT", headers, body: JSON.stringify(body) });
+      if (r.status === 200) break;
+      assert.ok(r.status === 409 && left > 1, `${r.status} ${await r.text()}`);   // 409: the last panel's own save came between
+    }
+    await page.goto(panelUrl(key, root, host || null));
+  };
+
+  const many = `${dir}/many`, file = (i) => `${many}/f${String(i).padStart(4, "0")}.txt`, last = file(1204);
+  fs.mkdirSync(many, { recursive: true });
+  for (let i = 0; i < 1205; i++) fs.writeFileSync(file(i), "x");
+  for (const [name, content] of Object.entries({ "crlf.py": "one\r\ntwo\r\n", "rename.py": "rename\n", "close.py": "close\n", "trash.py": "trash\n",
+    "percent.html": '<h1>Percent image</h1><img src="100%.png">', "encoded.md": "![reserved](a%23b%3Fc.png)" })) fs.writeFileSync(`${dir}/${name}`, content);
+  for (const name of ["100%.png", "a#b?c.png"]) fs.copyFileSync(`${SB}/docs/logo.png`, `${dir}/${name}`);
+
+  try {
+    await test("AC-56 CRLF survives edit and save", async () => {
+      await focus("race-crlf", dir, [`${dir}/crlf.py`]); await text("one");
+      await edit("three"); await page.keyboard.press("ControlOrMeta+s"); await saved();
+      assert.equal(fs.readFileSync(`${dir}/crlf.py`, "utf8"), "one\r\ntwo\r\nthree");
+    });
+    await test("AC-58 ⌘S after a rename saves the editor's text under the new name", async () => {
+      await focus("race-rename", dir, [`${dir}/rename.py`]); await text("rename");
+      await row(`${dir}/rename.py`).click(); await page.focus("#tree"); await page.keyboard.press("F2");
+      await page.locator(".inline-edit.on input").fill("renamed.py"); await page.keyboard.press("Enter");
+      await page.locator('.tab.active .tname:text("renamed.py")').waitFor();
+      await edit("after rename"); await page.keyboard.press("ControlOrMeta+s"); await saved();
+      assert.equal(fs.readFileSync(`${dir}/renamed.py`, "utf8"), "rename\nafter rename");
+    });
+    await test("AC-56 Save on closing a tab keeps what was typed while it was sent", async ({ route, gate }) => {
+      await focus("race-close", dir, [`${dir}/close.py`]); await text("close"); await edit("first edit");
+      const put = gate();
+      await route("**/fb/api/file?*", async (r) => { if (r.request().method() === "PUT") await put.hold(); await r.continue(); });
+      await page.click(".tab.active .close"); await page.click('.modal button[data-id="save"]');
+      await put.reached(); await edit(" later edit"); put.release();
+      await toasted("Saved close.py");
+      assert.equal(await page.locator(".tab.active.dirty").count(), 1);
+      assert.ok((await page.textContent(".cm-content")).includes("later edit"));
+      assert.equal(fs.readFileSync(`${dir}/close.py`, "utf8"), "close\nfirst edit");
+    });
+    await test("AC-59 a Trash request that fails keeps the unsaved edits", async ({ route }) => {
+      await focus("race-trash", dir, [`${dir}/trash.py`]); await text("trash"); await edit(" unsaved");
+      await route("**/fb/api/fs/trash", (r) => r.abort());
+      await row(`${dir}/trash.py`).click(); await page.focus("#tree"); await page.keyboard.press("Meta+Backspace");
+      await page.click('.modal button[data-id="trash"]');
+      await toasted("terminumd not reachable");
+      assert.equal(await page.locator(".tab.active.dirty").count(), 1);
+      assert.ok((await page.textContent(".cm-content")).includes("unsaved"));
+      assert.ok(fs.existsSync(`${dir}/trash.py`));
+    });
+    await test("AC-67 an HTML document's image named with a bare % shows", async () => {
+      await focus("race-percent", dir, [`${dir}/percent.html`]);
+      await page.waitForFunction(() => document.querySelector("iframe")?.contentDocument?.querySelector("img")?.naturalWidth === 1);
+    });
+    await test("AC-67 a Markdown image whose name holds an encoded # and ? shows", async () => {
+      await focus("race-image", dir, [`${dir}/encoded.md`]);
+      await page.waitForFunction(() => document.querySelector(".md-body img")?.naturalWidth === 1);
+    });
+    await test("AC-62 End selects the last row, on a page not read yet, before Delete", async () => {
+      await focus("race-end", many, []); await row(file(0)).click();
+      await page.focus("#tree"); await page.keyboard.press("End"); await picked(last);
+      await page.keyboard.press("Meta+Backspace");
+      assert.ok((await page.textContent(".modal .mtitle")).includes("f1204.txt"));
+      await page.click('.modal button[data-id="cancel"]');
+    });
+    await test("AC-62 End selects the last row though a file is made while its page is read", async ({ route, gate }) => {
+      await focus("race-end-made", many, []); await row(file(0)).click();
+      const tail = gate(), made = `${many}/a-new.txt`;
+      await route("**/fb/api/ls?*", async (r) => { if (r.request().url().includes("offset=1000")) await tail.hold(); await r.continue(); });
+      await page.focus("#tree"); await page.keyboard.press("End"); await tail.reached();
+      const reread = page.waitForResponse(async (r) => r.url().includes("/fb/api/ls?") && (await r.text()).includes("a-new.txt"));
+      fs.writeFileSync(made, "x");
+      try { await reread; tail.release(); await picked(last); } finally { fs.rmSync(made); }
+    });
+    await test("AC-66 ⇧End reads the pages between and selects all 1205 rows", async () => {
+      await focus("race-range", many, []); await row(file(0)).click();
+      await page.focus("#tree"); await page.keyboard.press("Shift+End"); await picked(last);
+      let selected = 0;   // as the panel saves it: only the rows in sight are drawn
+      for (const end = Date.now() + LIMIT; selected !== 1205 && Date.now() < end; await page.waitForTimeout(100)) selected = (await workspace(wsKey("race-range"))).selected.length;
+      assert.equal(selected, 1205);
+    });
+    await test("AC-61 a late page of an older listing does not bring its rows back", async ({ route, gate }) => {
+      const host = "paged.example", late = gate();
+      let gen = 1;
+      await route("**/fb/api/ls?*", async (r) => {
+        if (r.request().headers()["x-tm-host"] !== host) return r.continue();
+        const offset = Number(new URL(r.request().url()).searchParams.get("offset") ?? 0), read = gen, total = read === 1 ? 1205 : 700;
+        if (read === 1 && offset === 1000) await late.hold();
+        const entries = Array.from({ length: Math.max(0, Math.min(500, total - offset)) }, (_, i) => ({ n: `f${String(offset + i).padStart(4, "0")}.txt`, k: "f", s: 1 }));
+        await r.fulfill({ json: { status: "ready", writable: true, gen: read, total, entries } });
+      });
+      await focus("race-page-order", many, [], host); await row(file(0)).waitFor();
+      await page.focus("#tree"); await page.keyboard.press("End"); await late.reached();
+      gen = 2;
+      await hear("rescan", { host });
+      await page.waitForTimeout(150); late.release(); await page.waitForTimeout(150);
+      await page.keyboard.press("Home"); await picked(file(0));
+      await page.keyboard.press("End"); await picked(file(699));
+      assert.equal(await row(last).count(), 0);
+    });
+    await hostRaces({ page, test, focus, text, edit, saved, hear, dir });
+    check("races: no uncaught page errors", errors.length === 0, errors.join("; "));
+  } finally {
+    await page.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { chromium } = await import(process.env.PLAYWRIGHT_CORE ?? "playwright-core");
+  const browser = await chromium.launch(NO_SIGNALS);
+  try {
+    const context = await browser.newContext({ viewport: { width: 520, height: 900 } }), page = await context.newPage();
+    const secret = await signIn(page);
+    await page.close();
+    await panelRaces(context, secret);
+  } finally { await browser.close(); await cleanup(); }
+  process.exit(results.length && results.every(Boolean) ? 0 : 1);
+}
