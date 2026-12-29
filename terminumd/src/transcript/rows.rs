@@ -140,6 +140,11 @@ impl Conversation<'_> {
         let (mut whole, mut failed) = (main_whole, Ok(()));
         if !main_only {
             whole &= known;
+            // the one asked for alone, where it is known already: others may hold more than a call reads
+            if let Some(a) = which.agent.as_ref().filter(|_| self.codex()) {
+                let its: Vec<String> = children.iter().filter(|(id, name)| *id == a || self.name(id, Some(name)) == *a).map(|(id, _)| id.clone()).collect();
+                children.retain(|id, _| its.is_empty() || its.contains(id));
+            }
             whole &= self.each_sub(&Places::new(), &mut children, |id, children| {
                 let Ok(opened) = self.sub(id) else { return };
                 if !self.codex() && self.written_at(&opened) < began {

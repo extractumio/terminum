@@ -316,3 +316,29 @@ fn ac330_a_subagent_begun_in_another_projects_time_goes_by_its_id() {
     };
     assert_eq!((names(begun), names(begun + 1)), (vec!["/root/looker".to_string()], vec![CHILD.to_string()]));
 }
+
+#[test]
+fn ac330_a_subagent_asked_for_by_name_is_read_whatever_the_others_hold() {
+    let lab = Lab::new("codex-one");
+    let source = session(&lab);
+    let other = CHILD.replace("0001", "0000");
+    lab.add(&lab.codex(ONE), &Rollout(Vec::new()).turn(60, "t4", "t4", "Look again").done(61, json!({"type": "SubAgentActivity", "kind": "started", "agent_thread_id": other, "agent_path": "/root/first"})).says(70, "Done.").0);
+    lab.add(&lab.codex(&other), &Rollout::new(&other, json!({"session_id": ONE})).event(62, "task_started", json!({"turn_id": "c2", "root_turn_id": "t4"})).says(65, &"word ".repeat(600 << 10)).0);
+    let first = turns(&source).turns[0].byte;
+    for agent in ["/root/looker", CHILD] {
+        let budget = super::lines::Budget::new(1 << 20, std::time::Duration::from_secs(60));
+        let r = Conversation::open(&source, &budget).unwrap().rows(&Which { turn: first, agent: Some(agent.into()), ..Which::default() }, 100).unwrap().unwrap();
+        assert_eq!((r.rows.len(), r.partial), (2, false), "{agent}");
+    }
+}
+
+#[test]
+fn ac330_a_turn_whose_first_item_came_late_is_found_from_a_time_between() {
+    let lab = Lab::new("codex-slow");
+    let source = session(&lab);
+    let slow = Rollout(Vec::new()).event(100, "task_started", json!({"turn_id": "t5", "root_turn_id": "t5"})).done(130, json!({"type": "UserMessage", "content": [{"type": "text", "text": "After the hooks"}]}));
+    lab.add(&lab.codex(ONE), &slow.0);
+    let budget = budget();
+    let t = Conversation::open(&source, &budget).unwrap().turns(&Since { from: super::tests::NOON + 128_000, ..Since::default() }, 50, None).unwrap();
+    assert_eq!(t.turns.iter().map(|t| t.prompt.as_str()).collect::<Vec<_>>(), ["After the hooks"]);
+}

@@ -185,6 +185,26 @@ async fn ac330_a_search_over_the_project_leaves_out_the_seats_panes_of_before() 
     assert_eq!(from, [("%9", NOON + 400_999, NOON + 400_999), ("%7", 0, 0)], "what it did there from the chapter's end on");
 }
 
+#[tokio::test]
+async fn ac330_a_session_whose_conversation_the_seat_took_up_is_searched_as_before() {
+    let b = Billing::new("find-taken");
+    b.two();
+    let second = now_ms() / 1000;
+    let h = lives::Heard { key: SEAT.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: lives::Began::Before, turn: None, at: second * 1000 + 500 };
+    b.app.tasks.with(|tx| { lives::heard(tx, &h)?; crate::boss::seat::heard(tx, SEAT, ONE, second).map(drop) }).unwrap();
+    let rows = super::snapshot(&b.app, |tx| super::searched(tx, "api", &json!({}))).await.unwrap();
+    assert_eq!(rows.iter().map(|a| (a.name.as_str(), a.session.talks[0].spans.clone())).collect::<Vec<_>>(), [("%7", vec![(0, second * 1000 + 500)])]);
+}
+
+/// A search's own words for a prompt: whatever is between them, and no word taken for a part of another.
+#[test]
+fn ac330_two_long_prompts_are_one_by_their_words_alone() {
+    let gap = " ".repeat(5000);
+    assert_eq!(head(&format!("refund{gap}EUR\n")), head("refund EUR"));
+    assert_ne!(head(&format!("refund{gap}EUR")), head(&format!("refund{gap}USD")));
+    assert_eq!(head(&"é ".repeat(300)), head(&"é ".repeat(400)));
+}
+
 #[test]
 fn ac330_a_search_past_a_full_moment_passes_over_nothing_of_another_conversation() {
     let names = [named("%7", &[1]), named("%8", &[2])];

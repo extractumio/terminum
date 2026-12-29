@@ -66,7 +66,7 @@ fn ac330_a_session_that_moved_is_each_projects_for_its_own_time() {
     assert_eq!(of(&s, "b"), [one(PANE, true, &[("one", &[(8000, FOREVER)])])], "a new pane's agent may speak before its project is written");
     s.with(|tx| {
         let life = sessions(tx, "b", 0)?[0].life;
-        tx.execute("INSERT INTO boss_reads VALUES ('b', ?1, 1, '{}', 5)", [life]).map_err(sql)?;
+        tx.execute("INSERT INTO boss_reads VALUES ('b', ?1, 1, '{}', 5, 5)", [life]).map_err(sql)?;
         tx.execute("INSERT INTO boss_sessions (project, life, card, card_at) VALUES ('b', ?1, 'its card', 5)", [life]).map(drop).map_err(sql)
     }).unwrap();
     let kept = || s.with(|tx| tx.query_row("SELECT (SELECT count(*) FROM boss_reads) + (SELECT count(*) FROM boss_sessions)", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
@@ -256,4 +256,18 @@ fn ac330_a_chapters_conversation_taken_up_in_another_pane_is_no_chapters_there()
     // the chapter is still open as another project's pane resumes its conversation
     hears(&s, OTHER, "seat", Began::Before, 20_000);
     assert_eq!(spans(), Some(vec![(9000, 18_000)]));
+}
+
+#[tokio::test]
+async fn ac330_a_hook_the_store_could_not_keep_is_kept_by_the_next() {
+    let (app, _) = crate::roles::tests::app("lives-unkept");
+    let h = |session: &str| Heard { key: "tmux:local:t:%1".into(), agent: "claude".into(), session: session.into(), path: "/t".into(), began: Began::Anew, turn: None, at: 1 };
+    app.boss.talks.lock().push(h("first"));
+    let renamed = |from: &str, to: &str| app.tasks.with(|tx| tx.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}")).map_err(sql)).unwrap();
+    renamed("conversations", "elsewhere");
+    assert!(caught_up(&app).await.is_err());
+    app.boss.talks.lock().push(h("second"));
+    assert_eq!(app.boss.talks.lock().iter().map(|h| h.session.clone()).collect::<Vec<_>>(), ["first", "second"]);
+    renamed("elsewhere", "conversations");
+    assert!(caught_up(&app).await.is_ok() && app.boss.talks.lock().is_empty());
 }

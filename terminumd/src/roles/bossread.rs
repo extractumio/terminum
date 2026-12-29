@@ -9,16 +9,17 @@ use std::time::Instant;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
-use super::bossasked::{asked, cursors, data, gone, kept, kinds, no_history, one, panes, read, stands, still, talk, time, when, when_exact, why, Asked, Cursor, NO_TRANSCRIPT, OTHER_ANSWER};
+use super::bossasked::{asked, asks, cursors, cursors_in, data, gone, kept, kinds, no_history, one, panes, read, stands, still, talk, time, when, when_exact, why, Asked, Cursor, NO_TRANSCRIPT, OTHER_ANSWER};
 use super::{arg, opt, Actor};
 use crate::app::Shared;
 use crate::boss::lives::{self, ITS_OWN};
 use crate::files::Refused;
 use crate::inputs::MANAGER;
+use crate::inputs::now_ms;
 use crate::tasks::api::store;
 use crate::tasks::ops::sql;
 use crate::tasks::store::{DISPATCHER, HUMAN};
-use crate::transcript::ask::{Answer, Ask, Reading, TIME};
+use crate::transcript::ask::{Answer, Ask, Reading, Request, TIME};
 use crate::transcript::rows::{Place, Row, Which};
 use crate::transcript::turns::{Since, Source, Turn, Turns};
 
@@ -58,7 +59,8 @@ pub(super) async fn turns(app: &Shared, asked: &Asked, list: Vec<(Source, Since)
                 None => work.as_ref().filter(|w| w.0 == r.source.session).map(|w| w.1.clone()),
             };
         }
-        let Answer::Turns(read) = read(app, &asked.session.key, Ask::Turns(list.clone(), most)).await? else { return Err(OTHER_ANSWER.into()) };
+        let request = Request { time: TIME.saturating_sub(began.elapsed()), ..Request::new(Ask::Turns(list.clone(), most)) };
+        let Answer::Turns(read) = asks(app, &asked.session.key, request).await? else { return Err(OTHER_ANSWER.into()) };
         // a turn that began, or ended, while they were read: whether the last one read is over was not known
         let now = at_work(app, asked);
         if was.is_some() || now == work {
@@ -140,7 +142,7 @@ pub(super) async fn history(app: &Shared, actor: &Actor, args: &Value) -> Result
     let said = Said::of(&read, &cursors);
     let numbers: Vec<(i64, Vec<String>)> = said.given.iter().map(|(n, turns)| (*n, turns.iter().map(|t| t.own.clone()).collect())).collect();
     let (project, given, moved, page, keeps) = (actor.project.clone(), args.clone(), said.moved, said.page, from.is_none());
-    lives::caught_up(app).await;
+    lives::caught_up(app).await?;
     let (asked, senders) = store(app, move |tx| {
         stands(tx, &project, &given, &asked)?;
         if keeps {
@@ -169,10 +171,11 @@ fn moves(tx: &Transaction, project: &str, asked: &Asked, were: &HashMap<i64, Cur
     for (number, place) in moved {
         // one read by its number was read as it ran in each of its panes; where one was read further, it stays so
         let lives = if asked.number() == Some(number) { panes(tx, project, number)?.into_iter().map(|(life, _)| life).collect() } else { vec![life] };
-        let alone = lives.len() < 2;
+        let read = were.get(&number).map_or(0, Cursor::main).max(place.as_ref().map_or(0, Cursor::main));
         for life in lives {
             match &place {
-                Some(c) => tx.execute("INSERT INTO boss_reads (project, life, conversation, place, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET place = ?4, at = ?5 WHERE ?6 OR at < ?5", (project, life, number, json!(c.since).to_string(), c.at, alone)),
+                Some(_) if cursors_in(tx, project, life)?.get(&number).is_some_and(|c| c.main() > read) => Ok(0),
+                Some(c) => tx.execute("INSERT INTO boss_reads (project, life, conversation, place, at, read_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO UPDATE SET place = ?4, at = ?5, read_at = ?6", (project, life, number, json!(c.since).to_string(), c.at, c.read_at)),
                 None => tx.execute("DELETE FROM boss_reads WHERE project = ?1 AND life = ?2 AND conversation = ?3", (project, life, number)),
             }.map_err(sql)?;
         }
@@ -224,7 +227,7 @@ impl Said {
             let new = &turns.turns[..turns.given.min(turns.turns.len())];
             let given: Vec<Turn> = turns.again.iter().take(turns.again_given).chain(new).cloned().collect();
             if !given.is_empty() {
-                let since = if turns.lost { Since { from: r.since.from, again: r.since.again, ..Since::default() } } else { r.since.clone() };
+                let since = if turns.lost { Since { from: r.since.from, ..Since::default() } } else { r.since.clone() };
                 out.page.insert(number, (Since { until: turns.until.clone(), ..since }, r.running.clone()));
                 out.given.push((number, given));
             }
@@ -237,7 +240,7 @@ impl Said {
             (partial, unread) = (partial || turns.partial, unread + turns.unread);
             let at = new.iter().filter(|t| t.ended).map(|t| t.last_at).max().or(cursor.map(|c| c.at)).unwrap_or(0);
             let since = Since { places: turns.places.clone(), within: turns.within.clone(), turn: turns.turn.clone(), ..Since::default() };
-            out.moved.push((number, Some(Cursor { since, at })));
+            out.moved.push((number, Some(Cursor { since, at, read_at: now_ms() })));
         }
         out.remain = match (remain, partial) {
             (0, false) => String::new(),

@@ -223,18 +223,27 @@ fn value_end(text: &str, start: usize, inside: Option<char>) -> usize {
 }
 
 /// Where the first secret's value inside `word` begins: after the `:` of a key named like a secret's, in the same word
-/// (`{"user":"alex","password":"a b"}`, `token:abc`).
+/// (`{"user":"alex","password":"a b"}`, `token:abc`); in quotes one that holds a secret word, else one that ends in it.
 fn valued(word: &str) -> Option<usize> {
-    // a name is judged at each `:` after it: from where it begins, but for what an earlier `:` had looked through
-    let (mut name, mut seen) = (0, 0);
+    /// A secret word is spelled within this much of a name, the signs between its letters as one.
+    const WORD: usize = 64;
+    // the name so far, and how much of it an earlier `:` had looked through
+    let (mut name, mut seen, mut from) = (String::new(), 0, 0);
+    let mut quoted = word.starts_with(['"', '\'']);
     for (i, sign) in word.match_indices(['{', ',', '[', '(', ':']) {
+        for c in word[from..=i].chars() {
+            if c.is_alphanumeric() { name.push(c) } else if !name.ends_with('-') { name.push('-') }
+        }
+        from = i + 1;
         if sign != ":" {
-            name = i + 1;
+            (seen, quoted) = (0, word[from..].starts_with(['"', '\'']));
+            name.clear();
         } else if follows(word, i) {
-            if names(&word[name..i], seen.max(name) - name) {
-                return Some(i + 1);
+            let near = |at: usize| &name[name.floor_char_boundary(at.saturating_sub(WORD))..];
+            if if quoted { secretish(near(seen)) } else { secret_at_end(near(name.len())) } {
+                return Some(from);
             }
-            seen = i;
+            seen = name.len();
         }
     }
     None
@@ -244,15 +253,6 @@ fn valued(word: &str) -> Option<usize> {
 fn follows(word: &str, i: usize) -> bool {
     let b = word.as_bytes();
     i + 1 < b.len() && b[i + 1] != b':' && (i == 0 || b[i - 1] != b':')
-}
-
-/// Whether `name`, before a `:`, is one like a secret's; its first `seen` bytes hold none.
-fn names(name: &str, seen: usize) -> bool {
-    /// A secret word begun before a place ends within this much after it.
-    const WORD: usize = 64;
-    let from = |at: usize| &name[name.floor_char_boundary(at.saturating_sub(WORD))..];
-    let bare = |s: &str| secret_at_end(s.trim_matches(|c: char| "'\"` ".contains(c)));
-    if name.starts_with(['"', '\'']) { secretish(from(seen)) } else { bare(from(name.len())) }
 }
 
 /// How long the token is that `rest` begins with, where it has a known secret's shape.
@@ -362,6 +362,7 @@ mod tests {
             (format!(r#"{{"{pat}password":"x y","n":1}}"#), r#"{"[redacted]":[redacted],"n":1}"#),
             (format!(r#"{{\"{pat}password\":\"x\",\"n\":1}}"#), r#"{\"[redacted]\":[redacted],\"n\":1}"#),
             (r#"{"at":"10:20:30","https://x/{0}/token":"y"}"#.replace("{0}", &"b".repeat(99)), &format!(r#"{{"at":"10:20:30","https://x/{0}/token":[redacted]}}"#, "b".repeat(99))),
+            (format!("password{}:x", "_".repeat(99)), &format!("password{}:[redacted]", "_".repeat(99))),
             (r#"{"n":{"token":"x"}},password=y"#.to_string(), r#"{"n":{"token":[redacted]}},password=[redacted]"#),
         ] {
             assert_eq!(redact(&source), kept, "{source}");

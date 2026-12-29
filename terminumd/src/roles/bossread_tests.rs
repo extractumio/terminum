@@ -273,7 +273,7 @@ async fn ac330_a_cursor_moves_only_where_it_stood_as_the_reading_began() {
         let cursors = cursors(tx, "api", &now)?;
         Ok((now, cursors))
     }).unwrap();
-    let moved = |n: u64| vec![(1, Some(Cursor { since: Since { places: [(String::new(), n)].into(), ..Since::default() }, at: 5 }))];
+    let moved = |n: u64| vec![(1, Some(Cursor { since: Since { places: [(String::new(), n)].into(), ..Since::default() }, at: 5, read_at: 5 }))];
     let first = was();
     let go = |was: &(Asked, HashMap<i64, Cursor>), n| b.app.tasks.with(|tx| {
         stands(tx, "api", &args, &was.0)?;
@@ -306,7 +306,7 @@ async fn ac330_a_session_that_came_from_another_project_shows_no_plan_and_no_scr
     let now = crate::auth::store::unix_now();
     let shown = |came: u64| super::super::bossknows::since(&b.app, SEVEN, came as i64 * 1000);
     let plan = |step: &str, at: u64| {
-        let update = crate::plans::Update { items: Some(vec![(step.to_string(), "in_progress".to_string())]), doing: Some("web's own doing".into()).filter(|_| at < now), ..Default::default() };
+        let update = crate::plans::Update { items: Some(vec![(step.to_string(), "in_progress".to_string())]), doing: (at < now).then(|| "web's own doing".into()), ..Default::default() };
         assert!(b.app.plans.mcp(SEVEN, "claude", Some(ONE), update, at));
     };
     plan("web's own step", now - 9);
@@ -330,6 +330,7 @@ async fn ac330_a_session_that_came_from_another_project_shows_no_plan_and_no_scr
 async fn ac330_the_page_given_as_a_transcript_was_found_changed_is_the_same_once_more() {
     let b = Billing::new("read-anew");
     b.two();
+    b.lab.add(&b.lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl"), &side(vec![prompt(3, "p1", "Look")]));
     b.read("get_history", json!({"session": "%7"})).await;
     std::fs::remove_file(b.lab.claude(ONE)).unwrap();
     b.lab.add(&b.lab.claude(ONE), &[prompt(300, "p8", "Anew"), says(301, "Kept.", "end_turn")]);
@@ -370,7 +371,7 @@ async fn ac330_a_conversation_resumed_in_another_of_the_projects_panes_is_one_by
 #[tokio::test]
 async fn ac330_the_cursor_of_a_conversation_named_alone_is_of_all_its_panes() {
     let ten = "tmux:local:t:%10";
-    for first in ["c1", "%10"] {
+    for first in ["c1", "%10", "%7"] {
         let b = Billing::new(&format!("read-panes-{}", first.trim_start_matches('%')));
         b.two();
         let reads = |session: &str| { let args = json!({"session": session}); async { b.read("get_history", args).await } };
@@ -379,16 +380,29 @@ async fn ac330_the_cursor_of_a_conversation_named_alone_is_of_all_its_panes() {
             assert_eq!(prompts(reads("c1").await).len(), 2);
         }
         b.put(&[SEAT, SEVEN, ten], &[FAR]);
-        let now = crate::inputs::now_ms();
+        // past the two seconds a prompt's line may be older than its hook
+        let now = crate::inputs::now_ms() + if first == "%7" { 0 } else { 3000 };
         let h = Heard { key: ten.into(), agent: "claude".into(), session: ONE.into(), path: b.lab.claude(ONE).display().to_string(), began: Began::Before, turn: Some(("p5".into(), "human".into())), at: now };
         b.app.tasks.with(|tx| lives::heard(tx, &h)).unwrap();
         let mut later = prompt(1, "p5", "Go on here");
         later["timestamp"] = json!("2099-12-29T12:00:00.000Z");
         b.lab.add(&b.lab.claude(ONE), &[later]);
+        if first == "%7" {
+            // read as the first pane's once it had gone on in the other: past the lines of that one, unread
+            assert_eq!(prompts(reads("%7").await).len(), 2);
+            assert!(prompts(reads("c1").await).contains(&"Go on here".to_string()));
+            continue;
+        }
         assert_eq!(prompts(reads(first).await), ["Go on here"], "read before: only what came since, whatever pane it came in");
         // what was read under its number was read as either pane's; what was read as one pane's leaves the other's unread
         assert_eq!(prompts(reads("%7").await).len(), if first == "c1" { 0 } else { 2 });
         assert_eq!(prompts(reads("%10").await).len(), 0);
+        // an item a subagent added late to a turn read before is given once, under either name
+        reads("c1").await;
+        let sub = b.lab.claude(ONE).with_extension("").join("subagents/agent-a1b2.jsonl");
+        b.lab.add(&sub, &side(vec![calls(90, "s1", "Read", json!({})), result(91, "p2", "s1", "none", false)]));
+        assert!(reads("c1").await["turns"][0]["added_to"].is_string());
+        assert_eq!(reads("c1").await["nothing_new"], json!(true));
     }
 }
 

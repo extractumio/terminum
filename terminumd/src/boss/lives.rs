@@ -4,7 +4,9 @@
 //! its agent's hooks say. A conversation is where it was heard last, so one resumed in another pane leaves the first.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
@@ -154,12 +156,20 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
     tokio::spawn(async move { caught_up(&app).await });
 }
 
-/// The store has what the hooks said until now: taken in its turn, as two of these may come to it in any order.
-pub async fn caught_up(app: &Shared) {
-    let a = app.clone();
-    if let Err(error) = store(app, move |tx| std::mem::take(&mut *a.boss.talks.lock()).iter().try_for_each(|h| heard(tx, h))).await {
+/// The store has what the hooks said until now: taken in its turn, as two of these may come to it in any order. What it
+/// could not keep waits for the next, and nothing is told of a session until then.
+pub async fn caught_up(app: &Shared) -> Result<(), String> {
+    let (a, taken) = (app.clone(), Arc::new(Mutex::new(Vec::new())));
+    let batch = taken.clone();
+    let kept = store(app, move |tx| {
+        let mut batch = batch.lock();
+        *batch = std::mem::take(&mut *a.boss.talks.lock());
+        batch.iter().try_for_each(|h| heard(tx, h))
+    }).await;
+    kept.inspect_err(|error| {
         tracing::warn!(event = "boss.talks", %error);
-    }
+        app.boss.talks.lock().splice(0..0, std::mem::take(&mut *taken.lock()));
+    })
 }
 
 /// Keeps where conversation `h` runs, and who began its turn.
