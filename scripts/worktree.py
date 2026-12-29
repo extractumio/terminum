@@ -270,7 +270,7 @@ def add(slug, kind="feat", base="origin/main", cwd=".", branch=None):
 def working_in(tree, snapshot=None):
     """{pid: command} of the processes whose current folder is in `tree` or, on another disk, its build cache, this one
     excepted."""
-    folders = [os.path.realpath(folder) for folder in (tree, Path(tree) / "terminumd" / "target")]
+    folders = [str(folder.resolve()) for folder in (Path(tree), Path(tree) / "terminumd" / "target")]
     snapshot = directories() if snapshot is None else snapshot
     return {pid: command for pid, (command, at) in snapshot.items()
             if pid != os.getpid() and any(within(at, folder) for folder in folders)}

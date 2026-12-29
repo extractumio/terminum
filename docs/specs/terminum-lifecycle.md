@@ -1474,10 +1474,10 @@ Scenario: AC-206 edge — that disk short of space
 Scenario: AC-206 edge — a cache and its tree part
   When `worktree.py remove` or a sweep takes a tree, or a sweep finds one removed by hand
   Then its cache goes too, and the line says "removed the build cache /build/terminum/caches/.worktrees/billing: its tree is gone"
-  And where that disk was emptied under a tree's link, the sweep, `worktree.py link` or the next bound makes an empty cache there again, for cargo to build in
+  And where that disk was emptied under a tree's link, the sweep, `worktree.py link` or the next bound makes an empty cache there again, for cargo to build in; a link made by hand, or to a folder no longer named, stays and is said
 
 Scenario: AC-206 failure — a caches' folder that cannot be used
-  Given the folder named is relative, inside the checkout or around it, holds files of others, is another checkout's, leads out of itself by a link, or cannot be written, its disk gone among them
+  Given the folder named is relative, inside the checkout or around it, holds files of others, is another checkout's, is reached or left through a link, or cannot be written, its disk gone among them
   Then nothing is written there or removed from it, the line says "not on the build caches' disk: <why>", and cargo builds in the tree
 
 Scenario: AC-206 edge — sessions make and remove caches at once

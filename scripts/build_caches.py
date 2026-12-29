@@ -17,16 +17,22 @@ TREES = ".worktrees"
 OWNER = "TERMINUM-CACHES"   # names the checkout whose caches the folder holds: only its trees' are made and removed there
 
 
+def named(primary):
+    """The folder the repository names for its caches, as it says it, or None."""
+    run = subprocess.run(["git", "config", "--type=path", "--get", KEY], cwd=primary, capture_output=True, text=True)
+    return Path(run.stdout.strip()) if run.returncode == 0 and run.stdout.strip() else None
+
+
 def caches_of(primary):
     """The folder the repository names for its caches, or None; refused (an OSError) unless it is `primary`'s alone: one
     this module claimed while it was empty, with no link out of it, so nothing else is ever removed."""
     primary = Path(primary).resolve()
-    run = subprocess.run(["git", "config", "--type=path", "--get", KEY], cwd=primary, capture_output=True, text=True)
-    if run.returncode or not (said := run.stdout.strip()):
+    if not (folder := named(primary)):
         return None
-    folder = Path(said).resolve()
-    if not os.path.isabs(said) or folder.is_relative_to(primary) or primary.is_relative_to(folder):
-        raise OSError(f"git config {KEY}: {said!r} is no absolute path outside this checkout")
+    if not folder.is_absolute() or os.path.realpath(folder) != str(folder):
+        raise OSError(f"git config {KEY}: {str(folder)!r} is no absolute path free of links")
+    if folder.is_relative_to(primary) or primary.is_relative_to(folder):
+        raise OSError(f"git config {KEY}: {folder} is not outside this checkout")
     folder.mkdir(parents=True, exist_ok=True)
     owner = folder / OWNER
     if not owner.exists():
@@ -54,20 +60,29 @@ def place(tree, primary):
     None. One it has stays: a build may run there. A failure is said, and cargo builds in the tree."""
     tree, primary = Path(tree).resolve(), Path(primary).resolve()
     here = tree / "terminumd" / "target"
-    if not tree.is_relative_to(primary) or (here.is_symlink() and here.exists()):
+    if not tree.is_relative_to(primary) or (here.is_symlink() and here.exists()) or not (folder := named(primary)):
         return None
+    there = folder / tree.relative_to(primary) / "terminumd" / "target"
+
+    def drop_ours():
+        """A link of this module whose cache is gone: cargo makes nothing under one. Another's link stays."""
+        if here.is_symlink() and not here.exists():
+            if os.readlink(here) != str(there):
+                raise OSError(f"{here} is a link to {os.readlink(here)}, which is gone")
+            here.unlink()
     try:
-        if here.is_symlink():   # its cache is gone, and cargo makes nothing under such a link
-            here.unlink(missing_ok=True)
-        if not (caches := caches_of(primary)):
-            return None
-        there = caches / tree.relative_to(primary) / "terminumd" / "target"
+        try:
+            caches = caches_of(primary)
+        except OSError:
+            drop_ours()
+            raise
         with turn(caches):
+            drop_ours()
             if here.is_symlink():   # another session's, meanwhile
                 return None
             if here.exists():
                 return f"stays on this disk; delete it while nothing builds or runs there, and the next is made in {caches}"
-            if there.resolve() != there:
+            if os.path.realpath(there) != str(there):
                 raise OSError(f"{there} leads out of {caches}")
             shutil.rmtree(there, ignore_errors=True)   # an earlier tree's of this name
             there.mkdir(parents=True)

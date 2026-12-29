@@ -87,6 +87,30 @@ class Caches(Repo):
         self.assertRegex("\n".join(build_caches.sweep(self.primary)), "not on the build caches' disk: .*\nbuild caches not swept: ")
         (path / "terminumd/target/debug").mkdir(parents=True)
 
+    def test_a_link_made_by_hand_is_never_removed(self):  # AC-206
+        path, _ = worktree.add("billing", cwd=self.primary)
+        target = path / "terminumd/target"
+        target.unlink()
+        target.symlink_to("/Volumes/away/target")
+        for config in ([build_caches.KEY, str(self.caches)], ["--unset", build_caches.KEY]):
+            sh(self.primary, "git", "config", *config)
+            build_caches.sweep(self.primary)
+            self.assertEqual(os.readlink(target), "/Volumes/away/target")
+
+    def test_a_link_another_session_made_again_stays(self):  # AC-206
+        path, _ = worktree.add("billing", cwd=self.primary)
+        shutil.rmtree(self.caches)
+        real = build_caches.turn
+
+        @contextlib.contextmanager
+        def late(caches):   # the other session had the turn first, and a build began
+            (self.cache("billing") / "debug").mkdir(parents=True)
+            with real(caches):
+                yield
+        with mock.patch.object(build_caches, "turn", late):
+            self.assertIsNone(build_caches.place(path, self.primary))
+        self.assertTrue((path / "terminumd/target/debug").is_dir())
+
     def test_a_sweep_never_takes_the_cache_of_a_tree_made_meanwhile(self):  # AC-206
         path, _ = worktree.add("billing", cwd=self.primary)
         aside = path.rename(self.primary / "aside")
@@ -157,9 +181,12 @@ class Caches(Repo):
         broken = Path(self.tmp.name).resolve() / "broken"
         broken.mkdir()
         (broken / build_caches.OWNER).write_bytes(b"\xff\xfe")
+        linked = Path(self.tmp.name).resolve() / "linked"
+        linked.symlink_to(self.caches)
         for n, (folder, why) in enumerate(((foreign, "holds other files"), (claimed, "/Users/alex/another's caches"), (broken, "name another"),
-                                           ("caches", "no absolute path outside"), (self.primary, "no absolute path outside"),
-                                           (self.primary / "x", "no absolute path outside"), (self.primary.parent, "no absolute path outside"))):
+                                           ("caches", "no absolute path"), (linked, "no absolute path free of links"),
+                                           (self.primary, "not outside this"), (self.primary / "x", "not outside this"),
+                                           (self.primary.parent, "not outside this"))):
             with self.subTest(folder=folder):
                 self.name(folder)
                 path, lines = worktree.add(f"tree-{n}", cwd=self.primary)
