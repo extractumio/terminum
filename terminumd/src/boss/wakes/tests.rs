@@ -338,3 +338,32 @@ async fn ac323_a_question_is_told_with_its_kind_options_and_the_recommended() {
 
 #[path = "changed_tests.rs"]
 mod changed;
+
+#[tokio::test]
+async fn ac324_a_look_typed_waits_its_tries_out_and_only_the_conversation_that_got_it_took_it() {
+    let app = billing("wakes-look");
+    let look = Told { digest: Some(looks::Shown { look: true, fires: Vec::new() }), ..Told::default() };
+    app.tasks.with(|tx| {
+        let read = |tx: &Transaction| seat::of(tx, "b").map(Option::unwrap);
+        let was = read(tx)?;
+        for (n, at) in [(1, NOW), (2, NOW + 60)] {
+            assert_eq!(give::typed(tx, &was, &look, at)?, "boss");
+            assert_eq!(read(tx)?.looked, (n, at), "kept over a restart of terminumd");
+        }
+        give::not_typed(tx, "b", &look)?;
+        assert_eq!(read(tx)?.looked.0, 1);
+        // a digest came with a wake since the beat read the seat
+        given(tx, "b", &Told { digest: Some(looks::Shown { look: false, fires: Vec::new() }), ..Told::default() }, "Given.", NOW + 70)?;
+        assert_eq!((read(tx)?.looked.0, give::typed(tx, &was, &look, NOW + 80).is_err()), (0, true));
+        // printed as another conversation began: neither the look nor the wake is taken
+        other(tx, 1, NOW)?;
+        let both = Told { wakes: vec![waiting(tx, "b")?[0].id], ..look.clone() };
+        assert!(seat::heard(tx, SEAT, "boss2", NOW + 90)?);
+        give::printed(tx, "b", &both, ("boss", "p1"), NOW + 90)?;
+        assert_eq!((states(tx)?, read(tx)?.look, read(tx)?.digest), (vec!["waiting".to_string()], None, NOW + 70));
+        give::printed(tx, "b", &both, ("boss2", "p2"), NOW + 95)?;
+        let after = read(tx)?;
+        assert!(states(tx)? == ["given"] && after.look.is_some() && after.digest == NOW + 95);
+        Ok(())
+    }).unwrap();
+}

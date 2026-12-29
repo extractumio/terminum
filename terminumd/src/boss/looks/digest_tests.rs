@@ -78,31 +78,50 @@ async fn ac324_a_routine_s_failure_is_due_until_a_digest_has_shown_it() {
     app.tasks.with(|tx| {
         let now = ops::now();
         let schedule = |n: i64, project: &str| run(tx, &format!("INSERT INTO schedules (id, number, project, title, body, severity, agent_id, cron, budget_seconds, last_due, author, created_at, updated_at) VALUES ('s{n}', {n}, '{project}', 'Nightly {n}', 'x', 'P2', 'a', '0 3 * * *', 60, 0, 'human', 1, 1)"));
-        let fire = |n: i64, state: &str, why: &str, task: Option<&str>| tx.execute("INSERT INTO schedule_fires (schedule, due_at, at, state, why, task) VALUES (?1, ?2, ?2, ?3, ?4, (SELECT id FROM tasks WHERE slug = ?5))", (format!("s{n}"), now - 60, state, why, task)).map_err(sql);
+        let fire = |n: i64, state: &str, why: &str, task: Option<&str>| tx.execute("INSERT INTO schedule_fires (schedule, due_at, at, state, why, task, boss_due) VALUES (?1, ?2, ?2, ?3, ?4, (SELECT id FROM tasks WHERE slug = ?5), iif(?3 = 'failed', (SELECT project FROM schedules WHERE id = ?1), NULL))", (format!("s{n}"), now - 60, state, why, task)).map_err(sql);
         schedule(1, "b")?;
         schedule(2, "p")?;
         fire(1, "failed", "an older one", None)?;
+        run(tx, "UPDATE boss_seats SET digest_at = 0")?;
         turned_on(tx, "b", now)?;
-        assert!(!lines(tx, now)?.iter().any(|(l, _)| l.contains("Routine")), "what failed before the Boss was turned on is no news");
+        assert!(!lines(tx, now)?.iter().any(|(l, _)| l.contains("Routine")), "what failed before the project's first Boss is no news");
         let task = ops::create(tx, HUMAN, NewTask { title: "Nightly".into(), text: "body".into(), project: Some("b".into()), ..Default::default() }, now)?.id;
         fire(1, "failed", "its agent is gone", None)?;
         fire(1, "skipped", "the last one runs", None)?;
         fire(2, "failed", "Payroll's", None)?;
         fire(1, "started", "", Some(&task))?;
         assert!(has(tx, "Routine SCH-1 “Nightly 1” failed, its run of ", 1)? && has(tx, ": its agent is gone", 1)? && !has(tx, "runs failed)", 1)?);
-        run(tx, "UPDATE tasks SET status = 'FAILED'")?;
-        assert!(has(tx, &format!(": {task} is FAILED (2 runs failed)"), 1)?, "its last failure, and how many");
+        let moved = |status: &str| ops::place(tx, HUMAN, &ops::get(tx, &task)?, status, now);
+        moved("FAILED")?;
+        moved("IN PROGRESS")?;
+        assert!(has(tx, &format!(": {task} went to FAILED (2 runs failed)"), 1)?, "its last failure, and how many, whatever became of it since");
         // eleven others: one line has no room, and is not taken for told
         for n in 3..14 { schedule(n, "b")?; fire(n, "failed", "no room", None)?; }
         let digest = Digest { name: "Billing".into(), at: now, sessions: Vec::new(), kept: kept(tx, "b", now)? };
         let (text, shown) = digest.text(true, 9_000);
         assert!(text.contains("\n2 more routines failed: the next digest tells of them.\n") && text.ends_with("exceptions: 12") && shown.fires.len() == 10, "{text}");
         assert!(text.contains("SCH-13 ") && !text.contains("SCH-3 "), "the last to fail first: {text}");
+        // turned off and on again, the Boss is told what it missed
+        turned_on(tx, "b", now)?;
         for left in [2, 0] {
             let (_, shown) = Digest { name: "Billing".into(), at: now, sessions: Vec::new(), kept: kept(tx, "b", now)? }.text(false, 3_000);
             taken(tx, "b", &shown, now)?;
             assert_eq!(lines(tx, now)?.iter().filter(|(l, _)| l.starts_with("Routine")).count(), left, "a wake's digest shows them too");
         }
+        // told once, it fails again: that is news; called off by a person, or another project's by now, it is none
+        moved("FAILED")?;
+        assert!(has(tx, " went to FAILED", 1)?);
+        run(tx, "UPDATE schedules SET project = 'p' WHERE id = 's1'")?;
+        for project in ["b", "p"] { assert!(schedules::failed_untold(tx, project)?.iter().all(|f| f.number != 1), "{project}"); }
+        run(tx, "UPDATE schedules SET project = 'b' WHERE id = 's1'")?;
+        assert!(has(tx, "Routine SCH-1 ", 1)?);
+        let waits = ops::create(tx, HUMAN, NewTask { title: "Nightly".into(), text: "body".into(), project: Some("b".into()), ..Default::default() }, now)?.id;
+        fire(2, "started", "", Some(&waits))?;
+        run(tx, "UPDATE schedules SET project = 'b' WHERE id = 's2'")?;
+        ops::place(tx, HUMAN, &ops::get(tx, &waits)?, "FAILED", now)?;
+        assert!(has(tx, "Routine SCH-2 ", 1)?);
+        schedules::wait_called_off(tx, &ops::get(tx, &waits)?.key, "the routine was paused")?;
+        assert!(!lines(tx, now)?.iter().any(|(l, _)| l.contains("SCH-2 ")));
         Ok(())
     }).unwrap();
 }
@@ -129,9 +148,14 @@ fn ac324_a_digest_keeps_to_the_characters_a_prompt_carries() {
     }
     let (beside, shown) = many.text(false, 3_000);
     assert!(beside.starts_with("Billing as a whole now, its digest:\nSession 0") && !beside.contains("on plan") && !shown.look);
-    // what a kind may hold at most, all of them at once, leaves a wake's facts more than half of a prompt
-    let wide = (0..NOTES + ROUTINES + 6).map(|_| Line::new("x".repeat(2 * SHORT + 60), 1)).collect();
-    assert!(size(&Digest { kept: wide, ..of(0, 0) }.text(false, 0).0) < 9_000);
+    // the notes and the routines keep to it too, the first of each told of, and what has no room stays untold
+    let wide = |list: List, n: i64| Line { fires: vec![n], ..Line::of(list, format!("{n} {}", "😀".repeat(2 * SHORT))) };
+    let kept = || (0..10).map(|n| wide(List::Notes, n)).chain([Line::new("Integration is off.".into(), 0)]).chain((10..20).map(|n| wide(List::Routines, n))).collect();
+    let (text, shown) = Digest { kept: kept(), ..of(3, 0) }.text(false, 3_000);
+    assert!(size(&text) <= 3_000 && shown.fires.len() == 5, "{} {:?}", size(&text), shown.fires);
+    assert!(text.contains("\n5 more of your notes are past their time.\nIntegration is off.\n10 more routines failed: the next digest tells of them.\nexceptions: 23"), "{text}");
+    let (text, shown) = Digest { kept: kept(), ..of(0, 0) }.text(true, 9_000);
+    assert!(size(&text) <= 9_000 && shown.fires.len() == 17 && text.contains("\n3 more routines failed: "), "{} {:?}", size(&text), shown.fires);
 }
 
 #[test]

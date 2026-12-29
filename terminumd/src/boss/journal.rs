@@ -44,6 +44,8 @@ pub(crate) struct New<'a> {
     pub typed: Option<&'a str>,
     /// it cannot be undone
     pub lasting: bool,
+    /// the row of the look in whose turn it is made (AC-324)
+    pub look: Option<i64>,
 }
 
 /// `text` on one line of at most `most` characters, with no control character and no secret.
@@ -55,8 +57,8 @@ pub(crate) fn line(text: &str, most: usize) -> String {
 pub(crate) fn open(tx: &Transaction, project: &str, new: &New, at: i64) -> Result<i64, String> {
     let why = new.why.map(|w| line(w, crate::roles::boss::WHY_MOST));
     let session = new.session.map(|s| line(s, SESSION_MOST));
-    tx.execute("INSERT INTO boss_journal (project, at, kind, what, task, session, why, typed, lasting) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        (project, at, new.kind, new.what, new.task, session, why, new.typed.map(crate::sent::redact), new.lasting)).map_err(sql)?;
+    tx.execute("INSERT INTO boss_journal (project, at, kind, what, task, session, why, typed, lasting, look) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        (project, at, new.kind, new.what, new.task, session, why, new.typed.map(crate::sent::redact), new.lasting, new.look)).map_err(sql)?;
     Ok(tx.last_insert_rowid())
 }
 
@@ -161,8 +163,7 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
     let query = format!("SELECT id, at, kind, what, task, session, why, typed, outcome, result, lasting, (SELECT json_group_array(json_object('id', r.id, 'text', r.text, 'at', r.at)
           ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id),
           (SELECT json_object('input', l.input, 'cache_read', l.cache_read, 'cache_write', l.cache_write, 'output', l.output) FROM boss_looks l WHERE l.row = boss_journal.id AND l.output IS NOT NULL),
-          CASE kind WHEN '{ACT}' THEN (SELECT l.at FROM boss_journal l WHERE l.id = (SELECT max(id) FROM boss_journal o WHERE o.project = ?1 AND o.kind = '{LOOK}' AND o.id < boss_journal.id)
-            AND (l.ended_at IS NULL OR l.ended_at >= boss_journal.at)) END FROM boss_journal
+          (SELECT l.at FROM boss_journal l WHERE l.id = boss_journal.look) FROM boss_journal
         WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2");
     ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);

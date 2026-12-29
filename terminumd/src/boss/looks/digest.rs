@@ -18,18 +18,28 @@ use crate::tasks::{agents, integration, integration_queue, ops, schedules};
 
 /// The most lines of a digest, its head and its count among them.
 const LINES: usize = 60;
-/// Of the notes past their time and the routines that failed, as many are told of.
-const NOTES: usize = 10;
-const ROUTINES: usize = 10;
+/// Of the notes past their time, and of the routines that failed, as many are told of where there is room.
+const LISTED: usize = 10;
+/// What counting the others takes at most.
+const REST: usize = 80;
 /// The most characters of a note, of a routine's title, and of a reason.
 const SHORT: usize = 120;
 
-/// A line that is never cut, and what it tells of.
+/// Lines of which those with no room are counted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum List {
+    Notes,
+    Routines,
+}
+
+/// A line that goes before the sessions', and what it tells of.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Line {
     pub text: String,
     /// how many exceptions it is; 0: a state as it should be
     pub off: usize,
+    /// none: it is never cut
+    list: Option<List>,
     /// the failed runs of routines it tells of
     pub fires: Vec<i64>,
 }
@@ -38,13 +48,45 @@ impl Line {
     fn new(text: String, off: usize) -> Line {
         Line { text, off, ..Line::default() }
     }
+
+    /// One of a `list`, an exception.
+    fn of(list: List, text: String) -> Line {
+        Line { text, off: 1, list: Some(list), ..Line::default() }
+    }
+}
+
+impl List {
+    /// The `n` of it that have no room.
+    fn rest(self, n: usize) -> String {
+        match self {
+            List::Notes => format!("{n} more of your notes are past their time."),
+            List::Routines => format!("{n} more routines failed: the next digest tells of them."),
+        }
+    }
+}
+
+/// What a text has left.
+struct Room {
+    lines: usize,
+    size: usize,
+}
+
+impl Room {
+    /// Whether there is room for `line`, which takes it.
+    fn takes(&mut self, line: &str) -> bool {
+        let fits = self.lines > 0 && size(line) < self.size;
+        if fits {
+            (self.lines, self.size) = (self.lines - 1, self.size - size(line) - 1);
+        }
+        fits
+    }
 }
 
 /// The project now, as the next digest tells of it.
 pub(in crate::boss) struct Digest {
     name: String,
     at: i64,
-    /// the sessions off their plan, the longest first: these alone are cut
+    /// the sessions off their plan, the longest first: these are cut first
     sessions: Vec<Off>,
     kept: Vec<Line>,
 }
@@ -56,7 +98,7 @@ pub(in crate::boss) async fn digest(app: &Shared, seat: &Seat) -> Result<Digest,
     Ok(Digest { name, at, sessions: sessions::off(app, open).await, kept })
 }
 
-/// The lines that are never cut.
+/// The lines but the sessions': a new kind joins here, those of one list together.
 fn kept(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String> {
     let mut lines = notes(tx, project, now)?;
     lines.extend(queue(tx, project)?);
@@ -67,13 +109,7 @@ fn kept(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String> 
 
 /// The notes past their `due`, the longest first.
 fn notes(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Line>, String> {
-    let mut all = notes::due(tx, project, now)?;
-    let more = all.split_off(all.len().min(NOTES)).len();
-    let mut lines: Vec<Line> = all.iter().map(|(id, text, due)| Line::new(format!("Your note {id} was due {}: {}", stamp(*due), journal::line(text, SHORT)), 1)).collect();
-    if more > 0 {
-        lines.push(Line::new(format!("{} more of your notes are past their time.", more), more));
-    }
-    Ok(lines)
+    Ok(notes::due(tx, project, now)?.iter().map(|(id, text, due)| Line::of(List::Notes, format!("Your note {id} was due {}: {}", stamp(*due), journal::line(text, SHORT)))).collect())
 }
 
 /// The integration queue and its target.
@@ -112,17 +148,12 @@ fn routines(tx: &Transaction, project: &str) -> Result<Vec<Line>, String> {
             continue;
         }
         let text = format!("Routine SCH-{} “{}” failed, its run of {}: {}", f.number, journal::line(&f.title, SHORT), stamp(f.at), journal::line(&f.why, SHORT));
-        lines.push((f.number, Line { text, off: 1, fires: vec![f.fire] }));
+        lines.push((f.number, Line { fires: vec![f.fire], ..Line::of(List::Routines, text) }));
     }
-    let more = lines.split_off(lines.len().min(ROUTINES)).len();
-    let mut lines: Vec<Line> = lines.into_iter().map(|(_, mut line)| {
+    Ok(lines.into_iter().map(|(_, mut line)| {
         if line.fires.len() > 1 { line.text.push_str(&format!(" ({} runs failed)", line.fires.len())) }
         line
-    }).collect();
-    if more > 0 {
-        lines.push(Line::new(format!("{more} more routines failed: the next digest tells of them."), more));
-    }
-    Ok(lines)
+    }).collect())
 }
 
 /// What the project's agents spent in the last 7 days against their limits, those over them first.
@@ -149,22 +180,33 @@ impl Digest {
             format!("{} as a whole now, its digest:", self.name)
         };
         let off = self.sessions.len() + self.kept.iter().map(|l| l.off).sum::<usize>();
-        let kept: Vec<&str> = self.kept.iter().map(|l| l.text.as_str()).collect();
         let last = |left: usize| match (off, left) {
             (0, _) => "exceptions: none".to_string(),
             (_, 0) => format!("exceptions: {off}"),
             _ => format!("exceptions: {off}, those above and {}", plural(left as u64, "more session")),
         };
-        let mut lines = LINES - head.lines().count() - kept.len() - 1;
-        let mut room = most.saturating_sub(size(&head) + kept.iter().map(|l| size(l) + 1).sum::<usize>() + size(&last(off)) + 1);
-        let shown = self.sessions.iter().take_while(|s| {
-            let fits = lines > 0 && size(&s.line) < room;
-            if fits { (lines, room) = (lines - 1, room - size(&s.line) - 1) }
-            fits
-        }).count();
-        let all = [head.as_str()].into_iter().chain(self.sessions[..shown].iter().map(|s| s.line.as_str())).chain(kept);
+        // what is said whatever else there is: these, and how many of each list have no room
+        let lists: Vec<&[Line]> = self.kept.chunk_by(|a, b| a.list == b.list).collect();
+        let (always, rest) = (self.kept.iter().filter(|l| l.list.is_none()), lists.iter().filter(|l| l[0].list.is_some()).count());
+        let mut room = Room {
+            lines: LINES.saturating_sub(head.lines().count() + always.clone().count() + rest + 1),
+            size: most.saturating_sub(size(&head) + always.map(|l| size(&l.text) + 1).sum::<usize>() + rest * REST + size(&last(off)) + 1),
+        };
+        let (mut kept, mut fires) = (Vec::new(), Vec::new());
+        for lines in lists {
+            let told = lines[0].list.map_or(lines.len(), |_| lines.iter().take(LISTED).take_while(|l| room.takes(&l.text)).count());
+            kept.extend(lines[..told].iter().map(|l| l.text.clone()));
+            fires.extend(lines[..told].iter().flat_map(|l| l.fires.clone()));
+            match lines[0].list {
+                Some(list) if told < lines.len() => kept.push(list.rest(lines.len() - told)),
+                Some(_) => (room.lines, room.size) = (room.lines + 1, room.size + REST),        // all of it is told
+                None => {}
+            }
+        }
+        let shown = self.sessions.iter().take_while(|s| room.takes(&s.line)).count();
+        let all = [head].into_iter().chain(self.sessions[..shown].iter().map(|s| s.line.clone())).chain(kept);
         let text = format!("{}\n{}", all.collect::<Vec<_>>().join("\n"), last(self.sessions.len() - shown));
-        (crate::sent::redact(&text), Shown { look: alone, fires: self.kept.iter().flat_map(|l| l.fires.clone()).collect() })
+        (crate::sent::redact(&text), Shown { look: alone, fires })
     }
 }
 

@@ -17,6 +17,8 @@ mod texts;
 pub(crate) mod typing;
 pub(crate) mod wakes;
 
+pub(crate) use looks::going as look_going;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

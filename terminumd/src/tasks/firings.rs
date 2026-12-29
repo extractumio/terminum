@@ -46,19 +46,19 @@ pub fn taken(tx: &Transaction, task: &str) -> Result<(), String> {
 /// A start of `task` (its key) failed after its press went through, or its press from its wait was refused: the firing that
 /// made it did not start, by the first line of `words`, unless it ran before (AC-162). Whether one was written.
 pub fn start_failed(tx: &Transaction, task: &str, words: &str) -> Result<bool, String> {
-    tx.execute("UPDATE schedule_fires SET state = 'failed', why = ?2 WHERE task = ?1 AND NOT taken", (task, words.lines().next())).map(|n| n > 0).map_err(sql)
+    tx.execute(&format!("UPDATE schedule_fires SET state = 'failed', why = ?2, boss_due = {OWNER} WHERE task = ?1 AND NOT taken"), (task, words.lines().next())).map(|n| n > 0).map_err(sql)
 }
 
 /// The wait of `task` (its key) was called off, `words` saying why: the firing that made it ran nothing, unless its agent took
 /// it before or its start failed (AC-162).
 pub fn wait_called_off(tx: &Transaction, task: &str, words: &str) -> Result<(), String> {
-    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state = 'started' AND NOT taken", (task, words)).map(drop).map_err(sql)
+    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2, boss_due = NULL WHERE task = ?1 AND state = 'started' AND NOT taken", (task, words)).map(drop).map_err(sql)
 }
 
 /// Firing `fire` ends as `state`, `why` saying it, its press not gone through; one pressed or called off before keeps its end
 /// (AC-160). Whether it ended so and nobody took its task on meanwhile.
 pub fn fire_is(tx: &Transaction, fire: i64, state: &str, why: &str) -> Result<bool, String> {
-    tx.query_row("UPDATE schedule_fires SET state = ?2, why = ?3 WHERE id = ?1 AND state = 'made' RETURNING NOT taken", (fire, state, why), |r| r.get(0))
+    tx.query_row(&format!("UPDATE schedule_fires SET state = ?2, why = ?3, boss_due = CASE ?2 WHEN 'failed' THEN {OWNER} END WHERE id = ?1 AND state = 'made' RETURNING NOT taken"), (fire, state, why), |r| r.get(0))
         .optional().map(|own| own.unwrap_or(false)).map_err(sql)
 }
 
@@ -87,19 +87,30 @@ pub struct Failed {
     pub why: String,
 }
 
+/// The project a firing's failure is told to: its task's, as it failed.
+const OWNER: &str = "(SELECT project FROM tasks WHERE id = task)";
+
+/// `task` (its key) is FAILED: so is the firing that made it, where it started.
+pub fn task_failed(tx: &Transaction, task: &str) -> Result<(), String> {
+    tx.execute(&format!("UPDATE schedule_fires SET boss_due = {OWNER} WHERE task = ?1 AND state = 'started'"), [task]).map(drop).map_err(sql)
+}
+
 /// The runs of `project`'s schedules that failed, the last first, no digest of its Boss having told of them (`told`;
-/// terminum-boss.md AC-324): those that did not start, and those whose task stands FAILED.
+/// terminum-boss.md AC-324), whatever became of their tasks since. A schedule deleted or moved is no routine of its.
 pub fn failed_untold(tx: &Transaction, project: &str) -> Result<Vec<Failed>, String> {
-    // each schedule's own firings, by their index: never every project's
-    rows(tx, "SELECT f.id, s.number, s.title, f.at, coalesce(nullif(f.why, ''), t.slug || ' is FAILED', 'no reason given')
-        FROM schedules s CROSS JOIN schedule_fires f ON f.schedule = s.id LEFT JOIN tasks t ON t.id = f.task
-        WHERE s.project = ?1 AND s.deleted_at IS NULL AND f.boss_told = 0 AND (f.state = 'failed' OR (f.state <> 'made' AND t.status = 'FAILED')) ORDER BY f.id DESC",
+    rows(tx, "SELECT f.id, s.number, s.title, f.at, coalesce(nullif(f.why, ''), (SELECT slug || ' went to FAILED' FROM tasks t WHERE t.id = f.task AND t.project = ?1), 'no reason given')
+        FROM schedule_fires f JOIN schedules s ON s.id = f.schedule WHERE f.boss_due = ?1 AND s.project = ?1 AND s.deleted_at IS NULL ORDER BY f.id DESC",
         [project], |r| Ok(Failed { fire: r.get(0)?, number: r.get(1)?, title: r.get(2)?, at: r.get(3)?, why: r.get(4)? }))
 }
 
 /// A digest has told of these firings.
 pub fn told(tx: &Transaction, fires: &[i64]) -> Result<(), String> {
-    fires.iter().try_for_each(|fire| tx.execute("UPDATE schedule_fires SET boss_told = 1 WHERE id = ?1", [fire]).map(drop).map_err(sql))
+    fires.iter().try_for_each(|fire| tx.execute("UPDATE schedule_fires SET boss_due = NULL WHERE id = ?1", [fire]).map(drop).map_err(sql))
+}
+
+/// `project`'s first Boss begins: no failure before it is told.
+pub fn told_before(tx: &Transaction, project: &str) -> Result<(), String> {
+    tx.execute("UPDATE schedule_fires SET boss_due = NULL WHERE boss_due = ?1", [project]).map(drop).map_err(sql)
 }
 
 /// How many due times of `s` ran nothing since the last firing its agent took or that failed to start, for its card (AC-163):

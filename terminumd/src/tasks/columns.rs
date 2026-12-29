@@ -90,6 +90,9 @@ pub(super) fn place_marked(tx: &Transaction, author: &str, task: &Task, status: 
     }
     let rank = top_rank(tx, status, &task.severity)?;
     tx.execute("UPDATE tasks SET status = ?1, rank = ?2, updated_at = ?3 WHERE id = ?4", (status, rank, at, &task.key)).map_err(sql)?;
+    if status == "FAILED" {
+        super::schedules::task_failed(tx, &task.key)?;
+    }
     let who = user_name(tx, author)?;
     let (mut data, anew) = (kept, task.status == status);
     data["from"] = json!(task.status);

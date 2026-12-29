@@ -837,16 +837,16 @@ due goes first and stands for the look, its facts then the digest, with a brief 
 works or asks in its turn, has a plan under 100%, or left work running in the background. Its facts go the wake's way: gathered at
 an idle, empty box, handed once to the prompt hook of `Look.` in that conversation, owed until the hook says it printed them, typed
 for again as a wake's are. A session off its plan is one line with every reason: its turn ended asking, failed, or ended before its plan did, and nobody
-answered for 5 minutes; its agent at work, or asking in its turn, with nothing said by its hooks for 15; its plan past twice the time its agent gave. The session lines alone are
-cut, at 60 lines or at the prompt's 9,000 characters (beside a wake's facts 3,000); of the others ten notes, ten routines, five agents
-and five queued tasks are named and the rest counted. A routine's failure is told once: a digest that was shown marks its runs, one
-with no room for it does not. The queue is an exception while it is paused, waits for a human or did not publish. The owner's draft
-and the Boss's own turn hold a look back, a turn whose agent said nothing for a whole interval does not; time terminumd did not watch counts for
-nothing. A seat that took no digest for one interval more, held back at no time, missed it: it is restarted unless a human typed there within 60 s,
-and after one more interval the owner has one critical report; its row says since when until it takes a digest or the owner presses Restart.
-The look's row of the journal opens as the hook printed its digest and ends with the turn: the answer and the tokens are read from the
-transcript, awaited for 60 s, "on plan" only where no tool was called. Its model calls are counted once each, a subagent's none. Store: `boss_looks`,
-two columns of `boss_seats` (`tasks/schema88.sql`). Code: `terminumd/src/boss/looks/` (a new kind of line joins in `kept` of `digest.rs`, a
+answered for 5 minutes; its agent at work, or asking in its turn, with nothing said by its hooks for 15; its plan past twice the time its agent gave. The session lines are
+cut first, at 60 lines or at the prompt's 9,000 characters (beside a wake's facts 3,000), then the routines, then the notes; ten of each of
+these two, five agents and five queued tasks are named and the rest counted. A routine's failure is owed to the Boss of the project its task was in, whatever becomes
+of the task, until a digest that names it was shown, over a Turn off too; one called off is none, nor is one before the project's first Boss. The queue is an exception while it is paused, waits for a human or did not publish. The owner's draft
+and the Boss's own turn hold a look back, a turn whose agent said nothing for a whole interval does not, in a tool or out of one; time terminumd did not watch counts for
+nothing. A seat that took no digest for one interval more, held back at no time, missed it: it is restarted at once unless a human typed there within 60 s,
+their keys held off meanwhile, and one more interval after that start the owner has one critical report; its row says since when until it takes a digest or the owner presses Restart.
+The look's row of the journal opens as the hook printed its digest, in the conversation it was typed for and no other, and ends with the turn: the answer and the tokens are read from the
+transcript, awaited for 60 s, "on plan" alone only where no tool was called; one stopped by Esc or by a prompt that came into it says so. An act keeps the look whose turn
+it was made in. Its model calls are counted once each. Store: `boss_looks`, `boss_seats`, `boss_journal.look`, `schedule_fires.boss_due` (`tasks/schema88.sql`). Code: `terminumd/src/boss/looks/` (a new kind of line joins in `kept` of `digest.rs`, a
 session's in `judged` of `sessions.rs`).
 
 **The Boss's text (AC-322).** The gate is AC-285's (`terminum-dispatcher.md` §9 "The typing gate", "Kept answers"), with any run's

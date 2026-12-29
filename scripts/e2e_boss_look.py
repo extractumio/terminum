@@ -133,11 +133,14 @@ def missed(t, boss, billing, work):
     waited = time.time() - on
     check("AC-324 two intervals with no look taken: the seat's row says since when", re.match(r"No look since \d\d:\d\d( · |$)", said) and waited >= 2 * ACTIVE - 1, [said, waited])
     wait_for(lambda: len(boss.seat.starts()), lambda n: n == 2, 40)
+    restarted = time.time()
     reports = lambda: billing.db("SELECT title, summary, critical, project FROM reports")  # noqa: E731
     check("AC-324 the seat is restarted, and no report is made yet", not reports(), reports())
     rows = [r for r in boss.call("/journal?show=seat")["rows"] if "no look since" in (r["why"] or "")]
     check("AC-324 the journal says why it was restarted", bool(rows), boss.call("/journal?show=seat")["rows"])
     told = wait_for(reports, bool, 2 * ACTIVE + 40)
+    waited = time.time() - restarted
+    check("AC-324 not before the restarted seat had an interval of its own", waited >= ACTIVE - 1, waited)
     check("AC-324 it takes none still: one critical report", len(told) == 1 and told[0][0] == "The Boss of Billing takes no look" and told[0][2] == 1 and told[0][3] == billing.id, told)
     time.sleep(ACTIVE + 6)
     check("AC-324 no second restart, no second report; the row says it on", len(boss.seat.starts()) == 2 and len(reports()) == 1 and since().startswith("No look since "), [since(), reports()])

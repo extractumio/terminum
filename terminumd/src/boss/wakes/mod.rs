@@ -22,7 +22,7 @@ use crate::tasks::ops::{self, sql, Task};
 
 pub(super) use facts::named;
 pub(super) use find::{find, over, turned_on, unanswered, UNANSWERED};
-pub(super) use give::{give, ours, waited};
+pub(super) use give::{give, ours};
 pub(crate) use give::{handed, heard, Offer};
 pub(super) use quiet::Looked;
 
@@ -237,6 +237,13 @@ pub(crate) struct Told {
     pub wakes: Vec<i64>,
     pub left: i64,
     pub digest: Option<looks::Shown>,
+}
+
+impl Told {
+    /// Whether it is a look, not a wake.
+    fn look(&self) -> bool {
+        self.digest.as_ref().is_some_and(|d| d.look)
+    }
 }
 
 /// A chapter of `project` begins: what waited longer than 15 minutes is dropped, but the owner's word.

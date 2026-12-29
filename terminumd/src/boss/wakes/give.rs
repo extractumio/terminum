@@ -46,7 +46,7 @@ pub(in crate::boss) fn ours(prompt: &str) -> bool {
 }
 
 /// Whether facts typed for `tries` times, at `typed` the last, may be typed for again.
-pub(in crate::boss) fn waited(tries: i64, typed: i64, now: i64) -> bool {
+fn waited(tries: i64, typed: i64, now: i64) -> bool {
     now - typed >= (AGAIN_AFTER * tries).min(AGAIN_MOST) / scale()
 }
 
@@ -72,7 +72,7 @@ pub(in crate::boss) async fn give(app: &Shared, s: &Seat, server: &Server, pane:
         }
         return Ok(false);
     }
-    let look = ready && look.is_some() && looks::waited(app, &s.project);
+    let look = ready && look.is_some() && waited(s.looked.0, s.looked.1, ops::now());
     if !woken && !look {
         return Ok(false);
     }
@@ -105,8 +105,7 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
     // a Turn off waits for this, and nothing is typed after it
     let _still = typing::still(app).await;
     let (key, told) = (server.key(pane), facts.told.clone());
-    let look = told.digest.as_ref().is_some_and(|d| d.look);
-    let (words, component) = if look { (looks::WORDS, "boss.look") } else { (WORDS, "boss.wake") };
+    let (words, component) = if told.look() { (looks::WORDS, "boss.look") } else { (WORDS, "boss.wake") };
     let go = async {
         let (was, told) = (s.clone(), told.clone());
         crate::boss::lives::caught_up(app).await?;
@@ -117,9 +116,6 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
         Ok(())
     };
     let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), words, component, go).await;
-    if look && !matches!(done, Err(Miss { took: None | Some(false), .. })) {
-        looks::typed(app, &s.project);
-    }
     match &done {
         Ok(()) => tracing::info!(event = component, project = %s.project, wakes = told.wakes.len(), "typed"),
         Err(Miss { why, took: None }) => tracing::debug!(event = component, project = %s.project, why, "not yet"),
@@ -128,18 +124,18 @@ async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Fac
             // the words may stand in the box: whoever sends them there sends them with their facts
             if *took == Some(false) {
                 app.boss.offers.lock().remove(&key);
-                store(app, move |tx| not_typed(tx, &told.wakes)).await?;
+                let project = s.project.clone();
+                store(app, move |tx| not_typed(tx, &project, &told)).await?;
             }
         }
     }
     Ok(done.is_ok())
 }
 
-/// The words are about to be typed: one try more for each wake of `told`, while the seat stands as it `was` and each has
-/// its cause still, or what was gathered may be of another project by now. The conversation they go to.
-fn typed(tx: &rusqlite::Transaction, was: &Seat, told: &Told, at: i64) -> Result<String, String> {
-    let stands = seat::of(tx, &was.project)?.is_some_and(|s| s.state == State::On && s.heard && s.again.is_none() && s.owed.is_none() && s.pane == was.pane && s.started == was.started);
-    if !stands {
+/// The words are about to be typed: one try more for each wake of `told`, or for the look, while the seat stands as it `was`
+/// and each has its cause still, or what was gathered may be of another project by now. The conversation they go to.
+pub(super) fn typed(tx: &rusqlite::Transaction, was: &Seat, told: &Told, at: i64) -> Result<String, String> {
+    if !seat::still(tx, was)?.is_some_and(|s| s.heard && s.again.is_none() && s.owed.is_none() && s.pane == was.pane) {
         return Err("the seat changed meanwhile".into());
     }
     if !stand(tx, &was.project, told)? {
@@ -148,15 +144,31 @@ fn typed(tx: &rusqlite::Transaction, was: &Seat, told: &Told, at: i64) -> Result
     for id in &told.wakes {
         tx.execute("UPDATE boss_wakes SET tries = tries + 1, typed_at = ?2 WHERE id = ?1", (id, at)).map_err(sql)?;
     }
-    tx.query_row("SELECT session FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [&was.project], |r| r.get(0)).map_err(sql)
+    if told.look() {
+        tx.execute("UPDATE boss_seats SET look_tries = look_tries + 1, look_typed_at = ?2 WHERE project = ?1", (&was.project, at)).map_err(sql)?;
+    }
+    seat::talk(tx, &was.project)?.ok_or("no conversation of the seat goes on".into())
 }
 
 /// Nothing of the words reached the pane: the tries they took are given back.
-fn not_typed(tx: &rusqlite::Transaction, wakes: &[i64]) -> Result<(), String> {
-    for id in wakes {
+pub(super) fn not_typed(tx: &rusqlite::Transaction, project: &str, told: &Told) -> Result<(), String> {
+    for id in &told.wakes {
         tx.execute("UPDATE boss_wakes SET tries = max(tries - 1, 0) WHERE id = ?1", [id]).map_err(sql)?;
     }
+    if told.look() {
+        tx.execute("UPDATE boss_seats SET look_tries = max(look_tries - 1, 0) WHERE project = ?1", [project]).map_err(sql)?;
+    }
     Ok(())
+}
+
+/// The facts of `told` were printed in turn `turn` of `conversation`: they are owed no more, unless that conversation was
+/// over by then. Then the next is told them.
+pub(super) fn printed(tx: &rusqlite::Transaction, project: &str, told: &Told, (conversation, turn): (&str, &str), at: i64) -> Result<(), String> {
+    if seat::talk(tx, project)?.as_deref() != Some(conversation) {
+        return Ok(());
+    }
+    given(tx, project, told, "Given to the Boss with a prompt.", at)?;
+    if told.look() { looks::begun(tx, project, (conversation, turn), at) } else { Ok(()) }
 }
 
 /// The facts for the prompt hook `ev` of the seat's pane `key`, and the number its receipt says: once, and only where the
@@ -183,10 +195,7 @@ pub(crate) fn heard(app: &Shared, key: &str, number: u64) -> bool {
     let app = app.clone();
     tokio::spawn(async move {
         let told: Told = facts.told;
-        let kept = store(&app, move |tx| {
-            given(tx, &project, &told, "Given to the Boss with a prompt.", ops::now())?;
-            if told.digest.is_some_and(|d| d.look) { looks::begun(tx, &project, (&conversation, &turn), ops::now()) } else { Ok(()) }
-        }).await;
+        let kept = store(&app, move |tx| printed(tx, &project, &told, (&conversation, &turn), ops::now())).await;
         match kept {
             Ok(()) => app.boss.soon(),                 // the row says no more that none was taken
             Err(error) => tracing::error!(event = "boss.wake", %error),      // they wait on, and come again

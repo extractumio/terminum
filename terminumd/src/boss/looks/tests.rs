@@ -74,7 +74,7 @@ async fn ac324_a_look_is_due_after_15_minutes_while_anything_is_active_and_after
 fn ac324_a_look_is_missed_after_two_intervals_with_nothing_that_holds_it_back() {
     let mut c = Clock::default();
     let every = 15 * MIN;
-    let beat = |c: &mut Clock, due: bool, held: bool, now: i64| { c.beat(1, due, now); c.missed(held, every, now) };
+    let beat = |c: &mut Clock, due: bool, held: bool, now: i64| { c.beat((1, 1), due, now); c.missed(held, every, now) };
     for now in 0..90 { assert!(!beat(&mut c, false, false, now * 10)); }
     for now in 90..180 { assert!(!beat(&mut c, true, false, now * 10), "{now}"); }
     assert!(beat(&mut c, true, false, 1800), "15 minutes after the first was due");
@@ -83,10 +83,13 @@ fn ac324_a_look_is_missed_after_two_intervals_with_nothing_that_holds_it_back() 
     assert!(!beat(&mut c, true, false, 1820) && c.due == Some(1810));
     // terminumd was away, or the machine slept: nobody knows whether one was held back
     assert!(!beat(&mut c, true, false, 9000) && c.due == Some(9000));
+    // its agent was started anew, however fast: it has an interval of its own
+    c.beat((1, 2), true, 9010);
+    assert!(!c.missed(false, every, 9010) && c.due == Some(9010));
     // a digest was taken: all begins anew
-    (c.tries, c.draft) = (3, true);
-    c.beat(2, false, 9010);
-    assert_eq!(c, Clock { from: 2, beat: 9010, ..Clock::default() });
+    c.draft = true;
+    c.beat((2, 2), false, 9020);
+    assert_eq!(c, Clock { from: (2, 2), beat: 9020, ..Clock::default() });
 }
 
 #[tokio::test]
@@ -100,11 +103,17 @@ async fn ac324_a_seat_that_takes_none_is_restarted_once_then_reported_once() {
     assert_eq!(miss(&was), Some(Missed::Restarted));
     let since = none_since(digest, ops::now());
     let now = seat_of(&app);
-    assert_eq!((now.missed, now.again.as_deref()), (Some(Missed::Restarted), Some(format!("no l{}", &since[4..]).as_str())));
+    assert_eq!(now.missed, Some(Missed::Restarted));
     assert_eq!(said(&now, false, "The Boss is starting".into()), format!("{since} · The Boss is starting"));
-    assert_eq!((miss(&was), miss(&now)), (None, None), "it is being restarted");
+    assert_eq!(miss(&was), None, "once");
+    // a digest it took meanwhile, or a start: it is judged anew
+    for meanwhile in ["digest_at = digest_at + 1", "started_at = started_at + 1", "again = 'restarted by the owner'"] {
+        let as_it_was = seat_of(&app);
+        app.tasks.with(|tx| tx.execute(&format!("UPDATE boss_seats SET {meanwhile}"), []).map_err(sql)).unwrap();
+        assert_eq!(miss(&as_it_was), None, "{meanwhile}");
+    }
+    app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET again = NULL, digest_at = ?1", [digest]).map_err(sql)).unwrap();
     // it started again, and takes none still
-    app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET again = NULL", []).map_err(sql)).unwrap();
     assert!(reports().is_empty());
     assert_eq!(miss(&seat_of(&app)), Some(Missed::Reported));
     let was = seat_of(&app);

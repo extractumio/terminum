@@ -67,6 +67,8 @@ pub struct Seat {
     pub cause: Option<String>,
     /// when it last took a digest, or was turned on (AC-324)
     pub digest: i64,
+    /// how often `Look.` was typed since, and when last
+    pub looked: (i64, i64),
     /// what terminumd did as it took none for two intervals
     pub missed: Option<looks::Missed>,
     /// its look whose answer is not read yet: its row of the journal
@@ -75,7 +77,7 @@ pub struct Seat {
     pub owed: Option<brief::Owed>,
 }
 
-const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed";
+const COLUMNS: &str = "project, state, production, agent, pane_key, mark, words, started_at, heard, again, fails, cause, digest_at, missed, look_tries, look_typed_at";
 
 fn of_row(r: &Row) -> rusqlite::Result<Seat> {
     let list = |i: usize| r.get::<_, String>(i);
@@ -86,7 +88,7 @@ fn of_row(r: &Row) -> rusqlite::Result<Seat> {
         words: serde_json::from_str(&list(6)?).unwrap_or_default(),
         started: r.get::<_, Option<i64>>(7)?.unwrap_or(0), heard: r.get(8)?, again: r.get(9)?,
         fails: serde_json::from_str(&list(10)?).unwrap_or_default(), cause: r.get(11)?,
-        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), owed: brief::Owed::of(r.get(14)?), look: r.get(15)?,
+        digest: r.get(12)?, missed: looks::Missed::of(r.get(13)?), looked: (r.get(14)?, r.get(15)?), owed: brief::Owed::of(r.get(16)?), look: r.get(17)?,
     })
 }
 
@@ -203,20 +205,20 @@ pub fn restart(tx: &Transaction, project: &str) -> Result<(), String> {
     journal::seat(tx, project, "Restart pressed", "by the owner", ops::now())
 }
 
-/// The agent of `project`'s seat, which is on, is ended and started anew, `why`.
-pub(super) fn anew(tx: &Transaction, project: &str, why: &str) -> Result<(), String> {
-    tx.execute("UPDATE boss_seats SET again = ?2 WHERE project = ?1", (project, why)).map(drop).map_err(sql)
-}
-
 fn begin(tx: &Transaction, project: &str, again: Option<&str>) -> Result<(), String> {
     tx.execute("UPDATE boss_seats SET state = 'on', again = ?2, cause = NULL, fails = '[]', missed = NULL WHERE project = ?1", (project, again))
         .map(drop).map_err(sql)
 }
 
 /// The seat `was` as it stands, while it is on, its starts not given up, and it is where the look found it: neither
-/// started since, nor heard of. A start or a failure judged on another is no more true.
+/// started since, nor heard of, by a digest it took among that. A start or a failure judged on another is no more true.
 pub(super) fn still(tx: &Transaction, was: &Seat) -> Result<Option<Seat>, String> {
-    Ok(of(tx, &was.project)?.filter(|s| s.state == State::On && s.cause.is_none() && (s.started, s.heard) == (was.started, was.heard)))
+    Ok(of(tx, &was.project)?.filter(|s| s.state == State::On && s.cause.is_none() && (s.started, s.heard, s.digest) == (was.started, was.heard, was.digest)))
+}
+
+/// The conversation of `project`'s chapter that goes on.
+pub(super) fn talk(tx: &Transaction, project: &str) -> Result<Option<String>, String> {
+    tx.query_row("SELECT session FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [project], |r| r.get(0)).optional().map_err(sql)
 }
 
 /// A start of the seat `was` under way in pane `key`, which carries `mark`, on the command line `words`: whether it may
@@ -225,7 +227,7 @@ pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[St
     if still(tx, was)?.is_none() {
         return Ok(None);
     }
-    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL WHERE project = ?1",
+    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL, look_tries = 0 WHERE project = ?1",
         (&was.project, key, mark, json!(words).to_string(), why, at)).map_err(sql)?;
     ended(tx, &was.project, at)?;
     journal::coming(tx, &was.project, if why == TURNED_ON { "Seat started" } else { "Seat restarted" }, why, at).map(Some)
@@ -248,7 +250,7 @@ pub fn failed(tx: &Transaction, was: &Seat, cause: &str, at: i64) -> Result<Opti
 pub fn heard(tx: &Transaction, key: &str, session: &str, at: i64) -> Result<bool, String> {
     let Some(seat) = in_pane(tx, key)?.filter(|s| s.state == State::On) else { return Ok(false) };
     let project = seat.project.as_str();
-    let going: Option<String> = tx.query_row("SELECT session FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [project], |r| r.get(0)).optional().map_err(sql)?;
+    let going = talk(tx, project)?;
     let same = session.is_empty() || going.as_deref() == Some(session);
     if same && seat.heard && seat.cause.is_none() {
         return Ok(false);

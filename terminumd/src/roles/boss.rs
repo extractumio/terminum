@@ -142,7 +142,8 @@ fn opened(tx: &Transaction, call: &Call, session: Option<(String, String)>, refu
     let task = super::opt(&call.args, "id").filter(|_| takes(&call.tool)["id"].is_object()).and_then(|id| ops::get(tx, id).ok());
     let session = match session { Some((key, title)) if crate::tasks::projects::has_member(tx, &call.project, &key)? => Some(title), _ => None };
     let typed = super::opt(&call.args, "text").filter(|_| call.tool == SEND && refused.is_none());
-    let new = New { kind: ACT, what: &call.tool, task: task.as_ref().map(|t| t.id.as_str()), session: session.as_deref(), why: call.why.as_deref(), typed, lasting: !UNDONE.contains(&call.tool.as_str()) };
+    let new = New { kind: ACT, what: &call.tool, task: task.as_ref().map(|t| t.id.as_str()), session: session.as_deref(), why: call.why.as_deref(), typed, lasting: !UNDONE.contains(&call.tool.as_str()),
+        look: crate::boss::look_going(tx, &call.project)? };
     let row = journal::open(tx, &call.project, &new, ops::now())?;
     if let Some(why) = refused {
         journal::end(tx, row, Outcome::Refused, &without_text(tx, call, why)?, None, ops::now())?;

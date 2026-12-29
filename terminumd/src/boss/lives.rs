@@ -242,7 +242,8 @@ pub fn marked(app: &Shared, panes: &[super::Pane]) {
 
 /// Conversation `number` is at `turn` since `at` (unix ms), which ended as `how` says.
 fn turned(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, at: i64) -> Result<(), String> {
-    tx.execute("INSERT INTO last_turns (conversation, turn, how, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET turn = ?2, how = ?3, at = ?4", (number, turn, how, at)).map(drop).map_err(sql)
+    tx.execute("INSERT INTO last_turns (conversation, turn, how, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET turn = ?2, how = ?3, at = ?4", (number, turn, how, at)).map_err(sql)?;
+    super::looks::turned(tx, number, turn, how, at)
 }
 
 /// The turn of conversation `number` ended, or (no `how`) runs unheard: said once, and nothing where a later one was heard

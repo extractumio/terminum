@@ -9,7 +9,7 @@ mod sessions;
 
 use std::time::{Duration, Instant};
 
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 
 use super::journal::{self, New};
 use super::seat::{self, Seat, State};
@@ -22,7 +22,7 @@ use crate::tasks::ops::{self, sql};
 use crate::tasks::schedules;
 use crate::tmux::Server;
 
-pub(super) use answer::{cut, read, OPEN};
+pub(super) use answer::{cut, read, turned, OPEN};
 pub(super) use digest::{digest, size};
 
 /// The look's words: what it is about comes by the prompt hook alone (CLAUDE.md §2).
@@ -63,22 +63,19 @@ pub(crate) struct Shown {
 /// How long a look has been due, in memory: time terminumd did not watch counts for nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Clock {
-    /// when the digest it counts from was taken
-    from: i64,
+    /// when the digest it counts from was taken, and the seat's agent started: an agent started anew has its time anew
+    from: (i64, i64),
     /// the last beat
     beat: i64,
     /// since when a look has been due with nothing that holds it back
     due: Option<i64>,
     /// the owner's draft holds it back
     pub draft: bool,
-    /// how often `Look.` was typed since that digest, and when last
-    tries: i64,
-    typed: i64,
 }
 
 impl Clock {
-    /// One beat more, at `now`, of a seat that took its last digest at `from`; `due`: whether a look is.
-    fn beat(&mut self, from: i64, due: bool, now: i64) {
+    /// One beat more, at `now`, of a seat that took its last digest and was started at `from`; `due`: whether a look is.
+    fn beat(&mut self, from: (i64, i64), due: bool, now: i64) {
         if self.from != from {
             *self = Clock { from, ..Clock::default() };
         }
@@ -108,7 +105,7 @@ pub(super) async fn due(app: &Shared, s: &Seat) -> Result<Option<i64>, String> {
     let since = now - s.digest;
     let every = if runs && since >= ACTIVE / scale { Some(if sessions::active(app, s).await? { ACTIVE } else { QUIET } / scale) } else { None };
     let every = every.filter(|every| since >= *every);
-    app.boss.clocks.lock().entry(s.project.clone()).or_default().beat(s.digest, every.is_some(), now);
+    app.boss.clocks.lock().entry(s.project.clone()).or_default().beat((s.digest, s.started), every.is_some(), now);
     Ok(every)
 }
 
@@ -124,41 +121,44 @@ pub(super) async fn stands(app: &Shared, s: &Seat, (server, pane): (&Server, &st
         let changed = std::mem::replace(&mut clock.draft, draft) != draft;
         (changed, clock.missed(held, every, ops::now()))
     };
-    if !missed || s.missed == Some(Missed::Reported) || human_at(app, server, pane, HANDS_OFF).await.unwrap_or(true) {
+    if !missed || s.missed == Some(Missed::Reported) {
         return Ok(changed);
     }
-    // nothing is being typed there meanwhile
-    let _still = super::typing::still(app).await;
-    let was = s.clone();
-    let done = store(app, move |tx| missed_by(tx, &was, ops::now())).await?;
-    tracing::warn!(event = "boss.look", project = %s.project, missed = ?done);
-    if done == Some(Missed::Reported) {
-        crate::reports::changed(app);
-    }
-    Ok(changed || done.is_some())
+    Ok(miss(app, s, server, pane).await? || changed)
 }
 
-/// Whether the agent in pane `key` is in the middle of a turn, one that said something within `every`: another hangs.
+/// Whether the agent in pane `key` is in the middle of a turn, one that said something within `every`: another hangs, in a
+/// tool too, as each of the Boss's answers at once.
 fn goes_on(app: &Shared, key: &str, every: Duration) -> bool {
-    let quiet = match app.hooks.silent(key, Instant::now()) {
-        Some((_, true)) => Duration::ZERO,
-        Some((quiet, false)) => quiet,
-        None => app.files.started.elapsed(),
-    };
+    let quiet = app.hooks.silent(key, Instant::now()).map_or_else(|| app.files.started.elapsed(), |(quiet, _)| quiet);
     crate::idle_exit::busy(app, key) && quiet < every
 }
 
-/// The seat `was` took no digest for two intervals: it is restarted, once, and after that the owner hears of it, once.
-/// None: it is no more as it was.
+/// The seat `s` took no digest for two intervals: it is restarted, once, and after that the owner hears of it, once; never
+/// while a human is there, whose keys wait on the pane's typing queue until it is done. Whether it did either.
+async fn miss(app: &Shared, s: &Seat, server: &Server, pane: &str) -> Result<bool, String> {
+    let _still = super::typing::still(app).await;
+    let _held = server.typing(pane).lock_owned().await;
+    let (true, Some(place)) = (!human_at(app, server, pane, HANDS_OFF).await.unwrap_or(true), app.tmux.resolve(&server.key(pane))) else { return Ok(false) };
+    let was = s.clone();
+    let done = store(app, move |tx| missed_by(tx, &was, ops::now())).await?;
+    tracing::warn!(event = "boss.look", project = %s.project, missed = ?done);
+    match done {
+        Some(Missed::Restarted) => super::again(app, s, Some(place), &none_since(s.digest, ops::now()).to_lowercase(), None).await?,
+        Some(Missed::Reported) => crate::reports::changed(app),
+        None => {}
+    }
+    Ok(done.is_some())
+}
+
+/// What comes of the seat `was`, which took no digest for two intervals; none: it is no more as it was.
 fn missed_by(tx: &Transaction, was: &Seat, at: i64) -> Result<Option<Missed>, String> {
-    if !seat::still(tx, was)?.is_some_and(|s| s.again.is_none() && (s.digest, s.missed) == (was.digest, was.missed)) {
+    if !seat::still(tx, was)?.is_some_and(|s| s.again.is_none() && s.missed == was.missed) {
         return Ok(None);
     }
     let next = if was.missed.is_none() { Missed::Restarted } else { Missed::Reported };
     tx.execute("UPDATE boss_seats SET missed = ?2 WHERE project = ?1", (&was.project, next.word())).map_err(sql)?;
-    if next == Missed::Restarted {
-        seat::anew(tx, &was.project, &none_since(was.digest, at).to_lowercase())?;
-    } else {
+    if next == Missed::Reported {
         let name = ops::project_place(tx, &was.project)?.0;
         super::report(tx, &was.project, format!("The Boss of {name} takes no look"), &format!("{}: it was restarted once, and takes none still.", none_since(was.digest, at)),
             "terminum looks at the project with it every 15 minutes, or 50 while nothing is active, and it answered none of them.\n\nOpen its terminal to see what holds it, then press Restart in its row's menu.".into())?;
@@ -183,21 +183,9 @@ pub(super) fn said(s: &Seat, draft: bool, says: String) -> String {
     }
 }
 
-/// Whether a look that is due may be typed: the last one's facts, never printed, have waited their time.
-pub(super) fn waited(app: &Shared, project: &str) -> bool {
-    app.boss.clocks.lock().get(project).is_some_and(|c| super::wakes::waited(c.tries, c.typed, ops::now()))
-}
-
-/// `Look.` was typed for `project`, or may have been.
-pub(super) fn typed(app: &Shared, project: &str) {
-    if let Some(clock) = app.boss.clocks.lock().get_mut(project) {
-        (clock.tries, clock.typed) = (clock.tries + 1, ops::now());
-    }
-}
-
 /// `project`'s Boss took the digest `shown`: the next is due an interval from now.
 pub(super) fn taken(tx: &Transaction, project: &str, shown: &Shown, at: i64) -> Result<(), String> {
-    tx.execute("UPDATE boss_seats SET digest_at = ?2, missed = NULL WHERE project = ?1", (project, at)).map_err(sql)?;
+    tx.execute("UPDATE boss_seats SET digest_at = ?2, look_tries = 0, missed = NULL WHERE project = ?1", (project, at)).map_err(sql)?;
     schedules::told(tx, &shown.fires)
 }
 
@@ -208,11 +196,20 @@ pub(super) fn begun(tx: &Transaction, project: &str, (conversation, turn): (&str
     tx.execute("INSERT INTO boss_looks (row, conversation, turn) VALUES (?1, ?2, ?3)", (row, conversation, turn)).map(drop).map_err(sql)
 }
 
-/// `project`'s Boss is turned on at `at`: its first look comes an interval later, and tells of no older failure.
+/// The look of `project`'s Boss that goes on: the acts made in its turn are its.
+pub(crate) fn going(tx: &Transaction, project: &str) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT l.row FROM boss_looks l JOIN boss_journal j ON j.id = l.row WHERE j.project = ?1 AND j.kind = 'look' AND j.ended_at IS NULL AND l.over_at IS NULL ORDER BY j.id DESC LIMIT 1",
+        [project], |r| r.get(0)).optional().map_err(sql)
+}
+
+/// `project`'s Boss is turned on at `at`: its first look comes an interval later. The first Boss it has is told of no older
+/// failure of a routine; one turned on again, of those it missed.
 pub(super) fn turned_on(tx: &Transaction, project: &str, at: i64) -> Result<(), String> {
-    tx.execute("UPDATE boss_seats SET digest_at = ?2 WHERE project = ?1", (project, at)).map_err(sql)?;
-    let failed: Vec<i64> = schedules::failed_untold(tx, project)?.into_iter().map(|f| f.fire).collect();
-    schedules::told(tx, &failed)
+    if tx.execute("UPDATE boss_seats SET digest_at = ?2 WHERE project = ?1 AND digest_at > 0", (project, at)).map_err(sql)? == 0 {
+        schedules::told_before(tx, project)?;
+        tx.execute("UPDATE boss_seats SET digest_at = ?2 WHERE project = ?1", (project, at)).map_err(sql)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
