@@ -36,6 +36,11 @@ class Plan(unittest.TestCase):
             self.assertIn(critical, got["cargo"])
         self.assertIn("critical", got)
 
+    def test_a_change_of_how_cargo_runs_builds_and_tests(self):  # AC-104
+        got = steps([".cargo/config.toml"])
+        for step in ("debug-build", "clippy", "cargo", "critical"):
+            self.assertIn(step, got)
+
     def test_a_rust_source_naming_cases_at_its_top_brings_the_e2e_scripts_citing_them(self):  # AC-104
         # no changed lines: the cases come from the file's top alone (and the Mac runner's tree has no .git)
         with mock.patch.object(check_changed, "git", return_value=""):

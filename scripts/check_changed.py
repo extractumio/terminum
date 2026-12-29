@@ -225,7 +225,7 @@ def plan(files, cases, root=REPO, tests_of_cases=None):
         return steps
     cited = citing(cases, root) if tests_of_cases is None else tests_of_cases
     tests = set(code) | set(cited) | set(runners_of(code, root)) | set(rust_readers(code, root))
-    rust = [f for f in code if f.startswith("terminumd/")]
+    rust = [f for f in code if f.startswith(("terminumd/", ".cargo/"))]
     modules = {module_of(f) for f in tests if f.startswith("terminumd/src/") and f.endswith(".rs")} - {None}
     if any(EMBEDDED_PAGES.fullmatch(f) for f in code):
         modules.add(PAGE_TESTS)

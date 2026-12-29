@@ -3,7 +3,8 @@
 //! io.terminum.terminumd, started now, at every login (from boot with linger) and after a
 //! crash; terminumd binds the page's port itself. `KillMode=process`: a stop ends terminumd
 //! alone, never the tmux server it started (which lives in the service's cgroup), so the
-//! terminals outlive restarts, upgrades and an uninstall, as under launchd. systemctl is only
+//! terminals outlive restarts, upgrades and an uninstall, as under launchd. `OOMPolicy=continue`:
+//! a program of a terminal the kernel ends for memory does not end terminumd. systemctl is only
 //! ever called for the live label when the folders are the real home's, so a test cannot
 //! replace the live service.
 
@@ -30,7 +31,7 @@ pub fn unit(ctx: &Ctx) -> String {
     format!(
         "# {label}: written by `terminum install`; `terminum restart` writes it again\n\
 [Unit]\nDescription=terminum: terminals in the browser\nStartLimitIntervalSec=0\n\n\
-[Service]\nExecStart={program} serve\n{env}Restart=always\nRestartSec=1\nKillMode=process\n\
+[Service]\nExecStart={program} serve\n{env}Restart=always\nRestartSec=1\nKillMode=process\nOOMPolicy=continue\n\
 StandardOutput=null\nStandardError=null\n\n\
 [Install]\nWantedBy=default.target\n",
         label = ctx.label,
