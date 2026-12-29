@@ -4,7 +4,8 @@
 standing in for Claude Code: turned on it runs as the project's session on terminumd's own command line, is told it is
 the Boss and gets its tools alone; a second seat is refused; it starts again after its agent's exit, a closed
 pane and a tmux started anew, and goes on over terminumd's restart; three failed starts stop it with one critical report; another process
-in its pane gets no tool; turned off it has none at once and its agent is asked to exit.
+in its pane gets no tool; turned off it has none at once and its agent is asked to exit; its journal then
+(scripts/e2e_boss_journal.py).
 
     python3 scripts/e2e_boss.py      (needs terminumd built: cd terminumd && cargo build)
 """
@@ -22,6 +23,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from e2e_ws import BIN, Terminumd, check, end_tmux, summary, tmux_on, wait_for  # noqa: E402
+from e2e_boss_journal import journal  # noqa: E402
 from e2e_remote import api  # noqa: E402
 from testrun import free_port, own  # noqa: E402
 
@@ -81,8 +83,8 @@ def main():
     (bin_ / "terminum").symlink_to(BIN)
     secret = ""
 
-    def call(path, method="GET", body=None):
-        return api(t, secret, path, method=method, body=json.dumps(body).encode() if body is not None else None,
+    def call(path, method="GET", body=None, who=None):
+        return api(t, secret if who is None else who, path, method=method, body=json.dumps(body).encode() if body is not None else None,
                    headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{PORT}"})
 
     def db(statement, *bindings):
@@ -266,6 +268,7 @@ def main():
         st, _ = call(boss, "PUT", {"on": True})
         runs_again(tried + 3, "turned on")
         check("AC-318 turned on again it takes its own pane and row", st == 200 and row()["key"].endswith(pane), row())
+        journal(call, partial(call, who=""), seat, os.path.join(t.app, "kanban.sqlite"), boss, task)
         log = Path(t.log_path).read_text()
         lines = [x for x in log.splitlines() if "boss.tool" in x]
         check("AC-319 each call is a line of the log: the tool, the project, whether it ran; no word of its arguments",
