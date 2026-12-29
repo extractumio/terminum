@@ -253,6 +253,19 @@ fn ac224_a_run_alerts_again_once_its_spend_grew_by_half_since_the_last_alert() {
 }
 
 #[test]
+fn ac224_a_run_that_grew_by_half_alerts_once_its_raise_returns_on_the_same_evidence() {
+    let at = ops::now();
+    let (f, id) = alerted("runaway-share", 40, at);
+    acknowledge(&f, id, at + 60);
+    f.task("busy", Some("Feature"), "P2", "DONE", at - 3 * DAY);
+    f.run("busy", "busy-run", "agent", at - 3 * DAY);
+    f.cost("busy-run", at - 3 * DAY + 60, 600 * DOLLAR);
+    assert_eq!(turn(&f, at + 5 * 60, 20), [1, 1, 1, 0], "$60 is under a tenth of the week");
+    f.write("DELETE FROM usage WHERE run = 'busy-run'", []);
+    assert_eq!(turn(&f, at + 6 * 60, 0), [2, 2, 2, 2], "the week's other spend is gone: the acknowledgement was of $40");
+}
+
+#[test]
 fn ac224_an_alerted_runs_reading_leaves_a_rounds_escalation_standing() {
     let at = ops::now();
     let (f, old) = alerted("runaway-escalated", 40, at);
@@ -292,8 +305,10 @@ fn ac224_an_acknowledged_incident_that_closed_takes_the_same_runs_next_reading()
     acknowledge(&f, id, at + 60);
     clears(&f, at + 120);
     assert_eq!(state(&f, id), (false, "DONE".into()));
-    assert_eq!(turn(&f, at + 30 * 60, 1), [1, 1, 1, 0], "nor does its waiting all-clear go out");
+    assert_eq!(turn(&f, at + 5 * 60, 1), [1, 1, 1, 0], "nor does its waiting all-clear go out");
     assert_eq!(state(&f, id), (true, "TODO".into()), "its cause is active again, and its card with it");
+    another_signal(&f, at + 6 * 60);
+    assert!(incident(&f).id != id && incident(&f).acknowledged_at.is_none(), "what fires next was never acknowledged");
 
     let (f, id) = alerted("runaway-closed-unread", 40, at);
     clears(&f, at + 120);

@@ -647,6 +647,7 @@ Scenario: AC-224 edge — an alerted run whose incident closed
   Given incident 5 closed with an all-clear while API-9's run still works, and the run turns critical again under half again its alerted spend
   When the owner had acknowledged incident 5
   Then incident 5 and its card are open again, still acknowledged, with that reading on its timeline; nothing alerts, and an all-clear that still waits is withdrawn
+  And any other critical signal or report of API-9 opens its own incident from there on
   When nobody had acknowledged it
   Then a new incident opens
   When a round's escalation has since opened incident 6 for that signal

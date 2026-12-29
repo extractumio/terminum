@@ -63,18 +63,19 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
         return Ok(());
     }
 
-    // Only fresh critical evidence extends the grouping window. A level or measurement change
-    // against unchanged evidence updates the current incident, even after that window; so does an
-    // author's finding that shrank or was reworded while its incident is open: nothing new was declared.
-    let stale = same_evidence || match &prior {
-        Some(m) if rule.authored() && value <= m.value => is_open(tx, m.incident)?,
-        _ => false,
-    };
     // A run the owner was alerted of joins that incident without another alert until its spend grew by half (AC-224).
     let covered = match rule {
         Rule::CostOutlier => super::runaway::covered(tx, project, fingerprint, finding)?,
         _ => None,
     };
+    let anew = finding.raised.is_some() && covered.is_none();
+    // Only fresh critical evidence extends the grouping window. A level or measurement change
+    // against unchanged evidence updates the current incident, even after that window, unless a run alerts anew; so
+    // does an author's finding that shrank or was reworded while its incident is open: nothing new was declared.
+    let stale = !anew && (same_evidence || match &prior {
+        Some(m) if rule.authored() && value <= m.value => is_open(tx, m.incident)?,
+        _ => false,
+    });
     let (incident, opened) = match (&prior, covered) {
         (Some(m), covered) if level < 3 || stale || covered.is_some() => (m.incident, false),
         (None, Some(id)) => {
@@ -82,7 +83,7 @@ pub(super) fn observe(tx: &Transaction, seen: Observation<'_>) -> Result<(), Str
             (id, false)
         }
         // An acknowledgement covers the money it saw: a run that alerts anew joins no acknowledged incident.
-        _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), finding.raised.is_none(), at)?,
+        _ => find_or_open(tx, project, (finding.subject_kind, &finding.subject_id), !anew, at)?,
     };
     if opened {
         super::thread::ensure(tx, project, incident, at)?;
@@ -275,9 +276,11 @@ fn close_if_clear(tx: &Transaction, id: i64, at: i64, continued: Option<i64>, ur
     Ok(changed != 0)
 }
 
-/// The cause of an acknowledged incident is active again (AC-224): its card is back, and no all-clear goes out.
+/// The cause of an acknowledged incident is active again (AC-224): its card is back, and no all-clear goes out. Its
+/// grouping window is over: nobody acknowledged what else fires on its subject from here on.
 fn reopen(tx: &Transaction, id: i64, at: i64) -> Result<(), String> {
-    let closed = tx.execute("UPDATE supervisor_incidents SET closed_at = NULL WHERE id = ?1 AND closed_at IS NOT NULL", [id]).map_err(sql)?;
+    let closed = tx.execute("UPDATE supervisor_incidents SET closed_at = NULL, last_firing_at = min(last_firing_at, ?2)
+        WHERE id = ?1 AND closed_at IS NOT NULL", (id, at - GROUP_WINDOW - 1)).map_err(sql)?;
     if closed != 0 {
         super::thread::reopen(tx, id, at)?;
         line_queue::withdraw_all_clear(tx, id)?;
