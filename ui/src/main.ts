@@ -70,7 +70,7 @@ function snapshot(): Pane | null {
     ...ws,
     root: browsing ? ws.root : tree.root?.path ?? ws.root,
     browse: browsing,
-    expanded: [...tree.expanded],
+    expanded: tree.open,
     selected: [...tree.selected],
     scroll: Math.round(tree.scroll),
     tabs: viewer.tabs.map((t) => ({ ...t })),
@@ -107,7 +107,6 @@ function saveNow(): Promise<void> {
 const inSync = (snap = snapshot()) => !snap || !key || content(snap) === content(ws!);
 
 async function saveOnce() {
-  if (tree.restoring) return scheduleSave();   // a part of the state would replace the whole
   const snap = snapshot(), k = key;
   if (!snap || !k || inSync(snap)) return;
   const previous = ws, run = workspaceRun;
@@ -157,7 +156,7 @@ const folder = new PaneFolder(PIN_CWD, () => (key ? loadWorkspace(key) : null));
 
 async function applyWorkspace(pane: Pane) {
   const sameTree = ws && shownOf(ws) === shownOf(pane) && tree.root?.path === shownOf(pane) &&
-    JSON.stringify([...tree.expanded].sort()) === JSON.stringify([...pane.expanded].sort());
+    JSON.stringify(tree.open.sort()) === JSON.stringify([...pane.expanded].sort());
   ws = pane; // restoring it below is then a no-op for saveNow
   browsing = pane.browse;
   // before the tree: it scrolls in the height the tabs leave it

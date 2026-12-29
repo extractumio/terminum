@@ -217,7 +217,7 @@ Scenario: AC-55 happy path — switching panes restores state
   When the page shows %4 and then %3 again (or reloads)
   Then "src" and "src/db" are expanded, "pool.rs" selected and scrolled into view, the tabs back with "pool.rs" active (the workspace is keyed by the panel's web:["", "tmux:local:default:%3"], kept by terminumd)
   And a tree scrolled elsewhere is back at that place, the room of the open tabs taken before it scrolls
-  And what the user picks while the tree still opens those folders is saved once they are open, never with a part of them or without the tabs
+  And what the user picks, opens or refreshes while the tree still opens those folders is saved with all of them, the scroll and the tabs, and another page's newer state replaces the one being brought back
 
 Scenario: AC-55 edge — cd clears the tree, keeps tabs
   When the user runs "cd ~/work/web" in %3
@@ -377,7 +377,7 @@ Scenario: AC-61 edge — a failed watch, bursts and stale listings
   And newly tracked files are checked even if the edit preceded the workspace save; missing paths stay tracked so recreation is detected; a metadata error other than not-found is not a deletion
   And reconciliation performs no directory enumeration and no blocking filesystem work on an async worker
   When "npm install" writes 40,000 files into an expanded "node_modules"
-  Then the tree updates at most twice a second; an older listing page arriving after a fresh one cannot replace it, also when the two were asked for together (it is asked for anew, 10 times at most), and a restarted terminumd's or Agent's listing is never taken for one the panel holds of the process before; nor does an older re-finding of an expanded folder's children collapse one a newer read found
+  Then the tree updates at most twice a second; an older listing page arriving after a fresh one cannot replace it, also when the two were asked for together (it is asked for anew, 10 times at most in one read), and a restarted terminumd's or Agent's listing is never taken for one the panel holds of the process before; nor does an older re-finding of an expanded folder's children collapse one a newer read found
   And of two re-checks of an open file, or a re-check sent before a save, the older answer arriving last is dropped: the tab keeps the newer content
 
 Scenario: AC-61 edge — changes during every folder scan

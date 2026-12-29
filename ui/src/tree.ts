@@ -47,8 +47,8 @@ export class Tree {
   epoch = 0;                 // bumps on re-root; stale async results are dropped
   private expandRun = 0;             // bumps on expand all and any collapse; cancels a running one
   private rooting: Promise<void> | null = null;   // the newest setRoot still restoring
-  /** Open folders or a scroll are still being brought back: the tree does not hold the pane's state yet. */
-  restoring = false;
+  /** What setRoot is bringing back, of which the tree may hold only a part yet. */
+  private coming: { expanded: Set<string>; scroll: number } | null = null;
   private rooted: (() => void)[] = [];           // reveals waiting for it
   picks = 0;                 // bumps on each newer selection (pick); an older reveal or paged range yields to it
   private held = 0;                  // a timer while the last tree's rows stay drawn for the one being read (hold)
@@ -91,10 +91,10 @@ export class Tree {
 
   /** Show `root`, restoring `expanded`, `selected` and the scroll position. */
   async setRoot(root: string, expanded: string[], selected: string[], scroll = 0) {
-    this.restoring = expanded.length > 0 || scroll > 0;
+    this.coming = { expanded: new Set(expanded), scroll };
     const run = this.rooting = this.restore(root, expanded, selected, scroll);
     try { await run; } finally {
-      if (this.rooting === run) { this.rooting = null; this.restoring = false; for (const go of this.rooted.splice(0)) go(); }
+      if (this.rooting === run) { this.rooting = null; this.coming = null; for (const go of this.rooted.splice(0)) go(); }
     }
   }
 
@@ -109,7 +109,7 @@ export class Tree {
     this.selected = new Set(selected);
     this.cursor = this.anchor = -1;
     this.root = this.node(root);
-    const epoch = this.epoch, picks = this.picks, show = this.hold();
+    const epoch = this.epoch, picks = this.picks, coming = this.coming!, show = this.hold();
     await this.load(this.root, 0);
     // restore expanded folders level by level: each is located in its (already open) parent
     const levels = new Map<number, string[]>();
@@ -120,7 +120,7 @@ export class Tree {
     }
     for (const depth of [...levels.keys()].sort((a, b) => a - b)) {
       if (epoch !== this.epoch) return;
-      await Promise.all(levels.get(depth)!.map((p) => this.expand(p, false)));
+      await Promise.all(levels.get(depth)!.filter((p) => coming.expanded.has(p)).map((p) => this.expand(p, false)));   // unless closed meanwhile
     }
     if (epoch !== this.epoch) return;
     show();
@@ -161,7 +161,7 @@ export class Tree {
 
   /** Re-read everything (keeps expanded, selection and scroll). */
   reload() {
-    if (this.root) void this.setRoot(this.root.path, [...this.expanded], [...this.selected], this.el.scrollTop);
+    if (this.root) void this.setRoot(this.root.path, this.open, [...this.selected], this.scroll);
   }
 
   /** Folders changed on disk or through a panel: re-read the ones we show. The next
@@ -215,6 +215,7 @@ export class Tree {
   collapseAll() {
     this.expandRun++;
     this.expanded.clear();
+    this.coming?.expanded.clear();
     // every cached folder forgets its open children, or re-opening one shows them again
     for (const n of this.nodes.values()) { n.children.clear(); n.sorted = undefined; }
     if (this.edit.edit) this.edit.cancel();
@@ -223,7 +224,9 @@ export class Tree {
   }
 
   focus() { this.el.focus(); }
-  get scroll() { return this.el.scrollTop; }
+  /** The open folders and the scroll as the pane keeps them: whole, also while they are being brought back. */
+  get open(): string[] { return [...new Set([...this.coming?.expanded ?? [], ...this.expanded])]; }
+  get scroll() { return this.coming?.scroll ?? this.el.scrollTop; }
   get cursorPath(): string | null { return this.descAt(this.cursor)?.p ?? [...this.selected][0] ?? null; }
   /** May the panel write in folder `dir` (as last reported by the backend). */
   isWritable(dir: string) { return this.nodes.get(dir)?.writable ?? false; }
@@ -299,6 +302,7 @@ export class Tree {
 
   collapse(path: string, persist = true, cancelExpand = true) {
     if (cancelExpand) this.expandRun++;
+    for (const p of this.coming?.expanded ?? []) if (isUnder(p, path)) this.coming!.expanded.delete(p);
     for (const p of [...this.expanded]) {
       if (!isUnder(p, path)) continue;
       this.expanded.delete(p);
