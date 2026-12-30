@@ -651,6 +651,9 @@ by terminum's tools alone: it has no shell and no other tool.
   human.": only when a coding agent stands there with its turn over and its box empty, and nobody typed there for a minute. Else
   the text is kept, one a session, and typed once within 24 hours; the session's row says "A Boss's message waits", and the
   Boss panel lists each with **Cancel**. Prompt that session yourself and the kept text is dropped.
+- **It asks a session where it stands**: terminum types its own words there for a report of at most 8 lines, under the same first
+  line, only where that session is idle and has asked you nothing; the Boss gets the answer at once. A report neither reopens nor fails that
+  session's task. A session with no turn for 50 minutes is asked only where the Boss says so, as the question makes it read its conversation again uncached.
 - **It asks you** by a card on its panel, **For you**: what it is about, why you decide, what it recommends, the other options and
   what happens with no answer. The banner says "Billing's Boss asks you" in every browser. Take its advice, choose an option or write your own words: your answer
   reaches it at once. A task's question it prepares in a comment, and the task waits for you.

@@ -715,15 +715,14 @@ sequenceDiagram
 
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
-| AC-328, AC-329, AC-332…334 | Server, page | Not built. | `terminumd/src/boss/` |
-| AC-320 | Server | The default Standing rules speak of a report whose tool comes with AC-334. | `terminumd/src/boss/texts.rs` |
+| AC-328, AC-329, AC-332, AC-333 | Server, page | Not built. | `terminumd/src/boss/` |
 | AC-321 | Server | run_task is several transactions and a start: its row is written before the first and ended after the last, not in one with them. terminumd ended in between leaves a row with no end, which the panel says, never an act with no row. | `terminumd/src/roles/boss.rs` |
 | AC-321 | Page | No purge: a row goes after its 180 days alone. The rows of a deleted project are read at the panel's address with its ID; no list leads there. | `web/static/bosspanel.js` |
 | AC-318 | Server | Only a project of the server's own machine has a Boss: a host's project is refused at Turn on. | `refused` in `terminumd/src/boss/seat.rs` |
-| AC-319 | Server | Of the tools of a turn terminumd started, those of the cases not built are no tools yet: ask_status, expect. Every turn counts as terminumd's until AC-333 is built, so a manager's tools are found and never run. | `terminumd/src/roles/boss.rs` |
+| AC-319 | Server | Of the tools of a turn terminumd started, the one of a case not built is no tool yet: expect. Every turn counts as terminumd's until AC-333 is built, so a manager's tools are found and never run. | `terminumd/src/roles/boss.rs` |
 | AC-322 | Server | A session started before terminum's update has the older instructions, without the paragraph on the Boss's words, until its agent starts anew; a client that cuts a server's instructions short may cut the paragraph. The first line stands in every text. | `OF_THE_BOSS` in `terminumd/src/cli/mcp.rs` |
 | AC-322 | Server | Who typed a text is known in terminumd's memory: when it restarts between the Enter and the prompt's hook, under a second later, the Boss's prompt counts as a human's, as a manager's does. A question Codex asked by its tool that does not wait is known to terminumd's record alone: after a restart a text kept from before it may answer it; so may one in a session of a host whose terminum is older than the mark's word for a question. | `Typed` in `terminumd/src/dispatcher/typed.rs`; `terminumd/src/cli/hookturn.rs` |
-| AC-323 | Server | Events of the cases not built wake nobody: an expected process, and the processes and the mark in a turn's facts (AC-332); a card's decline and its 7 days (AC-333). The end of a turn a Boss's text began wakes as any turn's, after the 5 minutes, without its last words (AC-334). | `Kind` in `terminumd/src/boss/wakes/mod.rs` |
+| AC-323 | Server | Events of the cases not built wake nobody: an expected process, and the processes and the mark in a turn's facts (AC-332); a card's decline and its 7 days (AC-333). | `Kind` in `terminumd/src/boss/wakes/mod.rs` |
 | AC-323 | Server | A turn's end is what the agent's hooks report: a session without them wakes nobody by its turns, nor does a turn the human cut off with Esc in Claude Code, nor one that ended on a host while terminumd was down. A key at a terminal attached by hand that detached within the 5 minutes is not seen: the wake comes though a human was there. | `terminumd/src/boss/lives.rs`, `at_hand` in `terminumd/src/boss/wakes/find.rs` |
 | AC-323 | Server | Only time in which terminumd saw a subagent silent and its pane's processes idle counts, so another program busy in the pane holds its wake back. One begun before terminumd's restart is forgotten at its session's next event. | `terminumd/src/boss/wakes/quiet.rs` |
 | AC-324 | Server | No mark of an expected process (AC-332): the digest does not say how many sessions expect one, a session whose turn waits for one is told of as any other, and work an agent left running in the background keeps the look at 15 minutes. | `active`, `judged` in `terminumd/src/boss/looks/sessions.rs` |
@@ -731,10 +730,7 @@ sequenceDiagram
 | AC-325 | Server | Only keys from terminum's page wait on the pane's typing queue. One pressed at a terminal attached by hand after `/clear` goes into the new conversation at once, before its brief; one pressed just before it, or with it, keeps `/clear` from going. | `by_hand_since` in `terminumd/src/dispatcher/gate/seat.rs` |
 | AC-325 | Server | The owner's own `/clear` or resume holds no keys: words he types right after it can reach the Boss before its brief. | `terminumd/src/boss/chapters/hold.rs` |
 | AC-325 | Server | A wake carries the digest and stands for the look (AC-324), and only a look is replaced by a rotation: where wakes come more often than looks fall due, a chapter grows past the soft size until a quiet interval, the row's words at the hard one, or its agent's compaction. | `instead_of_a_look` in `terminumd/src/boss/chapters/mod.rs` |
-| AC-334 | Server | Nothing asks for a cold session's context: the reader of a conversation's last message is there for any session. | `last_message` in `terminumd/src/cli/hooktokens.rs` |
-| AC-330 | Server | get_session gives no last report: it comes with its case (AC-334). | `terminumd/src/roles/bossknows.rs` |
-| AC-334 | Server | Dispatcher fails a task at the failure of any turn of its session (`terminum-dispatcher.md` AC-123): a report's turn is to be excepted there. | `terminumd/src/dispatcher/hooks.rs` |
-| AC-334 | Server | A prompt Dispatcher does not know as its own counts as new work and can reopen a finished task; any prompt clears a session's waiting question. | `terminumd/src/dispatcher/hooks.rs`, `terminumd/src/tmux/hookstate.rs` |
+| AC-334 | Server | Background work of a report's own is what Claude Code's turn-end hook lists and its last one did not: Codex lists none, so a Codex report is over at its turn's end; what ran before terminumd's start, or on a host whose terminum is older than this hook, counts as older work. terminumd restarted between the request's Enter and the prompt's hook, under a second: that prompt counts as a human's and closes the request, as AC-322's row says. | `Background` in `terminumd/src/boss/reports.rs`; `terminumd/src/cli/hook.rs` |
 | AC-333 | Server | An agent archives an agents' task alone (`terminum-kanban.md` AC-154); a manager's close_session refuses a session the human opened. | `terminumd/src/tasks/tools.rs`, `terminumd/src/roles/sessions.rs` |
 | AC-333 | Server | No tool sets Auto-Dispatcher: it stays the project window's. | `terminumd/src/roles/setup.rs` |
 | AC-326 | Server, page | A card carries no call: `act` is refused in plain words. Confirm, Decline, the call's run, its 7 days and its calling off at a reversal come with AC-333. | `NO_ACT` in `terminumd/src/boss/cards.rs` |
@@ -828,8 +824,7 @@ words alone, their facts, the owner's answers and remarks among them, carried by
 added context, never typed. There the gate goes by the seat's mark in place of a run's, and by the idle agents' exit's checks
 (`terminum-agents.md` AC-153): Claude Code in front, its turn over, its box empty, no key of a human's in the two seconds before. Between the paste and the Enter a
 key from a page waits on the queue and goes in behind them; one at a terminal attached by hand, which waits for nothing, keeps the Enter from going. Into another session:
-the first line and the Boss's text (AC-322), or the first line and the report's fixed words (AC-334), which `CLAUDE.md` §2 and
-`SECURITY.md` name once it is built.
+the first line and the Boss's text (AC-322), or the first line and the report's fixed words (AC-334).
 
 **The wakes (AC-323).** Each beat of the seat looks for what happened; an event is one row of the store and one of the journal, which
 waits, is given, or ends with its reason: its cause passed, older than 15 minutes when a chapter began, left out behind the owner's
@@ -957,6 +952,20 @@ it. What is spared is the Boss's tokens, not terminumd's time: a session of days
 prompts and a thousand tool calls and is parsed in a fraction of a second. No model is called to
 read: a reader on a small model is a later stage (§10).
 
+**A report (AC-334).** A request is one row of the store a session, written as the words are about to be pasted and removed where
+none went in, so two calls never ask twice and a restart forgets none. The gate's last checks are the Boss's texts' (AC-322), and the refusals before it
+are read in this order: a session it never types into, a report asked already, a question waiting, work or a human there, cold. The size a cold session is refused with
+is what its model read for its last message, from its transcript; none known, the refusal says "its whole conversation". The report's turn is
+the one whose prompt hook said terminumd's words; the agent's own turn after it is the report's too where the first left background work of its
+own. Its end closes the request, and the row keeps no word of it: where it stands in the transcript is kept, and the wake and get_session read it there at that moment, waiting up to a minute for an
+agent that writes it after its hook. What the plan's question (`terminum-agents.md` AC-97) made the agent say comes after the kept time and is left
+out. A closed request's wake never passes by itself, as the Boss waits for it; a session that went to another project takes its request and its wake with it. A turn a
+Boss's text began is told as a turn's end (AC-323), at once and with its words, three times, counted anew at a human's prompt.
+To Dispatcher the report's prompt starts a turn and nothing else (`runs.report_turn`): while it runs no clock of the run moves, its activity counts for none, no
+question of its is the task's, and a finished run's session stays open until it is over. Store: `boss_asks`, `boss_sessions.report`,
+`boss_sessions.replies`, `runs.report_turn` (`tasks/schema92.sql`). Code: `terminumd/src/roles/bossask.rs`, `terminumd/src/boss/reports.rs`,
+`terminumd/src/transcript/words.rs`, `terminumd/src/dispatcher/report.rs`.
+
 **Reading a transcript.** The hooks name it, terminumd decides: it is read when the opened file, its links followed, is a
 regular one named by the conversation's own ID in that agent's transcripts folder: the usual one, the one the environment of
 terminumd (or of the host's Agent) names, or one a pool agent's command names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). It is
@@ -1052,6 +1061,6 @@ it read, with the owner there to see it.
 - [x] AC-331 — reading, listing and searching, the outside by links and `..`, a file swapped as it is read, the secret's names, pages, etags and limits in `roles::bossfiles::tests`.
 - [ ] AC-332 — a mark by the session and by the Boss, the process's end and the time's passing on a private tmux in `scripts/e2e_boss.py`.
 - [ ] AC-333 — the owner's turn and terminumd's, the card's Confirm and its stale call in `terminumd` tests and `scripts/e2e_boss.py`.
-- [ ] AC-334 — the report asked and returned, its closing without an end, the cold refusal and the session at work or asking in `scripts/e2e_boss.py` on a private tmux with a stand-in agent.
+- [x] AC-334 — the report asked and returned, over a restart of terminumd too, its three closings without an end, the refusals (asked already, a question, at work, cold), the wakes for a text's turn, a worker's report that neither fails nor reopens its task in `scripts/e2e_boss_reports.py` on a private tmux with stand-in agents; the words typed for both agents, each refusal with nothing typed or kept, the plan's question and background work of its own in `dispatcher::answer::tests::boss_text::asking`; how a request closes in `boss::reports::tests`; the run's clocks in `dispatcher::report::tests`; the last words by their turn, both agents', in `transcript::words::tests`, get_session's in `roles::bossask::tests`; the default rules in `boss::constitution::tests`.
 - [ ] AC-328 — the line's states in `web/test/e2e_all.mjs`.
 - [ ] AC-329 — each number against a fixture store in `terminumd` tests.
