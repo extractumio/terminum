@@ -360,12 +360,13 @@ async fn ac326_the_day_holds_for_the_run_s_other_tasks_and_for_a_call_under_way(
     let row = answered(&app, &q, Some(&run), Place::default());
     let comment = || async { call(&app, "add_comment", json!({"id": beside, "text": "x"}), FOR).await };
     comment().await.unwrap();
-    // as its tool writes, past the judgment of the call
-    let who = crate::tasks::tools::Who { conversation: None, key: super::SEAT.into(), agent: "claude".into(), title: "api · Boss".into(), project: Some("api".into()), dir: None, supervisor: false };
-    let writes = |tool: &str| crate::tasks::tools::run(&app.tasks, &app.cfg.dir, &who, tool, &json!({"id": task, "text": "x"}));
-    writes("add_comment").unwrap();
+    // judged before it, one writes after it
+    let of = |tool: &str, args: Value| super::super::Call { key: super::SEAT.into(), project: "api".into(), other: false, word: super::Word::Own, tool: tool.into(), args, why: FOR.map(str::to_string) };
+    let judged = |call: &super::super::Call| app.tasks.with(|tx| super::super::judge(tx, call)).unwrap();
+    let (writes, reads) = (of("add_comment", json!({"id": task, "text": "x"})), of("get_task", json!({"id": task})));
+    let before = (judged(&writes), judged(&reads));
     app.tasks.with(|tx| answers::wrong(tx, "api", row, ops::now())).unwrap();
     assert_eq!(comment().await.unwrap_err(), DECIDED);
-    assert_eq!(writes("add_comment").unwrap_err(), DECIDED);
-    writes("get_task").unwrap();
+    assert_eq!(super::super::acted(&app, writes, before.0, None, |_| Ok(())).await.unwrap_err(), DECIDED);
+    super::super::acted(&app, reads, before.1, None, |_| Ok(())).await.unwrap();
 }

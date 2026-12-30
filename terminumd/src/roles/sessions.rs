@@ -138,16 +138,8 @@ async fn typed(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, text: 
     Ok(())
 }
 
-pub async fn close(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
-    closed(app, actor, args, false).await
-}
-
-/// The same on the human's own word (terminum-boss.md AC-333): one they opened too.
-pub(super) async fn close_any(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
-    closed(app, actor, args, true).await
-}
-
-async fn closed(app: &Shared, actor: &Actor, args: &Value, theirs: bool) -> Result<String, String> {
+/// `theirs` as `other` takes it.
+pub(super) async fn close(app: &Shared, actor: &Actor, args: &Value, theirs: bool) -> Result<String, String> {
     let (key, ..) = other(app, actor, args, "close", theirs).await?;
     crate::dispatcher::closed::close(app, &key, &actor.name).await?;
     tracing::info!(event = "manager.closed", key = %key, by = %actor.name, from = %actor.key);

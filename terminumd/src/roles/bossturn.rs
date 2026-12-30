@@ -8,13 +8,14 @@ use serde_json::Value;
 
 use super::boss::{ALONE, OWN};
 use super::tasks::agent_named;
-use super::{arg, bossasked, sessions, supervisor, Actor};
+use super::{arg, bossasked, reads, sessions, supervisor, Actor};
 use crate::app::Shared;
 use crate::boss::seat;
 use crate::boss::turns::Whose;
 use crate::tasks::api::store;
 
 const NOT_HIS_TURN: &str = "Not run: this turn is not the owner's. Put it on a card: ask_owner {act}.";
+const ONLY_READS: &str = "Not run: this turn is not the owner's, and a card holds no call that only reads.";
 const NOT_HIS_PAGE: &str = "Not the owner's turn: type in terminum's page for a manager's tools.";
 const NEEDS_CONFIRM: &str = "Not run: an agent's command and its spend limits need the owner's Confirm in every turn. Put it on a card: ask_owner {act}.";
 const HOLDS_THE_SEAT: &str = "That agent holds your own seat: only the owner changes or deletes it, on terminum's page.";
@@ -63,7 +64,7 @@ pub(super) fn may(word: Word, tool: &str, args: &Value) -> Result<(), String> {
     match word {
         Word::Confirm => Ok(()),
         _ if confirmed(tool, args) => Err(NEEDS_CONFIRM.into()),
-        Word::Own if waits(tool, args) => Err(NOT_HIS_TURN.into()),
+        Word::Own if waits(tool, args) => Err(if reads(tool) { ONLY_READS } else { NOT_HIS_TURN }.into()),
         Word::Outside if waits(tool, args) => Err(NOT_HIS_PAGE.into()),
         _ => Ok(()),
     }
@@ -93,7 +94,7 @@ pub(super) fn never(tx: &Transaction, project: &str, tool: &str, args: &Value) -
 pub(super) async fn close(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (project, given) = (actor.project.clone(), args.clone());
     let key = store(app, move |tx| Ok(bossasked::asked(tx, &project, &given)?.session.key)).await?;
-    sessions::close_any(app, actor, &serde_json::json!({"session": key})).await
+    sessions::close(app, actor, &serde_json::json!({"session": key}), true).await
 }
 
 #[cfg(test)]

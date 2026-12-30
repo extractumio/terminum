@@ -179,7 +179,7 @@ pub async fn task_tool_of(app: &Shared, who: crate::tasks::tools::Who, host: Opt
     // a report made or changed, a routine's result among them: every Inbox reads again (terminum-reports.md AC-267)
     let reports = crate::reports::tools::NAMES.contains(&tool.as_str()) && !crate::reports::tools::READS.contains(&tool.as_str());
     let reported = reports || tool == "finish_task";
-    let (text, changed, noted) = crate::http::off(crate::tasks::holds::carried(move || crate::tasks::tools::run_with(&a.tasks, &a.cfg.dir, &who, &tool, &args, open_most, row))).await?;
+    let (text, changed, noted) = crate::http::off(crate::tasks::recheck::carried(move || crate::tasks::tools::run_with(&a.tasks, &a.cfg.dir, &who, &tool, &args, open_most, row))).await?;
     for task in &changed {
         crate::tasks::api::told(app, task);
     }

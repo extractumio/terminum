@@ -246,7 +246,7 @@ impl Store {
         };
         // it takes the write first: read and then written, a writer from outside between them would fail it at once, past the busy timeout
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| message(&e))?;
-        let out = super::holds::judged(&tx, f)?;
+        let out = super::recheck::judged(&tx, f)?;
         tx.commit().map_err(|e| message(&e))?;
         Ok(out)
     }

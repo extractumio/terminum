@@ -134,12 +134,12 @@ pub(crate) fn judge(tx: &Transaction, call: &Call) -> Result<Judged, String> {
     Ok(Judged { actor, args, before: (super::last_event(tx)?, last_run(tx)?) })
 }
 
-/// The act of a call that may run, once, and the end of its `row`. Judged anew where it writes: what no word lets it do,
-/// and `check`.
+/// The act of a call that may run, once, and the end of its `row`. Judged anew where it writes: what bounds its word, and
+/// `check`.
 pub(crate) async fn acted(app: &Shared, call: Call, judged: Judged, row: Option<i64>, check: impl Fn(&Transaction) -> Result<(), String> + Send + Sync + 'static) -> Result<String, String> {
-    let (before, again) = (judged.before, call.clone());
-    let check = move |tx: &Transaction| bossturn::never(tx, &again.project, &again.tool, &again.args).and_then(|()| check(tx));
-    let done = crate::tasks::holds::over(check, act(app, &call, judged, row)).await;
+    let (before, again, args) = (judged.before, call.clone(), judged.args.clone());
+    let check = move |tx: &Transaction| bounded(tx, &again, &args).and_then(|()| check(tx));
+    let done = crate::tasks::recheck::over(check, act(app, &call, judged, row)).await;
     if let Some(row) = row {
         let said = done.clone();
         if let Err(error) = store(app, move |tx| ended(tx, row, &call, said, before)).await {
@@ -317,15 +317,18 @@ pub(crate) fn may_reach(tx: &Transaction, call: &Call) -> Result<(Actor, Value),
     for id in ["id", "parent"].into_iter().filter(|_| call.tool != BRIEF).filter_map(|k| super::opt(&args, k)).filter(|id| *id != NO_PARENT) {
         super::in_project(tx, &actor, id)?;
     }
-    bossturn::never(tx, &call.project, &call.tool, &args)?;
-    // where he decided against it, nothing acts for a day but on his own word
-    if call.word.owners().is_none() { still_may(tx, &call.tool, &args)?; }
+    bounded(tx, call, &args)?;
     Ok((actor, args))
 }
 
-/// Where the owner decided against it, nothing of it acts for a day (AC-326): judged with the call, and once more in the
-/// transaction in which a tool of tasks writes.
-pub(crate) fn still_may(tx: &Transaction, tool: &str, args: &Value) -> Result<(), String> {
+/// What no word lets `call` do, and what its own does not: where the owner decided against it, nothing acts for a day but on
+/// their own word (AC-326).
+fn bounded(tx: &Transaction, call: &Call, args: &Value) -> Result<(), String> {
+    bossturn::never(tx, &call.project, &call.tool, args)?;
+    if call.word.owners().is_some() { Ok(()) } else { still_may(tx, &call.tool, args) }
+}
+
+fn still_may(tx: &Transaction, tool: &str, args: &Value) -> Result<(), String> {
     if !acts(tool) { return Ok(()) }
     let named = ["id", "parent"].into_iter().filter_map(|k| super::opt(args, k)).filter(|id| *id != NO_PARENT);
     let keys = named.map(|id| ops::key_of(tx, id)).collect::<Result<Vec<_>, _>>()?;

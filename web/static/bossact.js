@@ -2,7 +2,7 @@
 // A card of the Boss's that holds a call (terminum-boss.md AC-333): what it does in words and the call exactly, with Confirm
 // and Decline, one press counting; closed, what became of it. The journal shows a confirmed call as exactly.
 import { bossUrl } from "./bossmenu.js";
-import { alertLine, button, showError, stamp } from "./kanbanutil.js";
+import { alertLine, button, showError } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
 import { api } from "./msgpage.js";
 

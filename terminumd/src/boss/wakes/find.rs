@@ -24,6 +24,11 @@ pub(super) const IN_FRONT: &str = "FROM session_stays s JOIN session_lives l ON 
     JOIN conversation_runs r ON r.id = (SELECT max(id) FROM conversation_runs WHERE life = l.id) JOIN conversations c ON c.id = r.conversation
     WHERE s.project = ?1 AND s.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversation_runs o WHERE o.conversation = c.id AND o.id > r.id)";
 
+/// The agent's conversation in front of the project's session `key`.
+pub(crate) fn in_front(tx: &Transaction, project: &str, key: &str) -> Result<Option<String>, String> {
+    tx.query_row(&format!("SELECT c.session {IN_FRONT} AND l.pane_key = ?2"), (project, key), |r| r.get(0)).optional().map_err(sql)
+}
+
 /// A turn that ended, in a session of the project's.
 pub(in crate::boss) struct Ended {
     conversation: i64,

@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::boss::journal::{self, Show};
-use crate::roles::boss::tests::{on, seated, FOR, NOT_HIS};
+use crate::roles::boss::tests::{on, seated, sonnet, FOR, NOT_HIS};
 use crate::roles::tests::task_in;
 use crate::roles::MANAGER_TOOLS;
 use crate::tasks::ops::{self, sql};
@@ -27,7 +27,7 @@ async fn ac333_a_manager_s_tools_wait_for_the_owner_s_turn() {
     let (app, task) = seated("turn-gate");
     for tool in MANAGER_TOOLS.into_iter().filter(|tool| !OWN.contains(tool)).chain(["update_task"]) {
         let args = if tool == "update_task" { json!({"id": task, "archive": "yes", "reason": "done"}) } else { json!({}) };
-        for (word, no) in [(Word::Own, if tool == "create_agent" { CONFIRM } else { NOT_HIS }), (Word::Outside, if tool == "create_agent" { CONFIRM } else { NOT_HIS_PAGE })] {
+        for (word, no) in [(Word::Own, if tool == "create_agent" { CONFIRM } else if reads(tool) { ONLY_READS } else { NOT_HIS }), (Word::Outside, if tool == "create_agent" { CONFIRM } else { NOT_HIS_PAGE })] {
             let said = on(&app, word, false, tool, args.clone(), FOR).await.unwrap_err();
             assert!(said.starts_with(no), "{tool} on {word:?}: {said}");
         }
@@ -83,7 +83,7 @@ async fn ac333_it_archives_a_human_s_task_on_the_owner_s_word_alone() {
 #[tokio::test]
 async fn ac333_no_word_changes_or_deletes_the_agent_that_holds_the_seat() {
     let (app, _) = seated("turn-never");
-    app.tasks.with(|tx| tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a2', 'api', 'Sonnet', 'claude', 'claude', '', 1, 1)", []).map(drop).map_err(sql)).unwrap();
+    app.tasks.with(sonnet).unwrap();
     let judged = |tool: &'static str, args: Value| app.tasks.with(|tx| Ok(never(tx, "api", tool, &args))).unwrap();
     for named in ["Opus", "a1"] {
         for tool in ["update_agent", "delete_agent"] {
@@ -125,7 +125,7 @@ async fn ac333_no_word_reaches_what_only_the_page_changes() {
 #[tokio::test]
 async fn ac333_an_agent_s_command_and_limits_need_a_confirm_in_the_owner_s_turn_too() {
     let (app, _) = seated("turn-confirm");
-    app.tasks.with(|tx| tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a2', 'api', 'Sonnet', 'claude', 'claude', '', 1, 1)", []).map(drop).map_err(sql)).unwrap();
+    app.tasks.with(sonnet).unwrap();
     for args in [json!({"command": "claude --x"}), json!({"week_limit": "5"}), json!({"month_limit": ""})] {
         let mut args = args;
         args["agent"] = json!("Sonnet");

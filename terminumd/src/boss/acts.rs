@@ -14,8 +14,8 @@ use super::led::Place;
 use super::{cards, wakes};
 use crate::app::Shared;
 use crate::roles::boss::{self, Call, Judged};
-use crate::roles::bossact::{self, Proposed};
-use crate::tasks::api::{answer, snapshot, store};
+use crate::roles::bossact;
+use crate::tasks::api::{snapshot, store};
 use crate::tasks::marks::read_later;
 use crate::tasks::ops::{self, sql};
 
@@ -27,11 +27,6 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/task-projects/{id}/boss/cards/{card}/confirm", post(confirm))
         .route("/api/task-projects/{id}/boss/cards/{card}/decline", post(decline))
-}
-
-/// Card `card` holds the call `held`.
-pub(super) fn keep(tx: &Transaction, card: i64, held: &Proposed) -> Result<(), String> {
-    tx.execute("UPDATE boss_cards SET act = ?2, says = ?3, relies = ?4 WHERE id = ?1", (card, held.act.to_string(), &held.says, held.relies.to_string())).map(drop).map_err(sql)
 }
 
 /// An open card's call.
@@ -124,7 +119,7 @@ async fn runs(app: &Shared, (call, judged, row, relies): Taken) {
 
 async fn confirm(State(app): State<Shared>, Path((project, card)): Path<(String, i64)>) -> Response {
     let done = tokio::spawn(confirmed(app.clone(), project.clone(), card)).await.unwrap_or_else(|_| Err("terminum could not run the call: its row of the journal says how far it came.".into()));
-    answer(match done { Ok(()) => cards::listed(&app, project).await, Err(why) => Err(why) })
+    cards::pressed(&app, project, done).await
 }
 
 fn declined(tx: &Transaction, project: &str, card: i64, at: i64) -> Result<(), String> {
@@ -140,21 +135,20 @@ async fn decline(State(app): State<Shared>, Path((project, card)): Path<(String,
         read_later(&app);
         app.boss.soon();
     }
-    answer(match done { Ok(()) => cards::listed(&app, project).await, Err(why) => Err(why) })
+    cards::pressed(&app, project, done).await
 }
 
-fn late(tx: &Transaction, project: &str, now: i64) -> Result<Vec<Open>, String> {
-    ops::rows(tx, &format!("{OPEN} AND project = ?1 AND at <= ?2"), (project, now - WAITS), of_row)
-}
+/// `project`'s open calls whose 7 days have passed by ?2.
+const LATE: &str = "project = ?1 AND at <= ?2";
 
-/// Whether the 7 days of one of `project`'s cards have passed.
+/// Whether there is one.
 pub(super) fn is_late(tx: &Transaction, project: &str, now: i64) -> Result<bool, String> {
-    late(tx, project, now).map(|all| !all.is_empty())
+    tx.query_row(&format!("SELECT EXISTS ({OPEN} AND {LATE})"), (project, now - WAITS), |r| r.get(0)).map_err(sql)
 }
 
 /// Closes those, each a wake.
 pub(super) fn pass(tx: &Transaction, project: &str, now: i64) -> Result<(), String> {
-    late(tx, project, now)?.iter().try_for_each(|open| open.passes(tx, now))
+    ops::rows(tx, &format!("{OPEN} AND {LATE}"), (project, now - WAITS), of_row)?.iter().try_for_each(|open| open.passes(tx, now))
 }
 
 /// The owner decided otherwise on the tasks `keys` or in the session at `place` (AC-326): the calls about them are off.

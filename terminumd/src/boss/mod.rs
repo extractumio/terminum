@@ -26,6 +26,11 @@ pub(crate) mod wakes;
 
 pub(crate) use looks::going as look_going;
 
+/// When this terminumd started: a row with no end from before it never gets one.
+fn up_since(app: &Shared) -> i64 {
+    ops::now() - app.files.started.elapsed().as_secs() as i64
+}
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

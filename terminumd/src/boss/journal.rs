@@ -169,6 +169,11 @@ pub(crate) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i
     Ok((rows, more))
 }
 
+/// What a row opened at `at` says of its end: as it `ended`, else whether one may still come, by this terminumd's start `up`.
+pub(super) fn outcome(ended: Option<String>, at: i64, up: i64) -> String {
+    ended.unwrap_or_else(|| if at < up { "unknown" } else { "running" }.into())
+}
+
 /// `project`'s rows that `which` names, the newest first, `most` of them; -1: all.
 fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Result<Vec<Value>, String> {
     let query = format!("SELECT id, at, kind, what, task, session, why, typed, outcome, result, lasting, (SELECT json_group_array(json_object('id', r.id, 'text', r.text, 'at', r.at)
@@ -180,8 +185,8 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
         let text = |i: usize| r.get::<_, Option<String>>(i);
         let at: i64 = r.get(1)?;
         let kind = text(2)?;
-        let open = if kind.as_deref() == Some(WAKE) { "waits" } else if at < up { "unknown" } else { "running" };
-        let outcome = text(8)?.unwrap_or_else(|| open.into());
+        let ended = text(8)?.or_else(|| (kind.as_deref() == Some(WAKE)).then(|| "waits".into()));
+        let outcome = outcome(ended, at, up);
         Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": kind, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
             "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default(),
             "tokens": text(12)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()), "look": r.get::<_, Option<i64>>(13)?,

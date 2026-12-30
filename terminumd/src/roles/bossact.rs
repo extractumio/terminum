@@ -110,9 +110,8 @@ fn relies(tx: &Transaction, project: &str, tool: &str, args: &Value) -> Result<V
     }
     if tool == "close_session" {
         let session = bossasked::asked(tx, project, args)?.session;
-        let conversation: Option<String> = tx.query_row("SELECT (SELECT c.session FROM session_lives l JOIN conversation_runs r ON r.life = l.id JOIN conversations c ON c.id = r.conversation WHERE l.pane_key = ?1 AND l.gone = 0 ORDER BY r.id DESC LIMIT 1)", [&session.key], |r| r.get(0)).map_err(ops::sql)?;
         let (tasks, run) = crate::boss::kept::work(tx, &session.key)?;
-        on.insert("session".into(), json!({"key": session.key, "stay": crate::boss::lives::stay(tx, &session.key)?, "conversation": conversation, "tasks": tasks, "run": run.map(|r| r.id)}));
+        on.insert("session".into(), json!({"key": session.key, "stay": crate::boss::lives::stay(tx, &session.key)?, "conversation": crate::boss::wakes::in_front(tx, project, &session.key)?, "tasks": tasks, "run": run.map(|r| r.id)}));
     }
     if tool == "update_project_setup" {
         let shown = setup::setup(tx, project)?;
@@ -158,6 +157,7 @@ fn says(tx: &Transaction, project: &str, tool: &str, args: &Value, session: Opti
         "close_session" => format!("Close the session {}{}: its terminal ends, with what runs in it.", given("session"), session.map(|title| format!(" “{}”", journal::line(title, SHORT))).unwrap_or_default()),
         "update_project_setup" => format!("Change the project's setup: {}.", sets("")),
         "set_supervisor_charter" => "Write the charter of the project's Supervisor, which is off.".into(),
-        other => format!("Call {other}: {}.", sets("")),
+        // what no arm names has no words here, nor in `relies`
+        other => return Err(format!("act: no card holds a call of {other}.")),
     })
 }

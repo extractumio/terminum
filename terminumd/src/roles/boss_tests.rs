@@ -44,12 +44,17 @@ pub(crate) async fn call(app: &Shared, tool: &str, args: Value, why: Option<&str
     called(app, false, tool, args, why).await
 }
 
+/// A second agent in api's pool, beside the one that holds the seat.
+pub(crate) fn sonnet(tx: &Transaction) -> Result<(), String> {
+    tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a2', 'api', 'Sonnet', 'claude', 'claude', '', 1, 1)", []).map(drop).map_err(ops::sql)
+}
+
 /// What a manager's tool answers in a turn of its own (AC-333).
 pub(crate) const NOT_HIS: &str = "Not run: this turn is not the owner's. Put it on a card: ask_owner {act}.";
 pub(crate) const FOR: Option<&str> = Some("the owner asked for it today");
 
 #[tokio::test]
-async fn ac319_every_other_name_is_no_tool_and_a_manager_s_waits_for_the_owner() {
+async fn ac319_every_other_name_is_no_tool_and_a_run_s_agent_is_named_in_any_turn() {
     let (app, _) = seated("boss-tools");
     for tool in ["update_session_plan", "ask_human", "finish_task", "take_task", "move_task", "integrate", "create_report", "send_feedback", "hold", "nope", "ask_status"] {
         assert!(!Role::Boss.allows(tool), "{tool}");
@@ -58,12 +63,9 @@ async fn ac319_every_other_name_is_no_tool_and_a_manager_s_waits_for_the_owner()
     for tool in OWN.into_iter().chain(ALONE).chain(MANAGER_TOOLS) {
         assert!(Role::Boss.allows(tool), "search_tools finds {tool}");
     }
-    // create_agent waits for a Confirm in every turn: roles/bossturn_tests.rs
-    for tool in MANAGER_TOOLS.into_iter().filter(|t| !OWN.contains(t) && *t != "create_agent").collect::<Vec<_>>() {
-        let said = call(&app, tool, json!({"id": "x"}), FOR).await.unwrap_err();
-        let pool = if tool == "list_agents" { " Your project's pool: Opus." } else { "" };
-        assert_eq!(said, format!("{NOT_HIS}{pool}"), "{tool}: a run needs an agent's name in any turn");
-    }
+    // a manager's tools wait for the owner (roles/bossturn_tests.rs), but a run needs an agent's name in any turn
+    let said = call(&app, "list_agents", json!({}), None).await.unwrap_err();
+    assert!(said.starts_with("Not run: this turn is not the owner's") && said.ends_with(" Your project's pool: Opus."), "{said}");
 }
 
 #[tokio::test]
@@ -123,13 +125,6 @@ async fn ac319_outside_its_reach() {
     let sub = |tool: &'static str, args: Value| { let app = app.clone(); async move { called(&app, true, tool, args, FOR).await } };
     assert_eq!(sub("add_comment", json!({"id": task, "text": "x"})).await.unwrap_err(), "Not done: only the Boss's main agent acts on the project, not a subagent. Report to it instead.");
     sub("get_task", json!({"id": task})).await.unwrap();
-}
-
-#[tokio::test]
-async fn ac319_nothing_it_does_alone_archives() {
-    let (app, task) = seated("boss-archive");
-    assert_eq!(call(&app, "update_task", json!({"id": task, "archive": "yes", "reason": "done"}), FOR).await.unwrap_err(), NOT_HIS);
-    app.tasks.with(|tx| { assert!(ops::get(tx, &task)?.archived_at.is_none()); Ok(()) }).unwrap();
 }
 
 #[tokio::test]

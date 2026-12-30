@@ -65,12 +65,11 @@ fn asked(tx: &Transaction, project: &str, args: &Value, act: Option<&(Call, Opti
         return Err("default_at goes with no act: its call runs at the owner's Confirm alone.".into());
     }
     let held = act.map(|(call, session)| bossact::proposed(tx, call, session.as_deref())).transpose()?;
-    tx.execute("INSERT INTO boss_cards (project, about, why_you, recommended, options, default_at, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        (project, about, why, recommended, json!(options).to_string(), default_at, now)).map_err(sql)?;
+    tx.execute("INSERT INTO boss_cards (project, about, why_you, recommended, options, default_at, at, act, says, relies) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        (project, about, why, recommended, json!(options).to_string(), default_at, now, held.as_ref().map(|h| h.act.to_string()), held.as_ref().map(|h| &h.says), held.as_ref().map(|h| h.relies.to_string()))).map_err(sql)?;
     let id = tx.last_insert_rowid();
     let said = match &held {
         Some(held) => {
-            acts::keep(tx, id, held)?;
             format!("Proposed as card {id}: {} It runs once, as it stands, if the owner presses Confirm within 7 days and nothing it relies on changed; Decline, or no press by then, wakes you.", held.says)
         }
         None => {
@@ -127,14 +126,13 @@ pub(crate) fn waiting(tx: &Transaction) -> Result<Vec<(i64, String, String, bool
 /// call) and, once confirmed, its `outcome` as its row of the journal has it, `unknown` where that has no end and was
 /// opened before `up`, this terminumd's start; and its `result`.
 pub(super) fn list(tx: &Transaction, project: &str, up: i64) -> Result<Vec<Value>, String> {
-    ops::rows(tx, "SELECT id, about, why_you, recommended, options, default_at, at, answer, answered_at, act, says, how, result,
-            (SELECT coalesce(j.outcome, CASE WHEN j.at < ?3 THEN 'unknown' ELSE 'running' END) FROM boss_journal j WHERE j.id = boss_cards.row),
-            (SELECT j.result FROM boss_journal j WHERE j.id = boss_cards.row)
-        FROM boss_cards WHERE project = ?1
-        AND (answer IS NULL OR id IN (SELECT id FROM boss_cards WHERE project = ?1 AND answer IS NOT NULL ORDER BY answered_at DESC, id DESC LIMIT ?2))
-        ORDER BY answer IS NOT NULL, coalesce(answered_at, at) DESC, id DESC", (project, SHOWN, up), |r| {
+    ops::rows(tx, "SELECT c.id, about, why_you, recommended, options, default_at, c.at, answer, answered_at, act, says, how, c.result, j.at, j.outcome, j.result
+        FROM boss_cards c LEFT JOIN boss_journal j ON j.id = c.row WHERE c.project = ?1
+        AND (answer IS NULL OR c.id IN (SELECT id FROM boss_cards WHERE project = ?1 AND answer IS NOT NULL ORDER BY answered_at DESC, id DESC LIMIT ?2))
+        ORDER BY answer IS NOT NULL, coalesce(answered_at, c.at) DESC, c.id DESC", (project, SHOWN), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
-        let act = text(9)?.map(|call| Ok::<_, rusqlite::Error>(json!({"call": serde_json::from_str::<Value>(&call).unwrap_or_default(), "says": text(10)?, "how": text(11)?, "outcome": text(13)?, "result": text(12)?.or(text(14)?)}))).transpose()?;
+        let outcome = match r.get::<_, Option<i64>>(13)? { Some(at) => Some(journal::outcome(text(14)?, at, up)), None => None };
+        let act = text(9)?.map(|call| Ok::<_, rusqlite::Error>(json!({"call": serde_json::from_str::<Value>(&call).unwrap_or_default(), "says": text(10)?, "how": text(11)?, "outcome": outcome, "result": text(12)?.or(text(15)?)}))).transpose()?;
         Ok(json!({"act": act, "id": r.get::<_, i64>(0)?, "about": r.get::<_, String>(1)?, "why_you": r.get::<_, String>(2)?, "recommended": r.get::<_, String>(3)?,
             "options": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or_default(), "default_at": r.get::<_, Option<i64>>(5)?, "at": r.get::<_, i64>(6)?,
             "answer": r.get::<_, Option<String>>(7)?, "answered_at": r.get::<_, Option<i64>>(8)?}))
@@ -162,8 +160,13 @@ fn answer_it(tx: &Transaction, project: &str, card: i64, said: &str, at: i64) ->
 
 /// `project`'s cards as the panel reads them.
 pub(super) async fn listed(app: &Shared, project: String) -> Result<Value, String> {
-    let up = ops::now() - app.files.started.elapsed().as_secs() as i64;
+    let up = super::up_since(app);
     snapshot(app, move |tx| Ok(json!({"cards": list(tx, &project, up)?}))).await
+}
+
+/// The answer to a press on a card: the cards as they stand after it, or why it did not count.
+pub(super) async fn pressed(app: &Shared, project: String, done: Result<(), String>) -> Response {
+    answer(match done { Ok(()) => listed(app, project).await, Err(why) => Err(why) })
 }
 
 async fn shown(State(app): State<Shared>, Path(project): Path<String>) -> Response {
@@ -182,7 +185,7 @@ async fn answered(State(app): State<Shared>, Path((project, card)): Path<(String
         read_later(&app);
         app.boss.soon();                           // the Boss hears of it now
     }
-    answer(match done { Ok(()) => listed(&app, project).await, Err(why) => Err(why) })
+    pressed(&app, project, done).await
 }
 
 /// The owner closed its line in the banner: in every browser, while the card stays open and counted.

@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{by_hand, human_at, other, paste_and_enter, Target};
+use super::{by_hand, by_its_clock, human_at, other, paste_and_enter, Target};
 use crate::app::Shared;
 use crate::inputs::Who;
 use crate::tmux::Server;
@@ -39,11 +39,9 @@ pub(crate) async fn by_hand_since(server: &Server, pane: &str, at: Instant) -> R
 /// move it, but a client of any kind attaching does: that counts as a key too.
 pub(crate) async fn hand_since(server: &Server, pane: &str, at: Instant) -> Result<bool, String> {
     let quiet = i64::try_from((at.elapsed() + JUST).as_secs()).unwrap_or(i64::MAX);
-    let [now, sessions]: [_; 2] = server.run_all(vec!["display -p '%s'".to_string(), format!("list-panes -a -f '#{{==:#{{pane_id}},{pane}}}' -F '#{{session_activity}}'")]).await
-        .try_into().map_err(|_| "tmux did not answer both")?;
-    let of = |line: &String| line.trim().parse::<i64>().map_err(|_| "tmux did not say its time".to_string());
-    let now = of(now?.first().ok_or("tmux did not say its time")?)?;
-    let last = sessions?.iter().map(of).collect::<Result<Vec<_>, _>>()?.into_iter().max().ok_or("tmux has no such pane")?;
+    let (now, sessions) = by_its_clock(server, format!("list-panes -a -f '#{{==:#{{pane_id}},{pane}}}' -F '#{{session_activity}}'")).await?;
+    let keys = sessions.iter().map(|line| line.trim().parse::<i64>()).collect::<Result<Vec<_>, _>>().map_err(|_| "tmux did not say when the last key came")?;
+    let last = keys.into_iter().max().ok_or("tmux has no such pane")?;
     Ok(now - last < quiet)
 }
 

@@ -106,7 +106,7 @@ fn decide(tx: &rusqlite::Transaction, s: &Schedule, now: i64, closed: bool) -> R
         return Ok(Next::Close(r.id));
     }
     advance(tx)?;
-    let (task, fire, place) = made(tx, s, (due, missed), &format!("Dispatcher made it from schedule {}, due {}.", s.key, cron::when_words(due)), (s.by == Voice::Boss).then(|| json!({"led": true})), now)?;
+    let (task, fire, place) = made(tx, s, (due, missed), &format!("Dispatcher made it from schedule {}, due {}.", s.key, cron::when_words(due)), None, now)?;
     if s.once_at.is_some() {
         schedules::pause(tx, &s.id, "ran once", now)?;
     }
@@ -137,10 +137,16 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 
 /// A firing's task, made from the schedule as it is now, `why` in its history: its ID, its firing, and the place in
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
-/// `stays` has found none a human pressed.
+/// `stays` has found none a human pressed. `asked`: what the making keeps beside `why`; of a schedule whose words are the
+/// Boss's, that its work is the Boss's too (AC-327).
 fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, asked: Option<Value>, now: i64) -> Result<(String, i64, Option<i64>), String> {
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
     ops::set_budget(tx, DISPATCHER, &t.id, Some(s.budget_seconds / 60), now)?;
+    let asked = if s.by != Voice::Boss { asked } else {
+        let mut asked = asked.unwrap_or_else(|| json!({}));
+        asked["led"] = json!(true);
+        Some(asked)
+    };
     ops::log(tx, &t.key, DISPATCHER, "why", why, asked.as_ref(), now)?;
     let fire = schedules::fired(tx, s, (due, missed), Some(&t.key), "made", None, now)?;
     let mut place = None;
@@ -186,7 +192,7 @@ pub async fn now(app: &Shared, id: &str, who: &str, manager: Option<(&str, bool)
                 return Ok(Err((r.id, s.key)));
             }
             let now = ops::now();
-            let (task, fire, place) = made(tx, &s, (now, 0), &format!("{by} ran schedule {} now.", s.key), Some(json!({"run_now_by": requester, "led": led || s.by == Voice::Boss})), now)?;
+            let (task, fire, place) = made(tx, &s, (now, 0), &format!("{by} ran schedule {} now.", s.key), Some(json!({"run_now_by": requester, "led": led})), now)?;
             Ok(Ok((s, task, fire, place)))
         }).await?;
         match next {

@@ -24,7 +24,7 @@ mod folds;
 pub mod integration;
 pub mod integration_queue;
 pub(crate) mod groom;
-pub(crate) mod holds;
+pub(crate) mod recheck;
 pub mod limits;
 pub mod marks;
 mod moves;

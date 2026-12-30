@@ -241,7 +241,7 @@ fn arrived(tx: &Transaction, project: &str, answered: &Answered, at: i64) -> Res
 /// reading leaves it owed.
 pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> Result<String, String> {
     let cut = app.boss.answered.lock().cut(project);
-    let (p, id, up) = (project.to_string(), id.to_string(), ops::now() - app.files.started.elapsed().as_secs() as i64);
+    let (p, id, up) = (project.to_string(), id.to_string(), super::up_since(app));
     let mut kept = store(app, move |tx| kept(tx, &p, &id, ops::now(), up)).await?;
     let (past, unread) = bosspast::exchanges(app, project, kept.again, bosspast::LONGEST).await?;
     let (p, chapter, asked) = (project.to_string(), kept.chapter, past.clone());

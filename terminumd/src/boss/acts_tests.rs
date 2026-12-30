@@ -8,7 +8,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::boss::seat::{self, Change};
-use crate::roles::boss::tests::{on, seated, FOR};
+use crate::roles::boss::tests::{on, seated, sonnet, FOR};
 use crate::roles::bossact::STALE;
 use crate::roles::bossturn::Word;
 use crate::roles::tests::task_in;
@@ -25,7 +25,7 @@ impl Board {
     fn new(tag: &str) -> Board {
         let (app, _) = seated(tag);
         let task = app.tasks.with(|tx| {
-            tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a2', 'api', 'Sonnet', 'claude', 'claude', '', 1, 1)", []).map_err(sql)?;
+            sonnet(tx)?;
             let nightly = json!({"title": "Nightly", "body": "Run the tests.", "project": "api", "agent": "a2", "cron": "0 3 * * *", "budget_minutes": 30});
             let given = crate::tasks::schedules::Given::of(tx, &nightly, 1)?;
             crate::tasks::schedules::add(tx, crate::tasks::store::HUMAN, &given, 1)?;
@@ -148,6 +148,7 @@ async fn ac333_a_confirm_runs_the_exact_call_once_and_its_row_keeps_it() {
 #[tokio::test]
 async fn ac333_every_kind_of_call_runs_at_a_confirm_as_it_stands_on_the_card() {
     let b = Board::new("act-kinds");
+    let mut ran = Vec::new();
     let other: String = b.app.tasks.with(|tx| Ok(ops::get(tx, &tx.query_row("SELECT id FROM tasks WHERE title = 'Old'", [], |r| r.get::<_, String>(0)).map_err(sql)?)?.id)).unwrap();
     for (tool, args, says, query) in [
         ("create_agent", json!({"name": "Haiku", "kind": "claude", "command": "claude --model haiku", "week_limit": "5"}), "Add an agent to the pool: ", "SELECT command = 'claude --model haiku' FROM agents WHERE name = 'Haiku'"),
@@ -164,6 +165,12 @@ async fn ac333_every_kind_of_call_runs_at_a_confirm_as_it_stands_on_the_card() {
         b.press(card, "/confirm").await.unwrap();
         assert_eq!(b.act(card)["outcome"], "done", "{tool}: {}", b.act(card));
         assert!(b.one::<bool>(query), "{tool}");
+        ran.push(tool);
+    }
+    // the others' cards: roles/bossact.rs must say in words, and hold, each that waits for the owner
+    ran.extend(["promote_queued_task", "stop_task", "update_schedule", "run_schedule", "close_session", "set_supervisor_charter"]);
+    for tool in crate::roles::MANAGER_TOOLS.into_iter().filter(|tool| crate::roles::bossturn::waits(tool, &json!({})) && !crate::roles::reads(tool)) {
+        assert!(ran.contains(&tool), "{tool}");
     }
 }
 

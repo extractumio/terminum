@@ -24,6 +24,7 @@ use crate::tasks::ops::{self, sql, Task};
 pub(super) use facts::named;
 pub(super) use find::{find, over, turned_on, unanswered, UNANSWERED};
 pub(super) use give::{give, ours};
+pub(crate) use find::in_front;
 pub(crate) use give::{handed, heard, Offer};
 pub(super) use quiet::Looked;
 
@@ -158,12 +159,16 @@ pub(crate) fn held(tx: &Transaction, project: &str, key: &str, commit: &str, now
 
 /// The owner answered card `card`, `about` it, with `answer`: their word, kept with the wake as a remark's is.
 pub(super) fn answered(tx: &Transaction, project: &str, card: i64, about: &str, answer: &str, at: i64) -> Result<(), String> {
-    raise(tx, project, &Event { kind: Kind::Card, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about, "text": answer}), at }, at).map(drop)
+    of_card(tx, project, Kind::Card, json!({"card": card, "of": about, "text": answer}), at)
 }
 
 /// The call of card `card`, `about` it, runs no more: `why`, Declined or Late.
 pub(super) fn not_run(tx: &Transaction, project: &str, card: i64, about: &str, why: Kind, at: i64) -> Result<(), String> {
-    raise(tx, project, &Event { kind: why, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about}), at }, at).map(drop)
+    of_card(tx, project, why, json!({"card": card, "of": about}), at)
+}
+
+fn of_card(tx: &Transaction, project: &str, kind: Kind, data: Value, at: i64) -> Result<(), String> {
+    raise(tx, project, &Event { kind, of: data["card"].to_string(), stay: None, session: None, task: None, data, at }, at).map(drop)
 }
 
 /// `project`'s wakes that wait, the oldest first.

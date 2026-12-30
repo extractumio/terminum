@@ -12,10 +12,6 @@ use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tasks::schedules::{self, Given, Schedule};
 
-fn of_project(tx: &Transaction, actor: &Actor, args: &Value) -> Result<Schedule, String> {
-    named(tx, &actor.project, args)
-}
-
 /// `project`'s schedule `args` name: by its key (SCH-1), else its id.
 pub(super) fn named(tx: &Transaction, project: &str, args: &Value) -> Result<Schedule, String> {
     let named = arg(args, "schedule")?;
@@ -65,7 +61,7 @@ pub async fn update(app: &Shared, actor: &Actor, args: &Value) -> Result<String,
     let (b, args) = (actor.clone(), args.clone());
     let key = store(app, move |tx| {
         let now = ops::now();
-        let was = of_project(tx, &b, &args)?;
+        let was = named(tx, &b.project, &args)?;
         let given = Given::of(tx, &body(tx, &b, &args, Some(&was))?, now)?;
         if schedules::change(tx, &b.user, &was.id, &given, now)? {
             crate::dispatcher::fire::called_off(tx, &was.id, "Its schedule was paused.")?;
@@ -80,7 +76,7 @@ pub async fn update(app: &Shared, actor: &Actor, args: &Value) -> Result<String,
 pub async fn delete(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
     let key = store(app, move |tx| {
-        let was = of_project(tx, &b, &args)?;
+        let was = named(tx, &b.project, &args)?;
         schedules::remove(tx, &was.id, ops::now())?;
         crate::dispatcher::fire::called_off(tx, &was.id, "Its schedule was deleted.")?;
         Ok(was.key)
@@ -92,7 +88,7 @@ pub async fn delete(app: &Shared, actor: &Actor, args: &Value) -> Result<String,
 
 pub async fn run_now(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
-    let s = store(app, move |tx| of_project(tx, &b, &args)).await?;
+    let s = store(app, move |tx| named(tx, &b.project, &args)).await?;
     let task = crate::dispatcher::fire::now(app, &s.id, &actor.name, Some((&actor.user, crate::boss::led::caller(app, &actor.key).await?))).await?;
     let wanted = task.clone();
     let status = store(app, move |tx| Ok(ops::get(tx, &wanted)?.status)).await?;

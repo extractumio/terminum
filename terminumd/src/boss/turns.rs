@@ -40,6 +40,12 @@ pub(crate) enum Whose {
 #[derive(Clone, Debug)]
 pub(crate) struct Turn(watch::Receiver<Option<Whose>>);
 
+impl Default for Turn {
+    fn default() -> Turn {
+        Turn::is(Whose::Terminumd)
+    }
+}
+
 impl Turn {
     fn is(whose: Whose) -> Turn {
         Turn(watch::channel(Some(whose)).1)
@@ -75,7 +81,7 @@ struct Mark {
 }
 
 /// The turns of one seat, as its main agent's hooks and the pages' Enters say.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Seat {
     /// the turn heard last, "" where none was named, and whether it runs; none: nothing heard since terminumd started
     last: Option<(String, bool)>,
@@ -94,12 +100,6 @@ struct Seat {
     typed: Option<String>,
     /// whether the prompt heard last was those
     ours: bool,
-}
-
-impl Default for Seat {
-    fn default() -> Seat {
-        Seat { last: None, past: VecDeque::new(), whose: Turn::is(Whose::Terminumd), began: None, entered: None, mark: None, joined: false, typed: None, ours: false }
-    }
 }
 
 impl Seat {
@@ -124,15 +124,46 @@ impl Seat {
             self.past.push_back(last);
             if self.past.len() > PAST { self.past.pop_front(); }
         }
-        (self.began, self.entered, self.joined, self.whose) = (Some(now), None, false, Turn::is(Whose::Terminumd));
+        (self.began, self.entered, self.joined, self.whose) = (Some(now), None, false, Turn::default());
     }
 
     fn ends(&mut self, now: Instant) {
-        if self.runs() {
-            self.mark = self.mark.take().map(|m| Mark { from: now, ..m });
+        if self.runs() && let Some(mark) = &mut self.mark {
+            mark.from = now;
         }
         self.last.get_or_insert_default().1 = false;
         self.entered = None;
+    }
+
+    /// Whether a hook that names `turn`, and is no prompt's, is of the turn heard last, which it may be the first to name; one
+    /// of an older turn comes late.
+    fn hears(&mut self, turn: &str, now: Instant) -> bool {
+        if self.past.iter().any(|past| past == turn) {
+            return false;
+        }
+        if !turn.is_empty() && !self.is(turn) {
+            self.begins(turn, now);
+        }
+        true
+    }
+
+    /// Another conversation: none of its turns was heard yet. What terminumd typed may still come.
+    fn anew(&mut self) {
+        *self = Seat { last: Some(Default::default()), typed: self.typed.take(), ..Seat::default() };
+    }
+
+    /// Words joined the turn heard last: only a page's Enter leaves an owner's turn theirs.
+    fn joins(&mut self, humans: bool, mark: Option<Mark>) -> Option<Judge> {
+        self.joined = true;
+        let (Some(entered), Some(mark)) = (self.entered, mark) else {
+            if self.entered.take().is_some() {
+                self.whose = Turn::is(if humans { Whose::Outside } else { Whose::Terminumd });
+            }
+            return None;
+        };
+        let (judge, whose) = Judge::ask(entered, mark.went, self.whose.clone());
+        self.whose = whose;
+        Some(judge)
     }
 }
 
@@ -192,12 +223,12 @@ impl Turns {
 
     /// Whether the prompt heard last in pane `key` is what terminumd typed there.
     pub(crate) fn ours(&self, key: &str) -> bool {
-        self.of(key, |s| s.ours)
+        self.0.lock().get(key).is_some_and(|s| s.ours)
     }
 
     /// The turn that runs in pane `key`, as a call of its agent comes.
     pub(crate) fn now(&self, key: &str) -> Turn {
-        self.of(key, |s| if s.runs() { s.whose.clone() } else { Turn::is(Whose::Terminumd) })
+        self.0.lock().get(key).filter(|s| s.runs()).map(|s| s.whose.clone()).unwrap_or_default()
     }
 
     /// The turn `mark` names on pane `key`, where no hook has spoken since terminumd started: it began before.
@@ -225,7 +256,7 @@ impl Turns {
             }
             let unheard = s.joined;                // the words that joined the last turn opened this one
             s.begins(turn, now);
-            if unheard { s.joined = true; }
+            s.joined = unheard;
             if !humans || !known || unheard {
                 return None;
             }
@@ -244,48 +275,15 @@ impl Turns {
         let turn = of("turn");
         match of("event") {
             "UserPromptSubmit" => return self.prompt(key, (turn, of("prompt"), ev["own"] == true), now),
-            "Stop" | "StopFailure" | "Interrupt" => self.of(key, |s| {
-                if s.past.iter().any(|past| past == turn) { return; }           // late
-                if !turn.is_empty() && !s.is(turn) {
-                    s.begins(turn, now);           // unheard, and over
-                }
-                s.ends(now);
-            }),
-            "PreToolUse" | "PostToolUse" | "PostToolUseFailure" if !turn.is_empty() => self.of(key, |s| {
-                if s.past.iter().any(|past| past == turn) { return; }
-                if s.is(turn) {
-                    s.joined = false;              // the turn went on, and took them in
-                } else {
-                    s.begins(turn, now);
-                }
-            }),
+            "Stop" | "StopFailure" | "Interrupt" => self.of(key, |s| if s.hears(turn, now) { s.ends(now) }),
+            // the turn went on, and took in the words that joined it
+            "PreToolUse" | "PostToolUse" | "PostToolUseFailure" if !turn.is_empty() => self.of(key, |s| if s.hears(turn, now) { s.joined = false }),
             // a compaction begins no conversation: its turn goes on
             "SessionStart" if of("source") != "compact" => self.of(key, Seat::anew),
             "SessionEnd" => self.of(key, Seat::anew),
             _ => {}
         }
         None
-    }
-}
-
-impl Seat {
-    /// Another conversation: none of its turns was heard yet. What terminumd typed may still come.
-    fn anew(&mut self) {
-        *self = Seat { last: Some(Default::default()), typed: self.typed.take(), ..Seat::default() };
-    }
-
-    /// Words joined the turn heard last: only a page's Enter leaves an owner's turn theirs.
-    fn joins(&mut self, humans: bool, mark: Option<Mark>) -> Option<Judge> {
-        self.joined = true;
-        let (Some(entered), Some(mark)) = (self.entered, mark) else {
-            if self.entered.take().is_some() {
-                self.whose = Turn::is(if humans { Whose::Outside } else { Whose::Terminumd });
-            }
-            return None;
-        };
-        let (judge, whose) = Judge::ask(entered, mark.went, self.whose.clone());
-        self.whose = whose;
-        Some(judge)
     }
 }
 

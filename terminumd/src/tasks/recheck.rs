@@ -3,7 +3,6 @@
 //! in another, and what it was judged by may change between (terminum-boss.md AC-333). The check runs at the start of each
 //! of the call's transactions until one of them changed something.
 
-use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
@@ -15,44 +14,31 @@ type Check = dyn Fn(&Transaction) -> Result<(), String> + Send + Sync;
 
 /// A call's check, and whether the call changed something.
 #[derive(Clone)]
-pub(crate) struct Holds(Arc<(Box<Check>, AtomicBool)>);
+struct Recheck(Arc<(Box<Check>, AtomicBool)>);
 
 tokio::task_local! {
-    static CALL: Holds;
-}
-thread_local! {
-    static HERE: RefCell<Option<Holds>> = const { RefCell::new(None) };
+    static CALL: Recheck;
 }
 
 /// Runs `call`, `check` judged in its transactions.
 pub(crate) async fn over<T>(check: impl Fn(&Transaction) -> Result<(), String> + Send + Sync + 'static, call: impl Future<Output = T>) -> T {
-    CALL.scope(Holds(Arc::new((Box::new(check), AtomicBool::new(false)))), call).await
+    CALL.scope(Recheck(Arc::new((Box::new(check), AtomicBool::new(false)))), call).await
 }
 
 /// `work` for a blocking thread, with the check of the call it is a step of.
 pub(crate) fn carried<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    let holds = CALL.try_with(Holds::clone).ok();
-    move || {
-        /// Leaves the thread as it was, though the work panics.
-        struct Back(Option<Holds>);
-        impl Drop for Back {
-            fn drop(&mut self) {
-                HERE.set(self.0.take());
-            }
-        }
-        let _back = Back(HERE.replace(holds));
-        work()
-    }
+    let call = CALL.try_with(Recheck::clone).ok();
+    move || match call { Some(call) => CALL.sync_scope(call, work), None => work() }
 }
 
-/// `write` in `tx`, after the check of the call this thread works for.
+/// `write` in `tx`, after the check of the call it is a step of.
 pub(super) fn judged<T>(tx: &Transaction, write: impl FnOnce(&Transaction) -> Result<T, String>) -> Result<T, String> {
-    let Some(Holds(holds)) = HERE.with_borrow(Clone::clone).filter(|h| !h.0.1.load(Relaxed)) else { return write(tx) };
+    let Some(Recheck(call)) = CALL.try_with(Recheck::clone).ok().filter(|c| !c.0.1.load(Relaxed)) else { return write(tx) };
     let changes = || tx.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0)).map_err(sql);
     let before = changes()?;
-    (holds.0)(tx)?;
+    (call.0)(tx)?;
     let done = write(tx)?;
-    holds.1.store(changes()? != before, Relaxed);
+    call.1.store(changes()? != before, Relaxed);
     Ok(done)
 }
 
@@ -63,7 +49,7 @@ mod tests {
 
     #[tokio::test]
     async fn ac333_a_call_s_check_runs_in_each_transaction_until_it_changed_something() {
-        let (_root, app) = crate::testutil::app_with_tasks("holds");
+        let (_root, app) = crate::testutil::app_with_tasks("recheck");
         let rename = |name: &'static str| store(&app, move |tx| tx.execute("UPDATE projects SET name = ?1 WHERE is_default = 1", [name]).map(drop).map_err(sql));
         let named = |tx: &Transaction| tx.query_row("SELECT name FROM projects WHERE is_default = 1", [], |r| r.get::<_, String>(0)).map_err(sql);
         rename("as proposed").await.unwrap();
