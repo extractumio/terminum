@@ -178,7 +178,6 @@ async fn anchored(client: &Control, probe: &str, pane: &str, top: i64, screen: &
 mod tests;
 
 #[cfg(test)]
-#[path = "hist_request_tests.rs"]
 mod request_tests;
 
 /// Seconds since terminumd started: the folds' clock.
