@@ -16,7 +16,7 @@ pub(super) fn now(app: &Shared) -> Seat {
 }
 
 pub(super) fn says(app: &Shared) -> String {
-    row(&now(app), false, false, app.boss.chapters.long(&now(app)))["says"].as_str().unwrap().to_string()
+    row(&now(app), false, false, app.boss.chapters.long(&now(app)), None)["says"].as_str().unwrap().to_string()
 }
 
 fn heard(app: &Shared, session: &str, said: Said, at: i64) -> bool {
@@ -199,8 +199,8 @@ async fn ac325_a_chapter_is_long_by_its_last_message_above_its_own_start() {
     transcript(&path, &[52_000, 60_000, 91_999, 92_000, 152_000]);
     assert_eq!(measured().await, (true, true, "The Boss's conversation is long".into()));
     let seat = now(&app);
-    assert_eq!(row(&seat, false, false, true)["press"], "restart");
-    assert_eq!(row(&seat, false, false, false)["press"], json!(null));
+    assert_eq!(row(&seat, false, false, true, None)["press"], "restart");
+    assert_eq!(row(&seat, false, false, false, None)["press"], json!(null));
     // its last lines may come after a turn's end: a minute later it is asked about at the next one's
     let long = "The Boss's conversation is long".to_string();
     assert_eq!(measured().await, (false, true, long.clone()));
@@ -230,7 +230,7 @@ pub(super) fn hook(app: &Shared, key: &str, event: &str, session: &str, more: se
 #[tokio::test]
 async fn ac320_the_seat_s_hooks_are_kept_in_the_order_they_came() {
     let app = billing("chapters-order");
-    app.boss.took(&[now(&app)]);
+    app.boss.took(&[now(&app)], &Default::default());
     for n in 0..20 {
         hook(&app, SEAT, "SessionStart", &format!("s{n}"), json!({"source": "clear"}));
     }
@@ -243,7 +243,7 @@ async fn ac320_the_seat_s_hooks_are_kept_in_the_order_they_came() {
 #[tokio::test]
 async fn ac325_the_owner_s_keys_go_in_once_the_brief_s_prompt_is_taken() {
     let app = billing("chapters-hold");
-    app.boss.took(&[now(&app)]);
+    app.boss.took(&[now(&app)], &Default::default());
     let queue = Arc::new(tokio::sync::Mutex::new(()));
     keep(&app, "b", SEAT.into(), queue.clone().lock_owned().await, Some(1));
     let was = now(&app);

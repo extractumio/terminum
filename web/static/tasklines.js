@@ -3,12 +3,13 @@
 // and how many on Kanban in the page's head: those waiting for a human in yellow, those failed in red. terminumd says which lines are up and keeps which a human
 // closed or saw, so every browser shows the same; a line being closed stays hidden while the close goes. A question of a
 // project's Boss has its line and its count here too (terminum-boss.md AC-326).
-import { bossUrl, forYouUrl } from "./bossmenu.js";
+import { bossUrl } from "./bossmenu.js";
 import { icon } from "./icons.js";
 import { el, iconButton, plural, tagProject } from "./listparts.js";
 import { kanbanLinks } from "./sections.js";
 import { api } from "./kanbanutil.js";
 import { openReport } from "./reportlink.js";
+import { forYouUrl } from "./tasklink.js";
 
 /** Lines in `box`; `open(id)` shows a task (its window then says it was seen); `say(text)` tells a refused close;
  *  `project(id)`: the project of that id the page knows, which names a line (terminumd says a task's: AC-117). */

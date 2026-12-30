@@ -673,6 +673,11 @@ by terminum's tools alone: it has no shell and no other tool.
 - Its comments and runs carry its name ("Billing · Boss"). An agent it starts hears that no release, act on
   production, secret or change of rules may rest on its word: an instruction, not a wall
   ([SECURITY.md](../SECURITY.md#a-projects-boss)).
+- **Its line** under its row says what runs, what landed today and what waits for you, which opens **For you**; when it is off, late or
+  waits on your draft, that stands there instead. Without integration terminum does not know what lands and leaves that out.
+- **What it is worth**: **Measure** in the Boss panel has the last 7 and 28 days beside the 28 before you first turned it on: how long
+  tasks waited for you, its answers and those you reversed, its texts typed close to your keys, its looks and tokens. A number terminum has no source for
+  says "Not known". Sessions you opened yourself are in no token count.
 - **What it did**: **Decisions** in the Boss tab opens the Boss panel: each of its acts, done or refused, each event that woke it and each
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
   its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row and tells the Boss; a look's row has its answer and the tokens it took. No agent changes or deletes a

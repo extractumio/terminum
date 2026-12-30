@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // A project's Boss in the session list (terminum-boss.md AC-318): the first row of its project's group on every page,
 // a gold crown, terminumd's words under it with the one press they offer; greyed while the Boss is off, and drawn
-// also while it has no pane. What its presses and its menu do: bossmenu.js.
+// also while it has no pane; where terminumd has nothing to say of it, what its project runs, what landed today and what
+// waits for the owner (AC-328), which opens the panel's For you. What its presses and its menu do: bossmenu.js.
 import { icon } from "./icons.js";
-import { el, pointerKey } from "./listparts.js";
+import { el, plural, pointerKey } from "./listparts.js";
+import { forYouUrl } from "./tasklink.js";
 
 const CROWNS = {
   boss: { cls: "mgr boss", label: "Boss", title: "Boss: it runs its project for you" },
@@ -46,12 +48,26 @@ export function crownOf(item) {
 /** Under a session's row while a text of its project's Boss waits for it (AC-322). */
 export const waitsLine = () => el("p", "bossline", "A Boss's message waits");
 
-/** The seat's row `li` of `project`: its state, and terminumd's words with their press. */
+/** What terminumd counted of `project`, as the row's line; a landing it cannot know of is left out. */
+function countsLine({ run, landed, waits }, project) {
+  const line = el("p", "bossline"), words = el("span", null, `${run} run · ${landed === null ? "" : `${landed} landed today · `}`);
+  words.title = `Tasks IN PROGRESS${landed === null ? "" : ", and tasks integration landed on the target today"}`;
+  const asks = el(waits ? "a" : "span", waits ? "linklike" : null, `${plural(waits, "waits", "wait")} for you`);
+  if (waits) asks.href = forYouUrl(project.id);
+  asks.title = "The Boss's questions and the tasks in WAIT FOR HUMAN";
+  line.append(words, asks);
+  return line;
+}
+
+/** The seat's row `li` of `project`: its state, and terminumd's words with their press, or its counts. */
 export function dressSeat(li, boss, project) {
   li.classList.add("boss");
   li.classList.toggle("off", !isOn(boss));
   li.dataset.boss = project.id;
-  if (!boss.says) return;
+  if (!boss.says) {
+    if (boss.counts) li.append(countsLine(boss.counts, project));
+    return;
+  }
   const line = el("p", "bossline" + (boss.state === "stopped" ? " bad" : ""));
   line.append(el("span", null, boss.says));
   const [label, action] = boss.press === "restart" ? RESTART : OFFERS[boss.state] ?? [];   // terminumd's words offer it by themselves (AC-325)

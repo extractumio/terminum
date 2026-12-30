@@ -15,9 +15,11 @@ pub(crate) mod kept;
 pub(crate) mod led;
 pub(crate) mod lives;
 mod looks;
+mod measure;
 pub(crate) mod notes;
 mod row;
 pub(crate) mod seat;
+pub(crate) mod spent;
 pub(crate) mod start;
 mod texts;
 pub(crate) mod turns;
@@ -37,14 +39,13 @@ use tokio::sync::Notify;
 
 pub use api::routes;
 
-use self::row::row;
 use self::seat::{Seat, State};
 use crate::app::Shared;
 use crate::dispatcher::screen::Screen;
 use crate::dispatcher::start::while_marked;
 use crate::inputs::Who;
 use crate::restore_srv::Exec;
-use crate::tasks::api::store;
+use crate::tasks::api::{snapshot, store};
 use crate::tasks::ops;
 use crate::tasks::store::DISPATCHER;
 use crate::tmux::Server;
@@ -71,7 +72,9 @@ pub struct Boss {
     soon: Notify,
     /// a seat's pane, while its Boss is on or its agent is ending: its project
     panes: Mutex<HashMap<String, String>>,
-    /// a project's seat as its row shows it
+    /// one reading of the seats at a time, until the rows have it: an older one never replaces a newer
+    reading: tokio::sync::Mutex<()>,
+    /// a project's seat as its row shows it (row.rs)
     rows: Mutex<HashMap<String, Value>>,
     /// a seat's agent that asks something of its own before it starts, by project
     asking: Mutex<HashSet<String>>,
@@ -150,23 +153,6 @@ impl Boss {
     /// Whether a text of a Boss's is kept for pane `key` (AC-322).
     pub fn text_waits(&self, key: &str) -> bool {
         self.waits.lock().contains_key(key)
-    }
-
-    /// The row of `project`'s seat; none where it never had a Boss.
-    pub fn row(&self, project: &str) -> Option<Value> {
-        self.rows.lock().get(project).cloned()
-    }
-
-    /// The seats as the store holds them; whether a row changed.
-    pub(crate) fn took(&self, seats: &[Seat]) -> bool {
-        *self.panes.lock() = seats.iter().filter(|s| s.state != State::Off).filter_map(|s| s.pane.clone().map(|key| (key, s.project.clone()))).collect();
-        let (asking, clocks) = (self.asking.lock(), self.clocks.lock());
-        let rows: HashMap<String, Value> = seats.iter().filter(|s| s.state != State::Off || s.started > 0)
-            .map(|s| (s.project.clone(), row(s, asking.contains(&s.project), clocks.get(&s.project).is_some_and(|c| c.draft), self.chapters.long(s)))).collect();
-        let mut held = self.rows.lock();
-        let changed = *held != rows;
-        *held = rows;
-        changed
     }
 }
 
@@ -265,11 +251,16 @@ async fn beat(app: &Shared) -> Result<bool, String> {
 
 /// The seats as they stand and the panes kept texts wait for, kept in memory; the pages hear of a row that changed.
 async fn read(app: &Shared) -> Result<Vec<Seat>, String> {
-    let (seats, waits) = store(app, |tx| Ok((seat::all(tx)?, kept::all(tx)?.into_iter().map(|(id, key)| (key, id)).collect::<HashMap<_, _>>()))).await?;
+    let _turn = app.boss.reading.lock().await;
+    let (seats, waits, counts) = snapshot(app, |tx| {
+        let seats = seat::all(tx)?;
+        let counts = row::counted(tx, &seats, ops::now())?;
+        Ok((seats, kept::all(tx)?.into_iter().map(|(id, key)| (key, id)).collect::<HashMap<_, _>>(), counts))
+    }).await?;
     if std::mem::replace(&mut *app.boss.waits.lock(), waits.clone()) != waits {
         app.dirty.notify_one();                    // the list's rows say it
     }
-    if app.boss.took(&seats) {
+    if app.boss.took(&seats, &counts) {
         crate::page::projects::tell(app);
     }
     Ok(seats)

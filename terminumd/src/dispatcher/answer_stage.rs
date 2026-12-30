@@ -39,7 +39,9 @@ impl Theirs {
         let pane = tm.read(&["new-window", "-d", "-P", "-F", "#{pane_id}", &command]).trim().to_string();
         let link = Link::Local { tmux: crate::config::find_program("tmux", "TM_TMUX").unwrap(), socket: tm.socket.clone(), conf: "/dev/null".into() };
         let (root, mut app) = crate::testutil::app_linked(name, link);
-        Arc::get_mut(&mut app).unwrap().tasks = Arc::new(Store::open(root.join("kanban.sqlite")));
+        let own = Arc::get_mut(&mut app).unwrap();
+        own.tasks = Arc::new(Store::open(root.join("kanban.sqlite")));
+        own.inputs = crate::inputs::Inputs::new(Some(own.tasks.clone()));
         let server = &app.tmux.local;
         server.sync_clients(&["main".into()]).unwrap();
         tokio::time::timeout(READY, async {

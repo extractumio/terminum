@@ -11,10 +11,6 @@ import { when } from "./listparts.js";
 export const chapterLine = (c) => `${c.number} · ${when(c.began_at)} – ${c.ended_at ? when(c.ended_at) : "now"} · ${c.cause}${c.note ? `\n${c.note}` : ""}`;
 export const NO_CHAPTERS = "No chapter yet: the first begins when its agent starts.";
 
-/** The Boss panel of a project (bosspanel.js). */
-export const panelUrl = (project) => `/boss/?project=${encodeURIComponent(project)}`;
-/** Its questions to the owner, on it (bosscards.js). */
-export const forYouUrl = (project) => `${panelUrl(project)}#foryou`;
 /** The path of a project's Boss at terminumd. */
 export const bossUrl = (project) => `/api/task-projects/${encodeURIComponent(project)}/boss`;
 

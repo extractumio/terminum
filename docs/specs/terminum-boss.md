@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Version | 1.0 |
-| Status | the seat, its caller, its constitution, brief and notes, the journal and its reading of sessions and files built (AC-318…AC-322, AC-330, AC-331), the chapters (AC-325), the wakes in part (AC-323), the owner's turn and the call on a card (AC-333), the other cases specified, not built: §7 |
+| Status | the seat, its caller, its constitution, brief and notes, the journal and its reading of sessions and files built (AC-318…AC-322, AC-330, AC-331), the chapters (AC-325), the wakes in part (AC-323), the owner's turn and the call on a card (AC-333), the status line and the measure (AC-328, AC-329), the other cases specified, not built: §7 |
 | Author | Terminum |
 | Date and change log | See the git history of this specification. |
 
@@ -672,7 +672,12 @@ Scenario: AC-334 edge — an account, not a proof
 Scenario: AC-328 happy path
   Given Billing's Boss is on
   Then the seat's row shows, built by code and refreshed with the list: "3 run · 2 landed today · 1 waits for you"
-  And "waits for you" counts the Boss's open cards and the project's tasks in WAIT FOR HUMAN, and opens the Boss panel, For you
+  And "run" counts the project's tasks IN PROGRESS, "landed today" its tasks integration landed on the target since midnight
+  And "waits for you" counts the Boss's open cards and the project's tasks in WAIT FOR HUMAN, and opens the Boss panel, For you, which shows those cards and lists those tasks, each with its link
+
+Scenario: AC-328 edge — landings unknown
+  Given integration is off for Billing and nothing landed today
+  Then the line leaves "landed today" out: terminumd does not know what lands, and says no zero
 
 Scenario: AC-328 edge — paused, missed, off
   Then the line says instead, when so: "Looks paused: your draft", "No look since 10:15", "Starting a new chapter…", "Boss is off · Turn on"
@@ -689,6 +694,12 @@ Scenario: AC-329 happy path
 Scenario: AC-329 edge — too little to judge
   Given under 10 answers of the Boss in the period
   Then the reversed share is shown as a count, "1 of 4", not a percentage
+
+Scenario: AC-329 edge — a number with no source
+  Given the input log, the board or the count of the Boss's tokens or answers began after the period did, or holds nothing of it
+  Then the number says since when it counts, or "Not known"; it is never shown as zero
+  And no period begins before the first Turn on, whose day the column names; a day's number counts the time the Boss was on alone, and under one day of it the count so far is shown
+  And tokens stay tokens: no price is shown
 ```
 
 ## 6. Flow and sequence diagrams
@@ -715,7 +726,7 @@ sequenceDiagram
 
 | Cases | Surface | Gap or limit | Evidence |
 |---|---|---|---|
-| AC-328, AC-329, AC-332, AC-334 | Server, page | Not built. | `terminumd/src/boss/` |
+| AC-332, AC-334 | Server, page | Not built. | `terminumd/src/boss/` |
 | AC-320 | Server | The default Standing rules speak of a report whose tool comes with AC-334. | `terminumd/src/boss/texts.rs` |
 | AC-321 | Server | run_task is several transactions and a start: its row is written before the first and ended after the last, not in one with them. terminumd ended in between leaves a row with no end, which the panel says, never an act with no row. | `terminumd/src/roles/boss.rs` |
 | AC-321 | Page | No purge: a row goes after its 180 days alone. The rows of a deleted project are read at the panel's address with its ID; no list leads there. | `web/static/bosspanel.js` |
@@ -737,7 +748,11 @@ sequenceDiagram
 | AC-334 | Server | A prompt Dispatcher does not know as its own counts as new work and can reopen a finished task; any prompt clears a session's waiting question. | `terminumd/src/dispatcher/hooks.rs`, `terminumd/src/tmux/hookstate.rs` |
 | AC-333 | Server | Claude Code sends words typed while its last answer is being written as a turn that no prompt's hook says. terminumd counts that turn as its own, and the next one too where no tool ran since: typed again after that, the owner's words begin his turn. | `joined` in `terminumd/src/boss/turns.rs` |
 | AC-333 | Server | tmux keeps one time of the last key a session, in whole seconds: a key in any window of the seat's tmux session at a terminal attached by hand, and a client that attaches to it, count as a key in the seat, and that turn is no owner's. A program of the owner's user that types through a tmux connection of its own (`tmux send-keys`, `tmux -CC`) between his Enter and its prompt's hook is not told from him. | `hand_since` in `terminumd/src/dispatcher/gate/seat.rs` |
-| AC-326 | Server | A new card is told by the banner and its count alone: the seat's row has no status line until AC-328 is built. | `terminumd/src/tasks/marks.rs` |
+| AC-329 | Server | "The project's tokens" are those terminumd counts: its runs' and the Boss's. A session the owner opened is in no count, so the share reads higher than it is; the tab says so under the number. | `spent` in `terminumd/src/boss/measure.rs` |
+| AC-329 | Server | The Boss's own tokens, its answers and its texts count from its first Turn on, or from the update that brought the count: when an answer from before it was given is not known; what a conversation spent before its first reading by the hook stands in that reading. A turn cut off with Esc fires no hook: its tokens come with the next turn's end, and are lost when none comes in that conversation. | `terminumd/src/boss/spent.rs`, `tasks/schema92.sql` |
+| AC-329 | Server | The journal keeps the owner's presses 180 days: where the first Turn on of a Boss from before the update is older, its first day is that of its oldest chapter, and the 28 days before it may hold days of a Boss no trace is left of. | `tasks/schema92.sql` |
+| AC-329 | Server | A task counts for the project it stands in, from its coming there: the waits of one moved away are in no project's numbers. | `waits` in `terminumd/src/boss/measure.rs` |
+| AC-329 | Server | A human's key at a terminal attached by hand is in no input log: a text of the Boss typed within 60 s of one is not counted, though the gate held it back where tmux told of the key (AC-322). A project deleted and made anew has a new ID and starts its measure anew. | `texts` in `terminumd/src/boss/measure.rs` |
 | AC-326 | Server | The owner's words typed in the session's own terminal after the Boss's answer do not count as a reversal: terminumd does not judge what they are about. A comment on the task, its reopening and Wrong do. | `commented` in `terminumd/src/boss/answers.rs` |
 | AC-327 | Server | A schedule that a session the Boss wrote to made or changed, without running it, holds nothing at its later firings. | `terminumd/src/boss/led.rs` |
 | AC-327 | Server | A human's prompt in the first minute after terminumd's start, or one that begins with the Boss's own first line, does not end the mark: the commit is held though a human spoke last, and their next prompt ends it. | `told` in `terminumd/src/boss/led.rs` |
@@ -915,6 +930,22 @@ restart loses no answer. An answer is at most 4,000 characters, counted as a pro
 Store: `boss_cards` (`tasks/schema89.sql`). Routes: `GET …/boss/cards`, `POST …/boss/cards/{card}` {answer}, `POST …/boss/cards/{card}/seen`, a signed-in
 page's alone. Code: `terminumd/src/boss/cards.rs`, `web/static/bosscards.js`.
 
+**The status line (AC-328).** One place decides what the row says, `row.rs`: the reasons in their order (off, not starting, a chapter that
+begins or was cut short, a brief not read, a conversation too long: what may need a press; then looks paused by the owner's own draft; a missed look is said before whichever
+stands), and only where none stands the counts, read from the store with the seats, without a writer's turn, at the beat of
+5 s and at each press; the page draws what came. What waits is counted by the condition the Kanban key's count uses. A task that landed twice
+since local midnight counts once, for the project whose batch took it, wherever the task stands since. Code: `terminumd/src/boss/row.rs`, `human_cards` in `terminumd/src/tasks/marks.rs`, `web/static/bossrow.js`.
+
+**The measure (AC-329).** Counted at each reading, kept nowhere. A wait is a stay in WAIT FOR HUMAN on the project's board by the task's history: from its move there, its coming back from the archive or from
+another project as it waits, to its next move, its archiving or the period's end, less the time a main task had a subtask open, when its card stands in TODO (`terminum-kanban.md` AC-112); each that stood at some time in the period counts, from its start, so one that goes on is as long as it is by now.
+The median is the upper one, as the Dashboard's, so always a wait there was. The 28 days
+before end at the first Turn on, kept in `boss_seats.first_on`, so they never hold a Boss. An answer in the owner's place counts from when it was given, a kept one as it was typed, a new run's once its agent took its words; as reversed by AC-326. A text counts when tmux said that it took its paste, at that time: one it may have taken is not typed again and is no text counted. A
+text's minute runs from the last key of a human's row of the input log (`terminum.md` AC-147) in that pane; a prompt or launch terminumd typed at his press is no key. Tokens are
+counted as a run's are (`terminum-dispatcher.md` AC-143): input, output and what is written to the cache; what is read from it stands
+beside a look's. The Boss's come from its hooks' report at each turn's end, a conversation's total: what grew over what is kept of that conversation is
+one row. Store: `boss_usage`, `first_on` and `counted_from` of `boss_seats`, `boss_answers.given_at` (`tasks/schema92.sql`), kept with the project. Route: `GET …/boss/measure`, a signed-in
+page's alone. Code: `measure.rs` and `spent.rs` in `terminumd/src/boss/`, `web/static/bossmeasure.js`.
+
 **Whose turn it is (AC-333).** Kept in terminumd's memory, by pane: after a restart no Enter from before it is known. A page's Enter
 leaves a mark before tmux is given it, as its prompt's hook may come first; the mark counts once tmux took it. What terminumd types
 there itself drops a mark, and its prompt is known by the record of that typing, never by its words. The turn is the owner's when the prompt
@@ -1078,5 +1109,5 @@ it read, with the owner there to see it.
 - [ ] AC-332 — a mark by the session and by the Boss, the process's end and the time's passing on a private tmux in `scripts/e2e_boss.py`.
 - [x] AC-333 — the mark, each way it is dropped, words that join a turn or open one unheard, an Enter tmux refused and a key at a terminal attached by hand in `boss::turns::tests`; a manager's tools by the word of the call, the exceptions, the nevers, an archive, an answer he dictates and a schedule's words in `roles::bossturn::tests`; a session he opened, and an answer into one, on a private tmux in `dispatcher::answer::tests::boss_text::turn`; the card's refusals, its one press, each changed ground, a change between the press and the write, a page that goes away, a restart, the 7 days, the two wakes, the reversal and Turn off in `boss::acts::tests`; his turn, a terminal's, a wake's and one cut by a restart, and the card pressed, declined and stale by the routes, no route without a sign-in, in `scripts/e2e_boss_turn.py` on a private tmux, Claude Code itself on a stand-in for its model, a real model behind `TM_TEST_REAL_BOSS`; Confirm, Decline and Decisions in `webBossActs` of `web/test/e2e_all.mjs`, wide and phone.
 - [ ] AC-334 — the report asked and returned, its closing without an end, the cold refusal and the session at work or asking in `scripts/e2e_boss.py` on a private tmux with a stand-in agent.
-- [ ] AC-328 — the line's states in `web/test/e2e_all.mjs`.
-- [ ] AC-329 — each number against a fixture store in `terminumd` tests.
+- [x] AC-328 — the line's states and its way to For you in `web/test/e2e_all.mjs` (`webBoss`); what is counted, and that a reason stands instead, in `boss::measure::tests`.
+- [x] AC-329 — each number against a fixture store in `boss::measure::tests`, each model call of Claude Code's counted once in `scripts/e2e_boss_look.py`, the small count, no source and the time it was on among them; the tab, each number in words and no price in `web/test/e2e_all.mjs` (`webBossMeasure`).
