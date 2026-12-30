@@ -152,7 +152,7 @@ fn ac318_three_failed_starts_in_ten_minutes_stop_it_until_restart() {
 fn ac318_turned_off_its_agent_ends_and_its_row_stays() {
     let s = billing("off");
     let held = Boss::default();
-    let shown = || { held.took(&s.with(seat::all).unwrap()); held.row("b") };
+    let shown = || { held.took(&s.with(seat::all).unwrap(), &Default::default()); held.row("b") };
     s.with(|tx| seat::change(tx, "b", &Change { production: Some(false), ..Change::default() })).unwrap();
     assert_eq!(shown(), None, "an answer alone makes no row");
     assert_eq!(s.with(|tx| seat::restart(tx, "b")).unwrap_err(), "The Boss is off: turn it on.");

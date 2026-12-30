@@ -929,7 +929,7 @@ Store: `boss_cards` (`tasks/schema89.sql`). Routes: `GET …/boss/cards`, `POST 
 page's alone. Code: `terminumd/src/boss/cards.rs`, `web/static/bosscards.js`.
 
 **The status line (AC-328).** One place decides what the row says, `row.rs`: the reasons in their order (off, not starting, a chapter that
-begins, no look, looks paused, a chapter too long or cut short), and only where none stands the counts, taken from the store in the transaction that reads the seats, at the beat of
+begins, no look, looks paused, a chapter too long or cut short), and only where none stands the counts, read from the store with the seats, without a writer's turn, at the beat of
 5 s and at each press; the page draws what came. What waits is counted by the condition the Kanban key's count uses. A task that landed twice
 since local midnight counts once. Code: `terminumd/src/boss/row.rs`, `human_cards` in `terminumd/src/tasks/marks.rs`, `web/static/bossrow.js`.
 
@@ -1106,4 +1106,4 @@ it read, with the owner there to see it.
 - [x] AC-333 — the mark, each way it is dropped, words that join a turn or open one unheard, an Enter tmux refused and a key at a terminal attached by hand in `boss::turns::tests`; a manager's tools by the word of the call, the exceptions, the nevers, an archive, an answer he dictates and a schedule's words in `roles::bossturn::tests`; a session he opened, and an answer into one, on a private tmux in `dispatcher::answer::tests::boss_text::turn`; the card's refusals, its one press, each changed ground, a change between the press and the write, a page that goes away, a restart, the 7 days, the two wakes, the reversal and Turn off in `boss::acts::tests`; his turn, a terminal's, a wake's and one cut by a restart, and the card pressed, declined and stale by the routes, no route without a sign-in, in `scripts/e2e_boss_turn.py` on a private tmux, Claude Code itself on a stand-in for its model, a real model behind `TM_TEST_REAL_BOSS`; Confirm, Decline and Decisions in `webBossActs` of `web/test/e2e_all.mjs`, wide and phone.
 - [ ] AC-334 — the report asked and returned, its closing without an end, the cold refusal and the session at work or asking in `scripts/e2e_boss.py` on a private tmux with a stand-in agent.
 - [x] AC-328 — the line's states and its way to For you in `web/test/e2e_all.mjs` (`webBoss`); what is counted, and that a reason stands instead, in `boss::measure::tests`.
-- [x] AC-329 — each number against a fixture store in `boss::measure::tests`, the small count, no source and the time it was on among them; the tab, each number in words and no price in `web/test/e2e_all.mjs` (`webBossMeasure`).
+- [x] AC-329 — each number against a fixture store in `boss::measure::tests`, each model call of Claude Code's counted once in `scripts/e2e_boss_look.py`, the small count, no source and the time it was on among them; the tab, each number in words and no price in `web/test/e2e_all.mjs` (`webBossMeasure`).

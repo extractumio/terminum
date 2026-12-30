@@ -15,6 +15,9 @@ CREATE TABLE boss_usage (
 CREATE INDEX boss_usage_project ON boss_usage (project, at);
 CREATE INDEX boss_usage_conversation ON boss_usage (conversation);
 
+-- The Boss's own texts, of the many rows of the input log.
+CREATE INDEX inputs_boss ON inputs (project, at) WHERE sender = 'boss';
+
 ALTER TABLE boss_seats ADD COLUMN first_on INTEGER;
 ALTER TABLE boss_seats ADD COLUMN spent_from INTEGER;
 UPDATE boss_seats SET first_on = coalesce(

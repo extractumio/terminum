@@ -15,8 +15,8 @@ use crate::tasks::ops::{self, sql};
 use crate::tasks::{integration, marks};
 
 /// What a project's row counts, from the store.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Counts {
+#[derive(serde::Serialize)]
+pub(crate) struct Counts {
     /// its tasks IN PROGRESS
     run: i64,
     /// its tasks whose work integration landed on the target since midnight; none: its integration is off and landed
@@ -32,8 +32,9 @@ pub(super) fn counted(tx: &Transaction, seats: &[Seat], now: i64) -> Result<Hash
 }
 
 fn counts(tx: &Transaction, project: &str, now: i64) -> Result<Counts, String> {
-    let (run, waits): (i64, i64) = tx.prepare_cached(&format!("SELECT (SELECT count(*) FROM tasks t WHERE t.project = ?1 AND t.status = 'IN PROGRESS' AND t.archived_at IS NULL),
-        (SELECT count(*) FROM tasks t WHERE t.project = ?1 AND t.status = 'WAIT FOR HUMAN' AND {}) + (SELECT count(*) FROM boss_cards c WHERE c.project = ?1 AND c.answer IS NULL)", marks::human_cards()))
+    // the board's index and not the project's (`+`): it leaves out all that is DONE
+    let (run, waits): (i64, i64) = tx.prepare_cached(&format!("SELECT (SELECT count(*) FROM tasks t WHERE +t.project = ?1 AND t.status = 'IN PROGRESS' AND t.archived_at IS NULL),
+        (SELECT count(*) FROM tasks t WHERE +t.project = ?1 AND t.status = 'WAIT FOR HUMAN' AND {}) + (SELECT count(*) FROM boss_cards c WHERE c.project = ?1 AND c.answer IS NULL)", marks::human_cards()))
         .map_err(sql)?.query_row([project], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     // a landing moves its task, so one before midnight need not be looked at
     let landed: i64 = tx.prepare_cached("WITH today (at) AS (SELECT unixepoch(?2, 'unixepoch', 'localtime', 'start of day', 'utc'))
@@ -50,10 +51,10 @@ impl Boss {
         self.rows.lock().get(project).cloned()
     }
 
-    /// The seats as the store holds them; whether a row changed.
-    pub(crate) fn took(&self, seats: &[Seat]) -> bool {
+    /// The seats as the store holds them, and what those that are on count; whether a row changed.
+    pub(crate) fn took(&self, seats: &[Seat], counts: &HashMap<String, Counts>) -> bool {
         *self.panes.lock() = seats.iter().filter(|s| s.state != State::Off).filter_map(|s| s.pane.clone().map(|key| (key, s.project.clone()))).collect();
-        let (asking, clocks, counts) = (self.asking.lock(), self.clocks.lock(), self.counts.lock());
+        let (asking, clocks) = (self.asking.lock(), self.clocks.lock());
         let rows: HashMap<String, Value> = seats.iter().filter(|s| s.state != State::Off || s.started > 0).map(|s| {
             let draft = clocks.get(&s.project).is_some_and(|c| c.draft);
             (s.project.clone(), row(s, asking.contains(&s.project), draft, self.chapters.long(s), counts.get(&s.project)))
@@ -87,6 +88,5 @@ pub(super) fn row(s: &Seat, asks: bool, draft: bool, long: bool, counts: Option<
     // the press its words offer, where the state alone does not say it
     let press = (says == LONG).then_some("restart");
     let says = looks::said(s, draft, says);
-    let counts = counts.filter(|_| says.is_empty()).map(|c| json!({"run": c.run, "landed": c.landed, "waits": c.waits}));
-    json!({"state": state, "key": s.pane, "says": says, "press": press, "counts": counts})
+    json!({"state": state, "key": s.pane, "says": says, "press": press, "counts": counts.filter(|_| says.is_empty())})
 }

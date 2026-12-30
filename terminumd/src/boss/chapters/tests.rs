@@ -230,7 +230,7 @@ pub(super) fn hook(app: &Shared, key: &str, event: &str, session: &str, more: se
 #[tokio::test]
 async fn ac320_the_seat_s_hooks_are_kept_in_the_order_they_came() {
     let app = billing("chapters-order");
-    app.boss.took(&[now(&app)]);
+    app.boss.took(&[now(&app)], &Default::default());
     for n in 0..20 {
         hook(&app, SEAT, "SessionStart", &format!("s{n}"), json!({"source": "clear"}));
     }
@@ -243,7 +243,7 @@ async fn ac320_the_seat_s_hooks_are_kept_in_the_order_they_came() {
 #[tokio::test]
 async fn ac325_the_owner_s_keys_go_in_once_the_brief_s_prompt_is_taken() {
     let app = billing("chapters-hold");
-    app.boss.took(&[now(&app)]);
+    app.boss.took(&[now(&app)], &Default::default());
     let queue = Arc::new(tokio::sync::Mutex::new(()));
     keep(&app, "b", SEAT.into(), queue.clone().lock_owned().await, Some(1));
     let was = now(&app);

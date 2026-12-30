@@ -45,7 +45,7 @@ use crate::dispatcher::screen::Screen;
 use crate::dispatcher::start::while_marked;
 use crate::inputs::Who;
 use crate::restore_srv::Exec;
-use crate::tasks::api::store;
+use crate::tasks::api::{snapshot, store};
 use crate::tasks::ops;
 use crate::tasks::store::DISPATCHER;
 use crate::tmux::Server;
@@ -72,9 +72,8 @@ pub struct Boss {
     soon: Notify,
     /// a seat's pane, while its Boss is on or its agent is ending: its project
     panes: Mutex<HashMap<String, String>>,
-    /// a project's seat as its row shows it, and what each that is on counts there (row.rs)
+    /// a project's seat as its row shows it (row.rs)
     rows: Mutex<HashMap<String, Value>>,
-    counts: Mutex<HashMap<String, row::Counts>>,
     /// a seat's agent that asks something of its own before it starts, by project
     asking: Mutex<HashSet<String>>,
     /// by project, the start (its time) whose failure is counted: one that no other could follow is seen at each look
@@ -250,16 +249,15 @@ async fn beat(app: &Shared) -> Result<bool, String> {
 
 /// The seats as they stand and the panes kept texts wait for, kept in memory; the pages hear of a row that changed.
 async fn read(app: &Shared) -> Result<Vec<Seat>, String> {
-    let (seats, waits, counts) = store(app, |tx| {
+    let (seats, waits, counts) = snapshot(app, |tx| {
         let seats = seat::all(tx)?;
         let counts = row::counted(tx, &seats, ops::now())?;
         Ok((seats, kept::all(tx)?.into_iter().map(|(id, key)| (key, id)).collect::<HashMap<_, _>>(), counts))
     }).await?;
-    *app.boss.counts.lock() = counts;
     if std::mem::replace(&mut *app.boss.waits.lock(), waits.clone()) != waits {
         app.dirty.notify_one();                    // the list's rows say it
     }
-    if app.boss.took(&seats) {
+    if app.boss.took(&seats, &counts) {
         crate::page::projects::tell(app);
     }
     Ok(seats)

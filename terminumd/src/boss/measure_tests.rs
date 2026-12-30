@@ -121,19 +121,19 @@ fn ac329_a_text_within_a_minute_of_a_human_s_key_in_its_pane() {
         let mut add = tx.prepare("INSERT INTO inputs (at, ended, sender, component, kind, text, bytes, pane, project, version) VALUES (?1, ?2, ?3, ?4, ?5, 'x', 1, ?6, ?7, '1')").map_err(sql)?;
         let mut wrote = |at: i64, ended: i64, who: &str, kind: &str, pane: &str, project: &str| add.execute((at, ended, who, "c", kind, pane, project)).map(drop).map_err(sql);
         wrote((ON - DAY) * 1000, (ON - DAY) * 1000, HUMAN, "typed", "other", "b")?;
-        // each of these texts at its own minute, and what a human did before it, in ms before
-        let far: [(&[(i64, i64, &str, &str)], &str); 7] = [
-            (&[(70_000, 61_000, "typed", PANE)], "b"),                                 // a minute went by since the last key
-            (&[(90_000, 59_000, "typed", PANE)], "b"),                                 // a row that goes on into the minute: counts
-            (&[(100, 100, "paste", PANE)], "b"),                                       // counts
-            (&[(100, 100, "typed", "tmux:local:t:%2")], "b"),                          // another pane
-            (&[(100, 100, "prompt", PANE)], "b"),                                      // his press that terminumd typed for, no key
-            (&[(-100, -200, "typed", PANE)], "b"),                                     // after it
-            (&[(100, 100, "typed", PANE)], "n"),                                       // another project's Boss
+        // the one row a human left near each text: its first and last key, in ms before it, its kind and its pane; the text's project
+        let near = [
+            (70_000, 61_000, "typed", PANE, "b"),              // a minute went by since the last key
+            (90_000, 59_000, "typed", PANE, "b"),              // a row that goes on into the minute: counts
+            (100, 100, "paste", PANE, "b"),                    // counts
+            (100, 100, "typed", "tmux:local:t:%2", "b"),       // another pane
+            (100, 100, "prompt", PANE, "b"),                   // his press that terminumd typed for, no key
+            (-100, -200, "typed", PANE, "b"),                  // after it
+            (100, 100, "typed", PANE, "n"),                    // another project's Boss
         ];
-        for (n, (keys, project)) in far.iter().enumerate() {
+        for (n, (from, to, kind, pane, project)) in near.into_iter().enumerate() {
             let at = (NOW - DAY) * 1000 + n as i64 * 600_000;
-            for (from, to, kind, pane) in *keys { wrote(at - from, at - to, HUMAN, kind, pane, "b")?; }
+            wrote(at - from, at - to, HUMAN, kind, pane, "b")?;
             wrote(at, at, crate::inputs::BOSS, "prompt", PANE, project)?;
         }
         let at = (NOW - 8 * DAY) * 1000;
@@ -164,12 +164,11 @@ fn ac329_the_tokens_of_a_look_and_of_a_day_and_their_share() {
     }).unwrap();
     let told = told(&s);
     let [week, month] = both(&told, "looks");
-    assert_eq!((week["count"].as_i64(), week["read"].as_i64(), week["counted"].as_i64(), week["cache_read"].as_i64()), (Some(3), Some(2), Some(1_501), Some(45_001)), "on average, of those whose tokens were read");
+    assert_eq!((week["count"].as_i64(), week["counted"].as_i64(), week["cache_read"].as_i64()), (Some(3), Some(1_501), Some(45_001)), "on average, of those whose tokens were read");
     assert_eq!((week["a_day"].as_f64(), month["a_day"].as_f64()), (Some(3.0 / 7.0), Some(0.4)), "over the days it was on");
     let [week, month] = both(&told, "spent");
     assert_eq!((week["count"].as_i64(), week["a_day"].as_f64(), week["share"].as_f64()), (Some(7_000), Some(1_000.0), Some(0.25)));
     assert_eq!((month["count"].as_i64(), month["a_day"].as_f64(), month["share"].as_f64()), (Some(8_000), Some(800.0), Some(8_000.0 / 29_000.0)), "none from before the Boss");
-    assert_eq!(week["cache_read_a_day"].as_f64(), Some(81_000.0 / 7.0));
 }
 
 #[test]
@@ -220,8 +219,7 @@ fn ac328_the_row_counts_what_runs_what_landed_today_and_what_waits() {
     let held = Boss::default();
     let shown = |now: i64| {
         let seats = s.with(seat::all).unwrap();
-        *held.counts.lock() = s.with(|tx| row::counted(tx, &seats, now)).unwrap();
-        held.took(&seats);
+        held.took(&seats, &s.with(|tx| row::counted(tx, &seats, now)).unwrap());
         held.row("b").unwrap()
     };
     press(&s, true).unwrap();

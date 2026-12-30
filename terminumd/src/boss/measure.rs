@@ -29,33 +29,12 @@ struct Span {
     to: i64,
 }
 
-/// Where a source's records begin.
-#[derive(Clone, Copy)]
-enum Source {
-    Whole,
-    /// within the period
-    Since(i64),
-    /// after it, or never
-    Missing,
-}
-
 impl Span {
-    fn source(self, began: Option<i64>) -> Source {
-        match began {
-            None => Source::Missing,
-            Some(at) if at >= self.to => Source::Missing,
-            Some(at) if at > self.from => Source::Since(at),
-            Some(_) => Source::Whole,
-        }
-    }
-
-    /// `numbers` of a source that `began` then, with `since` where that is within the period; null without the source.
+    /// `numbers` of a source that `began` then, with `since` where that is within the period; null where it began after it
+    /// or never.
     fn told(self, began: Option<i64>, numbers: impl FnOnce(Span) -> Result<Value, String>) -> Result<Value, String> {
-        let since = match self.source(began) {
-            Source::Missing => return Ok(Value::Null),
-            Source::Whole => None,
-            Source::Since(at) => Some(at),
-        };
+        let Some(began) = began.filter(|at| *at < self.to) else { return Ok(Value::Null) };
+        let since = (began > self.from).then_some(began);
         let mut told = numbers(Span { from: since.unwrap_or(self.from), ..self })?;
         if !told.is_null() {
             told["since"] = json!(since);
@@ -82,7 +61,7 @@ pub(super) fn numbers(tx: &Transaction, project: &str, now: i64) -> Result<Value
         }))
     }).into_iter().collect::<Result<Vec<Value>, String>>()?;
     let span = Span { from: first - BEFORE * DAY, to: first };
-    Ok(json!({"on_since": first, "periods": periods, "before": {"days": BEFORE, "from": span.from, "waits": span.told(board, |span| Ok(waited(&waits, span)))?}}))
+    Ok(json!({"on_since": first, "periods": periods, "before": {"days": BEFORE, "waits": span.told(board, |span| Ok(waited(&waits, span)))?}}))
 }
 
 /// The first task's time: the board says nothing of the project before it.
@@ -133,7 +112,6 @@ fn waits(tx: &Transaction, project: &str) -> Result<Vec<(i64, Option<i64>)>, Str
             (false, true) => { waits.push((*at, None)); open = Some(task); }
             _ => {}
         }
-        if open != Some(task) { open = None; }
     }
     Ok(waits)
 }
@@ -166,18 +144,17 @@ fn looks(tx: &Transaction, project: &str, span: Span, on: i64) -> Result<Value, 
         Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, Totals { input: r.get(2)?, output: r.get(3)?, cache_write: r.get(4)?, cache_read: r.get(5)?, ..Totals::default() }))
     }).map_err(sql)?;
     let each = |sum: i64| (read > 0).then(|| (sum as f64 / read as f64).round() as i64);
-    Ok(json!({"count": count, "read": read, "counted": each(sum.counted()), "cache_read": each(sum.cache_read), "a_day": a_day(count, on)}))
+    Ok(json!({"count": count, "counted": each(sum.counted()), "cache_read": each(sum.cache_read), "a_day": a_day(count, on)}))
 }
 
 /// The tokens that count (`terminum-dispatcher.md` AC-143) the Boss took, a day, and its share of them and those of the
 /// project's runs together; none where its agent reported none.
 fn spent(tx: &Transaction, project: &str, span: Span, on: i64) -> Result<Value, String> {
-    let counted = |from: &str, whose: &str| tx.query_row(&format!("SELECT sum(u.input + u.output + u.cache_write), coalesce(sum(u.cache_read), 0) FROM {from} WHERE {whose} = ?1 AND u.at >= ?2 AND u.at < ?3"),
-        (project, span.from, span.to), |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, i64>(1)?))).map_err(sql);
-    let (Some(boss), cache_read) = counted("boss_usage u", "u.project")? else { return Ok(Value::Null) };
-    let runs = counted("usage u JOIN runs r ON r.id = u.run", "r.project")?.0.unwrap_or(0);
-    let all = boss + runs;
-    Ok(json!({"count": boss, "a_day": a_day(boss, on), "cache_read_a_day": a_day(cache_read, on), "share": (all > 0).then(|| boss as f64 / all as f64)}))
+    let counted = |from: &str, whose: &str| tx.query_row(&format!("SELECT sum(u.input + u.output + u.cache_write) FROM {from} WHERE {whose} = ?1 AND u.at >= ?2 AND u.at < ?3"),
+        (project, span.from, span.to), |r| r.get::<_, Option<i64>>(0)).map_err(sql);
+    let Some(boss) = counted("boss_usage u", "u.project")? else { return Ok(Value::Null) };
+    let all = boss + counted("usage u JOIN runs r ON r.id = u.run", "r.project")?.unwrap_or(0);
+    Ok(json!({"count": boss, "a_day": a_day(boss, on), "share": (all > 0).then(|| boss as f64 / all as f64)}))
 }
 
 /// `project`'s Boss is turned on at `at`: the first time, its days and the count of its tokens begin.
