@@ -195,6 +195,12 @@ Scenario: AC-02 edge — the pane prints while its history is read
   And at 90% of history-limit or more a count the same as the frame's may be a trim and as many rows again: the screen's top rows (six), read with the capture, say whether anything moved; when they changed, the rows are found as above, and found nowhere (drawn over in place: a progress bar) the count numbers them
   And at history-limit, where tmux's count leaves several numbers of rows that scrolled off, the screen's top rows (half of those that moved, six at most) say which: the bottom rows are a coding agent's to redraw (its spinner, its input) and never decide it, so the screen's rows are never appended as rows that scrolled off (an answer drawn twice)
   And the page fills a folded line only into the record of its own number
+Scenario: AC-02 edge — only a redrawn spinner overlaps after a trim
+  Given a 50-row screen with a spinner on its last row and 961 rows above it at a limit of 1000
+  When 49 rows scroll off, the spinner changes and tmux reports 910 rows above the screen
+  Then the page receives a fresh history and screen because the remaining row cannot confirm the shift
+  And no row is repeated or lost by assuming that 149 rows scrolled off
+  And a count that grows by one within the final tenth can mean one row or 101 rows and requires the same overlap check
 Scenario: AC-02 edge — the scrollback is cleared
   When the user runs "clear && tmux clear-history" (or Claude Code's /clear)
   Then #{history_size} drops, terminumd sends "hist" "reset" and a full screen, and the page's history starts anew (folds and line numbers with it)
@@ -303,6 +309,13 @@ Scenario: AC-03 edge — a paste taller than the pane stays folded
   When the box with the text unfolded would not stay inside the pane, two rows kept (the rows Claude Code redraws with it: from the rows written right above the box's top rule, a busy agent's spinner and list, to its footer's last, the folded prompt's row taken by the text; plus the text's rows at the pane's width less 4, a wide character two columns, a tab four; no top rule in sight: it does not fit)
   Then terminumd does not paste it again: "[Pasted text #1 +120 lines]" stays, edited as in any terminal, because a box taller than the pane breaks Claude Code's redraw and puts its first lines out of the cursor's reach
   And on the alternate screen (its fullscreen TUI, which scrolls its own box) it is unfolded at any size
+Scenario: AC-03 edge — a pane's typing queue is held
+  Given terminumd holds one pane's typing queue while starting a run
+  When the user types there and switches to another pane of the same server
+  Then the second pane takes its keys before the first queue is released
+  And each pane gets its keys, pastes and mouse reports in order
+  And all ordinary panes on the page share the limit in §9, including batches waiting for a pane
+  And a Boss's seat keeps its separate queue across pages (terminum-boss.md AC-325)
 Scenario: AC-03 failure — the pane is gone or the server stalls
   When "send-keys" answers %error, or the control client has not answered for 3 s
   Then the keys are dropped, not queued forever; the page shows "tmux did not take the keys: <error>" over the terminal; a line "tmux on this Mac is not responding (N s)" counts while the shown pane's server stalls and goes when it answers (another server's stays off this pane, `terminum-remote.md` AC-132); each such line (an error, a stall, "Sized for another screen") has an × that puts it away until it says something new (its seconds counting on are not new)
@@ -1511,7 +1524,7 @@ A screen frame: `{"t":"screen","sid":"tmux:local:terminum:%3","full":false,"n":5
 | Frame | on `%output %N` for a shown pane: capture as AC-02 says when it was idle (no capture in the last 33 ms), else at the next 33 ms tick; a frame task per shown pane: `capture-pane -p -e -J -t %N -S 0 -E <rows-1>` and `display -p -t %N -F '#{cursor_x}␉#{cursor_y}␉#{alternate_on}␉#{history_size}␉#{pane_width}␉#{pane_height}␉#{mouse_any_flag}␉#{mouse_sgr_flag}␉#{history_limit}␉#{cursor_flag}␉#{window_id}␉#{window_zoomed_flag}␉#{window_panes}␉#{pane_active}␉#{pid}␉#{window_width}␉#{window_height}␉#{pane_current_command}␉#{pane_current_path}'`; both written at once; a shown pane is also looked at every second (a safety net: AS-06 holds); another server pid than the first frame's ends the pane ("This pane has closed") |
 | Rows | the joined capture is cut as AS-03 says (`unicode-width`), each row `{"r": runs, "e": hard}` where `e` is true on the last row of a joined line; the cursor cell gets the cursor flag; a row with a changed key is sent, others reused |
 | SGR | `CSI … m` only: 0, 1, 2, 3, 4, 5, 7, 8, 9, 21–29, 30–37, 39, 40–47, 49, 90–97, 100–107, 38/48;5;n, 38/48;2;r;g;b; OSC 8 links (AS-03); everything else in the capture is text |
-| History | absolute line `a` of the screen's top = rows tmux dropped + `history_size`; while it grows, the rows that scrolled off are appended; at the limit (AS-09) the rows that scrolled off are the fewest consistent with the new count (the screen's shift decides between counts a tenth apart); a shrink no trim explains (a clear) or a new width (a re-wrap, AS-09) resets the page's history (OQ-05); a redraw in place is no scroll; `more` asks the bulk client `capture-pane -p -e -J -S -<n> -E -<m>` |
+| History | absolute line `a` of the screen's top = rows tmux dropped + `history_size`; while it grows, the rows that scrolled off are appended; at the limit (AS-09) the rows that scrolled off are the fewest consistent with the new count (the screen's shift decides between counts a tenth apart); an expected overlap that no shift confirms, a shrink no trim explains (a clear) or a new width (a re-wrap, AS-09) resets the page's history (OQ-05); a redraw in place is no scroll; `more` asks the bulk client `capture-pane -p -e -J -S -<n> -E -<m>` |
 | Typing | text and named keys as AC-03 says (`S-Enter`, `C-Enter`: AS-10), `send-keys -H` only for mouse reports built from terminumd's own tables (SGR when `#{mouse_sgr_flag}`, else X10) and for Shift/Ctrl+Enter where AC-03 and AS-10 say, never for bytes from the page; a queue per client, one command in flight, later keys coalesced |
 | Paste | a paste between the bracketed-paste markers goes through a buffer (the commands: AC-03; the Mac's 0600 file is in `TM_APP_DIR`). Text without the markers goes as typed keys, in AC-03's parts |
 | Sizing | `set-option -w -t @W window-size manual` then `resize-window -t @W -x C -y R`; the window's size, not the pane's, against the view's grid (a zoomed pane under a border status is a row short); which windows, who and how often: AC-13; a window of the user's own tmux: AC-89 |
@@ -1677,8 +1690,8 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 ## 11. Checklist with Definition of Done
 
 - [x] AC-01 — web/test/e2e_tmux.mjs, web/test/e2e_look.mjs, `cargo test manager::tests` (a problem goes on the fast path back), web/test/e2e_rows.mjs, web/test/e2e_header.mjs, web/test/e2e_live.mjs, web/test/dircolors.test.mjs, scripts/e2e_core.py, terminumd/src/tmux/titles_tests.rs
-- [x] AC-02 — `cargo test page::hist::request_tests`, `web/test/e2e_term.mjs` (rows that scrolled wait for their screen, terminumd's word on it), `web/test/e2e_requests.mjs`, `node web/test/e2e_live.mjs requests`, web/test/e2e_tmux.mjs, web/test/e2e_live.mjs, web/test/e2e_livejitter.mjs, web/test/e2e_livelimit.mjs, web/test/e2e_openend.mjs, scripts/e2e_core.py, terminumd/src/page/hist_tests.rs
-- [x] AC-03 — terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_pagekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
+- [x] AC-02 — `cargo test screen::history`, `cargo test page::hist::request_tests`, `web/test/e2e_term.mjs` (rows that scrolled wait for their screen, terminumd's word on it), `web/test/e2e_requests.mjs`, `node web/test/e2e_live.mjs requests`, web/test/e2e_tmux.mjs, web/test/e2e_live.mjs, web/test/e2e_livejitter.mjs, web/test/e2e_livelimit.mjs, web/test/e2e_openend.mjs, scripts/e2e_core.py, terminumd/src/page/hist_tests.rs
+- [x] AC-03 — `cargo test page::typing`, terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_pagekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
 - [x] AC-04 — web/test/e2e_screen.mjs, web/test/e2e_switch.mjs, web/test/e2e_resize.mjs, web/test/e2e_livesplit.mjs, web/test/switchgate.test.mjs, scripts/e2e_sizing.py, terminumd/src/screen/rows_tests.rs
 - [x] AC-05 — web/test/e2e_screen.mjs, web/test/e2e_appscreen.mjs, web/test/e2e_codex.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_sizing.py
 - [x] AC-06 — web/test/e2e_screen.mjs, web/test/e2e_progcopy.mjs, web/test/e2e_liveclip.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_core.py

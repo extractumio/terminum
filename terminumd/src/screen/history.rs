@@ -69,44 +69,35 @@ impl Numbering {
     /// nothing into the history); `limit`: tmux's history-limit. At its limit tmux drops the
     /// oldest tenth at once, so the count falls by limit/10 while rows still scroll off.
     pub fn step(&mut self, history: i64, width: usize, rows: &[String], alt: bool, limit: i64) -> Step {
-        let full = limit > 0 && history >= limit;
         let hashes: Vec<u64> = rows.iter().map(|r| hash(r)).collect();
         let step = match self.top {
             None => Step::Reset,
             Some(_) if width != self.width => Step::Reset,
             Some(top) => {
                 let grown = history - self.history;
-                let near = limit > 0 && (self.history + grown.max(0) >= limit || grown < 0);
-                if near && !alt {
-                    // tmux at its limit: before each row it adds, a full history loses its oldest
-                    // tenth; the rows that scrolled off are the fewest that lead to `history`
-                    let ks = scrolled(self.history, history, limit);
-                    let n = rows.len();
-                    // a candidate the screen's shift confirms, else the first the screen cannot show
-                    let pick = ks.iter().copied().find(|&k| k > 0 && (k as usize) < n && shift_is(&self.rows, &hashes, rows, k as usize))
-                        .or_else(|| ks.iter().copied().find(|&k| k as usize >= n))
-                        .or_else(|| ks.first().copied());
-                    match pick {
-                        Some(0) if full => match shift(&self.rows, &hashes, rows) {
-                            Some(k) if k > 0 => Step::Append { from: top, to: top + k as i64 },
-                            _ => Step::Same,
-                        },
+                let trim = (limit / 10).max(1);
+                // After a trim tmux adds at least one row. Even a small increase
+                // in this range can mean that a whole tenth also scrolled off.
+                if !alt && limit > 0 && self.history <= limit && history > limit - trim && history <= limit {
+                    let least = if grown < 0 { grown + trim } else { grown };
+                    let confirmed = (least..rows.len() as i64).step_by(trim as usize).find(|&k| {
+                        shift_is(&self.rows, &hashes, rows, k as usize)
+                    });
+                    // A redraw can erase the entire overlap. Skipping to the first
+                    // count beyond the screen would duplicate a whole trimmed tenth.
+                    match confirmed {
                         Some(0) => Step::Same,
-                        Some(k) if ks.first() == Some(&0) && !shift_is(&self.rows, &hashes, rows, k as usize) => Step::Same,
                         Some(k) => Step::Append { from: top, to: top + k },
+                        None if least == 0 => Step::Same,
+                        None if least as usize >= rows.len() => Step::Append { from: top, to: top + least },
                         None => Step::Reset,
                     }
                 } else if grown > 0 {
                     Step::Append { from: top, to: top + grown }
                 } else if grown < 0 {
                     Step::Reset
-                } else if alt || !full {
-                    Step::Same
                 } else {
-                    match shift(&self.rows, &hashes, rows) {
-                        Some(k) if k > 0 => Step::Append { from: top, to: top + k as i64 },
-                        _ => Step::Same,
-                    }
+                    Step::Same
                 }
             }
         };
@@ -123,48 +114,15 @@ impl Numbering {
     }
 }
 
-/// How many rows the screen moved up: the smallest k (0 included) for which the old rows
-/// from k on are the new rows from 0 on, with enough non-blank rows to be sure.
-fn shift(old: &[u64], new: &[u64], text: &[String]) -> Option<usize> {
-    let blank = hash("");
-    let n = old.len().min(new.len());
-    (0..n).find(|&k| {
-        let overlap = n - k;
-        let same = (0..overlap).all(|i| old[k + i] == new[i]);
-        let solid = (0..overlap).filter(|&i| new[i] != blank && !text[i].trim().is_empty()).count();
-        same && solid >= MIN_MATCH.min(overlap)
-    })
-}
-
-/// The row counts that take tmux's history count from `from` to `to`, fewest first (tmux,
-/// before adding a row to a history of `limit` rows or more, drops its oldest tenth, so they
-/// differ by tenths); none for a clear.
-fn scrolled(from: i64, to: i64, limit: i64) -> Vec<i64> {
-    let trim = (limit / 10).max(1);
-    let mut h = from;
-    let mut out = Vec::new();
-    for k in 0..=(trim * 4 + limit) {
-        if h == to {
-            out.push(k);
-            if out.len() == 4 {
-                break;
-            }
-        }
-        if h >= limit {
-            h -= trim;
-        }
-        h += 1;
-    }
-    out
-}
-
 /// Whether the old rows from `k` on are the new rows from 0 on, judged by the top half of them
 /// (`TOP_ROWS` at most) with enough non-blank ones: one of tmux's few counts is only confirmed, and the screen's
 /// bottom is a coding agent's to redraw (its spinner, its input) while rows scroll off.
 fn shift_is(old: &[u64], new: &[u64], text: &[String], k: usize) -> bool {
     let n = old.len().min(new.len());
     let m = n.saturating_sub(k).div_ceil(2).min(TOP_ROWS);
-    k < n && (0..m).all(|i| old[k + i] == new[i]) && (0..m).filter(|&i| !text[i].trim().is_empty()).count() >= MIN_MATCH.min(m)
+    // Blank rows cannot prove movement. They can still show that nothing changed.
+    k < n && old[k..k + m] == new[..m]
+        && (k == 0 || text[..m].iter().filter(|s| !s.trim().is_empty()).count() >= MIN_MATCH.min(m))
 }
 
 /// A row's plain text as the numbering knows it (its end's spaces aside).
@@ -243,6 +201,48 @@ mod tests {
         let mut n = Numbering::default();
         n.step(1999, 80, &rows(&["a", "b", "c", "d", "e", "f", "g", "spin 1s"]), false, 2000);
         assert_eq!(n.step(1801, 80, &rows(&["c", "d", "e", "f", "g", "h", "i", "spin 2s"]), false, 2000), Step::Append { from: 1999, to: 2001 });
+    }
+
+    #[test]
+    fn ac02_only_the_redrawn_spinner_overlaps_a_trim() {
+        let mut n = Numbering::default();
+        let mut before: Vec<_> = (962..1011).map(|i| format!("row {i}")).collect();
+        before.push("spin 1010".into());
+        let after: Vec<_> = (1011..1061).map(|i| format!("row {i}")).collect();
+        n.step(961, 80, &before, false, 1000);
+        assert_eq!(n.step(910, 80, &after, false, 1000), Step::Reset, "49 or 149: no matching row");
+        assert_eq!(n.top(), Some(910));
+        assert_eq!(n.step(911, 80, &after[1..], false, 1000), Step::Append { from: 910, to: 911 });
+    }
+
+    #[test]
+    fn ac02_a_trim_can_leave_a_higher_count() {
+        let mut n = Numbering::default();
+        n.step(961, 80, &rows(&["a", "b", "c"]), false, 1000);
+        assert_eq!(n.step(962, 80, &rows(&["b", "c", "d"]), false, 1000), Step::Append { from: 961, to: 962 });
+        assert_eq!(n.step(963, 80, &rows(&["x", "y", "z"]), false, 1000), Step::Reset, "one row or 101");
+        assert_eq!(n.step(900, 80, &rows(&["a", "b", "c"]), false, 1000), Step::Reset, "a trim leaves at least 901");
+    }
+
+    #[test]
+    fn ac02_an_unchanged_count_needs_evidence_for_a_scroll() {
+        let mut n = Numbering::default();
+        let before = rows(&["a", "b", "c", "d", "e", "f"]);
+        let after = rows(&["b", "c", "d", "e", "f", "g"]);
+        n.step(1000, 80, &before, false, 1000);
+        assert_eq!(n.step(1000, 80, &after, false, 1000), Step::Same);
+        n.forget();
+        let repeated = rows(&["yes", "yes", "yes", "yes", "yes", "yes"]);
+        n.step(19, 80, &repeated, false, 20);
+        assert_eq!(n.step(19, 80, &repeated, false, 20), Step::Same, "a repeated screen also matches a shift of two");
+        n.forget();
+        let sparse = rows(&["a", "", "", "", "a"]);
+        n.step(39, 80, &sparse, false, 40);
+        assert_eq!(n.step(39, 80, &sparse, false, 40), Step::Same, "a sparse screen also matches a shift of four");
+        n.forget();
+        n.step(20, 80, &before, false, 20);
+        let shifted = rows(&["c", "d", "e", "f", "g", "h"]);
+        assert_eq!(n.step(20, 80, &shifted, false, 20), Step::Append { from: 20, to: 22 });
     }
 
     #[test]

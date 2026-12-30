@@ -1,37 +1,96 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-// AC-02 against a real private terminumd (e2e_live.mjs): at tmux's history-limit, where tmux drops
-// the oldest tenth at once, rows that scroll off under a redrawn bottom row (a coding agent's
-// spinner) are each in the history once; the screen's rows were taken for more that scrolled off,
-// so an agent's answer showed twice.
+// AC-02. At tmux's history-limit, the last frame may overlap only a redrawn spinner.
 import fs from "node:fs";
 import path from "node:path";
-import { check, shownPane, within } from "./check.mjs";
+import { check, shownPane, slack } from "./check.mjs";
+
+// At 50 rows the first trim happens during the burst. The page sees the spinner
+// first, then all but one row scroll off and the spinner itself is overwritten.
+const output = String.raw`set -e
+printf 'limit ready'
+read -rsn 1
+read height width < <(stty size)
+clear
+seq 1 1010 | sed 's/^/row /'
+printf 'spin 1010'
+read -rsn 1
+for i in $(seq 1011 1150); do
+  printf '\r\033[Krow %d\nspin %d' "$i" "$i"
+  if ((i == 1009 + height)); then
+    printf ' burst complete'
+    read -rsn 1
+  elif ((i > 1009 + height)); then
+    sleep 0.02
+  fi
+done
+printf '\r\033[Kspun\n'
+read -rsn 1
+`;
+
+function summary(lines, last) {
+  const counts = new Map();
+  for (const line of lines) {
+    const row = /^row (\d+)$/.exec(line.trim());
+    if (row) counts.set(+row[1], (counts.get(+row[1]) ?? 0) + 1);
+  }
+  const twice = [...counts.keys()].filter((r) => counts.get(r) > 1);
+  const missing = Array.from({ length: last - 1000 }, (_, i) => i + 1001).filter((r) => !counts.has(r));
+  return { rows: counts.size, duplicates: twice.length, twice: twice.slice(0, 8),
+    missing: missing.slice(0, 8), spun: lines.some((s) => s.trim() === "spun") };
+}
 
 export async function liveLimit(page, { tmux, work }) {
   const shown = await shownPane(page, { tmux, work });
   const limit = tmux("show", "-gv", "history-limit");
-  // a tenth (100) past the screen's rows, as at the default 12000; tmux applies it to panes made from now on
-  tmux("set", "-g", "history-limit", "1000");
-  const pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "limit", "-c", work);
-  tmux("set", "-g", "history-limit", limit);
   const file = path.join(work, "spin.sh");
-  // 1000 rows bring the history near its limit, then one row at a time scrolls off while the bottom row is redrawn
-  fs.writeFileSync(file, "clear; seq 1 1000 | sed 's/^/row /'\nfor i in $(seq 1001 1150); do printf '\\r\\033[Krow %d\\nspin %d' $i $i; sleep 0.02; done\nprintf '\\r\\033[Kspun\\n'\n");
-  await page.waitForSelector(`#sessions .item[data-id$=":${pane}"]`, { timeout: 5000 });
-  await page.click(`#sessions .item[data-id$=":${pane}"]`);
-  await page.waitForTimeout(500);
-  tmux("send-keys", "-t", pane, `bash ${file}`, "Enter");
-  await within("AC-02 the rows scrolled off at the history's limit reach the page", () => page.waitForFunction(() => document.getElementById("screen").innerText.includes("spun"), null, { timeout: 15000 }));
-  await page.waitForTimeout(500);
-  const seen = await page.evaluate(() => {
-    const rows = (sel) => [...document.querySelectorAll(sel)].map((r) => r.textContent.trim());
-    const all = [...rows("#hist .ln"), ...rows("#screen .ln")], counts = {};
-    for (const t of all) { const m = /^row (\d+)$/.exec(t); if (m) counts[m[1]] = (counts[m[1]] ?? 0) + 1; }
-    return { twice: Object.entries(counts).filter(([, n]) => n > 1).map(([r]) => r), spins: rows("#hist .ln").filter((t) => t.startsWith("spin")).length, last: counts["1150"] ?? 0 };
-  });
-  check("AC-02 at tmux's history-limit each row that scrolled off under a redrawn row is drawn once", seen.twice.length === 0 && seen.spins === 0 && seen.last === 1, JSON.stringify({ ...seen, twice: seen.twice.slice(0, 8), n: seen.twice.length }));
-  tmux("kill-window", "-t", pane);
-  fs.rmSync(file, { force: true });
-  await page.click(`#sessions .item[data-id$=":${shown}"]`);
-  await page.waitForTimeout(500);
+  const select = (id) => page.click(`#sessions .item[data-id$=":${id}"]`);
+  let pane;
+  try {
+    fs.writeFileSync(file, output);
+    // Keep the limit through the last capture. Some tmux versions apply a
+    // restored global value even to the window just created.
+    tmux("set", "-g", "history-limit", "1000");
+    pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "limit", "-c", work, "bash spin.sh");
+    if (!/^%\d+$/.test(pane)) throw Error("AC-02 could not start the history-limit pane");
+    await select(pane);
+    const read = async (last = 1150) => {
+      const { history, screen, shown } = await page.evaluate(() => {
+        const rows = (sel) => [...document.querySelectorAll(sel)].map((r) => r.textContent.trim());
+        return { history: rows("#hist .ln"), screen: rows("#screen .ln"),
+          shown: document.querySelector('#sessions .item[aria-current="true"]')?.dataset.id.split(":").pop() };
+      });
+      return { shown, last, page: summary([...history, ...screen], last), spins: history.filter((t) => t.startsWith("spin")).length };
+    };
+    let stage;
+    const diagnostic = (state) => JSON.stringify({ stage, pane, ...state,
+      tmux: summary(tmux("capture-pane", "-p", "-t", pane, "-S", "-").split("\n"), state.last),
+      size: tmux("display", "-p", "-t", pane, "#{history_size}/#{history_limit} height=#{pane_height}") });
+    try {
+      for (stage of ["limit ready", "spin 1010", "burst complete", "spun"]) {
+        await page.waitForFunction((marker) => document.getElementById("screen").innerText.includes(marker),
+          stage, { timeout: slack(15000) });
+        if (stage === "burst complete") {
+          const state = await read(1009 + Number(tmux("display", "-p", "-t", pane, "#{pane_height}")));
+          const complete = !state.page.duplicates && !state.page.missing.length && !state.spins;
+          check("AC-02 the burst that replaces the spinner keeps each row once", complete, complete ? "" : diagnostic(state));
+        }
+        if (stage !== "spun") tmux("send-keys", "-t", pane, "x");
+      }
+    } catch (e) {
+      check("AC-02 the rows scrolled off at the history's limit reach the page", false, diagnostic(await read()) + " " + e.message);
+      return;
+    }
+    const state = await read();
+    const reached = state.shown === pane && state.page.spun && !state.page.missing.length
+      && tmux("display", "-p", "-t", pane, "#{history_limit}") === "1000";
+    const once = !state.page.duplicates && !state.spins;
+    const detail = reached && once ? "" : diagnostic(state);
+    check("AC-02 the rows scrolled off at the history's limit reach the page", reached, reached ? "" : detail);
+    check("AC-02 at tmux's history-limit each row that scrolled off under a redrawn row is drawn once", once, once ? "" : detail);
+  } finally {
+    if (/^%\d+$/.test(pane)) tmux("kill-window", "-t", pane);
+    tmux("set", "-g", "history-limit", limit);
+    fs.rmSync(file, { force: true });
+    await select(shown);
+  }
 }
