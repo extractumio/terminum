@@ -42,6 +42,7 @@ impl Theirs {
         let own = Arc::get_mut(&mut app).unwrap();
         own.tasks = Arc::new(Store::open(root.join("kanban.sqlite")));
         own.inputs = crate::inputs::Inputs::new(Some(own.tasks.clone()));
+        own.sent = crate::sent::Sent::new(root.join("sessions"), crate::dispatcher::Typed::load(root.join("typed-prompts.json")));
         let server = &app.tmux.local;
         server.sync_clients(&["main".into()]).unwrap();
         tokio::time::timeout(READY, async {

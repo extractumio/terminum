@@ -130,7 +130,7 @@ fn build_app(cfg: Config, env: &Env, looks: looks::Looks, link: Link, socket: &s
         agent_states: Mutex::new(tmux::agentstate::States::new()),
         hooks: if cfg.agent { Default::default() } else { tmux::hookstate::Hooks::new(crate::messages::own::Scheduled::load(dir.join("scheduled-prompts.json")),
             tmux::compactions::Compactions::load(dir.join("compactions.json"))) },
-        sent: sent::Sent::new(cfg.home.join("sessions")),
+        sent: sent::Sent::new(cfg.home.join("sessions"), if cfg.agent { Default::default() } else { dispatcher::Typed::load(dir.join("typed-prompts.json")) }),
         inputs: inputs::Inputs::new((!cfg.agent).then(|| tasks.clone())),
         sizes: Default::default(),
         looks,
