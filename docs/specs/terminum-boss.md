@@ -1000,7 +1000,7 @@ it typed is not there. A run_task of the Boss's that tmux took nothing of takes 
 its agent took the prompt: one that did not start changes nothing. A run is the Boss's work when the Boss started it, when such a session did, by run_task,
 a schedule's run or Auto-Dispatcher's round, or when it goes on from one that was; a task is when the Boss created it. The mark goes
 through a wait for a slot and a restart of terminumd. A schedule has it from the Boss, or a session that took its words, that made or changed it, until a human saves it,
-unchanged too: another agent's change leaves it, for the words of before may stand. A run of the Boss's that did not start stays the Boss's, and the run that goes on from it. The schedules of
+unchanged too: another agent's change leaves it, for the words of before may stand. A run of the Boss's that did not start stays the Boss's, with the run that goes on from it and, until a human prompts there, the conversation it was to go on in. The schedules of
 before the upgrade an agent saved last, once the project had a Boss, have it too. What the store does not know, a run, a manager's wait or run_now, or a commit of before the upgrade in a project that ever had a Boss among
 it, counts as the Boss's work; an unanswered or unread question about production counts as Yes.
 

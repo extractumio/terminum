@@ -104,7 +104,7 @@ pub(crate) fn took(tx: &Transaction, place: Place) -> Result<bool, String> {
 /// The same of the session in pane `key`, whose call of a tool this is: what it sets going is the Boss's work.
 pub(crate) async fn caller(app: &Shared, key: &str) -> Result<bool, String> {
     let (key, conversation) = (key.to_string(), app.hooks.session(key).map(|(_, session)| session));
-    store(app, move |tx| took(tx, Place { conversation: conversation.as_deref(), pane: Some(&key) })).await
+    store(app, move |tx| Ok(session(tx, Place { conversation: conversation.as_deref(), pane: Some(&key) })?.is_some())).await
 }
 
 /// Whether the Boss made task `key`.
@@ -143,22 +143,27 @@ pub(crate) fn is_run(tx: &Transaction, id: &str) -> Result<bool, String> {
     Ok(run(tx, id)?.is_some())
 }
 
+/// Why what the session at `place` does is the Boss's work, none where it is not: it took its words, or the run there is.
+fn session(tx: &Transaction, place: Place) -> Result<Option<String>, String> {
+    if took(tx, place)? {
+        return Ok(Some(TOOK.into()));
+    }
+    match place.pane.map(|key| runs::in_pane(tx, key)).transpose()?.flatten() {
+        Some(r) => run(tx, &r.id),
+        None => Ok(None),
+    }
+}
+
 /// Why a commit of `task` queued from `caller` is the Boss's work, none where it is not: the run in the caller's pane, or
 /// the task's last, is; the caller's session took its words; or it made the task.
 pub(crate) fn work(tx: &Transaction, task: &Task, caller: Place) -> Result<Option<String>, String> {
     if made(tx, &task.key)? {
         return Ok(Some(format!("the Boss made {}", task.id)));
     }
-    if took(tx, caller)? {
-        return Ok(Some(TOOK.into()));
+    if let Some(why) = session(tx, caller)? {
+        return Ok(Some(why));
     }
-    let here = caller.pane.map(|key| runs::in_pane(tx, key)).transpose()?.flatten();
-    for r in here.into_iter().chain(runs::last_of(tx, &task.key)?) {
-        if let Some(why) = run(tx, &r.id)? {
-            return Ok(Some(why));
-        }
-    }
-    Ok(None)
+    runs::last_of(tx, &task.key)?.map_or(Ok(None), |r| run(tx, &r.id))
 }
 
 /// `text`, about to be typed into run `id` of `project`, with the second line where the run is the Boss's work.

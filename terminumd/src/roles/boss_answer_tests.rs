@@ -350,6 +350,13 @@ async fn ac327_a_schedule_made_or_changed_by_a_session_the_boss_wrote_to_holds_i
         schedules::change(tx, crate::tasks::store::HUMAN, &was.id, &Given::of(tx, &shown, 7)?, 7)
     }).unwrap();
     assert_eq!(led(), [false, true], "a human saved it as it is");
+    // a human's + Session that took the Boss's words with no conversation known to mark: its run is
+    app.tasks.with(|tx| {
+        let run = runs::add(tx, &runs::Run { project: "api".into(), agent_id: "a1".into(), kind: "claude".into(), ..Default::default() }, &[], runs::Started { by: HUMAN, how: Default::default(), led: true }, 8)?;
+        runs::change(tx, &run, |r| { r.state = runs::Phase::Working; r.pane_key = Some(MANAGER.into()); }).map(drop)
+    }).unwrap();
+    manager("create_schedule", nightly("Of its run")).await;
+    assert_eq!(led(), [false, true, true]);
 }
 
 /// The question is this project's, and a text answers it only in the session that asked.
