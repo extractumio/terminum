@@ -166,7 +166,7 @@ pub(crate) fn check(store:&crate::tasks::store::Store,project:&str,tasks:&[Strin
     })?;
     let Some((map,metric,submitted))=measured else {return Ok(false)};
     let changes=super::surfaces::changes(repo,base,head)?;
-    if changes.is_empty() || map.classify(&changes).is_some_and(|hit|hit.tier>=super::surfaces::Tier::T2) {
+    if changes.is_empty() || map.classify(&changes).is_some() {
         return Err("Measured repair requires owner review of this surface.".into());
     }
     if !changes.iter().any(|c|experiments::protected(&c.path)) {return Ok(false);}

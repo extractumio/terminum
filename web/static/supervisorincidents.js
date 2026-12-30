@@ -38,9 +38,6 @@ function withTimeline(initial, selected) {
   ruling.append(el("summary", "sv-touch", "Record owner ruling"), form);
   card.append(details, ruling);
   let revision = initial.revision, fetched, next, reading = false;
-  function keep(i) {
-    if (i.revision >= (saved.get(i.id)?.revision ?? 0)) saved.set(i.id, i);
-  }
 
   async function load(before) {
     if (reading) return;

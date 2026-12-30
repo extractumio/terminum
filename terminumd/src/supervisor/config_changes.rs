@@ -123,6 +123,7 @@ fn prepare(tx: &Transaction, project: &str, author: &str, change: &Proposal, as_
                 return Err("Change the detector threshold or window.".into());
             }
             if let Some(threshold) = threshold { next.threshold = Some(*threshold); }
+            if window_days.is_some() && !rule.windowed() { return Err("This detector reads the present state alone: its window changes nothing.".into()); }
             if let Some(days) = window_days { next.window_days = Some(*days); }
             Class::Tune
         }
@@ -369,10 +370,11 @@ fn record(tx: &Transaction, project: &str, id: i64) -> Result<Option<Record>, St
         |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, signals::decode(r, 5)?, signals::decode(r, 6)?,
             signals::decode(r, 7)?, signals::decode(r, 8)?))).optional().map_err(sql)?;
     let Some((name, author, at, generation, revision, proposal, replay, previous, next)) = found else { return Ok(None) };
-    Ok(Some(Record { rule: rule(&name)?, author, at, generation, revision, proposal, replay, previous, next }))
+    let Ok(rule) = rule(&name) else { return Ok(None) };   // its detector left the catalog
+    Ok(Some(Record { rule, author, at, generation, revision, proposal, replay, previous, next }))
 }
 
-/// The words of change `id`, which only the owner makes, for the Supervisor screen (AC-240); none: it is gone.
+/// The words of change `id`, which only the owner makes, for the Supervisor screen (AC-240); none: it or its detector is gone.
 pub(super) fn card(tx: &Transaction, project: &str, id: i64) -> Result<Option<taken::Card>, String> {
     let Some(c) = record(tx, project, id)? else { return Ok(None) };
     let link = tx.query_row("SELECT fingerprint FROM supervisor_rounds WHERE run = ?1 AND project = ?2", (&c.author, project),
@@ -481,13 +483,13 @@ pub(super) fn list(tx: &Transaction, project: &str, after: i64) -> Result<Vec<En
         ORDER BY decision NOT IN ('queued', 'applied'), id DESC LIMIT 50",
         (project, after), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?;
     found.into_iter().map(|(id, at, by_owner, applied, reverted, task, decision)| {
-        let c = record(tx, project, id)?.ok_or(MISSING)?;
+        let Some(c) = record(tx, project, id)? else { return Ok(None) };
         let (before, after) = c.detectors();
         let changed = match &c.proposal.action {
             Change::Engine { requirement, what } => vec![format!("It would need {}.", requirement.missing(what.as_deref()))],
             Change::Mute { reason, until, .. } => words::made(c.rule, &before, &after, Some((reason, *until))),
             _ => words::made(c.rule, &before, &after, None),
         };
-        Ok(Entry { id, check: c.rule.check(), at, changed, tried: words::tried(&c.replay), by_owner, applied, reverted, task, decision })
-    }).collect()
+        Ok(Some(Entry { id, check: c.rule.check(), at, changed, tried: words::tried(&c.replay), by_owner, applied, reverted, task, decision }))
+    }).filter_map(Result::transpose).collect()
 }

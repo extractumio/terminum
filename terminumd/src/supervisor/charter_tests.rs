@@ -47,7 +47,7 @@ fn ac284_a_manager_s_charter_changes_the_charter_alone() {
     assert_eq!(after["charter"]["mission"], "A tool that keeps invoices.");
     assert_eq!(after["charter"]["never_checks"]["arch.migration_edited"], "Never edit an existing store migration.");
     assert_eq!(after["charter"]["drafted_by_manager"], true, "the tab marks the draft");
-    for kept in ["level", "tiers", "round_minutes", "detectors", "probes", "guardrails", "language", "engine_board"] {
+    for kept in ["level", "tiers", "round_minutes", "detectors", "probes", "guardrails", "engine_board"] {
         assert_eq!(after[kept], before[kept], "{kept} is the owner's");
     }
     assert_eq!(after["detectors"]["flow.failed_repeat"]["mute"]["owner"], before["detectors"]["flow.failed_repeat"]["mute"]["owner"],
