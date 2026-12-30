@@ -7,12 +7,18 @@
 //! with the keys, and never holds up the page's next messages. A bracketed paste goes through
 //! a tmux buffer (`paste-buffer -p`), so a program that asked for it gets its markers.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Instant;
 
+mod lanes;
+
+pub use self::lanes::Queue;
+use self::lanes::Way;
 use super::client::error;
 use super::Page;
 use crate::app::Shared;
+use crate::boss::chapters::late;
+use crate::tmux::control::Control;
 use crate::tmux::keys::{PASTE_END, PASTE_START};
 use crate::tmux::server::OnCopy;
 use crate::tmux::{args, keys, Server};
@@ -42,69 +48,15 @@ pub struct Typed {
     /// keys the user typed at this view: they size the pane's window (AC-13); never Ask's quote, put in while the user reads (AC-37)
     sizes: bool,
     k: Option<super::trace::KeyRec>,
-}
-
-/// What waits for each server: a lane lives while its runner does, so a hung server holds up only
-/// its own keys, and its pastes refuse only its own (AC-132).
-#[derive(Default)]
-pub struct Queue {
-    lanes: Vec<Lane>,
-}
-
-struct Lane {
-    server: Arc<Server>,
-    items: VecDeque<Typed>,
-    /// bytes of `items`
-    bytes: usize,
+    /// the page that typed it, in the lane of a Boss's seat, which is no page's own
+    page: Option<Arc<Page>>,
+    /// when it came from the page
+    at: Instant,
 }
 
 impl Typed {
     fn size(&self) -> usize {
         self.data.len() + self.mouse.len()
-    }
-}
-
-impl Queue {
-    /// Takes `item` unless its server's lane is full (QUEUE_BYTES, QUEUE_ITEMS): None. Some(true):
-    /// its lane is new, and needs a runner.
-    fn push(&mut self, item: Typed) -> Option<bool> {
-        let (at, new) = match self.lanes.iter().position(|l| Arc::ptr_eq(&l.server, &item.server)) {
-            Some(at) => (at, false),
-            None => {
-                self.lanes.push(Lane { server: item.server.clone(), items: VecDeque::new(), bytes: 0 });
-                (self.lanes.len() - 1, true)
-            }
-        };
-        let lane = &mut self.lanes[at];
-        if lane.items.len() >= QUEUE_ITEMS || lane.bytes + item.size() > QUEUE_BYTES {
-            return None;                               // a new lane is never full
-        }
-        lane.bytes += item.size();
-        lane.items.push_back(item);
-        Some(new)
-    }
-
-    /// Drops what waits (its page closed).
-    fn clear(&mut self) {
-        self.lanes.clear();
-    }
-
-    /// The first of `server`'s items and those of the same pane right behind it; none left: its lane
-    /// ends with its runner.
-    fn batch(&mut self, server: &Arc<Server>) -> Option<Vec<Typed>> {
-        let at = self.lanes.iter().position(|l| Arc::ptr_eq(&l.server, server))?;
-        let lane = &mut self.lanes[at];
-        let Some(key) = lane.items.front().map(|t| t.key.clone()) else {
-            self.lanes.remove(at);
-            return None;
-        };
-        let mut out = Vec::new();
-        while lane.items.front().is_some_and(|t| t.key == key) {
-            let t = lane.items.pop_front().expect("checked");
-            lane.bytes -= t.size();
-            out.push(t);
-        }
-        Some(out)
     }
 }
 
@@ -119,13 +71,13 @@ pub fn typed(app: &Shared, page: &Arc<Page>, data: String, k: Option<u64>, sizes
     let (server, pane, key) = (s.server.clone(), s.pane.clone(), s.key.clone());
     drop(st);
     let k = super::timing::arrived(page, k);
-    queue(app, page, Typed { server, pane, key, data, mouse: Vec::new(), arm: false, sizes, k });
+    queue(app, page, Typed { server, pane, key, data, mouse: Vec::new(), arm: false, sizes, k, page: None, at: Instant::now() });
 }
 
 /// Mouse report bytes for the shown pane `pane` (state key `key`) of `server` (AC-06); `arm`:
 /// a release to a full-screen program, whose copy this page gets from when its `send-keys` goes.
 pub fn mouse(app: &Shared, page: &Arc<Page>, server: Arc<Server>, pane: String, key: String, bytes: Vec<u8>, arm: bool) {
-    queue(app, page, Typed { server, pane, key, data: String::new(), mouse: bytes, arm, sizes: false, k: None });
+    queue(app, page, Typed { server, pane, key, data: String::new(), mouse: bytes, arm, sizes: false, k: None, page: None, at: Instant::now() });
 }
 
 /// Where what the program of `key` copies goes: this page, as `copied` (AC-06).
@@ -138,24 +90,24 @@ fn copied_to(page: &Arc<Page>, key: &str) -> OnCopy {
     })
 }
 
-fn queue(app: &Shared, page: &Arc<Page>, item: Typed) {
+fn queue(app: &Shared, page: &Arc<Page>, mut item: Typed) {
     if page.is_closed() {
         return;
     }
-    let mut st = page.state.lock();
-    let (key, server) = (item.key.clone(), item.server.clone());
+    let key = item.key.clone();
+    let way = Way { server: item.server.clone(), seat: app.boss.seat_of(&key) };
     if item.mouse.is_empty() {
         app.inputs.human(&key);                        // before they wait behind another pane's: no act goes in first
     }
-    match st.queue.push(item) {
-        None => {
-            drop(st);
-            error(page, OVERLOAD, Some(&key));
-        }
-        Some(true) => {
-            drop(st);
-            tokio::spawn(run(app.clone(), page.clone(), server));
-        }
+    let taken = if way.seat.is_some() {
+        item.page = Some(page.clone());
+        app.boss.lanes.lock().push(&way, item)
+    } else {
+        page.state.lock().queue.push(&way, item)
+    };
+    match taken {
+        None => error(page, OVERLOAD, Some(&key)),
+        Some(true) => drop(tokio::spawn(run(app.clone(), page.clone(), way))),
         Some(false) => {}
     }
 }
@@ -170,55 +122,56 @@ pub fn paste(app: &Shared, page: &Arc<Page>, data: String, bracket: bool) {
     typed(app, page, wrapped, None, true);
 }
 
-async fn run(app: Shared, page: Arc<Page>, server: Arc<Server>) {
-    loop {
-        let batch: Vec<Typed> = {
-            let mut st = page.state.lock();
-            if page.is_closed() {
-                st.queue.clear();                      // nobody to type for: what waits is dropped
-                return;
-            }
-            let Some(batch) = st.queue.batch(&server) else { return };
-            batch
-        };
+/// The lane `way`'s next batch; none: it is over.
+fn next(app: &Shared, page: &Page, way: &Way) -> Option<Vec<Typed>> {
+    if way.seat.is_some() {
+        return app.boss.lanes.lock().batch(way);
+    }
+    let mut st = page.state.lock();
+    if page.is_closed() {
+        st.queue.leave(way);                           // nobody to type for: what waits is dropped
+    }
+    st.queue.batch(way)
+}
+
+async fn run(app: Shared, page: Arc<Page>, way: Way) {
+    let server = way.server.clone();
+    while let Some(batch) = next(&app, &page, &way) {
+        let page = batch[0].page.clone().unwrap_or_else(|| page.clone());
         let (pane, key) = (batch[0].pane.clone(), batch[0].key.clone());
         let keys = batch.iter().any(|t| t.mouse.is_empty());
         let sizes = batch.iter().any(|t| t.sizes);   // one key the user typed among Ask's is enough
-        let Some(client) = server.client(&pane) else {
-            let what = if keys { "the keys were not sent" } else { "the mouse event was not sent" };
-            error(&page, format!("Not connected: tmux on {} does not answer — {what}", server.label()), Some(&key));
-            continue;
-        };
-        if batch.iter().any(|t| t.arm) {
-            // armed as the release goes (never while it waits behind a paste): what the program
-            // copies once it has it is this page's (AC-06)
-            server.arm_copy(&pane, copied_to(&page, &key));
-        }
-        let mut result = Ok(());
+        let at = batch[0].at;
+        // before their turn comes: a server that has the pane's ID by then may be another, started anew
+        let client = server.client(&pane);
         let held = if keys { app.inputs.human_queue(&server, &pane, &key).await } else { server.typing(&pane).lock_owned().await };
-        if keys {
-            app.dispatcher.touched(&key);
-        }
+        // the owner's words for a Boss's seat that waited for its new conversation (terminum-boss.md AC-325)
+        let late = way.seat.as_deref().filter(|project| late::is_late(&app, project, at.elapsed()));
         let mut logged = Vec::new();                   // for the input log, once the lock is let go (AC-147)
-        for run in runs(batch) {
-            result = match run {
-                Run::Keys(data, mut rec) => {
-                    let sent = send(&app, &page, &client, &server, &pane, &data, &mut rec).await;
-                    logged.push((data, sent.as_ref().err().cloned()));
-                    sent
+        let result = match late {
+            // looked at again, they go to the server there is
+            Some(project) => match late::may_go(&app, project, &server, &pane).await {
+                Ok(()) => hand(&app, &page, &server, server.client(&pane), (&pane, &key), batch, &mut logged).await,
+                Err(why) => {
+                    logged.extend(batch.into_iter().filter(|t| t.mouse.is_empty()).map(|t| (t.data, Some(why.clone()))));
+                    Err(why)
                 }
-                Run::Mouse(bytes) => client.run(mouse_line(&pane, &bytes)).await.map(drop).map_err(|e| format!("Mouse event not sent: {e}")),
-            };
-            if result.is_err() {
-                break;
-            }
-        }
+            },
+            None => hand(&app, &page, &server, client, (&pane, &key), batch, &mut logged).await,
+        };
+        let late = late.filter(|_| keys && result.is_err());
+        let behind = if late.is_some() { app.boss.lanes.lock().rest(&way) } else { Vec::new() };
         drop(held);
         for (data, error) in logged {
             crate::inputs::typed(&app, &page, &server, &pane, &key, &data, error.as_deref());
         }
         if let Err(e) = result {
-            error(&page, e, Some(&key));
+            if let Some(project) = late {
+                late::lost(&app, project, at.elapsed()).await;
+                refused(&app, page, behind, &e);
+            } else {
+                error(&page, e, Some(&key));
+            }
             continue;
         }
         // its screen woken, if its pane is still the one shown
@@ -228,6 +181,48 @@ async fn run(app: Shared, page: Arc<Page>, server: Arc<Server>) {
             super::sizing::typed(&app, &page).await;
         }
     }
+}
+
+/// Words that waited for a seat did not go, for `why`, and nothing typed `behind` them goes in without them: the input log
+/// has it all, and each page that typed any says so, whatever pane it shows by now.
+fn refused(app: &Shared, page: Arc<Page>, behind: Vec<Typed>, why: &str) {
+    let mut pages = vec![page];
+    for t in behind.into_iter().filter(|t| t.mouse.is_empty()) {
+        let Some(page) = t.page else { continue };
+        crate::inputs::typed(app, &page, &t.server, &t.pane, &t.key, &t.data, Some(why));
+        if !pages.iter().any(|p| p.id == page.id) {
+            pages.push(page);
+        }
+    }
+    pages.iter().for_each(|page| error(page, why, None));
+}
+
+/// Hands `batch` to tmux for the pane, its typing queue held: what went and what did not, in `logged`.
+async fn hand(app: &Shared, page: &Arc<Page>, server: &Arc<Server>, client: Option<Arc<Control>>, (pane, key): (&str, &str), batch: Vec<Typed>, logged: &mut Vec<(String, Option<String>)>) -> Result<(), String> {
+    let keys = batch.iter().any(|t| t.mouse.is_empty());
+    let Some(client) = client else {
+        let what = if keys { "the keys were not sent" } else { "the mouse event was not sent" };
+        return Err(format!("Not connected: tmux on {} does not answer — {what}", server.label()));
+    };
+    if batch.iter().any(|t| t.arm) {
+        // armed as the release goes (never while it waits behind a paste): what the program
+        // copies once it has it is this page's (AC-06)
+        server.arm_copy(pane, copied_to(page, key));
+    }
+    if keys {
+        app.dispatcher.touched(key);
+    }
+    for run in runs(batch) {
+        match run {
+            Run::Keys(data, mut rec) => {
+                let sent = send(app, page, &client, server, pane, &data, &mut rec).await;
+                logged.push((data, sent.as_ref().err().cloned()));
+                sent?;
+            }
+            Run::Mouse(bytes) => client.run(mouse_line(pane, &bytes)).await.map(drop).map_err(|e| format!("Mouse event not sent: {e}"))?,
+        }
+    }
+    Ok(())
 }
 
 /// A batch in order as runs of one kind: keys joined, mouse reports joined; a run is a round
@@ -375,13 +370,18 @@ pub fn double_quoted(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn item(data: &str, mouse: &[u8]) -> Typed {
+    /// The owner types `data` for `pane` of `server` in `page`.
+    pub(crate) fn types(app: &Shared, page: &Arc<Page>, server: &Arc<Server>, pane: &str, data: &str) {
+        queue(app, page, Typed { server: server.clone(), pane: pane.into(), key: server.key(pane), ..item(data, b"") });
+    }
+
+    pub(super) fn item(data: &str, mouse: &[u8]) -> Typed {
         let link = crate::tmux::server::Link::Local { tmux: "tmux".into(), socket: "tm-test".into(), conf: "/dev/null".into() };
         let server = Server::new("local", "tm-test", link, Arc::new(tokio::sync::Notify::new()));
-        Typed { server, pane: "%1".into(), key: String::new(), data: data.into(), mouse: mouse.to_vec(), arm: false, sizes: mouse.is_empty(), k: None }
+        Typed { server, pane: "%1".into(), key: String::new(), data: data.into(), mouse: mouse.to_vec(), arm: false, sizes: mouse.is_empty(), k: None, page: None, at: Instant::now() }
     }
 
     #[test]
@@ -411,33 +411,6 @@ mod tests {
         assert!(matches!(&runs[2], Run::Keys(data, recs) if data == "tail" && recs.is_empty()));
     }
 
-    #[test]
-    fn queued_typing_keeps_servers_and_replacement_generations_separate() {
-        let mut first = item("a", b"");
-        first.key = "tmux:local:tm-test:%1".into();
-        let mut same = item("b", b"");
-        same.key = first.key.clone();
-        same.server = first.server.clone();
-        let mut remote = item("remote", b"");
-        remote.key = "tmux:devbox:default:%1".into();
-        let mut replacement = item("replacement", b"");
-        replacement.key = first.key.clone();
-        let mut mouse = item("", b"mouse");
-        mouse.key = remote.key.clone();
-        mouse.server = remote.server.clone();
-        let (local, host, other) = (first.server.clone(), remote.server.clone(), replacement.server.clone());
-        let mut q = Queue::default();
-        for t in [first, same, remote, replacement, mouse] {
-            assert!(q.push(t).is_some());
-        }
-        // AC-132: each server's own, in order, whatever waits on another
-        assert_eq!(q.batch(&host).unwrap().len(), 2, "the host's, not stopped by the local items before them");
-        assert_eq!(q.batch(&local).unwrap().len(), 2, "same key in a row: one batch");
-        assert_eq!(q.batch(&other).unwrap().len(), 1, "the same key on another server stays its own");
-        assert!(q.batch(&local).is_none() && q.batch(&host).is_none() && q.batch(&other).is_none());
-        assert!(q.lanes.is_empty(), "each lane ended with its runner");
-    }
-
     /// terminum-boss.md AC-322: a key that waits behind another pane's paste holds back what terminumd would type there.
     #[tokio::test]
     async fn ac322_a_key_counts_as_the_human_s_from_the_moment_it_waits() {
@@ -451,35 +424,6 @@ mod tests {
         assert!(app.inputs.human_since("k1", before) && !app.inputs.human_since("k2", before), "a key, not a wheel");
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_flood_past_the_bound_is_refused_and_memory_stays_bounded() {
-        let mut q = Queue::default();
-        let paste = "x".repeat(PASTE_MAX);
-        let host = item("", b"").server;
-        let on_host = |data: &str| { let mut t = item(data, b""); t.server = host.clone(); t };
-        let mut taken = 0;
-        for _ in 0..100 {
-            taken += usize::from(q.push(on_host(&paste)).is_some());
-        }
-        assert_eq!(taken, QUEUE_BYTES / PASTE_MAX, "a few pastes wait; the rest are refused");
-        assert!(q.push(on_host("a")).is_none(), "full: even a key is refused until tmux takes some");
-        assert_eq!(q.push(item("a", b"")), Some(true), "AC-132: another server's keys are not; its lane is new");
-        assert_eq!(q.batch(&host).unwrap().len(), taken, "one pane's in a row: handed to tmux");
-        assert_eq!(q.push(on_host("a")), Some(false), "drained: typing goes again, its runner still there");
-        // the words say the limits the code holds
-        assert!(OVERLOAD.contains(&format!("{} MB", QUEUE_BYTES >> 20)) && PASTE_TOO_LARGE.contains(&format!("{} MB", PASTE_MAX >> 20)));
-    }
-
-    #[test]
-    fn many_small_items_are_bounded_by_count_and_clear_drops_them() {
-        let mut q = Queue::default();
-        let host = item("", b"").server;
-        let taken = (0..QUEUE_ITEMS + 5).filter(|_| { let mut t = item("", b"m"); t.server = host.clone(); q.push(t).is_some() }).count();
-        assert_eq!(taken, QUEUE_ITEMS);
-        q.clear();
-        assert!(q.lanes.is_empty());
     }
 
     #[test]

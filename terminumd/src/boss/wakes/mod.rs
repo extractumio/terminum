@@ -17,6 +17,7 @@ use super::journal::{self, New, Outcome};
 use super::{looks, seat};
 use crate::app::Shared;
 use crate::tasks::api::store;
+use crate::tasks::cron::stamp;
 use crate::tasks::marks;
 use crate::tasks::ops::{self, sql, Task};
 
@@ -162,6 +163,12 @@ fn waiting(tx: &Transaction, project: &str) -> Result<Vec<Wake>, String> {
         Ok(Some(Wake { id: r.get(0)?, kind, stay: r.get(2)?, data, tries: r.get(4)?, typed: r.get(5)?, at: r.get(6)? }))
     })?;
     Ok(all.into_iter().flatten().collect())
+}
+
+/// `project`'s wakes that wait, for what is open (AC-325): what woke the Boss, on whom, when it came.
+pub(super) fn owed(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
+    ops::rows(tx, "SELECT j.what, coalesce(j.task, j.session), w.at FROM boss_wakes w JOIN boss_journal j ON j.id = w.row WHERE w.project = ?1 AND w.state = 'waiting' ORDER BY w.at, w.id", [project],
+        |r| Ok(json!({"wake": r.get::<_, String>(0)?, "on": r.get::<_, Option<String>>(1)?, "when": stamp(r.get(2)?)})))
 }
 
 /// The end of a wake that waits, and of its row of the journal: `state`, and what the row says of it.

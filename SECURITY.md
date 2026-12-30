@@ -258,7 +258,8 @@ project with no press of yours. Turn off takes its role away at once, also while
 - **Your text for it** (goals, rules, what stays yours) is kept in terminum's state folder; no agent's tool changes it.
 - **The journal**: terminumd writes a row for each of its acts, done or refused; no agent's tool changes or deletes one.
 - **Typing into the seat**, with no press of yours: fixed words alone, for its first prompt, an event, a look every 15 or 50
-  minutes. What they are about (a screen's last lines, a task's question, your answers) comes by the agent's prompt hook.
+  minutes, and a new conversation (`/clear`). What they are about (a screen's last lines, a task's question, your answers) comes by
+  the agent's prompt hook. **Left**: keys you type while a new conversation starts are lost if terminumd restarts just then; the row says so.
 - **Typing into sessions**: into the project's Claude Code and Codex sessions, **yours included**, under a first line that says it is
   the Boss's and not yours; only at an empty box after a turn's end, never within 60 s of your key there, never into the
   Supervisor's or the integration queue's sessions. A text a session cannot take is kept, one a session, and typed once within 24 hours

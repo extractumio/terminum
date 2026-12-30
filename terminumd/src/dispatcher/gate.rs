@@ -268,6 +268,11 @@ pub(crate) async fn human_at(app: &Shared, server: &Server, pane: &str, quiet: D
     if std::time::Instant::now().checked_sub(quiet).is_none_or(|since| app.inputs.human_since(&server.key(pane), since)) {
         return Ok(true);
     }
+    by_hand(server, pane, quiet).await
+}
+
+/// Whether a human pressed a key within `quiet` in a tmux client attached to `pane` by hand: no page's keys.
+async fn by_hand(server: &Server, pane: &str, quiet: Duration) -> Result<bool, String> {
     let [now, clients]: [_; 2] = server.run_all(vec!["display -p '%s'".to_string(), CLIENTS.to_string()]).await
         .try_into().map_err(|_| "tmux did not answer both")?;
     let now = now?.first().and_then(|line| line.trim().parse().ok()).ok_or("tmux did not say its time")?;

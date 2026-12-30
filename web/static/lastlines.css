@@ -9,3 +9,4 @@
 .docmeta.bad { color: var(--danger-text); }
 #lastlinestext { flex: 1; min-height: 0; overflow: auto; margin: 0 12px 12px; padding: 10px 12px; border-radius: var(--r-sm);
   background: var(--t-bg); color: var(--t-fg); font: var(--size, 13px)/1.35 var(--term-font); white-space: pre; tab-size: 8; }
+#lastlinestext.prose { white-space: pre-wrap; overflow-wrap: anywhere; }

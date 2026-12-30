@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use super::chapters;
 use super::journal::{self, Outcome};
 use super::seat::{self, Seat};
 use crate::app::Shared;
@@ -65,8 +66,18 @@ pub fn is_that(argv: &[String], words: &[String]) -> bool {
 pub type Place = (Arc<Server>, String);
 
 /// Starts the seat's agent: in its own pane where it still stands (`here`), else in a new window beside its project's
-/// sessions. Recorded before its program runs, so its first call and its first hook find the seat.
+/// sessions. Recorded before its program runs, so its first call and its first hook find the seat. The owner's keys wait
+/// from here until its conversation has its brief (chapters/hold.rs).
 pub async fn start(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> Result<(), String> {
+    let done = run(app, was, here, why).await;
+    if !matches!(done, Ok(true)) {
+        chapters::let_go(app, &was.project, Outcome::Refused, "Its agent was not started.".into()).await?;
+    }
+    done.map(drop)
+}
+
+/// Whether the agent runs: not where the seat was turned off, or its agent heard of, meanwhile.
+async fn run(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> Result<bool, String> {
     let project = was.project.clone();
     let (chosen, id) = (was.agent.clone(), project.clone());
     let (name, folder, agent) = store(app, move |tx| {
@@ -85,26 +96,28 @@ pub async fn start(app: &Shared, was: &Seat, here: Option<Place>, why: &str) -> 
         _ => opened(app, &project, &name).await?,
     };
     let key = server.key(&pane);
+    chapters::starts(app, &project, &server, &pane).await;
     let run = window_command(&folder, &line, &tmux_of(&server), "seat");
     let (a, p, k, m, w, y) = (app.clone(), was.clone(), key.clone(), mark.clone(), words, why.to_string());
     // a session of its project first: a full project has no place for it
     app.boss.holds_pane(&key, &project);
     let placed = if fresh { crate::http::off({ let (k, p) = (key.clone(), project.clone()); move || a.projects.lock().add_to(&k, &p, None) }).await } else { Ok(()) };
     let on = match placed {
-        Ok(()) => store(app, move |tx| seat::starting(tx, &p, &k, &m, &w, &y, ops::now())).await,
+        Ok(()) => store(app, move |tx| Ok(seat::starting(tx, &p, &k, &m, &w, &y, ops::now())?.zip(Some(chapters::last(tx, &p.project)?)))).await,
         Err(why) => Err(why),
     };
-    let Ok(Some(row)) = on else {
+    let Ok(Some((row, past))) = on else {
         if fresh {
             let _ = while_marked(&server, &pane, (MARK, &mark), &format!("kill-pane -t {pane}")).await;
         }
-        return on.map(drop);                            // turned off, or heard of, meanwhile: nothing starts
+        return on.map(|_| false);
     };
+    chapters::begun(app, &project, past);
     let started = while_marked(&server, &pane, (MARK, &mark), &format!("set-option -p -u -t {pane} @terminum-exit ; respawn-pane -k -t {pane} {run}")).await;
     crate::inputs::wrote(app, Who { sender: DISPATCHER, component: "boss.start", ..Default::default() }, "launch", &server, &pane, &line, started.clone().err(), Some((&project, &name)));
     let (outcome, said) = match &started { Ok(()) => (Outcome::Done, String::new()), Err(why) => (Outcome::Refused, format!("tmux did not start it: {why}")) };
     store(app, move |tx| journal::end(tx, row, outcome, &said, None, ops::now())).await?;
-    started
+    started.map(|()| true)
 }
 
 /// The line that marks a new window as the seat of project `name` and names it: tmux reads a window's name as a format.

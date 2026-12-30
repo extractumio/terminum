@@ -36,13 +36,15 @@ export function lastLinesView({ send, copy, title }) {
 
   return {
     /** Another text in the same window (a pane's diagnostics, AC-100): its heading, the line above
-     *  it, the text; Copy copies it on its own press (Safari copies only within one). */
-    showText(heading, meta, body) {
+     *  it, the text; Copy copies it on its own press (Safari copies only within one). `prose`:
+     *  words to read, their lines broken where the window ends. */
+    showText(heading, meta, body, prose = false) {
       asked = null; got = null;
       $("lastlinestitle").textContent = heading;
       $("lastlinesmeta").textContent = meta;
       $("lastlinesmeta").classList.remove("bad");
       seg.hidden = true; $("lastlinesnone").hidden = true;
+      text.classList.toggle("prose", prose);
       text.textContent = body; text.hidden = false;
       $("lastlinescopy").disabled = false;
       if (!box.open) box.showModal();
@@ -55,6 +57,7 @@ export function lastLinesView({ send, copy, title }) {
       $("lastlinesmeta").textContent = "Reading…";
       $("lastlinesmeta").classList.remove("bad");
       seg.hidden = true;
+      text.classList.remove("prose");
       text.textContent = ""; text.hidden = true;
       $("lastlinesnone").hidden = true;
       $("lastlinescopy").disabled = true;

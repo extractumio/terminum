@@ -42,7 +42,7 @@ fn ac153_a_pane_is_due_only_after_its_days_unopened_and_safe_to_type_into() {
 /// Ctrl+C, `exit` only on the line /exit, `stuck` never. Codex's says "ctrl + c again to quit" after
 /// the first, as Codex does.
 pub(crate) struct Stage {
-    tm: crate::testutil::Tmux,
+    pub(crate) tm: crate::testutil::Tmux,
     pub server: Arc<Server>,
     pub pane: String,
     pub key: String,

@@ -52,6 +52,12 @@ impl Hooks {
         Some((r.agent, r.session.clone(), r.turn.clone(), how))
     }
 
+    /// Whether pane `key`'s agent shows idle by a compaction alone, within a turn whose end was not heard (terminum-boss.md
+    /// AC-325).
+    pub fn compacted_within(&self, key: &str) -> bool {
+        self.recs.lock().get(key).is_some_and(|r| r.state == Some(super::State::Done) && r.over().is_none())
+    }
+
     /// The coding agent in front of pane `key` running `command`: its hooks' agent while the program they found in
     /// front is there, whatever its name; else the one `command`'s name says (`titles::agent_of`).
     pub fn agent_in_front(&self, key: &str, command: &str) -> Option<&'static str> {

@@ -11,7 +11,7 @@ const CROWNS = {
 };
 
 /** The one press a state offers under its words: its label and what bossmenu.js does for it. */
-const OFFERS = { stopped: ["Restart", "restart"], off: ["Turn on", "on"] };
+const RESTART = ["Restart", "restart"], OFFERS = { stopped: RESTART, off: ["Turn on", "on"] };
 
 /** Whether the Boss is on, its agent running or not starting. */
 export const isOn = (boss) => boss.state === "on" || boss.state === "stopped";
@@ -54,7 +54,7 @@ export function dressSeat(li, boss, project) {
   if (!boss.says) return;
   const line = el("p", "bossline" + (boss.state === "stopped" ? " bad" : ""));
   line.append(el("span", null, boss.says));
-  const [label, action] = OFFERS[boss.state] ?? [];
+  const [label, action] = boss.press === "restart" ? RESTART : OFFERS[boss.state] ?? [];   // terminumd's words offer it by themselves (AC-325)
   if (label) {
     const key = pointerKey(el("button", "linklike", label));
     key.type = "button";

@@ -214,7 +214,41 @@ async fn ac323_two_that_read_the_brief_at_once_are_told_once() {
     }).unwrap();
     let (one, two) = tokio::join!(brief::read(&app, "b", &id, true), brief::read(&app, "b", &id, true));
     let told = [one.unwrap(), two.unwrap()].iter().filter(|b| b.contains("\nNever pay twice")).count();
-    assert_eq!((told, app.tasks.with(states).unwrap()), (1, vec!["given".to_string()]));
+    assert_eq!((told, app.tasks.with(states).unwrap()), (1, vec!["waiting".to_string()]), "until it went on after the answer");
+    brief::went_on(&app, "b", Some("boss")).unwrap().await.unwrap();
+    assert_eq!(app.tasks.with(states).unwrap(), ["given"]);
+}
+
+#[tokio::test]
+async fn ac323_a_brief_read_too_late_tells_of_no_wake_and_counts_for_nothing() {
+    for (case, left) in [("taken", "read"), ("cut", "owed")] {
+        let app = billing(&format!("wakes-late-brief-{case}"));
+        let id = app.tasks.with(|tx| {
+            tx.execute("UPDATE boss_chapters SET brief = 'owed'", []).map_err(sql)?;
+            let row = journal::open(tx, "b", &New { kind: "act", what: "add_comment", ..New::default() }, NOW)?;
+            journal::remark(tx, "b", row, "Never pay twice", NOW)?;
+            tx.query_row("SELECT 'brief_' || id FROM boss_chapters", [], |r| r.get::<_, String>(0)).map_err(sql)
+        }).unwrap();
+        // it has gathered what it tells, and waits for the hooks' turn, held by a thread of the test's
+        let (a, (free, wait), (has, had)) = (app.clone(), std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel::<()>());
+        let holds = std::thread::spawn(move || { let _turn = a.boss.hearing.lock(); has.send(()).unwrap(); wait.recv().unwrap(); });
+        had.recv().unwrap();
+        let a = app.clone();
+        let reads = tokio::spawn(async move { brief::read(&a, "b", &id, true).await.unwrap() });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        if case == "taken" {
+            // another's answer arrives meanwhile
+            app.tasks.with(|tx| tx.execute("UPDATE boss_chapters SET brief = 'read'", []).map(drop).map_err(sql)).unwrap();
+        } else {
+            // the owner's Esc cut the call, and his prompt follows
+            ["PostToolUseFailure", "UserPromptSubmit"].iter().for_each(|event| brief::hook(&app, "b", &json!({"event": event, "session": "boss"})));
+        }
+        free.send(()).unwrap();
+        assert!(!reads.await.unwrap().contains("\nNever pay twice"), "{case}");
+        holds.join().unwrap();
+        assert!(app.boss.answered.lock().of.is_empty() && brief::went_on(&app, "b", None).is_none(), "{case}: nothing waits to arrive");
+        assert_eq!(app.tasks.with(|tx| tx.query_row("SELECT brief FROM boss_chapters", [], |r| r.get::<_, String>(0)).map_err(sql)).unwrap(), left, "{case}");
+    }
 }
 
 #[tokio::test]

@@ -636,6 +636,9 @@ by terminum's tools alone: it has no shell and no other tool.
   saved one; change a part and press **Save text**, empty it to go back. At most 6,000 words, kept on this machine, never in the project's
   repository; a line that looks like a secret is refused. No agent can change it. The Boss reads it first in each of its
   conversations, with its notes, its last day and your last ten exchanges: press Restart to have a change read now.
+- **Its conversation is renewed** before it grows long, after ten minutes without your typing there, or when its agent compacts it: terminum asks it for a
+  note, clears it and gives it its text, that note and what is open again. A key of yours before that calls it off for ten minutes; what you type while the row says
+  "Starting a new chapter…" goes in after. While you talk on in a long one the row offers **Restart**. **Past chapters** in its menu lists each with its dates and its note.
 - **Ask it in its terminal**: it says your request back in one line, makes the tasks and runs them on the pool's agents; it objects once
   where the work is costly to undo or against a priority, and then you decide.
 - It starts again after its agent exits, its pane closes or the machine reboots. After three failed starts
