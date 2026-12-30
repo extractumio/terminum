@@ -135,11 +135,6 @@ impl Boss {
         self.panes.lock().contains_key(key)
     }
 
-    /// Whether any project's Boss is on, or its agent is ending.
-    fn any(&self) -> bool {
-        !self.panes.lock().is_empty()
-    }
-
     /// Whether pane `key` may leave its project, for another or none.
     pub fn may_leave(&self, key: &str) -> Result<(), String> {
         if self.holds(key) { Err(seat::STAYS.into()) } else { Ok(()) }

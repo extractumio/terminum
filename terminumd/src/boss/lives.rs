@@ -243,8 +243,7 @@ pub async fn caught_up(app: &Shared) -> Result<(), String> {
             app.tasks.with(kept).inspect_err(|error| tracing::warn!(event = "boss.talks", %error))?;
             app.boss.talks.lock().drain(..said.len());
             seats.iter().for_each(|h| if let chapters::Said::Taken(id) = h.said { chapters::taken(&app, &h.project, id) });
-            // a session's answer to a Boss reaches it at once (AC-334)
-            if !seats.is_empty() || said.iter().any(|s| matches!(s, Said::Over(_))) && app.boss.any() {
+            if !seats.is_empty() {
                 app.boss.soon();
             }
         }
