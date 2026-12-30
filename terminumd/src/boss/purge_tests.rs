@@ -13,7 +13,8 @@ use super::super::led::Place;
 use super::super::wakes::tests::{asks_human, billing, told_turn, words_waiting, NOW, SEAT, SEVEN};
 use super::super::{acts, cards, looks, wakes};
 use super::*;
-use crate::roles::boss::{Call, Word};
+use crate::roles::boss::Call;
+use crate::roles::bossturn::Word;
 use crate::tasks::ops::sql;
 
 const PURGE: &str = "journal/purge";
