@@ -73,7 +73,7 @@ pub(super) fn numbers(tx: &Transaction, project: &str, now: i64) -> Result<Value
     let periods = PERIODS.map(|days| {
         let span = Span { from: first.max(now - days * DAY), to: now };
         Ok(json!({
-            "days": days, "from": span.from, "on": on(span),
+            "days": days, "from": span.from, "to": span.to, "on": on(span),
             "waits": span.told(board, |span| Ok(waited(&waits, span)))?,
             "answers": answered(tx, project, span)?,
             "texts": span.told(log, |span| texts(tx, project, span))?,

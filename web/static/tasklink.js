@@ -45,3 +45,8 @@ export function takeSelection() {
   write(SELECTION, null);
   return text;
 }
+
+/** The Boss panel of a project (bosspanel.js). */
+export const panelUrl = (project) => `/boss/?project=${encodeURIComponent(project)}`;
+/** Its questions to the owner, on it (bosscards.js). */
+export const forYouUrl = (project) => `${panelUrl(project)}#foryou`;
