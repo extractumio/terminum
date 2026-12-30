@@ -352,7 +352,8 @@ fn publish(store: &Store, p: &Place, b: Batch, now: i64) -> Result<(), String> {
         return held::stopped(store, p, &b, stop, &target, now);
     }
     if !p.s.publish.is_empty() {
-        return store.with(|tx| bs::set_state(tx, b.id, "publishing", None, now));
+        // one that a task left just now stays to be built anew
+        return store.with(|tx| if bs::by_id(tx, b.id)?.state == b.state { bs::set_state(tx, b.id, "publishing", None, now) } else { Ok(()) });
     }
     // never forced: no "+", the remote refuses what is not a fast-forward
     match git::run(&p.repo, &["push", "--quiet", remote, &format!("{candidate}:refs/heads/{branch}")]) {
