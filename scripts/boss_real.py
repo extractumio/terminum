@@ -47,6 +47,45 @@ def still(screen, quiet=12, most=180):
     return last
 
 
+def session(t, billing, start, work, tmux, *tools):
+    """A Sonnet model in a session of Billing's beside the seat, which `start` began, with `tools` and terminum's: its pane, and
+    what gives its screen."""
+    program = shutil.which("claude", path=os.environ["PATH"])
+    after = lambda flag: start[start.index(flag) + 1]  # noqa: E731
+    script = Path(t.root, "claude.sh")
+    script.write_text(login(t) + "exec "
+                      + shlex.join([program, "--model", "sonnet", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", after("--mcp-config"), "--settings", after("--settings"),
+                                    "--permission-mode", "dontAsk", "--allowedTools", *tools, "mcp__terminum"]) + "\n")
+    pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "real", "-c", str(work), f"sh {script}").strip()
+    billing.takes(f"tmux:local:{t.tmux_socket}:{pane}")
+    screen = lambda: tmux("capture-pane", "-p", "-S", "-400", "-t", pane)  # noqa: E731
+
+    def ready():
+        """Its box is there; a folder it does not know is trusted on the way."""
+        now = tmux("capture-pane", "-p", "-t", pane)
+        if "I trust this folder" in now:
+            tmux("send-keys", "-t", pane, "Down" if "❯ No" in now else "Enter")
+            time.sleep(1)
+            return ""
+        return now if "❯" in now else ""
+
+    try:
+        now = wait_for(ready, bool, 60)
+    except AssertionError:
+        raise SystemExit(f"Claude Code did not come to its box:\n{screen()}") from None
+    if "Sonnet" not in now:
+        raise SystemExit("the session's screen does not say Sonnet: nothing is sent")
+    time.sleep(2)
+    return pane, screen
+
+
+def human(tmux, pane, words):
+    """The human's prompt in `pane`."""
+    tmux("send-keys", "-t", pane, "-l", words)
+    time.sleep(1)
+    tmux("send-keys", "-t", pane, "Enter")
+
+
 def seated(t, boss, seat, work, tmux):
     """A Sonnet model alone in Billing's seat, its brief read and its first turn over: what gives its screen once a turn is over."""
     for name, text in CODE.items():

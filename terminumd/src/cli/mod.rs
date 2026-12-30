@@ -26,6 +26,7 @@ mod mcp;
 mod hub;
 mod mcp_boss;
 mod mcp_catalog;
+mod mcp_expect;
 mod mcp_manager;
 mod mcp_supervisor;
 mod mcp_meta;

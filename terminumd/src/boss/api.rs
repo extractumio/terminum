@@ -2,7 +2,8 @@
 //! The project window's Boss tab and the seat's menu (`terminum-boss.md` AC-318): only a signed-in page turns a Boss
 //! on or off, answers whether a landing reaches production, or restarts the seat. No tool does. And the Boss panel's
 //! Decisions (AC-321): the journal read, a remark kept with a row, an answer marked Wrong (AC-326); no route changes or
-//! deletes one. And the texts kept for sessions (AC-322), each with its Cancel; and Measure (AC-329).
+//! deletes one. And the texts kept for sessions (AC-322), each with its Cancel, and
+//! the processes they left running (AC-332), each mark with its Remove; and Measure (AC-329).
 
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
@@ -13,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::journal::{self, Show};
-use super::kept;
+use super::{expected, kept};
 use super::seat::{self, Change};
 use crate::app::Shared;
 use crate::tasks::agents;
@@ -24,6 +25,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/task-projects/{id}/boss", get(shown).put(set))
         .route("/api/task-projects/{id}/boss/restart", post(restart))
         .route("/api/task-projects/{id}/boss/texts/{text}", delete(cancel))
+        .route("/api/task-projects/{id}/boss/marks/{mark}", delete(unmark))
         .route("/api/task-projects/{id}/boss/journal", get(rows))
         .route("/api/task-projects/{id}/boss/journal/{row}/remarks", post(remark))
         .route("/api/task-projects/{id}/boss/journal/{row}/wrong", post(wrong))
@@ -94,13 +96,19 @@ async fn cancel(State(app): State<Shared>, Path((project, text)): Path<(String, 
     answer(done.map(|()| json!({"cancelled": text})))
 }
 
-/// A page of the journal and the texts kept now, whatever the seat's state, which it says too; a project deleted since has
+/// The owner's Remove of a mark of an expected process (AC-332).
+async fn unmark(State(app): State<Shared>, Path((project, mark)): Path<(String, i64)>) -> Response {
+    let done = store(&app, move |tx| expected::removed(tx, &project, mark)).await;
+    answer(done.map(|()| json!({"removed": mark})))
+}
+
+/// A page of the journal, the texts kept now and the processes expected, whatever the seat's state, which it says too; a project deleted since has
 /// its rows still.
 async fn rows(State(app): State<Shared>, Path(project): Path<String>, Query(asked): Query<Asked>) -> Response {
     let (p, found) = (project.clone(), app.tasks.journal_found());
     let read = snapshot(&app, move |tx| {
         let (rows, more) = journal::page(tx, &p, asked.show, asked.before, found)?;
-        Ok(json!({"name": name_of(tx, &p), "rows": rows, "more": more, "kept": kept::list(tx, &p)?}))
+        Ok(json!({"name": name_of(tx, &p), "rows": rows, "more": more, "kept": kept::list(tx, &p)?, "expected": expected::list(tx, &p)?}))
     }).await;
     answer(with_row(&app, &project, read))
 }

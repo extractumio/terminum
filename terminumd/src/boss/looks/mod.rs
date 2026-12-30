@@ -24,7 +24,7 @@ use crate::tasks::schedules;
 use crate::tmux::Server;
 
 pub(super) use answer::{cut, read, turned, OPEN};
-pub(super) use digest::{digest, size};
+pub(super) use digest::{digest, size, span};
 
 /// The look's words: what it is about comes by the prompt hook alone (CLAUDE.md §2).
 pub(super) const WORDS: &str = "Look.";

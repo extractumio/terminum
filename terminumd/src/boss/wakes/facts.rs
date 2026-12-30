@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::quiet::Silence;
 use super::{find, left_out, quiet, tasks_of, Kind, Told, Wake};
 use crate::app::Shared;
-use crate::boss::{journal, lives, reports};
+use crate::boss::{expected, journal, lives, reports};
 use crate::roles::bossasked::{words, LastWords};
 use crate::transcript::turns::Source;
 use crate::transcript::words::Of;
@@ -88,6 +88,9 @@ struct Kept {
 
 struct Session {
     key: String,
+    life: i64,
+    /// it is open in that pane yet, which another may have since
+    open: bool,
     /// when it came to the project from another, whose time its screen and plan may show
     came: Option<i64>,
 }
@@ -102,7 +105,10 @@ pub(super) async fn compose(app: &Shared, project: &str, wakes: Vec<Wake>, most:
         let kept: Vec<Kept> = wakes.into_iter().filter_map(|w| told(tx, &p, w).inspect_err(|error| tracing::warn!(event = "boss.wake", project = %p, %error)).ok()).collect();
         Ok((ops::project_place(tx, &p)?.0, kept, left_out(tx, &p)?))
     }).await?;
-    let facts: Vec<Fact> = futures_util::future::join_all(kept.into_iter().map(|k| seen(app, k))).await.into_iter().flatten().collect();
+    let open = kept.iter().filter_map(|k| k.session.as_ref().filter(|s| s.open).map(|s| (s.key.clone(), s.life))).collect();
+    let its = expected::of_sessions(app, project, open).await?;
+    let its = |k: &Kept| k.session.as_ref().filter(|s| s.open).and_then(|s| its.get(&s.key)).map(|its| its.lines(k.wake.data["mark"].as_i64(), NAMED)).unwrap_or_default();
+    let facts: Vec<Fact> = futures_util::future::join_all(kept.into_iter().map(|k| { let its = its(&k); seen(app, k, its) })).await.into_iter().flatten().collect();
     Ok((!facts.is_empty()).then(|| joined(&name, facts, left, again, most)))
 }
 
@@ -117,6 +123,7 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
     let (least, body) = match wake.kind {
         Kind::Turn => (vec![turn(tx, data)?], None),
         Kind::Report => (vec![report(data)], None),
+        Kind::Over | Kind::Past => (vec![expects(data)], None),
         Kind::Asks => asks(tx, project, data)?,
         Kind::Silent => (Vec::new(), None),
         Kind::Remark => (vec![owners(data, &format!("a remark of {} on row {} of your journal", stamp(wake.at), data["row"]))], None),
@@ -131,10 +138,11 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
     let said = said(tx, project, &wake)?;
     let mut kept = Kept { wake, least, body, subs, session: None, said };
     if let Some(stay) = kept.wake.stay {
-        let there: Option<(String, i64)> = tx.query_row("SELECT l.pane_key, l.id FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1", [stay], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
-        if let Some((key, life)) = there {
-            let tasks = tasks_of(tx, project, &key)?;
-            let run = runs::in_pane(tx, &key)?.is_some_and(|r| r.project == project);
+        let there: Option<(String, i64, bool, bool)> = tx.query_row("SELECT l.pane_key, l.id, l.gone, l.gone = 0 AND EXISTS (SELECT 1 FROM session_stays o WHERE o.life = l.id AND o.project = ?2 AND o.ended_at IS NULL)
+            FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1", (stay, project), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(sql)?;
+        if let Some((key, life, gone, open)) = there {
+            let tasks = if gone { Vec::new() } else { tasks_of(tx, project, &key)? };
+            let run = !gone && runs::in_pane(tx, &key)?.is_some_and(|r| r.project == project);
             let named = named(tasks.iter().map(|t| format!("{} “{}” ({})", t.id, short(&t.title), t.status)).collect());
             kept.least.push(match tasks.is_empty() {
                 true => "It has no open task.".into(),
@@ -144,7 +152,7 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
             if let Some((card, at)) = card {
                 kept.least.push(format!("Your card of it, {}: {}", stamp(at / 1000), journal::line(&card, CARD)));
             }
-            kept.session = Some(Session { came: lives::came_at(tx, project, life)?, key });
+            kept.session = Some(Session { came: lives::came_at(tx, project, life)?, life, open, key });
         }
     }
     Ok(kept)
@@ -167,6 +175,19 @@ fn turn(tx: &Transaction, data: &Value) -> Result<String, String> {
     let whose = if data["by_boss"] == true { "The turn that your text began" } else { "Its turn" };
     let nobody = if data["at_once"] == true { "" } else { ", and no human has typed there since" };
     Ok(format!("{whose} ended {}{how}{nobody}.", stamp(at / 1000)))
+}
+
+/// What became of an expected process, its name the session's own words.
+fn expects(data: &Value) -> String {
+    let (what, until) = (short(data["what"].as_str().unwrap_or_default()), stamp(data["until"].as_i64().unwrap_or_default()));
+    if let Some(over) = data["over"].as_i64() {
+        return format!("Ended: “{what}”, which it expected until {until}: the last of its processes was gone at {}. Whether it did its work, its output says.", stamp(over));
+    }
+    let moves = format!("Mark {0} stands: expect {{mark: \"{0}\", until}} moves it, expect {{mark: \"{0}\", remove: \"yes\"}} removes it.", data["mark"]);
+    match data["runs"].as_str() {
+        Some(runs) => format!("Still running past its time: “{what}”, expected until {until}: {runs}. {moves}"),
+        None => format!("Past its time: “{what}”, expected until {until}; whether it still runs is not known: {}. {moves}", data["unknown"].as_str().unwrap_or_default()),
+    }
 }
 
 /// How a request for a report closed.
@@ -259,11 +280,11 @@ fn asks(tx: &Transaction, project: &str, data: &Value) -> Result<(Vec<String>, O
     Ok((least, Some(Body { title: "The question".into(), lines, cut: false, end: false, whole: format!("get_task {} gives it whole", t.id) })))
 }
 
-/// The fact `kept`, with its session's plan and screen as they are now; none for a session that is at work again, or that a
+/// The fact `kept`, with its session's plan, what `runs` there and its screen as they are now; none for a session that is at work again, or that a
 /// human types in: its wake waits, and passes or comes with a later text.
-async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
+async fn seen(app: &Shared, kept: Kept, runs: Vec<String>) -> Option<Fact> {
     let Kept { wake, mut least, mut body, subs, session, said } = kept;
-    if let Some(Session { key, came }) = &session {
+    if let Some(Session { key, came, open, .. }) = &session {
         if wake.kind == Kind::Turn && wake.data["at_once"] != true && !find::unanswered(app, key).await {
             return None;
         }
@@ -276,24 +297,28 @@ async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
             least.insert(0, silent(&subs));
         }
         // one that closed since is called as it was then
-        let title = Some(crate::page::sent::title_of(app, key)).filter(|t| !t.is_empty()).unwrap_or_else(|| wake.data["title"].as_str().unwrap_or_default().to_string());
+        let title = Some(crate::page::sent::title_of(app, key)).filter(|t| *open && !t.is_empty()).unwrap_or_else(|| wake.data["title"].as_str().unwrap_or_default().to_string());
         least.insert(0, format!("Session {key} “{}”.", short(&title)));
-        if wake.data["how"] != "gone" {
+        if *open && wake.data["how"] != "gone" {
             least.push(plan(app, key, *came));
         }
+        least.extend(runs);
         if let Some((source, of)) = said {
             match words(app, key, source, of).await {
                 LastWords::Said(text) => body = Some(Body { title: "Its last words then, its own account".into(), lines: text.lines().map(str::to_string).collect(), cut: false, end: false, whole: "get_session gives them".into() }),
                 LastWords::NotYet => return None,        // a later beat looks again
                 LastWords::None(why) => least.push(format!("Its last words are not known: {why}.")),
             }
-        } else if wake.kind == Kind::Turn {
-            if let Some((State::Failed, why)) = app.hooks.ended_as(key).filter(|(_, why)| came.is_none() && !why.is_empty()) {
+        } else if wake.kind == Kind::Turn || (*open && matches!(wake.kind, Kind::Over | Kind::Past)) {
+            let ended = wake.kind == Kind::Turn;
+            if let Some((State::Failed, why)) = app.hooks.ended_as(key).filter(|(_, why)| ended && came.is_none() && !why.is_empty()) {
                 least.push(format!("It failed: {}.", short(&why)));
             }
             match screen(app, key, *came).await {
                 Ok(lines) => {
-                    least.push(if labelled(&lines) { "It ended with a status block.".into() } else { "It ended with no status block.".to_string() });
+                    if ended {
+                        least.push(if labelled(&lines) { "It ended with a status block.".into() } else { "It ended with no status block.".to_string() });
+                    }
                     let shown: Vec<String> = lines.iter().map(|l| crate::inputs::text::cut(l, WIDE).to_string()).collect();
                     body = Some(Body { title: "Its screen's last lines".into(), cut: shown != lines, lines: shown, end: true, whole: "get_session gives more".into() });
                 }

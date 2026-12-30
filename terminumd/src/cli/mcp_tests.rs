@@ -62,9 +62,10 @@ fn initialize_answers_the_clients_version_when_known() {
     assert_eq!(ask(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#)["result"]["protocolVersion"], "2025-06-18");
 }
 
-/// A worker's instructions: its own, whole in the first 512 characters, then what it takes from the project's Boss.
+/// A worker's instructions: its own, whole in the first 512 characters, then when to call expect (terminum-boss.md AC-332) and
+/// what it takes from the project's Boss.
 fn worker() -> String {
-    format!("{INSTRUCTIONS}{OF_THE_BOSS}")
+    format!("{INSTRUCTIONS}{LEAVES}{OF_THE_BOSS}")
 }
 
 #[test]
@@ -140,10 +141,10 @@ fn tools_list_has_its_tools_with_schemas_and_hints() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, mcp_meta::listed(Role::Worker).iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>());
     let catalog = catalog();
-    assert_eq!(catalog.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), tool_names());
+    assert_eq!(catalog.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), tool_names().into_iter().chain([EXPECT]).collect::<Vec<_>>());
     for t in &catalog {
         let name = t["name"].as_str().unwrap();
-        if crate::tasks::tools::NAMES.contains(&name) {
+        if crate::tasks::tools::NAMES.contains(&name) || name == EXPECT {
             continue;
         }
         assert_eq!(t["annotations"], json!({"readOnlyHint": name.starts_with("get_"), "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}));
@@ -416,7 +417,7 @@ fn ac174_a_worker_s_session_neither_finds_nor_runs_a_manager_s_tool() {
 fn ac174_a_manager_s_session_finds_and_runs_its_tools() {
     let (e, forward) = (env(Some(TMUX), Some("%3"), None), as_role("manager"));
     let init = asked(&e, &forward, "initialize", json!({}));
-    assert_eq!(init["result"]["instructions"], format!("{INSTRUCTIONS}{MANAGER_INSTRUCTIONS}{OF_THE_BOSS}"));
+    assert_eq!(init["result"]["instructions"], format!("{INSTRUCTIONS}{LEAVES}{MANAGER_INSTRUCTIONS}{OF_THE_BOSS}"));
     assert!(asked(&e, &forward, "tools/list", json!({}))["result"]["tools"].to_string().contains("sessions (the project's sessions"));
     for (query, tool) in [("start a task on an agent", "run_task"), ("add a new agent to the pool", "create_agent"), ("run a schedule now", "run_schedule"), ("promote queued task to front", "promote_queued_task"),
                           ("type text into a session", "send_to_session"), ("close a session", "close_session"), ("what is running", "list_runs"), ("costs statistics", "get_dashboard"),

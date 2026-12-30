@@ -290,7 +290,7 @@ async fn ac333_a_turn_without_a_name_is_terminumd_s() {
 #[tokio::test]
 async fn ac333_after_terminumd_s_restart_a_turn_that_may_have_run_through_it_is_not_the_owner_s() {
     let now = Instant::now();
-    let of = |over| PaneMark { agent: "claude", session: "s".into(), turn: "t1".into(), over, asks: false };
+    let of = |over| PaneMark { agent: "claude", session: "s".into(), turn: "t1".into(), over, asks: false, failed: false };
     // the pane not read yet
     let turns = Turns::default();
     enters(&turns, now);
