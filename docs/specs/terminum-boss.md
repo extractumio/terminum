@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Version | 1.0 |
-| Status | the seat, its caller, its constitution, brief and notes, the journal and its reading of sessions and files built (AC-318…AC-322, AC-330, AC-331), the chapters (AC-325), the wakes and the look (AC-323, AC-324), the expected process (AC-332), the owner's turn and the call on a card (AC-333), the status line and the measure (AC-328, AC-329), the other cases specified, not built: §7 |
+| Status | the seat, its caller, its constitution, brief and notes, the journal and its reading of sessions and files built (AC-318…AC-322, AC-330, AC-331), the chapters (AC-325), the wakes and the look (AC-323, AC-324), the owner's questions and the go-ahead to land (AC-326, AC-327), the expected process (AC-332), the owner's turn and the call on a card (AC-333), the report asked of a session (AC-334), the status line and the measure (AC-328, AC-329); what is open: §7 |
 | Author | Terminum |
 | Date and change log | See the git history of this specification. |
 
