@@ -11,14 +11,14 @@
 //
 //   node web/test/e2e_live.mjs [chromium|webkit] [board|boards|noboards|smoke|incidents|<suite…>]
 //     (needs terminumd built: cd terminumd && cargo build; and ui built: cd ui && npm run build)
-
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { check, inSuite, playwright, ranToItsEnd, recordLivePageError, liveResult, runningIn, shownPane, slack, until, within } from "./check.mjs";
-import { freePort, own, shortTmp } from "./testrun.mjs";
+import { openBoardPage } from "./boardkit.mjs";
+import { freePort, liveSocket, shortTmp } from "./testrun.mjs";
 import { endOnAbort, NO_SIGNALS, stopChild } from "../../ui/test/process-stop.mjs";
 import { liveDrop, livePaste } from "./e2e_livepaste.mjs";
 import { liveQuick } from "./e2e_livequick.mjs";
@@ -54,7 +54,7 @@ if (unknown.length) {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const BIN = process.env.TERMINUMD_BIN ?? path.join(ROOT, "terminumd/target/debug/terminumd");
 // this run's: checks in several worktrees at once never meet, and purge() ends only this run's server
-const PORT = await freePort(), SOCKET = own("tm-test-live");
+const PORT = await freePort(), SOCKET = liveSocket();
 const BASE = `http://127.0.0.1:${PORT}`;
 const UI_BUILD = fs.readFileSync(path.join(ROOT, "ui/.build-id"), "utf8").trim();
 const tmp = fs.mkdtempSync(`${shortTmp()}/tml-`);
@@ -338,7 +338,7 @@ async function wide(browser, name) {
   const bgIs = (p, want) => p.waitForFunction((c) => getComputedStyle(document.documentElement).getPropertyValue("--t-bg").trim() === c, want, { timeout: 5000 });
   const kept = () => JSON.parse(fs.readFileSync(path.join(HOME, "settings.json"), "utf8")).page?.colorScheme ?? null;
   const board = await other.newPage();
-  await board.goto(`${BASE}/kanban/`);
+  await openBoardPage(board, `${BASE}/kanban/`);
   await board.waitForFunction(() => document.documentElement.style.getPropertyValue("--t-bg"), null, { timeout: 5000 });   // its meta came
   const boardOwn = await bg(board);
   await page.click("#menubtn");
