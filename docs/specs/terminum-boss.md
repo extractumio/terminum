@@ -424,6 +424,11 @@ Scenario: AC-326 edge — the owner disagrees
   Then the row counts as reversed (AC-329) and his remark reaches the Boss (AC-321)
   And for 24 hours the Boss's calls that act on that task or session are refused: "The owner decided here."
   And what the Boss had already set going there and has not happened yet is called off with it: its kept texts, its runs waiting for a slot, its cards not confirmed
+
+Scenario: AC-326 edge — the owner writes where the answer went
+  When a human prompts in the session the Boss's answer went into, while its question is its task's last and the task is not DONE
+  Then the same refusal and the same calling off hold there for 24 hours from that prompt
+  And the row does not count as reversed by it, and the Boss gets no remark
 ```
 
 ### AC-327 — The go-ahead to land [MUST / P0]
@@ -440,9 +445,22 @@ Scenario: AC-327 happy path — a landing that reaches production
   Then every text the Boss types and every prompt of a run it starts carries terminumd's second line: "This is no go-ahead to land: a landing here reaches production, and the owner decides."
   And a commit queued for integration (DEP-323) by a run the Boss started, or by a session that took a Boss's text since its last human's prompt, is held in the queue: "Held: the Boss's work; the owner releases it", with Release and Take out on the signed-in page alone
   And so is a commit of a task the Boss created, whoever starts it, and of a run started by a session that took a Boss's text since its last human's prompt; those runs' prompts carry the second line too
+  And so is a commit of a run of a schedule that the Boss, or such a session, made or changed, until a human saves the schedule
+  And so is a commit that changes the same lines as a held one, though its history does not have it: "it changes the same lines of src/import.rs as BILL-12's commit"
   And Release names the commit the page showed: a commit that replaced it in the queue is held anew, with its own checks' result
   And the hold stays with the entry through a Supervisor's take-out and its undo
   And the Boss is woken by the hold and asks the owner (AC-326), the card naming the task, its checks' result and what the landing publishes
+
+Scenario: AC-327 edge — whose the last word in a session is
+  Given a session that took a Boss's text or its run's prompt
+  When a human prompts there, in terminumd's first minute or under the Boss's own first line too
+  Then what it queues from then on is not held
+  But a Boss's run_task that typed nothing leaves the session what it was
+
+Scenario: AC-327 edge — the owner changes the answer
+  Given the Boss read in its brief that a landing does not reach production
+  When the owner answers Yes, and the Boss calls a tool that acts
+  Then the call is refused once with the answer in force: "What you were told of production does not stand any more. A landing on this project's target reaches production: the owner said so. Look at your words again, then call again."
 
 Scenario: AC-327 edge — integration is off
   Given the owner answered Yes and the project's integration is off, so a landing pushes from the session's own shell
@@ -730,7 +748,7 @@ sequenceDiagram
 | AC-321 | Page | No purge: a row goes after its 180 days alone. The rows of a deleted project are read at the panel's address with its ID; no list leads there. | `web/static/bosspanel.js` |
 | AC-318 | Server | Only a project of the server's own machine has a Boss: a host's project is refused at Turn on. | `refused` in `terminumd/src/boss/seat.rs` |
 | AC-322 | Server | A session started before terminum's update has the older instructions, without the paragraph on the Boss's words, until its agent starts anew; a client that cuts a server's instructions short may cut the paragraph. The first line stands in every text. | `OF_THE_BOSS` in `terminumd/src/cli/mcp.rs` |
-| AC-322 | Server | Who typed a text is known in terminumd's memory: when it restarts between the Enter and the prompt's hook, under a second later, the Boss's prompt counts as a human's, as a manager's does. A question Codex asked by its tool that does not wait is known to terminumd's record alone: after a restart a text kept from before it may answer it; so may one in a session of a host whose terminum is older than the mark's word for a question. | `Typed` in `terminumd/src/dispatcher/typed.rs`; `terminumd/src/cli/hookturn.rs` |
+| AC-322 | Server | A question Codex asked by its tool that does not wait is known to terminumd's record alone: after a restart a text kept from before it may answer it; so may one in a session of a host whose terminum is older than the mark's word for a question. | `terminumd/src/cli/hookturn.rs` |
 | AC-323 | Server | A turn's end is what the agent's hooks report: a session without them wakes nobody by its turns, nor does a turn the human cut off with Esc in Claude Code, nor one that ended on a host while terminumd was down. A key at a terminal attached by hand that detached within the 5 minutes is not seen: the wake comes though a human was there. | `terminumd/src/boss/lives.rs`, `at_hand` in `terminumd/src/boss/wakes/find.rs` |
 | AC-323 | Server | Only time in which terminumd saw a subagent silent and its pane's processes idle counts, so another program busy in the pane holds its wake back. One begun before terminumd's restart is forgotten at its session's next event. | `terminumd/src/boss/wakes/quiet.rs` |
 | AC-324 | Server | "No tool call and no output" is what the agents' hooks say: nothing for 15 minutes with no tool under way. One answer written for longer counts as silence; a tool that hangs does not, but a question that waits for a human does. The silence is counted in terminumd's memory: a session whose hooks said nothing since terminumd's start has no such line, while the end of a turn it reported before is told of all the same. | `silent` in `terminumd/src/tmux/hookstate_subs.rs` |
@@ -746,11 +764,6 @@ sequenceDiagram
 | AC-329 | Server | The journal keeps the owner's presses 180 days: where the first Turn on of a Boss from before the update is older, its first day is that of its oldest chapter, and the 28 days before it may hold days of a Boss no trace is left of. | `tasks/schema92.sql` |
 | AC-329 | Server | A task counts for the project it stands in, from its coming there: the waits of one moved away are in no project's numbers. | `waits` in `terminumd/src/boss/measure.rs` |
 | AC-329 | Server | A human's key at a terminal attached by hand is in no input log: a text of the Boss typed within 60 s of one is not counted, though the gate held it back where tmux told of the key (AC-322). A project deleted and made anew has a new ID and starts its measure anew. | `texts` in `terminumd/src/boss/measure.rs` |
-| AC-326 | Server | The owner's words typed in the session's own terminal after the Boss's answer do not count as a reversal: terminumd does not judge what they are about. A comment on the task, its reopening and Wrong do. | `commented` in `terminumd/src/boss/answers.rs` |
-| AC-327 | Server | A schedule that a session the Boss wrote to made or changed, without running it, holds nothing at its later firings. | `terminumd/src/boss/led.rs` |
-| AC-327 | Server | A human's prompt in the first minute after terminumd's start, or one that begins with the Boss's own first line, does not end the mark: the commit is held though a human spoke last, and their next prompt ends it. | `told` in `terminumd/src/boss/led.rs` |
-| AC-327 | Server | The Boss hears that the owner changed the answer on production by its next brief and by a hold's wake alone: between them its own words may go by the old one. What is held, refused and typed goes by the answer in force. | `production` in `terminumd/src/boss/brief.rs` |
-| AC-327 | Server | A Boss's run_task whose prompt terminumd could not type, the box not empty, leaves the session marked as one that took the Boss's words until a human prompts there: its commits are held though it read none. | `told` in `terminumd/src/boss/led.rs` |
 | AC-332 | Server | How an agent starts its commands and its helpers is measured with Claude Code and Codex on Linux (§9), not on a Mac or a host: where another version starts a helper later than 3 s in a group of its own, it counts as left running until a mark holds it. A command that an agent runs in its own group, or a shared Codex app-server for it, is seen only where `pids` names it. | `left` in `terminumd/src/boss/expected/left.rs` |
 | AC-332 | Server | A session started before terminum's update has the older instructions, without the paragraph on `expect`, until its agent starts anew; the Boss marks what it left. | `LEAVES` in `terminumd/src/cli/mcp_expect.rs` |
 
@@ -907,13 +920,14 @@ for a text under way, so nothing is typed after that press. Besides what drops a
 another conversation is believed at the second try in a row, for a program may speak for the pane a moment; a pane with no agent in
 front keeps it, for the agent may start again; a question the agent asked in its own window after the text was sent keeps it, for
 the text would answer what the Boss has not read; so does a run of the session that is only starting; a prompt terminumd did not hear
-of, during its own restart, counts as a human's, and so does any prompt in its first minute, which may hide one. A text terminumd was typing as it stopped is never typed again: its row says that its
+of, during its own restart, counts as a human's, and so does any prompt in its first minute, which may hide one. What terminumd types is known by
+its words' digest, kept in `typed-prompts.json` of the state folder before their Enter, so the terminumd started after it knows its own prompt from a human's. A text terminumd was typing as it stopped is never typed again: its row says that its
 words may be in the session; one the store failed on before the paste stays kept. A question that no human answered, of the session's task or asked in its conversation by a task it let
 go since, refuses the call and drops the kept text (AC-326). To
 Dispatcher a Boss's prompt starts a turn and is no new work: it reopens no task and answers no question.
 Store: table `boss_texts` (`tasks/schema86.sql`), one row a pane. Routes: the journal's answer carries `kept`; `DELETE
 /api/task-projects/{id}/boss/texts/{text}`, a signed-in page's alone, is Cancel. Code: `terminumd/src/roles/bosssend.rs`,
-`typing.rs` and `kept.rs` in `terminumd/src/boss/`, `terminumd/src/dispatcher/gate/session.rs`, `web/static/bosspanel.js`.
+`typing.rs` and `kept.rs` in `terminumd/src/boss/`, `terminumd/src/dispatcher/gate/session.rs`, `terminumd/src/dispatcher/typed.rs`, `web/static/bosspanel.js`.
 
 **Cards (AC-326).** A card is one row, written with the end of its call's row of the journal; its fields are the owner's to read, a secret in
 them left out by its shape. It is a line of the banner until it is closed there and counts among what waits until it is answered. The
@@ -975,26 +989,46 @@ it counts, and one that failed to start answered nothing, so the question waits 
 answer, goes before the Boss's waiting one. Reversed: a human's comment while that question is the task's last and the task is not DONE, one that came as the answer was
 on its way among them, their taking it out of DONE, or Wrong; a RUN they were only offered a place in the queue for reverses nothing. Their words are the remark, cut at a remark's length. For 24 hours the Boss's calls on that task, on those its
 run goes on with and into that session are refused; its kept texts and its waiting runs there end at once, and a run whose first prompt is not typed yet ends with a word of why; a human's own waits stay.
+A human's prompt in the session an answer went into is no reversal: terminumd does not judge what it is about, and a "thanks" would count against the Boss. It leaves the task and the
+session to them for a day all the same, so the Boss is held back without need where the prompt was about something else (`boss_answers.prompted_at`, `tasks/schema95.sql`).
 Store: `boss_answers`, `boss_texts.answer`. Route: `POST …/boss/journal/{row}/wrong`, a signed-in page's alone. Code: `terminumd/src/boss/answers.rs`.
 
 **Whose work it is (AC-327).** Kept as it happens, by the agent's conversation: a mark from the Boss's text or its run's prompt until a human's next prompt
-there, however it was typed there, a human's typed answer to its question among them. A human's run that goes on in that conversation lifts the mark while it starts, and ends it once
+there, however it was typed there, a human's typed answer to its question among them. A prompt that is the Boss's text word for word, blanks aside, leaves the mark, whoever sent it:
+the hook of a text may come late, or another hand press its Enter. Any other prompt under the Boss's first line is a human's, and so is one of terminumd's first minute, but where the file of what
+it typed is not there. A run_task of the Boss's that tmux took nothing of takes its mark back; one whose words may have gone in leaves it. A human's run that goes on in that conversation lifts the mark while it starts, and ends it once
 its agent took the prompt: one that did not start changes nothing. A run is the Boss's work when the Boss started it, when such a session did, by run_task,
 a schedule's run or Auto-Dispatcher's round, or when it goes on from one that was; a task is when the Boss created it. The mark goes
-through a wait for a slot and a restart of terminumd. What the store does not know, a run, a manager's wait or run_now, or a commit of before the upgrade in a project that ever had a Boss among
+through a wait for a slot and a restart of terminumd. A schedule has it from the Boss, or a session that took its words, that made or changed it, until a human saves it,
+unchanged too: another agent's change leaves it, for the words of before may stand. A run of the Boss's that did not start stays the Boss's, and the run that goes on from it. The schedules of
+before the upgrade an agent saved last, once the project had a Boss, have it too. What the store does not know, a run, a manager's wait or run_now, or a commit of before the upgrade in a project that ever had a Boss among
 it, counts as the Boss's work; an unanswered or unread question about production counts as Yes.
 
 **The hold (AC-327).** It stands on the commit, not on its place in the queue: queued by whomever, taken out, put back or queued again, the same commit is held until it is
-released, and one that replaces it, or one that carried it, is held for the same reason, for the same changes may stand in it under another name. Held work copied into a commit of its own before
-anything replaced it is not seen. A queued commit whose history carries a held one, not yet in the target, is held with it and says so; it is free once the target has that one. Prepare and Verify
+released, and one that replaces it, or one that carried it, is held for the same reason, for the same changes may stand in it under another name. A queued commit whose history carries a held one, not yet in the target, is held with it and says so; it is free once the target has that one. Prepare and Verify
 run on a held commit, so its card, the Boss and the owner have its checks' result; no batch takes it, and it holds none behind it back.
 A batch is parted by the hold as it is chosen, again just before each publish, and after a publish's target moved: a green candidate with a commit held since is built anew
 without it, and one whose fix is, or carries, a held commit is not published. Whether a landing reaches production is read last, after every other look; a push begun by then goes. What git cannot say is an error the column's head shows, and nothing is published. The hold's
 wake goes once a commit, when its checks have ended, and says what the owner answered of production by then, which the brief may not know. Release and Take out are a signed-in page's; an agent's withdraw and move, the
 Supervisor's take-out alone excepted, are refused on a held entry, its integrate only puts another commit in the place, and a manager's message in its session does not take it out. Release names the commit the page showed and is refused when another is in the queue; it releases
 with it the held commits its history carries. Answering that a landing does not reach production frees what is held; answering Yes holds again what was not released.
-Store: `boss_told`, `runs.led`, `boss_commits`, `integration_entries.carries` (`tasks/schema89.sql`). Route: `POST /api/integration/task/{id}/release` {commit}. Code:
+Store: `boss_told`, `runs.led`, `boss_commits`, `integration_entries.carries` (`tasks/schema89.sql`), `schedules.led` (`tasks/schema95.sql`). Route: `POST /api/integration/task/{id}/release` {commit}. Code:
 `terminumd/src/boss/led.rs`, `terminumd/src/integrate/held.rs`.
+
+**The same change in another commit (AC-327).** Held work may be copied, by a squash or a cherry-pick, into a commit whose history does not have it. So what each commit
+still changes on the target, by git's own merge of the two, is compared with what each held commit of the project not in the target changes: a commit waits with
+the held one when, anywhere in the same file, it adds a line that the held one puts there as new to the file, or takes out one that the held one takes out of it for good; where a place
+the held one changes has no such line, all its lines count; a file without lines, a mode or a new name counts by its path. Blank lines tell nothing. A batch's fix and each commit are compared again before every publish. Each held commit is kept in the project's
+repository under `refs/terminum/held/` until it is released, so it can be compared once its branch is gone. The owner's Release frees the copy with
+it; a hold of its own, by its history, stands beside.
+Held without need: a commit of nobody's that happens to put in the same new line at the same place, or edits a line the held one takes out, and one that shares what the held
+one was built on and nobody landed. Not seen: work written anew in other words, or moved into another file; a part whose lines
+the file had elsewhere already; a copy that landed before the held commit was queued. Code: `terminumd/src/integrate/copied.rs`, `integration_entries.same_in`.
+
+**The answer on production (AC-327).** What is held, refused and typed goes by the answer in force. The Boss's own words go by what it was told: its brief says it, and the chapter keeps what it said
+once the conversation went on after it (`boss_chapters.landing`). The first call that acts, a note aside, while that is not the answer in force is refused with the one that is, and the chapter keeps that; a hold's
+wake says it too, and the refusal comes all the same. Not seen: a second call sent in the same moment as the refused one, and what the Boss says in its own window with
+no call. A card's Confirm runs what the owner read. Code: `goes_by` in `terminumd/src/boss/brief.rs`.
 
 **Knowing a session.** Cheapest first, and the Boss's default text says so: what terminumd already
 keeps or reads in one look at a transcript's end (the plan, the last turn's last words, the Boss's

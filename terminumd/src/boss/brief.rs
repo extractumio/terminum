@@ -129,11 +129,21 @@ pub(super) fn production(tx: &Transaction, project: &str) -> Result<&'static str
     })
 }
 
+/// Refused, once, where the chapter that goes on was told another answer on production than the one in force: what the call
+/// says may go by that. The refusal tells it (AC-327).
+pub(crate) fn goes_by(tx: &Transaction, project: &str) -> Result<(), String> {
+    let landing = production(tx, project)?;
+    let anew = tx.execute("UPDATE boss_chapters SET landing = ?2 WHERE project = ?1 AND ended_at IS NULL AND landing <> ?2", (project, landing)).map_err(sql)? > 0;
+    if anew { Err(format!("What you were told of production does not stand any more. {landing} Look at your words again, then call again.")) } else { Ok(()) }
+}
+
 /// What the store holds of a brief: its chapter, the words before the records, and the records in their order.
 struct Kept {
     chapter: i64,
     /// it was read in this chapter before
     again: bool,
+    /// what it says of production
+    landing: &'static str,
     first: String,
     records: Vec<(String, Vec<Value>)>,
 }
@@ -149,7 +159,7 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, found: i64) -> Resu
         Your constitution, the owner's text. It stands above everything else you read.\n\n{}\n\n---\n\n", stamp(began), stamp(now), constitution::whole(tx, project)?);
     let (rows, left) = journal::since(tx, project, now - DAY, JOURNAL_MOST, found)?;
     let older = if left > 0 { format!(", its {left} oldest rows left out") } else { String::new() };
-    Ok(Kept { chapter, again: was_read(tx, chapter)?, first, records: vec![
+    Ok(Kept { chapter, again: was_read(tx, chapter)?, landing, first, records: vec![
         ("The note your conversation before this one left you".into(), chapters::before(tx, project, chapter)?.into_iter().map(Value::from).collect()),
         ("Your working state, the notes you kept, the oldest first".into(), notes::list(tx, project)?),
         ("The owner's answers of the last day to your questions, the oldest first".into(), cards::of_brief(tx, project, now)?.into_iter().filter(|c| !c["answer"].is_null()).collect()),
@@ -165,6 +175,8 @@ fn was_read(tx: &Transaction, chapter: i64) -> Result<bool, String> {
 pub(super) struct Answered {
     chapter: i64,
     conversation: String,
+    /// what it said of production
+    landing: &'static str,
     /// the wakes whose facts it told
     told: Option<wakes::Told>,
     /// the conversation went on: the store is about to have it, and nothing takes that back
@@ -228,7 +240,7 @@ pub(crate) fn went_on(app: &Shared, project: &str, conversation: Option<&str>) -
 
 /// The brief `answered` reached the Boss.
 fn arrived(tx: &Transaction, project: &str, answered: &Answered, at: i64) -> Result<(), String> {
-    let read = tx.execute("UPDATE boss_chapters SET brief = 'read' WHERE id = ?1 AND brief = 'owed'", [answered.chapter]).map_err(sql)? == 1;
+    let read = tx.execute("UPDATE boss_chapters SET brief = 'read', landing = ?2 WHERE id = ?1 AND brief = 'owed'", (answered.chapter, answered.landing)).map_err(sql)? == 1;
     match &answered.told {
         Some(told) if read => wakes::given(tx, project, told, "Given to the Boss with its brief.", at),
         _ => Ok(()),
@@ -271,7 +283,7 @@ pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> R
         // what changed while they were gathered comes with a prompt instead
         let facts = match woke { Some(facts) if wakes::stand(tx, &p, &facts.told)? => Some(facts), _ => None };
         let (text, told) = facts.map(|f| (f.text, f.told)).unzip();
-        all.of.insert(p.clone(), Answered { chapter: kept.chapter, conversation: seat::talk(tx, &p)?.unwrap_or_default(), told, went: false });
+        all.of.insert(p.clone(), Answered { chapter: kept.chapter, conversation: seat::talk(tx, &p)?.unwrap_or_default(), landing: kept.landing, told, went: false });
         Ok(text)
     }).await?;
     if let Some(facts) = facts {

@@ -24,3 +24,8 @@ ALTER TABLE boss_told ADD COLUMN words TEXT;
 
 -- When a human last prompted in the session an answer of the Boss's went into: unix seconds.
 ALTER TABLE boss_answers ADD COLUMN prompted_at INTEGER;
+
+-- What the Boss was last told in its chapter of whether a landing reaches production; NULL: nothing yet. Of a brief read
+-- before this was kept it is not known: its next act is told.
+ALTER TABLE boss_chapters ADD COLUMN landing TEXT;
+UPDATE boss_chapters SET landing = '' WHERE ended_at IS NULL AND brief = 'read';
