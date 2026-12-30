@@ -34,7 +34,8 @@ pub fn clear_sockets(dir: &Path) -> usize {
         .count()
 }
 
-/// At a start and each day: the store's old copies, the Boss's journal past its 180 days (terminum-boss.md AC-321), the
+/// At a start and each day: the store's old copies, the Boss's journal past its 180 days (terminum-boss.md AC-321), with what
+/// the write-ahead log holds of it, the
 /// temporary files a killed write left beside the state files, and the project folders nothing wrote for long.
 pub async fn daily(app: Shared) {
     loop {
@@ -46,6 +47,7 @@ pub async fn daily(app: Shared) {
                 Ok(rows) => tracing::info!(event = "upkeep.journal", rows, "rows of the Boss's journal older than 180 days removed"),
                 Err(error) => tracing::warn!(event = "upkeep.journal", %error),
             }
+            a.tasks.checkpoint();                        // what went now, and what a reader held at the last purge
             let (folders, in_folders) = a.sent.sweep();
             let leftovers = in_folders + [&a.cfg.dir, &a.cfg.home].iter().map(|dir| crate::config::sweep_leftovers(dir)).sum::<usize>();
             if leftovers > 0 {

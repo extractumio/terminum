@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The Boss's journal (`terminum-boss.md` AC-321): terminumd's own row for each act of the Boss and each event of its
 //! seat. An act's row is opened before the act runs, and its end is written with the act: in the same transaction where
-//! the act is one. The store itself (schema82.sql) lets a row take its end once and refuses every other change of it,
-//! and its deletion for 180 days; nothing here but `prune` deletes one.
+//! the act is one. The store itself (schema82.sql, schema96.sql) lets a row take its end once and refuses every other
+//! change of it, and its deletion for 180 days but by the owner's purge (purge.rs); nothing here but `prune` deletes one.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -29,6 +29,10 @@ pub(crate) const ACT: &str = "act";
 pub(super) const WAKE: &str = "wake";
 pub(super) const LOOK: &str = "look";
 const SEAT: &str = "seat";
+/// The owner's purge: while such a row has no end, the store lets rows made before it go.
+const PURGE: &str = "purge";
+/// The event of a project's end, which tells its name.
+const DELETED: &str = "Project deleted";
 
 /// A row as it is opened.
 #[derive(Default)]
@@ -108,14 +112,52 @@ pub(super) fn seat(tx: &Transaction, project: &str, what: &str, cause: &str, at:
     done(tx, row, "", None, at)
 }
 
-/// The rows older than the 180 days the store keeps them, with their remarks: how many.
+/// `project`, called `name`, is deleted: the last row of its journal, where it has one, says which project it was.
+pub(crate) fn deleted(tx: &Transaction, project: &str, name: &str, at: i64) -> Result<(), String> {
+    if !tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_journal WHERE project = ?1)", [project], |r| r.get(0)).map_err(sql)? {
+        return Ok(());
+    }
+    let row = open(tx, project, &New { kind: SEAT, what: DELETED, ..New::default() }, at)?;
+    done(tx, row, name, None, at)
+}
+
+/// The name `project` had when it was deleted, where a row of its journal says so still.
+pub(super) fn last_name(tx: &Transaction, project: &str) -> Result<Option<String>, String> {
+    tx.query_row("SELECT result FROM boss_journal WHERE project = ?1 AND kind = ?2 AND what = ?3 ORDER BY id DESC LIMIT 1", (project, SEAT, DELETED), |r| r.get(0)).optional().map(Option::flatten).map_err(sql)
+}
+
+/// The owner purges `project`'s journal: the row that says so, to be ended in the same transaction.
+pub(super) fn purging(tx: &Transaction, project: &str, at: i64) -> Result<i64, String> {
+    open(tx, project, &New { kind: PURGE, what: "Journal purged", why: Some("by the owner"), lasting: true, ..New::default() }, at)
+}
+
+/// When `project`'s journal was last purged: what is counted from its rows is known from then on alone (AC-329).
+pub(super) fn purged(tx: &Transaction, project: &str) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT max(at) FROM boss_journal WHERE project = ?1 AND kind = ?2", (project, PURGE), |r| r.get(0)).map_err(sql)
+}
+
+/// The rows older than the 180 days the store keeps them, with what hangs on them: how many.
 pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     let old: i64 = tx.query_row("SELECT unixepoch() - 180 * 86400", [], |r| r.get(0)).map_err(sql)?;
-    tx.execute("DELETE FROM boss_remarks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
+    // but for an answer whose day after the owner took it back, or prompted there, is not over (answers.rs, `acts`), and
+    // the row that names a deleted project, which goes last
+    let ids = ops::rows(tx, "SELECT j.id FROM boss_journal j WHERE j.at <= ?1
+        AND NOT EXISTS (SELECT 1 FROM boss_answers a WHERE a.row = j.id AND max(coalesce(a.reversed_at, 0), coalesce(a.prompted_at, 0)) > unixepoch() - 86400)
+        AND NOT (j.kind = ?2 AND j.what = ?3 AND EXISTS (SELECT 1 FROM boss_journal n WHERE n.project = j.project AND n.at > ?1))", (old, SEAT, DELETED), |r| r.get(0))?;
     super::wakes::prune(tx, old)?;
-    tx.execute("DELETE FROM boss_looks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
-    tx.execute("DELETE FROM boss_answers WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
-    tx.execute("DELETE FROM boss_journal WHERE at <= ?1", [old]).map_err(sql)
+    tx.execute("DELETE FROM boss_answers WHERE row IN (SELECT value FROM json_each(?1))", [json!(ids).to_string()]).map_err(sql)?;
+    drop_rows(tx, &ids)
+}
+
+/// The rows `ids` go, with their remarks, a look's tokens and the words a told wake kept; that the event was told of stays,
+/// so none wakes the Boss twice. How many went.
+pub(super) fn drop_rows(tx: &Transaction, ids: &[i64]) -> Result<usize, String> {
+    let ids = json!(ids).to_string();
+    let step = |change: &str| tx.execute(&format!("{change} IN (SELECT value FROM json_each(?1))"), [&ids]).map_err(sql);
+    step("DELETE FROM boss_remarks WHERE row")?;
+    step("DELETE FROM boss_looks WHERE row")?;
+    step("UPDATE boss_wakes SET data = '{}' WHERE state <> 'waiting' AND row")?;
+    step("DELETE FROM boss_journal WHERE id")
 }
 
 /// Every row and remark with all their columns, as one number.
@@ -163,7 +205,7 @@ impl Show {
             Show::Acts => "kind = 'act'".into(),
             Show::Plan => format!("kind = 'look' AND result = '{ON_PLAN}'"),
             Show::Wakes => "kind = 'wake'".into(),
-            Show::Seat => "kind = 'seat'".into(),
+            Show::Seat => "kind IN ('seat', 'purge')".into(),
         }
     }
 }
@@ -248,7 +290,7 @@ pub(super) fn remark(tx: &Transaction, project: &str, row: i64, text: &str, at: 
     }
     let kept = tx.execute("INSERT INTO boss_remarks (row, text, at) SELECT id, ?3, ?4 FROM boss_journal WHERE id = ?1 AND project = ?2", (row, project, &text, at)).map_err(sql)?;
     if kept == 0 {
-        return Err("That row is gone: rows are kept 180 days.".into());
+        return Err("That row is gone: it was purged, or its 180 days are over.".into());
     }
     let id = tx.last_insert_rowid();
     super::wakes::remarked(tx, project, row, id, &text, at)?;

@@ -55,6 +55,31 @@ pub(in crate::boss) fn ends(tx: &Transaction, session: &str, turn: &str, how: &'
     over(tx, session, End::Turn(turn.into(), how), at)
 }
 
+/// A task of Billing's that waits with `question` for its owner: its ID, and the question's.
+pub(in crate::boss) fn asks_human(tx: &Transaction, question: &str) -> Result<(String, String), String> {
+    let t = ops::create(tx, HUMAN, NewTask { title: question.into(), project: Some("b".into()), ..Default::default() }, NOW)?;
+    let event = ops::log(tx, &t.key, crate::tasks::store::DISPATCHER, "comment", question, Some(&json!({"questions": true, "question": {"kind": "operational"}})), ops::now())?;
+    ops::move_to(tx, crate::tasks::store::DISPATCHER, &t.id, "WAIT FOR HUMAN", ops::now())?;
+    Ok((t.id, event))
+}
+
+/// The end of one and the same turn wakes the Boss, which is told of it: whether it was news.
+pub(in crate::boss) fn told_turn(tx: &Transaction) -> Result<bool, String> {
+    let event = Event { kind: Kind::Turn, of: "1:p1".into(), stay: None, session: Some("api".into()), task: None, data: json!({"words": "a screen's last lines"}), at: NOW };
+    let news = raise(tx, "b", &event, ops::now())?;
+    if news { end(tx, one_of(tx, "turn")?, "given", "Given to the Boss with a prompt.", ops::now())?; }
+    Ok(news)
+}
+
+fn one_of(tx: &Transaction, kind: &str) -> Result<i64, String> {
+    tx.query_row("SELECT id FROM boss_wakes WHERE kind = ?1", [kind], |r| r.get(0)).map_err(sql)
+}
+
+/// What the wakes that wait hold to tell.
+pub(in crate::boss) fn words_waiting(tx: &Transaction) -> Result<String, String> {
+    Ok(waiting(tx, "b")?.iter().map(|w| w.data.to_string()).collect())
+}
+
 /// The kinds of the wakes that wait and still have their cause.
 pub(in crate::boss) fn waiting_kinds(tx: &Transaction, at: i64) -> Result<Vec<String>, String> {
     Ok(standing(tx, "b", at)?.iter().map(|w| w.kind.word().to_string()).collect())

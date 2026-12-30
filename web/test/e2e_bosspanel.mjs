@@ -8,7 +8,7 @@ import { contrast } from "../static/contrast.js";
 import { LIGHT, openPage, ORIGIN, shot, SIZES, THEME } from "./fake.mjs";
 
 const NOW = new Date().setHours(12, 0, 0, 0) / 1000, DAY = 86_400;   // noon: no row of today's falls on yesterday
-const row = (id, kind, what, extra = {}) => ({ id, kind, what, at: NOW - (100 - id), task: null, session: null, why: null, typed: null, outcome: "done", result: null, lasting: false, remarks: [], ...extra });
+export const row = (id, kind, what, extra = {}) => ({ id, kind, what, at: NOW - (100 - id), task: null, session: null, why: null, typed: null, outcome: "done", result: null, lasting: false, remarks: [], ...extra });
 const ROWS = [
   row(9, "act", "send_to_session", { session: "api", why: "The build is red.", typed: "Run the tests again.\nThen stop.", result: "Sent.", lasting: true }),
   row(8, "act", "stop_task", { task: "BILL-4", why: "It loops.", outcome: "refused", result: "Not run: this turn is not the owner's.", look: NOW - 95 }),
@@ -25,7 +25,7 @@ const OF = { "": () => true, acts: (r) => r.kind === "act", plan: (r) => r.kind 
 const json = (r, data, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
 
 /** A press answered when the test says: `gate.open()`. */
-function gate() {
+export function gate() {
   let open;
   const shut = new Promise((done) => { open = done; });
   return { shut, open };
@@ -134,7 +134,7 @@ async function thePanel(browser, name, size, device) {
       const older = url.searchParams.has("before");
       const rows = older ? [row(1, "act", "add_comment", { at: NOW - 3 * DAY - 90, task: "BILL-1", why: "Asked.", result: "Comment kept on BILL-1." })] : structuredClone(state.rows.filter(OF[url.searchParams.get("show") ?? ""]));   // as they stand at the ask
       await held;
-      return json(r, { name: state.name, rows, more: state.more && !older, row: state.row, kept: state.kept, expected: state.expected });
+      return json(r, { name: state.name, gone: !state.name, rows, more: state.more && !older, row: state.row, kept: state.kept, expected: state.expected });
     });
     for (const [what, list] of [["texts", "kept"], ["marks", "expected"]]) await page.route(`**/api/task-projects/b/boss/${what}/*`, (r) => {
       const id = new URL(r.request().url()).pathname.split("/").at(-1);
@@ -175,7 +175,7 @@ async function thePanel(browser, name, size, device) {
     await mark();
     await page.click("#bossagain");
     check(`AC-321 ${at} a remark begun is there after a refresh`, await anew() && await field.inputValue() === "Ask me first." && await field.isVisible());
-    state.fail = "That row is gone: rows are kept 180 days.";
+    state.fail = "That row is gone: it was purged, or its 180 days are over.";
     await first.getByRole("button", { name: "Save remark" }).click();
     check(`AC-321 ${at} a refused remark says why and keeps its words`, await until(async () => (await error()) === state.fail, 3000) && await field.inputValue() === "Ask me first." && !await field.evaluate((f) => f.readOnly));
     await shot(page, `boss-panel-remark-${name}-${size}`);

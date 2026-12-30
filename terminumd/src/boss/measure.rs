@@ -6,7 +6,7 @@
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
-use super::answers;
+use super::{answers, journal};
 use crate::dashboard::median;
 use crate::dispatcher::usage::Totals;
 use crate::tasks::ops::{rows, sql};
@@ -53,6 +53,7 @@ pub(super) fn numbers(tx: &Transaction, project: &str, now: i64) -> Result<Value
     let Some((Some(first), counted_from, is_on)) = seat else { return Ok(json!({"on_since": null})) };
     let (waits, board, presses) = (waits::waits(tx, project)?, board(tx, project)?, presses(tx, project)?);
     let log = log(tx)?.max(counted_from);
+    let looked = journal::purged(tx, project)?.or(Some(first));     // a purge takes the looks before it, never the presses
     let on = |span: Span| on_for(first, &presses, is_on, span);
     let periods = PERIODS.map(|days| {
         let span = Span { from: first.max(now - days * DAY), to: now };
@@ -61,7 +62,10 @@ pub(super) fn numbers(tx: &Transaction, project: &str, now: i64) -> Result<Value
             "waits": span.told(board, |span| Ok(waited(&waits, span)))?,
             "answers": span.told(counted_from, |span| answered(tx, project, span))?,
             "texts": span.told(log, |span| texts(tx, project, span))?,
-            "looks": looks(tx, project, span, on(span))?,
+            "looks": span.told(looked, |known| {
+                let told = looks(tx, project, known, on(known))?;
+                Ok(if known.from > span.from && told["count"] == 0 { Value::Null } else { told })
+            })?,
             "spent": span.told(counted_from, |span| spent(tx, project, span, on(span)))?,
         }))
     }).into_iter().collect::<Result<Vec<Value>, String>>()?;
@@ -129,7 +133,8 @@ fn texts(tx: &Transaction, project: &str, span: Span) -> Result<Value, String> {
         (project, span.from * 1000, span.to * 1000, LONGEST, HANDS_OFF), |r| Ok(json!({"count": r.get::<_, i64>(0)?, "at_a_key": r.get::<_, i64>(1)?}))).map_err(sql)
 }
 
-/// The looks the Boss took: a day, and on average the tokens of those whose tokens were read.
+/// The looks the Boss took: a day, and on average the tokens of those whose tokens were read; none where a purge took the
+/// journal's rows of the period and no look came since.
 fn looks(tx: &Transaction, project: &str, span: Span, on: i64) -> Result<Value, String> {
     let (count, read, sum) = tx.query_row("SELECT count(*), count(l.output), coalesce(sum(l.input), 0), coalesce(sum(l.output), 0), coalesce(sum(l.cache_write), 0), coalesce(sum(l.cache_read), 0)
         FROM boss_journal j JOIN boss_looks l ON l.row = j.id WHERE j.project = ?1 AND j.kind = 'look' AND j.at >= ?2 AND j.at < ?3", (project, span.from, span.to), |r| {

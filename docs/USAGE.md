@@ -689,6 +689,9 @@ by terminum's tools alone: it has no shell and no other tool.
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
   its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row and tells the Boss; a look's row has its answer and the tokens it took. No agent changes or deletes a
   row; terminum keeps them 180 days, also when the Boss is off.
+- **Empty its journal**: **Purge…** beside Decisions says how many rows go, until which day, and what stays, such as a call still running or an
+  answer you may still reverse. **Purge N rows** cannot be undone, and leaves a row of itself. **Deleted projects** below the rows
+  links the journals of projects you deleted.
 - **Run the project through it**: type in its session on terminum's page, and until that answer ends the Boss has a manager's tools: the
   project's setup, routines, the pool's agents, runs stopped, sessions closed (yours too), your tasks archived. Words typed in another terminal
   do not count.
