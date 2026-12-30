@@ -18,7 +18,7 @@ const billing = (boss) => [{ id: "b", name: "Billing", color: 0, host: null, dir
 const LONG = { ...ON, says: "The Boss's conversation is long", press: "restart" };
 const STARTING = { ...ON, says: "Starting a new chapter…", press: null };
 const CUT = { ...ON, says: "A new chapter was cut short: what you typed around 10:15 may not have reached the Boss.", press: null };
-const NOTE = "We were at the refunds; the owner knows.\nNext the importer.";
+const NOTE = `We were at the refunds; the owner knows.\nNext the importer${", then its tests".repeat(20)}.`;
 const CHAPTERS = [{ number: 2, session: "s2", cause: "its agent exited", began_at: 1_790_000_000, ended_at: null, note: null }, { number: 1, session: "s1", cause: "turned on", began_at: 1_789_990_000, ended_at: 1_790_000_000, note: NOTE }];
 const REFUSED = "That is the project's Boss: only the owner types into it, and nobody closes it.";
 const json = (r, data, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
@@ -101,7 +101,8 @@ async function theRow(browser, name, size, device) {
     await until(() => page.evaluate(() => document.getElementById("lastlines").open), 3000);
     const chapters = await page.textContent("#lastlinestext");
     check(`AC-318 ${at} Past chapters lists them, the one that runs first`, /^2 · .* – now · its agent exited\n/.test(chapters) && /\n1 · .* · turned on\n/.test(chapters), chapters);
-    check(`AC-325 ${at} each by its number, with the note it left`, chapters.endsWith(`turned on\n${NOTE}`), chapters);
+    const fits = await page.evaluate(() => { const t = document.getElementById("lastlinestext"); return t.scrollWidth <= t.clientWidth; });
+    check(`AC-325 ${at} each by its number, with the note it left, its lines broken in the window`, chapters.endsWith(`turned on\n${NOTE}`) && fits, chapters);
     await shot(page, `boss-chapters-${name}-${size}`);
     await page.click("#lastlinesclose");
     for (const sure of ["#confirmbox button[value=cancel]", "#confirmok"]) {

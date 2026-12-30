@@ -18,7 +18,7 @@ export const forYouUrl = (project) => `${panelUrl(project)}#foryou`;
 /** The path of a project's Boss at terminumd. */
 export const bossUrl = (project) => `/api/task-projects/${encodeURIComponent(project)}/boss`;
 
-/** `menu`: the list's menu box (menubox.js); `showText(heading, meta, body)`: a large window of plain text. */
+/** `menu`: the list's menu box (menubox.js); `showText(heading, meta, body, prose)`: a large window of plain text. */
 export function bossMenu({ list, projects, menu, showText, say }) {
   const of = (li) => projects().find((p) => p.id === li.dataset.boss && p.boss);
   const tried = async (act) => { try { await act(); } catch (e) { say(e.message); } };
@@ -32,7 +32,7 @@ export function bossMenu({ list, projects, menu, showText, say }) {
     }),
     chapters: (p) => tried(async () => {
       const { chapters } = await api(bossUrl(p.id));
-      showText(`${p.name} · Boss: past chapters`, "Newest first", chapters.map(chapterLine).join("\n\n") || NO_CHAPTERS);
+      showText(`${p.name} · Boss: past chapters`, "Newest first", chapters.map(chapterLine).join("\n\n") || NO_CHAPTERS, true);
     }),
   };
 
