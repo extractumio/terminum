@@ -301,6 +301,14 @@ fn turn_stands(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, o: 
     if stands { turned(tx, number, turn, how, &o.running, o.at) } else { Ok(()) }
 }
 
+/// Whether the last turn of the conversation its agent calls `session` ended asking something, by the hooks of any time.
+/// `turn`: the one its pane is at, where that is known. As in `turn_stands`, one whose beginning was not heard is newer:
+/// it left that question behind.
+pub(crate) fn asks(tx: &Transaction, session: &str, turn: Option<&str>) -> Result<bool, String> {
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM last_turns t JOIN conversations c ON c.id = t.conversation WHERE c.session = ?1 AND t.how = 'asks'
+        AND (?2 IS NULL OR ?2 = t.turn OR EXISTS (SELECT 1 FROM conversation_turns b WHERE b.conversation = c.id AND b.turn = ?2)))", (session, turn), |r| r.get(0)).map_err(sql)
+}
+
 /// The number of the conversation `agent` calls `session`.
 fn number(tx: &Transaction, agent: &str, session: &str) -> Result<Option<i64>, String> {
     tx.query_row("SELECT id FROM conversations WHERE agent = ?1 AND session = ?2", (agent, session), |r| r.get(0)).optional().map_err(sql)

@@ -3,7 +3,8 @@
 """A project's Boss types into its project's sessions (terminum-boss.md AC-322) against a private terminumd and tmux,
 scripts/fake_seat.cjs in the seat, scripts/fake_agent.py in the sessions: into one the human opened and into a worker's of
 Dispatcher's, under terminumd's first line; refused in a shell; kept while the agent works, over terminumd's restart, and
-typed once; the human first: a draft holds it, their prompt drops it; Cancel; dropped as the Boss is turned off.
+typed once; never as the answer to a question a Codex asked before that restart; the human first: a draft holds it, their
+prompt drops it; Cancel; dropped as the Boss is turned off.
 
     python3 scripts/e2e_boss_typing.py      (needs terminumd built: cd terminumd && cargo build)
 
@@ -38,23 +39,23 @@ FAKE = Path(__file__).with_name("fake_agent.py")
 
 
 class Session:
-    """A pane of the project with the stand-in for Claude Code in front, which writes down each prompt it takes."""
+    """A pane of the project with the stand-in for Claude Code, or Codex, in front, which writes down each prompt it takes."""
 
-    def __init__(self, billing, work, name, *more):
-        self.t = billing.t
+    def __init__(self, billing, work, name, *more, kind="claude"):
+        self.t, self.kind = billing.t, kind
         self.took, self.go = work.parent / f"{name}.prompts", work.parent / f"{name}.go"
         env = [f"{k}={billing.t.env[k]}" for k in ("TM_HOME", "TM_APP_DIR")]
         # by the program's name terminumd knows it once it started anew and has heard no prompt of it
-        claude = work.parent / "claude-code" / "claude"
-        claude.parent.mkdir(exist_ok=True)
-        if not claude.exists():
-            claude.symlink_to(sys.executable)
-        command = shlex.join(["env", *env, str(claude), "-I", str(FAKE), BIN, "--kind", "claude", "--prompts", str(self.took), "--stop-after", str(self.go), *more])
+        program = work.parent / "agents" / kind
+        program.parent.mkdir(exist_ok=True)
+        if not program.exists():
+            program.symlink_to(sys.executable)
+        command = shlex.join(["env", *env, str(program), "-I", str(FAKE), BIN, "--kind", kind, "--prompts", str(self.took), "--stop-after", str(self.go), *more])
         self.go.touch()                                 # a turn ends at once, but where `works` holds it
         self.pane = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-c", str(work), command).strip()
         self.key = f"tmux:local:{SOCKET}:{self.pane}"
         billing.takes(self.key)
-        wait_for(self.screen, lambda s: "❯" in s, 15)
+        wait_for(self.screen, lambda s: ("›" if kind == "codex" else "❯") in s, 15)
 
     def screen(self):
         return tmux("capture-pane", "-p", "-t", self.pane)
@@ -80,7 +81,7 @@ class Session:
         """A hook of its agent that the stand-in itself does not send, in its first turn."""
         fields = {"hook_event_name": event, "cwd": self.t.root, "session_id": f"fake-{tmux('display', '-p', '-t', self.pane, '#{pane_pid}').strip()}", "prompt_id": "p1", **fields}
         env = {**self.t.env, "TMUX": f"{tmux('display', '-p', '#{socket_path}').strip()},0,0", "TMUX_PANE": self.pane}
-        subprocess.run([BIN, "hook", "claude"], input=json.dumps(fields), text=True, env=env, timeout=10, check=False, capture_output=True)
+        subprocess.run([BIN, "hook", self.kind], input=json.dumps(fields), text=True, env=env, timeout=10, check=False, capture_output=True)
 
 
 class Typing:
@@ -156,6 +157,26 @@ def kept_then_typed(billing, boss, s, restart):
     check("AC-322 a row of the journal says so; the session's row no more", boss.last() == ("Kept text typed", "done", "Typed into the session, with Enter.") and boss.kept() == [] and boss.waits(s.key, said=False), boss.last())
 
 
+def a_question_over_a_restart(billing, boss, work, restart):
+    """Codex asks by its tool that does not wait, terminumd restarts while its turn goes on, and the turn ends."""
+    s = Session(billing, work, "asker", "--turns", kind="codex")
+    s.human("Read the routes")
+    s.works("Remove the old ones")
+    time.sleep(QUIET)
+    said = boss.send(s.pane)
+    check("AC-322 a Codex at work: kept", "(the agent is working)" in said[0], said)
+    s.hook("PreToolUse", prompt_id="p2", tool_name="request_user_input_async", tool_input={"questions": [{"title": "v1 or v2?"}]})
+    n = len(s.prompts())
+    restart()
+    s.ends()
+    kept = wait_for(boss.kept, lambda k: k and "asked a question" in k[0]["why"], 40)
+    time.sleep(QUIET + 2)
+    check("AC-322 the question it asked before terminumd's restart: the text kept from before is not typed as its answer", s.prompts()[n:] == [] and boss.kept() == kept and "asked a question after the text was sent" in kept[0]["why"], [kept, s.prompts()[n:]])
+    asked = boss.seat.run(("ask_status", {"session": s.pane, "why": WHY}))[0]
+    check("AC-334 nor is it asked for a report", asked == (f"Not asked: {s.pane} waits with a question; get_session has it.", True), asked)
+    boss.billing.call(f"{boss.at}/texts/{boss.kept()[0]['id']}", "DELETE")
+
+
 def the_human_first(billing, boss, s):
     s.human("my own words", enter=False)
     time.sleep(QUIET)
@@ -225,6 +246,7 @@ def stand_ins(t, billing, boss, work):
     a_worker(billing, boss, work)
     kept_then_typed(billing, boss, s, restart)
     the_human_first(billing, boss, s)
+    a_question_over_a_restart(billing, boss, work, restart)
     the_owner(billing, boss, s)
 
 

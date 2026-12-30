@@ -78,7 +78,12 @@ impl Hooks {
 
 /// Whether `tool` asks the user in a dialog that waits for the answer; Codex's asynchronous one ends as it is asked.
 pub(crate) fn asks_in_dialog(tool: &str) -> bool {
-    tool.starts_with("AskUserQuestion") || tool.starts_with("request_user_input") && !tool.starts_with("request_user_input_async")
+    tool.starts_with("AskUserQuestion") || tool.starts_with("request_user_input") && !asks_beside(tool)
+}
+
+/// Whether `tool` puts a question to the user and does not wait: the turn goes on, and its end leaves the question standing.
+pub(crate) fn asks_beside(tool: &str) -> bool {
+    tool.starts_with("request_user_input_async")
 }
 
 impl super::Rec {

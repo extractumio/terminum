@@ -178,7 +178,8 @@ async fn ended(app: &Shared, text: Kept, why: String) -> Result<Tried, String> {
     Ok(Tried::Ended(why))
 }
 
-fn failed(error: &str) -> String {
+/// Why nothing is typed where the store fails.
+pub(crate) fn failed(error: &str) -> String {
     format!("terminum's store failed: {error}")
 }
 

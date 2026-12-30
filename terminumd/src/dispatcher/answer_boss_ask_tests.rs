@@ -103,6 +103,9 @@ async fn ac334_a_session_that_waits_with_a_question_keeps_it() {
     b.stage.forgotten();
     b.stage.marked("claude conv-1 t2 asked");
     assert_eq!(b.ask(json!({})).await.unwrap_err(), waits);
+    // and the store where the mark does not either: a question Codex asked beside its turn, on a host with an older terminum
+    b.stage.marked("claude conv-1 t2 over");
+    assert_eq!(b.ask(json!({})).await.unwrap_err(), waits);
     b.untouched();
     // a later turn whose hooks reached the pane alone: its question, and its work
     let b = Billing::new("ask-unheard", "claude", "").await;

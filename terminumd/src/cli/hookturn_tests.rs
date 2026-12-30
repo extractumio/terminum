@@ -70,6 +70,39 @@ fn ac285_a_prompt_marks_its_turn_working_and_its_own_end_marks_it_over() {
     }
 }
 
+/// terminum-boss.md AC-322: a question Codex asks by its tool that does not wait stands beside the turn until its end.
+#[test]
+fn ac322_a_question_asked_beside_a_turn_is_marked_until_the_next_prompt() {
+    let Some(pane) = Pane::new("turn-beside") else { return };
+    let asks = |turn: &str, sub: &str| {
+        let mut ev = pane.event("codex", "PreToolUse", "s1", turn);
+        (ev["tool"], ev["sub"]) = (json!("request_user_input_async"), json!(sub));
+        pane.hook(&ev);
+    };
+    for (end, left) in [("Stop", "asked"), ("StopFailure", "failed"), ("Interrupt", "over")] {
+        pane.say("codex", "UserPromptSubmit", "s1", "t1");
+        // another tool's call, another turn's question and a subagent's change nothing
+        let mut other = pane.event("codex", "PreToolUse", "s1", "t1");
+        other["tool"] = json!("request_user_input");
+        pane.hook(&other);
+        asks("t0", "");
+        asks("t1", "a1");
+        assert_eq!(pane.mark(), "codex s1 t1 working");
+        asks("t1", "");
+        assert_eq!(pane.mark(), "codex s1 t1 asking");
+        // its work goes on, and a turn before it ends late
+        asks("t1", "");
+        pane.say("codex", "PostToolUse", "s1", "t1");
+        pane.say("codex", "Stop", "s1", "t0");
+        assert_eq!(pane.mark(), "codex s1 t1 asking");
+        pane.say("codex", end, "s1", "t1");
+        assert_eq!(pane.mark(), format!("codex s1 t1 {left}"));
+        // one that comes after its turn's end changes nothing
+        asks("t1", "");
+        assert_eq!(pane.mark(), format!("codex s1 t1 {left}"));
+    }
+}
+
 #[test]
 fn ac285_an_end_that_is_not_the_marked_turns_changes_nothing() {
     let Some(pane) = Pane::new("turn-late") else { return };
