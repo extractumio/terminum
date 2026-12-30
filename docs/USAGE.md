@@ -595,7 +595,7 @@ budget and prompt. The whole design: `docs/specs/terminum-integration.md`.
 - terminumd builds batches of the commits, runs the Check on each, publishes a green one, and
   gives a red one to that agent, which returns the task that broke it, checks again or adds a fix.
 - The INTEGRATION column shows the batch in work, then the queue, each card with its place or what
-  it waits for; Pause and Batches… in its head; Integrate and Take out in a task's window.
+  it waits for; Pause and Batches… in its head; Integrate and Take out in a task's window, and Release… where [the Boss's work](#a-projects-boss) is held.
 - When terminum's tmux server ends (a crash, a reboot), queued tasks stay queued; a Check, Verify
   or Publish runs again; an After does not, and a P1 task "After's outcome is not known for batch
   N", yours, asks you to check its work and do it by hand if it is not done.
@@ -648,6 +648,15 @@ by terminum's tools alone: it has no shell and no other tool.
   human.": only when a coding agent stands there with its turn over and its box empty, and nobody typed there for a minute. Else
   the text is kept, one a session, and typed once within 24 hours; the session's row says "A Boss's message waits", and the
   Boss panel lists each with **Cancel**. Prompt that session yourself and the kept text is dropped.
+- **It asks you** by a card on its panel, **For you**: what it is about, why you decide, what it recommends, the other options and
+  what happens with no answer. The banner says "Billing's Boss asks you" in every browser. Take its advice, choose an option or write your own words: your answer
+  reaches it at once. A task's question it prepares in a comment, and the task waits for you.
+- **It answers a task's question in your place** only where the asking agent marked it operational and a line of your
+  Standing rules settles it; the answer quotes that line. **Decisions** marks each such answer. Comment on the task, reopen it, or press **Wrong** on the row, and
+  the Boss does nothing there for 24 hours.
+- **A landing**: say that landings here do not reach production, and it may tell a session to land finished, green work. Else its words
+  say that they are no go-ahead, and the integration queue holds the commits of its work: the card says "held: the Boss's work", and its menu and its
+  window have **Release…**, for the very commit shown, and **Take out**. With integration off nothing is held; the Boss tab says so.
 - **It wakes by itself** when a session's turn ended and nobody typed there for 5 minutes, when a task goes to WAIT FOR HUMAN,
   when a subagent has said nothing for 20 minutes, and when you add a remark in the Boss panel. What happens while it works, or
   while your own words stand in its box, comes together afterwards. While it is off nothing wakes it; turned on again, it is
@@ -665,8 +674,7 @@ by terminum's tools alone: it has no shell and no other tool.
   start and stop of its session, by day, with why it acted, what came of it and whether it can be undone. Keep the acts or
   its session's own life alone by the keys above the rows; **Add remark** keeps your words with a row and tells the Boss; a look's row has its answer and the tokens it took. No agent changes or deletes a
   row; terminum keeps them 180 days, also when the Boss is off.
-- Not there yet: what your answer about production holds back
-  and a manager's tools in your own turn ([terminum-boss.md](specs/terminum-boss.md) §7).
+- Not there yet: a manager's tools in your own turn, and a call the Boss prepares for your Confirm ([terminum-boss.md](specs/terminum-boss.md) §7).
 
 ### Onboard a project
 

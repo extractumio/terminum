@@ -264,6 +264,11 @@ project with no press of yours. Turn off takes its role away at once, also while
   Supervisor's or the integration queue's sessions. A text a session cannot take is kept, one a session, and typed once within 24 hours
   or dropped. Agents are told to take it as a manager's word and to refuse in it a release, a publication, a production act, a
   secret, a push but the landing, and a change of rules or permissions. **Left**: that is an instruction, not code.
+- **Answers in your place**: it may answer a task's question that the asking agent marked operational by naming a rule of your text. Code checks
+  that the rule is there, not that it fits. Your answer always wins; marking its answer wrong stops its acts there for 24 hours.
+- **Landing**: it may say "land" only where you answered that a landing does not reach production. Elsewhere its words say they are no
+  go-ahead, and the integration queue holds the commits of its work until you Release that very commit on the page. **Left**: with
+  integration off nothing holds them; a session lands by its own permissions.
 - **Left**: what it reads (a task, a comment, a screen, a transcript, a file) is one tool call from words of its choosing before an agent with a shell.
   What it reads may reach its model's provider, what a session of another provider's agent holds included; text is masked by a secret's
   shape, so one written in plain words is not. **Turn it on only where you would leave a manager unwatched, and keep the agents'
