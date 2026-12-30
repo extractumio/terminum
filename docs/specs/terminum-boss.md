@@ -218,7 +218,7 @@ Scenario: AC-321 failure — nobody rewrites it
 Scenario: AC-321 happy path — the owner's purge
   When the owner presses Purge in the Boss panel, Decisions
   Then the panel asks first, saying how many rows go, until which day, and how many stay
-  And the very rows he was asked about go, the owner's remarks on them too: where others would go by then, be they as many, nothing goes and he is asked anew
+  And the very rows he was asked about go, the owner's remarks on them too: where others would go by then, be they as many, or a remark of his was kept with one since, nothing goes and he is asked anew
   And a row that no purge removes says when he purged, how many rows went and how many stayed
   And Measure counts the looks since the purge and says since when, or "Not known", never zero (AC-329)
 
@@ -837,7 +837,8 @@ is written before tmux is asked and ends with its answer, and each failed start 
 a name that is no tool of the role.
 Nobody rewrites it: triggers of the store refuse an UPDATE of a row but its one end, any of a remark, an INSERT over
 either, and a DELETE under 180 days outside the owner's purge; an upgrade of the store that would lose or change a row or a remark fails whole, its
-guards standing. A day's upkeep deletes what is older, remarks first. An installation moved without a project
+guards standing. A day's upkeep deletes what is older, remarks first; an answer the owner took back waits out its
+24 hours (AC-326), and the name of a deleted project its last row. An installation moved without a project
 (`terminum-lifecycle.md` AC-297) leaves its rows out of the copy, those of projects deleted before it too when it names the ones to keep.
 The rows outlive their project, whose deletion is their last event and keeps its name. What stays: whoever writes the server's own files can change them, and a loss of power can take
 the last moments with their acts.
@@ -847,8 +848,8 @@ and `POST …/boss/journal/{row}/remarks`, a signed-in page's alone; page: `/bos
 **The purge (AC-321).** A purge is itself a row of the journal, of kind `purge`. The store's triggers let a row under 180
 days go only while its project's purge row, made after it, has no end; that row is opened and ended in the purge's one
 transaction, so the door stands open to nothing else, and a failure anywhere leaves everything as it was. No purge takes a
-purge's row. The page asks what would go up to the newest row; the press names that row and a hash of the rows that go, and is
-refused when it is another by then; a row made since the question stays. With a row go its remarks, a look's tokens and the words a
+purge's row. The page asks what would go up to the newest row; the press names that row and a hash of the rows that go and
+of the remarks on them, and is refused when it is another by then; a row made since the question stays. The question closes as a remark is begun, and none begins while a purge is under way. With a row go its remarks, a look's tokens and the words a
 told wake kept; that the event was told of stays, as it is what keeps one event from waking the Boss twice. What stays, and why:
 
 | A row that stays | What depends on it |
@@ -858,12 +859,12 @@ told wake kept; that the event was told of stays, as it is what keeps one event 
 | a call the owner confirmed | its card says how it ended (AC-333) |
 | the look in whose turn an act that stays was made | the act says so (AC-324) |
 | Turned on, Turned off | the days the Boss was on (AC-329) |
-| Project deleted | the name of a journal with no project |
+| Project deleted | the name of a journal with no project; it goes after its 180 days as the last of them |
 | Journal purged | since when Measure counts looks |
 
 Nothing else reads a row by its number: an open card, a held commit, a mark on a session, a reversal and its 24 hours stand in tables of their own.
-The question says that a remark the Boss has not read still reaches it. The Boss's next brief has the rows left. The store writes zeros over what goes and empties its write-ahead log after it, or with a later
-write when a reader holds it then.
+The question says that a remark the Boss has not read still reaches it. The Boss's next brief has the rows left. The store writes zeros over what goes and empties its write-ahead log after it, or, when a
+reader holds it then, at the next daily upkeep or start.
 Routes: `GET` and `POST …/boss/journal/purge`, a signed-in page's alone; the journal's answer names the deleted projects.
 Code: `terminumd/src/boss/purge.rs`, `tasks/schema96.sql`, `web/static/bosspurge.js`.
 

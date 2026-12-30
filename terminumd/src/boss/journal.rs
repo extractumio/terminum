@@ -139,9 +139,13 @@ pub(super) fn purged(tx: &Transaction, project: &str) -> Result<Option<i64>, Str
 /// The rows older than the 180 days the store keeps them, with what hangs on them: how many.
 pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     let old: i64 = tx.query_row("SELECT unixepoch() - 180 * 86400", [], |r| r.get(0)).map_err(sql)?;
-    let ids = ops::rows(tx, "SELECT id FROM boss_journal WHERE at <= ?1", [old], |r| r.get(0))?;
+    // but for an answer whose day after the owner took it back, or prompted there, is not over (answers.rs, `acts`), and
+    // the row that names a deleted project, which goes last
+    let ids = ops::rows(tx, "SELECT j.id FROM boss_journal j WHERE j.at <= ?1
+        AND NOT EXISTS (SELECT 1 FROM boss_answers a WHERE a.row = j.id AND max(coalesce(a.reversed_at, 0), coalesce(a.prompted_at, 0)) > unixepoch() - 86400)
+        AND NOT (j.kind = ?2 AND j.what = ?3 AND EXISTS (SELECT 1 FROM boss_journal n WHERE n.project = j.project AND n.at > ?1))", (old, SEAT, DELETED), |r| r.get(0))?;
     super::wakes::prune(tx, old)?;
-    tx.execute("DELETE FROM boss_answers WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
+    tx.execute("DELETE FROM boss_answers WHERE row IN (SELECT value FROM json_each(?1))", [json!(ids).to_string()]).map_err(sql)?;
     drop_rows(tx, &ids)
 }
 

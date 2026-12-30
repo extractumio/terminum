@@ -351,3 +351,23 @@ fn ac231_an_unknown_local_peer_is_refused_while_a_supervisor_pane_is_marked() {
     assert!(!supervisor::unjudged(Some(peer::Peer(None)), &[]), "with no Supervisor pane, as before");
     assert!(!supervisor::unjudged(None, &marks), "a host's link names no local process");
 }
+
+/// A purge of the Boss's journal is no tool: not for a manager's session, a worker's, nor either's token (terminum-boss.md
+/// AC-321; the other ways in: boss/purge_tests.rs).
+#[tokio::test]
+async fn ac321_no_session_s_call_purges_the_boss_s_journal() {
+    let (app, _) = app("roles-purge");
+    let count = || app.tasks.with(|tx| tx.query_row("SELECT count(*) FROM boss_journal", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
+    let tokens = app.tasks.with(|tx| {
+        crate::boss::journal::open(tx, "api", &crate::boss::journal::New { kind: crate::boss::journal::ACT, what: "run_task", ..Default::default() }, 1)?;
+        ["manager", "worker"].into_iter().map(|role| tokens::add(tx, role, role, "api", None, ops::now())).collect::<Result<Vec<_>, _>>()
+    }).unwrap();
+    for tool in ["purge_journal", "purge", "boss/journal/purge"] {
+        assert!(call(&app, MANAGER, tool, json!({"last": 1})).await.unwrap_err().contains("unknown tool"), "a manager's session: {tool}");
+        assert!(call(&app, WORKER, tool, json!({"last": 1})).await.is_err(), "a worker's: {tool}");
+        for token in &tokens {
+            assert!(by_token(&app, &json!({"token": token, "tool": tool, "args": {"last": 1}})).await.is_err(), "a token: {tool}");
+        }
+    }
+    assert_eq!(count(), 1);
+}

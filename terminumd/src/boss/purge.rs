@@ -44,7 +44,7 @@ struct Weighed {
     until: Option<i64>,
     /// how many up to `last` stay
     stay: usize,
-    /// the very rows that go, as one word: as many others are not what the owner was asked about
+    /// the very rows and remarks that go, as one word: as many others are not what the owner was asked about
     which: String,
     #[serde(skip)]
     ids: Vec<i64>,
@@ -64,8 +64,10 @@ fn weigh(tx: &Transaction, project: &str, last: Option<i64>) -> Result<Weighed, 
     let looks: HashSet<i64> = rows.iter().filter(|(.., stays)| *stays).filter_map(|(_, _, look, _)| *look).collect();
     let go = || rows.iter().filter(|(id, .., stays)| !stays && !looks.contains(id));
     let ids: Vec<i64> = go().map(|(id, ..)| *id).collect();
+    let going: HashSet<i64> = ids.iter().copied().collect();
+    let remarks = ops::rows(tx, "SELECT r.id, r.row FROM boss_remarks r JOIN boss_journal j ON j.id = r.row WHERE j.project = ?1 ORDER BY r.id", [project], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
     let mut which = DefaultHasher::new();
-    ids.hash(&mut which);
+    (&ids, remarks.iter().filter(|(_, row)| going.contains(row)).collect::<Vec<_>>()).hash(&mut which);
     Ok(Weighed { last: last.or(rows.last().map(|(id, ..)| *id)).unwrap_or(0), rows: ids.len(), until: go().map(|(_, at, ..)| *at).max(), stay: rows.len() - ids.len(), which: format!("{:x}", which.finish()), ids })
 }
 

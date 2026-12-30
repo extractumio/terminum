@@ -82,6 +82,22 @@ async fn ac321_what_the_owner_confirmed_goes_and_the_purge_is_a_row_no_purge_tak
     }).unwrap();
 }
 
+/// A remark kept in another tab since the question is no part of what was confirmed.
+#[tokio::test]
+async fn ac321_a_remark_made_since_he_was_asked_holds_the_purge() {
+    let app = billing("purge-remark");
+    app.tasks.with(|tx| {
+        let row = act(tx, "b", "x")?;
+        remark(tx, "b", row, "One.", ops::now())?;
+        let asked = weigh(tx, "b", None)?;
+        remark(tx, "b", row, "Two.", ops::now())?;
+        assert!(purge(tx, "b", &sure(&asked), ops::now()).unwrap_err().starts_with("The journal changed"));
+        assert_eq!(one::<i64>(tx, "SELECT count(*) FROM boss_remarks")?, 2);
+        let anew = weigh(tx, "b", Some(asked.last))?;
+        purge(tx, "b", &sure(&anew), ops::now()).map(drop)
+    }).unwrap();
+}
+
 /// Two pages ask; the first's purge and an act's end leave as many rows to go for the second, but others.
 #[tokio::test]
 async fn ac321_as_many_other_rows_are_not_what_was_confirmed() {
@@ -246,10 +262,12 @@ async fn ac321_no_tool_token_or_socket_reaches_the_purge() {
     // terminumd's command socket, which every agent of the user's can open, and a host's Agent: no such route
     let agent = || crate::routes::agent(crate::app::FileState::new(&crate::config::Env::read(0, "terminum")), "t".into());
     for (what, router, headers) in [("the socket", crate::sock::routes(app.clone()), vec![]), ("the Agent", agent(), vec![("host", crate::agent::HOST), ("x-tm-token", "t")])] {
-        assert_eq!(asked(router, ("POST", PURGE), &body, &headers).await.0, 404, "{what}");
+        for method in ["GET", "POST"] {
+            assert_eq!(asked(router.clone(), (method, PURGE), &body, &headers).await.0, 404, "{method} {what}");
+        }
     }
-    // a tool of no role (cli/mcp_meta_tests.rs reads their lists): called with a manager's token, by a session, by the Boss
-    // in its owner's own turn
+    // a tool of no role (cli/mcp_meta_tests.rs reads their lists; a manager's session, a worker's and its token: roles/tests.rs):
+    // called with a manager's token, by a session, by the Boss in its owner's own turn. Nothing outside boss/ sees `purge`.
     for tool in ["purge_journal", "purge", PURGE] {
         let boss = Call { key: SEAT.into(), project: "b".into(), other: false, word: Word::Turn, tool: tool.into(), args: body.clone(), why: Some("x".into()) };
         assert!(crate::roles::by_token(&app, &json!({"token": token, "tool": tool, "args": body})).await.is_err(), "a token: {tool}");

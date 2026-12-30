@@ -2,12 +2,12 @@
 // The Boss panel's Purge (terminum-boss.md AC-321): terminumd says how many rows of the journal go, until which day, and
 // how many stay; the owner confirms those very rows, or is asked anew. And the links to the journals of deleted projects.
 import { bossUrl } from "./bossmenu.js";
-import { alertLine, button, countOf, showError } from "./kanbanutil.js";
+import { alertLine, button, showError } from "./kanbanutil.js";
 import { el, part } from "./listparts.js";
 import { $, api, dayOf, longDay } from "./msgpage.js";
 import { panelUrl } from "./tasklink.js";
 
-const rowsOf = (n) => `${countOf(n)} ${n === 1 ? "row" : "rows"}`;
+const rowsOf = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? "row" : "rows"}`;
 const day = (at) => longDay(dayOf(new Date(at * 1000)));
 
 /** What terminumd's weighing comes to: what goes, and under it what stays. */
@@ -17,10 +17,11 @@ function asks({ rows, until, stay }) {
   return [el("p", null, goes), ...(stay ? [el("p", "msay", `${rowsOf(stay)} ${stay === 1 ? "stays" : "stay"}: ${kept}.`)] : [])];
 }
 
-/** The question under `project`'s Purge key. `writing()`: a remark is being written; `done()`: the rows went. */
+/** The question under the Purge key, of `project()`'s journal. `writing()`: a remark is being written, which a purge could
+ *  take with its row; `done()`: the rows went. While a purge is under way the question stands, so its refusal is seen. */
 export function purging(project, writing, done) {
   const box = $("bosspurging"), key = $("bosspurge");
-  let turn = 0;                                         // an answer that comes after the question closed is dropped
+  let turn = 0, of = null, going = false;                // an answer that comes after the question closed is dropped
   function close(focus = true) {
     turn++;
     box.hidden = true;
@@ -35,12 +36,12 @@ export function purging(project, writing, done) {
   }
   /** Asks; `refused`: why the last press did not count. */
   async function ask(refused = "") {
-    const mine = ++turn, id = project(), error = alertLine(), cancel = button("textkey", "Cancel", () => close());
+    const mine = ++turn, id = of = project(), error = alertLine(), cancel = button("textkey", "Cancel", () => close());
     const cannot = (why) => {
       showError(error, why);
       open(error, part("div", "mtools", cancel));
     };
-    if (writing()) return cannot("Save or cancel the remark you are writing first.");
+    if (writing()) return cannot("Save or cancel the remark you are writing first; All shows its row.");
     let weighed;
     try { weighed = await api(`${bossUrl(id)}/journal/purge`); } catch (e) {
       if (mine === turn) cannot(e.message);
@@ -49,20 +50,29 @@ export function purging(project, writing, done) {
     if (mine !== turn) return;
     showError(error, refused);
     const go = button("textkey danger", `Purge ${rowsOf(weighed.rows)}`, async () => {
-      go.disabled = cancel.disabled = true;
-      try { await api(`${bossUrl(id)}/journal/purge`, { method: "POST", body: { last: weighed.last, which: weighed.which } }); } catch (e) {
-        if (mine === turn) ask(e.message);              // the numbers as they are now
-        return;
-      }
-      if (mine === turn) close();
+      going = go.disabled = cancel.disabled = true;
+      let why = "";
+      try { await api(`${bossUrl(id)}/journal/purge`, { method: "POST", body: { last: weighed.last, which: weighed.which } }); } catch (e) { why = e.message; }
+      going = false;
+      if (why && id === project()) return ask(why);      // the numbers as they are now
+      if (why) return cannot(`The project you left: ${why}`);
+      close(document.activeElement === document.body || box.contains(document.activeElement));
       if (id === project()) done();
     });
-    open(error, ...asks(weighed), part("div", "mtools", ...(weighed.rows ? [go] : []), cancel));
+    const says = part("div", "bossasks", ...asks(weighed));
+    says.id = "bosspurgesays";
+    for (const k of [go, cancel]) k.setAttribute("aria-describedby", says.id);
+    open(error, says, part("div", "mtools", ...(weighed.rows ? [go] : []), cancel));
     cancel.focus();
   }
-  key.addEventListener("click", () => (box.hidden ? ask() : close()));
-  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && !box.querySelector("button:disabled")) { e.stopPropagation(); close(); } });
-  return { close: () => close(false) };
+  key.addEventListener("click", () => { if (!going) box.hidden ? ask() : close(); });
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && !going) { e.stopPropagation(); close(); } });
+  return {
+    /** Another project is shown: a question about the last one's rows closes. */
+    moved: () => { if (!going && !box.hidden && of !== project()) close(false); },
+    /** Whether a remark may begin: the question closes for it, but not a purge under way. */
+    gaveWay: () => { if (!going && !box.hidden) close(false); return !going; },
+  };
 }
 
 /** The `deleted` projects whose rows are still kept, each a link to its journal; the one shown, `project`, is none. */

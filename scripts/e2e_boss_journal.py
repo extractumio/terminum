@@ -76,7 +76,11 @@ def journal(call, anyone, seat, store, sock, boss, task):
     tools = seat.run(*((tool, {**sure, "why": "x"}) for tool in ("purge_journal", "purge", "boss/journal/purge")))
     shut = [anyone(way)[0], anyone(way, "POST", sure)[0], unix_request(sock, "POST", way, sure)[0], call(way, "POST", {**sure, "which": "0"})[0], call(way, "DELETE", {})[0]]
     check("AC-321 no purge with no sign-in, by the Boss's own call, on terminumd's socket, or of other rows than the owner was asked about", st == 200 and weighed["rows"] > 20 and shut == [401, 401, 404, 400, 405] and all(error for _, error in tools) and [r["id"] for r in rows()][-len(before):] == before, [weighed, shut, tools])
-    st, went = call(way, "POST", sure)
+    for _ in range(5):                                  # the seat goes on meanwhile (its wake is given): asked anew, as the page does
+        before, weighed = [r["id"] for r in rows()], call(way)[1]
+        st, went = call(way, "POST", {"last": weighed["last"], "which": weighed["which"]})
+        if st == 200:
+            break
     left = rows()
     top = next((r for r in left if r["what"] == "Journal purged"), {})
     check("AC-321 the signed-in page's purge takes the rows it named and leaves a row of itself", st == 200 and went == weighed and len(set(before) - {r["id"] for r in left}) == weighed["rows"] and top.get("why") == "by the owner"

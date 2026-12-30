@@ -14,9 +14,9 @@ const TOLD = {
   name: "Billing", row: { state: "on", says: "" }, on_since: ON,
   periods: [
     period(7, NOW - 7 * DAY, 7 * DAY, { waits: { count: 3, median: 1500, longest: 26 * 3600, over_day: 1, since: null }, answers: { count: 4, reversed: 1, few: true }, texts: { count: 12, at_a_key: 0, since: null },
-      looks: { count: 98, read: 98, counted: 1501, cache_read: 45_001, a_day: 14 }, spent: { count: 7000, a_day: 1000, share: 0.25, since: null } }),
+      looks: { count: 98, read: 98, counted: 1501, cache_read: 45_001, a_day: 2.5 }, spent: { count: 7000, a_day: 1000, share: 0.25, since: null } }),
     period(28, ON, 8 * DAY, { waits: { count: 5, median: 4 * 3600, longest: 6 * DAY, over_day: 2, since: null }, answers: { count: 40, reversed: 5, few: false }, texts: { count: 30, at_a_key: 2, since: ON + DAY },
-      looks: { count: 20, read: 19, counted: 990, cache_read: 12, a_day: 2.5 }, spent: { count: 8, a_day: 1, share: 0.004, since: ON + 2 * DAY } }),
+      looks: { count: 20, read: 19, counted: 990, cache_read: 12, a_day: 0.04 }, spent: { count: 8, a_day: 1, share: 0.004, since: ON + 2 * DAY } }),
   ],
   before: { days: 28, waits: { count: 2, median: 5 * DAY, longest: 5 * DAY, over_day: 1, since: null } },
 };
@@ -25,7 +25,7 @@ const NOTHING = { waits: null, answers: { count: 0, reversed: 0, few: true }, te
 const YOUNG = { ...TOLD, on_since: NOW - 3600, periods: [7, 28].map((days) => period(days, NOW - 3600, 3600, NOTHING)), before: { days: 28, waits: null } };
 const WANT = [
   ["25 min", "4.0 h", "5.0 days"], ["26.0 h", "6.0 days", "5.0 days"], ["1 of 3", "2 of 5", "1 of 2"], ["4", "40", "–"], ["1 of 4", "13%", "–"],
-  ["0 of 12", `2 of 30|since ${day(ON + DAY)}`, "–"], ["1.5k|and 45k read from the cache", "990|and 12 read from the cache, in 19 of 20 looks", "–"], ["14", "2.5", "–"],
+  ["0 of 12", `2 of 30|since ${day(ON + DAY)}`, "–"], ["1.5k|and 45k read from the cache", "990|and 12 read from the cache, in 19 of 20 looks", "–"], ["2.5", "under 0.1", "–"],
   ["1k", `1|since ${day(ON + 2 * DAY)}`, "–"], ["25%", `under 1%|since ${day(ON + 2 * DAY)}`, "–"],
 ];
 const json = (r, data, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });

@@ -25,7 +25,7 @@ const OF = { "": () => true, acts: (r) => r.kind === "act", plan: (r) => r.kind 
 const json = (r, data, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
 
 /** A press answered when the test says: `gate.open()`. */
-function gate() {
+export function gate() {
   let open;
   const shut = new Promise((done) => { open = done; });
   return { shut, open };

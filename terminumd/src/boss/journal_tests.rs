@@ -71,6 +71,20 @@ fn ac321_rows_are_kept_180_days_and_go_with_their_remarks() {
     assert_eq!(left, [young]);
     assert_eq!(s.with(|tx| tx.query_row("SELECT count(*) FROM boss_remarks", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 1);
     assert_eq!(s.with(prune).unwrap(), 0);
+    // an answer taken back within the last day still keeps the Boss off its task, however old it is
+    let task = s.with(|tx| Ok(ops::create(tx, crate::tasks::store::HUMAN, crate::tasks::ops::NewTask { title: "Ship".into(), project: Some("b".into()), ..Default::default() }, at)?.key)).unwrap();
+    let answers = [at - 60, at - 2 * 86_400].map(|back| {
+        let row = written(&s, ACT, "run_task", at - OLD, Some((Outcome::Done, "Answered.")));
+        s.with(|tx| tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, reversed_at) VALUES (?1, 'b', ?2, 'q', 'r', ?3)", (row, &task, back)).map_err(sql)).unwrap();
+        row
+    });
+    assert_eq!(s.with(prune).unwrap(), 1);
+    assert!(shown(&s, Show::Acts).iter().any(|r| r["id"] == answers[0]) && !shown(&s, Show::Acts).iter().any(|r| r["id"] == answers[1]));
+    // the name of a project deleted goes with the last of its rows
+    let named = |s: &Store| s.with(|tx| last_name(tx, "b")).unwrap();
+    s.with(|tx| deleted(tx, "b", "Billing", at - OLD)).unwrap();
+    s.with(|tx| tx.execute("UPDATE boss_answers SET reversed_at = 1", []).map_err(sql)).unwrap();
+    assert_eq!((s.with(prune).unwrap(), named(&s)), (1, Some("Billing".into())), "a row of 179 days is there still");
 }
 
 #[test]

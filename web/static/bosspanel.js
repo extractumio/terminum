@@ -141,6 +141,7 @@ function row(r) {
   if (r.tokens) box.append(el("p", "bosswhen", `Tokens: ${tokenWords(r.tokens)}`));
   box.append(...r.remarks.map((m) => part("div", "bossremark", el("p", "msay", `You, ${stamp(m.at)}`), el("p", "bosstext", m.text))));
   box.append(draft ? remarkForm(r.id, draft) : button("textkey", "Add remark", () => {
+    if (!purge.gaveWay()) return;
     writing.set(r.id, { text: "", error: "", busy: false });
     redraw(r.id);
     document.querySelector(`.bossrow[data-row="${r.id}"] textarea`).focus();
@@ -231,12 +232,18 @@ function pickTab() {
   });
 }
 
-const purge = purging(() => state.project, () => writing.size > 0, () => load());
+/** The journal's rows went: those shown are no page to read on from. */
+function emptied() {
+  shownFor = null;
+  $("bossmore").hidden = true;
+  all();
+}
+const purge = purging(() => state.project, () => writing.size > 0, emptied);
 const cards = forYou(() => state.project), numbers = measure(() => state.project, inMeasure, drawSeat);
 /** What the tab shown stands on, read anew. */
 function all() {
   pickTab();
-  purge.close();
+  purge.moved();
   loading++;                                            // an answer on its way is the other tab's, or an older one
   if (inMeasure()) return numbers.load();
   cards.load();
