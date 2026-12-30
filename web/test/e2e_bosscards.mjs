@@ -84,11 +84,11 @@ async function theCards(browser, name, size, device) {
     await last.press("Control+Enter");
     check(`AC-326 ${at} Ctrl+Enter sends the owner's words; one answered elsewhere first shows that answer`, await until(async () => (await seen(page)).none === "Nothing waits for you.", 3000) && JSON.stringify(asked.at(-1)) === JSON.stringify(["cards/4", { answer: "Mine." }]) && (await page.innerText("#bosspast")).includes("Theirs."), JSON.stringify(await seen(page)));
     // AC-328: the row's "waits for you" leads here, so the tasks it counts stand here too
-    const tasks = () => page.evaluate(() => ({ links: [...document.querySelectorAll("#bosstasks a")].filter((a) => a.offsetWidth).map((a) => [a.textContent, a.getAttribute("href")]), none: document.querySelector("#bosscards > .msay")?.textContent ?? "", wide: document.documentElement.scrollWidth <= innerWidth }));
+    const tasks = () => page.evaluate(() => ({ links: [...document.querySelectorAll("#bosstasks a")].filter((a) => a.offsetWidth).map((a) => [a.textContent, a.getAttribute("href")]), ink: [...document.querySelectorAll("#bosstasks a")].every((a) => getComputedStyle(a).color === getComputedStyle(document.querySelector("h1")).color), low: Math.min(...[...document.querySelectorAll("#bosstasks a")].map((a) => a.getBoundingClientRect().height)), none: document.querySelector("#bosscards > .msay")?.textContent ?? "", wide: document.documentElement.scrollWidth <= innerWidth }));
     state.tasks = [{ id: "BILL-12", title: "<b>Which</b> rate " + "a".repeat(200) }, { id: "BILL-13", title: "Round up?" }];
     await page.click("#bossagain");
     const listedTasks = await until(async () => (await tasks()).links.length === 2, 3000), waiting = await tasks();
-    check(`AC-328 ${at} For you lists the tasks that wait for the owner too, each with its link, and does not say that nothing waits`, listedTasks && waiting.links[0][0].startsWith("BILL-12 <b>Which</b>") && waiting.links[1].join() === "BILL-13 Round up?,/kanban/BILL-13" && !waiting.none && waiting.wide, JSON.stringify(waiting));
+    check(`AC-328 ${at} For you lists the tasks that wait for the owner too, each with its link, and does not say that nothing waits`, listedTasks && waiting.links[0][0].startsWith("BILL-12 <b>Which</b>") && waiting.links[1].join() === "BILL-13 Round up?,/kanban/BILL-13" && !waiting.none && waiting.wide && waiting.ink && (!phone || waiting.low >= 44), JSON.stringify(waiting));
     await shot(page, `boss-cards-tasks-${name}-${size}`);
     state.tasks = [];
     await page.click("#bossagain");

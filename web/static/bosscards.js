@@ -85,7 +85,7 @@ export function forYou(project) {
     const [asked, over] = [cards.filter((c) => c.answer === null), cards.filter((c) => c.answer !== null)];
     $("bosscards").replaceChildren(...(asked.length || tasks.length ? asked.map((c) => open(project(), c, draw, load)) : [el("p", "msay", "Nothing waits for you.")]));
     $("bosstasks").hidden = !tasks.length;
-    $("bosstasks").replaceChildren(el("h3", null, "Tasks in WAIT FOR HUMAN"), part("ul", "bossoptions", ...tasks.map((t) => part("li", null, Object.assign(el("a", "linklike", `${t.id} ${t.title}`), { href: taskUrl(t.id) })))));
+    $("bosstasks").replaceChildren(el("h3", null, "Tasks in WAIT FOR HUMAN"), part("ul", "bossoptions", ...tasks.map((t) => part("li", null, Object.assign(el("a", "bosswhom", `${t.id} ${t.title}`), { href: taskUrl(t.id) })))));
     $("bossanswered").hidden = !over.length;
     if (over.some(unsent)) $("bossanswered").open = true;
     $("bosspast").replaceChildren(...over.map(closed));

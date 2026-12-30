@@ -10,6 +10,7 @@
 .bosshead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
 #bosstabs { justify-self: start; }
 #bosstasks[hidden] { display: none; }
+#bosstasks a { overflow-wrap: anywhere; }
 .bosstab { display: grid; gap: var(--sp-3); min-width: 0; }
 .bosstab[hidden] { display: none; }
 .bossnumbers { width: 100%; border-collapse: separate; border-spacing: 0 var(--sp-1); table-layout: fixed; font-size: var(--fs-body); font-variant-numeric: tabular-nums; }
@@ -59,5 +60,6 @@
 }
 @media (max-width: 860px), (pointer: coarse) {
   #bosstabs button { min-height: var(--key-h-touch); }
+  #bosstasks a { display: flex; align-items: center; min-height: var(--h-touch); }
   #bossanswered > summary { padding-block: var(--sp-3); min-height: 44px; box-sizing: border-box; }
 }
