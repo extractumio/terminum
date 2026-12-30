@@ -209,16 +209,20 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
         return Ok(Some(format!("the session did not take it in 24 hours ({})", text.why)));
     }
     let (tasks, run) = work(tx, &text.key)?;
-    let why = if run.map(|r| r.id) != text.facts.run { Some("the session's run changed") }
-        else if tasks != text.facts.tasks { Some(TASK_CHANGED) }
-        else { since(tx, &text.facts)? };
-    if why.is_some() {
-        return Ok(why.map(str::to_string));
+    if run.map(|r| r.id) != text.facts.run {
+        return Ok(Some("the session's run changed".into()));
     }
-    Ok(may(tx, text, &tasks).err().map(|no| match no.as_str() {
+    if tasks != text.facts.tasks {
+        return Ok(Some(TASK_CHANGED.into()));
+    }
+    let no = may(tx, text, &tasks).err().map(|no| match no.as_str() {
         answers::OWNERS => "its task asks its owner a question, which is theirs to answer".into(),
         no => format!("{}{}", no[..1].to_lowercase(), no[1..].trim_end_matches('.')),
-    }))
+    });
+    Ok(match no {
+        None => since(tx, &text.facts)?.map(str::to_string),
+        no => no,
+    })
 }
 
 /// Whether the turn that is the session's last now holds `text` back: one a human began since, one whose beginning

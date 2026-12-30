@@ -128,7 +128,7 @@ pub(crate) fn print(conn: &Connection) -> rusqlite::Result<Option<u64>> {
 /// The panel's filters.
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Show {
+pub(crate) enum Show {
     #[default]
     All,
     Acts,
@@ -152,7 +152,7 @@ impl Show {
 /// A page of `project`'s rows, newest first, from below `before`, each with the owner's remarks; and whether more
 /// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start; a wake's
 /// `waits`. An answer's in the owner's place has its `answer`: the question, the rule, how it was reversed (AC-326). A look's row has its `tokens`, an act's the time of the `look` in whose turn it was made (AC-324).
-pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
+pub(crate) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
     let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, up)?;
     let more = rows.len() > PAGE;
     rows.truncate(PAGE);
@@ -165,7 +165,7 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
           ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id),
           (SELECT json_object('input', l.input, 'cache_read', l.cache_read, 'cache_write', l.cache_write, 'output', l.output) FROM boss_looks l WHERE l.row = boss_journal.id AND l.output IS NOT NULL),
           (SELECT l.at FROM boss_journal l WHERE l.id = boss_journal.look), {} FROM boss_journal
-        WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2", super::answers::OF_ROW);
+        WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2", super::answers::of_row());
     ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
         let at: i64 = r.get(1)?;

@@ -234,7 +234,7 @@ pub async fn due(app: &Shared) {
             Ok((Due::Nothing, _)) => {}
             Ok((Due::Off(why), name)) => turned_off(app, &name, &why),
             Ok((Due::Round { id, picker }, _)) => {
-                if let Err(why) = super::api::press_auto(app, &id, &picker, None).await {
+                if let Err(why) = super::api::press_auto(app, &id, &picker, None, false).await {
                     // a round that could not start fails, unless it ended meanwhile: the next walk's breaker says so
                     let (task, words) = (id.clone(), format!("It did not start: {why}"));
                     let _ = store(app, move |tx| if super::plan::finished(&ops::get(tx, &task)?.status) { Ok(()) } else { super::fail_one(tx, &task, Cause::NotStarted, &words) }).await;
@@ -278,7 +278,7 @@ fn turned_off(app: &Shared, name: &str, why: &str) {
 /// is given back and a later walk tries again. A press that fails (no folder, a command that does not start) would
 /// fail at every walk: it turns itself off instead, and answers why.
 async fn start_in_order(app: &Shared, project: &str, c: &Candidate) -> Option<String> {
-    let pressed = super::api::press_auto(app, &c.id, &c.agent, Some(project)).await;
+    let pressed = super::api::press_auto(app, &c.id, &c.agent, Some(project), false).await;
     let ran = matches!(&pressed, Ok(v) if v.get("run").is_some());
     let (task, agent, p, why) = (c.key.clone(), c.agent.clone(), project.to_string(), pressed.err().map(|e| format!("it could not start {}: {e}", c.id)));
     let done = store(app, move |tx| {
@@ -350,7 +350,8 @@ pub async fn dispatch(app: &Shared, pane: &str, args: &Value) -> Result<String, 
     let why: String = crate::plans::rules::clean(args["why"].as_str().unwrap_or_default()).chars().take(WHY_MOST).collect();
     let (key, wanted) = (pane.to_string(), id.clone());
     let c = store(app, move |tx| chosen(tx, &key, &wanted, ops::now())).await?;
-    let pressed = super::api::press_auto(app, &id, &c.agent.id, None).await;
+    let led = crate::boss::led::caller(app, pane).await?;
+    let pressed = super::api::press_auto(app, &id, &c.agent.id, None, led).await;
     let (task, round, name, by, ran) = (c.task.key.clone(), c.round, c.agent.name.clone(), c.by, matches!(&pressed, Ok(v) if v.get("run").is_some()));
     store(app, move |tx| {
         if !ran {

@@ -75,7 +75,7 @@ const REACHED: &str = "NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = a.run AND r
 /// WAIT FOR HUMAN, or failed with no answer.
 fn open(tx: &Transaction, tasks: &[String], conversation: Option<&str>) -> Result<Vec<Open>, String> {
     let found = ops::rows(tx, &format!("SELECT t.slug, t.status, q.id, coalesce(json_extract(q.data, '$.question.kind') = 'operational' AND json_extract(q.data, '$.question.closes') IS NOT 1, 0),
-            EXISTS (SELECT 1 FROM answer_waits k WHERE k.task = t.id), max(a.row) IS NOT NULL, coalesce(max(a.reversed_at IS NULL), 0)
+            EXISTS (SELECT 1 FROM answer_waits k WHERE k.task = t.id), max(a.row) IS NOT NULL, coalesce(max(a.row IS NOT NULL AND a.reversed_at IS NULL), 0)
         FROM tasks t JOIN events q ON q.rowid = (SELECT max(e.rowid) FROM events e WHERE e.task = t.id AND e.kind = 'comment' AND json_extract(e.data, '$.questions') IS NOT NULL)
         LEFT JOIN boss_answers a ON a.question = q.id AND {REACHED}
         WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND (t.id IN (SELECT value FROM json_each(?1))
@@ -169,8 +169,8 @@ fn overruled(tx: &Transaction, key: &str, how: &str, words: &str, at: i64) -> Re
 }
 
 /// The owner's Wrong on `project`'s row of the journal.
-pub(super) fn wrong(tx: &Transaction, project: &str, row: i64, at: i64) -> Result<(), String> {
-    let stands: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_answers WHERE row = ?1 AND project = ?2 AND reversed_at IS NULL)", (row, project), |r| r.get(0)).map_err(sql)?;
+pub(crate) fn wrong(tx: &Transaction, project: &str, row: i64, at: i64) -> Result<(), String> {
+    let stands: bool = tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM boss_answers a WHERE a.row = ?1 AND a.project = ?2 AND a.reversed_at IS NULL AND {REACHED})"), (row, project), |r| r.get(0)).map_err(sql)?;
     if stands { reverse(tx, project, row, "marked wrong", "Wrong.", at) } else { Err("That row holds no answer of the Boss's that still stands.".into()) }
 }
 
@@ -191,10 +191,8 @@ fn reverse(tx: &Transaction, project: &str, row: i64, how: &str, words: &str, at
     waits::boss_called_off(tx, &keys, DECIDED)
 }
 
-/// What the journal's rows of answers say beside their act, as SQL on `boss_journal`: the question, the rule, and how it was
-/// reversed.
-pub(super) const OF_ROW: &str = "(SELECT json_object('question', substr(q.text, 1, 600), 'rule', a.rule, 'reversed', a.how) FROM boss_answers a LEFT JOIN events q ON q.id = a.question WHERE a.row = boss_journal.id)";
-
-#[cfg(test)]
-#[path = "answers_tests.rs"]
-mod tests;
+/// What the journal's rows of answers that reached their agent say beside their act, as SQL on `boss_journal`: the question,
+/// the rule, and how it was reversed.
+pub(super) fn of_row() -> String {
+    format!("(SELECT json_object('question', substr(q.text, 1, 600), 'rule', a.rule, 'reversed', a.how) FROM boss_answers a LEFT JOIN events q ON q.id = a.question WHERE a.row = boss_journal.id AND {REACHED})")
+}

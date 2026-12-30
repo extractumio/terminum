@@ -40,6 +40,7 @@ fn view(tx: &Transaction, project: &str) -> Result<Value, String> {
     Ok(json!({
         "on": seat.as_ref().is_some_and(|s| s.state == seat::State::On),
         "production": seat.as_ref().and_then(|s| s.production),
+        "integration": crate::tasks::integration::read(tx, project)?.on,
         "agent": agent.map(|a| a.id), "agents": pool,
         "refused": seat::refused(tx, project).err(),
         "chapters": seat::chapters(tx, project)?,

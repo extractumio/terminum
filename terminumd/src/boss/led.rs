@@ -5,6 +5,8 @@
 
 use rusqlite::{OptionalExtension, Transaction};
 
+use crate::app::Shared;
+use crate::tasks::api::store;
 use crate::tasks::ops::{self, sql, Task};
 
 /// terminumd's second line on what the Boss's word sets going where a landing reaches production.
@@ -43,6 +45,12 @@ pub(crate) fn prompted(tx: &Transaction, place: Place, at: i64) -> Result<(), St
 /// Whether the session at `place` took words the Boss set going since its last human's prompt.
 pub(crate) fn took(tx: &Transaction, place: Place) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_told WHERE conversation = ?1 OR pane_key = ?2)", (place.conversation, place.pane), |r| r.get(0)).map_err(sql)
+}
+
+/// The same of the session in pane `key`, whose call of a tool this is: what it sets going is the Boss's work.
+pub(crate) async fn caller(app: &Shared, key: &str) -> Result<bool, String> {
+    let (key, conversation) = (key.to_string(), app.hooks.session(key).map(|(_, session)| session));
+    store(app, move |tx| took(tx, Place { conversation: conversation.as_deref(), pane: Some(&key) })).await
 }
 
 /// Whether the Boss made task `key`.

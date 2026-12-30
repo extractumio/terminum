@@ -74,6 +74,28 @@ fn ac319_the_boss_goes_on_only_once_the_owner_answered() {
 }
 
 /// A fix task and an engine request's task wait for a human or the project's manager, the Boss being neither.
+/// Its answer by a rule is taken back with the run that never took it: the question is its owner's to answer still.
+#[tokio::test]
+async fn ac326_a_run_that_did_not_start_answered_nothing() {
+    use crate::boss::{answers::{self, Answer}, led::Place};
+    let (_, app) = crate::testutil::app_with_tasks("boss-answer-missed");
+    let left = app.tasks.with(|tx| {
+        tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a1', 'default', 'Opus', 'claude', 'claude', '', 0, 2)", []).map_err(ops::sql)?;
+        let task = ops::create(tx, HUMAN, ops::NewTask { title: "Old routes".into(), ..Default::default() }, 1)?;
+        let question = ops::log(tx, &task.key, DISPATCHER, "comment", "Which one?", Some(&json!({"questions": true})), 2)?;
+        let like = Run { agent_id: "a1".into(), agent_name: "Opus".into(), kind: "claude".into(), project: "default".into(), prompt: Some("Go on".into()), ..Default::default() };
+        let run = runs::add(tx, &like, std::slice::from_ref(&task.key), Default::default(), 3)?;
+        let answer = Answer::of(&json!({"question": question, "rule": "Keep v1."}), 1).unwrap();
+        tx.execute("INSERT INTO boss_journal (id, project, at, kind, what) VALUES (1, 'default', 3, 'act', 'run_task')", []).map_err(ops::sql)?;
+        answers::given(tx, &answer, Some(&run), Place::default())?;
+        let count = |tx: &rusqlite::Transaction| tx.query_row("SELECT count(*) FROM boss_answers", [], |r| r.get::<_, i64>(0)).map_err(ops::sql);
+        let before = count(tx)?;
+        crate::dispatcher::fail_start(tx, &runs::by_id(tx, &run)?, crate::dispatcher::Cause::NotStarted, "Its window was gone.")?;
+        Ok((before, count(tx)?))
+    }).unwrap();
+    assert_eq!(left, (1, 0));
+}
+
 #[test]
 fn ac238_the_boss_starts_no_task_the_supervisor_leaves_to_people() {
     Store::open(crate::testutil::fresh_dir("boss-fix-press").join("kanban.sqlite")).with(|tx| {

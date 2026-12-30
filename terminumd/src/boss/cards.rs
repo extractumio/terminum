@@ -76,7 +76,7 @@ pub(crate) async fn ask(app: &Shared, project: &str, args: &Value, row: Option<i
 }
 
 /// `project`'s open cards for its Boss's brief, the oldest first: what it waits for.
-pub(super) fn open(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn open(tx: &Transaction, project: &str) -> Result<Vec<Value>, String> {
     ops::rows(tx, "SELECT id, about, recommended, default_at, at FROM boss_cards WHERE project = ?1 AND answer IS NULL ORDER BY id", [project], |r| {
         let mut card = json!({"card": r.get::<_, i64>(0)?, "about": r.get::<_, String>(1)?, "recommended": r.get::<_, String>(2)?, "asked": stamp(r.get(4)?)});
         if let Some(at) = r.get::<_, Option<i64>>(3)? { card["default_at"] = json!(stamp(at)); }
@@ -146,7 +146,3 @@ async fn seen(State(app): State<Shared>, Path((project, card)): Path<(String, i6
     }
     answer(done.map(|_| json!({"ok": true})))
 }
-
-#[cfg(test)]
-#[path = "cards_tests.rs"]
-mod tests;

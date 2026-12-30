@@ -194,8 +194,8 @@ fn asks(tx: &Transaction, project: &str, data: &Value) -> Result<(Vec<String>, O
     let (text, data): (String, String) = tx.query_row("SELECT coalesce(text, ''), coalesce(data, '{}') FROM events WHERE id = ?1", [&question], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
     let recorded = serde_json::from_str::<Value>(&data).unwrap_or_default()["question"].take();
     least.push(match recorded["kind"].as_str() {
-        Some(kind) => format!("Its question, {question}, is {}.", short(kind)),
-        None => format!("Its question, {question}, has no kind: it is the owner's."),
+        Some(kind) => format!("Its question is {}.", short(kind)),
+        None => "Its question has no kind: it is the owner's.".to_string(),
     });
     // prepared once, whoever answers it (AC-326)
     least.push(if recorded["kind"] == "operational" {

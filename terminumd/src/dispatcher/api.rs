@@ -215,10 +215,11 @@ pub(super) async fn press_again(app: &Shared, id: &str, body: Value, waited: boo
 }
 
 /// Auto-Dispatcher's press (AC-170). With no room it answers `full` and nothing waits.
-pub(super) async fn press_auto(app: &Shared, id: &str, agent: &str, order_project: Option<&str>) -> Result<Value, String> {
+/// `led`: a round that took a Boss's words chose it (terminum-boss.md AC-327).
+pub(super) async fn press_auto(app: &Shared, id: &str, agent: &str, order_project: Option<&str>, led: bool) -> Result<Value, String> {
     // always a session of its own: a conversation a human's RUN left is never gone on in by its words
     pressed(app, id, Press { agent: Some(agent.to_string()), auto: true, fresh: true, how: How::Auto,
-        order_project: order_project.map(str::to_string), ..Default::default() }).await
+        order_project: order_project.map(str::to_string), led, ..Default::default() }).await
 }
 
 pub(super) async fn press_prerequisite(app: &Shared, pick: super::prerequisite::Pick) -> Result<Value, String> {

@@ -36,7 +36,7 @@ impl Billing {
         b.sessions(&[SEAT, &b.stage.key()]);
         b.stage.app.tasks.with(|tx| {
             tx.execute("INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a1', 'billing', 'Opus', 'claude', 'claude', '', 0, 2)", []).map_err(sql)?;
-            seat::change(tx, "billing", &Change { on: Some(true), agent: Some("a1".into()), ..Change::default() })?;
+            seat::change(tx, "billing", &Change { on: Some(true), agent: Some("a1".into()), production: Some(false) })?;
             let seat = seat::of(tx, "billing")?.unwrap();
             assert!(seat::starting(tx, &seat, SEAT, "mark", &["claude".into()], "turned on", 5)?.is_some());
             Ok(())

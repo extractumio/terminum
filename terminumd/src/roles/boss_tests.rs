@@ -3,6 +3,8 @@
 
 #[path = "boss_journal_tests.rs"]
 mod journal;
+#[path = "boss_answer_tests.rs"]
+mod answers;
 
 use serde_json::json;
 

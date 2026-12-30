@@ -175,9 +175,10 @@ fn ended(tx: &Transaction, row: i64, call: &Call, done: Result<String, String>, 
 fn left(tx: &Transaction, call: &Call, said: &str, before: (i64, i64)) -> Result<String, String> {
     let Some(task) = super::opt(&call.args, "id").filter(|_| call.tool == RUN).and_then(|id| ops::key_of(tx, id).ok()) else { return Ok(String::new()) };
     let comment = super::opt(&call.args, "comment").map(crate::plans::rules::clean).unwrap_or_default();
+    let comment = Answer::of(&call.args, 0).map_or_else(|| comment.trim().to_string(), |answer| answer.said(&comment));
     let (kept, moved, made): (bool, bool, bool) = tx.query_row("SELECT coalesce(max(kind = 'comment' AND author = ?3 AND text = ?4), 0), coalesce(max(author = ?5), 0),
         EXISTS (SELECT 1 FROM run_tasks WHERE rowid > ?6 AND task = ?2) FROM events WHERE rowid > ?1 AND task = ?2",
-        (before.0, task, format!("{BOSS}{}", call.project), comment.trim(), DISPATCHER, before.1), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(ops::sql)?;
+        (before.0, task, format!("{BOSS}{}", call.project), comment, DISPATCHER, before.1), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(ops::sql)?;
     let left = [(kept, "Its comment stays on the task. "), (moved, "Its start changed the task, as the task's history says. "), (made, "It made a run that failed at its start. "), (said.contains(MAY_STAND), "Its words may be in the session already. ")];
     Ok(left.into_iter().filter(|(is, _)| *is).map(|(_, words)| words).collect())
 }

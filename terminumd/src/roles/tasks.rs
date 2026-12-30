@@ -65,10 +65,8 @@ pub(super) async fn run_by(app: &Shared, actor: &Actor, args: &Value, by_rule: O
         Some(answer) => Some(answer.said(&comment.ok_or("comment is required with question: the answer its agent reads.")?)),
         None => comment,
     };
-    let (name, conversation) = (agent.as_ref().map(|a| a.name.clone()), app.hooks.session(&actor.key).map(|(_, session)| session));
-    // what a session that took the Boss's words starts is the Boss's work (terminum-boss.md AC-327)
-    let key = actor.key.clone();
-    let led = store(app, move |tx| led::took(tx, led::Place { conversation: conversation.as_deref(), pane: Some(&key) })).await?;
+    let name = agent.as_ref().map(|a| a.name.clone());
+    let led = led::caller(app, &actor.key).await?;
     let asked = Asked { fresh: yes(args, "fresh"), queue: yes(args, "queue"), reopen: yes(args, "reopen"), led, by_rule };
     let done = crate::dispatcher::api::press_by_manager(app, &id, &actor.user, agent.map(|a| a.id), comment, asked).await?;
     let on = name.map(|n| format!(" on {n}")).unwrap_or_default();
