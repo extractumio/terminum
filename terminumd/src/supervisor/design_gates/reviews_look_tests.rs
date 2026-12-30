@@ -77,11 +77,10 @@ fn ac251_the_look_writes_nothing_where_no_slot_is_free() {
 
 #[test]
 fn ac251_the_look_writes_nothing_where_the_limit_is_reached() {
-    holds_back_no_other("limit", |f, _| {
+    holds_back_no_other("limit", |f, t| {
         f.write("UPDATE agents SET week_limit = 1 WHERE id = 'reviewer'", []);
-        f.task("spent", None, "P2", "DONE", LATE);
-        f.run("spent", "run-spent", "reviewer", LATE);
-        f.cost("run-spent", LATE, 2_000_000);
+        f.run(&t.key, "spent", "reviewer", LATE);
+        f.cost("spent", LATE, 2_000_000);
     });
 }
 

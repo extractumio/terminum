@@ -63,7 +63,11 @@ async fn look_now(app: &Shared, last: &Failed) {
                 if let Err(error) = review(app, &id).await { fail(Some(id), error); }
             }
         }
-        Err(error) => fail(None, error),
+        Err(error) => {
+            fail(None, error);
+            // nothing tells that the single ones passed
+            failed.extend(last.lock().iter().filter(|(task, _)| task.is_some()).cloned());
+        }
     }
     *last.lock() = failed;
 }
@@ -175,7 +179,10 @@ mod tests {
         change("ALTER TABLE supervisor_design_gates RENAME TO away").await;
         for _ in 0..3 { look_now(&app, &last).await; }
         assert!(lines().len() == 2 && lines()[1].contains("no such table") && !lines()[1].contains("task="), "{:?}", lines());
-        change("ALTER TABLE away RENAME TO supervisor_design_gates; UPDATE supervisor_design_gates SET scope = '[]'").await;
+        change("ALTER TABLE away RENAME TO supervisor_design_gates").await;
+        look_now(&app, &last).await;
+        assert_eq!(lines().len(), 2, "the design's own failure stayed meanwhile: {:?}", lines());
+        change("UPDATE supervisor_design_gates SET scope = '[]'").await;
         look_now(&app, &last).await;
         assert!(lines().len() == 2 && last.lock().is_empty(), "{:?}", lines());
         change("UPDATE supervisor_design_gates SET scope = '['").await;
