@@ -96,7 +96,7 @@ def owner(t, boss, billing):
         page.until(lambda m: m["t"] != "layout" and m.get("sid", m.get("id")) == key, 10)
         yield lambda text: page.send({"t": "in", "data": text})
     finally:
-        page.close()
+        page.leave()
 
 
 def rotated(t, boss, billing, work):
