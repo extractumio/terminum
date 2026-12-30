@@ -3,6 +3,7 @@
 //! pane's typing queue; any miss types nothing, or no Enter, and says which. The paste and the Enter
 //! are tmux's own to refuse: it reads the mark and the exit in the same command that types.
 
+mod keys;
 mod miss;
 pub(super) mod seat;
 pub(super) mod session;
@@ -11,6 +12,8 @@ use std::time::Duration;
 
 use super::runs::Run;
 use super::screen::{self, Screen};
+pub(crate) use keys::human_at;
+use keys::{by_hand, by_its_clock};
 pub use miss::Miss;
 use crate::app::Shared;
 use crate::boss::led;
@@ -30,6 +33,9 @@ const SHOWN_FIRST: Duration = Duration::from_secs(30);
 
 /// Why nothing is typed into an agent at work.
 pub(super) const WORKING: &str = "the agent is working";
+const DRAFT: &str = "its input box holds a draft";
+const ASKS: &str = "the agent asks a question";
+const HUMAN_TYPED: &str = "a human typed in its pane";
 /// How a press ends that failed after its paste: in the session's box, or sent.
 pub(crate) const MAY_STAND: &str = "; its words may be in the session already";
 
@@ -108,7 +114,7 @@ impl Delivery<'_> {
     async fn check(&self, app: &Shared, run: &Run, key: &str) -> Result<(), Miss> {
         match self {
             Self::Normal { scope, .. } => check_scope(app, run, *scope).await,
-            Self::GiveUp { since, .. } if app.inputs.human_since(key, *since) => Err(other("a human typed in its pane")),
+            Self::GiveUp { since, .. } if app.inputs.human_since(key, *since) => Err(other(HUMAN_TYPED)),
             Self::GiveUp { .. } => Ok(()),
         }
     }
@@ -118,10 +124,14 @@ impl Delivery<'_> {
 /// the caller knows the agent has started. A run that is the Boss's work hears that a landing is not its to begin
 /// (terminum-boss.md AC-327), by what the owner said of production now: read once nothing else types there.
 pub async fn deliver(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool) -> Result<(), Miss> {
+    deliver_within(app, run, server, pane, text, first, super::firstprompt::Scope::Human).await
+}
+
+pub(super) async fn deliver_within(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool, scope: super::firstprompt::Scope) -> Result<(), Miss> {
     let _held = server.typing(pane).lock_owned().await;
     let (id, project, words) = (run.id.clone(), run.project.clone(), text.to_string());
     let text = crate::tasks::api::snapshot(app, move |tx| led::with_line(tx, &project, &id, &words)).await.map_err(other)?;
-    deliver_locked(app, run, server, pane, &text, Delivery::Normal { first, scope: super::firstprompt::Scope::Human }).await
+    deliver_locked(app, run, server, pane, &text, Delivery::Normal { first, scope }).await
 }
 
 pub(super) async fn deliver_scoped(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool, scope: super::firstprompt::Scope) -> Result<(), Miss> {
@@ -133,7 +143,7 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     let key = server.key(pane);
     let _held = tokio::time::timeout(Duration::from_secs(5), app.inputs.act_queue(server, pane, &key, at)).await
         .map_err(|_| other("its typing queue did not become available within 5 seconds"))?
-        .ok_or_else(|| other("a human typed in its pane"))?;
+        .ok_or_else(|| other(HUMAN_TYPED))?;
     let rows = server.run(format!("display -p -t {pane} '#{{pane_current_command}}'")).await.map_err(other)?;
     let command = rows.first().ok_or_else(|| other("its foreground program is unknown"))?;
     if app.hooks.agent_in_front(&key, command) != Some(run.kind.as_str()) {
@@ -141,12 +151,12 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     }
     match read(server, pane, &run.kind).await.map_err(other)? {
         Screen::Empty | Screen::Holds(_) => {}
-        Screen::Asks => return Err(Miss::NotEmpty("the agent asks a question")),
+        Screen::Asks => return Err(Miss::NotEmpty(ASKS)),
         Screen::Unknown => return Err(other(format!("screen not known ({})", run.kind))),
     }
     let client = server.client(pane).ok_or_else(|| other("tmux does not answer"))?;
     if app.inputs.human_since(&server.key(pane), at) {
-        return Err(other("a human typed in its pane"));
+        return Err(other(HUMAN_TYPED));
     }
     let sent = guarded_front(&client, (RUN, &run.id), pane, &format!("send-keys -t {pane} Escape"), true, Some(command), None).await;
     let who = crate::inputs::Who::dispatcher("dispatcher.give_up", &run.id, &run.ids, &run.agent_id);
@@ -158,12 +168,12 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if app.inputs.human_since(&server.key(pane), at) {
-            return Err(other("a human typed in its pane"));
+            return Err(other(HUMAN_TYPED));
         }
         let rows = server.run(format!("capture-pane -e -p -t {pane}")).await.map_err(other)?;
         match screen::read(&run.kind, &rows) {
-            Screen::Holds(_) => return Err(Miss::NotEmpty("its input box holds a draft")),
-            Screen::Asks => return Err(Miss::NotEmpty("the agent asks a question")),
+            Screen::Holds(_) => return Err(Miss::NotEmpty(DRAFT)),
+            Screen::Asks => return Err(Miss::NotEmpty(ASKS)),
             Screen::Empty if screen::interrupt_ready(&run.kind, &rows) => break,
             _ => {}
         }
@@ -195,8 +205,8 @@ async fn shown(server: &Server, pane: &str, kind: &str, text: &str, first: bool)
 async fn empty_box(server: &Server, pane: &str, kind: &str) -> Result<(), Miss> {
     match read(server, pane, kind).await.map_err(other)? {
         Screen::Empty => Ok(()),
-        Screen::Holds(_) => Err(Miss::NotEmpty("its input box holds a draft")),
-        Screen::Asks => Err(Miss::NotEmpty("the agent asks a question")),
+        Screen::Holds(_) => Err(Miss::NotEmpty(DRAFT)),
+        Screen::Asks => Err(Miss::NotEmpty(ASKS)),
         Screen::Unknown => Err(other(format!("screen not known ({kind})"))),
     }
 }
@@ -207,6 +217,8 @@ async fn empty_box(server: &Server, pane: &str, kind: &str) -> Result<(), Miss> 
 pub(super) struct Admitted<'a> {
     pub mark: Option<&'a str>,
     pub turn: Option<&'a str>,
+    /// the turn mark as the caller saw it, "" for none, whoever admitted: tmux judges it with the paste and the Enter
+    pub stood: Option<&'a str>,
     /// the conversation the pane holds: another's hooks heard since let nothing in
     pub asker: Option<&'a str>,
 }
@@ -251,39 +263,6 @@ pub(super) struct Undelivered {
 
 /// How long AC-285's typing waits for the pane's typing queue: a slow server holds up neither a press nor the walk.
 const QUEUE: Duration = Duration::from_secs(5);
-/// Each tmux client: whether it is a control client, the pane it shows, and when its last key came (its server's
-/// clock, in seconds).
-const CLIENTS: &str = "list-clients -F '#{client_control_mode}\t#{pane_id}\t#{client_activity}'";
-
-/// Whether a human pressed a key within `quiet` in a tmux client attached to `pane` by hand: `clients` as `CLIENTS`
-/// lists them, `now` that server's clock in seconds. terminumd's own clients are control clients.
-fn at_the_keys(clients: &[String], now: i64, pane: &str, quiet: Duration) -> bool {
-    clients.iter().filter_map(|line| line.strip_prefix("0\t")?.split_once('\t'))
-        .any(|(shown, active)| shown == pane && active.parse::<i64>().is_ok_and(|at| now - at < quiet.as_secs() as i64))
-}
-
-/// Whether a human was at `pane`'s keys within `quiet` (AC-285's kept answer): in the page or by an agent's prompt
-/// there, as terminumd saw it, or in a tmux client attached by hand, as its server says.
-pub(crate) async fn human_at(app: &Shared, server: &Server, pane: &str, quiet: Duration) -> Result<bool, String> {
-    if std::time::Instant::now().checked_sub(quiet).is_none_or(|since| app.inputs.human_since(&server.key(pane), since)) {
-        return Ok(true);
-    }
-    by_hand(server, pane, quiet).await
-}
-
-/// Whether a human pressed a key within `quiet` in a tmux client attached to `pane` by hand: no page's keys.
-async fn by_hand(server: &Server, pane: &str, quiet: Duration) -> Result<bool, String> {
-    let (now, clients) = by_its_clock(server, CLIENTS.to_string()).await?;
-    Ok(at_the_keys(&clients, now, pane, quiet))
-}
-
-/// `server`'s clock, in seconds, and the lines `list` answers.
-async fn by_its_clock(server: &Server, list: String) -> Result<(i64, Vec<String>), String> {
-    let [now, lines]: [_; 2] = server.run_all(vec!["display -p '%s'".to_string(), list]).await
-        .try_into().map_err(|_| "tmux did not answer both")?;
-    Ok((now?.first().and_then(|line| line.trim().parse().ok()).ok_or("tmux did not say its time")?, lines?))
-}
-
 /// Pastes AC-285's fixed `text` for `task` into `pane`, a live session the human opened, and sends it (CLAUDE.md §2):
 /// no run's mark but its + Session's own (`mark`), Claude Code or Codex in front, its turn's end recorded by its hooks
 /// and its box empty, no tmux mode, no human typing since `since`; tmux judges the mark, the program and the
@@ -352,7 +331,7 @@ impl Open<'_> {
             _ => self.marked.is_some(),
         };
         if !over { Err(other(WORKING)) }
-        else if self.app.inputs.human_since(&self.key, self.since) { Err(other("a human typed in its pane")) } else { Ok(()) }
+        else if self.app.inputs.human_since(&self.key, self.since) { Err(other(HUMAN_TYPED)) } else { Ok(()) }
     }
 
     /// Pastes the words as `who`'s and sends them, every check read again before the paste and before the Enter, the
@@ -362,8 +341,8 @@ impl Open<'_> {
         let before = |miss| Undelivered { miss, pasted: false, lasting: false };
         self.busy().map_err(before)?;
         let client = self.server.client(self.pane).ok_or_else(|| before(other("tmux does not answer")))?;
-        let Admitted { mark, turn, .. } = self.by;
-        let to = Target { pane: self.pane, client: &client, mark: (RUN, mark.unwrap_or("")), agent_live: mark.is_some(), command: Some(&self.command), kind: self.kind, first: false, turn };
+        let Admitted { mark, turn, stood, .. } = self.by;
+        let to = Target { pane: self.pane, client: &client, mark: (RUN, mark.unwrap_or("")), agent_live: mark.is_some(), command: Some(&self.command), kind: self.kind, first: false, turn: turn.or(stood) };
         let (this, also) = (&self, &also);
         let (entered, pasted) = paste_and_enter(self.app, self.server, self.text, to, who, move |_| async move {
             this.busy()?;
@@ -480,18 +459,4 @@ async fn deliver_locked(app: &Shared, run: &Run, server: &Server, pane: &str, te
         if enter && !matches!(delivery, Delivery::Normal { .. }) { Ok(()) } else { delivery.check(app, run, key).await }
     }).await;
     entered.map_err(|miss| match miss { Miss::Other(why) if took => other(format!("{why}{MAY_STAND}")), miss => miss })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ac285_a_key_in_a_client_attached_by_hand_counts_as_a_human_at_the_pane() {
-        let clients = ["0\t%3\t1000".to_string(), "1\t%3\t1059".into(), "0\t%4\t1059".into(), "0\t%3\t".into()];
-        let minute = Duration::from_secs(60);
-        assert!(at_the_keys(&clients, 1059, "%3", minute), "a key 59 s ago");
-        assert!(!at_the_keys(&clients, 1060, "%3", minute), "a minute of quiet");
-        assert!(!at_the_keys(&clients[1..], 1060, "%3", minute), "terminumd's own control client, another pane's client, one of no time");
-    }
 }

@@ -14,9 +14,11 @@ machine's does, and a prompt pasted twice is not worked on. `--verdict <word>`: 
 (terminum-supervisor.md AC-251) ends with that verdict, once the file of `--verdict-after`, if any, exists; REDESIGNS: it gives its task's design. `--title`: an idle OSC title after Stop to
 identify the stand-in after terminumd restarts; `--prompts <file>`: each prompt it takes, a line; `--stop-after <file>`: hold Stop until the file exists and write
 <file>.sent after attempting the hook, so the test can place it during downtime; `--turns`: its hooks name
-each turn, p1, p2…, and a transcript, as Claude Code's do. DOES: what `--does <file>` says (JSON): it runs each command of `runs`
-in a process group of its own, as Claude Code does, and leaves it; then calls each of `calls`, [tool, arguments], where "$0" stands
-for the first command's pid; its pids and the answers go to <file>.did, and the turn ends."""
+each turn, p1, p2…, and a transcript, as Claude Code's do; `--history <folder>`: that transcript is there, with each prompt and
+what it says; `--answer <file>`: what it says to a prompt with none of these words, as JSON: text, reads (the tokens its model
+read), failed (why that turn fails), late (the seconds after its hook in which it writes its words). DOES: what `--does <file>`
+says (JSON): it runs each command of `runs` in a process group of its own, as Claude Code does, and leaves it; then calls each of
+`calls`, [tool, arguments], where "$0" stands for the first command's pid; its pids and the answers go to <file>.did, and the turn ends."""
 import json
 import os
 import re
@@ -27,6 +29,7 @@ import termios
 import threading
 import time
 import tty
+from datetime import datetime, timezone
 
 RULE = "\x1b[37m" + "─" * 60 + "\x1b[0m"
 # Longer than this, what is in the box shows as a mark, not its text.
@@ -44,12 +47,36 @@ def main():
         session = args[-1]
     typed, pasting, pastes, late, held = "", False, 0, start == "slow", ""
     turns = 0
+    if history := opt("--history", ""):
+        session = f"{os.getpid():08x}-0000-4000-8000-000000000000"     # a transcript is read only under an ID as Claude Code makes them
+        history = os.path.join(history, f"{session}.jsonl")
+
+    def wrote(who, content, more=None, **fields):
+        """A line of its transcript, as Claude Code writes it."""
+        if history:
+            stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            with open(history, "a", encoding="utf8") as f:
+                f.write(json.dumps({"isSidechain": False, "type": who, "message": {"role": who, "content": content, **(more or {})}, "uuid": f"{who}-{time.time_ns()}", "timestamp": stamp, **fields}) + "\n")
+
+    def answers():
+        given = opt("--answer", "")
+        with open(given or os.devnull, encoding="utf8") as f:
+            said = json.loads(f.read() or '{"text": "I did part of it."}')
+        line = lambda: wrote("assistant", [{"type": "text", "text": said["text"]}], {"model": "claude-sonnet-5-6", "stop_reason": "end_turn", "usage": {"input_tokens": said.get("reads", 9), "output_tokens": 9}})
+        if said.get("failed"):
+            return hook("StopFailure", error=said["failed"])
+        if not said.get("late"):
+            line()
+        hook("Stop", last_assistant_message=said["text"])
+        if said.get("late"):
+            time.sleep(said["late"])
+            line()
 
     def hook(event, **more):
         nonlocal turns
         if "--turns" in args:
             turns += event == "UserPromptSubmit"
-            more = {"prompt_id": f"p{turns}", "transcript_path": f"{os.getcwd()}/{session}.jsonl", **more}
+            more = {"prompt_id": f"p{turns}", "transcript_path": history or f"{os.getcwd()}/{session}.jsonl", **more}
         # AC-131: hold Stop until the live test has stopped terminumd, then acknowledge the attempt.
         barrier = opt("--stop-after", "") if event == "Stop" else ""
         if barrier:
@@ -242,6 +269,7 @@ def main():
             if kind == "codex":
                 hook("SessionStart", source="startup")
             hook("UserPromptSubmit", prompt=prompt)
+            wrote("user", prompt, promptId=f"p{turns}", origin={"kind": "human"}, promptSource="typed")
             if log := opt("--prompts", ""):    # what it was typed, for a test to read whole
                 with open(log, "a", encoding="utf8") as f:
                     f.write(prompt + "\n")
@@ -333,7 +361,7 @@ def main():
                     finish(task)
                 hook("Stop", last_assistant_message="done")
             else:
-                hook("Stop", last_assistant_message="I did part of it.")
+                answers()
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 

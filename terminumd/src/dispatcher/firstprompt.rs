@@ -43,13 +43,19 @@ pub(super) async fn asked(app: &Shared, words: Option<&str>, ids: &[String], rem
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Scope { Human, Supervisor }
+pub(super) enum Scope {
+    Human,
+    Supervisor,
+    /// Dispatcher's request for a result: not while a Boss waits for a report there (terminum-boss.md AC-334)
+    Result,
+}
 
 impl Scope {
     pub(super) fn check(self, tx: &rusqlite::Transaction, run: &str) -> Result<(), String> {
         match self {
             Self::Human => Ok(()),
             Self::Supervisor => crate::supervisor::rounds::check_first_prompt(tx, run),
+            Self::Result => super::report::unasked(tx, run),
         }
     }
 }

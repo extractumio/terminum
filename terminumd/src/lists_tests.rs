@@ -140,3 +140,27 @@ async fn ac113_a_pane_is_open_by_its_servers_fresh_list_and_closed_once_gone() {
     drop(app);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn ac136_a_stop_heard_during_a_list_s_reading_waits_for_the_next_one() {
+    let (_root, app) = crate::testutil::app_with_tasks("lists-late-stop");
+    let server = app.tmux.local.clone();
+    let (key, begun) = (server.key("%1"), Instant::now() - Duration::from_secs(1));
+    let listed = |begun, state: &str, background: bool| {
+        let groups = vec![group("local/main", vec![json!({"id": key, "agent": "claude", "state": state, "background": background})])];
+        Got::Read(Told { groups: Arc::new(groups), keys: vec![key.clone()], ok: true, begun: Some(begun), ..Default::default() })
+    };
+    let waits = || app.turns.hooked(Instant::now()).contains_key(&key);
+    let stop = begun + Duration::from_millis(5);
+    app.turns.hook_ended(&key, stop);
+    // the hooks said Done while the panes were being read, too late for this list to read the footer
+    assert!(server.list.store(listed(begun, "done", false), stop));
+    crate::manager::publish(&app, &server, true, false).await;
+    assert!(waits(), "that list says nothing of the monitor in its footer: it does not end the turn");
+    server.list.store(listed(stop, "working", false), stop);
+    crate::manager::publish(&app, &server, true, false).await;
+    assert!(waits(), "the next one counts the monitor: the turn goes on");
+    server.list.store(listed(stop, "done", false), stop);
+    crate::manager::publish(&app, &server, true, false).await;
+    assert!(!waits(), "the monitor ended: so does the turn");
+}

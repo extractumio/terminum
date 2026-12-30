@@ -14,6 +14,7 @@ pub mod rows;
 pub mod search;
 mod subs;
 pub mod turns;
+pub mod words;
 
 use std::borrow::Cow;
 

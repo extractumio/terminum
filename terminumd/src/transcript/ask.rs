@@ -11,6 +11,7 @@ use super::lines::Budget;
 use super::rows::{Place, Row, Rows, Which};
 use super::search::{Found, Query};
 use super::turns::{Conversation, Since, Source, Turns};
+use super::words::{Of, Words};
 use crate::files::Refused;
 use crate::inputs::now_ms;
 
@@ -38,6 +39,10 @@ pub enum Ask {
     /// an item's page: from which character, how many
     Item(Source, Place, usize, usize),
     Search(Vec<Source>, Query),
+    /// the last words of a turn that ended, and when they were said
+    Words(Source, Of),
+    /// the tokens its model read for its last message
+    Size(Source),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -46,6 +51,8 @@ pub enum Answer {
     Rows(Result<Option<Rows>, Refused>),
     Item(Result<Option<Row>, Refused>),
     Search(Result<Found, String>),
+    Words(Result<Option<Words>, Refused>),
+    Size(Result<Option<i64>, Refused>),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,7 +66,7 @@ pub struct Request {
 }
 
 /// Two clocks this near are one: a request's own way counts in what is seen of the other, and changes from call to call.
-const SAME_CLOCK_MS: i64 = 1500;
+pub(super) const SAME_CLOCK_MS: i64 = 1500;
 
 /// How far another machine's clock is before this one's, given what one reads as the other's word comes: in whole
 /// seconds, so what one call answers is where the next looks for it.
@@ -81,7 +88,11 @@ impl Request {
         let clock = clock_of(now_ms() - self.now);
         match &mut self.ask {
             Ask::Turns(list, _) => list.iter_mut().for_each(|r| r.source.clock = clock),
-            Ask::Rows(source, ..) | Ask::Item(source, ..) => source.clock = clock,
+            Ask::Rows(source, ..) | Ask::Item(source, ..) | Ask::Size(source) => source.clock = clock,
+            Ask::Words(source, of) => {
+                source.clock = clock;
+                of.until = of.until.map(|at| at + SAME_CLOCK_MS);      // what a clock may still be apart
+            }
             Ask::Search(sources, _) => sources.iter_mut().for_each(|s| s.clock = clock),
         }
         self
@@ -106,6 +117,13 @@ impl Request {
             Ask::Rows(source, which, most) => Answer::Rows(Conversation::open(&source, &budget).and_then(|c| c.rows(&which, most).map_err(unread))),
             Ask::Item(source, place, from, most) => Answer::Item(Conversation::open(&source, &budget).and_then(|c| c.whole(&place, from, most))),
             Ask::Search(sources, query) => Answer::Search(super::search::search(&sources, &query, &budget)),
+            Ask::Words(source, of) => {
+                if fresh(&source) {
+                    std::thread::sleep(FRESH);
+                }
+                Answer::Words(Conversation::open(&source, &budget).and_then(|c| c.words_of(&of).map_err(unread)))
+            }
+            Ask::Size(source) => Answer::Size(Conversation::open(&source, &budget).map(|c| crate::cli::hooktokens::last_message(&source.agent, &c.main.file))),
         }
     }
 }

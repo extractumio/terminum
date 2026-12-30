@@ -65,6 +65,11 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
     if confirms_session && let Some(id) = session && r.agent_session.as_deref() != Some(id) {
         r.agent_session = Some(id.to_string());
     }
+    if event == "UserPromptSubmit" {
+        // only its answer to a Boss's request for a report, one that its own work in the background goes on with too (terminum-boss.md AC-334)
+        let of = |name: &str| ev[name].as_str().unwrap_or_default();
+        r.report_turn = ev["report"] == true || ev["own"] == true && r.report_turn && crate::boss::reports::goes_on(tx, &r.project, (of("agent"), of("session")), of("turn"))?;
+    }
     let mut moved = false;
     let mut active = !r.nudge_turn;                    // the turn our request started is no new work (AC-123)
     match event {
@@ -103,7 +108,7 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
         "StopFailure" => {
             r.turn_over();
             active = true;
-            if !super::plan::finished(&r.status) {
+            if !super::plan::finished(&r.status) && !r.report_turn {
                 let why: String = rules::clean(ev["error"].as_str().unwrap_or("an error")).chars().take(60).collect();
                 super::fail_task(tx, r, Cause::TurnFailed, &format!("The agent's turn failed: {why}"))?;
                 moved = true;
@@ -120,7 +125,7 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
         }
         _ => {}
     }
-    Ok((moved, active))
+    Ok((moved, active && !r.report_turn))
 }
 
 /// Hooks' events waiting for their turn: what comes first is applied first.
@@ -159,7 +164,7 @@ pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
                 ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
             queue(app, key.to_owned(), event);
         }
-        Whose::Sub => app.dispatcher.touched(key),     // activity, and no more
+        Whose::Sub => app.dispatcher.touched(key, false),     // activity, and no more
         Whose::Stale => {}
     }
 }
@@ -227,6 +232,9 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
         }
         return Ok(applied);
     }
+    if ev["own"] == true {
+        crate::boss::lives::caught_up(app).await?;      // how the turn before it ended for the project's Boss
+    }
     let ended = ev["event"] == "SessionEnd" && ev["reason"] != "clear";
     let k = key.clone();
     let done = store(app, move |tx| {
@@ -241,7 +249,7 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
         Ok(Some((r, changed, active)))
     }).await?;
     let Some((r, moved, active)) = done else { return Ok(false) };
-    if active { app.dispatcher.touched(&key); }
+    if active { app.dispatcher.touched(&key, true); }
     if moved { super::told_all(app, &r); }
     if ended { app.dispatcher.soon.notify_one(); }
     Ok(true)
