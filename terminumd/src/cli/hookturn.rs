@@ -4,8 +4,8 @@
 //! whether or not a terminumd hears the event. A prompt marks its turn working before anything else; an end marks
 //! over only the turn the mark still names, tmux comparing and setting at once, so an end that comes late (Codex's
 //! hooks run in the background) or one whose prompt was never marked changes nothing; a question Codex asks beside its
-//! turn is marked too, for that turn's end to say (terminum-boss.md AC-322); a session's start or end takes
-//! away another conversation's mark, never makes one; an event the hook cannot read takes the mark away. An end
+//! turn is marked too, for that turn's end to say (terminum-boss.md AC-322), by a hook of its own that Codex waits for,
+//! so before the turn can end; a session's start or end takes away another conversation's mark, never makes one; an event the hook cannot read takes the mark away. An end
 //! that is missed leaves the turn working: an answer waits, kept. A prompt tmux did not take within LIMIT leaves the
 //! turn before it marked over: the one miss that is not a refusal, as long as tmux is that slow.
 
@@ -21,11 +21,13 @@ use crate::tmux::turnmark::{self, OPTION};
 const LIMIT: Duration = Duration::from_secs(1);
 
 /// When in its run the hook marks: a prompt and a session's start or end before the event is posted, so a hook cut
-/// short has marked; a turn's end once nothing keeps the turn going (the plan's question, AC-97).
+/// short has marked; a turn's end once nothing keeps the turn going (the plan's question, AC-97). Held: in the hook before
+/// Codex's question alone, which Codex waits for (`--ask-mark`).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum At {
     First,
     Last,
+    Held,
 }
 
 fn words(of: &[&str]) -> Vec<String> {
@@ -48,10 +50,12 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
     let unset = turnmark::unset(pane);
     // `then` while the pane's mark passes `test`, else `or`
     let when = |test: &str, then: &str, or: &str| words(&["if-shell", "-F", "-t", pane, test, then, or]);
-    let from = |mark: &str, to: &str| when(&turnmark::is(mark), &format!("set-option -p -t {pane} {OPTION} '{to}'"), "");
+    let set = |to: &str| words(&["set-option", "-p", "-t", pane, OPTION, to]);
+    let set_when = |test: &str, to: &str| when(test, &format!("set-option -p -t {pane} {OPTION} '{to}'"), "");
+    let from = |mark: &str, to: &str| set_when(&turnmark::is(mark), to);
     Some(match (s("event"), at) {
         ("UserPromptSubmit", At::First) => match turnmark::value(agent, session, turn, false) {
-            Some(working) => words(&["set-option", "-p", "-t", pane, OPTION, &working]),
+            Some(working) => set(&working),
             None => unset_words(pane),
         },
         // a compaction starts the same session again mid-turn: its mark stays
@@ -60,10 +64,15 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
             None => unset_words(pane),
         },
         ("SessionEnd", At::First) => when(&turnmark::names(agent, session)?, &unset, ""),
-        // it answers at once and the turn goes on: the question stands beside it, also where this hook comes after its end
+        // it answers at once and the turn goes on: the question stands beside it. Codex waits for this hook, so the turn it
+        // names is the one at work, whatever mark tmux holds
+        ("PreToolUse", At::Held) if asks_beside(s("tool")) => set(&turnmark::asking(&turnmark::value(agent, session, turn, false)?)),
+        // and in the background, for a Codex that does not run that one: it may come after its turn's end or the next
+        // prompt. With no mark, an event the hook could not read took it
         ("PreToolUse", At::First) if asks_beside(s("tool")) => {
             let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
-            [from(&working, &turnmark::asking(&working)), words(&[";"]), from(&over, &turnmark::asked(&over))].concat()
+            let asking = turnmark::asking(&working);
+            [from(&working, &asking), words(&[";"]), from(&over, &turnmark::asked(&over)), words(&[";"]), set_when(&turnmark::none(), &asking)].concat()
         }
         // work it started runs on in the background: the turn only pauses
         ("Stop" | "StopFailure" | "Interrupt", At::Last) if ev["background"] != true && !turn.is_empty() => {

@@ -35,6 +35,8 @@ const CODEX_EVENTS: [&str; 11] = ["SessionStart", "UserPromptSubmit", "PreToolUs
                                    "SubagentStart", "SubagentStop", "PostCompact", "SessionEnd", "Interrupt"];
 /// Codex's events whose matcher is a tool name (a regular expression: every tool).
 const CODEX_TOOL_EVENTS: [&str; 3] = ["PreToolUse", "PermissionRequest", "PostToolUse"];
+/// The tool by which Codex asks and does not wait, the whole of its matcher (terminum-boss.md AC-322).
+const CODEX_ASKS: &str = "request_user_input_async";
 pub(super) const FOREGROUND_TIMEOUT: u64 = 2;
 /// A background hook's limit (Codex's most for its end events), and the foreground Stop's, which also reads the turn's usage.
 pub(super) const END_TIMEOUT: u64 = 3;
@@ -82,6 +84,17 @@ pub(super) fn stop_command(cmd: &str) -> String {
     format!("{cmd} {}", super::hook::STOP_CHECK)
 }
 
+/// Codex's entry before its question alone, run in the foreground: the turn goes on once the pane is marked.
+pub(super) fn ask_entry(cmd: &str) -> Value {
+    let mut entry = foreground(&ask_command(cmd), FOREGROUND_TIMEOUT);
+    entry["matcher"] = json!(CODEX_ASKS);
+    entry
+}
+
+pub(super) fn ask_command(cmd: &str) -> String {
+    format!("{cmd} {}", super::hook::ASK_MARK)
+}
+
 fn foreground(cmd: &str, timeout: u64) -> Value {
     json!({"hooks": [{"type": "command", "command": cmd, "timeout": timeout}]})
 }
@@ -124,13 +137,14 @@ fn has_ours(v: &Value, cmd: &str) -> bool {
     v["hooks"].as_object().is_some_and(|m| m.values().flat_map(|l| l.as_array().into_iter().flatten()).any(|e| is_ours(e, cmd)))
 }
 
-fn is_ours(entry: &Value, cmd: &str) -> bool {
-    entry["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| owns_command(h, cmd)))
+/// Whether `entry` runs terminum's command for its event: the one before Codex's question is a further one.
+pub(super) fn is_ours(entry: &Value, cmd: &str) -> bool {
+    entry["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| owns_command(h, cmd) && h["command"] != ask_command(cmd)))
 }
 
 pub(super) fn owns_command(hook: &Value, cmd: &str) -> bool {
     hook["command"].as_str().is_some_and(|s| {
-        s == cmd || s.strip_prefix(cmd).and_then(|rest| rest.strip_prefix(' ')) == Some(super::hook::PROMPT_CONTEXT)
+        s == cmd || s.strip_prefix(cmd).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|flag| [super::hook::PROMPT_CONTEXT, super::hook::ASK_MARK].contains(&flag))
     })
 }
 

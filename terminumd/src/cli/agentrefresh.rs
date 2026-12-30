@@ -97,7 +97,7 @@ pub fn remove(ctx: &Ctx) {
     }
 }
 
-/// Only terminum's prompt and session-end commands run in the foreground.
+/// Only terminum's prompt and session-end commands, and the one before Codex's question, run in the foreground.
 pub fn codex_sync_hooks(v: &mut Value, cmd: &str) -> Vec<&'static str> {
     let prompt_cmd = agentsetup::prompt_command(cmd);
     let mut messages = Vec::new();
@@ -107,7 +107,23 @@ pub fn codex_sync_hooks(v: &mut Value, cmd: &str) -> Vec<&'static str> {
     if codex_sync_hook(v, "UserPromptSubmit", cmd, Some(&prompt_cmd)) {
         messages.push("Codex: trust terminum's changed UserPromptSubmit hook in /hooks once.");
     }
+    if codex_ask_hook(v, cmd) {
+        messages.push("Codex: trust terminum's new hook before request_user_input_async in /hooks once.");
+    }
     messages
+}
+
+/// The entry before Codex's question beside terminum's own before every tool, added once and last: Codex keeps its trust in an
+/// entry by its place in the list.
+fn codex_ask_hook(v: &mut Value, cmd: &str) -> bool {
+    let Some(entries) = v.pointer_mut("/hooks/PreToolUse").and_then(Value::as_array_mut) else { return false };
+    let ask = agentsetup::ask_command(cmd);
+    let there = entries.iter().any(|e| e["hooks"].as_array().is_some_and(|hooks| hooks.iter().any(|h| h["command"] == ask)));
+    let add = !there && entries.iter().any(|e| agentsetup::is_ours(e, cmd));
+    if add {
+        entries.push(agentsetup::ask_entry(cmd));
+    }
+    add
 }
 
 fn codex_sync_hook(v: &mut Value, event: &str, cmd: &str, prompt_cmd: Option<&str>) -> bool {

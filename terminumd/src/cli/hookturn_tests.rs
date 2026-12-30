@@ -120,6 +120,51 @@ fn ac322_a_question_asked_beside_a_turn_is_marked_until_the_next_prompt() {
     assert_eq!(pane.mark(), "");
 }
 
+/// terminum-boss.md AC-322: Codex waits for the hook before its question alone, so the question is marked before the turn
+/// can end, whatever mark the pane carries; the hook of every tool, however late, then changes nothing.
+#[test]
+fn ac322_the_hook_codex_waits_for_marks_its_question_whatever_the_mark() {
+    let Some(pane) = Pane::new("turn-held") else { return };
+    let ask = |tool: &str, turn: &str, at: At| {
+        let mut ev = pane.event("codex", "PreToolUse", "s1", turn);
+        ev["tool"] = json!(tool);
+        keep(&ev, at);
+    };
+    const ASKS: &str = "request_user_input_async";
+    let unread = || forget(&format!("{},1,0", pane.socket), &pane.id);
+    // the late one comes after the end
+    pane.say("codex", "UserPromptSubmit", "s1", "t1");
+    ask(ASKS, "t1", At::Held);
+    assert_eq!(pane.mark(), "codex s1 t1 asking");
+    pane.say("codex", "Stop", "s1", "t1");
+    ask(ASKS, "t1", At::First);
+    assert_eq!(pane.mark(), "codex s1 t1 asked");
+    // an event the hook could not read took the mark away; of a turn whose prompt tmux did not take, the one before stands
+    pane.say("codex", "UserPromptSubmit", "s1", "t2");
+    unread();
+    assert_eq!(pane.mark(), "");
+    ask("Bash", "t2", At::Held);
+    assert_eq!(pane.mark(), "", "of its question alone");
+    ask(ASKS, "t2", At::Held);
+    assert_eq!(pane.mark(), "codex s1 t2 asking");
+    pane.say("codex", "Stop", "s1", "t2");
+    ask(ASKS, "t3", At::Held);
+    assert_eq!(pane.mark(), "codex s1 t3 asking");
+    // a subagent's is not the pane's turn
+    let mut sub = pane.event("codex", "PreToolUse", "s1", "t4");
+    (sub["tool"], sub["sub"]) = (json!(ASKS), json!("a1"));
+    keep(&sub, At::Held);
+    assert_eq!(pane.mark(), "codex s1 t3 asking");
+    // a Codex that does not run that hook: the one of every tool finds no mark too, and one of a turn before changes nothing
+    pane.say("codex", "UserPromptSubmit", "s1", "t4");
+    unread();
+    ask(ASKS, "t4", At::First);
+    assert_eq!(pane.mark(), "codex s1 t4 asking");
+    pane.say("codex", "UserPromptSubmit", "s1", "t5");
+    ask(ASKS, "t4", At::First);
+    assert_eq!(pane.mark(), "codex s1 t5 working");
+}
+
 #[test]
 fn ac285_an_end_that_is_not_the_marked_turns_changes_nothing() {
     let Some(pane) = Pane::new("turn-late") else { return };

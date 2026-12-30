@@ -7,8 +7,8 @@
 //! socket, the Macs' links on a host: sinks.rs) with a budget of 150 ms. It prints context only
 //! on the agent's tool carrier or synchronous prompt hook, terminumd's question about the plan only
 //! on its synchronous Stop hook (`--stop-check`), and exits 0. Its one write is the pane's turn mark, a tmux option
-//! of that pane (hookturn.rs, AC-285): one tmux command at a prompt, a turn's end, a session's start and end, beside
-//! the 150 ms.
+//! of that pane (hookturn.rs, AC-285): one tmux command at a prompt, Codex's question (`--ask-mark`), a turn's end, a
+//! session's start and end, beside the 150 ms.
 //! The pane is the one tmux names in the agent's environment (TMUX, TMUX_PANE); outside tmux,
 //! or under a shared Codex app-server (AC-207), nothing is sent.
 
@@ -23,6 +23,9 @@ pub(super) const BUDGET: Duration = Duration::from_millis(150);
 pub const PROMPT_CONTEXT: &str = "--prompt-context";
 /// The Stop hook installed in the foreground: it can carry terminumd's question (plans_stop.rs).
 pub const STOP_CHECK: &str = "--stop-check";
+/// The hook that Codex waits for before its question that does not wait: it marks the pane and sends nothing, as the hook of
+/// every tool, in the background, sends that event (terminum-boss.md AC-322).
+pub const ASK_MARK: &str = "--ask-mark";
 /// Leave time to acknowledge a reachable sink's notice even if another sink stalls.
 const PROMPT_HEARD: Duration = Duration::from_millis(25);
 const PROMPT_REPLY: Duration = BUDGET.saturating_sub(PROMPT_HEARD);
@@ -62,6 +65,10 @@ pub fn main(agent: &str, flag: &str) -> i32 {
         return 0;
     };
     if let Some(mut ev) = event(agent, &input, &tmux, &pane) && takes_pane(agent) {
+        if flag == ASK_MARK {
+            super::hookturn::keep(&ev, super::hookturn::At::Held);
+            return 0;
+        }
         // the pane's turn mark first: a prompt's hook cut short has still marked its turn working (AC-285)
         super::hookturn::keep(&ev, super::hookturn::At::First);
         ev["round_usage"] = json!(true);

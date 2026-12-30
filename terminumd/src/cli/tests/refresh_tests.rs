@@ -245,3 +245,36 @@ fn ac209_refreshes_codexs_prompt_hook_and_removes_it_without_touching_its_neighb
     assert_eq!(agentsetup::codex_add(Some(&text), &cmd).unwrap(), new, "install again keeps one prompt hook");
     assert_eq!(agentsetup::codex_remove(&new, &cmd)["hooks"]["UserPromptSubmit"][0]["hooks"], serde_json::json!([other]));
 }
+
+/// terminum-boss.md AC-322: an update adds the hook before Codex's question to the hooks an older build installed.
+#[test]
+fn ac322_an_older_installs_hooks_get_the_one_before_codexs_question_once_and_last() {
+    let (s, ctx) = setup(0);
+    let cmd = agentsetup::command(&ctx, "codex");
+    let new = agentsetup::codex_add(None, &cmd).unwrap();
+    let mut old = new.clone();
+    let tools = old["hooks"]["PreToolUse"].as_array_mut().unwrap();
+    tools.pop();
+    let theirs = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": "say ran"}]});
+    tools.push(theirs.clone());
+    let path = s.codex.join("hooks.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&old).unwrap() + "\n").unwrap();
+    let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let trust = || said(&ctx).iter().filter(|l| l.contains("new hook before request_user_input_async in /hooks once")).count();
+    agentrefresh::refresh(&ctx);
+    let ours = &new["hooks"]["PreToolUse"];
+    // Codex keeps its trust in an entry by its place: those before it stand where they stood
+    assert_eq!(read()["hooks"]["PreToolUse"], serde_json::json!([ours[0], theirs, ours[1]]));
+    assert_eq!(trust(), 1, "{:?}", said(&ctx));
+    agentrefresh::refresh(&ctx);
+    assert_eq!((read()["hooks"]["PreToolUse"].as_array().unwrap().len(), trust()), (3, 1), "a second update changes nothing");
+    // alone it is no sign of terminum's hook of every tool; where the user took that one out, none is added
+    let mut alone = read();
+    alone["hooks"]["PreToolUse"].as_array_mut().unwrap().remove(0);
+    std::fs::write(&path, serde_json::to_string_pretty(&alone).unwrap() + "\n").unwrap();
+    assert_eq!(agentsetup::codex_missing(&ctx), ["PreToolUse"]);
+    alone["hooks"]["PreToolUse"] = serde_json::json!([theirs]);
+    std::fs::write(&path, serde_json::to_string_pretty(&alone).unwrap() + "\n").unwrap();
+    agentrefresh::refresh(&ctx);
+    assert_eq!(read(), alone);
+}
