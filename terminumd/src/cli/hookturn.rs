@@ -51,8 +51,7 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
     // `then` while the pane's mark passes `test`, else `or`
     let when = |test: &str, then: &str, or: &str| words(&["if-shell", "-F", "-t", pane, test, then, or]);
     let set = |to: &str| words(&["set-option", "-p", "-t", pane, OPTION, to]);
-    let set_when = |test: &str, to: &str| when(test, &format!("set-option -p -t {pane} {OPTION} '{to}'"), "");
-    let from = |mark: &str, to: &str| set_when(&turnmark::is(mark), to);
+    let from = |mark: &str, to: &str| when(&turnmark::is(mark), &format!("set-option -p -t {pane} {OPTION} '{to}'"), "");
     Some(match (s("event"), at) {
         ("UserPromptSubmit", At::First) => match turnmark::value(agent, session, turn, false) {
             Some(working) => set(&working),
@@ -72,7 +71,7 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
         ("PreToolUse", At::First) if asks_beside(s("tool")) => {
             let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
             let asking = turnmark::asking(&working);
-            [from(&working, &asking), words(&[";"]), from(&over, &turnmark::asked(&over)), words(&[";"]), set_when(&turnmark::none(), &asking)].concat()
+            [from(&working, &asking), words(&[";"]), from("", &asking), words(&[";"]), from(&over, &turnmark::asked(&over))].concat()
         }
         // work it started runs on in the background: the turn only pauses
         ("Stop" | "StopFailure" | "Interrupt", At::Last) if ev["background"] != true && !turn.is_empty() => {

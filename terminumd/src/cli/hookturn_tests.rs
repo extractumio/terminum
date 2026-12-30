@@ -24,6 +24,13 @@ impl Pane {
         json!({"agent": agent, "event": name, "session": session, "turn": turn, "pane": self.id, "socket_path": self.socket})
     }
 
+    /// The hook before Codex's question by its tool that does not wait.
+    fn question(&self, turn: &str) -> Value {
+        let mut ev = self.event("codex", "PreToolUse", "s1", turn);
+        ev["tool"] = json!("request_user_input_async");
+        ev
+    }
+
     /// The hook's whole run for an event, as `main` marks: first, then last.
     fn hook(&self, ev: &Value) {
         keep(ev, At::First);
@@ -75,8 +82,8 @@ fn ac285_a_prompt_marks_its_turn_working_and_its_own_end_marks_it_over() {
 fn ac322_a_question_asked_beside_a_turn_is_marked_until_the_next_prompt() {
     let Some(pane) = Pane::new("turn-beside") else { return };
     let asks = |turn: &str, sub: &str| {
-        let mut ev = pane.event("codex", "PreToolUse", "s1", turn);
-        (ev["tool"], ev["sub"]) = (json!("request_user_input_async"), json!(sub));
+        let mut ev = pane.question(turn);
+        ev["sub"] = json!(sub);
         pane.hook(&ev);
     };
     for (end, left) in [("Stop", "asked"), ("StopFailure", "failed"), ("Interrupt", "over")] {
@@ -125,43 +132,40 @@ fn ac322_a_question_asked_beside_a_turn_is_marked_until_the_next_prompt() {
 #[test]
 fn ac322_the_hook_codex_waits_for_marks_its_question_whatever_the_mark() {
     let Some(pane) = Pane::new("turn-held") else { return };
-    let ask = |tool: &str, turn: &str, at: At| {
-        let mut ev = pane.event("codex", "PreToolUse", "s1", turn);
-        ev["tool"] = json!(tool);
-        keep(&ev, at);
-    };
-    const ASKS: &str = "request_user_input_async";
+    let ask = |turn: &str, at: At| keep(&pane.question(turn), at);
     let unread = || forget(&format!("{},1,0", pane.socket), &pane.id);
     // the late one comes after the end
     pane.say("codex", "UserPromptSubmit", "s1", "t1");
-    ask(ASKS, "t1", At::Held);
+    ask("t1", At::Held);
     assert_eq!(pane.mark(), "codex s1 t1 asking");
     pane.say("codex", "Stop", "s1", "t1");
-    ask(ASKS, "t1", At::First);
+    ask("t1", At::First);
     assert_eq!(pane.mark(), "codex s1 t1 asked");
     // an event the hook could not read took the mark away; of a turn whose prompt tmux did not take, the one before stands
     pane.say("codex", "UserPromptSubmit", "s1", "t2");
     unread();
     assert_eq!(pane.mark(), "");
-    ask("Bash", "t2", At::Held);
+    let mut other = pane.question("t2");
+    other["tool"] = json!("Bash");
+    keep(&other, At::Held);
     assert_eq!(pane.mark(), "", "of its question alone");
-    ask(ASKS, "t2", At::Held);
+    ask("t2", At::Held);
     assert_eq!(pane.mark(), "codex s1 t2 asking");
     pane.say("codex", "Stop", "s1", "t2");
-    ask(ASKS, "t3", At::Held);
+    ask("t3", At::Held);
     assert_eq!(pane.mark(), "codex s1 t3 asking");
     // a subagent's is not the pane's turn
-    let mut sub = pane.event("codex", "PreToolUse", "s1", "t4");
-    (sub["tool"], sub["sub"]) = (json!(ASKS), json!("a1"));
+    let mut sub = pane.question("t4");
+    sub["sub"] = json!("a1");
     keep(&sub, At::Held);
     assert_eq!(pane.mark(), "codex s1 t3 asking");
     // a Codex that does not run that hook: the one of every tool finds no mark too, and one of a turn before changes nothing
     pane.say("codex", "UserPromptSubmit", "s1", "t4");
     unread();
-    ask(ASKS, "t4", At::First);
+    ask("t4", At::First);
     assert_eq!(pane.mark(), "codex s1 t4 asking");
     pane.say("codex", "UserPromptSubmit", "s1", "t5");
-    ask(ASKS, "t4", At::First);
+    ask("t4", At::First);
     assert_eq!(pane.mark(), "codex s1 t5 working");
 }
 
@@ -173,9 +177,7 @@ fn ac39_ac323_a_stop_says_the_question_its_pane_is_marked_with() {
     let stop = |turn: &str| pane.event("codex", "Stop", "s1", turn);
     pane.say("codex", "UserPromptSubmit", "s1", "t1");
     assert!(!leaves_question(&stop("t1")));
-    let mut ask = pane.event("codex", "PreToolUse", "s1", "t1");
-    ask["tool"] = json!("request_user_input_async");
-    keep(&ask, At::Held);
+    keep(&pane.question("t1"), At::Held);
     assert!(leaves_question(&stop("t1")));
     // a terminumd that heard nothing of the turn until then says it waits, and how its turn ended
     let hooks = crate::tmux::hookstate::Hooks::default();

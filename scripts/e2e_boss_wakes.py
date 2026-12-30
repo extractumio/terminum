@@ -173,11 +173,11 @@ def drafted(boss, billing):
 def restarted(t, boss, billing, work, s):
     """A turn that ended while terminumd was away, and what was told before is not told again; one that ended after it, in
     which a Codex had asked by its tool that does not wait before it."""
-    sessions.Asker.installed(t)
+    waited, background = sessions.installed_before_asks(t)
     asker = sessions.Asker(billing, work, "asker")
     s.works("Go on")
     wait_for(s.prompts, lambda p: p[-1] == "Go on", 10)
-    asker.asks(*asker.waited, *asker.background)
+    asker.asks(waited + background)
     time.sleep(1)
     before = boss.times("importer")
     t.stop()

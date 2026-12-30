@@ -139,13 +139,12 @@ fn has_ours(v: &Value, cmd: &str) -> bool {
 
 /// Whether `entry` runs terminum's command for its event: the one before Codex's question is a further one.
 pub(super) fn is_ours(entry: &Value, cmd: &str) -> bool {
-    entry["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| owns_command(h, cmd) && h["command"] != ask_command(cmd)))
+    entry["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| h["command"] == cmd || h["command"] == prompt_command(cmd)))
 }
 
+/// Whether `hook` runs any command terminum writes for Codex.
 pub(super) fn owns_command(hook: &Value, cmd: &str) -> bool {
-    hook["command"].as_str().is_some_and(|s| {
-        s == cmd || s.strip_prefix(cmd).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|flag| [super::hook::PROMPT_CONTEXT, super::hook::ASK_MARK].contains(&flag))
-    })
+    [cmd, &prompt_command(cmd), &ask_command(cmd)].iter().any(|ours| hook["command"] == *ours)
 }
 
 /// The hooks file of Claude Code's plugin: every lifecycle event runs `cmd` in the background, and

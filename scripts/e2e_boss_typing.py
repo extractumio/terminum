@@ -162,9 +162,21 @@ def kept_then_typed(billing, boss, s, restart):
     check("AC-322 a row of the journal says so; the session's row no more", boss.last() == ("Kept text typed", "done", "Typed into the session, with Enter.") and boss.kept() == [] and boss.waits(s.key, said=False), boss.last())
 
 
+ASKS = "request_user_input_async"
+
+
+def installed_before_asks(t):
+    """The commands terminum installs for Codex before its tool that asks and does not wait, picked as Codex picks them (a
+    matcher of word characters alone is the tool's whole name): those it waits for, and those in the background."""
+    subprocess.run([BIN, "hooks", "install", "codex"], env=t.env, check=True, capture_output=True, timeout=30)
+    entries = json.loads(Path(t.env["HOME"], ".codex", "hooks.json").read_text())["hooks"]["PreToolUse"]
+    meant = lambda m: m == ASKS if re.fullmatch(r"\w+", m) else re.search(m, ASKS)  # noqa: E731
+    hooks = [h for e in entries if meant(e["matcher"]) for h in e["hooks"]]
+    return [[h["command"] for h in hooks if h.get("async", False) is late] for late in (False, True)]
+
+
 class Asker(Session):
-    """A Codex whose second turn is at work and asks by its tool that does not wait."""
-    TOOL = "request_user_input_async"
+    """A Codex whose second turn is at work and asks by that tool."""
 
     def __init__(self, billing, work, name):
         super().__init__(billing, work, name, "--turns", kind="codex")
@@ -173,40 +185,30 @@ class Asker(Session):
         self.works("Remove the old ones")
         self.before = len(self.prompts())
 
-    @classmethod
-    def installed(cls, t):
-        """The commands terminum installs for Codex before that tool, picked as Codex picks them (a matcher of word
-        characters alone is the tool's whole name): those it waits for, and those in the background."""
-        subprocess.run([BIN, "hooks", "install", "codex"], env=t.env, check=True, capture_output=True, timeout=30)
-        entries = json.loads(Path(t.env["HOME"], ".codex", "hooks.json").read_text())["hooks"]["PreToolUse"]
-        meant = lambda m: m == cls.TOOL if re.fullmatch(r"\w+", m) else re.search(m, cls.TOOL)  # noqa: E731
-        hooks = [h for e in entries if meant(e["matcher"]) for h in e["hooks"]]
-        cls.waited, cls.background = ([h["command"] for h in hooks if h.get("async", False) is late] for late in (False, True))
-
-    def asks(self, *commands):
+    def asks(self, commands):
         for command in commands:
-            self.hook("PreToolUse", command, prompt_id="p2", tool_name=self.TOOL, tool_input={"questions": [{"title": "v1 or v2?"}]})
+            self.hook("PreToolUse", command, prompt_id="p2", tool_name=ASKS, tool_input={"questions": [{"title": "v1 or v2?"}]})
 
 
 def questions(t, billing, boss, work, restart):
     """Codex asks by its tool that does not wait while a text is kept for it, and its turn ends: before terminumd's restart;
     so after an event too large to read; and after the restart, the hook of every tool running only once the turn is over."""
-    Asker.installed(t)
+    waited, background = installed_before_asks(t)
     before, unread, late = askers = [Asker(billing, work, name) for name in ("asker", "unread asker", "late asker")]
     time.sleep(QUIET)
     said = [boss.send(s.pane) for s in askers]
     check("AC-322 a Codex at work: kept", all("(the agent is working)" in one[0] for one in said), said)
-    before.asks(*Asker.waited, *Asker.background)
+    before.asks(waited + background)
     unread.hook("PostToolUse", prompt_id="p2", tool_name="Bash", tool_response="x" * (1 << 20))
     check("AC-285 an event too large to read takes the turn's mark away", unread.mark() == "", unread.mark())
-    unread.asks(*Asker.waited, *Asker.background)
+    unread.asks(waited + background)
     restart()
-    late.asks(*Asker.waited)
+    late.asks(waited)
     for s in askers:
         s.ends()
     ended = lambda: [k["why"] for k in boss.kept() if "asked a question after the text was sent" in k["why"]]  # noqa: E731
     kept = wait_for(ended, lambda k: len(k) == len(askers), 40)
-    late.asks(*Asker.background)
+    late.asks(background)
     time.sleep(QUIET + 2)
     for s, when in (before, "asked before terminumd's restart"), (unread, "asked after an event too large to read, then a restart"), (late, "whose hook of every tool ran after its turn's end"):
         check(f"AC-322 the question {when}: the text kept from before is not typed as its answer", s.prompts()[s.before:] == [] and s.mark().endswith(" p2 asked"), [kept, s.mark(), s.prompts()[s.before:]])
