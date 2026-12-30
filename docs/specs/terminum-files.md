@@ -314,6 +314,15 @@ Scenario: AC-58 edge — the tree draws the row late (a busy page, a folder bein
   And where the user has gone to a dialog or the editor meanwhile, the focus stays there, also when the rename ends later
   And F2 renames the file that was clicked, also when the rows had moved since they were drawn
 
+Scenario: AC-58 edge — files change above the selection
+  Given the user selects "app.py"
+  When another program creates or deletes a file above it
+  Then F2 offers "app.py" and Enter opens it
+  And the arrows start at its new row and a ⇧-range keeps its original anchor (AC-66)
+  And while the new listing locates a selected row on another page, keyboard input waits for that row
+  And a newer selection or focus outside the tree cancels the waiting input
+  But if "app.py" itself disappears F2 and Enter never act on the file that takes its row
+
 Scenario: AC-58 edge — a symlink
   Then a symlink is renamed where it lives (never its target), judged against Roots there
 ```
@@ -915,7 +924,7 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-55 — `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `cargo test workspace`
 - [x] AC-56 — `ui/test/e2e_panel.mjs`, `ui/test/viewer-save.test.mjs`, `cargo test ops` (a stop's leftover copies swept), `cargo test refused_body` (the 413 reaches the client)
 - [x] AC-57 — `ui/test/e2e_panel.mjs`, `ui/test/tree-cancel.test.mjs`, `ui/test/tree-edit.test.mjs`, `web/test/e2e_live.mjs`, `cargo test ops`
-- [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `ui/test/tree-edit.test.mjs`, `cargo test ops`
+- [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `ui/test/tree-edit.test.mjs`, `ui/test/tree-range.test.mjs`, `cargo test ops`
 - [x] AC-59 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`
 - [x] AC-60 — `ui/test/e2e_panel.mjs`, `cargo test termtext`
 - [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `ui/test/tree-range.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
