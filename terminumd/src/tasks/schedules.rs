@@ -46,20 +46,24 @@ pub struct Schedule {
     /// Boss's on the owner's word (terminum-boss.md AC-333); a worker has none. Its prompt's own fact, the card says the author by name
     #[serde(skip)]
     pub by: Voice,
+    /// its words may be the Boss's: the Boss, or a session that took its words, made or changed it, and no human saved it
+    /// since (terminum-boss.md AC-327)
+    #[serde(skip)]
+    pub led: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
 }
 
 const SELECT: &str = "SELECT s.id, s.number, s.project, s.title, s.body, s.severity, s.agent_id, s.cron, s.once_at, s.budget_seconds, s.paused, s.paused_why,
-    s.last_due, u.name, s.created_at, s.updated_at, s.deleted_at, CASE u.kind WHEN 'agent' THEN u.id END
+    s.last_due, u.name, s.created_at, s.updated_at, s.deleted_at, CASE u.kind WHEN 'agent' THEN u.id END, s.led
     FROM schedules s JOIN users u ON u.id = s.author";
 
 fn of_row(r: &Row) -> rusqlite::Result<Schedule> {
     Ok(Schedule {
         id: r.get(0)?, key: format!("SCH-{}", r.get::<_, i64>(1)?), project: r.get(2)?, title: r.get(3)?, body: r.get(4)?, severity: r.get(5)?,
         agent: r.get(6)?, cron: r.get(7)?, once_at: r.get(8)?, budget_seconds: r.get(9)?, paused: r.get::<_, i64>(10)? != 0, paused_why: r.get(11)?,
-        last_due: r.get(12)?, author_name: r.get(13)?, created_at: r.get(14)?, updated_at: r.get(15)?, deleted_at: r.get(16)?, by: r.get::<_, Option<String>>(17)?.map_or(Voice::Human, |user| Voice::of(&user)),
+        last_due: r.get(12)?, author_name: r.get(13)?, created_at: r.get(14)?, updated_at: r.get(15)?, deleted_at: r.get(16)?, by: r.get::<_, Option<String>>(17)?.map_or(Voice::Human, |user| Voice::of(&user)), led: r.get(18)?,
     })
 }
 
@@ -171,7 +175,7 @@ impl Given {
         Schedule {
             id: String::new(), key: "SCH-?".into(), project: self.project.clone(), title: self.title.clone(), body: self.body.clone(), severity: self.severity.clone(),
             agent: self.agent.clone(), cron: self.cron.clone(), once_at: self.once_at, budget_seconds: self.budget_seconds, paused: self.paused, paused_why: None,
-            last_due: 0, author_name: String::new(), by: Voice::Human, created_at: 0, updated_at: 0, deleted_at: None,
+            last_due: 0, author_name: String::new(), by: Voice::Human, led: false, created_at: 0, updated_at: 0, deleted_at: None,
         }
     }
 }
@@ -360,21 +364,28 @@ pub fn add(tx: &Transaction, author: &str, given: &Given, now: i64) -> Result<(S
     check_slot(tx, given, None)?;
     let id = crate::auth::crypto::random_hex::<8>();
     let number: i64 = tx.query_row("SELECT coalesce(max(number), 0) + 1 FROM schedules", [], |r| r.get(0)).map_err(sql)?;
-    tx.execute("INSERT INTO schedules (id, number, project, title, body, severity, agent_id, cron, once_at, budget_seconds, paused, last_due, author, created_at, updated_at)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?12, ?12)",
+    tx.execute("INSERT INTO schedules (id, number, project, title, body, severity, agent_id, cron, once_at, budget_seconds, paused, last_due, author, led, created_at, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13 GLOB 'boss:*', ?12, ?12)",
                rusqlite::params![id, number, given.project, given.title, given.body, given.severity, given.agent, given.cron, given.once_at, given.budget_seconds, given.paused as i64, now, author]).map_err(sql)?;
     Ok((id, format!("SCH-{number}")))
 }
 
-/// Changes one: the next firing takes it as it is then (AC-160); a save fires nothing it passed. Whether it was
-/// paused by this save, so a task of it waiting for room is called off.
+/// Changes one: the next firing takes it as it is then (AC-160); a save fires nothing it passed. An agent's change leaves
+/// the Boss's words where they may stand, a human saves all of it as theirs. Whether it was paused by this save, so a
+/// task of it waiting for room is called off.
 pub fn change(tx: &Transaction, author: &str, id: &str, given: &Given, now: i64) -> Result<bool, String> {
     let was = by_id(tx, id)?;
     check_slot(tx, given, Some(id))?;
     tx.execute("UPDATE schedules SET project = ?2, title = ?3, body = ?4, severity = ?5, agent_id = ?6, cron = ?7, once_at = ?8, budget_seconds = ?9, paused = ?10,
-                paused_why = CASE WHEN ?10 = 0 THEN NULL ELSE paused_why END, last_due = ?11, author = ?12, updated_at = ?11 WHERE id = ?1",
+                paused_why = CASE WHEN ?10 = 0 THEN NULL ELSE paused_why END, last_due = ?11, author = ?12, updated_at = ?11,
+                led = CASE WHEN ?12 = 'human' THEN 0 ELSE led OR ?12 GLOB 'boss:*' END WHERE id = ?1",
                rusqlite::params![id, given.project, given.title, given.body, given.severity, given.agent, given.cron, given.once_at, given.budget_seconds, given.paused as i64, now, author]).map_err(sql)?;
     Ok(given.paused && !was.paused)
+}
+
+/// A session that took the Boss's words just made or changed schedule `id` (terminum-boss.md AC-327).
+pub fn led(tx: &Transaction, id: &str) -> Result<(), String> {
+    tx.execute("UPDATE schedules SET led = 1 WHERE id = ?1", [id]).map(drop).map_err(sql)
 }
 
 /// Deletes one: its tasks and firings stay under its name (AC-160).

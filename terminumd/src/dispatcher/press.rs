@@ -165,7 +165,7 @@ impl Facts {
     /// the human's words (AC-138). `message`: what the human wrote for the agent.
     pub(super) fn prompt(&self, message: Option<&str>) -> String {
         let carried = self.comments.iter().flat_map(|(_, c)| c.theirs.iter().map(|(_, by, _)| *by));
-        bounded(self.words(message), carried.chain([self.voice]).chain(self.schedule.as_ref().map(|(s, _)| s.by)))
+        bounded(self.words(message), carried.chain([self.voice]).chain(self.schedule.as_ref().map(|(s, _)| if s.led { Voice::Boss } else { s.by })))
     }
 
     fn words(&self, message: Option<&str>) -> String {

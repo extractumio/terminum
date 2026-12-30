@@ -125,3 +125,30 @@ fn ac162_the_upgrade_marks_the_firings_whose_task_an_agent_took() {
     let shown: String = db.query_row("SELECT group_concat(line, '; ') FROM (SELECT coalesce(task, '-') || ' ' || state || ' ' || taken || ' ' || coalesce(why, '-') AS line FROM schedule_fires ORDER BY id)", [], |r| r.get(0)).unwrap();
     assert_eq!(shown, "ran started 1 -; not failed 0 -; - skipped 0 -; later failed 1 -; exits failed 0 Session did not start: exit 2; own started 1 -");
 }
+
+/// terminum-boss.md AC-327: whose words an agent's schedule holds was not kept before, so where the project had a Boss by its
+/// last save they count as the Boss's, with what it set going and did not end; a human's schedule, and one from before the
+/// Boss, do not.
+#[test]
+fn ac327_the_upgrade_holds_what_may_be_the_boss_s_of_the_schedules() {
+    let path = crate::testutil::fresh_dir("store-led-schedules").join("kanban.sqlite");
+    let mut db = Connection::open(&path).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS[..93]).unwrap();
+    db.execute_batch(r#"PRAGMA foreign_keys = OFF;
+        INSERT INTO projects (id, name, color, dir, place) VALUES ('api', 'api', 1, '/w', 1), ('own', 'own', 1, '/o', 2);
+        INSERT INTO boss_chapters (project, session, cause, began_at) VALUES ('api', 's', 'turned on', 50);
+        INSERT INTO schedules (id, number, project, title, body, severity, agent_id, cron, budget_seconds, last_due, author, created_at, updated_at) VALUES
+            ('boss', 1, 'api', 't', 'b', 'P2', 'a', '0 3 * * *', 60, 1, 'boss:api', 1, 60), ('since', 2, 'api', 't', 'b', 'P2', 'a', '0 3 * * *', 60, 1, 'manager:api:t', 1, 60),
+            ('before', 3, 'api', 't', 'b', 'P2', 'a', '0 3 * * *', 60, 1, 'manager:api:t', 1, 40), ('human', 4, 'api', 't', 'b', 'P2', 'a', '0 3 * * *', 60, 1, 'human', 1, 60),
+            ('bossless', 5, 'own', 't', 'b', 'P2', 'a', '0 3 * * *', 60, 1, 'manager:own:t', 1, 60);
+        INSERT INTO tasks (id, number, slug, project, title, status, severity, rank, owner, updated_at, body)
+            SELECT id || '-' || state, 100 + 10 * number + n, 'S_' || number || '-' || n, project, 't', 'IN PROGRESS', 'P2', 10 * number + n, 'dispatcher', 1, '' FROM schedules, (SELECT 1 AS n, 'made' AS state UNION SELECT 2, 'started');
+        INSERT INTO schedule_fires (schedule, due_at, at, task, state) SELECT id, 1, 1, id || '-' || state, state FROM schedules, (SELECT 'made' AS state UNION SELECT 'started');
+        INSERT INTO events (id, task, at, author, kind, text, data) SELECT 'e-' || task, task, 1, 'dispatcher', 'why', 'made', iif(schedule = 'since', '{"run_now_by": "human"}', NULL) FROM schedule_fires;
+        INSERT INTO run_waits (task, agent_id, project, status, body, at) SELECT task, 'a', 'api', 'IN PROGRESS', '{"agent": "a", "how": "schedule"}', 1 FROM schedule_fires WHERE state = 'started';"#).unwrap();
+    upgrade(&mut db, &path, &MIGRATIONS).unwrap();
+    let all = |sql: &str| db.query_row(&format!("SELECT group_concat(x, ' ') FROM ({sql})"), [], |r| r.get::<_, Option<String>>(0)).unwrap().unwrap_or_default();
+    assert_eq!(all("SELECT id AS x FROM schedules WHERE led = 1 ORDER BY number"), "boss since");
+    assert_eq!(all("SELECT task AS x FROM events WHERE json_extract(data, '$.led') = 1 ORDER BY task"), "boss-made since-made");
+    assert_eq!(all("SELECT task AS x FROM run_waits WHERE json_extract(body, '$.led') = 1 ORDER BY task"), "boss-started since-started");
+}
