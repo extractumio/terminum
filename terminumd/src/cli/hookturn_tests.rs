@@ -55,11 +55,11 @@ fn ac285_a_prompt_marks_its_turn_working_and_its_own_end_marks_it_over() {
         assert_eq!(pane.mark(), format!("{agent} s1 t1 working"), "a Stop the plan's question holds back ends nothing");
         keep(&stop, At::Last);
         assert_eq!(pane.mark(), format!("{agent} s1 t1 over"));
-        // a failure and Codex's interrupt end the turn too
-        for (turn, end) in [("t2", "StopFailure"), ("t3", "Interrupt")] {
+        // a failure, which is said (terminum-boss.md AC-323), and Codex's interrupt end the turn too
+        for (turn, end, how) in [("t2", "StopFailure", "failed"), ("t3", "Interrupt", "over")] {
             pane.say(agent, "UserPromptSubmit", "s1", turn);
             pane.say(agent, end, "s1", turn);
-            assert_eq!(pane.mark(), format!("{agent} s1 {turn} over"));
+            assert_eq!(pane.mark(), format!("{agent} s1 {turn} {how}"));
         }
         // terminum-boss.md AC-322: an end whose last words ask the user says so
         pane.say(agent, "UserPromptSubmit", "s1", "t4");

@@ -84,10 +84,12 @@ const HOURS_OF: [&str; 2] = ["updated", "created"];
 
 /// Fields whose value is a number: an agent may send it as a number or as its digits (a test holds every such field
 /// of the catalog's examples to this list).
-pub(super) const NUMBERS: [&str; 18] = ["hours", "page", "lines", "at_once", "once_at", "budget_minutes", "days", "limit", "agents_at_once",
+pub(super) const NUMBERS: [&str; 19] = ["hours", "page", "lines", "at_once", "once_at", "budget_minutes", "days", "limit", "agents_at_once",
     "memory_warn_gib", "memory_end_gib", "week_limit", "month_limit",
     // a line, a page, a chapter, a moment, a note's ID (terminum-boss.md AC-320, AC-330, AC-331)
-    "from", "after", "chapter", "before", "remove"];
+    "from", "after", "chapter", "before", "remove",
+    // an expected process's mark (AC-332)
+    "mark"];
 
 /// `tool`'s known string fields of `args`, each within its limit; what is wrong goes to `faults`
 /// (a number's field may come as a number).

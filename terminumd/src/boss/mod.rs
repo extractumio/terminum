@@ -10,6 +10,7 @@ pub(crate) mod brief;
 pub(crate) mod cards;
 pub(crate) mod chapters;
 mod constitution;
+pub(crate) mod expected;
 pub(crate) mod journal;
 pub(crate) mod kept;
 pub(crate) mod led;
@@ -99,6 +100,8 @@ pub struct Boss {
     offers: Mutex<HashMap<String, wakes::Offer>>,
     /// the last look at the subagents of each project with a Boss
     looks: Mutex<HashMap<String, wakes::Looked>>,
+    /// the last reading of each machine's processes (AC-332)
+    machines: expected::Machines,
     /// the clock of each seat's next look, by project (AC-324)
     clocks: Mutex<HashMap<String, looks::Clock>>,
     /// the conversations of the seats that end and begin (AC-325)

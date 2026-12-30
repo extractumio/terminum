@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use crate::boss::expected::EXPECT;
 use crate::feedback::intents;
 use crate::roles::{Role, boss, supervisor::START_ARGS};
 use crate::supervisor::Level;
@@ -15,7 +16,7 @@ use super::mcp_search::{Doc, Index};
 
 /// The areas, in the order search_tools lists them, each with what it holds.
 pub const AREAS: [(&str, &str); 7] = [
-    ("plan", "this session's steps, current step, ETA"),
+    ("plan", "this session's steps, ETA; processes it leaves"),
     ("tasks", "list, read, create, change priority, parent or text, archive, take, move, ask the human, finish"),
     ("reports", "for the human's Inbox: create, append, attach, read, list"),
     ("comments", "on a task"),
@@ -126,7 +127,7 @@ pub fn areas(role: Role) -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 fn all_cards() -> impl Iterator<Item = &'static Card> {
-    CARDS.iter().chain(&super::mcp_manager::CARDS).chain(super::mcp_supervisor::CARDS).chain(&super::mcp_boss::CARDS)
+    CARDS.iter().chain(&super::mcp_expect::CARDS).chain(&super::mcp_manager::CARDS).chain(super::mcp_supervisor::CARDS).chain(&super::mcp_boss::CARDS)
 }
 
 pub fn card(name: &str) -> Option<&'static Card> {
@@ -138,9 +139,14 @@ pub fn manager_only(name: &str) -> bool {
     super::mcp_manager::CARDS.iter().any(|c| c.name == name)
 }
 
-/// Whether whose tool `name` is must be asked first: a manager's, or the Boss's alone. Each gets the command's own time.
+/// Whether whose tool `name` is must be asked first: a manager's, or the Boss's alone.
 pub fn asks_role(name: &str) -> bool {
     manager_only(name) || boss::ALONE.contains(&name)
+}
+
+/// Whether a call of `name` gets the command's own time, not a moment.
+pub fn takes_long(name: &str) -> bool {
+    asks_role(name) || name == EXPECT
 }
 
 /// Every tool's definition, a manager's too, built once.
@@ -169,6 +175,9 @@ pub fn definition_for(role: Role, name: &str) -> Option<&'static Value> {
     if role == Role::Boss {
         return bosses().iter().find(|d| d["name"] == name);
     }
+    if name == EXPECT {
+        return Some(super::mcp_expect::own(d));
+    }
     if role == Role::Supervisor(Some(Level::Operator)) && name == "run_task" {
         static START: OnceLock<Value> = OnceLock::new();
         return Some(START.get_or_init(|| {
@@ -194,7 +203,7 @@ pub fn definition_for(role: Role, name: &str) -> Option<&'static Value> {
 fn bosses() -> &'static [Value] {
     static DEFS: OnceLock<Vec<Value>> = OnceLock::new();
     DEFS.get_or_init(|| definitions().iter().filter(|d| d["name"].as_str().is_some_and(boss::finds)).map(|d| {
-        let mut d = super::mcp_boss::told(d.clone());
+        let mut d = if d["name"] == EXPECT { super::mcp_expect::told(d.clone()) } else { super::mcp_boss::told(d.clone()) };
         if d["name"].as_str().is_some_and(boss::says_why) {
             let schema = &mut d["inputSchema"];
             schema["properties"][boss::WHY] = serde_json::json!({"type": "string", "maxLength": boss::WHY_MOST, "description": boss::WHY_ASKS});
@@ -208,6 +217,7 @@ fn bosses() -> &'static [Value] {
 
 pub fn example(role: Role, c: &Card) -> &'static str {
     match (role, c.name) {
+        (Role::Boss, EXPECT) => super::mcp_expect::BOSS_EXAMPLE,
         (Role::Supervisor(_), "run_task") => r#"{"id": "TERM-12", "agent": "Reviewer"}"#,
         (Role::Supervisor(_), "stop_task") => r#"{"id":"API-12","signal":"fingerprint","reason":"Cost exceeded the bound."}"#,
         _ => c.example,

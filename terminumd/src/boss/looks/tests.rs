@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use super::super::wakes::tests::{billing, SEAT, SEVEN};
+use super::super::wakes::tests::{billing, ends, prompts, SEAT, SEVEN};
 use super::super::wakes::{given, Told};
 use super::*;
 use crate::boss::brief;
@@ -68,6 +68,35 @@ async fn ac324_a_look_is_due_after_15_minutes_while_anything_is_active_and_after
         assert_eq!(every(&app).await, None, "{not_there}");
         app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET cause = NULL, again = NULL, heard = 1, state = 'on'", []).map_err(sql)).unwrap();
     }
+}
+
+/// What is expected is no activity: its session's row may say its agent works, as it does of any work left running.
+#[tokio::test]
+async fn ac332_what_an_expected_process_leaves_is_no_activity() {
+    let app = billing("look-expects");
+    let now = ops::now();
+    app.tasks.with(|tx| {
+        tx.execute("UPDATE session_stays SET began_at = 0", []).map_err(sql)?;
+        ends(tx, "one", "p1", "ended", now - 60)
+    }).unwrap();
+    plans(&app, &["completed", "in_progress"]);
+    lists(&app, json!({"state": "working", "background": true}));
+    taken_ago(&app, 15);
+    assert_eq!(every(&app).await, Some(15), "no mark");
+    app.tasks.with(|tx| tx.execute("INSERT INTO expected (project, life, title, what, until, by, procs, made_at, conversation, turn)
+        SELECT 'b', r.life, 't', 'the dev server', ?1, 'session', '[]', 0, c.id, 'p1' FROM conversations c JOIN conversation_runs r ON r.conversation = c.id WHERE c.session = 'one'", [now + 600]).map_err(sql)).unwrap();
+    assert_eq!(every(&app).await, None, "15 min");
+    taken_ago(&app, 50);
+    assert_eq!(every(&app).await, Some(50));
+    taken_ago(&app, 15);
+    lists(&app, json!({"state": "working", "subagents": 1}));
+    assert_eq!(every(&app).await, Some(15), "its subagents work");
+    // a later turn's plan is not what the mark is of
+    lists(&app, json!({}));
+    app.tasks.with(|tx| prompts(tx, SEVEN, "one", "p2", now - 30).and_then(|()| ends(tx, "one", "p2", "ended", now - 20))).unwrap();
+    assert_eq!(every(&app).await, Some(15));
+    plans(&app, &["completed", "completed"]);
+    assert_eq!(every(&app).await, None);
 }
 
 #[test]

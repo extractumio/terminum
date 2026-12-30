@@ -16,7 +16,9 @@ identify the stand-in after terminumd restarts; `--prompts <file>`: each prompt 
 <file>.sent after attempting the hook, so the test can place it during downtime; `--turns`: its hooks name
 each turn, p1, p2…, and a transcript, as Claude Code's do; `--history <folder>`: that transcript is there, with each prompt and
 what it says; `--answer <file>`: what it says to a prompt with none of these words, as JSON: text, reads (the tokens its model
-read), failed (why that turn fails), late (the seconds after its hook in which it writes its words)."""
+read), failed (why that turn fails), late (the seconds after its hook in which it writes its words). DOES: what `--does <file>`
+says (JSON): it runs each command of `runs` in a process group of its own, as Claude Code does, and leaves it; then calls each of
+`calls`, [tool, arguments], where "$0" stands for the first command's pid; its pids and the answers go to <file>.did, and the turn ends."""
 import json
 import os
 import re
@@ -24,6 +26,7 @@ import signal
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 from datetime import datetime, timezone
@@ -188,6 +191,19 @@ def main():
     def finish(task):
         tool("finish_task", {"id": task, "result": "\n".join(f"{s}: {'All done.' if s == 'Outcome' else 'None'}" for s in SECTIONS)})
 
+    def does(said):
+        """Runs what it is told and leaves it running, a thread for each to see it end; then its tools."""
+        runs = [subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for argv in said.get("runs", [])]
+        for run in runs:
+            threading.Thread(target=run.wait, daemon=True).start()
+        pids = {f"${n}": str(run.pid) for n, run in enumerate(runs)}
+        named = lambda v: [named(one) for one in v] if isinstance(v, list) else pids.get(v, v) if isinstance(v, str) else v
+        answers = [tool("execute_tool", {"name": name, "arguments": {k: named(v) for k, v in arguments.items()}}) for name, arguments in said.get("calls", [])]
+        did = opt("--does", "") + ".did"
+        with open(did + ".new", "w", encoding="utf8") as f:
+            json.dump({"pids": [run.pid for run in runs], "answers": [answer["content"][0]["text"] for answer in answers]}, f)
+        os.replace(did + ".new", did)
+
     if "--stubborn" in args:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if start == "fast":
@@ -293,6 +309,10 @@ def main():
             elif "REDESIGNS" in prompt:
                 tool("execute_tool", {"name": "request_design_review", "arguments": {"id": tasks[0], "design_note": "The fallback is named."}})
                 hook("Stop", last_assistant_message="given")
+            elif "DOES" in prompt and opt("--does", ""):
+                with open(opt("--does", ""), encoding="utf8") as f:
+                    does(json.load(f))
+                hook("Stop", last_assistant_message="It runs on.")
             elif "LIMIT" in prompt:
                 hook("StopFailure", error="rate_limit")
             elif "DIES" in prompt:
