@@ -210,7 +210,7 @@ fn labels(conn: &Connection) -> Result<BTreeMap<String, String>, String> {
 /// The tables that belong to no project and hang off none by a foreign key, and what a keep scope does with
 /// them; a drop scope keeps them whole, but conversations no session held. A table in none of the three classes (a `project` column, a foreign key,
 /// this list) fails a test (tests_projects.rs).
-pub(super) const SHARED: [(&str, &str); 11] = [
+pub(super) const SHARED: [(&str, &str); 12] = [
     ("users", "kept: the human and system users, the kept pool agents' and the agents a kept row names"),
     ("meta", "kept: the installation's settings"),
     ("supervisor_line", "kept: the installation's critical line"),
@@ -221,6 +221,7 @@ pub(super) const SHARED: [(&str, &str); 11] = [
     ("conversation_turns", "kept: those of a kept conversation"),
     ("last_turns", "kept: those of a kept conversation"),
     ("quiet_subs", "kept: those of a kept conversation"),
+    ("turn_times", "kept: those of a kept conversation"),
     ("sqlite_sequence", "kept: SQLite's own counters"),
 ];
 

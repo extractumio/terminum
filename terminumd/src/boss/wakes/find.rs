@@ -5,11 +5,11 @@
 use std::time::Duration;
 
 use rusqlite::{OptionalExtension, Transaction};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{known, quiet, raise, sorted, standing, tasks_of, there, Event, Kind, Wake, LATEST, turn_of};
 use crate::app::Shared;
-use crate::boss::{acts, lives, reports};
+use crate::boss::{acts, expected, lives, reports};
 use crate::boss::seat::Seat;
 use crate::dispatcher::scale;
 use crate::tasks::api::{snapshot, store};
@@ -44,6 +44,9 @@ pub(in crate::boss) struct Ended {
     /// a Boss's text began it; and its end waits for no human first
     pub by_boss: bool,
     pub at_once: bool,
+    /// what it left running is or was expected (AC-332): it wakes nobody by itself; and is yet
+    quiet: bool,
+    pub expects: bool,
 }
 
 /// The project's wakes that wait, the new ones among them, the oldest first.
@@ -51,6 +54,9 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
     lives::caught_up(app).await?;
     if let Err(error) = quiet::look(app, seat).await {
         tracing::warn!(event = "boss.subagents", project = %seat.project, %error);
+    }
+    if let Err(error) = expected::look(app, &seat.project).await {
+        tracing::warn!(event = "boss.expected", project = %seat.project, %error);
     }
     let (project, pane) = (seat.project.clone(), seat.pane.clone().unwrap_or_default());
     // most beats find nothing new, and leave the store's writer to others
@@ -106,18 +112,32 @@ impl Ended {
     }
 }
 
+/// Whether a mark names turn `t` as the one that left what it holds: the beginning of that question.
+const MARKED: &str = "EXISTS (SELECT 1 FROM expected e WHERE e.conversation = t.conversation AND e.turn = t.turn";
+
+/// Whether the turn a wake's `data` names left what is expected: it asked nothing, did not fail, and no text of the Boss's
+/// began it.
+pub(super) fn quiet(tx: &Transaction, data: &Value) -> Result<bool, String> {
+    if data["by_boss"] == true {
+        return Ok(false);
+    }
+    there(tx, &format!("SELECT EXISTS (SELECT 1 FROM last_turns t WHERE t.conversation = ?1 AND t.turn = ?2 AND t.how = 'ended' AND {MARKED}))"), (data["conversation"].as_i64(), data["turn"].as_str()))
+}
+
 /// The last turns of `project`'s open sessions that are over, in the stay each session is in now; none of the seat's own,
 /// `pane`.
 pub(in crate::boss) fn over(tx: &Transaction, project: &str, pane: &str) -> Result<Vec<Ended>, String> {
     ops::rows(tx, &format!("SELECT f.conversation, t.turn, f.key, f.stay, t.how, t.at / 1000,
             coalesce((SELECT sender FROM conversation_turns b WHERE b.conversation = f.conversation AND b.turn = t.turn), '') = ?3,
-            coalesce((SELECT replies FROM boss_sessions r WHERE r.project = ?1 AND r.life = f.life), 0)
+            coalesce((SELECT replies FROM boss_sessions r WHERE r.project = ?1 AND r.life = f.life), 0), {MARKED}), {MARKED} AND e.over_at IS NULL)
         FROM (SELECT c.id AS conversation, l.id AS life, l.pane_key AS key, s.id AS stay, s.began_at AS came {IN_FRONT}) f
         JOIN last_turns t ON t.conversation = f.conversation AND t.how IS NOT NULL AND t.at >= f.came
         WHERE f.key <> ?2"),
         (project, pane, BOSS), |r| {
-            let by_boss = r.get(6)?;
-            Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)?, how: r.get(4)?, at: r.get(5)?, by_boss, at_once: by_boss && r.get::<_, i64>(7)? < REPLIES })
+            let by_boss: bool = r.get(6)?;
+            let done = r.get::<_, String>(4)? == "ended" && !by_boss;
+            Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)?, how: r.get(4)?, at: r.get(5)?, by_boss, at_once: by_boss && r.get::<_, i64>(7)? < REPLIES,
+                quiet: done && r.get(8)?, expects: done && r.get(9)? })
         })
 }
 
@@ -125,7 +145,7 @@ pub(in crate::boss) fn over(tx: &Transaction, project: &str, pane: &str) -> Resu
 /// the end, or at it: none before `from`.
 pub(super) fn ended(tx: &Transaction, project: &str, pane: &str, from: i64, now: i64) -> Result<Vec<Ended>, String> {
     let mut all = over(tx, project, pane)?;
-    all.retain(|e| (from..=now).contains(&e.due()));
+    all.retain(|e| !e.quiet && (from..=now).contains(&e.due()));
     let told = all.iter().map(|e: &Ended| Ok(known(tx, project, Kind::Turn, &e.of())? || reports::holds(tx, project, e.conversation, &e.turn)?)).collect::<Result<Vec<bool>, String>>()?;
     let mut told = told.into_iter();
     all.retain(|_| !told.next().unwrap_or(false));

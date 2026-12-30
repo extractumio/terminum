@@ -9,6 +9,7 @@ use super::bossread::turns;
 use super::{arg, Actor, DATA};
 use crate::agentapi::plan_lines;
 use crate::app::Shared;
+use crate::boss::expected::{self, By};
 use crate::boss::{journal, lives, reports};
 use crate::cli::commands::plural;
 use crate::plans::{Details, Row};
@@ -33,6 +34,8 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
     };
     let (project, life) = (actor.project.clone(), asked.session.life);
     let came = store(app, move |tx| lives::came_at(tx, &project, life)).await?;
+    let its = expected::of_sessions(app, &actor.project, vec![key.clone()]).await?.remove(key).unwrap_or_default();
+    let its: String = its.lines(None).into_iter().map(|line| format!("{line}\n")).collect();
     let state = state(app.hooks.working(key), app.hooks.ended_as(key), came.is_some());
     let shown = match came {
         Some(came) => since(app, key, came),
@@ -41,7 +44,7 @@ pub(super) async fn session(app: &Shared, actor: &Actor, args: &Value) -> Result
     };
     // its screen is of now: a session gone to another project meanwhile shows it nothing
     still(app, actor, args, asked).await?;
-    Ok(format!("{DATA}\nState: {state}.\n\n{known}{shown}"))
+    Ok(format!("{DATA}\nState: {state}.\n{its}\n{known}{shown}"))
 }
 
 /// Where a session stands, by its agent's hooks. `moved`: it came from another project, of whose time what its agent
@@ -89,6 +92,25 @@ pub(super) async fn note(app: &Shared, actor: &Actor, args: &Value, row: Option<
         Ok(asked.name)
     }).await?;
     Ok(format!("Your card of {name} is kept: get_session gives it back."))
+}
+
+/// expect as the Boss has it (AC-332): on an open session named as it reads them, or on a mark by its number alone.
+pub(super) async fn expect(app: &Shared, actor: &Actor, args: &Value, row: Option<i64>) -> Result<String, String> {
+    let project = actor.project.clone();
+    let session = if args["session"].is_string() {
+        let (p, given) = (project.clone(), args.clone());
+        let asked = store(app, move |tx| asked(tx, &p, &given)).await?;
+        if asked.seat {
+            return Err("A mark is of another session, not of your seat.".into());
+        }
+        if !asked.session.open {
+            return Err(format!("Not kept: {} is closed.", asked.name));
+        }
+        Some((asked.session.key.clone(), crate::page::sent::title_of(app, &asked.session.key)))
+    } else {
+        None
+    };
+    expected::expect(app, By::Boss, Some(project), session, args, row).await
 }
 
 /// The last report the session gave the Boss (AC-334), read from its transcript now: none was asked, or it is of another
@@ -183,3 +205,7 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
     }
     Ok((asked, out))
 }
+
+#[cfg(test)]
+#[path = "bossexpect_tests.rs"]
+mod tests;

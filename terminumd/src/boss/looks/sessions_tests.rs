@@ -20,7 +20,7 @@ fn idle() -> Seen {
 }
 
 fn session(over: Option<(&str, i64)>) -> Open {
-    Open { key: SEVEN.into(), came: None, task: Some("BILL-3".into()), over: over.map(|(how, at)| (how.into(), at)) }
+    Open { key: SEVEN.into(), came: None, task: Some("BILL-3".into()), over: over.map(|(how, at)| (how.into(), at)), marked: false, expects: false }
 }
 
 fn line(s: &Open, seen: &Seen, now: i64) -> Option<(i64, String)> {
@@ -52,6 +52,18 @@ fn ac324_an_agent_at_work_that_says_nothing_for_15_minutes_is_off_its_plan() {
     assert_eq!(line(&session(None), &Seen { busy: false, ..works(20 * MIN, false) }, now), None, "it is idle");
 }
 
+/// A turn that left what it expects waits for nobody, whatever its plan: one that asked, or whose mark is gone, does.
+#[test]
+fn ac332_a_session_that_expects_a_process_is_off_neither_by_its_turn_s_end_nor_by_its_plan() {
+    let late = Seen { plan: planned(Some(30)), ..idle() };
+    let expects = Open { marked: true, expects: true, ..session(Some(("ended", NOW))) };
+    assert_eq!(line(&expects, &late, NOW + 90 * MIN), None);
+    let said = line(&Open { expects: false, ..expects }, &late, NOW + 90 * MIN).unwrap().1;
+    assert!(said.starts_with("its turn ended before its plan did") && said.contains("past twice its estimate"), "{said}");
+    let asks = Open { marked: true, ..session(Some(("asks", NOW))) };
+    assert!(line(&asks, &idle(), NOW + 6 * MIN).is_some());
+}
+
 #[test]
 fn ac324_a_plan_past_twice_its_estimate_is_off_and_one_line_says_all() {
     let seen = Seen { busy: true, plan: planned(Some(30)), ..idle() };
@@ -67,7 +79,7 @@ async fn ac324_the_project_s_open_sessions_but_the_seat_with_their_last_turns() 
     let app = billing("look-open");
     app.tasks.with(|tx| {
         let there = |tx: &_| open(tx, "b", SEAT);
-        assert_eq!(there(tx)?, [Open { key: SEVEN.into(), came: None, task: None, over: None }], "its turn runs");
+        assert_eq!(there(tx)?, [Open { key: SEVEN.into(), came: None, task: None, over: None, marked: false, expects: false }], "its turn runs");
         ends(tx, "one", "p1", "asks", NOW - 400)?;
         assert_eq!(there(tx)?[0].over, Some(("asks".into(), NOW - 400)));
         prompts(tx, SEVEN, "one", "p2", NOW - 300)?;
