@@ -65,17 +65,20 @@ impl Typed {
         self.known
     }
 
-    pub(crate) fn remember(&self, by: By, key: &str, text: &str) {
+    fn live(&self) -> parking_lot::MutexGuard<'_, Vec<Entry>> {
         let mut all = self.all.lock();
         all.retain(|e| e.within(e.by.known_for()));
-        all.push(Entry { pane: key.into(), by, words: digest(text), at: now_ms() });
+        all
+    }
+
+    pub(crate) fn remember(&self, by: By, key: &str, text: &str) {
+        self.live().push(Entry { pane: key.into(), by, words: digest(text), at: now_ms() });
     }
 
     /// Whether a hook's `prompt` in pane `key` is what was typed there `by` them (`same_prompt`, §9); `take`: once. Until
     /// the next words are kept, a terminumd started since knows it still.
     pub(crate) fn has(&self, by: By, key: &str, prompt: &str, take: bool) -> bool {
-        let (mut all, words) = (self.all.lock(), digest(prompt));
-        all.retain(|e| e.within(e.by.known_for()));
+        let (mut all, words) = (self.live(), digest(prompt));
         let found = all.iter().position(|e| e.pane == key && e.by == by && e.words == words);
         if let (Some(at), true) = (found, take) {
             all.remove(at);

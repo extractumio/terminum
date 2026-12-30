@@ -34,7 +34,7 @@ impl Changes {
 /// What `commit` would change on `target`, merged there. A conflict in a text is no obstacle: both its sides stand in the
 /// merge, between lines of git's own that tell nothing.
 pub(super) fn onto(repo: &Path, target: &str, commit: &str) -> Result<Changes, String> {
-    let merged = git(repo, &["-c", QUOTED, "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", target, commit])?;
+    let merged = git(repo, &["-c", super::git::QUOTED, "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", "--name-only", "--no-messages", "--allow-unrelated-histories", target, commit])?;
     // it ends the same with a conflict and with a commit it does not have, but names no tree then
     let said = String::from_utf8_lossy(&merged.stdout);
     let mut lines = said.lines();
@@ -49,17 +49,12 @@ pub(super) fn onto(repo: &Path, target: &str, commit: &str) -> Result<Changes, S
     Ok(changes)
 }
 
-/// Names as git quotes them by default, whatever the user set: those of two diffs are compared, and one is shown.
-const QUOTED: &str = "core.quotePath=true";
-
 /// What changes from `from` to `to`, each a commit or a tree.
 pub(super) fn between(repo: &Path, from: &str, to: &str) -> Result<Changes, String> {
     // each file whole, so that what it had is known; everything as text, whatever the project's attributes say
-    let said = git(repo, &["-c", QUOTED, "diff-tree", "-r", "-p", "-M", "--text", "-U100000000", "--no-prefix", "--no-color", "--no-ext-diff", "--no-textconv", from, to])?;
-    if !said.status.success() {
-        return Err(format!("git could not compare {} with {}: {}", super::git::short(to), super::git::short(from), String::from_utf8_lossy(&said.stderr).trim()));
-    }
-    Ok(read(&String::from_utf8_lossy(&said.stdout)))
+    let said = super::git::run(repo, &["-c", super::git::QUOTED, "diff-tree", "-r", "-p", "-M", "--text", "-U100000000", "--no-prefix", "--no-color", "--no-ext-diff", "--no-textconv", from, to])
+        .map_err(|e| format!("git could not compare {} with {}: {e}", super::git::short(to), super::git::short(from)))?;
+    Ok(read(&said))
 }
 
 /// The words of `git diff-tree -p`, read.

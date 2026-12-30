@@ -119,7 +119,10 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
     }
     let (c, session) = (call.clone(), session_named(app, &call).await);
     let (judged, row) = store(app, move |tx| {
-        let judged = judge(tx, &c).and_then(|judged| if acts(&c.tool) && c.tool != NOTE { brief::goes_by(tx, &c.project).map(|()| judged) } else { Ok(judged) });
+        let judged = judge(tx, &c).and_then(|judged| {
+            if acts(&c.tool) && c.tool != NOTE { brief::goes_by(tx, &c.project)?; }
+            Ok(judged)
+        });
         let row = if acts(&c.tool) { Some(opened(tx, &c, session, judged.as_ref().err())?) } else { None };
         Ok((judged, row))
     }).await?;

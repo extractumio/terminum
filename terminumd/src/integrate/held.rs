@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use super::batch::Queued;
 use super::copied::{self, Changes};
 use super::engine::{again, not_published, Place};
-use super::git::{output as git, short};
+use super::git::{output as git, run, short};
 use super::store as bs;
 use crate::app::Shared;
 use crate::boss::{led, wakes};
@@ -146,10 +146,10 @@ impl<'a> Look<'a> {
 
     /// The held commit that changes what `changes` do, if any.
     fn same(&mut self, changes: &Changes) -> Result<Option<By>, String> {
-        let held = match self.held.take() { Some(held) => held, None => self.unlanded()? };
-        let found = held.iter().find_map(|(sha, theirs)| Some(By { commit: sha.to_string(), same_in: Some(theirs.shared_with(changes)?.to_string()) }));
-        self.held = Some(held);
-        Ok(found)
+        if self.held.is_none() {
+            self.held = Some(self.unlanded()?);
+        }
+        Ok(self.held.iter().flatten().find_map(|(sha, theirs)| Some(By { commit: sha.to_string(), same_in: Some(theirs.shared_with(changes)?.to_string()) })))
     }
 
     /// The held commits that the target does not have, and what each would change: one git has no more changes nothing.
@@ -175,11 +175,8 @@ fn brought(repo: &Path, target: &str, work: &Work, commit: &str) -> Result<Vec<S
 
 /// The commits `git rev-list` names by `revs`, `what` beside `target`. What git could not say is an error, never a none.
 fn listed(repo: &Path, revs: &[&str], what: &str, target: &str) -> Result<HashSet<String>, String> {
-    let said = git(repo, &[&["rev-list"], revs].concat())?;
-    if !said.status.success() {
-        return Err(format!("git could not compare {what} with {}: {}", target.trim_start_matches("refs/remotes/"), String::from_utf8_lossy(&said.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&said.stdout).lines().map(str::to_string).collect())
+    let said = run(repo, &[&["rev-list"], revs].concat()).map_err(|e| format!("git could not compare {what} with {}: {e}", target.trim_start_matches("refs/remotes/")))?;
+    Ok(said.lines().map(str::to_string).collect())
 }
 
 /// What stands between a green `candidate` and its publish.
@@ -202,8 +199,8 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
     for fix in &b.fixes {
         // picked anew onto each target, by another name: what it is stands on the commit its agent gave, and its own
         // change alone is picked
-        let is = work.held.contains(fix).then(|| By { commit: fix.clone(), same_in: None });
-        if let Some(by) = match is { None => look.same(&copied::between(repo, &format!("{fix}^"), fix)?)?, is => is } {
+        let by = if work.held.contains(fix) { Some(By { commit: fix.clone(), same_in: None }) } else { look.same(&copied::between(repo, &format!("{fix}^"), fix)?)? };
+        if let Some(by) = by {
             return Ok(Some(Stop::Fix(by)));
         }
     }
@@ -225,8 +222,10 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
 pub(super) fn stopped(store: &Store, p: &Place, b: &bs::Batch, stop: Stop, target: &str, now: i64) -> Result<(), String> {
     match stop {
         Stop::Tasks => again(store, p, b, target, now),
-        Stop::Fix(By { commit, same_in: None }) => not_published(store, b, &format!("a fix of it is, or carries, {}. {HELD}", short(&commit)), now),
-        Stop::Fix(By { commit, same_in: Some(file) }) => not_published(store, b, &format!("a fix of it changes the same lines of {file} as {}. {HELD}", short(&commit)), now),
+        Stop::Fix(By { commit, same_in }) => {
+            let does = same_in.map_or_else(|| "is, or carries,".to_string(), |file| format!("changes the same lines of {file} as"));
+            not_published(store, b, &format!("a fix of it {does} {}. {HELD}", short(&commit)), now)
+        }
     }
 }
 
@@ -261,14 +260,23 @@ pub(super) fn kept(store: &Store) -> Result<(), String> {
     let all = store.snapshot(SCHEMA_VERSION, |tx| ops::rows(tx, "SELECT p.id, p.dir, (SELECT json_group_array(c.commit_sha) FROM boss_commits c WHERE c.project = p.id AND c.released_at IS NULL) FROM projects p
         JOIN project_integration i ON i.project = p.id WHERE i.is_on = 1 AND p.host IS NULL AND EXISTS (SELECT 1 FROM boss_commits c WHERE c.project = p.id)", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))))?;
     for (project, dir, held) in all {
-        let (repo, under) = (local_dir(&dir), format!("refs/terminum/held/{project}"));
         let held: HashSet<String> = serde_json::from_str(&held).map_err(|e| e.to_string())?;
-        let has: HashSet<String> = super::git::run(&repo, &["for-each-ref", "--format=%(refname:lstrip=4)", &under])?.lines().map(str::to_string).collect();
-        // one git has no more has nothing left to keep
-        for sha in held.difference(&has) { git(&repo, &["update-ref", &format!("{under}/{sha}"), sha])?; }
-        for sha in has.difference(&held) { super::git::run(&repo, &["update-ref", "-d", &format!("{under}/{sha}")])?; }
+        // a project whose folder is gone stops no other's
+        if let Err(error) = refs(&local_dir(&dir), &format!("refs/terminum/held/{project}"), &held) {
+            tracing::warn!(event = "integration.held", project, %error);
+        }
     }
     Ok(())
+}
+
+/// The names in `under` are those of `held`; a commit git has no more has nothing left to keep.
+fn refs(repo: &Path, under: &str, held: &HashSet<String>) -> Result<(), String> {
+    let has: HashSet<String> = run(repo, &["for-each-ref", "--format=%(refname:lstrip=4)", under])?.lines().map(str::to_string).collect();
+    let new: Vec<&str> = held.difference(&has).map(String::as_str).collect();
+    if !new.is_empty() {
+        for sha in listed(repo, &[&["--ignore-missing", "--no-walk"], &new[..]].concat(), "what is held", under)? { run(repo, &["update-ref", &format!("{under}/{sha}"), &sha])?; }
+    }
+    has.difference(held).try_for_each(|sha| run(repo, &["update-ref", "-d", &format!("{under}/{sha}")]).map(drop))
 }
 
 /// Each held entry whose own checks ended, or that has none, is said once a commit: to its agent, and to the Boss, which asks the
