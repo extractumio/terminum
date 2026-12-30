@@ -337,6 +337,22 @@ impl Projects {
         self.members(&id, &[key.to_string()]).map(|()| true)
     }
 
+    /// Members missing from this server's displayed rows (AC-92).
+    fn missing(&self, prefix: &str, live: &HashSet<&str>) -> Vec<String> {
+        self.list.iter().flat_map(|p| &p.members)
+            .filter(|key| key.starts_with(prefix) && !live.contains(key.as_str())).cloned().collect()
+    }
+
+    /// Members added while the second list was on its way have no verdict yet.
+    fn unchecked(&self, prefix: &str, live: &HashSet<&str>, checked: &HashSet<String>) -> Vec<String> {
+        if checked.is_empty() {
+            return Vec::new(); // no second read to wait for
+        }
+        let mut late = self.missing(prefix, live);
+        late.retain(|key| !checked.contains(key));
+        late
+    }
+
     /// The panes of a server whose list was just read (`prefix` its keys' start, `identity` its
     /// `@terminum-id`): its members that are not `live` closed, but those added lately; a server
     /// started anew without a restore (another identity) leaves no member of its old panes; one

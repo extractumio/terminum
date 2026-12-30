@@ -76,3 +76,16 @@ fn a_pane_is_listed_once() {
     assert_eq!(groups[4]["items"].as_array().unwrap().len(), 1, "another server's %1 is another pane");
     assert_eq!(groups[1]["items"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn ac92_inventory_distinguishes_detach_from_close_and_linked_windows() {
+    let link = Link::Ssh { ssh: "ssh".into(), args: vec!["devbox.example".into()] };
+    let server = Server::new("devbox", "default", link, Arc::default());
+    *server.only.lock() = Some(vec!["work".into()]);
+    let rows = ["%1\tother", "%2\twork", "%1\tterminum", "%3\tdetached", "%1\tother"].map(String::from);
+    let panes = parse_inventory(&server, &rows).unwrap();
+    assert_eq!(panes, HashMap::from([(server.key("%1"), true), (server.key("%2"), true), (server.key("%3"), false)]));
+    for bad in ["%2", "%3\t", "bad\twork"] {
+        assert!(parse_inventory(&server, &[rows[0].clone(), bad.into()]).is_none());
+    }
+}
