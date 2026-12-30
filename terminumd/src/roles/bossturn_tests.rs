@@ -92,6 +92,10 @@ async fn ac333_no_word_changes_or_deletes_the_agent_that_holds_the_seat() {
         }
     }
     judged("delete_agent", json!({"agent": "Sonnet"})).unwrap();
+    // though it could hold the seat no more
+    app.tasks.with(|tx| tx.execute("UPDATE agents SET kind = 'codex' WHERE id = 'a1'", []).map(drop).map_err(sql)).unwrap();
+    assert_eq!(judged("delete_agent", json!({"agent": "Opus"})).unwrap_err(), HOLDS_THE_SEAT);
+    app.tasks.with(|tx| tx.execute("UPDATE agents SET kind = 'claude' WHERE id = 'a1'", []).map(drop).map_err(sql)).unwrap();
     // none chosen: the one its next start would take
     app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET agent = NULL", []).map(drop).map_err(sql)).unwrap();
     judged("update_agent", json!({"agent": "Opus"})).unwrap();

@@ -88,7 +88,7 @@ fn take(tx: &Transaction, project: &str, card: i64, session: Option<(String, Str
     if now - open.at >= WAITS {
         return open.passes(tx, now).map(|()| None);
     }
-    let seat = super::seat::of(tx, project)?.filter(|s| s.state == super::seat::State::On).ok_or(boss::OFF)?;
+    let seat = super::seat::of(tx, project)?.ok_or(boss::OFF)?;
     let call = open.call(&seat.pane.ok_or(STARTING)?)?;
     let judged = bossact::stands(tx, &call, &open.relies).and_then(|()| boss::judge(tx, &call));
     let row = boss::opened(tx, &call, session, judged.as_ref().err())?;

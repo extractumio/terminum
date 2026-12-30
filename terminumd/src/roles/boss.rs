@@ -119,8 +119,7 @@ async fn answered(app: &Shared, call: Call) -> Result<String, String> {
         let row = if acts(&c.tool) { Some(opened(tx, &c, session, judged.as_ref().err())?) } else { None };
         Ok((judged, row))
     }).await?;
-    let (judged, again) = (judged?, call.clone());
-    acted(app, call, judged, row, move |tx| bossturn::never(tx, &again.project, &again.tool, &again.args)).await
+    acted(app, call, judged?, row, |_| Ok(())).await
 }
 
 /// A call that may run: whom it acts for, the arguments its tool takes, and the store's last event and run before it.
@@ -135,9 +134,11 @@ pub(crate) fn judge(tx: &Transaction, call: &Call) -> Result<Judged, String> {
     Ok(Judged { actor, args, before: (super::last_event(tx)?, last_run(tx)?) })
 }
 
-/// The act of a call that may run, once, `check` judged anew where it writes, and the end of its `row`.
+/// The act of a call that may run, once, and the end of its `row`. Judged anew where it writes: what no word lets it do,
+/// and `check`.
 pub(crate) async fn acted(app: &Shared, call: Call, judged: Judged, row: Option<i64>, check: impl Fn(&Transaction) -> Result<(), String> + Send + Sync + 'static) -> Result<String, String> {
-    let before = judged.before;
+    let (before, again) = (judged.before, call.clone());
+    let check = move |tx: &Transaction| bossturn::never(tx, &again.project, &again.tool, &again.args).and_then(|()| check(tx));
     let done = crate::tasks::holds::over(check, act(app, &call, judged, row)).await;
     if let Some(row) = row {
         let said = done.clone();

@@ -132,7 +132,6 @@ impl Seat {
             self.mark = self.mark.take().map(|m| Mark { from: now, ..m });
         }
         self.last.get_or_insert_default().1 = false;
-        self.whose = Turn::is(Whose::Terminumd);
         self.entered = None;
     }
 }
@@ -189,11 +188,6 @@ impl Turns {
     /// prompt that says these words is terminumd's, whoever's Enter sends them in the end.
     pub(crate) fn types(&self, key: &str, words: &str) {
         self.of(key, |s| (s.mark, s.typed) = (None, Some(words.to_string())));
-    }
-
-    /// tmux did not take them.
-    pub(crate) fn untyped(&self, key: &str) {
-        self.of(key, |s| s.typed = None);
     }
 
     /// Whether the prompt heard last in pane `key` is what terminumd typed there.

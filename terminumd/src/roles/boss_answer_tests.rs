@@ -215,6 +215,7 @@ async fn ac326_the_owner_s_word_against_an_answer_stops_the_boss_there_for_a_day
             ("create_task", json!({"title": "Debt: x", "severity": "P2", "text": "x", "parent": task}))] {
             assert_eq!(call(&app, tool, args, FOR).await.unwrap_err(), DECIDED, "{tool}");
         }
+        super::on(&app, super::Word::Turn, false, "add_comment", json!({"id": task, "text": "x"}), FOR).await.expect("on the owner's own word it goes on there (AC-333)");
         act(other.clone()).await.unwrap();
         assert_eq!(may(&app, &other, there, "", ""), Err(DECIDED.into()));
         assert_eq!(may(&app, &other, Place { conversation: Some("conv-1"), pane: None }, "", ""), Err(DECIDED.into()), "resumed elsewhere too");

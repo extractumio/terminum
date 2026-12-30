@@ -29,6 +29,7 @@ impl Board {
             let nightly = json!({"title": "Nightly", "body": "Run the tests.", "project": "api", "agent": "a2", "cron": "0 3 * * *", "budget_minutes": 30});
             let given = crate::tasks::schedules::Given::of(tx, &nightly, 1)?;
             crate::tasks::schedules::add(tx, crate::tasks::store::HUMAN, &given, 1)?;
+            task_in(tx, "api", "Old");
             Ok(task_in(tx, "api", "Refunds"))
         }).unwrap();
         Board { app, task }
@@ -147,7 +148,7 @@ async fn ac333_a_confirm_runs_the_exact_call_once_and_its_row_keeps_it() {
 #[tokio::test]
 async fn ac333_every_kind_of_call_runs_at_a_confirm_as_it_stands_on_the_card() {
     let b = Board::new("act-kinds");
-    let other = b.app.tasks.with(|tx| Ok(task_in(tx, "api", "Old"))).unwrap();
+    let other: String = b.app.tasks.with(|tx| Ok(ops::get(tx, &tx.query_row("SELECT id FROM tasks WHERE title = 'Old'", [], |r| r.get::<_, String>(0)).map_err(sql)?)?.id)).unwrap();
     for (tool, args, says, query) in [
         ("create_agent", json!({"name": "Haiku", "kind": "claude", "command": "claude --model haiku", "week_limit": "5"}), "Add an agent to the pool: ", "SELECT command = 'claude --model haiku' FROM agents WHERE name = 'Haiku'"),
         ("update_agent", json!({"agent": "Sonnet", "command": "claude --model sonnet"}), "Change the pool's agent Sonnet: command → “claude --model sonnet”. Its command runs in your login shell at each start.", "SELECT command = 'claude --model sonnet' FROM agents WHERE id = 'a2'"),
@@ -193,10 +194,18 @@ async fn ac333_a_call_whose_ground_changed_does_not_run() {
     let agent = |_: &Board| ("update_agent", json!({"agent": "Sonnet", "command": "claude --x"}));
     let setup = |_: &Board| ("update_project_setup", json!({"language": "German"}));
     type Case<'a> = (&'a str, &'a dyn Fn(&Board) -> (&'static str, Value), &'a str, Option<&'a str>);
-    let cases: [Case; 14] = [
+    let run = |_: &Board| ("run_schedule", json!({"schedule": SCHEDULE}));
+    let charter = |_: &Board| ("set_supervisor_charter", json!({"revision": "0", "charter": r#"{"mission": "Bills are right."}"#}));
+    let cases: [Case; 20] = [
         ("title", &archive, "UPDATE tasks SET title = 'Refunds, now' WHERE title = 'Refunds'", Some(STALE)),
         ("text", &archive, "UPDATE tasks SET body = 'more' WHERE title = 'Refunds'", Some(STALE)),
         ("status", &archive, "UPDATE tasks SET status = 'WAIT FOR HUMAN' WHERE title = 'Refunds'", Some(STALE)),
+        ("run", &archive, "INSERT INTO runs (id, project, agent_id, kind, command, folder, state) VALUES ('r9', 'api', 'a2', 'claude', 'claude', '/w', 'left'); INSERT INTO run_tasks (run, task) SELECT 'r9', id FROM tasks WHERE title = 'Refunds'", Some(STALE)),
+        ("wait", &archive, "INSERT INTO run_waits (task, agent_id, project, status, body, at, pos) SELECT id, 'a2', 'api', 'TODO', '{}', 1, 1 FROM tasks WHERE title = 'Refunds'", Some(STALE)),
+        ("question", &archive, "INSERT INTO events (id, task, author, kind, text, data, at) SELECT 'q9', id, 'dispatcher', 'comment', 'Which?', '{\"questions\": true}', 1 FROM tasks WHERE title = 'Refunds'", Some(STALE)),
+        ("subtask", &archive, "UPDATE tasks SET parent = (SELECT id FROM tasks WHERE title = 'Refunds') WHERE title = 'Old'", Some(STALE)),
+        ("runs on", &run, "UPDATE agents SET command = 'claude --y' WHERE id = 'a2'", Some(STALE)),
+        ("charter", &charter, "INSERT INTO supervisor_settings (project, revision, pack) VALUES ('api', 1, '{}')", Some(STALE)),
         ("severity", &archive, "UPDATE tasks SET severity = 'P1' WHERE title = 'Refunds'", None),
         ("words", &pause, "UPDATE schedules SET body = 'Run them all.' WHERE number = 1", Some(STALE)),
         ("time", &pause, "UPDATE schedules SET cron = '0 5 * * *' WHERE number = 1", Some(STALE)),
@@ -237,6 +246,23 @@ async fn ac333_a_call_s_ground_is_judged_again_where_it_writes() {
     runs(&b.app, taken).await;
     let act = b.act(card);
     assert_eq!((act["result"].as_str(), act["outcome"].as_str(), b.paused()), (Some(STALE), Some("refused"), false), "{act}");
+    // so is what no word allows
+    let card = b.card("update_agent", json!({"agent": "Sonnet", "command": "claude --x"})).await;
+    let taken = b.app.tasks.with(|tx| take(tx, "api", card, None, ops::now())).unwrap().unwrap();
+    b.sql("UPDATE boss_seats SET agent = 'a2'");
+    runs(&b.app, taken).await;
+    assert!(b.act(card)["result"].as_str().unwrap().starts_with("That agent holds your own seat"), "{}", b.act(card));
+    assert_eq!(b.one::<String>("SELECT command FROM agents WHERE id = 'a2'"), "claude");
+}
+
+/// Judged at the press too: a tool that reaches tmux first runs none of it.
+#[tokio::test]
+async fn ac333_a_call_whose_ground_changed_is_not_given_to_run() {
+    let b = Board::new("act-taken");
+    let card = b.pauses().await;
+    b.sql("UPDATE schedules SET cron = '0 5 * * *' WHERE number = 1");
+    assert!(b.app.tasks.with(|tx| take(tx, "api", card, None, ops::now())).unwrap().is_none());
+    assert_eq!((b.act(card)["result"].as_str(), b.act(card)["outcome"].as_str()), (Some(STALE), Some("refused")));
 }
 
 #[tokio::test]
@@ -276,6 +302,15 @@ async fn ac333_a_card_is_called_off_where_the_owner_decided_otherwise_or_turned_
     b.app.tasks.with(|tx| seat::change(tx, "api", &Change { on: Some(false), ..Change::default() }).map(drop)).unwrap();
     assert_eq!(b.act(another)["how"], "called off");
     assert!(!b.paused() && b.wakes().is_empty(), "nobody is there to wake");
+}
+
+/// A call on a session is about it, and about the conversation that ran there, wherever it is resumed.
+#[test]
+fn ac333_a_call_on_a_session_is_about_its_pane_and_its_conversation() {
+    let relies = json!({"session": {"key": "tmux:local:t:%3", "conversation": "conv-1"}});
+    for (conversation, pane, is) in [(None, Some("tmux:local:t:%3"), true), (Some("conv-1"), Some("tmux:local:t:%9"), true), (Some("conv-2"), Some("tmux:local:t:%9"), false), (None, None, false)] {
+        assert_eq!(bossact::is_about(&relies, &[], Place { conversation, pane }), is, "{conversation:?} {pane:?}");
+    }
 }
 
 /// The Boss's subagent, or another conversation in its pane, proposes nothing.

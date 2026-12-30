@@ -306,7 +306,6 @@ async fn ac323_facts_go_once_to_the_prompt_terminumd_typed_and_are_owed_until_pr
     offer(2);
     assert_eq!(prompt(give::WORDS, "another"), None);
     offer(4);
-    app.boss.turns.untyped(SEAT);
     assert_eq!(hears(give::WORDS, "boss"), None, "the owner's own words, though the same (AC-333)");
     offer(3);
     assert_eq!(prompt(give::WORDS, "boss"), Some(("facts".into(), 3)));

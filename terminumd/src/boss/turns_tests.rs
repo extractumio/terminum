@@ -141,7 +141,6 @@ async fn ac333_a_key_by_hand_another_enter_or_no_answer_of_tmux_s_drops_it() {
     ended(&turns, "t1", now + S * 13);
     enters(&turns, now + S * 14);
     turns.types(SEAT, WORDS);
-    turns.untyped(SEAT);
     assert_eq!(whose(&turns, prompted(&turns, "t2", Human, now + S * 14)).await, Whose::Outside);
 }
 
@@ -213,7 +212,11 @@ async fn ac333_a_turn_whose_beginning_no_hook_said_is_never_the_owner_s() {
     enters(&turns, now + S * 3);
     assert_eq!(whose(&turns, prompted(&turns, "t2", Human, now + S * 3)).await, Whose::Terminumd, "a prompt's hook names it first");
     ended(&turns, "t2", now + S * 4);
-    // those words, in turn, may have opened another; its end is heard, and the next is judged by its own Enter
+    // those words, in turn, may have opened another, which the next prompt's hook names first too
+    enters(&turns, now + S * 4);
+    assert_eq!(whose(&turns, prompted(&turns, "t2b", Human, now + S * 4)).await, Whose::Terminumd, "and so on, while no tool runs");
+    ended(&turns, "t2b", now + S * 5);
+    // its end is heard, and the next is judged by its own Enter
     ended(&turns, "t3", now + S * 5);
     enters(&turns, now + S * 6);
     assert_eq!(whose(&turns, prompted(&turns, "t4", Human, now + S * 6)).await, Whose::Owner);

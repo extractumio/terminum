@@ -49,9 +49,6 @@ pub(crate) fn of(key: &str, project: &str, act: &Value, why: &str) -> Result<Cal
 /// `session`: the title of the session it names.
 pub(crate) fn proposed(tx: &Transaction, call: &Call, session: Option<&str>) -> Result<Proposed, String> {
     let (tool, act) = (call.tool.as_str(), exact(&call.tool, &call.args));
-    if !super::boss::finds(tool) {
-        return Err(super::boss::no_tool(tool));
-    }
     if reads(tool) || !bossturn::waits(tool, &call.args) {
         return Err(format!("act: {tool} is no call for a card: {}", if reads(tool) { "it only reads." } else { "you may call it in any turn." }));
     }

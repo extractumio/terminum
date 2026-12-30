@@ -101,6 +101,5 @@ pub(crate) async fn type_into(app: &Shared, server: &Server, pane: &str, mark: (
     let who = Who { sender: crate::tasks::store::DISPATCHER, component, ..Default::default() };
     app.boss.turns.types(&key, text);
     let (entered, took) = paste_and_enter(app, server, text, to, who, nobody).await;
-    if !took { app.boss.turns.untyped(&key); }
     entered.map_err(|miss| Miss { why: miss.to_string(), took: Some(took) })
 }
