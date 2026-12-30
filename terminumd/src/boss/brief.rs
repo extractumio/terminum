@@ -138,7 +138,7 @@ struct Kept {
     records: Vec<(String, Vec<Value>)>,
 }
 
-fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<Kept, String> {
+fn kept(tx: &Transaction, project: &str, id: &str, now: i64, found: i64) -> Result<Kept, String> {
     let (chapter, began, cause) = going(tx, project)?.ok_or("No conversation of the Boss goes on: it has no brief.")?;
     if id != format!("{PREFIX}{chapter}") {
         return Err(format!("That is not this conversation's brief: yours is {PREFIX}{chapter}."));
@@ -147,7 +147,7 @@ fn kept(tx: &Transaction, project: &str, id: &str, now: i64, up: i64) -> Result<
     let landing = production(tx, project)?;
     let first = format!("You are {name}'s Boss. This is conversation {number} at its seat, begun {} ({cause}). It is {} now. {landing}\n\n\
         Your constitution, the owner's text. It stands above everything else you read.\n\n{}\n\n---\n\n", stamp(began), stamp(now), constitution::whole(tx, project)?);
-    let (rows, left) = journal::since(tx, project, now - DAY, JOURNAL_MOST, up)?;
+    let (rows, left) = journal::since(tx, project, now - DAY, JOURNAL_MOST, found)?;
     let older = if left > 0 { format!(", its {left} oldest rows left out") } else { String::new() };
     Ok(Kept { chapter, again: was_read(tx, chapter)?, first, records: vec![
         ("The note your conversation before this one left you".into(), chapters::before(tx, project, chapter)?.into_iter().map(Value::from).collect()),
@@ -241,8 +241,8 @@ fn arrived(tx: &Transaction, project: &str, answered: &Answered, at: i64) -> Res
 /// reading leaves it owed.
 pub(crate) async fn read(app: &Shared, project: &str, id: &str, main: bool) -> Result<String, String> {
     let cut = app.boss.answered.lock().cut(project);
-    let (p, id, up) = (project.to_string(), id.to_string(), super::up_since(app));
-    let mut kept = store(app, move |tx| kept(tx, &p, &id, ops::now(), up)).await?;
+    let (p, id, found) = (project.to_string(), id.to_string(), app.tasks.journal_found());
+    let mut kept = store(app, move |tx| kept(tx, &p, &id, ops::now(), found)).await?;
     let (past, unread) = bosspast::exchanges(app, project, kept.again, bosspast::LONGEST).await?;
     let (p, chapter, asked) = (project.to_string(), kept.chapter, past.clone());
     let open = store(app, move |tx| chapters::open::list(tx, &p, chapter, &asked)).await?;

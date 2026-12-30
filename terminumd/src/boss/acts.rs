@@ -62,6 +62,10 @@ impl Open {
         tx.execute("UPDATE boss_cards SET how = ?2, answer = ?3, answered_at = ?4 WHERE id = ?1 AND answer IS NULL", (self.card, how, words, at)).map(drop).map_err(sql)
     }
 
+    fn is_late(&self, now: i64) -> bool {
+        now - self.at >= WAITS
+    }
+
     /// Its 7 days passed with no press.
     fn passes(&self, tx: &Transaction, at: i64) -> Result<(), String> {
         self.closes(tx, "late", "No press in 7 days: not run.", at)?;
@@ -80,7 +84,7 @@ type Taken = (Call, Judged, i64, Value);
 /// none where it does not run, and the card says why.
 fn take(tx: &Transaction, project: &str, card: i64, session: Option<(String, String)>, now: i64) -> Result<Option<Taken>, String> {
     let open = open(tx, project, card)?;
-    if now - open.at >= WAITS {
+    if open.is_late(now) {
         return open.passes(tx, now).map(|()| None);
     }
     let seat = super::seat::of(tx, project)?.ok_or(boss::OFF)?;
@@ -124,6 +128,9 @@ async fn confirm(State(app): State<Shared>, Path((project, card)): Path<(String,
 
 fn declined(tx: &Transaction, project: &str, card: i64, at: i64) -> Result<(), String> {
     let open = open(tx, project, card)?;
+    if open.is_late(at) {
+        return open.passes(tx, at);
+    }
     open.closes(tx, "declined", "Declined: not run.", at)?;
     wakes::not_run(tx, project, card, &open.about, wakes::Kind::Declined, at)
 }

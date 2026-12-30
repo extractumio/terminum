@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use super::{arg, number, Actor, DATA};
 use crate::app::Shared;
 use crate::tasks::api::store;
+use crate::tasks::recheck::said;
 use crate::tasks::{agents, auto, closeout, integration, limits, ops, slugs, template};
 
 /// Where the human closes a gap: the project window's tab.
@@ -116,20 +117,26 @@ pub(crate) fn update(tx: &Transaction, project: &str, args: &Value) -> Result<Ve
 
 pub async fn change(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (project, args) = (actor.project.clone(), args.clone());
-    let changed = store(app, move |tx| update(tx, &project, &args)).await?;
+    let (changed, done) = store(app, move |tx| {
+        let changed = update(tx, &project, &args)?;
+        let done = said(tx, format!("Changed: {}.", changed.join(", ")))?;
+        Ok((changed, done))
+    }).await?;
     if changed.iter().any(|c| matches!(*c, "ID letters" | "language" | "task template")) {
         crate::tasks::api::told(app, "");              // every card's ID may have changed with the letters
     }
     crate::page::projects::tell(app);
-    Ok(format!("Changed: {}.", changed.join(", ")))
+    Ok(done)
 }
 
 pub async fn charter(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let revision = number(args, "revision", 0..=i64::MAX)?.ok_or("revision is required: get_project_setup shows it")?;
     let (project, text) = (actor.project.clone(), arg(args, "charter")?.to_string());
     // the Supervisor is off: nothing to wake, its tab reads the settings when opened
-    let revision = store(app, move |tx| crate::supervisor::charter::set_by_manager(tx, &project, revision, &text)).await?;
-    Ok(format!("The Supervisor's charter is saved at revision {revision}; the owner reviews it in the Supervisor tab before Enabled."))
+    store(app, move |tx| {
+        let revision = crate::supervisor::charter::set_by_manager(tx, &project, revision, &text)?;
+        said(tx, format!("The Supervisor's charter is saved at revision {revision}; the owner reviews it in the Supervisor tab before Enabled."))
+    }).await
 }
 
 #[cfg(test)]

@@ -96,9 +96,9 @@ async fn cancel(State(app): State<Shared>, Path((project, text)): Path<(String, 
 /// A page of the journal and the texts kept now, whatever the seat's state, which it says too; a project deleted since has
 /// its rows still.
 async fn rows(State(app): State<Shared>, Path(project): Path<String>, Query(asked): Query<Asked>) -> Response {
-    let (p, up) = (project.clone(), super::up_since(&app));
+    let (p, found) = (project.clone(), app.tasks.journal_found());
     let read = snapshot(&app, move |tx| {
-        let (rows, more) = journal::page(tx, &p, asked.show, asked.before, up)?;
+        let (rows, more) = journal::page(tx, &p, asked.show, asked.before, found)?;
         Ok(json!({"name": crate::tasks::ops::project_place(tx, &p).ok().map(|(name, ..)| name), "rows": rows, "more": more, "kept": kept::list(tx, &p)?}))
     }).await;
     answer(with_row(&app, &project, read))

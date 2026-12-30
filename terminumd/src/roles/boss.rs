@@ -134,12 +134,17 @@ pub(crate) fn judge(tx: &Transaction, call: &Call) -> Result<Judged, String> {
     Ok(Judged { actor, args, before: (super::last_event(tx)?, last_run(tx)?) })
 }
 
-/// The act of a call that may run, once, and the end of its `row`. Judged anew where it writes: what bounds its word, and
-/// `check`.
+/// The act of a call that may run, once, and the end of its `row`: in the act's transaction where it is one, else after it.
+/// Judged anew where it writes: what bounds its word, and `check`.
 pub(crate) async fn acted(app: &Shared, call: Call, judged: Judged, row: Option<i64>, check: impl Fn(&Transaction) -> Result<(), String> + Send + Sync + 'static) -> Result<String, String> {
     let (before, again, args) = (judged.before, call.clone(), judged.args.clone());
     let check = move |tx: &Transaction| bounded(tx, &again, &args).and_then(|()| check(tx));
-    let done = crate::tasks::recheck::over(check, act(app, &call, judged, row)).await;
+    let c = call.clone();
+    let end = move |tx: &Transaction, said: &str| match row {
+        Some(row) if !ended(tx, row, &c, Ok(said.to_string()), before)? => Err(journal::ENDED.into()),
+        _ => Ok(()),
+    };
+    let done = crate::tasks::recheck::over(check, end, act(app, &call, judged, row)).await;
     if let Some(row) = row {
         let said = done.clone();
         if let Err(error) = store(app, move |tx| ended(tx, row, &call, said, before)).await {

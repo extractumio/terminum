@@ -6,6 +6,7 @@
 
 use std::panic::Location;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -39,6 +40,8 @@ enum State {
 pub struct Store {
     path: PathBuf,
     state: Mutex<State>,
+    /// the last row of the Boss's journal as this terminumd found it
+    journal_found: AtomicI64,
     slow: slow::Throttle,
 }
 
@@ -91,12 +94,12 @@ fn upgrade(conn: &mut Connection, path: &Path, migrations: &[&str]) -> rusqlite:
         prune_backups(path);
     }
     let tx = conn.transaction()?;
-    let journal = crate::boss::journal::print(&tx)?;
+    let journal = crate::boss::journal::seal(&tx, None)?;
     for sql in &migrations[version..] {
         tx.execute_batch(sql)?;
     }
     // the owner's record of what the Boss did: no upgrade loses or changes a row of it (terminum-boss.md AC-321)
-    if journal.is_some() && crate::boss::journal::print(&tx)? != journal {
+    if journal.is_some() && crate::boss::journal::seal(&tx, journal.as_ref())? != journal {
         return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT), Some("the upgrade would change the Boss's journal".into())));
     }
     tx.pragma_update(None, "user_version", migrations.len() as i64)?;
@@ -194,8 +197,26 @@ fn state_of(path: &Path) -> State {
 
 impl Store {
     pub fn open(path: PathBuf) -> Store {
-        let state = Mutex::new(state_of(&path));
-        Store { path, state, slow: Default::default() }
+        let store = Store { path, ..Store::absent() };
+        store.opens(&mut store.state.lock());
+        store
+    }
+
+    /// Opens the file, or says why not.
+    fn opens(&self, state: &mut State) {
+        *state = state_of(&self.path);
+        if let State::Open(conn) = state {
+            match crate::boss::journal::last(conn) {
+                Ok(row) => self.journal_found.store(row, Relaxed),
+                Err(e) => *state = State::Failed(message(&e)),
+            }
+        }
+    }
+
+    /// The last row of the Boss's journal from before this terminumd: one up to it with no end never gets one
+    /// (terminum-boss.md AC-321).
+    pub(crate) fn journal_found(&self) -> i64 {
+        self.journal_found.load(Relaxed)
     }
 
     /// Drops the upgrades' copies past keeping (AC-119), which an upgrade alone would judge only at the next one.
@@ -209,7 +230,7 @@ impl Store {
 
     /// An Agent's, which never opens a file.
     pub fn absent() -> Store {
-        Store { path: PathBuf::new(), state: Mutex::new(State::Absent), slow: Default::default() }
+        Store { path: PathBuf::new(), state: Mutex::new(State::Absent), journal_found: AtomicI64::new(0), slow: Default::default() }
     }
 
     /// One transaction: `f` commits on Ok and rolls back on Err. On a store that cannot be used,
@@ -221,7 +242,7 @@ impl Store {
 
     /// `with` for `caller`, who asked at `asked`.
     pub fn with_from<T>(&self, caller: &'static Location<'static>, asked: Instant, f: impl FnOnce(&Transaction) -> Result<T, String>) -> Result<T, String> {
-        Self::write(&self.path, &mut self.turn(caller, asked).state, f)
+        self.write(&mut self.turn(caller, asked).state, f)
     }
 
     /// The store's turn for `caller`, who asked at `asked`: a wait for it or a hold of 100 ms or more is said (AC-195).
@@ -235,9 +256,9 @@ impl Store {
         self.turn(Location::caller(), Instant::now())
     }
 
-    fn write<T>(path: &Path, state: &mut State, f: impl FnOnce(&Transaction) -> Result<T, String>) -> Result<T, String> {
+    fn write<T>(&self, state: &mut State, f: impl FnOnce(&Transaction) -> Result<T, String>) -> Result<T, String> {
         if let State::Failed(_) = *state {
-            *state = state_of(path);
+            self.opens(state);
         }
         let conn = match state {
             State::Open(c) => c,
@@ -326,7 +347,7 @@ impl Store {
             return Err("The tasks' store was not set aside.".into());
         }
         crate::config::remove_if_there(&marker(&self.path)).map_err(|e| message(&e))?;
-        **state = state_of(&self.path);
+        self.opens(state);
         match &mut **state {
             // an older projects.json is no copy of what was set aside: the user asked for empty
             State::Open(c) => c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('projects_imported', '1')", []).map(|_| ()).map_err(|e| message(&e)),

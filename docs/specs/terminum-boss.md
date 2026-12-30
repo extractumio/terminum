@@ -778,7 +778,8 @@ Store: tables `boss_seats` and `boss_chapters` (`tasks/schema81.sql`); routes `G
 
 **The journal.** A call of the Boss's role that acts is a row before it runs: terminumd judges the call and writes the
 row in one transaction, so a call whose row cannot be written does nothing. The row takes its end once, in the act's
-own transaction where the act is one (create_task, update_task, add_comment, note): neither stands without the other. A
+own transaction where the act is one (create_task, update_task, add_comment, note, and of a manager's tools each but
+run_task, run_schedule and what goes through tmux): neither stands without the other. A
 refused call has its whole row, whoever refuses it: the role's reach, a missing `why`, a wrong argument, a subagent, the
 Boss turned off; the client there refuses none itself, as it does another role's. A project's Boss runs one task at a
 time, so what a refused run_task left is told from the next one's: "partly", its result saying that its comment stays,
@@ -931,7 +932,8 @@ reverse; a human's kept answer still goes first. Code: `bossturn.rs` in `terminu
 
 **A card's call (AC-333).** Any call that waits for the owner, but a read; one with a control or invisible character, with the shape of a
 secret, or over 12,000 characters is refused, as the owner reads it whole. Beside it the card keeps what the call goes by, each thing by its
-own ID: a task with its text, state, run and question and its subtasks; a schedule without its last firing; an agent; a session with its conversation, tasks and run; the
+own ID: a task with its text, state, run and question and its subtasks, for a stop or a promotion every task of its run or its press, each
+named on the card; a schedule, its firings only where the call runs it: one that ran since is run anew; an agent; a session with its conversation, tasks and run; the
 setup's fields it sets. These are read again at Confirm, and in the transaction that changes something. A thing that is gone is no change: its tool says so. A press closes the
 card, opens the row and runs the call in terminumd, whatever becomes of the page. The brief tells what became of it; a Confirm wakes nobody. A
 card's call is off where the owner decided against what it is about (AC-326) and at Turn off (AC-318), with no wake.

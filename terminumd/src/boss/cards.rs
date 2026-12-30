@@ -123,15 +123,15 @@ pub(crate) fn waiting(tx: &Transaction) -> Result<Vec<(i64, String, String, bool
 }
 
 /// The panel's: the open ones, the newest first, then the answered. A call's card has its `act` (what it says, the exact
-/// call) and, once confirmed, its `outcome` as its row of the journal has it, `unknown` where that has no end and was
-/// opened before `up`, this terminumd's start; and its `result`.
-pub(super) fn list(tx: &Transaction, project: &str, up: i64) -> Result<Vec<Value>, String> {
-    ops::rows(tx, "SELECT c.id, about, why_you, recommended, options, default_at, c.at, answer, answered_at, act, says, how, c.result, j.at, j.outcome, j.result
+/// call) and, once confirmed, its `outcome` as its row of the journal has it, `unknown` where that has no end and is up to
+/// `found`, the last from before this terminumd; and its `result`.
+pub(super) fn list(tx: &Transaction, project: &str, found: i64) -> Result<Vec<Value>, String> {
+    ops::rows(tx, "SELECT c.id, about, why_you, recommended, options, default_at, c.at, answer, answered_at, act, says, how, c.result, j.id, j.outcome, j.result
         FROM boss_cards c LEFT JOIN boss_journal j ON j.id = c.row WHERE c.project = ?1
         AND (answer IS NULL OR c.id IN (SELECT id FROM boss_cards WHERE project = ?1 AND answer IS NOT NULL ORDER BY answered_at DESC, id DESC LIMIT ?2))
         ORDER BY answer IS NOT NULL, coalesce(answered_at, c.at) DESC, c.id DESC", (project, SHOWN), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
-        let outcome = match r.get::<_, Option<i64>>(13)? { Some(at) => Some(journal::outcome(text(14)?, at, up)), None => None };
+        let outcome = match r.get::<_, Option<i64>>(13)? { Some(row) => Some(journal::outcome(text(14)?, row, found)), None => None };
         let act = text(9)?.map(|call| Ok::<_, rusqlite::Error>(json!({"call": serde_json::from_str::<Value>(&call).unwrap_or_default(), "says": text(10)?, "how": text(11)?, "outcome": outcome, "result": text(12)?.or(text(15)?)}))).transpose()?;
         Ok(json!({"act": act, "id": r.get::<_, i64>(0)?, "about": r.get::<_, String>(1)?, "why_you": r.get::<_, String>(2)?, "recommended": r.get::<_, String>(3)?,
             "options": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or_default(), "default_at": r.get::<_, Option<i64>>(5)?, "at": r.get::<_, i64>(6)?,
@@ -160,8 +160,8 @@ fn answer_it(tx: &Transaction, project: &str, card: i64, said: &str, at: i64) ->
 
 /// `project`'s cards as the panel reads them.
 pub(super) async fn listed(app: &Shared, project: String) -> Result<Value, String> {
-    let up = super::up_since(app);
-    snapshot(app, move |tx| Ok(json!({"cards": list(tx, &project, up)?}))).await
+    let found = app.tasks.journal_found();
+    snapshot(app, move |tx| Ok(json!({"cards": list(tx, &project, found)?}))).await
 }
 
 /// The answer to a press on a card: the cards as they stand after it, or why it did not count.

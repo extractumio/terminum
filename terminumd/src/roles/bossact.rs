@@ -11,6 +11,7 @@ use super::tasks::{agent_named, project_named};
 use super::{arg, bossasked, opt, reads, schedules, setup};
 use crate::boss::journal;
 use crate::boss::led::Place;
+use crate::dispatcher::{runs, waits};
 use crate::tasks::{comments, ops, query};
 
 /// The most characters of a call a card shows: the owner reads it whole before they press.
@@ -80,8 +81,8 @@ pub(crate) fn stands(tx: &Transaction, call: &Call, as_kept: &Value) -> Result<(
 /// What a task is to a call: which it is, what it asks, and how far it came.
 fn task(tx: &Transaction, t: &ops::Task) -> Result<Value, String> {
     Ok(json!({"key": t.key, "project": t.project, "parent": t.parent, "status": t.status, "title": t.title, "text": ops::text_of(tx, &t.id)?, "archived": t.archived_at,
-        "run": crate::dispatcher::runs::last_of(tx, &t.key)?.map(|r| r.id), "asks": comments::last_question(tx, &t.key)?,
-        "waits": crate::dispatcher::waits::of_task(tx, &t.key)?.map(|w| (w.agent, w.at))}))
+        "run": runs::last_of(tx, &t.key)?.map(|r| r.id), "asks": comments::last_question(tx, &t.key)?,
+        "waits": waits::of_task(tx, &t.key)?.map(|w| (w.agent, w.at))}))
 }
 
 /// What the call goes by, each found as its tool finds it.
@@ -89,7 +90,7 @@ fn relies(tx: &Transaction, project: &str, tool: &str, args: &Value) -> Result<V
     let mut on = Map::new();
     if ["update_task", "promote_queued_task", "stop_task", "move_task_to_project"].contains(&tool) {
         let t = ops::get(tx, arg(args, "id")?)?;
-        let with = query::subtasks(tx, &t.key)?;
+        let with = if ["promote_queued_task", "stop_task"].contains(&tool) { together(tx, &t)?.1 } else { query::subtasks(tx, &t.key)? };
         on.insert("tasks".into(), [&t].into_iter().chain(&with).map(|t| task(tx, t)).collect::<Result<Vec<_>, _>>()?.into());
     }
     if tool == "move_task_to_project" {
@@ -98,10 +99,12 @@ fn relies(tx: &Transaction, project: &str, tool: &str, args: &Value) -> Result<V
     if ["update_schedule", "delete_schedule", "run_schedule"].contains(&tool) {
         let s = schedules::named(tx, project, args)?;
         let mut kept = json!(s);
+        if let Some(fields) = kept.as_object_mut() {
+            fields.remove("last_due");                     // it fires by itself: that changes none of it
+        }
         if tool == "run_schedule" {
             on.insert("agent".into(), json!(agent_named(tx, project, &s.agent)?));
-        } else if let Some(fields) = kept.as_object_mut() {
-            fields.remove("last_due");                     // it fires by itself: neither changed nor run anew by anyone
+            on.insert("ran".into(), json!(crate::tasks::schedules::last_run(tx, &s.id)?));    // run anew since, by anyone or by its clock
         }
         on.insert("schedule".into(), kept);
     }
@@ -125,6 +128,14 @@ fn relies(tx: &Transaction, project: &str, tool: &str, args: &Value) -> Result<V
     Ok(on.into())
 }
 
+/// The others a stop or a promotion of `t` reaches, and whether they wait for a slot: its press's tasks while it waits,
+/// else its run's open ones.
+fn together(tx: &Transaction, t: &ops::Task) -> Result<(bool, Vec<ops::Task>), String> {
+    let waits = waits::of_task(tx, &t.key)?.is_some();
+    let ids = if waits { waits::carried(tx, &t.key)? } else { runs::last_of(tx, &t.key)?.map(|r| r.open).unwrap_or_default() };
+    Ok((waits, ids.iter().filter(|id| **id != t.id).map(|id| ops::get(tx, id)).collect::<Result<_, _>>()?))
+}
+
 /// Whether a card's call is about one of the tasks `keys`, or the session at `place` (AC-326's reversal).
 pub(crate) fn is_about(relies: &Value, keys: &[String], place: Place) -> bool {
     let is = |value: &Value, name: Option<&str>| name.is_some() && value.as_str() == name;
@@ -141,11 +152,15 @@ fn says(tx: &Transaction, project: &str, tool: &str, args: &Value, session: Opti
         .collect::<Vec<_>>().join("; ");
     let of_task = || { let t = ops::get(tx, arg(args, "id")?)?; let n = query::subtasks(tx, &t.key)?.len();
         Ok::<_, String>((format!("{} “{}”", t.id, journal::line(&t.title, SHORT)), match n { 0 => String::new(), 1 => ", with its subtask,".into(), n => format!(", with its {n} subtasks,") })) };
+    // each task that a stop or a promotion reaches: whether they wait, whether there are several, their names
+    let of_all = || { let t = ops::get(tx, arg(args, "id")?)?; let (waits, others) = together(tx, &t)?;
+        Ok::<_, String>(((waits, !others.is_empty()), [&t].into_iter().chain(&others).map(|t| format!("{} “{}”", t.id, journal::line(&t.title, SHORT))).collect::<Vec<_>>().join(", "))) };
     let of_schedule = || schedules::named(tx, project, args).map(|s| format!("{} “{}” ({})", s.key, journal::line(&s.title, SHORT), s.words()));
     Ok(match tool {
         "update_task" => { let (t, _) = of_task()?; format!("Archive {t}: {}. Its DONE subtasks go with it; Bring back returns it.", given("reason").trim_end_matches('.')) }
-        "promote_queued_task" => format!("Move {} to the front of its agent's queue.", of_task()?.0),
-        "stop_task" => format!("Stop the run of {}: {}. It goes back to TODO.", of_task()?.0, given(WHY).trim_end_matches('.')),
+        "promote_queued_task" => format!("Move {} to the front of its agent's queue.", of_all()?.1),
+        "stop_task" => { let ((waits, more), all) = of_all()?; let why = given(WHY);
+            format!("{} {all}: {}. {}", if waits { "Call off the waiting run of" } else { "Stop the run of" }, why.trim_end_matches('.'), if waits { "Nothing starts." } else if more { "They go back to TODO." } else { "It goes back to TODO." }) }
         "move_task_to_project" => { let (t, with) = of_task()?; format!("Move {t}{with} to the project {}.", project_named(tx, arg(args, "project")?)?.1) }
         "create_agent" => format!("Add an agent to the pool: {}. Its command runs in your login shell at each start.", sets("")),
         "update_agent" => format!("Change the pool's agent {}: {}.{}", given("agent"), sets("agent"), if args["command"].is_null() { "" } else { " Its command runs in your login shell at each start." }),

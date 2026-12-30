@@ -74,6 +74,11 @@ impl Board {
         cards.as_array().unwrap().iter().find(|c| c["id"] == card).unwrap()["act"].clone()
     }
 
+    /// The ID of the task of that title.
+    fn named(&self, title: &str) -> String {
+        self.one(&format!("SELECT slug FROM tasks WHERE title = '{title}'"))
+    }
+
     fn paused(&self) -> bool {
         self.one("SELECT paused FROM schedules WHERE number = 1")
     }
@@ -149,17 +154,24 @@ async fn ac333_a_confirm_runs_the_exact_call_once_and_its_row_keeps_it() {
 async fn ac333_every_kind_of_call_runs_at_a_confirm_as_it_stands_on_the_card() {
     let b = Board::new("act-kinds");
     let mut ran = Vec::new();
-    let other: String = b.app.tasks.with(|tx| Ok(ops::get(tx, &tx.query_row("SELECT id FROM tasks WHERE title = 'Old'", [], |r| r.get::<_, String>(0)).map_err(sql)?)?.id)).unwrap();
+    let other = b.named("Old");
     for (tool, args, says, query) in [
-        ("create_agent", json!({"name": "Haiku", "kind": "claude", "command": "claude --model haiku", "week_limit": "5"}), "Add an agent to the pool: ", "SELECT command = 'claude --model haiku' FROM agents WHERE name = 'Haiku'"),
+        ("create_agent", json!({"name": "Haiku", "kind": "claude", "command": "claude --model haiku", "week_limit": "5"}), "Add an agent to the pool: ", "SELECT EXISTS (SELECT 1 FROM agents WHERE name = 'Haiku' AND command = 'claude --model haiku')"),
         ("update_agent", json!({"agent": "Sonnet", "command": "claude --model sonnet"}), "Change the pool's agent Sonnet: command → “claude --model sonnet”. Its command runs in your login shell at each start.", "SELECT command = 'claude --model sonnet' FROM agents WHERE id = 'a2'"),
         ("update_project_setup", json!({"language": "German"}), "Change the project's setup: language → “German”.", "SELECT count(*) FROM projects WHERE id = 'api' AND language = 'German'"),
         ("update_task", json!({"id": b.task, "archive": "yes", "reason": "It is done."}), &format!("Archive {} “Refunds”: It is done. Its DONE subtasks go with it", b.task), "SELECT archived_at IS NOT NULL FROM tasks WHERE title = 'Refunds'"),
         ("move_task_to_project", json!({"id": other, "project": "web", "reason": "web's"}), &format!("Move {other} “Old” to the project web."), "SELECT project = 'web' FROM tasks WHERE title = 'Old'"),
-        ("create_schedule", json!({"title": "Weekly", "text": "x", "agent": "Sonnet", "cron": "0 4 * * 1", "budget_minutes": "30"}), "Add a routine: ", "SELECT author = 'boss:api' OR author IN (SELECT id FROM users WHERE id LIKE 'boss:%') FROM schedules WHERE number = 2"),
+        ("create_schedule", json!({"title": "Weekly", "text": "x", "agent": "Sonnet", "cron": "0 4 * * 1", "budget_minutes": "30"}), "Add a routine: ", "SELECT EXISTS (SELECT 1 FROM schedules WHERE number = 2 AND author = 'boss:api')"),
         ("delete_schedule", json!({"schedule": SCHEDULE}), "Delete the routine SCH-1 “Nightly”", "SELECT deleted_at IS NOT NULL FROM schedules WHERE number = 1"),
         ("delete_agent", json!({"agent": "Haiku"}), "Take the agent Haiku out of the pool.", "SELECT count(*) = 0 FROM agents WHERE name = 'Haiku'"),
+        ("set_supervisor_charter", json!({"revision": "0", "charter": r#"{"mission": "Bills are right."}"#}), "Write the charter of the project's Supervisor", "SELECT EXISTS (SELECT 1 FROM supervisor_settings WHERE project = 'api' AND revision = 1)"),
     ] {
+        // where its row of the journal takes no end, the act is not kept either (AC-321)
+        let lost = b.card(tool, args.clone()).await;
+        let taken = b.app.tasks.with(|tx| take(tx, "api", lost, None, ops::now())).unwrap().unwrap();
+        b.sql(&format!("UPDATE boss_journal SET outcome = 'refused', result = 'x', ended_at = 1 WHERE id = {}", taken.2));
+        runs(&b.app, taken).await;
+        assert!(!b.one::<bool>(query), "{tool}: it stands without its row");
         let card = b.card(tool, args).await;
         assert!(b.act(card)["says"].as_str().unwrap().starts_with(says), "{tool}: {}", b.act(card)["says"]);
         b.press(card, "/confirm").await.unwrap();
@@ -168,30 +180,68 @@ async fn ac333_every_kind_of_call_runs_at_a_confirm_as_it_stands_on_the_card() {
         ran.push(tool);
     }
     // the others' cards: roles/bossact.rs must say in words, and hold, each that waits for the owner
-    ran.extend(["promote_queued_task", "stop_task", "update_schedule", "run_schedule", "close_session", "set_supervisor_charter"]);
+    ran.extend(["promote_queued_task", "stop_task", "update_schedule", "run_schedule", "close_session"]);
     for tool in crate::roles::MANAGER_TOOLS.into_iter().filter(|tool| crate::roles::bossturn::waits(tool, &json!({})) && !crate::roles::reads(tool)) {
         assert!(ran.contains(&tool), "{tool}");
+    }
+}
+
+/// A run of several tasks, or one press of theirs, is stopped and moved whole: the card names each, and relies on each.
+#[tokio::test]
+async fn ac333_a_stop_or_a_promotion_names_every_task_it_reaches() {
+    let run = "INSERT INTO runs (id, project, agent_id, kind, command, folder, state) VALUES ('r9', 'api', 'a2', 'claude', 'claude', '/w', 'working');
+        INSERT INTO run_tasks (run, task) SELECT 'r9', id FROM tasks WHERE title IN ('Refunds', 'Old'); UPDATE tasks SET status = 'IN PROGRESS' WHERE title IN ('Refunds', 'Old')";
+    let press = "INSERT INTO run_waits (task, agent_id, project, status, body, at, pos) SELECT id, 'a2', 'api', 'TODO', '{\"also\": [\"' || (SELECT slug FROM tasks WHERE title = 'Old') || '\"]}', 1, 5 FROM tasks WHERE title = 'Refunds';
+        INSERT INTO run_waits (task, agent_id, project, status, body, at, pos) SELECT id, 'a2', 'api', 'TODO', '{}', 1, 1 FROM tasks WHERE title = 'First'";
+    let stop = json!({"why": "The rules changed."});
+    let at_work = "SELECT count(*) = 2 FROM tasks WHERE title IN ('Refunds', 'Old') AND status = 'IN PROGRESS'";
+    let in_line = "SELECT count(*) = 2 FROM run_waits";
+    for (tag, tool, more, ground, says, before) in [
+        ("run", "stop_task", &stop, run, "Stop the run of {}: The rules changed. They go back to TODO.", at_work),
+        ("press", "stop_task", &stop, press, "Call off the waiting run of {}: The rules changed. Nothing starts.", in_line),
+        ("promotion", "promote_queued_task", &json!({}), press, "Move {} to the front of its agent's queue.", "SELECT (SELECT title FROM tasks WHERE id = w.task) = 'First' FROM run_waits w ORDER BY pos LIMIT 1"),
+    ] {
+        let b = Board::new(&format!("act-all-{tag}"));
+        b.app.tasks.with(|tx| Ok(task_in(tx, "api", "First"))).unwrap();
+        b.sql(ground);
+        let mut args = json!({"id": b.task});
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let (stale, card) = (b.card(tool, args.clone()).await, b.card(tool, args).await);
+        assert_eq!(b.act(card)["says"], says.replace("{}", &format!("{} “Refunds”, {} “Old”", b.task, b.named("Old"))), "{tag}");
+        // the other one's change is a change of what it reaches
+        b.sql("UPDATE tasks SET title = 'Older' WHERE title = 'Old'");
+        b.press(stale, "/confirm").await.unwrap();
+        assert_eq!(b.act(stale)["result"], STALE, "{tag}");
+        b.sql("UPDATE tasks SET title = 'Old' WHERE title = 'Older'");
+        assert!(b.one::<bool>(before), "{tag}: nothing ran");
+        b.press(card, "/confirm").await.unwrap();
+        assert_eq!(b.act(card)["outcome"], "done", "{tag}: {}", b.act(card));
+        assert!(!b.one::<bool>(before), "{tag}: it reached them all");
+        if tool == "stop_task" {
+            assert_eq!(b.one::<i64>("SELECT count(*) FROM tasks WHERE title IN ('Refunds', 'Old') AND status = 'TODO'"), 2, "{tag}");
+        }
     }
 }
 
 #[tokio::test]
 async fn ac333_a_decline_and_seven_days_run_nothing_and_wake_the_boss_with_which() {
     let b = Board::new("act-no");
-    let (declined, late, seen) = (b.pauses().await, b.pauses().await, b.pauses().await);
+    let (declined, late, seen, no) = (b.pauses().await, b.pauses().await, b.pauses().await, b.pauses().await);
     b.press(declined, "/decline").await.unwrap();
     assert_eq!(b.press(declined, "/confirm").await.unwrap_err(), cards::TAKEN);
     // a second short of 7 days it waits; then a press comes too late, and with none the beat closes it
     let now: i64 = b.one("SELECT max(at) FROM boss_cards");
     let is = |at| b.app.tasks.with(|tx| is_late(tx, "api", at)).unwrap();
     assert!(!is(now + WAITS - 1) && is(now + WAITS));
-    b.sql(&format!("UPDATE boss_cards SET at = at - {WAITS} WHERE id IN ({late}, {seen})"));
+    b.sql(&format!("UPDATE boss_cards SET at = at - {WAITS} WHERE id IN ({late}, {seen}, {no})"));
     b.press(late, "/confirm").await.unwrap();
+    b.press(no, "/decline").await.unwrap();                // too late as well: the Boss hears of the 7 days
     b.app.tasks.with(|tx| pass(tx, "api", ops::now())).unwrap();
     assert!(!is(ops::now()));
-    assert_eq!([declined, late, seen].map(|c| b.act(c)["how"].clone()), ["declined", "late", "late"].map(Value::from));
+    assert_eq!([declined, late, seen, no].map(|c| b.act(c)["how"].clone()), ["declined", "late", "late", "late"].map(Value::from));
     assert_eq!((b.paused(), b.one::<i64>("SELECT count(*) FROM boss_journal WHERE owner = 'confirm'")), (false, 0));
     let wakes = b.wakes();
-    assert_eq!(wakes.iter().map(|(kind, data)| (kind.as_str(), serde_json::from_str::<Value>(data).unwrap()["card"].as_i64().unwrap())).collect::<Vec<_>>(), [("declined", declined), ("late", late), ("late", seen)]);
+    assert_eq!(wakes.iter().map(|(kind, data)| (kind.as_str(), serde_json::from_str::<Value>(data).unwrap()["card"].as_i64().unwrap())).collect::<Vec<_>>(), [("declined", declined), ("late", late), ("late", no), ("late", seen)]);
 }
 
 #[tokio::test]
@@ -203,7 +253,7 @@ async fn ac333_a_call_whose_ground_changed_does_not_run() {
     type Case<'a> = (&'a str, &'a dyn Fn(&Board) -> (&'static str, Value), &'a str, Option<&'a str>);
     let run = |_: &Board| ("run_schedule", json!({"schedule": SCHEDULE}));
     let charter = |_: &Board| ("set_supervisor_charter", json!({"revision": "0", "charter": r#"{"mission": "Bills are right."}"#}));
-    let cases: [Case; 20] = [
+    let cases: [Case; 22] = [
         ("title", &archive, "UPDATE tasks SET title = 'Refunds, now' WHERE title = 'Refunds'", Some(STALE)),
         ("text", &archive, "UPDATE tasks SET body = 'more' WHERE title = 'Refunds'", Some(STALE)),
         ("status", &archive, "UPDATE tasks SET status = 'WAIT FOR HUMAN' WHERE title = 'Refunds'", Some(STALE)),
@@ -218,6 +268,8 @@ async fn ac333_a_call_whose_ground_changed_does_not_run() {
         ("time", &pause, "UPDATE schedules SET cron = '0 5 * * *' WHERE number = 1", Some(STALE)),
         ("paused", &pause, "UPDATE schedules SET paused = 1 WHERE number = 1", Some(STALE)),
         ("fired", &pause, "UPDATE schedules SET last_due = last_due + 86400 WHERE number = 1", None),
+        ("fired, no run", &run, "UPDATE schedules SET last_due = last_due + 86400 WHERE number = 1; INSERT INTO schedule_fires (schedule, due_at, at, state) SELECT id, 1, 1, 'skipped' FROM schedules WHERE number = 1", None),
+        ("run anew", &run, "INSERT INTO schedule_fires (schedule, due_at, at, task, state) SELECT s.id, 1, 1, t.id, 'started' FROM schedules s, tasks t WHERE s.number = 1 AND t.title = 'Old'", Some(STALE)),
         ("command", &agent, "UPDATE agents SET command = 'claude --y' WHERE id = 'a2'", Some(STALE)),
         ("replaced", &agent, "UPDATE agents SET name = 'Old' WHERE id = 'a2'; INSERT INTO agents (id, project, name, kind, command, effort, color, at_once) VALUES ('a3', 'api', 'Sonnet', 'claude', 'claude', '', 1, 1)", Some(STALE)),
         ("gone", &agent, "DELETE FROM schedules; DELETE FROM agents WHERE id = 'a2'", Some("Your project's pool has no agent \"Sonnet\"")),
@@ -288,8 +340,10 @@ async fn ac333_a_restart_in_the_middle_leaves_the_outcome_not_known_and_runs_not
     let b = Board::new("act-unknown");
     let card = b.pauses().await;
     b.app.tasks.with(|tx| take(tx, "api", card, None, ops::now())).unwrap().unwrap();
-    let outcome = |up: i64| b.app.tasks.with(|tx| Ok(cards::list(tx, "api", up)?[0]["act"]["outcome"].clone())).unwrap();
-    assert_eq!((outcome(0), outcome(ops::now() + 1)), (json!("running"), json!("unknown")));
+    // a terminumd that opens the store in the same second knows its end is not to come
+    let anew = crate::tasks::store::Store::open(b.one::<String>("SELECT file FROM pragma_database_list WHERE name = 'main'").into());
+    let outcome = |found: i64| b.app.tasks.with(|tx| Ok(cards::list(tx, "api", found)?[0]["act"]["outcome"].clone())).unwrap();
+    assert_eq!((outcome(b.app.tasks.journal_found()), outcome(anew.journal_found())), (json!("running"), json!("unknown")));
     assert_eq!(b.press(card, "/confirm").await.unwrap_err(), cards::TAKEN);
     assert!(!b.paused());
 }

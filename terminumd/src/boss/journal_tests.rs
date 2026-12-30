@@ -115,7 +115,7 @@ fn ac321_the_panel_reads_by_filter_and_page() {
     written(&s, "wake", "Prompt", at, Some((Outcome::Done, "1 message")));
     let plan = written(&s, "look", "Look", at, Some((Outcome::Done, ON_PLAN)));
     let acted = written(&s, "look", "Look", at, Some((Outcome::Done, "1 act")));
-    let lost = written(&s, ACT, "run_task", at - 1, None);
+    let lost = written(&s, ACT, "run_task", at, None);
     let runs = written(&s, ACT, "run_task", at, None);
     s.with(|tx| { seat(tx, "b", "Seat ended", "its agent ended", at)?; seat(tx, "n", "Seat ended", "another project's", at) }).unwrap();
     let ids = |show: Show| shown(&s, show).iter().map(|r| r["id"].as_i64().unwrap()).collect::<Vec<_>>();
@@ -123,7 +123,7 @@ fn ac321_the_panel_reads_by_filter_and_page() {
     assert_eq!((ids(Show::Wakes).len(), ids(Show::Seat).len()), (1, 1));
     let all = ids(Show::All);
     assert!(all.len() == 6 && all.contains(&acted) && all.is_sorted_by(|a, b| a > b), "newest first, one project's: {all:?}");
-    let outcomes: Vec<Value> = s.with(|tx| page(tx, "b", Show::Acts, None, at)).unwrap().0.iter().map(|r| r["outcome"].clone()).collect();
+    let outcomes: Vec<Value> = s.with(|tx| page(tx, "b", Show::Acts, None, lost)).unwrap().0.iter().map(|r| r["outcome"].clone()).collect();
     assert_eq!(outcomes, [json!("running"), json!("unknown")], "a call opened before terminumd started has no end to come");
     for _ in 0..PAGE {
         written(&s, ACT, "add_comment", at, None);

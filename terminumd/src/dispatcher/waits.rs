@@ -242,6 +242,11 @@ pub(crate) fn members() -> String {
                 AND NOT EXISTS (SELECT 1 FROM schedule_fires f JOIN schedules s ON s.id = f.schedule WHERE f.task = c.task)")
 }
 
+/// The IDs of the tasks that the press of `task` carries, its own among them.
+pub(crate) fn carried(tx: &Transaction, task: &str) -> Result<Vec<String>, String> {
+    ops::rows(tx, &format!("SELECT t.slug FROM ({}) m JOIN tasks t ON t.id = m.task WHERE m.press = ?1 ORDER BY t.number", members()), [task], |r| r.get(0))
+}
+
 /// The wait that protects this task from an agent's move or result. Prefer its own wait, then the first press carrying it.
 pub(crate) fn protecting(tx: &Transaction, task: &str) -> Result<Option<Wait>, String> {
     let query = format!("{} WHERE w.task IN (SELECT press FROM ({}) WHERE task = ?1)
