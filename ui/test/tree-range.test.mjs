@@ -31,10 +31,10 @@ async function fixture(at, asked = () => {}) {
     el: { clientHeight: 200, scrollTop: 0 }, epoch: 0, expandRun: 0, picks: 0, cb: { changed() {}, notify: (m) => said.push(m) }, queue() {}, edit: { cancel() {} }, layer: {}, rooted: [], render() {},
   });
   t.rows = { get version() { return t.version; }, filter: "", get root() { return t.root; }, nodes: t.nodes, creatingIn: () => 0, load() {} };
-  t.pager = new Pager({ get epoch() { return t.epoch; }, query: (q) => q, collapse: (p) => t.collapse(p, false, false), defer: (p) => t.detach(p, true), resume: (n) => void t.reopener()(n.path), moved() { t.version++; }, queue() {} });
+  t.pager = new Pager({ get epoch() { return t.epoch; }, query: (q) => q, collapse: (p) => t.collapse(p, false, false), defer: (p) => t.detach(p, true), resume: (n) => void t.reopener()(n.path), moved() { t.moved(); }, filled(n, page) { t.filled(n, page); }, queue() {} });
   /** The files of /r are `names` now, and terminumd says it changed. */
-  const change = (names) => { disk.gen++; disk["/r"] = names; void t.refreshDirs(["/r"]); };
-  const f = { t, disk, said, change, input: new TreeInput(t) };
+  const refresh = (names) => { disk.gen++; disk["/r"] = names; return t.refreshDirs(["/r"]); };
+  const f = { t, disk, said, refresh, change: (names) => void refresh(names), input: new TreeInput(t) };
   globalThis.__ls = async (query) => {
     const names = disk[query.path], gen = disk.gen, { offset, limit = 500, locate } = query;
     await asked(query, f);
@@ -294,4 +294,103 @@ test("AC-61 open folders on opposite pages cannot ask for each other without a p
   ctx.mock.timers.tick(500); await settle();
   assert.deepEqual([...t.expanded].toSorted(), kept);
   assert.deepEqual([...t.root.pages.keys()].sort(), [0, 1]);
+});
+
+for (const at of [3, 499, 1005]) {
+  test(`AC-58 AC-62 AC-66 F2, Enter and a shift range follow row ${at} when siblings change`, async () => {
+    const { t, input, refresh } = await fixture(0);
+    const path = (i) => "/r/" + FILES[i], renamed = [], opened = [];
+    t.startRename = (p) => renamed.push(p);
+    t.cb.open = (p) => opened.push(p);
+    const key = (key, shiftKey = false) => input.onKey({ key, shiftKey, preventDefault() {} });
+    await input.rangeTo(at, false);
+    await refresh(["a", ...FILES]);
+    key("F2"); key("Enter");
+    assert.deepEqual([renamed, opened, t.cursorPath], [[path(at)], [path(at)], path(at)]);
+    key("ArrowDown", true); await tick();
+    assert.deepEqual([...t.selected], [path(at), path(at + 1)]);
+    await refresh(FILES);
+    assert.deepEqual([t.anchor, t.cursor], [at, at + 1]);
+    key("ArrowDown", true); await tick();
+    assert.deepEqual([...t.selected], [path(at), path(at + 1), path(at + 2)]);
+    key("ArrowUp"); await tick();
+    assert.deepEqual([...t.selected], [path(at + 1)]);
+    await refresh(FILES.filter((_, i) => i !== at + 1));
+    key("F2"); key("Enter");
+    assert.deepEqual([renamed, opened], [[path(at)], [path(at)]], "a vanished row has no replacement");
+  });
+}
+
+test("AC-58 a later page restores the key target unless the user moved on", async () => {
+  const { t, input, disk } = await fixture(0);
+  await input.rangeTo(510, false);
+  disk.gen++;
+  disk["/r"] = ["a", ...FILES];
+  await t.load(t.root, 0, true);
+  assert.equal(t.cursor, -1);
+  await t.load(t.root, 1);
+  assert.equal(t.cursor, 511);
+  disk.gen++;
+  await t.load(t.root, 0, true);
+  await input.rangeTo(2, false);
+  await t.load(t.root, 1);
+  assert.equal(t.cursor, 2);
+});
+
+for (const gesture of ["ArrowDown", "new click", "focus left", "Shift+Home", "Shift+click"]) {
+  test("AC-62 AC-66 input during a watch refresh and an unrelated read: " + gesture, async () => {
+    let release;
+    const { t, input, refresh } = await fixture(0, (q) =>
+      q.locate === FILES[510] && new Promise((resolve) => { release = resolve; }));
+    await input.rangeTo(510, false);
+    const loading = refresh(["a", ...FILES]);
+    await tick();
+    assert.equal(t.cursor, -1);
+    await t.refreshDirs(["/another"]);
+    const changed = new Promise((resolve) => { t.cb.changed = resolve; });
+    if (gesture === "focus left") {
+      t.el.ownerDocument = { activeElement: t.el };
+      t.startRename = () => assert.fail("F2 after focus left");
+      input.onKey({ key: "F2", preventDefault() {} });
+      t.el.ownerDocument.activeElement = {};
+    } else if (gesture === "Shift+click") input.select("/r/f0498", 499, "range");
+    else if (gesture === "Shift+Home") input.onKey({ key: "Home", shiftKey: true, preventDefault() {} });
+    else input.onKey({ key: "ArrowDown", shiftKey: false, preventDefault() {} });
+    if (gesture === "new click") input.select("/r/f0001", 2);
+    release();
+    await loading;
+    if (gesture !== "focus left") await changed;
+    if (gesture === "focus left") assert.deepEqual([...t.selected], ["/r/f0510"]);
+    else if (gesture === "Shift+click") assert.deepEqual([...t.selected], paths(FILES.slice(498, 511)));
+    else if (gesture === "Shift+Home") assert.deepEqual([...t.selected], paths(["a", ...FILES.slice(0, 511)]));
+    else assert.deepEqual([...t.selected], [gesture === "new click" ? "/r/f0001" : "/r/f0511"]);
+  });
+}
+
+test("AC-66 a stale shift click can share its old row number with the relocated anchor", async () => {
+  const { t, input, refresh } = await fixture(0);
+  await input.rangeTo(498, false);
+  await refresh(["a", ...FILES]);
+  input.select("/r/f0499", 499, "range");
+  await tick();
+  assert.deepEqual([...t.selected], ["/r/f0498", "/r/f0499"]);
+});
+
+test("AC-66 a stale shift click can also land above the relocated anchor", async () => {
+  const { t, input, refresh } = await fixture(0);
+  await input.rangeTo(1001, false);
+  await refresh(FILES.slice(1));
+  input.select("/r/f1000", 1000, "range");
+  await tick();
+  assert.deepEqual([...t.selected], ["/r/f1000", "/r/f1001"]);
+  assert.equal(t.cursor, 999);
+});
+
+test("AC-66 Shift+Up before End's page arrives keeps the last file as the anchor", async () => {
+  const { t, input, refresh } = await fixture(0);
+  input.onKey({ key: "End", shiftKey: false, preventDefault() {} });
+  input.onKey({ key: "ArrowUp", shiftKey: true, preventDefault() {} });
+  await tick();
+  await refresh(["a", ...FILES]);
+  assert.equal(t.anchor, 1205);
 });
