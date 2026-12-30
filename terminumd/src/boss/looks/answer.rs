@@ -42,7 +42,8 @@ struct Asked {
 struct Said {
     words: String,
     calls: u32,
-    tokens: Totals,
+    /// none: no model call of it answered
+    tokens: Option<Totals>,
     /// it was stopped
     cut: bool,
     /// its last line's time
@@ -89,8 +90,8 @@ fn said(source: &Source, turn: &str, from: i64) -> Option<Said> {
     let read = conversation.turns(&Since { from: (from - LATE) * 1000, ..Since::default() }, usize::MAX, Some("")).ok()?;
     let at = read.turns.iter().position(|t| t.own == turn && t.ended)?;
     let (one, next) = (&read.turns[at], read.turns.get(at + 1).map_or(conversation.main.meta.len(), |t| t.byte));
-    let tokens = hooktokens::claude_part(&conversation.main.file, one.byte, next)?;
-    Some(Said { words: one.words.clone(), calls: one.calls, tokens, cut: one.cut, at: one.last_at / 1000 })
+    let tokens = hooktokens::claude_part(&conversation.main.file, one.byte, next);
+    (tokens.is_some() || one.cut).then(|| Said { words: one.words.clone(), calls: one.calls, tokens, cut: one.cut, at: one.last_at / 1000 })
 }
 
 /// "on plan" where `said` is that alone, with no tool called; else its words, and after "on plan" how many it called.
@@ -105,13 +106,14 @@ fn answer(said: &Said) -> String {
 
 /// The end of the look's row, and its tokens.
 fn kept(tx: &Transaction, asked: &Asked, said: Option<&Said>) -> Result<(), String> {
-    if let Some(Said { tokens: t, .. }) = said {
+    if let Some(t) = said.and_then(|s| s.tokens.as_ref()) {
         tx.execute("UPDATE boss_looks SET input = ?2, cache_read = ?3, cache_write = ?4, output = ?5 WHERE row = ?1", (asked.row, t.input, t.cache_read, t.cache_write, t.output)).map_err(sql)?;
     }
     let how = asked.over.as_ref().map(|(how, _)| how.as_str());
     let (outcome, words) = match said {
         _ if how == Some("failed") => (Outcome::Refused, "Its turn failed.".into()),
-        Some(said) if !said.cut => (Outcome::Done, answer(said)),
+        // a turn another came into reads as one that ended
+        Some(said) if !said.cut && how != Some("cut") => (Outcome::Done, answer(said)),
         None if how != Some("cut") => (Outcome::Done, "Its answer and its tokens could not be read from the agent's transcript.".into()),
         _ => (Outcome::Refused, "Its turn was stopped before its answer.".into()),
     };

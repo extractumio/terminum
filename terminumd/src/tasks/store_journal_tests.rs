@@ -51,6 +51,15 @@ fn ac320_an_upgrade_with_a_boss_at_work_owes_its_chapter_a_brief_and_types_nothi
 }
 
 #[test]
+fn ac324_an_upgrade_counts_the_interval_of_a_boss_that_was_on_and_of_no_other() {
+    let (mut conn, path, _) = journaled("looks-later");
+    conn.execute_batch("INSERT INTO projects (id, name, color, dir, place) VALUES ('on', 'on', 1, '/w', 0), ('was', 'was', 1, '/w', 1), ('set', 'set', 1, '/w', 2);
+        INSERT INTO boss_seats (project, state, started_at) VALUES ('on', 'on', 5), ('was', 'off', 5), ('set', 'off', NULL);").unwrap();
+    upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
+    assert_eq!(read(&conn, "SELECT project || ' ' || (digest_at > 0) FROM boss_seats ORDER BY project"), ["on 1", "set 0", "was 1"], "one whose settings alone were saved has its first Turn on to come");
+}
+
+#[test]
 fn ac321_an_upgrade_that_loses_or_changes_a_row_fails_whole() {
     let (mut conn, path, version) = journaled("journal-rebuilt");
     let was = (read(&conn, ROWS), read(&conn, REMARKS));

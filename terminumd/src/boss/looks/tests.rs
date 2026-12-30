@@ -97,25 +97,34 @@ async fn ac324_a_seat_that_takes_none_is_restarted_once_then_reported_once() {
     let app = billing("look-missed");
     let digest = ops::now() - 31 * MIN;
     taken_ago(&app, 31);
-    let miss = |was: &Seat| app.tasks.with(|tx| missed_by(tx, was, ops::now())).unwrap();
+    let restart = |was: &Seat| {
+        let mut was = was.clone();
+        was.missed = Some(Missed::Restarted);
+        app.tasks.with(|tx| seat::starting(tx, &was, SEAT, "mark", &["claude".into()], "no look since 10:15", ops::now())).unwrap().is_some()
+    };
+    let report = |was: &Seat| app.tasks.with(|tx| reported(tx, was, ops::now())).unwrap();
     let reports = || app.tasks.with(|tx| ops::rows(tx, "SELECT title, summary, critical FROM reports", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)))).unwrap();
     let was = seat_of(&app);
-    assert_eq!(miss(&was), Some(Missed::Restarted));
+    // a start that cannot be made is a failed one, and no restart: its agent's kind is another by now, say
+    app.tasks.with(|tx| seat::failed(tx, &was, seat::NO_AGENT, ops::now())).unwrap();
+    assert_eq!(seat_of(&app).missed, None);
+    assert!(restart(&seat_of(&app)));
     let since = none_since(digest, ops::now());
     let now = seat_of(&app);
     assert_eq!(now.missed, Some(Missed::Restarted));
     assert_eq!(said(&now, false, "The Boss is starting".into()), format!("{since} · The Boss is starting"));
-    assert_eq!(miss(&was), None, "once");
+    assert!(!restart(&was), "once");
+    app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET heard = 1", []).map_err(sql)).unwrap();
     // a digest it took meanwhile, or a start: it is judged anew
     for meanwhile in ["digest_at = digest_at + 1", "started_at = started_at + 1", "again = 'restarted by the owner'"] {
         let as_it_was = seat_of(&app);
         app.tasks.with(|tx| tx.execute(&format!("UPDATE boss_seats SET {meanwhile}"), []).map_err(sql)).unwrap();
-        assert_eq!(miss(&as_it_was), None, "{meanwhile}");
+        assert!(!report(&as_it_was), "{meanwhile}");
     }
     app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET again = NULL, digest_at = ?1", [digest]).map_err(sql)).unwrap();
     // it started again, and takes none still
     assert!(reports().is_empty());
-    assert_eq!(miss(&seat_of(&app)), Some(Missed::Reported));
+    assert!(report(&seat_of(&app)));
     let was = seat_of(&app);
     assert_eq!((was.missed, was.again.clone(), said(&was, true, String::new())), (Some(Missed::Reported), None, since.clone()), "its row says it on");
     assert_eq!(reports(), [("The Boss of Billing takes no look".to_string(), format!("{since}: it was restarted once, and takes none still."), true)]);

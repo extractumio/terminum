@@ -339,7 +339,9 @@ pub fn wait_ended(tx: &rusqlite::Transaction, task: &str, words: &str) -> Result
         return Ok(());
     }
     if t.status == "IN PROGRESS" {
+        let owed = schedules::owed(tx, &t.key)?;
         super::fail_one(tx, &t.id, Cause::NotStarted, words)?;
+        schedules::owes(tx, &t.key, owed.as_deref())?;           // called off is no failure of the routine's
     }
     schedules::wait_called_off(tx, &t.key, words)
 }

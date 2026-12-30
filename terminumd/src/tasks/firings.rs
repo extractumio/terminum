@@ -52,7 +52,17 @@ pub fn start_failed(tx: &Transaction, task: &str, words: &str) -> Result<bool, S
 /// The wait of `task` (its key) was called off, `words` saying why: the firing that made it ran nothing, unless its agent took
 /// it before or its start failed (AC-162).
 pub fn wait_called_off(tx: &Transaction, task: &str, words: &str) -> Result<(), String> {
-    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2, boss_due = NULL WHERE task = ?1 AND state = 'started' AND NOT taken", (task, words)).map(drop).map_err(sql)
+    tx.execute("UPDATE schedule_fires SET state = 'called off', why = ?2 WHERE task = ?1 AND state = 'started' AND NOT taken", (task, words)).map(drop).map_err(sql)
+}
+
+/// What a Boss is still to be told of the firing that made `task` (its key): `boss_due`.
+pub fn owed(tx: &Transaction, task: &str) -> Result<Option<String>, String> {
+    tx.query_row("SELECT boss_due FROM schedule_fires WHERE task = ?1", [task], |r| r.get(0)).optional().map(Option::flatten).map_err(sql)
+}
+
+/// What the firing that made `task` (its key) `owed` a Boss is all it owes: what became of the task since is no failure.
+pub fn owes(tx: &Transaction, task: &str, owed: Option<&str>) -> Result<(), String> {
+    tx.execute("UPDATE schedule_fires SET boss_due = ?2 WHERE task = ?1", (task, owed)).map(drop).map_err(sql)
 }
 
 /// Firing `fire` ends as `state`, `why` saying it, its press not gone through; one pressed or called off before keeps its end
@@ -87,8 +97,8 @@ pub struct Failed {
     pub why: String,
 }
 
-/// The project a firing's failure is told to: its task's, as it failed.
-const OWNER: &str = "(SELECT project FROM tasks WHERE id = task)";
+/// The project a firing's failure is told to: its schedule's, as it failed.
+const OWNER: &str = "(SELECT project FROM schedules WHERE id = schedule)";
 
 /// `task` (its key) is FAILED: so is the firing that made it, where it started.
 pub fn task_failed(tx: &Transaction, task: &str) -> Result<(), String> {

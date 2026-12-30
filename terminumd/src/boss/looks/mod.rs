@@ -14,7 +14,8 @@ use rusqlite::{OptionalExtension, Transaction};
 use super::journal::{self, New};
 use super::seat::{self, Seat, State};
 use crate::app::Shared;
-use crate::dispatcher::{human_at, scale, GAP};
+use crate::dispatcher::screen::Screen;
+use crate::dispatcher::{human_at, read_screen, scale, GAP};
 use crate::idle_exit::DRAFT;
 use crate::tasks::api::store;
 use crate::tasks::cron::stamp;
@@ -42,7 +43,7 @@ pub enum Missed {
 }
 
 impl Missed {
-    fn word(self) -> &'static str {
+    pub(super) fn word(self) -> &'static str {
         match self { Missed::Restarted => "restarted", Missed::Reported => "reported" }
     }
 
@@ -113,7 +114,8 @@ pub(super) async fn due(app: &Shared, s: &Seat) -> Result<Option<i64>, String> {
 /// owner's draft and a turn that goes on hold the look back; held back by neither for too long, it is missed. Whether the
 /// seat's row changed.
 pub(super) async fn stands(app: &Shared, s: &Seat, (server, pane): (&Server, &str), every: i64, why: Option<&str>) -> Result<bool, String> {
-    let draft = why == Some(DRAFT);
+    // a turn at work and a tmux mode are said before the box is read
+    let draft = why == Some(DRAFT) || why.is_some() && drafted(server, pane).await?;
     let held = draft || why.is_some() && goes_on(app, &server.key(pane), Duration::from_secs(every as u64));
     let (changed, missed) = {
         let mut clocks = app.boss.clocks.lock();
@@ -134,36 +136,48 @@ fn goes_on(app: &Shared, key: &str, every: Duration) -> bool {
     crate::idle_exit::busy(app, key) && quiet < every
 }
 
+/// Whether the agent's box in `pane` holds words, whatever else goes on there.
+async fn drafted(server: &Server, pane: &str) -> Result<bool, String> {
+    Ok(matches!(read_screen(server, pane, "claude").await?, Screen::Holds(_)))
+}
+
 /// The seat `s` took no digest for two intervals: it is restarted, once, and after that the owner hears of it, once; never
-/// while a human is there, whose keys wait on the pane's typing queue until it is done. Whether it did either.
+/// while a human is there or their draft is, and their keys wait on the pane's typing queue until it is done. Whether it did
+/// either.
 async fn miss(app: &Shared, s: &Seat, server: &Server, pane: &str) -> Result<bool, String> {
     let _still = super::typing::still(app).await;
     let _held = server.typing(pane).lock_owned().await;
     let (true, Some(place)) = (!human_at(app, server, pane, HANDS_OFF).await.unwrap_or(true), app.tmux.resolve(&server.key(pane))) else { return Ok(false) };
-    let was = s.clone();
-    let done = store(app, move |tx| missed_by(tx, &was, ops::now())).await?;
-    tracing::warn!(event = "boss.look", project = %s.project, missed = ?done);
-    match done {
-        Some(Missed::Restarted) => super::again(app, s, Some(place), &none_since(s.digest, ops::now()).to_lowercase(), None).await?,
-        Some(Missed::Reported) => crate::reports::changed(app),
-        None => {}
+    if drafted(server, pane).await? {
+        return Ok(false);
     }
-    Ok(done.is_some())
+    tracing::warn!(event = "boss.look", project = %s.project, restarted = s.missed.is_some(), "no look taken for two intervals");
+    if s.missed.is_none() {
+        // kept with the start it makes: one that cannot be made is a failed start, as any (AC-318)
+        let mut was = s.clone();
+        was.missed = Some(Missed::Restarted);
+        super::again(app, &was, Some(place), &none_since(s.digest, ops::now()).to_lowercase(), None).await?;
+        return Ok(true);
+    }
+    let was = s.clone();
+    let told = store(app, move |tx| reported(tx, &was, ops::now())).await?;
+    if told {
+        crate::reports::changed(app);
+    }
+    Ok(told)
 }
 
-/// What comes of the seat `was`, which took no digest for two intervals; none: it is no more as it was.
-fn missed_by(tx: &Transaction, was: &Seat, at: i64) -> Result<Option<Missed>, String> {
+/// The owner is told that the seat `was`, restarted once, takes no look still: whether they are; not when it is no more as it
+/// was.
+fn reported(tx: &Transaction, was: &Seat, at: i64) -> Result<bool, String> {
     if !seat::still(tx, was)?.is_some_and(|s| s.again.is_none() && s.missed == was.missed) {
-        return Ok(None);
+        return Ok(false);
     }
-    let next = if was.missed.is_none() { Missed::Restarted } else { Missed::Reported };
-    tx.execute("UPDATE boss_seats SET missed = ?2 WHERE project = ?1", (&was.project, next.word())).map_err(sql)?;
-    if next == Missed::Reported {
-        let name = ops::project_place(tx, &was.project)?.0;
-        super::report(tx, &was.project, format!("The Boss of {name} takes no look"), &format!("{}: it was restarted once, and takes none still.", none_since(was.digest, at)),
-            "terminum looks at the project with it every 15 minutes, or 50 while nothing is active, and it answered none of them.\n\nOpen its terminal to see what holds it, then press Restart in its row's menu.".into())?;
-    }
-    Ok(Some(next))
+    tx.execute("UPDATE boss_seats SET missed = ?2 WHERE project = ?1", (&was.project, Missed::Reported.word())).map_err(sql)?;
+    let name = ops::project_place(tx, &was.project)?.0;
+    super::report(tx, &was.project, format!("The Boss of {name} takes no look"), &format!("{}: it was restarted once, and takes none still.", none_since(was.digest, at)),
+        "terminum looks at the project with it every 15 minutes, or 50 while nothing is active, and it answered none of them.\n\nOpen its terminal to see what holds it, then press Restart in its row's menu.".into())?;
+    Ok(true)
 }
 
 /// "No look since 10:15", with its day where that is not today.

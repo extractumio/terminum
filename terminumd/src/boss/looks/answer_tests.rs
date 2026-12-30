@@ -40,24 +40,28 @@ fn ac324_a_look_s_answer_and_its_tokens_are_its_own_turn_s() {
     let noon = NOON / 1000;
     let quiet = said(&source(&lab), "p2", noon + 100).unwrap();
     assert_eq!((answer(&quiet), quiet.calls), (ON_PLAN.into(), 0));
-    let t = quiet.tokens;
+    let t = quiet.tokens.unwrap();
     assert_eq!((t.input, t.cache_read, t.cache_write, t.output), (3, 9000, 120, 6), "one message in two lines is one");
     let acts = said(&source(&lab), "p3", noon + 200).unwrap();
-    assert_eq!((answer(&acts), acts.calls, acts.tokens.cache_read, acts.tokens.output), ("Told %7 to go on.".into(), 1, 18_370, 100));
+    let t = acts.tokens.as_ref().unwrap();
+    assert_eq!((answer(&acts), acts.calls, t.cache_read, t.output), ("Told %7 to go on.".into(), 1, 18_370, 100));
     assert_eq!(said(&source(&lab), "p9", noon + 300), None);
     // its last lines are not written yet
     lab.add(&lab.claude(ONE), &[prompt(300, "p4", "Look.")]);
     assert_eq!(said(&source(&lab), "p4", noon + 300), None);
-    // Esc stopped it: its transcript alone says so
-    lab.add(&lab.claude(ONE), &[spent(calls(301, "t2", "mcp__terminum__execute_tool", json!({"name": "note"})), "m5", [2, 9400, 60, 30]), prompt(302, "p4", "[Request interrupted by user]")]);
-    let cut = said(&source(&lab), "p4", noon + 300).unwrap();
-    assert_eq!((cut.cut, cut.tokens.output, cut.at), (true, 30, noon + 301));
+    // Esc stopped it before its model said anything, and another after that: the transcript alone says so
+    lab.add(&lab.claude(ONE), &[prompt(300, "p4", "[Request interrupted by user]"), prompt(301, "p5", "Look.")]);
+    let none = said(&source(&lab), "p4", noon + 300).unwrap();
+    assert_eq!((none.cut, none.tokens), (true, None));
+    lab.add(&lab.claude(ONE), &[spent(calls(301, "t2", "mcp__terminum__execute_tool", json!({"name": "note"})), "m5", [2, 9400, 60, 30]), prompt(302, "p5", "[Request interrupted by user]")]);
+    let cut = said(&source(&lab), "p5", noon + 300).unwrap();
+    assert_eq!((cut.cut, cut.tokens.unwrap().output, cut.at), (true, 30, noon + 301));
     assert!(!acts.cut);
 }
 
 #[test]
 fn ac324_on_plan_is_that_alone_with_no_tool_called() {
-    let of = |words: &str, calls| Said { words: words.into(), calls, tokens: Totals::default(), cut: false, at: 0 };
+    let of = |words: &str, calls| Said { words: words.into(), calls, tokens: None, cut: false, at: 0 };
     for quiet in ["on plan", "On plan.", "\"on plan\"", "**On plan**"] { assert_eq!(answer(&of(quiet, 0)), ON_PLAN); }
     for other in [of("on plan, but %7 asks", 0), of("Not on plan", 0), of("Told %7.", 1)] { assert_eq!(answer(&other), other.words); }
     assert_eq!([1, 3].map(|calls| answer(&of("On plan.", calls))), ["on plan, after 1 tool call", "on plan, after 3 tool calls"]);
@@ -83,7 +87,7 @@ async fn ac324_the_row_ends_with_its_turn_and_holds_its_tokens() {
         prompts(tx, SEAT, "boss", "p8", now - 8)?;
         let o = asked(tx, look)?;
         assert!(o.over == Some(("ended".into(), now - 10)) && o.source.is_some(), "a later turn changes nothing of it");
-        kept(tx, &o, Some(&Said { words: "On plan.".into(), calls: 0, tokens: SPENT, cut: false, at: now - 10 }))?;
+        kept(tx, &o, Some(&Said { words: "On plan.".into(), calls: 0, tokens: Some(SPENT), cut: false, at: now - 10 }))?;
         let later = journal::open(tx, "b", &journal::New { kind: journal::ACT, what: "add_comment", look: going(tx, "b")?, ..journal::New::default() }, now - 5)?;
         journal::done(tx, later, "", None, now - 5)?;
         Ok((look, o.over.unwrap().1))
@@ -117,19 +121,27 @@ async fn ac324_a_look_that_was_stopped_says_so_and_keeps_its_tokens() {
     let now = ops::now();
     let row = || app.tasks.with(|tx| journal::page(tx, "b", journal::Show::All, None, 0)).unwrap().0.remove(0);
     let look = |turn: &str| app.tasks.with(|tx| { prompts(tx, SEAT, "boss", turn, now - 20)?; begun(tx, "b", ("boss", turn), now - 20)?; asked(tx, seat_look(tx)?.unwrap()) }).unwrap();
-    let cut = Said { words: "The importer".into(), calls: 1, tokens: SPENT, cut: true, at: now - 12 };
+    let cut = Said { words: "The importer".into(), calls: 1, tokens: Some(SPENT), cut: true, at: now - 12 };
     // Esc: no hook says so, its transcript does
     let one = look("p7");
     assert_eq!(one.over, None);
     app.tasks.with(|tx| kept(tx, &one, Some(&cut))).unwrap();
     let said = row();
     assert_eq!((said["outcome"].clone(), said["result"].clone(), said["tokens"]["cache_read"].clone()), (json!("refused"), json!("Its turn was stopped before its answer."), json!(9000)));
-    // the owner's prompt went into its turn: nothing of its own can be read
+    // before its model said anything: it has no tokens, and an end
+    let early = look("p6");
+    app.tasks.with(|tx| kept(tx, &early, Some(&Said { words: String::new(), calls: 0, tokens: None, cut: true, at: now - 12 }))).unwrap();
+    assert_eq!((row()["outcome"].clone(), row()["tokens"].clone(), app.tasks.with(seat_look)), (json!("refused"), Value::Null, Ok(None)));
+    // the owner's prompt went into its turn: nothing of its own can be read, or it reads as one that ended
     look("p8");
     let other = app.tasks.with(|tx| { prompts(tx, SEAT, "boss", "p9", now - 5)?; asked(tx, seat_look(tx)?.unwrap()) }).unwrap();
     assert_eq!((other.over.clone(), app.tasks.with(|tx| going(tx, "b"))), (Some(("cut".into(), now - 5)), Ok(None)), "what is done next is not its");
     app.tasks.with(|tx| kept(tx, &other, None)).unwrap();
     assert_eq!((row()["result"].clone(), row()["tokens"].clone()), (json!("Its turn was stopped before its answer."), Value::Null));
+    look("p10");
+    let other = app.tasks.with(|tx| { prompts(tx, SEAT, "boss", "p11", now - 5)?; asked(tx, seat_look(tx)?.unwrap()) }).unwrap();
+    app.tasks.with(|tx| kept(tx, &other, Some(&Said { words: "The importer".into(), calls: 1, tokens: Some(SPENT), cut: false, at: now - 12 }))).unwrap();
+    assert_eq!((row()["result"].clone(), row()["tokens"]["output"].clone()), (json!("Its turn was stopped before its answer."), json!(6)));
 }
 
 fn seat_look(tx: &Transaction) -> Result<Option<i64>, String> {

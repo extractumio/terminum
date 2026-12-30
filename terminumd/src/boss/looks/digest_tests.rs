@@ -116,12 +116,28 @@ async fn ac324_a_routine_s_failure_is_due_until_a_digest_has_shown_it() {
         run(tx, "UPDATE schedules SET project = 'b' WHERE id = 's1'")?;
         assert!(has(tx, "Routine SCH-1 ", 1)?);
         let waits = ops::create(tx, HUMAN, NewTask { title: "Nightly".into(), text: "body".into(), project: Some("b".into()), ..Default::default() }, now)?.id;
-        fire(2, "started", "", Some(&waits))?;
         run(tx, "UPDATE schedules SET project = 'b' WHERE id = 's2'")?;
-        ops::place(tx, HUMAN, &ops::get(tx, &waits)?, "FAILED", now)?;
-        assert!(has(tx, "Routine SCH-2 ", 1)?);
-        schedules::wait_called_off(tx, &ops::get(tx, &waits)?.key, "the routine was paused")?;
-        assert!(!lines(tx, now)?.iter().any(|(l, _)| l.contains("SCH-2 ")));
+        fire(2, "started", "", Some(&waits))?;
+        let key = ops::get(tx, &waits)?.key;
+        let place = |status: &str| ops::place(tx, HUMAN, &ops::get(tx, &waits)?, status, now);
+        let owed = || -> Result<bool, String> { Ok(lines(tx, now)?.iter().any(|(l, _)| l.contains("SCH-2 "))) };
+        // a run of it was taken once, its next one waits for room and is called off: FAILED on the board, and no failure
+        for taken in [true, false] {
+            run(tx, &format!("UPDATE schedule_fires SET taken = {taken} WHERE task = '{key}'"))?;
+            place("IN PROGRESS")?;
+            crate::dispatcher::fire::wait_ended(tx, &key, "The routine was paused.")?;
+            assert!(ops::get(tx, &waits)?.status == "FAILED" && !owed()?, "taken: {taken}");
+            run(tx, &format!("UPDATE schedule_fires SET state = 'started' WHERE task = '{key}'"))?;
+        }
+        // one it owed before stays owed, and one whose task went to another project meanwhile is the routine's still
+        place("IN PROGRESS")?;
+        place("FAILED")?;
+        place("IN PROGRESS")?;
+        crate::dispatcher::fire::wait_ended(tx, &key, "The routine was paused.")?;
+        assert!(owed()?);
+        run(tx, &format!("UPDATE schedule_fires SET state = 'started' WHERE task = '{key}'; UPDATE tasks SET project = 'p', status = 'IN PROGRESS' WHERE id = '{key}'"))?;
+        place("FAILED")?;
+        assert!(owed()?);
         Ok(())
     }).unwrap();
 }

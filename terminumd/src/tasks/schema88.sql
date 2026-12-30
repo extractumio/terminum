@@ -8,7 +8,7 @@ ALTER TABLE boss_seats ADD COLUMN digest_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boss_seats ADD COLUMN look_tries INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boss_seats ADD COLUMN look_typed_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE boss_seats ADD COLUMN missed TEXT CHECK (missed IN ('restarted', 'reported'));
-UPDATE boss_seats SET digest_at = unixepoch();
+UPDATE boss_seats SET digest_at = unixepoch() WHERE state <> 'off' OR started_at IS NOT NULL;
 
 -- A look by its row of the journal, kept as long: the conversation and the turn it was asked in; how that turn ended (`cut`:
 -- another began first), and when, NULL until a hook says it; and the tokens its model calls took, NULL until its
@@ -24,6 +24,7 @@ CREATE TABLE boss_looks (
   cache_write INTEGER,
   output INTEGER
 );
+CREATE INDEX boss_looks_going ON boss_looks (conversation) WHERE over_at IS NULL;
 
 -- The look in whose turn an act was made: its row, which may go a moment before the act's does.
 ALTER TABLE boss_journal ADD COLUMN look INTEGER;

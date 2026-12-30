@@ -222,13 +222,14 @@ pub(super) fn talk(tx: &Transaction, project: &str) -> Result<Option<String>, St
 }
 
 /// A start of the seat `was` under way in pane `key`, which carries `mark`, on the command line `words`: whether it may
-/// go on: then its row of the journal, which ends once tmux has answered (start.rs).
+/// go on: then its row of the journal, which ends once tmux has answered (start.rs). What `was` says of its missed looks is
+/// kept with it.
 pub fn starting(tx: &Transaction, was: &Seat, key: &str, mark: &str, words: &[String], why: &str, at: i64) -> Result<Option<i64>, String> {
     if still(tx, was)?.is_none() {
         return Ok(None);
     }
-    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL, look_tries = 0 WHERE project = ?1",
-        (&was.project, key, mark, json!(words).to_string(), why, at)).map_err(sql)?;
+    tx.execute("UPDATE boss_seats SET pane_key = ?2, mark = ?3, words = ?4, why = ?5, started_at = ?6, heard = 0, again = NULL, look_tries = 0, missed = ?7 WHERE project = ?1",
+        (&was.project, key, mark, json!(words).to_string(), why, at, was.missed.map(looks::Missed::word))).map_err(sql)?;
     ended(tx, &was.project, at)?;
     journal::coming(tx, &was.project, if why == TURNED_ON { "Seat started" } else { "Seat restarted" }, why, at).map(Some)
 }
