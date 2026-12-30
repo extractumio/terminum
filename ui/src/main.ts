@@ -156,13 +156,13 @@ const folder = new PaneFolder(PIN_CWD, () => (key ? loadWorkspace(key) : null));
 
 async function applyWorkspace(pane: Pane) {
   const sameTree = ws && shownOf(ws) === shownOf(pane) && tree.root?.path === shownOf(pane) &&
-    JSON.stringify(tree.open.sort()) === JSON.stringify([...pane.expanded].sort());
+    JSON.stringify(tree.open.sort()) === JSON.stringify([...pane.expanded].sort()) &&
+    JSON.stringify([...tree.selected]) === JSON.stringify(pane.selected) && Math.round(tree.scroll) === pane.scroll;
   ws = pane; // restoring it below is then a no-op for saveNow
   browsing = pane.browse;
   // before the tree: it scrolls in the height the tabs leave it
   if (JSON.stringify(viewer.tabs) !== JSON.stringify(pane.tabs) || viewer.active !== pane.active_tab) viewer.setTabs(pane.tabs, pane.active_tab);
-  if (sameTree) { tree.pick(); tree.selected = new Set(pane.selected); tree.queue(); }
-  else await tree.setRoot(shownOf(pane), pane.expanded, pane.selected, pane.scroll);
+  if (!sameTree) await tree.setRoot(shownOf(pane), pane.expanded, pane.selected, pane.scroll);
   viewer.refreshTools();
   renderHeader(term);
 }
@@ -297,6 +297,7 @@ async function trashSelected() {
   const removed = await trashPaths(paths, host, paths.flatMap((p) => viewer.dirtyUnder(p)), current);
   if (!removed || !current()) return;
   viewer.removed(removed);
+  for (const p of removed) tree.collapse(p, false);
   tree.selected.clear();
   await tree.refreshDirs([...new Set(paths.map(dirname))]);
   scheduleSave();

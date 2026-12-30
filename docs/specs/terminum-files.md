@@ -217,6 +217,7 @@ Scenario: AC-55 happy path — switching panes restores state
   When the page shows %4 and then %3 again (or reloads)
   Then "src" and "src/db" are expanded, "pool.rs" selected and scrolled into view, the tabs back with "pool.rs" active (the workspace is keyed by the panel's web:["", "tmux:local:default:%3"], kept by terminumd)
   And a tree scrolled elsewhere is back at that place, the room of the open tabs taken before it scrolls
+  And the first ↑ or ↓ moves from the restored selection, scrolling only enough to show the next row
   And what the user picks, opens or refreshes while the tree still opens those folders is saved with all of them, the scroll and the tabs, and another page's newer state replaces the one being brought back
 
 Scenario: AC-55 edge — cd clears the tree, keeps tabs
@@ -227,6 +228,13 @@ Scenario: AC-55 edge — stale answers
   Given a workspace read or a listing for a pane is pending
   When the page switched panes, or a newer read or write restored the current pane
   Then the older answer never replaces the current root, tabs or rows; a terminumd restart with reset revisions is still accepted; an expanded folder that was deleted is dropped silently
+
+Scenario: AC-55 failure — a parent cannot be read during restore
+  Given "src" and "src/db" are open and the host or a parent listing is unavailable at load
+  When the user changes a tab or selection
+  Then both folders stay in the saved workspace
+  And a successful refresh opens them again unless the user closed them or a listing confirms a folder is gone
+  And the first arrow moves from the selected file inside a recovered folder unless the user picked another row
 
 Scenario: AC-55 failure — a write races
   When two pages write the same pane's workspace
@@ -379,6 +387,12 @@ Scenario: AC-61 edge — a failed watch, bursts and stale listings
   When "npm install" writes 40,000 files into an expanded "node_modules"
   Then the tree updates at most twice a second; an older listing page arriving after a fresh one cannot replace it, also when the two were asked for together (it is asked for anew, 10 times at most in one read), and a restarted terminumd's or Agent's listing is never taken for one the panel holds of the process before; nor does an older re-finding of an expanded folder's children collapse one a newer read found
   And of two re-checks of an open file, or a re-check sent before a save, the older answer arriving last is dropped: the tab keeps the newer content
+
+Scenario: AC-61 edge — two visible pages keep replacing each other
+  Given the view spans two pages and each answer brings a different listing
+  When a page evicts another or a read exhausts its ten attempts
+  Then redraws keep the current rows and wait 500 ms before requesting missing pages of that folder again
+  And once the listing settles both pages and their open folders appear without a scroll or a manual refresh
 
 Scenario: AC-61 edge — changes during every folder scan
   Given a watched folder has 150,000 entries and another program keeps renaming a child during every scan
@@ -679,6 +693,7 @@ Scenario: AC-71 happy path — terminumd restarts
   Given in %3 "src" and "src/db" are expanded and the tree is scrolled to row 412
   When terminumd restarts (`terminum-lifecycle.md` AC-14)
   Then the panel reconnects and shows the same, scrolled to row 412 (workspaces.json, debounced 500 ms, atomic, written complete at shutdown)
+  And the first ↑ or ↓ moves from the restored selection, scrolling only enough to show the next row
   And what the user picks, opens or scrolls while the reconnected panel reads that state stays, unless another page changed the state meanwhile
 
 Scenario: AC-71 failure — a save of the panel's state fails
@@ -897,13 +912,13 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-52 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/e2e_layout.mjs` (the splitter), `cargo test listing`, `scripts/bench_ls.sh`
 - [x] AC-53 — `ui/test/e2e_panel.mjs`, `cargo test files`
 - [x] AC-54 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_docs.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/markdown.test.mjs`
-- [x] AC-55 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `cargo test workspace`
+- [x] AC-55 — `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `cargo test workspace`
 - [x] AC-56 — `ui/test/e2e_panel.mjs`, `ui/test/viewer-save.test.mjs`, `cargo test ops` (a stop's leftover copies swept), `cargo test refused_body` (the 413 reaches the client)
 - [x] AC-57 — `ui/test/e2e_panel.mjs`, `ui/test/tree-cancel.test.mjs`, `ui/test/tree-edit.test.mjs`, `web/test/e2e_live.mjs`, `cargo test ops`
 - [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `ui/test/tree-edit.test.mjs`, `cargo test ops`
 - [x] AC-59 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`
 - [x] AC-60 — `ui/test/e2e_panel.mjs`, `cargo test termtext`
-- [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
+- [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `ui/test/tree-range.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)
 - [x] AC-62 — `ui/test/e2e_panel.mjs`, `ui/test/tree-input.test.mjs`, `ui/test/tree-reveal.test.mjs`, `ui/test/tree-range.test.mjs`, `ui/test/e2e_panel_review.mjs`, `ui/test/e2e_panel_races.mjs`
 - [x] AC-63 — `ui/test/e2e_panel.mjs`, `cargo test listing`
 - [x] AC-64 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_media.mjs`, `ui/test/pcm.test.mjs`, `web/test/e2e_liveview.mjs`, `cargo test midi`, `cargo test raw_body`

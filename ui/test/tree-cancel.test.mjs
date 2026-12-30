@@ -10,9 +10,10 @@ const node = (path) => ({ path, children: new Map(), pages: new Map(), pending: 
 function deferredExpansion(parentPath = "/sandbox") {
   const root = node("/sandbox"), parent = parentPath === root.path ? root : node(parentPath);
   const tree = Object.assign(Object.create(Tree.prototype), {
-    root, nodes: new Map([[root.path, root], [parent.path, parent]]), expanded: new Set(parent === root ? [] : [parent.path]),
+    root, pendingOpen: new Set(), nodes: new Map([[root.path, root], [parent.path, parent]]), expanded: new Set(parent === root ? [] : [parent.path]),
     epoch: 0, expandRun: 0, edit: {}, cb: { changed() {} }, touch() {}, load: async () => {},
   });
+  parent.pages.set(0, [{ n: "sub", k: "d" }]);
   let resolve;
   tree.locate = () => new Promise((r) => { resolve = r; });
   const path = `${parent.path}/sub`, pending = tree.expand(path);
@@ -46,7 +47,7 @@ test("New File with a selection whose folder cannot open here starts in the root
   for (const kept of ["/elsewhere/notes.txt", "/sandbox/closed/deep/a.txt"]) {
     const root = node("/sandbox"), started = [];
     const tree = Object.assign(Object.create(Tree.prototype), {
-      root, nodes: new Map([[root.path, root]]), expanded: new Set(), selected: new Set([kept]), cursor: -1, rows: new Map(),
+      root, pendingOpen: new Set(), nodes: new Map([[root.path, root]]), expanded: new Set(), selected: new Set([kept]), cursor: -1, rows: new Map(),
       epoch: 0, expandRun: 0, edit: { start: (e) => started.push(e) }, cb: { changed() {} }, touch() {}, load: async () => {},
       locate: async () => null,
     });
