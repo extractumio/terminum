@@ -247,7 +247,7 @@ async fn ac325_the_owner_s_keys_go_in_once_the_brief_s_prompt_is_taken() {
     let queue = Arc::new(tokio::sync::Mutex::new(()));
     keep(&app, "b", SEAT.into(), queue.clone().lock_owned().await, Some(1));
     let was = now(&app);
-    app.tasks.with(|tx| kept::clears(tx, &was, "x", NOW)).unwrap();
+    app.tasks.with(|tx| { kept::asks(tx, &was, "x", NOW)?; kept::clears(tx, &was, "x", NOW) }).unwrap();
     hook(&app, SEAT, "SessionStart", "next", json!({"source": "clear"}));
     hook(&app, SEAT, "UserPromptSubmit", "next", json!({"prompt": "my own words"}));
     lives::caught_up(&app).await.unwrap();
@@ -257,6 +257,7 @@ async fn ac325_the_owner_s_keys_go_in_once_the_brief_s_prompt_is_taken() {
     asks(id - 1);
     lives::caught_up(&app).await.unwrap();
     assert!(queue.try_lock().is_err(), "an older conversation's brief, which it is refused");
+    assert!(now(&app).begins != Some(Begins::Started) && rows(&app)[0].1 == "running", "nor does its row say that this one goes on");
     asks(id);
     lives::caught_up(&app).await.unwrap();
     assert!(queue.try_lock().is_ok() && held(&app, "b") && now(&app).begins == Some(Begins::Started), "the store forgets it once they went");

@@ -377,7 +377,7 @@ Scenario: AC-325 edge — his keys around the rotation
   Then the rotation is called off for 10 minutes
   When he types after it and before the brief is taken
   Then his keys are held on the pane's typing queue and go in after the brief; the row says "Starting a new chapter…"
-  When keys that waited cannot go in: the seat's pane is gone or another's, its agent ended, `/clear` stands in its box, or tmux refuses them
+  When keys that waited cannot go in: the seat's pane is gone or another's, its agent ended, `/clear` stands in its box or the box cannot be read, or tmux refuses them
   Then they are typed nowhere, nor is what was typed behind them; each page that typed any says so, and the row says "A new chapter was cut short: …" as below
   When terminumd restarts between `/clear` and the brief's taking
   Then the seat starts as after an exit (AC-318) and its row says, until he types there again: "A new chapter was cut short: what you typed around 10:15 may not have reached the Boss."
