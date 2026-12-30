@@ -276,6 +276,7 @@ mod tests {
         let mut live = HashSet::new();
         p.seen(&prefix, Some("same"), &live);
         let mut missing = p.missing(&prefix, &live);
+        let checked: HashSet<_> = missing.iter().cloned().collect();
         p.add_to(&d, &id, None).unwrap();
         p.fresh.clear(); // the check took longer than the grace period
         let late = p.unchecked(&prefix, &live, &checked);
