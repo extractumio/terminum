@@ -30,14 +30,13 @@ pub(super) async fn ask(app: &Shared, actor: &Actor, args: &Value) -> Result<Str
     let in_use = || Err(format!("Not asked: {name} is at work, or a human is typing. Read it with get_history."));
     let held = typing::still(app).await;
     let (text, at) = bosssend::found(app, actor, args, Kept { text: reports::WORDS.into(), ..Kept::default() }).await?;
-    lives::caught_up(app).await?;
     let (of, one, run) = (name.clone(), text.clone(), at.run.clone());
-    let (asked, asks, may, last) = store(app, move |tx| Ok((reports::asked(tx, &one.project, &one.key)?, reports::asks(tx, &one.facts.conversation)?, bosssend::takes(tx, &of, &run, &one), cold_one(tx, &one.facts.conversation, now_ms())?))).await?;
+    let (asked, may, last) = store(app, move |tx| Ok((reports::asked(tx, &one.project, &one.key)?, bosssend::takes(tx, &of, &run, &one), cold_one(tx, &one.facts.conversation, now_ms())?))).await?;
     if asked {
         return Err("Already asked.".into());
     }
     // a prompt would clear it, in its window or on its task
-    if at.asks || asks || matches!(app.hooks.ended_as(&text.key), Some((State::Waiting, _))) || may.as_ref().is_err_and(|no| no == OWNERS) {
+    if at.asks || matches!(app.hooks.ended_as(&text.key), Some((State::Waiting, _))) || may.as_ref().is_err_and(|no| no == OWNERS) {
         return waits();
     }
     may?;

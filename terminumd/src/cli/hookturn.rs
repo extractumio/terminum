@@ -3,7 +3,8 @@
 //! command of the main agent's prompt, turn's end, session's start and end, sent to the tmux server the pane is in
 //! whether or not a terminumd hears the event. A prompt marks its turn working before anything else; an end marks
 //! over only the turn the mark still names, tmux comparing and setting at once, so an end that comes late (Codex's
-//! hooks run in the background) or one whose prompt was never marked changes nothing; a session's start or end takes
+//! hooks run in the background) or one whose prompt was never marked changes nothing; a question Codex asks beside its
+//! turn is marked too, for that turn's end to say (terminum-boss.md AC-322); a session's start or end takes
 //! away another conversation's mark, never makes one; an event the hook cannot read takes the mark away. An end
 //! that is missed leaves the turn working: an answer waits, kept. A prompt tmux did not take within LIMIT leaves the
 //! turn before it marked over: the one miss that is not a refusal, as long as tmux is that slow.
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::tmux::hookstate::asks_beside;
 use crate::tmux::turnmark::{self, OPTION};
 
 /// tmux is not waited for longer; it answers in a few milliseconds, and a prompt's hook has 2 s.
@@ -46,6 +48,7 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
     let unset = turnmark::unset(pane);
     // `then` while the pane's mark passes `test`, else `or`
     let when = |test: &str, then: &str, or: &str| words(&["if-shell", "-F", "-t", pane, test, then, or]);
+    let from = |mark: &str, to: &str| when(&turnmark::is(mark), &format!("set-option -p -t {pane} {OPTION} '{to}'"), "");
     Some(match (s("event"), at) {
         ("UserPromptSubmit", At::First) => match turnmark::value(agent, session, turn, false) {
             Some(working) => words(&["set-option", "-p", "-t", pane, OPTION, &working]),
@@ -57,11 +60,21 @@ pub(super) fn command(ev: &Value, at: At) -> Option<Vec<String>> {
             None => unset_words(pane),
         },
         ("SessionEnd", At::First) => when(&turnmark::names(agent, session)?, &unset, ""),
+        // it answers at once and the turn goes on: the question stands beside it, also where this hook comes after its end
+        ("PreToolUse", At::First) if asks_beside(s("tool")) => {
+            let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
+            [from(&working, &turnmark::asking(&working)), words(&[";"]), from(&over, &turnmark::asked(&over))].concat()
+        }
         // work it started runs on in the background: the turn only pauses
         ("Stop" | "StopFailure" | "Interrupt", At::Last) if ev["background"] != true && !turn.is_empty() => {
             let (working, over) = (turnmark::value(agent, session, turn, false)?, turnmark::value(agent, session, turn, true)?);
-            let over = if ev["event"] == "StopFailure" { turnmark::failed(&over) } else if ev["asks"] == true { turnmark::asked(&over) } else { over };
-            when(&turnmark::is(&working), &format!("set-option -p -t {pane} {OPTION} '{over}'"), "")
+            // a failure or an interrupt leaves no question, as in terminumd's record of the hooks (hookstate.rs)
+            let ended = |asked: bool| match s("event") {
+                "StopFailure" => turnmark::failed(&over),
+                "Stop" if asked => turnmark::asked(&over),
+                _ => over.clone(),
+            };
+            [from(&working, &ended(ev["asks"] == true)), words(&[";"]), from(&turnmark::asking(&working), &ended(true))].concat()
         }
         _ => return None,
     })
@@ -75,11 +88,13 @@ pub(super) fn keep(ev: &Value, at: At) {
 }
 
 /// Takes the mark off pane `pane` of the tmux server `TMUX` names, for an event the hook could not read (one over
-/// its size among them): it may have been a prompt.
+/// its size among them): it may have been a prompt. One that says a question stays, its turn over no more:
+/// nothing is typed by it until the next prompt.
 pub(super) fn forget(tmux_env: &str, pane: &str) {
     let digits = pane.strip_prefix('%').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     if let Some(socket) = tmux_env.split(',').next().filter(|_| digits) {
-        tmux(socket, &unset_words(pane));
+        let (asks, unended) = turnmark::in_doubt();
+        tmux(socket, &words(&["if-shell", "-F", "-t", pane, &asks, &format!("set-option -p -F -t {pane} {OPTION} '{unended}'"), &turnmark::unset(pane)]));
     }
 }
 

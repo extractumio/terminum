@@ -3,8 +3,10 @@
 //! place, a slot and the reviewer's limits allow; what stands in its way is said once and looked at again.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use rusqlite::Transaction;
 
 use super::{api, auto, places, pool, runs::Run, store, usage, Held};
@@ -29,20 +31,45 @@ pub(crate) fn no_review_room(tx: &Transaction, agent: &Agent, task: &Task, at: i
     Ok(full.map(|full| ("slot", full.words)))
 }
 
+/// What failed in the last look: each design's task (none: the whole look) and why.
+pub(super) type Failed = Arc<Mutex<Vec<(Option<String>, String)>>>;
+
 /// Looks at the due gates, one look at a time, off the beat that asked: a folder that hangs holds nothing else.
-pub(super) fn look(app: &Shared) {
+pub(super) fn look(app: &Shared, last: &Failed) {
     let Some(held) = Held::take(app, |d| &d.pressing, "design reviews") else { return };
-    let app = app.clone();
+    let (app, last) = (app.clone(), last.clone());
     tokio::spawn(async move {
-        let a = app.clone();
-        let due = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| reviews::due(tx, now()))).await;
-        for id in due.unwrap_or_else(|error| { tracing::warn!(event = "dispatcher.design_review", %error); Vec::new() }) {
-            if let Err(error) = review(&app, &id).await {
-                tracing::warn!(event = "dispatcher.design_review", task = %id, %error);
-            }
-        }
+        look_now(&app, &last).await;
         drop(held);
     });
+}
+
+/// Starts what is due; a failure the last look had too is in the log already.
+async fn look_now(app: &Shared, last: &Failed) {
+    let a = app.clone();
+    let looked = off(move || a.tasks.snapshot(crate::tasks::store::SCHEMA_VERSION, |tx| reviews::due(tx, now()))).await;
+    let mut failed = Vec::new();
+    let mut fail = |task: Option<String>, error: String| {
+        let one = (task, error);
+        if !last.lock().contains(&one) {
+            tracing::warn!(event = "dispatcher.design_review", task = one.0.as_deref().map(tracing::field::display), error = %one.1);
+        }
+        failed.push(one);
+    };
+    match looked {
+        Ok(found) => {
+            for (id, error) in found.failed { fail(Some(id), error); }
+            for id in found.due {
+                if let Err(error) = review(app, &id).await { fail(Some(id), error); }
+            }
+        }
+        Err(error) => {
+            fail(None, error);
+            // nothing tells that the single ones passed
+            failed.extend(last.lock().iter().filter(|(task, _)| task.is_some()).cloned());
+        }
+    }
+    *last.lock() = failed;
 }
 
 /// Starts the review of `id`'s design, or says why none starts.
@@ -130,5 +157,36 @@ mod tests {
         did_not_start(&app, &run, None, StartMiss::Other("the prompt was not taken in 30 s")).await;
         let (card, run) = store(&app, move |tx| Ok((ops::get(tx, &card)?, runs::by_id(tx, &run.id)?))).await.unwrap();
         assert_eq!((card.status.as_str(), card.archived_at.is_some(), run.state), ("FAILED", true, Phase::Ending));
+    }
+
+    /// Of one design or of the whole look: not at every look, and again once it comes back.
+    #[tokio::test]
+    async fn ac251_a_look_that_fails_is_said_once_while_it_stays() {
+        let (_root, app) = crate::testutil::app_with_tasks("review-look");
+        let id = store(&app, |tx| {
+            let t = ops::create(tx, HUMAN, NewTask { title: "Change the route".into(), ..NewTask::default() }, now())?;
+            ops::move_to(tx, HUMAN, &t.id, "IN PROGRESS", now())?;
+            tx.execute("INSERT INTO supervisor_design_gates (task, project, tier, evidence, existing_review, opened, deadline, scope)
+                VALUES (?1, ?2, 2, '', 0, 1, 1, '[')", (&t.key, &t.project)).map_err(ops::sql)?;
+            Ok(t.id)
+        }).await.unwrap();
+        let change = |sql: &'static str| { let app = app.clone(); async move { store(&app, move |tx| tx.execute_batch(sql).map_err(ops::sql)).await.unwrap() } };
+        let (logs, _guard) = crate::testutil::logs();
+        let last = Failed::default();
+        let lines = || logs.text().lines().filter(|l| l.contains("dispatcher.design_review")).map(str::to_string).collect::<Vec<_>>();
+        for _ in 0..3 { look_now(&app, &last).await; }
+        assert!(lines().len() == 1 && lines()[0].contains(&format!("task={id} ")), "{:?}", lines());
+        change("ALTER TABLE supervisor_design_gates RENAME TO away").await;
+        for _ in 0..3 { look_now(&app, &last).await; }
+        assert!(lines().len() == 2 && lines()[1].contains("no such table") && !lines()[1].contains("task="), "{:?}", lines());
+        change("ALTER TABLE away RENAME TO supervisor_design_gates").await;
+        look_now(&app, &last).await;
+        assert_eq!(lines().len(), 2, "the design's own failure stayed meanwhile: {:?}", lines());
+        change("UPDATE supervisor_design_gates SET scope = '[]'").await;
+        look_now(&app, &last).await;
+        assert!(lines().len() == 2 && last.lock().is_empty(), "{:?}", lines());
+        change("UPDATE supervisor_design_gates SET scope = '['").await;
+        look_now(&app, &last).await;
+        assert_eq!(lines().len(), 3, "it came back: {:?}", lines());
     }
 }

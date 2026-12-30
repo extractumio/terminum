@@ -85,9 +85,13 @@ async fn judged(app: &Shared, text: &Kept, at: &Front) -> Result<Result<(String,
     }).await
 }
 
-/// The owner said what a landing of `project` reaches since the words were made (`reaches`): they are made anew.
-fn reworded(tx: &rusqlite::Transaction, project: &str, reaches: bool) -> Result<Option<Missed>, String> {
-    Ok((led::reaches_production(tx, project)? != reaches).then(|| Missed::NotNow("what a landing there reaches changed as it was typed".into())))
+/// What the store learnt since `at` was read and `text`'s words were made: the owner said what a landing there reaches
+/// (`reaches`), and they are made anew; the conversation, which goes on in another pane too, asked a question.
+fn changed(tx: &rusqlite::Transaction, text: &Kept, at: &Front, reaches: bool) -> Result<Option<Missed>, String> {
+    if led::reaches_production(tx, &text.project)? != reaches {
+        return Ok(Some(Missed::NotNow("what a landing there reaches changed as it was typed".into())));
+    }
+    Ok((!at.asks && lives::asks(tx, &text.facts.conversation, at.turn.as_deref())?).then(Missed::question))
 }
 
 /// Asks the session `text` names, as `at` found it, for a report (AC-334): `text`'s words are terminumd's own, typed as a
@@ -96,11 +100,11 @@ pub(crate) async fn ask(app: &Shared, text: &Kept, at: &Front, _held: &Still<'_>
     let (name, reaches) = match judged(app, text, at).await? { Ok(judged) => judged, Err(missed) => return Ok(Err(missed)) };
     let begun = Arc::new(OnceLock::new());
     let stands = || {
-        let (a, text, begun) = (app.clone(), text.clone(), begun.clone());
+        let (a, text, at, begun) = (app.clone(), text.clone(), at.clone(), begun.clone());
         async move {
             let began = begun.get().is_some();
             let stands = store(&a.clone(), move |tx| {
-                if let Some(missed) = reworded(tx, &text.project, reaches)? {
+                if let Some(missed) = changed(tx, &text, &at, reaches)? {
                     return Ok(Err(missed));
                 }
                 match kept::ends(&a, tx, &text, ops::now())? {
@@ -128,10 +132,10 @@ async fn typed(app: &Shared, text: &Kept, at: &Front, sent: Option<i64>) -> Resu
     let (name, reaches) = match judged(app, text, at).await? { Ok(judged) => judged, Err(missed) => return Ok(Err(missed)) };
     let (id, row) = (text.id, Arc::new(OnceLock::new()));
     let stands = || {
-        let (a, row, project) = (app.clone(), row.clone(), text.project.clone());
+        let (a, row, text, at) = (app.clone(), row.clone(), text.clone(), at.clone());
         async move {
             let claimed = store(&a.clone(), move |tx| {
-                if let Some(missed) = reworded(tx, &project, reaches)? {
+                if let Some(missed) = changed(tx, &text, &at, reaches)? {
                     return Ok(Err(missed));
                 }
                 Ok(kept::claim(&a, tx, id, sent)?.map_err(Missed::CalledOff))
@@ -178,7 +182,8 @@ async fn ended(app: &Shared, text: Kept, why: String) -> Result<Tried, String> {
     Ok(Tried::Ended(why))
 }
 
-fn failed(error: &str) -> String {
+/// Why nothing is typed where the store fails.
+pub(crate) fn failed(error: &str) -> String {
     format!("terminum's store failed: {error}")
 }
 

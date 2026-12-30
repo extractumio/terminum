@@ -156,8 +156,23 @@ async function liveDecided(page, opts, j, { id, path }) {
   const charter = entry("The project's priorities stay as they are");
   await charter.locator("summary").click();
   await charter.getByRole("link", { name: "Open the charter" }).click();
-  check("AC-240 the live link opens the project's settings on the Supervisor tab",
-    await until(async () => new URL(page.url()).pathname === "/kanban/" && await page.locator("#supervisorpanel").getByLabel("Level", { exact: true }).isVisible()));
+  // a whole new page: the board's modules and first reads come before its window, 6 s seen on a loaded machine
+  const from = Date.now(), level = page.locator("#supervisorpanel").getByLabel("Level", { exact: true });
+  const opened = await until(async () => new URL(page.url()).pathname === "/kanban/" && await level.isVisible(), 30000);
+  check("AC-240 the live link opens the project's settings on the Supervisor tab", opened,
+    `${Date.now() - from} ms${opened ? "" : `; ${await whatShows(page)}`}`);
+}
+
+/** The page's address and what the project window's Supervisor tab shows, for a check that found it not there. */
+async function whatShows(page) {
+  const shows = await page.evaluate(() => {
+    const at = (id) => document.getElementById(id), panel = at("supervisorpanel");
+    return {
+      window: !!at("projectbox")?.open, tab: panel ? !panel.hidden : null,
+      says: [at("toast"), at("supervisorsaveerror"), panel].map((e) => e?.innerText.trim().slice(0, 120)).filter(Boolean),
+    };
+  }).catch((e) => e.message.split("\n")[0]);
+  return `at ${page.url()} shows ${JSON.stringify(shows)}`;
 }
 
 async function liveBreaker(page, opts, j, { id, path }) {
