@@ -7,7 +7,7 @@
 // ends at once with 1, mute: reports no session, draft: with words in its box), `deaf`: it reads no brief, `asleep`: a look
 // (AC-324) reaches it and its hooks say nothing of it, `size`: the tokens its next message read, from where on it keeps a
 // transcript; asked for a chapter's note (AC-325) it leaves NOTE, `thinks`: its turn goes on after that until an ask ends
-// it; `numb`: no new conversation comes of /clear, `slow`: one comes after so many ms; `env.json` its test's variables,
+// it; `busy`: so does the turn of any prompt but the brief's, which one typed meanwhile joins and whose calls its hooks say (AC-333); `numb`: no new conversation comes of /clear, `slow`: one comes after so many ms; `env.json` its test's variables,
 // `starts` a line a start, `prompts` a line a prompt it took, with its conversation, the brief it read and the context its
 // prompt hook gave, `ask-<n>.json` what the test asks of it (a turn begun that only another ask ends, or a compaction,
 // among it), answered in `said-<n>.json`.
@@ -29,7 +29,7 @@ if (mode === "fail") {
 const settings = JSON.parse(opt("--settings")), server = JSON.parse(opt("--mcp-config")).mcpServers.terminum;
 const NOTE = "We were at the refunds; the owner knows; next the importer.";
 const has = (name) => fs.existsSync(path.join(dir, name)), read = (name) => fs.readFileSync(path.join(dir, name), "utf8");
-let clears = 0, turns = 0;
+let clears = 0, turns = 0, busy = false;
 const session = () => `${process.pid.toString(16).padStart(8, "0")}-0000-4000-8000-${String(clears).padStart(12, "0")}`;
 const log = () => path.join(process.env.HOME, ".claude/projects/w", `${session()}.jsonl`);
 /** A line of its transcript, as Claude Code writes it. */
@@ -68,13 +68,14 @@ function entered(text) {
     return void setTimeout(() => hook("SessionStart", { source: "clear" }), has("slow") ? Number(read("slow")) : 0);
   }
   if (text === "Look." && has("asleep")) return;
-  const id = /^Your brief is (brief_\d+)\./.exec(text)?.[1], ends = text.startsWith("terminum: this conversation ends after your answer"), prompt_id = `p${++turns}`;
+  const id = /^Your brief is (brief_\d+)\./.exec(text)?.[1], ends = text.startsWith("terminum: this conversation ends after your answer"), prompt_id = `p${busy ? turns : ++turns}`;
+  busy = has("busy") && !id;
   const said = hook("UserPromptSubmit", { prompt_id, prompt: text }), context = said ? JSON.parse(said).hookSpecificOutput?.additionalContext ?? null : null;
   wrote("user", { role: "user", content: text }, { promptId: prompt_id, origin: { kind: "human" }, promptSource: "typed" });
   const tool = (name, args) => mcp([{ method: "tools/call", params: { name: "execute_tool", arguments: { name, arguments: args } } }])[1].content[0].text;
   const brief = id && !has("deaf") ? tool("get_brief", { id }) : null;
   if (ends) tool("note", { chapter: NOTE });
-  if (!ends || !has("thinks")) answered(ends ? "noted" : "Nothing is open.");
+  if (!busy && (!ends || !has("thinks"))) answered(ends ? "noted" : "Nothing is open.");
   fs.appendFileSync(path.join(dir, "prompts"), JSON.stringify({ text, read: brief, context, session: session() }) + "\n");
 }
 
@@ -97,14 +98,19 @@ setInterval(() => {
     const ask = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
     fs.rmSync(path.join(dir, name));
     let said = {};
-    if (ask.mcp) said = mcp(ask.mcp);
+    if (ask.mcp) {
+      const used = { prompt_id: `p${turns}`, tool_name: "mcp__terminum__execute_tool", tool_input: {} };
+      if (busy) hook("PreToolUse", used);
+      said = mcp(ask.mcp);
+      if (busy) hook("PostToolUse", used);
+    }
     if (ask.turn === "begin") hook("UserPromptSubmit", { prompt_id: `p${++turns}`, prompt: "Think it over" });
     if (ask.turn === "compact") {
       hook("PreCompact", { trigger: "auto" });
       hook("SessionStart", { source: "compact" });
       hook("PostCompact", { trigger: "auto" });
     }
-    if (ask.turn === "end") answered("Nothing is open.");
+    if (ask.turn === "end") { busy = false; answered("Nothing is open."); }
     const out = path.join(dir, `said-${n}.json`);
     fs.writeFileSync(`${out}.part`, JSON.stringify(said));
     fs.renameSync(`${out}.part`, out);
