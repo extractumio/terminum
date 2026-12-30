@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::dispatcher::runs;
 use crate::tasks::{agents::{self, Agent}, failure::{self, Cause}, ops::{self, INTEGRATION, NewTask, Task, rows, sql}};
 use crate::integrate::store::slug;
+use crate::roles::supervisor::user;
 use crate::supervisor::{settings, surfaces::Committed, talk::LIVE};
 use super::{Gate, author, get, records::{self, standing}, words};
 
@@ -132,18 +133,32 @@ impl Due {
     }
 }
 
-/// The due gates, by their tasks' IDs, but those whose agent heard already why no review starts.
-pub(crate) fn due(tx: &Transaction, at: i64) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for (gate, task) in super::open(tx, None)? {
-        if !wants(tx, &gate, &task, at)? { continue; }
-        let quiet = match free(tx, &gate, &task, at)? {
-            Ok(_) => false,
-            Err((kind, _)) => ops::noticed(tx, &author(tx, &gate.project)?, &task.key, "unavailable", &once(kind, &gate))?,
-        };
-        if !quiet { out.push(task.id); }
+/// What a look at the gates finds, by their tasks' IDs: the due ones, and those it could not look at, with why.
+#[derive(Default)]
+pub(crate) struct Looked { pub due: Vec<String>, pub failed: Vec<(String, String)> }
+
+/// The due gates but those whose agent heard already why no review starts; one that fails holds back no other. Dispatcher
+/// reads them through a snapshot: nothing here may write.
+pub(crate) fn due(tx: &Transaction, at: i64) -> Result<Looked, String> {
+    let mut out = Looked::default();
+    for (id, found) in super::open_each(tx, None)? {
+        match found.and_then(|(gate, task)| is_due(tx, &gate, &task, at)) {
+            Ok(true) => out.due.push(id),
+            Ok(false) => {}
+            Err(error) => out.failed.push((id, error)),
+        }
     }
     Ok(out)
+}
+
+/// Whether `gate`'s review may start now, or its agent is still to hear why none does.
+fn is_due(tx: &Transaction, gate: &Gate, task: &Task, at: i64) -> Result<bool, String> {
+    if !wants(tx, gate, task, at)? { return Ok(false); }
+    Ok(match free(tx, gate, task, at)? {
+        Ok(_) => true,
+        // the ID alone: `author` makes its user
+        Err((kind, _)) => !ops::noticed(tx, &user(&gate.project), &task.key, "unavailable", &once(kind, gate))?,
+    })
 }
 
 /// The project's reviewer when it can look at `gate`'s design now; else the kind of what keeps it, and its words.
@@ -324,3 +339,7 @@ mod tests;
 #[cfg(test)]
 #[path = "reviews_edge_tests.rs"]
 mod edge_tests;
+
+#[cfg(test)]
+#[path = "reviews_look_tests.rs"]
+mod look_tests;
