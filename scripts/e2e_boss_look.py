@@ -28,6 +28,7 @@ from e2e_ws import check, wait_for  # noqa: E402
 
 SCALE = 60
 ACTIVE, QUIET = 15 * 60 / SCALE, 50 * 60 / SCALE
+CALL = 3 + 1450 + 6            # the tokens a call of the stand-in's model counts: what it read from the cache is none (AC-143)
 LATE = 7                                        # terminumd looks at a seat every 2 s, then types
 HEAD = "From terminum: your look at Billing, "
 QUIETLY = 'If nothing here needs you, answer "on plan" alone and call no tool.'
@@ -158,9 +159,12 @@ def missed(t, boss, billing, work):
 class Looking(Mind):
     """The model's stand-in: "On plan." to a digest with no exception; to another one act, then its words."""
     calls = []
+    served = []                # each call of the seat's conversation: those with terminum's tools
     usage = {"input_tokens": 3, "cache_read_input_tokens": 61200, "cache_creation_input_tokens": 1450, "output_tokens": 6}
 
     def reply(self, said, parts, asked):
+        if any(t["name"].startswith("mcp__terminum__") for t in asked.get("tools", [])):
+            self.served.append(said)
         done = any(p.get("type") == "tool_result" and p.get("tool_use_id") == "toolu_act" for p in parts)
         if HEAD in said or done:
             self.calls.append(said)
@@ -193,6 +197,11 @@ def claude_itself(t, boss, billing, work):
         act = wait_for(acts, bool, 60)[0]
         look = next(r for r in rows(2) if r["at"] == act["look"])
         check("AC-324 a look that acts: its act is a row under it, its answer and the tokens of both its calls kept", look["result"] == "Dropped the note on the importer." and look["tokens"]["output"] == 12, [look, act])
+        # what it is judged by: a turn's end reports the conversation's total, whatever turns came meanwhile
+        week = wait_for(lambda: boss.call("/measure")["periods"][0], lambda p: p["spent"] and p["spent"]["count"] == len(Looking.served) * CALL, 40)
+        check("AC-329 the panel's Measure counts each model call of its own once, and its looks", len(Looking.served) >= 5 and week["spent"]["count"] == len(Looking.served) * CALL and week["spent"]["share"] == 1
+              and week["looks"]["count"] == billing.db("SELECT count(*) FROM boss_looks")[0][0] >= 2 and week["looks"]["a_day"] is None and week["answers"] == {"count": 0, "reversed": 0, "few": True, "since": None}, [len(Looking.served), week])
+    check("AC-328 the seat's row counts the project's work where it has nothing else to say", wait_for(boss.row, lambda r: r.get("counts"), 30)["counts"] == {"run": 0, "landed": None, "waits": 0}, boss.row())
 
 
 PARTS = {"real": real_looks} if REAL else {"rhythm": rhythm, "held": held, "missed": missed, "claude": claude_itself}

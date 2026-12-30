@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! The seat's life as the store and one look decide it (terminum-boss.md AC-318); with tmux: scripts/e2e_boss.py.
 
+use super::row::row;
 use super::seat::{Change, NO_AGENT, NO_SEAT_HERE};
 use super::*;
 use crate::tasks::ops::sql;
@@ -107,20 +108,20 @@ fn ac318_a_look_that_is_out_of_date_starts_and_fails_nothing() {
     assert!(started(&s, 1000));
     // a look at the minute's end found it silent, and asks its screen while its agent reports
     let silent = now(&s);
-    assert!(row(&silent, true, false, false)["says"].as_str().unwrap().contains("asks something"));
+    assert!(row(&silent, true, false, false, None)["says"].as_str().unwrap().contains("asks something"));
     s.with(|tx| seat::heard(tx, PANE, "s1", 1060)).unwrap();
     assert_eq!(s.with(|tx| seat::failed(tx, &silent, "silent", 1061)).unwrap(), None);
     assert!(s.with(|tx| seat::starting(tx, &silent, PANE, "m1", &[], "silent", 1061)).unwrap().is_none());
     assert_eq!((now(&s).started, now(&s).heard, causes(&s).len()), (1000, true, 1), "it goes on");
-    assert_eq!(row(&now(&s), true, false, false)["says"], "Starting a new chapter…", "its question was answered; the owner's keys wait for its brief");
+    assert_eq!(row(&now(&s), true, false, false, None)["says"], "Starting a new chapter…", "its question was answered; the owner's keys wait for its brief");
     // given up after three, its agent reports after all: it is kept as any
     for at in [2000, 2001, 2002] {
         let was = now(&s);
         s.with(|tx| seat::failed(tx, &was, "silent", at)).unwrap();
     }
-    assert_eq!(row(&now(&s), false, false, false)["state"], "stopped");
+    assert_eq!(row(&now(&s), false, false, false, None)["state"], "stopped");
     assert!(s.with(|tx| seat::heard(tx, PANE, "s2", 2003)).unwrap());
-    assert_eq!((now(&s).cause.is_some(), row(&now(&s), false, false, false)["state"] == "on"), (false, true));
+    assert_eq!((now(&s).cause.is_some(), row(&now(&s), false, false, false, None)["state"] == "on"), (false, true));
     assert!(matches!(due(&now(&s), Seen::Here { exit: Some(0) }, 9000, 60), Due::Start { .. }));
 }
 
@@ -136,7 +137,7 @@ fn ac318_three_failed_starts_in_ten_minutes_stop_it_until_restart() {
     let seat = now(&s);
     assert_eq!(due(&seat, Seen::Gone, 1702, 60), Due::Nothing);
     assert!(!started(&s, 1703), "and nothing starts it");
-    let shown = row(&seat, false, false, false);
+    let shown = row(&seat, false, false, false, None);
     assert_eq!((shown["says"].as_str(), shown["state"].as_str()), (Some("The Boss does not start: its agent ended with exit 1"), Some("stopped")));
     s.with(|tx| seat::restart(tx, "b")).unwrap();
     assert_eq!(due(&now(&s), Seen::Gone, 1704, 60), Due::Start { why: "restarted by the owner".into(), failed: None });
@@ -151,7 +152,7 @@ fn ac318_three_failed_starts_in_ten_minutes_stop_it_until_restart() {
 fn ac318_turned_off_its_agent_ends_and_its_row_stays() {
     let s = billing("off");
     let held = Boss::default();
-    let shown = || { held.took(&s.with(seat::all).unwrap()); held.row("b") };
+    let shown = || { held.took(&s.with(seat::all).unwrap(), &Default::default()); held.row("b") };
     s.with(|tx| seat::change(tx, "b", &Change { production: Some(false), ..Change::default() })).unwrap();
     assert_eq!(shown(), None, "an answer alone makes no row");
     assert_eq!(s.with(|tx| seat::restart(tx, "b")).unwrap_err(), "The Boss is off: turn it on.");

@@ -37,7 +37,7 @@ impl Late {
         let app = billing(tag);
         app.layout.write().clone_from(&stage.app.layout.read());
         app.tasks.with(|tx| tx.execute("UPDATE boss_seats SET pane_key = ?1", [&stage.key]).map(drop).map_err(sql)).unwrap();
-        app.boss.took(&[now(&app)]);
+        app.boss.took(&[now(&app)], &Default::default());
         let pages = Pages::default();
         let (page, told) = page(&pages);
         Some(Late { stage, app, page, told, pages })
@@ -252,7 +252,7 @@ async fn ac325_nothing_typed_behind_words_that_were_lost_goes_in_without_them() 
 #[tokio::test]
 async fn ac03_a_key_that_waited_goes_to_no_tmux_server_started_since() {
     let Some(mut l) = Late::new("late-replaced", "").await else { return };
-    l.app.boss.took(&[]);                                   // a pane like any other
+    l.app.boss.took(&[], &Default::default());                                   // a pane like any other
     let turn = l.stage.server.typing(&l.stage.pane).lock_owned().await;
     l.types(&l.page, "rm it\r").await;
     // another server has the socket, and in it a shell in a pane of the same ID

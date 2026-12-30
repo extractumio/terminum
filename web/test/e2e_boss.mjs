@@ -23,6 +23,27 @@ const CHAPTERS = [{ number: 2, session: "s2", cause: "its agent exited", began_a
 const REFUSED = "That is the project's Boss: only the owner types into it, and nobody closes it.";
 const json = (r, data, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
 
+/** AC-328: terminumd counts where it has nothing to say of the seat; it does not know what lands without integration. */
+const COUNTED = { ...ON, press: null, counts: { run: 3, landed: 2, waits: 1 } };
+const LINES = [[COUNTED, "3 run · 2 landed today · 1 waits for you", true], [{ ...COUNTED, counts: { run: 0, landed: 0, waits: 0 } }, "0 run · 0 landed today · 0 wait for you", false],
+  [{ ...COUNTED, counts: { run: 12, landed: null, waits: 11 } }, "12 run · 11 wait for you", true],
+  ...["Looks paused: your draft", "No look since 10:15", "Starting a new chapter…"].map((says) => [{ ...COUNTED, says, counts: null }, says, false]), [OFF, "Boss is off · Turn on", false]];
+
+/** AC-328: the status line in each of its states, one at a time; what waits opens the panel, For you. */
+async function theLine(page, at, phone, say, tag) {
+  const line = () => page.evaluate(() => {
+    const p = document.querySelectorAll("#sessions li.boss .bossline"), a = p[0]?.querySelector("a"), r = a?.getBoundingClientRect();
+    return { n: p.length, words: p[0]?.textContent ?? "", href: a?.getAttribute("href") ?? null, h: r?.height ?? 0, w: r?.width ?? 0, wide: document.documentElement.scrollWidth <= innerWidth };
+  });
+  for (const [boss, words, opens] of LINES) {
+    await say(boss);
+    const now = await line();
+    check(`AC-328 ${at} the row's one line says "${words}"`, now.n === 1 && now.words === words && now.wide && (now.href === "/boss/?project=b#foryou") === opens && (!phone || !opens || (now.h >= 44 && now.w >= 44)), JSON.stringify(now));
+  }
+  await say(COUNTED);
+  await shot(page, `boss-line-${tag}`);
+}
+
 /** The rows of Billing as drawn, and what the first says of itself. */
 const listed = (page) => page.evaluate(() => {
   const lis = [...document.querySelectorAll('#sessions section[data-pid="b"] > ul > li')], first = lis[0], crown = first?.querySelector(".mgr");
@@ -84,6 +105,8 @@ async function theRow(browser, name, size, device) {
     check(`AC-318 ${at} its row is the first of its group, above the manager's, with a gold crown in the crowns' column; no Clone, no drag`,
       on.titles.join() === "Billing · Boss,api,docs" && on.boss && on.crown === "Boss" && on.gold !== on.manager && new Set(on.crowns).size === 1 && !on.clone && on.drag === null && on.line === "" && on.wide && on.inside, JSON.stringify(on));
     await shot(page, `boss-row-${name}-${size}`);
+    await theLine(page, at, phone, say, `${name}-${size}`);
+    await say(ON);
     // AC-322: a session a kept text waits for says so under its row, whatever its project's seat says
     const waiting = () => page.evaluate(() => [...document.querySelectorAll('#sessions section[data-pid="b"] > ul > li')].map((li) => li.querySelector(".bossline")?.textContent ?? ""));
     const layout = (waits) => [group("main", LAYOUT[0].items.map((it) => (it.id === ID(2) && waits ? { ...it, bossWaits: true } : it)))];

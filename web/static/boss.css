@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial */
-/* The Boss panel (terminum-boss.md AC-321): the seat's state and the journal's rows by day, in a reading column. The
+/* The Boss panel (terminum-boss.md AC-321, AC-329): the seat's state, the journal's rows by day and Measure's table, in a reading column. The
    bar, the tools' line and the messages are msgpage.css's; keys and fields the page's kinds (controls.css). */
 .bosspanel { width: 100%; max-width: calc(900px + 2 * var(--gutter)); padding: var(--sp-4) var(--gutter) var(--sp-6); display: grid; gap: var(--sp-3); box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
 .bosspanel :is(h1, h2, h3, p) { margin: 0; }
@@ -8,6 +8,21 @@
 .bosspanel h3 { font-size: var(--fs-label); font-weight: var(--fw-head); color: var(--muted-text); }
 .bosspanel .mtools { padding: 0; }
 .bosshead { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+#bosstabs { justify-self: start; }
+#bosstasks[hidden] { display: none; }
+#bosstasks a { overflow-wrap: anywhere; }
+.bosstab { display: grid; gap: var(--sp-3); min-width: 0; }
+.bosstab[hidden] { display: none; }
+.bossnumbers { width: 100%; border-collapse: separate; border-spacing: 0 var(--sp-1); table-layout: fixed; font-size: var(--fs-body); font-variant-numeric: tabular-nums; }
+.bossnumbers :is(th, td) { padding: var(--sp-2); text-align: left; vertical-align: top; font-weight: var(--fw-body); }
+.bossnumbers thead th { font-size: var(--fs-label); font-weight: var(--fw-head); vertical-align: bottom; }
+.bossnumbers tbody :is(th, td) { background: var(--surface-1); }
+.bossnumbers tbody th { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+.bossnumbers tbody td:last-child { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.bossnumbers col:first-child { width: 34%; }
+.bossnumbers small { display: block; font-size: var(--fs-meta); font-weight: var(--fw-body); color: var(--muted-text); }
+.bossnumbers .none { color: var(--muted-text); }
+.bossnumbers .bad { color: var(--danger-text); }
 #bossstate.bad { color: var(--danger-text); }
 #bossrows { display: grid; gap: var(--sp-4); min-width: 0; }
 .bossday { display: grid; gap: var(--sp-2); min-width: 0; }
@@ -43,4 +58,8 @@
   .bossrow.bosscard { grid-template-columns: minmax(0, 1fr); }
   .bosschoice { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-3); }
 }
-@media (max-width: 860px), (pointer: coarse) { #bossanswered > summary { padding-block: var(--sp-3); min-height: 44px; box-sizing: border-box; } }
+@media (max-width: 860px), (pointer: coarse) {
+  #bosstabs button { min-height: var(--key-h-touch); }
+  #bosstasks a { display: flex; align-items: center; min-height: var(--h-touch); }
+  #bossanswered > summary { padding-block: var(--sp-3); min-height: 44px; box-sizing: border-box; }
+}

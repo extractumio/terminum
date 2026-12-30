@@ -3,9 +3,10 @@
 // production, the agent that holds the seat (only those that can), Turn on and Turn off in the window's foot, its
 // constitution (bossconstitution.js), its past chapters. Each answer is kept as it is given; terminumd says what stands and what is refused.
 import { constitution } from "./bossconstitution.js";
-import { NO_CHAPTERS, bossUrl, chapterLine, panelUrl } from "./bossmenu.js";
+import { NO_CHAPTERS, bossUrl, chapterLine } from "./bossmenu.js";
 import { oneAtATime } from "./dialogs.js";
 import { el, part } from "./listparts.js";
+import { panelUrl } from "./tasklink.js";
 import { $, alertLine, api, button, fillSelect, showError, say as toast } from "./kanbanutil.js";
 
 const ANSWERS = [["no", "No", "What lands waits for a release."], ["yes", "Yes", "What lands is live for its users."]];

@@ -277,6 +277,14 @@ pub fn wrote(app: &crate::app::Shared, who: Who, kind: &'static str, server: &Ar
     later(app, server, pane, row, project.map(|(i, n)| (i.to_string(), n.to_string())));
 }
 
+/// A prompt terminumd pasted `at` (unix ms), its Enter sent or not (`error`). None: tmux did not say that it took the paste,
+/// so its row says that nothing was sent.
+pub fn prompted(app: &crate::app::Shared, who: Who, server: &Arc<Server>, pane: &str, text: &str, error: Option<String>, at: Option<i64>) {
+    let mut row = Row::once(who, "prompt", server.key(pane), text, error);
+    match at { Some(at) => row.at = at, None => row.bytes = 0 }
+    later(app, server, pane, row, None);
+}
+
 /// `row` once its pane is described, its text kept or not.
 fn later(app: &crate::app::Shared, server: &Arc<Server>, pane: &str, mut row: Row, project: Option<(String, String)>) {
     let (app, server, pane) = (app.clone(), server.clone(), pane.to_string());
@@ -294,10 +302,10 @@ fn later(app: &crate::app::Shared, server: &Arc<Server>, pane: &str, mut row: Ro
 /// ended by no Enter, when it ends (after an Enter the screen shows the program's answer: the
 /// prompt `sudo` opens is not the row's), or its first text is a space.
 fn close(app: &crate::app::Shared, o: Open, enter: bool) {
-    let app = app.clone();
+    let (app, last) = (app.clone(), now_ms() - o.last.elapsed().as_millis() as i64);      // its last key's, not when its silence was seen
     tokio::spawn(async move {
         let mut row = o.row;
-        row.ended = now_ms();
+        row.ended = last;
         let began = tokio::time::timeout(DESCRIBE_WAIT, o.began).await.ok().and_then(Result::ok);
         let mut place = began.unwrap_or_else(|| Place { secret: Some(text::NO_ANSWER.into()), ..Place::default() });
         if !enter && place.secret.is_none() {

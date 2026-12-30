@@ -4,9 +4,10 @@
 // row; the page reads them, and sends a remark. Above them the texts kept for sessions that cannot take them now, each
 // with its Cancel (AC-322), and first the Boss's questions (bosscards.js, AC-326). A look's row says its tokens, an act's
 // the look it was made in (AC-324) or that it was the owner's turn or Confirm (AC-333); one that answered in the owner's
-// place its question and rule, with Wrong (AC-326).
+// place its question and rule, with Wrong (AC-326). Beside them Measure (bossmeasure.js, AC-329).
 import { exactly } from "./bossact.js";
 import { forYou } from "./bosscards.js";
+import { measure } from "./bossmeasure.js";
 import { bossUrl } from "./bossmenu.js";
 import { tokenWords } from "./kanbanspend.js";
 import { alertLine, button, onSend, showError, stamp, timeOf } from "./kanbanutil.js";
@@ -14,7 +15,8 @@ import { el, part } from "./listparts.js";
 import { $, api, dayLabel, dayOf, hmOf, loadMeta, readQuery, writeQuery } from "./msgpage.js";
 import { boardUrl, taskUrl } from "./tasklink.js";
 
-const KEYS = ["project", "show"];
+const KEYS = ["project", "tab", "show"];
+const TABS = [["", "Decisions", "bossdecisions"], ["measure", "Measure", "bossmeasure"]];
 const FILTERS = [["", "All"], ["acts", "Acts"], ["plan", "Looks on plan"], ["wakes", "Wakes"], ["seat", "The seat"]];
 const NONE = { "": "No row yet: each act of the Boss and each event of its seat stands here.", acts: "No act yet.", plan: "No look answered “on plan” yet.", wakes: "No wake yet.", seat: "The seat has no event yet." };
 const OUTCOMES = { done: "Done", refused: "Refused", partly: "Partly done", running: "Under way", unknown: "No end recorded" };
@@ -234,16 +236,41 @@ async function load(more = false) {
 /** A look back at the page reads it anew, unless a redraw would take a remark being written or the older rows shown. */
 const settled = () => !document.querySelector(".bossform") && shown.length <= PAGE;
 
-const cards = forYou(() => state.project), all = () => { cards.load(); load(); };
+const tabs = TABS.map(([tab, label, panel]) => {
+  const key = button(null, label, () => { state.tab = tab; writeQuery(state, KEYS, true); all(); });
+  key.setAttribute("role", "tab");
+  key.setAttribute("aria-controls", panel);
+  return key;
+});
+const inMeasure = () => state.tab === "measure";
+function pickTab() {
+  TABS.forEach(([tab, , panel], n) => {
+    const on = inMeasure() === (tab === "measure");
+    tabs[n].setAttribute("aria-selected", String(on));
+    $(panel).hidden = !on;
+  });
+}
+
+const cards = forYou(() => state.project), numbers = measure(() => state.project, inMeasure, drawSeat);
+/** What the tab shown stands on, read anew. */
+function all() {
+  pickTab();
+  loading++;                                            // an answer on its way is the other tab's, or an older one
+  if (inMeasure()) return numbers.load();
+  cards.load();
+  load();
+}
 $("bossboard").href = boardUrl(state.project);
 $("bossagain").addEventListener("click", all);
 $("bossmore").addEventListener("click", () => load(true));
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
+  if (inMeasure()) return numbers.load();
   cards.load();
   if (settled()) load();
 });
 addEventListener("popstate", () => { state = readQuery(KEYS); pressed(); all(); });
+$("bosstabs").append(...tabs);
 $("bossfilters").append(...filters);
 pressed();
 loadMeta().catch((e) => showError($("bossthemeerr"), e.message));

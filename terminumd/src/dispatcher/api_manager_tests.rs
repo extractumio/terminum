@@ -212,6 +212,23 @@ async fn ac326_a_run_that_did_not_start_answered_nothing() {
     assert_eq!((count(), of_run().is_starting()), (0, false));
 }
 
+/// It is given as the run's agent takes its words, by its first hook or its first task tool; one whose run is at work has it at once.
+#[tokio::test]
+async fn ac329_an_answer_is_given_as_its_agent_takes_the_words() {
+    let (app, task, run) = with_run("boss-answer-given", 2, None);
+    answered_in(&app, &task, &run);
+    let given = || app.tasks.with(|tx| ops::rows(tx, "SELECT given_at IS NOT NULL FROM boss_answers ORDER BY row", [], |r| r.get::<_, bool>(0))).unwrap();
+    assert_eq!(given(), [false], "its agent only starts");
+    let taken = app.tasks.with(|tx| {
+        tx.execute("UPDATE runs SET pane_key = 'tmux:local:x:%1'", []).map_err(ops::sql)?;
+        crate::dispatcher::hooks::taking(tx, "tmux:local:x:%1")
+    });
+    assert_eq!((taken.unwrap(), given()), (vec![task.id.clone()], vec![true]));
+    app.tasks.with(|tx| tx.execute("DELETE FROM boss_answers", []).and_then(|_| tx.execute("DELETE FROM boss_journal", [])).map_err(ops::sql)).unwrap();
+    answered_in(&app, &task, &run);
+    assert_eq!(given(), [true], "its run is at work: it goes on with it");
+}
+
 /// The owner's Wrong finds the run's agent still starting: its first prompt is not typed, and the task says why.
 #[tokio::test]
 async fn ac326_a_run_whose_answer_was_overruled_types_nothing() {

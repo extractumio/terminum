@@ -1,39 +1,33 @@
 -- SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
--- A Boss's request for a report (terminum-boss.md AC-334); times in unix ms. Of a report's words nothing is here.
-
--- The open request of a session, one at a time, from terminumd's typing of it until its end: `title`: the session's then;
--- `turn`: the one its prompt began, `began_at`, none until its hook said so; `held_at`: when the plan's question held that
--- turn's end: what was said later is no report; `before`: the background work that ran as it was asked (JSON, the agent's
--- own IDs); `goes_on`: the turn ended and left other such work, its own; `silent`: its Boss was turned off, or the session
--- left the project: that turn is a report's still, and nobody is told of it.
-CREATE TABLE boss_asks (
-  life INTEGER PRIMARY KEY REFERENCES session_lives ON DELETE CASCADE,
+-- What a project's Boss is judged by (terminum-boss.md AC-329). A row of its spending is what its conversation's total grew
+-- by, as its hooks report it; the seat says when its Boss was first turned on, and since when its
+-- tokens, its answers, and its texts beside a human's keys, are counted: the input log's typed rows end at their last key from now on.
+CREATE TABLE boss_usage (
+  id INTEGER PRIMARY KEY,
   project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
-  conversation INTEGER NOT NULL UNIQUE REFERENCES conversations ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  asked_at INTEGER NOT NULL,
-  before TEXT NOT NULL,
-  turn TEXT,
-  began_at INTEGER,
-  held_at INTEGER,
-  goes_on INTEGER NOT NULL DEFAULT 0 CHECK (goes_on IN (0, 1)),
-  silent INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0, 1))
+  conversation TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  input INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  cache_write INTEGER NOT NULL,
+  cache_write_1h INTEGER NOT NULL,
+  cache_read INTEGER NOT NULL
 );
+CREATE INDEX boss_usage_project ON boss_usage (project, at);
+CREATE INDEX boss_usage_conversation ON boss_usage (conversation);
 
--- The background work a conversation's last ended turn left, by the agent's own IDs (JSON).
-ALTER TABLE last_turns ADD COLUMN background TEXT NOT NULL DEFAULT '[]';
+-- The Boss's own texts, of the many rows of the input log.
+CREATE INDEX inputs_boss ON inputs (project, at) WHERE sender = 'boss';
 
--- When a conversation's last turn began or ended, as its hooks said it, also once its agent ended.
-ALTER TABLE conversations ADD COLUMN turned_at INTEGER;
-UPDATE conversations SET turned_at = (SELECT at FROM last_turns WHERE conversation = conversations.id);
+ALTER TABLE boss_seats ADD COLUMN first_on INTEGER;
+ALTER TABLE boss_seats ADD COLUMN counted_from INTEGER;
+-- the earliest trace of it: the journal keeps its presses 180 days, the chapters stay
+UPDATE boss_seats SET first_on = (SELECT min(at) FROM (
+  SELECT j.at FROM boss_journal j WHERE j.project = boss_seats.project AND j.kind = 'seat' AND j.what = 'Turned on'
+  UNION ALL SELECT c.began_at FROM boss_chapters c WHERE c.project = boss_seats.project
+  UNION ALL SELECT boss_seats.started_at));
+UPDATE boss_seats SET counted_from = unixepoch() WHERE first_on IS NOT NULL;
 
--- Of a session, for its project's Boss: where its last report stands in its transcript (JSON: the conversation's number,
--- the turn's ID, when it ended, until when its words count), and how many wakes its answers to the Boss's texts made since
--- the last human's prompt there.
-ALTER TABLE boss_sessions ADD COLUMN report TEXT;
-ALTER TABLE boss_sessions ADD COLUMN replies INTEGER NOT NULL DEFAULT 0;
-
--- The last turn of a run's agent only answered such a request, which is no work of the run's; the time (ms) such requests
--- took since its last walk.
-ALTER TABLE runs ADD COLUMN report_turn INTEGER NOT NULL DEFAULT 0 CHECK (report_turn IN (0, 1));
-ALTER TABLE runs ADD COLUMN report_ms INTEGER NOT NULL DEFAULT 0;
+-- When the agent took an answer in the owner's place, long after its call where the text was kept; none: not yet, or it is
+-- from before this column, when nobody noted it. So these too are counted from counted_from on.
+ALTER TABLE boss_answers ADD COLUMN given_at INTEGER;

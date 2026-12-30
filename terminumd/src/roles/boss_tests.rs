@@ -144,7 +144,7 @@ async fn ac318_turned_off_it_has_no_tool_and_is_never_a_manager() {
 #[tokio::test]
 async fn ac318_no_manager_types_into_it_or_closes_it() {
     let (app, _) = seated("boss-hands-off");
-    app.boss.took(&app.tasks.with(seat::all).unwrap());
+    app.boss.took(&app.tasks.with(seat::all).unwrap(), &Default::default());
     app.projects.lock().restarted("tmux:local:t:", &[]);
     let words = "That is the project's Boss: only the owner types into it, and nobody closes it.";
     assert_eq!(crate::page::sessions::kill(&app, SEAT).await.unwrap_err(), words, "nor does a page");

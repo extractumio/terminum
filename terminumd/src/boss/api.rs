@@ -2,7 +2,7 @@
 //! The project window's Boss tab and the seat's menu (`terminum-boss.md` AC-318): only a signed-in page turns a Boss
 //! on or off, answers whether a landing reaches production, or restarts the seat. No tool does. And the Boss panel's
 //! Decisions (AC-321): the journal read, a remark kept with a row, an answer marked Wrong (AC-326); no route changes or
-//! deletes one. And the texts kept for sessions (AC-322), each with its Cancel.
+//! deletes one. And the texts kept for sessions (AC-322), each with its Cancel; and Measure (AC-329).
 
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
@@ -27,6 +27,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/task-projects/{id}/boss/journal", get(rows))
         .route("/api/task-projects/{id}/boss/journal/{row}/remarks", post(remark))
         .route("/api/task-projects/{id}/boss/journal/{row}/wrong", post(wrong))
+        .route("/api/task-projects/{id}/boss/measure", get(measured))
         .merge(super::cards::routes())
         .merge(super::constitution::routes())
 }
@@ -99,9 +100,25 @@ async fn rows(State(app): State<Shared>, Path(project): Path<String>, Query(aske
     let (p, found) = (project.clone(), app.tasks.journal_found());
     let read = snapshot(&app, move |tx| {
         let (rows, more) = journal::page(tx, &p, asked.show, asked.before, found)?;
-        Ok(json!({"name": crate::tasks::ops::project_place(tx, &p).ok().map(|(name, ..)| name), "rows": rows, "more": more, "kept": kept::list(tx, &p)?}))
+        Ok(json!({"name": name_of(tx, &p), "rows": rows, "more": more, "kept": kept::list(tx, &p)?}))
     }).await;
     answer(with_row(&app, &project, read))
+}
+
+/// What the Boss is judged by (AC-329).
+async fn measured(State(app): State<Shared>, Path(project): Path<String>) -> Response {
+    let p = project.clone();
+    let read = snapshot(&app, move |tx| {
+        let mut told = super::measure::numbers(tx, &p, crate::tasks::ops::now())?;
+        told["name"] = json!(name_of(tx, &p));
+        Ok(told)
+    }).await;
+    answer(with_row(&app, &project, read))
+}
+
+/// The name of `project`; none where it is deleted.
+fn name_of(tx: &Transaction, project: &str) -> Option<String> {
+    crate::tasks::ops::project_place(tx, project).ok().map(|(name, ..)| name)
 }
 
 /// The owner marks the Boss's answer of a row Wrong (AC-326).

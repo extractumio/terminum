@@ -106,12 +106,12 @@ impl std::ops::Add for Totals {
 }
 
 /// Whether a total fell since `seen`: a /clear began anew.
-fn fell(seen: Totals, now: Totals) -> bool {
+pub(crate) fn fell(seen: Totals, now: Totals) -> bool {
     now.fields().iter().zip(seen.fields()).any(|(n, s)| *n < s)
 }
 
 /// What grew since `seen`; all of `now` when a total fell, nothing when nothing grew.
-fn grown(seen: Totals, now: Totals) -> Totals {
+pub(crate) fn grown(seen: Totals, now: Totals) -> Totals {
     if fell(seen, now) {
         return now;
     }

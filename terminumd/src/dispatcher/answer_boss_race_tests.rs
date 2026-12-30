@@ -172,3 +172,29 @@ async fn ac327_a_text_worded_before_the_owner_said_production_is_worded_anew() {
     b.beat().await;
     assert_eq!(b.prompts(1).await, format!("PROMPT:From the project's Boss, not the human.|{}|{TEXT}", crate::boss::led::SECOND_LINE));
 }
+
+/// The input log says of a text what went in: nothing where tmux refused the paste, so it is none of the Boss's texts
+/// (terminum-boss.md AC-329); else the text, at the time of its paste.
+#[tokio::test]
+async fn ac329_a_paste_tmux_refused_is_logged_as_nothing_sent() {
+    let logged = |b: &Billing| b.stage.app.tasks.with(|tx| crate::tasks::ops::rows(tx, "SELECT bytes, ended - at, error IS NOT NULL FROM inputs WHERE sender = 'boss'", [],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)))).unwrap();
+    let row = async |b: &Billing| {
+        for _ in 0..500 {
+            if !logged(b).is_empty() { break }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        logged(b)
+    };
+    let b = Billing::new("log-refused", "claude", "").await;
+    b.stage.forgotten();
+    b.stage.marked("claude conv-1 t1 over");
+    let said = b.meanwhile(async { b.stage.marked("claude conv-1 t2 asked") }).await;
+    assert!(said.as_ref().is_ok_and(|s| s.contains("tmux did not take the paste")), "{said:?}");
+    assert_eq!(row(&b).await, [(0, 0, true)]);
+    let b = Billing::new("log-taken", "claude", "").await;
+    b.later();
+    assert!(b.call(json!({"session": b.stage.key(), "text": TEXT})).await.unwrap().starts_with("Typed into "));
+    let taken = row(&b).await;
+    assert!(matches!(taken[..], [(bytes, took, false)] if bytes > TEXT.len() as i64 && took > 0), "its Enter came after its paste: {taken:?}");
+}

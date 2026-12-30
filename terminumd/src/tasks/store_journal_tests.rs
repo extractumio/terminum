@@ -118,3 +118,25 @@ fn ac327_an_upgrade_counts_what_it_does_not_know_as_the_boss_s_work() {
     assert_eq!(read(&conn, "SELECT commit_sha FROM boss_commits"), ["had-sha"]);
     assert_eq!(read(&conn, "SELECT task FROM run_waits WHERE body = 'not json' ORDER BY task"), ["had-3", "none-3"], "what cannot be read stands as it was, and stops no upgrade");
 }
+
+/// A Boss turned on before the upgrade: its first day is the earliest trace of it, while the journal lost its first press; what it
+/// spends, and its texts beside a human's keys, count from the upgrade on (AC-329).
+#[test]
+fn ac329_an_upgrade_finds_a_boss_s_first_day() {
+    let path = crate::testutil::fresh_dir("measure-upgrade").join("kanban.sqlite");
+    let mut conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let before = MIGRATIONS.iter().position(|m| m.contains("CREATE TABLE boss_usage")).expect("its migration");
+    upgrade(&mut conn, &path, &MIGRATIONS[..before]).unwrap();
+    for project in ["old", "press", "never"] {
+        conn.execute_batch(&format!("INSERT INTO projects (id, name, color, dir, place) VALUES ('{project}', '{project}', 1, '/w', 0)")).unwrap();
+    }
+    conn.execute_batch("INSERT INTO boss_seats (project, state, started_at) VALUES ('old', 'on', 900), ('press', 'off', NULL), ('never', 'off', NULL);
+        INSERT INTO boss_chapters (project, session, cause, began_at) VALUES ('old', 's', 'turned on', 100);
+        INSERT INTO boss_journal (project, at, kind, what) VALUES ('old', 800, 'seat', 'Turned on'), ('press', 70, 'seat', 'Turned on'), ('press', 80, 'seat', 'Turned off');
+        INSERT INTO tasks (id, number, project, status, severity, rank, owner, updated_at, title, body) VALUES ('t', 1, 'old', 'TODO', 'P2', 1, 'human', 1, 't', '');
+        INSERT INTO boss_answers (row, project, task, question, rule) SELECT id, project, 't', 'q', 'r' FROM boss_journal WHERE project = 'old'").unwrap();
+    upgrade(&mut conn, &path, &MIGRATIONS).unwrap();
+    assert_eq!(read(&conn, "SELECT project || ' ' || coalesce(first_on, 'none') || ' ' || (coalesce(counted_from, 0) > 900) FROM boss_seats ORDER BY project"), ["never none 0", "old 100 1", "press 70 1"]);
+    assert_eq!(read(&conn, "SELECT coalesce(given_at, 'unknown') FROM boss_answers"), ["unknown"], "its call is not the time it was given");
+}
