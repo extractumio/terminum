@@ -457,7 +457,8 @@ Scenario: AC-132 happy path — a host stops answering
 
 Scenario: AC-132 happy path — actions and typing on a stalled host
   Given the user typed into, or asked for a window on, a host that stalled, and moved to a local pane
-  Then what waits for that host waits alone, in order, each server's own queue; the local pane takes keys at once
+  Then window actions wait in order on that server alone
+  And within the page's typing limit the local pane takes keys at once while that host waits, with typing ordered per pane (terminum.md AC-03)
   And a window that arrives late from the host does not take the user away from the pane moved to
 
 Scenario: AC-132 happy path — a slow link is not a dead one
