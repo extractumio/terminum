@@ -95,9 +95,9 @@ fn queue(app: &Shared, page: &Arc<Page>, mut item: Typed) {
         return;
     }
     let key = item.key.clone();
-    let way = Way { server: item.server.clone(), seat: app.boss.seat_of(&key) };
+    let way = Way::new(&item, app.boss.seat_of(&key));
     if item.mouse.is_empty() {
-        app.inputs.human(&key);                        // before they wait behind another pane's: no act goes in first
+        app.inputs.human(&key);                        // before they wait for the pane: no act goes in first
     }
     let taken = if way.seat.is_some() {
         item.page = Some(page.clone());
@@ -145,6 +145,9 @@ async fn run(app: Shared, page: Arc<Page>, way: Way) {
         // before their turn comes: a server that has the pane's ID by then may be another, started anew
         let client = server.client(&pane);
         let held = if keys { app.inputs.human_queue(&server, &pane, &key).await } else { server.typing(&pane).lock_owned().await };
+        if way.seat.is_none() && page.is_closed() {
+            continue; // the page closed while waiting for the pane
+        }
         // the owner's words for a Boss's seat that waited for its new conversation (terminum-boss.md AC-325)
         let late = way.seat.as_deref().filter(|project| late::is_late(&app, project, at.elapsed()));
         let mut logged = Vec::new();                   // for the input log, once the lock is let go (AC-147)
@@ -415,7 +418,7 @@ pub(crate) mod tests {
         assert!(matches!(&runs[2], Run::Keys(data, recs) if data == "tail" && recs.is_empty()));
     }
 
-    /// terminum-boss.md AC-322: a key that waits behind another pane's paste holds back what terminumd would type there.
+    /// terminum-boss.md AC-322: a key that waits behind a paste holds back what terminumd would type there.
     #[tokio::test]
     async fn ac322_a_key_counts_as_the_human_s_from_the_moment_it_waits() {
         let (root, app) = crate::testutil::app("typing-waits");
