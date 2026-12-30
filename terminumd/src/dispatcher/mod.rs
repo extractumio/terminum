@@ -81,7 +81,7 @@ pub(crate) async fn tell_task_run(app: &crate::app::Shared, task: &str, text: St
     true
 }
 pub use start::resume_words;
-pub(crate) use gate::{has_stray, human_at, read as read_screen, seat::{by_hand_since, human_since, type_into as type_into_seat, Keys, Miss as SeatMiss}, session::{front, human_there, type_into as type_into_session, Front, Missed, takes_only_its_prompt, ANOTHER}, MAY_STAND};
+pub(crate) use gate::{has_stray, human_at, read as read_screen, seat::{by_hand_since, hand_since, human_since, type_into as type_into_seat, Keys, Miss as SeatMiss}, session::{front, human_there, type_into as type_into_session, Front, Missed, takes_only_its_prompt, ANOTHER}, MAY_STAND};
 pub use walk::run as walking;
 
 /// The walk's beat; a gap over GAP adds nothing to a clock (AC-131).

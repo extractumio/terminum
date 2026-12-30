@@ -24,6 +24,7 @@ use crate::tasks::ops::{self, sql, Task};
 pub(super) use facts::named;
 pub(super) use find::{find, over, turned_on, unanswered, UNANSWERED};
 pub(super) use give::{give, ours};
+pub(crate) use find::in_front;
 pub(crate) use give::{handed, heard, Offer};
 pub(super) use quiet::Looked;
 
@@ -47,16 +48,21 @@ pub(crate) enum Kind {
     Held,
     /// the owner's answer to a card (AC-326)
     Card,
+    /// the owner's Decline of a card's call (AC-333)
+    Declined,
+    /// a card's call whose 7 days passed with no press
+    Late,
     /// a request for a report closed: given, or why not (AC-334)
     Report,
 }
 
 impl Kind {
-    const ALL: [Kind; 7] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card, Kind::Report];
+    const ALL: [Kind; 9] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card, Kind::Declined, Kind::Late, Kind::Report];
 
     /// As the store and `about` name it.
     fn word(self) -> &'static str {
-        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card", Kind::Report => "report" }
+        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card",
+            Kind::Declined => "declined", Kind::Late => "late", Kind::Report => "report" }
     }
 
     /// As its row of the journal says it.
@@ -68,13 +74,15 @@ impl Kind {
             Kind::Remark => "The owner's remark",
             Kind::Held => "Landing held",
             Kind::Card => "The owner's answer",
+            Kind::Declined => "The owner declined",
+            Kind::Late => "A card's 7 days passed",
             Kind::Report => "Report closed",
         }
     }
 
     /// Whether it is the owner's own word: never dropped, never left out.
     fn owners(self) -> bool {
-        matches!(self, Kind::Remark | Kind::Card)
+        matches!(self, Kind::Remark | Kind::Card | Kind::Declined)
     }
 }
 
@@ -154,7 +162,16 @@ pub(crate) fn held(tx: &Transaction, project: &str, key: &str, commit: &str, now
 
 /// The owner answered card `card`, `about` it, with `answer`: their word, kept with the wake as a remark's is.
 pub(super) fn answered(tx: &Transaction, project: &str, card: i64, about: &str, answer: &str, at: i64) -> Result<(), String> {
-    raise(tx, project, &Event { kind: Kind::Card, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about, "text": answer}), at }, at).map(drop)
+    of_card(tx, project, Kind::Card, json!({"card": card, "of": about, "text": answer}), at)
+}
+
+/// The call of card `card`, `about` it, runs no more: `why`, Declined or Late.
+pub(super) fn not_run(tx: &Transaction, project: &str, card: i64, about: &str, why: Kind, at: i64) -> Result<(), String> {
+    of_card(tx, project, why, json!({"card": card, "of": about}), at)
+}
+
+fn of_card(tx: &Transaction, project: &str, kind: Kind, data: Value, at: i64) -> Result<(), String> {
+    raise(tx, project, &Event { kind, of: data["card"].to_string(), stay: None, session: None, task: None, data, at }, at).map(drop)
 }
 
 /// The request `open` for a report closed at `at` (unix ms), as `data` says, by the `end` of its turn or before it: its
@@ -263,7 +280,7 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
                 AND NOT EXISTS (SELECT 1 FROM session_stays n WHERE n.life = l.id AND n.id > s.id AND n.project <> ?2))";
             (!there(tx, its, (wake.stay, project))?).then_some("the session went to another project")
         }
-        Kind::Remark | Kind::Card => None,
+        Kind::Remark | Kind::Card | Kind::Declined | Kind::Late => None,
     })
 }
 

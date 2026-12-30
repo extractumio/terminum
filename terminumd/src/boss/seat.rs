@@ -199,6 +199,7 @@ pub fn change(tx: &Transaction, project: &str, to: &Change) -> Result<(), String
                 (project, State::Ending.word())).map_err(sql)?;
             super::kept::turned_off(tx, project)?;
             super::reports::turned_off(tx, project)?;
+            super::acts::turned_off(tx, project, ops::now())?;
             journal::seat(tx, project, "Turned off", "by the owner", ops::now())
         }
     }

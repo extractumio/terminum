@@ -182,11 +182,11 @@ pub(super) fn printed(tx: &rusqlite::Transaction, project: &str, told: &Told, (c
 }
 
 /// The facts for the prompt hook `ev` of the seat's pane `key`, and the number its receipt says: once, and only where the
-/// prompt is terminumd's words in the conversation they were typed for. Another prompt there has none, and ends the offer.
+/// prompt is terminumd's words, by its record of typing them (AC-333), in the conversation they were typed for. Another prompt there has none, and ends the offer.
 pub(crate) fn handed(app: &Shared, key: &str, ev: &Value) -> Option<(String, u64)> {
     let mut offers = app.boss.offers.lock();
     let offer = offers.get_mut(key).filter(|o| o.handed.is_none())?;
-    if !ev["prompt"].as_str().is_some_and(|prompt| same_prompt(offer.words, prompt)) || ev["session"].as_str() != Some(offer.conversation.as_str()) {
+    if !app.boss.turns.ours(key) || !ev["prompt"].as_str().is_some_and(|prompt| same_prompt(offer.words, prompt)) || ev["session"].as_str() != Some(offer.conversation.as_str()) {
         offers.remove(key);
         return None;
     }

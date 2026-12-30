@@ -258,6 +258,7 @@ Scenario: AC-162 happy path — the project's manager's words are its own
   When the manager runs S_TERM-38, a FAILED task of SCH-1, with run_task {message: "be brief"} (terminum-agents.md AC-179)
   Then its prompt begins "The project's manager's message: be brief", then "The project's manager ran task S_TERM-38 again: Nightly deps check. A task of terminum's schedule SCH-1 …, set by the project's manager."
   And no prompt of a manager's schedule or run says "set by a human" or "The human ran"
+  And a project's Boss is named the same way, "the project's Boss", where it set the schedule or ran it (terminum-boss.md AC-333), and its bounds end the prompt
   But "set by" names the schedule's last author: once the human saves SCH-1, its prompts say "set by a human"; the human's RUN of its task still begins "The human ran task …"
 
 Scenario: AC-162 happy path — the result

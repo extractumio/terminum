@@ -3,6 +3,7 @@
 //! wake the one beat here, which alone starts, restarts and ends a seat's agent; who calls from a seat is
 //! roles/boss.rs's.
 
+pub(crate) mod acts;
 pub(crate) mod answers;
 mod api;
 pub(crate) mod brief;
@@ -20,6 +21,7 @@ mod row;
 pub(crate) mod seat;
 pub(crate) mod start;
 mod texts;
+pub(crate) mod turns;
 pub(crate) mod typing;
 pub(crate) mod wakes;
 
@@ -99,6 +101,8 @@ pub struct Boss {
     chapters: chapters::Chapters,
     /// what the owner's pages typed for the seats, in one lane each: whichever page of theirs typed it
     pub(crate) lanes: Mutex<crate::page::typing::Queue>,
+    /// whose the turn of each seat's agent is (AC-333)
+    pub(crate) turns: turns::Turns,
     /// the briefs answered whose conversation did not go on yet, by project (AC-320)
     answered: Mutex<brief::Answers>,
     /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane

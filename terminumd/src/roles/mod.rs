@@ -15,6 +15,7 @@ use crate::tasks::voice::Voice;
 
 mod agents;
 pub(crate) mod boss;
+pub(crate) mod bossact;
 mod bossask;
 pub(crate) mod bossasked;
 mod bossfiles;
@@ -23,6 +24,7 @@ mod bossknows;
 pub(crate) mod bosspast;
 mod bossread;
 mod bosssend;
+pub(crate) mod bossturn;
 pub mod peer;
 mod schedules;
 mod sessions;
@@ -315,7 +317,7 @@ pub async fn run(app: &Shared, actor: &Actor, tool: &str, args: &Value) -> Resul
         "list_sessions" => sessions::list(app, actor).await,
         "get_session" => sessions::get(app, actor, args).await,
         "send_to_session" => sessions::send(app, actor, args).await,
-        "close_session" => sessions::close(app, actor, args).await,
+        "close_session" => sessions::close(app, actor, args, false).await,
         "get_project_setup" => setup::get(app, actor).await,
         "update_project_setup" => setup::change(app, actor, args).await,
         "set_supervisor_charter" => setup::charter(app, actor, args).await,

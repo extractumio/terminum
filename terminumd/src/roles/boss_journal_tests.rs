@@ -66,7 +66,7 @@ async fn ac321_an_act_refused_is_a_row_whoever_refuses_it() {
         let row = row(&app, &mut seen);
         assert_eq!((row.2, row.3.as_deref(), row.4.as_deref()), (kept, Some("refused"), Some("why is required: one line the owner will read.")));
     }
-    let not_his = "Not run: this turn is not the owner's.";
+    let not_his = crate::roles::boss::tests::NOT_HIS;
     for (tool, args, subject, said) in [
         ("stop_task", json!({"id": task}), Some(task.as_str()), not_his.to_string()),
         ("update_task", json!({"id": task, "archive": "yes", "reason": "old"}), Some(&task), not_his.into()),
@@ -111,7 +111,7 @@ async fn ac321_a_refusal_s_row_holds_no_argument_s_text() {
     }
     // a value its tool lists, a task's ID and a pool agent's name stay
     let words = app.tasks.with(|tx| {
-        let call = Call { key: SEAT.into(), project: "api".into(), other: false, tool: "update_task".into(), args: json!({"id": task, "severity": "P1", "agent": "Opus", "title": "is"}), why: None };
+        let call = Call { key: SEAT.into(), project: "api".into(), other: false, word: crate::roles::bossturn::Word::Own, tool: "update_task".into(), args: json!({"id": task, "severity": "P1", "agent": "Opus", "title": "is"}), why: None };
         without_text(tx, &call, &format!("{task} is P1 on Opus, this is not"))
     }).unwrap();
     assert_eq!(words, format!("{task} … P1 on Opus, this … not"));
@@ -188,7 +188,7 @@ async fn ac321_a_run_that_failed_at_its_start_is_said_to_be_made() {
 async fn ac321_a_run_that_only_waits_can_be_undone() {
     let (app, task) = seated("journal-waits");
     let lasting = |said: &'static str| app.tasks.with(|tx| {
-        let call = Call { key: SEAT.into(), project: "api".into(), other: false, tool: RUN.into(), args: json!({"id": task}), why: FOR.map(str::to_string) };
+        let call = Call { key: SEAT.into(), project: "api".into(), other: false, word: crate::roles::bossturn::Word::Own, tool: RUN.into(), args: json!({"id": task}), why: FOR.map(str::to_string) };
         let row = opened(tx, &call, None, None)?;
         ended(tx, row, &call, Ok(format!("{task}{said}")), (super::super::super::last_event(tx)?, last_run(tx)?))?;
         tx.query_row("SELECT outcome, lasting FROM boss_journal WHERE id = ?1", [row], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).map_err(sql)

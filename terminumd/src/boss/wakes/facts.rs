@@ -121,6 +121,10 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
         Kind::Silent => (Vec::new(), None),
         Kind::Remark => (vec![owners(data, &format!("a remark of {} on row {} of your journal", stamp(wake.at), data["row"]))], None),
         Kind::Card => (vec![owners(data, &format!("the answer of {} to your card {}", stamp(wake.at), data["card"]))], None),
+        Kind::Declined | Kind::Late => {
+            let what = if wake.kind == Kind::Late { "7 days passed with no press on".into() } else { format!("The owner declined, {},", stamp(wake.at)) };
+            (vec![format!("{what} your card {} ({}): its call was not run.", data["card"], short(data["of"].as_str().unwrap_or_default()))], None)
+        }
         Kind::Held => (vec![held(tx, project, data)?], None),
     };
     let subs = if wake.kind == Kind::Silent { quiet::still(tx, data)? } else { Vec::new() };

@@ -25,6 +25,11 @@ pub fn fired(tx: &Transaction, s: &Schedule, (due, missed): (i64, i64), task: Op
     Ok(tx.last_insert_rowid())
 }
 
+/// `schedule`'s newest firing that made a task, by its clock or a press.
+pub fn last_run(tx: &Transaction, schedule: &str) -> Result<Option<i64>, String> {
+    tx.query_row("SELECT max(id) FROM schedule_fires WHERE schedule = ?1 AND task IS NOT NULL", [schedule], |r| r.get(0)).map_err(sql)
+}
+
 /// A firing's task started, or waits for room, with what it was sent (none: not known), kept for the Scheduled page, as
 /// a run's own prompt goes once it is taken (AC-164). One whose program ended before this was written stays failed.
 pub fn fire_started(tx: &Transaction, fire: i64, prompt: Option<&str>) -> Result<(), String> {

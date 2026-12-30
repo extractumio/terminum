@@ -47,6 +47,9 @@ pub(crate) struct New<'a> {
     pub lasting: bool,
     /// the row of the look in whose turn it is made (AC-324)
     pub look: Option<i64>,
+    /// on the owner's word: "turn", his own, or "confirm", a card's, whose exact `call` it keeps (AC-333)
+    pub owner: Option<&'a str>,
+    pub call: Option<&'a str>,
 }
 
 /// `text` on one line of at most `most` characters, with no control character and no secret.
@@ -54,12 +57,14 @@ pub(crate) fn line(text: &str, most: usize) -> String {
     clean(text).lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ").chars().take(most).collect()
 }
 
+pub(crate) const ENDED: &str = "Not done: its row of the Boss's journal has ended.";
+
 /// Opens a row before what it tells of happens: its ID.
 pub(crate) fn open(tx: &Transaction, project: &str, new: &New, at: i64) -> Result<i64, String> {
     let why = new.why.map(|w| line(w, crate::roles::boss::WHY_MOST));
     let session = new.session.map(|s| line(s, SESSION_MOST));
-    tx.execute("INSERT INTO boss_journal (project, at, kind, what, task, session, why, typed, lasting, look) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        (project, at, new.kind, new.what, new.task, session, why, new.typed.map(crate::sent::redact), new.lasting, new.look)).map_err(sql)?;
+    tx.execute("INSERT INTO boss_journal (project, at, kind, what, task, session, why, typed, lasting, look, owner, call) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        (project, at, new.kind, new.what, new.task, session, why, new.typed.map(crate::sent::redact), new.lasting, new.look, new.owner, new.call)).map_err(sql)?;
     Ok(tx.last_insert_rowid())
 }
 
@@ -82,9 +87,14 @@ pub(crate) fn end(tx: &Transaction, row: i64, outcome: Outcome, words: &str, mad
         WHERE id = ?1 AND outcome IS NULL", (row, word, line(words, RESULT_MOST), made, outcome == Outcome::Done, at)).map(|n| n == 1).map_err(sql)
 }
 
+/// Whether the call of `row` runs on the owner's word: in his turn, or at his Confirm (AC-333).
+pub(crate) fn on_his_word(tx: &Transaction, row: i64) -> Result<bool, String> {
+    tx.query_row("SELECT owner IS NOT NULL FROM boss_journal WHERE id = ?1", [row], |r| r.get(0)).map_err(sql)
+}
+
 /// The end of the row of an act that is one transaction, in it: without its row the act is not kept.
 pub(crate) fn done(tx: &Transaction, row: i64, words: &str, made: Option<&str>, at: i64) -> Result<(), String> {
-    if end(tx, row, Outcome::Done, words, made, at)? { Ok(()) } else { Err("Not done: its row of the Boss's journal has ended.".into()) }
+    if end(tx, row, Outcome::Done, words, made, at)? { Ok(()) } else { Err(ENDED.into()) }
 }
 
 /// An event of `project`'s seat about to happen: its row, to be ended once it has.
@@ -108,22 +118,30 @@ pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     tx.execute("DELETE FROM boss_journal WHERE at <= ?1", [old]).map_err(sql)
 }
 
-/// Every row and remark as one number, none before the journal's own migration: an upgrade leaves it as it was, or
-/// fails (tasks/store.rs).
-pub(crate) fn print(conn: &Connection) -> rusqlite::Result<Option<u64>> {
+/// Every row and remark with all their columns, as one number.
+#[derive(PartialEq)]
+pub(crate) struct Seal {
+    columns: [String; 2],
+    all: u64,
+}
+
+/// The journal's seal, over the columns it had at `before`; none before its own migration. An upgrade leaves it as it was,
+/// or fails (tasks/store.rs).
+pub(crate) fn seal(conn: &Connection, before: Option<&Seal>) -> rusqlite::Result<Option<Seal>> {
     if conn.query_row("SELECT 1 FROM sqlite_master WHERE name = 'boss_journal'", [], |_| Ok(())).optional()?.is_none() {
         return Ok(None);
     }
+    let of = |table: &str| conn.query_row("SELECT group_concat(name) FROM (SELECT name FROM pragma_table_info(?1) ORDER BY cid)", [table], |r| r.get(0));
+    let columns = match before { Some(was) => was.columns.clone(), None => [of("boss_journal")?, of("boss_remarks")?] };
     let mut all = DefaultHasher::new();
-    for rows in ["SELECT json_array(id, project, at, kind, what, task, session, why, typed, outcome, result, lasting, ended_at) FROM boss_journal ORDER BY id",
-        "SELECT json_array(id, row, text, at) FROM boss_remarks ORDER BY id"] {
-        let mut st = conn.prepare(rows)?;
+    for (table, columns) in ["boss_journal", "boss_remarks"].into_iter().zip(&columns) {
+        let mut st = conn.prepare(&format!("SELECT json_array({columns}) FROM {table} ORDER BY id"))?;
         let mut rows = st.query([])?;
         while let Some(row) = rows.next()? {
             row.get::<_, String>(0)?.hash(&mut all);
         }
     }
-    Ok(Some(all.finish()))
+    Ok(Some(Seal { columns, all: all.finish() }))
 }
 
 /// The panel's filters.
@@ -151,43 +169,56 @@ impl Show {
 }
 
 /// A page of `project`'s rows, newest first, from below `before`, each with the owner's remarks; and whether more
-/// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start; a wake's
+/// follow. One with no end is `running`, or `unknown` where it is none of this terminumd's, whose first follows `found`; a wake's
 /// `waits`. An answer's in the owner's place has its `answer`: the question, the rule, how it was reversed (AC-326). A look's row has its `tokens`, an act's the time of the `look` in whose turn it was made (AC-324).
-pub(crate) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
-    let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, up)?;
+/// One on the owner's word has its `owner`, and a card's its `call` (AC-333).
+pub(crate) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, found: i64) -> Result<(Vec<Value>, bool), String> {
+    let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, found)?;
     let more = rows.len() > PAGE;
     rows.truncate(PAGE);
     Ok((rows, more))
 }
 
+/// The newest row: one with no end up to it, as a terminumd finds the store at its start, never gets one.
+pub(crate) fn last(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("SELECT coalesce(max(id), 0) FROM boss_journal", [], |r| r.get(0))
+}
+
+/// What `row` says of its end: as it `ended`, else whether one may still come: to one after `found`, the last before this
+/// terminumd.
+pub(super) fn outcome(ended: Option<String>, row: i64, found: i64) -> String {
+    ended.unwrap_or_else(|| if row <= found { "unknown" } else { "running" }.into())
+}
+
 /// `project`'s rows that `which` names, the newest first, `most` of them; -1: all.
-fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Result<Vec<Value>, String> {
+fn read(tx: &Transaction, project: &str, which: &str, most: i64, found: i64) -> Result<Vec<Value>, String> {
     let query = format!("SELECT id, at, kind, what, task, session, why, typed, outcome, result, lasting, (SELECT json_group_array(json_object('id', r.id, 'text', r.text, 'at', r.at)
           ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id),
           (SELECT json_object('input', l.input, 'cache_read', l.cache_read, 'cache_write', l.cache_write, 'output', l.output) FROM boss_looks l WHERE l.row = boss_journal.id AND l.output IS NOT NULL),
-          (SELECT l.at FROM boss_journal l WHERE l.id = boss_journal.look), {} FROM boss_journal
+          (SELECT l.at FROM boss_journal l WHERE l.id = boss_journal.look), {}, owner, call FROM boss_journal
         WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2", super::answers::of_row());
     ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
-        let at: i64 = r.get(1)?;
+        let id: i64 = r.get(0)?;
         let kind = text(2)?;
-        let open = if kind.as_deref() == Some(WAKE) { "waits" } else if at < up { "unknown" } else { "running" };
-        let outcome = text(8)?.unwrap_or_else(|| open.into());
-        Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": kind, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
+        let ended = text(8)?.or_else(|| (kind.as_deref() == Some(WAKE)).then(|| "waits".into()));
+        let outcome = outcome(ended, id, found);
+        Ok(json!({"id": id, "at": r.get::<_, i64>(1)?, "kind": kind, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
             "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default(),
             "tokens": text(12)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()), "look": r.get::<_, Option<i64>>(13)?,
-            "answer": text(14)?.and_then(|a| serde_json::from_str::<Value>(&a).ok())}))
+            "answer": text(14)?.and_then(|a| serde_json::from_str::<Value>(&a).ok()),
+            "owner": text(15)?, "call": text(16)?.and_then(|c| serde_json::from_str::<Value>(&c).ok())}))
     })
 }
 
 /// `project`'s rows from `from` on for a brief (AC-320), the oldest first; over `most` characters of JSON the oldest are
 /// left out: how many.
-pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, up: i64) -> Result<(Vec<Value>, usize), String> {
-    let mut rows = read(tx, project, &format!("at >= {from}"), -1, up)?;
+pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, found: i64) -> Result<(Vec<Value>, usize), String> {
+    let mut rows = read(tx, project, &format!("at >= {from}"), -1, found)?;
     let (all, mut size) = (rows.len(), 0);
     for (n, row) in rows.iter_mut().enumerate() {
         if let Some(fields) = row.as_object_mut() {
-            fields.retain(|name, value| !["id", "lasting", "tokens", "look"].contains(&name.as_str()) && !value.is_null() && *value != json!([]));
+            fields.retain(|name, value| !["id", "lasting", "tokens", "look", "call"].contains(&name.as_str()) && !value.is_null() && *value != json!([]));
         }
         row["at"] = json!(stamp(row["at"].as_i64().unwrap_or_default()));
         for remark in row.get_mut("remarks").and_then(Value::as_array_mut).into_iter().flatten() {

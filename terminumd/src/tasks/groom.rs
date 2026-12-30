@@ -25,7 +25,8 @@ fn agents(tx: &Transaction, who: &Who, t: &Task) -> Result<(), String> {
 }
 
 /// update_task: what it says, and the tasks whose cards change (a parent left or joined too).
-pub(super) fn update(tx: &Transaction, who: &Who, args: &Value, at: i64) -> Result<(String, Vec<String>), String> {
+/// `by_owner`: a Boss's call on its owner's own word (terminum-boss.md AC-333).
+pub(super) fn update(tx: &Transaction, who: &Who, args: &Value, by_owner: bool, at: i64) -> Result<(String, Vec<String>), String> {
     let id = arg(args, "id")?;
     let t = visible(tx, who, id)?;
     if crate::supervisor::design_gates::reviews::is_card(tx, &t.key)? {
@@ -43,7 +44,7 @@ pub(super) fn update(tx: &Transaction, who: &Who, args: &Value, at: i64) -> Resu
             return Err("archive goes alone, with its reason.".into());
         }
         let reason = reason.ok_or("Give the reason it leaves the board.")?;
-        return archive(tx, who, &t, &reason, at);
+        return archive(tx, who, &t, &reason, by_owner, at);
     }
     if change.is_none() {
         return Err("Give severity, parent, title, text, type, external_link, target or archive.".into());
@@ -96,14 +97,14 @@ pub(super) fn link(tx: &Transaction, who: &Who, args: &Value, at: i64) -> Result
     Ok((format!("{} is {} {id}'s {}.", other.id, if remove { "out of" } else { "in" }, attrs::said(list)), vec![t.id]))
 }
 
-/// An agents' task off the board, its reason a comment; its DONE subtasks go with it, as when it
+/// An agents' task, or any on its owner's word, off the board, its reason a comment; its DONE subtasks go with it, as when it
 /// archives itself (AC-118); a human brings it back from the Archived list.
-fn archive(tx: &Transaction, who: &Who, t: &Task, reason: &str, at: i64) -> Result<(String, Vec<String>), String> {
+fn archive(tx: &Transaction, who: &Who, t: &Task, reason: &str, by_owner: bool, at: i64) -> Result<(String, Vec<String>), String> {
     let id = &t.id;
     if t.archived_at.is_some() {
         return Ok((format!("{id} is archived already."), Vec::new()));
     }
-    agents(tx, who, t)?;
+    if by_owner { not_run_elsewhere(tx, who, t)?; } else { agents(tx, who, t)?; }
     if crate::dispatcher::runs::holding(tx, &t.key)?.is_some() {
         return Err(super::closeout::held(id, &t.status));
     }

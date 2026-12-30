@@ -10,6 +10,7 @@ use crate::boss::{answers::Answer, led};
 use crate::dispatcher::api::Asked;
 use crate::dispatcher::{runs, waits};
 use crate::tasks::api::store;
+use crate::tasks::recheck::said;
 use crate::tasks::{agents, ops};
 use crate::tasks::voice::Voice;
 
@@ -62,8 +63,8 @@ pub(super) async fn run_by(app: &Shared, actor: &Actor, args: &Value, by_rule: O
     }).await?;
     let comment = args["comment"].as_str().map(crate::plans::rules::clean).filter(|c| !c.trim().is_empty());
     let comment = match &by_rule {
-        Some(answer) => Some(answer.said(&comment.ok_or("comment is required with question: the answer its agent reads.")?)),
-        None => comment,
+        Some(answer) if !answer.is_his() => Some(answer.said(&comment.ok_or("comment is required with question: the answer its agent reads.")?)),
+        _ => comment,
     };
     let name = agent.as_ref().map(|a| a.name.clone());
     let led = led::caller(app, &actor.key).await?;
@@ -121,17 +122,19 @@ pub(super) async fn promote_queued(app: &Shared, actor: &Actor, args: &Value, su
             let event = ops::log(tx, &t.key, &b.user, "why", &format!("{} moved it to the front of {}'s queue.", b.name, a.name), None, at)?;
             if supervised { crate::supervisor::action_tasks::record_run(tx, &t, Some(&b.key), &event, "", at)?; }
         }
-        Ok(Some((t.id, a.name, moved, front > 0)))
+        let done = said(tx, format!("{} {} at the front of {}'s queue{}. It starts when there is room.", t.id, if moved { "is now" } else { "is already" }, a.name, if front > 0 { ", behind its schedules' tasks" } else { "" }))?;
+        Ok(Some((t.id, moved, done)))
     }).await?;
-    let (id, name, moved, behind) = result.ok_or(crate::supervisor::breakers::NOT_DONE)?;
+    let (id, moved, done) = result.ok_or(crate::supervisor::breakers::NOT_DONE)?;
     if moved { crate::tasks::api::told(app, &id); }
-    Ok(format!("{id} {} at the front of {name}'s queue{}. It starts when there is room.", if moved { "is now" } else { "is already" }, if behind { ", behind its schedules' tasks" } else { "" }))
+    Ok(done)
 }
 
 pub async fn stop_task(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let id = arg(args, "id")?.to_string();
     let why = reason(args, "why")?;
     let (scope, actor) = (actor.clone(), actor.clone());
+    let words = |ids: &[String]| format!("Stopped: {}. It waits in TODO; its slot is free. Its window stays, and an agent still working there goes on: close_session ends it.", ids.join(", "));
     let stopped = crate::dispatcher::letgo::gave_up_checked(app, &id, crate::dispatcher::letgo::Giver::Manager, move |tx, wanted| {
         in_project(tx, &scope, wanted)?;
         // stopped, its run's tasks would leave the queue: one held there is the owner's to take out (terminum-boss.md AC-327)
@@ -143,9 +146,9 @@ pub async fn stop_task(app: &Shared, actor: &Actor, args: &Value) -> Result<Stri
             ops::log(tx, &key, &actor.user, "why", &format!("{} stopped it.", actor.name), None, at)?;
             crate::tasks::comments::comment_as(tx, &actor.user, Some(Voice::of(&actor.user)), id, &why, at)?;
         }
-        Ok(())
+        said(tx, words(ids)).map(drop)
     }).await?;
-    Ok(format!("Stopped: {}. It waits in TODO; its slot is free. Its window stays, and an agent still working there goes on: close_session ends it.", stopped.join(", ")))
+    Ok(words(&stopped))
 }
 
 pub async fn dashboard(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
@@ -165,7 +168,7 @@ fn reason(args: &Value, key: &str) -> Result<String, String> {
 }
 
 /// The project `named` names: its ID letters, its name, or its key; Default is no project to move to.
-fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, String), String> {
+pub(super) fn project_named(tx: &rusqlite::Transaction, named: &str) -> Result<(String, String), String> {
     let all = ops::rows(tx, "SELECT id, name, prefix FROM projects WHERE is_default = 0 ORDER BY place", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?;
     all.iter().find(|(id, name, prefix)| id == named || prefix.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(named)) || name.eq_ignore_ascii_case(named))
         .map(|(id, name, _)| (id.clone(), name.clone()))
@@ -179,7 +182,7 @@ pub async fn move_task_to_project(app: &Shared, actor: &Actor, args: &Value) -> 
     let (id, named) = (arg(args, "id")?.to_string(), arg(args, "project")?.to_string());
     let reason = reason(args, "reason")?;
     let b = actor.clone();
-    let (was, moved, kids, name) = store(app, move |tx| {
+    let (moved, kids, done) = store(app, move |tx| {
         let t = in_project(tx, &b, &id)?;
         let (to, name) = project_named(tx, &named)?;
         if to == t.project {
@@ -209,11 +212,12 @@ pub async fn move_task_to_project(app: &Shared, actor: &Actor, args: &Value) -> 
         // the reason is not the manager's word to the new project's workers: never carried into a run's prompt (AC-209)
         crate::tasks::comments::comment_as(tx, &b.user, None, &moved, &format!("Moved from {} by its manager: {reason}", t.id), at)?;
         let kids: Vec<String> = crate::tasks::query::subtasks(tx, &t.key)?.into_iter().map(|k| k.id).collect();
-        Ok((t.id, moved, kids, name))
+        let (was, with) = (&t.id, if kids.is_empty() { String::new() } else { format!(", with its subtasks {}", kids.join(", ")) });
+        let done = said(tx, format!("{was} is {moved} in {name} now{with}; {was} still finds it. It is outside your project from now on: its new project's manager or a human runs it."))?;
+        Ok((moved, kids, done))
     }).await?;
     for card in std::iter::once(&moved).chain(&kids) {
         crate::tasks::api::told(app, card);
     }
-    let with = if kids.is_empty() { String::new() } else { format!(", with its subtasks {}", kids.join(", ")) };
-    Ok(format!("{was} is {moved} in {name} now{with}; {was} still finds it. It is outside your project from now on: its new project's manager or a human runs it."))
+    Ok(done)
 }

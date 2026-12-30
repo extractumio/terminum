@@ -3,7 +3,6 @@
 //! stand-in's box: each comes first, or stays where he typed it. The whole way: scripts/e2e_boss_chapters.py.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
 
 use super::tests::{now, rows, says};
 use super::*;
@@ -100,19 +99,7 @@ async fn clearing(app: &Shared, stage: &Stage) {
 #[tokio::test]
 async fn ac325_a_key_at_a_terminal_attached_by_hand_keeps_the_words_from_going() {
     let Some((stage, app)) = seated("chapters-key-hand", "").await else { return };
-    stage.tm.read(&["select-window", "-t", &stage.pane]);
-    let tmux = crate::config::find_program("tmux", "TM_TMUX").expect("tmux on PATH");
-    let attach = [tmux.to_str().unwrap(), "-L", &stage.tm.socket, "attach", "-t", "main"];
-    let mut script = Command::new("script");
-    script.env("TERM", "xterm-256color");
-    if cfg!(target_os = "macos") { script.args(["-q", "/dev/null"]).args(attach) } else { script.args(["-qec", &attach.join(" "), "/dev/null"]) };
-    let mut client = script.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    let clients = || stage.tm.read(&["list-clients", "-F", "#{client_control_mode} #{pane_id}"]).contains(&format!("0 {}", stage.pane));
-    for _ in 0..100 {
-        if clients() { break; }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let (there, at) = (clients(), Instant::now());
+    let (mut client, at) = (stage.by_hand().await, Instant::now());
     let _ = client.stdin.as_mut().unwrap().write_all(b"x");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let goes = async { Ok(()) };
@@ -121,7 +108,6 @@ async fn ac325_a_key_at_a_terminal_attached_by_hand_keeps_the_words_from_going()
     let ended = back(&app, &now(&app), &stage.server, &stage.pane, at).await;
     let _ = client.kill();
     let _ = client.wait();
-    assert!(there, "a terminal shows the pane");
     assert_eq!(went.err().map(|miss| (miss.why, miss.took)), Some(("the owner typed there".to_string(), None)), "his keys there wait on no queue");
     assert!(ended.unwrap() && !held(&app, "b"), "nor is its agent ended over what they did");
     assert_eq!(rows(&app)[0].2, "Called off: no new conversation came of /clear, and the owner typed there.");

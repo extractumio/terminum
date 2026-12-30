@@ -105,10 +105,10 @@ pub(super) async fn found(app: &Shared, actor: &Actor, args: &Value, text: Kept)
 }
 
 /// `row`: the call's row of the journal, whose end is written with the typing where the text goes at once.
-pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, row: i64) -> Result<String, String> {
+pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, answer: Option<Answer>, why: &str, row: i64) -> Result<String, String> {
     let (text, name) = (words(args)?, arg(args, "session")?.to_string());
     let held = typing::still(app).await;
-    let (text, at) = found(app, actor, args, Kept { text, reason: why.to_string(), answer: Answer::of(args, row), ..Kept::default() }).await?;
+    let (text, at) = found(app, actor, args, Kept { text, reason: why.to_string(), answer, ..Kept::default() }).await?;
     let (of, judged) = (name.clone(), text.clone());
     store(app, move |tx| takes(tx, &of, &at.run, &judged)).await?;
     let (tried, replaced) = typing::send(app, text, row, &held).await?;

@@ -9,7 +9,7 @@ impl Billing {
     async fn ask(&self, more: Value) -> Result<String, String> {
         let mut args = json!({"session": self.stage.pane});
         args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        run(&self.stage.app, Call { key: SEAT.into(), project: "billing".into(), other: false, tool: "ask_status".into(), args, why: Some("its plan has not moved for two hours".into()) }).await
+        self.on(Word::Own, "ask_status", args).await
     }
 
     /// The request's prompt, as its hook says it, begins `turn`.

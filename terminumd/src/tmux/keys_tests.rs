@@ -221,3 +221,16 @@ fn long_typed_text_goes_in_parts_of_part_bytes() {
     assert_eq!(pieces("ab€cd", 3).collect::<Vec<_>>(), ["ab", "€", "cd"], "never inside a character");
     assert_eq!(pieces("", 3).count(), 0);
 }
+
+/// terminum-boss.md AC-333: what submits a program's box, and what only looks like it.
+#[test]
+fn ac333_enter_alone_enters() {
+    let does = |data: &str| in_parts("%3", &parts(data), true).iter().flatten().any(|c| enters(c));
+    for data in ["\r", "ls\r", "\r\r", "a\rb", "\x1b[D\r"] {
+        assert!(does(data), "{data:?}");
+    }
+    for data in ["", "Enter", "say Enter now", "\n", "\x1b[13;2u", "\x1b\r", "\t"] {
+        assert!(!does(data), "{data:?}");
+    }
+    assert!(!in_parts("%3", &parts("\x1b[13;2u"), false).iter().flatten().any(|c| enters(c)), "Shift+Enter as its bytes");
+}

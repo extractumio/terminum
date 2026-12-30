@@ -215,6 +215,12 @@ pub fn in_parts(target: &str, parts: &[Part], extended: bool) -> Vec<Vec<String>
     out
 }
 
+/// Whether `command`, one of in_parts', presses Enter: text is no key, and Shift+Enter is another.
+pub fn enters(command: &str) -> bool {
+    let mut words = command.split(' ').skip(3);
+    words.clone().next() != Some("-l") && words.any(|w| w == "Enter")
+}
+
 /// in_parts' commands, each with the bytes of input it carries (a key as KEY_BYTES), none over PART_BYTES.
 fn weighed(target: &str, parts: &[Part], extended: bool) -> Vec<(String, usize)> {
     let t = word(target);

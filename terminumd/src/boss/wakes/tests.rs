@@ -298,12 +298,20 @@ async fn ac323_facts_go_once_to_the_prompt_terminumd_typed_and_are_owed_until_pr
         let facts = Facts { text: "facts".into(), told: Told { wakes: vec![wake], ..Told::default() } };
         app.boss.offers.lock().insert(SEAT.into(), give::Offer { number, project: "b".into(), conversation: "boss".into(), words: give::WORDS, facts, handed: None });
     };
-    let prompt = |text: &str, session: &str| handed(&app, SEAT, &json!({"prompt": text, "session": session}));
+    app.boss.holds_pane(SEAT, "b");
+    let hears = |text: &str, session: &str| {
+        let ev = json!({"pane": SEAT.rsplit(':').next(), "event": "UserPromptSubmit", "prompt": text, "session": session});
+        app.boss.turns.heard(SEAT, &ev, std::time::Instant::now());
+        handed(&app, SEAT, &ev)
+    };
+    let prompt = |text: &str, session: &str| { app.boss.turns.types(SEAT, give::WORDS); hears(text, session) };
     offer(1);
     assert_eq!(prompt("and what of Billing?", "boss"), None, "the owner's prompt carries none");
     assert_eq!(prompt(give::WORDS, "boss"), None, "and the offer is over");
     offer(2);
     assert_eq!(prompt(give::WORDS, "another"), None);
+    offer(4);
+    assert_eq!(hears(give::WORDS, "boss"), None, "the owner's own words, though the same (AC-333)");
     offer(3);
     assert_eq!(prompt(give::WORDS, "boss"), Some(("facts".into(), 3)));
     assert_eq!(prompt(give::WORDS, "boss"), None, "once");
@@ -321,6 +329,20 @@ async fn ac323_facts_go_once_to_the_prompt_terminumd_typed_and_are_owed_until_pr
 fn ac323_the_words_carry_nothing_and_are_told_from_the_owner_s() {
     assert!(ours(give::WORDS) && !ours("terminum: something in your project"));
     assert!(!give::WORDS.contains(['\n', '#', '%']) && !crate::dispatcher::has_stray(give::WORDS));
+}
+
+/// AC-333: a card whose call will not run wakes the Boss with the card's number and which of the two it was.
+#[tokio::test]
+async fn ac333_a_declined_card_and_a_late_one_are_told_apart() {
+    let app = billing("wakes-cards");
+    let wakes = app.tasks.with(|tx| {
+        not_run(tx, "b", 4, "The nightly run is red.", Kind::Declined, NOW)?;
+        not_run(tx, "b", 5, "Archive the old ones.", Kind::Late, NOW)?;
+        waiting(tx, "b")
+    }).unwrap();
+    let text = facts::compose(&app, "b", wakes, facts::OF_A_PROMPT).await.unwrap().unwrap().text;
+    assert!(text.contains(&format!("The owner declined, {}, your card 4 (The nightly run is red.): its call was not run.", stamp(NOW))), "{text}");
+    assert!(text.contains("7 days passed with no press on your card 5 (Archive the old ones.): its call was not run."), "{text}");
 }
 
 #[tokio::test]
