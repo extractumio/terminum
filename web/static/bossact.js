@@ -15,14 +15,14 @@ export const exactly = (call) => Object.assign(el("pre", "bosscall"), { textCont
 
 const callOf = (act, label) => part("div", "bossasks", el("h4", null, label), el("p", "bosstext", act.says), exactly(act.call));
 
-/** The part of an open card under what it is about. `answered(list)`: the cards as they stand after a press; `again()`: read anew. */
+/** The part of an open card under what it is about. `answered(now)`: what is For you after a press; `again()`: read anew. */
 export function pressable(project, card, answered, again) {
   const error = alertLine();
   const key = (cls, words, how, name) => {
     const k = button(cls, words, async () => {
       for (const each of keys) each.disabled = true;
       showError(error, "");
-      try { answered((await api(`${bossUrl(project)}/cards/${card.id}/${how}`, { method: "POST", body: {} })).cards); } catch (e) {
+      try { answered(await api(`${bossUrl(project)}/cards/${card.id}/${how}`, { method: "POST", body: {} })); } catch (e) {
         for (const each of keys) each.disabled = false;
         showError(error, e.message);
         again();                              // the press may have counted, or another page's before it

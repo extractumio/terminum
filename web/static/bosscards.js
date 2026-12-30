@@ -21,7 +21,7 @@ const labelled = (label, text) => part("div", "bossasks", el("h4", null, label),
 const courses = (card, take, others) => [part("div", "bosschoice first", labelled("The Boss recommends", card.recommended), ...take),
   ...(others.length ? [part("div", "bossasks", el("h4", null, "Or"), part("ul", "bossoptions", ...others))] : [])];
 
-/** An open card. `answered(list)`: the cards as they stand after an answer; `again()`: read anew. */
+/** An open card. `answered(now)`: what is For you after an answer; `again()`: read anew. */
 function open(project, card, answered, again) {
   const box = el("article", "bossrow bosscard");
   box.dataset.card = card.id;
@@ -45,7 +45,7 @@ function answerable(project, card, answered, again) {
     try {
       const got = await api(`${bossUrl(project)}/cards/${card.id}`, { method: "POST", body: { answer } });
       typed.delete(card.id);
-      answered(got.cards);
+      answered(got);
     } catch (e) {
       busy(false);
       showError(error, e.message);
@@ -77,13 +77,14 @@ const closed = (card) => part("article", "bossrow", part("div", "bossline1", el(
 
 /** The part of `project`'s panel; `load()` reads it anew. A list that says what is shown already is not drawn again. */
 export function forYou(project) {
-  let tasks = [];
-  function draw(cards) {
+  let turn = 0;                                                       // a list asked for before a newer one, or a press's, came is not shown over it
+  const answered = (now) => { turn += 1; draw(now); };
+  function draw({ cards, tasks }) {
     const now = JSON.stringify([project(), cards, tasks]);
     if (now === drawn) return;
     drawn = now;
     const [asked, over] = [cards.filter((c) => c.answer === null), cards.filter((c) => c.answer !== null)];
-    $("bosscards").replaceChildren(...(asked.length || tasks.length ? asked.map((c) => open(project(), c, draw, load)) : [el("p", "msay", "Nothing waits for you.")]));
+    $("bosscards").replaceChildren(...(asked.length || tasks.length ? asked.map((c) => open(project(), c, answered, load)) : [el("p", "msay", "Nothing waits for you.")]));
     $("bosstasks").hidden = !tasks.length;
     $("bosstasks").replaceChildren(el("h3", null, "Tasks in WAIT FOR HUMAN"), part("ul", "bossoptions", ...tasks.map((t) => part("li", null, Object.assign(el("a", "bosswhom", `${t.id} ${t.title}`), { href: taskUrl(t.id) })))));
     $("bossanswered").hidden = !over.length;
@@ -91,14 +92,14 @@ export function forYou(project) {
     $("bosspast").replaceChildren(...over.map(closed));
   }
   async function load() {
-    const id = project();
+    const id = project(), mine = ++turn;
+    const old = () => id !== project() || mine !== turn;
     try {
-      const { cards, tasks: waiting } = await api(`${bossUrl(id)}/cards`);
-      if (id !== project()) return;
-      tasks = waiting;
+      const now = await api(`${bossUrl(id)}/cards`);
+      if (old()) return;
       showError($("bosscarderr"), "");
-      draw(cards);
-    } catch (e) { showError($("bosscarderr"), `The questions could not be read: ${e.message}`); }
+      draw(now);
+    } catch (e) { if (!old()) showError($("bosscarderr"), `The questions could not be read: ${e.message}`); }
   }
   return { load };
 }

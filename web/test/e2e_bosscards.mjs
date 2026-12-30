@@ -27,7 +27,7 @@ const seen = (page) => page.evaluate(() => {
 async function theCards(browser, name, size, device) {
   const at = `(${name} ${size})`, phone = !!device.isMobile;
   const f = await openPage(browser, { device }), { page } = f;
-  const state = { cards: structuredClone([card(5), LONG, OVER]), rows: [row(9), row(8, { answer: { ...ANSWER, reversed: "answered by the owner" } }), row(7, { answer: null })], tasks: [], fail: null, unread: null }, asked = [];
+  const state = { cards: structuredClone([card(5), LONG, OVER]), rows: [row(9), row(8, { answer: { ...ANSWER, reversed: "answered by the owner" } }), row(7, { answer: null })], tasks: [], fail: null, unread: null, late: null }, asked = [];
   let theme = THEME;
   const listed = () => [...state.cards].sort((a, b) => (a.answer !== null) - (b.answer !== null));
   try {
@@ -40,7 +40,12 @@ async function theCards(browser, name, size, device) {
       if (path.startsWith("journal/")) { state.rows.find((x) => `journal/${x.id}/wrong` === path).answer = { ...ANSWER, reversed: "marked wrong" }; return json(r, { reversed: 9 }); }
       if (state.unread) return json(r, { error: state.unread }, 400);
       if (posts) Object.assign(state.cards.find((c) => `cards/${c.id}` === path), { answer: req.postDataJSON().answer, answered_at: NOW });
-      return json(r, { cards: listed(), tasks: state.tasks });
+      const now = { cards: listed(), tasks: state.tasks };
+      if (!state.late) return json(r, now);
+      const late = state.late;
+      state.late = null;
+      late.asked();
+      return late.goes.then(() => json(r, now));
     });
     await page.goto(`${ORIGIN}/boss/?project=b#foryou`);
     await page.waitForSelector(".bosscard");
@@ -74,8 +79,11 @@ async function theCards(browser, name, size, device) {
     await page.click("#bossanswered summary");
     await shot(page, `boss-cards-answered-${name}-${size}`);
     check(`AC-326 ${at} an answered card shows the owner's words`, (await page.innerText("#bosspast")).includes("But tell the clients."));
+    state.tasks = [{ id: "BILL-14", title: "Asked as he answered" }];
     await page.getByRole("button", { name: "Choose: Leave it: no work, and the clients ask again." }).click();
     check(`AC-326 ${at} an option is an answer`, await until(async () => (await seen(page)).cards.length === 1, 3000) && JSON.stringify(asked.at(-1)) === JSON.stringify(["cards/6", { answer: "Leave it: no work, and the clients ask again." }]), JSON.stringify(asked.at(-1)));
+    check(`AC-328 ${at} an answer brings the waiting tasks with it, with no Refresh`, await until(async () => (await page.locator("#bosstasks a").allInnerTexts()).join() === "BILL-14 Asked as he answered", 3000));
+    state.tasks = [];
     // another browser answered it first: the words say so, and the list shows it
     const last = page.locator('.bosscard[data-card="4"] textarea');
     await last.fill("Mine.");
@@ -93,6 +101,22 @@ async function theCards(browser, name, size, device) {
     state.tasks = [];
     await page.click("#bossagain");
     check(`AC-328 ${at} with none it says that nothing waits`, await until(async () => { const t = await tasks(); return !t.links.length && t.none === "Nothing waits for you."; }, 3000), JSON.stringify(await tasks()));
+    // a list asked for before a newer one comes after it
+    state.tasks = [{ id: "BILL-12", title: "Answered since" }];
+    let go;
+    const asks = new Promise((done) => { state.late = { asked: done, goes: new Promise((then) => { go = then; }) }; });
+    await page.click("#bossagain");
+    await asks;
+    Object.assign(state, { tasks: [{ id: "BILL-13", title: "Asked since" }] });
+    await page.click("#bossagain");
+    const newer = await until(async () => (await tasks()).links.length === 1, 3000), came = page.waitForResponse("**/boss/cards");
+    go();
+    await (await came).finished();
+    await page.waitForTimeout(100);
+    check(`AC-328 ${at} a late list replaces no newer one`, newer && (await tasks()).links[0]?.[0] === "BILL-13 Asked since", JSON.stringify(await tasks()));
+    state.tasks = [];
+    await page.click("#bossagain");
+    await until(async () => !(await tasks()).links.length, 3000);
     const beside = page.locator("#bosspast .bossrow", { hasText: "Theirs." });
     const besides = await beside.innerText();
     await beside.scrollIntoViewIfNeeded();

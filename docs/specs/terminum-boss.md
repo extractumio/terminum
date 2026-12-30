@@ -696,7 +696,7 @@ Scenario: AC-329 edge — too little to judge
   Then the reversed share is shown as a count, "1 of 4", not a percentage
 
 Scenario: AC-329 edge — a number with no source
-  Given the input log, the board or the count of the Boss's tokens began after the period did, or holds nothing of it
+  Given the input log, the board or the count of the Boss's tokens or answers began after the period did, or holds nothing of it
   Then the number says since when it counts, or "Not known"; it is never shown as zero
   And no period begins before the first Turn on, whose day the column names; a day's number counts the time the Boss was on alone, and under one day of it the count so far is shown
   And tokens stay tokens: no price is shown
@@ -749,7 +749,7 @@ sequenceDiagram
 | AC-333 | Server | Claude Code sends words typed while its last answer is being written as a turn that no prompt's hook says. terminumd counts that turn as its own, and the next one too where no tool ran since: typed again after that, the owner's words begin his turn. | `joined` in `terminumd/src/boss/turns.rs` |
 | AC-333 | Server | tmux keeps one time of the last key a session, in whole seconds: a key in any window of the seat's tmux session at a terminal attached by hand, and a client that attaches to it, count as a key in the seat, and that turn is no owner's. A program of the owner's user that types through a tmux connection of its own (`tmux send-keys`, `tmux -CC`) between his Enter and its prompt's hook is not told from him. | `hand_since` in `terminumd/src/dispatcher/gate/seat.rs` |
 | AC-329 | Server | "The project's tokens" are those terminumd counts: its runs' and the Boss's. A session the owner opened is in no count, so the share reads higher than it is; the tab says so under the number. | `spent` in `terminumd/src/boss/measure.rs` |
-| AC-329 | Server | The Boss's own tokens and its texts count from its first Turn on, or from the update that brought the count; what a conversation spent before its first reading by the hook stands in that reading. A turn cut off with Esc fires no hook: its tokens come with the next turn's end, and are lost when none comes in that conversation. | `terminumd/src/boss/spent.rs` |
+| AC-329 | Server | The Boss's own tokens, its answers and its texts count from its first Turn on, or from the update that brought the count: when an answer from before it was given is not known; what a conversation spent before its first reading by the hook stands in that reading. A turn cut off with Esc fires no hook: its tokens come with the next turn's end, and are lost when none comes in that conversation. | `terminumd/src/boss/spent.rs`, `tasks/schema93.sql` |
 | AC-329 | Server | The journal keeps the owner's presses 180 days: where the first Turn on of a Boss from before the update is older, its first day is that of its oldest chapter, and the 28 days before it may hold days of a Boss no trace is left of. | `tasks/schema93.sql` |
 | AC-329 | Server | A task counts for the project it stands in, from its coming there: the waits of one moved away are in no project's numbers. | `waits` in `terminumd/src/boss/measure.rs` |
 | AC-329 | Server | A human's key at a terminal attached by hand is in no input log: a text of the Boss typed within 60 s of one is not counted, though the gate held it back where tmux told of the key (AC-322). A project deleted and made anew has a new ID and starts its measure anew. | `texts` in `terminumd/src/boss/measure.rs` |
@@ -931,14 +931,15 @@ Store: `boss_cards` (`tasks/schema89.sql`). Routes: `GET …/boss/cards`, `POST 
 page's alone. Code: `terminumd/src/boss/cards.rs`, `web/static/bosscards.js`.
 
 **The status line (AC-328).** One place decides what the row says, `row.rs`: the reasons in their order (off, not starting, a chapter that
-begins, no look, looks paused, a chapter too long or cut short), and only where none stands the counts, read from the store with the seats, without a writer's turn, at the beat of
+begins or was cut short, a brief not read, a conversation too long: what may need a press; then looks paused by the owner's own draft; a missed look is said before whichever
+stands), and only where none stands the counts, read from the store with the seats, without a writer's turn, at the beat of
 5 s and at each press; the page draws what came. What waits is counted by the condition the Kanban key's count uses. A task that landed twice
 since local midnight counts once, for the project whose batch took it, wherever the task stands since. Code: `terminumd/src/boss/row.rs`, `human_cards` in `terminumd/src/tasks/marks.rs`, `web/static/bossrow.js`.
 
 **The measure (AC-329).** Counted at each reading, kept nowhere. A wait is a stay in WAIT FOR HUMAN on the project's board by the task's history: from its move there, its coming back from the archive or from
-another project as it waits, to its next move, its archiving or the period's end; each that stood at some time in the period counts, from its start, so one that goes on is as long as it is by now.
+another project as it waits, to its next move, its archiving or the period's end, less the time a main task had a subtask open, when its card stands in TODO (`terminum-kanban.md` AC-112); each that stood at some time in the period counts, from its start, so one that goes on is as long as it is by now.
 The median is the upper one, as the Dashboard's, so always a wait there was. The 28 days
-before end at the first Turn on, kept in `boss_seats.first_on`, so they never hold a Boss. An answer in the owner's place counts from when it was given, a kept one as it was typed, and only once its agent took it; as reversed by AC-326. A text counts when tmux took its paste, at that time. A
+before end at the first Turn on, kept in `boss_seats.first_on`, so they never hold a Boss. An answer in the owner's place counts from when it was given, a kept one as it was typed, a new run's once its agent took its words; as reversed by AC-326. A text counts when tmux said that it took its paste, at that time: one it may have taken is not typed again and is no text counted. A
 text's minute runs from the last key of a human's row of the input log (`terminum.md` AC-147) in that pane; a prompt or launch terminumd typed at his press is no key. Tokens are
 counted as a run's are (`terminum-dispatcher.md` AC-143): input, output and what is written to the cache; what is read from it stands
 beside a look's. The Boss's come from its hooks' report at each turn's end, a conversation's total: what grew over what is kept of that conversation is
