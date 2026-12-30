@@ -198,6 +198,7 @@ pub fn change(tx: &Transaction, project: &str, to: &Change) -> Result<(), String
             tx.execute("UPDATE boss_seats SET state = ?2, again = NULL, cause = NULL, fails = '[]' WHERE project = ?1",
                 (project, State::Ending.word())).map_err(sql)?;
             super::kept::turned_off(tx, project)?;
+            super::reports::turned_off(tx, project)?;
             journal::seat(tx, project, "Turned off", "by the owner", ops::now())
         }
     }

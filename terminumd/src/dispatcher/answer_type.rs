@@ -77,13 +77,16 @@ fn undelivered(miss: &gate::Miss, lasting: bool) -> Tried {
     missed(&miss.said(), &miss.to_string(), lasting)
 }
 
+/// Of `NotHeld::NoEnd`.
+pub(in crate::dispatcher) const AT_WORK: &str = "its agent is at work, or its last turn's end was not heard";
+
 impl NotHeld {
     /// It in a few words, `other` where the pane holds another conversation.
     pub(in crate::dispatcher) fn why(&self, other: &'static str) -> &'static str {
         match self {
             NotHeld::Other => other,
             NotHeld::NotHeard => "its agent has not been heard from since terminum restarted or its host's link dropped: it goes in after its agent's next turn in its window",
-            NotHeld::NoEnd => "its agent is at work, or its last turn's end was not heard",
+            NotHeld::NoEnd => AT_WORK,
             NotHeld::NotRead => UNREAD,
         }
     }

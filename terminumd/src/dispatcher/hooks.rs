@@ -64,6 +64,9 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
     if confirms_session && let Some(id) = session && r.agent_session.as_deref() != Some(id) {
         r.agent_session = Some(id.to_string());
     }
+    if event == "UserPromptSubmit" {
+        r.report_turn = ev["received_report"] == true;     // only its answer to a Boss's request for a report (terminum-boss.md AC-334)
+    }
     let mut moved = false;
     let mut active = !r.nudge_turn;                    // the turn our request started is no new work (AC-123)
     match event {
@@ -102,7 +105,7 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
         "StopFailure" => {
             r.turn_over();
             active = true;
-            if !super::plan::finished(&r.status) {
+            if !super::plan::finished(&r.status) && !r.report_turn {
                 let why: String = rules::clean(ev["error"].as_str().unwrap_or("an error")).chars().take(60).collect();
                 super::fail_task(tx, r, Cause::TurnFailed, &format!("The agent's turn failed: {why}"))?;
                 moved = true;
@@ -119,7 +122,7 @@ pub(super) fn apply(tx: &rusqlite::Transaction, r: &mut Run, ev: &Value, typed: 
         }
         _ => {}
     }
-    Ok((moved, active))
+    Ok((moved, active && !r.report_turn))
 }
 
 /// Hooks' events waiting for their turn: what comes first is applied first.
@@ -152,7 +155,8 @@ pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
         Whose::Main => {
             let mut event = ev.clone();
             event["received_run"] = run.into();
-            event["received_boss"] = (sender == crate::inputs::BOSS).into();
+            event["received_boss"] = [crate::inputs::BOSS, crate::boss::reports::REPORT].contains(&sender).into();
+            event["received_report"] = (sender == crate::boss::reports::REPORT).into();
             event["received_manager"] = (sender == crate::inputs::MANAGER).into();
             event["received_typed"] = (ev["event"] == "UserPromptSubmit" &&
                 ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
@@ -241,6 +245,7 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
     }).await?;
     let Some((r, moved, active)) = done else { return Ok(false) };
     if active { app.dispatcher.touched(&key); }
+    if r.report_turn { app.dispatcher.reported(&key); }
     if moved { super::told_all(app, &r); }
     if ended { app.dispatcher.soon.notify_one(); }
     Ok(true)

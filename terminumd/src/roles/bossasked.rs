@@ -17,6 +17,7 @@ use crate::tasks::ops::rows;
 use crate::transcript::ask::{Answer, Ask, Request};
 use crate::transcript::rows::Place;
 use crate::transcript::turns::{Since, Source};
+use crate::transcript::words::Of;
 use crate::transcript::Kind;
 
 /// The name the seat's own past is read by.
@@ -61,6 +62,15 @@ pub(super) async fn asks(app: &Shared, key: &str, request: Request) -> Result<An
         tracing::info!(event = "boss.host_silent", host, %error);
         format!("its host {host} does not answer: {error}")
     })
+}
+
+/// The last words of the turn `of` that ended in `source`'s conversation, read where pane `key` runs, and when they were
+/// said; none where its transcript does not have them, yet or at all; or why they were not read.
+pub(crate) async fn words(app: &Shared, key: &str, source: Source, of: Of) -> Result<Option<(String, i64)>, String> {
+    match read(app, key, Ask::Words(source, of)).await? {
+        Answer::Words(said) => said.map_err(|e| why(&e)),
+        _ => Err(OTHER_ANSWER.into()),
+    }
 }
 
 /// Why a transcript was not read, after its session's or conversation's name.

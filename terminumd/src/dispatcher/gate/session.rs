@@ -5,9 +5,10 @@
 
 use std::time::Instant;
 
-use super::{holds, human_at, open_theirs, Admitted, Undelivered, MAY_STAND};
+use super::{holds, human_at, open_theirs, Admitted, Undelivered, ASKS, DRAFT, HUMAN_TYPED, MAY_STAND, WORKING};
 use crate::app::Shared;
 use crate::dispatcher::answer::later::{quiet, READS, UNREAD};
+use crate::dispatcher::answer::AT_WORK;
 use crate::dispatcher::runs;
 use crate::inputs::Who;
 use crate::tmux::turnmark;
@@ -28,6 +29,18 @@ pub(crate) enum Missed {
     CalledOff(String),
     /// tmux took the words, and their Enter is not known to have gone
     NoEnter(String),
+}
+
+impl Missed {
+    /// Whether the pane is in use: its agent works, or a human is at its keys.
+    pub(crate) fn in_use(&self) -> bool {
+        matches!(self, Missed::NotNow(why) if [WORKING, AT_WORK, MOVED, HUMAN_THERE, HUMAN_TYPED, DRAFT].contains(&why.as_str()))
+    }
+
+    /// Whether a question stands there.
+    pub(crate) fn asks(&self) -> bool {
+        matches!(self, Missed::NotNow(why) if why == ASKS)
+    }
 }
 
 impl std::fmt::Display for Missed {

@@ -45,7 +45,7 @@ const FOR: Option<&str> = Some("the owner asked for it today");
 #[tokio::test]
 async fn ac319_every_other_name_is_no_tool_and_a_manager_s_waits_for_the_owner() {
     let (app, _) = seated("boss-tools");
-    for tool in ["update_session_plan", "ask_human", "finish_task", "take_task", "move_task", "integrate", "create_report", "send_feedback", "hold", "nope", "ask_status"] {
+    for tool in ["update_session_plan", "ask_human", "finish_task", "take_task", "move_task", "integrate", "create_report", "send_feedback", "hold", "nope"] {
         assert!(!Role::Boss.allows(tool), "{tool}");
         assert_eq!(call(&app, tool, json!({}), FOR).await.unwrap_err(), format!("No tool is named {tool:?}. search_tools finds a tool by what it does."));
     }
@@ -63,7 +63,7 @@ async fn ac319_every_other_name_is_no_tool_and_a_manager_s_waits_for_the_owner()
 async fn ac319_a_call_that_acts_says_why() {
     let (app, task) = seated("boss-why");
     let long = "x".repeat(301);
-    for tool in ["create_task", "update_task", "add_comment", "run_task", "send_to_session", "stop_task", "close_session", "update_project_setup"] {
+    for tool in ["create_task", "update_task", "add_comment", "run_task", "send_to_session", "ask_status", "stop_task", "close_session", "update_project_setup"] {
         for why in [None, Some(""), Some("  "), Some(long.as_str())] {
             assert_eq!(call(&app, tool, json!({"id": task}), why).await.unwrap_err(), "why is required: one line the owner will read.", "{tool} {why:?}");
         }

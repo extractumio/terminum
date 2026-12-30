@@ -30,6 +30,9 @@ const SHOWN_FIRST: Duration = Duration::from_secs(30);
 
 /// Why nothing is typed into an agent at work.
 pub(super) const WORKING: &str = "the agent is working";
+const DRAFT: &str = "its input box holds a draft";
+const ASKS: &str = "the agent asks a question";
+const HUMAN_TYPED: &str = "a human typed in its pane";
 /// How a press ends that failed after its paste: in the session's box, or sent.
 pub(crate) const MAY_STAND: &str = "; its words may be in the session already";
 
@@ -108,7 +111,7 @@ impl Delivery<'_> {
     async fn check(&self, app: &Shared, run: &Run, key: &str) -> Result<(), Miss> {
         match self {
             Self::Normal { scope, .. } => check_scope(app, run, *scope).await,
-            Self::GiveUp { since, .. } if app.inputs.human_since(key, *since) => Err(other("a human typed in its pane")),
+            Self::GiveUp { since, .. } if app.inputs.human_since(key, *since) => Err(other(HUMAN_TYPED)),
             Self::GiveUp { .. } => Ok(()),
         }
     }
@@ -133,7 +136,7 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     let key = server.key(pane);
     let _held = tokio::time::timeout(Duration::from_secs(5), app.inputs.act_queue(server, pane, &key, at)).await
         .map_err(|_| other("its typing queue did not become available within 5 seconds"))?
-        .ok_or_else(|| other("a human typed in its pane"))?;
+        .ok_or_else(|| other(HUMAN_TYPED))?;
     let rows = server.run(format!("display -p -t {pane} '#{{pane_current_command}}'")).await.map_err(other)?;
     let command = rows.first().ok_or_else(|| other("its foreground program is unknown"))?;
     if app.hooks.agent_in_front(&key, command) != Some(run.kind.as_str()) {
@@ -141,12 +144,12 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     }
     match read(server, pane, &run.kind).await.map_err(other)? {
         Screen::Empty | Screen::Holds(_) => {}
-        Screen::Asks => return Err(Miss::NotEmpty("the agent asks a question")),
+        Screen::Asks => return Err(Miss::NotEmpty(ASKS)),
         Screen::Unknown => return Err(other(format!("screen not known ({})", run.kind))),
     }
     let client = server.client(pane).ok_or_else(|| other("tmux does not answer"))?;
     if app.inputs.human_since(&server.key(pane), at) {
-        return Err(other("a human typed in its pane"));
+        return Err(other(HUMAN_TYPED));
     }
     let sent = guarded_front(&client, (RUN, &run.id), pane, &format!("send-keys -t {pane} Escape"), true, Some(command), None).await;
     let who = crate::inputs::Who::dispatcher("dispatcher.give_up", &run.id, &run.ids, &run.agent_id);
@@ -158,12 +161,12 @@ pub(super) async fn interrupt_and_deliver(app: &Shared, run: &Run, server: &Serv
     loop {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if app.inputs.human_since(&server.key(pane), at) {
-            return Err(other("a human typed in its pane"));
+            return Err(other(HUMAN_TYPED));
         }
         let rows = server.run(format!("capture-pane -e -p -t {pane}")).await.map_err(other)?;
         match screen::read(&run.kind, &rows) {
-            Screen::Holds(_) => return Err(Miss::NotEmpty("its input box holds a draft")),
-            Screen::Asks => return Err(Miss::NotEmpty("the agent asks a question")),
+            Screen::Holds(_) => return Err(Miss::NotEmpty(DRAFT)),
+            Screen::Asks => return Err(Miss::NotEmpty(ASKS)),
             Screen::Empty if screen::interrupt_ready(&run.kind, &rows) => break,
             _ => {}
         }
@@ -195,8 +198,8 @@ async fn shown(server: &Server, pane: &str, kind: &str, text: &str, first: bool)
 async fn empty_box(server: &Server, pane: &str, kind: &str) -> Result<(), Miss> {
     match read(server, pane, kind).await.map_err(other)? {
         Screen::Empty => Ok(()),
-        Screen::Holds(_) => Err(Miss::NotEmpty("its input box holds a draft")),
-        Screen::Asks => Err(Miss::NotEmpty("the agent asks a question")),
+        Screen::Holds(_) => Err(Miss::NotEmpty(DRAFT)),
+        Screen::Asks => Err(Miss::NotEmpty(ASKS)),
         Screen::Unknown => Err(other(format!("screen not known ({kind})"))),
     }
 }
@@ -347,7 +350,7 @@ impl Open<'_> {
             _ => self.marked.is_some(),
         };
         if !over { Err(other(WORKING)) }
-        else if self.app.inputs.human_since(&self.key, self.since) { Err(other("a human typed in its pane")) } else { Ok(()) }
+        else if self.app.inputs.human_since(&self.key, self.since) { Err(other(HUMAN_TYPED)) } else { Ok(()) }
     }
 
     /// Pastes the words as `who`'s and sends them, every check read again before the paste and before the Enter, the
@@ -398,7 +401,7 @@ struct Target<'a> {
 async fn paste_and_enter<F, Fut>(app: &Shared, server: &Server, text: &str, to: Target<'_>, who: crate::inputs::Who, check: F) -> (Result<(), Miss>, bool)
 where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     let (pane, client) = (to.pane, to.client);
-    let (key, by_boss) = (server.key(pane), who.sender == crate::inputs::BOSS);
+    let (key, by_boss) = (server.key(pane), app.sent.of_boss(&who));
     let buffer = match crate::page::typing::load_buffer(app, client, server, text).await {
         Ok(buffer) => buffer,
         Err(e) => return (Err(other(e)), false),
@@ -421,10 +424,10 @@ where F: Fn(bool) -> Fut, Fut: std::future::Future<Output = Result<(), Miss>> {
     let entered = match shown {
         Ok(()) => async {
             check(true).await?;
-            if by_boss { app.sent.bosses.remember(&key, text) } else { app.dispatcher.remember_typed(&key, text) }
+            match by_boss { Some(typed) => typed.remember(&key, text), None => app.dispatcher.remember_typed(&key, text) }
             guarded_front(client, to.mark, pane, &format!("send-keys -t {pane} Enter"), to.agent_live, to.command, to.turn).await.map_err(|e| {
                 // refused: who sends these words now is the human at the pane
-                let _ = by_boss && !client.may_have_gone(&e) && app.sent.bosses.has(&key, text, true);
+                let _ = by_boss.is_some_and(|typed| !client.may_have_gone(&e) && typed.has(&key, text, true));
                 other(format!("tmux did not take Enter: {e}"))
             })
         }.await,

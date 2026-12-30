@@ -93,7 +93,7 @@ async fn ac322_the_pane_s_mark_says_what_no_hook_did() {
     b.stage.marked("claude conv-1 t2 working");
     let at = crate::dispatcher::front(&b.stage.app, &b.stage.key()).await.unwrap();
     b.stage.marked("claude conv-1 t2 asked");
-    let went = crate::dispatcher::type_into_session(&b.stage.app, &b.stage.key(), &at, "conv-1", TEXT, crate::inputs::Who::boss("Boss", &[]), || async { Ok(()) }).await;
+    let went = crate::dispatcher::type_into_session(&b.stage.app, &b.stage.key(), &at, "conv-1", TEXT, crate::inputs::Who::boss("boss.send", "Boss", &[]), || async { Ok(()) }).await;
     assert_eq!(went.unwrap_err().to_string(), "its agent's turn changed meanwhile");
     assert!(b.stage.typed_nothing());
     // the record idle again by the compaction's start alone, the turn still at work

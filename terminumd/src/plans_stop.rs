@@ -111,6 +111,7 @@ pub fn stop_gate(app: &Shared, key: &str, ev: &Value) -> Gate {
     }
     let gate = app.plans.stop(key, ev, app.hooks.has_subs(key));
     if matches!(gate, Gate::Ask(_)) {
+        crate::boss::reports::held(app, ev);
         super::save(app);
     }
     gate

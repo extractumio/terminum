@@ -80,9 +80,9 @@ impl Who {
         Who { sender: MANAGER, component, agent: some(name), ..Default::default() }
     }
 
-    /// A project's Boss, by its tool, on the tasks its text's session holds: `name` is the user it writes as.
-    pub fn boss(name: &str, tasks: &[String]) -> Who {
-        Who { sender: BOSS, component: "boss.send", agent: some(name), tasks: some(&tasks.join(",")), ..Default::default() }
+    /// A project's Boss, by `component`, its tool, on the tasks its text's session holds: `name` is the user it writes as.
+    pub fn boss(component: &'static str, name: &str, tasks: &[String]) -> Who {
+        Who { sender: BOSS, component, agent: some(name), tasks: some(&tasks.join(",")), ..Default::default() }
     }
 
     /// The human's press that terminumd typed for, on `task` (terminum-dispatcher.md AC-285).

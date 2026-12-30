@@ -15,7 +15,8 @@ use crate::tasks::voice::Voice;
 
 mod agents;
 pub(crate) mod boss;
-mod bossasked;
+mod bossask;
+pub(crate) mod bossasked;
 mod bossfiles;
 mod bossfind;
 mod bossknows;

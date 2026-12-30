@@ -4,12 +4,12 @@
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
-use super::bossasked::{asked, cursors, no_history, still, when, why, Asked, SEAT};
+use super::bossasked::{asked, cursors, no_history, still, when, why, words, Asked, SEAT};
 use super::bossread::turns;
 use super::{arg, Actor, DATA};
 use crate::agentapi::plan_lines;
 use crate::app::Shared;
-use crate::boss::{journal, lives};
+use crate::boss::{journal, lives, reports};
 use crate::cli::commands::plural;
 use crate::plans::{Details, Row};
 use crate::tasks::api::store;
@@ -18,6 +18,7 @@ use crate::tasks::store::HUMAN;
 use crate::tmux::agentstate::State;
 use crate::inputs::now_ms;
 use crate::transcript::turns::Since;
+use crate::transcript::words::Of;
 
 /// The words a card holds.
 const CARD_WORDS: usize = 100;
@@ -91,25 +92,40 @@ pub(super) async fn note(app: &Shared, actor: &Actor, args: &Value, row: Option<
     Ok(format!("Your card of {name} is kept: get_session gives it back."))
 }
 
-/// What get_session says of a session's history: its last words, the Boss's card, what is new since the Boss read it.
+/// The last report the session gave the Boss (AC-334), read from its transcript now: none was asked, or it is of another
+/// conversation than the ones asked for.
+async fn report(app: &Shared, asked: &Asked, place: Option<reports::Place>) -> Option<String> {
+    let place = place?;
+    let source = asked.session.talks.iter().find(|t| t.number == place.conversation)?.clone();
+    let head = format!("Its last report to you, {}", when(place.at));
+    Some(match words(app, &asked.session.key, source, Of { turn: place.turn, at: place.at, until: place.until }).await {
+        Ok(Some((words, _))) => format!("{head}:\n{}\n\n", words.lines().map(|line| format!("| {}", crate::termtext::clean(line, false))).collect::<Vec<_>>().join("\n")),
+        Ok(None) => format!("{head}: its transcript has it no more.\n\n"),
+        Err(why) => format!("{head}: {why}.\n\n"),
+    })
+}
+
+/// What get_session says of a session's history: its last words and its last report, the Boss's card, what is new since the Boss read it.
 async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, String), String> {
     let project = actor.project.clone();
     let given = args.clone();
-    let (asked, cursors, card) = store(app, move |tx| {
+    let (asked, cursors, card, place) = store(app, move |tx| {
         let asked = asked(tx, &project, &given)?;
         let card: Option<(String, i64)> = tx.query_row("SELECT card, card_at FROM boss_sessions WHERE project = ?1 AND life = ?2 AND card IS NOT NULL", (&project, asked.session.life), |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
         let cursors = cursors(tx, &project, &asked)?;
-        Ok((asked, cursors, card))
+        let place = reports::last(tx, &project, asked.session.life)?;
+        Ok((asked, cursors, card, place))
     }).await?;
     let mut out = String::new();
     if let Some((text, at)) = &card {
         out.push_str(&format!("Your card of it, {}:\n{text}\n\n", when(*at)));
     }
+    let reported = report(app, &asked, place).await.unwrap_or_default();
     let list = asked.session.talks.iter().map(|t| (t.clone(), cursors.get(&t.number).map_or_else(Since::default, |c| c.since.clone()))).collect();
     let read = match turns(app, &asked, list, None, 0).await {
         Ok(read) => read,
         Err(e) => {
-            out.push_str(&format!("{}\n\n", no_history(&asked.name, &e)));
+            out.push_str(&format!("{}\n\n{reported}", no_history(&asked.name, &e)));
             return Ok((asked, out));
         }
     };
@@ -127,6 +143,7 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
         }
     }
     if good.is_empty() {
+        out.push_str(&reported);
         return Ok((asked, out));
     }
     let numbers: Vec<(i64, Vec<String>)> = good.iter().map(|(n, t)| (*n, t.turns.iter().map(|t| t.own.clone()).collect())).collect();
@@ -149,6 +166,7 @@ async fn known(app: &Shared, actor: &Actor, args: &Value) -> Result<(Asked, Stri
     if let Some((words, at)) = good.iter().filter(|(_, t)| !t.words.is_empty()).map(|(_, t)| (&t.words, t.words_at)).max_by_key(|(_, at)| *at) {
         out.push_str(&format!("{}, {}:\n{words}\n\n", if last { "The last words of the last turn that could be read" } else { "Its last ended turn's last words" }, when(at)));
     }
+    out.push_str(&reported);
     let since = if cursors.is_empty() { "In its history, none of it read by you yet" } else { "New since you read it" };
     let mut what = Vec::new();
     if n > 0 {

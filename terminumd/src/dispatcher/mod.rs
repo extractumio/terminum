@@ -25,6 +25,7 @@ pub mod taskrows;
 mod places;
 mod firstprompt;
 mod queue;
+mod report;
 mod resume;
 mod gate;
 pub(crate) mod giveup;
@@ -153,6 +154,8 @@ struct PaneWatch {
     over: (u32, u32),
     /// its agent was not under it at the last walk, with no exit recorded: the wrapper may not have got there
     agent_missed: bool,
+    /// a hook of a turn that only gives a Boss its report came since the last walk (terminum-boss.md AC-334)
+    reported: bool,
     /// its subagents as its hooks said (AC-127); bounded: a hook's fields are data
     subs: HashMap<String, Sub>,
     /// When the watchdog saw this run stop working (AC-127).

@@ -16,6 +16,8 @@ use crate::tasks::projects::{write, Saved};
 
 #[path = "answer_boss_race_tests.rs"]
 mod race;
+#[path = "answer_boss_ask_tests.rs"]
+mod asking;
 
 const SEAT: &str = "tmux:local:elsewhere:%9";
 const TEXT: &str = "Apply only findings of P1 and above, then land.";

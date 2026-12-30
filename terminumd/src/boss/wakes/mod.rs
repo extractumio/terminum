@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use self::facts::Facts;
 use super::journal::{self, New, Outcome};
-use super::{looks, seat};
+use super::{looks, reports, seat};
 use crate::app::Shared;
 use crate::tasks::api::store;
 use crate::tasks::cron::stamp;
@@ -47,14 +47,16 @@ pub(crate) enum Kind {
     Held,
     /// the owner's answer to a card (AC-326)
     Card,
+    /// a request for a report closed: given, or why not (AC-334)
+    Report,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card];
+    const ALL: [Kind; 7] = [Kind::Turn, Kind::Asks, Kind::Silent, Kind::Remark, Kind::Held, Kind::Card, Kind::Report];
 
     /// As the store and `about` name it.
     fn word(self) -> &'static str {
-        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card" }
+        match self { Kind::Turn => "turn", Kind::Asks => "asks", Kind::Silent => "silent", Kind::Remark => "remark", Kind::Held => "held", Kind::Card => "card", Kind::Report => "report" }
     }
 
     /// As its row of the journal says it.
@@ -66,6 +68,7 @@ impl Kind {
             Kind::Remark => "The owner's remark",
             Kind::Held => "Landing held",
             Kind::Card => "The owner's answer",
+            Kind::Report => "Report closed",
         }
     }
 
@@ -154,6 +157,15 @@ pub(super) fn answered(tx: &Transaction, project: &str, card: i64, about: &str, 
     raise(tx, project, &Event { kind: Kind::Card, of: card.to_string(), stay: None, session: None, task: None, data: json!({"card": card, "of": about, "text": answer}), at }, at).map(drop)
 }
 
+/// The request `open` for a report closed at `at` (unix ms), as `data` says: its Boss is woken for it at once.
+pub(super) fn reported(tx: &Transaction, open: &reports::Open, data: Value, at: i64) -> Result<(), String> {
+    let (stay, key): (i64, String) = tx.query_row("SELECT s.id, l.pane_key FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.life = ?1 AND s.project = ?2 ORDER BY s.id DESC LIMIT 1",
+        (open.life, &open.project), |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+    let task = tasks_of(tx, &open.project, &key)?.into_iter().next().map(|t| t.id);
+    let event = Event { kind: Kind::Report, of: format!("{}:{}", open.conversation, open.at), stay: Some(stay), session: Some(open.title.clone()), task, data, at: at / 1000 };
+    raise(tx, &open.project, &event, ops::now()).map(drop)
+}
+
 /// `project`'s wakes that wait, the oldest first.
 fn waiting(tx: &Transaction, project: &str) -> Result<Vec<Wake>, String> {
     let all = ops::rows(tx, "SELECT id, kind, stay, data, tries, typed_at, at FROM boss_wakes WHERE project = ?1 AND state = 'waiting' ORDER BY at, id", [project], |r| {
@@ -217,6 +229,11 @@ pub(super) fn stand(tx: &Transaction, project: &str, told: &Told) -> Result<bool
 /// Why `wake` has nothing to tell any more.
 fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'static str>, String> {
     let data = &wake.data;
+    if wake.kind == Kind::Report {
+        // told whatever became of its session, but not once that is another project's
+        let its = "SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1 AND l.project = ?2)";
+        return Ok((!there(tx, its, (wake.stay, project))?).then_some("the session is another project's"));
+    }
     if wake.stay.is_some() && !there(tx, &format!("SELECT EXISTS (SELECT 1 {} AND s.id = ?2 AND c.id = ?3)", find::IN_FRONT), (project, wake.stay, data["conversation"].as_i64()))? {
         return Ok(Some("the session closed, left the project, or began another conversation"));
     }
@@ -234,7 +251,7 @@ fn passed(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<&'stati
             let held = crate::integrate::held::of(tx, data["task"].as_str().unwrap_or_default())?;
             (held.map(|h| h.commit).as_deref() != data["commit"].as_str()).then_some("the owner released it, or it left the queue")
         }
-        Kind::Remark | Kind::Card => None,
+        Kind::Remark | Kind::Card | Kind::Report => None,
     })
 }
 

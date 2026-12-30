@@ -9,7 +9,10 @@ use serde_json::Value;
 use super::quiet::Silence;
 use super::{find, left_out, quiet, tasks_of, Kind, Told, Wake};
 use crate::app::Shared;
-use crate::boss::{journal, lives};
+use crate::boss::{journal, lives, reports};
+use crate::roles::bossasked::words;
+use crate::transcript::turns::Source;
+use crate::transcript::words::Of;
 pub(super) use crate::boss::looks::size;
 use crate::cli::commands::plural;
 use crate::dispatcher::runs;
@@ -35,6 +38,8 @@ const CARD: usize = 1000;
 const NAMED: usize = 5;
 /// A status block: as many lines that begin with a label of their own ("Tests: …").
 const LABELS: usize = 3;
+/// A turn's last words are in its transcript this long after its end, ms, or not at all.
+const WRITTEN: i64 = 60_000;
 
 /// The facts of wakes as one text, and which ones it tells of.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +84,8 @@ struct Kept {
     body: Option<Body>,
     subs: Vec<Silence>,
     session: Option<Session>,
+    /// the turn whose last words it tells
+    said: Option<(Source, Of)>,
 }
 
 struct Session {
@@ -111,6 +118,7 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
     let data = &wake.data;
     let (least, body) = match wake.kind {
         Kind::Turn => (vec![turn(tx, data)?], None),
+        Kind::Report => (vec![report(data)], None),
         Kind::Asks => asks(tx, project, data)?,
         Kind::Silent => (Vec::new(), None),
         Kind::Remark => (vec![owners(data, &format!("a remark of {} on row {} of your journal", stamp(wake.at), data["row"]))], None),
@@ -118,7 +126,8 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
         Kind::Held => (vec![held(tx, project, data)?], None),
     };
     let subs = if wake.kind == Kind::Silent { quiet::still(tx, data)? } else { Vec::new() };
-    let mut kept = Kept { wake, least, body, subs, session: None };
+    let said = said(tx, project, &wake)?;
+    let mut kept = Kept { wake, least, body, subs, session: None, said };
     if let Some(stay) = kept.wake.stay {
         let there: Option<(String, i64)> = tx.query_row("SELECT l.pane_key, l.id FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.id = ?1", [stay], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(sql)?;
         if let Some((key, life)) = there {
@@ -153,7 +162,41 @@ fn turn(tx: &Transaction, data: &Value) -> Result<String, String> {
         Some("failed") => ", failed",
         _ => "",
     };
-    Ok(format!("Its turn ended {}{how}, and no human has typed there since.", stamp(at / 1000)))
+    Ok(match (data["by_boss"] == true, data["at_once"] == true) {
+        (true, true) => format!("The turn that your text began ended {}{how}.", stamp(at / 1000)),
+        (true, false) => format!("The turn that your text began ended {}{how}, and no human has typed there since.", stamp(at / 1000)),
+        _ => format!("Its turn ended {}{how}, and no human has typed there since.", stamp(at / 1000)),
+    })
+}
+
+/// How a request for a report closed.
+fn report(data: &Value) -> String {
+    let at = data["place"]["at"].as_i64().unwrap_or_default();
+    let how = match data["how"].as_str().unwrap_or_default() {
+        "given" => format!("its turn ended {}{}", stamp(at / 1000), if data["asks"] == true { ", asking something" } else { "" }),
+        "failed" => "its turn failed: there is no report".into(),
+        "prompted" => "a new prompt came into it first: there is no report. get_history shows what it does".into(),
+        "gone" => "its conversation ended, or its session closed: there is no report".into(),
+        _ => "30 minutes passed, and that turn has no end: the request is closed. get_history shows what it does".into(),
+    };
+    format!("You asked it for a report {}; {how}.", stamp(data["asked"].as_i64().unwrap_or_default() / 1000))
+}
+
+/// The turn whose last words are `wake`'s: a report given, or one that a text of the Boss's began. In a conversation as far
+/// as that was the project's.
+fn said(tx: &Transaction, project: &str, wake: &Wake) -> Result<Option<(Source, Of)>, String> {
+    let data = &wake.data;
+    let place = match wake.kind {
+        Kind::Report if data["how"] == "given" => serde_json::from_value::<reports::Place>(data["place"].clone()).map_err(|e| e.to_string())?,
+        Kind::Turn if data["by_boss"] == true => {
+            let (conversation, turn) = (data["conversation"].as_i64().unwrap_or_default(), data["turn"].as_str().unwrap_or_default().to_string());
+            let at = tx.query_row("SELECT at FROM last_turns WHERE conversation = ?1", [conversation], |r| r.get(0)).map_err(sql)?;
+            reports::Place { conversation, turn, at, until: None }
+        }
+        _ => return Ok(None),
+    };
+    let held = lives::holding(lives::sessions(tx, project, i64::MIN)?, |t| t.number == place.conversation).and_then(|mut s| s.talks.pop());
+    Ok(held.map(|source| (source, Of { turn: place.turn, at: place.at, until: place.until })))
 }
 
 fn silent(subs: &[&Silence]) -> String {
@@ -219,9 +262,9 @@ fn asks(tx: &Transaction, project: &str, data: &Value) -> Result<(Vec<String>, O
 /// The fact `kept`, with its session's plan and screen as they are now; none for a session that is at work again, or that a
 /// human types in: its wake waits, and passes or comes with a later text.
 async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
-    let Kept { wake, mut least, mut body, subs, session } = kept;
+    let Kept { wake, mut least, mut body, subs, session, said } = kept;
     if let Some(Session { key, came }) = &session {
-        if wake.kind == Kind::Turn && !find::unanswered(app, key).await {
+        if wake.kind == Kind::Turn && wake.data["at_once"] != true && !find::unanswered(app, key).await {
             return None;
         }
         if wake.kind == Kind::Silent {
@@ -232,9 +275,22 @@ async fn seen(app: &Shared, kept: Kept) -> Option<Fact> {
             }
             least.insert(0, silent(&subs));
         }
-        least.insert(0, format!("Session {key} “{}”.", short(&crate::page::sent::title_of(app, key))));
-        least.push(plan(app, key, *came));
-        if wake.kind == Kind::Turn {
+        // one that closed since is called as it was then
+        let title = Some(crate::page::sent::title_of(app, key)).filter(|t| !t.is_empty()).unwrap_or_else(|| wake.data["title"].as_str().unwrap_or_default().to_string());
+        least.insert(0, format!("Session {key} “{}”.", short(&title)));
+        if wake.data["how"] != "gone" {
+            least.push(plan(app, key, *came));
+        }
+        if let Some((source, of)) = said {
+            let late = crate::inputs::now_ms() - of.at >= WRITTEN / crate::dispatcher::scale();
+            match words(app, key, source, of).await {
+                Ok(Some((text, _))) => body = Some(Body { title: "Its last words then, its own account".into(), lines: text.lines().map(str::to_string).collect(), cut: false, end: false, whole: "get_session gives them".into() }),
+                // its agent may write them a moment after its hook: a later beat looks again
+                Ok(None) if !late => return None,
+                Ok(None) => least.push("Its transcript has no last words of that turn.".into()),
+                Err(why) => least.push(format!("Its last words are not known: {why}.")),
+            }
+        } else if wake.kind == Kind::Turn {
             if let Some((State::Failed, why)) = app.hooks.ended_as(key).filter(|(_, why)| came.is_none() && !why.is_empty()) {
                 least.push(format!("It failed: {}.", short(&why)));
             }

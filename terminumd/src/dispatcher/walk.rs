@@ -138,6 +138,7 @@ fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, 
     if read.ended && !hooks.working(&read.key) {
         r.open_tools = 0;
     }
+    facts.without_report(&r, hooks.working(&read.key));
     facts.others_open = plan::close_near(&r, dt) && super::pool::others_open(tx, &r)?;
     r.last_walk = now;
     let mut acts = plan::step(&mut r, &facts);
@@ -160,7 +161,7 @@ fn walk_one(tx: &rusqlite::Transaction, hooks: &Hooks, dispatcher: &Dispatcher, 
         }
     }
     // A wait recorded by a tool, a human or this very walk takes precedence over the watchdog.
-    if facts.alive && facts.marked && facts.subs && r.state == runs::Phase::Working && !r.ad_hoc()
+    if facts.alive && facts.marked && facts.subs && r.state == runs::Phase::Working && !r.ad_hoc() && !facts.reporting
         && let Some(watch) = dispatcher.watch.lock().get_mut(&read.key)
         && let Some((run, act)) = watch_subagents(tx, watch, &r, read.busy, Instant::now())?
     {
@@ -356,6 +357,7 @@ impl<'a> RunPane<'a> {
         // the 5 minutes from running: a prompt's own helpers come and go, and must not leave it open for good
         let program = p.filter(|p| p.exit.is_some() && !crate::tmux::titles::is_shell(&p.command)).map(|p| p.command.clone());
         let job = under && p.is_some_and(|p| p.exit.is_some());
+        let touched = app.dispatcher.take_active(&self.key);
         let facts = Facts {
             pane: p.is_some(),
             marked: p.is_some_and(|p| p.mark == self.run.id),
@@ -364,7 +366,9 @@ impl<'a> RunPane<'a> {
             alive: under && p.is_some_and(|p| p.exit.is_none()),
             waiting: self.waiting,
             failed: self.failed,
-            active: app.dispatcher.take_active(&self.key) || self.busy || job || background,
+            active: touched || self.busy || job || background,
+            touched,
+            reported: app.dispatcher.take_reported(&self.key),
             program,
             watched: app.pages.watched(&self.key),
             memory: self.memory,

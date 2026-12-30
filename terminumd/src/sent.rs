@@ -45,6 +45,8 @@ pub struct Sent {
     pub managers: crate::dispatcher::Typed<MANAGER_FOR>,
     /// what terminumd typed there for a project's Boss, its first line with it (terminum-boss.md AC-322)
     pub bosses: crate::dispatcher::Typed<MANAGER_FOR>,
+    /// the same of its requests for a report (AC-334)
+    pub asks: crate::dispatcher::Typed<MANAGER_FOR>,
     write: Mutex<()>,
 }
 
@@ -62,7 +64,12 @@ pub use redaction::{redact, redact_json, redact_lines};
 
 impl Sent {
     pub fn new(root: PathBuf) -> Sent {
-        Sent { root, last: Mutex::default(), hints: Mutex::default(), managers: Default::default(), bosses: Default::default(), write: Mutex::default() }
+        Sent { root, last: Mutex::default(), hints: Mutex::default(), managers: Default::default(), bosses: Default::default(), asks: Default::default(), write: Mutex::default() }
+    }
+
+    /// Where the words `who` types are remembered, where they are a project's Boss's.
+    pub(crate) fn of_boss(&self, who: &crate::inputs::Who) -> Option<&crate::dispatcher::Typed<MANAGER_FOR>> {
+        (who.sender == crate::inputs::BOSS).then_some(if who.component == crate::boss::typing::ASKS { &self.asks } else { &self.bosses })
     }
 
     /// A project's folder: its answers' ends, quotes and asked quotes.

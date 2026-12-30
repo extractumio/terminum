@@ -15,6 +15,7 @@ pub(crate) mod led;
 pub(crate) mod lives;
 mod looks;
 pub(crate) mod notes;
+pub(crate) mod reports;
 mod row;
 pub(crate) mod seat;
 pub(crate) mod start;
@@ -100,6 +101,8 @@ pub struct Boss {
     pub(crate) lanes: Mutex<crate::page::typing::Queue>,
     /// the briefs answered whose conversation did not go on yet, by project (AC-320)
     answered: Mutex<brief::Answers>,
+    /// what ran in the background as the sessions' turns ended (AC-334)
+    background: reports::Background,
     /// the turn marks of this machine's panes that were read while their hooks had said nothing yet, by pane
     marks: Mutex<HashMap<String, String>>,
     /// one new window at a time: two projects whose names make one tmux session's would both make it
@@ -130,6 +133,11 @@ impl Boss {
     /// Whether `key` is the pane of a seat that is on, or whose agent is ending.
     pub fn holds(&self, key: &str) -> bool {
         self.panes.lock().contains_key(key)
+    }
+
+    /// Whether any project's Boss is on, or its agent is ending.
+    fn any(&self) -> bool {
+        !self.panes.lock().is_empty()
     }
 
     /// Whether pane `key` may leave its project, for another or none.

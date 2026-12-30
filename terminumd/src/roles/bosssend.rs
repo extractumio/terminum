@@ -11,7 +11,7 @@ use crate::app::Shared;
 use crate::boss::answers::Answer;
 use crate::boss::kept::{self, Facts, Kept};
 use crate::boss::{lives, typing, HANDS_OFF};
-use crate::dispatcher::{front, has_stray, runs, takes_only_its_prompt, Missed};
+use crate::dispatcher::{front, has_stray, runs, takes_only_its_prompt, Front, Missed};
 use crate::tasks::api::store;
 use crate::tasks::ops;
 
@@ -76,18 +76,18 @@ fn to(tx: &Transaction, project: &str, args: &Value) -> Result<To, String> {
 
 /// What the pane adds to it: the mark of a run that let it go, and what its tasks and its conversation ask or were told by
 /// the owner (AC-326).
-fn takes(tx: &Transaction, name: &str, run: &str, text: &Kept) -> Result<(), String> {
+pub(super) fn takes(tx: &Transaction, name: &str, run: &str, text: &Kept) -> Result<(), String> {
     if !run.is_empty() && takes_only_its_prompt(tx, run)? {
         return Err(never(name));
     }
     kept::may(tx, text)
 }
 
-/// `row`: the call's row of the journal, whose end is written with the typing where the text goes at once.
-pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, row: i64) -> Result<String, String> {
-    let (text, name) = (words(args)?, arg(args, "session")?.to_string());
+/// `text` for the session `args` names, as that stands now, and the agent in front of it: nothing of it is typed or kept
+/// yet. `typing::still` is held.
+pub(super) async fn found(app: &Shared, actor: &Actor, args: &Value, text: Kept) -> Result<(Kept, Front), String> {
+    let name = arg(args, "session")?.to_string();
     let (project, given) = (actor.project.clone(), args.clone());
-    let held = typing::still(app).await;
     let To { key, conversation: named, tasks, run, stay, seen } = store(app, move |tx| to(tx, &project, &given)).await?;
     let at = match front(app, &key).await {
         Ok(at) => at,
@@ -99,9 +99,16 @@ pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, r
     if named.is_some_and(|named| named != conversation) {
         return Err(format!("Not typed: {name} is not the conversation its session holds now: name the session as list_sessions does."));
     }
-    let facts = Facts { conversation, turn: at.turn, asks: at.asks, tasks, run: run.map(|r| r.id), stay, seen };
+    let facts = Facts { conversation, turn: at.turn.clone(), asks: at.asks, tasks, run: run.map(|r| r.id), stay, seen };
     let title = crate::page::sent::title_of(app, &key);
-    let text = Kept { key, project: actor.project.clone(), title: if title.is_empty() { name.clone() } else { title }, text, reason: why.to_string(), facts, at: ops::now(), answer: Answer::of(args, row), ..Kept::default() };
+    Ok((Kept { key, project: actor.project.clone(), title: if title.is_empty() { name } else { title }, facts, at: ops::now(), ..text }, at))
+}
+
+/// `row`: the call's row of the journal, whose end is written with the typing where the text goes at once.
+pub(super) async fn send(app: &Shared, actor: &Actor, args: &Value, why: &str, row: i64) -> Result<String, String> {
+    let (text, name) = (words(args)?, arg(args, "session")?.to_string());
+    let held = typing::still(app).await;
+    let (text, at) = found(app, actor, args, Kept { text, reason: why.to_string(), answer: Answer::of(args, row), ..Kept::default() }).await?;
     let (of, judged) = (name.clone(), text.clone());
     store(app, move |tx| takes(tx, &of, &at.run, &judged)).await?;
     let (tried, replaced) = typing::send(app, text, row, &held).await?;

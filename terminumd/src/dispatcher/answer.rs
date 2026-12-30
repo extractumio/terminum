@@ -30,6 +30,7 @@ pub(crate) mod kept;
 pub(super) mod later;
 #[path = "answer_type.rs"]
 mod typing;
+pub(in crate::dispatcher) use typing::AT_WORK;
 use typing::{Theirs, Tried, NOT_READ, UNREAD};
 
 /// What a transaction that only tries a press's writes answers, so the store rolls them back.

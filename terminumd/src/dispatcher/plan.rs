@@ -60,6 +60,11 @@ pub struct Facts {
     pub failed: Option<String>,
     /// activity since the last walk (§9)
     pub active: bool,
+    /// a hook or a human's key said so
+    pub touched: bool,
+    /// a hook of a report's turn came since the last walk; that turn runs (terminum-boss.md AC-334)
+    pub reported: bool,
+    pub reporting: bool,
     /// a program other than the agent and its shell runs in the pane
     pub program: Option<String>,
     /// another of the session's tasks is not DONE or FAILED
@@ -241,7 +246,9 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
     }
     // the agent asked a human itself (ask_human, move_task): once its turn is over and quiet, the session
     // closes and RUN resumes its conversation (AC-157)
-    if alive && asked_human(run) && f.waiting.is_none() {
+    if f.reporting {
+        // it closes after that turn
+    } else if alive && asked_human(run) && f.waiting.is_none() {
         if f.active || !run.turn_ended || run.open_tools > 0 || f.subs {
             run.closing_for = 0;
         } else {

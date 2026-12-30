@@ -13,6 +13,7 @@ use super::bossasked::{asked, asks, cursors, cursors_in, data, gone, kept, kinds
 use super::{arg, opt, Actor};
 use crate::app::Shared;
 use crate::boss::lives::{self, ITS_OWN};
+use crate::boss::reports::REPORT;
 use crate::files::Refused;
 use crate::inputs::{now_ms, BOSS, MANAGER};
 use crate::tasks::api::store;
@@ -80,6 +81,7 @@ fn began(sender: Option<&String>, by_itself: bool, seat: bool) -> &'static str {
         Some(HUMAN) => "the human",
         Some(MANAGER) => "a manager",
         Some(BOSS) => "you, the Boss",
+        Some(REPORT) => "you, the Boss, asking for a report",
         Some(DISPATCHER) if seat => "terminumd",
         Some(DISPATCHER) => "Dispatcher",
         _ if by_itself => "the agent itself",

@@ -273,6 +273,9 @@ pub fn event(agent: &str, input: &Value, tmux: &str, pane: &str) -> Option<Value
         }
         if input["background_tasks"].as_array().is_some_and(|l| l.iter().any(|t| t["status"].as_str().is_none_or(|s| s == "running"))) {
             out.insert("background".into(), json!(true));
+            // which: a report's own is told from what ran before it (terminum-boss.md AC-334)
+            let ids = input["background_tasks"].as_array().into_iter().flatten().filter(|t| t["status"].as_str().is_none_or(|s| s == "running")).filter_map(|t| text(t, "id", 64)).take(100);
+            out.insert("background_ids".into(), ids.collect());
         }
     }
     if let Some(p) = super::hookplan::plan(input) {
