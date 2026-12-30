@@ -12,14 +12,10 @@ impl Billing {
     /// What a text sent now comes to when `change` happens while it waits for the pane's typing queue.
     async fn meanwhile<T>(&self, change: impl Future<Output = T>) -> Result<String, String> {
         self.later();
-        let held = self.stage.app.tmux.local.typing(&self.stage.pane).lock_owned().await;
-        let change = async {
-            tokio::time::sleep(Duration::from_millis(400)).await;      // the gate's reads before the queue are over
+        self.behind(self.send(TEXT), async {
             assert_eq!(self.kept().len(), 1, "kept, and waiting for the pane");
-            change.await;
-            drop(held);
-        };
-        tokio::join!(self.send(TEXT), change).0
+            change.await
+        }).await
     }
 }
 

@@ -165,13 +165,10 @@ async fn ac334_what_comes_while_the_words_wait_for_the_pane_leaves_no_request() 
     let busy = format!("Not asked: {} is at work, or a human is typing. Read it with get_history.", b.stage.pane);
     for ends in [false, true] {
         b.later();
-        let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
         let change = async {
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;      // the gate's reads before the queue are over
             if ends { b.hook("UserPromptSubmit", json!({"turn": "t2", "prompt": "Go on"})).await } else { b.stage.app.inputs.human(&b.stage.key()) }
-            drop(held);
         };
-        assert_eq!(tokio::join!(b.ask(json!({})), change).0.unwrap_err(), busy);
+        assert_eq!(b.behind(b.ask(json!({})), change).await.unwrap_err(), busy);
         b.untouched();
     }
 }
@@ -181,14 +178,11 @@ async fn ac334_what_comes_while_the_words_wait_for_the_pane_leaves_no_request() 
 async fn ac334_a_question_asked_in_another_pane_of_the_conversation_is_not_cleared() {
     use crate::boss::lives::{ended, End, Over};
     let b = Billing::new("ask-two-panes", "claude", "").await;
-    let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
     let change = async {
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         let asks = Over { agent: "claude".into(), session: "conv-1".into(), end: End::Turn("t2".into(), "asks"), running: Vec::new(), at: crate::inputs::now_ms() };
         b.stage.app.tasks.with(|tx| ended(tx, &asks)).unwrap();
-        drop(held);
     };
-    assert_eq!(tokio::join!(b.ask(json!({})), change).0.unwrap_err(), format!("Not asked: {} waits with a question; get_session has it.", b.stage.pane));
+    assert_eq!(b.behind(b.ask(json!({})), change).await.unwrap_err(), format!("Not asked: {} waits with a question; get_session has it.", b.stage.pane));
     b.untouched();
 }
 
@@ -197,13 +191,8 @@ async fn ac334_a_question_asked_in_another_pane_of_the_conversation_is_not_clear
 async fn ac334_a_turn_its_mark_alone_tells_of_takes_no_words() {
     let b = Billing::new("ask-marked", "claude", "").await;
     b.stage.marked("claude conv-1 t1 over");
-    let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
-    let change = async {
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        b.stage.marked("claude conv-1 t2 asked");
-        drop(held);
-    };
-    assert!(tokio::join!(b.ask(json!({})), change).0.unwrap_err().starts_with("Not asked: "));
+    let change = async { b.stage.marked("claude conv-1 t2 asked") };
+    assert!(b.behind(b.ask(json!({})), change).await.unwrap_err().starts_with("Not asked: "));
     b.untouched();
 }
 
@@ -228,13 +217,8 @@ async fn ac334_a_mark_that_disagrees_with_the_record_of_the_hooks_lets_no_words_
     for before in ["", "claude conv-1 t1 working"] {
         let b = Billing::new("ask-appears", "claude", "").await;
         if !before.is_empty() { b.stage.marked(before); }
-        let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
-        let change = async {
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-            b.stage.marked("claude conv-1 t2 working");
-            drop(held);
-        };
-        assert!(tokio::join!(b.ask(json!({})), change).0.unwrap_err().starts_with("Not asked: "), "{before}");
+        let change = async { b.stage.marked("claude conv-1 t2 working") };
+        assert!(b.behind(b.ask(json!({})), change).await.unwrap_err().starts_with("Not asked: "), "{before}");
         b.untouched();
     }
     // one left by an agent that this one ran in its pane is no sign of work
