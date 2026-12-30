@@ -29,15 +29,21 @@ pub(super) fn hit(tier: Tier, paths: &[&str]) -> Match {
 }
 
 /// A task at work in `author`'s session, its diff at `tier`.
-pub(super) fn gated(tx: &Transaction, title: &str, tier: Tier, paths: &[&str]) -> Task {
-    let t = ops::create(tx, HUMAN, NewTask { title: title.into(), project: Some(PROJECT.into()), session: Some(format!("author of {title}")), ..NewTask::default() }, NOW).unwrap();
+pub(super) fn gated(tx: &Transaction, title: &str, tier: Tier, paths: &[&str]) -> Task { gated_in(tx, PROJECT, title, tier, paths) }
+
+pub(super) fn gated_in(tx: &Transaction, project: &str, title: &str, tier: Tier, paths: &[&str]) -> Task {
+    let t = ops::create(tx, HUMAN, NewTask { title: title.into(), project: Some(project.into()), session: Some(format!("author of {title}")), ..NewTask::default() }, NOW).unwrap();
     ops::move_to(tx, HUMAN, &t.id, "IN PROGRESS", NOW).unwrap();
     let t = ops::get(tx, &t.id).unwrap();
     gates::observe(tx, &t, hit(tier, paths), true, NOW).unwrap();
     t
 }
 
-pub(super) fn due_ids(tx: &Transaction, at: i64) -> Vec<String> { due(tx, at).unwrap() }
+pub(super) fn due_ids(tx: &Transaction, at: i64) -> Vec<String> {
+    let found = due(tx, at).unwrap();
+    assert!(found.failed.is_empty(), "{:?}", found.failed);
+    found.due
+}
 
 /// `t`'s gate when its review may start, said to its agent when none does.
 pub(super) fn ready(tx: &Transaction, t: &Task, at: i64) -> Option<Box<Due>> {

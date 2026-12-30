@@ -20,7 +20,7 @@ pub(crate) async fn watch(app: Shared) {
     let mut clock = tokio::time::interval(Duration::from_secs(2));
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (mut busy, mut looked) = (true, std::time::Instant::now());
-    let mut reviewed = looked;
+    let (mut reviewed, failed) = (looked, design_reviews::Failed::default());
     loop {
         tokio::select! {
             _ = clock.tick() => {}
@@ -30,7 +30,7 @@ pub(crate) async fn watch(app: Shared) {
         if look { looked = std::time::Instant::now(); }
         if app.supervisor.any_on() && reviewed.elapsed() >= design_reviews::LOOK {
             reviewed = std::time::Instant::now();
-            design_reviews::look(&app);
+            design_reviews::look(&app, &failed);
         }
         let (open, done) = beat(&app, look).await;
         busy = open;
