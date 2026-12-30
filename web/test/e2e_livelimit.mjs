@@ -90,15 +90,18 @@ export async function liveLimit(page, { tmux, work }) {
     const { width, height } = page.viewportSize();
     if (width < 1000) return;                      // a phone's pane keeps its rows as the view gets shorter
     // the window shorter, then as it was: the rows tmux takes back from its history are no trim of it
-    const rows = () => Number(tmux("display", "-p", "-t", pane, "#{pane_height}")), full = rows();
+    const [rows, held] = ["#{pane_height}", "#{history_size}"].map((f) => () => Number(tmux("display", "-p", "-t", pane, f)));
+    const full = rows(), sizes = [];
     try {
       for (const h of [height - 40, height]) {
         await page.setViewportSize({ width, height: h });
         if (!await until(async () => (h === height ? rows() === full : rows() < full) && await page.locator("#screen .ln").count() === rows())) throw Error("AC-02 the page did not take the pane's new height");
+        sizes.push(held());
       }
     } finally { await page.setViewportSize({ width, height }); }
-    const taller = await read(), kept = !taller.page.duplicates && !taller.page.missing.length;
-    check("AC-02 near tmux's history-limit a pane made taller draws each row once", kept, kept ? "" : diagnostic(taller));
+    // it proves something only where the smaller count could be a trimmed tenth: over 90% of the limit
+    const taller = await read(), kept = sizes[1] < sizes[0] && sizes[1] > 900 && !taller.page.duplicates && !taller.page.missing.length;
+    check("AC-02 near tmux's history-limit a pane made taller draws each row once", kept, kept ? "" : `${sizes} ${diagnostic(taller)}`);
   } finally {
     if (/^%\d+$/.test(pane)) tmux("kill-window", "-t", pane);
     tmux("set", "-g", "history-limit", limit);

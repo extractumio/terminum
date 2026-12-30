@@ -208,7 +208,7 @@ Scenario: AC-02 edge — the pane gets taller
   Given a line of #asks over the terminal goes, or the window is made larger, and the pane's top rows are in tmux's history
   When tmux takes rows back from the history onto the screen, and #{history_size} drops
   Then terminumd sends "hist" "reset" and a full screen, also near history-limit, where the smaller count is not taken for a trim; the page keeps what it shows until that screen is there (1.5 s at most, as for a pane just opened: AC-04) and draws both in one frame: no frame has the new history over the last screen, where the rows taken back are in neither
-  And while the view is paused (text selected, a finger down: terminum-terminal.md AC-37) the new history waits with its screen: no row moves until it goes on
+  And while the view is paused (text selected, a finger down: terminum-terminal.md AC-37) the new history waits with its screen, its folds with it: no row moves until it goes on
 Scenario: AC-02 edge — the screen does not change
   Given a pane prints the same spinner frame twice
   Then the second capture equals the last frame sent and nothing is sent; a pane nobody shows is never captured

@@ -348,11 +348,21 @@ export async function webTerm(browser) {
     out.hidden = texts() === "hist 2,screen 2" && !looks.length;
     term.hidden = false; t.view.resume();
     out.shown = seen(3);
-    t.view.onRows = null;
+    // older lines asked for while a history anew waits: folds go in as their rows do, in order, before the one look
+    const told = [];
+    t.view.onHistory = (m) => told.push(m.mode); t.view.onScreenFolds = (list) => told.push(`screen folds ${list.length}`);
+    select();
+    t.view.onHist({ mode: "reset", first: 5, oldest: 0, truncated: false, screen: true, lines: [row("hist 5")] });
+    t.view.onScreen({ full: true, n: 1, cols: 80, rows: 1, ch: [[0, row("screen 5")]], folds: [[0, 0, "a fold"]] });
+    t.view.onHist({ mode: "prepend", first: 4, oldest: 0, truncated: false, lines: [row("hist 4")] });
+    out.foldsWait = !told.length && !looks.length;
+    getSelection().removeAllRanges(); t.view.flush();
+    out.foldsInOrder = told.join() === "reset,prepend,screen folds 1" && looks.join() === "true hist 4,hist 5,screen 5";
+    t.view.onRows = t.view.onHistory = t.view.onScreenFolds = null;
     return out;
   });
-  check("AC-02 web: a history anew is drawn with its screen, looked at once with both in place: at once, after a selection (its frame before the browser's word that it went), and when shown again",
-    Object.values(anew).every(Boolean) && Object.keys(anew).length === 7, JSON.stringify(anew));
+  check("AC-02 web: a history anew is drawn with its screen, looked at once with both in place: at once, after a selection (its frame before the browser's word that it went), and when shown again; its folds and older lines' go in with their rows",
+    Object.values(anew).every(Boolean) && Object.keys(anew).length === 9, JSON.stringify(anew));
   check("AC-52 web: no page errors", !errors.length, errors.join("; "));
   await page.close();
 }

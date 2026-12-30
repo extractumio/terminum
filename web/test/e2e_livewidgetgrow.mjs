@@ -29,7 +29,7 @@ export async function liveWidgetGrow(page, { tmux, work }) {
     tmux("send-keys", "-t", pane, `sh ${script}`, "Enter");
     // read in the pane: the page draws its last line inside the document's widget
     check("AC-31 live: the script printing a document in parts ran", await until(() => tmux("capture-pane", "-p", "-t", pane).includes("done-grow"), 60000));
-    await until(async () => (await docState(page)).last === "Step 29");
+    if (!await until(async () => (await docState(page)).last === "Step 29")) throw new Error("AC-31 live: the page did not draw the document to its last part");
     const s = await docState(page);
     checkDoc("AC-31 live:", "a real program's Markdown", s);
     if (page.viewportSize().width > 1000) await tallerPane(page, { tmux, pane, script, doc: path.join(doc, "whole"), lines });
@@ -53,8 +53,8 @@ async function tallerPane(page, { tmux, pane, script, doc, lines }) {
   fs.writeFileSync(script, `clear; tmux clear-history; cat ${doc}; sleep 60\n`);
   tmux("send-keys", "-t", pane, `sh ${script}`, "Enter");
   const last = some.findLast((l) => l.startsWith("## ")).slice(3);
-  await until(async () => (await docState(page)).last === last);
-  await page.evaluate(watchDoc, some.slice(2));    // the document before it is gone
+  if (!await until(async () => (await docState(page)).last === last && history() === 0)) throw new Error("AC-31 live: the document as high as the pane did not take the last one's place");
+  await page.evaluate(watchDoc, some.slice(2));
   if (!await until(async () => (await docState(page)).diagram)) throw new Error("AC-31 live: the document in the pane made taller was not drawn");
   const seen = [];
   try {

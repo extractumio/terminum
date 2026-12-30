@@ -77,16 +77,16 @@ export async function webWidgetFolds(browser, name = "") {
   const was = await folds();
   await paused.page.evaluate(() => getSelection().selectAllChildren(document.querySelector("#screen .ln")));
   paused.say({ t: "hist", mode: "reset", sid: "S1", first: 0, oldest: 0, truncated: false, lines: lines(11), folds: [{ n: 1, to: 3, label: "⋯ 3 similar lines" }] });
-  paused.say({ t: "screen", sid: "S1", full: true, n: 3, cols: 80, rows: 3, ch: ["row 11", "words to select", "$ "].map((x, i) => [i, line(x)]) });
+  paused.say({ t: "screen", sid: "S1", full: true, n: 3, cols: 80, rows: 3, ch: ["row 11", "words to select", "$ "].map((x, i) => [i, line(x)]), folds: [[0, 1, "⋯ 2 lines on the screen"]] });
   paused.say({ t: "folds", sid: "S1", items: [{ n: 6, to: 9, label: "⋯ 4 similar lines" }] });
   await paused.page.waitForFunction(() => !document.getElementById("paused").hidden, null, { timeout: 5000 }).catch(() => {});
   await paused.page.waitForTimeout(200);
   const during = await folds();
   await paused.page.evaluate(() => getSelection().removeAllRanges());
   await paused.page.waitForFunction(() => document.querySelectorAll("#hist .ln.wg-fold").length === 2, null, { timeout: 5000 }).catch(() => {});
-  const then = await folds();
-  check(`${at} text selected as the history comes anew: its folds and rows stay as they are, then the new ones with those told meanwhile`,
-    was.labels.length === 1 && JSON.stringify(during) === JSON.stringify(was) && then.labels.join() === "⋯ 3 similar lines,⋯ 4 similar lines" && then.rows === 11, JSON.stringify({ was, during, then }));
+  const then = await folds(), onScreen = await paused.page.evaluate(() => document.querySelector("#screen .ln.wg-fold")?.shadowRoot.querySelector('[data-act="fold"]').textContent);
+  check(`${at} text selected as the history comes anew: its folds and rows stay as they are, then the new ones with those told meanwhile, the screen's too`,
+    was.labels.length === 1 && JSON.stringify(during) === JSON.stringify(was) && then.labels.join() === "⋯ 3 similar lines,⋯ 4 similar lines" && then.rows === 11 && onScreen === "⋯ 2 lines on the screen", JSON.stringify({ was, during, then, onScreen }));
   check(`${at} … no page errors (folds under a selection)`, !paused.errors.length, JSON.stringify(paused.errors));
   await paused.page.close();
 

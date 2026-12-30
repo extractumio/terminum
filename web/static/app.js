@@ -108,7 +108,6 @@ const view = new TermView({ term: $("term"), hist: $("hist"), screen: $("screen"
 const sizing = paneSizing({ view, send, sid: () => st.sid, coarse: touch, agent: () => itemOf(st.sid)?.agent, refit: () => view.keepBottom(syncControls), notify: (text) => toast(text, 9000),
   copied: (pick) => bookmarks.picker.program(pick) });   // a full-screen program's own selection (AC-06)
 // another pane opened: the one shown stays until the new one has this view's grid, then it is drawn at once (AC-04)
-view.onOlder = (m) => widgets.folds.add(m.folds);
 const gate = switchGate({ release: (queue, reset) => { reset(); for (const m of queue) deliver(m); } });
 const settings = pageSettings({ toast, setLayout: (rows) => { input.setLayout(rows); syncControls(); }, onPage: (page) => {
   if (page.textSize) setBase(page.textSize);
@@ -190,7 +189,9 @@ const widgets = new Widgets({ view, files: shownFiles, openPath: (value) => open
 // none over a full-screen program, nor when settings.json turned them off
 const widgetsOn = () => !sizing.fullscreen() && settings.page().widgets !== false;
 view.onRows = (full, keep) => { if (widgetsOn()) (keep ? widgets.keepPlace(() => widgets.update(full)) : widgets.update(full)); };
-view.onAnew = (m) => { widgets.folds.reset(); widgets.folds.add(m.folds); };   // another pane, or its scrollback cleared
+// folds go with their rows, however long those waited; a history anew (another pane, a scrollback cleared) has its own
+view.onHistory = (m) => { if (m.mode === "reset") widgets.folds.reset(); widgets.folds.add(m.folds); };
+view.onScreenFolds = (list) => widgets.folds.screen(list);
 view.onReset = () => { widgets.reset(); shownFiles.forget(); };
 // Bookmarks of a selection, with a note, kept on the Mac (AC-57)
 const alive = (id) => findItem(st.groups, id)?.item.title ?? null;
@@ -284,7 +285,7 @@ function deliver(m) {
     case "theme": themeSent = m.theme; applyTheme(schemes.over(m.theme)); break;
     case "hist": view.onHist(m); break;
     case "folds": if (view.foldsWait(m.items)) break; widgets.folds.add(m.items); widgets.keepPlace(() => widgets.update(false, true)); break;   // lines that scrolled off
-    case "screen": if ("folds" in m) widgets.folds.screen(m.folds); view.onScreen(m); sizing.sync(); break;
+    case "screen": view.onScreen(m); sizing.sync(); break;
     case "sized": sizing.onSized(m); break;
     case "copied": sizing.onCopied(m); break;   // what a full-screen program copied after our release (AC-06)
     case "settings": settings.apply(m); break;

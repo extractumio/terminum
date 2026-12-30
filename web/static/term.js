@@ -30,8 +30,8 @@ const cursorLast = (data) => { const [t, , , f] = data.r.at(-1) ?? []; return !!
 export class TermView {
   /** keep: the most history lines on the page while it follows the output (older ones load
    *  again on scrolling up). onRows(full, keep) after the rows changed (keep: the reader's place is
-   *  the widgets' to keep), onAnew(m) as a history that came anew takes the place of the last one, and
-   *  onReset (set by the page): the output widgets (widgets.js). */
+   *  the widgets' to keep), onHistory(m) and onScreenFolds(list) as a message's rows are put in place (their folds),
+   *  and onReset (set by the page): the output widgets (widgets.js). */
   constructor({ term, hist, screen, note, bottomBtn, paused, send, notify = () => {}, keep = Infinity }) {
     Object.assign(this, { term, histEl: hist, screenEl: screen, note, bottomBtn, paused, send, notify, keep });
     this.pages = new Requests(send);
@@ -301,10 +301,10 @@ export class TermView {
     const rows = m.lines.map((data, i) => this.make(data, m.first + i));
     this.oldest = m.oldest;
     this.truncated = m.truncated;
+    this.onHistory?.(m);
     if (m.mode !== "prepend") this.top = m.first + m.lines.length;
     if (m.mode === "reset") {
       this.hist = rows;
-      this.onAnew?.(m);
       // its screen comes with it (switchgate.js): the rows are looked at with both in place, never over the last one (AC-31)
       this.anew = !!m.screen;
       this.rescan ||= this.anew;
@@ -340,7 +340,7 @@ export class TermView {
         else this.block(rest);                                      // cut, as a longer paragraph is
       }
       this.term.scrollTop += this.term.scrollHeight - h;
-      this.onRows?.(true, true);                                    // measured from the place kept
+      if (!this.anew) this.onRows?.(true, true);                    // measured from the place kept
     }
     this.showNote();
   }
@@ -378,6 +378,7 @@ export class TermView {
     this.pending.n = m.n;
     if (m.cols !== this.cols) { this.cols = m.cols; this.onCols?.(); }
     if (m.rows) this.rows = m.rows;                 // the pane's rows (ask.js: what an agent's box may take)
+    if ("folds" in m) this.pending.folds = m.folds;
     if ("mouse" in m) this.mouse = !!m.mouse;     // the program asked for mouse events (AC-06)
     if (!!m.alt !== !!this.alt) { this.alt = !!m.alt; this.onAlt?.(); }   // a full-screen program (mc, vim) began or ended
     for (const [i, data] of m.ch) this.pending.ch.set(i, data);
@@ -394,6 +395,7 @@ export class TermView {
     this.drain();                                  // no longer frozen, resume() not called yet: the history before its screen
     this.applyMet();
     this.anew = false;
+    if (p.folds) this.onScreenFolds?.(p.folds);
     this.keepBottom(() => {
       if (p.full) { this.screen = []; this.screenEl.replaceChildren(); }
       while (this.screen.length > p.n) this.screen.pop().el.remove();
@@ -420,7 +422,6 @@ export class TermView {
   /** Each scroll or jump owns its request; a reset settles both without sharing a flag. */
   async older(before, to) {
     const m = await this.pages.ask({ t: "more", before, ...(to === undefined ? {} : { to }) });
-    this.onOlder?.(m);
     this.onHist(m);
     return m;
   }
