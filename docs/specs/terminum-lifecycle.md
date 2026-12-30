@@ -1893,7 +1893,7 @@ What `~/.terminum` holds, and what keeps each entry bounded. An entry with no ru
 | `<app>/agents/`, `<app>/links/`, `<app>/*.sock` | sockets: tunnels, hosts' links, the command, the hub | removed with their owner and at a start (AC-316) |
 | `<app>/lastlines/<server>/` | panes' last lines | another identity's files after 7 days, hourly (AC-96); a stray file likewise (AC-316) |
 | a state file's `.<name>.<pid>.<n>.new` | the copy a replaced file is written to first, left by a killed write | a day, in `~/.terminum`, `<app>` and `sessions/<id>/` (AC-316) |
-| `<app>/workspaces.json`, `plans.json`, `unread.json`, `compactions.json`, `scheduled-prompts.json`, `waiting-notices.json`, `layout.json`, `web-bookmarks.json` | per-pane and per-session state | each file is rewritten whole; entries of gone panes go by its own rule where it has one (the specs of what writes them), and a removed server's layout stays |
+| `<app>/workspaces.json`, `plans.json`, `unread.json`, `compactions.json`, `scheduled-prompts.json`, `waiting-notices.json`, `typed-prompts.json`, `layout.json`, `web-bookmarks.json` | per-pane and per-session state | each file is rewritten whole; entries of gone panes go by its own rule where it has one (the specs of what writes them), and a removed server's layout stays |
 
 ## 10. Delivery stages
 
