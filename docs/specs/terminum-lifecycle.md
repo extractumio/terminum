@@ -67,7 +67,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-102 | [SHOULD / P1] | A release starts from a machine with no leftovers of old test runs: the one test helper that outlives its test and test tmux servers whose socket is gone are ended, dead tmux sockets and test folders are removed, the files Docker Desktop's VM still holds from old bind mounts are released, and what may be someone's work is only named; a test run itself leaves nothing, and a step of `make check` that leaves something fails, as does a script module, named. |
 | AC-103 | [SHOULD / P1] | The docs keep their shape on every `make test`, and a review of what changed since the last release removes duplicates and superseded requirements before a minor release. |
 | AC-104 | [SHOULD / P1] | A finished worktree lands by itself: its targeted checks green on its own work, then a short smoke set of the basics on one platform, with no timed check, on its merge with what others landed; pushed, the primary checkout brought up to it and the tree deleted, through the integration queue too; a tree left behind goes by the sweep: landed, after 10 minutes idle or at once by its batch's Cleanup; work not landed, untouched 7 days, parked with its branch kept; the full test run is the release's gate, and only failing tests block a release. |
-| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, waits for the load to stay low for 3 minutes, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
+| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, starts at once when its first look finds that CPU work gets its CPU, on a Mac that the load is low, else once 3 minutes of looks do, a shared host's load by default holding nothing by itself, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
 | AC-196 | [SHOULD / P1] | Every diagnostic log has a bounded size and period under one rotation mechanism; active writers follow rotations without losing records. |
 | AC-197 | [SHOULD / P1] | A worktree's step that runs real programs (panel, page, critical, smoke, an e2e script) and fails runs once more, unchanged, while the run is otherwise green: passing then, the targeted checks or the smoke set count it, say the first run's last lines and say it in red last; red again, or a leftover, it is red; other steps have no retry, and the full run retries by AC-201. |
 | AC-200 | [SHOULD / P1] | A release promotes a commit: `make release` pins the newest commit of origin/main that passed the full run in 48 hours, or differs from one only in docs, else origin/main, or `PIN=`, and runs its full run with the Mac test runner's checks beside it, the build and the tag in a tree of its own detached at it, by that commit's own code, while landings, Afters and installs go on; a fix for a red release lands first and is pinned. |
@@ -979,9 +979,27 @@ Scenario Outline: AC-104 edge — only failing tests block a release
 
 ```gherkin
 Scenario: AC-146 happy path — a quiet machine starts at once
-  Given the load average is 3.2 on 16 cores, the limit being 16 (the cores' count; TM_GATE_LOAD sets another)
+  Given a Mac's load average is 3.2 on 16 cores, the limit being 16 (the cores' count; TM_GATE_LOAD sets another)
   When make release or make rehearse reaches its full run
   Then it prints "gate: load 3.2, at most 16: starting" and the full run starts
+
+Scenario Outline: AC-146 edge — what a look judges
+  Given <machine>, TM_GATE_LOAD <set>
+  When a gate looks: a full run's (make check, a release, a rehearsal, --timing) or a task's timed checks'
+  Then it judges <figure>, saying "<words>", and the other scenarios' lines name that figure and its limit in place of the load's
+
+  Examples:
+    | machine | set   | figure                                                                               | words                                                      |
+    | Linux   | unset | how long a second of CPU work, done in tenths over ten seconds, takes, at most 1.3 s | gate: 1 s of CPU work takes 1.1 s, at most 1.3 s: starting |
+    | a Mac   | unset | the load average, at most the cores' count                                           | gate: load 3.2, at most 16: starting                       |
+    | any     | 8     | the load average, at most 8                                                          | gate: load 3.2, at most 8: starting                        |
+
+Scenario: AC-146 edge — a workspace on a shared host
+  Given a Linux workspace that may use 12 of its host's 32 CPUs, and other workspaces that hold the load average it reads at 140
+  When its gate looks and its second of CPU work takes 1.1 s
+  Then the gate starts at once, whatever the host's load
+  But when the workspace's own processes want 29 CPUs, or a busy host keeps CPUs from it, and that second takes 2.5 s
+  Then the gate prints "gate: 1 s of CPU work takes 2.5 s over 1.3 s: waiting, a look each minute, 15 minutes at most" and waits as for a load over the limit
 
 Scenario: AC-146 edge — a busy machine is waited for
   Given the load average is 40.2
@@ -994,7 +1012,7 @@ Scenario: AC-146 edge — a busy machine is waited for
 Scenario: AC-146 failure — the machine stays busy
   Given the load average stays over 16 for 15 minutes
   When make release waits at its gate
-  Then it ends with "release: the build server is not available for a release: load 31.0 over 16 for 15 minutes: nothing is public", having run no test
+  Then it ends with "release: the build server is not available for a release: load 31 over 16 for 15 minutes: nothing is public", having run no test
 
 Scenario: AC-146 edge — one full run at a time
   Given a full run is running in another tree: make check by hand, a release's or a rehearsal's
@@ -1012,7 +1030,7 @@ Scenario Outline: AC-146 edge — a task's timed checks
   When a task's targeted checks reach their first timed step: the page's checks, the Panel's, an e2e script or the real page
   Then they acquire that step's live-check slot (AC-104) before looking at the load, so time spent waiting for a slot cannot leave a stale quiet reading
   And they wait the same way, printing each look, each look naming the holders of the heavy-build and live-check slots: "gate: load 20.4 over 16: still waiting; slots held: heavy: two cargo; live: verify-12 critical, three page"
-  And after 15 minutes the timed steps are skipped, each printing "SKIP page: load 31.0 over 16 for 15 minutes", and never fail for the wait
+  And after 15 minutes the timed steps are skipped, each printing "SKIP page: load 31 over 16 for 15 minutes", and never fail for the wait
   And the other steps run, and the last line, red, is "targeted: SKIPPED timed checks, the machine busy for 15 minutes: page e2e_hooks"
   And make land says that line again after "landed", and the task's report names those checks under Not verified
   And the tree's next run whose timed steps run takes the line away
@@ -1036,6 +1054,7 @@ Scenario: AC-146 edge — a task's timed checks beside a full run
   When a task's targeted checks, or a queued task's Verify, reach their first timed step
   Then they wait for nothing: each timed step prints "SKIP page: a full run holds the machine" and the last line, red, is "targeted: SKIPPED timed checks, a full run held the machine: page e2e_hooks", said again as above
   And their other steps run, a cargo step under nice while a release runs (AC-104)
+  And a full run that takes its turn while they wait for a quiet machine skips them the same way when that wait ends
   When that release has ended its full run and waits for the Mac test runner's checks or runs its build, holding no full run's turn
   Then a task's timed checks wait for a quiet machine as above: a release past its full run holds nothing back
 
@@ -1050,7 +1069,7 @@ Scenario: AC-146 edge — the access check waits for a login answer under load
 Scenario: AC-146 edge — make check by hand
   Given the load average stays over 16 for 15 minutes
   When someone runs make check
-  Then it ends with exit 75: "check: the machine is busy: load 31.0 over 16 for 15 minutes: nothing ran"
+  Then it ends with exit 75: "check: the machine is busy: load 31 over 16 for 15 minutes: nothing ran"
 
 Scenario: AC-146 edge — Copy preview's complexity guard excludes scheduling delays
   Given a copy of a million newlines followed by text, a million spaces followed by text, or half a million short lines
@@ -1775,7 +1794,7 @@ The store is copied with `VACUUM INTO` from a read-only connection, never as a f
 | `TM_PORT_WAIT_S` | `9` | `1` | seconds terminumd waits before exiting when it has no port |
 | `TM_RELEASE_URL` | the GitHub releases page | `file:///tmp/rel` | where `upgrade` and `install.sh` download |
 | `TM_BOOT_ID` | the machine's boot | `b2` | plays another boot (tests) |
-| `TM_GATE_LOAD` | the cores' count | `12` | the load average at most which a full run starts and a task's timed checks run (AC-146); a day's load on a 16-core Mac with 4-5 sessions: 9-13 while working, 100-260 under builds and Spotlight's indexing |
+| `TM_GATE_LOAD` | unset | `12` | the load average at most which a full run starts and a task's timed checks run (AC-146). Unset: on a Mac the cores' count; on Linux another figure is judged ("The quiet-machine gate's figure" below). A day's load on a 16-core Mac with 4-5 sessions: 9-13 while working, 100-260 under builds and Spotlight's indexing |
 | `TM_LIVE_SLOTS` | `2` | `1` | worker live-check slots shared by the repository's trees; a landing has one additional reserved slot (AC-104) |
 | `TM_NO_OPEN`, `TM_WEB_PASSWORD`, `NO_COLOR` | unset | `1`, `…`, `1` | no browser after install; the password for `terminum password` without a prompt; no colors |
 | `TM_CODESIGN_IDENTITY` | unset (ad hoc) | a Developer ID | what `scripts/package.py` signs with (AC-08) |
@@ -1821,6 +1840,34 @@ Other commands: `terminum help` lists them; usage is in `docs/USAGE.md`.
 terminumd writes `~/.terminum/logs/terminumd.log` (0600); launchd and systemd send their standard streams to `/dev/null`. `terminum logs` reads retained segments and follows the active path through replacement (AC-196). Events of these cases: `tmux.timeout`, `tmux.started`, `tmux.restored`, `lastlines.unsaved`, `start.failed`, `upkeep.leftovers` and `upkeep.sessions` (AC-316: their count, only when something went).
 
 `/health` on the socket (its fields: `terminum.md` §9 Logging and observability) gives what `terminum status` prints and the upgrade waits for.
+
+### The quiet-machine gate's figure (AC-146)
+
+On Linux a look does a second of CPU work on one thread and judges, to a tenth, the time it took (`second_of_work`,
+`scripts/load_gate.py`): 1 s on a free CPU, more by whatever keeps a CPU from it. The work is done in tenths a second
+apart, so a pause of a few seconds in another program's work is not taken for quiet. Past the CPUs a workspace may use
+it reads the threads that want one, its own among them, over those CPUs. The limit, 1.3 s, so accepts up to about a
+quarter more busy threads than CPUs (15 on 12) and holds at half as many again; it follows the CPUs the workspace may
+use without reading them. It lies between the ordinary states and the short ones, measured in a workspace of 12 of its
+host's 32 CPUs and in small groups of processes in it:
+
+| State | A second of CPU work takes | `cpu.pressure` (some) | Periods throttled |
+|---|---|---|---|
+| The workspace idle or running one timed script, the host's load average 7-139, its CPUs 54% busy | 1.0-1.1 s (100 looks; 16 timed scripts green) | 0-1% | 0 |
+| A landing's checks and builds on up to 6 CPUs, the host's CPUs 55-73% busy | 1.1-1.3 s (51 looks) | 1-13% | 0 |
+| A group that may use 2 CPUs, 2, 3, 4, 6 busy threads in it beside the look's | 1.5, 2.0, 2.5, 3.5 s | 1%, 7%, 23%, 34% without the look | 8%, 100%, 100%, 100% |
+| A group that may use 4 CPUs, 3, 4, 5, 6 busy threads in it beside the look's | 1.2, 1.2, 1.5, 1.8 s | not measured | not measured |
+| An idle group on 2 CPUs that one, two, three neighbour groups keep busy | 1.6, 2.0, 1.9 s | 1% (one neighbour) | no quota |
+
+The second in one piece gave these figures; done in tenths it tells the states apart the same: 1.1-1.4 s beside another
+tree's build (one look of 16 at 1.4), 1.4-1.6 and 2.0-2.1 s with 2 and 3 busy threads on 2 CPUs, 2.1 s beside one
+neighbour.
+
+**Rejected.** The load average: a container reads its whole host's, and it follows no lack of CPU there. `cpu.pressure`:
+it counts only the time asked for, so an idle workspace, which a waiting gate has, shows 1% on a host that gives it half
+a CPU, and an ordinary build within the quota shows more than work half as much again as the quota. The throttled
+periods: they tell the workspace's own quota alone, never a neighbour. No figure measured here remembers the last minute
+and tells the ordinary states from the short ones, so a look judges its own ten seconds.
 
 ### The full run's budgets (AC-201)
 
