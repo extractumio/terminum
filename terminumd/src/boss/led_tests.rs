@@ -52,6 +52,22 @@ fn ac327_a_prompt_of_the_boss_s_work_carries_the_second_line_unless_the_owner_sa
     }).unwrap();
 }
 
+/// A row's number comes again once the row is gone: what takes one session's mark back takes no other's.
+#[test]
+fn ac327_a_mark_taken_back_late_is_no_other_session_s() {
+    store("led-again").with(|tx| {
+        let there = |conversation: &'static str| Place { conversation: Some(conversation), pane: None };
+        let first = told(tx, "api", there("c1"), None, 5)?.unwrap();
+        prompted(tx, there("c1"), 6)?;
+        let second = told(tx, "api", there("c2"), None, 7)?.unwrap();
+        unmarked(tx, &first)?;
+        assert!(took(tx, there("c2"))?);
+        unmarked(tx, &second)?;
+        assert!(!took(tx, there("c2"))?);
+        Ok(())
+    }).unwrap();
+}
+
 /// A human's start that goes on in a conversation the Boss wrote to is their word there once the agent took it; one that is
 /// missed was never heard.
 #[test]

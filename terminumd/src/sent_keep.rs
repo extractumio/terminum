@@ -80,7 +80,7 @@ mod tests {
 
     fn store() -> (Sent, PathBuf) {
         let dir = crate::testutil::fresh_dir(&format!("keep-{}", rand::random::<u32>()));
-        (Sent::new(dir.clone()), dir)
+        (Sent::new(dir.clone(), Default::default()), dir)
     }
 
     /// AC-316: a pane's quotes go 180 days after its last one, at the file's next write, its own write too; lists
@@ -138,9 +138,9 @@ mod tests {
         assert!(dir.join("00000000000000ff").exists() && dir.join("file").exists());
         std::fs::remove_file(folder("/mixed").join("note")).unwrap();
         assert_eq!(s.sweep(), (1, 0), "an emptied folder that could not go then goes now, whatever its own age");
-        assert_eq!(Sent::new(dir.join("absent")).sweep(), (0, 0));
+        assert_eq!(Sent::new(dir.join("absent"), Default::default()).sweep(), (0, 0));
         std::os::unix::fs::symlink(&dir, dir.join("root")).unwrap();
-        assert_eq!(Sent::new(dir.join("root")).sweep(), (0, 0), "a linked root is not swept");
+        assert_eq!(Sent::new(dir.join("root"), Default::default()).sweep(), (0, 0), "a linked root is not swept");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

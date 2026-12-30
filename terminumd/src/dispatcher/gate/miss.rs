@@ -19,6 +19,11 @@ impl std::fmt::Display for Miss {
 }
 
 impl Miss {
+    /// Whether the words may be in the session all the same.
+    pub(in crate::dispatcher) fn stands(&self) -> bool {
+        matches!(self, Miss::Other(why) if why.ends_with(super::MAY_STAND))
+    }
+
     /// What a human's press says of it (RUN's, an answer's).
     pub(in crate::dispatcher) fn said(&self) -> String {
         match self {

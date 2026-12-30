@@ -342,7 +342,7 @@ fn moved(store: &Store, a: &Head, repo: &Path, target: &str, at_target: &str, no
                 return Ok(());
             }
             let Some(files) = asked(format!("{}:target {previous}..{at_target}", repo.display()), || {
-                git::run(repo, &["-c", "core.quotePath=true", "diff", "--name-only", "--no-renames", &previous, at_target])
+                git::run(repo, &["-c", git::QUOTED, "diff", "--name-only", "--no-renames", &previous, at_target])
                     .map(|s| s.lines().map(str::to_string).collect())
             }) else { return Ok(()) };
             if !files.iter().any(|f| both.contains(&f.as_str())) {

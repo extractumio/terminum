@@ -137,12 +137,12 @@ pub(super) fn own_idle(tx: &rusqlite::Transaction, s: &Schedule) -> Result<Optio
 
 /// A firing's task, made from the schedule as it is now, `why` in its history: its ID, its firing, and the place in
 /// the line of the first wait of an older task of it it supersedes, each called off in the same transaction (AC-162);
-/// `stays` has found none a human pressed. `asked`: what the making keeps beside `why`; of a schedule whose words are the
-/// Boss's, that its work is the Boss's too (AC-327).
+/// `stays` has found none a human pressed. `asked`: what the making keeps beside `why`; of a schedule whose words may be
+/// the Boss's, that its work is the Boss's too (AC-327).
 fn made(tx: &rusqlite::Transaction, s: &Schedule, (due, missed): (i64, i64), why: &str, asked: Option<Value>, now: i64) -> Result<(String, i64, Option<i64>), String> {
     let t = ops::create(tx, DISPATCHER, NewTask { title: s.title.clone(), text: s.body.clone(), project: Some(s.project.clone()), severity: Some(s.severity.clone()), scheduled: true, ..Default::default() }, now)?;
     ops::set_budget(tx, DISPATCHER, &t.id, Some(s.budget_seconds / 60), now)?;
-    let asked = if s.by != Voice::Boss { asked } else {
+    let asked = if !s.led { asked } else {
         let mut asked = asked.unwrap_or_else(|| json!({}));
         asked["led"] = json!(true);
         Some(asked)
@@ -168,7 +168,7 @@ pub(super) fn run_now_by(tx: &rusqlite::Transaction, task: &str) -> Result<Optio
         (task, DISPATCHER), |r| r.get(0)).optional().map_err(ops::sql)
 }
 
-/// Whether a session that took a Boss's words asked for it, or the schedule's words are the Boss's, kept there too
+/// Whether a session that took a Boss's words asked for it, or the schedule's words may be the Boss's, kept there too
 /// (terminum-boss.md AC-327, AC-333).
 fn asked_by_led(tx: &rusqlite::Transaction, task: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM events WHERE task = ?1 AND author = ?2 AND kind = 'why' AND json_extract(data, '$.led') = 1)", (task, DISPATCHER), |r| r.get(0)).map_err(ops::sql)

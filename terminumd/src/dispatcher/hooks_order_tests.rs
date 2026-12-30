@@ -281,9 +281,9 @@ async fn ac131_queued_prompts_keep_the_authorship_observed_at_receipt() {
         r.state = Phase::Working;
         r.prompt = None;
     })).unwrap();
-    f.app.dispatcher.remember_typed(&f.who.key, "automatic request");
+    f.app.sent.typed.remember(crate::dispatcher::By::Dispatcher, &f.who.key, "automatic request");
     f.queue("UserPromptSubmit", "automatic request");
-    assert!(!f.app.dispatcher.was_typed(&f.who.key, "automatic request"), "the queue already took the marker");
+    assert!(!f.app.sent.typed.has(crate::dispatcher::By::Dispatcher, &f.who.key, "automatic request", true), "the queue already took the marker");
     f.drain().await;
     assert_eq!(f.statuses(), ["DONE"]);
 }

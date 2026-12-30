@@ -31,8 +31,6 @@ const HINTS: usize = 4;
 /// Quotes asked about kept per pane (AC-37), and the most of one's text kept.
 const ASKED: usize = 100;
 const ASKED_TEXT: usize = 4000;
-/// How long what a manager or a Boss typed waits for its agent's hook to say it, in seconds: a busy agent queues a prompt to its turn's end.
-const MANAGER_FOR: u64 = 30 * 60;
 
 pub struct Sent {
     root: PathBuf,
@@ -40,11 +38,8 @@ pub struct Sent {
     last: Mutex<HashMap<String, (String, Instant)>>,
     /// per hooked pane: (the loose first line of what the page saw, its line), newest last
     hints: Mutex<HashMap<String, VecDeque<(String, i64)>>>,
-    /// what a project's manager typed with Enter into a pane (send_to_session): its agent's hook says it as a
-    /// prompt, the manager's message (AC-147)
-    pub managers: crate::dispatcher::Typed<MANAGER_FOR>,
-    /// what terminumd typed there for a project's Boss, its first line with it (terminum-boss.md AC-322)
-    pub bosses: crate::dispatcher::Typed<MANAGER_FOR>,
+    /// what terminum typed, until its agent's hook says it as a prompt
+    pub typed: crate::dispatcher::Typed,
     write: Mutex<()>,
 }
 
@@ -61,8 +56,8 @@ use keep::expire;
 pub use redaction::{redact, redact_json, redact_lines};
 
 impl Sent {
-    pub fn new(root: PathBuf) -> Sent {
-        Sent { root, last: Mutex::default(), hints: Mutex::default(), managers: Default::default(), bosses: Default::default(), write: Mutex::default() }
+    pub fn new(root: PathBuf, typed: crate::dispatcher::Typed) -> Sent {
+        Sent { root, last: Mutex::default(), hints: Mutex::default(), typed, write: Mutex::default() }
     }
 
     /// A project's folder: its answers' ends, quotes and asked quotes.
@@ -300,7 +295,7 @@ mod tests {
 
     fn store() -> (Sent, PathBuf) {
         let dir = crate::testutil::temp_root().join(format!("tm-sent-{}-{}", std::process::id(), rand::random::<u32>()));
-        (Sent::new(dir.clone()), dir)
+        (Sent::new(dir.clone(), Default::default()), dir)
     }
 
     #[test]
@@ -352,7 +347,7 @@ mod tests {
         let next = |s: &Sent, k: &str, sent: u64| s.next_question("local", "/p", k, sent).unwrap();
         assert_eq!(next(&s, "k1", 0), 1);
         assert_eq!(next(&s, "k1", 0), 2, "given, not sent yet");
-        let again = Sent::new(dir.clone());                              // terminumd started anew
+        let again = Sent::new(dir.clone(), Default::default());                              // terminumd started anew
         assert_eq!(next(&again, "k1", 0), 3, "kept across a restart (a folded paste never reaches the history)");
         assert_eq!(next(&s, "k2", 41), 42, "another pane counts its own, from what it sent");
         assert_eq!(next(&s, "k1", 0), 4);
@@ -368,7 +363,7 @@ mod tests {
         s.keep_asked("local", "/p", "k1", 1, "first", 10).unwrap();
         s.keep_asked("local", "/p", "k2", 1, "other pane", 3).unwrap();
         s.keep_asked("local", "/p", "k1", 1, "first, again", 12).unwrap();
-        let again = Sent::new(dir.clone());
+        let again = Sent::new(dir.clone(), Default::default());
         let first = again.asked_of("local", "/p", "k1");
         assert!(first[0]["at"].is_u64());
         assert_eq!(first, [json!({"n": 1, "text": "first, again", "line": 12, "at": first[0]["at"]})]);
