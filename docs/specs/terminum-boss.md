@@ -927,7 +927,7 @@ Code: `terminumd/src/boss/turns.rs`, `hand_since` in `terminumd/src/dispatcher/g
 turn, his Confirm. What none allows (the seat's agent, the seat, a Supervisor's session) is judged with the call and again in the transaction that
 changes something. A schedule the Boss made, changed or ran says in its runs whose words they are, as a manager's does
 (`terminum-schedules.md` AC-162), and its runs are the Boss's work (AC-327). An answer of the owner's needs no rule and is none of the Boss's to
-reverse; a human's kept answer still goes first. Code: `bossturn.rs` in `terminumd/src/roles/`, `terminumd/src/tasks/holds.rs`.
+reverse; a human's kept answer still goes first. Code: `bossturn.rs` in `terminumd/src/roles/`, `terminumd/src/tasks/recheck.rs`.
 
 **A card's call (AC-333).** Any call that waits for the owner, but a read; one with a control or invisible character, with the shape of a
 secret, or over 12,000 characters is refused, as the owner reads it whole. Beside it the card keeps what the call goes by, each thing by its
