@@ -96,6 +96,17 @@ pub(super) fn keep(ev: &Value, at: At) {
     }
 }
 
+/// Whether the turn that `ev`, the main agent's Stop, ends leaves a question Codex asked beside it, by its pane's mark:
+/// asked of tmux for Codex alone, which has such a tool.
+pub(super) fn leaves_question(ev: &Value) -> bool {
+    let s = |k: &str| ev[k].as_str().unwrap_or("");
+    if s("agent") != "codex" || s("event") != "Stop" || !s("sub").is_empty() || ev["asks"] == true {
+        return false;
+    }
+    let Some(working) = turnmark::value("codex", s("session"), s("turn"), false) else { return false };
+    tmux(s("socket_path"), &words(&["display-message", "-p", "-t", s("pane"), &turnmark::is(&turnmark::asking(&working))])).trim() == "1"
+}
+
 /// Takes the mark off pane `pane` of the tmux server `TMUX` names, for an event the hook could not read (one over
 /// its size among them): it may have been a prompt. One that says a question stays, its turn over no more:
 /// nothing is typed by it until the next prompt.
@@ -107,13 +118,13 @@ pub(super) fn forget(tmux_env: &str, pane: &str) {
     }
 }
 
-/// One tmux command on the server at `socket`; tmux missing, slow or gone changes nothing (none of these commands
-/// starts a server).
-fn tmux(socket: &str, words: &[String]) {
-    let Some(tmux) = crate::config::find_program("tmux", "TM_TMUX") else { return };
+/// What one tmux command on the server at `socket` prints; tmux missing, slow or gone prints and changes nothing (none
+/// of these commands starts a server).
+fn tmux(socket: &str, words: &[String]) -> String {
+    let Some(tmux) = crate::config::find_program("tmux", "TM_TMUX") else { return String::new() };
     let mut cmd = Command::new(tmux);
     cmd.args(["-S", socket]).args(words);
-    let _ = super::launch::run_timeout(cmd, LIMIT);
+    super::launch::run_timeout(cmd, LIMIT).map_or_else(|_| String::new(), |out| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 #[cfg(test)]

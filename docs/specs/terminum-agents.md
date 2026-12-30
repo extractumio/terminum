@@ -112,6 +112,7 @@ Scenario: AC-39 happy path — a turn that stopped and needs the user
   Then its row and header show the flashing amber ? and the reminder of the next scenario, as for a question it asks mid-turn, also while a shell of its runs on; it stands until the next prompt, and goes from sight when the user shows that session or closes its reminder
   And the turn counts as ended: unread and reminders come as for any end
   And its hook only works out one bit from the last message and posts that: the message itself never leaves the hook's process
+  And after a turn in which Codex called request_user_input_async before terminumd restarted, the same: the Stop's hook posts that bit when the pane's turn mark says that this turn asked (terminum-dispatcher.md §9 "Turn mark")
   When a turn failed (API error, rate limit, login, context full; Codex's "■ " lines, which fire no event)
   Then a reminder says "<title> failed" with why when known, beside the row's red mark
 
@@ -1073,7 +1074,7 @@ sequenceDiagram
 | The list's item | may carry `tool`, `why`, `subagents`, `plan`, `unread`, `compactions` (AC-293) |
 | WebSocket `plan` | page asks for a pane's plan; the answer's `plan` has title, doing, items, done, total, pct, eta and more, `hooks` and `finished` (AC-97) |
 
-Hook fields, cut to these characters: argv 300, opts 1000 in all (AC-153), event 40, socket 64, socket_path 300, session, turn and sub 100, subtype 60, kind 40, error 60, cwd 1000, transcript 1000 (its path, as a session starts and at a prompt), model 80, tool 80, message 200, prompt 20,000. `asks` is one bit: the last message ended in a question mark. `turn` is `turn_id`, else `prompt_id`.
+Hook fields, cut to these characters: argv 300, opts 1000 in all (AC-153), event 40, socket 64, socket_path 300, session, turn and sub 100, subtype 60, kind 40, error 60, cwd 1000, transcript 1000 (its path, as a session starts and at a prompt), model 80, tool 80, message 200, prompt 20,000. `asks` is one bit: the last message ended in a question mark, or the pane's turn mark says that this turn of Codex's asked beside its work. `turn` is `turn_id`, else `prompt_id`.
 
 Events run: Claude Code SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, SubagentStart, SubagentStop, PreCompact, PostCompact, SessionEnd, and PostToolBatch. UserPromptSubmit and PostToolBatch are synchronous with a 2 s timeout, Stop with a 3 s one (`--stop-check`, AC-97). The others are async with a 3 s timeout (AC-39); Codex SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse, Stop, SubagentStart, SubagentStop, PostCompact, SessionEnd, Interrupt, async with a 3 s timeout except UserPromptSubmit (synchronous, 2 s), SessionEnd (synchronous, 3 s) and a second PreToolUse entry whose matcher is `request_user_input_async` (synchronous, 2 s, `--ask-mark`) (AC-39).
 
@@ -1135,7 +1136,7 @@ Limits a scenario states are not repeated.
 
 - Several terminumds hearing one pane (a host's links to two Macs) judge AC-97's question each by its own copy of the plan: where one asks and another does not, that other ends the turn at the first Stop and hears the agent's next Stop as one more end.
 - Claude Code waits for its Stop hook at every turn's end: terminum's 150 ms and, in a task's session, the read of the turn's usage (at most 3 s, the hook's timeout).
-- A prompt's hook, a turn's end and Codex's request_user_input_async also wait for tmux to take the pane's turn mark (`terminum-dispatcher.md` §9 "Turn mark"): one tmux command, a few milliseconds, at most 1 s when tmux is slow.
+- A prompt's hook, a turn's end and Codex's request_user_input_async also wait for tmux to take the pane's turn mark (`terminum-dispatcher.md` §9 "Turn mark"): one tmux command, a few milliseconds, at most 1 s when tmux is slow; the hook of Codex's Stop, in the background, asks tmux for that mark first.
 
 ### Security
 

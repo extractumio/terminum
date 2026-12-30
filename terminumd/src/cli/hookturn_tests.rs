@@ -165,6 +165,36 @@ fn ac322_the_hook_codex_waits_for_marks_its_question_whatever_the_mark() {
     assert_eq!(pane.mark(), "codex s1 t5 working");
 }
 
+/// AC-39, terminum-boss.md AC-323: a Codex's Stop says by the mark that its turn asked, which a terminumd started since
+/// the tool's call did not hear.
+#[test]
+fn ac39_ac323_a_stop_says_the_question_its_pane_is_marked_with() {
+    let Some(pane) = Pane::new("turn-leaves") else { return };
+    let stop = |turn: &str| pane.event("codex", "Stop", "s1", turn);
+    pane.say("codex", "UserPromptSubmit", "s1", "t1");
+    assert!(!leaves_question(&stop("t1")));
+    let mut ask = pane.event("codex", "PreToolUse", "s1", "t1");
+    ask["tool"] = json!("request_user_input_async");
+    keep(&ask, At::Held);
+    assert!(leaves_question(&stop("t1")));
+    // a terminumd that heard nothing of the turn until then says it waits, and how its turn ended
+    let hooks = crate::tmux::hookstate::Hooks::default();
+    let mut heard = stop("t1");
+    heard["asks"] = json!(leaves_question(&heard));
+    hooks.apply("k", &heard, std::time::Instant::now());
+    let view = hooks.view("k", "codex", std::time::Instant::now()).unwrap();
+    assert_eq!((view.state, view.turn_over), (crate::tmux::agentstate::State::Waiting, true));
+    assert_eq!(hooks.turn_ended("k"), Some(("codex", "s1".into(), "t1".into(), "asks")));
+    // another turn's end, one that names none, a subagent's, a failure and Claude Code's say nothing by it
+    let mut others = vec![stop("t2"), stop(""), pane.event("codex", "StopFailure", "s1", "t1"), pane.event("claude", "Stop", "s1", "t1"), stop("t1")];
+    others[4]["sub"] = json!("a1");
+    assert!(others.iter().all(|ev| !leaves_question(ev)));
+    // the turn after it asked nothing
+    pane.say("codex", "Stop", "s1", "t1");
+    pane.say("codex", "UserPromptSubmit", "s1", "t2");
+    assert!(!leaves_question(&stop("t2")));
+}
+
 #[test]
 fn ac285_an_end_that_is_not_the_marked_turns_changes_nothing() {
     let Some(pane) = Pane::new("turn-late") else { return };

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 """What wakes a project's Boss (terminum-boss.md AC-323) against a private terminumd and tmux, scripts/fake_seat.cjs in
 the seat, scripts/fake_agent.py in the project's sessions: a turn nobody answered, a task that waits for a human, a silent
-subagent, the owner's remark, each once, by fixed words whose facts the prompt hook gives; those that wait joined in one
+subagent, the owner's remark, a turn that ended after terminumd's restart beside a question asked before it, each once, by fixed words whose facts the prompt hook gives; those that wait joined in one
 prompt, the oldest first, at the end of the seat's turn; behind the owner's draft; over terminumd's restart; none while the
 Boss is off, and the last quarter of an hour's in the next brief. Then Claude Code itself in the seat, on a stand-in for its
 model: what its model is given of facts as long as they get.
@@ -17,6 +17,7 @@ a real Sonnet model in the seat, woken twice (scripts/boss_real_wakes.py).
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -27,7 +28,7 @@ from boss_real_wakes import real_wakes  # noqa: E402
 from e2e_boss import Seat  # noqa: E402
 from e2e_boss_brief import claude_for, Mind, no_claude, Seated  # noqa: E402
 from e2e_boss_history import Billing  # noqa: E402
-from e2e_ws import Terminumd, check, summary, wait_for  # noqa: E402
+from e2e_ws import Terminumd, check, summary, wait_for, wait_layout  # noqa: E402
 
 REAL = os.environ.get("TM_TEST_REAL_BOSS") == "1"
 SCALE = 1 if REAL else 20                       # the 5 minutes with no answer: 15 s here; a silence's 20: 60 s
@@ -169,17 +170,28 @@ def drafted(boss, billing):
     check("AC-323 one row counts them", wait_for(boss.rows, lambda r: counts in r, 5).count(counts) == 1, boss.rows()[-3:])
 
 
-def restarted(t, boss, s):
-    """A turn that ended while terminumd was away, and what was told before is not told again."""
+def restarted(t, boss, billing, work, s):
+    """A turn that ended while terminumd was away, and what was told before is not told again; one that ended after it, in
+    which a Codex had asked by its tool that does not wait before it."""
+    sessions.Asker.installed(t)
+    asker = sessions.Asker(billing, work, "asker")
     s.works("Go on")
     wait_for(s.prompts, lambda p: p[-1] == "Go on", 10)
+    asker.asks(*asker.waited, *asker.background)
     time.sleep(1)
     before = boss.times("importer")
     t.stop()
     s.ends()
     time.sleep(2)
     t.start(keep_tmux=True)
+    asker.ends()
+    page = t.page(billing.secret)
+    waits = wait_layout(page, lambda groups: any(i["id"] == asker.key and i.get("state") == "waiting" and i.get("turnOver") for g in groups for i in g["items"]), 15)
+    page.close()
+    check("AC-39 a question a Codex asked before terminumd's restart: at its turn's end its row says it waits for the user", waits is not None, asker.mark())
     wait_for(lambda: boss.times("importer"), lambda n: n > before, 60)
+    facts = boss.wake(asker.key, 60)
+    check("AC-323 and the Boss is woken for a turn that ended asking", re.search(r"Its turn ended [^\n]*, asking something", facts.split(asker.key, 1)[-1].split("\n2. ")[0]), facts)
     time.sleep(4)
     check("AC-323 a turn that ended while terminumd was away wakes it all the same, once; nothing given comes again", boss.times("importer") == before + 1 and boss.times("Mind the draft") == 1, [p["context"] for p in boss.woken()[-2:]])
 
@@ -249,7 +261,7 @@ def held(t, boss, billing, work):
     boss.tool("note", text="A note to remark on.")
     s = sessions.Session(billing, work, "importer", "--turns")
     drafted(boss, billing)
-    restarted(t, boss, s)
+    restarted(t, boss, billing, work, s)
     off(boss, billing)
 
 
