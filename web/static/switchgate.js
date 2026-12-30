@@ -10,16 +10,13 @@
 
 export const MOST = 1500;      // ms a switch waits at most (a frame that does not come)
 
-/** release(queue, reset): the messages that waited, after reset() made the view ready for them. */
+/** release(queue, reset): the messages that waited, after reset() made the view ready for them; never through take() again. */
 export function switchGate({ release, later = setTimeout, cancel = clearTimeout }) {
-  let held = null, going = false;
+  let held = null;
   const open = () => {
     const h = held;
     held = null;
-    if (!h) return;
-    cancel(h.timer);
-    going = true;
-    try { release(h.queue, h.reset); } finally { going = false; }
+    if (h) { cancel(h.timer); release(h.queue, h.reset); }
   };
   const start = (sid, reset) => {
     if (held) cancel(held.timer);
@@ -32,7 +29,6 @@ export function switchGate({ release, later = setTimeout, cancel = clearTimeout 
     start,
     /** True when `m` waits (the new pane's, or a new history's); its first frame ends the wait. */
     take(m) {
-      if (going) return false;
       if (!held && m.sid && m.t === "hist" && m.mode === "reset") start(m.sid, () => {});
       if (!held || !m.sid || m.sid !== held.sid) return false;
       if (m.t === "screen") for (const h of held.queue) if (h.mode === "reset") h.screen = true;   // term.js draws them together

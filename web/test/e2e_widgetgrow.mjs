@@ -5,7 +5,7 @@
 // text once drawn, nor an empty widget, also as the pane gets taller and its history comes anew before
 // its screen; another document still waits its 150 ms.
 
-import { check } from "./check.mjs";
+import { check, until } from "./check.mjs";
 import { open } from "./e2e_widgets.mjs";
 import { terminal } from "./e2e_widgetsteady.mjs";
 import { advance } from "./widgettime.mjs";
@@ -115,6 +115,22 @@ export async function webWidgetSized(browser, name = "") {
     check(`${at} … (the history came anew in it)`, anew >= 5, String(anew));
     checkDoc(at, `${what} in a pane getting taller`, s);
     check(`${at} … and it is one widget with its last line`, s.widgets === 1 && s.last === "Step 11", JSON.stringify(s));
+    // text selected meanwhile: the view is paused, its history as its screen, and catches up with both (AC-37)
+    await t.size(o.page, 24, ["$ true", "words after it"], 50);
+    await t.size(o.page, 20, [], 50);
+    await advance(o.page, 300);
+    const view = () => o.page.evaluate(() => ({ rows: [...document.querySelectorAll("#hist .ln, #screen .ln")].map((l) => l.textContent), selected: String(getSelection()), paused: !document.getElementById("paused").hidden }));
+    const before = await view();
+    await o.page.evaluate(() => getSelection().selectAllChildren([...document.querySelectorAll("#screen .ln")].at(-2)));
+    const sized = t.size(o.page, 24, [], 0);         // done once the page shows it
+    const paused = await until(async () => (await view()).paused);
+    await o.page.waitForTimeout(300);
+    const held = await view();
+    await o.page.evaluate(() => getSelection().removeAllRanges());
+    await sized;
+    check(`${at} … text selected while the pane gets taller: no row moves until it is let go`,
+      paused && held.selected === "words after it" && held.rows.join("\n") === before.rows.join("\n"), JSON.stringify({ paused, selected: held.selected, rows: [before.rows.length, held.rows.length] }));
+    checkDoc(at, `${what} in a pane getting taller under a selection`, await docState(o.page));
     // cleared: the document goes in the frame the screen without it comes
     t.lines.length = 0;
     await t.size(o.page, 24, filler(3), 50);

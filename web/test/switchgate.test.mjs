@@ -64,12 +64,12 @@ test("the shown pane's history anew waits for its screen, told it comes; rows th
   assert.equal(g.take({ t: "screen", sid: "A", n: 3 }), false);
 });
 
-test("released, a history anew does not wait again; with no screen in 1.5 s it goes alone, not told of one", () => {
-  const again = [];
-  let g = null, timer = null;
-  g = switchGate({ release: (queue) => { for (const m of queue) if (!g.take(m)) again.push(m); }, later: (fn) => { timer = fn; return 1; }, cancel: () => {} });
-  g.take({ t: "hist", mode: "reset", sid: "A", n: 1 });
-  timer();
-  assert.deepEqual(again, [{ t: "hist", mode: "reset", sid: "A", n: 1 }]);
+test("a history anew with no screen in 1.5 s goes alone, not told of one", () => {
+  const { g, out } = gate(), anew = { t: "hist", mode: "reset", sid: "A", n: 1 };
+  g.take(anew);
+  assert.equal(out.timers[0].ms, MOST);
+  out.timers[0].fn();
+  assert.deepEqual(out.released, [[1]]);
+  assert.equal(anew.screen, undefined);
   assert.equal(g.holding(), false);
 });

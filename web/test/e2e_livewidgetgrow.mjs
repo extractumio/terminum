@@ -55,7 +55,7 @@ async function tallerPane(page, { tmux, pane, script, doc, lines }) {
   const last = some.findLast((l) => l.startsWith("## ")).slice(3);
   await until(async () => (await docState(page)).last === last);
   await page.evaluate(watchDoc, some.slice(2));    // the document before it is gone
-  if (!await until(() => page.evaluate(() => window.doc.diagram))) throw new Error("AC-31 live: the document in the pane made taller was not drawn");
+  if (!await until(async () => (await docState(page)).diagram)) throw new Error("AC-31 live: the document in the pane made taller was not drawn");
   const seen = [];
   try {
     for (let i = 0; i < 4; i++) {

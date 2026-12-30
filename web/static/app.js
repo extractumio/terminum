@@ -109,7 +109,7 @@ const sizing = paneSizing({ view, send, sid: () => st.sid, coarse: touch, agent:
   copied: (pick) => bookmarks.picker.program(pick) });   // a full-screen program's own selection (AC-06)
 // another pane opened: the one shown stays until the new one has this view's grid, then it is drawn at once (AC-04)
 view.onOlder = (m) => widgets.folds.add(m.folds);
-const gate = switchGate({ release: (queue, reset) => { reset(); for (const m of queue) onMessage(m); } });
+const gate = switchGate({ release: (queue, reset) => { reset(); for (const m of queue) deliver(m); } });
 const settings = pageSettings({ toast, setLayout: (rows) => { input.setLayout(rows); syncControls(); }, onPage: (page) => {
   if (page.textSize) setBase(page.textSize);
   prefs.page(page);
@@ -270,9 +270,9 @@ document.addEventListener("visibilitychange", syncActive);
 addEventListener("focus", syncActive);
 addEventListener("blur", () => setTimeout(syncActive, 0));   // the focus may have gone into the Files frame
 
-function onMessage(m) {
+function onMessage(m) { if (m.sid !== st.sid || !gate.take(m)) deliver(m); }   // the pane just opened, or its history anew, until its frame
+function deliver(m) {
   if (m.sid && m.sid !== st.sid) return void answer({ ...m, error: "The pane shown changed.", cancelled: true });
-  if (gate.take(m)) return;                         // the pane just opened, until its first frame
   trace.received(m);
   if (answer(m)) return;
   bookmarks.seen(m);

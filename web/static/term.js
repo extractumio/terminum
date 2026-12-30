@@ -229,8 +229,9 @@ export class TermView {
 
   onHist(m) {
     if (!this.theme) return;
+    if (m.mode === "reset") { this.pages.cancel(); clearTimeout(this.dueTimer); this.dueTimer = null; this.met = []; this.due = []; this.queued = []; }
     // frozen, or behind Files or View on a phone: drawn when the terminal shows again (resume)
-    if ((this.frozen() || this.term.hidden) && m.mode !== "reset") { this.dueToQueue(); this.queued = queueHist(this.queued, m); this.resume(); return; }
+    if (this.frozen() || (this.term.hidden && m.mode !== "reset")) { this.dueToQueue(); this.queued = queueHist(this.queued, m); this.resume(); return; }
     // the rows that scrolled come before the screen without them: both go in one frame, as a scan of
     // the rows in both would settle past its place, and a row just scrolled would show as it is
     // for a frame over the widget it is part of (widgets.js, AC-31)
@@ -243,7 +244,6 @@ export class TermView {
       }, m.screen ? SCREEN_LOST : SCREEN_DUE);
       return;
     }
-    if (m.mode === "reset") { this.pages.cancel(); clearTimeout(this.dueTimer); this.dueTimer = null; this.met = []; this.due = []; this.queued = []; }
     this.applyHist(m);
   }
 
@@ -291,8 +291,9 @@ export class TermView {
     if (m.mode !== "prepend") this.top = m.first + m.lines.length;
     if (m.mode === "reset") {
       this.hist = rows;
-      // its screen comes in this same task (switchgate.js): the rows are looked at with it, never over the last one (AC-31)
-      this.anew = !!m.screen && !this.frozen() && !this.term.hidden;
+      // its screen comes with it (switchgate.js): the rows are looked at with both in place, never over the last one (AC-31)
+      this.anew = !!m.screen && !this.term.hidden;
+      this.rescan ||= this.anew;
       this.keepBottom(() => { this.relinkAll(); if (!this.anew) this.onRows?.(true); });   // relinkAll puts the lines in place
     } else if (m.mode === "append") {
       const known = this.hist.length ? this.hist.at(-1).n : -1;
@@ -366,7 +367,7 @@ export class TermView {
     if ("mouse" in m) this.mouse = !!m.mouse;     // the program asked for mouse events (AC-06)
     if (!!m.alt !== !!this.alt) { this.alt = !!m.alt; this.onAlt?.(); }   // a full-screen program (mc, vim) began or ended
     for (const [i, data] of m.ch) this.pending.ch.set(i, data);
-    if (this.anew) { this.rescan = true; this.flush(); return; }   // no look at the rows between the two
+    if (this.anew) return this.flush();             // no look at the rows between the two
     if (!this.raf) this.raf = requestAnimationFrame(() => this.flush());
   }
 

@@ -18,14 +18,17 @@ export function terminal(say, lines) {
   const state = { lines: [...lines], sent: Math.max(0, lines.length + 1 - HEIGHT), height: HEIGHT };
   const shown = () => [...state.lines.slice(state.sent).map((t) => line(t)), cursor];
   let last = shown().map((r) => JSON.stringify(r));
+  // a bridge send is not a browser receipt: the page's own word that a message came (a paused clock's page alone gives one)
+  const arrived = async (page, receipt, what) => {
+    if (typeof receipt === "number" && !await until(() => page.evaluate((id) => window.widgetReceipt >= id, receipt))) throw new Error(`AC-31 harness: ${what}`);
+  };
   /** The screen's message, as terminumd's: only the rows that changed, or a whole one (`full`). */
   state.draw = async (page, full = false) => {
     const rows = shown(), now = rows.map((r) => JSON.stringify(r));
     const sentAt = Date.now(), receipt = say({ t: "screen", sid: "S1", full, n: rows.length, cols: 80, rows: rows.length, ch: rows.flatMap((r, i) => (!full && now[i] === last[i] ? [] : [[i, r]])) });
     last = now;
     if (typeof receipt === "number") {
-      if (!await until(() => page.evaluate((id) => window.widgetReceipt >= id, receipt)))
-        throw new Error("AC-31 harness: the bridge's screen message did not arrive");
+      await arrived(page, receipt, "the bridge's screen message did not arrive");
       const delay = Date.now() - sentAt;
       if (delay >= 150) console.log(`NOTE AC-31 harness: screen receipt took ${delay} ms; scenario clock stayed paused`);
       await advance(page, 16);
@@ -43,8 +46,7 @@ export function terminal(say, lines) {
   const history = async (page, m, gap) => {
     const receipt = say({ t: "hist", sid: "S1", oldest: 0, truncated: false, ...m, lines: m.lines.map((t) => line(t)) });
     if (!gap) return;
-    if (typeof receipt === "number" && !await until(() => page.evaluate((id) => window.widgetReceipt >= id, receipt)))
-      throw new Error("AC-31 harness: history did not arrive before its screen gap");
+    await arrived(page, receipt, "history did not arrive before its screen gap");
     await advance(page, gap);
   };
   /** `more` lines printed: the history's message, then the screen's, `gap` ms apart. */
