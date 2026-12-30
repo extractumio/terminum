@@ -10,7 +10,7 @@ import { rowHtml, type RowView } from "./tree-render";
 import { PAGE, indexOf, rowAt, rowsOf, type DirNode, type RowDesc, type RowsHost } from "./tree-rows";
 import { expandAll, summary } from "./tree-expand";
 import { InlineEdit, type EditMode } from "./tree-edit";
-import { Pager } from "./tree-load";
+import { folderAt, Pager } from "./tree-load";
 import { TreeInput } from "./tree-input";
 
 export type { EditMode } from "./tree-edit";
@@ -47,8 +47,9 @@ export class Tree {
   epoch = 0;                 // bumps on re-root; stale async results are dropped
   private expandRun = 0;             // bumps on expand all and any collapse; cancels a running one
   private rooting: Promise<void> | null = null;   // the newest setRoot still restoring
-  /** What setRoot is bringing back, of which the tree may hold only a part yet. */
-  private coming: { expanded: Set<string>; scroll: number } | null = null;
+  /** Open folders that cannot yet be placed in their parent's listing. */
+  private pendingOpen = new Set<string>();
+  private restoringScroll?: number;
   private rooted: (() => void)[] = [];           // reveals waiting for it
   picks = 0;                 // bumps on each newer selection (pick); an older reveal or paged range yields to it
   private held = 0;                  // a timer while the last tree's rows stay drawn for the one being read (hold)
@@ -74,6 +75,8 @@ export class Tree {
       get epoch() { return t.epoch; },
       query: (extra) => this.query(extra),
       collapse: (p) => this.collapse(p, false, false),
+      defer: (p) => this.detach(p, true),
+      resume: (n) => { if (this.pendingOpen.size) void this.reopener()(n.path); },
       moved: () => { this.version++; },
       queue: () => this.queue(),
     });
@@ -91,17 +94,22 @@ export class Tree {
 
   /** Show `root`, restoring `expanded`, `selected` and the scroll position. */
   async setRoot(root: string, expanded: string[], selected: string[], scroll = 0) {
-    this.coming = { expanded: new Set(expanded), scroll };
-    const run = this.rooting = this.restore(root, expanded, selected, scroll);
+    this.pendingOpen = new Set(expanded.filter((p) => p !== root && isUnder(p, root)));
+    this.restoringScroll = scroll;
+    const run = this.rooting = this.restore(root, selected, scroll);
     try { await run; } finally {
-      if (this.rooting === run) { this.rooting = null; this.coming = null; for (const go of this.rooted.splice(0)) go(); }
+      if (this.rooting === run) {
+        this.rooting = null;
+        if (!this.root?.error) this.restoringScroll = undefined;
+        for (const go of this.rooted.splice(0)) go();
+      }
     }
   }
 
   /** The root could not be read: reveals waiting for one end, never shown by a later load. */
   noRoot() { if (!this.rooting) for (const go of this.rooted.splice(0)) go(); }
 
-  private async restore(root: string, expanded: string[], selected: string[], scroll: number) {
+  private async restore(root: string, selected: string[], scroll: number) {
     this.epoch++;
     this.edit.cancel();
     this.nodes.clear();
@@ -109,25 +117,43 @@ export class Tree {
     this.selected = new Set(selected);
     this.cursor = this.anchor = -1;
     this.root = this.node(root);
-    const epoch = this.epoch, picks = this.picks, coming = this.coming!, show = this.hold();
-    await this.load(this.root, 0);
-    // restore expanded folders level by level: each is located in its (already open) parent
-    const levels = new Map<number, string[]>();
-    for (const p of expanded) {
-      if (!isUnder(p, root) || p === root) continue;                    // also for root "/"
-      const depth = p.split("/").length;
-      levels.set(depth, [...(levels.get(depth) ?? []), p]);
-    }
-    for (const depth of [...levels.keys()].sort((a, b) => a - b)) {
-      if (epoch !== this.epoch) return;
-      await Promise.all(levels.get(depth)!.filter((p) => coming.expanded.has(p)).map((p) => this.expand(p, false)));   // unless closed meanwhile
-    }
+    const epoch = this.epoch, picks = this.picks, show = this.hold();
+    await this.readFolders([this.root], false);
     if (epoch !== this.epoch) return;
     show();
     this.render();
     if (scroll > 0) this.el.scrollTop = scroll;
-    else if (selected[0]) await this.reveal(selected[0], false, picks);
+    if (selected[0]) await this.reveal(selected[0], false, picks, scroll > 0);
     this.queue();
+  }
+
+  /** Retry only the branches whose parent we read. A lookup failing during this read
+   *  waits for the next one, even if a different folder keeps changing. */
+  private reopener() {
+    const epoch = this.epoch, children = new Map<string, string[]>();
+    for (const p of this.pendingOpen) {
+      const parent = dirname(p);
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent)!.push(p);
+    }
+    const reopen = async (parent: string): Promise<void> => {
+      if (epoch !== this.epoch || !children.has(parent) || this.nodes.get(parent)?.error) return;
+      await Promise.all(children.get(parent)!.map(async (p) => {
+        if (!this.pendingOpen.has(p)) return;
+        await this.expand(p, false);
+        if (this.expanded.has(p)) await reopen(p);
+      }));
+    };
+    return reopen;
+  }
+
+  private async readFolders(dirs: DirNode[], force: boolean) {
+    const reopen = this.reopener();
+    await Promise.all(dirs.map(async (n) => {
+      if (force) n.gen = -1;
+      await this.load(n, 0, force);
+      await reopen(n.path);
+    }));
   }
 
   /** The rows drawn stay while another tree is read, and are swapped for it whole: no empty tree
@@ -167,16 +193,23 @@ export class Tree {
   /** Folders changed on disk or through a panel: re-read the ones we show. The next
    *  response replaces their pages (gen -1) and re-locates expanded children. */
   async refreshDirs(dirs: string[]) {
-    await Promise.all(dirs.map((d) => this.nodes.get(d)).filter((n) => n?.loaded).map((n) => {
-      n!.gen = -1;
-      return this.load(n!, 0, true);
-    }));
+    if (this.root?.error && dirs.includes(this.root.path)) {
+      return this.setRoot(this.root.path, this.open, [...this.selected], this.scroll);
+    }
+    const shown = dirs.map((d) => this.nodes.get(d)).filter((n): n is DirNode => !!n?.loaded);
+    const selected = this.cursor < 0 ? this.selected.values().next().value : undefined;
+    const retry = selected && shown.some((n) => isUnder(selected, n.path) && (n.error || this.pendingOpen.size));
+    const epoch = this.epoch, picks = this.picks;
+    await this.readFolders(shown, true);
+    if (retry && epoch === this.epoch && this.cursor < 0) await this.reveal(selected, false, picks, true);
   }
 
   /** After a rename, carry expanded folders, selection and cached nodes to the new path. */
   renamed(from: string, to: string) {
-    this.expanded = new Set([...this.expanded].map((p) => rebase(p, from, to)));
-    this.selected = new Set([...this.selected].map((p) => rebase(p, from, to)));
+    const renamed = (paths: Set<string>) => new Set([...paths].map((p) => rebase(p, from, to)));
+    this.pendingOpen = renamed(this.pendingOpen);
+    this.expanded = renamed(this.expanded);
+    this.selected = renamed(this.selected);
     const parent = this.nodes.get(dirname(from));
     const c = parent?.children.get(basename(from));
     if (parent && c) {
@@ -215,7 +248,7 @@ export class Tree {
   collapseAll() {
     this.expandRun++;
     this.expanded.clear();
-    this.coming?.expanded.clear();
+    this.pendingOpen.clear();
     // every cached folder forgets its open children, or re-opening one shows them again
     for (const n of this.nodes.values()) { n.children.clear(); n.sorted = undefined; }
     if (this.edit.edit) this.edit.cancel();
@@ -225,8 +258,8 @@ export class Tree {
 
   focus() { this.el.focus(); }
   /** The open folders and the scroll as the pane keeps them: whole, also while they are being brought back. */
-  get open(): string[] { return [...new Set([...this.coming?.expanded ?? [], ...this.expanded])]; }
-  get scroll() { return this.coming?.scroll ?? this.el.scrollTop; }
+  get open(): string[] { return [...this.pendingOpen, ...this.expanded]; }
+  get scroll() { return this.restoringScroll ?? this.el.scrollTop; }
   get cursorPath(): string | null { return this.descAt(this.cursor)?.p ?? [...this.selected][0] ?? null; }
   /** May the panel write in folder `dir` (as last reported by the backend). */
   isWritable(dir: string) { return this.nodes.get(dir)?.writable ?? false; }
@@ -290,7 +323,13 @@ export class Tree {
     if (!parent || (!this.expanded.has(parent.path) && parent !== this.root)) return;
     const epoch = this.epoch, run = this.expandRun;
     const idx = await this.locate(parent, basename(path));
-    if (idx == null || epoch !== this.epoch || run !== this.expandRun || (parent !== this.root && !this.expanded.has(parent.path))) return;
+    if (epoch !== this.epoch || run !== this.expandRun || (parent !== this.root && !this.expanded.has(parent.path))) return;
+    if (idx === undefined) return;
+    if (idx === null || !folderAt(parent, idx)) {
+      if (this.pendingOpen.has(path)) this.collapse(path, false, false);
+      return;
+    }
+    this.pendingOpen.delete(path);
     const node = this.node(path);
     parent.children.set(basename(path), { idx, node });
     parent.sorted = undefined;
@@ -302,15 +341,20 @@ export class Tree {
 
   collapse(path: string, persist = true, cancelExpand = true) {
     if (cancelExpand) this.expandRun++;
-    for (const p of this.coming?.expanded ?? []) if (isUnder(p, path)) this.coming!.expanded.delete(p);
-    for (const p of [...this.expanded]) {
+    for (const p of this.pendingOpen) if (isUnder(p, path)) this.pendingOpen.delete(p);
+    this.detach(path, false);
+    if (persist) this.cb.changed();
+  }
+
+  private detach(path: string, keep: boolean) {
+    for (const p of this.expanded) {
       if (!isUnder(p, path)) continue;
       this.expanded.delete(p);
+      if (keep) this.pendingOpen.add(p);
       const parent = this.nodes.get(dirname(p));
       if (parent) { parent.children.delete(basename(p)); parent.sorted = undefined; }
     }
     if (this.edit.edit && isUnder(this.edit.edit.dir, path)) this.edit.cancel();
-    if (persist) this.cb.changed();
     this.touch();
   }
 
@@ -327,7 +371,7 @@ export class Tree {
    *  re-rooted or the user picked a newer selection than `picks` meanwhile (expanding and refreshing
    *  folders do not count). With `open` it first waits for a root being shown or restored: the page
    *  may ask as soon as the panel has loaded. */
-  async reveal(path: string, open = false, picks = this.picks): Promise<boolean | null> {
+  async reveal(path: string, open = false, picks = this.picks, keepScroll = false): Promise<boolean | null> {
     if (open && (!this.root || this.rooting)) await new Promise<void>((go) => this.rooted.push(go));
     // no root came (noRoot): whoever failed to read it said so; the root itself has no row: it shows as it is
     if (open && (!this.root || path === this.root.path)) return null;
@@ -343,7 +387,7 @@ export class Tree {
     if (at < 0) return false;
     this.cursor = this.anchor = at;
     if (open && this.descAt(at)?.isDir && !this.expanded.has(path)) void this.expand(path);   // a folder: what is in it shows
-    this.scrollIntoView(at);
+    if (!keepScroll) this.scrollIntoView(at);
     this.queue();
     return true;
   }

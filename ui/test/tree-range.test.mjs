@@ -11,6 +11,7 @@ const { Tree } = await load("src/tree.ts");
 const { TreeInput } = await load("src/tree-input.ts");
 const { Pager } = await load("src/tree-load.ts", { plugins: [stubs({
   "./api": `export const join = (d, n) => d + "/" + n;
+    export const isDirKind = (k) => k === "d" || k === "L";
     export const basename = (p) => p.split("/").pop();
     export const dirname = (p) => p.slice(0, p.lastIndexOf("/"));
     export const isPage = () => true;
@@ -26,18 +27,18 @@ const node = (path) => ({ path, loaded: false, writable: false, total: 0, gen: 0
 async function fixture(at, asked = () => {}) {
   const disk = { gen: 1, "/r": [...FILES] }, root = node("/r"), said = [];
   const t = Object.assign(Object.create(Tree.prototype), {
-    root, nodes: new Map([["/r", root]]), expanded: new Set(), selected: new Set(), cursor: at, anchor: at, rowH: 20, version: 0,
-    el: { clientHeight: 200, scrollTop: 0 }, epoch: 0, expandRun: 0, picks: 0, cb: { changed() {}, notify: (m) => said.push(m) }, queue() {}, edit: {},
+    root, pendingOpen: new Set(), nodes: new Map([["/r", root]]), expanded: new Set(), selected: new Set(), cursor: at, anchor: at, rowH: 20, version: 0,
+    el: { clientHeight: 200, scrollTop: 0 }, epoch: 0, expandRun: 0, picks: 0, cb: { changed() {}, notify: (m) => said.push(m) }, queue() {}, edit: { cancel() {} }, layer: {}, rooted: [], render() {},
   });
   t.rows = { get version() { return t.version; }, filter: "", get root() { return t.root; }, nodes: t.nodes, creatingIn: () => 0, load() {} };
-  t.pager = new Pager({ get epoch() { return t.epoch; }, query: (q) => q, collapse: (p) => t.collapse(p, false, false), moved() { t.version++; }, queue() {} });
+  t.pager = new Pager({ get epoch() { return t.epoch; }, query: (q) => q, collapse: (p) => t.collapse(p, false, false), defer: (p) => t.detach(p, true), resume: (n) => void t.reopener()(n.path), moved() { t.version++; }, queue() {} });
   /** The files of /r are `names` now, and terminumd says it changed. */
   const change = (names) => { disk.gen++; disk["/r"] = names; void t.refreshDirs(["/r"]); };
   const f = { t, disk, said, change, input: new TreeInput(t) };
   globalThis.__ls = async (query) => {
     const names = disk[query.path], gen = disk.gen, { offset, limit = 500, locate } = query;
     await asked(query, f);
-    return { status: "ready", gen, total: names.length, writable: true, entries: names.slice(offset, offset + limit).map((n) => ({ n, k: "f", s: 1 })),
+    return { status: "ready", gen, total: names.length, writable: true, entries: names.slice(offset, offset + limit).map((n) => ({ n, k: disk[query.path + "/" + n] ? "d" : "f", s: 1 })),
       ...(locate && { located: names.includes(locate) ? names.indexOf(locate) : null }) };
   };
   await t.load(root, 0);
@@ -212,4 +213,85 @@ test("AC-62 a row the user picks while a range reads its pages stays the selecti
     await input.rangeTo(1204);
     assert.deepEqual([...t.selected], ["/r/f0002"], `changed: ${changed}`);
   }
+});
+
+test("AC-55 a scrolled selection on a later page keeps its cursor and range anchor", async () => {
+  const { t, input } = await fixture(0);
+  await t.setRoot("/r", [], ["/r/f1005"], 20000);
+  assert.deepEqual([t.cursor, t.anchor, t.scroll], [1005, 1005, 20000]);
+  input.onKey({ key: "ArrowUp", shiftKey: false, preventDefault() {} });
+  await tick();
+  assert.deepEqual([[...t.selected], t.scroll], [["/r/f1004"], 20000]);
+  await t.setRoot("/r", [], ["/r/f1005"], 100);
+  assert.deepEqual([t.cursor, t.scroll], [1005, 100], "the user scrolled away from the selection");
+});
+
+test("AC-55 host unavailable at load: retry open descendants on refresh, honor deletion and Collapse all", async () => {
+  for (const action of ["recover", "delete", "file", "collapse"]) {
+    let offline = false;
+    const { t, disk } = await fixture(0, () => { if (offline) throw new Error("offline"); });
+    const kept = ["/r/src", "/r/src/db"];
+    Object.assign(disk, { "/r": ["src"], "/r/src": ["db"], "/r/src/db": [] });
+    offline = true;
+    await t.setRoot("/r", kept, []);
+    assert.deepEqual(t.open, kept);
+    if (action === "collapse") t.collapseAll();
+    if (action === "delete") disk["/r"] = [];
+    if (action === "file") delete disk["/r/src"];
+    offline = false;
+    await t.refreshDirs(["/r"]);
+    const expected = action === "recover" ? kept : [];
+    assert.deepEqual(t.open, expected, action);
+    assert.deepEqual([...t.expanded], expected, action);
+  }
+});
+
+test("AC-55 a failed lookup on a later page keeps an open folder until its parent is read", async () => {
+  let failed = false, tries = 0;
+  const { t, disk } = await fixture(0, (q) => {
+    if (q.locate && failed) { tries++; throw new Error("unreachable"); }
+  });
+  const dir = "/r/f0501";
+  disk[dir] = [];
+  await t.setRoot("/r", [dir], []);
+  failed = true;
+  await t.refreshDirs(["/r"]);
+  assert.deepEqual(t.open, [dir]);
+  assert.equal(t.expanded.size, 0);
+  await t.refreshDirs([dir]);
+  assert.equal(tries, 1);
+  failed = false;
+  await t.refreshDirs(["/r"]);
+  assert.deepEqual([...t.expanded], [dir]);
+});
+
+test("AC-61 open folders on opposite pages cannot ask for each other without a pause", async (ctx) => {
+  let changing = false, calls = 0;
+  const { t, disk } = await fixture(0, (q, f) => {
+    if (q.path === "/r" && changing) {
+      f.disk.gen++;
+      if (++calls > 20) throw new Error("unbounded relocation");
+    }
+  });
+  const kept = ["/r/f0499", "/r/f0500"];
+  for (const dir of kept) disk[dir] = [];
+  await t.setRoot("/r", kept, []);
+  ctx.mock.timers.enable({ apis: ["setTimeout"] });
+  changing = true;
+  disk.gen++;
+  await t.load(t.root, 1);
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < 3; i++) {
+    const before = calls;
+    ctx.mock.timers.tick(499); await settle();
+    assert.equal(calls, before);
+    assert.deepEqual(t.open.toSorted(), kept);
+    ctx.mock.timers.tick(1); await settle();
+    assert.ok(calls > before && calls <= before + 3);
+  }
+  changing = false;
+  ctx.mock.timers.tick(500); await settle();  // the last change may still displace the other page
+  ctx.mock.timers.tick(500); await settle();
+  assert.deepEqual([...t.expanded].toSorted(), kept);
+  assert.deepEqual([...t.root.pages.keys()].sort(), [0, 1]);
 });
