@@ -22,6 +22,13 @@ pub(in crate::boss) struct Hold {
     cleared: Option<(i64, Instant)>,
 }
 
+#[cfg(test)]
+impl Hold {
+    pub(super) fn since(&mut self, at: Instant) {
+        self.since = at;
+    }
+}
+
 /// Keeps `queue`, the seat's pane's, until `project`'s new conversation has its brief; `cleared`: the chapter `/clear` is
 /// typed into for it. A hold that stands goes on.
 pub(in crate::boss) fn keep(app: &Shared, project: &str, queue: OwnedMutexGuard<()>, cleared: Option<i64>) {

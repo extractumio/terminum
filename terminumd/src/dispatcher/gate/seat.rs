@@ -9,9 +9,10 @@ use crate::app::Shared;
 use crate::inputs::Who;
 use crate::tmux::Server;
 
-/// A human's key this short a time before the queue was taken may not show in the box yet.
-const JUST: Duration = Duration::from_secs(1);
-const TYPED: &str = "a human typed in it";
+/// A human's key this short a time before the queue was taken may not show in the box yet; tmux says in whole seconds when
+/// one came at a terminal attached by hand, so one second would pass over most of them.
+const JUST: Duration = Duration::from_secs(2);
+pub(crate) const TYPED: &str = "a human typed in it";
 const SILENT: &str = "tmux does not answer";
 
 /// Why the words did not go, or got no Enter; `took`: whether tmux took them into the box, or did not say; none where they

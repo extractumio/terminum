@@ -11,11 +11,11 @@ use crate::boss::{journal, row::row};
 use crate::tasks::ops::sql;
 use crate::transcript::tests::ONE;
 
-fn now(app: &Shared) -> Seat {
+pub(super) fn now(app: &Shared) -> Seat {
     app.tasks.with(|tx| seat::of(tx, "b")).unwrap().unwrap()
 }
 
-fn says(app: &Shared) -> String {
+pub(super) fn says(app: &Shared) -> String {
     row(&now(app), false, false, app.boss.chapters.long(&now(app)))["says"].as_str().unwrap().to_string()
 }
 
@@ -25,12 +25,12 @@ fn heard(app: &Shared, session: &str, said: Said, at: i64) -> bool {
 }
 
 /// The rotation's rows of the journal, the newest first: why, how it ended, in what words.
-fn rows(app: &Shared) -> Vec<(String, String, String)> {
+pub(super) fn rows(app: &Shared) -> Vec<(String, String, String)> {
     app.tasks.with(|tx| journal::page(tx, "b", journal::Show::Seat, None, 0)).unwrap().0.iter().filter(|r| r["what"] == "New chapter")
         .map(|r| { let of = |k: &str| r[k].as_str().unwrap_or("").to_string(); (of("why"), of("outcome"), of("result")) }).collect()
 }
 
-fn cause(app: &Shared) -> String {
+pub(super) fn cause(app: &Shared) -> String {
     app.tasks.with(|tx| seat::chapters(tx, "b")).unwrap()[0]["cause"].as_str().unwrap().into()
 }
 
@@ -244,4 +244,30 @@ async fn ac325_the_owner_s_keys_go_in_once_the_brief_s_prompt_is_taken() {
     assert!(held(&app, "b"));
     let_go(&app, "b", Outcome::Partly, "x".into()).await.unwrap();
     assert!(!held(&app, "b") && queue.try_lock().is_ok());
+}
+
+/// The seat's pane is not read here: `watch` judges by the seat alone.
+async fn watched(app: &Shared) -> bool {
+    watch(app, &now(app), Seen::Here { exit: None }, None, false).await.unwrap()
+}
+
+#[tokio::test]
+async fn ac325_his_keys_wait_for_no_conversation_that_does_not_come() {
+    let sql_of = |app: &Shared, text: &str| app.tasks.with(|tx| tx.execute(text, []).map(drop).map_err(sql)).unwrap();
+    let was = |app: &Shared, seconds: u64| app.boss.chapters.holds.lock().get_mut("b").unwrap().since(Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap());
+    for (case, change, seconds, why) in [
+        ("off", "UPDATE boss_seats SET state = 'ending'", 1, "the Boss was turned off"),
+        ("stopped", "UPDATE boss_seats SET cause = 'its agent ended'", 1, "its agent does not start"),
+        ("late", "UPDATE boss_seats SET cut_at = cut_at", 121, "it did not take its brief in time"),
+    ] {
+        let app = billing(&format!("chapters-watch-{case}"));
+        let (queue, seat) = (Arc::new(tokio::sync::Mutex::new(())), now(&app));
+        app.tasks.with(|tx| { kept::asks(tx, &seat, "x", NOW)?; kept::clears(tx, &seat, "x", NOW) }).unwrap();
+        keep(&app, "b", queue.clone().lock_owned().await, Some(1));
+        assert!(!watched(&app).await && queue.try_lock().is_err(), "{case}: it may come yet");
+        sql_of(&app, change);
+        was(&app, seconds);
+        assert!(watched(&app).await && queue.try_lock().is_ok() && !held(&app, "b"), "{case}");
+        assert_eq!((rows(&app)[0].2.as_str(), now(&app).begins), (format!("The new conversation has no brief yet: {why}.").as_str(), None), "{case}");
+    }
 }

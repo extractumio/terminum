@@ -9,6 +9,8 @@ mod kept;
 pub(super) mod open;
 mod size;
 #[cfg(test)]
+mod keys_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
