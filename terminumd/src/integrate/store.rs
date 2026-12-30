@@ -196,7 +196,7 @@ fn as_chosen(tx: &Transaction, project: &str, c: &Choice) -> Result<bool, String
 
 /// Why a project's queue waits, for its column's head; none clears it.
 pub fn waits(tx: &Transaction, project: &str, why: Option<&str>) -> Result<(), String> {
-    tx.execute("UPDATE project_integration SET waits_why = ?2 WHERE project = ?1", (project, why)).map(drop).map_err(sql)
+    tx.execute("UPDATE project_integration SET waits_why = ?2 WHERE project = ?1 AND waits_why IS NOT ?2", (project, why)).map(drop).map_err(sql)
 }
 
 /// What a queued task's card says it waits for (AC-189, AC-193): tasks' IDs, a space between; none clears it.

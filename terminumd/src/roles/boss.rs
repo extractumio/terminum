@@ -113,12 +113,16 @@ pub(crate) async fn run(app: &Shared, mut call: Call) -> Result<String, String> 
 /// is one, else here once it is answered: a terminumd that ends between leaves a row that says no end was recorded.
 async fn answered(app: &Shared, call: Call) -> Result<String, String> {
     let _turn = if call.tool == RUN { Some(app.boss.turn(&call.project).await) } else { None };
-    if !call.other && call.tool != BRIEF {
-        drop(brief::went_on(app, &call.project, None));    // it calls another: what it was answered before arrived
+    // it calls another: what it was answered before arrived, which the store knows before the call is judged
+    if !call.other && call.tool != BRIEF && let Some(arrives) = brief::went_on(app, &call.project, None) {
+        let _ = arrives.await;
     }
     let (c, session) = (call.clone(), session_named(app, &call).await);
     let (judged, row) = store(app, move |tx| {
-        let judged = judge(tx, &c);
+        let judged = judge(tx, &c).and_then(|judged| {
+            if acts(&c.tool) && c.tool != NOTE { brief::goes_by(tx, &c.project)?; }
+            Ok(judged)
+        });
         let row = if acts(&c.tool) { Some(opened(tx, &c, session, judged.as_ref().err())?) } else { None };
         Ok((judged, row))
     }).await?;

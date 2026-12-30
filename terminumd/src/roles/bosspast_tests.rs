@@ -242,3 +242,45 @@ async fn ac320_no_tool_writes_the_constitution() {
     assert_eq!(held(), (0, None));
     assert_eq!(on(&b.app, Word::Own, false, "update_task", json!({"id": "API-1", "archive": "yes"}), Some("The note says so.")).await.unwrap_err(), NOT_HIS);
 }
+
+/// The owner changes what a landing reaches while a conversation goes on: its next act, whose words may go by the old answer,
+/// is refused once with the answer in force, and is a row of the journal.
+#[tokio::test]
+async fn ac327_the_first_act_after_the_owner_changed_production_is_refused_once() {
+    let b = Billing::new("brief-landing");
+    b.chapter(TWO, 1);
+    let owner = |reaches: bool| b.app.tasks.with(|tx| seat::change(tx, "api", &seat::Change { production: Some(reaches), ..seat::Change::default() }).map(drop)).unwrap();
+    let task = b.app.tasks.with(|tx| Ok(crate::tasks::ops::create(tx, crate::tasks::store::HUMAN, crate::tasks::ops::NewTask { title: "Import".into(), project: Some("api".into()), ..Default::default() }, 1)?.id)).unwrap();
+    let says = async |word, text: &str| on(&b.app, word, false, "add_comment", json!({"id": task, "text": text}), Some("it is asked there")).await;
+    owner(false);
+    assert!(b.brief(1).await.contains("does not reach production"));
+    owner(true);
+    // the call itself says that the brief arrived, with the answer of before
+    let refused = says(Word::Own, "Land it: nothing here reaches production.").await.unwrap_err();
+    assert_eq!(refused, "What you were told of production does not stand any more. A landing on this project's target reaches production: the owner said so. Look at your words again, then call again.");
+    let last = || b.app.tasks.with(|tx| tx.query_row("SELECT what, outcome, result FROM boss_journal ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(sql)).unwrap();
+    assert_eq!(last(), ("add_comment".into(), "refused".into(), refused));
+    says(Word::Own, "The owner releases it.").await.unwrap();
+    // his own turn is no exception; what only reads, and a note of its own, says nothing to anybody
+    owner(false);
+    b.call("list_tasks", json!({})).await.unwrap();
+    on(&b.app, Word::Own, false, "note", json!({"text": "The importer first."}), None).await.unwrap();
+    assert!(says(Word::Turn, "The owner releases it.").await.unwrap_err().contains("does not reach production"));
+    says(Word::Turn, "It lands by itself.").await.unwrap();
+    // changed and changed back, what it was told stands
+    owner(true);
+    owner(false);
+    says(Word::Own, "Go on.").await.unwrap();
+    // read again, its brief told another answer: which one the Boss has in mind is not known
+    owner(true);
+    b.brief(1).await;
+    owner(false);
+    assert!(says(Word::Own, "The owner releases it.").await.unwrap_err().contains("does not reach production"));
+    says(Word::Own, "It lands by itself.").await.unwrap();
+    // a conversation that was told nothing yet is told by its brief
+    b.chapter(THREE, 2);
+    owner(true);
+    says(Word::Own, "I look at it.").await.unwrap();
+    assert!(b.brief(2).await.contains("target reaches production"));
+    says(Word::Own, "Its owner releases it.").await.unwrap();
+}

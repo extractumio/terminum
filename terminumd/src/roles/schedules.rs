@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::tasks::agent_named;
 use super::{arg, number, opt, text, Actor, DATA};
 use crate::app::Shared;
+use crate::boss::led;
 use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tasks::recheck::said;
@@ -47,11 +48,12 @@ fn body(tx: &Transaction, actor: &Actor, args: &Value, was: Option<&Schedule>) -
 }
 
 pub async fn create(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
-    let (b, args) = (actor.clone(), args.clone());
+    let (b, args, led) = (actor.clone(), args.clone(), led::caller(app, &actor.key).await?);
     let done = store(app, move |tx| {
         let now = ops::now();
         let given = Given::of(tx, &body(tx, &b, &args, None)?, now)?;
-        let (_, key) = schedules::add(tx, &b.user, &given, now)?;
+        let (id, key) = schedules::add(tx, &b.user, &given, now)?;
+        if led { schedules::led(tx, &id)?; }
         said(tx, format!("{key} is made: {}. Its card names you as its author; run_schedule runs it now.", given.as_schedule().words()))
     }).await?;
     crate::tasks::schedulesapi::heard(app);
@@ -59,7 +61,7 @@ pub async fn create(app: &Shared, actor: &Actor, args: &Value) -> Result<String,
 }
 
 pub async fn update(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
-    let (b, args) = (actor.clone(), args.clone());
+    let (b, args, led) = (actor.clone(), args.clone(), led::caller(app, &actor.key).await?);
     let done = store(app, move |tx| {
         let now = ops::now();
         let was = named(tx, &b.project, &args)?;
@@ -67,6 +69,7 @@ pub async fn update(app: &Shared, actor: &Actor, args: &Value) -> Result<String,
         if schedules::change(tx, &b.user, &was.id, &given, now)? {
             crate::dispatcher::fire::called_off(tx, &was.id, "Its schedule was paused.")?;
         }
+        if led { schedules::led(tx, &was.id)?; }
         said(tx, format!("{} is changed: its next firing takes it.", was.key))
     }).await?;
     crate::tasks::api::told(app, "");
@@ -90,7 +93,7 @@ pub async fn delete(app: &Shared, actor: &Actor, args: &Value) -> Result<String,
 pub async fn run_now(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let (b, args) = (actor.clone(), args.clone());
     let s = store(app, move |tx| named(tx, &b.project, &args)).await?;
-    let task = crate::dispatcher::fire::now(app, &s.id, &actor.name, Some((&actor.user, crate::boss::led::caller(app, &actor.key).await?))).await?;
+    let task = crate::dispatcher::fire::now(app, &s.id, &actor.name, Some((&actor.user, led::caller(app, &actor.key).await?))).await?;
     let wanted = task.clone();
     let status = store(app, move |tx| Ok(ops::get(tx, &wanted)?.status)).await?;
     Ok(format!("{} ran now: its task {task} is {status}. list_runs shows its run; get_task its result.", s.key))

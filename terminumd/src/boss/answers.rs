@@ -143,10 +143,10 @@ pub(super) fn asked_there(tx: &Transaction, answer: &Answer, conversation: &str)
     if answer.his || crate::tasks::choices::asked_in(tx, &answer.question)?.as_deref() == Some(conversation) { Ok(()) } else { Err("The question was asked in another session: answer it there, or with run_task.".into()) }
 }
 
-/// Refused while a day has not gone by since the owner decided otherwise on one of the tasks `keys`, a task of
-/// the run it was about among them, or in the session at `place`.
+/// Refused while a day has not gone by since the owner decided otherwise, or prompted there, on one of the tasks `keys`, a
+/// task of the run it was about among them, or in the session at `place`.
 pub(crate) fn acts(tx: &Transaction, keys: &[String], place: Place) -> Result<(), String> {
-    let decided: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_answers a LEFT JOIN runs r ON r.id = a.run WHERE a.reversed_at > ?1
+    let decided: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_answers a LEFT JOIN runs r ON r.id = a.run WHERE max(coalesce(a.reversed_at, 0), coalesce(a.prompted_at, 0)) > ?1
         AND (a.task IN (SELECT value FROM json_each(?2)) OR a.run IN (SELECT m.run FROM run_tasks m WHERE m.task IN (SELECT value FROM json_each(?2))) OR coalesce(r.agent_session, a.conversation) = ?3 OR coalesce(r.pane_key, a.session) = ?4))",
         (ops::now() - DAY, json!(keys).to_string(), place.conversation, place.pane), |r| r.get(0)).map_err(sql)?;
     if decided { Err(DECIDED.into()) } else { Ok(()) }
@@ -175,9 +175,9 @@ fn met(tx: &Transaction, answer: &Answer) -> Result<(), String> {
     }
 }
 
-/// Whether run `run`, which did not take its first prompt yet, was to answer what the owner decided since.
+/// Whether the owner decided since run `run` was made, which did not take its first prompt yet, against what it was made for.
 pub(crate) fn called_off(tx: &Transaction, run: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM boss_answers a JOIN runs r ON r.id = a.run WHERE a.run = ?1 AND a.reversed_at IS NOT NULL AND r.prompt IS NOT NULL)", [run], |r| r.get(0)).map_err(sql)
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?1 AND overruled = 1 AND prompt IS NOT NULL)", [run], |r| r.get(0)).map_err(sql)
 }
 
 fn record(tx: &Transaction, answer: &Answer, run: Option<&str>, place: Place, given: bool) -> Result<(), String> {
@@ -223,28 +223,50 @@ fn overruled(tx: &Transaction, key: &str, how: &str, words: &str, at: i64) -> Re
     row.map_or(Ok(()), |(project, row)| reverse(tx, &project, row, how, words, at))
 }
 
+/// A human prompted at `at` (unix ms) in `conversation`, where answers of the Boss's went. What the prompt is about terminumd
+/// does not judge: no answer counts as reversed by it, and the Boss hears nothing of it; but it leaves the session and what it
+/// answered there to them for a day, as if they had decided.
+pub(super) fn prompted(tx: &Transaction, conversation: &str, at: i64) -> Result<(), String> {
+    let given = ops::rows(tx, "SELECT a.project, a.row, a.task, q.rowid FROM boss_answers a JOIN tasks t ON t.id = a.task JOIN events q ON q.id = a.question LEFT JOIN runs r ON r.id = a.run
+        WHERE coalesce(r.agent_session, a.conversation) = ?1 AND a.given_at <= ?2 AND a.reversed_at IS NULL AND t.status <> 'DONE'", (conversation, at / 1000),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))?;
+    for (project, row, task, question) in given {
+        if crate::tasks::comments::last_question(tx, &task)? == Some(question) {
+            tx.execute("UPDATE boss_answers SET prompted_at = ?2 WHERE row = ?1", (row, at / 1000)).map_err(sql)?;
+            theirs(tx, &project, row, at / 1000)?;
+        }
+    }
+    Ok(())
+}
+
 /// The owner's Wrong on `project`'s row of the journal.
 pub(crate) fn wrong(tx: &Transaction, project: &str, row: i64, at: i64) -> Result<(), String> {
     let stands: bool = tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM boss_answers a WHERE a.row = ?1 AND a.project = ?2 AND a.reversed_at IS NULL AND {REACHED})"), (row, project), |r| r.get(0)).map_err(sql)?;
     if stands { reverse(tx, project, row, "marked wrong", "Wrong.", at) } else { Err("That row holds no answer of the Boss's that still stands.".into()) }
 }
 
-/// The answer of `row` no longer stands, `how` and in the owner's `words`, which reach the Boss as a remark on its row; what it
-/// had set going there and has not happened yet is called off.
+/// The answer of `row` no longer stands, `how` and in the owner's `words`, which reach the Boss as a remark on its row.
 fn reverse(tx: &Transaction, project: &str, row: i64, how: &str, words: &str, at: i64) -> Result<(), String> {
     tx.execute("UPDATE boss_answers SET reversed_at = ?2, how = ?3 WHERE row = ?1", (row, at, how)).map_err(sql)?;
     journal::remark(tx, project, row, &journal::remark_of(words), at)?;
+    theirs(tx, project, row, at)
+}
+
+/// What the Boss had set going where the answer of `row` went and has not happened yet is called off: the owner took it over.
+fn theirs(tx: &Transaction, project: &str, row: i64, at: i64) -> Result<(), String> {
     let (task, run, session, conversation): (String, Option<String>, Option<String>, Option<String>) = tx.query_row("SELECT a.task, a.run, coalesce(r.pane_key, a.session), coalesce(r.agent_session, a.conversation)
         FROM boss_answers a LEFT JOIN runs r ON r.id = a.run WHERE a.row = ?1", [row], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(sql)?;
     let mut keys = vec![task];
-    if let Some(run) = run {
-        for id in runs::by_id(tx, &run)?.ids {
+    if let Some(run) = &run {
+        for id in runs::by_id(tx, run)?.ids {
             keys.push(ops::key_of(tx, &id)?);
         }
     }
     let place = Place { conversation: conversation.as_deref(), pane: session.as_deref() };
     kept::decided(tx, project, &keys, place)?;
     super::acts::decided(tx, project, &keys, place, at)?;
+    tx.execute("UPDATE runs SET overruled = 1 WHERE prompt IS NOT NULL AND (id = ?1 OR started_by GLOB 'boss:*'
+        AND (agent_session = ?3 OR id IN (SELECT run FROM run_tasks WHERE task IN (SELECT value FROM json_each(?2)))))", (run, json!(keys).to_string(), place.conversation)).map_err(sql)?;
     waits::boss_called_off(tx, &keys, DECIDED)
 }
 
