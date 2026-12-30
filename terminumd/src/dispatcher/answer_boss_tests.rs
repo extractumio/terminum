@@ -42,6 +42,8 @@ impl Billing {
             Ok(())
         }).unwrap();
         crate::lists::refresh_server(&b.stage.app, &b.stage.app.tmux.local).await;
+        // terminumd's first minute is over: in it a prompt drops, a moment later, whatever text is kept by then
+        b.stage.app.dispatcher.later.a_minute_on();
         b.hook("SessionStart", json!({"source": "startup"})).await;
         b.hook("UserPromptSubmit", json!({"turn": "t1", "prompt": "Fix the importer"})).await;
         b.hook("Stop", json!({"turn": "t1"})).await;

@@ -6,15 +6,21 @@
 use rusqlite::{OptionalExtension, Transaction};
 
 use crate::app::Shared;
+use crate::dispatcher::runs;
 use crate::tasks::api::store;
 use crate::tasks::ops::{self, sql, Task};
 
 /// terminumd's second line on what the Boss's word sets going where a landing reaches production.
 pub(crate) const SECOND_LINE: &str = "This is no go-ahead to land: a landing here reaches production, and the owner decides.";
 
-/// Whether a landing of `project` counts as reaching production: unless its owner said that it does not.
+/// Whether a landing of project `$project`, an SQL term, counts as reaching production: unless its owner said that it does not.
+macro_rules! reaches {
+    ($project:literal) => { concat!("NOT EXISTS (SELECT 1 FROM boss_seats bs WHERE bs.project = ", $project, " AND bs.production = 0)") };
+}
+pub(crate) use reaches;
+
 pub(crate) fn reaches_production(tx: &Transaction, project: &str) -> Result<bool, String> {
-    tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM boss_seats WHERE project = ?1 AND production = 0)", [project], |r| r.get(0)).map_err(sql)
+    tx.query_row(concat!("SELECT ", reaches!("?1")), [project], |r| r.get(0)).map_err(sql)
 }
 
 /// A session as the marks know it: its agent's conversation, and its pane.
@@ -58,8 +64,8 @@ fn made(tx: &Transaction, key: &str) -> Result<bool, String> {
     tx.query_row("SELECT EXISTS (SELECT 1 FROM events WHERE task = ?1 AND kind = 'made' AND author GLOB 'boss:*')", [key], |r| r.get(0)).map_err(sql)
 }
 
-/// Why run `id` is the Boss's work, and whether it itself set it going: none where it is not. What is not known of a run
-/// is held against it where its project ever had a Boss.
+/// Why run `id` is the Boss's work, none where it is not. What is not known of a run is held against it where its project
+/// ever had a Boss.
 fn run(tx: &Transaction, id: &str) -> Result<Option<String>, String> {
     let known: Option<(Option<String>, Option<bool>, Option<String>, bool)> = tx.query_row("SELECT r.started_by, r.led, r.agent_session,
         EXISTS (SELECT 1 FROM boss_chapters c WHERE c.project = r.project) FROM runs r WHERE r.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(sql)?;
@@ -96,10 +102,9 @@ pub(crate) fn work(tx: &Transaction, task: &Task, caller: Place) -> Result<Optio
     if took(tx, caller)? {
         return Ok(Some(TOOK.into()));
     }
-    let here: Option<String> = tx.query_row("SELECT id FROM runs WHERE pane_key = ?1 AND state NOT IN ('closed', 'left') ORDER BY rowid DESC LIMIT 1", [caller.pane], |r| r.get(0)).optional().map_err(sql)?;
-    let last: Option<String> = tx.query_row("SELECT run FROM run_tasks WHERE task = ?1 ORDER BY rowid DESC LIMIT 1", [&task.key], |r| r.get(0)).optional().map_err(sql)?;
-    for id in here.into_iter().chain(last) {
-        if let Some(why) = run(tx, &id)? {
+    let here = caller.pane.map(|key| runs::in_pane(tx, key)).transpose()?.flatten();
+    for r in here.into_iter().chain(runs::last_of(tx, &task.key)?) {
+        if let Some(why) = run(tx, &r.id)? {
             return Ok(Some(why));
         }
     }

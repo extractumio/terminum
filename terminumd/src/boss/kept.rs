@@ -159,10 +159,10 @@ pub(crate) fn work(tx: &Transaction, key: &str) -> Result<(Vec<String>, Option<r
     Ok((crate::tasks::marks::of_session(tx, key)?, runs::in_pane(tx, key)?))
 }
 
-/// Whether `text` may go to its session, whose open tasks are `tasks`: no question of the owner's stands there but the one it
+/// Whether `text` may go to its session and to the open tasks it had: no question of the owner's stands there but the one it
 /// answers by a rule (AC-326).
-pub(crate) fn may(tx: &Transaction, text: &Kept, tasks: &[String]) -> Result<(), String> {
-    answers::may(tx, &text.project, tasks, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, text.answer.as_ref())
+pub(crate) fn may(tx: &Transaction, text: &Kept) -> Result<(), String> {
+    answers::may(tx, &text.project, &text.facts.tasks, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, text.answer.as_ref())
 }
 
 /// The owner decided otherwise on the tasks `keys` or in the session at `place`: `project`'s texts for them are dropped.
@@ -215,7 +215,7 @@ pub(super) fn ends(app: &Shared, tx: &Transaction, text: &Kept, now: i64) -> Res
     if tasks != text.facts.tasks {
         return Ok(Some(TASK_CHANGED.into()));
     }
-    let no = may(tx, text, &tasks).err().map(|no| match no.as_str() {
+    let no = may(tx, text).err().map(|no| match no.as_str() {
         answers::OWNERS => "its task asks its owner a question, which is theirs to answer".into(),
         no => format!("{}{}", no[..1].to_lowercase(), no[1..].trim_end_matches('.')),
     });

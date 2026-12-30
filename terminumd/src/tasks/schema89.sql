@@ -32,23 +32,21 @@ CREATE TABLE boss_commits (
   commit_sha TEXT NOT NULL,
   task TEXT REFERENCES tasks ON DELETE SET NULL,
   why TEXT NOT NULL,
-  at INTEGER NOT NULL,
   released_at INTEGER,
   PRIMARY KEY (project, commit_sha)
 ) WITHOUT ROWID;
-INSERT OR IGNORE INTO boss_commits (project, commit_sha, task, why, at)
-  SELECT e.project, e.commit_sha, e.task, 'whose work it is was not kept when it was queued', e.queued_at FROM integration_entries e
+INSERT OR IGNORE INTO boss_commits (project, commit_sha, task, why)
+  SELECT e.project, e.commit_sha, e.task, 'whose work it is was not kept when it was queued' FROM integration_entries e
   WHERE EXISTS (SELECT 1 FROM boss_chapters c WHERE c.project = e.project);
 -- The commit of the Boss's work a queued commit carries, which would land with it.
 ALTER TABLE integration_entries ADD COLUMN carries TEXT;
 
--- A question of the Boss's for its owner. `row`: the journal's row of its call; `options`: a JSON array; `default_at`:
+-- A question of the Boss's for its owner. `options`: a JSON array; `default_at`:
 -- when the Boss goes on with what it recommends; `answer`: the owner's words, NULL while it waits; `seen`: its line was
 -- closed in the banner.
 CREATE TABLE boss_cards (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
-  row INTEGER NOT NULL,
   about TEXT NOT NULL,
   why_you TEXT NOT NULL,
   recommended TEXT NOT NULL,
@@ -60,6 +58,7 @@ CREATE TABLE boss_cards (
   seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1))
 );
 CREATE INDEX boss_cards_project ON boss_cards (project, id);
+CREATE INDEX boss_cards_open ON boss_cards (id) WHERE answer IS NULL;
 
 -- An answer the Boss gave in the owner's place, by the journal's row that tells of it, once it reached the agent:
 -- `question` the event that asked it, `run` the run it went on in, `session` and `conversation` where. `reversed_at`:
@@ -73,7 +72,6 @@ CREATE TABLE boss_answers (
   run TEXT,
   session TEXT,
   conversation TEXT,
-  at INTEGER NOT NULL,
   reversed_at INTEGER,
   how TEXT
 );

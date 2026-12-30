@@ -116,7 +116,7 @@ impl Delivery<'_> {
 /// (terminum-boss.md AC-327), by what the owner said of production now.
 pub async fn deliver(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool) -> Result<(), Miss> {
     let (id, project, words) = (run.id.clone(), run.project.clone(), text.to_string());
-    let text = super::store(app, move |tx| led::with_line(tx, &project, &id, &words)).await.map_err(other)?;
+    let text = crate::tasks::api::snapshot(app, move |tx| led::with_line(tx, &project, &id, &words)).await.map_err(other)?;
     deliver_scoped(app, run, server, pane, &text, first, super::firstprompt::Scope::Human).await
 }
 

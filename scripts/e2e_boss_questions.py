@@ -25,7 +25,7 @@ import e2e_boss_typing as sessions  # noqa: E402
 from e2e_boss import Seat  # noqa: E402
 from e2e_boss_history import Billing  # noqa: E402
 from e2e_boss_wakes import Boss, main  # noqa: E402
-from e2e_integration import git, RESULT  # noqa: E402
+from e2e_integration import commit, git, queue_from, repository  # noqa: E402
 from e2e_ws import BIN, Terminumd, check, summary, wait_for  # noqa: E402
 
 RULE = "Between two equal ways take the recommended one."
@@ -85,26 +85,6 @@ def rule(boss, billing, worker):
     check("AC-326 for 24 hours nothing of the Boss's acts there", said[1] and said[0].startswith("The owner decided here."), said)
 
 
-def commit(work, name):
-    tree = work.parent / name
-    git(str(work), "worktree", "add", "-q", "--detach", str(tree), "origin/main")
-    (tree / f"{name}.txt").write_text(f"{name}\n")
-    git(str(tree), "add", f"{name}.txt")
-    git(str(tree), "commit", "-qm", name)
-    return git(str(tree), "rev-parse", "HEAD")
-
-
-def queued(billing, worker, work, task, sha):
-    """`sha` queued for `task` by its own session's shell, as its agent does."""
-    key = wait_for(lambda: (worker.of(task).get("session") or {}).get("key"), bool, 30)
-    result = work.parent / "result.md"
-    result.write_text(RESULT)
-    t = billing.t
-    env = {**os.environ, "TM_HOME": t.home, "TM_APP_DIR": t.app, "TMUX_PANE": key.rsplit(":", 1)[1], "TMUX": sessions.tmux("display", "-p", "#{socket_path},#{pid},0").strip()}
-    done = subprocess.run([BIN, "integration", "queue", task, "--result-file", str(result), "--commit", sha], env=env, capture_output=True, text=True, timeout=30)
-    check("setup: the worker queues its commit", done.returncode == 0, done.stdout + done.stderr)
-
-
 def land(boss, billing, worker, work):
     boss.call(method="PUT", body={"production": True})
     on = billing.call(f"/api/task-projects/{billing.id}/integration", "PUT", {"on": True, "verify": "true", "check": "true", "after": "", "publish": ""})
@@ -113,9 +93,11 @@ def land(boss, billing, worker, work):
     said = boss.tool("run_task", id=task, agent="Builder", why="it is due")
     prompts = wait_for(worker.prompts, lambda p: task in p, 40)
     check("AC-327 a run the Boss starts hears terminumd's second line", not said[1] and LINE in prompts, [said, prompts])
-    sha = commit(work, "refunds")
-    queued(billing, worker, work, task, sha)
-    card = lambda: worker.of(task).get("queue") or {}  # noqa: E731
+    key = wait_for(lambda: (worker.of(task).get("session") or {}).get("key"), bool, 30)
+    sha = commit(str(work), str(work.parent / "refunds"), "refunds")
+    queued = queue_from(billing.t, sessions.tmux, key.rsplit(":", 1)[1], task, sha, work.parent / "result.md")
+    check("setup: the worker queues its commit", queued.returncode == 0, queued.stdout + queued.stderr)
+    card = lambda: next((t["queue"] for t in billing.call(f"/api/tasks?project={billing.id}&status=INTEGRATION")["tasks"] if t["id"] == task), {})  # noqa: E731
     held = wait_for(card, lambda q: q.get("held"), 20)
     check("AC-327 its commit is held, with Release and Take out, naming the commit", held.get("held", {}).get("commit") == sha and held["held"]["words"].startswith(HELD) and held["keys"][:2] == ["release", "take-out"], held)
     facts = boss.wake(HELD.split(";", 1)[0], 40)
@@ -146,26 +128,15 @@ def land(boss, billing, worker, work):
     check("AC-327 the owner's Release lands the very commit", said.get("ok") and status == "DONE" and landed, [said, status, card(), billing.db("SELECT * FROM integration_entries"), billing.db("SELECT * FROM boss_commits")])
 
 
-def repository(work):
-    origin = work.parent / "origin.git"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
-    subprocess.run(["git", "clone", "-q", str(origin), str(work)], check=True, capture_output=True)
-    git(str(work), "config", "user.name", "t")              # terminumd's own merges: the seat's home has no git settings
-    git(str(work), "config", "user.email", "t@example.com")
-    (work / "base.txt").write_text("base\n")
-    git(str(work), "add", "base.txt")
-    git(str(work), "commit", "-qm", "base")
-    git(str(work), "push", "-q", "origin", "HEAD:main")
-    git(str(work), "fetch", "-q", "origin")
-
-
 PARTS = {"rule": lambda b, billing, w, work: rule(b, billing, w), "land": land}
 
 
 def part(run, scale):
     t = Terminumd(sessions.PORT, sessions.SOCKET, env={"TM_TEST_HOOKS": "1", "TM_TEST_CLOCK_SCALE": str(scale), "TM_TEST_INTEGRATION_BEAT": "1"})
     work = Path(t.root, "billing")
-    repository(work)
+    repository(str(work.parent / "origin.git"), str(work))
+    git(str(work), "config", "user.name", "t")              # terminumd's own merges: the seat's home has no git settings
+    git(str(work), "config", "user.email", "t@example.com")
     seat = Seat.private(t)
     try:
         t.start()

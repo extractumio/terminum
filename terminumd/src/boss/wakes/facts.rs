@@ -172,8 +172,7 @@ fn held(tx: &Transaction, project: &str, data: &Value) -> Result<String, String>
     use crate::integrate::held;
     let of = |name: &str| data[name].as_str().unwrap_or_default();
     let hold = held::of(tx, of("task"))?.ok_or("It is not held any more.")?;
-    let name: String = tx.query_row("SELECT slug FROM tasks WHERE id = ?1", [of("task")], |r| r.get(0)).map_err(sql)?;
-    let (t, set) = (ops::get(tx, &name)?, crate::tasks::integration::read(tx, project)?);
+    let (t, set) = (ops::get(tx, &crate::integrate::store::slug(tx, of("task"))?)?, crate::tasks::integration::read(tx, project)?);
     let lines = [("Publish", &set.publish), ("After", &set.after)].into_iter().filter(|(_, line)| !line.is_empty()).map(|(name, line)| format!("{name} runs `{}`", short(line))).collect::<Vec<_>>();
     let then = if lines.is_empty() { String::new() } else { format!("; then {}", lines.join(" and ")) };
     Ok(format!("{} “{}” is in the integration queue. {} ({}). {} Landing it pushes {} into {}{then}. Ask the owner with ask_owner: name {}, how its checks ended and what landing it publishes. Only they release it, on the board.",

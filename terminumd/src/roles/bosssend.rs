@@ -80,7 +80,7 @@ fn takes(tx: &Transaction, name: &str, run: &str, text: &Kept) -> Result<(), Str
     if !run.is_empty() && takes_only_its_prompt(tx, run)? {
         return Err(never(name));
     }
-    kept::may(tx, text, &text.facts.tasks)
+    kept::may(tx, text)
 }
 
 /// `row`: the call's row of the journal, whose end is written with the typing where the text goes at once.

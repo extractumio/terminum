@@ -127,7 +127,7 @@ fn queue(tx: &Transaction, project: &str) -> Result<Vec<Line>, String> {
     }];
     let mut held = Vec::new();
     for e in &queued {
-        if crate::integrate::held::of(tx, &ops::key_of(tx, &e.id)?)?.is_some() { held.push(e.id.clone()); }
+        if crate::integrate::held::of(tx, &e.task)?.is_some() { held.push(e.id.clone()); }
     }
     if !held.is_empty() {
         said.push(format!("{} held until the owner releases it", named(held)));

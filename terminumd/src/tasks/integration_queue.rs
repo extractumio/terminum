@@ -133,7 +133,7 @@ fn enter(tx: &Transaction, t: &Task, s: &Settings, commit: &str, result: &str, m
     if let Some(batch) = before.as_ref().and_then(|e| e.batch) {
         return Err(in_batch(&t.id, batch));
     }
-    held::queued(tx, t, commit, before.map(|e| e.commit).as_deref(), caller, at)?;
+    held::queued(tx, t, commit, before.map(|e| e.commit).as_deref(), caller)?;
     // with a Prepare or Verify, a commit waits for them before any batch takes it (AC-198); queued again in its
     // place, what its commit before waited for is no longer said: the new one is judged anew (AC-189)
     let stage = (!s.prepare.is_empty() || !s.verify.is_empty() || crate::supervisor::experiments::measured(tx,&t.key)?).then_some("verifying");

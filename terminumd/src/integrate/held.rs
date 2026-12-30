@@ -28,17 +28,17 @@ pub(crate) const HELD: &str = "Held: the Boss's work; the owner releases it";
 
 /// Whether entry `e` of `integration_entries` is held: its commit, or one it carries, is the Boss's work and not released,
 /// and the owner did not say that a landing does not reach production.
-pub(crate) const IS_HELD: &str = "(NOT EXISTS (SELECT 1 FROM boss_seats bs WHERE bs.project = e.project AND bs.production = 0)
+pub(crate) const IS_HELD: &str = concat!("(", led::reaches!("e.project"), "
     AND NOT EXISTS (SELECT 1 FROM boss_commits bc WHERE bc.project = e.project AND bc.commit_sha = e.commit_sha AND bc.released_at IS NOT NULL)
-    AND EXISTS (SELECT 1 FROM boss_commits bc WHERE bc.project = e.project AND bc.commit_sha IN (e.commit_sha, e.carries) AND bc.released_at IS NULL))";
+    AND EXISTS (SELECT 1 FROM boss_commits bc WHERE bc.project = e.project AND bc.commit_sha IN (e.commit_sha, e.carries) AND bc.released_at IS NULL))");
 
 /// Task `t`'s `commit` is queued from `caller` in the place of `before`, if one: kept as the Boss's work where it is, or
 /// where the commit it replaces was. A commit already kept stays as it is, released or not.
-pub(crate) fn queued(tx: &Transaction, t: &Task, commit: &str, before: Option<&str>, caller: led::Place, at: i64) -> Result<(), String> {
+pub(crate) fn queued(tx: &Transaction, t: &Task, commit: &str, before: Option<&str>, caller: led::Place) -> Result<(), String> {
     let was = || tx.query_row("SELECT why FROM boss_commits WHERE project = ?1 AND commit_sha = ?2", (&t.project, before), |r| r.get(0)).optional().map_err(sql);
     let why: Option<String> = match led::work(tx, t, caller)? { Some(why) => Some(why), None => was()? };
     let Some(why) = why else { return Ok(()) };
-    tx.execute("INSERT INTO boss_commits (project, commit_sha, task, why, at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING", (&t.project, commit, &t.key, why, at)).map(drop).map_err(sql)
+    tx.execute("INSERT INTO boss_commits (project, commit_sha, task, why) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING", (&t.project, commit, &t.key, why)).map(drop).map_err(sql)
 }
 
 /// What is held of a queued entry.
@@ -95,10 +95,9 @@ pub(super) struct Parted {
 /// unless the owner released it as it is.
 pub(super) fn part(repo: &Path, target: &str, queue: Vec<Queued>, work: &Work) -> Result<Parted, String> {
     let mut parted = Parted::default();
-    let held = out_of(repo, target, work)?;
     for q in queue {
-        let by = if work.released.contains(&q.commit) { None } else { first_under(repo, &held, &q.commit)? };
-        match by {
+        let free = work.held.is_empty() || work.released.contains(&q.commit);
+        match if free { None } else { brought(repo, target, work, &q.commit)?.into_iter().next() } {
             Some(sha) => parted.held.push((q, sha)),
             None => parted.free.push(q),
         }
@@ -106,39 +105,18 @@ pub(super) fn part(repo: &Path, target: &str, queue: Vec<Queued>, work: &Work) -
     Ok(parted)
 }
 
-/// Whether `commit`'s history holds `sha`. What git could not say is an error, never a no: only a commit that is not there
-/// is in no history, and is merged by nobody.
-fn under(repo: &Path, sha: &str, commit: &str) -> Result<bool, String> {
-    let said = git(repo, &["merge-base", "--is-ancestor", sha, commit])?;
-    if let Some(code @ (0 | 1)) = said.status.code() {
-        return Ok(code == 0);
+/// Those of `work` that are held and that `commit` would bring onto `target`: what the target has landed, whoever brought
+/// it. What git could not say is an error, never a none: only a commit that is not there brings nothing, as nobody can merge it.
+fn brought(repo: &Path, target: &str, work: &Work, commit: &str) -> Result<Vec<String>, String> {
+    let said = git(repo, &["rev-list", &format!("{target}..{commit}")])?;
+    if said.status.success() {
+        let new: HashSet<&str> = std::str::from_utf8(&said.stdout).map_err(|e| e.to_string())?.lines().collect();
+        return Ok(work.held.iter().filter(|sha| new.contains(sha.as_str())).cloned().collect());
     }
-    for one in [sha, commit] {
-        if !git(repo, &["cat-file", "-e", &format!("{one}^{{commit}}")])?.status.success() {
-            return Ok(false);
-        }
+    if !git(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")])?.status.success() {
+        return Ok(Vec::new());
     }
-    Err(format!("git could not compare {} with {}: {}", short(sha), short(commit), String::from_utf8_lossy(&said.stderr).trim()))
-}
-
-/// Those of `work` that are held and not yet in `target`: what is there landed, whoever brought it.
-fn out_of(repo: &Path, target: &str, work: &Work) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for sha in &work.held {
-        if !under(repo, sha, target)? {
-            out.push(sha.clone());
-        }
-    }
-    Ok(out)
-}
-
-fn first_under(repo: &Path, held: &[String], commit: &str) -> Result<Option<String>, String> {
-    for sha in held {
-        if under(repo, sha, commit)? {
-            return Ok(Some(sha.clone()));
-        }
-    }
-    Ok(None)
+    Err(format!("git could not compare {} with {}: {}", short(commit), short(target), String::from_utf8_lossy(&said.stderr).trim()))
 }
 
 /// What stands between a green `candidate` and its publish.
@@ -157,23 +135,17 @@ pub(super) fn stop(store: &Store, repo: &Path, b: &bs::Batch, target: &str) -> R
     if work.held.is_empty() {
         return Ok(None);
     }
-    let brought = queue.clone();
-    if !part(repo, target, queue, &work)?.held.is_empty() {
-        return Ok(Some(Stop::Tasks));
+    // what its tasks bring by commits the owner released as they are
+    let mut released = HashSet::new();
+    for q in &queue {
+        let brings = brought(repo, target, &work, &q.commit)?;
+        if !brings.is_empty() && !work.released.contains(&q.commit) {
+            return Ok(Some(Stop::Tasks));
+        }
+        released.extend(brings);
     }
-    for sha in out_of(repo, target, &work)? {
-        if !under(repo, &sha, b.candidate.as_deref().unwrap_or_default())? {
-            continue;
-        }
-        let mut released = false;
-        for q in &brought {
-            released |= under(repo, &sha, &q.commit)?;
-        }
-        if !released {
-            return Ok(Some(Stop::Fix(sha)));
-        }
-    }
-    Ok(None)
+    let candidate = b.candidate.as_deref().unwrap_or_default();
+    Ok(brought(repo, target, &work, candidate)?.into_iter().find(|sha| !released.contains(sha)).map(Stop::Fix))
 }
 
 /// A green candidate that holds the Boss's work, not released, is not published: it is built anew without the tasks that
@@ -233,12 +205,7 @@ pub(crate) fn release(store: &Store, id: &str, commit: &str, at: i64) -> Result<
     })?;
     let repo = local_dir(&dir);
     let (remote, branch) = target_of(&target)?;
-    let mut with = Vec::new();
-    for sha in out_of(&repo, &format!("refs/remotes/{remote}/{branch}"), &work)? {
-        if under(&repo, &sha, commit)? {
-            with.push(sha);
-        }
-    }
+    let with = brought(&repo, &format!("refs/remotes/{remote}/{branch}"), &work, commit)?;
     store.with(|tx| {
         let held = of(tx, &task.key)?.ok_or_else(|| format!("{id} is not held in the queue."))?;
         if held.commit != commit {
@@ -248,7 +215,7 @@ pub(crate) fn release(store: &Store, id: &str, commit: &str, at: i64) -> Result<
             tx.execute("UPDATE boss_commits SET released_at = ?3 WHERE project = ?1 AND commit_sha = ?2 AND released_at IS NULL", (&task.project, sha, at)).map_err(sql)?;
         }
         // one that only carried the Boss's work is released by its own name too: nothing it holds is asked of again
-        tx.execute("INSERT INTO boss_commits (project, commit_sha, task, why, at, released_at) VALUES (?1, ?2, ?3, 'it carried the Boss''s work', ?4, ?4)
+        tx.execute("INSERT INTO boss_commits (project, commit_sha, task, why, released_at) VALUES (?1, ?2, ?3, 'it carried the Boss''s work', ?4)
             ON CONFLICT DO UPDATE SET released_at = ?4", (&task.project, commit, &task.key, at)).map_err(sql)?;
         ops::log(tx, &task.key, HUMAN, "queue", &format!("{} released {} to land.", ops::user_name(tx, HUMAN)?, short(commit)), None, at)?;
         Ok(format!("{id} is released at {}: it lands with the next batch.", short(commit)))
@@ -267,7 +234,7 @@ pub(super) async fn pressed(State(app): State<Shared>, Of(id): Of<String>, Json(
 }
 
 /// What the card of a held entry says, and the commit its Release names.
-pub(super) fn mark(held: &Held) -> Value {
+pub(crate) fn mark(held: &Held) -> Value {
     json!({"mark": "held: the Boss's work", "held": {"commit": held.commit, "short": short(&held.commit), "words": format!("{HELD} ({}).", held.why)}})
 }
 

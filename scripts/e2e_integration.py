@@ -50,6 +50,36 @@ def git(folder, *args):
     return subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
+def repository(origin, repo):
+    """`repo`, a clone of the new bare remote `origin`, whose main holds one commit."""
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
+    subprocess.run(["git", "clone", "-q", origin, repo], check=True, capture_output=True)
+    with open(os.path.join(repo, "base.txt"), "w") as f:
+        f.write("base\n")
+    git(repo, "add", "base.txt")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "push", "-q", "origin", "HEAD:main")
+    git(repo, "fetch", "-q", "origin")
+
+
+def commit(repo, tree, name):
+    """A commit named `name` in `tree`, a worktree of `repo` made for it."""
+    git(repo, "worktree", "add", "-q", "--detach", tree, "origin/main")
+    with open(os.path.join(tree, f"{name}.txt"), "w") as f:
+        f.write(f"{name}\n")
+    git(tree, "add", f"{name}.txt")
+    git(tree, "commit", "-qm", name)
+    return git(tree, "rev-parse", "HEAD")
+
+
+def queue_from(t, tmux, pane, tid, sha, result, cli=BIN):
+    """`sha` queued for task `tid` from `pane`'s shell, as its agent does; `result`: the file its result is written to."""
+    with open(result, "w") as f:
+        f.write(RESULT)
+    env = {**os.environ, "TM_HOME": t.home, "TM_APP_DIR": t.app, "TMUX_PANE": pane, "TMUX": tmux("display", "-p", "#{socket_path},#{pid},0").strip()}
+    return subprocess.run([cli, "integration", "queue", tid, "--result-file", str(result), "--commit", sha], env=env, capture_output=True, text=True, timeout=30)
+
+
 class World:
     """The test's terminumd, its project and agent, the remote and the stage lines' control folder."""
 
@@ -59,14 +89,7 @@ class World:
         os.makedirs(self.ctl)
         with open(os.path.join(self.ctl, "stage.sh"), "w") as f:
             f.write(STAGE)
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True)
-        subprocess.run(["git", "clone", "-q", self.origin, self.repo], check=True, capture_output=True)
-        with open(os.path.join(self.repo, "base.txt"), "w") as f:
-            f.write("base\n")
-        git(self.repo, "add", "base.txt")
-        git(self.repo, "commit", "-qm", "base")
-        git(self.repo, "push", "-q", "origin", "HEAD:main")
-        git(self.repo, "fetch", "-q", "origin")
+        repository(self.origin, self.repo)
         self.cli = os.path.join(work, "bin", "terminum")
         os.makedirs(os.path.dirname(self.cli))
         self.t = Terminumd(PORT, SOCKET, env={"TM_TEST_HOOKS": "1", "TM_TEST_INTEGRATION_BEAT": "1"})   # hooks taken as installed: Dispatcher runs the fake agent
@@ -110,26 +133,14 @@ class World:
 
     def queue(self, tid, letter):
         """Its commit in a tree of its own; Dispatcher's run of it on the fake agent; queued by that run's pane."""
-        tree = os.path.join(self.work, "trees", letter)
-        git(self.repo, "worktree", "add", "-q", "--detach", tree, "origin/main")
-        with open(os.path.join(tree, f"{letter}.txt"), "w") as f:
-            f.write(f"{letter}\n")
-        git(tree, "add", f"{letter}.txt")
-        git(tree, "commit", "-qm", letter)
-        sha = git(tree, "rev-parse", "HEAD")
+        sha = commit(self.repo, os.path.join(self.work, "trees", letter), letter)
         st, ran = self.call(f"/api/tasks/{tid}/run", "POST", {"agent": self.agent})
         def taken():
             t = self.get(tid)
             return (t.get("session") or {}).get("key") if t.get("status") == "IN PROGRESS" else None
         key = wait_for(taken, bool, 30, 0.3, last=True)
         check(f"setup: {tid} runs on its agent", st == 200 and bool(key), ran)
-        pane = key.rsplit(":", 1)[1]
-        result = os.path.join(self.work, f"result-{letter}.md")
-        with open(result, "w") as f:
-            f.write(RESULT)
-        env = {**os.environ, "TM_HOME": self.t.home, "TM_APP_DIR": self.t.app, "TMUX_PANE": pane,
-               "TMUX": tmux("display", "-p", "#{socket_path},#{pid},0").strip()}
-        q = subprocess.run([self.cli, "integration", "queue", tid, "--result-file", result, "--commit", sha], env=env, capture_output=True, text=True, timeout=30)
+        q = queue_from(self.t, tmux, key.rsplit(":", 1)[1], tid, sha, os.path.join(self.work, f"result-{letter}.md"), self.cli)
         check(f"setup: {tid} is queued by its own pane", q.returncode == 0 and self.status(tid) == "INTEGRATION", q.stdout + q.stderr)
         return sha
 

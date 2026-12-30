@@ -21,13 +21,13 @@ fn head(w: &World, id: &str) -> String {
 /// Task `id`'s queued commit judged as `enter` judges it, from the session at `caller`.
 fn judged(w: &World, id: &str, caller: led::Place) {
     let commit = head(w, id);
-    w.s.with(|tx| queued(tx, &ops::get(tx, id)?, &commit, None, caller, 3)).unwrap();
+    w.s.with(|tx| queued(tx, &ops::get(tx, id)?, &commit, None, caller)).unwrap();
 }
 
 fn queued_as(w: &World, id: &str, commit: &str, before: &str, caller: led::Place) {
     w.s.with(|tx| {
         let t = ops::get(tx, id)?;
-        super::queued(tx, &t, commit, Some(before), caller, 4)?;
+        super::queued(tx, &t, commit, Some(before), caller)?;
         tx.execute("UPDATE integration_entries SET commit_sha = ?2, carries = NULL WHERE task = ?1", (&t.key, commit)).map(drop).map_err(sql)
     }).unwrap();
 }

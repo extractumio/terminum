@@ -24,11 +24,11 @@ pub(super) async fn window(State(app): State<Shared>, Path(id): Path<String>) ->
         let lists = super::attrs::lists_of(tx, &t.key)?;
         let active_question = super::choices::asked(tx, &t)?;
         let reports = crate::reports::inbox::of_task(tx, &t.key)?;
-        let queue = crate::integrate::column::marks(tx, std::slice::from_ref(&t), ops::now())?.remove(&t.key);
+        let release = crate::integrate::held::of(tx, &t.key)?.map(|held| crate::integrate::held::mark(&held));
         let failure = super::failure::of(tx, &t)?;
-        Ok((ops::text_of(tx, &id)?, ops::history(tx, &id)?, files::of_task(tx, &id)?, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure, kept, queue)))
+        Ok((ops::text_of(tx, &id)?, ops::history(tx, &id)?, files::of_task(tx, &id)?, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure, kept, release)))
     }).await;
-    answer(done.map(|(body, history, attached, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure, kept, queue))| {
+    answer(done.map(|(body, history, attached, (held, waits, from, runs_on, lists), agent, kids, (t, reports, active_question, failure, kept, release))| {
         let mut v = card(&app, &t);
         if let Some(failure) = failure {
             v["failure"] = failure;                   // why it failed, first in its window (AC-296)
@@ -54,8 +54,8 @@ pub(super) async fn window(State(app): State<Shared>, Path(id): Path<String>) ->
         if let Some(why) = kept {
             v["answer_kept"] = json!(why);            // its answer waits for its session (terminum-dispatcher.md AC-285)
         }
-        if let Some(queue) = queue {
-            v["queue"] = queue;                       // as on its card: held, and the commit its Release names (terminum-boss.md AC-327)
+        if let Some(release) = release {
+            v["queue"] = release;                       // as on its card: held, and the commit its Release names (terminum-boss.md AC-327)
         }
         v["schedule"] = json!(from);
         let (chosen, starts_on) = runs_on;

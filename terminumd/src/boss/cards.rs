@@ -58,8 +58,8 @@ fn asked(tx: &Transaction, project: &str, args: &Value, row: i64, now: i64) -> R
     }
     let options = given.iter().map(|o| words("each option", o, OPTION_MOST)).collect::<Result<Vec<_>, _>>()?;
     let default_at = args["default_at"].as_str().map(str::trim).filter(|at| !at.is_empty()).map(|at| notes::due_at("default_at", at, now)).transpose()?;
-    tx.execute("INSERT INTO boss_cards (project, row, about, why_you, recommended, options, default_at, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        (project, row, about, why, recommended, json!(options).to_string(), default_at, now)).map_err(sql)?;
+    tx.execute("INSERT INTO boss_cards (project, about, why_you, recommended, options, default_at, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        (project, about, why, recommended, json!(options).to_string(), default_at, now)).map_err(sql)?;
     let id = tx.last_insert_rowid();
     let then = default_at.map_or_else(|| "It waits for their answer, however long.".into(), |at| format!("With no answer by {} go on with what you recommended.", stamp(at)));
     let said = format!("Asked as card {id}: the owner is told now, and their answer wakes you. {then}");

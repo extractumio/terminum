@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::inputs::text::cut;
 use crate::plans::rules::clean;
 use crate::tasks::cron::stamp;
 use crate::tasks::ops::{self, sql};
@@ -206,7 +207,7 @@ pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, up:
 /// `words` of the owner's said elsewhere, as a remark holds them: the first of a long one.
 pub(super) fn remark_of(words: &str) -> String {
     let words = clean(words);
-    if words.chars().count() <= REMARK_MOST { words } else { words.chars().take(REMARK_MOST - 1).chain(['…']).collect() }
+    if words.chars().count() <= REMARK_MOST { words } else { format!("{}…", cut(&words, REMARK_MOST - 1)) }
 }
 
 /// The owner's remark on `project`'s row, as it is kept; it wakes the Boss (AC-323).

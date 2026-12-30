@@ -77,7 +77,7 @@ fn open(tx: &Transaction, tasks: &[String], conversation: Option<&str>) -> Resul
     let found = ops::rows(tx, &format!("SELECT t.slug, t.status, q.id, coalesce(json_extract(q.data, '$.question.kind') = 'operational' AND json_extract(q.data, '$.question.closes') IS NOT 1, 0),
             EXISTS (SELECT 1 FROM answer_waits k WHERE k.task = t.id), max(a.row) IS NOT NULL, coalesce(max(a.row IS NOT NULL AND a.reversed_at IS NULL), 0)
         FROM tasks t JOIN events q ON q.rowid = (SELECT max(e.rowid) FROM events e WHERE e.task = t.id AND e.kind = 'comment' AND json_extract(e.data, '$.questions') IS NOT NULL)
-        LEFT JOIN boss_answers a ON a.question = q.id AND {REACHED}
+        LEFT JOIN boss_answers a ON a.task = t.id AND a.question = q.id AND {REACHED}
         WHERE t.status IN ('WAIT FOR HUMAN', 'FAILED') AND (t.id IN (SELECT value FROM json_each(?1))
             OR EXISTS (SELECT 1 FROM events e WHERE e.task = t.id AND json_extract(e.data, '$.asked_in') = ?2))
         GROUP BY t.id ORDER BY t.number"), (json!(tasks).to_string(), conversation), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?,
@@ -127,9 +127,9 @@ pub(crate) fn acts(tx: &Transaction, keys: &[String], place: Place) -> Result<()
 
 /// `answer` reached its agent, in `run` or, a text, in the session at `place`: from here on it counts.
 pub(crate) fn given(tx: &Transaction, answer: &Answer, run: Option<&str>, place: Place) -> Result<(), String> {
-    tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, run, session, conversation, at)
-        SELECT ?1, t.project, t.id, q.id, ?3, ?4, ?5, ?6, ?7 FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?2",
-        (answer.row, &answer.question, &answer.rule, run, place.pane, place.conversation, ops::now())).map(drop).map_err(sql)
+    tx.execute("INSERT INTO boss_answers (row, project, task, question, rule, run, session, conversation)
+        SELECT ?1, t.project, t.id, q.id, ?3, ?4, ?5, ?6 FROM events q JOIN tasks t ON t.id = q.task WHERE q.id = ?2",
+        (answer.row, &answer.question, &answer.rule, run, place.pane, place.conversation)).map(drop).map_err(sql)
 }
 
 /// Run `run` ended at its start: what it was to answer is not answered.

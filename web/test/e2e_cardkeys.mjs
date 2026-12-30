@@ -37,6 +37,7 @@ export async function webCardKeys(browser, name) {
       await page.route("**/api/schedules", (r) => json(r, { schedules: [] }));
       await page.route("**/api/tasks?*", (r) => json(r, { tasks: tasks.filter((t) => t.status === new URL(r.request().url()).searchParams.get("status")),
         counts: Object.fromEntries(STATUSES.map((s) => [s, tasks.filter((t) => t.status === s).length])), slots: { agents: {}, full: [], full_projects: [], kept: {}, queue: {} } }));
+      await page.route("**/api/tasks/API-7", (r) => json(r, tasks.find((t) => t.id === "API-7")));
       await page.route("**/api/integration/**", (r) => {
         const u = new URL(r.request().url()).pathname;
         posted.push({ u, body: r.request().postDataJSON() });
@@ -83,6 +84,7 @@ export async function webCardKeys(browser, name) {
       const held = await menuOf("API-7");
       check("AC-327 a held card says so, its words under the pointer; its menu holds Release… and Take out", JSON.stringify(held) === '["Release…","Take out"]'
         && await page.$eval(`${card("API-7")} .qmark`, (m) => m.textContent === "held: the Boss's work" && m.title.startsWith("Held: the Boss's work; the owner releases it")), JSON.stringify(held));
+      if (process.env.TM_TEST_SHOTS) await page.screenshot({ path: `${process.env.TM_TEST_SHOTS}/heldcard-${name}-${size}-${mode}.png` });
       await pick("Release…");
       await page.waitForSelector("#confirmbox[open]");
       const asks = await page.textContent("#confirmtitle"), sent = posted.length;
@@ -98,6 +100,19 @@ export async function webCardKeys(browser, name) {
       await pick("Release…");
       await page.click("#confirmok");
       check("AC-327 Release sends the very commit the page showed", await until(() => posted.at(-1).u === "/api/integration/task/API-7/release" && posted.at(-1).body.commit === HELD.commit) && await toastSays("API-7 is released"), JSON.stringify(posted.at(-1)));
+
+      await page.click(`${card("API-7")} .ctitle`);
+      await page.waitForSelector("section.queuekeys");
+      const part = await page.innerText("section.queuekeys"), sentBefore = posted.length;
+      if (process.env.TM_TEST_SHOTS) await page.screenshot({ path: `${process.env.TM_TEST_SHOTS}/heldwin-${name}-${size}-${mode}.png` });
+      refuse = "API-7 is not held in the queue.";
+      await page.click('section.queuekeys button:has-text("Release…")');
+      await page.click("#confirmok");
+      check("AC-327 the task's window says the commit and why it is held, with the same Release, refused there in terminumd's words",
+        part.includes(`Commit 44444444. ${HELD.words}`) && part.includes("Take out") && await until(async () => (await page.innerText("section.queuekeys")).includes("API-7 is not held in the queue."))
+        && posted.length === sentBefore + 1 && posted.at(-1).body.commit === HELD.commit, part);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("section.queuekeys", { state: "hidden" });
 
       check("AC-193 a red batch's card holds Take out, Check again, Return… and Return all",
         JSON.stringify(await menuOf("API-3")) === '["Take out","Check again","Return API-3…","Return all"]');
