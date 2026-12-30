@@ -70,6 +70,7 @@ export class TermView {
     this.alt = false;        // the pane shows its alternate screen (a full-screen program)
     this.mouse = false;      // its program asked for the mouse
     this.queued = []; this.pending = null;
+    this.anew = false;       // a new history came whose screen is on its way in the same task
     this.box = this.idle = this.caret = null;    // another pane's (or a cleared screen's) input box and status lines
     // a selection goes with its pane's lines: one from the history into the screen would stay open
     // between the emptied rows, with no text, and keep the next pane paused (AC-37)
@@ -290,7 +291,9 @@ export class TermView {
     if (m.mode !== "prepend") this.top = m.first + m.lines.length;
     if (m.mode === "reset") {
       this.hist = rows;
-      this.keepBottom(() => { this.relinkAll(); this.onRows?.(true); });   // it puts the lines in place
+      // its screen comes in this same task (switchgate.js): the rows are looked at with it, never over the last one (AC-31)
+      this.anew = !!m.screen && !this.frozen() && !this.term.hidden;
+      this.keepBottom(() => { this.relinkAll(); if (!this.anew) this.onRows?.(true); });   // relinkAll puts the lines in place
     } else if (m.mode === "append") {
       const known = this.hist.length ? this.hist.at(-1).n : -1;
       const fresh = rows.filter((r) => r.n > known);
@@ -363,6 +366,7 @@ export class TermView {
     if ("mouse" in m) this.mouse = !!m.mouse;     // the program asked for mouse events (AC-06)
     if (!!m.alt !== !!this.alt) { this.alt = !!m.alt; this.onAlt?.(); }   // a full-screen program (mc, vim) began or ended
     for (const [i, data] of m.ch) this.pending.ch.set(i, data);
+    if (this.anew) { this.rescan = true; this.flush(); return; }   // no look at the rows between the two
     if (!this.raf) this.raf = requestAnimationFrame(() => this.flush());
   }
 
@@ -370,7 +374,7 @@ export class TermView {
     this.raf = null;
     if (this.term.hidden) return;                  // kept in pending: resume() draws it when shown
     if (this.frozen()) { this.resume(); return; }
-    const p = this.pending; this.pending = null;
+    const p = this.pending; this.pending = null; this.anew = false;
     if (!p || !this.theme) return;
     this.applyMet();
     this.keepBottom(() => {

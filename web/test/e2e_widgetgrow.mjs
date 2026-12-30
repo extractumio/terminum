@@ -2,7 +2,8 @@
 // AC-31 a Markdown document drawn on the screen stays drawn while it grows (on the fake bridge of
 // e2e_widgets.mjs, the terminal played by e2e_widgetsteady.mjs): a coding agent's reply or a
 // shell's output, printed a few lines at a time past the screen's height, never shows its rows as
-// text once drawn, nor an empty widget; another document still waits its 150 ms.
+// text once drawn, nor an empty widget, also as the pane gets taller and its history comes anew before
+// its screen; another document still waits its 150 ms.
 
 import { check } from "./check.mjs";
 import { open } from "./e2e_widgets.mjs";
@@ -85,6 +86,41 @@ export async function webWidgetGrow(browser, name = "") {
       check(`${at} another reply after it waits 150 ms unchanged before it is drawn`, !early && after, JSON.stringify({ early, after }));
     }
     check(`${at} no page errors (${what})`, !o.errors.length, o.errors.join(" | "));
+    await o.page.close();
+  }
+}
+
+/** The pane made taller while its document is drawn, part of it in the history (a line over the terminal
+ *  gone, a window made larger): tmux takes rows back, so terminumd sends the history anew, then the whole
+ *  screen: here 50 ms later. Between them the history has lost rows the last screen has not got. */
+export async function webWidgetSized(browser, name = "") {
+  const at = `AC-31 web app${name}:`;
+  for (const agent of [true, false]) {
+    const what = agent ? "an agent's reply" : "a shell's Markdown";
+    const parts = reply(agent), lines = parts.flat();
+    const o = await open(browser, { history: [], screen: filler(2), clock: true, agent });
+    await o.page.evaluate(watchDoc, lines.slice(lines.indexOf("") + 1));
+    const t = terminal(o.say, filler(2));
+    let anew = 0;
+    for (const [i, part] of parts.entries()) {
+      const had = t.sent;
+      // every other part as the pane is made shorter; the others as it gets taller, or right before it does
+      if (i % 2) await t.size(o.page, 12, part, 50);
+      else if (i % 4) await t.size(o.page, 24, part, 50);
+      else { await t.print(o.page, part); await t.size(o.page, 24, [], 50); }
+      if (t.sent < had) anew++;
+      await advance(o.page, 300);
+    }
+    const s = await docState(o.page);
+    check(`${at} … (the history came anew in it)`, anew >= 5, String(anew));
+    checkDoc(at, `${what} in a pane getting taller`, s);
+    check(`${at} … and it is one widget with its last line`, s.widgets === 1 && s.last === "Step 11", JSON.stringify(s));
+    // cleared: the document goes in the frame the screen without it comes
+    t.lines.length = 0;
+    await t.size(o.page, 24, filler(3), 50);
+    const left = await docState(o.page);
+    check(`${at} ${what} cleared away is gone with its screen`, left.widgets === 0, JSON.stringify(left));
+    check(`${at} no page errors (${what} in a pane getting taller)`, !o.errors.length, o.errors.join(" | "));
     await o.page.close();
   }
 }

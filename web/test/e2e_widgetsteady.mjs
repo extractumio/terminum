@@ -13,15 +13,15 @@ const TABLE = ["┌───┬──────────┬─────�
   "│ 1 │ alpha    │   50 │", "├───┼──────────┼──────┤", "│ 2 │ beta     │    3 │", "└───┴──────────┴──────┘"];
 const cursor = { r: [["$ ", null, null, 0], [" ", null, null, 256]], e: true };
 
-/** Plays a terminal `HEIGHT` rows high: all its lines, what is on its screen and in its history. */
+/** Plays a terminal `HEIGHT` rows high until `size`d: all its lines, what is on its screen and in its history. */
 export function terminal(say, lines) {
-  const state = { lines: [...lines], sent: Math.max(0, lines.length + 1 - HEIGHT) };
+  const state = { lines: [...lines], sent: Math.max(0, lines.length + 1 - HEIGHT), height: HEIGHT };
   const shown = () => [...state.lines.slice(state.sent).map((t) => line(t)), cursor];
   let last = shown().map((r) => JSON.stringify(r));
-  /** The screen's message, as terminumd's: only the rows that changed. */
-  state.draw = async (page) => {
+  /** The screen's message, as terminumd's: only the rows that changed, or a whole one (`full`). */
+  state.draw = async (page, full = false) => {
     const rows = shown(), now = rows.map((r) => JSON.stringify(r));
-    const sentAt = Date.now(), receipt = say({ t: "screen", sid: "S1", full: false, n: rows.length, cols: 80, rows: rows.length, ch: rows.flatMap((r, i) => (now[i] === last[i] ? [] : [[i, r]])) });
+    const sentAt = Date.now(), receipt = say({ t: "screen", sid: "S1", full, n: rows.length, cols: 80, rows: rows.length, ch: rows.flatMap((r, i) => (!full && now[i] === last[i] ? [] : [[i, r]])) });
     last = now;
     if (typeof receipt === "number") {
       if (!await until(() => page.evaluate((id) => window.widgetReceipt >= id, receipt)))
@@ -39,19 +39,33 @@ export function terminal(say, lines) {
     }, expected))) throw new Error("AC-31 harness: the bridge's screen/history did not reach the page");
     await paint(page);
   };
-  /** `more` lines printed: the history's message, then the screen's, `gap` ms apart (0: together). */
-  state.print = async (page, more, gap = 0) => {
+  /** The history's message sent, on the page before its screen's goes `gap` ms after it (0: together). */
+  const history = async (page, m, gap) => {
+    const receipt = say({ t: "hist", sid: "S1", oldest: 0, truncated: false, ...m, lines: m.lines.map((t) => line(t)) });
+    if (!gap) return;
+    if (typeof receipt === "number" && !await until(() => page.evaluate((id) => window.widgetReceipt >= id, receipt)))
+      throw new Error("AC-31 harness: history did not arrive before its screen gap");
+    await advance(page, gap);
+  };
+  /** `more` lines printed: the history's message, then the screen's, `gap` ms apart. */
+  state.print = async (page, more, gap = 0, full = false) => {
     state.lines.push(...more);
-    const to = Math.max(state.sent, state.lines.length + 1 - HEIGHT);
-    let receipt;
-    if (to > state.sent) receipt = say({ t: "hist", mode: "append", sid: "S1", first: state.sent, oldest: 0, truncated: false, lines: state.lines.slice(state.sent, to).map((t) => line(t)), screen: true });   // as terminumd: its screen follows
+    const from = state.sent, to = Math.max(from, state.lines.length + 1 - state.height);
     state.sent = to;
-    if (gap) {
-      if (receipt && !await until(() => page.evaluate((id) => window.widgetReceipt >= id, receipt)))
-        throw new Error("AC-31 harness: history did not arrive before its screen gap");
-      await advance(page, gap);
-    }
-    await state.draw(page);
+    if (to > from) await history(page, { mode: "append", first: from, lines: state.lines.slice(from, to), screen: true }, gap);   // as terminumd: its screen follows
+    else if (gap) await advance(page, gap);
+    await state.draw(page, full);
+  };
+  /** Made `height` rows high, `more` lines printed meanwhile: a taller one takes rows back from the
+   *  history, which then comes anew; the screen's message is a whole one. */
+  state.size = async (page, height, more = [], gap = 0) => {
+    state.height = height;
+    const to = Math.max(0, state.lines.length + more.length + 1 - height);
+    if (to >= state.sent) return state.print(page, more, gap, true);
+    state.lines.push(...more);
+    state.sent = to;
+    await history(page, { mode: "reset", first: 0, lines: state.lines.slice(0, to) }, gap);
+    await state.draw(page, true);
   };
   return state;
 }
