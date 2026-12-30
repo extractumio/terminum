@@ -314,6 +314,13 @@ Scenario: AC-03 edge — a paste taller than the pane stays folded
   When the box with the text unfolded would not stay inside the pane, two rows kept (the rows Claude Code redraws with it: from the rows written right above the box's top rule, a busy agent's spinner and list, to its footer's last, the folded prompt's row taken by the text; plus the text's rows at the pane's width less 4, a wide character two columns, a tab four; no top rule in sight: it does not fit)
   Then terminumd does not paste it again: "[Pasted text #1 +120 lines]" stays, edited as in any terminal, because a box taller than the pane breaks Claude Code's redraw and puts its first lines out of the cursor's reach
   And on the alternate screen (its fullscreen TUI, which scrolls its own box) it is unfolded at any size
+Scenario: AC-03 edge — a pane's typing queue is held
+  Given terminumd holds one pane's typing queue while starting a run
+  When the user types there and switches to another pane of the same server
+  Then the second pane takes its keys before the first queue is released
+  And each pane gets its keys, pastes and mouse reports in order
+  And all ordinary panes on the page share the limit in §9, including batches waiting for a pane
+  And a Boss's seat keeps its separate queue across pages (terminum-boss.md AC-325)
 Scenario: AC-03 failure — the pane is gone or the server stalls
   When "send-keys" answers %error, or the control client has not answered for 3 s
   Then the keys are dropped, not queued forever; the page shows "tmux did not take the keys: <error>" over the terminal; a line "tmux on this Mac is not responding (N s)" counts while the shown pane's server stalls and goes when it answers (another server's stays off this pane, `terminum-remote.md` AC-132); each such line (an error, a stall, "Sized for another screen") has an × that puts it away until it says something new (its seconds counting on are not new)
@@ -1689,7 +1696,7 @@ All cases are shipped. What AC-195's lines may call for, each only once the inst
 
 - [x] AC-01 — web/test/e2e_tmux.mjs, web/test/e2e_look.mjs, `cargo test manager::tests` (a problem goes on the fast path back), web/test/e2e_rows.mjs, web/test/e2e_header.mjs, web/test/e2e_live.mjs, web/test/dircolors.test.mjs, scripts/e2e_core.py, terminumd/src/tmux/titles_tests.rs
 - [x] AC-02 — `cargo test screen::history`, `cargo test page::hist::request_tests`, `web/test/e2e_term.mjs` (rows that scrolled wait for their screen, terminumd's word on it), `web/test/e2e_requests.mjs`, `node web/test/e2e_live.mjs requests`, web/test/e2e_tmux.mjs, web/test/e2e_live.mjs, web/test/e2e_livejitter.mjs, web/test/e2e_livelimit.mjs, web/test/e2e_openend.mjs, scripts/e2e_core.py, terminumd/src/page/hist_tests.rs, web/test/switchgate.test.mjs, `web/test/e2e_widgetgrow.mjs` (a pane getting taller)
-- [x] AC-03 — terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_pagekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
+- [x] AC-03 — `cargo test page::typing`, terminumd/src/tmux/keys_tests.rs, terminumd/src/page/pastefold.rs, web/test/e2e_livekeys.mjs, web/test/e2e_liveprogs.mjs, web/test/e2e_idekeys.mjs, web/test/e2e_pagekeys.mjs, web/test/e2e_clipboardkeys.mjs, web/test/e2e_touch.mjs, web/test/kbdtouch.test.mjs, scripts/e2e_core.py, scripts/e2e_typing_review.py
 - [x] AC-04 — web/test/e2e_screen.mjs, web/test/e2e_switch.mjs, web/test/e2e_resize.mjs, web/test/e2e_livesplit.mjs, web/test/switchgate.test.mjs, scripts/e2e_sizing.py, terminumd/src/screen/rows_tests.rs
 - [x] AC-05 — web/test/e2e_screen.mjs, web/test/e2e_appscreen.mjs, web/test/e2e_codex.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_sizing.py
 - [x] AC-06 — web/test/e2e_screen.mjs, web/test/e2e_progcopy.mjs, web/test/e2e_liveclip.mjs, web/test/e2e_liveprogs.mjs, scripts/e2e_core.py

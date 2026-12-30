@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! What was typed and tmux does not have yet, in lanes: a page's for each server, and one for each Boss's seat
-//! (terminum-boss.md AC-325), whose keys may wait there for its new conversation, whichever page typed them.
+//! AC-03: one runner per pane per page. AC-325: one per Boss's seat across all pages.
+//! Each runner keeps its lane while waiting for the pane's typing lock.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -8,56 +8,77 @@ use std::sync::Arc;
 use super::{Typed, QUEUE_BYTES, QUEUE_ITEMS};
 use crate::tmux::Server;
 
-/// Which lane: a lane lives while its runner does, so a hung server holds up only its own keys, and its pastes refuse
-/// only its own (AC-132).
+/// Server identity separates a replacement server even if tmux reuses a pane number (AC-132).
 #[derive(Clone)]
 pub(super) struct Way {
     pub(super) server: Arc<Server>,
+    pane: String,
     /// the project whose Boss's seat it is: what waits for it holds up no other pane, and goes in though its page closed
     pub(super) seat: Option<String>,
 }
 
 impl Way {
+    pub(super) fn new(t: &Typed, seat: Option<String>) -> Self {
+        Self { server: t.server.clone(), pane: t.pane.clone(), seat }
+    }
+
     fn is(&self, other: &Way) -> bool {
-        Arc::ptr_eq(&self.server, &other.server) && self.seat == other.seat
+        Arc::ptr_eq(&self.server, &other.server) && self.seat == other.seat && (self.seat.is_some() || self.pane == other.pane)
     }
 }
 
-/// What waits, by lane.
+#[derive(Default)]
+struct Load {
+    count: usize,
+    bytes: usize,
+}
+
 #[derive(Default)]
 pub struct Queue {
     lanes: Vec<Lane>,
+    /// All ordinary lanes on this page, including what their runners still hold.
+    page: Load,
 }
 
 struct Lane {
     way: Way,
     items: VecDeque<Typed>,
-    /// bytes of `items`
     bytes: usize,
+    active: Load,
 }
 
 impl Queue {
-    /// Takes `item` unless its lane is full (QUEUE_BYTES, QUEUE_ITEMS): None. Some(true): its lane is new, and needs a runner.
+    /// None when full. Some(true) starts the only runner of a new lane.
     pub(super) fn push(&mut self, way: &Way, item: Typed) -> Option<bool> {
-        let (at, new) = match self.lanes.iter().position(|l| l.way.is(way)) {
-            Some(at) => (at, false),
-            None => {
-                self.lanes.push(Lane { way: way.clone(), items: VecDeque::new(), bytes: 0 });
-                (self.lanes.len() - 1, true)
+        let lane = self.lanes.iter_mut().find(|l| l.way.is(way));
+        let size = item.size();
+        if way.seat.is_none() {
+            if self.page.count >= QUEUE_ITEMS || self.page.bytes + size > QUEUE_BYTES {
+                return None;
             }
-        };
-        let lane = &mut self.lanes[at];
-        if lane.items.len() >= QUEUE_ITEMS || lane.bytes + item.size() > QUEUE_BYTES {
-            return None;                               // a new lane is never full
+            self.page.count += 1;
+            self.page.bytes += size;
+        } else if size > QUEUE_BYTES || lane.as_ref().is_some_and(|l| l.items.len() >= QUEUE_ITEMS || l.bytes + size > QUEUE_BYTES) {
+            return None;
         }
-        lane.bytes += item.size();
-        lane.items.push_back(item);
-        Some(new)
+        if let Some(lane) = lane {
+            lane.bytes += size;
+            lane.items.push_back(item);
+            return Some(false);
+        }
+        self.lanes.push(Lane { way: way.clone(), items: VecDeque::from([item]), bytes: size, active: Load::default() });
+        Some(true)
     }
 
     /// Drops a lane with what waits in it (its page closed).
     pub(super) fn leave(&mut self, way: &Way) {
-        self.lanes.retain(|l| !l.way.is(way));
+        if let Some(at) = self.lanes.iter().position(|l| l.way.is(way)) {
+            let lane = self.lanes.swap_remove(at);
+            if way.seat.is_none() {
+                self.page.bytes -= lane.bytes + lane.active.bytes;
+                self.page.count -= lane.items.len() + lane.active.count;
+            }
+        }
     }
 
     /// Takes what waits in a lane whose runner goes on.
@@ -74,15 +95,22 @@ impl Queue {
     pub(super) fn batch(&mut self, way: &Way) -> Option<Vec<Typed>> {
         let at = self.lanes.iter().position(|l| l.way.is(way))?;
         let lane = &mut self.lanes[at];
+        // The runner comes back only after handing off (or refusing) the preceding batch.
+        self.page.bytes -= lane.active.bytes;
+        self.page.count -= lane.active.count;
         let Some((key, page)) = lane.items.front().map(|t| (t.key.clone(), t.page.as_ref().map(|p| p.id))) else {
-            self.lanes.remove(at);
+            self.lanes.swap_remove(at);
             return None;
         };
+        let before = lane.bytes;
         let mut out = Vec::new();
         while lane.items.front().is_some_and(|t| t.key == key && t.page.as_ref().map(|p| p.id) == page) {
             let t = lane.items.pop_front().expect("checked");
             lane.bytes -= t.size();
             out.push(t);
+        }
+        if way.seat.is_none() {
+            lane.active = Load { count: out.len(), bytes: before - lane.bytes };
         }
         Some(out)
     }
@@ -94,13 +122,62 @@ mod tests {
     use super::super::{OVERLOAD, PASTE_MAX, PASTE_TOO_LARGE};
     use super::*;
 
-    fn way(server: &Arc<Server>) -> Way {
-        Way { server: server.clone(), seat: None }
+    /// AC-03: a held typing lock must not delay a second pane on the very same server and page.
+    #[tokio::test]
+    async fn a_held_pane_does_not_hold_another_panes_keys() {
+        use crate::page::{trace, Pages};
+        use crate::testutil::{self, Tmux};
+        use super::super::tests::types;
+        use tokio::time::{sleep, timeout, Duration};
+
+        let tm = Tmux::start("typing-panes", (80, 10), "cat").expect("tmux required");
+        let a = tm.read(&["display", "-p", "#{pane_id}"]).trim().to_owned();
+        let b = tm.read(&["new-window", "-dP", "-F", "#{pane_id}", "cat"]).trim().to_owned();
+        let link = crate::tmux::server::Link::Local {
+            tmux: "tmux".into(), socket: tm.socket.clone(), conf: "/dev/null".into(),
+        };
+        let (root, app) = testutil::app_linked("typing-panes", link);
+        let server = app.tmux.local.clone();
+        server.sync_clients(&["main".into()]).unwrap();
+        let (page, _rx) = Pages::default().add(Default::default(), String::new(), trace::Recorder::new(root.join("trace"))).unwrap();
+        async fn wait(ready: impl Fn() -> bool) -> Result<(), tokio::time::error::Elapsed> {
+            timeout(Duration::from_secs(5), async {
+                while !ready() { sleep(Duration::from_millis(20)).await; }
+            }).await
+        }
+        wait(|| server.attached()).await.expect("tmux attached");
+        let screen = |pane: &str| tm.read(&["capture-pane", "-p", "-t", pane]).trim().to_owned();
+        let held = server.typing(&a).lock_owned().await;
+        let waiting = || page.state.lock().queue.lanes.iter().any(|l| l.active.count == 1);
+        types(&app, &page, &server, &a, "one");
+        wait(waiting).await.expect("the first batch is waiting for its lock");
+        types(&app, &page, &server, &b, "free");
+        types(&app, &page, &server, &a, "two");
+        wait(|| screen(&b) == "free").await.expect("the second pane took its keys while the first was held");
+        assert_eq!(screen(&a), "");
+        drop(held);
+        wait(|| screen(&a) == "onetwo").await.expect("the first pane kept its order");
+        wait(|| page.state.lock().queue.lanes.is_empty()).await.unwrap();
+
+        let held = server.typing(&a).lock_owned().await;
+        types(&app, &page, &server, &a, "stale");
+        wait(waiting).await.unwrap();
+        page.close();
+        drop(held);
+        wait(|| page.state.lock().queue.lanes.is_empty()).await.unwrap();
+        assert_eq!(screen(&a), "onetwo", "a closed page drops the keys still waiting for a pane");
+        server.disconnect();
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// `t`, into its server's lane.
+    fn way(server: &Arc<Server>) -> Way {
+        Way { server: server.clone(), pane: "%1".into(), seat: None }
+    }
+
+    /// `t`, into its pane's lane.
     fn push(q: &mut Queue, t: Typed) -> Option<bool> {
-        q.push(&way(&t.server.clone()), t)
+        q.push(&Way::new(&t, None), t)
     }
 
     #[test]
@@ -142,9 +219,14 @@ mod tests {
         }
         assert_eq!(taken, QUEUE_BYTES / PASTE_MAX, "a few pastes wait; the rest are refused");
         assert!(push(&mut q, on_host("a")).is_none(), "full: even a key is refused until tmux takes some");
-        assert_eq!(push(&mut q, item("a", b"")), Some(true), "AC-132: another server's keys are not; its lane is new");
+        assert_eq!(push(&mut q, item("a", b"")), None, "the page's bound holds even across servers");
         assert_eq!(q.batch(&way(&host)).unwrap().len(), taken, "one pane's in a row: handed to tmux");
-        assert_eq!(push(&mut q, on_host("a")), Some(false), "drained: typing goes again, its runner still there");
+        let mut other = on_host("a");
+        other.pane = "%2".into();
+        assert_eq!(push(&mut q, other), None, "an active batch still counts across panes");
+        assert_eq!(q.lanes.len(), 1, "a refusal creates no runner");
+        assert!(q.batch(&way(&host)).is_none());
+        assert_eq!(push(&mut q, on_host("a")), Some(true), "drained: typing goes again");
         // the words say the limits the code holds
         assert!(OVERLOAD.contains(&format!("{} MB", QUEUE_BYTES >> 20)) && PASTE_TOO_LARGE.contains(&format!("{} MB", PASTE_MAX >> 20)));
     }
@@ -155,7 +237,13 @@ mod tests {
         let host = item("", b"").server;
         let taken = (0..QUEUE_ITEMS + 5).filter(|_| { let mut t = item("", b"m"); t.server = host.clone(); push(&mut q, t).is_some() }).count();
         assert_eq!(taken, QUEUE_ITEMS);
+        assert_eq!(q.batch(&way(&host)).unwrap().len(), taken);
+        let mut other = item("", b"m");
+        other.pane = "%2".into();
+        other.server = host.clone();
+        assert_eq!(push(&mut q, other), None);
         q.leave(&way(&host));
+        assert_eq!((q.page.count, q.page.bytes), (0, 0));
         assert!(q.lanes.is_empty());
     }
 
