@@ -12,7 +12,7 @@ use crate::tmux::Server;
 /// A human's key this short a time before the queue was taken may not show in the box yet; tmux says in whole seconds when
 /// one came at a terminal attached by hand, so one second would pass over most of them.
 const JUST: Duration = Duration::from_secs(2);
-pub(crate) const TYPED: &str = "a human typed in it";
+const TYPED: &str = "a human typed in it";
 const SILENT: &str = "tmux does not answer";
 
 /// Why the words did not go, or got no Enter; `took`: whether tmux took them into the box, or did not say; none where they
@@ -26,6 +26,12 @@ impl From<String> for Miss {
     fn from(why: String) -> Miss {
         Miss { why, took: None }
     }
+}
+
+/// Whether a human pressed a key since `at` in a tmux client attached to `pane` by hand: one in the first of tmux's whole
+/// seconds counts too.
+pub(crate) async fn by_hand_since(server: &Server, pane: &str, at: std::time::Instant) -> Result<bool, String> {
+    by_hand(server, pane, at.elapsed() + JUST).await
 }
 
 /// Types `text` into the seat's `pane`, which carries `mark` (a tmux option and its value), while its agent is idle in

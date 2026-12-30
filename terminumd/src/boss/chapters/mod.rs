@@ -26,7 +26,7 @@ use super::start::{Place, MARK};
 use super::{brief, lives, typing, Seen};
 use crate::app::Shared;
 use crate::dispatcher::screen::Screen;
-use crate::dispatcher::{human_at, read_screen, same_prompt, scale, type_into_seat, SeatMiss as Miss};
+use crate::dispatcher::{by_hand_since, human_at, read_screen, same_prompt, scale, type_into_seat, SeatMiss as Miss};
 use crate::tasks::api::store;
 use crate::tasks::ops;
 use crate::tmux::Server;
@@ -128,14 +128,17 @@ pub(super) async fn watch(app: &Shared, s: &Seat, seen: Seen, place: Option<&Pla
 pub(super) async fn step(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &str) -> Result<Option<bool>, String> {
     let key = server.key(pane);
     let said = app.boss.chapters.cuts.lock().get(&s.project).copied().unwrap_or(app.files.started);
-    if s.cut.is_some() && typed_since(app, server, pane, said).await {
+    if s.cut.is_some() && human_at(app, server, pane, said.elapsed()).await.unwrap_or(false) {
         let project = s.project.clone();
         store(app, move |tx| kept::typed_again(tx, &project)).await?;
         return Ok(Some(true));
     }
     if held(app, &s.project) {
         let cleared = hold::cleared(app, &s.project, s.chapter.as_ref().map(|c| c.id));
-        return if cleared.is_some_and(|at| at.elapsed() >= within(BACK_WITHIN)) { back(app, s, server, pane).await } else { brief::give(app, s, server, pane).await }.map(Some);
+        return match cleared.filter(|at| at.elapsed() >= within(BACK_WITHIN)) {
+            Some(at) => back(app, s, server, pane, at).await,
+            None => brief::give(app, s, server, pane).await,
+        }.map(Some);
     }
     let asked = app.boss.chapters.asked.lock().get(&s.project).cloned();
     if let Some(asked) = asked {
@@ -153,7 +156,7 @@ pub(super) async fn step(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &st
 
 /// Whether a human typed into `pane` since `at`; one who may have is one.
 async fn typed_since(app: &Shared, server: &Server, pane: &str, at: Instant) -> bool {
-    human_at(app, server, pane, at.elapsed()).await.unwrap_or(true)
+    app.inputs.human_since(&server.key(pane), at) || by_hand_since(server, pane, at).await.unwrap_or(true)
 }
 
 async fn idle(app: &Shared, server: &Server, pane: &str, key: &str) -> bool {
@@ -243,34 +246,27 @@ async fn clear(app: &Shared, s: &Seat, server: &Server, pane: &str, asked: &Aske
     let (was, why) = (s.clone(), asked.why.words());
     let go = async { store(app, move |tx| kept::clears(tx, &was, why, ops::now())).await };
     match type_into_seat(app, server, pane, mark(s), CLEAR, "boss.chapter", true, go).await {
-        Ok(()) => {
-            tracing::info!(event = "boss.chapter", project = %s.project, "cleared");
-            app.boss.chapters.asked.lock().remove(&s.project);
-            Ok(true)
-        }
-        Err(Miss { why, took }) => {
-            if took == Some(true) {
-                take_back(server, pane).await;
-            }
-            call_off(app, s, &why).await
-        }
+        // it may stand in the box with no Enter: no key of the owner's goes in behind it, and `back` ends the wait
+        Err(Miss { why, took: Some(true) }) => tracing::warn!(event = "boss.chapter", project = %s.project, why, "/clear may stand in the box"),
+        Err(Miss { why, .. }) => return call_off(app, s, &why).await,
+        Ok(()) => tracing::info!(event = "boss.chapter", project = %s.project, "cleared"),
     }
+    app.boss.chapters.asked.lock().remove(&s.project);
+    Ok(true)
 }
 
-/// `/clear` stands in the seat's box with no Enter: it leaves it again, unless the owner wrote more there by then.
-async fn take_back(server: &Server, pane: &str) {
-    if matches!(read_screen(server, pane, "claude").await, Ok(Screen::Holds(text)) if text == CLEAR) {
-        let _ = crate::idle_exit::send(server, pane, &[&format!("-N {} BSpace", CLEAR.len())]).await;
-    }
-}
-
-/// No session start came of the seat's `/clear`: its agent is ended and started again in the same pane, the brief as it was,
-/// unless words that are not terminumd's stand in its box. Whether it did anything.
-async fn back(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &str) -> Result<bool, String> {
-    match read_screen(server, pane, "claude").await {
+/// No session start came of the seat's `/clear`, typed at `at`: its agent is ended and started again in the same pane, the
+/// brief as it was, unless words that are not terminumd's stand in its box, or the owner was at a terminal of his own
+/// there since, whose keys waited for nothing. Whether it did anything.
+async fn back(app: &Shared, s: &Seat, server: &Arc<Server>, pane: &str, at: Instant) -> Result<bool, String> {
+    let theirs = match read_screen(server, pane, "claude").await {
         Err(_) => return Ok(false),                    // tmux does not answer: the next look judges
-        Ok(Screen::Holds(text)) if text != CLEAR => return call_off(app, s, "no new conversation came of /clear, and words stand in the box").await,
-        Ok(_) => {}
+        Ok(Screen::Holds(text)) if text == CLEAR => None,
+        Ok(Screen::Holds(_)) => Some("words stand in the box"),
+        Ok(_) => by_hand_since(server, pane, at).await.unwrap_or(true).then_some("the owner typed there"),
+    };
+    if let Some(theirs) = theirs {
+        return call_off(app, s, &format!("no new conversation came of /clear, and {theirs}")).await;
     }
     super::again(app, s, Some((server.clone(), pane.to_string())), "no new conversation was reported within 30 seconds of /clear", None).await.map(|()| true)
 }
@@ -282,7 +278,11 @@ async fn cut(app: &Shared, s: &Seat, place: Option<&Place>, calm: bool) -> Resul
     let mut queue = None;
     if let Some((server, pane)) = place.filter(|_| calm && s.state == State::On && s.begins.is_some_and(|b| b.cleared)) {
         let held = server.typing(pane).lock_owned().await;
-        let theirs = typed_since(app, server, pane, app.files.started).await || !matches!(read_screen(server, pane, "claude").await, Ok(Screen::Empty | Screen::Unknown));
+        let theirs = typed_since(app, server, pane, app.files.started).await || match read_screen(server, pane, "claude").await {
+            Ok(Screen::Empty | Screen::Unknown) => false,
+            Ok(Screen::Holds(text)) => text != CLEAR,  // it ended before the Enter
+            Ok(Screen::Asks) | Err(_) => true,
+        };
         queue = (!theirs).then_some(held);
     }
     let was = s.clone();

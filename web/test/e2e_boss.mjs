@@ -14,7 +14,12 @@ const STOPPED = { ...ON, state: "stopped", says: "The Boss does not start: its a
 const ENDING = { state: "ending", key: ID(9), says: "Boss is off · its agent is ending" };
 const OFF = { state: "off", key: null, says: "Boss is off" };
 const billing = (boss) => [{ id: "b", name: "Billing", color: 0, host: null, dir: "/Users/alex/billing", members: [ID(1), ID(2), ID(9)], ...(boss && { boss }) }];
-const CHAPTERS = [{ id: 2, session: "s2", cause: "its agent exited", began_at: 1_790_000_000, ended_at: null }, { id: 1, session: "s1", cause: "turned on", began_at: 1_789_990_000, ended_at: 1_790_000_000 }];
+// AC-325: too long, and not rotated while the owner talks on; a new one on its way; one a restart of terminumd cut short
+const LONG = { ...ON, says: "The Boss's conversation is long", press: "restart" };
+const STARTING = { ...ON, says: "Starting a new chapter…", press: null };
+const CUT = { ...ON, says: "A new chapter was cut short: what you typed around 10:15 may not have reached the Boss.", press: null };
+const NOTE = "We were at the refunds; the owner knows.\nNext the importer.";
+const CHAPTERS = [{ number: 2, session: "s2", cause: "its agent exited", began_at: 1_790_000_000, ended_at: null, note: null }, { number: 1, session: "s1", cause: "turned on", began_at: 1_789_990_000, ended_at: 1_790_000_000, note: NOTE }];
 const REFUSED = "That is the project's Boss: only the owner types into it, and nobody closes it.";
 const json = (r, data, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(data) });
 
@@ -95,7 +100,9 @@ async function theRow(browser, name, size, device) {
     await page.click('#rowmenu [data-action="chapters"]');
     await until(() => page.evaluate(() => document.getElementById("lastlines").open), 3000);
     const chapters = await page.textContent("#lastlinestext");
-    check(`AC-318 ${at} Past chapters lists them, the one that runs first`, / – now · its agent exited\n/.test(chapters) && /turned on$/.test(chapters), chapters);
+    check(`AC-318 ${at} Past chapters lists them, the one that runs first`, /^2 · .* – now · its agent exited\n/.test(chapters) && /\n1 · .* · turned on\n/.test(chapters), chapters);
+    check(`AC-325 ${at} each by its number, with the note it left`, chapters.endsWith(`turned on\n${NOTE}`), chapters);
+    await shot(page, `boss-chapters-${name}-${size}`);
     await page.click("#lastlinesclose");
     for (const sure of ["#confirmbox button[value=cancel]", "#confirmok"]) {
       await openMenu(page, phone);
@@ -124,6 +131,18 @@ async function theRow(browser, name, size, device) {
     await page.click("#sessions [data-bosspress]");
     await until(() => asked.length === 3, 3000);
     check(`AC-318 ${at} its Restart presses the same`, asked[2]?.[1] === "restart", JSON.stringify(asked));
+    for (const [boss, line] of [[LONG, `${LONG.says} · Restart`], [STARTING, STARTING.says], [CUT, CUT.says]]) {
+      await say(boss);
+      const now = await listed(page);
+      check(`AC-325 ${at} the row says "${boss.says}"${boss.press ? ", and offers Restart" : ""}`, now.line === line && !!now.press === !!boss.press && now.wide && now.inside && Number(now.dim) === 1 && (!phone || !now.press || (now.press.w >= 44 && now.press.h >= 44)), JSON.stringify(now));
+      await shot(page, `boss-chapter-${boss === LONG ? "long" : boss === CUT ? "cut" : "starting"}-${name}-${size}`);
+    }
+    await say(LONG);
+    await page.click("#sessions [data-bosspress]");
+    await page.waitForSelector("#confirmbox[open]");
+    await page.click("#confirmbox button[value=cancel]");
+    await page.waitForSelector("#confirmbox:not([open])", { state: "attached" });
+    check(`AC-325 ${at} that Restart asks first, as the menu's: the conversation goes on`, asked.length === 3, JSON.stringify(asked));
     await say(ENDING);
     const ending = await listed(page);
     check(`AC-318 ${at} turned off, its agent at work: the row says so, greyed`, ending.line === ENDING.says && Number(ending.dim) < 1 && !ending.press, JSON.stringify(ending));
@@ -180,11 +199,11 @@ async function theTab(browser, name, size, device) {
       return { says: document.querySelector("#bosspanel .bosssays").textContent, key: key.offsetWidth ? key.textContent : null, h: r.height, picked: document.querySelector("#bosspanel input:checked")?.value ?? null,
         open: [...document.querySelectorAll("#bosspanel .colempty")].some((p) => p.offsetWidth && p.textContent.startsWith("Not answered")), agents: [...document.getElementById("bossagent").options].map((o) => o.textContent), agent: document.getElementById("bossagent").value,
         others: ["projectok", "integrationok", "autook", "limitsok"].filter((id) => document.getElementById(id).offsetWidth), fits: box.scrollWidth <= box.clientWidth + 1, least: Math.min(...choices.map((c) => c.height)),
-        chapters: document.querySelectorAll("#bosspanel details li").length, error: document.querySelector("#bosspanel [role=alert]:not([hidden])")?.textContent ?? "" };
+        chapters: document.querySelectorAll("#bosspanel details li").length, note: document.querySelector("#bosspanel details li:last-child")?.textContent.split("\n").length, error: document.querySelector("#bosspanel [role=alert]:not([hidden])")?.textContent ?? "" };
     });
     const first = await tab();
     check(`AC-318 ${at} the Boss tab: off, the question open and said to count as Yes, only the agents that can hold the seat (AC-319), Turn on in the foot`,
-      first.says === "The Boss is off." && first.key === "Turn on" && first.picked === null && first.open && first.agents.join() === "Choose an agent,Opus" && first.others.length === 0 && first.fits && first.chapters === 2 && (!phone || (first.h >= 44 && first.least >= 44)), JSON.stringify(first));
+      first.says === "The Boss is off." && first.key === "Turn on" && first.picked === null && first.open && first.agents.join() === "Choose an agent,Opus" && first.others.length === 0 && first.fits && first.chapters === 2 && first.note === 3 && (!phone || (first.h >= 44 && first.least >= 44)), JSON.stringify(first));
     await shot(page, `boss-tab-${name}-${size}`);
     // what the answer means for a landing, said before Turn on (AC-327): it holds nothing where integration is off
     const lands = () => page.evaluate(() => { const p = [...document.querySelectorAll("#bosspanel .choicebox .colempty")].at(-1); return `${p.offsetWidth ? p.textContent : ""}${p.classList.contains("bad") ? " !" : ""}`; });
