@@ -49,8 +49,8 @@ struct Rec {
     /// its subagents counted now, by their IDs
     subs: BTreeMap<String, subs::Sub>,
     at: Instant,
-    /// the main agent's own last event
-    main_at: Instant,
+    /// the main agent itself, by its own events
+    main: subs::Sub,
     turn: String,
     stopped: Option<String>,
     command: Option<String>,
@@ -235,7 +235,7 @@ impl Hooks {
             return Some(false);
         }
         let r = recs.entry(key.to_string()).or_insert_with(|| Rec { agent, session: session.clone(), state: None, tool: String::new(),
-            why: String::new(), subs: BTreeMap::new(), at: now, main_at: now, turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
+            why: String::new(), subs: BTreeMap::new(), at: now, main: subs::Sub::new("", now), turn: String::new(), stopped: None, command: None, ended: false, counted: false, asked: false, waits: false, stopped_at: None, cwd: String::new(),
             start_cwd: String::new(), launch: None, front: None });
         if let Some(began) = began {
             (r.turn, r.start_cwd, r.launch) = began;

@@ -14,14 +14,15 @@ use serde_json::{json, Value};
 
 use self::facts::Facts;
 use super::journal::{self, New, Outcome};
+use super::{looks, seat};
 use crate::app::Shared;
 use crate::tasks::api::store;
 use crate::tasks::marks;
 use crate::tasks::ops::{self, sql, Task};
 
-pub(super) use find::{find, turned_on};
-pub(super) use give::give;
-pub(super) use give::ours;
+pub(super) use facts::named;
+pub(super) use find::{find, over, turned_on, unanswered, UNANSWERED};
+pub(super) use give::{give, ours};
 pub(crate) use give::{handed, heard, Offer};
 pub(super) use quiet::Looked;
 
@@ -167,7 +168,7 @@ fn sorted(tx: &Transaction, project: &str) -> Result<(Vec<Wake>, Vec<Gone>), Str
 }
 
 /// The open tasks of the session in pane `key`, those of `project` alone: one it holds of another is not this Boss's to hear.
-fn tasks_of(tx: &Transaction, project: &str, key: &str) -> Result<Vec<Task>, String> {
+pub(super) fn tasks_of(tx: &Transaction, project: &str, key: &str) -> Result<Vec<Task>, String> {
     let all = marks::of_session(tx, key)?.iter().map(|id| ops::get(tx, id)).collect::<Result<Vec<_>, _>>()?;
     Ok(all.into_iter().filter(|t| t.project == project).collect())
 }
@@ -218,8 +219,8 @@ fn left_out(tx: &Transaction, project: &str) -> Result<(i64, i64), String> {
     tx.query_row("SELECT count(*), coalesce(max(id), 0) FROM boss_wakes WHERE project = ?1 AND state = 'left'", [project], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
 }
 
-/// The facts of `told` reached `project`'s Boss, `by` a prompt or a brief: these wakes are over, and the ones left out
-/// that it said are counted in a row.
+/// The facts of `told` reached `project`'s Boss, `by` a prompt or a brief: these wakes are over, the ones left out that it
+/// said are counted in a row, and the next look waits an interval from its digest.
 pub(super) fn given(tx: &Transaction, project: &str, told: &Told, by: &str, at: i64) -> Result<(), String> {
     told.wakes.iter().try_for_each(|id| end(tx, *id, "given", by, at))?;
     let counted = tx.execute("UPDATE boss_wakes SET state = 'counted' WHERE project = ?1 AND state = 'left' AND id <= ?2", (project, told.left)).map_err(sql)?;
@@ -227,14 +228,22 @@ pub(super) fn given(tx: &Transaction, project: &str, told: &Told, by: &str, at: 
         let row = journal::open(tx, project, &New { kind: journal::WAKE, what: "Wakes left out", ..New::default() }, at)?;
         journal::done(tx, row, &format!("{counted} left out behind the owner's draft: the Boss was told how many."), None, at)?;
     }
-    Ok(())
+    told.digest.as_ref().map_or(Ok(()), |shown| looks::taken(tx, project, shown, at))
 }
 
-/// What a text of facts told of: its wakes, and the last of those left out that it counted (0: none).
+/// What a text of facts told of: its wakes, the last of those left out that it counted (0: none), and the digest in it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Told {
     pub wakes: Vec<i64>,
     pub left: i64,
+    pub digest: Option<looks::Shown>,
+}
+
+impl Told {
+    /// Whether it is a look, not a wake.
+    fn look(&self) -> bool {
+        self.digest.as_ref().is_some_and(|d| d.look)
+    }
 }
 
 /// A chapter of `project` begins: what waited longer than 15 minutes is dropped, but the owner's word.
@@ -248,8 +257,11 @@ pub(super) fn begins(tx: &Transaction, project: &str, at: i64) -> Result<(), Str
 /// The facts of the wakes that wait as `project`'s chapter reads its brief: they are given once it has (`given`).
 pub(super) async fn of_brief(app: &Shared, project: &str) -> Result<Option<Facts>, String> {
     let p = project.to_string();
-    let wakes = store(app, move |tx| standing(tx, &p, ops::now())).await?;
-    facts::compose(app, project, wakes, facts::OF_A_BRIEF).await
+    let (seat, wakes) = store(app, move |tx| Ok((seat::of(tx, &p)?, standing(tx, &p, ops::now())?))).await?;
+    match seat {
+        Some(seat) => give::gathered(app, &seat, wakes, facts::OF_A_BRIEF).await,
+        None => Ok(None),
+    }
 }
 
 /// The wakes whose rows of the journal went with their 180 days go too.
@@ -259,4 +271,4 @@ pub(super) fn prune(tx: &Transaction, old: i64) -> Result<usize, String> {
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(super) mod tests;

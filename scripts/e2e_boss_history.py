@@ -40,6 +40,7 @@ class Model(BaseHTTPRequestHandler):
     """The Messages API as far as Claude Code asks it: a prompt with TOOL is answered by one command, then in words."""
     protocol_version = "HTTP/1.1"
     answers = itertools.count(1)                        # two of one ID the client takes for one
+    usage = {"input_tokens": 9, "output_tokens": 9}     # what each says it took
 
     def log_message(self, *_):
         pass
@@ -69,7 +70,7 @@ class Model(BaseHTTPRequestHandler):
             parts += m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
         said = " ".join(p.get("text", "") for p in parts if p.get("type") == "text")
         blocks, stop = self.reply(said, parts, asked)
-        message = {"id": f"msg_{next(self.answers)}", "type": "message", "role": "assistant", "model": asked.get("model", ""), "content": blocks, "stop_reason": stop, "stop_sequence": None, "usage": {"input_tokens": 9, "output_tokens": 9}}
+        message = {"id": f"msg_{next(self.answers)}", "type": "message", "role": "assistant", "model": asked.get("model", ""), "content": blocks, "stop_reason": stop, "stop_sequence": None, "usage": self.usage}
         if not asked.get("stream"):
             return self.answer(json.dumps(message).encode())
         events = [("message_start", {"message": {**message, "content": [], "stop_reason": None}})]
@@ -78,7 +79,7 @@ class Model(BaseHTTPRequestHandler):
             events += [("content_block_start", {"index": n, "content_block": {**b, "text": ""} if text else {**b, "input": {}}}),
                        ("content_block_delta", {"index": n, "delta": {"type": "text_delta", "text": b["text"]} if text else {"type": "input_json_delta", "partial_json": json.dumps(b["input"])}}),
                        ("content_block_stop", {"index": n})]
-        events += [("message_delta", {"delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": 9}}), ("message_stop", {})]
+        events += [("message_delta", {"delta": {"stop_reason": stop, "stop_sequence": None}, "usage": {"output_tokens": self.usage["output_tokens"]}}), ("message_stop", {})]
         self.answer("".join(f"event: {name}\ndata: {json.dumps({'type': name, **data})}\n\n" for name, data in events).encode(), "text/event-stream")
 
 

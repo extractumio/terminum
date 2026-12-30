@@ -17,7 +17,7 @@ use crate::tasks::ops::{self, sql};
 use crate::tasks::store::HUMAN;
 
 /// A turn's end is nobody's once no human typed in its session for this many seconds.
-const UNANSWERED: i64 = 5 * 60;
+pub(in crate::boss) const UNANSWERED: i64 = 5 * 60;
 
 /// The conversations in front of the open sessions of project ?1: `c`, of session `l`, in its stay `s`.
 pub(super) const IN_FRONT: &str = "FROM session_stays s JOIN session_lives l ON l.id = s.life AND l.gone = 0
@@ -25,13 +25,14 @@ pub(super) const IN_FRONT: &str = "FROM session_stays s JOIN session_lives l ON 
     WHERE s.project = ?1 AND s.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversation_runs o WHERE o.conversation = c.id AND o.id > r.id)";
 
 /// A turn that ended, in a session of the project's.
-pub(super) struct Ended {
+pub(in crate::boss) struct Ended {
     conversation: i64,
     pub turn: String,
-    key: String,
+    pub key: String,
     stay: i64,
-    /// when it was nobody's for long enough
-    due: i64,
+    /// how: ended, asks or failed
+    pub how: String,
+    pub at: i64,
 }
 
 /// The project's wakes that wait, the new ones among them, the oldest first.
@@ -72,20 +73,31 @@ impl Ended {
         format!("{}:{}", self.conversation, self.turn)
     }
 
+    /// When it is nobody's, unless a human came: its wake's time.
+    fn due(&self) -> i64 {
+        self.at + UNANSWERED / scale()
+    }
+
     /// Its event, in the session called `title`.
-    pub fn event(&self, title: String, task: Option<String>) -> Event {
-        Event { kind: Kind::Turn, of: self.of(), stay: Some(self.stay), session: Some(title), task, data: json!({"conversation": self.conversation, "turn": self.turn}), at: self.due }
+    pub(super) fn event(&self, title: String, task: Option<String>) -> Event {
+        Event { kind: Kind::Turn, of: self.of(), stay: Some(self.stay), session: Some(title), task, data: json!({"conversation": self.conversation, "turn": self.turn}), at: self.due() }
     }
 }
 
-/// The turns that ended in `project` 5 minutes ago or more, in the stay their session is in now, and told of by no wake;
-/// none of the seat's own, `pane`. Its wake would have come 5 minutes after the end: none before `from`.
-pub(super) fn ended(tx: &Transaction, project: &str, pane: &str, from: i64, now: i64) -> Result<Vec<Ended>, String> {
-    let wait = UNANSWERED / scale();
-    let mut all = ops::rows(tx, &format!("SELECT f.conversation, t.turn, f.key, f.stay, t.at / 1000 FROM (SELECT c.id AS conversation, l.pane_key AS key, s.id AS stay, s.began_at AS came {IN_FRONT}) f
-        JOIN last_turns t ON t.conversation = f.conversation AND t.how IS NOT NULL AND t.at BETWEEN ?3 AND ?4 AND t.at >= f.came
+/// The last turns of `project`'s open sessions that are over, in the stay each session is in now; none of the seat's own,
+/// `pane`.
+pub(in crate::boss) fn over(tx: &Transaction, project: &str, pane: &str) -> Result<Vec<Ended>, String> {
+    ops::rows(tx, &format!("SELECT f.conversation, t.turn, f.key, f.stay, t.how, t.at / 1000 FROM (SELECT c.id AS conversation, l.pane_key AS key, s.id AS stay, s.began_at AS came {IN_FRONT}) f
+        JOIN last_turns t ON t.conversation = f.conversation AND t.how IS NOT NULL AND t.at >= f.came
         WHERE f.key <> ?2"),
-        (project, pane, (from - wait) * 1000, (now - wait) * 1000), |r| Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)?, due: r.get::<_, i64>(4)? + wait }))?;
+        (project, pane), |r| Ok(Ended { conversation: r.get(0)?, turn: r.get(1)?, key: r.get(2)?, stay: r.get(3)?, how: r.get(4)?, at: r.get(5)? }))
+}
+
+/// Those that ended 5 minutes ago or more and no wake told of. Its wake would have come 5 minutes after the end: none
+/// before `from`.
+pub(super) fn ended(tx: &Transaction, project: &str, pane: &str, from: i64, now: i64) -> Result<Vec<Ended>, String> {
+    let mut all = over(tx, project, pane)?;
+    all.retain(|e| (from..=now).contains(&e.due()));
     let told = all.iter().map(|e: &Ended| known(tx, project, Kind::Turn, &e.of())).collect::<Result<Vec<_>, _>>()?;
     let mut told = told.into_iter();
     all.retain(|_| !told.next().unwrap_or(false));
@@ -93,7 +105,7 @@ pub(super) fn ended(tx: &Transaction, project: &str, pane: &str, from: i64, now:
 }
 
 /// Whether the turn that ended in session `key` is nobody's: none runs there, and no human has been at its keys.
-pub(super) async fn unanswered(app: &Shared, key: &str) -> bool {
+pub(in crate::boss) async fn unanswered(app: &Shared, key: &str) -> bool {
     !app.hooks.working(key) && !at_hand(app, key).await
 }
 

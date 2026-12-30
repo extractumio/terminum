@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
-//! How the wakes that wait reach the Boss (`terminum-boss.md` AC-323): fixed words typed into its seat by the gate, and
-//! their facts, never typed, handed to the prompt hook those words start. The facts are owed until that hook says it
-//! printed them.
+//! How the wakes that wait, and a look that is due, reach the Boss (`terminum-boss.md` AC-323, AC-324): fixed words typed
+//! into its seat by the gate, and their facts, never typed, handed to the prompt hook those words start. The facts are owed
+//! until that hook says it printed them. A wake carries the digest too, and stands for the look.
 
 use serde_json::Value;
 
@@ -9,7 +9,7 @@ use super::facts::{self, Facts};
 use super::{behind_a_draft, given, stand, Told, Wake, BEHIND_A_DRAFT};
 use crate::app::Shared;
 use crate::boss::seat::{self, Seat, State};
-use crate::boss::{start, typing};
+use crate::boss::{looks, start, typing};
 use crate::dispatcher::{same_prompt, scale, SeatMiss as Miss};
 use crate::idle_exit::{self, DRAFT};
 use crate::tasks::api::store;
@@ -23,6 +23,8 @@ pub(super) const WORDS: &str = "terminum: something in your project waits for yo
 /// with a newer wake.
 const AGAIN_AFTER: i64 = 60;
 const AGAIN_MOST: i64 = 15 * 60;
+/// The most of a text that the digest beside its wakes' facts takes, but for its lines that are never cut.
+const BESIDE: usize = 3_000;
 
 /// Facts on their way to the prompt hook of a seat's pane.
 pub(crate) struct Offer {
@@ -31,9 +33,11 @@ pub(crate) struct Offer {
     pub(super) project: String,
     /// the chapter's: another in the pane is given nothing
     pub(super) conversation: String,
+    /// what was typed for them
+    pub(super) words: &'static str,
     pub(super) facts: Facts,
-    /// a hook took them: no other prompt has them
-    pub(super) handed: bool,
+    /// the turn whose prompt hook took them: no other prompt has them
+    pub(super) handed: Option<String>,
 }
 
 /// Whether `prompt` is the words a wake types, whoever pressed Enter on them.
@@ -41,66 +45,97 @@ pub(in crate::boss) fn ours(prompt: &str) -> bool {
     same_prompt(WORDS, prompt)
 }
 
-fn due(wake: &Wake, now: i64) -> bool {
-    now - wake.typed >= (AGAIN_AFTER * wake.tries).min(AGAIN_MOST) / scale()
+/// Whether facts typed for `tries` times, at `typed` the last, may be typed for again.
+fn waited(tries: i64, typed: i64, now: i64) -> bool {
+    now - typed >= (AGAIN_AFTER * tries).min(AGAIN_MOST) / scale()
 }
 
-/// Types a wake into the seat `s` for all of `wakes`, once its agent stands idle at an empty box: whether it did.
+/// Types a wake into the seat `s` for all of `wakes`, or the look that is due, once its agent stands idle at an empty box:
+/// whether it did, or the seat's row changed.
 pub(in crate::boss) async fn give(app: &Shared, s: &Seat, server: &Server, pane: &str, wakes: Vec<Wake>) -> Result<bool, String> {
     let ready = s.state == State::On && s.heard && s.owed.is_none();
-    if !ready || !wakes.iter().any(|w| due(w, ops::now())) {
+    let look = looks::due(app, s).await?;
+    let woken = ready && wakes.iter().any(|w| waited(w.tries, w.typed, ops::now()));
+    if !woken && look.is_none() {
         return Ok(false);
     }
     // asked before the facts are gathered: a draft may stand for hours, and each session's screen is read for them
     let Some(front) = idle_exit::read(server, pane).await else { return Ok(false) };
-    if let Some(why) = idle_exit::not_idle(app, server, pane, &server.key(pane), "claude", &front, &front.command).await {
-        if why == DRAFT && wakes.iter().filter(|w| !w.kind.owners()).count() > BEHIND_A_DRAFT {
+    let why = idle_exit::not_idle(app, server, pane, &server.key(pane), "claude", &front, &front.command).await;
+    if let Some(every) = look && looks::stands(app, s, (server, pane), every, why.as_deref()).await? {
+        return Ok(true);
+    }
+    if let Some(why) = why {
+        if woken && why == DRAFT && wakes.iter().filter(|w| !w.kind.owners()).count() > BEHIND_A_DRAFT {
             let project = s.project.clone();
             store(app, move |tx| behind_a_draft(tx, &project, ops::now())).await?;
         }
         return Ok(false);
     }
-    match facts::compose(app, &s.project, wakes, facts::OF_A_PROMPT).await? {
-        Some(facts) => deliver(app, s, server, pane, facts).await,
-        None => Ok(false),
+    let look = ready && look.is_some() && waited(s.looked.0, s.looked.1, ops::now());
+    if !woken && !look {
+        return Ok(false);
     }
+    let facts = match if woken { gathered(app, s, wakes, facts::OF_A_PROMPT).await? } else { None } {
+        None if look => digest(app, s, true, facts::OF_A_PROMPT).await?,
+        Some(facts) => facts,
+        None => return Ok(false),
+    };
+    deliver(app, s, server, pane, facts).await
 }
 
-/// Types the wake's words into the seat `s`, `facts` waiting for the prompt hook they start: whether it did.
+/// The facts of `wakes` and the digest beside them, in at most `most` characters, for the Boss of the seat `s`: none where
+/// no wake has any.
+pub(super) async fn gathered(app: &Shared, s: &Seat, wakes: Vec<Wake>, most: usize) -> Result<Option<Facts>, String> {
+    if wakes.is_empty() {
+        return Ok(None);
+    }
+    let beside = digest(app, s, false, BESIDE).await?;
+    Ok(facts::compose(app, &s.project, wakes, most.saturating_sub(facts::size(&beside.text) + 2)).await?.map(|f| f.with(beside)))
+}
+
+/// The digest as it stands, a `look`'s or beside wakes.
+async fn digest(app: &Shared, s: &Seat, look: bool, most: usize) -> Result<Facts, String> {
+    let (text, shown) = looks::digest(app, s).await?.text(look, most);
+    Ok(Facts { text, told: Told { digest: Some(shown), ..Told::default() } })
+}
+
+/// Types the words of a wake or a look into the seat `s`, `facts` waiting for the prompt hook they start: whether it did.
 async fn deliver(app: &Shared, s: &Seat, server: &Server, pane: &str, facts: Facts) -> Result<bool, String> {
     // a Turn off waits for this, and nothing is typed after it
     let _still = typing::still(app).await;
     let (key, told) = (server.key(pane), facts.told.clone());
+    let (words, component) = if told.look() { (looks::WORDS, "boss.look") } else { (WORDS, "boss.wake") };
     let go = async {
         let (was, told) = (s.clone(), told.clone());
         crate::boss::lives::caught_up(app).await?;
         let conversation = store(app, move |tx| typed(tx, &was, &told, ops::now())).await?;
         // another number for each, over a restart too
-        let offer = Offer { number: crate::inputs::now_ms() as u64, project: s.project.clone(), conversation, facts, handed: false };
+        let offer = Offer { number: crate::inputs::now_ms() as u64, project: s.project.clone(), conversation, words, facts, handed: None };
         app.boss.offers.lock().insert(key.clone(), offer);
         Ok(())
     };
-    let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), WORDS, "boss.wake", go).await;
+    let done = crate::dispatcher::type_into_seat(app, server, pane, (start::MARK, s.mark.as_deref().unwrap_or("")), words, component, go).await;
     match &done {
-        Ok(()) => tracing::info!(event = "boss.wake", project = %s.project, wakes = told.wakes.len(), "typed"),
-        Err(Miss { why, took: None }) => tracing::debug!(event = "boss.wake", project = %s.project, why, "not yet"),
+        Ok(()) => tracing::info!(event = component, project = %s.project, wakes = told.wakes.len(), "typed"),
+        Err(Miss { why, took: None }) => tracing::debug!(event = component, project = %s.project, why, "not yet"),
         Err(Miss { why, took }) => {
-            tracing::warn!(event = "boss.wake", project = %s.project, why, took);
+            tracing::warn!(event = component, project = %s.project, why, took);
             // the words may stand in the box: whoever sends them there sends them with their facts
             if *took == Some(false) {
                 app.boss.offers.lock().remove(&key);
-                store(app, move |tx| not_typed(tx, &told.wakes)).await?;
+                let project = s.project.clone();
+                store(app, move |tx| not_typed(tx, &project, &told)).await?;
             }
         }
     }
     Ok(done.is_ok())
 }
 
-/// The words are about to be typed: one try more for each wake of `told`, while the seat stands as it `was` and each has
-/// its cause still, or what was gathered may be of another project by now. The conversation they go to.
-fn typed(tx: &rusqlite::Transaction, was: &Seat, told: &Told, at: i64) -> Result<String, String> {
-    let stands = seat::of(tx, &was.project)?.is_some_and(|s| s.state == State::On && s.heard && s.again.is_none() && s.owed.is_none() && s.pane == was.pane && s.started == was.started);
-    if !stands {
+/// The words are about to be typed: one try more for each wake of `told`, or for the look, while the seat stands as it `was`
+/// and each has its cause still, or what was gathered may be of another project by now. The conversation they go to.
+pub(super) fn typed(tx: &rusqlite::Transaction, was: &Seat, told: &Told, at: i64) -> Result<String, String> {
+    if !seat::still(tx, was)?.is_some_and(|s| s.heard && s.again.is_none() && s.owed.is_none() && s.pane == was.pane) {
         return Err("the seat changed meanwhile".into());
     }
     if !stand(tx, &was.project, told)? {
@@ -109,42 +144,61 @@ fn typed(tx: &rusqlite::Transaction, was: &Seat, told: &Told, at: i64) -> Result
     for id in &told.wakes {
         tx.execute("UPDATE boss_wakes SET tries = tries + 1, typed_at = ?2 WHERE id = ?1", (id, at)).map_err(sql)?;
     }
-    tx.query_row("SELECT session FROM boss_chapters WHERE project = ?1 AND ended_at IS NULL", [&was.project], |r| r.get(0)).map_err(sql)
+    if told.look() {
+        tx.execute("UPDATE boss_seats SET look_tries = look_tries + 1, look_typed_at = ?2 WHERE project = ?1", (&was.project, at)).map_err(sql)?;
+    }
+    seat::talk(tx, &was.project)?.ok_or("no conversation of the seat goes on".into())
 }
 
 /// Nothing of the words reached the pane: the tries they took are given back.
-fn not_typed(tx: &rusqlite::Transaction, wakes: &[i64]) -> Result<(), String> {
-    for id in wakes {
+pub(super) fn not_typed(tx: &rusqlite::Transaction, project: &str, told: &Told) -> Result<(), String> {
+    for id in &told.wakes {
         tx.execute("UPDATE boss_wakes SET tries = max(tries - 1, 0) WHERE id = ?1", [id]).map_err(sql)?;
     }
+    if told.look() {
+        tx.execute("UPDATE boss_seats SET look_tries = max(look_tries - 1, 0) WHERE project = ?1", [project]).map_err(sql)?;
+    }
     Ok(())
+}
+
+/// The facts of `told` were printed in turn `turn` of `conversation`: they are owed no more, unless that conversation was
+/// over by then. Then the next is told them.
+pub(super) fn printed(tx: &rusqlite::Transaction, project: &str, told: &Told, (conversation, turn): (&str, &str), at: i64) -> Result<(), String> {
+    if seat::talk(tx, project)?.as_deref() != Some(conversation) {
+        return Ok(());
+    }
+    given(tx, project, told, "Given to the Boss with a prompt.", at)?;
+    if told.look() { looks::begun(tx, project, (conversation, turn), at) } else { Ok(()) }
 }
 
 /// The facts for the prompt hook `ev` of the seat's pane `key`, and the number its receipt says: once, and only where the
 /// prompt is terminumd's words in the conversation they were typed for. Another prompt there has none, and ends the offer.
 pub(crate) fn handed(app: &Shared, key: &str, ev: &Value) -> Option<(String, u64)> {
     let mut offers = app.boss.offers.lock();
-    let offer = offers.get_mut(key).filter(|o| !o.handed)?;
-    if !ev["prompt"].as_str().is_some_and(ours) || ev["session"].as_str() != Some(offer.conversation.as_str()) {
+    let offer = offers.get_mut(key).filter(|o| o.handed.is_none())?;
+    if !ev["prompt"].as_str().is_some_and(|prompt| same_prompt(offer.words, prompt)) || ev["session"].as_str() != Some(offer.conversation.as_str()) {
         offers.remove(key);
         return None;
     }
-    offer.handed = true;
+    offer.handed = Some(ev["turn"].as_str().unwrap_or_default().to_string());
     Some((offer.facts.text.clone(), offer.number))
 }
 
-/// The hook of the seat's pane `key` printed the facts of `number`: whether they were a wake's, which are owed no more.
+/// The hook of the seat's pane `key` printed the facts of `number`: whether they were a wake's or a look's, which are owed
+/// no more.
 pub(crate) fn heard(app: &Shared, key: &str, number: u64) -> bool {
     let mut offers = app.boss.offers.lock();
-    if !offers.get(key).is_some_and(|o| o.handed && o.number == number) {
+    if !offers.get(key).is_some_and(|o| o.handed.is_some() && o.number == number) {
         return false;
     }
-    let Some(Offer { project, facts, .. }) = offers.remove(key) else { return false };
+    let Some(Offer { project, facts, conversation, handed: Some(turn), .. }) = offers.remove(key) else { return false };
     let app = app.clone();
     tokio::spawn(async move {
         let told: Told = facts.told;
-        if let Err(error) = store(&app, move |tx| given(tx, &project, &told, "Given to the Boss with a prompt.", ops::now())).await {
-            tracing::error!(event = "boss.wake", %error);      // they wait on, and come again
+        let kept = store(&app, move |tx| printed(tx, &project, &told, (&conversation, &turn), ops::now())).await;
+        match kept {
+            Ok(()) => app.boss.soon(),                 // the row says no more that none was taken
+            Err(error) => tracing::error!(event = "boss.wake", %error),      // they wait on, and come again
         }
     });
     true

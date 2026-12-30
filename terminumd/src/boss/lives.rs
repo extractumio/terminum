@@ -242,7 +242,8 @@ pub fn marked(app: &Shared, panes: &[super::Pane]) {
 
 /// Conversation `number` is at `turn` since `at` (unix ms), which ended as `how` says.
 fn turned(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, at: i64) -> Result<(), String> {
-    tx.execute("INSERT INTO last_turns (conversation, turn, how, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET turn = ?2, how = ?3, at = ?4", (number, turn, how, at)).map(drop).map_err(sql)
+    tx.execute("INSERT INTO last_turns (conversation, turn, how, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET turn = ?2, how = ?3, at = ?4", (number, turn, how, at)).map_err(sql)?;
+    super::looks::turned(tx, number, turn, how, at)
 }
 
 /// The turn of conversation `number` ended, or (no `how`) runs unheard: said once, and nothing where a later one was heard
@@ -416,6 +417,13 @@ pub fn holding(all: Vec<Session>, is: impl Fn(&Source) -> bool) -> Option<Sessio
     session.talks.retain(is);
     session.talks[0].spans = spans;
     Some(session)
+}
+
+/// Claude Code's conversation `session`, all of it.
+pub fn talk(tx: &Transaction, session: &str) -> Result<Option<Source>, String> {
+    let named = named(tx)?;
+    tx.query_row("SELECT id, agent, session, path FROM conversations WHERE agent = 'claude' AND session = ?1", [session],
+        |r| Ok(Source { number: r.get(0)?, agent: r.get(1)?, session: r.get(2)?, path: r.get(3)?, named, spans: vec![(0, i64::MAX)], ..Source::default() })).optional().map_err(sql)
 }
 
 /// When session `life` came to `project` last, where it was another's before, one deleted since too.

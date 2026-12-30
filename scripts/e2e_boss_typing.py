@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import time
 
@@ -40,6 +41,7 @@ class Session:
     """A pane of the project with the stand-in for Claude Code in front, which writes down each prompt it takes."""
 
     def __init__(self, billing, work, name, *more):
+        self.t = billing.t
         self.took, self.go = work.parent / f"{name}.prompts", work.parent / f"{name}.go"
         env = [f"{k}={billing.t.env[k]}" for k in ("TM_HOME", "TM_APP_DIR")]
         # by the program's name terminumd knows it once it started anew and has heard no prompt of it
@@ -73,6 +75,12 @@ class Session:
 
     def ends(self):
         self.go.touch()
+
+    def hook(self, event, **fields):
+        """A hook of its agent that the stand-in itself does not send, in its first turn."""
+        fields = {"hook_event_name": event, "cwd": self.t.root, "session_id": f"fake-{tmux('display', '-p', '-t', self.pane, '#{pane_pid}').strip()}", "prompt_id": "p1", **fields}
+        env = {**self.t.env, "TMUX": f"{tmux('display', '-p', '#{socket_path}').strip()},0,0", "TMUX_PANE": self.pane}
+        subprocess.run([BIN, "hook", "claude"], input=json.dumps(fields), text=True, env=env, timeout=10, check=False, capture_output=True)
 
 
 class Typing:

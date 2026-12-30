@@ -4,8 +4,8 @@
 // first on the seat's PATH; no model. It runs its command line's own hooks and MCP server, draws the measured empty
 // input box (terminum-dispatcher.md AS-125), clears its box on Ctrl+C, begins a new conversation on /clear and ends on
 // /exit; asked to read its brief (terminum-boss.md AC-320) it reads it. In its folder: `mode` how it starts (ok, fail:
-// ends at once with 1, mute: reports no session, draft: with words in its box), `deaf`: it reads no brief, `env.json` its
-// test's variables, `starts` a line a start, `prompts` a line a prompt it took, with the brief it read and the context its
+// ends at once with 1, mute: reports no session, draft: with words in its box), `deaf`: it reads no brief, `asleep`: a look
+// (AC-324) reaches it and its hooks say nothing of it, `env.json` its test's variables, `starts` a line a start, `prompts` a line a prompt it took, with the brief it read and the context its
 // prompt hook gave, `ask-<n>.json` what the test asks of it (a turn begun that only another ask ends among it), answered in
 // `said-<n>.json`.
 const { spawnSync } = require("node:child_process");
@@ -46,6 +46,7 @@ function entered(text) {
     clears++;
     return hook("SessionStart", { source: "clear" });
   }
+  if (text === "Look." && fs.existsSync(path.join(dir, "asleep"))) return;
   const id = /^Your brief is (brief_\d+)\./.exec(text)?.[1], turn = { prompt_id: `p${++turns}` };
   const said = hook("UserPromptSubmit", { ...turn, prompt: text }), context = said ? JSON.parse(said).hookSpecificOutput?.additionalContext ?? null : null;
   const read = id && !fs.existsSync(path.join(dir, "deaf")) ? mcp([{ method: "tools/call", params: { name: "execute_tool", arguments: { name: "get_brief", arguments: { id } } } }])[1].content[0].text : null;

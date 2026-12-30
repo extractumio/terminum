@@ -21,11 +21,12 @@ const REMARK_MOST: usize = 1000;
 /// The rows of one page of the panel.
 const PAGE: usize = 100;
 /// What a look with nothing to do answers (AC-324).
-const ON_PLAN: &str = "on plan";
+pub(super) const ON_PLAN: &str = "on plan";
 
-/// Whose row it is; `look` is what a look will write (AC-324).
+/// Whose row it is.
 pub(crate) const ACT: &str = "act";
 pub(super) const WAKE: &str = "wake";
+pub(super) const LOOK: &str = "look";
 const SEAT: &str = "seat";
 
 /// A row as it is opened.
@@ -43,6 +44,8 @@ pub(crate) struct New<'a> {
     pub typed: Option<&'a str>,
     /// it cannot be undone
     pub lasting: bool,
+    /// the row of the look in whose turn it is made (AC-324)
+    pub look: Option<i64>,
 }
 
 /// `text` on one line of at most `most` characters, with no control character and no secret.
@@ -54,8 +57,8 @@ pub(crate) fn line(text: &str, most: usize) -> String {
 pub(crate) fn open(tx: &Transaction, project: &str, new: &New, at: i64) -> Result<i64, String> {
     let why = new.why.map(|w| line(w, crate::roles::boss::WHY_MOST));
     let session = new.session.map(|s| line(s, SESSION_MOST));
-    tx.execute("INSERT INTO boss_journal (project, at, kind, what, task, session, why, typed, lasting) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        (project, at, new.kind, new.what, new.task, session, why, new.typed.map(crate::sent::redact), new.lasting)).map_err(sql)?;
+    tx.execute("INSERT INTO boss_journal (project, at, kind, what, task, session, why, typed, lasting, look) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        (project, at, new.kind, new.what, new.task, session, why, new.typed.map(crate::sent::redact), new.lasting, new.look)).map_err(sql)?;
     Ok(tx.last_insert_rowid())
 }
 
@@ -99,6 +102,7 @@ pub(crate) fn prune(tx: &Transaction) -> Result<usize, String> {
     let old: i64 = tx.query_row("SELECT unixepoch() - 180 * 86400", [], |r| r.get(0)).map_err(sql)?;
     tx.execute("DELETE FROM boss_remarks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
     super::wakes::prune(tx, old)?;
+    tx.execute("DELETE FROM boss_looks WHERE row IN (SELECT id FROM boss_journal WHERE at <= ?1)", [old]).map_err(sql)?;
     tx.execute("DELETE FROM boss_journal WHERE at <= ?1", [old]).map_err(sql)
 }
 
@@ -146,7 +150,7 @@ impl Show {
 
 /// A page of `project`'s rows, newest first, from below `before`, each with the owner's remarks; and whether more
 /// follow. One with no end is `running`, or `unknown` where it was opened before `up`, this terminumd's start; a wake's
-/// `waits`.
+/// `waits`. A look's row has its `tokens`, an act's the time of the `look` in whose turn it was made (AC-324).
 pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i64>, up: i64) -> Result<(Vec<Value>, bool), String> {
     let mut rows = read(tx, project, &format!("id < {} AND {}", before.unwrap_or(i64::MAX), show.rows()), PAGE as i64 + 1, up)?;
     let more = rows.len() > PAGE;
@@ -157,7 +161,9 @@ pub(super) fn page(tx: &Transaction, project: &str, show: Show, before: Option<i
 /// `project`'s rows that `which` names, the newest first, `most` of them; -1: all.
 fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Result<Vec<Value>, String> {
     let query = format!("SELECT id, at, kind, what, task, session, why, typed, outcome, result, lasting, (SELECT json_group_array(json_object('id', r.id, 'text', r.text, 'at', r.at)
-          ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id) FROM boss_journal
+          ORDER BY r.id) FROM boss_remarks r WHERE r.row = boss_journal.id),
+          (SELECT json_object('input', l.input, 'cache_read', l.cache_read, 'cache_write', l.cache_write, 'output', l.output) FROM boss_looks l WHERE l.row = boss_journal.id AND l.output IS NOT NULL),
+          (SELECT l.at FROM boss_journal l WHERE l.id = boss_journal.look) FROM boss_journal
         WHERE project = ?1 AND {which} ORDER BY id DESC LIMIT ?2");
     ops::rows(tx, &query, (project, most), |r| {
         let text = |i: usize| r.get::<_, Option<String>>(i);
@@ -166,7 +172,8 @@ fn read(tx: &Transaction, project: &str, which: &str, most: i64, up: i64) -> Res
         let open = if kind.as_deref() == Some(WAKE) { "waits" } else if at < up { "unknown" } else { "running" };
         let outcome = text(8)?.unwrap_or_else(|| open.into());
         Ok(json!({"id": r.get::<_, i64>(0)?, "at": at, "kind": kind, "what": text(3)?, "task": text(4)?, "session": text(5)?, "why": text(6)?, "typed": text(7)?,
-            "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default()}))
+            "outcome": outcome, "result": text(9)?, "lasting": r.get::<_, bool>(10)?, "remarks": serde_json::from_str::<Value>(&r.get::<_, String>(11)?).unwrap_or_default(),
+            "tokens": text(12)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()), "look": r.get::<_, Option<i64>>(13)?}))
     })
 }
 
@@ -177,7 +184,7 @@ pub(super) fn since(tx: &Transaction, project: &str, from: i64, most: usize, up:
     let (all, mut size) = (rows.len(), 0);
     for (n, row) in rows.iter_mut().enumerate() {
         if let Some(fields) = row.as_object_mut() {
-            fields.retain(|name, value| name != "id" && name != "lasting" && !value.is_null() && *value != json!([]));
+            fields.retain(|name, value| !["id", "lasting", "tokens", "look"].contains(&name.as_str()) && !value.is_null() && *value != json!([]));
         }
         row["at"] = json!(stamp(row["at"].as_i64().unwrap_or_default()));
         for remark in row.get_mut("remarks").and_then(Value::as_array_mut).into_iter().flatten() {

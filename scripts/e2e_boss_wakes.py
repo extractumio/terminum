@@ -27,7 +27,7 @@ from boss_real_wakes import real_wakes  # noqa: E402
 from e2e_boss import Seat  # noqa: E402
 from e2e_boss_brief import claude_for, Mind, no_claude, Seated  # noqa: E402
 from e2e_boss_history import Billing  # noqa: E402
-from e2e_ws import BIN, Terminumd, check, summary, wait_for  # noqa: E402
+from e2e_ws import Terminumd, check, summary, wait_for  # noqa: E402
 
 REAL = os.environ.get("TM_TEST_REAL_BOSS") == "1"
 SCALE = 1 if REAL else 20                       # the 5 minutes with no answer: 15 s here; a silence's 20: 60 s
@@ -71,14 +71,12 @@ class Boss(Seated):
         """The journal's wakes, the oldest first: what, outcome, result."""
         return [(r["what"], r["outcome"], r["result"]) for r in reversed(self.call("/journal?show=wakes")["rows"])]
 
+    def looks(self):
+        """The journal's looks, the oldest first (AC-324)."""
+        return [r for r in reversed(self.call("/journal")["rows"]) if r["kind"] == "look"]
+
     def tool(self, name, **args):
         return self.seat.run((name, args))[0]
-
-
-def hook(t, pane, event, **fields):
-    """A hook of the agent in `pane` that the stand-in itself does not send."""
-    env = {**t.env, "TMUX": f"{tmux('display', '-p', '#{socket_path}').strip()},0,0", "TMUX_PANE": pane}
-    subprocess.run([BIN, "hook", "claude"], input=json.dumps({"hook_event_name": event, "cwd": t.root, **fields}), text=True, env=env, timeout=10, check=False, capture_output=True)
 
 
 def status(billing, id_, to):
@@ -92,11 +90,11 @@ def task(billing, title):
     return made
 
 
-def explorer(t, billing, work):
+def explorer(billing, work):
     """A session a human opened, with no task, whose main agent waits for a subagent that says nothing."""
     s = sessions.Session(billing, work, "explorer", "--turns")
     s.works("Look around")
-    hook(t, s.pane, "SubagentStart", session_id=f"fake-{tmux('display', '-p', '-t', s.pane, '#{pane_pid}').strip()}", prompt_id="p1", agent_id="a1", agent_type="Explore")
+    s.hook("SubagentStart", agent_id="a1", agent_type="Explore")
     return s, time.time()
 
 
@@ -200,6 +198,7 @@ def off(boss, billing):
     brief = wait_for(briefs, lambda b: len(b) > reads, 40)[-1]
     told = brief.split("What would have woken you, and waits:\n", 1)[-1]
     check("AC-323 the last quarter of an hour's are in the next brief, the owner's remark too", told.startswith(HEAD) and "While you were off" in told and made in told, told[:2000])
+    check("AC-323 with the digest as it stands", "\nexceptions: " in told, told[-1500:])
     time.sleep(7)
     check("AC-323 told by the brief, no prompt repeats them", not boss.times(made) and ("The owner's remark", "done", "Given to the Boss with its brief.") in boss.rows(), boss.rows()[-3:])
 
@@ -232,7 +231,7 @@ def claude_itself(t, boss, billing, work):
 
 
 def woken(t, boss, billing, work):
-    looks, since = explorer(t, billing, work)
+    looks, since = explorer(billing, work)
     s = sessions.Session(billing, work, "importer", "--turns")
     unanswered(boss, s)
     asked(boss, billing)
@@ -252,8 +251,9 @@ def held(t, boss, billing, work):
 PARTS = {"real": real_wakes} if REAL else {"woken": woken, "held": held, "claude": claude_itself}
 
 
-def part(name):
-    t = Terminumd(sessions.PORT, sessions.SOCKET, env={"TM_TEST_HOOKS": "1", "TM_TEST_CLOCK_SCALE": str(SCALE)})
+def part(run, scale, case, facts):
+    """One part in a terminumd of its own, its clock `scale` times as fast; `facts`: words that are never logged."""
+    t = Terminumd(sessions.PORT, sessions.SOCKET, env={"TM_TEST_HOOKS": "1", "TM_TEST_CLOCK_SCALE": str(scale)})
     work = Path(t.root, "billing")
     work.mkdir()
     seat = Seat.private(t)
@@ -263,11 +263,11 @@ def part(name):
         billing = Billing(t, seat, work)
         boss = Boss(billing, seat)
         wait_for(boss.prompts, lambda p: p and p[0]["read"], 30)
-        PARTS[name](t, boss, billing, work)
+        run(t, boss, billing, work)
         log = Path(t.log_path).read_text()
-        check("AC-323 no word of a wake's facts is in the log", not any(w in log for w in ("Mind the", "Refund twice", "Fixes the importer")))
+        check(f"{case} no word of what the Boss was given is in the log", not any(w in log for w in facts))
     except Exception:
-        for table in ("conversations", "last_turns", "quiet_subs", "boss_wakes") if billing else ():
+        for table in ("conversations", "last_turns", "quiet_subs", "boss_wakes", "boss_seats", "boss_journal") if billing else ():
             print(table, billing.db(f"SELECT * FROM {table}"), file=sys.stderr)
         print(t.log(), file=sys.stderr)
         raise
@@ -276,11 +276,12 @@ def part(name):
     summary()
 
 
-def main():
-    names = sys.argv[1:] or list(PARTS)
+def main(script, parts, *how):
+    """The parts named on the command line, or all of them, at once, each a process of `script`."""
+    names = sys.argv[1:] or list(parts)
     if len(names) == 1:
-        return part(names[0])
-    runs = [subprocess.Popen([sys.executable, __file__, name]) for name in names]
+        return part(parts[names[0]], *how)
+    runs = [subprocess.Popen([sys.executable, script, name]) for name in names]
     try:
         red = [name for name, run in zip(names, runs) if run.wait() != 0]
     finally:
@@ -293,4 +294,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(__file__, PARTS, SCALE, "AC-323", ("Mind the", "Refund twice", "Fixes the importer"))

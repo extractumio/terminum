@@ -10,6 +10,7 @@ use super::quiet::Silence;
 use super::{find, left_out, quiet, tasks_of, Kind, Told, Wake};
 use crate::app::Shared;
 use crate::boss::{journal, lives};
+pub(super) use crate::boss::looks::size;
 use crate::cli::commands::plural;
 use crate::dispatcher::runs;
 use crate::plans::Details;
@@ -40,6 +41,15 @@ const LABELS: usize = 3;
 pub(in crate::boss) struct Facts {
     pub text: String,
     pub told: Told,
+}
+
+impl Facts {
+    /// These, then the digest `beside` them.
+    pub(super) fn with(mut self, beside: Facts) -> Facts {
+        self.text = format!("{}\n\n{}", self.text, beside.text);
+        self.told.digest = beside.told.digest;
+        self
+    }
 }
 
 /// What one wake tells.
@@ -128,7 +138,7 @@ fn told(tx: &Transaction, project: &str, wake: Wake) -> Result<Kept, String> {
 }
 
 /// The first of `all`, and how many more there are.
-fn named(mut all: Vec<String>) -> String {
+pub(in crate::boss) fn named(mut all: Vec<String>) -> String {
     let more = all.len().saturating_sub(NAMED);
     all.truncate(NAMED);
     format!("{}{}", all.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
@@ -250,11 +260,6 @@ fn labelled(lines: &[String]) -> bool {
     labels.len() >= LABELS
 }
 
-/// As Claude Code counts a hook's context.
-fn size(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
 /// The text of `facts`: as many as fit by their least, the oldest first, then their bodies in the room left, each its even
 /// share and what the shorter ones leave.
 fn joined(project: &str, mut facts: Vec<Fact>, (left, last_left): (i64, i64), again: bool, most: usize) -> Facts {
@@ -295,7 +300,7 @@ fn joined(project: &str, mut facts: Vec<Fact>, (left, last_left): (i64, i64), ag
     for (n, (fact, body)) in facts.iter().zip(shown).enumerate() {
         text.push_str(&format!("\n\n{}. {}{}", n + 1, fact.least, body.map(|b| format!("\n{b}")).unwrap_or_default()));
     }
-    Facts { text, told: Told { wakes: facts.iter().map(|f| f.wake).collect(), left: last_left } }
+    Facts { text, told: Told { wakes: facts.iter().map(|f| f.wake).collect(), left: last_left, digest: None } }
 }
 
 /// `body` in `room` characters, and those its lines take: whole lines, and what fits of the one after them. Each is marked,

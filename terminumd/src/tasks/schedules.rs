@@ -13,7 +13,7 @@ use super::cron::{self, Cron};
 use super::ops::{self, rows, sql};
 use super::firings::{failed_why, ran_nothing};
 /// What became of each firing stands beside: one module to its callers.
-pub use super::firings::{fire_is, fire_started, fired, last_task, never_ran, pressed, running_task, skipped, start_failed, taken, unstarted, wait_called_off};
+pub use super::firings::{failed_untold, fire_is, fire_started, fired, last_task, never_ran, owed, owes, pressed, running_task, skipped, start_failed, taken, task_failed, told, told_before, unstarted, wait_called_off};
 
 /// The most schedules a store keeps (§9 Limits).
 const MOST: i64 = 200;

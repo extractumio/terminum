@@ -97,6 +97,13 @@ fn claude(reader: impl BufRead, until: Instant) -> Option<Sum> {
     Some(sum)
 }
 
+/// What the model calls took that Claude Code's transcript `file` tells of from byte `from` to `to` (terminum-boss.md AC-324).
+pub(crate) fn claude_part(mut file: &std::fs::File, from: u64, to: u64) -> Option<Totals> {
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let sum = claude(std::io::BufReader::new(file.take(to.saturating_sub(from))), Instant::now() + MOST_TIME)?;
+    Some(sum.into_values().sum())
+}
+
 /// What Codex's lines say: the session's last total, its last turn's model, its account's last `rate_limits` (AC-168).
 #[derive(Default)]
 struct CodexRead {
@@ -155,7 +162,7 @@ fn codex_read(mut file: std::fs::File, len: u64, until: Instant, usage: bool) ->
 }
 
 fn numbers(s: Sum) -> Value {
-    let mut v = s.values().fold(Totals::default(), |a, t| a + *t).json();
+    let mut v = s.values().copied().sum::<Totals>().json();
     v["models"] = s.iter().map(|(m, t)| {
         let mut e = t.json();
         e["model"] = json!((!m.is_empty()).then_some(m));

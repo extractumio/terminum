@@ -14,12 +14,12 @@ use crate::tasks::ops::NewTask;
 use crate::tasks::projects::Saved;
 use crate::tasks::store::HUMAN;
 
-const SEAT: &str = "tmux:local:t:%9";
-const SEVEN: &str = "tmux:local:t:%7";
-const NOW: i64 = 1_800_000_000;
+pub(in crate::boss) const SEAT: &str = "tmux:local:t:%9";
+pub(in crate::boss) const SEVEN: &str = "tmux:local:t:%7";
+pub(in crate::boss) const NOW: i64 = 1_800_000_000;
 
 /// Billing's Boss in %9 and its session %7, whose conversation "one" is in front, all there since long.
-fn billing(tag: &str) -> Shared {
+pub(in crate::boss) fn billing(tag: &str) -> Shared {
     let (_, app) = crate::testutil::app_with_tasks(tag);
     app.tasks.with(|tx| {
         tx.execute("INSERT INTO projects (id, name, color, dir, place) VALUES ('b', 'Billing', 1, '/w', 0), ('p', 'Payroll', 2, '/w', 1)", []).map_err(sql)?;
@@ -37,20 +37,20 @@ fn billing(tag: &str) -> Shared {
     app
 }
 
-fn members(tx: &Transaction, b: &[&str], p: &[&str], at: i64) -> Result<(), String> {
+pub(in crate::boss) fn members(tx: &Transaction, b: &[&str], p: &[&str], at: i64) -> Result<(), String> {
     let project = |id: &str, members: &[&str]| Project { id: id.into(), name: id.into(), color: 0, host: None, dir: "/w".into(), members: members.iter().map(|m| (*m).to_string()).collect() };
     lives::settled(tx, &Saved { list: vec![project("b", b), project("p", p)], ..Saved::default() }, at * 1000)
 }
 
-fn prompts(tx: &Transaction, key: &str, session: &str, turn: &str, at: i64) -> Result<(), String> {
+pub(in crate::boss) fn prompts(tx: &Transaction, key: &str, session: &str, turn: &str, at: i64) -> Result<(), String> {
     lives::heard(tx, &Heard { key: key.into(), agent: "claude".into(), session: session.into(), path: format!("/t/{session}"), began: Began::Before, turn: Some((turn.into(), "human".into())), at: at * 1000 })
 }
 
-fn over(tx: &Transaction, session: &str, end: End, at: i64) -> Result<(), String> {
+pub(in crate::boss) fn over(tx: &Transaction, session: &str, end: End, at: i64) -> Result<(), String> {
     lives::ended(tx, &Over { agent: "claude".into(), session: session.into(), end, at: at * 1000 })
 }
 
-fn ends(tx: &Transaction, session: &str, turn: &str, how: &'static str, at: i64) -> Result<(), String> {
+pub(in crate::boss) fn ends(tx: &Transaction, session: &str, turn: &str, how: &'static str, at: i64) -> Result<(), String> {
     over(tx, session, End::Turn(turn.into(), how), at)
 }
 
@@ -96,7 +96,7 @@ async fn ac323_a_turn_s_end_wakes_once_after_five_minutes() {
         assert_eq!(turns_due(tx, NOW - 100)?, ["p1"]);
         assert_eq!((raised(tx, NOW)?, raised(tx, NOW)?), (1, 0), "one wake for one end");
         // told of, and long ago: it is no news again
-        given(tx, "b", &Told { wakes: vec![waiting(tx, "b")?[0].id], left: 0 }, "Given.", NOW)?;
+        given(tx, "b", &Told { wakes: vec![waiting(tx, "b")?[0].id], ..Told::default() }, "Given.", NOW)?;
         assert_eq!((raised(tx, NOW + 300_000)?, journal_rows(tx)?), (0, vec![("Turn ended".into(), "done Given.".into())]));
         // the seat's own turn is none
         prompts(tx, SEAT, "boss", "s1", NOW - 500)?;
@@ -187,7 +187,7 @@ async fn ac323_behind_a_draft_the_owner_s_words_and_the_ten_oldest_stay() {
         assert_eq!((stay.len(), stay.iter().filter(|w| w.kind.owners()).count()), (12, 2));
         assert_eq!(left_out(tx, "b")?.0, 3);
         // a later wake said how many: one row counts them, and no other does
-        let told = Told { wakes: stay.iter().map(|w| w.id).collect(), left: left_out(tx, "b")?.1 };
+        let told = Told { wakes: stay.iter().map(|w| w.id).collect(), left: left_out(tx, "b")?.1, digest: None };
         given(tx, "b", &told, "Given.", NOW + 40)?;
         assert_eq!((left_out(tx, "b")?.0, waiting(tx, "b")?.len()), (0, 0));
         assert_eq!(journal_rows(tx)?.last().unwrap(), &("Wakes left out".into(), "done 3 left out behind the owner's draft: the Boss was told how many.".into()));
@@ -289,8 +289,8 @@ async fn ac323_facts_go_once_to_the_prompt_terminumd_typed_and_are_owed_until_pr
     let app = billing("wakes-hand");
     let wake = app.tasks.with(|tx| { other(tx, 1, NOW)?; Ok(waiting(tx, "b")?[0].id) }).unwrap();
     let offer = |number| {
-        let facts = Facts { text: "facts".into(), told: Told { wakes: vec![wake], left: 0 } };
-        app.boss.offers.lock().insert(SEAT.into(), give::Offer { number, project: "b".into(), conversation: "boss".into(), facts, handed: false });
+        let facts = Facts { text: "facts".into(), told: Told { wakes: vec![wake], ..Told::default() } };
+        app.boss.offers.lock().insert(SEAT.into(), give::Offer { number, project: "b".into(), conversation: "boss".into(), words: give::WORDS, facts, handed: None });
     };
     let prompt = |text: &str, session: &str| handed(&app, SEAT, &json!({"prompt": text, "session": session}));
     offer(1);
@@ -338,3 +338,32 @@ async fn ac323_a_question_is_told_with_its_kind_options_and_the_recommended() {
 
 #[path = "changed_tests.rs"]
 mod changed;
+
+#[tokio::test]
+async fn ac324_a_look_typed_waits_its_tries_out_and_only_the_conversation_that_got_it_took_it() {
+    let app = billing("wakes-look");
+    let look = Told { digest: Some(looks::Shown { look: true, fires: Vec::new() }), ..Told::default() };
+    app.tasks.with(|tx| {
+        let read = |tx: &Transaction| seat::of(tx, "b").map(Option::unwrap);
+        let was = read(tx)?;
+        for (n, at) in [(1, NOW), (2, NOW + 60)] {
+            assert_eq!(give::typed(tx, &was, &look, at)?, "boss");
+            assert_eq!(read(tx)?.looked, (n, at), "kept over a restart of terminumd");
+        }
+        give::not_typed(tx, "b", &look)?;
+        assert_eq!(read(tx)?.looked.0, 1);
+        // a digest came with a wake since the beat read the seat
+        given(tx, "b", &Told { digest: Some(looks::Shown { look: false, fires: Vec::new() }), ..Told::default() }, "Given.", NOW + 70)?;
+        assert_eq!((read(tx)?.looked.0, give::typed(tx, &was, &look, NOW + 80).is_err()), (0, true));
+        // printed as another conversation began: neither the look nor the wake is taken
+        other(tx, 1, NOW)?;
+        let both = Told { wakes: vec![waiting(tx, "b")?[0].id], ..look.clone() };
+        assert!(seat::heard(tx, SEAT, "boss2", NOW + 90)?);
+        give::printed(tx, "b", &both, ("boss", "p1"), NOW + 90)?;
+        assert_eq!((states(tx)?, read(tx)?.look, read(tx)?.digest), (vec!["waiting".to_string()], None, NOW + 70));
+        give::printed(tx, "b", &both, ("boss2", "p2"), NOW + 95)?;
+        let after = read(tx)?;
+        assert!(states(tx)? == ["given"] && after.look.is_some() && after.digest == NOW + 95);
+        Ok(())
+    }).unwrap();
+}
