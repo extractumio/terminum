@@ -15,7 +15,7 @@ use crate::dispatcher::scale;
 use crate::tasks::api::{snapshot, store};
 use crate::tasks::ops::{self, sql};
 use crate::tasks::store::HUMAN;
-use crate::inputs::{now_ms, BOSS};
+use crate::inputs::BOSS;
 
 /// A turn's end is nobody's once no human typed in its session for this many seconds.
 pub(in crate::boss) const UNANSWERED: i64 = 5 * 60;
@@ -47,23 +47,21 @@ pub(in crate::boss) async fn find(app: &Shared, seat: &Seat) -> Result<Vec<Wake>
     if let Err(error) = quiet::look(app, seat).await {
         tracing::warn!(event = "boss.subagents", project = %seat.project, %error);
     }
-    reports::failed_there(app, &seat.project).await?;
     let (project, pane) = (seat.project.clone(), seat.pane.clone().unwrap_or_default());
     // most beats find nothing new, and leave the store's writer to others
-    let (from, asking, ended, waiting, passed, closed) = snapshot(app, move |tx| {
+    let (from, asking, ended, waiting, passed) = snapshot(app, move |tx| {
         let from = tx.query_row("SELECT wakes_from FROM boss_seats WHERE project = ?1", [&project], |r| r.get(0)).map_err(sql)?;
         let (waiting, gone) = sorted(tx, &project)?;
-        Ok((from, !asked(tx, &project, from)?.is_empty(), ended(tx, &project, &pane, from, ops::now())?, waiting, !gone.is_empty(), reports::is_over(tx, &project, now_ms())?))
+        Ok((from, !asked(tx, &project, from)?.is_empty(), ended(tx, &project, &pane, from, ops::now())?, waiting, !gone.is_empty()))
     }).await?;
     let nobodys = futures_util::future::join_all(ended.into_iter().map(|turn| async move { (turn.at_once || unanswered(app, &turn.key).await).then_some(turn) })).await;
     let nobodys: Vec<(Ended, String)> = nobodys.into_iter().flatten().map(|turn| { let title = crate::page::sent::title_of(app, &turn.key); (turn, title) }).collect();
-    if !asking && nobodys.is_empty() && !passed && !closed {
+    if !asking && nobodys.is_empty() && !passed {
         return Ok(waiting);
     }
     let project = seat.project.clone();
     store(app, move |tx| {
         let now = ops::now();
-        reports::pass(tx, &project, now_ms())?;
         for event in asked(tx, &project, from)? {
             raise(tx, &project, &event, now)?;
         }

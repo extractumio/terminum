@@ -215,8 +215,8 @@ async fn open_run(app: &Shared, s: &Start, tasks: &[String], scope: firstprompt:
     let opening = start::Opening { server: &s.server, project: named.as_ref().map(|(i, n)| (i.as_str(), n.as_str())), folder: &s.dir, command: &s.agent.line, run: &s.run, tasks,
         program: &s.agent.kind, agent: &s.agent.id, grid: s.grid };
     let opened = match scope {
-        firstprompt::Scope::Human => start::open(app, opening).await,
         firstprompt::Scope::Supervisor => start::open_supervisor(app, opening).await,
+        _ => start::open(app, opening).await,
     };
     if let Err(why) = &opened {
         let (r, why) = (s.run.clone(), why.clone());

@@ -189,10 +189,10 @@ pub fn hook(app: &Shared, key: &str, ev: &Value, sender: &str) {
         return over(app, of("agent"), of("session"), End::Agent, Vec::new());
     }
     // whose a prompt is, terminumd knows once it has heard its own again: until then none is said to be surely a human's
-    let humans = sender == HUMAN && ev["event"] == "UserPromptSubmit" && ev["own"] != true
-        && !ev["prompt"].as_str().unwrap_or_default().starts_with(super::typing::FIRST_LINE);
+    let (settled, bosses) = (app.dispatcher.later.settled(), ev["prompt"].as_str().unwrap_or_default().starts_with(super::typing::FIRST_LINE));
+    let humans = sender == HUMAN && ev["event"] == "UserPromptSubmit" && ev["own"] != true && (settled || !bosses);
     if humans && let Some(session) = of("session") {
-        push(app, Said::Prompted(session, key.into(), now_ms(), app.dispatcher.later.settled()));
+        push(app, Said::Prompted(session, key.into(), now_ms(), settled && !bosses));
     }
     let (Some(agent), Some(session), Some(path), Some(event)) = (of("agent"), of("session"), of("transcript"), ev["event"].as_str()) else { return };
     let began = match (event, ev["source"].as_str()) {
@@ -275,6 +275,7 @@ pub fn marked(app: &Shared, panes: &[super::Pane]) {
 fn turned(tx: &Transaction, number: i64, turn: &str, how: Option<&str>, running: &[String], at: i64) -> Result<(), String> {
     tx.execute("INSERT INTO last_turns (conversation, turn, how, at, background) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET turn = ?2, how = ?3, at = ?4, background = iif(?3 IS NULL, background, ?5)",
         (number, turn, how, at, serde_json::json!(running).to_string())).map_err(sql)?;
+    tx.execute("UPDATE conversations SET turned_at = ?2 WHERE id = ?1", (number, at)).map_err(sql)?;
     reports::turned(tx, number, turn, how, running, at)?;
     super::looks::turned(tx, number, turn, how, at)
 }

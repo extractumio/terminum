@@ -25,67 +25,59 @@ const COLD: i64 = 50 * 60_000;
 
 pub(super) async fn ask(app: &Shared, actor: &Actor, args: &Value) -> Result<String, String> {
     let name = arg(args, "session")?.to_string();
-    let mut cold = opt(args, "cold").map(|said| if said == "yes" { Ok(()) } else { Err("cold: yes, or leave it out.") }).transpose()?.is_some();
+    let cold = opt(args, "cold").map(|said| if said == "yes" { Ok(()) } else { Err("cold: yes, or leave it out.") }).transpose()?.is_some();
     let waits = || Err(format!("Not asked: {name} waits with a question; get_session has it."));
     let in_use = || Err(format!("Not asked: {name} is at work, or a human is typing. Read it with get_history."));
-    loop {
-        let held = typing::still(app).await;
-        let (text, at) = bosssend::found(app, actor, args, Kept { text: reports::WORDS.into(), ..Kept::default() }).await?;
-        lives::caught_up(app).await?;
-        let (of, one, run) = (name.clone(), text.clone(), at.run.clone());
-        let (asked, asks, may, last) = store(app, move |tx| Ok((reports::asked(tx, &one.project, &one.key)?, reports::asks(tx, &one.facts.conversation)?, bosssend::takes(tx, &of, &run, &one), last(tx, &one.facts.conversation)?))).await?;
-        if asked {
-            return Err("Already asked.".into());
-        }
-        // a prompt would clear it, in its window or on its task
-        if at.asks || asks || matches!(app.hooks.ended_as(&text.key), Some((State::Waiting, _))) || may.as_ref().is_err_and(|no| no == OWNERS) {
-            return waits();
-        }
-        may?;
-        if at.works || app.hooks.working(&text.key) || human_there(app, &text.key).await {
-            return in_use();
-        }
-        // of one whose end was not heard the gate says that
-        if !cold && !last.runs && last.ended.is_none_or(|at| now_ms() - at >= COLD / scale()) {
-            drop(held);                                  // its transcript may be read on another machine: no Boss waits for that
-            let size = size(app, &text.key, last.source).await;
-            if last.ended.is_some() || size.is_some() {
-                let what = size.map_or_else(|| "whole conversation".to_string(), |n| format!("{} tokens", grouped(n)));
-                return Err(format!("Not asked: {name} is cold, and a question makes it read its {what} again uncached. Its last words and what is new are in get_session. To ask anyway: cold: yes."));
-            }
-            cold = true;                                 // it never had a turn, and has nothing to read again: looked at anew, and asked
-            continue;
-        }
-        return match typing::ask(app, &text, &at, &held).await? {
-            Ok(()) => Ok(format!("{name} is asked for a report. You are woken once it is given, or will not be: end your turn.")),
-            Err(missed) if missed.asks() => waits(),
-            Err(missed) if missed.in_use() => in_use(),
-            Err(Missed::NoEnter(why)) => Err(format!("Not sent: {why}.")),
-            Err(missed) => Err(format!("Not asked: {missed}.")),
-        };
+    let held = typing::still(app).await;
+    let (text, at) = bosssend::found(app, actor, args, Kept { text: reports::WORDS.into(), ..Kept::default() }).await?;
+    lives::caught_up(app).await?;
+    let (of, one, run) = (name.clone(), text.clone(), at.run.clone());
+    let (asked, asks, may, last) = store(app, move |tx| Ok((reports::asked(tx, &one.project, &one.key)?, reports::asks(tx, &one.facts.conversation)?, bosssend::takes(tx, &of, &run, &one), cold_one(tx, &one.facts.conversation, now_ms())?))).await?;
+    if asked {
+        return Err("Already asked.".into());
+    }
+    // a prompt would clear it, in its window or on its task
+    if at.asks || asks || matches!(app.hooks.ended_as(&text.key), Some((State::Waiting, _))) || may.as_ref().is_err_and(|no| no == OWNERS) {
+        return waits();
+    }
+    may?;
+    if at.works || app.hooks.working(&text.key) || human_there(app, &text.key).await {
+        return in_use();
+    }
+    if !cold && let Some(source) = last {
+        drop(held);                                  // its transcript may be read on another machine: no Boss waits for that
+        let what = size(app, &text.key, source).await.map_or_else(|| "whole conversation".to_string(), |n| format!("{} tokens", grouped(n)));
+        return Err(format!("Not asked: {name} is cold, and a question makes it read its {what} again uncached. Its last words and what is new are in get_session. To ask anyway: cold: yes."));
+    }
+    match typing::ask(app, &text, &at, &held).await? {
+        Ok(()) => Ok(format!("{name} is asked for a report. You are woken once it is given, or will not be: end your turn.")),
+        Err(missed) if missed.asks() => waits(),
+        Err(missed) if missed.in_use() => in_use(),
+        Err(Missed::NoEnter(why)) => Err(format!("Not sent: {why}.")),
+        Err(missed) => Err(format!("Not asked: {missed}.")),
     }
 }
 
-/// A conversation as the store has it: when its last turn ended, where that is known, or that no end of it was heard; and
-/// its transcript.
-struct Last {
-    ended: Option<i64>,
-    runs: bool,
-    source: Option<Source>,
-}
-
-fn last(tx: &rusqlite::Transaction, conversation: &str) -> Result<Last, String> {
+/// The transcript of a conversation that had no turn for 50 minutes, or none that terminumd heard of. Not one known from its
+/// beginning on with no turn yet, which has nothing to read again; and of one at a turn, or that the store does not know,
+/// the gate says that.
+fn cold_one(tx: &rusqlite::Transaction, conversation: &str, now: i64) -> Result<Option<Source>, String> {
     let named = lives::named(tx)?;
-    let found = tx.query_row("SELECT c.id, c.agent, c.session, c.path, t.at, t.conversation IS NOT NULL AND t.how IS NULL FROM conversations c LEFT JOIN last_turns t ON t.conversation = c.id WHERE c.session = ?1 ORDER BY t.at DESC LIMIT 1", [conversation], |r| {
+    let found = tx.query_row("SELECT c.id, c.agent, c.session, c.path, c.turned_at, EXISTS (SELECT 1 FROM last_turns t WHERE t.conversation = c.id AND t.how IS NULL),
+            NOT EXISTS (SELECT 1 FROM conversation_turns t WHERE t.conversation = c.id) AND (SELECT began_at FROM conversation_runs r WHERE r.conversation = c.id ORDER BY r.id LIMIT 1) = 0
+        FROM conversations c WHERE c.session = ?1 ORDER BY c.turned_at DESC LIMIT 1", [conversation], |r| {
         let source = Source { number: r.get(0)?, agent: r.get(1)?, session: r.get(2)?, path: r.get(3)?, named, ..Source::default() };
-        Ok(Last { ended: r.get(4)?, runs: r.get(5)?, source: Some(source) })
+        Ok((source, r.get::<_, Option<i64>>(4)?, r.get::<_, bool>(5)?, r.get::<_, Option<bool>>(6)?))
     }).optional().map_err(sql)?;
-    Ok(found.unwrap_or(Last { ended: None, runs: false, source: None }))
+    Ok(found.and_then(|(source, turned, runs, new)| {
+        let cold = turned.map_or(new != Some(true), |at| now - at >= COLD / scale());
+        (cold && !runs).then_some(source)
+    }))
 }
 
 /// The tokens its model read for the last message; none where nobody can say.
-async fn size(app: &Shared, key: &str, source: Option<Source>) -> Option<i64> {
-    match read(app, key, Ask::Size(source?)).await.and_then(|said| if let Answer::Size(size) = said { size.map_err(|e| super::bossasked::why(&e)) } else { Err(OTHER_ANSWER.into()) }) {
+async fn size(app: &Shared, key: &str, source: Source) -> Option<i64> {
+    match read(app, key, Ask::Size(source)).await.and_then(|said| if let Answer::Size(size) = said { size.map_err(|e| super::bossasked::why(&e)) } else { Err(OTHER_ANSWER.into()) }) {
         Ok(size) => size,
         Err(error) => {
             tracing::info!(event = "boss.ask_size", %error);

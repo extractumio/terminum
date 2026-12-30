@@ -70,7 +70,8 @@ pub(crate) struct Front {
     /// its last turn, where it is named; whether its hooks say it ended leaving a question to the user
     pub turn: Option<String>,
     pub asks: bool,
-    /// its mark says another turn runs than the last its hooks' record knows
+    /// its mark says another turn runs than the last its hooks' record knows, or that another conversation is at work there
+    /// or asks
     pub works: bool,
     /// what its hooks' record said of all three, and the pane's own mark as it stood
     heard: Option<(String, String, bool)>,
@@ -92,13 +93,21 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
         return Err(not_now("its pane carries a mark that is not terminum's"));
     }
     let (said, mark) = (mark, turnmark::parse(mark));
+    if mark.is_none() && !said.is_empty() {
+        return Err(not_now("its pane carries a turn's mark that is not terminum's"));
+    }
     let named = |said: &str| Some(said.to_string()).filter(|s| !s.is_empty());
     let heard = app.hooks.last_turn(key);
     let (session, turn, asks) = heard.as_ref().map_or((None, None, false), |(session, turn, asks)| (named(session), named(turn), *asks));
     // the mark's turn is this conversation's alone
     let marked = mark.as_ref().filter(|m| session.as_ref().is_none_or(|s| *s == m.session));
     // a turn terminumd heard nothing of (its hooks did not reach it) speaks by the mark alone
-    let works = marked.is_some_and(|m| !m.over && turn.as_ref().is_some_and(|t| *t != m.turn));
+    let works = match (&mark, marked) {
+        (_, Some(m)) => !m.over && turn.as_deref().unwrap_or_default() != m.turn,
+        // one that is over is left there by an agent this one ran in its pane
+        (Some(m), None) => !m.over || m.asks,
+        (None, _) => false,
+    };
     let asks = asks || marked.is_some_and(|m| m.asks);
     let turn = turn.or_else(|| marked.and_then(|m| named(&m.turn)));
     Ok(Front { run: run.to_string(), turn, asks, works, heard, mark: said.to_string(), conversation: session.or(mark.map(|m| m.session)) })
@@ -152,9 +161,7 @@ where F: Fn() -> Fut + Sync, Fut: Future<Output = Result<(), Missed>> + Send {
         return Err(not_now(MOVED));
     }
     let since = Instant::now().checked_sub(quiet()).unwrap_or_else(Instant::now);
-    // tmux judges the mark `at` saw with the paste and the Enter, also where the hooks' record admits them
-    let turn = turn.or_else(|| Some(at.mark.clone()).filter(|mark| turnmark::parse(mark).is_some_and(|m| m.over && m.session == conversation)));
-    let by = Admitted { mark: Some(at.run.as_str()).filter(|run| !run.is_empty()), turn: turn.as_deref(), asker: Some(conversation) };
+    let by = Admitted { mark: Some(at.run.as_str()).filter(|run| !run.is_empty()), turn: turn.as_deref(), stood: Some(&at.mark), asker: Some(conversation) };
     let open = match open_theirs(app, server, pane, by, text, since).await {
         Ok(open) => open,
         // its program or its run changed since `front` looked

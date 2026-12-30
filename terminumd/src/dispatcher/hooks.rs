@@ -163,7 +163,7 @@ pub fn heard(app: &Shared, key: &str, ev: &Value, whose: Whose, sender: &str) {
                 ev["prompt"].as_str().is_some_and(|p| app.dispatcher.was_typed(key, p))).into();
             queue(app, key.to_owned(), event);
         }
-        Whose::Sub => app.dispatcher.touched(key),     // activity, and no more
+        Whose::Sub => app.dispatcher.touched(key, false),     // activity, and no more
         Whose::Stale => {}
     }
 }
@@ -248,7 +248,7 @@ async fn commit_event(app: &Shared, key: String, ev: std::sync::Arc<Value>, type
         Ok(Some((r, changed, active)))
     }).await?;
     let Some((r, moved, active)) = done else { return Ok(false) };
-    if active { app.dispatcher.touched(&key); }
+    if active { app.dispatcher.touched(&key, true); }
     if moved { super::told_all(app, &r); }
     if ended { app.dispatcher.soon.notify_one(); }
     Ok(true)

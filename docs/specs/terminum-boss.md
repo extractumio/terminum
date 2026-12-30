@@ -731,7 +731,7 @@ sequenceDiagram
 | AC-325 | Server | The owner's own `/clear` or resume holds no keys: words he types right after it can reach the Boss before its brief. | `terminumd/src/boss/chapters/hold.rs` |
 | AC-325 | Server | A wake carries the digest and stands for the look (AC-324), and only a look is replaced by a rotation: where wakes come more often than looks fall due, a chapter grows past the soft size until a quiet interval, the row's words at the hard one, or its agent's compaction. | `instead_of_a_look` in `terminumd/src/boss/chapters/mod.rs` |
 | AC-334 | Server | Background work of a report's own is what Claude Code's turn-end hook lists and its last one did not: Codex lists none, nor does a host whose terminum is older than this hook, so a report there is over at its turn's end; work begun in a turn whose end terminumd did not hear counts as the report's own, which then waits for the agent's next turn or the 30 minutes. | `turned` in `terminumd/src/boss/reports.rs`; `terminumd/src/cli/hook.rs` |
-| AC-334 | Server | A Codex turn that fails has no hook: its request closes once the session's row says the failure, half a minute after its last hook or later. | `failed_there` in `terminumd/src/boss/reports.rs` |
+| AC-334 | Server | A Codex turn that fails has no hook: its request closes once the session's row says the failure, half a minute after its last hook or later. | `look` in `terminumd/src/boss/reports.rs` |
 | AC-333 | Server | An agent archives an agents' task alone (`terminum-kanban.md` AC-154); a manager's close_session refuses a session the human opened. | `terminumd/src/tasks/tools.rs`, `terminumd/src/roles/sessions.rs` |
 | AC-333 | Server | No tool sets Auto-Dispatcher: it stays the project window's. | `terminumd/src/roles/setup.rs` |
 | AC-326 | Server, page | A card carries no call: `act` is refused in plain words. Confirm, Decline, the call's run, its 7 days and its calling off at a reversal come with AC-333. | `NO_ACT` in `terminumd/src/boss/cards.rs` |
@@ -954,18 +954,21 @@ prompts and a thousand tool calls and is parsed in a fraction of a second. No mo
 read: a reader on a small model is a later stage (§10).
 
 **A report (AC-334).** A request is one row of the store a session, written as the words are about to be pasted and removed where
-none went in, so two calls never ask twice and a restart forgets none. The gate's last checks are the Boss's texts' (AC-322), and the refusals before it
+none went in, so two calls never ask twice and a restart forgets none. The gate's last checks are the Boss's texts' (AC-322): among them the pane's turn mark, which tmux finds
+as it stood at the first look, none included, with the paste and with the Enter; one that names a turn, or another conversation at work or asking, that terminumd's record of the hooks does not know refuses them. The refusals before it
 are read in this order: a session it never types into, a report asked already, a question waiting, work or a human there, cold. The size a cold session is refused with
-is what its model read for its last message, from its transcript; none known, the refusal says "its whole conversation". The report's turn is
+is what its model read for its last message, from its transcript; none known, the refusal says "its whole conversation". When a conversation last
+was at a turn is kept once its agent ended too; one with no such time is cold, but for one heard from its beginning on that had no turn yet. The report's turn is
 the one whose prompt hook said terminumd's words while the request waits for them in the store, so also over a restart; the agent's own turn after it is the report's too where the first left background work of its
 own: what its hook lists and the end of the turn before the request did not. Its end closes the request, and the row keeps no word of it: where it stands in the transcript is kept, and the wake and get_session read it there at that moment, waiting up to a minute for an
 agent that writes it after its hook: until then what stands last in that turn is a tool's, or nothing. What the plan's question (`terminum-agents.md` AC-97) made the agent say comes after the kept time and is left
-out; of a session on another machine, whose clock may be apart, a second and a half more counts as said before. A closed request's wake never passes by itself, as the Boss waits for it; a session that went to another project takes its request and its wake with it. A turn a
+out; of a session on another machine, whose clock may be apart, a second and a half more counts as said before. A closed request's wake never passes by itself, as the Boss waits for it; a session that went to another project takes its wake with it. A request whose Boss was turned off, or
+whose session went to another project, stays open and silent: its turn is a report's to Dispatcher still, nobody is told of its end, and one the Boss asks anew takes its place. A turn a
 Boss's text began is told as a turn's end (AC-323), at once and with its words, three times, counted anew at a human's prompt. A report given after its 30 minutes but before the beat that closes it is given; one whose request closed as late is told as any turn's end.
 To Dispatcher the report's prompt starts a turn and nothing else (`runs.report_turn`), and the open request says how long: the time from that prompt to the request's
 end is left out of the run's clocks, wherever it began and ended between two walks (`runs.report_ms`), its activity counts for none, no
-question of its is the task's, and a finished run's session stays open until it is over. Store: `boss_asks`, `boss_sessions.report`,
-`boss_sessions.replies`, `last_turns.background`, `runs.report_turn`, `runs.report_ms` (`tasks/schema92.sql`). Code: `terminumd/src/roles/bossask.rs`, `terminumd/src/boss/reports.rs`,
+question of its is the task's, no result is asked for, and a finished run's session stays open until it is over. Store: `boss_asks`, `boss_sessions.report`,
+`boss_sessions.replies`, `last_turns.background`, `conversations.turned_at`, `runs.report_turn`, `runs.report_ms` (`tasks/schema92.sql`). Code: `terminumd/src/roles/bossask.rs`, `terminumd/src/boss/reports.rs`,
 `terminumd/src/transcript/words.rs`, `terminumd/src/dispatcher/report.rs`.
 
 **Reading a transcript.** The hooks name it, terminumd decides: it is read when the opened file, its links followed, is a

@@ -6,6 +6,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
+use super::ask::SAME_CLOCK_MS;
 use super::turns::Conversation;
 use super::{Kind, Said};
 
@@ -34,7 +35,8 @@ impl Conversation<'_> {
     /// The last words of turn `of`; none where the transcript has none of it.
     pub(super) fn words_of(&self, of: &Of) -> io::Result<Option<Words>> {
         let Some(from) = self.find_turn(&of.turn, of.at)? else { return Ok(None) };
-        let until = of.until.unwrap_or(i64::MAX);
+        // also where the line that begins the turn after it cannot be read
+        let until = of.until.unwrap_or(of.at + SAME_CLOCK_MS);
         let mut words: Option<(String, bool)> = None;
         let read = self.each(&self.main.file, false, "", from, None, |_, said| {
             for one in said {
@@ -96,6 +98,16 @@ mod tests {
         assert_eq!(read(&source), Words { text: "I look.".into(), last: false });
         lab.add(&lab.claude(ONE), &[says(304, "Left: docs", "end_turn")]);
         assert_eq!(read(&source), Words { text: "Left: docs".into(), last: true });
+    }
+
+    /// The next turn's first line cannot be read: what is said after it is not taken for the report's.
+    #[test]
+    fn ac334_a_later_turn_whose_beginning_cannot_be_read_gives_no_words_to_it() {
+        let lab = Lab::new("turn-torn");
+        lab.add(&lab.claude(ONE), &[prompt(60, "p2", "Report"), says(64, "Left: docs", "end_turn")]);
+        lab.raw(&lab.claude(ONE), "{\"type\": \"user\", torn\n");
+        lab.add(&lab.claude(ONE), &[says(121, "Written.", "end_turn")]);
+        assert_eq!(words(&lab.source("claude", ONE), "p2", None), Some(Words { text: "Left: docs".into(), last: true }));
     }
 
     /// Two clocks nearer than a second and a half are taken for one: what was said before the cut by either counts.

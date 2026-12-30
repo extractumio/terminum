@@ -126,7 +126,7 @@ async fn ac334_a_session_that_waits_with_a_question_keeps_it() {
 #[tokio::test]
 async fn ac334_a_cold_session_is_asked_only_where_the_boss_says_so() {
     let b = Billing::new("ask-cold", "claude", "").await;
-    let cold = |b: &Billing| b.stage.app.tasks.with(|tx| tx.execute("UPDATE last_turns SET at = at - 51 * 60000", []).map(drop).map_err(sql)).unwrap();
+    let cold = |b: &Billing| b.stage.app.tasks.with(|tx| tx.execute("UPDATE conversations SET turned_at = turned_at - 51 * 60000", []).map(drop).map_err(sql)).unwrap();
     cold(&b);
     assert_eq!(b.ask(json!({})).await.unwrap_err(), format!("Not asked: {} is cold, and a question makes it read its whole conversation again uncached. Its last words and what is new are in get_session. To ask anyway: cold: yes.", b.stage.pane));
     assert_eq!(b.ask(json!({"cold": "no"})).await.unwrap_err(), "cold: yes, or leave it out.");
@@ -187,6 +187,66 @@ async fn ac334_a_turn_its_mark_alone_tells_of_takes_no_words() {
     b.untouched();
 }
 
+/// What the pane's mark says and terminumd's record of the hooks does not: a turn in a conversation of which only its start
+/// was heard, another conversation at work or asking, and a mark that comes where none was.
+#[tokio::test]
+async fn ac334_a_mark_that_disagrees_with_the_record_of_the_hooks_lets_no_words_in() {
+    let b = Billing::new("ask-disagree", "claude", "").await;
+    let busy = format!("Not asked: {} is at work, or a human is typing. Read it with get_history.", b.stage.pane);
+    for mark in ["claude conv-1 - working", "claude conv-2 t9 working", "codex conv-2 t9 asked"] {
+        b.stage.marked(mark);
+        assert_eq!(b.ask(json!({"cold": "yes"})).await.unwrap_err(), busy, "{mark}");
+    }
+    b.stage.marked("someone's own words");
+    assert_eq!(b.ask(json!({})).await.unwrap_err(), "Not typed: its pane carries a turn's mark that is not terminum's.");
+    b.hook("SessionEnd", json!({})).await;
+    b.hook("SessionStart", json!({"source": "resume"})).await;
+    b.stage.marked("claude conv-1 t5 working");
+    assert_eq!(b.ask(json!({"cold": "yes"})).await.unwrap_err(), busy, "a turn begun since its start was heard");
+    b.untouched();
+    // it comes as the words are about to go in: beside none, and beside one whose work in the background goes on
+    for before in ["", "claude conv-1 t1 working"] {
+        let b = Billing::new("ask-appears", "claude", "").await;
+        if !before.is_empty() { b.stage.marked(before); }
+        let held = b.stage.app.tmux.local.typing(&b.stage.pane).lock_owned().await;
+        let change = async {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            b.stage.marked("claude conv-1 t2 working");
+            drop(held);
+        };
+        assert!(tokio::join!(b.ask(json!({})), change).0.unwrap_err().starts_with("Not asked: "), "{before}");
+        b.untouched();
+    }
+    // one left by an agent that this one ran in its pane is no sign of work
+    let b = Billing::new("ask-inner", "claude", "").await;
+    b.stage.marked("codex conv-2 t9 over");
+    b.ask(json!({})).await.unwrap();
+    b.prompts(1).await;
+}
+
+/// The conversation went on after its agent ended: how long ago its last turn was, it still says.
+#[tokio::test]
+async fn ac334_a_conversation_just_resumed_is_asked_as_it_was_before() {
+    let b = Billing::new("ask-resume", "claude", "").await;
+    b.hook("SessionEnd", json!({})).await;
+    b.hook("SessionStart", json!({"source": "resume"})).await;
+    b.later();
+    b.ask(json!({})).await.unwrap();
+    b.prompts(1).await;
+}
+
+/// A human's prompt that begins as the Boss's do is a human's to what counts its answers.
+#[tokio::test]
+async fn ac334_a_human_s_prompt_in_the_boss_s_words_counts_its_answers_anew() {
+    let b = Billing::new("ask-counted", "claude", "").await;
+    let replies = || b.stage.app.tasks.with(|tx| tx.query_row("SELECT replies FROM boss_sessions", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap();
+    b.stage.app.tasks.with(|tx| tx.execute("INSERT INTO boss_sessions (project, life, replies) SELECT 'billing', id, 3 FROM session_lives WHERE pane_key = ?1", [b.stage.key()]).map(drop).map_err(sql)).unwrap();
+    b.hook("UserPromptSubmit", json!({"turn": "a1", "prompt": "<task-notification>", "own": true})).await;
+    assert_eq!(replies(), 3);
+    b.hook("UserPromptSubmit", json!({"turn": "t2", "prompt": format!("From the project's Boss, not the human.\n{TEXT}")})).await;
+    assert_eq!((b.sender("t2").as_str(), replies()), ("human", 0));
+}
+
 /// terminumd restarted between the Enter and the prompt's hook: what it typed is forgotten, the request is not.
 #[tokio::test]
 async fn ac334_its_prompt_is_a_report_s_also_over_a_restart() {
@@ -233,7 +293,7 @@ async fn ac334_its_own_background_work_is_no_work_of_the_task_either() {
     b.prompts(1).await;
     // its prompt's hook has not come yet
     let closed = crate::dispatcher::acts::close(&b.stage.app, &run(), (&b.stage.app.tmux.local, &b.stage.pane), "Closed.", false, std::time::Instant::now(), |_, _| Ok(true)).await;
-    assert_eq!(closed.unwrap().as_deref(), Some("it is no longer idle"));
+    assert_eq!(closed.unwrap().as_deref(), Some("its project's Boss waits for a report of it"));
     b.begins("t2").await;
     b.hook("Stop", json!({"turn": "t2", "background": true, "background_ids": ["tests"]})).await;
     comes(&b, "its first turn is over", |r| r.report_turn && r.turn_ended).await;
@@ -245,6 +305,42 @@ async fn ac334_its_own_background_work_is_no_work_of_the_task_either() {
     // a turn of the agent's own after it is the task's again
     b.hook("UserPromptSubmit", json!({"turn": "t4", "prompt": "<task-notification>", "own": true})).await;
     comes(&b, "it works again", |r| !r.report_turn && !r.turn_ended).await;
+    hearing.abort();
+}
+
+/// While a report is asked nothing asks for the task's result, and a session that would close gains no copy of its screen;
+/// what a hook of another turn says is activity, what a report's says is none.
+#[tokio::test]
+async fn ac334_dispatcher_waits_for_the_report_s_end() {
+    let b = Billing::new("ask-waits", "claude", "").await;
+    let (task, id) = held_by_a_run(&b);
+    b.stage.app.tasks.with(|tx| tx.execute("UPDATE tasks SET status = 'IN PROGRESS'", []).map(drop).map_err(sql)).unwrap();
+    let hearing = tokio::spawn(crate::dispatcher::hooks::hearing(b.stage.app.clone()));
+    let active = || b.stage.app.dispatcher.take_active(&b.stage.key());
+    b.hook("UserPromptSubmit", json!({"turn": "a1", "prompt": "<task-notification>", "own": true})).await;
+    comes(&b, "a turn of the task's", |_| b.stage.app.dispatcher.active.lock().get(&b.stage.key()) == Some(&true)).await;
+    b.hook("Stop", json!({"turn": "a1"})).await;
+    comes(&b, "it is over", |r| r.turn_ended).await;
+    b.later();
+    b.ask(json!({})).await.unwrap();
+    b.prompts(1).await;
+    let run = b.stage.app.tasks.with(|tx| runs::by_id(tx, &id)).unwrap();
+    let (server, pane) = (&b.stage.app.tmux.local, &b.stage.pane);
+    let nudge = crate::dispatcher::gate::deliver_within(&b.stage.app, &run, server, pane, "Your result?", false, crate::dispatcher::firstprompt::Scope::Result).await;
+    assert_eq!(nudge.unwrap_err().to_string(), "its project's Boss waits for a report of it");
+    let closed = crate::dispatcher::acts::close(&b.stage.app, &run, (server, pane), "Closed.", true, std::time::Instant::now(), |_, _| Ok(true)).await;
+    assert_eq!(closed.unwrap().as_deref(), Some("its project's Boss waits for a report of it"));
+    assert_eq!(b.stage.app.tasks.with(|tx| tx.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0)).map_err(sql)).unwrap(), 0);
+    active();
+    b.begins("t2").await;
+    b.hook("PreToolUse", json!({"turn": "t2", "tool": "Bash"})).await;
+    comes(&b, "the report's tool runs", |r| r.report_turn && r.open_tools == 1).await;
+    assert_eq!(active(), (false, false));
+    // its Boss is turned off meanwhile: its failure is no task's still
+    b.stage.app.tasks.with(|tx| seat::change(tx, "billing", &Change { on: Some(false), ..Change::default() })).unwrap();
+    b.hook("StopFailure", json!({"turn": "t2", "error": "rate_limit"})).await;
+    comes(&b, "it failed", |r| r.turn_ended).await;
+    assert_eq!((b.stage.app.tasks.with(|tx| ops::get(tx, &task)).unwrap().status.as_str(), b.told()), ("IN PROGRESS", vec![]));
     hearing.abort();
 }
 

@@ -121,10 +121,14 @@ impl Delivery<'_> {
 /// the caller knows the agent has started. A run that is the Boss's work hears that a landing is not its to begin
 /// (terminum-boss.md AC-327), by what the owner said of production now: read once nothing else types there.
 pub async fn deliver(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool) -> Result<(), Miss> {
+    deliver_within(app, run, server, pane, text, first, super::firstprompt::Scope::Human).await
+}
+
+pub(super) async fn deliver_within(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool, scope: super::firstprompt::Scope) -> Result<(), Miss> {
     let _held = server.typing(pane).lock_owned().await;
     let (id, project, words) = (run.id.clone(), run.project.clone(), text.to_string());
     let text = crate::tasks::api::snapshot(app, move |tx| led::with_line(tx, &project, &id, &words)).await.map_err(other)?;
-    deliver_locked(app, run, server, pane, &text, Delivery::Normal { first, scope: super::firstprompt::Scope::Human }).await
+    deliver_locked(app, run, server, pane, &text, Delivery::Normal { first, scope }).await
 }
 
 pub(super) async fn deliver_scoped(app: &Shared, run: &Run, server: &Server, pane: &str, text: &str, first: bool, scope: super::firstprompt::Scope) -> Result<(), Miss> {
@@ -210,6 +214,8 @@ async fn empty_box(server: &Server, pane: &str, kind: &str) -> Result<(), Miss> 
 pub(super) struct Admitted<'a> {
     pub mark: Option<&'a str>,
     pub turn: Option<&'a str>,
+    /// the turn mark as the caller saw it, "" for none, whoever admitted: tmux judges it with the paste and the Enter
+    pub stood: Option<&'a str>,
     /// the conversation the pane holds: another's hooks heard since let nothing in
     pub asker: Option<&'a str>,
 }
@@ -360,8 +366,8 @@ impl Open<'_> {
         let before = |miss| Undelivered { miss, pasted: false, lasting: false };
         self.busy().map_err(before)?;
         let client = self.server.client(self.pane).ok_or_else(|| before(other("tmux does not answer")))?;
-        let Admitted { mark, turn, .. } = self.by;
-        let to = Target { pane: self.pane, client: &client, mark: (RUN, mark.unwrap_or("")), agent_live: mark.is_some(), command: Some(&self.command), kind: self.kind, first: false, turn };
+        let Admitted { mark, turn, stood, .. } = self.by;
+        let to = Target { pane: self.pane, client: &client, mark: (RUN, mark.unwrap_or("")), agent_live: mark.is_some(), command: Some(&self.command), kind: self.kind, first: false, turn: turn.or(stood) };
         let (this, also) = (&self, &also);
         let (entered, pasted) = paste_and_enter(self.app, self.server, self.text, to, who, move |_| async move {
             this.busy()?;

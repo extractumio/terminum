@@ -48,6 +48,11 @@ pub(super) fn start_deferred(app: &Shared, id: String, actions: Vec<Later>) -> O
 /// then it stays and says so (AC-125, AC-131).
 pub(super) async fn close(app: &Shared, run: &Run, (server, pane): (&Arc<Server>, &str), words: &str, keep: bool, at: Instant, still: fn(&rusqlite::Transaction, &Run) -> Result<bool, String>) -> Result<Option<String>, String> {
     start::is_marked(server, pane, &run.id).await?;
+    let id = run.id.clone();
+    // a report asked of it waits for its end, whatever its hooks said until now (terminum-boss.md AC-334)
+    if store(app, move |tx| Ok(super::report::unasked(tx, &id))).await?.is_err() {
+        return Ok(Some(super::report::ASKED.into()));
+    }
     if keep {
         let rows = server.run(format!("capture-pane -p -S -200 -t {pane}")).await.unwrap_or_default();
         let text = crate::sent::redact(&rows.join("\n"));
@@ -67,8 +72,7 @@ pub(super) async fn close(app: &Shared, run: &Run, (server, pane): (&Arc<Server>
     let wanted = run.id.clone();
     if !store(app, move |tx| {
         let r = runs::by_id(tx, &wanted)?;
-        // a report asked of it waits for its end, whatever its hooks said until now (terminum-boss.md AC-334)
-        Ok(still(tx, &r)? && !super::pool::others_open(tx, &r)? && !super::report::since_last_walk(tx, &r, ops::now())?.1)
+        Ok(still(tx, &r)? && !super::pool::others_open(tx, &r)? && super::report::unasked(tx, &r.id).is_ok())
     }).await? {
         return Ok(Some("it is no longer idle".into()));
     }
@@ -242,7 +246,7 @@ pub(super) async fn do_later(app: &Shared, l: Later) {
             let text = if l.run.review { words::nudge(&task) } else { plan::nudge_words(&task) };
             // its hour starts once it went; a miss (a draft, a mode, a turn begun) is asked again by a later walk, and
             // an hour of nothing ends it all the same (AC-123)
-            let mark: fn(&mut Run) = if gate::deliver(app, &l.run, &server, &pane, &text, false).await.is_ok() {
+            let mark: fn(&mut Run) = if gate::deliver_within(app, &l.run, &server, &pane, &text, false, super::firstprompt::Scope::Result).await.is_ok() {
                 |r| if r.idle_for >= plan::NUDGE { (r.nudged, r.idle_for) = (r.nudged + 1, 0) }
             } else {
                 |r| r.nudge_turn = false

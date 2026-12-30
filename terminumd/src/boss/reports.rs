@@ -55,6 +55,8 @@ pub(super) struct Open {
     goes_on: bool,
     /// the background work that ran as it was asked, by the agent's own IDs
     before: String,
+    /// nobody is told of it
+    silent: bool,
 }
 
 /// Where a report stands: in this conversation's transcript, that turn's words.
@@ -65,16 +67,16 @@ pub(crate) struct Place {
     pub of: Of,
 }
 
-const OPENS: &str = "SELECT a.life, l.pane_key, a.project, a.conversation, a.title, a.asked_at, a.turn, a.began_at, a.held_at, a.goes_on, a.before
+const OPENS: &str = "SELECT a.life, l.pane_key, a.project, a.conversation, a.title, a.asked_at, a.turn, a.began_at, a.held_at, a.goes_on, a.before, a.silent
     FROM boss_asks a JOIN session_lives l ON l.id = a.life";
 
 fn of_row(r: &rusqlite::Row) -> rusqlite::Result<Open> {
-    Ok(Open { life: r.get(0)?, key: r.get(1)?, project: r.get(2)?, conversation: r.get(3)?, title: r.get(4)?, at: r.get(5)?, turn: r.get(6)?, began: r.get(7)?, held: r.get(8)?, goes_on: r.get(9)?, before: r.get(10)? })
+    Ok(Open { life: r.get(0)?, key: r.get(1)?, project: r.get(2)?, conversation: r.get(3)?, title: r.get(4)?, at: r.get(5)?, turn: r.get(6)?, began: r.get(7)?, held: r.get(8)?, goes_on: r.get(9)?, before: r.get(10)?, silent: r.get(11)? })
 }
 
 /// Whether a report is asked of the session in pane `key`, and `project`'s Boss was not told of its end yet.
 pub(crate) fn asked(tx: &Transaction, project: &str, key: &str) -> Result<bool, String> {
-    tx.query_row("SELECT EXISTS (SELECT 1 FROM session_lives l WHERE l.pane_key = ?2 AND l.gone = 0 AND (EXISTS (SELECT 1 FROM boss_asks a WHERE a.life = l.id)
+    tx.query_row("SELECT EXISTS (SELECT 1 FROM session_lives l WHERE l.pane_key = ?2 AND l.gone = 0 AND (EXISTS (SELECT 1 FROM boss_asks a WHERE a.life = l.id AND a.silent = 0)
         OR EXISTS (SELECT 1 FROM boss_wakes w JOIN session_stays s ON s.id = w.stay WHERE w.project = ?1 AND w.kind = 'report' AND w.state = 'waiting' AND s.life = l.id)))",
         (project, key), |r| r.get(0)).map_err(sql)
 }
@@ -95,10 +97,9 @@ pub(crate) fn stands(tx: &Transaction, text: &Kept, begun: bool) -> Result<Resul
         let open = tx.query_row(&format!("SELECT EXISTS (SELECT 1 FROM boss_asks WHERE life = {life})"), [text.facts.stay], |r| r.get::<_, bool>(0)).map_err(sql)?;
         return Ok(if open { Ok(()) } else { Err(Missed::CalledOff("another prompt came first".into())) });
     }
-    // one asked of it in another pane, where it was before
-    let there: Option<Open> = tx.query_row(&format!("{OPENS} JOIN conversations c ON c.id = a.conversation WHERE c.session = ?2 AND a.life <> {life}"), (text.facts.stay, &text.facts.conversation), of_row).optional().map_err(sql)?;
-    if let Some(there) = there {
-        close(tx, &there, End::Gone, false, now_ms())?;
+    // one asked of it in another pane, where it was before, and one that nobody waits for
+    for before in rows(tx, &format!("{OPENS} JOIN conversations c ON c.id = a.conversation WHERE c.session = ?2 AND a.life <> {life} OR a.life = {life} AND a.silent = 1"), (text.facts.stay, &text.facts.conversation), of_row)? {
+        close(tx, &before, End::Gone, false, now_ms())?;
     }
     let made = tx.execute(&format!("INSERT INTO boss_asks (life, project, conversation, title, asked_at, before)
         SELECT {life}, ?2, c.id, ?3, ?4, coalesce((SELECT t.background FROM last_turns t WHERE t.conversation = c.id), '[]') FROM conversations c WHERE c.session = ?5 AND EXISTS (SELECT 1 FROM conversation_runs r WHERE r.conversation = c.id AND r.life = {life}) LIMIT 1"),
@@ -126,20 +127,14 @@ pub(crate) async fn answers(app: &Shared, key: &str, ev: &Value) -> bool {
     })
 }
 
-/// The owner turned `project`'s Boss off: nobody waits for its reports.
+/// The owner turned `project`'s Boss off: nobody waits for its reports, and those asked are no work of a run's still.
 pub(super) fn turned_off(tx: &Transaction, project: &str) -> Result<(), String> {
-    rows(tx, &format!("{OPENS} WHERE a.project = ?1"), [project], of_row)?.iter().try_for_each(|open| over_with(tx, open, now_ms()))
+    tx.execute("UPDATE boss_asks SET silent = 1 WHERE project = ?1", [project]).map(drop).map_err(sql)
 }
 
-/// Session `life` left `project`: what its Boss asked of it goes, untold.
+/// Session `life` left `project`: its Boss is not told of it any more.
 pub(super) fn left(tx: &Transaction, project: &str, life: i64) -> Result<(), String> {
-    rows(tx, &format!("{OPENS} WHERE a.project = ?1 AND a.life = ?2"), (project, life), of_row)?.iter().try_for_each(|open| over_with(tx, open, now_ms()))
-}
-
-/// The request is over: the time its turn took is no work of a run's.
-fn over_with(tx: &Transaction, open: &Open, at: i64) -> Result<(), String> {
-    tx.execute("DELETE FROM boss_asks WHERE life = ?1", [open.life]).map_err(sql)?;
-    open.began.map_or(Ok(()), |began| crate::dispatcher::reported(tx, &open.key, began, at))
+    tx.execute("UPDATE boss_asks SET silent = 1 WHERE project = ?1 AND life = ?2", (project, life)).map(drop).map_err(sql)
 }
 
 fn open(tx: &Transaction, conversation: i64) -> Result<Option<Open>, String> {
@@ -174,6 +169,8 @@ pub(super) fn turned(tx: &Transaction, conversation: i64, turn: &str, how: Optio
         (Some(ITS_OWN), None) => Ok(()),
         // its background work ended, and the agent goes on by itself
         (Some(ITS_OWN), Some(_)) if open.goes_on => takes(tx),
+        // begun by its pane's mark alone, whose hook comes before its event: whose it is, that says
+        (None, turn) if how.is_none() && (turn.is_none() || open.goes_on) => Ok(()),
         _ => close(tx, &open, End::Prompted, false, at),
     }
 }
@@ -184,7 +181,13 @@ pub(super) fn gone(tx: &Transaction, conversation: i64, at: i64) -> Result<(), S
 }
 
 fn close(tx: &Transaction, open: &Open, how: End, asks: bool, at: i64) -> Result<(), String> {
-    over_with(tx, open, at)?;
+    tx.execute("DELETE FROM boss_asks WHERE life = ?1", [open.life]).map_err(sql)?;
+    if let Some(began) = open.began {
+        crate::dispatcher::reported(tx, &open.key, began, at)?;     // the time it took is no work of a run's
+    }
+    if open.silent {
+        return Ok(());
+    }
     let place = open.turn.clone().map(|turn| Place { conversation: open.conversation, of: Of { turn, at, until: open.held } });
     if how == End::Given && let Some(place) = &place {
         tx.execute("INSERT INTO boss_sessions (project, life, report) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET report = ?3", (&open.project, open.life, json!(place).to_string())).map_err(sql)?;
@@ -192,14 +195,13 @@ fn close(tx: &Transaction, open: &Open, how: End, asks: bool, at: i64) -> Result
     wakes::reported(tx, open, matches!(how, End::Given | End::Failed), json!({"how": how, "asks": asks, "place": place, "asked": open.at, "title": open.title}), at)
 }
 
-/// The open requests of `project` that no hook closes, and how each is over: its session closed, or holds another
-/// conversation now, or that one went on in another pane, or 30 minutes passed.
-fn over(tx: &Transaction, project: &str, now: i64) -> Result<Vec<(Open, End)>, String> {
-    let all = rows(tx, &format!("{OPENS} WHERE a.project = ?1"), [project], of_row)?;
-    all.into_iter().filter_map(|open| {
-        let there = tx.query_row("SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.life = ?1 AND s.project = ?2 AND s.ended_at IS NULL AND l.gone = 0)
-            AND ?3 = (SELECT conversation FROM conversation_runs WHERE life = ?1 ORDER BY id DESC LIMIT 1)
-            AND ?1 = (SELECT life FROM conversation_runs WHERE conversation = ?3 ORDER BY id DESC LIMIT 1)", (open.life, project, open.conversation), |r| r.get::<_, bool>(0)).map_err(sql);
+/// The open requests that no hook closes, and how each is over: its session closed, or holds another conversation now, or
+/// that one went on in another pane, or 30 minutes passed.
+fn over(tx: &Transaction, now: i64) -> Result<Vec<(Open, End)>, String> {
+    rows(tx, OPENS, [], of_row)?.into_iter().filter_map(|open| {
+        let there = tx.query_row("SELECT EXISTS (SELECT 1 FROM session_stays s JOIN session_lives l ON l.id = s.life WHERE s.life = ?1 AND s.ended_at IS NULL AND l.gone = 0)
+            AND ?2 IS (SELECT conversation FROM conversation_runs WHERE life = ?1 ORDER BY id DESC LIMIT 1)
+            AND ?1 IS (SELECT life FROM conversation_runs WHERE conversation = ?2 ORDER BY id DESC LIMIT 1)", (open.life, open.conversation), |r| r.get::<_, bool>(0)).map_err(sql);
         match there {
             Err(error) => Some(Err(error)),
             Ok(false) => Some(Ok((open, End::Gone))),
@@ -208,28 +210,29 @@ fn over(tx: &Transaction, project: &str, now: i64) -> Result<Vec<(Open, End)>, S
     }).collect()
 }
 
-/// Whether a request of `project` is over with no hook's word (`pass`).
-pub(super) fn is_over(tx: &Transaction, project: &str, now: i64) -> Result<bool, String> {
-    Ok(!over(tx, project, now)?.is_empty())
+fn pass(tx: &Transaction, now: i64) -> Result<(), String> {
+    over(tx, now)?.iter().try_for_each(|(open, how)| close(tx, open, *how, false, now))
 }
 
-pub(super) fn pass(tx: &Transaction, project: &str, now: i64) -> Result<(), String> {
-    over(tx, project, now)?.iter().try_for_each(|(open, how)| close(tx, open, *how, false, now))
-}
-
-/// The requests of `project` whose turn runs and failed on its screen alone: Codex has no hook for a failure.
-pub(super) async fn failed_there(app: &Shared, project: &str) -> Result<(), String> {
-    let project = project.to_string();
-    let running = snapshot(app, move |tx| rows(tx, "SELECT l.pane_key, c.agent, c.session, a.turn FROM boss_asks a JOIN session_lives l ON l.id = a.life JOIN conversations c ON c.id = a.conversation WHERE a.project = ?1 AND a.turn IS NOT NULL",
-        [&project], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))).await?;
-    let failed: Vec<_> = running.into_iter().filter(|(key, ..)| crate::dispatcher::failed_there(app, key)).collect();
-    if failed.is_empty() {
-        return Ok(());
+/// The beat's look at every open request: one over with no hook's word is closed. Whether one is open still.
+pub(super) async fn look(app: &Shared) -> Result<bool, String> {
+    let open = |tx: &Transaction| rows(tx, "SELECT l.pane_key, c.agent, c.session, a.turn FROM boss_asks a JOIN session_lives l ON l.id = a.life JOIN conversations c ON c.id = a.conversation", [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?)));
+    let opens = snapshot(app, open).await?;
+    if opens.is_empty() {
+        return Ok(false);
     }
-    for (_, agent, session, turn) in failed {
-        lives::push(app, Said::Over(lives::Over { agent, session, end: lives::End::Turn(turn, "failed"), running: Vec::new(), at: now_ms() }));
+    // Codex has no hook for a failure: its screen's is that turn's end
+    for (key, agent, session, turn) in opens {
+        if let Some(turn) = turn.filter(|_| crate::dispatcher::failed_there(app, &key)) {
+            lives::push(app, Said::Over(lives::Over { agent, session, end: lives::End::Turn(turn, "failed"), running: Vec::new(), at: now_ms() }));
+        }
     }
-    lives::caught_up(app).await
+    lives::caught_up(app).await?;
+    if !snapshot(app, |tx| over(tx, now_ms())).await?.is_empty() {
+        store(app, |tx| pass(tx, now_ms())).await?;
+    }
+    Ok(!snapshot(app, open).await?.is_empty())
 }
 
 /// Whether the own turn `turn`, which the agent of `session` began, goes on with a report that its first turn gave not whole.

@@ -56,13 +56,36 @@ async fn ac334_the_last_report_is_in_get_session_beside_the_last_words() {
 async fn ac334_what_a_cold_session_would_read_again_is_the_context_of_its_last_message() {
     let b = Billing::new("ask-size");
     b.two();
-    let source = || b.app.tasks.with(|tx| last(tx, ONE)).unwrap().source;
+    let of = |session: &str, now: i64| b.app.tasks.with(|tx| cold_one(tx, session, now)).unwrap();
+    b.app.tasks.with(|tx| tx.execute_batch("UPDATE conversations SET turned_at = 1; UPDATE last_turns SET how = 'ended'").map_err(sql)).unwrap();
+    let source = || of(ONE, i64::MAX).unwrap();
     assert_eq!(size(&b.app, SEVEN, source()).await, None, "its model said nothing of it");
     let mut told = says(70, "Counted.", "end_turn");
     told["message"]["usage"] = json!({"input_tokens": 1_000, "cache_read_input_tokens": 300_000, "cache_creation_input_tokens": 9_000, "output_tokens": 50});
     b.lab.add(&b.lab.claude(ONE), &[told]);
     assert_eq!(size(&b.app, SEVEN, source()).await, Some(310_000));
-    assert!(b.app.tasks.with(|tx| last(tx, THREE)).unwrap().source.is_none());
+    assert!(of(THREE, i64::MAX).is_none(), "the store does not know it");
+}
+
+/// When its last turn was is known once its agent ended too; a conversation is new only where it was heard from its beginning on.
+#[tokio::test]
+async fn ac334_a_resumed_conversation_is_cold_by_its_last_turn_and_a_new_one_is_not() {
+    let b = Billing::new("ask-resumed");
+    let heard = |session: &str, began: Began, at: i64| Heard { key: SEVEN.into(), agent: "claude".into(), session: session.into(), path: "/t/x".into(), began, turn: None, at };
+    b.app.tasks.with(|tx| {
+        let cold = |tx: &rusqlite::Transaction, session: &str, now: i64| Ok::<_, String>(cold_one(tx, session, now)?.is_some());
+        lives::heard(tx, &heard("s-new", Began::Anew, 1000))?;
+        assert!(!cold(tx, "s-new", i64::MAX)?, "it has nothing to read again");
+        lives::heard(tx, &heard("s-old", Began::Before, 1000))?;
+        assert!(cold(tx, "s-old", 1000)?, "nobody knows when it last had a turn");
+        lives::heard(tx, &Heard { turn: Some(("p1".into(), "human".into())), ..heard("s-new", Began::Before, 2000) })?;
+        assert!(!cold(tx, "s-new", i64::MAX)?, "at work: the gate says that");
+        lives::ended(tx, &Over { agent: "claude".into(), session: "s-new".into(), end: End::Turn("p1".into(), "ended"), running: Vec::new(), at: 3000 })?;
+        lives::ended(tx, &Over { agent: "claude".into(), session: "s-new".into(), end: End::Agent, running: Vec::new(), at: 4000 })?;
+        lives::heard(tx, &heard("s-new", Began::Before, 5000))?;
+        assert_eq!((cold(tx, "s-new", 3000 + COLD / scale() - 1)?, cold(tx, "s-new", 3000 + COLD / scale())?), (false, true));
+        Ok(())
+    }).unwrap();
 }
 
 #[test]

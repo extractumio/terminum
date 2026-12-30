@@ -242,10 +242,13 @@ async fn beat(app: &Shared) -> Result<bool, String> {
     let live: Vec<Seat> = seats.into_iter().filter(|s| s.state != State::Off).collect();
     let left = chapters::orphans(app, &live).await;
     if live.is_empty() {
-        return Ok(left);
+        return Ok(reports::look(app).await? || left);
     }
     let panes = panes(&app.tmux.local).await;
     lives::marked(app, panes.as_deref().unwrap_or_default());
+    if let Err(error) = reports::look(app).await {
+        tracing::warn!(event = "boss.reports", %error);
+    }
     // side by side: one seat's exit takes seconds, and no other project's Boss waits for it
     let acted = futures_util::future::join_all(live.iter().map(|s| async {
         let seen = seen(s, &app.tmux.local, panes.as_deref());

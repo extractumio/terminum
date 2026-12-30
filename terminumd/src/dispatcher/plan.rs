@@ -60,9 +60,9 @@ pub struct Facts {
     pub failed: Option<String>,
     /// activity since the last walk (§9)
     pub active: bool,
-    /// a human typed there since
-    pub human: bool,
-    /// it gives a project's Boss a report (terminum-boss.md AC-334)
+    /// some of it is surely no report's: a human's key, a hook of another turn
+    pub sure: bool,
+    /// a project's Boss waits for a report of it (terminum-boss.md AC-334)
     pub reporting: bool,
     /// a program other than the agent and its shell runs in the pane
     pub program: Option<String>,
@@ -238,7 +238,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
         if run.idle_for >= NOTHING {
             let words = if run.nudged > 0 { "No result from the agent within an hour of Dispatcher's request." } else { "No activity for 60 minutes and no result from the agent." };
             acts.push(Act::Fail { cause: Cause::Interrupted, words: words.into() });
-        } else if run.turn_ended && run.idle_for >= NUDGE && run.nudged < NUDGES && !(run.nudged > 0 && run.nudge_turn) {
+        } else if run.turn_ended && !f.reporting && run.idle_for >= NUDGE && run.nudged < NUDGES && !(run.nudged > 0 && run.nudge_turn) {
             run.nudge_turn = true;
             acts.push(Act::Nudge);
         }
@@ -301,7 +301,7 @@ pub fn step(run: &mut Run, f: &Facts) -> Vec<Act> {
             run.closing_for += f.dt;
         }
         let idle = f.exit.is_some() || (f.alive && run.turn_ended);
-        if run.closing_for >= super::close_after() && !f.others_open && f.waiting.is_none() && idle {
+        if run.closing_for >= super::close_after() && !f.reporting && !f.others_open && f.waiting.is_none() && idle {
             if let Some(program) = &f.program {
                 run.state = Phase::Left;
                 acts.push(Act::Say(format!("Session left open: {program} runs in it")));

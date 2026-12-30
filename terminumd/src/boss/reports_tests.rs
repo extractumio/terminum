@@ -80,11 +80,11 @@ async fn ac334_another_prompt_its_agent_s_end_and_thirty_minutes_close_it_and_sa
     assert_eq!(close("report-human", &|tx| { runs(tx)?; prompt(tx, "p2", "human", NOW + 5) }), one("prompted", Some("r1")));
     assert_eq!(close("report-first", &|tx| prompt(tx, "p2", "human", NOW + 1)), one("prompted", None), "a human's came before it");
     assert_eq!(close("report-agent", &|tx| { runs(tx)?; said_over(tx, "one", lives::End::Agent, NOW + 5) }), one("gone", Some("r1")));
-    assert_eq!(close("report-closed", &|tx| { runs(tx)?; members(tx, &[SEAT], &[], NOW + 5)?; pass(tx, "b", (NOW + 6) * 1000) }), one("gone", Some("r1")));
-    assert_eq!(close("report-soon", &|tx| { runs(tx)?; pass(tx, "b", NOW * 1000 + OPEN / scale() - 1) }), vec![], "not yet");
+    assert_eq!(close("report-closed", &|tx| { runs(tx)?; members(tx, &[SEAT], &[], NOW + 5)?; pass(tx, (NOW + 6) * 1000) }), one("gone", Some("r1")));
+    assert_eq!(close("report-soon", &|tx| { runs(tx)?; pass(tx, NOW * 1000 + OPEN / scale() - 1) }), vec![], "not yet");
     // one that ends later is told as any other turn's end is (AC-323)
-    assert_eq!(close("report-later", &|tx| { runs(tx)?; pass(tx, "b", NOW * 1000 + OPEN / scale())?; ends(tx, "one", "r1", "ended", NOW + 1900)?; assert!(!holds(tx, "b", 1, "r1")?); Ok(()) }), one("late", Some("r1")));
-    assert_eq!(close("report-late", &|tx| { runs(tx)?; assert!(is_over(tx, "b", NOW * 1000 + OPEN / scale())?); pass(tx, "b", NOW * 1000 + OPEN / scale()) }), one("late", Some("r1")));
+    assert_eq!(close("report-later", &|tx| { runs(tx)?; pass(tx, NOW * 1000 + OPEN / scale())?; ends(tx, "one", "r1", "ended", NOW + 1900)?; assert!(!holds(tx, "b", 1, "r1")?); Ok(()) }), one("late", Some("r1")));
+    assert_eq!(close("report-late", &|tx| { runs(tx)?; assert!(!over(tx, NOW * 1000 + OPEN / scale())?.is_empty()); pass(tx, NOW * 1000 + OPEN / scale()) }), one("late", Some("r1")));
     // no other prompt than its own: the agent went on by itself before the words came to it, and an older turn's end came late
     assert_eq!(close("report-behind", &|tx| { prompt(tx, "a1", ITS_OWN, NOW + 1)?; ends(tx, "one", "a1", "ended", NOW + 2) }), vec![]);
 }
@@ -141,12 +141,25 @@ async fn ac334_a_conversation_resumed_in_another_pane_closes_its_request() {
         ask(tx, NOW)?;
         prompt(tx, "r1", REPORT, NOW + 1)?;
         lives::heard(tx, &Heard { key: EIGHT.into(), agent: "claude".into(), session: "one".into(), path: "/t/one".into(), began: Began::Before, turn: None, at: (NOW + 5) * 1000 })?;
-        assert!(is_over(tx, "b", (NOW + 6) * 1000)?);
+        assert!(!over(tx, (NOW + 6) * 1000)?.is_empty());
         let there = text(tx)?;
         let there = Kept { key: EIGHT.into(), facts: Facts { stay: lives::stay(tx, EIGHT)?, ..there.facts }, ..there };
         assert_eq!(stands(tx, &there, false)?, Ok(()), "before the beat that would close it");
         assert_eq!(told(tx)?, one("gone", Some("r1")));
         assert_eq!(rows(tx, "SELECT l.pane_key FROM boss_asks a JOIN session_lives l ON l.id = a.life", [], |r| r.get::<_, String>(0))?, [EIGHT]);
+        Ok(())
+    }).unwrap();
+}
+
+/// It went on in a pane of no project: that has no life to compare with.
+#[tokio::test]
+async fn ac334_a_conversation_resumed_in_a_pane_of_no_project_closes_its_request() {
+    billing("report-nobodys").tasks.with(|tx| {
+        ends(tx, "one", "p1", "ended", NOW - 400)?;
+        ask(tx, NOW)?;
+        lives::heard(tx, &Heard { key: "tmux:local:t:%8".into(), agent: "claude".into(), session: "one".into(), path: "/t/one".into(), began: Began::Before, turn: None, at: (NOW + 5) * 1000 })?;
+        pass(tx, (NOW + 6) * 1000)?;
+        assert_eq!(told(tx)?, one("gone", None));
         Ok(())
     }).unwrap();
 }
@@ -166,9 +179,9 @@ async fn ac334_a_question_the_store_alone_knows_of_is_not_cleared() {
 #[tokio::test]
 async fn ac334_a_turn_that_failed_on_its_screen_alone_closes_its_request() {
     let app = billing("report-screen");
-    app.tasks.with(|tx| { ends(tx, "one", "p1", "ended", NOW - 400)?; ask(tx, NOW) }).unwrap();
+    app.tasks.with(|tx| { ends(tx, "one", "p1", "ended", NOW - 400)?; ask(tx, now_ms() / 1000) }).unwrap();
     let listed = |state: &str| *app.layout.write() = json!([{"items": [{"id": SEVEN, "state": state, "why": "rate limit"}]}]);
-    let how = async || { failed_there(&app, "b").await.unwrap(); app.tasks.with(told).unwrap() };
+    let how = async || { look(&app).await.unwrap(); app.tasks.with(told).unwrap() };
     listed("failed");
     assert_eq!(how().await, vec![], "the failure of a turn before it");
     app.tasks.with(|tx| prompt(tx, "r1", REPORT, NOW + 1)).unwrap();
@@ -194,13 +207,13 @@ async fn ac334_its_prompt_is_the_one_an_open_request_waits_for() {
 }
 
 #[tokio::test]
-async fn ac334_the_boss_turned_off_and_a_session_gone_to_another_project_leave_no_request() {
+async fn ac334_a_session_gone_to_another_project_takes_its_request_and_its_wake_with_it() {
     let app = billing("report-left");
     app.tasks.with(|tx| {
         ends(tx, "one", "p1", "ended", NOW - 400)?;
         ask(tx, NOW)?;
         members(tx, &[SEAT], &[SEVEN], NOW + 5)?;
-        assert_eq!((told(tx)?, is_over(tx, "b", (NOW + 6) * 1000)?), (vec![], false), "it is Payroll's: nothing of it is told");
+        assert!(told(tx)?.is_empty() && over(tx, (NOW + 6) * 1000)?.is_empty() && !asked(tx, "b", SEVEN)?, "it is Payroll's: nothing of it is told");
         members(tx, &[SEAT, SEVEN], &[], NOW + 10)?;
         // one closed before it left is not told to the Boss it came back to either
         ask(tx, NOW + 11)?;
@@ -211,11 +224,55 @@ async fn ac334_the_boss_turned_off_and_a_session_gone_to_another_project_leave_n
         members(tx, &[SEAT], &[SEVEN], NOW + 14)?;
         members(tx, &[SEAT, SEVEN], &[], NOW + 15)?;
         assert_eq!(waits(tx)?, Vec::<String>::new());
-        ask(tx, NOW + 21)?;
-        turned_off(tx, "b")?;
-        assert!(!asked(tx, "b", SEVEN)?);
         Ok(())
     }).unwrap();
+}
+
+/// Turned off between the Enter and the prompt's hook: that turn is a report's still, and nobody is told of its end.
+#[tokio::test]
+async fn ac334_the_boss_turned_off_is_told_nothing_and_the_turn_stays_a_report_s() {
+    billing("report-off").tasks.with(|tx| {
+        ends(tx, "one", "p1", "ended", NOW - 400)?;
+        let open = |tx: &Transaction| rows(tx, "SELECT turn FROM boss_asks", [], |r| r.get::<_, Option<String>>(0));
+        ask(tx, NOW)?;
+        turned_off(tx, "b")?;
+        prompt(tx, "r1", REPORT, NOW + 1)?;
+        assert_eq!((open(tx)?, asked(tx, "b", SEVEN)?), (vec![Some("r1".into())], false));
+        ends(tx, "one", "r1", "ended", NOW + 20)?;
+        assert_eq!((open(tx)?, told(tx)?), (vec![], vec![]));
+        // one with no end closes by its time as ever, and one asked by the Boss turned on again takes its place
+        ask(tx, NOW + 100)?;
+        turned_off(tx, "b")?;
+        pass(tx, (NOW + 100) * 1000 + OPEN / scale())?;
+        assert_eq!((open(tx)?, told(tx)?), (vec![], vec![]));
+        ask(tx, NOW + 200)?;
+        turned_off(tx, "b")?;
+        ask(tx, NOW + 210)?;
+        assert!(asked(tx, "b", SEVEN)? && told(tx)?.is_empty());
+        Ok(())
+    }).unwrap();
+}
+
+/// A prompt's hook marks its pane before it posts the event: a beat between the two hears of a turn that nobody named yet.
+#[tokio::test]
+async fn ac334_a_turn_known_by_its_mark_alone_waits_for_its_hook_to_say_whose_it_is() {
+    for (sender, how) in [(REPORT, "given"), ("human", "prompted")] {
+        billing(&format!("report-marked-{how}")).tasks.with(|tx| {
+            let begun = |tx: &Transaction, turn: &str, at| said_over(tx, "one", lives::End::Begun(turn.into()), at);
+            ends(tx, "one", "p1", "ended", NOW - 400)?;
+            ask(tx, NOW)?;
+            begun(tx, "r1", NOW + 1)?;
+            assert_eq!(told(tx)?, vec![], "whose it is, its hook says");
+            prompt(tx, "r1", sender, NOW + 1)?;
+            // the same for the turn its own background work begins
+            leaves(tx, "r1", &["tests"], NOW + 10)?;
+            begun(tx, "a1", NOW + 20)?;
+            prompt(tx, "a1", ITS_OWN, NOW + 20)?;
+            ends(tx, "one", "a1", "ended", NOW + 30)?;
+            assert_eq!(told(tx)?, one(how, (sender == REPORT).then_some("a1")));
+            Ok(())
+        }).unwrap();
+    }
 }
 
 #[tokio::test]

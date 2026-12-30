@@ -66,7 +66,7 @@ pub struct Request {
 }
 
 /// Two clocks this near are one: a request's own way counts in what is seen of the other, and changes from call to call.
-const SAME_CLOCK_MS: i64 = 1500;
+pub(super) const SAME_CLOCK_MS: i64 = 1500;
 
 /// How far another machine's clock is before this one's, given what one reads as the other's word comes: in whole
 /// seconds, so what one call answers is where the next looks for it.

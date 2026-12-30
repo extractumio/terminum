@@ -26,6 +26,14 @@ pub(super) fn since_last_walk(tx: &Transaction, run: &Run, now: i64) -> Result<(
     Ok(((kept + runs + 999) / 1000, open.is_some()))
 }
 
+pub(super) const ASKED: &str = "its project's Boss waits for a report of it";
+
+/// That no report is asked of run `id`'s session.
+pub(super) fn unasked(tx: &Transaction, id: &str) -> Result<(), String> {
+    let run = runs::by_id(tx, id)?;
+    if since_last_walk(tx, &run, run.last_walk)?.1 { Err(ASKED.into()) } else { Ok(()) }
+}
+
 /// The same for the walk that is made now, which counts it no more.
 pub(super) fn take_since_last_walk(tx: &Transaction, run: &Run, now: i64) -> Result<(i64, bool), String> {
     let of = since_last_walk(tx, run, now)?;
@@ -42,16 +50,16 @@ impl Facts {
     /// What this walk read of `run`'s pane, without what a report made of it: `took` some of the time since the last one,
     /// is `open` still. `working`: its hooks say it works.
     pub(super) fn without_report(&mut self, run: &mut Run, took: bool, open: bool, working: bool) {
+        self.reporting = open;
         if !run.report_turn {
             return;
         }
-        self.reporting = open;
         // Codex has no hook for a failure: its screen's is that turn's end
         run.turn_ended |= self.failed.is_some() && !working;
         (self.failed, self.waiting) = (None, None);
-        // the last of its work may be seen by the walk after its end; a human's key counts always
+        // the last of its work may be seen by the walk after its end
         if open || took {
-            self.active = self.human;
+            self.active = self.sure;
         }
     }
 }
@@ -85,6 +93,20 @@ mod tests {
         }
     }
 
+    /// Its first turn is over and left work of its own in the background: the Boss waits for its end still.
+    #[test]
+    fn ac334_no_result_is_asked_for_and_no_session_closed_while_the_boss_waits() {
+        for (status, idle_for, closing_for) in [("IN PROGRESS", 3000, 0), ("DONE", 0, 3000), ("WAIT FOR HUMAN", 0, 3000)] {
+            for report_turn in [true, false] {
+                let mut r = Run { idle_for, closing_for, report_turn, ..run(status) };
+                let f = seen(Facts::default(), &mut r, (true, true));
+                assert_eq!(step(&mut r, &f), [], "{status}");
+                let f = seen(Facts::default(), &mut r, (false, false));
+                assert!(matches!(step(&mut r, &f)[..], [Act::Nudge | Act::Close { .. }]), "{status}: once it is over");
+            }
+        }
+    }
+
     #[test]
     fn ac334_after_it_the_clocks_go_on_from_where_they_stood() {
         let mut r = run("IN PROGRESS");
@@ -92,7 +114,7 @@ mod tests {
         assert_eq!((step(&mut r, &f), r.idle_for, r.waited_for, r.budget_used), (vec![], 205, 0, 705), "its last work, and its question, are the report's");
         let f = seen(Facts { active: true, ..Facts::default() }, &mut r, (false, false));
         assert_eq!((step(&mut r, &f), r.idle_for), (vec![], 0), "older work in the background is the run's as before");
-        assert!(seen(Facts { active: true, human: true, ..Facts::default() }, &mut r, (true, true)).active, "a human's key counts always");
+        assert!(seen(Facts { active: true, sure: true, ..Facts::default() }, &mut r, (true, true)).active, "a human's key, and a hook of another turn, count always");
     }
 
     #[test]

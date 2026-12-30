@@ -120,7 +120,7 @@ pub(super) async fn try_typing(app: &Shared, theirs: &Theirs, press: &Press, lat
         Err(why) => return Ok(not_held(why)),
     };
     let typed = if later { Choice::later(&task.id) } else { press.answered.choice.typed(&task.id) };
-    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref(), asker: asker.as_deref() };
+    let by = gate::Admitted { mark: mark.as_deref(), turn: turn.as_deref(), asker: asker.as_deref(), ..Default::default() };
     let open = match gate::open_theirs(app, &server, &pane, by, &typed, since).await {
         Ok(open) => open,
         Err(Undelivered { miss, lasting, .. }) => return Ok(undelivered(&miss, lasting)),
