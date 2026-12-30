@@ -131,7 +131,7 @@ async fn typed(app: &Shared, server: &Arc<Server>, pane: &str, key: &str, text: 
     crate::page::typing::paste_buffer(app, &client, server, pane, text).await?;
     if enter {
         // before Enter, as Dispatcher's gate: its agent's hook may say the prompt before tmux answers (AC-147)
-        app.sent.managers.remember(key, text);
+        crate::dispatcher::will_send(app, crate::dispatcher::By::Manager, key, text).await;
         tokio::time::sleep(BEFORE_ENTER).await;
         client.run(format!("send-keys -t {pane} Enter")).await.map_err(|e| format!("tmux did not take Enter: {e}"))?;
     }

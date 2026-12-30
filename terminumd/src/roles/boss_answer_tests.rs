@@ -325,6 +325,40 @@ async fn ac327_a_schedule_run_by_a_session_the_boss_wrote_to_is_the_boss_s_work(
     assert_eq!(led_run(), Some(true), "kept with its wait, so the run it becomes is held");
 }
 
+/// What such a session makes or changes of a schedule stands in it until a human saves it (AC-327).
+#[tokio::test]
+async fn ac327_a_schedule_made_or_changed_by_a_session_the_boss_wrote_to_holds_its_words() {
+    use super::super::super::tests::MANAGER;
+    use crate::boss::led;
+    use crate::tasks::schedules::{self, Given};
+    let (app, _) = seated("led-schedule-fires");
+    let manager = async |tool: &'static str, args: Value| super::super::super::in_pane(&app, MANAGER, true, false, tool, &args).await.unwrap();
+    let nightly = |title: &str| json!({"title": title, "text": "Check them.", "cron": "0 3 * * *", "agent": "Opus", "budget_minutes": "30"});
+    let led = || app.tasks.with(|tx| Ok(schedules::all(tx)?.into_iter().map(|s| s.led).collect::<Vec<_>>())).unwrap();
+    manager("create_schedule", nightly("Own")).await;
+    let there = Place { conversation: Some("conv-m"), pane: Some(MANAGER) };
+    app.tasks.with(|tx| led::told(tx, "api", there, None, 5)).unwrap();
+    manager("create_schedule", nightly("Made")).await;
+    assert_eq!(led(), [false, true]);
+    manager("update_schedule", json!({"schedule": "SCH-1", "text": "Fix them."})).await;
+    app.tasks.with(|tx| led::prompted(tx, there, 6)).unwrap();
+    manager("update_schedule", json!({"schedule": "SCH-1", "cron": "0 4 * * *"})).await;
+    assert_eq!(led(), [true, true], "the manager's own change since leaves the words that were there");
+    app.tasks.with(|tx| {
+        let was = schedules::all(tx)?.remove(0);
+        let shown = json!({"title": was.title, "body": was.body, "project": was.project, "agent": was.agent, "cron": was.cron, "budget_minutes": 30});
+        schedules::change(tx, crate::tasks::store::HUMAN, &was.id, &Given::of(tx, &shown, 7)?, 7)
+    }).unwrap();
+    assert_eq!(led(), [false, true], "a human saved it as it is");
+    // a human's + Session that took the Boss's words with no conversation known to mark: its run is
+    app.tasks.with(|tx| {
+        let run = runs::add(tx, &runs::Run { project: "api".into(), agent_id: "a1".into(), kind: "claude".into(), ..Default::default() }, &[], runs::Started { by: HUMAN, how: Default::default(), led: true }, 8)?;
+        runs::change(tx, &run, |r| { r.state = runs::Phase::Working; r.pane_key = Some(MANAGER.into()); }).map(drop)
+    }).unwrap();
+    manager("create_schedule", nightly("Of its run")).await;
+    assert_eq!(led(), [false, true, true]);
+}
+
 /// The question is this project's, and a text answers it only in the session that asked.
 #[tokio::test]
 async fn ac326_a_question_is_answered_in_its_own_project_and_session() {

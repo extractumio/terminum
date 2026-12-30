@@ -68,7 +68,7 @@ pub(crate) use hooks::{queue, taking};
 pub(crate) use api::{manager::goes_with, press_integration};
 pub(crate) use design_reviews::no_review_room;
 pub(crate) use report::{failed_there, reported};
-pub(crate) use typed::{same_prompt, Typed};
+pub(crate) use typed::{digest, same_prompt, was_typed, will_send, By, Typed};
 
 /// The integration queue's words for the agent of the live run of Dispatcher's that holds task `id`
 /// (terminum-integration.md AC-192): through the gate while it idles, else with its next hook. False when no such run
@@ -87,8 +87,6 @@ pub use walk::run as walking;
 /// The walk's beat; a gap over GAP adds nothing to a clock (AC-131).
 pub(crate) const BEAT: Duration = Duration::from_secs(30);
 pub(crate) const GAP: i64 = 120;
-/// What terminum typed is known for this long, in seconds: the hook's prompt is matched to it (§9).
-const TYPED_FOR: u64 = 300;
 
 #[derive(Default)]
 pub struct Dispatcher {
@@ -107,8 +105,6 @@ pub struct Dispatcher {
     pub closers: closed::Closers,
     /// hooks' events, in the order they came (AC-131)
     events: hooks::Events,
-    /// what terminum typed, by pane
-    typed: Typed<TYPED_FOR>,
     /// runs whose start is being watched
     starting: Mutex<HashSet<String>>,
     /// runs whose End is under way (acts.rs)
@@ -318,21 +314,6 @@ impl Dispatcher {
                 told: plan::SubStep::Nothing,
             }).last = Instant::now();
         }
-    }
-
-    fn remember_typed(&self, key: &str, text: &str) {
-        self.typed.remember(key, text);
-    }
-
-    /// Whether `prompt` in pane `key` is what terminum typed there (§9): once.
-    fn was_typed(&self, key: &str, prompt: &str) -> bool {
-        self.typed.has(key, prompt, true)
-    }
-
-    /// Whether Dispatcher typed `prompt` into pane `key` (its message's sender, AC-147), leaving
-    /// it for `was_typed`.
-    pub fn typed_it(&self, key: &str, prompt: &str) -> bool {
-        self.typed.has(key, prompt, false)
     }
 }
 

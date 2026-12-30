@@ -11,7 +11,7 @@ use super::answers::{self, Answer};
 use super::{led, lives};
 use super::seat::{self, State};
 use crate::app::Shared;
-use crate::dispatcher::{runs, takes_only_its_prompt, Front, Missed, MAY_STAND};
+use crate::dispatcher::{digest, runs, takes_only_its_prompt, Front, Missed, MAY_STAND};
 use crate::tasks::api::store;
 use crate::tasks::ops::{self, sql};
 use crate::tasks::projects::has_member;
@@ -320,7 +320,8 @@ pub(crate) fn claim(app: &Shared, tx: &Transaction, id: i64, sent: Option<i64>) 
     };
     tx.execute("UPDATE boss_texts SET typing = ?2 WHERE id = ?1", (id, row)).map_err(sql)?;
     if text.typing.is_none() {
-        led::told(tx, &text.project, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, Some(row), crate::inputs::now_ms())?;
+        let words = digest(&super::typing::worded(&text.text, led::reaches_production(tx, &text.project)?));
+        led::told(tx, &text.project, led::Place { conversation: Some(&text.facts.conversation), pane: Some(&text.key) }, Some((row, &words)), crate::inputs::now_ms())?;
     }
     Ok(Ok(row))
 }

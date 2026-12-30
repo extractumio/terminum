@@ -5,7 +5,7 @@ private terminumd, tmux and git remote, scripts/fake_seat.cjs in the seat, scrip
 
 1. rule: a worker's operational question wakes the Boss, which answers it by a line of the Standing rules alone; the worker
    goes on with its words and the rule; the owner decides otherwise, and the Boss does nothing there for a day.
-2. land: a landing reaches production, said after the Boss read its brief: a run the Boss starts hears that it is no go-ahead;
+2. land: a landing reaches production, said after the Boss read its brief: its first act is refused once and says so; a run the Boss starts hears that it is no go-ahead;
    its commit is held in the queue; the Boss is woken and asks the owner by a card, whose answer wakes it; another commit's
    name releases nothing; the owner's Release of the commit shown lands it.
 
@@ -106,6 +106,8 @@ def land(boss, billing, worker):
     boss.call(method="PUT", body={"production": True})
     integrates(billing)
     task = worker.task("Round refunds WORKS")
+    refused = boss.tool("run_task", id=task, agent="Fake", why="it is due")
+    check("AC-327 its first act since goes by the old answer: refused once, with the one in force", refused[1] and "target reaches production: the owner said so. Look at your words again" in refused[0], refused)
     said = boss.tool("run_task", id=task, agent="Fake", why="it is due")
     prompts = wait_for(worker.prompts, lambda p: task in p, 40)
     check("AC-327 a run the Boss starts hears terminumd's second line", not said[1] and LINE in prompts, [said, prompts])
