@@ -87,7 +87,8 @@ def grown(boss, billing, work):
 
 @contextmanager
 def owner(t, boss, billing):
-    """The owner's page, the seat shown in it: what types there."""
+    """The owner's page, the seat shown in it: what types there. Its keys wait for terminumd's words, as a bare send-keys does
+    not: a look may fall due at that very moment."""
     page, key = t.page(billing.secret), boss.row()["key"]
     try:
         page.until(lambda m: m["t"] == "layout" and key in json.dumps(m), 10)
@@ -216,9 +217,10 @@ def long(t, boss, billing, work):
     grown(boss, billing, work)
     size(boss, 152_000)
     until = time.time() + 2 * ACTIVE + LATE
-    while time.time() < until:
-        boss.types("Go on")
-        time.sleep(QUIET / 3)
+    with owner(t, boss, billing) as types:
+        while time.time() < until:
+            types("Go on\r")
+            time.sleep(QUIET / 3)
     row = boss.row()
     check("AC-325 the owner typing on, nothing is cleared: the row says that the conversation is long, and offers Restart", not (boss.seat.dir / "clears").exists() and row["says"] == LONG and row["press"] == "restart" and not turnings(boss), [row, turnings(boss)])
     boss.seat.ask(turn="begin")
@@ -232,7 +234,8 @@ def long(t, boss, billing, work):
     briefs(boss, 2)
     rows = wait_for(lambda: turnings(boss), lambda rows: rows[0][1] != "running", 10)
     check("AC-325 at that turn's end it is rotated, whoever typed last, and the journal says why", waited < QUIET + 5 and rows[0][:2] == ("its agent compacted the conversation", "done"), [waited, rows])
-    boss.types("What is next?")
+    with owner(t, boss, billing) as types:
+        types("What is next?\r")
     wait_for(boss.prompts, lambda p: p[-1]["text"] == "What is next?", 10)
     time.sleep(1)
     boss.seat.ask(turn="compact")
@@ -265,7 +268,10 @@ def claude_itself(t, boss, billing, work):
         start = wait_for(lambda: billing.db("SELECT start_size FROM boss_chapters ORDER BY id DESC LIMIT 1"), lambda rows: rows[0][0], 20)
         check("AC-325 Claude Code's chapter is as large as its last message says", start == [(52_000,)], start)
         Rotating.usage = {**Rotating.usage, "cache_read_input_tokens": 40_000, "cache_creation_input_tokens": 50_000}
-        boss.types("What of BILL-40?")
+        with owner(t, boss, billing) as types:
+            types("What of BILL-40?")
+            wait_for(screen, lambda s: "What of BILL-40?" in s, 10)
+            types("\r")
         wait_for(screen, lambda s: "It is green." in s, 20)
         given = wait_for(lambda: Mind.given, lambda g: len(g) == 2, SOON + 60)[1]
         past = record(given, "Your last exchanges with the owner")
