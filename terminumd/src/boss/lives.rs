@@ -321,13 +321,13 @@ pub(crate) fn asks(tx: &Transaction, session: &str, turn: Option<&str>) -> Resul
 /// record of its hooks, `heard`, by its mark, `marked`, each a turn and whether it asks, and by the store.
 pub(crate) fn stands_at(tx: &Transaction, session: &str, heard: (Option<String>, bool), marked: (Option<String>, bool)) -> Result<(Option<String>, bool), String> {
     let (turn, asks) = match (&heard.0, &marked.0) {
-        (Some(last), Some(other)) if last != other => match (began(tx, session, last)?, began(tx, session, other)?) {
-            // begun unheard: it is newer, and left the question before it behind
-            (true, false) => marked,
-            // tmux did not take the mark of the newer one
-            (_, true) => heard,
-            (false, false) => (heard.0, heard.1 || marked.1),
-        },
+        // tmux did not take the mark of the newer one
+        (Some(last), Some(other)) if last != other && began(tx, session, other)? => heard,
+        // the mark's began unheard: it is newer, and left the question before it behind, if that one was heard to begin
+        (Some(last), Some(other)) if last != other => {
+            let asks = marked.1 || heard.1 && !began(tx, session, last)?;
+            (marked.0, asks)
+        }
         _ => (heard.0.or(marked.0), heard.1 || marked.1),
     };
     let asks = asks || self::asks(tx, session, turn.as_deref())?;

@@ -32,7 +32,7 @@ async fn ac322_a_question_codex_asked_beside_its_turn_outlives_terminumd() {
             // its hook posts the end before it marks it
             b.later();
             b.beat().await;
-            assert_eq!(b.kept()[0]["why"], ASKED);
+            assert_eq!(b.kept()[0]["why"], kept::BESIDE);
             b.stage.marked("codex conv-1 t2 asked");
         }
         b.later();
@@ -72,18 +72,21 @@ async fn ac322_a_question_is_left_behind_by_a_later_turn_alone() {
     assert!(b.stage.typed_nothing());
 }
 
-/// A text sent while the turn goes on beside its question knows it: typed once that turn is over.
+/// A text sent while the turn goes on beside its question may be followed by another question of the same turn: it is no
+/// answer, and one sent once the turn is over is.
 #[tokio::test]
-async fn ac322_a_text_sent_after_the_question_waits_for_its_turn_s_end_alone() {
-    for marked in [true, false] {
-        let b = asked_beside(if marked { "boss-beside-sent" } else { "boss-beside-old" }).await;
-        if marked { b.stage.marked("codex conv-1 t2 asking"); }
-        assert_eq!(b.kept_for("Yes, v2.").await, "the agent is working");
-        b.hook("Stop", json!({"turn": "t2"})).await;
-        b.stage.marked(if marked { "codex conv-1 t2 asked" } else { "codex conv-1 t2 over" });
-        b.beat().await;
-        assert_eq!(b.prompts(1).await, "PROMPT:From the project's Boss, not the human.|Yes, v2.", "marked: {marked}");
-    }
+async fn ac322_a_text_sent_beside_a_question_answers_none() {
+    let b = asked_beside("boss-beside-two").await;
+    b.stage.marked("codex conv-1 t2 asking");
+    assert_eq!(b.kept_for("Yes, v2.").await, kept::BESIDE);
+    b.hook("PreToolUse", json!({"turn": "t2", "tool": "request_user_input_async", "message": "Drop the v1 tables?"})).await;
+    b.hook("Stop", json!({"turn": "t2"})).await;
+    b.stage.marked("codex conv-1 t2 asked");
+    b.beat().await;
+    assert_eq!(b.kept()[0]["why"], ASKED);
+    assert!(b.stage.typed_nothing());
+    b.send("Yes, v2; keep the tables.").await.unwrap();
+    assert_eq!(b.prompts(1).await, "PROMPT:From the project's Boss, not the human.|Yes, v2; keep the tables.");
 }
 
 /// A prompt reached its pane's mark and not terminumd, whose record stays at the turn before: what that turn asked is over,
@@ -104,4 +107,20 @@ async fn ac322_a_turn_the_mark_alone_has_is_not_the_one_a_text_was_kept_for() {
         assert_eq!(b.last(), dropped("a prompt terminumd did not hear of went into it after the text was sent"), "{ended}");
         assert!(b.stage.typed_nothing());
     }
+}
+
+/// Neither turn was heard to begin: the mark moves with a prompt that terminumd did not hear, its record does not.
+#[tokio::test]
+async fn ac322_of_two_turns_begun_unheard_the_marks_is_the_newer() {
+    let b = Billing::new("boss-unheard-both", "claude", "").await;
+    b.stage.forgotten();
+    b.hook("Stop", json!({"turn": "t2", "asks": true})).await;
+    b.stage.marked("claude conv-1 t2 asked");
+    b.stage.app.inputs.human(&b.stage.key());
+    assert_eq!(b.kept_for("Yes, v2.").await, "a human was at its keys within the last minute");
+    b.stage.marked("claude conv-1 t3 asked");
+    b.later();
+    b.beat().await;
+    assert_eq!(b.last(), dropped("a prompt terminumd did not hear of went into it after the text was sent"));
+    assert!(b.stage.typed_nothing());
 }

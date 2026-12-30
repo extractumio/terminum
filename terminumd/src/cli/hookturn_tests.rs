@@ -111,8 +111,13 @@ fn ac322_a_question_asked_beside_a_turn_is_marked_until_the_next_prompt() {
     assert_eq!(pane.mark(), "codex s1 t3 asking");
     pane.say("codex", "Stop", "s1", "t3");
     assert_eq!(pane.mark(), "codex s1 t3 asked");
+    // it may have been a prompt: the turn is not over by the mark any more
     unread();
-    assert_eq!(pane.mark(), "", "it may have been a prompt");
+    assert_eq!(pane.mark(), "codex s1 t3 asking");
+    pane.say("codex", "UserPromptSubmit", "s1", "t4");
+    pane.say("codex", "Stop", "s1", "t4");
+    unread();
+    assert_eq!(pane.mark(), "");
 }
 
 #[test]

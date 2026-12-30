@@ -88,11 +88,13 @@ pub(super) fn keep(ev: &Value, at: At) {
 }
 
 /// Takes the mark off pane `pane` of the tmux server `TMUX` names, for an event the hook could not read (one over
-/// its size among them): it may have been a prompt. Not one that keeps a question: no turn is over by it, so nothing is typed.
+/// its size among them): it may have been a prompt. One that says a question stays, its turn over no more:
+/// nothing is typed by it until the next prompt.
 pub(super) fn forget(tmux_env: &str, pane: &str) {
     let digits = pane.strip_prefix('%').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     if let Some(socket) = tmux_env.split(',').next().filter(|_| digits) {
-        tmux(socket, &words(&["if-shell", "-F", "-t", pane, &turnmark::is_asking(), "", &turnmark::unset(pane)]));
+        let (asks, unended) = turnmark::in_doubt();
+        tmux(socket, &words(&["if-shell", "-F", "-t", pane, &asks, &format!("set-option -p -F -t {pane} {OPTION} '{unended}'"), &turnmark::unset(pane)]));
     }
 }
 

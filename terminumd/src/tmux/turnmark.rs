@@ -71,9 +71,11 @@ pub fn names(agent: &str, session: &str) -> Option<String> {
     good_id(session).then(|| format!("#{{m:{agent} {session} *,#{{{OPTION}}}}}"))
 }
 
-/// The tmux format that is true while the pane's mark is of a turn at work beside its question.
-pub fn is_asking() -> String {
-    format!("#{{m:* {ASKING},#{{{OPTION}}}}}")
+/// The tmux formats that are true while the pane's mark says a question, and that give this mark as of a turn that is not
+/// over: it admits nothing any more.
+pub fn in_doubt() -> (String, String) {
+    let says = |state: &str| format!("#{{m:* {state},#{{{OPTION}}}}}");
+    (format!("#{{||:{},{}}}", says(ASKING), says(ASKED)), format!("#{{s/ {ASKED}$/ {ASKING}/:{OPTION}}}"))
 }
 
 /// The tmux format that is true while the pane's mark is exactly `value`, one that `value` made or `parse` took.

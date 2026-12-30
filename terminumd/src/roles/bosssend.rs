@@ -99,7 +99,7 @@ pub(super) async fn found(app: &Shared, actor: &Actor, args: &Value, text: Kept)
     if named.is_some_and(|named| named != conversation) {
         return Err(format!("Not typed: {name} is not the conversation its session holds now: name the session as list_sessions does."));
     }
-    let facts = Facts { conversation, turn: at.turn.clone(), asks: at.asks, tasks, run: run.map(|r| r.id), stay, seen };
+    let facts = Facts { conversation, turn: at.turn.clone(), asks: at.asks && !at.beside, tasks, run: run.map(|r| r.id), stay, seen };
     let title = crate::page::sent::title_of(app, &key);
     Ok((Kept { key, project: actor.project.clone(), title: if title.is_empty() { name } else { title }, facts, at: ops::now(), ..text }, at))
 }

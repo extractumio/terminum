@@ -170,9 +170,9 @@ def a_question_over_a_restart(billing, boss, work, restart):
     n = len(s.prompts())
     restart()
     s.ends()
-    kept = wait_for(boss.kept, lambda k: k and "asked a question" in k[0]["why"], 40)
+    kept = wait_for(boss.kept, lambda k: k and "asked a question after the text was sent" in k[0]["why"], 40)
     time.sleep(QUIET + 2)
-    check("AC-322 the question it asked before terminumd's restart: the text kept from before is not typed as its answer", s.prompts()[n:] == [] and boss.kept() == kept and "asked a question after the text was sent" in kept[0]["why"], [kept, s.prompts()[n:]])
+    check("AC-322 the question it asked before terminumd's restart: the text kept from before is not typed as its answer", s.prompts()[n:] == [] and boss.kept() == kept, [kept, s.prompts()[n:]])
     asked = boss.seat.run(("ask_status", {"session": s.pane, "why": WHY}))[0]
     check("AC-334 nor is it asked for a report", asked == (f"Not asked: {s.pane} waits with a question; get_session has it.", True), asked)
     boss.billing.call(f"{boss.at}/texts/{boss.kept()[0]['id']}", "DELETE")
