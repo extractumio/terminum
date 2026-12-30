@@ -293,12 +293,21 @@ fn on(tx: &Transaction, project: &str) -> Result<bool, String> {
 /// The open gates and their tasks, of one project or of all, those of what cannot be undone first: of tasks at work or
 /// over, and those with a card. Of a task nobody works on nothing is due, however many there are.
 fn open(tx: &Transaction, project: Option<&str>) -> Result<Vec<(Gate, Task)>, String> {
-    rows(tx, "SELECT g.task, t.slug FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task
+    open_each(tx, project)?.into_iter().map(|(_, found)| found).collect()
+}
+
+/// An open gate and its task, or why they cannot be read.
+type Read = Result<(Gate, Task), String>;
+
+/// `open`'s, each by its task's ID, one that cannot be read among them.
+fn open_each(tx: &Transaction, project: Option<&str>) -> Result<Vec<(String, Read)>, String> {
+    let read = |key: &str, id: &str| Ok((get(tx, key)?.ok_or("Missing design gate.")?, ops::get(tx, id)?));
+    Ok(rows(tx, "SELECT g.task, t.slug FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task
         WHERE g.status <> 'closed' AND (?1 IS NULL OR g.project = ?1)
           AND (t.status NOT IN ('TODO', 'WAIT FOR HUMAN') OR t.archived_at IS NOT NULL OR t.project <> g.project OR g.blocker IS NOT NULL
             OR EXISTS (SELECT 1 FROM supervisor_design_records r WHERE r.task = g.task))
         ORDER BY g.tier DESC, g.opened", [project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .into_iter().map(|(key, id)| Ok((get(tx, &key)?.ok_or("Missing design gate.")?, ops::get(tx, &id)?))).collect()
+        .into_iter().map(|(key, id)| { let found = read(&key, &id); (id, found) }).collect())
 }
 
 /// The gates of a project's tasks not DONE, as kept, by task key.
