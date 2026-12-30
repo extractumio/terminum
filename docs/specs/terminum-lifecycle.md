@@ -67,7 +67,7 @@ Open questions: none open. Which clients exist (AC-11's drop) is terminum.md OQ-
 | AC-102 | [SHOULD / P1] | A release starts from a machine with no leftovers of old test runs: the one test helper that outlives its test and test tmux servers whose socket is gone are ended, dead tmux sockets and test folders are removed, the files Docker Desktop's VM still holds from old bind mounts are released, and what may be someone's work is only named; a test run itself leaves nothing, and a step of `make check` that leaves something fails, as does a script module, named. |
 | AC-103 | [SHOULD / P1] | The docs keep their shape on every `make test`, and a review of what changed since the last release removes duplicates and superseded requirements before a minor release. |
 | AC-104 | [SHOULD / P1] | A finished worktree lands by itself: its targeted checks green on its own work, then a short smoke set of the basics on one platform, with no timed check, on its merge with what others landed; pushed, the primary checkout brought up to it and the tree deleted, through the integration queue too; a tree left behind goes by the sweep: landed, after 10 minutes idle or at once by its batch's Cleanup; work not landed, untouched 7 days, parked with its branch kept; the full test run is the release's gate, and only failing tests block a release. |
-| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, starts at once when its first look finds a CPU free, on a Mac the load low, else once 3 minutes in a row do, a shared host's load holding nothing by itself, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
+| AC-146 | [SHOULD / P1] | A release's full run starts only on a quiet machine: it queues behind another full run, starts at once when its first look finds that CPU work gets its CPU, on a Mac that the load is low, else once 3 minutes of looks do, a shared host's load by default holding nothing by itself, says each minute that it waits, and after 15 minutes ends the release with "the build server is not available"; a task's timed checks wait the same way, no tree's cargo step starting a build meanwhile, and after 15 minutes, or at once while a full run holds its turn, are skipped and said in red, never run under the load. |
 | AC-196 | [SHOULD / P1] | Every diagnostic log has a bounded size and period under one rotation mechanism; active writers follow rotations without losing records. |
 | AC-197 | [SHOULD / P1] | A worktree's step that runs real programs (panel, page, critical, smoke, an e2e script) and fails runs once more, unchanged, while the run is otherwise green: passing then, the targeted checks or the smoke set count it, say the first run's last lines and say it in red last; red again, or a leftover, it is red; other steps have no retry, and the full run retries by AC-201. |
 | AC-200 | [SHOULD / P1] | A release promotes a commit: `make release` pins the newest commit of origin/main that passed the full run in 48 hours, or differs from one only in docs, else origin/main, or `PIN=`, and runs its full run with the Mac test runner's checks beside it, the build and the tag in a tree of its own detached at it, by that commit's own code, while landings, Afters and installs go on; a fix for a red release lands first and is pinned. |
@@ -989,10 +989,10 @@ Scenario Outline: AC-146 edge — what a look judges
   Then it judges <figure>, saying "<words>", and the other scenarios' lines name that figure and its limit in place of the load's
 
   Examples:
-    | machine | set   | figure                                                                             | words                                                      |
-    | Linux   | unset | how long a second of CPU work takes just then, at most 1.3 s                       | gate: 1 s of CPU work takes 1.1 s, at most 1.3 s: starting |
-    | a Mac   | unset | the load average, at most the cores' count                                         | gate: load 3.2, at most 16: starting                       |
-    | any     | 8     | the load average, at most 8                                                        | gate: load 3.2, at most 8: starting                        |
+    | machine | set   | figure                                                                               | words                                                      |
+    | Linux   | unset | how long a second of CPU work, done in tenths over ten seconds, takes, at most 1.3 s | gate: 1 s of CPU work takes 1.1 s, at most 1.3 s: starting |
+    | a Mac   | unset | the load average, at most the cores' count                                           | gate: load 3.2, at most 16: starting                       |
+    | any     | 8     | the load average, at most 8                                                          | gate: load 3.2, at most 8: starting                        |
 
 Scenario: AC-146 edge — a workspace on a shared host
   Given a Linux workspace that may use 12 of its host's 32 CPUs, and other workspaces that hold the load average it reads at 140
@@ -1054,6 +1054,7 @@ Scenario: AC-146 edge — a task's timed checks beside a full run
   When a task's targeted checks, or a queued task's Verify, reach their first timed step
   Then they wait for nothing: each timed step prints "SKIP page: a full run holds the machine" and the last line, red, is "targeted: SKIPPED timed checks, a full run held the machine: page e2e_hooks", said again as above
   And their other steps run, a cargo step under nice while a release runs (AC-104)
+  And a full run that takes its turn while they wait for a quiet machine skips them the same way when that wait ends
   When that release has ended its full run and waits for the Mac test runner's checks or runs its build, holding no full run's turn
   Then a task's timed checks wait for a quiet machine as above: a release past its full run holds nothing back
 
@@ -1842,8 +1843,9 @@ terminumd writes `~/.terminum/logs/terminumd.log` (0600); launchd and systemd se
 
 ### The quiet-machine gate's figure (AC-146)
 
-On Linux a look does a second of CPU work on one thread and judges the time it took (`second_of_work`, `scripts/load_gate.py`):
-1 s on a free CPU, more by whatever keeps a CPU from it. Past the CPUs a workspace may use it reads the threads that want
+On Linux a look does a second of CPU work on one thread and judges, to a tenth, the time it took (`second_of_work`,
+`scripts/load_gate.py`): 1 s on a free CPU, more by whatever keeps a CPU from it. The work is done in tenths a second apart,
+so a pause of a few seconds in another program's work is not taken for quiet. Past the CPUs a workspace may use it reads the threads that want
 one, its own among them, over those CPUs. The limit, 1.3 s, so accepts up to about a quarter more busy threads than CPUs
 (15 on 12) and holds at half as many again; it follows the CPUs the workspace may use without reading them. It lies
 between the ordinary states and the short ones, measured in a workspace of 12 of its host's 32 CPUs and in small groups
@@ -1857,11 +1859,15 @@ of processes in it:
 | A group that may use 4 CPUs, 3, 4, 5, 6 busy threads in it beside the look's | 1.2, 1.2, 1.5, 1.8 s | not measured | not measured |
 | An idle group on 2 CPUs that one, two, three neighbour groups keep busy | 1.6, 2.0, 1.9 s | 1% (one neighbour) | no quota |
 
+The second in one piece gave these figures; done in tenths it tells the states apart the same: 1.1-1.3 s beside another
+tree's build, 1.4-1.6 and 2.0-2.1 s with 2 and 3 busy threads on 2 CPUs, 2.1 s beside one neighbour.
+
 **Rejected.** The load average: a container reads its whole host's, and it follows no lack of CPU there. `cpu.pressure`: it
 counts only the time asked for, so an idle workspace, which a waiting gate has, shows 1% on a host that gives it half a
 CPU, and an ordinary build within the quota shows more than work half as much again as the quota. The throttled periods:
 they tell the workspace's own quota alone, never a neighbour. No figure measured here remembers the last minute and tells
-the ordinary states from the short ones, so a look judges its own second.
+the ordinary states from the short ones, so a look judges its own ten
+seconds.
 
 ### The full run's budgets (AC-201)
 

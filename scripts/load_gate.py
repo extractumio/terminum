@@ -5,7 +5,7 @@ timed check, the machine is looked at (gauge): over the limit it waits, a look e
 quiet it starts 3 minutes later, those minutes looked at too. After 15 minutes a release gives up;
 a task skips its timed checks, saying so at the end in red. While a full run (a release's, a rehearsal's or `make check`'s, about
 70 minutes) holds its turn, a task skips them at once: a 15-minute wait would seldom see it end.
-A look on Linux does a second of CPU work and judges how long it took: in a workspace on a shared host the load average
+A look on Linux does a second of CPU work, over ten seconds, and judges how long it took: in a workspace on a shared host the load average
 is the whole host's, and the cgroup's cpu.pressure stays low while an idle workspace is given no CPU. On a Mac it judges
 the load average, at most the cores' count (above a working day's load, below a build's); TM_GATE_LOAD sets a limit
 of the load average anywhere.
@@ -34,11 +34,17 @@ GATES = "terminum-gate.waits"   # held shared by each task's gate while it waits
 
 def second_of_work():
     """How long a second of CPU work takes now, in seconds, to the tenth a look says: 1 on a free CPU, more by all that
-    keeps CPUs from this process: its workspace's own work past the CPUs it may use, or a busy host."""
-    began, spent = time.perf_counter(), time.thread_time()
-    while (worked := time.thread_time() - spent) < 1:
-        pass
-    return round((time.perf_counter() - began) / worked, 1)
+    keeps CPUs from this process: its workspace's own work past the CPUs it may use, or a busy host. Done in tenths a
+    second apart: a pause of a few seconds in another's work is not taken for quiet."""
+    took = worked = 0
+    for part in range(10):
+        if part:
+            time.sleep(1)
+        began, spent = time.perf_counter(), time.thread_time()
+        while (done := time.thread_time() - spent) < 0.1:
+            pass
+        took, worked = took + time.perf_counter() - began, worked + done
+    return round(took / worked, 1)
 
 
 def gauge():
@@ -64,24 +70,26 @@ def wait(busy=lambda: None, gauge=gauge, say=print, clock=time.monotonic, sleep=
         seen = f"{words} {fmt(now)}{unit}"
         return f"{seen}, at most {fmt(top)}{unit}", busy() or (f"{seen} over {fmt(top)}{unit}" if now > top else None)
 
+    began = looked = clock()
     seen, why = look()
     if why is None:
         say(f"gate: {seen}: starting")
         return None
     say(f"gate: {why}: waiting, a look each minute, {LIMIT_S // 60} minutes at most")
-    began, quiet = clock(), None
+    quiet = None
     while True:
         if quiet is None and clock() - began >= LIMIT_S:   # once quiet, its 3 minutes may end past the 15
             return why
-        sleep(LOOK_S)
+        sleep(max(0, looked + LOOK_S - clock()))   # a look takes time of its own
+        looked = clock()
         seen, why = look()
         if why:
             quiet = None
             say(f"gate: {why}: still waiting")
             continue
         if quiet is None:
-            quiet = clock()
-        if clock() - quiet >= HOLD_S:
+            quiet = looked
+        if looked - quiet >= HOLD_S:
             say(f"gate: {seen} for {HOLD_S // 60} minutes: starting")
             return None
         say(f"gate: {seen}: starting once it stays so for {HOLD_S // 60} minutes")
@@ -142,16 +150,17 @@ def for_task(cwd=".", say=print, **kw):
     """A task's timed checks: skipped at once while a full run holds its turn, else waited for as a release's full
     run waits for a quiet machine, no tree's cargo step starting meanwhile. None to run them, else why they are
     skipped: (on each skipped step, in the note)."""
-    if full_run_held(cwd):
-        why = "a full run holds the machine"
-        say(f"gate: {why}: the timed checks are skipped")
-        return why, "a full run held the machine"
-    with waiting(cwd):
-        why = wait(say=lambda words: say(words + slots_held(cwd)), **kw)
-    if why:
-        say(f"gate: {why} {MINUTES}: the timed checks are skipped")
-        return f"{why} {MINUTES}", f"the machine busy {MINUTES}"
-    return None
+    if not full_run_held(cwd):
+        with waiting(cwd):
+            why = wait(say=lambda words: say(words + slots_held(cwd)), **kw)
+        if why:
+            say(f"gate: {why} {MINUTES}: the timed checks are skipped")
+            return f"{why} {MINUTES}", f"the machine busy {MINUTES}"
+        if not full_run_held(cwd):   # one may have taken its turn meanwhile
+            return None
+    why = "a full run holds the machine"
+    say(f"gate: {why}: the timed checks are skipped")
+    return why, "a full run held the machine"
 
 
 def main(argv):

@@ -73,15 +73,33 @@ class Gauge(unittest.TestCase):
         self.assertEqual((why, said[-1]), (None, "gate: 1 s of CPU work takes 1 s, at most 1.3 s for 3 minutes: starting"))
         self.assertEqual(len(said), 6)
 
-    def test_a_second_of_work_counts_the_time_it_was_kept_from_a_cpu(self):  # AC-146
-        wall = [100.0]
+    def second_of_work(self, *shares):
+        """second_of_work() when each tenth of it gets one of these shares of a CPU, the last ever after; what it slept."""
+        shares, wall, worked, slept = list(shares), [100.0], [5.0], []
 
-        def cpu():   # each read of the CPU clock finds 10 ms more on the wall's, 4 of them worked
-            wall[0] += 0.01
-            return wall[0] * 0.4
-        with mock.patch.object(gate.time, "thread_time", cpu), mock.patch.object(gate.time, "perf_counter", lambda: wall[0]):
-            self.assertEqual(gate.second_of_work(), 2.5)
-        self.assertGreaterEqual(wall[0], 100 + 2.5, "a whole second of work")
+        def cpu():   # each read of the CPU clock finds 1 ms more worked
+            worked[0] += 0.001
+            wall[0] += 0.001 / shares[0]
+            return worked[0]
+
+        def sleep(seconds):
+            slept.append(seconds)
+            wall[0] += seconds
+            if len(shares) > 1:
+                shares.pop(0)
+        with mock.patch.multiple(gate.time, thread_time=cpu, perf_counter=lambda: wall[0], sleep=sleep):
+            took = gate.second_of_work()
+        self.assertGreaterEqual(worked[0], 5 + 1, "a whole second of work")
+        return took, slept
+
+    def test_a_second_of_work_counts_the_time_it_was_kept_from_a_cpu(self):  # AC-146
+        for share, took in ((1, 1), (1 / 1.33, 1.3), (1 / 1.37, 1.4), (0.4, 2.5)):   # 1.3 s starts, 1.4 s does not
+            with self.subTest(share=share):
+                self.assertEqual(self.second_of_work(share), (took, [1] * 9))
+
+    def test_a_pause_in_anothers_work_is_not_taken_for_quiet(self):  # AC-146
+        took, _ = self.second_of_work(*[1] * 7, 0.25)   # quiet for 7 s, then 4 threads for each CPU
+        self.assertGreater(took, gate.WORK_S)
 
     def test_a_mac_is_judged_by_its_load_and_cores(self):  # AC-146
         with mock.patch.object(gate.sys, "platform", "darwin"):
@@ -89,7 +107,7 @@ class Gauge(unittest.TestCase):
             with mock.patch.object(gate.os, "getloadavg", return_value=(32, 90, 90)):
                 self.assertEqual(self.looks(9), (None, ["gate: load 32, at most 32: starting"]))
             with mock.patch.object(gate.os, "getloadavg", return_value=(32.04, 90, 90)):
-                self.assertEqual(self.looks(1)[0], "load 32 over 32", "a load is judged as read, not as said")
+                self.assertIsNotNone(self.looks(1)[0], "a load is judged as read, not as said")
 
     def test_a_limit_set_by_hand_is_the_load_averages(self):  # AC-146
         os.environ["TM_GATE_LOAD"] = "8"
@@ -124,6 +142,23 @@ class Gate(Home):
         self.assertEqual(m.wait(), "load 31 over 8")
         self.assertEqual(m.now, 15 * 60)
 
+    def test_the_looks_own_time_moves_no_look_and_not_the_end(self):  # AC-146
+        starts = []
+
+        def slow(*seen):
+            m, seen = Machine(0), list(seen)
+
+            def gauge():
+                starts.append(m.now)
+                m.now += 25
+                return "load", "", seen.pop(0) if len(seen) > 1 else seen[0], 8
+            return m.wait(gauge=gauge)
+        self.assertEqual(slow(31), "load 31 over 8")
+        self.assertEqual(starts, [60 * n for n in range(16)], "a look each minute, the last at 15")
+        starts.clear()
+        self.assertIsNone(slow(31, 5))
+        self.assertEqual(starts, [0, 60, 120, 180, 240], "3 minutes from the first quiet look")
+
     def test_quiet_late_still_gets_its_3_minutes(self):  # AC-146
         m = Machine(*[31] * 15, 5, 5, 5, 5)
         self.assertIsNone(m.wait())
@@ -155,6 +190,12 @@ class Gate(Home):
         self.assertEqual(why, ("a full run holds the machine", "a full run held the machine"))
         self.assertEqual(m.said, ["gate: a full run holds the machine: the timed checks are skipped"])
         self.assertEqual(m.now, 0, "no wait")
+
+    def test_a_full_run_that_took_its_turn_during_the_wait_skips_them_too(self):  # AC-146
+        m = Machine(1)
+        with mock.patch.object(gate, "full_run_held", side_effect=[False, True]):
+            why = gate.for_task(self.home, gauge=m.gauge, say=m.said.append, clock=lambda: m.now, sleep=m.sleep)
+        self.assertEqual(why, ("a full run holds the machine", "a full run held the machine"))
 
     def test_a_release_past_its_full_run_is_a_quiet_machine_to_the_gate(self):  # AC-146
         m = Machine(1)
