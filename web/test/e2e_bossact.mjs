@@ -22,6 +22,7 @@ const seen = (page) => page.evaluate(() => ({
   error: document.querySelector("#bosscards [role=alert]:not([hidden])")?.textContent ?? "",
   least: Math.min(...[...document.querySelectorAll("#foryou button")].filter((b) => b.offsetWidth).map((b) => Math.round(b.getBoundingClientRect().height))),
   wide: document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".bossrow, .bosscall")].every((r) => r.scrollWidth <= r.clientWidth + 1),
+  joined: [...document.querySelectorAll(".bosscall")].some((r) => getComputedStyle(r).fontVariantLigatures !== "none"),
 }));
 
 async function theCalls(browser, name, size, device) {
@@ -51,6 +52,7 @@ async function theCalls(browser, name, size, device) {
     check(`AC-333 ${at} a card says its call in words and shows it exactly, as text`, ["Card 1's matter.", "Why you", "The Boss recommends", "Leave it: Sonnet does it.", "What Confirm runs", "Add an agent to the pool: name → “Haiku”.", "Confirm runs it once"].every((w) => one.text.includes(w))
       && one.call === `create_agent ${JSON.stringify(CALL.arguments, null, 2)}`, one.text.slice(0, 400));
     check(`AC-333 ${at} it takes Confirm and Decline, and no words`, JSON.stringify(one.keys) === JSON.stringify(["Confirm", "Decline"]) && one.fields === 0, JSON.stringify(one.keys));
+    check(`AC-333 ${at} no two characters of a call are drawn as one`, !all.joined);
     check(`AC-333 ${at} a long call wraps, and the keys are a finger's on a phone`, all.wide && (!phone || all.least >= 44), String(all.least));
     await shot(page, `boss-act-${name}-${size}`);
     for (const px of [10, 20]) {
