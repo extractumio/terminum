@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 //! What runs under a pane, on this Mac or over a host's link (`terminum-dispatcher.md` AC-128, AC-130):
-//! one `ps` a walk, never arguments beyond a program's name. Signals go by pid and start time read just
-//! before, deepest first, the pane's own shell spared; never by name or pattern.
+//! one `ps` a walk, never arguments beyond a program's name; which of them an agent left running, `boss/expected/` says.
+//! Signals go by pid and start time read just before, deepest first, the pane's own shell spared; never by name or pattern.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,11 +21,21 @@ pub(crate) fn worked(was: f64, now: f64) -> bool {
 
 /// How long a `ps` or `kill` is waited for: past it, nothing is known of that machine this walk.
 const WAIT: Duration = Duration::from_secs(12);
-const PS: [&str; 3] = ["ps", "-Ao", "pid=,ppid=,time=,rss=,etime=,lstart="];
+const PS: [&str; 3] = ["ps", "-Ao", "pid=,ppid=,pgid=,uid=,stat=,time=,rss=,etime=,lstart=,comm="];
+/// The words before a program's name, which may hold spaces: `lstart` alone is five.
+const WORDS: usize = 13;
 
 #[derive(Clone, Debug)]
 pub struct Proc {
     pub pid: String,
+    /// its process group's
+    pub group: String,
+    /// its user's number
+    pub user: String,
+    /// its program's, the path's last part; what a program calls itself is data
+    pub name: String,
+    /// it ended, and its parent has not asked how
+    pub ended: bool,
     /// CPU seconds so far
     pub cpu: f64,
     pub rss_kib: u64,
@@ -58,15 +68,18 @@ pub fn parse(out: &str) -> Tree {
     let mut tree = Tree::new();
     for line in out.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() >= 6 {
-            tree.entry(f[1].to_string()).or_default().push(Proc { pid: f[0].to_string(), cpu: seconds(f[2]), rss_kib: f[3].parse().unwrap_or(0), age: seconds(f[4]) as u64, start: f[5..].join(" ") });
+        if f.len() > WORDS {
+            let name = f[WORDS..].join(" ");
+            let name = name.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&name).to_string();
+            tree.entry(f[1].to_string()).or_default().push(Proc { pid: f[0].to_string(), group: f[2].to_string(), user: f[3].to_string(), name, ended: f[4].starts_with('Z'),
+                cpu: seconds(f[5]), rss_kib: f[6].parse().unwrap_or(0), age: seconds(f[7]) as u64, start: f[8..WORDS].join(" ") });
         }
     }
     tree
 }
 
 /// What runs under `root`, parents before their children.
-fn descendants<'t>(tree: &'t Tree, root: &str) -> Vec<&'t Proc> {
+pub(crate) fn descendants<'t>(tree: &'t Tree, root: &str) -> Vec<&'t Proc> {
     let (mut found, mut stack) = (Vec::new(), vec![root.to_string()]);
     while let Some(p) = stack.pop() {
         for kid in tree.get(&p).into_iter().flatten() {
@@ -157,9 +170,14 @@ mod tests {
 
     const START: &str = "Thu Oct  8 16:17:25 2026";
 
+    /// `ps`'s line for a process of group 9 and user 501.
+    fn row(pid: u32, parent: u32, time: &str, rss: u32, age: &str) -> String {
+        format!("  {pid} {parent} 9 501 S+ {time} {rss} {age} {START} /usr/bin/python3\n")
+    }
+
     #[test]
     fn ac128_a_tree_sums_what_runs_under_its_root() {
-        let t = parse(&format!("  10 1 0:03.50 100 01:00 {START}\n  11 10 1:00.00 2000 1-00:00:10 {START}\n  12 11 0:00.25 300 00:05 {START}\n  20 1 0:09.00 999 00:01 {START}\n"));
+        let t = parse(&[row(10, 1, "0:03.50", 100, "01:00"), row(11, 10, "1:00.00", 2000, "1-00:00:10"), row(12, 11, "0:00.25", 300, "00:05"), row(20, 1, "0:09.00", 999, "00:01")].concat());
         assert_eq!(under(&t, "1").rss_kib, 100 + 2000 + 300 + 999);
         let u = under(&t, "10");
         assert!(u.any);
@@ -171,10 +189,19 @@ mod tests {
 
     #[test]
     fn ac126_a_parent_comes_before_its_children_and_its_start_is_kept() {
-        let t = parse(&format!("  11 10 0:01 1 00:05 {START}\n  12 11 0:01 1 00:05 {START}\n"));
+        let t = parse(&[row(11, 10, "0:01", 1, "00:05"), row(12, 11, "0:01", 1, "00:05")].concat());
         let order: Vec<&str> = descendants(&t, "10").iter().map(|p| p.pid.as_str()).collect();
         assert_eq!(order, ["11", "12"], "reversed for signals: deepest first");
         assert_eq!(descendants(&t, "10")[0].start, "Thu Oct 8 16:17:25 2026");
+    }
+
+    #[test]
+    fn ac332_a_process_has_its_program_s_name_its_group_and_its_user() {
+        let app = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+        let t = parse(&format!("  7 1 7 501 S 0:01 1 00:05 {START} {app}\n  8 1 7 0 Z+ 0:01 1 00:05 {START} -zsh\n  9 1 7 501 S 0:01 1 00:05 {START}\n"));
+        let all: Vec<[&str; 4]> = t["1"].iter().map(|p| [p.pid.as_str(), p.group.as_str(), p.user.as_str(), p.name.as_str()]).collect();
+        assert_eq!(all, [["7", "7", "501", "Google Chrome"], ["8", "7", "0", "-zsh"]], "a line of another shape makes none");
+        assert_eq!((t["1"][0].start.as_str(), t["1"][0].ended, t["1"][1].ended), ("Thu Oct 8 16:17:25 2026", false, true));
     }
 
     #[test]
