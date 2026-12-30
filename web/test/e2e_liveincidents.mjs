@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Commercial
 // AC-224–226, AC-165: a real watchdog signal and owner keys on a private terminumd.
 import path from "node:path";
-import { boardKit, intoStore } from "./boardkit.mjs";
+import { boardKit, intoStore, openBoardPage } from "./boardkit.mjs";
 import { check, playwright, until } from "./check.mjs";
 import { NO_SIGNALS } from "../../ui/test/process-stop.mjs";
 
@@ -25,13 +25,12 @@ export async function liveIncidents(page, opts) {
   const pw = await playwright();
   const other = await pw[phoneName].launch(NO_SIGNALS);
   const filesContext = await page.context().browser().newContext();
-  let stalled = false;
   try {
     const context = await other.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true,
       isMobile: phoneName === "chromium", reducedMotion: "reduce" });
     const phone = await context.newPage();
     await signIn(phone);
-    await phone.goto(`${base}/kanban/?project=${project}`);
+    await openBoardPage(phone, `${base}/kanban/?project=${project}`);
     await phone.locator("#newtask").click();
     await phone.locator("#newtitle").fill("Draft beside the drill");
     const signInPage = await filesContext.newPage();
@@ -57,7 +56,7 @@ export async function liveIncidents(page, opts) {
         },
       });
     }, `${FEED}/watch`);
-    await files.goto(`${base}/fb/`);
+    await openBoardPage(files, `${base}/fb/`);
     await files.waitForFunction(() => window.incidentWatches.some((w) => w.open && !w.closed));
     await files.waitForLoadState("networkidle", { timeout: 5000 });
     check("AC-225 the wake-up socket leaves standalone Files free to settle", true);
@@ -69,7 +68,6 @@ export async function liveIncidents(page, opts) {
     intoStore(app, `CREATE TRIGGER stall_incident_collector BEFORE UPDATE OF cursor ON project_supervisor
       WHEN NEW.project = '${project}' BEGIN SELECT RAISE(ABORT, 'test collector stopped'); END;
       INSERT INTO supervisor_changes (project, source, source_id) VALUES ('${project}', 'tasks', 'stall-drill');`);
-    stalled = true;
     await Promise.all([page, phone, files].map((p) => p.locator(BAR).getByText("Incident drill", { exact: false })
       .waitFor({ timeout: 60000 })));
     check("AC-225 the live Incident level bar reached both signed-in browsers and standalone Files within one minute",
@@ -134,7 +132,7 @@ export async function liveIncidents(page, opts) {
     // Release the standalone WebKit page before opening another content process.
     await files.close();
     const screen = await page.context().newPage();
-    await screen.goto(`${base}${await pinned.getByRole("link", { name: "Timeline" }).getAttribute("href")}`);
+    await openBoardPage(screen, `${base}${await pinned.getByRole("link", { name: "Timeline" }).getAttribute("href")}`);
     const entry = screen.locator(`#incident-${id}`);
     await entry.locator(".incident-events li").filter({ hasText: /Incident level.*without a monitoring update/ }).waitFor();
     check("AC-225 the Supervisor screen opens the same incident's timeline above the scoreboard",
@@ -158,7 +156,6 @@ export async function liveIncidents(page, opts) {
     // AC-225. The same watchdog can recover on either side of the owner's press.
     const recover = async () => {
       intoStore(app, "DROP TRIGGER stall_incident_collector");
-      stalled = false;
       await entry.getByText(/All-clear\. Every linked signal cleared\./).waitFor({ timeout: 30000 });
     };
     const early = wideName === "chromium";
@@ -206,8 +203,15 @@ export async function liveIncidents(page, opts) {
       await entry.isVisible() && await until(async () => !(await pinned.count()), 15000));
     await screen.close();
   } finally {
-    if (stalled) intoStore(app, "DROP TRIGGER stall_incident_collector");
-    await Promise.all([filesContext.close(), other.close(), j(api, "PUT", { enabled: false }),
+    const cleanup = await Promise.allSettled([filesContext.close(), other.close(), j(api, "PUT", { enabled: false }),
       j(`/api/tasks/${ordinary.id}`, "PATCH", { status: "DONE" })]);
+    // AC-201. A failed page can leave even a recovered drill pinned as unread.
+    intoStore(app, `DROP TRIGGER IF EXISTS stall_incident_collector;
+      UPDATE supervisor_incidents SET closed_at = coalesce(closed_at, unixepoch()),
+        acknowledged_at = coalesce(acknowledged_at, unixepoch()) WHERE project = '${project}';`);
+    for (const result of cleanup) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value?.code >= 400) throw Error(`Drill cleanup HTTP ${result.value.code}: ${result.value.error}`);
+    }
   }
 }

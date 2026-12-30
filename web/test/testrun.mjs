@@ -35,7 +35,14 @@ const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 const removeDeadSockets = () => {
   for (const name of sockets) {
     for (let i = 0; i < 20; i++) {
-      if (spawnSync("tmux", ["-L", name, "list-sessions"], { stdio: "ignore" }).status !== 0) {
+      const probe = spawnSync("tmux", ["-L", name, "list-sessions"],
+        { stdio: "ignore", timeout: 5000, killSignal: "SIGKILL" });
+      if (probe.error || probe.signal) {
+        console.error(`tmux -L ${name} probe failed: ${probe.error?.message ?? probe.signal}`);
+        process.exitCode ||= 1;
+        break;
+      }
+      if (probe.status !== 0) {
         removeAtExit(path.join(process.env.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid()}`, name));
         break;
       }
@@ -52,8 +59,12 @@ export const ownTmp = (prefix) => {
 };
 
 /** `name` for this run only: `<name>-<pid>` (short: a tmux socket path ends at 104 bytes). */
-export const own = (name) => {
+export const own = (name, pid = process.pid) => {
   if (!sockets.size) process.on("exit", removeDeadSockets);
-  sockets.add(`${name}-${process.pid}`);
-  return `${name}-${process.pid}`;
+  const socket = `${name}-${pid}`;
+  sockets.add(socket);
+  return socket;
 };
+
+/** A lane and the parent cleaning up after it share a socket folder. */
+export const liveSocket = (pid) => own("tm-test-live", pid);

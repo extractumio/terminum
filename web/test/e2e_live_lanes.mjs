@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { liveSocket, ownTmp } from "./testrun.mjs";
 import { BY_NAME } from "./e2e_liveboards.mjs";
 
 export function lanes(names) {
@@ -28,7 +29,22 @@ export function verdict(parts) {
   return { count, failed, red };
 }
 
+// A killed runner cannot run its finally. Its daemon belongs to our
+// process group, but tmux starts a session of its own.
+async function endLane(pid) {
+  if (!pid) return;
+  try { process.kill(-pid, "SIGKILL"); }
+  catch (e) { if (e.code !== "ESRCH") console.error(e.message); }
+  const tmux = spawn("tmux", ["-L", liveSocket(pid), "kill-server"],
+    { timeout: 5000, killSignal: "SIGKILL", stdio: ["ignore", "ignore", "inherit"] });
+  tmux.on("error", (e) => console.error(e.message));
+  await new Promise((resolve) => tmux.on("close", resolve));
+  if (tmux.signalCode) console.error("tmux cleanup ended on " + tmux.signalCode);
+}
+
 async function main([browser, mode, ...retry]) {
+  // Under check_step the guard must see everything a lane leaves behind.
+  if (!process.env.TM_TEST_CHILDREN_FILE) process.env.TMPDIR = process.env.TMUX_TMPDIR = ownTmp("tml-");
   const children = new Set();
   let stopped = false;
   const stop = () => {
@@ -39,7 +55,7 @@ async function main([browser, mode, ...retry]) {
   function run(names) {
     return new Promise((resolve) => {
       const child = spawn(process.execPath, ["web/test/e2e_live.mjs", browser, mode, ...names],
-        { stdio: ["ignore", "pipe", "inherit"] });
+        { detached: true, stdio: ["ignore", "pipe", "inherit"] });
       children.add(child);
       const part = { names, seen: [], failures: [] };
       createInterface({ input: child.stdout }).on("line", (line) => {
@@ -50,8 +66,12 @@ async function main([browser, mode, ...retry]) {
         else console.log(line);
       });
       child.on("error", (e) => { console.error(e.message); stopped = true; });
-      child.on("close", (code) => {
+      child.on("close", async (code, signal) => {
         children.delete(child);
+        if (!part.summary) {
+          console.error(`Board lane ${names[0]} ended without summary (${signal ?? "exit " + code}), last complete suite: ${part.seen.at(-1) ?? "none"}`);
+          await endLane(child.pid);
+        }
         resolve({ ...part, code });
       });
     });

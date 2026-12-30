@@ -1275,6 +1275,13 @@ Scenario: AC-201 happy path — independent board suites
   And constrained machines, named retries and timing checks run serially
   And the measurement and pass keys distinguish serial and parallel commands
 
+Scenario: AC-201 failure — a board suite stops during setup
+  Given a drill has raised an incident on the lane's private server
+  When opening its timeline times out twice
+  Then each timeout says whether the document answered and with which HTTP status
+  And the drill fails and clears its incident before the next suite can click
+  But if the lane itself exits without a summary the runner reports its exit code or signal, ends its private servers and fails the whole step
+
 Scenario: AC-201 happy path — a second run runs the red step only
   Given make check on content 3f9a21c40b7d5e11 passed every step but live-webkit
   When make check runs again on the same content
