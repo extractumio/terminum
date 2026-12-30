@@ -13,7 +13,7 @@ function setup() {
   let finish;
   const t = {
     root, cursor: 3, anchor: 3, rowH: 20, el: { clientHeight: 200 }, expanded: new Set(), selected: new Set(["/r/src/a.rs"]),
-    picks: 0, pick() { return ++this.picks; }, rows: { version: 0, filter: "", root, nodes: new Map(), creatingIn: () => 0, load() {} },
+    pendingMove() {}, picks: 0, pick() { return ++this.picks; }, rows: { version: 0, filter: "", root, nodes: new Map(), creatingIn: () => 0, load() {} },
     cb: { changed() {} }, queue() {},
     descAt: () => ({ isDir: false, p: "/r/src/a.rs", d: { dir: { path: "/r/src" } } }),
     reveal: () => new Promise((r) => { finish = r; }),
@@ -51,13 +51,16 @@ test("a click on a row drawn before the rows moved puts the cursor on that file,
   const input = new TreeInput(t), f2 = () => input.onKey({ key: "F2", preventDefault() {} });
   const drawn = { dataset: { p: "/r/hello.py", i: "2", d: "0" } };      // under a name field's row, closed since: hello.py is row 1 now
   const target = { closest: (s) => (s === ".inline-edit" ? null : drawn) };
-  input.onClick({ target });
+  t.cb.open = () => assert.fail("Shift-click must only select");
+  input.onClick({ target, shiftKey: true });
+  t.cb.open = () => {};
   f2();
   t.selected.clear();
   input.onContext({ target, preventDefault() {} });
   f2();
-  drawn.dataset = { p: "/r/gone.py", i: "2", d: "0" };                  // no page holds it: the index it was drawn at
+  drawn.dataset = { p: "/r/gone.py", i: "2", d: "0" };                  // its old row belongs to another file
   input.onClick({ target });
-  assert.equal(t.cursor, 2);
+  f2();
+  assert.equal(t.cursor, -1);
   assert.deepEqual(renamed, ["/r/hello.py", "/r/hello.py"]);
 });

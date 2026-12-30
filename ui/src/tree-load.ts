@@ -23,6 +23,7 @@ export interface PagerHost {
   defer(path: string): void;                            // position unknown: keep it open for the next refresh
   collapse(path: string): void;                         // a folder is gone (not the user: expand all goes on)
   moved(): void;                                        // rows stand elsewhere, or are others: a listing replaced or failed
+  filled?(n: DirNode, page: number): void;             // another page in the same listing
   queue(): void;                                        // render again
 }
 
@@ -85,6 +86,7 @@ export class Pager {
       Object.assign(n, { loaded: true, error, total: r.total, gen: r.gen, writable: r.writable });
       if (r.status !== "error") n.pages.set(page, r.entries);
       if (moved) this.host.moved();
+      else this.host.filled?.(n, page);
       // Relocation can discover another generation on this same page. Its read must not
       // join the promise that is waiting for that relocation, or the two wait forever.
       release();

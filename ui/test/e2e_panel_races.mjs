@@ -175,6 +175,26 @@ export async function panelRaces(context, secret) {
       assert.ok(await kept(file(2)), "the newer selection is saved");
       await picked(file(2));
     });
+    await test("AC-58 F2 follows the file after a sibling appears and disappears above it", async () => {
+      const root = `${dir}/changing`, app = `${root}/app.py`, sibling = `${root}/aaa.txt`;
+      fs.mkdirSync(root);
+      fs.writeFileSync(app, "app");
+      fs.writeFileSync(`${root}/next.py`, "next");
+      await focus("race-rename-shift", root, []);
+      await row(app).click();
+      const f2 = async () => {
+        await page.focus("#tree"); await page.keyboard.press("F2");
+        assert.equal(await page.locator(".inline-edit.on input").inputValue(), "app.py");
+        await page.keyboard.press("Escape");
+      };
+      fs.writeFileSync(sibling, "a");
+      await row(sibling).waitFor();
+      await f2();
+      await row(app).click();
+      fs.unlinkSync(sibling);
+      await row(sibling).waitFor({ state: "detached" });
+      await f2();
+    });
     await test("AC-55 after reload the first arrow moves from the selection without losing the scroll", async () => {
       await focus("race-arrow", tall, [line(0)], "", { scroll: 154, selected: [line(12)] });
       await picked(line(12));

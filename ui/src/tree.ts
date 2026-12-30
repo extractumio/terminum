@@ -7,11 +7,11 @@
 
 import { basename, dirname, isDirKind, isUnder, join, rebase, type Sort } from "./api";
 import { rowHtml, type RowView } from "./tree-render";
-import { PAGE, indexOf, rowAt, rowsOf, type DirNode, type RowDesc, type RowsHost } from "./tree-rows";
+import { PAGE, cachedRows, indexOf, rowAt, rowsOf, type DirNode, type RowDesc, type RowsHost } from "./tree-rows";
 import { expandAll, summary } from "./tree-expand";
 import { InlineEdit, type EditMode } from "./tree-edit";
 import { folderAt, Pager } from "./tree-load";
-import { TreeInput } from "./tree-input";
+import { TreeCursor, TreeInput } from "./tree-input";
 
 export type { EditMode } from "./tree-edit";
 
@@ -31,15 +31,13 @@ export interface TreeCallbacks {
  *  picks, pick, rows, pager, el, cb, load, expand, collapse, descAt, scrollIntoView,
  *  expandAllFrom) are @internal: shared with TreeInput (tree-input.ts) and Pager (tree-load.ts)
  *  only. Moving the selection state into TreeInput would close them again (Noticed, not fixed). */
-export class Tree {
+export class Tree extends TreeCursor {
   root: DirNode | null = null;
   private nodes = new Map<string, DirNode>();
   expanded = new Set<string>();
   selected = new Set<string>();
   showHidden = true;
   sort: Sort = "name";
-  cursor = -1;               // row index of the keyboard cursor
-  anchor = -1;               // row index where a ⇧-range starts
   private filter = "";
   rowH = 22;
   private version = 0;               // bumps whenever rows moved; invalidates memos, and a paged range finds its rows again
@@ -68,6 +66,7 @@ export class Tree {
   }))(this);
 
   constructor(readonly el: HTMLElement, readonly cb: TreeCallbacks) {
+    super();
     this.spacer.className = "spacer";
     this.layer.className = "rows";
     const t = this;
@@ -77,7 +76,8 @@ export class Tree {
       collapse: (p) => this.collapse(p, false, false),
       defer: (p) => this.detach(p, true),
       resume: (n) => { if (this.pendingOpen.size) void this.reopener()(n.path); },
-      moved: () => { this.version++; },
+      moved: () => this.moved(),
+      filled: (n, page) => this.filled(n, page),
       queue: () => this.queue(),
     });
     this.edit = new InlineEdit({ commit: cb.commit, rerender: () => this.touch(), done: () => el.focus() });
@@ -111,11 +111,12 @@ export class Tree {
 
   private async restore(root: string, selected: string[], scroll: number) {
     this.epoch++;
+    this.refreshing?.clear();
     this.edit.cancel();
     this.nodes.clear();
     this.expanded = new Set();
     this.selected = new Set(selected);
-    this.cursor = this.anchor = -1;
+    this.point(-1);
     this.root = this.node(root);
     const epoch = this.epoch, picks = this.picks, show = this.hold();
     await this.readFolders([this.root], false);
@@ -193,6 +194,15 @@ export class Tree {
   /** Folders changed on disk or through a panel: re-read the ones we show. The next
    *  response replaces their pages (gen -1) and re-locates expanded children. */
   async refreshDirs(dirs: string[]) {
+    const read = this.refresh(dirs);
+    const pending = this.refreshing ??= new Map();
+    for (const dir of dirs) pending.set(dir, read);
+    try { await read; } finally {
+      for (const dir of dirs) if (pending.get(dir) === read) pending.delete(dir);
+    }
+  }
+
+  private async refresh(dirs: string[]) {
     if (this.root?.error && dirs.includes(this.root.path)) {
       return this.setRoot(this.root.path, this.open, [...this.selected], this.scroll);
     }
@@ -200,8 +210,19 @@ export class Tree {
     const selected = this.cursor < 0 ? this.selected.values().next().value : undefined;
     const retry = selected && shown.some((n) => isUnder(selected, n.path) && (n.error || this.pendingOpen.size));
     const epoch = this.epoch, picks = this.picks;
+    const alive = () => epoch === this.epoch && picks === this.picks;
     await this.readFolders(shown, true);
-    if (retry && epoch === this.epoch && this.cursor < 0) await this.reveal(selected, false, picks, true);
+    if (!alive()) return;
+    // A replacement drops every cached page. A named end beyond page zero
+    // needs just its own page, even when the user scrolled away from it.
+    for (const p of this.missing()) {
+      if (!p) continue;
+      const n = this.nodes.get(dirname(p));
+      if (!n || !shown.includes(n) || n.paused || n.total <= PAGE) continue;
+      await this.rowOf(p);
+      if (!alive()) return;
+    }
+    if (retry && this.cursor < 0) await this.reveal(selected, false, picks, true);
   }
 
   /** After a rename, carry expanded folders, selection and cached nodes to the new path. */
@@ -210,6 +231,7 @@ export class Tree {
     this.pendingOpen = renamed(this.pendingOpen);
     this.expanded = renamed(this.expanded);
     this.selected = renamed(this.selected);
+    this.rebaseEnds(from, to);
     const parent = this.nodes.get(dirname(from));
     const c = parent?.children.get(basename(from));
     if (parent && c) {
@@ -268,7 +290,7 @@ export class Tree {
 
   /** The folder files dragged over the tree would upload to (AC-95), its rows marked; null: none. */
   dropAt: string | null = null;
-  setDrop(dir: string | null) { if (dir !== this.dropAt) { this.dropAt = dir; this.touch(); } }
+  setDrop(dir: string | null) { if (dir !== this.dropAt) { this.dropAt = dir; this.queue(); } }
 
   /** Row height follows the theme's font size; read it only when layout may have changed. */
   themeChanged() {
@@ -297,9 +319,8 @@ export class Tree {
 
   startRename(path: string) { this.edit.start({ mode: "rename", dir: dirname(path), path }); }
 
-  // ── data ────────────────────────────────────────────────────────────────────
-
-  private touch() { this.version++; this.queue(); }
+  private moved() { this.version++; this.align(); }
+  private touch() { this.moved(); this.queue(); }
 
   private node(path: string): DirNode {
     let n = this.nodes.get(path);
@@ -385,7 +406,7 @@ export class Tree {
     const at = alive() ? await this.rowOf(path) : -1;
     if (!alive()) return null;
     if (at < 0) return false;
-    this.cursor = this.anchor = at;
+    this.point(at, path);
     if (open && this.descAt(at)?.isDir && !this.expanded.has(path)) void this.expand(path);   // a folder: what is in it shows
     if (!keepScroll) this.scrollIntoView(at);
     this.queue();
@@ -402,9 +423,12 @@ export class Tree {
 
   /** Row `p`'s index now, -1 when no page read holds it: the rows drawn can be behind (a name's field just
    *  closed, a folder re-read, their next draw still to come), and so the index a drawn row carries. */
-  indexNow(p: string): number {
+  indexNow(p: string, hint = -1): number {
+    const rows = cachedRows(this.rows);
+    if (this.descAt(hint, rows)?.p === p) return hint;
     const parent = this.nodes.get(dirname(p)), idx = parent ? this.pager.cached(parent, basename(p)) : null;
-    return parent && idx != null ? indexOf(parent, idx, this.rows) : -1;
+    const at = parent && idx != null ? indexOf(parent, idx, this.rows) : -1;
+    return this.descAt(at, rows)?.p === p ? at : -1;
   }
 
   scrollIntoView(i: number) {

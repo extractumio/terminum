@@ -39,6 +39,20 @@ export interface RowsHost {
   load(n: DirNode, page: number): void;
 }
 
+/** Inspect cached rows without starting any page reads. */
+export function cachedRows(rows: RowsHost): RowsHost {
+  return Object.assign(Object.create(rows), { load() {} });
+}
+
+export function holds(n: DirNode, page: number, paths: Iterable<string | false | undefined>) {
+  for (const p of paths) {
+    if (!p || dirname(p) !== n.path) continue;
+    const name = basename(p);
+    if (n.pages.get(page)?.some((r) => r.n === name)) return true;
+  }
+  return false;
+}
+
 export function rowsOf(n: DirNode, h: RowsHost): number {
   if (n.memo?.v === h.version) return n.memo.rows;
   const extra = h.creatingIn(n.path);
