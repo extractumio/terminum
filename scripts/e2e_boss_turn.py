@@ -19,7 +19,9 @@ TM_TEST_NO_CLAUDE=1, or no claude on the PATH: Claude Code's own part is skipped
 a real Sonnet model in the seat (scripts/boss_real_turn.py).
 """
 import os
+from pathlib import Path
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_boss_typing as sessions  # noqa: E402
@@ -47,8 +49,15 @@ def over(boss):
     boss.seat.ask(turn="end")
 
 
+def alone(boss):
+    """tmux says in whole seconds when a client last came to the seat's session: terminumd's own, there since the start,
+    counts as a key at a terminal for 2 s (§7, AC-333)."""
+    wait_for(lambda: time.time() - int(tmux("display-message", "-p", "-t", boss.pane(), "#{session_activity}")), lambda ago: ago >= 3)
+
+
 def begins(boss, does, text):
     """The prompt `text`, once the seat's agent took it."""
+    alone(boss)
     before = len(boss.prompts())
     does()
     return wait_for(boss.prompts, lambda p: len(p) > before and text in p[-1]["text"], 25)[-1]
@@ -172,16 +181,20 @@ def claude_itself(t, boss, billing, work):
     boss.tool("note", text="A note to remark on.")
     row = boss.act()
     with claude_for(t, boss.seat, work, Hand):
+        # its answer shows before terminumd hears that the turn is over: words typed between the two join it
+        end = f'event="hook.turn_end" key="{boss.row()["key"]}" by="Stop"'
+        ends = lambda: Path(t.log_path).read_text().count(end)  # noqa: E731
+        before = ends()
         boss.restart()
-        screen = lambda: tmux("capture-pane", "-p", "-t", boss.pane())  # noqa: E731
-        wait_for(screen, lambda s: "Nothing is open." in s, 60)
+        wait_for(ends, lambda n: n > before, 60)
 
         def answered(does):
             """What its call was answered in the turn that `does` begins, once that turn is over."""
-            count = len(Hand.told)
+            alone(boss)
+            count, before = len(Hand.told), ends()
             does()
             said = wait_for(lambda: Hand.told, lambda a: len(a) > count, 40)[count]
-            wait_for(screen, lambda s: f"Answer {count + 1}." in s, 20)
+            wait_for(ends, lambda n: n > before, 20)
             return said
 
         with owner(t, boss, billing) as types:
