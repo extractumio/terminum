@@ -73,7 +73,7 @@ async fn ac322_a_question_asked_before_a_restart_still_holds_the_text() {
     b.stage.marked("claude conv-1 t2 asked");
     b.later();
     b.beat().await;
-    assert_eq!(b.kept()[0]["why"], "its agent asked a question after the text was sent: a text sent now would answer it");
+    assert_eq!(b.kept()[0]["why"], ASKED);
     assert!(b.stage.typed_nothing());
     b.stage.marked("claude conv-1 t2 over");
     b.beat().await;

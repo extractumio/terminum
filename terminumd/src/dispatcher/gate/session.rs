@@ -105,16 +105,16 @@ pub(crate) async fn front(app: &Shared, key: &str) -> Result<Front, Missed> {
         (Some(m), None) => !m.over || m.asks,
         (None, _) => false,
     };
+    let asks = asks || marked.is_some_and(|m| m.asks);
     let turn = turn.or_else(|| marked.and_then(|m| named(&m.turn)));
-    let marked_asks = marked.is_some_and(|m| m.asks);
     let conversation = session.or(mark.map(|m| m.session));
     // the store's word outlives terminumd, as the record of the hooks does not, and holds what an older mark left out
     let kept = async {
         lives::caught_up(app).await?;
-        let (of, at) = (conversation.clone(), turn.clone());
-        snapshot(app, move |tx| of.map_or(Ok(false), |of| lives::asks(tx, &of, at.as_deref()))).await
+        let (Some(of), at) = (conversation.clone().filter(|_| !asks), turn.clone()) else { return Ok(asks) };
+        snapshot(app, move |tx| lives::asks(tx, &of, at.as_deref())).await
     };
-    let asks = kept.await.map_err(|error| not_now(typing::failed(&error)))? || asks || marked_asks;
+    let asks = kept.await.map_err(|error| not_now(typing::failed(&error)))?;
     Ok(Front { run: run.to_string(), turn, asks, works, heard, mark: said.to_string(), conversation })
 }
 

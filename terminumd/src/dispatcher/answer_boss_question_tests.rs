@@ -4,8 +4,6 @@
 
 use super::*;
 
-const ASKED: &str = "its agent asked a question after the text was sent: a text sent now would answer it";
-
 /// Billing with a Codex at work in t2, a text kept from before the question it then asks, its turn going on.
 async fn asked_beside(name: &str) -> Billing {
     let b = Billing::new(name, "codex", "").await;
