@@ -296,8 +296,11 @@ fn open(tx: &Transaction, project: Option<&str>) -> Result<Vec<(Gate, Task)>, St
     open_each(tx, project)?.into_iter().map(|(_, found)| found).collect()
 }
 
-/// `open`'s, each by its task's ID, one that cannot be read with why.
-fn open_each(tx: &Transaction, project: Option<&str>) -> Result<Vec<(String, Result<(Gate, Task), String>)>, String> {
+/// An open gate and its task, or why they cannot be read.
+type Read = Result<(Gate, Task), String>;
+
+/// `open`'s, each by its task's ID, one that cannot be read among them.
+fn open_each(tx: &Transaction, project: Option<&str>) -> Result<Vec<(String, Read)>, String> {
     let read = |key: &str, id: &str| Ok((get(tx, key)?.ok_or("Missing design gate.")?, ops::get(tx, id)?));
     Ok(rows(tx, "SELECT g.task, t.slug FROM supervisor_design_gates g JOIN tasks t ON t.id = g.task
         WHERE g.status <> 'closed' AND (?1 IS NULL OR g.project = ?1)
