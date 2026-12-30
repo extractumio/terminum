@@ -10,7 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AO};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -218,7 +218,10 @@ fn entry_name(name: std::ffi::OsString) -> Result<Box<str>, String> {
 
 impl Cache {
     pub fn new(max_bytes: usize) -> Arc<Self> {
-        Arc::new(Cache { slots: Mutex::new(HashMap::new()), generation: AtomicU64::new(1), max_bytes })
+        // from the time in µs, not 1: a page may hold a listing of the process before this one, and
+        // no two may have one number (exact in JavaScript: under 2^53 until the year 2255)
+        let first = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
+        Arc::new(Cache { slots: Mutex::new(HashMap::new()), generation: AtomicU64::new(first), max_bytes })
     }
 
     /// Folder changed: the next request waits for a fresh read. Keep a dirty completion

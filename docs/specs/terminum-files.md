@@ -216,6 +216,8 @@ Scenario: AC-55 happy path — switching panes restores state
   Given in pane %3 (root ~/work/api) "src" and "src/db" are expanded, "src/db/pool.rs" selected, tabs "README.md" and "pool.rs" open with "pool.rs" active
   When the page shows %4 and then %3 again (or reloads)
   Then "src" and "src/db" are expanded, "pool.rs" selected and scrolled into view, the tabs back with "pool.rs" active (the workspace is keyed by the panel's web:["", "tmux:local:default:%3"], kept by terminumd)
+  And a tree scrolled elsewhere is back at that place, the room of the open tabs taken before it scrolls
+  And what the user picks, opens or refreshes while the tree still opens those folders is saved with all of them, the scroll and the tabs, and another page's newer state replaces the one being brought back
 
 Scenario: AC-55 edge — cd clears the tree, keeps tabs
   When the user runs "cd ~/work/web" in %3
@@ -301,7 +303,7 @@ Scenario: AC-58 error — target exists, also when made meanwhile
 Scenario: AC-58 edge — the tree draws the row late (a busy page, a folder being read)
   When the user presses F2, or "New File…" (AC-57), and the row shows after a while
   Then the name's field takes the keys as soon as it shows, "ideas" of "ideas.md" selected; a later redraw changes neither
-  And where the user has gone to a dialog or the editor meanwhile, the focus stays there
+  And where the user has gone to a dialog or the editor meanwhile, the focus stays there, also when the rename ends later
   And F2 renames the file that was clicked, also when the rows had moved since they were drawn
 
 Scenario: AC-58 edge — a symlink
@@ -375,7 +377,7 @@ Scenario: AC-61 edge — a failed watch, bursts and stale listings
   And newly tracked files are checked even if the edit preceded the workspace save; missing paths stay tracked so recreation is detected; a metadata error other than not-found is not a deletion
   And reconciliation performs no directory enumeration and no blocking filesystem work on an async worker
   When "npm install" writes 40,000 files into an expanded "node_modules"
-  Then the tree updates at most twice a second; an older listing page arriving after a fresh one cannot replace it, nor an older re-finding of an expanded folder's children collapse one a newer read found
+  Then the tree updates at most twice a second; an older listing page arriving after a fresh one cannot replace it, also when the two were asked for together (it is asked for anew, 10 times at most in one read), and a restarted terminumd's or Agent's listing is never taken for one the panel holds of the process before; nor does an older re-finding of an expanded folder's children collapse one a newer read found
   And of two re-checks of an open file, or a re-check sent before a save, the older answer arriving last is dropped: the tab keeps the newer content
 
 Scenario: AC-61 edge — changes during every folder scan
@@ -895,10 +897,10 @@ Logs as `terminum.md` §9 Logging and observability; no metrics are exported. Ev
 - [x] AC-52 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/e2e_layout.mjs` (the splitter), `cargo test listing`, `scripts/bench_ls.sh`
 - [x] AC-53 — `ui/test/e2e_panel.mjs`, `cargo test files`
 - [x] AC-54 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_docs.mjs`, `ui/test/e2e_panel_more.mjs`, `ui/test/markdown.test.mjs`
-- [x] AC-55 — `ui/test/e2e_panel.mjs`, `cargo test workspace`
+- [x] AC-55 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `cargo test workspace`
 - [x] AC-56 — `ui/test/e2e_panel.mjs`, `ui/test/viewer-save.test.mjs`, `cargo test ops` (a stop's leftover copies swept), `cargo test refused_body` (the 413 reaches the client)
 - [x] AC-57 — `ui/test/e2e_panel.mjs`, `ui/test/tree-cancel.test.mjs`, `ui/test/tree-edit.test.mjs`, `web/test/e2e_live.mjs`, `cargo test ops`
-- [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/tree-edit.test.mjs`, `cargo test ops`
+- [x] AC-58 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_races.mjs`, `ui/test/tree-edit.test.mjs`, `cargo test ops`
 - [x] AC-59 — `ui/test/e2e_panel.mjs`, `ui/test/e2e_panel_review.mjs`
 - [x] AC-60 — `ui/test/e2e_panel.mjs`, `cargo test termtext`
 - [x] AC-61 — `ui/test/e2e_panel.mjs`, `ui/test/stream.test.mjs`, `ui/test/viewer-save.test.mjs`, `ui/test/tree-load.test.mjs`, `cargo test watcher`, `cargo test listing` (publication and reread under sustained invalidation)

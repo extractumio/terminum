@@ -62,7 +62,13 @@ export class InlineEdit {
     this.edit = null;
     this.el.classList.remove("on");
     this.hooks.rerender();
-    this.hooks.done();
+    if (!this.left()) this.hooks.done();
+  }
+
+  /** The user has the keys elsewhere by now: in a dialog, the editor (docked, it is in another frame). */
+  private left() {
+    const at = document.activeElement;
+    return !document.hasFocus() || (!!at && at !== document.body && !this.el.parentElement?.contains(at));
   }
 
   /** Place the field over row `row` at `depth`, or hide it when that row is not rendered. */
@@ -104,7 +110,7 @@ export class InlineEdit {
     if (error) {
       e.error = error;
       this.showError();
-      this.input.focus();
+      if (!this.left()) this.input.focus();
     } else this.cancel();
   }
 }
